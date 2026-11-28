@@ -13,6 +13,8 @@ from unittest.mock import patch
 import psutil
 import pytest
 
+from tests.fake_tool_launchers import python_tool
+
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../src")))
 
 from wgsextract_cli.core import execution_context, process_registry
@@ -220,6 +222,32 @@ Path(sys.argv[2]).write_text(str(child.pid))
         reader.join(timeout=5)
         if not reader.is_alive():
             parent.stderr.close()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows process-tree regression")
+def test_797_windows_benchmark_launcher_cannot_spawn_before_job_assignment(
+    tmp_path, monkeypatch
+):
+    from wgsextract_cli.commands.benchmark.execution import _run_cli_subprocess
+
+    marker = tmp_path / "started"
+    launcher = python_tool(
+        tmp_path, "launcher", f"from pathlib import Path; Path({str(marker)!r}).touch()"
+    )
+    create_job = process_registry.WindowsJob
+
+    def assign_after_delay(handle):
+        # Widen the OS scheduling window before the real job assignment.
+        deadline = time.monotonic() + 2
+        while not marker.exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert not marker.exists(), "benchmark child started before job assignment"
+        return create_job(handle)
+
+    monkeypatch.setattr(process_registry, "WindowsJob", assign_after_delay)
+    result = _run_cli_subprocess([str(launcher)], tmp_path / "stderr.log")
+    assert result.returncode == 0
+    assert marker.exists()
 
 
 if __name__ == "__main__":

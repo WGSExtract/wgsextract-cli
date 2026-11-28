@@ -8,11 +8,10 @@ from contextlib import ExitStack
 from pathlib import Path
 from typing import IO, TextIO
 
-from wgsextract_cli.api._runtime import checkpoint
+from wgsextract_cli.api._runtime import Cancelled, checkpoint
 from wgsextract_cli.core.config import config_args
 from wgsextract_cli.core.process_registry import (
     proc_registry,
-    process_group_kwargs,
     terminate_trees,
 )
 from wgsextract_cli.core.workspace_activity import forward_workspace_admission
@@ -161,18 +160,16 @@ def _run_cli_subprocess(
             open(stderr_log, "w", encoding="utf-8", newline="\n")
         )
         checkpoint()
-        process = subprocess.Popen(
+        key = f"benchmark {stderr_log.resolve()}"
+        process = proc_registry.spawn(
+            key,
             forward_workspace_admission(command),
             stdin=stdin,
             stdout=stdout,
             stderr=stderr,
             text=text,
             env=_subprocess_env(),
-            **process_group_kwargs(),
         )
-        # Registered so a cancelled run stops the step's whole process tree.
-        key = f"benchmark {stderr_log.resolve()}"
-        proc_registry.register_process(key, process)
         try:
             # A timed wait: infinite Windows waits defer Ctrl-C handling.
             while True:
@@ -181,7 +178,10 @@ def _run_cli_subprocess(
                     break
                 except subprocess.TimeoutExpired:
                     pass
-        except KeyboardInterrupt:
+            if sys.platform == "win32":
+                proc_registry.wait_for_descendants(process, checkpoint)
+                checkpoint()
+        except (Cancelled, KeyboardInterrupt):
             terminate_trees([process])
             raise
         finally:
