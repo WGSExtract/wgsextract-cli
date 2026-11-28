@@ -10,8 +10,6 @@ import weakref
 from collections.abc import Callable, Sequence
 from typing import Any
 
-import psutil
-
 from wgsextract_cli.core._windows_job import WindowsJob
 from wgsextract_cli.core.download_progress import CancelEvent
 from wgsextract_cli.core.errors import WGSExtractError
@@ -119,6 +117,8 @@ class ProcessRegistry:
             self.register_process(key, process)
             if sys.platform == "win32" and process.poll() is None:
                 # Popen closes the primary thread handle; psutil can resume by PID.
+                import psutil
+
                 try:
                     psutil.Process(process.pid).resume()
                 except psutil.NoSuchProcess:
