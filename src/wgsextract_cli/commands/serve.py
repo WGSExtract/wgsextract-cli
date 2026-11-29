@@ -215,7 +215,7 @@ def _serve_mcp(manager: JobManager, guard: PathGuard, *, allow_jobs: bool) -> No
         "WGS Extract MCP server on stdio"
         + (" (jobs allowed)" if allow_jobs else " (read-only queries)")
     )
-    server = McpServer(manager, guard, allow_jobs=allow_jobs, stdout=sys.stdout)
+    server = McpServer(manager, guard, allow_jobs=allow_jobs)
     try:
         server.serve(sys.stdin)
     except (KeyboardInterrupt, SystemExit):

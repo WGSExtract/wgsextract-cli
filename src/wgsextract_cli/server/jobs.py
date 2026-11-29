@@ -29,19 +29,11 @@ from typing import Any, Literal, TextIO
 
 from wgsextract_cli.api._params import with_config_defaults
 from wgsextract_cli.core.file_lock import exclusive_lock
-from wgsextract_cli.core.ref_library.assets import reference_genomes_dir
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.workspace_activity import WorkspaceLease, hold_workspace
 
 from .job_history import JobHistory
-from .job_paths import (
-    INPUT_NAMES,
-    beside_folder,
-    beside_path,
-    first_input,
-    folder_key,
-    is_local_folder,
-)
+from .job_paths import INPUT_NAMES, output_folder, write_folders
 from .job_record import FINISHED, Job, JobSnapshot, read_record, save_record
 from .job_record import job_timestamp as _now
 from .job_record import write_private_json as write_private_json
@@ -49,7 +41,6 @@ from .operations import (
     Operation,
     RequestError,
     expand_paths,
-    is_network_path,
     params_from_json,
 )
 from .shutdown import ServerShutdown
@@ -113,6 +104,7 @@ class JobManager:
         ]
         self._lock = threading.Condition()
         self._jobs: dict[str, Job] = {}
+        self._submitting: set[str] = set()
         self._finished: deque[str] = deque()
         self._queue: list[str] = []
         self._active: dict[str, _Worker | None] = {}
@@ -158,15 +150,20 @@ class JobManager:
     # Queries ---------------------------------------------------------------
 
     def get(self, job_id: str) -> JobSnapshot | None:
+        job = self._get(job_id)
         with self._lock:
-            job = self._get(job_id)
             return job.snapshot() if job is not None else None
 
     def _get(self, job_id: str) -> Job | None:
-        job = self._jobs.get(job_id)
-        if job is None and re.fullmatch(r"[A-Za-z0-9-]+", job_id):
-            return read_record(self.directory / f"{job_id}.json")
-        return job
+        with self._lock:
+            job = self._jobs.get(job_id)
+        if job is not None or not re.fullmatch(r"[A-Za-z0-9-]+", job_id):
+            return job
+        saved = read_record(self.directory / f"{job_id}.json")
+        # A submission may have published a queued record but not yet joined
+        # the in-memory queue. Only historical records can be used from disk.
+        with self._lock:
+            return self._jobs.get(job_id) or (saved if saved and saved.done else None)
 
     def summaries(self, status: str | None = None) -> list[JobSummary]:
         with self._lock:
@@ -186,8 +183,8 @@ class JobManager:
     def wait(self, job_id: str, timeout: float) -> JobSnapshot | None:
         """The job once finished, or as it is after ``timeout`` seconds."""
         deadline = time.monotonic() + timeout
+        job = self._get(job_id)
         with self._lock:
-            job = self._get(job_id)
             while job is not None and not job.done:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
@@ -201,8 +198,8 @@ class JobManager:
         """Events with ``seq`` above ``after``, waiting up to ``timeout`` for
         one; and whether the job has finished."""
         deadline = time.monotonic() + timeout
+        job = self._get(job_id)
         with self._lock:
-            job = self._get(job_id)
             if job is None:
                 return [], True
             if job.done and not job.events:
@@ -234,10 +231,15 @@ class JobManager:
                 400, "invalid_job_id", "Job ID must be a lowercase UUIDv4."
             )
         with self._lock:
-            self._check_new_job_id(job_id)
+            self._check_memory_id(job_id)
+        self._check_saved_id(job_id)
 
-    def _check_new_job_id(self, job_id: str) -> None:
-        if job_id in self._jobs or (self.directory / f"{job_id}.json").exists():
+    def _check_memory_id(self, job_id: str) -> None:
+        if job_id in self._jobs or job_id in self._submitting:
+            raise RequestError(409, "job_id_in_use", "Job ID is already in use.")
+
+    def _check_saved_id(self, job_id: str) -> None:
+        if (self.directory / f"{job_id}.json").exists():
             raise RequestError(409, "job_id_in_use", "Job ID is already in use.")
 
     def submit(
@@ -297,7 +299,7 @@ class JobManager:
             in_working_folder = (
                 not names & set(INPUT_NAMES)
                 and not op.params.WRITES_BESIDE
-                and not self._output_folder(op, job)
+                and not output_folder(op, job.params, self.default_outdir)
             )
         if op.kind != "query" and "outdir" in names and in_working_folder:
             raise RequestError(
@@ -306,38 +308,44 @@ class JobManager:
                 "'outdir' is required: with no configured output folder, this "
                 "job would save into the server's working folder.",
             )
-        folders = self._write_folders(op, job)
+        folders = write_folders(op, job.params, self.default_outdir)
         with self._lock:
-            self._check_new_job_id(job.id)
+            self._check_memory_id(job.id)
+            self._submitting.add(job.id)
+        try:
+            self._check_saved_id(job.id)
             if self._shutdown.requested.is_set():
                 raise RequestError(503, "stopping", "The server is stopping.")
-            self._jobs[job.id] = job
-            self._writes[job.id] = folders
-            try:
-                save_record(self.directory, job.record())
-            except OSError:
-                # Nothing started: refuse the request and forget the job.
-                del self._jobs[job.id]
-                del self._writes[job.id]
-                raise
-            self._event(job, "status", status="queued")
-            self._workspace_leases[job.id] = WorkspaceLease(
-                workspace.name, workspace.cleanup.pop_all()
-            )
-            if op.kind == "query" and not self._shutdown.requested.is_set():
-                self._start(job)
-            else:
-                self._queue.append(job.id)
-                self._pump()
-            return job.snapshot()
+            save_record(self.directory, job.record())
+            with self._lock:
+                self._jobs[job.id] = job
+                self._writes[job.id] = folders
+                self._event(job, "status", status="queued")
+                self._workspace_leases[job.id] = WorkspaceLease(
+                    workspace.name, workspace.cleanup.pop_all()
+                )
+                if self._shutdown.requested.is_set():
+                    self._finish(job, "interrupted", error="The server stopped.")
+                elif op.kind == "query":
+                    self._start(job)
+                else:
+                    self._queue.append(job.id)
+                    self._pump()
+                return job.snapshot()
+        finally:
+            with self._lock:
+                self._submitting.remove(job.id)
+                self._lock.notify_all()
 
     def cancel(self, job_id: str, *, strict: bool = False) -> JobSnapshot | None:
         """Cancel a job: a queued one at once, a running one in the background
         (its tools are stopped and it finishes as cancelled). Transport
         requests use strict mode; internal cancellation is best-effort."""
         stop_here = None
+        job = self._get(job_id) if strict else None
         with self._lock:
-            job = self._get(job_id)
+            if not strict:
+                job = self._jobs.get(job_id)
             if job is None:
                 if strict:
                     raise RequestError(404, "unknown_job", f"No job {job_id!r}.")
@@ -377,17 +385,21 @@ class JobManager:
             return worker
         return None
 
-    def shutdown(self) -> bool:
+    def shutdown(self, *, wait_for_clients: Callable[[], None] | None = None) -> None:
         """Stop admitting work and wait within one shared shutdown budget."""
-        return self._shutdown.wait(
-            CANCEL_GRACE_SECONDS + SHUTDOWN_FLUSH_SECONDS, self.directory
+        self._shutdown.wait(
+            CANCEL_GRACE_SECONDS + SHUTDOWN_FLUSH_SECONDS,
+            self.directory,
+            wait_for_clients,
         )
 
-    def _close(self) -> None:
+    def _close(self, wait_for_clients: Callable[[], None] | None) -> None:
         # A filesystem call can outlive shutdown's deadline, including an atomic
         # replace already inside the kernel. Do not hand the directory to a new
         # owner until every old writer has stopped, even after shutdown returns.
         self._drain()
+        if wait_for_clients is not None:
+            wait_for_clients()
         try:
             if self._remove_discovery is not None:
                 self._remove_discovery()
@@ -422,7 +434,9 @@ class JobManager:
                     # A blocked launcher hasn't sent the request and cannot
                     # send it once its reservation is removed.
                     self._complete(self._jobs[job_id], False, None, None, None)
-            self._lock.wait_for(lambda: not (self._active or self._stop_threads))
+            self._lock.wait_for(
+                lambda: not (self._active or self._stop_threads or self._submitting)
+            )
             self._writer_closing = True
             self._lock.notify_all()
         self._writer.join()
@@ -468,48 +482,6 @@ class JobManager:
             if self._start(job):
                 active.append(job)
                 busy |= folders
-
-    def _output_folder(self, op: Operation, job: Job) -> str:
-        """Where a job saves its files: its outdir, else the configured output
-        folder, else its first input's folder; for an operation that writes
-        beside a path, its outdir, else that path's folder."""
-        folder = job.params.get("outdir")
-        if not folder and op.params.WRITES_BESIDE:
-            folder = beside_folder(op, job.params)
-        elif not folder:
-            folder = self.default_outdir or os.path.dirname(first_input(job.params))
-        return folder_key(folder) if folder else ""
-
-    def _write_folders(self, op: Operation, job: Job) -> frozenset[str]:
-        """Every folder a job may write in: its output folder, the folders of
-        output files it names by path, and a folder given as its input (a
-        report folder is written into, not beside)."""
-        folders = {self._output_folder(op, job)}
-        try:
-            params = params_from_json(op, job.params)
-        except RequestError:
-            params = None
-        if params is not None:
-            folders.update(folder_key(os.fspath(f)) for f in params.write_folders())
-        if op.params.WRITES_BESIDE and not job.params.get("outdir"):
-            # A library folder given as the FASTA: it resolves to one in its
-            # reference genomes folder.
-            beside = beside_path(op, job.params)
-            if is_local_folder(beside):
-                folders.add(folder_key(reference_genomes_dir(beside)))
-        for item in op.fields():
-            value = job.params.get(item.name)
-            if not isinstance(value, str) or not value:
-                continue
-            if item.spec.may_name_file and os.path.dirname(value):
-                folders.add(folder_key(os.path.dirname(value)))
-            elif (
-                item.name in INPUT_NAMES
-                and not is_network_path(value)
-                and os.path.isdir(value)
-            ):
-                folders.add(folder_key(value))
-        return frozenset(folders)
 
     def _start(self, job: Job) -> bool:
         """Reserve the slot and folders before starting blocking worker I/O."""

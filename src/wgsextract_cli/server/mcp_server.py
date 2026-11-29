@@ -14,8 +14,9 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import sys
 import threading
-import time
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from typing import Any, TextIO
@@ -24,7 +25,7 @@ from wgsextract_cli import __version__
 
 from .http_api import MAX_WAIT_SECONDS
 from .job_record import JobSnapshot
-from .jobs import SHUTDOWN_FLUSH_SECONDS, JobManager
+from .jobs import JobManager
 from .operations import (
     Operation,
     PathGuard,
@@ -293,7 +294,7 @@ class McpServer:
         guard: PathGuard,
         *,
         allow_jobs: bool,
-        stdout: TextIO,
+        stdout: TextIO | None = None,
     ) -> None:
         self.manager = manager
         self.tools = McpTools(manager, guard, allow_jobs=allow_jobs)
@@ -310,22 +311,30 @@ class McpServer:
     def serve(self, stdin: TextIO) -> None:
         """Answer messages from ``stdin`` until it closes; then stop the jobs
         (the client has gone) and let the tool calls in progress end."""
-        for line in stdin:
-            if line.strip():
-                self.handle_line(line)
-        if self.manager.shutdown():
-            deadline = time.monotonic() + SHUTDOWN_FLUSH_SECONDS
-            for thread in self._threads:
-                thread.join(max(0, deadline - time.monotonic()))
-                if thread.is_alive():
-                    logging.warning("MCP shutdown timed out waiting for tool calls.")
-                    break
+        try:
+            for line in stdin:
+                if line.strip():
+                    self.handle_line(line)
+        finally:
+            self.manager.shutdown(wait_for_clients=self._join_calls)
+
+    def _join_calls(self) -> None:
+        for thread in self._threads:
+            thread.join()
 
     def _send(self, message: dict[str, Any]) -> None:
-        text = json.dumps({"jsonrpc": "2.0", **message}, separators=(",", ":"))
+        text = json.dumps({"jsonrpc": "2.0", **message}, separators=(",", ":")) + "\n"
         with self._write_lock:
-            self._out.write(text + "\n")
-            self._out.flush()
+            if self._out is not None:
+                self._out.write(text)
+                self._out.flush()
+            else:
+                # A blocked client must not hold CPython's buffered stdout lock
+                # when the daemon call thread outlives the shutdown deadline.
+                fd = sys.stdout.fileno()
+                output = memoryview(text.encode("ascii"))
+                while output:
+                    output = output[os.write(fd, output) :]
 
     def _reply(self, request_id: object, result: dict[str, Any]) -> None:
         self._send({"id": request_id, "result": result})

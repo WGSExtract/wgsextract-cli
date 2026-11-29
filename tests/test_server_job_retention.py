@@ -171,8 +171,13 @@ def test_1735_shutdown_bounds_blocked_record_publication(
             "import json, pathlib, sys\n"
             "request = sys.stdin.readline()\n"
             "if request:\n"
-            "    pathlib.Path(json.loads(request)['params']['outdir'], 'ran').touch()\n"
-            "    print(json.dumps({'event': 'result', 'result': {'status': 'ok'}}))",
+            "    folder = pathlib.Path(json.loads(request)['params']['outdir'])\n"
+            "    (folder / 'ran').touch()\n"
+            "    if folder.name == 'hold':\n"
+            '        print(\'{"event":"progress","stage":"ready"}\', flush=True)\n'
+            "        sys.stdin.readline()\n"
+            "    else:\n"
+            "        print(json.dumps({'event': 'result', 'result': {'status': 'ok'}}))",
         ],
     )
     op = find("qc/fake-data")
@@ -184,6 +189,13 @@ def test_1735_shutdown_bounds_blocked_record_publication(
             manager.submit(op, {"outdir": str(first)}, job_id=prior_id)
             assert prior_saved.wait(10)
             durable = prior_record.read_bytes()
+            holder = None
+            if blocked_status == "queued":
+                hold = tmp_path / "hold"
+                hold.mkdir()
+                holder = manager.submit(op, {"outdir": str(hold)})
+                events, _ = manager.events(holder.id, 2, 10)
+                assert events and events[0]["stage"] == "ready"
             submission = threads.submit(
                 manager.submit, op, {"outdir": str(blocked)}, job_id=blocked_id
             )
@@ -191,6 +203,11 @@ def test_1735_shutdown_bounds_blocked_record_publication(
             threads.submit(manager.shutdown).result(timeout=3)
             assert "shutdown timed out" in caplog.text
             assert prior_record.read_bytes() == durable
+            if holder is not None:
+                # Cancellation must reach a running worker even while another
+                # request is blocked publishing its initial queued record.
+                stopped = threads.submit(manager.wait, holder.id, 3).result(timeout=4)
+                assert stopped is not None and stopped.status == "interrupted"
             with pytest.raises(WGSExtractError, match="Another wgsextract server"):
                 JobManager(directory, config_path=None)
         finally:
@@ -204,10 +221,13 @@ def test_1735_shutdown_bounds_blocked_record_publication(
     restarted = JobManager(directory, config_path=None)
     try:
         assert prior_record.read_bytes() == durable
-        assert {job["id"]: job["status"] for job in restarted.summaries()} == {
+        expected = {
             prior_id: "succeeded",
             blocked_id: "succeeded" if blocked_status == "succeeded" else "interrupted",
         }
+        if holder is not None:
+            expected[holder.id] = "interrupted"
+        assert {job["id"]: job["status"] for job in restarted.summaries()} == expected
         assert (blocked / "ran").exists() == (blocked_status == "succeeded")
     finally:
         restarted.shutdown()

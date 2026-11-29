@@ -3,10 +3,13 @@
 import io
 import json
 import shutil
+import sqlite3
 import subprocess
 import sys
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -17,6 +20,8 @@ from tests.server_helpers import work as work
 
 # The loadgroup scheduler recognizes this import for shared fake_30x fixtures.
 from tests.smoke_utils import ensure_fake_data as ensure_fake_data
+from wgsextract_cli.core.results import SCHEMA_ID
+from wgsextract_cli.server import jobs
 from wgsextract_cli.server.jobs import JobManager
 from wgsextract_cli.server.mcp_server import McpServer
 from wgsextract_cli.server.operations import PathGuard
@@ -76,6 +81,87 @@ def test_1209_stdio_cancel_before_started_stops_worker_without_reply(tmp_path):
         release.set()
         server.serve(io.StringIO())
     assert stdout.getvalue() == ""
+
+
+def test_1735_stdio_keeps_session_storage_for_pending_reads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    directory = tmp_path / "jobs"
+    manager = JobManager(directory, config_path=None, ephemeral=True)
+    entered, release, replied = (threading.Event() for _ in range(3))
+    connect = sqlite3.connect
+
+    def blocked_connect(
+        database: Path, *args: Any, **kwargs: Any
+    ) -> sqlite3.Connection:
+        if database == directory / "summaries.sqlite":
+            entered.set()
+            assert release.wait(10)
+        return connect(database, *args, **kwargs)
+
+    class Output(io.StringIO):
+        def flush(self) -> None:
+            replied.set()
+
+    stdout = Output()
+    server = McpServer(manager, PathGuard([tmp_path]), allow_jobs=True, stdout=stdout)
+    monkeypatch.setattr(sqlite3, "connect", blocked_connect)
+    monkeypatch.setattr(jobs, "CANCEL_GRACE_SECONDS", 0.1)
+    monkeypatch.setattr(jobs, "SHUTDOWN_FLUSH_SECONDS", 0.1)
+    server.handle_line(
+        '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_jobs"}}'
+    )
+    with ThreadPoolExecutor(max_workers=1) as threads:
+        try:
+            assert entered.wait(10)
+            threads.submit(server.serve, io.StringIO()).result(timeout=3)
+            assert "shutdown timed out" in caplog.text
+            assert directory.is_dir()
+        finally:
+            release.set()
+        assert replied.wait(10)
+    assert json.loads(stdout.getvalue())["result"]["structuredContent"] == {"jobs": []}
+
+
+def test_1735_stdio_exits_cleanly_with_an_unread_reply(work: Path) -> None:
+    manifest = work / "big.manifest.json"
+    manifest.write_text(
+        json.dumps({"schema": SCHEMA_ID, "metrics": {"x": "a" * 2_000_000}})
+    )
+    code = """
+from wgsextract_cli.main import main
+from wgsextract_cli.server import jobs
+jobs.CANCEL_GRACE_SECONDS = 0.1
+jobs.SHUTDOWN_FLUSH_SECONDS = 0.1
+main()
+"""
+    request = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {"name": "read_manifest", "arguments": {"path": str(manifest)}},
+    }
+    with (
+        ThreadPoolExecutor(max_workers=1) as threads,
+        subprocess.Popen(
+            [sys.executable, "-c", code, "serve", "--mcp", "--allow", str(work)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        ) as proc,
+    ):
+        try:
+            assert proc.stdin is not None and proc.stdout is not None
+            proc.stdin.write((json.dumps(request) + "\n").encode())
+            proc.stdin.flush()
+            assert threads.submit(proc.stdout.read, 1).result(timeout=10) == b"{"
+            proc.stdin.close()
+            assert proc.wait(timeout=5) == 0
+            assert proc.stderr is not None
+            assert b"shutdown timed out" in proc.stderr.read()
+        finally:
+            if proc.poll() is None:
+                proc.kill()
 
 
 def test_1209_mcp_job_status_rejects_boolean_wait(work):

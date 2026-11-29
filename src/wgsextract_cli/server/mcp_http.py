@@ -8,15 +8,19 @@ per-launch bearer token and a local Host and Origin, as the HTTP API does.
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import functools
 import logging
 import socket
 import sys
 import threading
 from collections.abc import Callable
+from concurrent.futures import Future
 from typing import TYPE_CHECKING, Any
 
 from wgsextract_cli import __version__
+from wgsextract_cli.core.execution_context import context_thread
 from wgsextract_cli.core.utils import MissingDependencyError
 
 from .http_api import MAX_BODY_BYTES, check_headers, local_hosts
@@ -96,11 +100,38 @@ class _Guard:
         await self.app(scope, receive, send)
 
 
+async def _run_call(run: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+    from anyio.to_thread import current_default_thread_limiter
+
+    loop = asyncio.get_running_loop()
+    limiter = current_default_thread_limiter()
+    borrower = object()
+    await limiter.acquire_on_behalf_of(borrower)
+    result: Future[dict[str, Any]] = Future()
+    result.set_running_or_notify_cancel()
+
+    def call() -> None:
+        try:
+            result.set_result(run())
+        except BaseException as error:
+            result.set_exception(error)
+        finally:
+            # A cancelled request still uses capacity until its tool returns.
+            with contextlib.suppress(RuntimeError):
+                loop.call_soon_threadsafe(limiter.release_on_behalf_of, borrower)
+
+    try:
+        # AnyIO's worker threads are non-daemon, even with abandon_on_cancel.
+        context_thread(call, name="mcp-http-tool", daemon=True).start()
+    except BaseException:
+        limiter.release_on_behalf_of(borrower)
+        raise
+    return await asyncio.wrap_future(result)
+
+
 def build_app(tools: McpTools, token: str, port: int) -> ASGIApp:
     """The ASGI app serving ``tools`` at ``/mcp`` to clients with ``token``."""
     import anyio
-    import anyio.from_thread
-    import anyio.to_thread
     import mcp_types as types
     from mcp.server.context import ServerRequestContext
     from mcp.server.lowlevel import Server
@@ -120,6 +151,7 @@ def build_app(tools: McpTools, token: str, port: int) -> ASGIApp:
         jobs: list[str] = []
         cancelled = False
         lock = threading.Lock()
+        loop = asyncio.get_running_loop()
 
         def started(job_id: str) -> None:
             # A job submitted after the call was cancelled is cancelled at once.
@@ -130,10 +162,14 @@ def build_app(tools: McpTools, token: str, port: int) -> ASGIApp:
                 tools.manager.cancel(job_id)
 
         def progress(step: int, message: str) -> None:
+            report = ctx.session.report_progress(step, None, message)
             try:
-                anyio.from_thread.run(
-                    functools.partial(ctx.session.report_progress, step, None, message)
-                )
+                try:
+                    update = asyncio.run_coroutine_threadsafe(report, loop)
+                except RuntimeError:
+                    report.close()
+                    raise
+                update.result()
             except Exception:  # the call was cancelled or the client left
                 logging.debug("MCP progress not sent", exc_info=True)
 
@@ -146,7 +182,7 @@ def build_app(tools: McpTools, token: str, port: int) -> ASGIApp:
         )
         try:
             # Tools can take minutes; the job keeps the thread, not the loop.
-            result = await anyio.to_thread.run_sync(run, abandon_on_cancel=True)
+            result = await _run_call(run)
         except InvalidParams as e:
             raise MCPError(types.INVALID_PARAMS, str(e)) from None
         except anyio.get_cancelled_exc_class():

@@ -6,7 +6,9 @@ import os
 from collections.abc import Mapping
 from typing import Any
 
-from .operations import Operation, is_network_path
+from wgsextract_cli.core.ref_library.assets import reference_genomes_dir
+
+from .operations import Operation, RequestError, is_network_path, params_from_json
 
 # In precedence order: a trio's proband overrides its other inputs.
 INPUT_NAMES = ("proband", "vcf_input", "input", "inputs", "r1")
@@ -58,3 +60,46 @@ def first_input(params: Mapping[str, Any]) -> str:
         if isinstance(value, str) and value:
             return value
     return ""
+
+
+def output_folder(
+    op: Operation, params: Mapping[str, Any], default_outdir: str | None
+) -> str:
+    """Where the operation writes with or without an explicit outdir."""
+    folder = params.get("outdir")
+    if not folder and op.params.WRITES_BESIDE:
+        folder = beside_folder(op, params)
+    elif not folder:
+        folder = default_outdir or os.path.dirname(first_input(params))
+    return folder_key(folder) if folder else ""
+
+
+def write_folders(
+    op: Operation, params: Mapping[str, Any], default_outdir: str | None
+) -> frozenset[str]:
+    """All folders the operation may write to, including beside its inputs."""
+    folders = {output_folder(op, params, default_outdir)}
+    try:
+        typed_params = params_from_json(op, params)
+    except RequestError:
+        typed_params = None
+    if typed_params is not None:
+        folders.update(folder_key(os.fspath(f)) for f in typed_params.write_folders())
+    if op.params.WRITES_BESIDE and not params.get("outdir"):
+        # A library folder given as the FASTA resolves to its genomes folder.
+        beside = beside_path(op, params)
+        if is_local_folder(beside):
+            folders.add(folder_key(reference_genomes_dir(beside)))
+    for item in op.fields():
+        value = params.get(item.name)
+        if not isinstance(value, str) or not value:
+            continue
+        if item.spec.may_name_file and os.path.dirname(value):
+            folders.add(folder_key(os.path.dirname(value)))
+        elif (
+            item.name in INPUT_NAMES
+            and not is_network_path(value)
+            and os.path.isdir(value)
+        ):
+            folders.add(folder_key(value))
+    return frozenset(folders)
