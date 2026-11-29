@@ -28,7 +28,7 @@ marker-ID Jaccard similarity to the closest
 halved for tied revisions. It names the matching `--formats` template, or
 the closest one and added/dropped markers. `--list` lists the catalogue and
 saves it as `known_chips.html` in the output folder (config `output_directory`,
-else the folder holding `config.toml`); `--json` puts detection or catalogue in
+else the folder holding `config.toml`; `--no-html` saves nothing); `--json` puts detection or catalogue in
 manifest `details`.
 
 ## Coordinates and targets

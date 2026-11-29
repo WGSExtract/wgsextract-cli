@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -216,12 +217,12 @@ class InfoGeneParams(Params):
 @dataclass(frozen=True, kw_only=True)
 class ChipParams(Params):
     """Identify the vendor, chip and revision of a consumer microarray
-    raw-data file, or list the catalogued revisions and save them as
-    ``known_chips.html`` in the output folder."""
+    raw-data file, or list the catalogued revisions (saved as
+    ``known_chips.html`` in the output folder unless html is off)."""
 
     COMMAND = "info chip"
-    # outdir only receives the --list page, which is written atomically.
-    ATOMIC_WRITES = frozenset({"outdir"})
+    # html and outdir only place the --list page, which is written atomically.
+    ATOMIC_WRITES = frozenset({"html", "outdir"})
 
     input: Path | None = optional_input_param(
         "Microarray raw-data file; required unless list_revisions."
@@ -230,11 +231,19 @@ class ChipParams(Params):
     outdir: Path | None = outdir_param("config.toml's folder (for --list)")
     list_revisions: bool = param(
         False,
-        help="List the catalogued chip revisions and their matching templates, "
-        "and save them as known_chips.html in the output folder.",
+        help="List the catalogued chip revisions and their matching templates.",
         flags=("--list",),
         dest="list",
         action="store_true",
+    )
+    html: bool = param(
+        True,
+        help="With --list, save the list as known_chips.html in the output folder "
+        "(default: on)",
+        doc="With list_revisions, save the list as ``known_chips.html`` in the "
+        "output folder.",
+        action="boolean_optional",
+        safe_value=False,
     )
 
     def __post_init__(self) -> None:
@@ -243,6 +252,23 @@ class ChipParams(Params):
             from wgsextract_cli.core.utils import UsageError
 
             raise UsageError("--input required (a microarray raw-data file).")
+
+    def list_page_folder(self) -> Path | None:
+        """Where --list saves known_chips.html: outdir, else config.toml's
+        folder (no sample to put WGSEv6/ beside); None when it saves none."""
+        if not (self.list_revisions and self.html):
+            return None
+        if self.outdir is not None:
+            return Path(self.outdir)
+        from wgsextract_cli.core.config import get_config_path
+
+        return get_config_path().parent
+
+    def implied_paths(self) -> Iterator[tuple[str, Path]]:
+        # The config-folder fallback is a write destination too: a server checks it.
+        yield from super().implied_paths()
+        if self.outdir is None and (folder := self.list_page_folder()) is not None:
+            yield "outdir", folder
 
 
 def info(

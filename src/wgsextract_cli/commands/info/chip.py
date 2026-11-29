@@ -8,7 +8,6 @@ from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api.info import ChipParams
 from wgsextract_cli.core.atomic_output import atomic_write
 from wgsextract_cli.core.builds import display_build
-from wgsextract_cli.core.config import get_config_path
 from wgsextract_cli.core.microarray.revisions import (
     Detection,
     Revision,
@@ -262,13 +261,14 @@ def run_chip(params: ChipParams) -> None:
         revisions = load_catalogue()
         result.set_details({"revisions": [_revision_json(r) for r in revisions]})
         result.add_metrics(revisions=len(revisions))
-        # No sample to put WGSEv6/ beside: the users workspace (config.toml's folder).
-        folder = Path(params.outdir) if params.outdir else get_config_path().parent
-        page = folder.expanduser().absolute() / "known_chips.html"
-        page.parent.mkdir(parents=True, exist_ok=True)
-        atomic_write(page, _html_catalogue(revisions).encode("utf-8"), new_mode=0o666)
-        result.set_manifest_stem(page.with_suffix(""))
-        result.add_output(page, "chip_list_html")
+        if (folder := params.list_page_folder()) is not None:
+            page = folder.expanduser().absolute() / "known_chips.html"
+            page.parent.mkdir(parents=True, exist_ok=True)
+            atomic_write(
+                page, _html_catalogue(revisions).encode("utf-8"), new_mode=0o666
+            )
+            result.set_manifest_stem(page.with_suffix(""))
+            result.add_output(page, "chip_list_html")
         human_output(_render_catalogue(revisions))
         return
     input_file = str(params.input)
