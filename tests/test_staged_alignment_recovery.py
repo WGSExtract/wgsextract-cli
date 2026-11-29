@@ -24,16 +24,28 @@ from wgsextract_cli.core.utils import WGSExtractError, run_command
 
 
 @pytest.mark.parametrize(
-    ("replaced", "hardlinks"),
-    [(False, True), (True, True), (False, False), (True, False)],
+    ("replaced", "hardlinks", "different_case"),
+    [
+        (False, True, False),
+        (True, True, False),
+        (False, False, False),
+        (True, False, False),
+        pytest.param(False, True, True, id="case-distinct-recovery"),
+    ],
 )
 def test_issue1724_reclaims_abandoned_publish_files_without_touching_live_runs(
     tmp_path: Path,
     replaced: bool,
     hardlinks: bool,
+    different_case: bool,
 ) -> None:
     output = tmp_path / "aligned.bam"
     output.write_bytes(b"previous alignment")
+    retry = output.with_name("Aligned.bam") if different_case else output
+    if different_case:
+        if retry.exists():
+            pytest.skip("requires a case-sensitive filesystem")
+        retry.write_bytes(b"another alignment")
     index = Path(f"{output}.bai")
     index.write_bytes(b"previous index")
     parts = workspace_path(str(output))
@@ -90,7 +102,7 @@ with staged_output_directory(target) as work:
     assert output.read_bytes() == (
         b"partial output" if replaced else b"previous alignment"
     )
-    with staged_output_directory(output) as work:
+    with staged_output_directory(retry) as work:
         assert not partial.exists()
         assert work != partial.parent
         if replaced:
@@ -98,6 +110,8 @@ with staged_output_directory(target) as work:
         else:
             assert index.read_bytes() == b"previous index"
         assert checkpoint.read_text() == "validated checkpoint"
+    if different_case:
+        assert retry.read_bytes() == b"another alignment"
     assert not work.exists()
 
 

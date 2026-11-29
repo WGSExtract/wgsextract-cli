@@ -188,14 +188,31 @@ def staged_output_directory(output: Path) -> Iterator[Path]:
         _private_directory(directory)
         for attempt in directory.glob("attempt-*"):
             if attempt.is_dir() and not attempt.is_symlink():
-                recover_atomic_output(output, attempt)
+                try:
+                    original = json.loads(
+                        (attempt / "destination").read_text(encoding="ascii")
+                    )
+                except FileNotFoundError:
+                    continue
+                if (
+                    not isinstance(original, str)
+                    or not original
+                    or Path(original).name != original
+                    or unicodedata.normalize("NFC", original.casefold()) != name
+                ):
+                    raise WGSExtractError(
+                        f"Invalid staged output destination in {attempt}"
+                    )
+                recover_atomic_output(output.with_name(original), attempt)
         # A killed parent may have left an encoder writing its old attempt.
         # Never reuse the old filename, even after reclaiming its disk space.
         shutil.rmtree(directory)
         _private_directory(directory)
         try:
             with tempfile.TemporaryDirectory(dir=directory, prefix="attempt-") as work:
-                yield Path(work)
+                attempt = Path(work)
+                _save(attempt / "destination", output.name)
+                yield attempt
         finally:
             directory.rmdir()
 
