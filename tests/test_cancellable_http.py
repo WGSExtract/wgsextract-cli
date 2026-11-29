@@ -3,6 +3,7 @@
 import errno
 import selectors
 import socket
+import ssl
 import subprocess
 import sys
 import threading
@@ -121,6 +122,37 @@ def test_1741_cancel_during_tls_handshake_closes_socket():
                     read.result(timeout=2)
                 while peer.recv(4096):
                     pass
+
+
+def test_1741_cancel_immediately_before_tls_handshake(monkeypatch):
+    cancel, started, release = threading.Event(), threading.Event(), threading.Event()
+    handshake = ssl.SSLSocket.do_handshake
+
+    def paused_handshake(sock, *args, **kwargs):
+        started.set()
+        assert release.wait(5)
+        return handshake(sock, *args, **kwargs)
+
+    monkeypatch.setattr(ssl.SSLSocket, "do_handshake", paused_handshake)
+    with serving() as server, socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        listener.settimeout(4)
+        port = listener.getsockname()[1]
+        url = f"https://127.0.0.1:{port}{server.prefix}file.bin"
+        with ThreadPoolExecutor(max_workers=1) as threads:
+            read = threads.submit(_read, url, cancel)
+            try:
+                with listener.accept()[0] as peer:
+                    peer.settimeout(3)
+                    assert started.wait(3)
+                    cancel.set()
+                    assert peer.recv(1) == b""
+                    release.set()
+                    with pytest.raises(DownloadCancelled):
+                        read.result(timeout=2)
+            finally:
+                release.set()
 
 
 def test_1741_cancel_during_tcp_connect_closes_socket(monkeypatch):

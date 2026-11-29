@@ -101,7 +101,8 @@ def restricted_hts_env(
     """Keep HTSlib offline unless the command was given a remote input."""
 
     def executable_name(arg: str) -> str:
-        return ntpath.basename(arg).casefold().removesuffix(".exe")
+        name, suffix = ntpath.splitext(ntpath.basename(arg).casefold())
+        return name if suffix in {".exe", ".cmd", ".bat"} else name + suffix
 
     executable = executable_name(command[0]) if command else ""
     if executable not in _HTS_TOOLS and not (

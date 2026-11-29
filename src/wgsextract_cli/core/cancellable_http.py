@@ -289,7 +289,8 @@ def _watched_socket(
                 with transport_lock:
                     if transport is not None:
                         with suppress(OSError):
-                            transport.shutdown(socket.SHUT_RDWR)
+                            # SSLSocket.shutdown would clear the live TLS state.
+                            socket.socket.shutdown(transport, socket.SHUT_RDWR)
                 return
 
     def check() -> None:
