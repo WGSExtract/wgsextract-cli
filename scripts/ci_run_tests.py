@@ -22,7 +22,6 @@ from scripts.ci_test_cache import (  # noqa: E402
     fingerprint,
     skip_summary,
 )
-from scripts.ci_test_tiers import SINGLE_OS_MODULES  # noqa: E402
 
 if sys.version_info >= (3, 11):
     import tomllib
@@ -146,8 +145,6 @@ def record_executed(
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--selection", default="all")
-    parser.add_argument("--generic-only", action="store_true")
-    parser.add_argument("--platform-only", action="store_true")
     parser.add_argument(
         "--cache-job",
         help="Partition identity (OS, tier, shard, flags) for dependency hashes.",
@@ -194,18 +191,6 @@ def main() -> None:
             "--summary need --cache-job"
         )
     targets = test_targets(args.selection)
-    if args.generic_only:
-        targets = test_targets(
-            json.dumps(
-                [
-                    target
-                    for target in (
-                        targets if targets is not None else sorted(SINGLE_OS_MODULES)
-                    )
-                    if target.split("::", 1)[0] in SINGLE_OS_MODULES
-                ]
-            )
-        )
     current: Fingerprint | None = None
     skipped: dict[str, str] = {}
     if args.cache_job and targets != []:
@@ -232,8 +217,6 @@ def main() -> None:
     options = args.pytest_args
     if options[:1] == ["--"]:
         options = options[1:]
-    if args.platform_only:
-        options.append("--ci-skip-independent")
     result = subprocess.run(
         ["pixi", "run", "--no-install", "test-ci", *options, *(targets or [])]
     )

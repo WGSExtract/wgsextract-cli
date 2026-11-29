@@ -230,7 +230,8 @@ def test_1330_harness_keeps_only_real_cli_dependencies(tmp_path: Path) -> None:
 
     graph = import_graph(root)
     dependencies = graph.fixture_dependencies(root / "tests")
-    assert "scripts.ci_select_tests" in dependencies
+    assert "scripts.ci_test_tiers" in dependencies
+    assert "scripts.ci_select_tests" not in dependencies
     assert "wgsextract_cli.main" not in dependencies
     assert select_tests([leaf], repository=root) == ["tests/test_cli.py"]
 

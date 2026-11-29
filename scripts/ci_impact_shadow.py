@@ -45,7 +45,6 @@ from scripts.ci_test_dependencies import (
     is_test_filename,
     test_inputs,
 )
-from scripts.ci_test_tiers import SINGLE_OS_MODULES
 
 VARIANTS = ("decisive", "tight", "symbol", "widely_called")
 LOCKS = {"pixi.toml", "pixi.lock", "pyproject.toml"}
@@ -379,16 +378,14 @@ def compute(
     return candidates, reasons, sorted(set(unmodeled))
 
 
-def lane_tests(root: Path, head: str, *, skip_independent: bool) -> set[str]:
+def lane_tests(root: Path, head: str) -> set[str]:
     return set(
         test_targets(
             json.dumps(
                 sorted(
                     path
                     for path in tracked_python(root, head)
-                    if path.startswith("tests/")
-                    and is_test_filename(Path(path).name)
-                    and (not skip_independent or path not in SINGLE_OS_MODULES)
+                    if path.startswith("tests/") and is_test_filename(Path(path).name)
                 )
             )
         )
@@ -416,7 +413,7 @@ def main() -> None:
     source_head = subprocess.check_output(
         ["git", "rev-parse", "HEAD^2"], text=True
     ).strip()
-    tests = lane_tests(root, diff.head, skip_independent=True)
+    tests = lane_tests(root, diff.head)
     evidence, gap = observation_map(root, args.observations, diff.base)
     override, line_status = (
         line_callers(root, diff, args.line_map, evidence, tests)

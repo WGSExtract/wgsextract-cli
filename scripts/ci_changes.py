@@ -32,7 +32,7 @@ from scripts.ci_test_dependencies import (  # noqa: E402
     docs_test_targets,
     test_inputs,
 )
-from scripts.ci_test_tiers import QUEUE_SMOKE_TESTS, SINGLE_OS_MODULES  # noqa: E402
+from scripts.ci_test_tiers import QUEUE_SMOKE_TESTS  # noqa: E402
 
 SITE_PREFIXES = ("site/", "site_src/", "gui/site_src/", "gui/mockups/")
 SITE_SCRIPTS = (
@@ -271,17 +271,6 @@ def main() -> None:
         + f"site_validation={str(site_validation(paths) and not selected['site']).lower()}\n"
     )
     output += "tests=" + (tests if isinstance(tests, str) else json.dumps(tests)) + "\n"
-    output += (
-        "generic_tests="
-        + json.dumps(
-            [
-                target
-                for target in (sorted(SINGLE_OS_MODULES) if tests == "all" else tests)
-                if target.split("::", 1)[0] in SINGLE_OS_MODULES
-            ]
-        )
-        + "\n"
-    )
     lanes = os_selection(paths, tests, cli=selected["cli"])
     runners = queue_runners(paths, lanes, cli=selected["cli"]) if args.queue else []
     output += f"queue_runners={json.dumps(runners)}\n"
