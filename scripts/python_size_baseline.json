@@ -2,7 +2,7 @@
   "version": 1,
   "files": {
     "scripts/build_site.py": 897,
-    "scripts/installlab/lab.py": 1274,
+    "scripts/installlab/lab.py": 1061,
     "src/wgsextract_cli/cli/help.py": 880,
     "src/wgsextract_cli/cli/parser.py": 802,
     "src/wgsextract_cli/commands/microarray.py": 966,
