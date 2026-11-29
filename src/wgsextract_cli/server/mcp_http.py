@@ -17,6 +17,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 from wgsextract_cli import __version__
+from wgsextract_cli.core import stop
 from wgsextract_cli.core.utils import MissingDependencyError
 
 from .http_api import MAX_BODY_BYTES, check_headers, local_hosts
@@ -184,6 +185,15 @@ def serve(tools: McpTools, token: str, sock: socket.socket) -> None:
     is raised again."""
     import uvicorn
 
+    class SignalAwareServer(uvicorn.Server):
+        async def startup(self, sockets: list[socket.socket] | None = None) -> None:
+            # Uvicorn now owns signal handling. Honor requests recorded
+            # before that handoff, e.g. while constructing the MCP app.
+            if stop.requested():
+                self.should_exit = True
+                return
+            await super().startup(sockets)
+
     port = sock.getsockname()[1]
     config = uvicorn.Config(
         build_app(tools, token, port),
@@ -193,4 +203,4 @@ def serve(tools: McpTools, token: str, sock: socket.socket) -> None:
         server_header=False,
         timeout_graceful_shutdown=5,
     )
-    uvicorn.Server(config).run(sockets=[sock])
+    SignalAwareServer(config).run(sockets=[sock])

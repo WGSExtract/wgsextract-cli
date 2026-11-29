@@ -1,9 +1,10 @@
+from __future__ import annotations
+
 import atexit
 import logging
 import os
 import signal
 import subprocess
-import sys
 import tempfile
 import threading
 import time
@@ -21,6 +22,9 @@ if TYPE_CHECKING:
     import psutil
 
 _Popen = subprocess.Popen
+_getpgid: Callable[[int], int] | None = getattr(os, "getpgid", None)
+_killpg: Callable[[int, int], None] | None = getattr(os, "killpg", None)
+_sigkill: int | None = getattr(signal, "SIGKILL", None)
 _owned_groups: weakref.WeakKeyDictionary[subprocess.Popen[Any], int] = (
     weakref.WeakKeyDictionary()
 )
@@ -31,8 +35,14 @@ _owned_jobs: weakref.WeakKeyDictionary[subprocess.Popen[Any], WindowsJob] = (
 
 def remember_process_group(process: subprocess.Popen[Any]) -> None:
     """Record the POSIX group of a tool launched with process_group_kwargs."""
-    if sys.platform != "win32":
+    if not uses_windows_processes():
         _owned_groups[process] = process.pid
+
+
+def uses_windows_processes() -> bool:
+    # This is the OS executing Popen, not the platform selected for tool
+    # discovery (which can be substituted in cross-platform tests).
+    return os.name == "nt"
 
 
 class ProcessRegistry:
@@ -57,7 +67,7 @@ class ProcessRegistry:
         with self._lock:
             self.processes.setdefault(key, set()).add(process)
             self._scopes[process] = scope
-            if sys.platform == "win32":
+            if uses_windows_processes():
                 # Popen closes the primary thread handle before returning. Assign
                 # immediately, but the launcher may have already spawned a child.
                 handle = getattr(process, "_handle", None)
@@ -90,7 +100,7 @@ class ProcessRegistry:
     ) -> subprocess.Popen[Any]:
         """Start and register a tool before a Windows launcher can spawn children."""
         if (
-            sys.platform != "win32"
+            not uses_windows_processes()
             or threading.current_thread() is not threading.main_thread()
         ):
             return self._spawn(key, command, new_group, factory, **kwargs)
@@ -132,7 +142,7 @@ class ProcessRegistry:
         **kwargs: Any,
     ) -> subprocess.Popen[Any]:
         flags = process_group_kwargs() if new_group else {}
-        if sys.platform == "win32":
+        if uses_windows_processes():
             flags["creationflags"] = (
                 flags.get("creationflags", 0) | 0x4
             )  # CREATE_SUSPENDED
@@ -142,7 +152,7 @@ class ProcessRegistry:
             if new_group:
                 remember_process_group(process)
             self.register_process(key, process)
-            if sys.platform == "win32" and process.poll() is None:
+            if uses_windows_processes() and process.poll() is None:
                 # Popen closes the primary thread handle; psutil can resume by PID.
                 import psutil
 
@@ -175,7 +185,7 @@ class ProcessRegistry:
         return True
 
     def has_live_windows_job(self, process: subprocess.Popen[Any]) -> bool:
-        if sys.platform == "win32" and (job := _owned_jobs.get(process)):
+        if uses_windows_processes() and (job := _owned_jobs.get(process)):
             return job.has_processes()
         return False
 
@@ -183,7 +193,7 @@ class ProcessRegistry:
         self, key: str, process: subprocess.Popen[Any], *, wait_for_tree: bool = True
     ) -> None:
         def tree_alive() -> bool:
-            if sys.platform == "win32":
+            if uses_windows_processes():
                 return self.has_live_windows_job(process)
             group = _owned_groups.get(process)
             return group is not None and _group_has_live_members(group)
@@ -209,7 +219,7 @@ class ProcessRegistry:
                 self._scopes.pop(process, None)
                 if not processes:
                     del self.processes[key]
-        if sys.platform == "win32" and (job := _owned_jobs.get(process)):
+        if uses_windows_processes() and (job := _owned_jobs.get(process)):
             job.close()
         _owned_groups.pop(process, None)
 
@@ -380,9 +390,9 @@ def _reap(processes: Sequence[subprocess.Popen[Any]], deadline: float) -> None:
 
 
 def _group_has_live_members(pgid: int) -> bool:
-    if sys.platform != "win32":
+    if _killpg is not None and _getpgid is not None:
         try:
-            os.killpg(pgid, 0)
+            _killpg(pgid, 0)
         except ProcessLookupError:
             return False
         except PermissionError:
@@ -394,7 +404,7 @@ def _group_has_live_members(pgid: int) -> bool:
         for pid in psutil.pids():
             try:
                 if (
-                    os.getpgid(pid) == pgid
+                    _getpgid(pid) == pgid
                     and psutil.Process(pid).status() != psutil.STATUS_ZOMBIE
                 ):
                     return True
@@ -405,21 +415,21 @@ def _group_has_live_members(pgid: int) -> bool:
     return False
 
 
-def _outside_group(pid: int, pgid: int | None) -> "set[psutil.Process]":
+def _outside_group(pid: int, pgid: int | None) -> set[psutil.Process]:
     """Snapshot descendants (such as a nested CLI's tools) before signalling."""
     import psutil
 
     outside: set[psutil.Process] = set()
-    if sys.platform != "win32":
+    if _getpgid is not None:
         with suppress(psutil.Error):
             for child in psutil.Process(pid).children(recursive=True):
                 with suppress(ProcessLookupError, PermissionError):
-                    if pgid is None or os.getpgid(child.pid) != pgid:
+                    if pgid is None or _getpgid(child.pid) != pgid:
                         outside.add(child)
     return outside
 
 
-def _live(process: "psutil.Process") -> bool:
+def _live(process: psutil.Process) -> bool:
     import psutil
 
     try:
@@ -434,9 +444,10 @@ def terminate_trees(processes: Sequence[subprocess.Popen[Any]]) -> None:
     """Terminate these processes' trees and reap their direct children."""
     if not processes:
         return
-    if sys.platform == "win32":
+    if uses_windows_processes():
         _terminate_windows_trees(list(processes))
         return
+    assert _getpgid is not None and _killpg is not None and _sigkill is not None
     import psutil
 
     groups: set[int] = set()
@@ -449,13 +460,13 @@ def terminate_trees(processes: Sequence[subprocess.Popen[Any]]) -> None:
             continue
         try:
             if pgid is None:
-                pgid = os.getpgid(proc.pid)
+                pgid = _getpgid(proc.pid)
             if launcher_alive:
                 outside.update(
                     _outside_group(proc.pid, pgid if pgid == proc.pid else None)
                 )
             if pgid == proc.pid:
-                os.killpg(pgid, signal.SIGTERM)
+                _killpg(pgid, signal.SIGTERM)
                 groups.add(pgid)
             else:
                 proc.terminate()
@@ -490,7 +501,7 @@ def terminate_trees(processes: Sequence[subprocess.Popen[Any]]) -> None:
     for pgid in groups:
         with suppress(ProcessLookupError):
             try:
-                os.killpg(pgid, signal.SIGKILL)
+                _killpg(pgid, _sigkill)
             except PermissionError:
                 logging.debug(
                     "Process group %s could not be killed.", pgid, exc_info=True
@@ -621,6 +632,6 @@ atexit.register(cleanup_processes)
 
 
 def process_group_kwargs() -> dict[str, Any]:
-    if sys.platform == "win32":
+    if uses_windows_processes():
         return {"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)}
     return {"start_new_session": True}

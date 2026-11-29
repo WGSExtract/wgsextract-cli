@@ -474,7 +474,7 @@ def test_windows_cleanup_terminates_tree_before_launcher_exits(monkeypatch):
     proc.poll.side_effect = [None, 0]
     registry.register_process("gatk", proc)
     run = Mock(return_value=subprocess.CompletedProcess([], 0))
-    monkeypatch.setattr(process_registry.sys, "platform", "win32")
+    monkeypatch.setattr(process_registry, "uses_windows_processes", lambda: True)
     monkeypatch.setattr(process_registry.subprocess, "run", run)
     monkeypatch.setattr(process_registry.time, "sleep", lambda _: None)
 
@@ -497,7 +497,7 @@ def test_windows_cleanup_falls_back_when_taskkill_times_out(monkeypatch, caplog)
     proc = Mock(pid=1234)
     proc.poll.return_value = None
     registry.register_process("gatk", proc)
-    monkeypatch.setattr(process_registry.sys, "platform", "win32")
+    monkeypatch.setattr(process_registry, "uses_windows_processes", lambda: True)
     monkeypatch.setattr(
         process_registry.subprocess,
         "run",

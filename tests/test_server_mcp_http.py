@@ -200,10 +200,15 @@ def test_mcp_http_listens_on_loopback_only_and_cleans_up(work):
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signal delivery")
 @pytest.mark.parametrize("stop_signal", [signal.SIGINT, signal.SIGTERM])
+@pytest.mark.parametrize(
+    "during_mcp_setup", [False, True], ids=["announcement", "app-setup"]
+)
 def test_799_interrupting_discovery_announcement_exits_cleanly(
-    work: Path, stop_signal: int
+    work: Path, stop_signal: int, during_mcp_setup: bool
 ) -> None:
-    proc = interrupt_serve_announcement(work, stop_signal, "--mcp-transport", "http")
+    proc = interrupt_serve_announcement(
+        work, stop_signal, "--mcp-transport", "http", during_mcp_setup=during_mcp_setup
+    )
     assert json.loads(proc.stdout)["url"].startswith("http://127.0.0.1:")
     assert proc.returncode == 0
     assert not (state_directory() / "server" / "mcp.json").exists()

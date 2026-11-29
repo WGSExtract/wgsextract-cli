@@ -229,6 +229,7 @@ def _serve_mcp(manager: JobManager, guard: PathGuard, *, allow_jobs: bool) -> No
                 "w",
                 encoding=sys.stdout.encoding,
                 errors=sys.stdout.errors,
+                newline="\n",
             ) as stdout,
         ):
             McpServer(manager, guard, allow_jobs=allow_jobs, stdout=stdout).serve(stdin)
@@ -248,6 +249,7 @@ def _serve_mcp_http(
     allow_jobs: bool,
     ready_json: bool,
 ) -> None:
+    from wgsextract_cli.core import stop
     from wgsextract_cli.server.mcp_http import PATH, listen, serve
     from wgsextract_cli.server.mcp_server import McpTools
 
@@ -269,6 +271,7 @@ def _serve_mcp_http(
             f"Clients send it as 'Authorization: Bearer {token}'.",
             ready_json=ready_json,
         )
+        stop.checkpoint()
         serve(McpTools(manager, guard, allow_jobs=allow_jobs), token, sock)
     except (KeyboardInterrupt, SystemExit):
         logging.info("Stopping the MCP server.")
