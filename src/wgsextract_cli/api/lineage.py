@@ -131,7 +131,9 @@ class YHaplogroupParams(DownloadParams):
         0.95, doc="Minimum QC score of a reported haplogroup prediction."
     )
     ancient: bool = param(
-        False, help="Use ancient-DNA marker tables.", action="store_true"
+        False,
+        help="Use ancient-DNA marker tables for low-pass Y tree placement.",
+        action="store_true",
     )
     no_ref_inference: bool = param(
         False,
