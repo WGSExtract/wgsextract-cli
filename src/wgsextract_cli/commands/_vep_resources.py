@@ -92,7 +92,10 @@ def _expected_bsd_sum(checksums_path: str, filename: str) -> tuple[int, int] | N
         for line in f:
             parts = line.split()
             if len(parts) >= 3 and parts[-1] == filename:
-                return int(parts[0]), int(parts[1])
+                checksum, blocks = int(parts[0]), int(parts[1])
+                if not 0 <= checksum <= 0xFFFF or blocks < 0:
+                    raise ValueError("Invalid BSD checksum or block count.")
+                return checksum, blocks
     return None
 
 

@@ -191,6 +191,8 @@ def test_download_checksum_mismatch_deletes_tarball(tmp_path, ensembl):
         f"1 1 other_{_CACHE_FILE}\n".encode(),
         None,
         f"invalid 1 {_CACHE_FILE}\n".encode(),
+        f"65536 1 {_CACHE_FILE}\n".encode(),
+        f"12345 -1 {_CACHE_FILE}\n".encode(),
     ],
 )
 def test_1712_download_without_a_usable_checksum_preserves_existing_cache(
