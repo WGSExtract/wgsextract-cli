@@ -107,7 +107,7 @@ def served(monkeypatch):
     files: dict[str, bytes] = {}
     fetched: list[str] = []
 
-    def urlopen(request, timeout):
+    def urlopen(request, timeout, *, allow_cross_origin=True):
         fetched.append(request.full_url)
         if request.full_url not in files:
             raise urllib.error.URLError("404")
