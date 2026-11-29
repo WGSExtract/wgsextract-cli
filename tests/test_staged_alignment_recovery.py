@@ -23,10 +23,14 @@ from wgsextract_cli.core.staged_alignment import (
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 
 
-@pytest.mark.parametrize("replaced", [False, True])
+@pytest.mark.parametrize(
+    ("replaced", "hardlinks"),
+    [(False, True), (True, True), (False, False), (True, False)],
+)
 def test_issue1724_reclaims_abandoned_publish_files_without_touching_live_runs(
     tmp_path: Path,
     replaced: bool,
+    hardlinks: bool,
 ) -> None:
     output = tmp_path / "aligned.bam"
     output.write_bytes(b"previous alignment")
@@ -39,6 +43,7 @@ def test_issue1724_reclaims_abandoned_publish_files_without_touching_live_runs(
     script = """
 import os
 import sys
+from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import patch
 from wgsextract_cli.core.atomic_output import atomic_output
@@ -53,7 +58,8 @@ with staged_output_directory(target) as work:
                 replace(source, destination)
             os._exit(0)
         replace(source, destination)
-    with patch.object(os, "replace", interrupt):
+    link = nullcontext() if sys.argv[3] == "True" else patch.object(os, "link", side_effect=OSError)
+    with patch.object(os, "replace", interrupt), link:
         with atomic_output(target, staging_directory=work, preserve_permissions=True) as staged:
             partial = Path(staged)
             partial.write_bytes(b"partial output")
@@ -62,7 +68,7 @@ with staged_output_directory(target) as work:
             sys.stdin.buffer.read(1)
 """
     with subprocess.Popen(
-        [sys.executable, "-c", script, str(output), str(replaced)],
+        [sys.executable, "-c", script, str(output), str(replaced), str(hardlinks)],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         text=True,
