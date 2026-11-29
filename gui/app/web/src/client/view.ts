@@ -93,43 +93,58 @@ export function renderNavigation() {
     const primaryPages = pages.filter((page) => page.sidebarPlacement !== "bottom");
     const bottomPages = pages.filter((page) => page.sidebarPlacement === "bottom");
     const updateItem = renderUpdateNavigationItem();
-    return `
-    <div class="nav-primary">${renderNavigationGroups(primaryPages)}${manifest.id === "wgs-extract" ? `
+    const entries: NavigationEntry[] = primaryPages.map((page) => ({ group: String(page.sidebarGroup ?? ""), html: renderPageNavigationItem(page) }));
+    if (manifest.id === "wgs-extract") {
+        entries.splice(viewerNavigationIndex(manifest.pages, primaryPages), 0, {
+            group: viewerNavigationGroup(manifest.pages, entries),
+            html: `
       <button type="button" class="nav-item" data-genome-viewer-open><span class="nav-icon" aria-hidden="true">${renderIcon("genome-viewer", "🔍", "🔍")}</span><span>${escapeHTML(state.labels.viewerTitle ?? "")}</span></button>
-      <button type="button" class="nav-item" title="${escapeAttribute(state.labels.geneTitle ?? "")}" data-gene-page-open><span class="nav-icon" aria-hidden="true">${renderIcon("gene-page", "🧬", "🧬")}</span><span>${escapeHTML(state.labels.geneTitle ?? "")}</span></button>` : ""}</div>
+      <button type="button" class="nav-item" title="${escapeAttribute(state.labels.geneTitle ?? "")}" data-gene-page-open><span class="nav-icon" aria-hidden="true">${renderIcon("gene-page", "🧬", "🧬")}</span><span>${escapeHTML(state.labels.geneTitle ?? "")}</span></button>`,
+        });
+    }
+    return `
+    <div class="nav-primary">${renderNavigationEntries(entries)}</div>
     ${bottomPages.length || updateItem ? `<div class="nav-bottom">${updateItem}${renderNavigationGroups(bottomPages, false)}</div>` : ""}
   `;
 }
-type NavigationGroup = { name: string; pages: BundlePage[] };
-export function renderNavigationGroups(pages: BundlePage[], showGroupTitles = true) {
-    const groups: NavigationGroup[] = [];
-    for (const page of pages) {
-        const groupName = String(page.sidebarGroup ?? "");
-        const group = groups.find((candidate) => candidate.name === groupName);
-        if (group) {
-            group.pages.push(page);
-        }
-        else {
-            groups.push({ name: groupName, pages: [page] });
-        }
+type NavigationEntry = { group: string; html: string };
+/**
+ * The built-in Genome Viewer and Gene Page entries go right before the page marked `"viewerNavigationBefore": true`, in its
+ * sidebar group, even while that page is hidden (Gene Region BED in Basic), so the group keeps its heading; otherwise last.
+ */
+function viewerNavigationIndex(allPages: BundlePage[], shownPages: BundlePage[]) {
+    const anchor = allPages.findIndex((page) => page.viewerNavigationBefore === true);
+    if (anchor < 0) {
+        return shownPages.length;
     }
-    return groups
-        .map((group) => `
-      ${showGroupTitles && group.name ? `<h2>${escapeHTML(group.name)}</h2>` : ""}
-      ${group.pages
-        .map((page) => `
+    return shownPages.filter((page) => allPages.indexOf(page) < anchor).length;
+}
+function viewerNavigationGroup(allPages: BundlePage[], entries: NavigationEntry[]) {
+    const anchor = allPages.find((page) => page.viewerNavigationBefore === true);
+    return anchor ? String(anchor.sidebarGroup ?? "") : entries.at(-1)?.group ?? "";
+}
+function renderPageNavigationItem(page: BundlePage) {
+    return `
           <button class="nav-item ${page.id === state.activePageID ? "active" : ""}" data-page-id="${escapeAttribute(page.id)}">
             <span class="nav-icon" aria-hidden="true">${renderIcon(page.iconName, page.textIcon, "◦")}</span>
             <span>${escapeHTML(page.title)}</span>
-          </button>`)
-        .join("")}`)
+          </button>`;
+}
+/** Consecutive entries of one sidebar group share a heading. */
+function renderNavigationEntries(entries: NavigationEntry[], showGroupTitles = true) {
+    return entries
+        .map((entry, index) => `${showGroupTitles && entry.group && entry.group !== entries[index - 1]?.group ? `
+      <h2>${escapeHTML(entry.group)}</h2>` : ""}${entry.html}`)
         .join("");
+}
+export function renderNavigationGroups(pages: BundlePage[], showGroupTitles = true) {
+    return renderNavigationEntries(pages.map((page) => ({ group: String(page.sidebarGroup ?? ""), html: renderPageNavigationItem(page) })), showGroupTitles);
 }
 export function renderPage(page: BundlePage) {
     return `
     <article>
       <header class="page-header">
-        <h2>${renderIconTitle(page.title, page.iconName, page.textIcon, "📄")}</h2>
+        <h2>${renderIconTitle(String(page.headerTitle ?? page.title), page.iconName, page.textIcon, "📄")}</h2>
         <p>${escapeHTML(page.summary)}</p>
       </header>
       ${page.id === "settings" ? `${renderSetupStatusSection()}${renderStandardOptionsAccessory()}` : ""}

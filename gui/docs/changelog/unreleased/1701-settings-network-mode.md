@@ -9,6 +9,20 @@
 
 ## Changed
 
+- The sidebar is reorganized by what a page does with each kind of file.
+  **Analyze** has **FASTQ**, **BAM/CRAM**, **VCF** and a new **RAW** page;
+  **Extract** has **FASTQ**, **BAM/CRAM**, **VCF** and **RAW**; **Explore**
+  has **Genome viewer**, **Gene page**, a new **Gene Region BED** page and
+  **Workflows**. The **Microarray**, **Ancestry** and **Annotate** pages are
+  split among them: haplogroups, genotyping and Y-STRs go to Analyze:
+  BAM/CRAM, microarray generation to Extract: BAM/CRAM, chip identification
+  (now in Basic) to Analyze: RAW, and trio and VEP analysis to Analyze: VCF.
+  Each page's heading names its group, such as **Analyze: BAM/CRAM**.
+- Coverage buttons have their own **Breadth of Coverage** section, and **Info
+  Commands** is now **Information**, where **Identify Reference** also lives.
+  **Unalign to FASTQ** is now **To FASTQ** under **More BAM Tools**.
+  **Repair FTDNA VCF** (now in Basic) and **Variant Table** form a new **VCF
+  Management** section, and **Phase VCF** has its own BAM/CRAM input.
 - **Standard UI Options** can be collapsed and starts collapsed. **Users
   Workspace Settings** is now available in Basic mode too, collapsed by default.
 - The app version under its name turns red when it is out of date. A

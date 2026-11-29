@@ -97,7 +97,7 @@
     {
       "id": "reference-dropdown-fastq",
       "kind": "dataSource",
-      "pageID": "extract",
+      "pageID": "extract-fastq",
       "sectionID": "fastq-align",
       "controlID": "ref_fasta",
       "minimumOptions": 1,
@@ -187,7 +187,7 @@
       "id": "coverage-sample",
       "kind": "action",
       "pageID": "info-bam",
-      "sectionID": "info-commands",
+      "sectionID": "coverage",
       "actionID": "coverage-sample",
       "timeoutSeconds": 600
     },
@@ -195,14 +195,14 @@
       "id": "calculate-coverage",
       "kind": "action",
       "pageID": "info-bam",
-      "sectionID": "info-commands",
+      "sectionID": "coverage",
       "actionID": "calculate-coverage",
       "timeoutSeconds": 900
     },
     {
       "id": "bam-to-cram",
       "kind": "action",
-      "pageID": "info-bam",
+      "pageID": "extract",
       "sectionID": "bam-commands",
       "actionID": "bam-to-cram",
       "inputs": {
@@ -216,7 +216,7 @@
     {
       "id": "cram-to-bam",
       "kind": "action",
-      "pageID": "info-bam",
+      "pageID": "extract",
       "sectionID": "bam-commands",
       "actionID": "cram-to-bam",
       "inputs": {
@@ -230,7 +230,7 @@
     {
       "id": "bam-unsort",
       "kind": "action",
-      "pageID": "info-bam",
+      "pageID": "extract",
       "sectionID": "bam-commands",
       "actionID": "bam-unsort",
       "timeoutSeconds": 600
@@ -238,7 +238,7 @@
     {
       "id": "bam-sort",
       "kind": "action",
-      "pageID": "info-bam",
+      "pageID": "extract",
       "sectionID": "bam-commands",
       "actionID": "bam-sort",
       "inputs": {
@@ -252,7 +252,7 @@
     {
       "id": "bam-index",
       "kind": "action",
-      "pageID": "info-bam",
+      "pageID": "extract",
       "sectionID": "bam-commands",
       "actionID": "bam-index",
       "inputs": {
@@ -265,8 +265,8 @@
     {
       "id": "bam-unalign",
       "kind": "action",
-      "pageID": "info-bam",
-      "sectionID": "bam-commands",
+      "pageID": "extract",
+      "sectionID": "bam-tools",
       "actionID": "bam-unalign",
       "timeoutSeconds": 900
     },
@@ -281,7 +281,7 @@
     {
       "id": "align-fastq-from-info-page",
       "kind": "action",
-      "pageID": "extract",
+      "pageID": "extract-fastq",
       "sectionID": "fastq-align",
       "actionID": "align",
       "timeoutSeconds": 1800
@@ -289,7 +289,7 @@
     {
       "id": "align-fastq-page",
       "kind": "action",
-      "pageID": "extract",
+      "pageID": "extract-fastq",
       "sectionID": "fastq-align",
       "actionID": "align",
       "timeoutSeconds": 1800
@@ -398,7 +398,7 @@
     {
       "id": "microarray-from-vcf",
       "kind": "action",
-      "pageID": "microarray",
+      "pageID": "extract",
       "sectionID": "microarray-formats",
       "actionID": "microarray-generate",
       "inputs": {
@@ -497,7 +497,7 @@
     {
       "id": "vcf-trio",
       "kind": "action",
-      "pageID": "annotate",
+      "pageID": "vcf",
       "sectionID": "trio-analysis",
       "actionID": "vcf-trio",
       "timeoutSeconds": 600
@@ -505,7 +505,7 @@
     {
       "id": "haplogrep-from-vcf",
       "kind": "action",
-      "pageID": "ancestry",
+      "pageID": "info-bam",
       "sectionID": "haplogroup-analysis",
       "actionID": "run-haplogrep",
       "inputs": {
@@ -518,7 +518,7 @@
     {
       "id": "bam-unindex",
       "kind": "action",
-      "pageID": "info-bam",
+      "pageID": "extract",
       "sectionID": "bam-commands",
       "actionID": "bam-unindex",
       "inputs": {

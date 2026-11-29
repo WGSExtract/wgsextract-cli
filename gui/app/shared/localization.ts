@@ -335,7 +335,7 @@ export function localizeManifest(rawManifest: BundleManifest, table: StringMap =
 }
 function localizePage(page: BundlePage, table: StringMap): BundlePage {
     return {
-        ...localizeFields(page, table, ["title", "summary", "sidebarGroup"]),
+        ...localizeFields(page, table, ["title", "summary", "headerTitle", "sidebarGroup"]),
         sections: (page.sections ?? []).map((section) => localizeSection(section, table)),
     };
 }

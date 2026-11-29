@@ -23,6 +23,20 @@
       "default": "primary",
       "description": "Optional sidebar placement. Use bottom for pages that should be pinned below the primary navigation."
     },
+    "headerTitle": {
+      "type": "string",
+      "description": "Optional page heading or localization key, when the heading should say more than the sidebar title (for example \"Analyze: FASTQ\" for a FASTQ page under the Analyze group)."
+    },
+    "showWhenEmpty": {
+      "type": "boolean",
+      "default": false,
+      "description": "Keep the page in the sidebar in Basic mode even when all of its sections are Advanced-only."
+    },
+    "viewerNavigationBefore": {
+      "type": "boolean",
+      "default": false,
+      "description": "WGS Extract only: place the built-in Genome Viewer and Gene Page sidebar entries right before this page, in its sidebar group, even while the page itself is hidden."
+    },
     "sections": {
       "type": "array",
       "items": { "$ref": "#/$defs/section" },

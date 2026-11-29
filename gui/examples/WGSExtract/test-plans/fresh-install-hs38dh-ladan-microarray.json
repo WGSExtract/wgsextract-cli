@@ -41,7 +41,7 @@
     {
       "id": "microarray-ladan-cram",
       "kind": "action",
-      "pageID": "microarray",
+      "pageID": "extract",
       "sectionID": "microarray-formats",
       "actionID": "microarray-generate",
       "timeoutSeconds": 7200

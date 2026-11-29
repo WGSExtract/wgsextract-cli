@@ -15,9 +15,10 @@ export function isShownInUIMode(item: object | null | undefined, mode: UIMode): 
     return mode === "advanced" || (item as { advancedOnly?: unknown } | null | undefined)?.advancedOnly !== true;
 }
 
-/** Pages Basic shows: not marked advancedOnly, and with something left to show. */
+/** Pages Basic shows: not marked advancedOnly, and with something left to show unless marked `"showWhenEmpty": true`. */
 export function visiblePages(manifest: BundleManifest, mode: UIMode): BundlePage[] {
-    return manifest.pages.filter((page) => isShownInUIMode(page, mode) && (!(page.sections ?? []).length || visibleSections(page, mode).length > 0));
+    return manifest.pages.filter((page) => isShownInUIMode(page, mode)
+        && (page.showWhenEmpty === true || !(page.sections ?? []).length || visibleSections(page, mode).length > 0));
 }
 
 /** Sections Basic shows: not marked advancedOnly, and not left empty by hiding all their controls and actions. */

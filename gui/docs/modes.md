@@ -4,6 +4,23 @@ The **Basic / Advanced** switch sits at the top of the left sidebar. It controls
 how much of the desktop interface is shown without changing the underlying WGS
 Extract CLI engine.
 
+## Sidebar pages
+
+The sidebar groups the WGS Extract pages by what they do with each kind of file:
+
+- **Analyze:** **FASTQ**, **BAM/CRAM**, **VCF** and **RAW** pages analyze and
+  report on a file: quality reports, file information, breadth of coverage,
+  haplogroups, annotation, and identifying a microarray RAW file's chip.
+- **Extract:** **FASTQ**, **BAM/CRAM**, **VCF** and **RAW** pages extract or
+  transform a file into another: aligning FASTQs, managing, subsetting and
+  realigning BAM/CRAMs, calling variants, generating microarray RAW files,
+  repairing VCFs, variant tables and consensus genomes.
+- **Explore:** **Genome viewer** and **Gene page**, then, in Advanced mode,
+  **Gene Region BED** and **Workflows**.
+
+Each page's heading names its group, for example **Analyze: BAM/CRAM**. The
+**Extract: RAW** page holds only Advanced-mode tools for now.
+
 ## Basic mode (default)
 
 New installs start in **Basic** mode. Basic mode is designed for everyday

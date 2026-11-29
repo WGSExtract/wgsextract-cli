@@ -64,7 +64,7 @@
     {
       "id": "ref_dropdown_fastq",
       "kind": "dataSource",
-      "pageID": "extract",
+      "pageID": "extract-fastq",
       "sectionID": "fastq-align",
       "controlID": "ref_fasta",
       "inputs": {
@@ -168,7 +168,7 @@
     {
       "id": "mt_haplo",
       "kind": "action",
-      "pageID": "ancestry",
+      "pageID": "info-bam",
       "sectionID": "haplogroup-analysis",
       "actionID": "run-haplogrep",
       "timeoutSeconds": 3600,
@@ -214,7 +214,7 @@
     {
       "id": "microarray",
       "kind": "action",
-      "pageID": "microarray",
+      "pageID": "extract",
       "sectionID": "microarray-formats",
       "actionID": "microarray-generate",
       "timeoutSeconds": 3600,
@@ -227,7 +227,7 @@
     {
       "id": "align",
       "kind": "action",
-      "pageID": "extract",
+      "pageID": "extract-fastq",
       "sectionID": "fastq-align",
       "actionID": "align",
       "timeoutSeconds": 3600,
