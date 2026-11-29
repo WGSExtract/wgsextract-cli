@@ -60,6 +60,10 @@ async function initializeTauriUpdaterWhenReady() {
         applyProgressEvent(payload);
         scheduleRender();
     });
+    void tauri.event.listen<UpdateMenuCheckEvent>("gfc-update-menu-check", ({ payload }) => {
+        applyMenuCheckResult(payload);
+        scheduleRender();
+    });
     window.addEventListener("wgsextract-gui-check-for-updates", () => {
         void fetchNetworkSettings().then((settings) => {
             if (networkAllowed(settings, "external")) return tauri.core.invoke("gfc_update_check_from_menu");
@@ -100,6 +104,21 @@ export function dismissUpdatePopover() {
     scheduleRender();
 }
 
+type UpdateMenuCheckEvent = { currentVersion?: string; availableVersion?: string };
+
+/**
+ * File > Check for Updates runs in the native app and shows its own dialogs. Its result still sets the version the
+ * sidebar compares against, so declining a found update leaves the version red, and finding none clears a stale one.
+ * An update this window is already handling keeps its state.
+ */
+export function applyMenuCheckResult(payload: UpdateMenuCheckEvent) {
+    if (payload.currentVersion) state.update.currentVersion = payload.currentVersion;
+    if (updateInProgressOrCached() || state.update.status === "available") return;
+    state.update.checked = true;
+    state.update.availableVersion = payload.availableVersion ?? "";
+    state.update.status = payload.availableVersion ? state.update.status : "none";
+}
+
 type UpdateCheckOptions = {
     activity?: "startup-update";
     revealOnAvailable?: boolean;
@@ -107,6 +126,14 @@ type UpdateCheckOptions = {
     /** A startup check nobody asked for: when it fails (offline, say), leave no error button behind. */
     quietOnError?: boolean;
 };
+
+/**
+ * An update is being downloaded or installed, or its downloaded bytes are kept for a retry. A new check would close
+ * those resources and download again, so Rerun Setup leaves the update as it is.
+ */
+export function updateInProgressOrCached(): boolean {
+    return state.update.bytesRid != null || ["downloading", "downloaded", "installing"].includes(state.update.status);
+}
 
 export async function checkForUpdates(options: UpdateCheckOptions = {}) {
     if (checkPromise) {

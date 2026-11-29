@@ -1,11 +1,27 @@
 use std::{thread, time::Duration};
 
+use tauri::Emitter;
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_updater::UpdaterExt;
 
 use crate::update_e2e_overlay;
 
 use super::{env_flag, update_before_exit_hook, write_update_status, AUTO_ACCEPT_UPDATE_ENV};
+
+/// Tells the web UI what File > Check for Updates found, so the app version turns red (or back) without a second check.
+fn emit_menu_check_result<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    current_version: &str,
+    available_version: &str,
+) {
+    let payload = serde_json::json!({
+        "currentVersion": current_version,
+        "availableVersion": available_version,
+    });
+    if let Err(error) = app.emit("gfc-update-menu-check", payload) {
+        eprintln!("Could not report the update check result: {error}");
+    }
+}
 
 #[tauri::command]
 pub(crate) fn gfc_update_check_from_menu<R: tauri::Runtime>(app: tauri::AppHandle<R>) {
@@ -50,6 +66,7 @@ pub(crate) fn gfc_update_check_from_menu<R: tauri::Runtime>(app: tauri::AppHandl
 
         let Some(update) = update else {
             write_update_status("none");
+            emit_menu_check_result(&app, &current_version, "");
             update_e2e_overlay::update(
                 &app,
                 "No update available",
@@ -65,6 +82,7 @@ pub(crate) fn gfc_update_check_from_menu<R: tauri::Runtime>(app: tauri::AppHandl
         };
 
         write_update_status(&format!("available:{}", update.version));
+        emit_menu_check_result(&app, &current_version, &update.version);
         update_e2e_overlay::update(
             &app,
             "Update available",

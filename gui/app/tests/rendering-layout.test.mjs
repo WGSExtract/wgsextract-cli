@@ -374,6 +374,21 @@ test("library table headings sort ascending, then descending, and Default Sort r
   assert.match(resetButton(), /disabled/);
 });
 
+test("Size sorting reads Reference Data's estimated, annotated and range sizes", async () => {
+  // Review of #1701: Reference Data shows sizes such as "~40 KB", "~25 MB (built)", "~85 GB / build" and "~12–20 GB".
+  const { sizeInBytes, sortedRows } = await import("../dist/web/src/client/view/library-sort.js");
+  assert.equal(sizeInBytes("~40 KB"), 40e3);
+  assert.equal(sizeInBytes("~25 MB (built)"), 25e6);
+  assert.equal(sizeInBytes("~85 GB / build"), 85e9);
+  assert.equal(sizeInBytes("~12–20 GB"), 12e9, "a range sorts by its low end");
+  assert.equal(sizeInBytes("1.4 GB"), 1.4e9);
+  assert.equal(sizeInBytes("v2.1.1"), undefined);
+  const sizes = ["~1.5 GB", "~40 KB", "~12–20 GB", "~25 MB (built)", "1.4 GB", "~85 GB / build", "~2 MB", "~10 GB (v2.1.1)"];
+  const rows = sizes.map((size, index) => ({ id: String(index), title: String(index), values: { size } }));
+  const sorted = sortedRows(rows, [{ id: "size", title: "Size" }], { column: "size", descending: false }).map((row) => row.values.size);
+  assert.deepEqual(sorted, ["~40 KB", "~2 MB", "~25 MB (built)", "1.4 GB", "~1.5 GB", "~10 GB (v2.1.1)", "~12–20 GB", "~85 GB / build"]);
+});
+
 test("re-rendering keeps a scrolled table where it was", async () => {
   // Review of #704: every render rebuilt the Reference Genomes table and scrolled it back to the top.
   const { captureKeyedScrollStates, restoreKeyedScrollStates } = await import("../dist/web/src/client/scroll-state.js");

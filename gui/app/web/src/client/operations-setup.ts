@@ -9,7 +9,7 @@ import { persistBundleState } from "./operations-state.js";
 import { resolveSetupPreflight } from "./operations-setup-preflight.js";
 import { effectiveNetworkMode, networkAllowed } from "../../../shared/network-settings.js";
 import { fetchNetworkSettings } from "./network-consent.js";
-import { checkForUpdates } from "./tauri-updater.js";
+import { checkForUpdates, updateInProgressOrCached } from "./tauri-updater.js";
 import type { SetupRun, SetupStepResult, TerminalEntry } from "../../../shared/types.js";
 
 let setupElapsedTimer: ReturnType<typeof setInterval> | null = null;
@@ -25,7 +25,8 @@ export async function runSetup(automatic = false) {
     const allowLargeDownload = mode === "low" && window.confirm(state.labels.networkConfirmSetup ?? "");
     if (mode === "low" && !allowLargeDownload) return;
     // Rerunning setup also checks whether the app itself has an update, when allowed; at startup the launch check does.
-    if (!automatic && settings.allowUpdateChecks) void checkForUpdates({ revealOnAvailable: true });
+    // An update already downloading, installing or downloaded keeps its result, so its bytes are not fetched again.
+    if (!automatic && settings.allowUpdateChecks && !updateInProgressOrCached()) void checkForUpdates({ revealOnAvailable: true });
     const preflight = await resolveSetupPreflight();
     if (runningSetup) return;
     if (preflight?.severity === "warning") {

@@ -13,9 +13,12 @@ function cellText(row: RowSpec, column: RowColumnSpec): string {
     return String(row.values?.[column.id] ?? "");
 }
 
-/** Sizes such as "3.1 GB" compare by bytes; other text compares naturally, so "v10" follows "v9". */
-function sizeInBytes(text: string): number | undefined {
-    const match = /^([\d.]+)\s*([kmgt]i?b|b)$/i.exec(text.trim());
+/**
+ * Sizes compare by bytes; other text compares naturally, so "v10" follows "v9". A size may be an estimate ("~40 KB"),
+ * carry a note ("~25 MB (built)", "~85 GB / build"), or be a range, which sorts by its low end ("~12–20 GB" as 12 GB).
+ */
+export function sizeInBytes(text: string): number | undefined {
+    const match = /^[~≈]?\s*(\d+(?:\.\d+)?)(?:\s*[–-]\s*\d+(?:\.\d+)?)?\s*([kmgt]i?b|b)\b/i.exec(text.trim());
     const unit = match ? sizeUnits[match[2]?.toLowerCase() ?? ""] : undefined;
     return match && unit ? Number(match[1]) * unit : undefined;
 }

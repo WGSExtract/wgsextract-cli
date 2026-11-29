@@ -14,7 +14,7 @@ globalThis.window = Object.assign(new EventTarget(), {
 });
 
 const { createInitialState, state } = await import("../dist/web/src/client/state.js");
-const { checkForUpdates, downloadUpdate, initializeTauriUpdater, installUpdate } = await import("../dist/web/src/client/tauri-updater.js");
+const { applyMenuCheckResult, checkForUpdates, downloadUpdate, initializeTauriUpdater, installUpdate, updateInProgressOrCached } = await import("../dist/web/src/client/tauri-updater.js");
 globalThis.fetch = async () => Response.json(state.networkSettings);
 
 function resetState() {
@@ -172,8 +172,8 @@ test("#1052 Network mode Off keeps startup offline while subscribing to local up
     },
     event: {
       listen: async (event, handler) => {
-        assert.equal(event, "gfc-update-progress");
-        progressHandler = handler;
+        assert.ok(["gfc-update-progress", "gfc-update-menu-check"].includes(event), event);
+        if (event === "gfc-update-progress") progressHandler = handler;
         return () => {};
       },
     },
@@ -338,4 +338,35 @@ test("switching Network mode to Off before the delayed startup check fires cance
     globalThis.window.setTimeout = originalSetTimeout;
   }
   assert.equal(invoked, false);
+});
+
+test("an update being downloaded, installed or kept for a retry counts as in progress, so Rerun Setup leaves it alone", () => {
+  // Review of #1701: a fresh check closed the cached update bytes and forced another download.
+  resetState();
+  assert.equal(updateInProgressOrCached(), false);
+  for (const status of ["downloading", "downloaded", "installing"]) {
+    state.update.status = status;
+    assert.equal(updateInProgressOrCached(), true, status);
+  }
+  state.update.status = "error";
+  state.update.bytesRid = 7;
+  assert.equal(updateInProgressOrCached(), true, "a failed install keeps its bytes for a retry");
+});
+
+test("File > Check for Updates reports what it found, so the version warning follows it", async () => {
+  // Review of #1701: with automatic checks off, a release found from the menu and declined left the version uncolored.
+  const { isAppVersionOutOfDate } = await import("../dist/web/src/client/view/app-version.js");
+  resetState();
+  applyMenuCheckResult({ currentVersion: "1.0.0", availableVersion: "1.1.0" });
+  assert.equal(state.update.availableVersion, "1.1.0");
+  assert.equal(isAppVersionOutOfDate(), true);
+  applyMenuCheckResult({ currentVersion: "1.0.0", availableVersion: "" });
+  assert.equal(state.update.availableVersion, "");
+  assert.equal(state.update.status, "none");
+  assert.equal(isAppVersionOutOfDate(), false);
+
+  state.update.status = "downloaded";
+  state.update.availableVersion = "1.1.0";
+  applyMenuCheckResult({ currentVersion: "1.0.0", availableVersion: "" });
+  assert.equal(state.update.availableVersion, "1.1.0", "an update this window is handling keeps its state");
 });

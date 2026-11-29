@@ -27,7 +27,10 @@
   Workspace Settings** is now available in Basic mode too, collapsed by default.
 - The app version under its name turns red when it is out of date. A
   development run shows the latest release's version followed by **Dev**, and
-  always counts as out of date.
+  always counts as out of date. A release found with **File > Check for
+  Updates** also turns it red, even when you choose **Not Now**. **Rerun
+  Setup** leaves an update that is downloading, installing or already
+  downloaded as it is.
 - **Network mode** moved to the bottom of **Setup**, with its explanation in
   a tooltip. **Off** is now the single switch for all network activity,
   including the update checks at startup and during setup, and the top-left
