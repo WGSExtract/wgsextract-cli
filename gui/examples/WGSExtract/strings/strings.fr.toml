@@ -1,7 +1,7 @@
 "language.aiTranslated" = "true"  # i18n-source-hash:7cb6efb9
 "bundle.displayName" = "WGS Extract"  # i18n-ignore i18n-source-hash:15294d8a
 "bundle.summary" = "Bundle GUI pour les workflows wgsextract-cli : inspection BAM/CRAM, extraction, génération de microarray, ascendance, analyse VCF, QC FASTQ, FASTQ animal et gestion des données de référence."  # i18n-source-hash:c16c66de
-"sidebar.groups.analyze" = "Analyser"  # i18n-source-hash:0e524de0
+"sidebar.groups.analyze" = "Analyse & rapports"  # i18n-source-hash:69aaefca
 "setup.xcode-command-line-tools.label" = "Vérifier ou installer les outils de ligne de commande Xcode"  # i18n-source-hash:34f22c43
 "setup.pixi.label" = "Vérifier si Pixi est préinstallé"  # i18n-source-hash:859a1264
 "setup.install-wgsextract.label" = "Installer ou mettre à jour WGS Extract CLI"  # i18n-source-hash:1ed47d25
@@ -1294,6 +1294,6 @@
 "pages.extract-raw.header" = "Extraire : RAW"  # i18n-source-hash:12d3e465
 "pages.gene-bed.title" = "BED de régions géniques"  # i18n-source-hash:92f36621
 "pages.gene-bed.summary" = "Écrire un fichier BED de régions géniques, à partir d’une liste de gènes ou d’un panel prédéfini, pour une couverture, une extraction ou un appel de variants ciblés."  # i18n-source-hash:7bb87b8c
-"sidebar.groups.extract" = "Extraire"  # i18n-source-hash:6d84ceaf
+"sidebar.groups.extract" = "Extraire & transformer"  # i18n-source-hash:6201136f
 "sidebar.groups.explore" = "Explorer"  # i18n-source-hash:b965ae66
 "sections.vcf.vcf-inputs.title" = "Entrées"  # i18n-source-hash:bbcf64a3
