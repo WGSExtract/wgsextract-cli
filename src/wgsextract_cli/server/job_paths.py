@@ -74,6 +74,28 @@ def output_folder(
     return folder_key(folder) if folder else ""
 
 
+def require_output_folder(
+    op: Operation, params: Mapping[str, Any], default_outdir: str | None
+) -> None:
+    names = {f.name for f in op.fields()}
+    # With no input to save beside, outputs would go to the working folder.
+    if op.params.SAVES_IN_WORKING_FOLDER:
+        in_working_folder = not (params.get("outdir") or default_outdir)
+    else:
+        in_working_folder = (
+            not names & set(INPUT_NAMES)
+            and not op.params.WRITES_BESIDE
+            and not output_folder(op, params, default_outdir)
+        )
+    if op.kind != "query" and "outdir" in names and in_working_folder:
+        raise RequestError(
+            400,
+            "usage",
+            "'outdir' is required: with no configured output folder, this "
+            "job would save into the server's working folder.",
+        )
+
+
 def write_folders(
     op: Operation, params: Mapping[str, Any], default_outdir: str | None
 ) -> frozenset[str]:

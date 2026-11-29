@@ -28,6 +28,7 @@ from tests.server_helpers import work as work
 from tests.smoke_utils import ensure_fake_data as ensure_fake_data
 from tests.smoke_utils import get_cli_command
 from wgsextract_cli.core.last_run import state_directory
+from wgsextract_cli.core.workspace_activity import desktop_data_dir
 from wgsextract_cli.server.jobs import JobManager, write_private_json
 
 
@@ -49,6 +50,7 @@ def _wait_for(predicate: Any, tmp_path: Path, timeout: float = 120) -> None:
 def test_cancel_stops_running_jobs_and_drops_queued_ones(
     tmp_path, client, work, fake_data, slow_coverage
 ):
+    desktop_data_dir().mkdir(parents=True, exist_ok=True)
     bam, ref = fake_data
     params = {"input": str(bam), "ref": str(ref), "outdir": str(work)}
     _, running = client.request("POST", "/ops/info/calculate-coverage", params)

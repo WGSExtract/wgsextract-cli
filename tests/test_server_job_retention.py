@@ -144,14 +144,26 @@ def test_1735_shutdown_bounds_blocked_record_publication(
     blocked_id = "a4a89cb1-6ba0-4bbb-8cb7-c3501c1aed56"
     prior_record = directory / f"{prior_id}.json"
     blocked_record = directory / f"{blocked_id}.json"
-    prior_saved, entered, release = Event(), Event(), Event()
+    prior_saved, entered, release, opened = Event(), Event(), Event(), Event()
     replace = os.replace
+    read_text = Path.read_text
+
+    def watch_read(path: Path, *args: Any, **kwargs: Any) -> str:
+        if path == blocked_record and entered.is_set() and not release.is_set():
+            opened.set()
+        return read_text(path, *args, **kwargs)
 
     def blocked_replace(source: Path, dest: Path, *args: Any, **kwargs: Any) -> None:
         if dest == blocked_record:
             if json.loads(Path(source).read_text())["status"] == blocked_status:
+                # Expose the queued file before submission returns to exercise
+                # polling against Windows' no-replace-while-open rule.
+                if blocked_status == "queued":
+                    replace(source, dest, *args, **kwargs)
                 entered.set()
                 assert release.wait(15)
+                if blocked_status == "queued":
+                    return
         replace(source, dest, *args, **kwargs)
         if (
             dest == prior_record
@@ -160,6 +172,7 @@ def test_1735_shutdown_bounds_blocked_record_publication(
             prior_saved.set()
 
     monkeypatch.setattr(os, "replace", blocked_replace)
+    monkeypatch.setattr(Path, "read_text", watch_read)
     monkeypatch.setattr(jobs, "CANCEL_GRACE_SECONDS", 0.1)
     monkeypatch.setattr(jobs, "SHUTDOWN_FLUSH_SECONDS", 0.1)
     manager = JobManager(
@@ -204,6 +217,10 @@ def test_1735_shutdown_bounds_blocked_record_publication(
             assert "shutdown timed out" in caplog.text
             assert prior_record.read_bytes() == durable
             if holder is not None:
+                assert threads.submit(manager.get, blocked_id).result(timeout=3) is None
+                if sys.platform == "win32":
+                    assert manager.get(blocked_id.upper()) is None
+                assert not opened.is_set()
                 # Cancellation must reach a running worker even while another
                 # request is blocked publishing its initial queued record.
                 stopped = threads.submit(manager.wait, holder.id, 3).result(timeout=4)

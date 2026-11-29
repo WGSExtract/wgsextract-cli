@@ -218,7 +218,7 @@ main()
                 assert time.monotonic() < deadline, "MCP job did not reach storage"
                 time.sleep(0.02)
             served.proc.send_signal(signal.SIGTERM)
-            assert served.proc.wait(timeout=12) == 0
+            assert served.proc.wait(timeout=3) == 0
             assert served.proc.stderr is not None
             assert "shutdown timed out" in served.proc.stderr.read()
             with contextlib.suppress(OSError):

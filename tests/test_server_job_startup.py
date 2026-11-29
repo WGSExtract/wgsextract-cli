@@ -9,6 +9,8 @@ import subprocess
 import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Any
 
 import psutil
 import pytest
@@ -358,6 +360,57 @@ def test_1710_failed_launcher_thread_frees_the_job_slot(tmp_path, monkeypatch):
         assert done is not None and done.status == "succeeded"
     finally:
         manager.shutdown()
+
+
+def test_1735_blocked_workspace_release_does_not_prevent_worker_shutdown(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    worker_processes: list[subprocess.Popen[str]],
+) -> None:
+    activity = desktop_data_dir() / "workspace-activity"
+    activity.mkdir(parents=True)
+    entered, release = threading.Event(), threading.Event()
+    unlink = Path.unlink
+
+    def blocked_unlink(path: Path, *args: Any, **kwargs: Any) -> None:
+        if (
+            path.parent == activity
+            and path.name.startswith("use-")
+            and not entered.is_set()
+        ):
+            entered.set()
+            assert release.wait(10)
+        unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", blocked_unlink)
+    monkeypatch.setattr(jobs, "CANCEL_GRACE_SECONDS", 0.1)
+    monkeypatch.setattr(jobs, "SHUTDOWN_FLUSH_SECONDS", 0.1)
+    manager = JobManager(
+        tmp_path / "jobs",
+        config_path=None,
+        max_jobs=2,
+        worker_command=[
+            sys.executable,
+            "-c",
+            _STARTUP_WORKER,
+            str(tmp_path / "closed"),
+        ],
+    )
+    op = find("qc/fake-data")
+    with ThreadPoolExecutor(max_workers=1) as threads:
+        try:
+            holder = manager.submit(op, _outdir(tmp_path, "hold"))
+            events, _ = manager.events(holder.id, 2, 10)
+            assert events and events[0]["stage"] == "ready"
+            finished = manager.submit(op, _outdir(tmp_path, "finish"))
+            assert entered.wait(10)
+            threads.submit(manager.shutdown).result(timeout=3)
+            worker_processes[0].wait(timeout=3)
+        finally:
+            release.set()
+            manager.shutdown()
+    saved = manager.wait(finished.id, 10)
+    assert saved is not None and saved.status == "succeeded"
 
 
 def test_1710_log_enospc_reaps_worker_and_unblocks_same_folder(

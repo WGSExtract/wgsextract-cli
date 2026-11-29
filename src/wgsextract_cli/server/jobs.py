@@ -21,7 +21,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections import deque
+from collections import Counter, deque
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -33,7 +33,7 @@ from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.workspace_activity import WorkspaceLease, hold_workspace
 
 from .job_history import JobHistory
-from .job_paths import INPUT_NAMES, output_folder, write_folders
+from .job_paths import require_output_folder, write_folders
 from .job_record import FINISHED, Job, JobSnapshot, read_record, save_record
 from .job_record import job_timestamp as _now
 from .job_record import write_private_json as write_private_json
@@ -43,9 +43,9 @@ from .operations import (
     expand_paths,
     params_from_json,
 )
-from .shutdown import ServerShutdown
+from .shutdown import ServerShutdown, WorkspaceCleanup
 from .transport import JobError, JobEvent, JobProgress, JobSummary, Status
-from .worker_process import discard_worker, kill_worker, release_worker, spawn_worker
+from .worker_process import discard_worker, release_worker, spawn_worker, stop_worker
 
 MAX_FINISHED_JOBS = 128
 
@@ -105,6 +105,7 @@ class JobManager:
         self._lock = threading.Condition()
         self._jobs: dict[str, Job] = {}
         self._submitting: set[str] = set()
+        self._record_readers: Counter[str] = Counter()
         self._finished: deque[str] = deque()
         self._queue: list[str] = []
         self._active: dict[str, _Worker | None] = {}
@@ -112,6 +113,7 @@ class JobManager:
         # Folders each queued or running job writes in, for _pump.
         self._writes: dict[str, frozenset[str]] = {}
         self._workspace_leases: dict[str, WorkspaceLease] = {}
+        self._finishing: set[str] = set()
         self._cancelling: set[str] = set()
         self._stop_threads: set[str] = set()
         # Finished jobs whose record or summary is not saved yet (a full
@@ -132,12 +134,16 @@ class JobManager:
             raise WGSExtractError(
                 f"Another wgsextract server is using {directory}; stop it first."
             ) from None
+        cleaner = None
         try:
             self._history = JobHistory(directory)
             self._writer = threading.Thread(target=self._save_finished, daemon=True)
             self._writer.start()
+            self._workspace_cleaner = cleaner = WorkspaceCleanup()
             self._shutdown = ServerShutdown(self._close)
         except BaseException:
+            if cleaner is not None:
+                cleaner.stop()
             with self._lock:
                 self._writer_closing = True
                 self._lock.notify_all()
@@ -155,15 +161,26 @@ class JobManager:
             return job.snapshot() if job is not None else None
 
     def _get(self, job_id: str) -> Job | None:
+        job_id = os.path.normcase(job_id)
         with self._lock:
             job = self._jobs.get(job_id)
-        if job is not None or not re.fullmatch(r"[A-Za-z0-9-]+", job_id):
-            return job
-        saved = read_record(self.directory / f"{job_id}.json")
-        # A submission may have published a queued record but not yet joined
-        # the in-memory queue. Only historical records can be used from disk.
-        with self._lock:
-            return self._jobs.get(job_id) or (saved if saved and saved.done else None)
+            if (
+                job is not None
+                or job_id in self._submitting
+                or not re.fullmatch(r"[A-Za-z0-9-]+", job_id)
+            ):
+                return job
+            self._record_readers[job_id] += 1
+        try:
+            saved = read_record(self.directory / f"{job_id}.json")
+            return saved if saved is not None and saved.done else None
+        finally:
+            # Windows cannot replace a record while a lookup has it open.
+            with self._lock:
+                self._record_readers[job_id] -= 1
+                if not self._record_readers[job_id]:
+                    del self._record_readers[job_id]
+                    self._lock.notify_all()
 
     def summaries(self, status: str | None = None) -> list[JobSummary]:
         with self._lock:
@@ -291,31 +308,22 @@ class JobManager:
             params=expand_paths(op, effective),
             card=card,
         )
-        names = {f.name for f in op.fields()}
-        # With no input to save beside, outputs would go to the working folder.
-        if op.params.SAVES_IN_WORKING_FOLDER:
-            in_working_folder = not (job.params.get("outdir") or self.default_outdir)
-        else:
-            in_working_folder = (
-                not names & set(INPUT_NAMES)
-                and not op.params.WRITES_BESIDE
-                and not output_folder(op, job.params, self.default_outdir)
-            )
-        if op.kind != "query" and "outdir" in names and in_working_folder:
-            raise RequestError(
-                400,
-                "usage",
-                "'outdir' is required: with no configured output folder, this "
-                "job would save into the server's working folder.",
-            )
+        require_output_folder(op, job.params, self.default_outdir)
         folders = write_folders(op, job.params, self.default_outdir)
         with self._lock:
             self._check_memory_id(job.id)
             self._submitting.add(job.id)
         try:
             self._check_saved_id(job.id)
-            if self._shutdown.requested.is_set():
-                raise RequestError(503, "stopping", "The server is stopping.")
+            with self._lock:
+                self._lock.wait_for(
+                    lambda: (
+                        job.id not in self._record_readers
+                        or self._shutdown.requested.is_set()
+                    )
+                )
+                if self._shutdown.requested.is_set():
+                    raise RequestError(503, "stopping", "The server is stopping.")
             save_record(self.directory, job.record())
             with self._lock:
                 self._jobs[job.id] = job
@@ -361,7 +369,11 @@ class JobManager:
             if job.id in self._queue:
                 self._queue.remove(job.id)
                 self._finish(job, "cancelled", error="Cancelled before it started.")
-            elif job.id not in self._cancelling:
+                if strict:
+                    self._lock.wait_for(
+                        lambda: job.done or self._shutdown.requested.is_set()
+                    )
+            elif job.id not in self._cancelling and job.id not in self._finishing:
                 stop_here = self._request_stop(job)
             snapshot = job.snapshot()
         if stop_here is not None:
@@ -385,13 +397,18 @@ class JobManager:
             return worker
         return None
 
-    def shutdown(self, *, wait_for_clients: Callable[[], None] | None = None) -> None:
-        """Stop admitting work and wait within one shared shutdown budget."""
-        self._shutdown.wait(
+    def begin_shutdown(
+        self, wait_for_clients: Callable[[], None] | None = None
+    ) -> float:
+        """Stop admitting work and return the shared monotonic deadline."""
+        return self._shutdown.begin(
             CANCEL_GRACE_SECONDS + SHUTDOWN_FLUSH_SECONDS,
-            self.directory,
             wait_for_clients,
         )
+
+    def shutdown(self, *, wait_for_clients: Callable[[], None] | None = None) -> None:
+        """Wait within the shared shutdown budget."""
+        self._shutdown.wait(self.begin_shutdown(wait_for_clients), self.directory)
 
     def _close(self, wait_for_clients: Callable[[], None] | None) -> None:
         # A filesystem call can outlive shutdown's deadline, including an atomic
@@ -412,6 +429,7 @@ class JobManager:
         stop_here = []
         deadline = time.monotonic() + CANCEL_GRACE_SECONDS
         with self._lock:
+            self._lock.notify_all()
             for job_id in self._active:
                 if job_id not in self._cancelling:
                     fallback = self._request_stop(self._jobs[job_id])
@@ -435,11 +453,21 @@ class JobManager:
                     # send it once its reservation is removed.
                     self._complete(self._jobs[job_id], False, None, None, None)
             self._lock.wait_for(
-                lambda: not (self._active or self._stop_threads or self._submitting)
+                lambda: (
+                    not any(
+                        (
+                            self._active,
+                            self._stop_threads,
+                            self._submitting,
+                            self._finishing,
+                        )
+                    )
+                )
             )
             self._writer_closing = True
             self._lock.notify_all()
         self._writer.join()
+        self._workspace_cleaner.stop()
         with self._lock:
             self._lock.wait_for(lambda: not self._launchers)
 
@@ -691,23 +719,8 @@ class JobManager:
                 self._pump()
 
     def _stop_worker(self, job_id: str, worker: _Worker) -> None:
-        """Close the control pipe to request cancellation; bound startup waits too."""
-        process = worker.process
-        deadline = time.monotonic() + CANCEL_GRACE_SECONDS
         try:
-            if worker.stdin_lock.acquire(timeout=CANCEL_GRACE_SECONDS):
-                try:
-                    if process.stdin is not None:
-                        with contextlib.suppress(OSError, ValueError):
-                            process.stdin.close()
-                finally:
-                    worker.stdin_lock.release()
-            try:
-                process.wait(max(0, deadline - time.monotonic()))
-            except subprocess.TimeoutExpired:
-                if process.poll() is None:
-                    logging.warning(f"Job {job_id} did not stop; killing its worker.")
-                    kill_worker(process)
+            stop_worker(worker.process, worker.stdin_lock, job_id, CANCEL_GRACE_SECONDS)
         finally:
             with self._lock:
                 self._stop_threads.discard(job_id)
@@ -720,6 +733,24 @@ class JobManager:
         *,
         error: str | None = None,
         error_record: JobError | None = None,
+    ) -> None:
+        workspace = self._workspace_leases.pop(job.id, None)
+        if workspace is None or workspace.name is None:
+            self._record_terminal(job, status, error, error_record)
+            return
+        self._finishing.add(job.id)
+
+        def finish_after_cleanup() -> None:
+            with self._lock:
+                self._finishing.remove(job.id)
+                self._record_terminal(job, status, error, error_record)
+
+        self._workspace_cleaner.put(
+            job.id, workspace.cleanup.close, finish_after_cleanup
+        )
+
+    def _record_terminal(
+        self, job: Job, status: Status, error: str | None, error_record: JobError | None
     ) -> None:
         job.status = status
         job.finished = _now()
@@ -734,19 +765,9 @@ class JobManager:
             }
         self._writes.pop(job.id, None)
         self._unsaved[job.id] = None
-        try:
-            self._event(job, "status", status=status)
-        finally:
-            workspace = self._workspace_leases.pop(job.id, None)
-            try:
-                if workspace is not None:
-                    workspace.cleanup.close()
-            finally:
-                # The job and its output folders are free whether or not its
-                # record can be saved. One writer retries old failures when
-                # another job finishes.
-                self._save_requested = True
-                self._lock.notify_all()
+        # One writer retries old failures when another job finishes.
+        self._save_requested = True
+        self._event(job, "status", status=status)
 
     def _save_finished(self) -> None:
         while True:

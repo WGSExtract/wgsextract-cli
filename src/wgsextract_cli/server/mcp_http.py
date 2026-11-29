@@ -15,6 +15,7 @@ import logging
 import socket
 import sys
 import threading
+import time
 from collections.abc import Callable
 from concurrent.futures import Future
 from typing import TYPE_CHECKING, Any
@@ -220,6 +221,20 @@ def serve(tools: McpTools, token: str, sock: socket.socket) -> None:
     is raised again."""
     import uvicorn
 
+    transport_closed = threading.Event()
+    transport_grace = 5
+
+    def wait_for_transport() -> None:
+        transport_closed.wait()
+
+    class Server(uvicorn.Server):
+        async def shutdown(self, sockets: list[socket.socket] | None = None) -> None:
+            deadline = tools.manager.begin_shutdown(wait_for_transport)
+            self.config.timeout_graceful_shutdown = min(
+                transport_grace, int(max(0, deadline - time.monotonic()))
+            )
+            await super().shutdown(sockets)
+
     port = sock.getsockname()[1]
     config = uvicorn.Config(
         build_app(tools, token, port),
@@ -227,6 +242,9 @@ def serve(tools: McpTools, token: str, sock: socket.socket) -> None:
         log_level="warning",
         access_log=False,
         server_header=False,
-        timeout_graceful_shutdown=5,
+        timeout_graceful_shutdown=transport_grace,
     )
-    uvicorn.Server(config).run(sockets=[sock])
+    try:
+        Server(config).run(sockets=[sock])
+    finally:
+        transport_closed.set()
