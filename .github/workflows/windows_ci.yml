@@ -35,6 +35,28 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  repeat-benchmark-cancel:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-pixi
+        with:
+          environments: default dev
+      - name: Repeat the native cancellation regression
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          for ($i = 1; $i -le 20; $i++) {
+            Write-Output "Benchmark cancellation iteration $i/20"
+            pixi run pytest -q -rs --basetemp=out/benchmark-repeat tests/test_benchmark_modules.py::test_cancelling_a_running_step_stops_its_child_and_removes_the_run --junitxml=out/benchmark-repeat.xml
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            pixi run python -c "import xml.etree.ElementTree as ET; suite=ET.parse('out/benchmark-repeat.xml').find('testsuite'); assert suite is not None and suite.get('tests') == '1' and suite.get('skipped') == '0'"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
   nightly:
     uses: ./.github/workflows/nightly_guard.yml
     with:

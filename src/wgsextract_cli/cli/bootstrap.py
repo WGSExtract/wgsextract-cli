@@ -2,6 +2,7 @@ import logging
 import os
 import sys
 from types import FrameType
+from typing import TextIO
 
 SIGNAL_EXPLANATIONS = {
     "SIGHUP": "terminal or parent session closed",
@@ -56,8 +57,16 @@ class EmojiFormatter(logging.Formatter):
         return super().format(record)
 
 
+class _ConsoleHandler(logging.StreamHandler[TextIO]):
+    def emit(self, record: logging.LogRecord) -> None:
+        # An in-process CLI can outlive a caller's redirected stderr.
+        if self.stream.closed:
+            self.stream = sys.stderr
+        super().emit(record)
+
+
 def configure_logging(*, debug: bool = False, quiet: bool = False) -> None:
-    handler = logging.StreamHandler()
+    handler = _ConsoleHandler()
     handler.setLevel(
         logging.DEBUG if debug else logging.ERROR if quiet else logging.INFO
     )
