@@ -10,9 +10,9 @@ from wgsextract_cli.core.paths import expand_path
 from wgsextract_cli.core.pixi_tools import (
     _host_pixi_tool_command,
     _join_command,
+    clear_pixi_caches,
     is_pixi_tool_command,
     is_pixi_tool_path,
-    locked_packages,
     pixi_env_prefix,
     pixi_env_tool,
 )
@@ -70,7 +70,7 @@ def _which_tool(tool: str) -> str | None:
     return None
 
 
-def get_tool_path(tool: str) -> str | None:
+def get_tool_path(tool: str, *, fresh: bool = False) -> str | None:
     """Return how to invoke a tool (path or wrapper command), or None if missing.
 
     A tool on PATH (inside `pixi run`, the default environment's bin, or
@@ -78,17 +78,19 @@ def get_tool_path(tool: str) -> str | None:
     Results are cached per process (resolution may spawn ``pixi run`` probes);
     ``clear_tool_caches`` drops them, and config reloads call it.
     """
-    return _resolve_tool_path(tool)
+    if fresh:
+        return _resolve_tool_path_uncached(tool, fresh=True)
+    return _resolve_tool_path(tool, _tool_config_key(tool))
 
 
-# Successful version probes, by the command probed (see get_tool_version).
-tool_versions: dict[tuple[str, ...], str] = {}
+# Successful version probes, by command, with the files probed (get_tool_version).
+tool_versions: dict[tuple[str, ...], tuple[tuple[object, ...], str]] = {}
 
 
 def clear_tool_caches() -> None:
     _resolve_tool_path.cache_clear()
     tool_versions.clear()
-    locked_packages.clear()
+    clear_pixi_caches()
     if "wgsextract_cli.core.mimalloc" in sys.modules:
         from wgsextract_cli.core.mimalloc import clear_allocator_caches
 
@@ -172,8 +174,36 @@ def _is_java17(java_path: str) -> bool:
     return bool(_JAVA17_RE.search(combined))
 
 
+def _tool_config_key(tool: str) -> tuple[str | None, ...]:
+    keys: tuple[str, ...]
+    match tool:
+        case "java17":
+            keys = ("java17_executable",)
+        case "granite":
+            keys = ("granite_executable",)
+        case "discvrseq":
+            keys = (
+                "discvrseq_jar",
+                "jar_directory",
+                "reference_library",
+                "java17_executable",
+            )
+        case _:
+            return ()
+
+    from wgsextract_cli.core.config import settings
+
+    return tuple(
+        value if isinstance(value := settings.get(key), str) else None for key in keys
+    )
+
+
 @lru_cache(maxsize=256)
-def _resolve_tool_path(tool: str) -> str | None:
+def _resolve_tool_path(tool: str, config_key: tuple[str | None, ...]) -> str | None:
+    return _resolve_tool_path_uncached(tool)
+
+
+def _resolve_tool_path_uncached(tool: str, *, fresh: bool = False) -> str | None:
     if tool == "java17":
         from wgsextract_cli.core.config import settings
 
@@ -197,7 +227,7 @@ def _resolve_tool_path(tool: str) -> str | None:
             return on_path
         jar = find_discvrseq_jar()
         java = (
-            (_resolve_tool_path("java17") or _resolve_tool_path("java"))
+            (get_tool_path("java17", fresh=fresh) or get_tool_path("java", fresh=fresh))
             if jar
             else None
         )

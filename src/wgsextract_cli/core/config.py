@@ -454,8 +454,8 @@ def scoped_config(path: str | os.PathLike[str] | None = None) -> Iterator[None]:
     invalid file."""
     from wgsextract_cli.core.execution_context import bound
 
-    # Unlike reload_settings, this leaves the tool caches: they are shared
-    # with the calls running beside this one and don't depend on settings.
+    # Leave the caches of concurrent calls intact. Tool paths that depend on
+    # settings are keyed by the relevant config values.
     with bound(config=ConfigState(path=_resolve(path))):
         _load()
         yield

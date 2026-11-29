@@ -2,6 +2,7 @@
 runs in that environment (`pixi run` takes seconds on Windows), else inside it
 through pixi. Pixi is the fake from tests/fake_tools.py."""
 
+import json
 import os
 import shlex
 import subprocess
@@ -402,7 +403,83 @@ def test_pixi_env_prefix_without_a_usable_answer(fake_pixi, stdout):
     assert pixi_tools.pixi_env_prefix("gatk") == fake_pixi.root / "envs" / "gatk"
 
     fake_pixi.set(info_stdout=stdout)
+    pixi_tools.clear_pixi_caches()
     assert pixi_tools.pixi_env_prefix("gatk") is None
+
+
+def test_1723_pixi_prefixes_are_reused_until_workspace_changes(tmp_path, monkeypatch):
+    app = tmp_path / "workspace"
+    app.mkdir()
+    manifest = app / "pixi.toml"
+    manifest.write_text("", encoding="utf-8")
+    pixi = FakePixi(tmp_path / "pixi", manifest)
+    gatk = pixi.env("gatk")
+    java = pixi.env("java17")
+    monkeypatch.setenv("PIXI_EXE", str(pixi.exe))
+    monkeypatch.setattr(runtime, "source_checkout_root", lambda: app)
+
+    assert pixi_tools.pixi_env_prefix("gatk") == gatk
+    pixi.set(info_stdout='{"environments_info": []}')
+    assert pixi_tools.pixi_env_prefix("java17") == java
+
+    manifest.write_text("# workspace changed", encoding="utf-8")
+    assert pixi_tools.pixi_env_prefix("gatk") is None
+
+
+def test_1723_lock_changes_and_unknown_formats_fall_back(tmp_path, monkeypatch):
+    app = tmp_path / "workspace"
+    app.mkdir()
+    manifest = app / "pixi.toml"
+    manifest.write_text("", encoding="utf-8")
+    pixi = FakePixi(tmp_path / "pixi", manifest)
+    monkeypatch.setenv("PIXI_EXE", str(pixi.exe))
+    monkeypatch.setattr(runtime, "source_checkout_root", lambda: app)
+    pixi.env("gatk", locked=("gatk4",), installed=False)
+    pixi.env("multiqc", installed=False)
+    pixi.set(
+        list_returncode=1,
+        list_stdout="unavailable",
+        info_stdout=json.dumps(
+            {
+                "platform": "linux-64",
+                "environments_info": [
+                    {
+                        "name": env,
+                        "platforms": [{"name": "linux-64", "subdir": "linux-64"}],
+                    }
+                    for env in ["gatk", "multiqc"]
+                ],
+            }
+        ),
+    )
+    lock = app / "pixi.lock"
+    document = """\
+version: 7
+environments:
+  gatk:
+    packages:
+      linux-64:
+      - conda: https://example.invalid/noarch/gatk4-4.6.2.0-0.conda
+      win-64: []
+  multiqc:
+    packages:
+      linux-64:
+      - pypi: https://example.invalid/multiqc-1.0-py3-none-any.whl
+packages:
+- pypi: https://example.invalid/multiqc-1.0-py3-none-any.whl
+  name: multiqc
+"""
+    lock.write_text(document, encoding="utf-8")
+    assert pixi_tools.locked_for_platform("gatk") is True
+    assert pixi_tools.locked_for_platform("multiqc") is True
+
+    lock.write_text(document.replace("gatk4", "other"), encoding="utf-8")
+    assert pixi_tools.locked_for_platform("gatk") is False
+
+    pixi.set(list_returncode=0, list_stdout=None)
+    lock.write_text(document.replace("version: 7", "version: 8"), encoding="utf-8")
+    assert pixi_tools.locked_for_platform("gatk") is True
+    assert pixi_tools.locked_for_platform("multiqc") is False
 
 
 # GATK on Windows: java with the native GKL sidecar on its classpath.

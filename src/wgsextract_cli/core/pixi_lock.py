@@ -1,0 +1,72 @@
+"""Read package membership from the supported Pixi lockfile format."""
+
+import re
+from pathlib import Path
+from urllib.parse import unquote, urlsplit
+
+
+def _conda_name(location: str) -> str | None:
+    filename = unquote(urlsplit(location).path.rsplit("/", 1)[-1])
+    for extension in (".conda", ".tar.bz2"):
+        if filename.endswith(extension):
+            parts = filename.removesuffix(extension).rsplit("-", 2)
+            if len(parts) == 3 and all(parts):
+                return parts[0]
+    return None
+
+
+def read_locked_packages(path: Path) -> dict[tuple[str, str], frozenset[str]]:
+    """Package names by (environment, platform); omit entries Pixi must handle."""
+    try:
+        import yaml
+    except ImportError:
+        return {}
+
+    try:
+        with path.open("rb") as stream:
+            data = yaml.load(
+                stream, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+            )
+    except (OSError, ValueError, yaml.YAMLError):
+        return {}
+    if not isinstance(data, dict) or data.get("version") != 7:
+        return {}
+    environments = data.get("environments")
+    records = data.get("packages")
+    if not isinstance(environments, dict) or not isinstance(records, list):
+        return {}
+    names = {
+        (kind, record[kind]): record["name"]
+        for record in records
+        if isinstance(record, dict) and isinstance(record.get("name"), str)
+        for kind in ("conda", "pypi")
+        if isinstance(record.get(kind), str)
+    }
+
+    def package_name(entry: object) -> str | None:
+        if not isinstance(entry, dict) or len(entry) != 1:
+            return None
+        kind, location = next(iter(entry.items()))
+        if not isinstance(location, str):
+            return None
+        if kind == "conda":
+            try:
+                return names.get((kind, location)) or _conda_name(location)
+            except ValueError:
+                return None
+        if kind == "pypi" and (name := names.get((kind, location))):
+            return re.sub(r"[-_.]+", "-", name).lower()
+        return None
+
+    result: dict[tuple[str, str], frozenset[str]] = {}
+    for env, spec in environments.items():
+        platforms = spec.get("packages") if isinstance(spec, dict) else None
+        if not isinstance(env, str) or not isinstance(platforms, dict):
+            continue
+        for platform, entries in platforms.items():
+            if not isinstance(platform, str) or not isinstance(entries, list):
+                continue
+            packages = [package_name(entry) for entry in entries]
+            if None not in packages:
+                result[env, platform] = frozenset(p for p in packages if p is not None)
+    return result

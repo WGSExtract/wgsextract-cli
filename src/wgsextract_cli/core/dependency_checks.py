@@ -1,6 +1,6 @@
-import json
 import logging
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -8,12 +8,17 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
 from wgsextract_cli.core.native_support import (
     is_arm64_docker_host,
     require_native_tool,
     tool_unsupported_reason,
 )
-from wgsextract_cli.core.pixi_tools import pixi_install_command
+from wgsextract_cli.core.pixi_tools import (
+    _file_stamp,
+    pixi_install_command,
+    pixi_run_install_stamp,
+)
 from wgsextract_cli.core.utils import MissingDependencyError, WGSExtractError
 from wgsextract_cli.core.windows_app_control import blocked_child, blocked_launch
 from wgsextract_cli.core.windows_arm64 import (
@@ -61,39 +66,6 @@ def _optional_pixi_env(command: list[str]) -> str | None:
     except (ValueError, IndexError):
         return None
     return None if env == "default" else env
-
-
-def _pixi_env_installed(pixi_run: list[str], env: str) -> bool:
-    """Whether `pixi run ... -e env` would find the environment already installed.
-
-    `pixi run --no-install` can't tell: it runs the command without the
-    environment when it's missing. Pixi marks a finished install with
-    conda-meta/pixi in the environment's prefix, which `pixi info` reports.
-    """
-    run_at = pixi_run.index("run")
-    options = pixi_run[run_at + 1 : pixi_run.index("-e")]
-    manifest = [
-        arg
-        for index, arg in enumerate(options)
-        if arg.startswith("--manifest-path")
-        or (index > 0 and options[index - 1] == "--manifest-path")
-    ]
-    try:
-        info = subprocess.run(
-            [*pixi_run[:run_at], "info", "--json", *manifest],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            errors="replace",
-            timeout=30,
-        )
-        environments = json.loads(info.stdout).get("environments_info", [])
-    except (OSError, subprocess.SubprocessError, ValueError):
-        return False
-    for environment in environments:
-        if environment.get("name") == env and environment.get("prefix"):
-            return (Path(environment["prefix"]) / "conda-meta" / "pixi").is_file()
-    return False
 
 
 # Windows' exit codes for a process the system ended (NTSTATUS errors).
@@ -217,16 +189,22 @@ def get_tool_version(tool: str, *, full_banner: bool = False) -> str | None:
     cmd_base = get_tool_path(tool)
     if not cmd_base:
         return None
+    return _tool_version_at(tool, cmd_base, full_banner=full_banner)
 
+
+def _tool_version_at(tool: str, cmd_base: str, *, full_banner: bool = False) -> str:
     full_cmd = _tool_command_parts(cmd_base)
     try:
         assert_native_windows_command(full_cmd)
     except (OSError, ValueError) as error:
         return f"Error: {error}"
     optional_env = _optional_pixi_env(full_cmd)
+    install_stamp = None
     if optional_env:
-        # A version probe must never download an optional environment.
-        if not _pixi_env_installed(full_cmd, optional_env):
+        # With --no-install, Pixi can run the wrong tool from PATH when its
+        # environment is absent. Check the real install marker every time.
+        install_stamp = pixi_run_install_stamp(full_cmd, optional_env)
+        if install_stamp is None:
             command = pixi_install_command(tool)
             hint = (
                 f" Run: {command}"
@@ -240,13 +218,25 @@ def get_tool_version(tool: str, *, full_banner: bool = False) -> str | None:
             full_cmd.insert(full_cmd.index("--no-install") + 1, "--frozen")
 
     key = (tool, *full_cmd)
-    # One lookup: a config reload on another thread may clear the cache.
-    version = tool_versions.get(key)
-    if version is None:
+    executable = Path(shutil.which(full_cmd[0]) or full_cmd[0])
+    fingerprint = (
+        executable,
+        _file_stamp(executable),
+        install_stamp,
+        *(
+            (arg, _file_stamp(Path(arg)))
+            for arg in full_cmd[1:]
+            if Path(arg).is_absolute()
+        ),
+    )
+    cached = tool_versions.get(key)
+    if cached is not None and cached[0] == fingerprint:
+        version = cached[1]
+    else:
         version = _probe_version(tool, full_cmd)
         if version.startswith("Error:"):
             return version
-        tool_versions[key] = version
+        tool_versions[key] = fingerprint, version
     return version if full_banner else version.partition("\n")[0]
 
 
@@ -444,6 +434,28 @@ def _missing_tool_hint(tool: str) -> str | None:
     return INSTALL_HINTS.get(tool)
 
 
+def _dependency_row(tool: str) -> dict[str, Any]:
+    path = get_tool_path(tool, fresh=True)
+    version: str | None
+    if path:
+        unsupported = unsupported_windows_arm64_tool(tool) or tool_unsupported_reason(
+            tool
+        )
+        version = (
+            f"Error: {unsupported}" if unsupported else _tool_version_at(tool, path)
+        )
+    else:
+        version = _missing_tool_hint(tool)
+    present_path = None if version and version.startswith("Error:") else path
+    return {
+        "name": tool,
+        "path": present_path,
+        "runtime": get_tool_runtime(present_path),
+        "version": version,
+        "alt_env": _pixi_alt_env(tool, present_path),
+    }
+
+
 def check_all_dependencies(
     mandatory: list[str] | None = None,
     optional: list[str] | None = None,
@@ -469,40 +481,15 @@ def check_all_dependencies(
         }
     )
 
-    for tool in mandatory:
-        if tool == "python3":
-            continue  # Already checked above as Runtime
-        path = get_tool_path(tool)
-        version = get_tool_version(tool) if path else _missing_tool_hint(tool)
-        is_broken = version and version.startswith("Error:")
-        present_path = path if not is_broken else None
-
-        results["mandatory"].append(
-            {
-                "name": tool,
-                "path": present_path,
-                "runtime": get_tool_runtime(present_path),
-                "version": version,
-                "alt_env": _pixi_alt_env(tool, present_path),
-            }
-        )
-
-    for tool in optional:
-        path = get_tool_path(tool)
-        version = get_tool_version(tool) if path else _missing_tool_hint(tool)
-
-        is_broken = version and version.startswith("Error:")
-        present_path = path if not is_broken else None
-
-        results["optional"].append(
-            {
-                "name": tool,
-                "path": present_path,
-                "runtime": get_tool_runtime(present_path),
-                "version": version,
-                "alt_env": _pixi_alt_env(tool, present_path),
-            }
-        )
+    required = [tool for tool in mandatory if tool != "python3"]
+    tools = [*required, *optional]
+    if len(tools) < 2:
+        rows = list(map(_dependency_row, tools))
+    else:
+        with ContextThreadPoolExecutor(max_workers=4) as executor:
+            rows = list(executor.map(_dependency_row, tools))
+    results["mandatory"].extend(rows[: len(required)])
+    results["optional"].extend(rows[len(required) :])
 
     return results
 

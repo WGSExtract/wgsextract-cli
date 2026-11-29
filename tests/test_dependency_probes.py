@@ -3,6 +3,7 @@ against small fake tools on the host's PATH and the fake pixi from
 tests/fake_tools.py."""
 
 import io
+import json
 import logging
 import os
 import platform
@@ -16,6 +17,7 @@ from tests.fake_tools import FakePixi, python_tool
 from wgsextract_cli import api
 from wgsextract_cli.cli.parser import build_parser
 from wgsextract_cli.core import dependency_checks, pixi_tools, windows_arm64
+from wgsextract_cli.core.config import scoped_config
 from wgsextract_cli.core.dependencies import clear_tool_caches, get_tool_path
 from wgsextract_cli.core.dependency_checks import (
     check_all_dependencies,
@@ -327,6 +329,7 @@ def test_a_probe_never_installs_an_environment(host, fake_pixi, tmp_path, change
         fake_pixi.uninstall("pacbio")
     else:
         fake_pixi.set(info_stdout="WARN pixi is updating")
+        pixi_tools.clear_pixi_caches()
 
     version = get_tool_version("sniffles")
 
@@ -335,6 +338,55 @@ def test_a_probe_never_installs_an_environment(host, fake_pixi, tmp_path, change
     assert "install --locked" in version and version.endswith("-e pacbio")
     assert _runs(log) == 0
     assert fake_pixi.installed("pacbio") == (change != "uninstalled")
+
+
+@posix_pixi
+def test_1723_probe_version_changes_after_optional_environment_reinstall(
+    host, fake_pixi
+):
+    prefix = fake_pixi.env("pacbio", locked=("sniffles",))
+    python_tool(prefix / "bin", "sniffles", 'print("Sniffles2 2.6.3")')
+    assert get_tool_version("sniffles") == "Sniffles2 2.6.3"
+
+    fake_pixi.uninstall("pacbio")
+    python_tool(prefix / "bin", "sniffles", 'print("Sniffles2 2.7.0")')
+    fake_pixi.install("pacbio")
+
+    assert get_tool_version("sniffles") == "Sniffles2 2.7.0"
+
+
+def test_1723_parallel_probes_preserve_order_and_scoped_config(host, tmp_path):
+    marker = tmp_path / "granite-started"
+    _tool(
+        host,
+        "samtools",
+        f"""
+for _ in range(500):
+    if os.path.isfile({str(marker)!r}):
+        break
+    time.sleep(0.02)
+else:
+    sys.exit(127)
+print("samtools 1.21")
+""",
+    )
+    granite = _tool(
+        tmp_path / "configured",
+        "granite",
+        f'open({str(marker)!r}, "w").close(); print("granite (0.5.0)")',
+    )
+    config = tmp_path / "config.toml"
+    config.write_text(f"granite_executable = {json.dumps(granite)}\n", encoding="utf-8")
+
+    with scoped_config(config):
+        results = check_all_dependencies(["samtools", "granite"], [])
+        assert _same_path(get_tool_path("granite"), granite)
+
+    assert get_tool_path("granite") is None
+    assert [(row["name"], row["version"]) for row in results["mandatory"][1:]] == [
+        ("samtools", "samtools 1.21"),
+        ("granite", "granite (0.5.0)"),
+    ]
 
 
 # Verifying dependencies.

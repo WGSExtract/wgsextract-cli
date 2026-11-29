@@ -8,10 +8,14 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+from functools import lru_cache
 from pathlib import Path
+from typing import NamedTuple
 
 from wgsextract_cli.core import runtime
 from wgsextract_cli.core.paths import absolute_path, expand_path, java_local_path
+from wgsextract_cli.core.pixi_lock import read_locked_packages
 from wgsextract_cli.core.tool_catalog import (
     ENV_ONLY_TOOLS,
     JAVA_JAR,
@@ -134,6 +138,7 @@ def _pixi_query(
         try:
             return subprocess.run(
                 command,
+                stdin=subprocess.DEVNULL,
                 capture_output=True,
                 text=True,
                 errors="replace",
@@ -144,12 +149,172 @@ def _pixi_query(
             pass
     return subprocess.run(
         command,
+        stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,
         errors="replace",
         timeout=PIXI_QUERY_TIMEOUTS[-1],
         cwd=cwd,
     )
+
+
+FileStamp = tuple[int, int, int, int, int]
+
+
+def _file_stamp(path: Path) -> FileStamp | None:
+    try:
+        stat = path.stat()
+    except OSError:
+        return None
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
+class _Workspace(NamedTuple):
+    pixi: str
+    manifest: Path | None
+    cwd: str | None
+    files: tuple[tuple[Path, FileStamp | None], ...]
+    config: tuple[str | None, ...]
+
+    def manifest_args(self) -> list[str]:
+        return ["--manifest-path", str(self.manifest)] if self.manifest else []
+
+
+def _workspace(pixi_cmd: str, manifest: Path | None) -> _Workspace:
+    pixi_cmd = shutil.which(pixi_cmd) or pixi_cmd
+    if os.path.dirname(pixi_cmd):
+        pixi_cmd = os.path.abspath(pixi_cmd)
+    if manifest is not None:
+        manifest = manifest.absolute()
+    cwd = None
+    files = [Path(pixi_cmd)]
+    if manifest is not None:
+        roots = [manifest.parent]
+        files.append(manifest)
+    else:
+        cwd = Path.cwd()
+        roots = [cwd, *cwd.parents]
+        if inherited := os.environ.get("PIXI_PROJECT_MANIFEST"):
+            inherited_manifest = Path(inherited).absolute()
+            files.append(inherited_manifest)
+            roots.append(inherited_manifest.parent)
+    for root in roots:
+        files.extend(
+            root / name
+            for name in (
+                "pixi.toml",
+                "pyproject.toml",
+                "pixi.lock",
+                ".pixi/config.toml",
+            )
+        )
+    if config := os.environ.get("PIXI_CONFIG_FILE"):
+        files.append(Path(config).absolute())
+    return _Workspace(
+        pixi_cmd,
+        manifest,
+        str(cwd) if cwd is not None else None,
+        tuple((path, _file_stamp(path)) for path in dict.fromkeys(files)),
+        tuple(os.environ.get(key) for key in ("PIXI_HOME", "PIXI_NO_CONFIG")),
+    )
+
+
+class _Environment(NamedTuple):
+    prefix: Path | None
+    platform: str | None
+
+
+_metadata_lock = threading.Lock()
+
+
+@lru_cache(maxsize=16)
+def _read_pixi_environments(workspace: _Workspace) -> dict[str, _Environment]:
+    try:
+        result = _pixi_query(
+            [workspace.pixi, "info", "--json", *workspace.manifest_args()],
+            cwd=workspace.cwd,
+        )
+        info = json.loads(result.stdout) if result.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return {}
+    if not isinstance(info, dict) or not isinstance(
+        info.get("environments_info"), list
+    ):
+        return {}
+    host = info.get("platform")
+    result_by_name = {}
+    for env in info["environments_info"]:
+        if not isinstance(env, dict) or not isinstance(name := env.get("name"), str):
+            continue
+        prefix = env.get("prefix")
+        # A nonstandard platform (e.g. linux-64-cuda) may depend on virtual
+        # package detection. Leave that choice to Pixi unless it resolved it.
+        resolved = env.get("resolved_platform")
+        platform = resolved.get("name") if isinstance(resolved, dict) else None
+        if not isinstance(platform, str) and isinstance(host, str):
+            supported = env.get("platforms")
+            if isinstance(supported, list):
+                matches = [
+                    p.get("name")
+                    for p in supported
+                    if isinstance(p, dict) and p.get("subdir") == host
+                ]
+                if matches == [host]:
+                    platform = host
+        result_by_name[name] = _Environment(
+            Path(prefix) if isinstance(prefix, str) and prefix else None,
+            platform if isinstance(platform, str) else None,
+        )
+    return result_by_name
+
+
+def _pixi_environments(workspace: _Workspace) -> dict[str, _Environment]:
+    # lru_cache alone doesn't prevent duplicate misses from probe workers.
+    with _metadata_lock:
+        return _read_pixi_environments(workspace)
+
+
+@lru_cache(maxsize=8)
+def _read_lock(path: Path, stamp: FileStamp) -> dict[tuple[str, str], frozenset[str]]:
+    return read_locked_packages(path)
+
+
+def _app_workspace(pixi_cmd: str) -> _Workspace:
+    manifest = _pixi_manifest_args()
+    return _workspace(pixi_cmd, Path(manifest[1]) if manifest else None)
+
+
+def _pixi_run_workspace(command: list[str]) -> _Workspace:
+    options = command[command.index("run") + 1 : command.index("-e")]
+    manifest = None
+    for index, option in enumerate(options):
+        if option == "--manifest-path" and index + 1 < len(options):
+            manifest = Path(options[index + 1])
+            break
+        if option.startswith("--manifest-path="):
+            manifest = Path(option.partition("=")[2])
+            break
+    return _workspace(command[0], manifest)
+
+
+def pixi_run_install_stamp(command: list[str], env: str) -> tuple[object, ...] | None:
+    """Fingerprint an installed environment, or None without a live marker."""
+    workspace = _pixi_run_workspace(command)
+    info = _pixi_environments(workspace).get(env)
+    if info is None or info.prefix is None:
+        return None
+    prefix = info.prefix
+    marker = prefix / "conda-meta" / "pixi"
+    if not marker.is_file():
+        return None
+    return workspace, prefix, _file_stamp(prefix), _file_stamp(marker)
+
+
+def clear_pixi_caches() -> None:
+    with _metadata_lock:
+        _read_pixi_environments.cache_clear()
+        _read_lock.cache_clear()
+    _pixi_list_packages.cache_clear()
 
 
 def _locked_package_available(pixi_cmd: str, env: str, tool: str) -> bool:
@@ -164,26 +329,29 @@ def _locked_package_available(pixi_cmd: str, env: str, tool: str) -> bool:
     return packages is not None and PIXI_TOOL_PACKAGES.get(tool, tool) in packages
 
 
-# Each environment's locked packages for this platform, by Pixi, manifest and
-# environment: `deps list` asks for many tools, and the lockfile doesn't change
-# while the CLI runs. clear_tool_caches empties it.
-locked_packages: dict[tuple[str, ...], frozenset[str]] = {}
-
-
 def _locked_packages(pixi_cmd: str, env: str) -> frozenset[str] | None:
     """The package names the lockfile gives this platform's `env`, or None
     when Pixi can't say."""
-    manifest = _pixi_manifest_args()
-    if manifest and os.path.dirname(pixi_cmd):
-        # A relative path (from PIXI_EXE or PATH) must still resolve from there.
-        pixi_cmd = os.path.abspath(pixi_cmd)
-    key = (pixi_cmd, *manifest, env)
-    if key in locked_packages:
-        return locked_packages[key]
+    workspace = _app_workspace(pixi_cmd)
+    if workspace.manifest:
+        lockfile = workspace.manifest.with_name("pixi.lock")
+        stamp = dict(workspace.files).get(lockfile)
+        if stamp is not None:
+            info = _pixi_environments(workspace).get(env)
+            if info is not None and info.platform is not None:
+                with _metadata_lock:
+                    packages = _read_lock(lockfile, stamp).get((env, info.platform))
+                if packages is not None:
+                    return packages
+    return _pixi_list_packages(workspace, env)
+
+
+@lru_cache(maxsize=128)
+def _pixi_list_packages(workspace: _Workspace, env: str) -> frozenset[str] | None:
     command = [
-        pixi_cmd,
+        workspace.pixi,
         "list",
-        *manifest,
+        *workspace.manifest_args(),
         "-e",
         env,
         "--no-install",
@@ -191,7 +359,7 @@ def _locked_packages(pixi_cmd: str, env: str) -> frozenset[str] | None:
         "--json",
     ]
     try:
-        if manifest:
+        if workspace.manifest:
             with tempfile.TemporaryDirectory(prefix="wgse-pixi-") as empty:
                 result = _pixi_query(command, cwd=empty)
         else:
@@ -201,11 +369,9 @@ def _locked_packages(pixi_cmd: str, env: str) -> frozenset[str] | None:
         return None
     if not isinstance(entries, list):
         return None
-    names = frozenset(
+    return frozenset(
         str(entry.get("name")) for entry in entries if isinstance(entry, dict)
     )
-    locked_packages[key] = names
-    return names
 
 
 def _join_command(command: list[str]) -> str:
@@ -493,6 +659,9 @@ def _host_pixi_tool_command(tool: str) -> str | None:
                 str(prefix), list(executable_names), runtime.is_windows_host()
             )
     elif not in_env:
+        info = _pixi_environments(_app_workspace(pixi_cmd)).get(env)
+        if info and info.prefix and not (info.prefix / "conda-meta" / "pixi").is_file():
+            return None
         result = _probe_environment_with_pixi(pixi_cmd, env, list(executable_names))
         if result is None:
             return None
@@ -587,13 +756,6 @@ def pixi_env_prefix(env: str) -> Path | None:
     pixi_cmd = _resolve_pixi_command()
     if not pixi_cmd:
         return None
-    try:
-        result = _pixi_query([pixi_cmd, "info", *_pixi_manifest_args(), "--json"])
-        envs = json.loads(result.stdout)["environments_info"]
-    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
-        return None
-    for info in envs:
-        if info.get("name") == env and info.get("prefix"):
-            prefix = Path(info["prefix"])
-            return prefix if prefix.is_dir() else None
-    return None
+    info = _pixi_environments(_app_workspace(pixi_cmd)).get(env)
+    prefix = info.prefix if info is not None else None
+    return prefix if prefix is not None and prefix.is_dir() else None
