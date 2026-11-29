@@ -11,7 +11,9 @@ import signal
 import stat
 import subprocess
 import sys
+import tempfile
 import threading
+import unicodedata
 import uuid
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
@@ -35,6 +37,7 @@ from wgsextract_cli.core.alignment.samtools_commands import (
 )
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.execution_context import context_thread
+from wgsextract_cli.core.file_lock import exclusive_lock
 from wgsextract_cli.core.paths import expand_path
 from wgsextract_cli.core.results import current_result, fingerprint, warn
 from wgsextract_cli.core.step_identity import file_identity
@@ -162,6 +165,37 @@ def workspace_path(out_path: str) -> Path:
     return parent / f".{Path(out_path).name}.staged-{key}"
 
 
+def _private_directory(path: Path) -> None:
+    if path.is_symlink():
+        raise WGSExtractError(f"Staged workspace must not be a symbolic link: {path}")
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if sys.platform != "win32":
+        info = path.stat()
+        if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) & 0o077:
+            raise WGSExtractError(
+                "Staged workspace must be owned by this user with mode 0700"
+            )
+
+
+@contextmanager
+def staged_output_directory(output: Path) -> Iterator[Path]:
+    """Keep disposable output on the destination volume, separate from checkpoints."""
+    name = unicodedata.normalize("NFC", output.name.casefold())
+    key = hashlib.sha256(os.fsencode(name)).hexdigest()[:32]
+    directory = output.parent / f".wgse_staged_output-{key}"
+    with exclusive_lock(directory, timeout=0):
+        _private_directory(directory)
+        # A killed parent may have left an encoder writing its old attempt.
+        # Never reuse the old filename, even after reclaiming its disk space.
+        shutil.rmtree(directory)
+        _private_directory(directory)
+        try:
+            with tempfile.TemporaryDirectory(dir=directory, prefix="attempt-") as work:
+                yield Path(work)
+        finally:
+            directory.rmdir()
+
+
 def _contract(
     commands: Sequence[Sequence[object]], memory: str, chunks: int
 ) -> dict[str, Any]:
@@ -252,15 +286,7 @@ def run_staged_alignment(
 ) -> Path:
     """Keep validated stages on failure. Use Path operands for command input files."""
     workspace = workspace_path(out_path)
-    if workspace.is_symlink():
-        raise WGSExtractError("Staged workspace must not be a symbolic link")
-    workspace.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if sys.platform != "win32":
-        info = workspace.stat()
-        if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) & 0o077:
-            raise WGSExtractError(
-                "Staged workspace must be owned by this user with mode 0700"
-            )
+    _private_directory(workspace)
     amount, unit = parse_memory(memory)
     size = int(amount * (GIB if unit == "G" else 1024**2))
     chunks = chunk_records or max(

@@ -116,7 +116,10 @@ def run_streamed_alignment(
 
     partial = [out_path, written_index(out_path)]
     if staged_mode:
-        from wgsextract_cli.core.staged_alignment import run_staged_alignment
+        from wgsextract_cli.core.staged_alignment import (
+            run_staged_alignment,
+            staged_output_directory,
+        )
 
         if not index_suffixes:
             raise WGSExtractError(
@@ -125,10 +128,8 @@ def run_streamed_alignment(
         workspace = None
         try:
             target = Path(out_path)
-            with tempfile.TemporaryDirectory(
-                dir=target.parent, prefix=".staged-"
-            ) as work:
-                staged = str(Path(work, target.name))
+            with staged_output_directory(target) as work:
+                staged = str(work / target.name)
                 workspace = run_staged_alignment(
                     [*(upstream or []), list(align_cmd)],
                     out_path,
@@ -162,6 +163,12 @@ def run_streamed_alignment(
                         target.with_suffix(".crai" if fmt == "CRAM" else ".bai"),
                     ),
                 )
+                try:
+                    shutil.rmtree(workspace)
+                except OSError as error:
+                    logging.warning(
+                        "Could not remove staged workspace %s: %s", workspace, error
+                    )
         except BaseException:
             if workspace is not None:
                 warn(
@@ -170,12 +177,6 @@ def run_streamed_alignment(
                     workspace=str(workspace),
                 )
             raise
-        try:
-            shutil.rmtree(workspace)
-        except OSError as error:
-            logging.warning(
-                "Could not remove staged workspace %s: %s", workspace, error
-            )
         return
     with safe_output(out_path) as staged:
         stages: list[Sequence[object]] = [*(upstream or []), list(align_cmd)]

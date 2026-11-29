@@ -1,5 +1,7 @@
 import json
 import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -13,8 +15,61 @@ from wgsextract_cli.commands.align import read_group, run_streamed_alignment
 from wgsextract_cli.commands.alignment.short_reads import bwa_index_suffixes
 from wgsextract_cli.core import results
 from wgsextract_cli.core.resource_estimates import estimate_resources
-from wgsextract_cli.core.staged_alignment import run_staged_alignment, workspace_path
+from wgsextract_cli.core.staged_alignment import (
+    run_staged_alignment,
+    staged_output_directory,
+    workspace_path,
+)
 from wgsextract_cli.core.utils import WGSExtractError, run_command
+
+
+def test_issue1724_reclaims_abandoned_publish_files_without_touching_live_runs(
+    tmp_path: Path,
+) -> None:
+    output = tmp_path / "aligned.bam"
+    parts = workspace_path(str(output))
+    parts.mkdir()
+    checkpoint = parts / "parts.json"
+    checkpoint.write_text("validated checkpoint")
+    script = """
+import os
+import sys
+from pathlib import Path
+from wgsextract_cli.core.staged_alignment import staged_output_directory
+
+with staged_output_directory(Path(sys.argv[1])) as work:
+    partial = work / "aligned.bam"
+    partial.write_bytes(b"partial output")
+    print(partial, flush=True)
+    sys.stdin.buffer.read(1)
+    os._exit(0)
+"""
+    with subprocess.Popen(
+        [sys.executable, "-c", script, str(output)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    ) as child:
+        assert child.stdin is not None and child.stdout is not None
+        try:
+            path = child.stdout.readline().strip()
+            assert path
+            partial = Path(path)
+            with pytest.raises(WGSExtractError, match="waiting for lock"):
+                with staged_output_directory(output):
+                    pytest.fail("another run still owns the staging directory")
+            with staged_output_directory(tmp_path / "other.bam"):
+                assert partial.read_bytes() == b"partial output"
+        finally:
+            child.stdin.close()
+            child.wait(timeout=10)
+
+    assert partial.exists()
+    with staged_output_directory(output) as work:
+        assert not partial.exists()
+        assert work != partial.parent
+        assert checkpoint.read_text() == "validated checkpoint"
+    assert not work.exists()
 
 
 @needs_tools("bwa", "samtools", "samblaster")
