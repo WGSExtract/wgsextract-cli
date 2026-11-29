@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import { fileStateValues } from "../dist/web/src/server/action-runner.js";
 import { isCoordinateSortedHeader, isIndexedAlignment, isSortedAlignment } from "../dist/web/src/server/alignment-state.js";
+import { loadManifestFromRoot } from "../dist/web/src/server/bundle-loader.js";
 import { localizeManifest, parseTomlStrings } from "../dist/shared/localization.js";
 import { commandContextFromState, disabledReason, isActionVisible } from "../dist/shared/rendering.js";
 import { visibleActions } from "../dist/shared/ui-mode.js";
@@ -90,17 +91,13 @@ function makeCramBuffer(headerText, { major = 3, minor = 0, gzip = false } = {})
 }
 
 async function localizedBamCommands() {
-  const manifestRaw = (await readFile(path.join(wgsExtract, "manifest.json"), "utf8")).replace(/^\s*\/\/.*$/gm, "");
-  const manifest = JSON.parse(manifestRaw);
-  manifest.pages = await Promise.all(
-    manifest.pages.map(async (name) => JSON.parse(await readFile(path.join(wgsExtract, "pages", name), "utf8"))),
-  );
+  const manifest = await loadManifestFromRoot(wgsExtract);
   const strings = parseTomlStrings(await readFile(path.join(wgsExtract, "strings", "strings.en.toml"), "utf8"));
   const localized = localizeManifest(manifest, strings);
-  return {
-    manifest: localized,
-    section: localized.pages.find((page) => page.id === "info-bam").sections.find((section) => section.id === "bam-commands"),
-  };
+  const section = localized.pages.find((page) => page.id === "extract")
+    ?.sections.find((section) => section.id === "bam-commands");
+  assert.ok(section, "Extract must offer BAM commands");
+  return { manifest: localized, section };
 }
 
 test("isCoordinateSortedHeader checks @HD SO:coordinate exactly", () => {
@@ -166,10 +163,10 @@ test("alignment header inspection reads the real repo BAM fixture", async () => 
   assert.equal(await isSortedAlignment(realBam), true);
 });
 
-test("BAM page Sort/Index buttons reflect actual status in Basic (disabled when done) and Advanced (Unsort/Unindex when done)", async () => {
+test("Extract Sort/Index buttons reflect actual status in Basic (disabled when done) and Advanced (Unsort/Unindex when done)", async () => {
   const { manifest, section } = await localizedBamCommands();
 
-  const sortAndIndexButtons = (uiMode, { bamPath = "/tmp/sample.bam", isSorted = "false", isIndexed = "false" }) => {
+  const sortAndIndexButtons = (uiMode, { bamPath = path.join(tmpdir(), "sample.bam"), isSorted = "false", isIndexed = "false" }) => {
     const context = {
       ...commandContextFromState({ manifest, uiMode, fieldValues: { bam_path: bamPath } }),
       fileStateValues: {
