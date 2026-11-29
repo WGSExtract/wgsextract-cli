@@ -286,6 +286,8 @@ export function localizationLabels(table: StringMap = {}) {
         resultManifestLabel: table["app.result.manifest.label"] ?? "Result manifest",
         resultDocumentTitle: table["app.result.document.title"] ?? "Full result (JSON)",
         resultUsageTitle: table["app.result.usage.title"] ?? "Check the selected options",
+        resultTroubleshootingTitle: table["app.result.troubleshooting.title"] ?? "Troubleshooting guide",
+        resultTroubleshootingOpenError: table["app.result.troubleshooting.openError"] ?? "Could not open the troubleshooting guide",
         resultMissingDependencyTitle: table["app.result.missingDependency.title"] ?? "A required tool is not installed",
         resultOpenSetupTitle: table["app.result.openSetup.title"] ?? "Open Setup",
         resultCardTitle: table["app.result.card.title"] ?? "Result card",

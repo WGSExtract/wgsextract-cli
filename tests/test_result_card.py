@@ -37,7 +37,13 @@ def dispatch(func, outdir: Path, **extra) -> int:
 def assert_self_contained(html: str) -> None:
     """Opens offline and in a sandboxed frame: no scripts, nothing fetched."""
     assert "<script" not in html.lower()
-    assert not re.search(r"\b(src|href)\s*=", html, re.I)
+    passive_links = re.sub(
+        r'<a data-diagnostic-doc href="https://wgse\.bio/wgsextract-cli/docs/error-codes\.html#[a-z0-9_]+"'
+        r' target="_blank" rel="noopener noreferrer">[^<]+</a>',
+        "",
+        html,
+    )
+    assert not re.search(r"\b(src|href)\s*=", passive_links, re.I)
     assert "@import" not in html and "url(" not in html
 
 
@@ -66,6 +72,7 @@ def test_card_shows_result_and_provenance_beside_the_manifest(tmp_path):
     assert f"WGS Extract</th><td>{__version__}" in html
     assert "sample.bam" in html and "Variants: 1234" in html
     assert "low_coverage" in html and "1,234" in html
+    assert 'error-codes.html#low_coverage"' in html
     # Shareable: files by name only; the manifest beside it has the paths.
     assert str(data) not in html and str(outdir) not in html
     assert "sample_snps.vcf.manifest.json" in html

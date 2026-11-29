@@ -42,7 +42,7 @@ async function isolatedRoot(t) {
     return root;
 }
 
-async function browserFixture(t, { cost = "unconstrained", cli = false } = {}) {
+async function browserFixture(t, { cost = "unconstrained", cli = false, openBrowser } = {}) {
     t.mock.method(systemNetworkCost, "detect", async () => cost);
     const bundleRoot = await mkdtemp(path.join(tmpdir(), "net-consent-"));
     const pendingRequests = new Set();
@@ -88,7 +88,7 @@ async function browserFixture(t, { cost = "unconstrained", cli = false } = {}) {
     const handle = createRequestHandler({
         ...loaded, apiToken: "browser-consent-test", repoRoot, maxBodyBytes: 1048576,
         distRoot: path.join(app, "dist"), webRoot: path.join(app, "web"), bundleRoot,
-        dynamicActions: new Map(), localizedBundleLoader: { load }, runProcess: withCliNetworkPolicy(manager.runProcess),
+        dynamicActions: new Map(), localizedBundleLoader: { load }, runProcess: withCliNetworkPolicy(manager.runProcess), openBrowser,
     });
     server.on("request", (request, response) => {
         const pending = handle(request, response);
@@ -140,6 +140,47 @@ async function browserFixture(t, { cost = "unconstrained", cli = false } = {}) {
 }
 
 const browserTestOptions = { skip: !existsSync(executablePath) && "Requires installed Chromium.", timeout: 120_000 };
+
+test("#1726 the app and sandboxed result card launch help only on a trusted click", browserTestOptions, async (t) => {
+    const opened = [];
+    const { page, external } = await browserFixture(t, { openBrowser: async (url) => { opened.push(url.href); } });
+    await page.getByRole("button", { name: "Not now" }).click();
+    await page.getByRole("combobox", { name: /^Network mode/ }).waitFor();
+    const pageUrl = "https://wgse.bio/wgsextract-cli/docs/error-codes.html";
+    const errorUrl = `${pageUrl}#fastq_input_missing`;
+    const warningUrl = `${pageUrl}#low_coverage`;
+    await page.evaluate(async (docUrl) => {
+        const { renderResultNotice } = await import("/client/result-view.js");
+        document.body.insertAdjacentHTML("beforeend", renderResultNotice({ kind: "failure", message: "Input does not exist.", docUrl }));
+    }, errorUrl);
+    const bannerLink = page.getByRole("button", { name: "Troubleshooting guide" });
+    assert.equal(await bannerLink.getAttribute("href"), null);
+    // A programmatic click on a rendered link is not a request from the user.
+    await bannerLink.evaluate((link) => link.click());
+    assert.deepEqual(opened, []);
+    const bannerLaunch = page.waitForResponse((response) => response.url().endsWith("/api/docs/open"));
+    await bannerLink.press("Enter");
+    assert.equal((await bannerLaunch).status(), 200);
+
+    await page.route("**/api/result/card", (route) => route.fulfill({ json: {
+        name: "example.card.html", path: "example.card.html",
+        html: `<p>Low coverage. <a data-diagnostic-doc href="${warningUrl}" target="_blank" rel="noopener noreferrer">Troubleshooting guide</a></p>`,
+    } }));
+    await page.evaluate(async () => {
+        const { openResultCard } = await import("/client/result-card-dialog.js");
+        await openResultCard("example.card.html", {});
+    });
+    const frame = page.frameLocator(".result-card-frame");
+    const cardLink = frame.getByRole("button", { name: "Troubleshooting guide" });
+    await cardLink.waitFor();
+    assert.equal(await frame.locator("a[href]").count(), 0, "The browser's link menu must not bypass Network mode");
+    assert.deepEqual(opened, [errorUrl]);
+    const launched = page.waitForResponse((response) => response.url().endsWith("/api/docs/open"));
+    await cardLink.click();
+    assert.equal((await launched).status(), 200);
+    assert.deepEqual(opened, [errorUrl, warningUrl]);
+    assert.deepEqual(external, [], "Only the system browser launcher may see the external URL");
+});
 
 test("#1674 bootstrap accepts both the pinned CLI and the network-aware tree", async (t) => {
     const root = await isolatedRoot(t);

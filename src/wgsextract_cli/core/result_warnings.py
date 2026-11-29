@@ -4,6 +4,7 @@ import os
 from dataclasses import dataclass, field
 from typing import Annotated
 
+from wgsextract_cli.core.docs_links import DOCUMENTED_WARNINGS, diagnostic_url
 from wgsextract_cli.core.output_schema import Constraints
 
 Scalar = str | int | float | bool | None
@@ -17,6 +18,11 @@ class ResultWarning:
     code: Annotated[str, Constraints(pattern="^[a-z][a-z0-9_]*$")]
     message: str
     details: dict[str, Scalar] = field(default_factory=dict)
+    doc_url: str | None = field(init=False, default=None, metadata={"omit_none": True})
+
+    def __post_init__(self) -> None:
+        if self.code in DOCUMENTED_WARNINGS:
+            self.doc_url = diagnostic_url(self.code)
 
 
 def _same_resource(a: dict[str, Scalar], b: dict[str, Scalar]) -> bool:

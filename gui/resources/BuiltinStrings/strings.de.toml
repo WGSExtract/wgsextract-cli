@@ -99,6 +99,8 @@
 "app.result.status.failed" = "Fehlgeschlagen"  # i18n-source-hash:09fef5d8
 "app.result.status.ok" = "Abgeschlossen"  # i18n-source-hash:1798b3ba
 "app.result.title" = "Ergebnis"  # i18n-source-hash:5faa59d4
+"app.result.troubleshooting.openError" = "Die Hilfe zur Fehlerbehebung konnte nicht geöffnet werden"  # i18n-source-hash:f2a9a9b1
+"app.result.troubleshooting.title" = "Hilfe zur Fehlerbehebung"  # i18n-source-hash:ff7a543b
 "app.result.usage.title" = "Prüfen Sie die gewählten Optionen"  # i18n-source-hash:fe89b952
 "app.result.warnings.title" = "Warnungen"  # i18n-source-hash:1430f976
 "app.retryButton.title" = "Wiederholen"  # i18n-source-hash:9f5cd8a2

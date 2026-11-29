@@ -43,6 +43,7 @@ import { RemoteViewerConnection } from "./remote-viewer-connection.js";
 import { RemoteViewer } from "./remote-viewer.js";
 import { openGeneIobio } from "./gene-iobio.js";
 import { openSystemBrowser } from "./system-browser.js";
+import { diagnosticDocUrl } from "../../../shared/docs-links.js";
 import { genePagePrerequisites, installGenePagePrerequisite, openGenePage } from "./gene-page.js";
 
 type ManifestResponse = Record<string, unknown> & { appVersion?: string; appVersionDev?: boolean; autoRunSetup?: boolean };
@@ -52,7 +53,7 @@ const networkChoiceRoutes = new Set([
     "/api/gene/prerequisites/install/stream", "/api/prerequisites/install/stream",
     "/api/run/stream", "/api/datasource", "/api/precheck",
 ]);
-const externalNetworkRoutes = new Set(["/api/viewer/remote/open", "/api/gene/iobio/open", "/api/certification/open"]);
+const externalNetworkRoutes = new Set(["/api/viewer/remote/open", "/api/gene/iobio/open", "/api/certification/open", "/api/docs/open"]);
 
 interface LocalizedBundle {
     manifest: BundleManifest;
@@ -109,7 +110,7 @@ type StepRunner = typeof runSetup;
 const maxRememberedPicks = 16;
 const independentlyGuardedRoutes = new Set([
     "/api/workspace-location/move", "/api/setup/stream", "/api/uninstall/stream",
-    "/api/path/pick", "/api/shutdown", "/api/gene/iobio/open", "/api/certification/open",
+    "/api/path/pick", "/api/shutdown", "/api/gene/iobio/open", "/api/certification/open", "/api/docs/open",
 ]);
 
 async function assertCurrentWorkspace(context: RequestHandlerContext, request?: IncomingMessage) {
@@ -277,6 +278,13 @@ export function createRequestHandler(context: RequestHandlerContext) {
             requireViewerLoopback(request);
             const url = certificationEvidenceUrl(requiredString(await readBody(request, context), "command"));
             if (!url) throw new HttpError(404, "Unknown certification command.");
+            await (context.openBrowser ?? openSystemBrowser)(url);
+            json(response, { ok: true });
+        },
+        "/api/docs/open": async (request, response) => {
+            requireViewerLoopback(request);
+            const url = diagnosticDocUrl((await readBody(request, context)).url);
+            if (!url) throw new HttpError(400, "Invalid troubleshooting guide URL.");
             await (context.openBrowser ?? openSystemBrowser)(url);
             json(response, { ok: true });
         },

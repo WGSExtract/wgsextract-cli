@@ -225,7 +225,11 @@ def test_1238_ensembl_missing_cache_fails_without_database(
             "--vep-cache", str(missing), "--assembly", "GRCh38", "--vep-cache-version", "115",
         ])  # fmt: skip
     assert cli_exit.value.code == 1
-    assert json.loads(capsys.readouterr().out)["error"]["code"] == "vep_cache_missing"
+    captured = capsys.readouterr()
+    error_doc = json.loads(captured.out)["error"]
+    assert error_doc["code"] == "vep_cache_missing"
+    assert error_doc["doc_url"].endswith("/error-codes.html#vep_cache_missing")
+    assert error_doc["doc_url"] in captured.err
     # contract: --database sends sample-derived queries; do not launch VEP to annotate.
     assert all("--database" not in args for args in fake_vep())
     assert not fake_vep()

@@ -43,7 +43,12 @@ from wgsextract_cli.core.artifacts import (
     RunRecord,
 )
 from wgsextract_cli.core.certification import CertificationLabel
-from wgsextract_cli.core.errors import CodedError
+from wgsextract_cli.core.docs_links import (
+    DOCUMENTED_WARNINGS,
+    diagnostic_url,
+    with_doc_url,
+)
+from wgsextract_cli.core.errors import ERROR_CODES, CodedError
 from wgsextract_cli.core.output_schema import Constraints
 from wgsextract_cli.core.provenance_records import (
     Fingerprint as Fingerprint,
@@ -228,6 +233,13 @@ class ResultError:
     code: Annotated[str, Constraints(pattern="^[a-z][a-z0-9_]*$")] | None = field(
         default=None, metadata={"omit_none": True}
     )
+    doc_url: str | None = field(init=False, default=None, metadata={"omit_none": True})
+
+    def __post_init__(self) -> None:
+        if self.code in ERROR_CODES:
+            self.doc_url = diagnostic_url(self.code)
+        elif self.code is None and self.kind in ("usage", "missing_dependency"):
+            self.doc_url = diagnostic_url(self.kind)
 
 
 @dataclass
@@ -563,17 +575,17 @@ def fail_from_exception(
     )
 
     if isinstance(error, UsageError):
-        logging.error(str(error))
         result.fail("usage", str(error), EXIT_USAGE)
+        _log_error(result, str(error))
     elif isinstance(error, MissingDependencyError):
-        logging.error(str(error))
         result.fail("missing_dependency", str(error), EXIT_MISSING_DEPENDENCY)
+        _log_error(result, str(error))
     elif isinstance(error, CodedError):
-        logging.error(str(error))
         result.fail("failure", str(error), EXIT_FAILURE, code=error.code)
+        _log_error(result, str(error))
     elif isinstance(error, WGSExtractError):
-        logging.error(str(error))
         _fail_unexpected(result, error, str(error))
+        _log_error(result, str(error))
     elif isinstance(error, KeyboardInterrupt):
         logging.error("Interrupted.")
         result.fail("cancelled", "Interrupted.", 128 + signal.SIGINT)
@@ -595,11 +607,16 @@ def fail_from_exception(
             )
             result.fail("usage" if code == EXIT_USAGE else "failure", message, code)
     else:
+        message = f"An unexpected error occurred: {error}"
+        _fail_unexpected(result, error, message)
         if debug:
             logging.error("An unexpected error occurred:", exc_info=error)
         else:
-            logging.error(f"An unexpected error occurred: {error}")
-        _fail_unexpected(result, error, f"An unexpected error occurred: {error}")
+            _log_error(result, message)
+
+
+def _log_error(result: CommandResult, message: str) -> None:
+    logging.error(with_doc_url(message, result.error.doc_url if result.error else None))
 
 
 def _fail_unexpected(result: CommandResult, error: BaseException, message: str) -> None:
@@ -669,7 +686,8 @@ def record_tool_command(command: Sequence[str]) -> None:
 def warn(code: str, message: str, **details: Scalar) -> None:
     """Log a warning and record it on the running command's result."""
     if current_result().warn(code, message, **details):
-        logging.warning(message)
+        url = diagnostic_url(code) if code in DOCUMENTED_WARNINGS else None
+        logging.warning(with_doc_url(message, url))
 
 
 def human_output(*values: object, sep: str = " ", end: str = "\n") -> None:

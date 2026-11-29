@@ -202,12 +202,15 @@ def render_card(result: CommandResult, *, manifest_name: str | None = None) -> s
 
     body: list[str] = []
     if result.error is not None:
+        code = f"<code>{escape(result.error.code)}</code> " if result.error.code else ""
         body.append(
-            f'<section class="error"><h2>Error</h2><p>{escape(_private(result.error.message, result))}</p></section>'
+            f'<section class="error"><h2>Error</h2><p>{code}{escape(_private(result.error.message, result))}'
+            f"{_doc_link(result.error.doc_url)}</p></section>"
         )
     if result.warnings:
         items = "".join(
-            f"<li><code>{escape(w.code)}</code> {escape(_private(w.message, result))}</li>"
+            f"<li><code>{escape(w.code)}</code> {escape(_private(w.message, result))}"
+            f"{_doc_link(w.doc_url)}</li>"
             for w in result.warnings
         )
         body.append(
@@ -254,6 +257,13 @@ def render_card(result: CommandResult, *, manifest_name: str | None = None) -> s
         body="\n".join(body),
         footer=footer,
     )
+
+
+def _doc_link(url: str | None) -> str:
+    if not url:
+        return ""
+    safe = escape(url)
+    return f' <a data-diagnostic-doc href="{safe}" target="_blank" rel="noopener noreferrer">Troubleshooting guide</a>'
 
 
 def _reference_badge(filename: str, build: str | None) -> str | None:
@@ -476,6 +486,12 @@ th {{ font-weight: 500; color: var(--muted); width: 9.5em; padding-right: 12px; 
 .num {{ text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }}
 .facts td {{ overflow-wrap: anywhere; }}
 .muted {{ color: var(--muted); }}
+a[data-diagnostic-doc], button.doc-link {{
+  color: var(--accent); text-decoration: underline; text-underline-offset: 2px;
+}}
+button.doc-link {{
+  border: 0; background: none; font: inherit; padding: 0; cursor: pointer; text-align: inherit;
+}}
 code, pre {{ font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; }}
 pre {{
   margin: 0; padding: 12px 14px; background: var(--code-bg); border: 1px solid var(--line);

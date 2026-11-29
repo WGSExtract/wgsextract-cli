@@ -1893,7 +1893,7 @@ h2 .icon-title-icon .wgse-icon {
   padding: 6px 0;
 }
 
-.result-notice button {
+.result-notice button[data-result-open-setup] {
   margin-top: 4px;
 }
 
@@ -2065,13 +2065,23 @@ h2 .icon-title-icon .wgse-icon {
 }
 
 .about-github a,
-a.doc-link {
+.doc-link {
   color: var(--accent);
   text-decoration: underline;
   text-underline-offset: 2px;
 }
 
-.terminal-log a.doc-link {
+.doc-link[type=button],
+.doc-link[type=button]:hover:not(:disabled) {
+  border: 0;
+  background: none;
+  min-height: 0;
+  padding: 0;
+  cursor: pointer;
+  text-align: inherit;
+}
+
+.terminal-log .doc-link {
   color: inherit;
 }
 

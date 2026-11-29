@@ -12,7 +12,7 @@ from wgsextract_cli.core.artifact_facts import (
     file_facts,
 )
 from wgsextract_cli.core.artifacts import recorded_producer
-from wgsextract_cli.core.errors import CodedError
+from wgsextract_cli.core.errors import CodedError, ErrorCode
 
 
 class ArtifactIncompatible(CodedError):
@@ -24,6 +24,10 @@ _FIXES = {
     "mismatched": "it doesn't describe this file's sequences (an index of "
     "another file?). Rebuild it ({tool}) or remove it",
     "missing": "this run needs one. Create it ({tool})",
+}
+_INDEX_CODES: dict[str, ErrorCode] = {
+    "missing": "index_missing",
+    "stale": "index_stale",
 }
 
 
@@ -71,9 +75,7 @@ def require_consumable(
             continue
         if vcf and refresh_vcf_index and index.state in ("missing", "stale"):
             continue
-        code = {"missing": "index_missing", "stale": "index_stale"}.get(
-            index.state, "index_mismatch"
-        )
+        code = _INDEX_CODES.get(index.state, "index_mismatch")
         where = index.path or "no index"
         raise ArtifactIncompatible(
             code,

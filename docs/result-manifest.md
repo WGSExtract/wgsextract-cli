@@ -95,10 +95,10 @@ parser still treats external/compact documents as unvalidated input.
 | `schema` | Always `"wgsextract.result/1"`. |
 | `command` | The subcommand path, e.g. `"vcf snp"` or `"lineage y-haplogroup"`. |
 | `certification` | Command certification at the time of the run. Older manifests omit it. The Tested or Experimental run notice is logged separately, not listed in `warnings`. Set `certification_notices = false` in `config.toml` to hide it without changing the recorded level. See `wgsextract help <command>` for evidence and limits. |
-| `status`, `exit_code`, `error` | `ok`, `failed` or `cancelled`; the process exit code; and `null` or `{kind, message}`, where `kind` is one of `failure`, `usage`, `missing_dependency` or `cancelled`. Some errors include a stable message `code`. |
+| `status`, `exit_code`, `error` | `ok`, `failed` or `cancelled`; the process exit code; and `null` or `{kind, message}`, where `kind` is one of `failure`, `usage`, `missing_dependency` or `cancelled`. An error may include a stable message `code` and a `doc_url`. |
 | `inputs`, `outputs` | File records: `path` (absolute), `kind` (`bam`, `cram`, `vcf`, `fasta`, `fastq`, `tsv`, `json`, `directory`, ...), `role` (what the file is to this command, e.g. `input`, `snps`, `mt_bam`, `haplogroup_report`), `exists`, `size_bytes`, `mtime` (UTC ISO 8601), `fingerprint`, `index` (the `.bai`/`.crai`/`.csi`/`.tbi`/`.fai` beside it, if any) and per-file `metrics`. |
 | `metrics` | Flat headline numbers and labels, e.g. `variants`, `haplogroup`, `sex`, `avg_depth`. |
-| `warnings` | Structured warnings: `code`, `message` and scalar `details`. |
+| `warnings` | Structured warnings: `code`, `message`, scalar `details` and an optional `doc_url`. |
 | `resources` | The public data resources the run used (ClinVar, a gene list, ...): `id`, `name`, `role`, `build`, the exact `release` (or `null` when the resource doesn't say) and `release_basis`, `path`, `fingerprint`, and the source's `source_url`, `licence`, `licence_url` and `attribution`. See [recheck-and-delta.md](recheck-and-delta.md). |
 | `details` | The command-specific structured result, or `null`. |
 | `manifest` | Absolute path of the manifest file this run wrote, or `null` (including when writing it failed). |

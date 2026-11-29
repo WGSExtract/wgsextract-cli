@@ -185,6 +185,28 @@ test("#1596: desktop evidence opens only a known command on the published certif
   assert.deepEqual(launched, ["https://wgse.bio/wgsextract-cli/certification.html#command-qc-fastqc"]);
 });
 
+test("#1726: troubleshooting opens only a public guide in the system browser after network consent", async (t) => {
+  const opened = [];
+  const { baseURL } = await withTestServer(t, { openBrowser: async (url) => { opened.push(url.href); } }, { fresh: true });
+  const route = "/api/docs/open";
+  const page = "https://wgse.bio/wgsextract-cli/docs/error-codes.html";
+  const url = `${page}#fastq_input_missing`;
+  assert.equal((await apiFetch(baseURL, route, { body: { url } })).status, 403);
+  assert.equal((await apiFetch(baseURL, "/api/network-settings", { body: { consent: "accepted" } })).status, 200);
+  assert.equal((await apiFetch(baseURL, route, { body: { url }, headers: { "x-gfc-token": "" } })).status, 401);
+  for (const invalid of ["https://example.org/", `${page}?sample=private#usage`, `${page}#usage%20sample`]) {
+    assert.equal((await apiFetch(baseURL, route, { body: { url: invalid } })).status, 400);
+  }
+  assert.deepEqual(opened, []);
+
+  const result = await apiFetch(baseURL, route, { body: { url } });
+  assert.equal(result.status, 200);
+  assert.deepEqual(opened, [url]);
+  assert.equal((await apiFetch(baseURL, "/api/network-settings", { body: { mode: "off" } })).status, 200);
+  assert.equal((await apiFetch(baseURL, route, { body: { url } })).status, 403);
+  assert.deepEqual(opened, [url]);
+});
+
 test("#1090: opening viewer files uses API authentication and rejects traversal or non-local paths", async (t) => {
   const manifest = testManifest();
   manifest.id = "wgs-extract";

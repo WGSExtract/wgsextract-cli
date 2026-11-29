@@ -9,6 +9,20 @@ CLI_DOCS_BASE_URL = f"{SITE_BASE_URL}/docs"
 APP_DOCS_BASE_URL = f"{SITE_BASE_URL}/app/docs"
 APP_DEVDOCS_BASE_URL = f"{SITE_BASE_URL}/app/devdocs"
 
+DIAGNOSTIC_DOC = "error-codes.md"
+DOCUMENTED_WARNINGS = frozenset(
+    {
+        "annotation_ref_mismatch_excluded",
+        "imputed_vcf",
+        "low_coverage",
+        "no_call",
+        "no_variants",
+        "no_variants_phased",
+        "panel_research_only",
+        "roh_variants_only",
+    }
+)
+
 _DOC_REF_RE = re.compile(
     r"(?<![A-Za-z0-9_./:-])(?P<prefix>(?:gui/(?:docs|devdocs)|docs)/)"
     r"(?P<rel>[A-Za-z0-9_./-]+\.md)(?:#(?P<frag>[A-Za-z0-9_-]+))?"
@@ -52,3 +66,15 @@ def linkify_doc_refs(text: str) -> str:
         lambda m: doc_url(f"{m.group('prefix')}{m.group('rel')}", m.group("frag")),
         text,
     )
+
+
+def diagnostic_url(code: str | None) -> str | None:
+    """Error and documented warning codes are the headings of the troubleshooting guide."""
+    if code and re.fullmatch(r"[a-z][a-z0-9_]*", code):
+        return doc_url(DIAGNOSTIC_DOC, code)
+    return None
+
+
+def with_doc_url(message: str, url: str | None) -> str:
+    """Keep stderr readable and the guide URL copyable in a plain terminal."""
+    return f"{message} ({url})" if url else message

@@ -26,6 +26,7 @@ import { normalizeUIMode, visiblePages } from "../../../shared/ui-mode.js";
 import { networkAllowed } from "../../../shared/network-settings.js";
 import { showNetworkConsent } from "./network-consent.js";
 import { hideFloatingTooltip } from "./tooltips.js";
+import { bindDiagnosticDocLinks } from "./diagnostic-doc-links.js";
 const app: HTMLElement = (() => {
     const el = document.querySelector<HTMLElement>("#app");
     if (!el) {
@@ -39,6 +40,7 @@ let initialLaunch = true;
 // Declared before the top-level await below: bootstrap() reaches installDevReload().
 let devReloadInstalled = false;
 setRender(render);
+bindDiagnosticDocLinks(document);
 window.addEventListener("resize", () => {
     refreshSplitterSizes(app);
     revealPathInputEnds(app);
