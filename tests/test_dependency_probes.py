@@ -310,13 +310,18 @@ def test_a_probe_gives_the_tool_no_input(host, monkeypatch):
 
 @posix_only
 @pytest.mark.parametrize(
-    ("tool", "executable"), [("samtools", "samtools"), ("java17", "java")]
+    ("tool", "executable"),
+    [
+        ("samtools", "samtools"),
+        ("java17", "java"),
+        ("wgse-deepvariant", "wgse-deepvariant"),
+    ],
 )
 def test_1766_ctrl_c_reaps_a_blocking_dependency_probe(
     host: Path, tmp_path: Path, tool: str, executable: str
 ) -> None:
     pid_file = tmp_path / "probe.pid"
-    _tool(
+    path = _tool(
         host,
         executable,
         "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
@@ -324,12 +329,18 @@ def test_1766_ctrl_c_reaps_a_blocking_dependency_probe(
         "os.kill(os.getppid(), signal.SIGINT)\n"
         "time.sleep(60)",
     )
+    probe = (
+        f"require({path!r}, weights=False)"
+        if tool == "wgse-deepvariant"
+        else f"get_tool_version({tool!r})"
+    )
     script = f"""
 from wgsextract_cli.cli.bootstrap import signal_handlers
 from wgsextract_cli.core.dependency_checks import get_tool_version
+from wgsextract_cli.core.native_deepvariant import require
 with signal_handlers():
     try:
-        get_tool_version({tool!r})
+        {probe}
     except KeyboardInterrupt:
         raise SystemExit(130)
 """

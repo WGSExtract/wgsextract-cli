@@ -221,15 +221,10 @@ def qualified(path: str, model_type: str) -> bool:
 
 def _probe(path: str) -> tuple[tuple[int, ...], list[str]]:
     """The build's version and its --version lines."""
+    from wgsextract_cli.core.process_registry import run_captured
+
     try:
-        probe = subprocess.run(
-            [path, "--version"],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            errors="replace",
-            timeout=30,
-        )
+        probe = run_captured([path, "--version"], timeout=30)
     except (OSError, subprocess.SubprocessError) as e:
         raise WGSExtractError(f"{BINARY} ({path}) doesn't run: {e}") from e
     first = (probe.stdout or "").splitlines()[:1]
