@@ -84,6 +84,9 @@ Use non-cancelling queues for expensive manual builds and mirrors; a second
 dispatch with the same concurrency key should not interrupt work already running.
 PR policy, docs tests, and source checks use the lightweight `ci-policy`
 environment from `pixi.lock`, not ad hoc pip installs.
+Ubuntu CI on `main` seeds the `ci-policy` cache with both `lint` and
+`ci-policy` for fast PR checks and keeps the separate `lint` cache for its
+other readers. PR jobs only restore these caches.
 
 Test dependencies take precedence over area exclusions. The router scans the
 root test suite's imports, path literals, composed pathlib paths and directory

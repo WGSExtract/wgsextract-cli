@@ -71,6 +71,13 @@ jobs:
           pixi run -e lint -x actionlint
           pixi run -e lint -x python scripts/validate_github_actions.py
           pixi run -e lint typecheck-platforms
+      - name: Seed the PR policy Pixi cache from main
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: ./.github/actions/setup-pixi
+        with:
+          environments: lint ci-policy
+          scope: ci-policy
+          writer: "true"
   test-ubuntu:
     # The serial daily run seeds a complete observation map.
     if: ${{ !cancelled() && !inputs.optional-tools-only && !inputs.balanced-full-suite && !inputs.platform-certified && inputs.tests != '[]' }}
