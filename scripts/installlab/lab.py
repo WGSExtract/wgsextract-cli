@@ -149,6 +149,26 @@ def build_artifacts(work: Path) -> dict[str, Path]:
     return {"serve": serve, "guest": guest, "dataset": dataset}
 
 
+LAB_RELEASE_TAG = "v999.0.0"
+
+
+def stage_cli_release(serve: Path, extension: str, *, interrupt: bool) -> None:
+    """Expose the lab archive and digest using the published release layout."""
+    archive = serve / f"wgsextract-cli.{extension}"
+    release_dir = serve / "releases" / "download" / LAB_RELEASE_TAG
+    release_dir.mkdir(parents=True, exist_ok=True)
+    asset = release_dir / f"wgsextract-cli-source.{extension}"
+    os.link(archive, asset)
+    if interrupt:
+        # Widen the time between the first publish and the workspace manifest
+        # so the clean Windows guest can kill the real installer in between.
+        with zipfile.ZipFile(asset, "a") as source:
+            source.writestr("wgsextract-cli-lab/00-installlab-publication.txt", "")
+            for i in range(1500):
+                source.writestr(f"wgsextract-cli-lab/zz-installlab-{i:04}.txt", "")
+    asset.with_name(f"{asset.name}.sha256").write_text(f"{sha256(asset)}\n")
+
+
 def fetch_dataset(cache: Path) -> Path:
     """Download (once) and verify the mini genome; repackage as tar.gz for guests
     without unzip."""
@@ -620,6 +640,7 @@ def run_scenario(
     install_dir: str | None = None,
     update_from: str | None = None,
     *,
+    verify_update_source: bool = False,
     use_apt_cache: bool = True,
 ) -> Path:
     stamp = time.strftime("%Y%m%d-%H%M%S")
@@ -638,6 +659,8 @@ def run_scenario(
         meta["install_dir"] = install_dir
     if update_from:
         meta["update_from"] = update_from
+    windows_target = target.startswith("windows")
+    interrupt = windows_target and not gui and mode == "install" and not sabotage
     if gui and target == "linux":
         if mode != "control":
             meta["installer"] = build_linux_gui_package(
@@ -710,6 +733,12 @@ def run_scenario(
             machine.apt_profile = "linux/legacy-update"
             machine.prerequisites = apt_cache.LINUX_UPDATE_PACKAGES
     with machine:
+        if not gui:
+            stage_cli_release(
+                artifacts["serve"],
+                "zip" if windows_target else "tar.gz",
+                interrupt=interrupt,
+            )
         if gui and gui.test_sign:
             assert isinstance(machine, windows_gui_vm.QemuWindowsGuiMachine)
             installer_path = artifacts["serve"] / str(meta["installer"])
@@ -738,6 +767,12 @@ def run_scenario(
                 env["LAB_INSTALL_DIR"] = install_dir
             if update_from:
                 env["LAB_UPDATE_FROM"] = update_from
+                if verify_update_source:
+                    env["LAB_VERIFY_UPDATE_SOURCE"] = "1"
+            if not gui:
+                del env["LAB_ARCHIVE_URL"]
+                env["LAB_SOURCE_REPO"] = base
+                env["LAB_SOURCE_TAG"] = LAB_RELEASE_TAG
             if gui:
                 env["LAB_DMG_URL"] = f"{base}/WGSExtract.dmg"
                 env["LAB_RUNNER_URL"] = f"{base}/gui-runner.tar.gz"
@@ -767,9 +802,10 @@ def run_scenario(
                 log(f"Running the app {mode} scenario on {target} machine {name}...")
                 machine.exec(env, "gui-scenario.ps1")
                 return results
-            if target.startswith("windows"):
+            if windows_target:
                 env["LAB_INSTALLER_URL"] = f"{base}/install_windows.bat"
-                env["LAB_ARCHIVE_URL"] = f"{base}/wgsextract-cli.zip"
+                if interrupt:
+                    env["LAB_INTERRUPT_SOURCE_PUBLICATION"] = "1"
                 log(f"Running the {mode} scenario on {target} machine {name}...")
                 machine.exec(env, "scenario.ps1")
                 return results
@@ -869,6 +905,12 @@ def cmd_prepare(args: argparse.Namespace) -> None:
 
 def cmd_run(args: argparse.Namespace) -> None:
     gui = args.gui_repo or args.gui_installer
+    if args.verify_update_source and (
+        not args.update_from or gui or args.target.startswith("windows")
+    ):
+        raise SystemExit(
+            "--verify-update-source requires --update-from for a POSIX CLI install."
+        )
     if gui and args.target not in ("macos", "windows", "linux", "host", "windows-host"):
         raise SystemExit("The app is tested on the macos, windows and linux targets.")
     if gui and args.target == "host" and sys.platform != "darwin":
@@ -890,6 +932,7 @@ def cmd_run(args: argparse.Namespace) -> None:
         args if gui else None,
         install_dir=args.install_dir,
         update_from=args.update_from,
+        verify_update_source=args.verify_update_source,
         use_apt_cache=not args.no_apt_cache,
     )
     if args.no_judge:
@@ -1244,6 +1287,11 @@ def main() -> None:
         "--update-from",
         metavar="TAG",
         help="Install this published release first, then update it to this tree.",
+    )
+    p.add_argument(
+        "--verify-update-source",
+        action="store_true",
+        help="With --update-from, install that pin with this tree's POSIX installer.",
     )
     p.set_defaults(func=cmd_run)
     p = sub.add_parser(

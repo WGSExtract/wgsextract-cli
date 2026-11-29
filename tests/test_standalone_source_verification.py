@@ -1,0 +1,234 @@
+import contextlib
+import functools
+import hashlib
+import http.server
+import os
+import platform
+import shutil
+import subprocess
+import sys
+import tarfile
+import threading
+import time
+import zipfile
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+WINDOWS = sys.platform == "win32"
+TAG = "v999.0.0"
+
+
+class _ReleaseServer(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, format: str, *args: object) -> None:
+        pass
+
+    def do_HEAD(self) -> None:
+        if self.path == "/releases/latest":
+            self.send_response(302)
+            self.send_header("Location", f"/releases/tag/{TAG}")
+            self.end_headers()
+        else:
+            super().do_HEAD()
+
+
+@contextlib.contextmanager
+def _serve(directory: Path) -> Iterator[str]:
+    handler = functools.partial(_ReleaseServer, directory=str(directory))
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+        worker = threading.Thread(target=server.serve_forever)
+        worker.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}"
+        finally:
+            server.shutdown()
+            worker.join()
+
+
+def _windows_command(install: Path, flags: str = "") -> str:
+    installer = install / "install_windows.bat"
+    return (
+        f'cmd.exe /d /s /c ""{installer}" --skip-pixi-install '
+        f'--skip-pixi-bootstrap --skip-checks {flags}"'
+    )
+
+
+def _fixture_project(path: Path, env: dict[str, str]) -> None:
+    pixi = shutil.which("pixi")
+    if pixi is None:
+        pytest.skip("standalone source tests require Pixi")
+    arch = "arm64" if platform.machine().lower() in {"arm64", "aarch64"} else "64"
+    if sys.platform == "linux" and arch == "arm64":
+        arch = "aarch64"
+    os_name = {"win32": "win", "darwin": "osx"}.get(sys.platform, sys.platform)
+    if os_name == "win" and arch != "64":
+        pytest.skip("standalone installer does not support Windows ARM64")
+    path.mkdir()
+    (path / "pixi.toml").write_text(
+        f'[workspace]\nname = "installer-fixture"\nchannels = []\n'
+        f'platforms = ["{os_name}-{arch}"]\nrequires-pixi = ">=0.82.0"\n'
+        '[tasks]\nwgsextract = "echo fixture"\n'
+    )
+    subprocess.run([pixi, "lock"], cwd=path, env=env, check=True, timeout=30)
+    for name in (
+        "uninstall.sh",
+        "scripts/bootstrap_windows_prereqs.ps1",
+        "pyproject.toml",
+        "src/wgsextract_cli/__init__.py",
+    ):
+        dest = path / name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / name, dest)
+
+
+def _env(tmp_path: Path, install: Path) -> dict[str, str]:
+    home = tmp_path / "home"
+    home.mkdir()
+    return {
+        **{
+            key: value
+            for key, value in os.environ.items()
+            if not key.startswith(("PIXI_", "WGSEXTRACT_"))
+            and key not in {"PIXI", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"}
+        },
+        "HOME": str(home),
+        "USERPROFILE": str(home),
+        "LOCALAPPDATA": str(home / "Local"),
+        "PIXI_HOME": str(home / ".pixi"),
+        "PIXI_CACHE_DIR": str(tmp_path / "pixi cache"),
+        "PIXI_PROJECT_ENVIRONMENT_DIR": str(tmp_path / "pixi environments"),
+        "WGSEXTRACT_INSTALL_DIR": str(install),
+        "WGSEXTRACT_NO_OPEN": "1",
+        "NO_PROXY": "127.0.0.1",
+    }
+
+
+@pytest.mark.parametrize("checksum", ["match", "mismatch", "malformed", "missing"])
+def test_1753_standalone_verifies_latest_release_without_a_flag(
+    tmp_path: Path, checksum: str
+) -> None:
+    install = tmp_path / "installed app"
+    project = tmp_path / "source"
+    env = _env(tmp_path, install)
+    _fixture_project(project, env)
+    releases = tmp_path / "repo"
+    tag_page = releases / "releases" / "tag" / TAG
+    tag_page.parent.mkdir(parents=True)
+    tag_page.touch()
+    release_dir = releases / "releases" / "download" / TAG
+    release_dir.mkdir(parents=True)
+    if WINDOWS:
+        install.mkdir()
+        shutil.copyfile(ROOT / "install_windows.bat", install / "install_windows.bat")
+        command: str | list[str] = _windows_command(install)
+        archive = release_dir / "wgsextract-cli-source.zip"
+        with zipfile.ZipFile(archive, "w") as bundle:
+            for path in project.rglob("*"):
+                if path.is_file():
+                    bundle.write(path, f"source/{path.relative_to(project).as_posix()}")
+        manifest = install / "pixi.toml"
+    else:
+        command = ["sh", str(ROOT / "install.sh")]
+        archive = release_dir / "wgsextract-cli-source.tar.gz"
+        with tarfile.open(archive, "w:gz") as bundle:
+            bundle.add(project, arcname="source")
+        manifest = install / "app" / "pixi.toml"
+    if checksum != "missing":
+        content = {
+            "match": hashlib.sha256(archive.read_bytes()).hexdigest(),
+            "mismatch": "0" * 64,
+            "malformed": "not a checksum",
+        }[checksum]
+        archive.with_name(f"{archive.name}.sha256").write_text(f"{content}\n")
+
+    with _serve(releases) as repo:
+        result = subprocess.run(
+            command,
+            cwd=tmp_path,
+            env={**env, "WGSEXTRACT_REPO_URL": repo},
+            capture_output=True,
+            text=True,
+            timeout=90,
+        )
+    if checksum == "match":
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert manifest.read_text() == (project / "pixi.toml").read_text()
+    else:
+        assert result.returncode != 0, result.stdout
+        assert (
+            "source SHA-256" in result.stderr
+            or "SHA-256 verification failed" in result.stderr
+        )
+        assert not manifest.exists()
+    assert not (install / ".wgse-bootstrap").exists()
+
+
+@pytest.mark.skipif(not WINDOWS, reason="kills a real Windows batch bootstrap process")
+def test_1753_windows_retry_rejects_replaced_files_after_a_kill(tmp_path: Path) -> None:
+    install = tmp_path / "installed app"
+    install.mkdir()
+    shutil.copyfile(ROOT / "install_windows.bat", install / "install_windows.bat")
+    project = tmp_path / "source"
+    env = _env(tmp_path, install)
+    _fixture_project(project, env)
+    archive = tmp_path / "verified source.zip"
+    with zipfile.ZipFile(archive, "w") as bundle:
+        for path in project.rglob("*"):
+            if path.is_file():
+                bundle.write(path, f"source/{path.relative_to(project).as_posix()}")
+        bundle.writestr("source/00-published.txt", "from verified source")
+        # Leave time to kill cmd and its PowerShell child after one atomic move.
+        for i in range(1500):
+            bundle.writestr(f"source/filler-{i:04}.txt", "")
+    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+    command = _windows_command(install, f"--archive-sha256 {digest}")
+    env["WGSEXTRACT_ARCHIVE_URL"] = str(archive)
+    published = install / "00-published.txt"
+    log = tmp_path / "interrupted-installer.log"
+    with log.open("w") as output:
+        process = subprocess.Popen(command, env=env, stdout=output, stderr=output)
+        try:
+            deadline = time.monotonic() + 90
+            while (
+                process.poll() is None
+                and not published.exists()
+                and time.monotonic() < deadline
+            ):
+                time.sleep(0.005)
+            assert published.exists(), log.read_text()
+            assert process.poll() is None, log.read_text()
+        finally:
+            if process.poll() is None:
+                subprocess.run(
+                    ["taskkill", "/F", "/T", "/PID", str(process.pid)],
+                    capture_output=True,
+                    check=True,
+                    timeout=15,
+                )
+            process.wait(timeout=15)
+    assert not (install / "pixi.toml").exists(), log.read_text()
+    archive.unlink()
+    saved = tmp_path / "original published file"
+    published.rename(saved)
+    published.write_text("unrelated replacement")
+
+    def retry() -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            command, env=env, capture_output=True, text=True, timeout=90
+        )
+
+    conflict = retry()
+    assert conflict.returncode != 0, conflict.stdout
+    assert "was replaced" in conflict.stderr
+    assert published.read_text() == "unrelated replacement"
+    assert not (install / "pixi.toml").exists()
+
+    published.rename(tmp_path / "saved unrelated replacement")
+    saved.rename(published)
+    success = retry()
+    assert success.returncode == 0, success.stdout + success.stderr
+    assert "Resuming interrupted source publication" in success.stdout
+    assert (install / "pixi.toml").is_file()
+    assert not (install / ".wgse-bootstrap").exists()

@@ -13,6 +13,13 @@ you downloaded the CLI to (or alone, in an empty folder: it then downloads the
 latest release there first). It installs Pixi for your user if it is missing,
 installs the Pixi environment and checks the tools with `wgsextract deps check`.
 
+The standalone download verifies the source ZIP before extracting it. If the
+installer is killed or Windows restarts during source publication, rerun it in
+the same folder. Leave `.wgse-bootstrap` in place so the installer can resume
+without downloading the ZIP again. If a destination has been replaced or
+already holds an unrelated file, the installer stops and names the conflict
+instead of overwriting it.
+
 If Pixi was installed for the first time, close and reopen PowerShell or the
 command prompt before running `pixi`, so the new window picks up the updated
 user PATH.

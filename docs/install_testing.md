@@ -15,6 +15,7 @@ python3 scripts/installlab/lab.py run windows                    # fresh Windows
 python3 scripts/installlab/lab.py selftest linux                 # negative controls must fail
 python3 scripts/installlab/lab.py run linux --install-dir "WGS Extract"   # a path with a space
 python3 scripts/installlab/lab.py run linux --update-from v0.4.0        # update a real release
+python3 scripts/installlab/lab.py run linux --update-from v0.4.0 --verify-update-source
 python3 scripts/installlab/lab.py judge out/installlab/runs/<run>/results
 python3 scripts/installlab/lab.py run macos --gui-repo gui                 # the macOS app
 python3 scripts/installlab/lab.py prepare windows-gui            # once: WebView2 + a desktop
@@ -74,14 +75,14 @@ of failed tests only (`tmp_path_retention_policy = "failed"`).
 | Failure mode | Defence |
 | --- | --- |
 | Leftover state from earlier runs or the developer's own setup (`~/.pixi`, Homebrew tools on `PATH`, caches, `config.toml`, reference data) masks a missing dependency | Every run uses a **new machine cloned from a clean image** and destroys it afterwards: a Tart VM from Cirrus Labs' *vanilla* macOS image (no Homebrew, no tools), or a fresh `ubuntu:24.04` container. Nothing survives between runs, so cleanup on the host is never needed. |
-| Tests fake the expensive parts (fake `pixi`, stub `wgsextract`, `--dry-run`, mocked downloads) | The guest runs the **README installer** on stdin with the real Pixi bootstrap and real package downloads. It downloads the script completely before starting the shell, so a transient HTTP failure cannot execute a partial installer. Only the source archive and dataset come from the host, over HTTP, so the tree under test is installed exactly like a release. |
+| Tests fake the expensive parts (fake `pixi`, stub `wgsextract`, `--dry-run`, mocked downloads) | The guest runs the **README installer** on stdin with the real Pixi bootstrap and real package downloads. It downloads the script completely before starting the shell, so a transient HTTP failure cannot execute a partial installer. The host serves the source archive and its `.sha256` at release URLs, and the installer verifies the archive without a checksum flag. The dataset also comes from the host. |
 | "It exited 0" counted as success; a command that does nothing passes | The guest never judges. It records exit codes, logs and outputs; the **host oracle** checks the outputs against values that come from biology, not from a previous run: HG00096's published mtDNA haplogroup (H16a1), recall and precision against its 1000 Genomes genotypes, read and mapping counts measured with the host's own samtools/bcftools. |
 | Steps silently skipped | The oracle **fails closed**: every required step must leave evidence, and a missing step fails the run. A per-run nonce ties the evidence to this run. |
 | Uninstall leaves files, rc edits, caches or config behind | The guest snapshots the machine (home, `/Applications`, `/usr/local`, `/opt`, launch agents, shell rc contents, `PATH`) **before install, after install and after uninstall**. The host diffs them: after uninstall the machine must match the baseline. The after-install snapshot must show the install, which proves the snapshots can see it. |
 | The lab machine's policy differs from a normal Mac (the vanilla macOS image disables both Gatekeeper and its Developer ID rules) | `prepare` restores the normal policy through authenticated Settings input. Every macOS clone verifies the master switch, Developer ID and notarized Developer ID before running the product; the oracle checks the recorded policy as well as the actual artifact assessment. |
 | OS background activity makes state diffs flaky, tempting broad ignore lists | `--mode control` runs the same timeline **without installing** and prints what the OS changed by itself. Only those measured paths go in `noise/<target>.txt`, so ignore rules are evidence-based and reviewable. |
 | The test harness itself is broken and passes everything | **Negative controls**: `--sabotage` deliberately breaks a run (installer does nothing, launcher returns 0 without working, samtools deleted, a file left behind, uninstall skipped). `selftest` runs them all; each must make the verdict FAIL on the expected checks. A harness that can't fail is caught. |
-| Testing the developer build instead of what users get | Runs install the archive of the tree under test. The same scenario can point at a published release by leaving `LAB_ARCHIVE_URL` unset, so the installer resolves `releases/latest` like a user. |
+| Testing the developer build instead of what users get | Runs install the archive of the tree under test. The same CLI scenario can point at the published release by leaving `LAB_SOURCE_REPO` unset, so the installer resolves `releases/latest` like a user. |
 
 ## What one run covers
 
@@ -103,10 +104,16 @@ of failed tests only (`tmp_path_retention_policy = "failed"`).
    test, and runs the workload on the result. On a fresh guest, the scenario
    removes empty global Pixi directories left by that old installer before
    upgrading; the new installer cannot establish ownership of those paths.
-   `--install-dir` installs into
+   Add `--verify-update-source` to install the older pin with this tree's
+   installer and verify its source digest. `--install-dir` installs into
    another folder under `$HOME`, such as one whose path has a space. CI runs
    both on Linux, updating from the latest release.
 5. `uninstall.sh --yes --remove-config --remove-pixi`, then the final snapshot.
+
+The Windows CLI scenario kills the first installer process after it publishes
+part of the source and before it publishes `pixi.toml`. The standard install
+step then reruns the batch file in the same folder and must succeed on the
+clean host.
 
 Explicit config removal includes the owned default visible users workspace's config
 and, only when otherwise empty, its ownership marker and directory. Workspaces

@@ -451,12 +451,12 @@ def test_1717_windows_standalone_archive_digest_allows_safe_retry(
     assert wrong.returncode != 0
     assert "SHA-256 verification failed" in wrong.stderr
     assert not (root / "pixi.toml").exists()
-    assert not list(root.glob(".wgse-bootstrap-*"))
+    assert not (root / ".wgse-bootstrap").exists()
 
     verified = install(hashlib.sha256(source.read_bytes()).hexdigest().upper())
     assert verified.returncode == 0, verified.stdout + verified.stderr
     assert (root / "pixi.toml").is_file()
-    assert not list(root.glob(".wgse-bootstrap-*"))
+    assert not (root / ".wgse-bootstrap").exists()
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="requires native cmd.exe")

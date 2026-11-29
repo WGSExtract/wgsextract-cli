@@ -97,8 +97,12 @@ publishes only after preflight passes.
 
    Once preflight passes, Release creates the draft, uploads the validated
    distribution's exact artifact, and publishes the installers and updater feed
-   together. `install.sh` installs the latest published
-   release; installed apps use its `latest.json`. The native Windows
+   together. It also uploads `wgsextract-cli-source.tar.gz` and
+   `wgsextract-cli-source.zip` built from the tagged commit, with one `.sha256`
+   file per archive. The standalone installers use those digests before
+   extraction. To verify an asset independently, hash it with `sha256sum`
+   (or `Get-FileHash -Algorithm SHA256` on Windows) and compare with its
+   `.sha256` file. Installed apps use the release's `latest.json`. The native Windows
    tools aren't part of it: `pixi.toml` pins their own packages (see
    [packaging/windows/README.md](../packaging/windows/README.md)).
 

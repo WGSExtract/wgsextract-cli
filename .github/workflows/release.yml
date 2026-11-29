@@ -241,6 +241,16 @@ jobs:
           artifact-ids: ${{ needs.preflight.outputs.gui_artifact }}
           merge-multiple: true
           path: release-assets
+      - name: Build standalone installer source archives and SHA-256 digests
+        env:
+          TAG: ${{ needs.resolve.outputs.tag }}
+        run: |
+          prefix="wgsextract-cli-${TAG#v}/"
+          git archive --format=tar.gz --prefix="$prefix" HEAD > release-assets/wgsextract-cli-source.tar.gz
+          git archive --format=zip --prefix="$prefix" HEAD > release-assets/wgsextract-cli-source.zip
+          for archive in release-assets/wgsextract-cli-source.{tar.gz,zip}; do
+            sha256sum "$archive" | cut -d ' ' -f 1 > "$archive.sha256"
+          done
       - name: Stage the validated draft and its app
         env:
           GH_TOKEN: ${{ github.token }}

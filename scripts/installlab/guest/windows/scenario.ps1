@@ -7,8 +7,8 @@
 # snapshot
 #
 # Inputs: a JSON file with the same LAB_* settings as guest/scenario.sh, with
-# LAB_INSTALLER_URL pointing at install_windows.bat and LAB_ARCHIVE_URL at a
-# .zip source archive. Nothing here decides pass/fail; the host's oracle does.
+# LAB_INSTALLER_URL pointing at install_windows.bat and LAB_SOURCE_REPO at
+# the fixture release server. The host's oracle judges the resulting evidence.
 param([Parameter(Mandatory = $true)][string]$EnvFile)
 
 $ErrorActionPreference = "Stop"
@@ -41,6 +41,34 @@ function Save-InstallLayout([string]$Phase) {
     }
 }
 
+function Interrupt-SourcePublication {
+    $arguments = '/d /s /c "install_windows.bat"'
+    $process = Start-Process -FilePath $env:ComSpec -ArgumentList $arguments -WorkingDirectory $InstallDir `
+        -RedirectStandardOutput (Join-Path $Evidence "bootstrap-interrupted.log") `
+        -RedirectStandardError (Join-Path $Evidence "bootstrap-interrupted.stderr") -PassThru
+    $marker = Join-Path $InstallDir "00-installlab-publication.txt"
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    try {
+        while (-not $process.HasExited -and -not [IO.File]::Exists($marker) -and $timer.Elapsed.TotalSeconds -lt 180) {
+            Start-Sleep -Milliseconds 5
+        }
+        if ($process.HasExited -or -not [IO.File]::Exists($marker)) {
+            throw "Could not interrupt the installer during source publication."
+        }
+    } finally {
+        if (-not $process.HasExited) {
+            & taskkill.exe /F /T /PID $process.Id | Out-Null
+            if ($LASTEXITCODE -ne 0 -or -not $process.WaitForExit(15000)) {
+                throw "Could not kill the installer process tree."
+            }
+        }
+        $process.Dispose()
+    }
+    if ([IO.File]::Exists((Join-Path $InstallDir "pixi.toml"))) {
+        throw "The installer finished publishing before the interruption."
+    }
+}
+
 Save-Snapshot "baseline"
 # Tools the installer must provide must not be reachable before it runs.
 $survey = foreach ($tool in "pixi", "samtools", "bcftools", "java", "python", "conda", "mamba", "bash", "gcc", "perl") {
@@ -67,13 +95,17 @@ if ($Mode -eq "control") {
 }
 
 # The documented path: put install_windows.bat in an empty folder and run it.
-$env:WGSEXTRACT_ARCHIVE_URL = $lab.LAB_ARCHIVE_URL
+$env:WGSEXTRACT_REPO_URL = $lab.LAB_SOURCE_REPO
+$env:WGSEXTRACT_RELEASE_TAG = $lab.LAB_SOURCE_TAG
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
 $installer = Join-Path $InstallDir "install_windows.bat"
 if ($Sabotage -eq "noop-installer") {
     Step "install" @("cmd.exe", "/c", "exit 0")
 } else {
     Step "installer_download" @("curl.exe", "-fsSL", "--remove-on-error", "--retry", "3", "--retry-all-errors", "--connect-timeout", "15", "--max-time", "120", "--retry-max-time", "150", "-o", $installer, $lab.LAB_INSTALLER_URL) $InstallDir
+    if ($lab.LAB_INTERRUPT_SOURCE_PUBLICATION -eq "1") {
+        Interrupt-SourcePublication
+    }
     Step "install" @($installer) $InstallDir
 }
 Update-SessionEnvironment
