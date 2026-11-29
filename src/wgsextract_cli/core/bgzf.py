@@ -14,11 +14,27 @@ from typing import IO, TYPE_CHECKING
 if TYPE_CHECKING:
     from _typeshed import WriteableBuffer
 
+from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.download_progress import CancelEvent
-from wgsextract_cli.core.execution_context import context_thread
+from wgsextract_cli.core.execution_context import context_thread, current
+from wgsextract_cli.core.resource_policy import get_resource_threads
+from wgsextract_cli.core.thread_count import parse_thread_count
 from wgsextract_cli.core.utils import WGSExtractError, popen, wait_with_cancel
 
 _GZIP_MAGIC = b"\x1f\x8b"
+
+
+def bgzip_command(*args: str, threads: int | str | None = None) -> list[str]:
+    """Build a compression command for a writer not already sharded."""
+    if threads is None:
+        threads = current().compression_threads
+    if threads is None:
+        try:
+            threads = parse_thread_count(settings.get("cpu_threads"))
+        except ValueError:
+            pass  # An invalid config default falls back to auto, as in the CLI.
+    count = get_resource_threads(threads, stage="compression")
+    return ["bgzip", *(["-@", count] if int(count) > 1 else []), *args]
 
 
 def is_bgzf(path: str) -> bool:
@@ -141,11 +157,14 @@ def ensure_bgzf(
     path: str,
     status_callback: Callable[[str], None] | None = None,
     cancel_event: CancelEvent | None = None,
+    *,
+    threads: int | str | None = None,
 ) -> str | None:
     """
     Recompress path to BGZF in place (a non-.gz file becomes path + ".gz").
 
     Returns the BGZF path, or None if cancelled; raises WGSExtractError on failure.
+    By default, compression uses the running command's thread budget.
     """
     if is_bgzf(path):
         logging.info(f"{path} is already in BGZF format.")
@@ -166,11 +185,12 @@ def ensure_bgzf(
     tmp_path = path + ".tmp.gz"
     proc: subprocess.Popen[bytes] | None = None
     feed_errors: list[BaseException] = []
+    command = bgzip_command("-c", threads=threads)
     try:
         with open(tmp_path, "wb") as f_out:
             if compressed:
                 # Decompress here, not with gzip(1): Windows has no native gzip.
-                proc = popen(["bgzip", "-c"], stdin=subprocess.PIPE, stdout=f_out)
+                proc = popen(command, stdin=subprocess.PIPE, stdout=f_out)
                 feeder = context_thread(
                     target=_feed_decompressed,
                     args=(path, proc, feed_errors),
@@ -178,7 +198,7 @@ def ensure_bgzf(
                 )
                 feeder.start()
             else:
-                proc = popen(["bgzip", "-c", path], stdout=f_out)
+                proc = popen([*command, path], stdout=f_out)
             wait_with_cancel(proc, cancel_event)
             if compressed:
                 feeder.join()

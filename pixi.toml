@@ -471,6 +471,15 @@ actionlint = ">=1.7.12,<2"
 # Mypy targets Python 3.10, so it needs the typed tomllib fallback.
 tomli = ">=2.0.1"
 
+[feature.lint.tasks]
+# Worktree cleanup requires Linux. Longrun and the resource-usage benchmarks
+# require Unix. Check the real system APIs where each tool can run.
+typecheck-platforms = """
+mypy --platform linux --cache-dir .mypy_cache/linux &&
+mypy --platform darwin --cache-dir .mypy_cache/darwin --exclude '^scripts/(cleanup_worktrees|cleanup_worktree_(activity|git|inventory)|worktree_activity_inspector)[.]py$' &&
+mypy --platform win32 --cache-dir .mypy_cache/win32 --exclude '^scripts/(cleanup_worktrees|cleanup_worktree_(activity|git|inventory)|worktree_activity_inspector|longrun|fastq_archive_bench|benchmark_microarray_parallel)[.]py$'
+"""
+
 [feature.dev.dependencies]
 pytest = ">=9.1.1,<10"
 pytest-cov = ">=6,<9"
@@ -497,7 +506,7 @@ actionlint = "actionlint"
 validate-actions = "python scripts/validate_github_actions.py"
 lint = "ruff check . && python scripts/check_python_size.py && python scripts/validate_site_sources.py && actionlint && python scripts/validate_github_actions.py"
 format = "ruff format ."
-typecheck = "mypy src/wgsextract_cli && mypy --platform darwin src/wgsextract_cli && mypy --platform win32 src/wgsextract_cli"
+typecheck = "pixi run --no-install -e dev typecheck-platforms"
 test-smells = { cmd = "python scripts/test_smells.py", description = "Advisory: flag change-detector patterns in test lines added since origin/main." }
 package-smoke = "python scripts/package_smoke.py"
 jscpd = "npx --yes jscpd@5.4.2 src/wgsextract_cli --reporters console,json --output out/jscpd --min-lines 5 --min-tokens 50 --ignore '**/__pycache__/**' --ignore '**/.mypy_cache/**'"

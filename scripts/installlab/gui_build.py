@@ -14,9 +14,8 @@ import tarfile
 import tempfile
 from pathlib import Path
 
-import apt_cache
-import windows_vm
-from housekeeping import mark_used
+from scripts.installlab import apt_cache, windows_vm
+from scripts.installlab.housekeeping import mark_used
 
 
 def log(message: str) -> None:
@@ -205,6 +204,8 @@ def in_container(
 ) -> None:
     """Run a build script in an amd64 Ubuntu container on a tarball of the
     checkout's files (at /out/src.tar.gz); it leaves its products in out."""
+    if sys.platform == "win32":
+        raise OSError("Building the Linux GUI in a container requires a Unix host")
     listed = run(
         ["git", "ls-files", "-co", "--exclude-standard", "-z"],
         cwd=gui_repo, capture_output=True,

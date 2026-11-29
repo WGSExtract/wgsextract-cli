@@ -23,12 +23,12 @@ from wgsextract_cli.core.output_schema import (
     _dataclass_hints,
     _dataclass_required,
 )
+from wgsextract_cli.core.provenance_records import ReferenceRecord
 from wgsextract_cli.core.report_documents import ReportDocument
 from wgsextract_cli.core.results import (
     CommandResult,
     FileRecord,
     Provenance,
-    ReferenceRecord,
     ResultError,
     ResultWarning,
 )

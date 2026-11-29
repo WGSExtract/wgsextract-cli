@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import TextIO, cast
 
 from wgsextract_cli.core import read_scope
+from wgsextract_cli.core.bgzf import bgzip_command
 from wgsextract_cli.core.network_policy import require_network
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
 
@@ -144,7 +145,7 @@ def compress_resource(directory: Path) -> None:
         plain = directory / name
         compressed = directory / f"{name}.gz"
         with compressed.open("wb") as out:
-            run_command(["bgzip", "-c", str(plain)], stdout=out)
+            run_command(bgzip_command("-c", str(plain)), stdout=out)
         run_command(["tabix", *index_args, str(compressed)])
         plain.unlink()
 

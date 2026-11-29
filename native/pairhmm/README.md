@@ -26,10 +26,12 @@ and host `log10f`/`log10`.
 
 Reads longer than 1,024 bases, haplotypes longer than 65,536, double-precision
 requests and batches exceeding 128 MiB of packed input stay on the CPU.
-Unavailable drivers/devices, incompatible kernels, insufficient free device
-memory and CUDA errors disable the GPU for the remaining process and use
-the original GKL CPU computation. Memory is checked before allocation,
-including a 256 MiB device reserve. The device with most available memory
+Unavailable drivers/devices, incompatible kernels and unrecoverable CUDA
+errors disable the GPU for the remaining process and use the original GKL
+CPU computation. Device memory pressure falls back for the affected batch
+and lets later batches retry. Before growing buffers, the memory check includes
+a 256 MiB device reserve and accounts for storage the batch can reuse.
+The device with most available memory
 among compatible GPUs is selected; small consumer GPUs do not face a
 Parabricks-style 16 GiB minimum. Kernels target Turing and newer (SM 7.5+).
 The shutdown log counts actual GPU-computed read/haplotype pairs.

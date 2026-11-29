@@ -8,7 +8,8 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
-from gui_oracle import PLAN, GuiOracle
+from scripts.installlab import oracle as main_oracle
+from scripts.installlab.gui_oracle import PLAN, GuiOracle
 
 plan_path = PLAN
 oracle_type = GuiOracle
@@ -45,7 +46,17 @@ def load_contract(source: Path) -> tuple[Path, type[GuiOracle]]:
         raise ValueError(f"Cannot load app contract: {oracle}")
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
+    # Released contracts before the package migration import the host oracle by
+    # its old top-level name. Keep that alias local to contract loading.
+    previous_oracle = sys.modules.get("oracle")
+    sys.modules["oracle"] = main_oracle
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        if previous_oracle is None:
+            del sys.modules["oracle"]
+        else:
+            sys.modules["oracle"] = previous_oracle
     if module.PLAN.resolve() != plan:
         raise ValueError("App contract oracle must use its checkout's plan")
 

@@ -34,6 +34,7 @@ async function fixture(t) {
         [fasta, Buffer.from(">chr1\nACGT\n")], [`${fasta}.fai`, Buffer.from("chr1\t4\t6\t4\t5\n")]]);
     const requests = [];
     let redirect = false;
+    let unavailable = false;
     let delayedHead;
     const remote = await listen(t, async (request, response) => {
         if (request.headers.authorization !== `Bearer ${remoteToken}`) { response.writeHead(401).end(); return; }
@@ -48,6 +49,7 @@ async function fixture(t) {
             if (response.destroyed) return;
         }
         if (redirect) { response.writeHead(302, { location: `${url.origin}/unapproved` }).end(); return; }
+        if (unavailable) { response.writeHead(503).end(); return; }
         const bytes = files.get(url.searchParams.get("path"));
         if (!bytes) { response.writeHead(404).end(); return; }
         const range = /^bytes=(\d+)-(\d+)$/.exec(request.headers.range ?? "");
@@ -101,6 +103,7 @@ async function fixture(t) {
     });
     return { ...backend, bundle, selected, privateConfig, remoteToken, files, requests, post, configure, open,
         data, index, fasta, context, setRedirect: (value) => { redirect = value; },
+        setUnavailable: () => { unavailable = true; },
         delayHead() {
             let arrived, release;
             const started = new Promise((resolve) => { arrived = resolve; });
@@ -139,6 +142,26 @@ test("#1160: configuring and loading a saved destination makes no remote request
     assert.equal((await f.post("/api/viewer/remote/import", { title: "Choose" }, "wrong")).status, 401);
     const stolen = await fetch(`${f.base}/bundle-file?path=../private/config.toml`);
     assert.equal(stolen.status, 404);
+});
+
+test("#1715 a file that changes after opening reports that the remote file changed", async (t) => {
+    const f = await fixture(t);
+    const session = await (await f.open(await f.configure())).json();
+    const track = session.files.tracks[0];
+    f.files.set(f.data, Buffer.from("0123456789extra"));
+    const response = await fetch(`${f.base}${track.url}`, { headers: { ...track.headers, range: "bytes=0-4" } });
+    assert.equal(response.status, 502);
+    assert.equal((await response.json()).error, "remoteFileChanged");
+});
+
+test("#1715 an outage after opening a remote file is not reported as a file change", async (t) => {
+    const f = await fixture(t);
+    const session = await (await f.open(await f.configure())).json();
+    const track = session.files.tracks[0];
+    f.setUnavailable();
+    const response = await fetch(`${f.base}${track.url}`, { headers: { ...track.headers, range: "bytes=0-4" } });
+    assert.equal(response.status, 502);
+    assert.equal((await response.json()).error, "remoteUnavailable");
 });
 
 test("#1160: selected remote files use file-only grants, exact ranges and revocable backend credentials", async (t) => {

@@ -188,10 +188,10 @@ private:
 
     struct Slot {
         explicit Slot(const Limits &l) {
-            check(WGSE_GPU(StreamCreateWithFlags)(&stream, WGSE_GPU(StreamNonBlocking)), "stream");
-            check(WGSE_GPU(EventCreate)(&started), "event");
-            check(WGSE_GPU(EventCreate)(&finished), "event");
-            check(WGSE_GPU(EventCreateWithFlags)(&done, WGSE_GPU(EventDisableTiming)), "event");
+            stream.create();
+            started.create(true);
+            finished.create(true);
+            done.create();
             fills.reserve(l.fills), host_fills.reserve(l.fills);
             seq.reserve(l.seq_bytes), host_seq.reserve(l.seq_bytes);
             matrix.reserve(l.matrix_bytes);
@@ -199,8 +199,8 @@ private:
             n_cigar.reserve(l.fills), host_n_cigar.reserve(l.fills);
             cigar.reserve(l.cigar_words), host_cigar.reserve(l.cigar_words);
         }
-        wgse_gpu_stream stream{};
-        wgse_gpu_event started{}, finished{}, done{};
+        StreamHandle stream;
+        EventHandle started, finished, done;
         size_t seq_bytes = 0;
         DeviceBuffer<Fill> fills;
         DeviceBuffer<uint8_t> seq, matrix;

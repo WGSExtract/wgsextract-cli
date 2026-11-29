@@ -66,6 +66,7 @@ export function elements<T extends Element = HTMLElement>(selector: string): T[]
 export function errorMessage(error: unknown): string {
     const message = error instanceof Error ? error.message : String(error);
     switch (message) {
+        case "setupBundleChanged":
         case "workspaceMoveBusy":
         case "workspaceMoveInProgress":
         case "workspaceMoveSettingsLocked":
@@ -147,7 +148,7 @@ export function renderTooltip(text: unknown): string {
         : "";
 }
 export function renderInlineError(message: unknown, accessory = ""): string {
-    return `<div class="inline-error"><span aria-hidden="true">${renderIcon("exclamationmark.triangle.fill", undefined, "âš ")}</span><span>${renderTextWithDocLinks(message)}</span>${accessory}</div>`;
+    return `<div class="inline-error"><span aria-hidden="true">${renderIcon("exclamationmark.triangle.fill", undefined, "⚠")}</span><span>${renderTextWithDocLinks(message)}</span>${accessory}</div>`;
 }
 export function renderLoadingInline(message: unknown): string {
     return `<p class="loading-inline"><span class="spinner small" aria-hidden="true"></span>${escapeHTML(message)}</p>`;
@@ -155,7 +156,7 @@ export function renderLoadingInline(message: unknown): string {
 export function renderLoadingBox(message: unknown): string {
     return `<div class="loading-box"><span class="spinner small" aria-hidden="true"></span>${escapeHTML(message)}</div>`;
 }
-export function renderIconTitle(title: unknown, iconName: unknown, textIcon: unknown, fallback = "â€¢"): string {
+export function renderIconTitle(title: unknown, iconName: unknown, textIcon: unknown, fallback = "•"): string {
     return `<span class="icon-title"><span class="icon-title-icon" aria-hidden="true">${renderIcon(iconName, textIcon, fallback)}</span><span>${escapeHTML(title)}</span></span>`;
 }
 export function renderIcon(iconName: unknown, textIcon: unknown, fallback: string): string {
@@ -185,7 +186,8 @@ export function renderIcon(iconName: unknown, textIcon: unknown, fallback: strin
     return `<span class="emoji-icon${playIconClass}">${escapeHTML(fallback)}</span>`;
 }
 function isPlayIcon(iconName: unknown, textIcon: unknown, fallback: string, bootstrap: string | undefined, emoji: string | undefined): boolean {
-    return iconName === "play" || iconName === "play.fill" || bootstrap === "play" || bootstrap === "play-fill" || emoji === "â–¶ï¸" || (!iconName && !textIcon && fallback === "â–¶");
+    const glyph = textIcon || emoji || (!iconName && fallback);
+    return iconName === "play" || iconName === "play.fill" || bootstrap === "play" || bootstrap === "play-fill" || glyph === "▶️" || glyph === "▶";
 }
 export function resolveText(value: unknown, context: CommandContext): string {
     return String(value ?? "").replace(/\{\{([^}]+)\}\}/g, (_, raw) => {

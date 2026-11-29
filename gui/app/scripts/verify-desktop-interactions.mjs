@@ -1,0 +1,249 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+import { chromium } from "playwright";
+import { configureOfflineVerification } from "./offline-verification-settings.mjs";
+
+const { values } = parseArgs({ options: { out: { type: "string" }, chromium: { type: "string" } } });
+if (!values.out) throw new Error("Usage: node gui/app/scripts/verify-desktop-interactions.mjs --out out/desktop [--chromium PATH]");
+const output = path.resolve(values.out);
+await mkdir(output, { recursive: true });
+await configureOfflineVerification(output);
+const portFile = path.join(output, "server-port");
+await rm(portFile, { force: true });
+const browser = await chromium.launch({ executablePath: values.chromium });
+const server = spawn(process.execPath, [fileURLToPath(new URL("../dist/web/src/server/main.js", import.meta.url)), "--port", "0"], {
+  env: { ...process.env, GFC_PORT_FILE: portFile },
+  stdio: "inherit",
+});
+const serverStopped = once(server, "exit");
+try {
+  let base;
+  for (let attempt = 0; attempt < 100; attempt++) {
+    try {
+      const port = Number(await readFile(portFile, "utf8"));
+      if (port > 0) {
+        base = `http://127.0.0.1:${port}`;
+        break;
+      }
+    } catch (error) {
+      if (error.code !== "ENOENT" || server.exitCode !== null) throw error;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  assert.ok(base, "The local verification server must report its port");
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  page.setDefaultTimeout(5000);
+  const externalRequests = [];
+  await page.route("**/*", (route) => {
+    if (new URL(route.request().url()).origin === base) return route.continue();
+    externalRequests.push(route.request().url());
+    return route.abort();
+  });
+  await page.addInitScript(() => {
+    localStorage.setItem("wgsextractGui.sidebarVisible", "false");
+    window.__WGSEXTRACT_GUI_TAURI__ = true;
+    window.__TAURI__ = {
+      core: { invoke: async () => {
+        window.updateChecks = (window.updateChecks ?? 0) + 1;
+        if (window.updateChecks === 1) throw new Error("Offline update fixture");
+        return { currentVersion: "1.0", availableVersion: "1.1", updateRid: 7 };
+      } },
+      event: { listen: async () => () => {} },
+    };
+  });
+  let lowNetwork = false;
+  let allowUpdateChecks = true;
+  let networkReads = 0;
+  await page.route("**/api/network-settings", (route) => {
+    networkReads++;
+    return route.fulfill({ json: {
+      consent: "accepted", allowUpdateChecks, mode: lowNetwork ? "low" : "automatic", detectedCost: "unconstrained",
+    } });
+  });
+  await page.route("**/api/manifest", async (route) => {
+    const response = await route.fetch();
+    const bundle = await response.json();
+    bundle.bundleState = { ...bundle.bundleState, uiMode: "advanced", selectedPageID: "fastq" };
+    await route.fulfill({ response, json: bundle });
+  });
+  const resumeImport = Promise.withResolvers();
+  await page.route("**/client/events.js", async (route) => {
+    await resumeImport.promise;
+    await route.continue();
+  }, { times: 1 });
+  const redraw = () => page.evaluate(async () => {
+    const { scheduleRender } = await import("/client/rerender.js");
+    const rendered = new Promise((resolve) => window.addEventListener("wgsextract-gui-rendered", resolve, { once: true }));
+    scheduleRender();
+    await rendered;
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
+  await Promise.all([page.waitForRequest("**/client/events.js"), page.goto(base)]);
+  await redraw();
+  resumeImport.resolve();
+  await page.evaluate(async () => { await import("/client/events.js"); });
+
+  const headers = { "x-gfc-token": await page.locator('meta[name="gfc-api-token"]').getAttribute("content") };
+  const { setupRevision } = await (await page.request.get(`${base}/api/manifest`, { headers })).json();
+  const occupiedFolder = path.join(output, "occupied-workspace");
+  await mkdir(occupiedFolder, { recursive: true });
+  await writeFile(path.join(occupiedFolder, "keep.txt"), "Keep this file\n");
+  const move = await page.request.post(`${base}/api/workspace-location/move`, { headers, data: { folder: occupiedFolder } });
+  assert.match(await move.text(), /already has files/);
+  const setupAfterMove = await page.request.post(`${base}/api/setup/stream`, { headers, data: { setupRevision, automatic: true } });
+  assert.equal(setupAfterMove.status(), 403, "The rejected move must not stale the Setup context; offline automatic Setup is still denied");
+
+  // Two renders waiting for the same import must bind the live sidebar button only once.
+  await page.locator("[data-sidebar-toggle]").click();
+  await page.locator(".sidebar").waitFor();
+  const sidebar = page.getByRole("separator", { name: "Resize sidebar" });
+  const originalWidth = Number(await sidebar.getAttribute("aria-valuenow"));
+  await sidebar.press("ArrowRight");
+  assert.ok(Number(await sidebar.getAttribute("aria-valuenow")) > originalWidth);
+  await sidebar.press("ArrowLeft");
+  assert.equal(Number(await sidebar.getAttribute("aria-valuenow")), originalWidth);
+  await page.locator("[data-sidebar-toggle]").click();
+  await page.locator("#app.sidebar-hidden").waitFor();
+  const splitter = page.getByRole("separator", { name: "Resize command output" });
+  const original = Number(await splitter.getAttribute("aria-valuenow"));
+  const box = await splitter.boundingBox();
+  assert.ok(box);
+  await page.mouse.move(box.x + 100, box.y + 3);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 100, box.y - 56);
+  await page.mouse.up();
+  assert.ok(Number(await splitter.getAttribute("aria-valuenow")) > original);
+  assert.ok((await splitter.boundingBox()).y < box.y - 40);
+  const moved = Number(await splitter.getAttribute("aria-valuenow"));
+  await splitter.press("ArrowUp");
+  assert.ok(Number(await splitter.getAttribute("aria-valuenow")) > moved);
+  await page.screenshot({ path: path.join(output, "collapsed-terminal.png") });
+  for (const interruption of ["pointercancel", "blur"]) {
+    const handle = await splitter.boundingBox();
+    await page.mouse.move(handle.x + 100, handle.y + 3);
+    await page.mouse.down();
+    await page.locator("body.resizing-terminal").waitFor();
+    if (interruption === "pointercancel") {
+      await page.evaluate(() => window.dispatchEvent(new PointerEvent("pointercancel", { pointerId: 1 })));
+    } else {
+      await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+    }
+    await page.locator("body.resizing-terminal").waitFor({ state: "detached" });
+    const stoppedAt = await splitter.getAttribute("aria-valuenow");
+    await page.mouse.move(handle.x + 100, handle.y - 56);
+    await page.mouse.up();
+    assert.equal(await splitter.getAttribute("aria-valuenow"), stoppedAt);
+  }
+  await splitter.press("End");
+  assert.equal(await splitter.getAttribute("aria-valuenow"), await splitter.getAttribute("aria-valuemax"));
+  const terminal = await page.locator(".terminal-panel").boundingBox();
+  assert.ok(terminal.y + terminal.height <= 900, "The maximized pane must fit under the setup banner");
+  await splitter.press("Home");
+
+  const tooltipOwner = page.locator(".page-panel .tooltip").first();
+  await tooltipOwner.focus();
+  await page.getByRole("tooltip").waitFor();
+  await redraw();
+  await page.getByRole("tooltip").waitFor({ state: "detached" });
+
+  await page.locator("[data-sidebar-toggle]").click();
+  await page.evaluate(async () => {
+    const { checkForUpdates } = await import("/client/tauri-updater.js");
+    await checkForUpdates({ revealOnAvailable: true });
+  });
+  const retry = page.getByRole("button", { name: "Retry check" });
+  await retry.waitFor();
+  await page.screenshot({ path: path.join(output, "update-retry.png") });
+  await retry.click();
+  await page.locator("[data-update-download]").waitFor();
+  assert.equal(await page.evaluate(() => window.updateChecks), 2);
+
+  lowNetwork = true;
+  let setupRan = false;
+  await page.route("**/api/setup/stream", (route) => {
+    setupRan = true;
+    assert.equal(route.request().postDataJSON().allowLargeDownload, true);
+    return route.fulfill({ contentType: "application/x-ndjson", body: '{"type":"complete","result":{"status":"ok","results":[]}}\n' });
+  });
+  const startSetup = page.locator("[data-setup-global-start]");
+  await startSetup.click();
+  const confirmation = page.locator("[data-setup-download-confirmation]");
+  await confirmation.waitFor();
+  await page.screenshot({ path: path.join(output, "setup-confirmation.png") });
+  await page.evaluate(async () => {
+    const { runSetup } = await import("/client/operations-setup.js");
+    await runSetup();
+  });
+  assert.equal(await confirmation.count(), 1);
+  await confirmation.press("Escape");
+  await confirmation.waitFor({ state: "detached" });
+  assert.equal(setupRan, false);
+
+  await page.locator("[data-run-setup]").click();
+  await confirmation.waitFor();
+  await page.route("**/api/path/pick", (route) => route.fulfill({ json: { path: "replacement-bundle" } }));
+  await page.route("**/api/bundle/load", (route) => route.fulfill({ json: { bundleRootPath: "replacement-bundle" } }));
+  const replaceBundle = async () => {
+    await Promise.all([
+      page.waitForResponse("**/api/manifest"),
+      page.evaluate(() => window.dispatchEvent(new Event("wgsextract-gui-load-bundle"))),
+    ]);
+    await page.locator('[data-page-panel-id="fastq"]').waitFor();
+    await redraw();
+  };
+  await replaceBundle();
+  await confirmation.waitFor({ state: "detached" });
+  assert.equal(setupRan, false, "A new bundle does not inherit the previous bundle's pending download consent");
+
+  const releaseSave = Promise.withResolvers();
+  await page.route("**/api/state/save", async (route) => {
+    await releaseSave.promise;
+    await route.fulfill({ json: {} });
+  }, { times: 1 });
+  await Promise.all([page.waitForRequest("**/api/state/save"), startSetup.click()]);
+  await replaceBundle();
+  const readsBeforeSave = networkReads;
+  await Promise.all([page.waitForResponse("**/api/state/save"), releaseSave.resolve()]);
+  await redraw();
+  assert.equal(networkReads, readsBeforeSave, "A delayed click's save must not start Setup on the replacement bundle");
+
+  await startSetup.click();
+  await confirmation.waitFor();
+  allowUpdateChecks = false;
+  await Promise.all([
+    page.waitForResponse("**/api/setup/stream"),
+    confirmation.getByRole("button", { name: "Run Setup" }).click(),
+  ]);
+  assert.equal(setupRan, true);
+  assert.equal(await page.evaluate(() => window.updateChecks), 2, "Setup checks the current update preference after confirmation");
+
+  await page.evaluate(async () => {
+    const { state } = await import("/client/state.js");
+    delete state.manifest.prerequisites;
+    state.activePageID = "extract-vcf";
+    state.fieldValues.vcf_path = "/primary.vcf.gz\n/secondary.vcf.gz";
+  });
+  await redraw();
+  await page.route("**/api/viewer/open", (route) => route.fulfill({ json: { problem: "libraryUnavailable" } }));
+  const opening = page.waitForRequest("**/api/viewer/open");
+  await page.locator("[data-view-reads=vcf_path]").click();
+  assert.equal((await opening).postDataJSON().path, "/primary.vcf.gz");
+
+  const rejection = page.waitForEvent("console", { predicate: (message) => message.type() === "error" && message.text().includes("Unhandled desktop UI rejection:") });
+  const error = page.waitForEvent("console", { predicate: (message) => message.type() === "error" && message.text().includes("Unhandled desktop UI error:") });
+  await page.evaluate(() => {
+    void Promise.reject(new Error("Async handler fixture"));
+    setTimeout(() => { throw new Error("Sync handler fixture"); }, 0);
+  });
+  await Promise.all([rejection, error]);
+  assert.deepEqual(externalRequests, []);
+} finally {
+  await browser.close();
+  if (server.exitCode === null) server.kill();
+  await serverStopped;
+}

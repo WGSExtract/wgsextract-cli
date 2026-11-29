@@ -19,7 +19,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from macos_policy import standard_policy
+from scripts.installlab.macos_policy import standard_policy
 
 # HG00096's mtDNA haplogroup as published by 1000 Genomes / PhyloTree.
 HG00096_MT_HAPLOGROUP = "H16a1"

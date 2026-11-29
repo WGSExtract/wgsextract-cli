@@ -36,7 +36,7 @@ export function renderActions(actions: ActionSpec[], context: CommandContext, ow
           : [];
       const disabled = disabledReason(action, resolvedContext, state.labels.actionUnavailableTitle);
       const shouldRunPrecheck = isPrecheckReady(action.precheck, resolvedContext);
-      const precheckKey = shouldRunPrecheck ? actionPrecheckKey(action, resolvedContext) : "";
+      const precheckKey = shouldRunPrecheck ? actionPrecheckKey(action, resolvedContext, reference) : "";
       const precheck = shouldRunPrecheck ? ensureActionPrecheck(precheckKey, reference, resolvedContext) : null;
       const isLoadingPrecheck = precheckKey ? state.loadingActionPrechecks.has(precheckKey) : false;
       const precheckWarning = precheck?.severity === "warning" ? precheck.message : undefined;
