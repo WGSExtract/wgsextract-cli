@@ -1,17 +1,21 @@
 """Regression coverage for #1724 (samtools sort/merge descriptor limits)."""
 
+import random
 import re
 import subprocess
 import sys
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
-from tests.htslib_helpers import needs_htslib, sam_to_bam
+from tests.htslib_helpers import needs_htslib, run_wgsextract, sam_to_bam, write_fasta
+from wgsextract_cli.commands.alignment.output import run_streamed_alignment
 from wgsextract_cli.core.alignment.samtools_commands import (
     check_samtools_merge_fds,
     estimated_sort_spills,
 )
+from wgsextract_cli.core.atomic_output import atomic_output_mode
 from wgsextract_cli.core.errors import WGSExtractError
 from wgsextract_cli.core.file_limits import raise_nofile_limit
 
@@ -25,7 +29,9 @@ from wgsextract_cli.core.file_limits import raise_nofile_limit
         (256, 1024, True, 256),
     ],
 )
-def test_issue1724_raise_only_the_soft_nofile_limit(soft, hard, denied, expected):
+def test_issue1724_raise_only_the_soft_nofile_limit(
+    soft: int, hard: int | None, denied: bool, expected: int
+) -> None:
     resource = pytest.importorskip("resource")
     if hard is None:
         hard = resource.RLIM_INFINITY
@@ -42,7 +48,7 @@ def test_issue1724_raise_only_the_soft_nofile_limit(soft, hard, denied, expected
         set_limit.assert_not_called()
 
 
-def test_issue1724_estimates_peak_spills_not_total_temp_files():
+def test_issue1724_estimates_peak_spills_not_total_temp_files() -> None:
     mib = 1024**2
     # 40 full buffers, each of 4 MiB, plus an uncertain partial batch.
     decoded = 160 * mib + 1
@@ -51,7 +57,7 @@ def test_issue1724_estimates_peak_spills_not_total_temp_files():
     assert estimated_sort_spills(10 * decoded, 4, mib, consolidates=True) == 64
 
 
-def test_issue1724_merge_counts_all_inputs_against_effective_limit():
+def test_issue1724_merge_counts_all_inputs_against_effective_limit() -> None:
     resource = pytest.importorskip("resource")
     with patch.object(resource, "getrlimit", return_value=(32, 32)):
         check_samtools_merge_fds(16)
@@ -60,7 +66,72 @@ def test_issue1724_merge_counts_all_inputs_against_effective_limit():
 
 
 @needs_htslib
-def test_issue1724_real_sort_preflight_under_low_nofile_limit(tmp_path):
+def test_issue1724_rejected_alignment_preserves_existing_output(tmp_path: Path) -> None:
+    resource = pytest.importorskip("resource")
+    output = tmp_path / "aligned.bam"
+    index = output.with_suffix(".bam.bai")
+    output.write_bytes(b"previous alignment")
+    index.write_bytes(b"previous index")
+    with (
+        patch.object(resource, "getrlimit", return_value=(32, 32)),
+        atomic_output_mode(False),
+        pytest.raises(WGSExtractError, match=r"spill files.*ulimit"),
+    ):
+        run_streamed_alignment(
+            ["samtools", "view", "-h", str(output)],
+            str(output),
+            threads="1",
+            memory="1M",
+            fmt="BAM",
+            ref="",
+            duplicates=None,
+            input_bytes=1024**3,
+        )
+    assert output.read_bytes() == b"previous alignment"
+    assert index.read_bytes() == b"previous index"
+
+
+@needs_htslib
+def test_issue1724_tiny_cram_region_can_sort_under_low_limit(tmp_path: Path) -> None:
+    resource = pytest.importorskip("resource")
+    reference = write_fasta(tmp_path / "ref.fa", {"chr1": "A" * 10000})
+    rng = random.Random(1724)
+    lines = ["@HD\tVN:1.6\tSO:coordinate", "@SQ\tSN:chr1\tLN:10000"]
+    lines += [
+        f"read{i}\t0\tchr1\t{i}\t60\t100M\t*\t0\t0\t{'A' * 100}\t"
+        + "".join(rng.choices("!#%+5?ABDEFGI", k=100))
+        for i in range(1, 6000)
+    ]
+    bam = sam_to_bam(lines, tmp_path / "input.bam")
+    cram = tmp_path / "input.cram"
+    subprocess.run(
+        ["samtools", "view", "-O", "CRAM,level=0", "-T", str(reference),
+         "-o", str(cram), bam], check=True, timeout=30
+    )  # fmt: skip
+    subprocess.run(["samtools", "index", str(cram)], check=True, timeout=30)
+    with patch.object(resource, "getrlimit", return_value=(32, 32)):
+        run_wgsextract(
+            "bam", "sort", "--input", str(cram), "--ref", str(reference),
+            "--outdir", str(tmp_path), "--threads", "1", "--memory", "1M",
+            "--region", "chr1:1-1",
+        )  # fmt: skip
+    result = subprocess.check_output(
+        [
+            "samtools",
+            "view",
+            "-c",
+            "-T",
+            str(reference),
+            str(tmp_path / "input_sorted.cram"),
+        ],
+        text=True,
+        timeout=30,
+    )
+    assert int(result) == 1
+
+
+@needs_htslib
+def test_issue1724_real_sort_preflight_under_low_nofile_limit(tmp_path: Path) -> None:
     pytest.importorskip("resource")
     seq, qual = "ACGT" * 25, "I" * 100
     records = 60_000

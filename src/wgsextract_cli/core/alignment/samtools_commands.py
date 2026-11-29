@@ -70,6 +70,10 @@ _SORT_MAX_SPILLS = 64  # samtools >= 1.17 consolidates as it writes
 SAMTOOLS_SORT_DEFAULT_MEMORY = "768M"
 
 
+class SamtoolsSortLimitError(WGSExtractError):
+    """The input cannot be safely sorted under the active descriptor limit."""
+
+
 def estimated_sort_spills(
     decoded_bytes: int, threads: int, per_thread_bytes: int, *, consolidates: bool
 ) -> int:
@@ -110,7 +114,7 @@ def samtools_sort_resources(
                 limit,
             )
             return threads, memory
-        raise WGSExtractError(
+        raise SamtoolsSortLimitError(
             f"Cannot estimate samtools sort spills for this stream with an open-file "
             f"limit of {limit}. {open_file_limit_hint(_SORT_MAX_SPILLS + _FD_HEADROOM)} "
             "Alternatively, use a local input file so the spill count can be estimated."
@@ -159,7 +163,7 @@ def samtools_sort_resources(
         if budget > 0
         else ""
     )
-    raise WGSExtractError(
+    raise SamtoolsSortLimitError(
         f"samtools sort may need {spills} spill files with {threads} threads and {memory} "
         f"per thread, but the open-file limit of {limit} leaves room for "
         f"{max(0, budget)} after reserving {_FD_HEADROOM} descriptors. "

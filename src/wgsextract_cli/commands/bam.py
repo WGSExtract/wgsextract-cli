@@ -20,6 +20,7 @@ from wgsextract_cli.api.bam import (
 from wgsextract_cli.cli.registration.bam import register as register
 from wgsextract_cli.commands._messages.bam import LOG_MESSAGES
 from wgsextract_cli.core.alignment.samtools_commands import (
+    SamtoolsSortLimitError,
     alignment_index,
     regular_files_bytes,
     sort_memory,
@@ -204,19 +205,34 @@ def run_sort(params: BamSortParams) -> None:
     with tempfile.TemporaryDirectory(
         dir=configured_temp_directory() or outdir, prefix=".sort_"
     ) as tempdir:
-        sort_cmd = get_sam_sort_cmd(
-            out_file,
-            threads,
-            memory,
-            fmt=fmt,
-            reference=resolved_ref,
-            temp_dir=tempdir,
-            input_bytes=input_bytes,
-        )
+
+        def sort_command(size: int | None) -> list[str]:
+            return get_sam_sort_cmd(
+                out_file,
+                threads,
+                memory,
+                fmt=fmt,
+                reference=resolved_ref,
+                temp_dir=tempdir,
+                input_bytes=size,
+            )
+
+        try:
+            stages = [view_cmd, sort_command(input_bytes)]
+        except SamtoolsSortLimitError:
+            if not region:
+                raise
+            # The full source may be much bigger than the indexed region.
+            selection = Path(tempdir, "region.bam")
+            run_command(
+                ["samtools", "view", "-b", "--no-PG", *cram_opt, "-o", selection,
+                 input_path, region]
+            )  # fmt: skip
+            stages = [[*sort_command(selection.stat().st_size), str(selection)]]
         for index in indexes:
             index.unlink(missing_ok=True)
         with cleanup_files(on_failure=partial):
-            run_pipeline([view_cmd, sort_cmd], description="Coordinate sort")
+            run_pipeline(stages, description="Coordinate sort")
             if not alignment_index(out_file):  # samtools sort, unlike sambamba
                 run_command(get_sam_index_cmd(out_file))
     current_result().set_reference(resolved_ref)

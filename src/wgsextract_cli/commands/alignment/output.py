@@ -161,37 +161,39 @@ def run_streamed_alignment(
                 "Could not remove staged workspace %s: %s", workspace, error
             )
         return
-    with cleanup_files(on_failure=partial, preserve_outputs=atomic_outputs_enabled()):
-        with safe_output(out_path) as staged:
-            stages: list[Sequence[object]] = [*(upstream or []), list(align_cmd)]
-            if duplicates == "markdup":
-                logging.info("Marking duplicates with samtools markdup...")
-                stages += _sort_and_mark_stages(
-                    staged,
-                    threads=threads,
-                    memory=memory,
-                    fmt=fmt,
-                    ref=ref,
-                    output_profile=output_profile,
-                    input_bytes=input_bytes,
-                )
-            else:
-                sort = get_sam_sort_cmd(
-                    staged,
-                    threads,
-                    memory,
-                    fmt=fmt,
-                    reference=ref,
-                    sam_input=True,
-                    write_index=True,
-                    input_bytes=input_bytes,
-                )
-                if fmt == "CRAM":
-                    sort += output_profile_options(output_profile)
-                if duplicates == "samblaster":
-                    logging.info("Using samblaster for marking duplicates...")
-                    stages.append(["samblaster"])
-                stages.append(sort)
+    with safe_output(out_path) as staged:
+        stages: list[Sequence[object]] = [*(upstream or []), list(align_cmd)]
+        if duplicates == "markdup":
+            logging.info("Marking duplicates with samtools markdup...")
+            stages += _sort_and_mark_stages(
+                staged,
+                threads=threads,
+                memory=memory,
+                fmt=fmt,
+                ref=ref,
+                output_profile=output_profile,
+                input_bytes=input_bytes,
+            )
+        else:
+            sort = get_sam_sort_cmd(
+                staged,
+                threads,
+                memory,
+                fmt=fmt,
+                reference=ref,
+                sam_input=True,
+                write_index=True,
+                input_bytes=input_bytes,
+            )
+            if fmt == "CRAM":
+                sort += output_profile_options(output_profile)
+            if duplicates == "samblaster":
+                logging.info("Using samblaster for marking duplicates...")
+                stages.append(["samblaster"])
+            stages.append(sort)
+        with cleanup_files(
+            on_failure=partial, preserve_outputs=atomic_outputs_enabled()
+        ):
             run_pipeline(
                 stages,
                 description="Alignment",

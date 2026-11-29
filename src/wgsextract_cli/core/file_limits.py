@@ -1,5 +1,7 @@
 """POSIX descriptor limits inherited by external tools."""
 
+import sys
+
 try:
     import resource
 except ImportError:  # Windows
@@ -11,7 +13,7 @@ _SAFE_NOFILE = 4096
 def raise_nofile_limit() -> int | None:
     """Raise only the soft limit, returning the effective limit (None if unbounded
     or unavailable). Never lower a limit or change the hard limit."""
-    if resource is None:
+    if sys.platform == "win32" or resource is None:
         return None
     try:
         soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
