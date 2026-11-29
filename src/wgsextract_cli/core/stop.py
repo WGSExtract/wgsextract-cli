@@ -1,8 +1,15 @@
 """Cooperative checkpoints for the process-wide CLI stop request."""
 
 import threading
+import time
 from collections.abc import Callable, Iterable, Iterator
-from concurrent.futures import FIRST_COMPLETED, Future, as_completed, wait
+from concurrent.futures import (
+    FIRST_COMPLETED,
+    FIRST_EXCEPTION,
+    Future,
+    as_completed,
+    wait,
+)
 from typing import TypeVar
 
 from wgsextract_cli.core.execution_context import context_thread
@@ -51,6 +58,36 @@ def completed(futures: Iterable[Future[_T]]) -> Iterator[Future[_T]]:
         done, pending = wait(pending, timeout=0.1, return_when=FIRST_COMPLETED)
         checkpoint()
         yield from done
+
+
+def wait_for_futures(
+    futures: Iterable[Future[_T]], *, return_when: str, timeout: float | None = None
+) -> tuple[set[Future[_T]], set[Future[_T]]]:
+    if not checkpoints_enabled():
+        return wait(futures, timeout=timeout, return_when=return_when)
+    all_futures = tuple(futures)
+    deadline = None if timeout is None else time.monotonic() + timeout
+    while True:
+        checkpoint()
+        delay = (
+            0.1 if deadline is None else min(0.1, max(0.0, deadline - time.monotonic()))
+        )
+        found = wait(all_futures, timeout=delay, return_when=return_when)
+        checkpoint()
+        done, pending = found
+        if (
+            not pending
+            or (return_when == FIRST_COMPLETED and done)
+            or (
+                return_when == FIRST_EXCEPTION
+                and any(
+                    not future.cancelled() and future.exception() is not None
+                    for future in done
+                )
+            )
+            or (deadline is not None and time.monotonic() >= deadline)
+        ):
+            return done, pending
 
 
 def wait_for_io(

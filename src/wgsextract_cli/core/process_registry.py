@@ -106,10 +106,15 @@ class ProcessRegistry:
         # A main-thread signal can run between CreateProcess and registration.
         # Let the worker complete ownership before unwinding an interrupted launch.
         try:
-            with ContextThreadPoolExecutor(max_workers=1) as pool:
+            pool = ContextThreadPoolExecutor(max_workers=1)
+            try:
                 # Have a tracked worker before submitting a launch that owns a handle.
                 pool.submit(lambda: None).result()
                 return pool.submit(launch).result()
+            finally:
+                # The launch may not have registered yet. Finish the handoff
+                # before its exception path can terminate and reap the child.
+                pool.finish_launch()
         except (KeyboardInterrupt, SystemExit):
             if started:
                 terminate_trees(started)

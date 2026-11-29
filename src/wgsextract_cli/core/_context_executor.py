@@ -5,7 +5,6 @@ import time
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor  # noqa: TID251
 from concurrent.futures import TimeoutError as FutureTimeoutError
-from types import TracebackType
 from typing import Any, TypeVar
 
 T = TypeVar("T")
@@ -50,29 +49,24 @@ class ContextThreadPoolExecutor(ThreadPoolExecutor):
         future.__class__ = _ContextFuture
         return future
 
-    def __exit__(
-        self,
-        exc_type: type[BaseException] | None,
-        exc: BaseException | None,
-        tb: TracebackType | None,
-    ) -> None:
+    def shutdown(self, wait: bool = True, *, cancel_futures: bool = False) -> None:
         from wgsextract_cli.core import stop
         from wgsextract_cli.core.execution_context import current
 
         scope = current().process_scope
         if (
-            scope is None
+            not wait
             or not stop.on_main_thread()
             or (not stop.requested() and not stop.checkpoints_enabled())
         ):
-            super().__exit__(exc_type, exc, tb)
+            super().shutdown(wait, cancel_futures=cancel_futures)
             return
 
         try:
             if stop.requested():
                 stop.checkpoint()
                 return
-            self.shutdown(wait=False)
+            super().shutdown(wait=False, cancel_futures=cancel_futures)
             # The executor owns the threads (including callbacks after a
             # Future is done). Its public wait=True join cannot be polled.
             for worker in self._threads:
@@ -84,12 +78,16 @@ class ContextThreadPoolExecutor(ThreadPoolExecutor):
             if stop.requested():
                 self._cancel_and_join(scope)
 
-    def _cancel_and_join(self, scope: object) -> None:
+    def _cancel_and_join(self, scope: object | None) -> None:
         from wgsextract_cli.core.process_registry import proc_registry
 
         # Reject launches racing against cancellation before joining workers.
         try:
             proc_registry.cancel(scope)
-            self.shutdown(wait=True, cancel_futures=True)
+            super().shutdown(wait=True, cancel_futures=True)
         finally:
             proc_registry.accept_new(scope)
+
+    def finish_launch(self) -> None:
+        """Join a launch worker before its caller handles interruption."""
+        super().shutdown(wait=True)
