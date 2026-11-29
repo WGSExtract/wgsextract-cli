@@ -362,15 +362,18 @@ def test_1710_failed_launcher_thread_frees_the_job_slot(tmp_path, monkeypatch):
         manager.shutdown()
 
 
-def test_1735_blocked_workspace_release_does_not_prevent_worker_shutdown(
+def test_1735_blocked_workspace_release_does_not_block_job_records_or_worker_stop(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     worker_processes: list[subprocess.Popen[str]],
 ) -> None:
     activity = desktop_data_dir() / "workspace-activity"
     activity.mkdir(parents=True)
-    entered, release = threading.Event(), threading.Event()
+    entered, release, persisted = (threading.Event() for _ in range(3))
+    later_id = "a4a89cb1-6ba0-4bbb-8cb7-c3501c1aed56"
+    later_record = tmp_path / "jobs" / f"{later_id}.json"
     unlink = Path.unlink
+    replace = os.replace
 
     def blocked_unlink(path: Path, *args: Any, **kwargs: Any) -> None:
         if (
@@ -382,7 +385,16 @@ def test_1735_blocked_workspace_release_does_not_prevent_worker_shutdown(
             assert release.wait(10)
         unlink(path, *args, **kwargs)
 
+    def watch_replace(source: Path, dest: Path, *args: Any, **kwargs: Any) -> None:
+        replace(source, dest, *args, **kwargs)
+        if (
+            dest == later_record
+            and json.loads(dest.read_text())["status"] == "succeeded"
+        ):
+            persisted.set()
+
     monkeypatch.setattr(Path, "unlink", blocked_unlink)
+    monkeypatch.setattr(os, "replace", watch_replace)
     monkeypatch.setattr(jobs, "CANCEL_GRACE_SECONDS", 0.1)
     monkeypatch.setattr(jobs, "SHUTDOWN_FLUSH_SECONDS", 0.1)
     manager = JobManager(
@@ -404,6 +416,8 @@ def test_1735_blocked_workspace_release_does_not_prevent_worker_shutdown(
             assert events and events[0]["stage"] == "ready"
             finished = manager.submit(op, _outdir(tmp_path, "finish"))
             assert entered.wait(10)
+            manager.submit(op, _outdir(tmp_path, "later"), job_id=later_id)
+            assert persisted.wait(5)
             threads.submit(manager.shutdown).result(timeout=3)
             worker_processes[0].wait(timeout=3)
         finally:

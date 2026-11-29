@@ -202,7 +202,7 @@ class JobManager:
         deadline = time.monotonic() + timeout
         job = self._get(job_id)
         with self._lock:
-            while job is not None and not job.done:
+            while job is not None and (not job.done or job.id in self._finishing):
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     break
@@ -371,9 +371,12 @@ class JobManager:
                 self._finish(job, "cancelled", error="Cancelled before it started.")
                 if strict:
                     self._lock.wait_for(
-                        lambda: job.done or self._shutdown.requested.is_set()
+                        lambda: (
+                            job.id not in self._finishing
+                            or self._shutdown.requested.is_set()
+                        )
                     )
-            elif job.id not in self._cancelling and job.id not in self._finishing:
+            elif job.id not in self._cancelling:
                 stop_here = self._request_stop(job)
             snapshot = job.snapshot()
         if stop_here is not None:
@@ -735,23 +738,15 @@ class JobManager:
         error_record: JobError | None = None,
     ) -> None:
         workspace = self._workspace_leases.pop(job.id, None)
-        if workspace is None or workspace.name is None:
-            self._record_terminal(job, status, error, error_record)
-            return
-        self._finishing.add(job.id)
+        if workspace is not None and workspace.name is not None:
+            self._finishing.add(job.id)
 
-        def finish_after_cleanup() -> None:
-            with self._lock:
-                self._finishing.remove(job.id)
-                self._record_terminal(job, status, error, error_record)
+            def cleanup_done() -> None:
+                with self._lock:
+                    self._finishing.remove(job.id)
+                    self._lock.notify_all()
 
-        self._workspace_cleaner.put(
-            job.id, workspace.cleanup.close, finish_after_cleanup
-        )
-
-    def _record_terminal(
-        self, job: Job, status: Status, error: str | None, error_record: JobError | None
-    ) -> None:
+            self._workspace_cleaner.put(job.id, workspace.cleanup.close, cleanup_done)
         job.status = status
         job.finished = _now()
         if status == "cancelled":

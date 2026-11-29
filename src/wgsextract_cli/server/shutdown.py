@@ -11,11 +11,21 @@ from queue import SimpleQueue
 class WorkspaceCleanup:
     """Release leases without blocking job state or the durable record writer."""
 
+    _WORKERS = 2
+
     def __init__(self) -> None:
         self._tasks: SimpleQueue[Callable[[], None] | None] = SimpleQueue()
-        threading.Thread(
-            target=self._run, name="server-workspace-cleanup", daemon=True
-        ).start()
+        started = 0
+        try:
+            for _ in range(self._WORKERS):
+                threading.Thread(
+                    target=self._run, name="server-workspace-cleanup", daemon=True
+                ).start()
+                started += 1
+        except BaseException:
+            for _ in range(started):
+                self._tasks.put(None)
+            raise
 
     def put(
         self, job_id: str, release: Callable[[], None], finished: Callable[[], None]
@@ -33,7 +43,8 @@ class WorkspaceCleanup:
         self._tasks.put(cleanup)
 
     def stop(self) -> None:
-        self._tasks.put(None)
+        for _ in range(self._WORKERS):
+            self._tasks.put(None)
 
     def _run(self) -> None:
         for cleanup in iter(self._tasks.get, None):
