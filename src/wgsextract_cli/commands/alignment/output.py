@@ -21,7 +21,7 @@ from wgsextract_cli.core.alignment.samtools_commands import (
     samtools_sort_resources,
     written_index,
 )
-from wgsextract_cli.core.atomic_output import atomic_outputs_enabled
+from wgsextract_cli.core.atomic_output import atomic_output_mode, atomic_outputs_enabled
 from wgsextract_cli.core.output_checks import record_alignment_output
 from wgsextract_cli.core.results import current_result, warn
 from wgsextract_cli.core.temp_directory import configured_temp_directory
@@ -123,29 +123,26 @@ def run_streamed_alignment(
             )
         workspace = None
         try:
-            with cleanup_files(
-                on_failure=partial, preserve_outputs=atomic_outputs_enabled()
-            ):
-                with safe_output(out_path) as staged:
-                    workspace = run_staged_alignment(
-                        [*(upstream or []), list(align_cmd)],
-                        out_path,
-                        staged,
-                        memory=memory,
-                        threads=threads,
-                        compression_threads=compression_threads,
-                        fmt=fmt,
-                        ref=ref,
-                        retire_fastqs=retire_fastqs,
-                        read_length=read_length,
-                        expected_reads=expected_reads,
-                        output_profile=output_profile,
-                        dense_sa=dense_sa,
-                        index_suffixes=index_suffixes,
-                        discarded_fastq=discarded_fastq,
-                    )
-                    if exact_reads is not None:
-                        check_primary_reads(staged, exact_reads, ref)
+            with atomic_output_mode(True), safe_output(out_path) as staged:
+                workspace = run_staged_alignment(
+                    [*(upstream or []), list(align_cmd)],
+                    out_path,
+                    staged,
+                    memory=memory,
+                    threads=threads,
+                    compression_threads=compression_threads,
+                    fmt=fmt,
+                    ref=ref,
+                    retire_fastqs=retire_fastqs,
+                    read_length=read_length,
+                    expected_reads=expected_reads,
+                    output_profile=output_profile,
+                    dense_sa=dense_sa,
+                    index_suffixes=index_suffixes,
+                    discarded_fastq=discarded_fastq,
+                )
+                if exact_reads is not None:
+                    check_primary_reads(staged, exact_reads, ref)
         except BaseException:
             if workspace is not None:
                 warn(

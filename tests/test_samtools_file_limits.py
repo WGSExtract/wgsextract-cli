@@ -9,7 +9,13 @@ from unittest.mock import patch
 
 import pytest
 
-from tests.htslib_helpers import needs_htslib, run_wgsextract, sam_to_bam, write_fasta
+from tests.htslib_helpers import (
+    needs_htslib,
+    needs_tools,
+    run_wgsextract,
+    sam_to_bam,
+    write_fasta,
+)
 from wgsextract_cli.commands.alignment.output import run_streamed_alignment
 from wgsextract_cli.core.alignment.samtools_commands import (
     check_samtools_merge_fds,
@@ -66,7 +72,12 @@ def test_issue1724_merge_counts_all_inputs_against_effective_limit() -> None:
 
 
 @needs_htslib
-def test_issue1724_rejected_alignment_preserves_existing_output(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "staged", [False, pytest.param(True, marks=needs_tools("samblaster"))]
+)
+def test_issue1724_rejected_alignment_preserves_existing_output(
+    tmp_path: Path, staged: bool
+) -> None:
     resource = pytest.importorskip("resource")
     output = tmp_path / "aligned.bam"
     index = output.with_suffix(".bam.bai")
@@ -75,7 +86,7 @@ def test_issue1724_rejected_alignment_preserves_existing_output(tmp_path: Path) 
     with (
         patch.object(resource, "getrlimit", return_value=(32, 32)),
         atomic_output_mode(False),
-        pytest.raises(WGSExtractError, match=r"spill files.*ulimit"),
+        pytest.raises(WGSExtractError, match=r"spill.*ulimit"),
     ):
         run_streamed_alignment(
             ["samtools", "view", "-h", str(output)],
@@ -86,6 +97,8 @@ def test_issue1724_rejected_alignment_preserves_existing_output(tmp_path: Path) 
             ref="",
             duplicates=None,
             input_bytes=1024**3,
+            staged_mode=staged,
+            index_suffixes=(".bwt",),
         )
     assert output.read_bytes() == b"previous alignment"
     assert index.read_bytes() == b"previous index"
