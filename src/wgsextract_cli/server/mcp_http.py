@@ -187,7 +187,8 @@ def build_app(tools: McpTools, token: str, port: int) -> ASGIApp:
 def _http_protocol() -> type[asyncio.Protocol]:
     from uvicorn.protocols.http.h11_impl import H11Protocol
 
-    class TimedHttp(H11Protocol):
+    # Uvicorn is installed in dev, but its base class is Any in the lint environment.
+    class TimedHttp(H11Protocol):  # type: ignore[misc, unused-ignore]
         _input_deadline: asyncio.TimerHandle | None = None
 
         def _arm_input_deadline(self) -> None:
