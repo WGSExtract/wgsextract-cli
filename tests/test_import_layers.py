@@ -1,6 +1,8 @@
 """Guard the lazy API-to-runner boundary and decoupled VCF parameter specs."""
 
 import ast
+import subprocess
+import sys
 from collections.abc import Iterator
 from importlib.util import resolve_name
 from pathlib import Path
@@ -47,3 +49,20 @@ def test_1718_vcf_specs_and_runners_do_not_import_each_others_layers() -> None:
     violations = _forbidden(PACKAGE / "api/vcf_specs", "wgsextract_cli.commands")
     violations += _forbidden(PACKAGE / "commands", "wgsextract_cli.api.vcf")
     assert not violations, "\n".join(violations)
+
+
+def test_1718_vcf_runner_import_does_not_load_facade_through_registration() -> None:
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """
+import sys
+import wgsextract_cli.commands.vcf.basic
+
+assert "wgsextract_cli.api.vcf" not in sys.modules
+""",
+        ],
+        cwd=SOURCE.parent,
+        check=True,
+    )
