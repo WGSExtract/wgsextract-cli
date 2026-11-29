@@ -14,7 +14,7 @@ from wgsextract_cli.api.examples import (
 )
 from wgsextract_cli.cli.registration.examples import register as register
 from wgsextract_cli.core.config import configured_mygenomes_library
-from wgsextract_cli.core.download_progress import curl_progress_args, redact_urls
+from wgsextract_cli.core.download_progress import redact_urls
 from wgsextract_cli.core.genome_library import GENOME_CONFIG_NAME
 from wgsextract_cli.core.ref_library.downloads import download_file
 from wgsextract_cli.core.results import current_result, human_output
@@ -147,6 +147,8 @@ def _download_file(
     from wgsextract_cli.core.network_policy import require_network
 
     shared_http = method != "aspera" and urlparse(source).scheme in {"http", "https"}
+    if not shared_http and method != "aspera":
+        raise WGSExtractError("Example downloads require an HTTP or HTTPS URL.")
     if force or not shared_http:
         require_network(destination.name)
     if force:
@@ -164,49 +166,33 @@ def _download_file(
             raise WGSExtractError(f"Download failed. Re-run to resume from {partial}.")
         return
     try:
-        if method == "aspera":
-            segments = Path(str(partial) + ".segments")
-            if segments.exists():
-                partial.unlink(missing_ok=True)
-                segments.unlink()
-            Path(str(partial) + ".source").unlink(missing_ok=True)
-            key = _resolve_aspera_key(aspera_key)
-            if key is None:
-                raise WGSExtractError("No Aspera private key available.")
-            run_command(
-                [
-                    "ascp",
-                    "-i",
-                    str(key),
-                    "-k",
-                    ASPERA_RESUME_PARTIAL,
-                    # Disable encryption (-T) for compatibility with EBI's
-                    # public endpoint.
-                    "-T",
-                    "-P",
-                    ASPERA_PORT,
-                    "-l",
-                    ASPERA_MAX_BANDWIDTH,
-                    source,
-                    str(partial),
-                ],
-                redact_output_urls=True,
-            )
-        else:
-            run_command(
-                [
-                    "curl",
-                    "--fail",
-                    "--location",
-                    *curl_progress_args(),
-                    "--continue-at",
-                    "-",
-                    "--output",
-                    str(partial),
-                    source,
-                ],
-                redact_output_urls=True,
-            )
+        segments = Path(str(partial) + ".segments")
+        if segments.exists():
+            partial.unlink(missing_ok=True)
+            segments.unlink()
+        Path(str(partial) + ".source").unlink(missing_ok=True)
+        key = _resolve_aspera_key(aspera_key)
+        if key is None:
+            raise WGSExtractError("No Aspera private key available.")
+        run_command(
+            [
+                "ascp",
+                "-i",
+                str(key),
+                "-k",
+                ASPERA_RESUME_PARTIAL,
+                # Disable encryption (-T) for compatibility with EBI's
+                # public endpoint.
+                "-T",
+                "-P",
+                ASPERA_PORT,
+                "-l",
+                ASPERA_MAX_BANDWIDTH,
+                source,
+                str(partial),
+            ],
+            redact_output_urls=True,
+        )
         partial.replace(destination)
     except (OSError, subprocess.SubprocessError, WGSExtractError) as e:
         raise WGSExtractError(

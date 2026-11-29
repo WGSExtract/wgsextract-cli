@@ -13,6 +13,7 @@ from wgsextract_cli.commands._messages.vep import LOG_MESSAGES
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependency_checks import verify_dependencies
+from wgsextract_cli.core.download_progress import curl_download_args
 from wgsextract_cli.core.paths import PathInput, expand_path
 from wgsextract_cli.core.ref_library import download_file
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
@@ -115,24 +116,35 @@ def _verify_vep_tarball(base_url: str, target_path: str, filename: str) -> None:
     logging.info(LOG_MESSAGES["vep_verifying_checksums"])
     try:
         run_command(
-            ["curl", "--fail", "-sS", "-L", "-o", checksum_path, checksum_url],
+            [
+                *curl_download_args(),
+                "--silent",
+                "--show-error",
+                "--max-time",
+                "60",
+                "-o",
+                checksum_path,
+                "--",
+                checksum_url,
+            ],
             capture_output=True,
         )
         expected = _expected_bsd_sum(checksum_path, filename)
     except (OSError, subprocess.SubprocessError, ValueError) as e:
-        logging.warning(f"Checksum verification could not be completed: {e}")
-        return
+        raise WGSExtractError(
+            f"VEP checksum verification could not be completed at {checksum_url}. "
+            "Retry the download or select another Ensembl mirror."
+        ) from e
     finally:
-        if Path(checksum_path).exists():
-            Path(checksum_path).unlink()
+        Path(checksum_path).unlink(missing_ok=True)
 
     if expected is None:
-        logging.warning(f"{filename} is not listed in {checksum_url}; not verified.")
-        return
+        raise WGSExtractError(
+            f"VEP checksum missing: {filename} is not listed in {checksum_url}. "
+            "Check the release and assembly or select another Ensembl mirror."
+        )
     actual = calculate_bsd_sum(target_path)
     if actual != expected:
-        # Drop the corrupt tarball so the next attempt downloads it afresh.
-        Path(target_path).unlink()
         raise WGSExtractError(
             LOG_MESSAGES["vep_checksum_failed"].format(
                 expected_sum=expected[0],
@@ -171,10 +183,16 @@ def run_vep_download(params: VepDownloadParams) -> None:
 
     logging.info(LOG_MESSAGES["vep_downloading"].format(host=base_url))
     try:
-        if not download_file(f"{base_url}/{filename}", target_path, None, cancel):
+        if not download_file(
+            f"{base_url}/{filename}", target_path, cancel_event=cancel, use_cache=False
+        ):
             checkpoint()
             raise WGSExtractError(f"VEP cache download failed: {base_url}/{filename}")
-        _verify_vep_tarball(base_url, target_path, filename)
+        try:
+            _verify_vep_tarball(base_url, target_path, filename)
+        except BaseException:
+            Path(target_path).unlink(missing_ok=True)
+            raise
         checkpoint()
         logging.info(LOG_MESSAGES["vep_extracting"].format(filename=filename))
         _extract_cache(target_path, cache_root)

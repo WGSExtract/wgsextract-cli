@@ -19,8 +19,8 @@ class _FakeResponse:
     def __exit__(self, exc_type, exc, tb):
         return False
 
-    def read(self):
-        return self._data
+    def read(self, size: int):
+        return self._data[:size]
 
 
 def _asset_payload(name: str, digest: str) -> dict:
@@ -31,7 +31,7 @@ def test_resolve_github_release_asset_sha256_tagged_url(monkeypatch):
     digest = "a" * 64
     seen_urls = []
 
-    def fake_urlopen(request, timeout):
+    def fake_urlopen(request, **_kwargs):
         seen_urls.append(request.full_url)
         return _FakeResponse(_asset_payload("hs38.fa.gz", digest))
 
@@ -51,7 +51,7 @@ def test_resolve_github_release_asset_sha256_latest_url(monkeypatch):
     digest = "b" * 64
     seen_urls = []
 
-    def fake_urlopen(request, timeout):
+    def fake_urlopen(request, **_kwargs):
         seen_urls.append(request.full_url)
         return _FakeResponse(
             _asset_payload("wgsextract-reference-bootstrap.tar.gz", digest)
@@ -95,7 +95,7 @@ def test_github_release_without_a_usable_digest(assets, error, monkeypatch):
     monkeypatch.setattr(
         ref_library.downloads,
         "urlopen",
-        lambda request, timeout: _FakeResponse({"assets": assets}),
+        lambda request, **_kwargs: _FakeResponse({"assets": assets}),
     )
 
     with pytest.raises(ValueError, match=error):
@@ -108,7 +108,7 @@ def test_github_digest_lookup_skips_other_assets_and_sends_the_token(monkeypatch
     digest = "A" * 64
     seen = []
 
-    def fake_urlopen(request, timeout):
+    def fake_urlopen(request, **_kwargs):
         seen.append(request.get_header("Authorization"))
         return _FakeResponse(
             {
@@ -129,6 +129,37 @@ def test_github_digest_lookup_skips_other_assets_and_sends_the_token(monkeypatch
         == digest.lower()
     )
     assert seen == ["Bearer t0ken"]
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "o%2Fr/r/releases/download/v1/a.tar.gz",
+        "o/%2E%2E/releases/latest/download/a.tar.gz",
+        "o/r/releases/download/v1%3Ffoo/a.tar.gz",
+        "o/r/releases/download/v1%23foo/a.tar.gz",
+        "o/r/releases/download/%2E%2E%2Fv1/a.tar.gz",
+    ],
+)
+def test_1712_rejects_malformed_release_paths_before_lookup(path, monkeypatch):
+    monkeypatch.setattr(ref_library.downloads, "urlopen", pytest.fail)
+
+    with pytest.raises(ValueError, match="Invalid"):
+        ref_library.downloads.resolve_github_release_asset_sha256(
+            f"https://github.com/{path}"
+        )
+
+
+def test_1712_rejects_oversized_release_metadata(monkeypatch):
+    response = _FakeResponse({"assets": [], "body": " " * (5 << 20)})
+    monkeypatch.setattr(
+        ref_library.downloads, "urlopen", lambda *_args, **_kwargs: response
+    )
+
+    with pytest.raises(ValueError, match="response size limit"):
+        ref_library.downloads.resolve_github_release_asset_sha256(
+            "https://github.com/o/r/releases/download/v1/a.tar.gz"
+        )
 
 
 def test_verify_download_sha256(tmp_path):
