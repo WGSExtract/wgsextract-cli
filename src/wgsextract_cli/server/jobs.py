@@ -16,13 +16,13 @@ import logging
 import os
 import re
 import secrets
+import shutil
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 from collections import deque
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, TextIO
@@ -44,6 +44,7 @@ from .job_paths import (
 )
 from .job_record import FINISHED, Job, JobSnapshot, read_record, save_record
 from .job_record import job_timestamp as _now
+from .job_record import write_private_json as write_private_json
 from .operations import (
     Operation,
     RequestError,
@@ -51,6 +52,7 @@ from .operations import (
     is_network_path,
     params_from_json,
 )
+from .shutdown import ServerShutdown
 from .transport import JobError, JobEvent, JobProgress, JobSummary, Status
 from .worker_process import discard_worker, kill_worker, release_worker, spawn_worker
 
@@ -59,6 +61,7 @@ MAX_FINISHED_JOBS = 128
 # How long a cancelled worker may take to stop its tools and write its
 # manifest before it is killed.
 CANCEL_GRACE_SECONDS = 30.0
+SHUTDOWN_FLUSH_SECONDS = 5.0
 # A cancelled job's exit code, however it stopped: as for Ctrl-C on the CLI.
 CANCELLED_EXIT_CODE = 130
 
@@ -91,6 +94,8 @@ class JobManager:
         card: bool | None = None,
         network: str | None = None,
         allow_large_download: bool = False,
+        ephemeral: bool = False,
+        remove_discovery: Callable[[], None] | None = None,
     ) -> None:
         self.directory = directory
         self.allowed = None if allowed is None else [os.fspath(a) for a in allowed]
@@ -111,6 +116,7 @@ class JobManager:
         self._finished: deque[str] = deque()
         self._queue: list[str] = []
         self._active: dict[str, _Worker | None] = {}
+        self._launchers: set[str] = set()
         # Folders each queued or running job writes in, for _pump.
         self._writes: dict[str, frozenset[str]] = {}
         self._workspace_leases: dict[str, WorkspaceLease] = {}
@@ -121,7 +127,8 @@ class JobManager:
         self._unsaved: dict[str, None] = {}
         self._save_requested = False
         self._writer_closing = False
-        self._stopping = False
+        self._ephemeral = ephemeral
+        self._remove_discovery = remove_discovery
         directory.mkdir(parents=True, exist_ok=True)
         # Job records and logs hold results and paths: this user's only.
         if sys.platform != "win32":
@@ -137,7 +144,11 @@ class JobManager:
             self._history = JobHistory(directory)
             self._writer = threading.Thread(target=self._save_finished, daemon=True)
             self._writer.start()
+            self._shutdown = ServerShutdown(self._close)
         except BaseException:
+            with self._lock:
+                self._writer_closing = True
+                self._lock.notify_all()
             self._owner.close()
             raise
 
@@ -298,7 +309,7 @@ class JobManager:
         folders = self._write_folders(op, job)
         with self._lock:
             self._check_new_job_id(job.id)
-            if self._stopping:
+            if self._shutdown.requested.is_set():
                 raise RequestError(503, "stopping", "The server is stopping.")
             self._jobs[job.id] = job
             self._writes[job.id] = folders
@@ -313,7 +324,7 @@ class JobManager:
             self._workspace_leases[job.id] = WorkspaceLease(
                 workspace.name, workspace.cleanup.pop_all()
             )
-            if op.kind == "query":
+            if op.kind == "query" and not self._shutdown.requested.is_set():
                 self._start(job)
             else:
                 self._queue.append(job.id)
@@ -366,23 +377,39 @@ class JobManager:
             return worker
         return None
 
-    def shutdown(self) -> None:
-        """Stop: queued jobs never start and running ones are cancelled; both
-        are recorded as interrupted."""
+    def shutdown(self) -> bool:
+        """Stop admitting work and wait within one shared shutdown budget."""
+        return self._shutdown.wait(
+            CANCEL_GRACE_SECONDS + SHUTDOWN_FLUSH_SECONDS, self.directory
+        )
+
+    def _close(self) -> None:
+        # A filesystem call can outlive shutdown's deadline, including an atomic
+        # replace already inside the kernel. Do not hand the directory to a new
+        # owner until every old writer has stopped, even after shutdown returns.
+        self._drain()
+        try:
+            if self._remove_discovery is not None:
+                self._remove_discovery()
+        finally:
+            self._owner.close()
+        if self._ephemeral:
+            shutil.rmtree(self.directory, ignore_errors=True)
+
+    def _drain(self) -> None:
         stop_here = []
         deadline = time.monotonic() + CANCEL_GRACE_SECONDS
         with self._lock:
-            self._stopping = True
-            for job_id in self._queue:
-                self._finish(
-                    self._jobs[job_id], "interrupted", error="The server stopped."
-                )
-            self._queue.clear()
             for job_id in self._active:
                 if job_id not in self._cancelling:
                     fallback = self._request_stop(self._jobs[job_id])
                     if fallback is not None:
                         stop_here.append((job_id, fallback))
+            for job_id in self._queue:
+                self._finish(
+                    self._jobs[job_id], "interrupted", error="The server stopped."
+                )
+            self._queue.clear()
         for job_id, worker in stop_here:
             self._stop_worker(job_id, worker)
         with self._lock:
@@ -399,7 +426,8 @@ class JobManager:
             self._writer_closing = True
             self._lock.notify_all()
         self._writer.join()
-        self._owner.close()
+        with self._lock:
+            self._lock.wait_for(lambda: not self._launchers)
 
     # Internals (called with the lock held unless noted) --------------------
 
@@ -430,7 +458,7 @@ class JobManager:
         active = [self._jobs[i] for i in self._active if self._jobs[i].kind != "query"]
         busy = set().union(*(self._writes.get(job.id, ()) for job in active))
         for job_id in list(self._queue):
-            if len(active) >= self.max_jobs or self._stopping:
+            if len(active) >= self.max_jobs or self._shutdown.requested.is_set():
                 break
             job = self._jobs[job_id]
             folders = self._writes.get(job_id, frozenset())
@@ -486,6 +514,7 @@ class JobManager:
     def _start(self, job: Job) -> bool:
         """Reserve the slot and folders before starting blocking worker I/O."""
         self._active[job.id] = None
+        self._launchers.add(job.id)
         job.status = "running"
         job.started = _now()
         self._event(job, "status", status="running")
@@ -497,6 +526,7 @@ class JobManager:
             ).start()
         except RuntimeError as e:
             del self._active[job.id]
+            self._launchers.remove(job.id)
             job.started = None
             self._finish(job, "failed", error=f"Could not start the job: {e}")
             return False
@@ -525,7 +555,7 @@ class JobManager:
         phase = "open the job log"
         try:
             with self._lock:
-                if job.id not in self._active or job.id in self._cancelling:
+                if self._shutdown.requested.is_set() or job.id in self._cancelling:
                     return
             log = open(self.log_path(job.id), "a", encoding="utf-8", newline="\n")  # noqa: SIM115
             phase = "start a worker"
@@ -543,10 +573,13 @@ class JobManager:
             phase = "start the job"
             with worker.stdin_lock:
                 with self._lock:
-                    if job.id not in self._active or job.id in self._cancelling:
+                    if self._shutdown.requested.is_set() or job.id in self._cancelling:
                         return  # The worker has not received a request.
                     self._active[job.id] = worker
                 save_record(self.directory, record)
+                with self._lock:
+                    if self._shutdown.requested.is_set() or job.id in self._cancelling:
+                        return
                 assert worker.process.stdin is not None
                 worker.process.stdin.write(json.dumps(request) + "\n")
                 worker.process.stdin.flush()
@@ -580,7 +613,12 @@ class JobManager:
                         with contextlib.suppress(OSError):
                             log.close()
                 finally:
-                    self._complete(job, started, code, result, error)
+                    with self._lock:
+                        try:
+                            self._complete(job, started, code, result, error)
+                        finally:
+                            self._launchers.remove(job.id)
+                            self._lock.notify_all()
 
     def _follow(
         self,
@@ -637,7 +675,11 @@ class JobManager:
                         case "ok":
                             status = "succeeded"
                         case "cancelled":
-                            status = "interrupted" if self._stopping else "cancelled"
+                            status = (
+                                "interrupted"
+                                if self._shutdown.requested.is_set()
+                                else "cancelled"
+                            )
                         case _:
                             status = "failed"
                     job.result = result
@@ -656,7 +698,7 @@ class JobManager:
                 self._finish(
                     job,
                     "interrupted"
-                    if self._stopping
+                    if self._shutdown.requested.is_set()
                     else "cancelled"
                     if cancelled
                     else "failed",
@@ -664,7 +706,7 @@ class JobManager:
                         error
                         or (
                             "Stopped before writing a result."
-                            if cancelled or self._stopping
+                            if cancelled or self._shutdown.requested.is_set()
                             else f"The worker exited ({code}) without a result; "
                             f"see GET /v1/jobs/{job.id}/log."
                         )
@@ -751,16 +793,3 @@ class JobManager:
                         self._finished.append(job.id)
                         if len(self._finished) > MAX_FINISHED_JOBS:
                             del self._jobs[self._finished.popleft()]
-
-
-def write_private_json(path: Path, data: Mapping[str, Any]) -> None:
-    """Atomically publish ``data`` readable by this user only."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, temporary = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
-            json.dump(data, f, indent=1)
-        os.replace(temporary, path)
-    finally:
-        with contextlib.suppress(FileNotFoundError):
-            os.unlink(temporary)

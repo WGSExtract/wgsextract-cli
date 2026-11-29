@@ -304,6 +304,7 @@ def test_1710_shutdown_does_not_wait_for_unpublished_worker(tmp_path, monkeypatc
 
     monkeypatch.setattr(jobs, "spawn_worker", blocked_spawn)
     monkeypatch.setattr(jobs, "CANCEL_GRACE_SECONDS", 1.0)
+    monkeypatch.setattr(jobs, "SHUTDOWN_FLUSH_SECONDS", 1.0)
     manager = JobManager(
         tmp_path / "jobs",
         config_path=None,

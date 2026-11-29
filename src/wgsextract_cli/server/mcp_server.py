@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import logging
 import threading
+import time
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from typing import Any, TextIO
@@ -23,7 +24,7 @@ from wgsextract_cli import __version__
 
 from .http_api import MAX_WAIT_SECONDS
 from .job_record import JobSnapshot
-from .jobs import JobManager
+from .jobs import SHUTDOWN_FLUSH_SECONDS, JobManager
 from .operations import (
     Operation,
     PathGuard,
@@ -312,9 +313,13 @@ class McpServer:
         for line in stdin:
             if line.strip():
                 self.handle_line(line)
-        self.manager.shutdown()
-        for thread in self._threads:
-            thread.join()
+        if self.manager.shutdown():
+            deadline = time.monotonic() + SHUTDOWN_FLUSH_SECONDS
+            for thread in self._threads:
+                thread.join(max(0, deadline - time.monotonic()))
+                if thread.is_alive():
+                    logging.warning("MCP shutdown timed out waiting for tool calls.")
+                    break
 
     def _send(self, message: dict[str, Any]) -> None:
         text = json.dumps({"jsonrpc": "2.0", **message}, separators=(",", ":"))

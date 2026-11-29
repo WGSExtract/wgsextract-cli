@@ -28,7 +28,7 @@ from tests.server_helpers import work as work
 from tests.smoke_utils import ensure_fake_data as ensure_fake_data
 from tests.smoke_utils import get_cli_command
 from wgsextract_cli.core.last_run import state_directory
-from wgsextract_cli.server.jobs import write_private_json
+from wgsextract_cli.server.jobs import JobManager, write_private_json
 
 
 def _job_logs(tmp_path: Path) -> str:
@@ -137,6 +137,69 @@ def test_serve_command_publishes_its_address_and_cleans_up(tmp_path, work):
     if sys.platform != "win32":
         assert proc.returncode == 0
         assert not discovery.exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signal delivery")
+def test_1735_serve_exits_with_an_unresponsive_terminal_write(
+    tmp_path: Path, work: Path
+) -> None:
+    blocked = tmp_path / "terminal-write"
+    code = """
+import json, os, sys, threading
+from pathlib import Path
+from wgsextract_cli.main import main
+from wgsextract_cli.server import jobs
+
+blocked = Path(sys.argv.pop(1))
+replace = os.replace
+def publish(source, dest, *args, **kwargs):
+    dest = Path(dest)
+    if dest.parent.name == "jobs" and dest.suffix == ".json":
+        if json.loads(Path(source).read_text())["status"] == "succeeded":
+            blocked.touch()
+            threading.Event().wait()
+    return replace(source, dest, *args, **kwargs)
+
+os.replace = publish
+jobs.CANCEL_GRACE_SECONDS = 0.1
+jobs.SHUTDOWN_FLUSH_SECONDS = 0.1
+main()
+"""
+    config = tmp_path / "config.toml"
+    config.write_text(state_directory_setting(tmp_path))
+    args = ["--config", str(config), "serve", "--allow", str(work), "--ready-json"]
+    with subprocess.Popen(
+        [sys.executable, "-c", code, str(blocked), *args],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    ) as proc:
+        try:
+            assert proc.stdout is not None
+            info = json.loads(proc.stdout.readline())
+            client = Client(info["url"].removesuffix("/v1"))
+            status, job = client.request(
+                "POST",
+                "/ops/example-genome/list?wait=10",
+                {"target_root": str(work)},
+                token=info["token"],
+            )
+            assert (status, job["status"]) == (200, "succeeded")
+            _wait_for(blocked.exists, tmp_path, timeout=10)
+            proc.send_signal(signal.SIGTERM)
+            _, stderr = proc.communicate(timeout=5)
+            assert proc.returncode == 0
+            assert "shutdown timed out" in stderr
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+
+    restarted = JobManager(tmp_path / "state" / "server" / "jobs", config_path=None)
+    try:
+        recovered = restarted.get(job["id"])
+        assert recovered is not None and recovered.status == "interrupted"
+    finally:
+        restarted.shutdown()
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signal delivery")

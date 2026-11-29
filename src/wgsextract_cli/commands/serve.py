@@ -7,10 +7,10 @@ import argparse
 import logging
 import os
 import secrets
-import shutil
 import sys
 import tempfile
 from collections.abc import Iterable
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -145,6 +145,7 @@ def _run(args: argparse.Namespace) -> None:
     from wgsextract_cli.core.execution_context import current
     from wgsextract_cli.core.network_policy import network_mode
 
+    discovery = state / ("mcp.json" if transport == "http" else "server.json")
     manager = JobManager(
         jobs,
         config_path=get_config_path(),
@@ -159,6 +160,10 @@ def _run(args: argparse.Namespace) -> None:
         allowed=roots,
         network=network_mode(),
         allow_large_download=current().allow_large_download,
+        ephemeral=bool(transport),
+        remove_discovery=partial(_remove_discovery, discovery)
+        if transport != "stdio"
+        else None,
     )
     try:
         if transport == "stdio":
@@ -168,7 +173,7 @@ def _run(args: argparse.Namespace) -> None:
                 manager,
                 guard,
                 port,
-                state / "mcp.json",
+                discovery,
                 allow_jobs=args.allow_jobs,
                 ready_json=args.ready_json,
             )
@@ -177,7 +182,7 @@ def _run(args: argparse.Namespace) -> None:
                 manager,
                 guard,
                 port,
-                state / "server.json",
+                discovery,
                 ready_json=args.ready_json,
                 listen=args.listen or configured.server.listen,
                 explicit_port=args.port is not None,
@@ -189,8 +194,6 @@ def _run(args: argparse.Namespace) -> None:
             )
     finally:
         manager.shutdown()
-        if transport:
-            shutil.rmtree(jobs, ignore_errors=True)
 
 
 def _mcp_transport(args: argparse.Namespace) -> str | None:
@@ -254,7 +257,6 @@ def _serve_mcp_http(
         logging.info("Stopping the MCP server.")
     finally:
         sock.close()
-        _remove_discovery(discovery)
 
 
 def _serve_http(
@@ -326,7 +328,6 @@ def _serve_http(
         logging.info("Stopping the server.")
     finally:
         server.server_close()
-        _remove_discovery(discovery)
 
 
 def _announce(
