@@ -16,7 +16,6 @@ import logging
 import os
 import re
 import secrets
-import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -25,9 +24,8 @@ import time
 from collections import deque
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, TextIO
 
 from wgsextract_cli.api._params import with_config_defaults
 from wgsextract_cli.core.file_lock import exclusive_lock
@@ -35,6 +33,7 @@ from wgsextract_cli.core.ref_library.assets import reference_genomes_dir
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.workspace_activity import WorkspaceLease, hold_workspace
 
+from .job_history import JobHistory
 from .job_paths import (
     INPUT_NAMES,
     beside_folder,
@@ -43,6 +42,8 @@ from .job_paths import (
     folder_key,
     is_local_folder,
 )
+from .job_record import FINISHED, Job, JobSnapshot, read_record, save_record
+from .job_record import job_timestamp as _now
 from .operations import (
     Operation,
     RequestError,
@@ -50,104 +51,22 @@ from .operations import (
     is_network_path,
     params_from_json,
 )
-from .transport import Job as JobView
-from .transport import JobError, JobEvent, JobProgress, JobSummary, Kind, Status
-from .worker_process import detached, discard_worker, kill_tree
+from .transport import JobError, JobEvent, JobProgress, JobSummary, Status
+from .worker_process import discard_worker, kill_worker, release_worker, spawn_worker
 
-FINISHED = frozenset({"succeeded", "failed", "cancelled", "interrupted"})
-RECORD_SCHEMA = "wgsextract.job/1"
 MAX_FINISHED_JOBS = 128
-MAX_JOB_EVENTS = 1024
 
 # How long a cancelled worker may take to stop its tools and write its
 # manifest before it is killed.
 CANCEL_GRACE_SECONDS = 30.0
 # A cancelled job's exit code, however it stopped: as for Ctrl-C on the CLI.
 CANCELLED_EXIT_CODE = 130
-# Result fields left out of compact job views: the manifest has them.
-_VERBOSE_RESULT_FIELDS = ("provenance", "schema")
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
 @dataclass
-class Job:
-    id: str
-    op: str
-    kind: Kind
-    params: dict[str, Any]
-    status: Status = "queued"
-    created: str = field(default_factory=_now)
-    started: str | None = None
-    finished: str | None = None
-    exit_code: int | None = None
-    error: JobError | None = None
-    progress: JobProgress | None = None
-    result: dict[str, Any] | None = None
-    cancel_requested: str | None = None
-    card: bool | None = (
-        None  # its result card, as the request asked; None: the server's default
-    )
-    server_pid: int = field(default_factory=os.getpid)
-    events: deque[JobEvent] = field(
-        default_factory=lambda: deque(maxlen=MAX_JOB_EVENTS), repr=False
-    )
-
-    @property
-    def done(self) -> bool:
-        return self.status in FINISHED
-
-    def record(self) -> dict[str, Any]:
-        """What is saved: everything but the event history."""
-        data = {k: v for k, v in vars(self).items() if k != "events"}
-        return {"schema": RECORD_SCHEMA, **data}
-
-    def summary(self) -> JobSummary:
-        data: JobSummary = {
-            "id": self.id,
-            "op": self.op,
-            "status": self.status,
-            "created": self.created,
-        }
-        if self.finished is not None:
-            data["finished"] = self.finished
-        return data
-
-    def view(self, *, full: bool = False) -> JobView:
-        """The job as a client sees it: unset fields left out and, unless
-        ``full``, the result without its provenance."""
-        data: JobView = {
-            "id": self.id,
-            "op": self.op,
-            "kind": self.kind,
-            "status": self.status,
-            "created": self.created,
-        }
-        if full:
-            data["params"] = self.params
-        if self.started is not None:
-            data["started"] = self.started
-        if self.finished is not None:
-            data["finished"] = self.finished
-        if self.exit_code is not None:
-            data["exit_code"] = self.exit_code
-        if self.error is not None:
-            data["error"] = self.error
-        if self.progress is not None:
-            data["progress"] = self.progress
-        if self.cancel_requested is not None:
-            data["cancel_requested"] = self.cancel_requested
-        if self.result is not None:
-            data["result"] = self.result
-        if self.result is not None and not full:
-            data["result"] = {
-                k: v
-                for k, v in self.result.items()
-                if k not in _VERBOSE_RESULT_FIELDS and v not in (None, [], {})
-            }
-        return data
+class _Worker:
+    process: subprocess.Popen[str]
+    stdin_lock: threading.Lock = field(default_factory=threading.Lock)
 
 
 class JobManager:
@@ -191,14 +110,17 @@ class JobManager:
         self._jobs: dict[str, Job] = {}
         self._finished: deque[str] = deque()
         self._queue: list[str] = []
-        self._workers: dict[str, subprocess.Popen[str]] = {}
+        self._active: dict[str, _Worker | None] = {}
         # Folders each queued or running job writes in, for _pump.
         self._writes: dict[str, frozenset[str]] = {}
         self._workspace_leases: dict[str, WorkspaceLease] = {}
         self._cancelling: set[str] = set()
+        self._stop_threads: set[str] = set()
         # Finished jobs whose record or summary is not saved yet (a full
         # disk), in order: kept in memory and retried, never evicted.
         self._unsaved: dict[str, None] = {}
+        self._save_requested = False
+        self._writer_closing = False
         self._stopping = False
         directory.mkdir(parents=True, exist_ok=True)
         # Job records and logs hold results and paths: this user's only.
@@ -211,105 +133,46 @@ class JobManager:
             raise WGSExtractError(
                 f"Another wgsextract server is using {directory}; stop it first."
             ) from None
-        self._history = directory / "summaries.sqlite"
-        self._load()
-
-    # Records ---------------------------------------------------------------
-
-    def _load(self) -> None:
-        # The index is derived; rebuilding also picks up older records.
-        self._history.unlink(missing_ok=True)
-        with contextlib.closing(sqlite3.connect(self._history)) as db, db:
-            db.execute(
-                "CREATE TABLE jobs (id TEXT PRIMARY KEY, status TEXT, summary TEXT)"
-            )
-            db.execute("CREATE INDEX jobs_status ON jobs (status)")
-            self._recover_records(db)
-
-    def _recover_records(self, db: sqlite3.Connection) -> None:
-        for path in self.directory.glob("*.json"):
-            job = self._read_record(path)
-            if job is None:
-                continue
-            # This manager holds the folder's lock, so no other server is
-            # running these jobs any more.
-            if not job.done:
-                job.status = "interrupted"
-                job.finished = job.finished or _now()
-                job.error = {
-                    "kind": "cancelled",
-                    "message": "The server stopped before the job finished; "
-                    "rerun it to resume from its completed steps.",
-                }
-                self._save(job)
-            self._index_summary(db, job)
-
-    @staticmethod
-    def _index_summary(db: sqlite3.Connection, job: Job) -> None:
-        db.execute(
-            "INSERT OR REPLACE INTO jobs (id, status, summary) VALUES (?, ?, ?)",
-            (job.id, job.status, json.dumps(job.summary())),
-        )
-
-    def _read_record(self, path: Path) -> Job | None:
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-            data.pop("schema", None)
-            return Job(**data)
-        except FileNotFoundError:
-            return None
-        except (OSError, ValueError, TypeError, AttributeError) as e:
-            logging.warning(f"Ignoring unreadable job record {path}: {e}")
-            return None
-
-    def _save(self, job: Job) -> None:
-        path = self.directory / f"{job.id}.json"
-        staged = path.with_suffix(".json.tmp")
-        staged.write_text(
-            json.dumps(job.record(), indent=1), encoding="utf-8", newline="\n"
-        )
-        os.replace(staged, path)
+            self._history = JobHistory(directory)
+            self._writer = threading.Thread(target=self._save_finished, daemon=True)
+            self._writer.start()
+        except BaseException:
+            self._owner.close()
+            raise
 
     def log_path(self, job_id: str) -> Path:
         return self.directory / f"{job_id}.log"
 
     # Queries ---------------------------------------------------------------
 
-    def get(self, job_id: str) -> Job | None:
+    def get(self, job_id: str) -> JobSnapshot | None:
         with self._lock:
-            return self._get(job_id)
+            job = self._get(job_id)
+            return job.snapshot() if job is not None else None
 
     def _get(self, job_id: str) -> Job | None:
         job = self._jobs.get(job_id)
         if job is None and re.fullmatch(r"[A-Za-z0-9-]+", job_id):
-            return self._read_record(self.directory / f"{job_id}.json")
+            return read_record(self.directory / f"{job_id}.json")
         return job
 
     def summaries(self, status: str | None = None) -> list[JobSummary]:
         with self._lock:
-            jobs: dict[str, JobSummary] = {}
-            if status is None or status in FINISHED:
-                with contextlib.closing(sqlite3.connect(self._history)) as db:
-                    rows = (
-                        db.execute("SELECT summary FROM jobs")
-                        if status is None
-                        else db.execute(
-                            "SELECT summary FROM jobs WHERE status = ?", (status,)
-                        )
-                    )
-                    for (summary,) in rows:
-                        item = json.loads(summary)
-                        jobs[item["id"]] = item
-            # Unfinished jobs, and finished ones not yet saved, are listed
-            # from memory.
-            for job in self._jobs.values():
-                if (not job.done or job.id in self._unsaved) and (
-                    status is None or job.status == status
-                ):
-                    jobs[job.id] = job.summary()
-        return sorted(jobs.values(), key=lambda job: job["created"])
+            jobs = {job.id: job.summary() for job in self._jobs.values()}
+        if status is None or status in FINISHED:
+            # Only terminal summaries reach SQLite. They may be newer than
+            # the memory snapshot, so prefer them where the two overlap.
+            indexed = {job["id"]: job for job in self._history.summaries(status)}
+            jobs = indexed | {
+                job_id: job for job_id, job in jobs.items() if job_id not in indexed
+            }
+        return sorted(
+            (job for job in jobs.values() if status is None or job["status"] == status),
+            key=lambda job: job["created"],
+        )
 
-    def wait(self, job_id: str, timeout: float) -> Job | None:
+    def wait(self, job_id: str, timeout: float) -> JobSnapshot | None:
         """The job once finished, or as it is after ``timeout`` seconds."""
         deadline = time.monotonic() + timeout
         with self._lock:
@@ -319,17 +182,30 @@ class JobManager:
                 if remaining <= 0:
                     break
                 self._lock.wait(remaining)
-            return job
+            return job.snapshot() if job is not None else None
 
     def events(
-        self, job: Job, after: int, timeout: float
+        self, job_id: str, after: int, timeout: float
     ) -> tuple[list[JobEvent], bool]:
         """Events with ``seq`` above ``after``, waiting up to ``timeout`` for
         one; and whether the job has finished."""
         deadline = time.monotonic() + timeout
         with self._lock:
+            job = self._get(job_id)
+            if job is None:
+                return [], True
+            if job.done and not job.events:
+                # The record persists, but its sequence history does not.
+                return [
+                    {
+                        "seq": max(0, after) + 1,
+                        "type": "status",
+                        "time": job.finished or job.created,
+                        "status": job.status,
+                    }
+                ], True
             while True:
-                new = [e for e in job.events if e["seq"] > after]
+                new = [e.copy() for e in job.events if e["seq"] > after]
                 remaining = deadline - time.monotonic()
                 if new or job.done or remaining <= 0:
                     return new, job.done
@@ -360,7 +236,7 @@ class JobManager:
         *,
         card: bool | None = None,
         job_id: str | None = None,
-    ) -> Job:
+    ) -> JobSnapshot:
         try:
             workspace = hold_workspace()
         except WGSExtractError as error:
@@ -378,7 +254,7 @@ class JobManager:
         card: bool | None,
         job_id: str | None,
         workspace: WorkspaceLease,
-    ) -> Job:
+    ) -> JobSnapshot:
         if job_id is not None:
             self.check_job_id(job_id)
         effective = op.request_values(
@@ -419,14 +295,15 @@ class JobManager:
                 "'outdir' is required: with no configured output folder, this "
                 "job would save into the server's working folder.",
             )
+        folders = self._write_folders(op, job)
         with self._lock:
             self._check_new_job_id(job.id)
             if self._stopping:
                 raise RequestError(503, "stopping", "The server is stopping.")
             self._jobs[job.id] = job
-            self._writes[job.id] = self._write_folders(op, job)
+            self._writes[job.id] = folders
             try:
-                self._save(job)
+                save_record(self.directory, job.record())
             except OSError:
                 # Nothing started: refuse the request and forget the job.
                 del self._jobs[job.id]
@@ -441,32 +318,59 @@ class JobManager:
             else:
                 self._queue.append(job.id)
                 self._pump()
-        return job
+            return job.snapshot()
 
-    def cancel(self, job_id: str) -> Job | None:
+    def cancel(self, job_id: str, *, strict: bool = False) -> JobSnapshot | None:
         """Cancel a job: a queued one at once, a running one in the background
-        (its tools are stopped and it finishes as cancelled)."""
+        (its tools are stopped and it finishes as cancelled). Transport
+        requests use strict mode; internal cancellation is best-effort."""
+        stop_here = None
         with self._lock:
             job = self._get(job_id)
-            if job is None or job.done:
-                return job
+            if job is None:
+                if strict:
+                    raise RequestError(404, "unknown_job", f"No job {job_id!r}.")
+                return None
+            if job.done:
+                if strict:
+                    raise RequestError(
+                        409,
+                        "finished",
+                        f"Job {job.id} already finished ({job.status}).",
+                    )
+                return job.snapshot()
             if job.id in self._queue:
                 self._queue.remove(job.id)
                 self._finish(job, "cancelled", error="Cancelled before it started.")
-                return job
-            worker = self._workers.get(job.id)
-            if worker is not None and job.cancel_requested is None:
-                self._cancelling.add(job.id)
-                job.cancel_requested = _now()
-                self._event(job, "status", status="cancelling")
-                threading.Thread(
-                    target=self._stop_worker, args=(job.id, worker), daemon=True
-                ).start()
-            return job
+            elif job.id not in self._cancelling:
+                stop_here = self._request_stop(job)
+            snapshot = job.snapshot()
+        if stop_here is not None:
+            self._stop_worker(job_id, stop_here)
+        return snapshot
+
+    def _request_stop(self, job: Job) -> _Worker | None:
+        self._cancelling.add(job.id)
+        job.cancel_requested = _now()
+        self._event(job, "status", status="cancelling")
+        worker = self._active[job.id]
+        if worker is None:
+            return None
+        self._stop_threads.add(job.id)
+        try:
+            threading.Thread(
+                target=self._stop_worker, args=(job.id, worker), daemon=True
+            ).start()
+        except RuntimeError:
+            # If no thread is available, the caller stops it outside the lock.
+            return worker
+        return None
 
     def shutdown(self) -> None:
         """Stop: queued jobs never start and running ones are cancelled; both
         are recorded as interrupted."""
+        stop_here = []
+        deadline = time.monotonic() + CANCEL_GRACE_SECONDS
         with self._lock:
             self._stopping = True
             for job_id in self._queue:
@@ -474,19 +378,27 @@ class JobManager:
                     self._jobs[job_id], "interrupted", error="The server stopped."
                 )
             self._queue.clear()
-            workers = dict(self._workers)
-            self._cancelling.update(workers)
-        threads = [
-            threading.Thread(target=self._stop_worker, args=item)
-            for item in workers.items()
-        ]
-        for thread in threads:
-            thread.start()
-        for thread in threads:
-            thread.join()
+            for job_id in self._active:
+                if job_id not in self._cancelling:
+                    fallback = self._request_stop(self._jobs[job_id])
+                    if fallback is not None:
+                        stop_here.append((job_id, fallback))
+        for job_id, worker in stop_here:
+            self._stop_worker(job_id, worker)
         with self._lock:
-            # Let the followers record each job's final status.
-            self._lock.wait_for(lambda: not self._workers, timeout=10)
+            self._lock.wait_for(
+                lambda: None not in self._active.values(),
+                timeout=max(0, deadline - time.monotonic()),
+            )
+            for job_id, active_worker in list(self._active.items()):
+                if active_worker is None:
+                    # A blocked launcher hasn't sent the request and cannot
+                    # send it once its reservation is removed.
+                    self._complete(self._jobs[job_id], False, None, None, None)
+            self._lock.wait_for(lambda: not (self._active or self._stop_threads))
+            self._writer_closing = True
+            self._lock.notify_all()
+        self._writer.join()
         self._owner.close()
 
     # Internals (called with the lock held unless noted) --------------------
@@ -515,7 +427,7 @@ class JobManager:
         self._lock.notify_all()
 
     def _pump(self) -> None:
-        active = [self._jobs[i] for i in self._workers if self._jobs[i].kind != "query"]
+        active = [self._jobs[i] for i in self._active if self._jobs[i].kind != "query"]
         busy = set().union(*(self._writes.get(job.id, ()) for job in active))
         for job_id in list(self._queue):
             if len(active) >= self.max_jobs or self._stopping:
@@ -572,10 +484,29 @@ class JobManager:
         return frozenset(folders)
 
     def _start(self, job: Job) -> bool:
-        """Start a job's worker; False if it could not start (job failed)."""
+        """Reserve the slot and folders before starting blocking worker I/O."""
+        self._active[job.id] = None
+        job.status = "running"
+        job.started = _now()
+        self._event(job, "status", status="running")
+        try:
+            threading.Thread(
+                target=self._launch,
+                args=(job, job.record(), self._workspace_leases[job.id].name),
+                daemon=True,
+            ).start()
+        except RuntimeError as e:
+            del self._active[job.id]
+            job.started = None
+            self._finish(job, "failed", error=f"Could not start the job: {e}")
+            return False
+        return True
+
+    def _launch(self, job: Job, record: dict[str, Any], workspace: str) -> None:
+        """Own a worker from launch through reaping, without holding the job lock."""
         request = {
             "op": job.op,
-            "workspace_lease": self._workspace_leases[job.id].name,
+            "workspace_lease": workspace,
             "params": job.params,
             "config": str(self.config_path) if self.config_path else None,
             "debug": self.debug,
@@ -585,67 +516,79 @@ class JobManager:
             if self.card is False
             else (job.card if job.card is not None else self.card),
         }
-        line = json.dumps(request) + "\n"
+        log: TextIO | None = None
+        worker: _Worker | None = None
+        started = False
+        code: int | None = None
+        result: dict[str, Any] | None = None
+        error = None
+        phase = "open the job log"
         try:
+            with self._lock:
+                if job.id not in self._active or job.id in self._cancelling:
+                    return
             log = open(self.log_path(job.id), "a", encoding="utf-8", newline="\n")  # noqa: SIM115
-        except OSError as e:
-            self._finish(job, "failed", error=f"Could not open the job log: {e}")
-            return False
-        try:
-            worker = subprocess.Popen(
-                self.worker_command,
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=log,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                **detached(),
+            phase = "start a worker"
+            worker = _Worker(
+                spawn_worker(
+                    self.worker_command,
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=log,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                )
             )
-        except OSError as e:
-            log.close()
-            self._finish(job, "failed", error=f"Could not start a worker: {e}")
-            return False
-        # The worker runs nothing until it has its request, and its follower
-        # (which reaps it and frees its slot) waits until the request is
-        # sent: until then, any failure stops and reaps the worker here.
-        sent = threading.Event()
-        try:
-            job.status = "running"
-            job.started = _now()
-            self._save(job)
-            self._workers[job.id] = worker
-            threading.Thread(
-                target=self._follow, args=(job, worker, log, sent), daemon=True
-            ).start()
-            assert worker.stdin is not None
-            worker.stdin.write(line)
-            worker.stdin.flush()
+            phase = "start the job"
+            with worker.stdin_lock:
+                with self._lock:
+                    if job.id not in self._active or job.id in self._cancelling:
+                        return  # The worker has not received a request.
+                    self._active[job.id] = worker
+                save_record(self.directory, record)
+                assert worker.process.stdin is not None
+                worker.process.stdin.write(json.dumps(request) + "\n")
+                worker.process.stdin.flush()
+                started = True
+            phase = "read worker output"
+            result = self._follow(job, worker.process, log)
+            code = worker.process.wait()
         except Exception as e:
-            self._workers.pop(job.id, None)
-            discard_worker(worker, CANCEL_GRACE_SECONDS)
-            log.close()
-            job.started = None
-            logging.warning(f"Job {job.id} could not start: {e}")
-            self._finish(job, "failed", error=f"Could not start the job: {e}")
-            return False
+            error = f"Could not {phase}: {e}"
+            logging.warning("Job %s: %s", job.id, error)
         finally:
-            sent.set()
-        self._event(job, "status", status="running")
-        return True
+            try:
+                if worker is not None:
+                    try:
+                        with worker.stdin_lock:
+                            if code is None:
+                                discard_worker(worker.process, CANCEL_GRACE_SECONDS)
+                            else:
+                                for pipe in (
+                                    worker.process.stdin,
+                                    worker.process.stdout,
+                                ):
+                                    if pipe is not None:
+                                        with contextlib.suppress(OSError, ValueError):
+                                            pipe.close()
+                    finally:
+                        release_worker(worker.process)
+            finally:
+                try:
+                    if log is not None:
+                        with contextlib.suppress(OSError):
+                            log.close()
+                finally:
+                    self._complete(job, started, code, result, error)
 
     def _follow(
         self,
         job: Job,
         worker: subprocess.Popen[str],
-        log: Any,
-        sent: threading.Event,
-    ) -> None:
+        log: TextIO,
+    ) -> dict[str, Any] | None:
         """Read a worker's events until it exits (runs without the lock)."""
-        sent.wait()
-        with self._lock:
-            if self._workers.get(job.id) is not worker:
-                return  # It could not start: _start stopped and reaped it.
         assert worker.stdout is not None
         result: dict[str, Any] | None = None
         for line in worker.stdout:
@@ -672,24 +615,42 @@ class JobManager:
                         self._event(job, "progress", **progress)
             elif message["event"] == "result":
                 result = message.get("result")
-        code = worker.wait()
-        log.close()
+        return result
+
+    def _complete(
+        self,
+        job: Job,
+        started: bool,
+        code: int | None,
+        result: dict[str, Any] | None,
+        error: str | None,
+    ) -> None:
         with self._lock:
-            self._workers.pop(job.id, None)
-            if worker.stdin:
-                with contextlib.suppress(OSError):
-                    worker.stdin.close()
-            if isinstance(result, dict):
-                status: Status = {
-                    "ok": "succeeded",
-                    "cancelled": "cancelled",
-                }.get(str(result.get("status")), "failed")  # type: ignore[assignment]
-                if self._stopping and status == "cancelled":
-                    status = "interrupted"
-                job.result = result
-                job.exit_code = result.get("exit_code", code)
-                self._finish(job, status, error_record=result.get("error"))
-            else:
+            if job.id not in self._active:
+                return  # Shutdown already finished this job before publication.
+            try:
+                if not started:
+                    job.started = None
+                status: Status
+                if isinstance(result, dict) and error is None:
+                    match result.get("status"):
+                        case "ok":
+                            status = "succeeded"
+                        case "cancelled":
+                            status = "interrupted" if self._stopping else "cancelled"
+                        case _:
+                            status = "failed"
+                    job.result = result
+                    job.exit_code = result.get("exit_code", code)
+                    worker_error: JobError | None = result.get("error")
+                    self._finish(
+                        job,
+                        status,
+                        error_record=worker_error
+                        if isinstance(worker_error, dict)
+                        else None,
+                    )
+                    return
                 job.exit_code = code
                 cancelled = job.id in self._cancelling
                 self._finish(
@@ -700,28 +661,43 @@ class JobManager:
                     if cancelled
                     else "failed",
                     error=(
-                        "Stopped before writing a result."
-                        if cancelled or self._stopping
-                        else f"The worker exited ({code}) without a result; "
-                        f"see GET /v1/jobs/{job.id}/log."
+                        error
+                        or (
+                            "Stopped before writing a result."
+                            if cancelled or self._stopping
+                            else f"The worker exited ({code}) without a result; "
+                            f"see GET /v1/jobs/{job.id}/log."
+                        )
                     ),
                 )
-            self._cancelling.discard(job.id)
-            self._pump()
+            finally:
+                self._active.pop(job.id, None)
+                self._cancelling.discard(job.id)
+                self._lock.notify_all()
+                self._pump()
 
-    def _stop_worker(self, job_id: str, worker: subprocess.Popen[str]) -> None:
-        """Ask a worker to cancel; kill it after the grace period (no lock)."""
+    def _stop_worker(self, job_id: str, worker: _Worker) -> None:
+        """Close the control pipe to request cancellation; bound startup waits too."""
+        process = worker.process
+        deadline = time.monotonic() + CANCEL_GRACE_SECONDS
         try:
-            assert worker.stdin is not None
-            worker.stdin.write("cancel\n")
-            worker.stdin.flush()
-        except (OSError, ValueError):
-            pass
-        try:
-            worker.wait(CANCEL_GRACE_SECONDS)
-        except subprocess.TimeoutExpired:
-            logging.warning(f"Job {job_id} did not stop; killing its worker.")
-            kill_tree(worker.pid)
+            if worker.stdin_lock.acquire(timeout=CANCEL_GRACE_SECONDS):
+                try:
+                    if process.stdin is not None:
+                        with contextlib.suppress(OSError, ValueError):
+                            process.stdin.close()
+                finally:
+                    worker.stdin_lock.release()
+            try:
+                process.wait(max(0, deadline - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                if process.poll() is None:
+                    logging.warning(f"Job {job_id} did not stop; killing its worker.")
+                    kill_worker(process)
+        finally:
+            with self._lock:
+                self._stop_threads.discard(job_id)
+                self._lock.notify_all()
 
     def _finish(
         self,
@@ -743,42 +719,38 @@ class JobManager:
                 "message": error,
             }
         self._writes.pop(job.id, None)
+        self._unsaved[job.id] = None
         try:
             self._event(job, "status", status=status)
-            # The job is over whether or not it can be recorded yet: its slot and
-            # folders are free already.
-            self._unsaved[job.id] = None
-            self._save_finished()
         finally:
             workspace = self._workspace_leases.pop(job.id, None)
-            if workspace is not None:
-                workspace.cleanup.close()
+            try:
+                if workspace is not None:
+                    workspace.cleanup.close()
+            finally:
+                # The job and its output folders are free whether or not its
+                # record can be saved. One writer retries old failures when
+                # another job finishes.
+                self._save_requested = True
+                self._lock.notify_all()
 
     def _save_finished(self) -> None:
-        """Record finished jobs not yet saved; those saved may be evicted."""
-        for job_id in list(self._unsaved):
-            job = self._jobs[job_id]
-            saved = True
-            try:
-                self._save(job)
-            except OSError as e:
-                saved = False
-                logging.warning(f"Could not save job {job_id}'s record: {e}")
-            try:
-                with (
-                    contextlib.closing(sqlite3.connect(self._history, timeout=0)) as db,
-                    db,
-                ):
-                    self._index_summary(db, job)
-            except (OSError, sqlite3.Error) as e:
-                saved = False
-                logging.warning(f"Could not list job {job_id}: {e}")
-            if not saved:
-                continue
-            del self._unsaved[job_id]
-            self._finished.append(job_id)
-            if len(self._finished) > MAX_FINISHED_JOBS:
-                del self._jobs[self._finished.popleft()]
+        while True:
+            with self._lock:
+                self._lock.wait_for(
+                    lambda: self._save_requested or self._writer_closing
+                )
+                if not self._save_requested:
+                    return
+                self._save_requested = False
+                batch = [self._jobs[job_id] for job_id in self._unsaved]
+            for job in batch:
+                if self._history.save(job):
+                    with self._lock:
+                        del self._unsaved[job.id]
+                        self._finished.append(job.id)
+                        if len(self._finished) > MAX_FINISHED_JOBS:
+                            del self._jobs[self._finished.popleft()]
 
 
 def write_private_json(path: Path, data: Mapping[str, Any]) -> None:
