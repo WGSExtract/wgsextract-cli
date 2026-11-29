@@ -12,11 +12,12 @@ from __future__ import annotations
 import json
 import plistlib
 import subprocess
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from oracle import Oracle
+from scripts.installlab.oracle import Check, Oracle
 
 PLAN = Path(__file__).resolve().parent / "gui" / "wgsextract-plan.json"
 
@@ -393,7 +394,7 @@ class GuiOracle(Oracle):
         ]
 
     def check_outputs(self, dataset: Path) -> None:
-        checks = {
+        checks: dict[str, Callable[[], None]] = {
             "info": self._info_bam,
             "mt_bam": self._mt_bam,
             "mito_vcf": self._mito_vcf,
@@ -453,7 +454,7 @@ class GuiOracle(Oracle):
             else "; ".join(self.app.installed),
         )
 
-    def run(self, dataset: Path, noise_patterns: list[str]) -> list:
+    def run(self, dataset: Path, noise_patterns: list[str]) -> list[Check]:
         self.check_run_identity()
         if self.app is MACOS or self.app is MACOS_TAURI:
             self.check_gatekeeper_enabled()

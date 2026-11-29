@@ -175,7 +175,7 @@ Developer tasks select `dev` automatically:
 | `pixi run test-remote` | Weekly live download availability, SpliceAI format and HG00096 kit/Omni concordance |
 | `pixi run lint` | Ruff, site-source and GitHub Actions validation |
 | `pixi run format` | `ruff format .` |
-| `pixi run typecheck` | Strict mypy on `src/wgsextract_cli` |
+| `pixi run typecheck` | Strict mypy on `src/wgsextract_cli` and `scripts`, checked for each supported platform |
 | `pixi run site-build` | Rebuild [site](site_generation.md) |
 | `pixi run benchmark-dataset` | Rebuild release-backed mini-genome |
 | `pixi run stats` | Statistics; install [cloc](https://github.com/AlDanial/cloc) separately |

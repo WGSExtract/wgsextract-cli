@@ -25,10 +25,20 @@ import csv
 import hashlib
 import json
 from pathlib import Path
+from typing import Any
 
 import numpy as np
-from build import BUILD, N_NORMALIZATION, N_POPCOMP, NAME, VERSION, _read_sscore, pgs
 from scipy import optimize
+
+from scripts.pgs_reference.build import (
+    BUILD,
+    N_NORMALIZATION,
+    N_POPCOMP,
+    NAME,
+    VERSION,
+    _read_sscore,
+)
+from wgsextract_cli.core import pgs
 
 
 def _samples(work: Path) -> tuple[list[str], np.ndarray]:
@@ -63,19 +73,20 @@ def _gamma_log_glm(x: np.ndarray, y: np.ndarray) -> np.ndarray:
     for _ in range(100):
         mu = np.exp(design @ beta)
         z = design @ beta + (y - mu) / mu
-        new = np.linalg.lstsq(design, z, rcond=None)[0]
+        new: np.ndarray = np.linalg.lstsq(design, z, rcond=None)[0]
         if np.abs(new - beta).max() < 1e-10:
             return new
         beta = new
     return beta
 
 
-def fit(pcs: np.ndarray, region: np.ndarray, scores: np.ndarray) -> dict:
+def fit(pcs: np.ndarray, region: np.ndarray, scores: np.ndarray) -> dict[str, Any]:
     """The adjustment models of one score on the training samples."""
-    model: dict = {"regions": {}}
+    regions: dict[str, dict[str, int | float]] = {}
+    model: dict[str, Any] = {"regions": regions}
     for name in sorted(set(region)):
         s = scores[region == name]
-        model["regions"][name] = {
+        regions[name] = {
             "n": int(s.size),
             "mean": float(s.mean()),
             "std": float(s.std()),
@@ -107,12 +118,12 @@ def fit(pcs: np.ndarray, region: np.ndarray, scores: np.ndarray) -> dict:
     return model
 
 
-def _populations(pcs: np.ndarray, region: np.ndarray) -> dict:
+def _populations(pcs: np.ndarray, region: np.ndarray) -> dict[str, dict[str, object]]:
     """Mean and precision (inverse empirical covariance) on PCs 1-5, per
     region and over all training samples."""
     x = pcs[:, :N_POPCOMP]
 
-    def one(rows: np.ndarray) -> dict:
+    def one(rows: np.ndarray) -> dict[str, object]:
         centred = x[rows] - x[rows].mean(axis=0)
         covariance = centred.T @ centred / rows.sum()
         return {
@@ -243,11 +254,11 @@ def package(work: Path, ancestry: Path, ids: list[str], base: Path | None) -> No
                 scores_info[pgs_id] = base_info["scores"][pgs_id]
                 for part in ("rows", "frequency", "scores"):
                     arrays[f"{pgs_id}_{part}"] = kept[f"{pgs_id}_{part}"]
-        order = [
+        score_order = [
             *pgs.CURATED.values(),
             *(i for i in rebuilt if i not in pgs.CURATED.values()),
         ]
-        info["scores"] = {pgs_id: scores_info[pgs_id] for pgs_id in order}
+        info["scores"] = {pgs_id: scores_info[pgs_id] for pgs_id in score_order}
         # The same training samples' populations, up to rounding in the
         # pseudo-inverse; the copied scores keep exactly the base's.
         info["populations"] = base_info["populations"]
@@ -258,6 +269,6 @@ def package(work: Path, ancestry: Path, ids: list[str], base: Path | None) -> No
         }
     arrays["info"] = np.array(json.dumps(info))
     out = work / NAME
-    np.savez_compressed(out, **arrays)
+    np.savez_compressed(out, allow_pickle=False, **arrays)
     digest = hashlib.sha256(out.read_bytes()).hexdigest()
     print(f"{out} {out.stat().st_size / 1e6:.1f} MB sha256 {digest}")

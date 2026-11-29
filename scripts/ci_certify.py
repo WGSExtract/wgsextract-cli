@@ -426,7 +426,7 @@ def generic_commands(paths: list[str], targets: list[str] | str) -> list[list[st
     pixi = ["pixi", "run", "--no-install"]
     commands = [
         [*pixi, "ruff", "check", "."],
-        [*pixi, "mypy", "src/wgsextract_cli"],
+        [*pixi, "typecheck"],
         [*pixi, "python", "scripts/check_python_size.py"],
         [*pixi, "actionlint"],
         [*pixi, "python", "scripts/validate_github_actions.py"],

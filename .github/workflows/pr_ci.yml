@@ -284,9 +284,7 @@ jobs:
           pixi run -e lint -x python scripts/validate_site_sources.py
           pixi run -e lint -x actionlint
           pixi run -e lint -x python scripts/validate_github_actions.py
-          pixi run -e lint -x mypy src/wgsextract_cli
-          pixi run -e lint -x mypy --platform darwin src/wgsextract_cli
-          pixi run -e lint -x mypy --platform win32 src/wgsextract_cli
+          pixi run -e lint typecheck-platforms
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
@@ -365,6 +363,14 @@ jobs:
               subprocess.run([sys.executable, "-m", "compileall", "-q", *gui], check=True)
               subprocess.run(["ruff", "check", "--isolated", "--target-version", "py313", "--select", "E9,F63,F7,F82", "--", *gui], check=True)
           PY
+
+      - name: Typecheck scripts not covered by the Ubuntu lane
+        if: >-
+          contains(needs.changes.outputs.python_files, '"scripts/') &&
+          needs.changes.outputs.ubuntu_tests == '[]' &&
+          needs.changes.outputs.ci != 'true' &&
+          needs.changes.outputs.queue_runners == '[]'
+        run: pixi run -e lint typecheck-platforms
 
       - name: Reject test smells introduced by this PR
         if: github.event_name == 'pull_request'

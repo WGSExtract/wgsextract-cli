@@ -11,14 +11,15 @@ from collections import defaultdict
 from pathlib import Path
 
 import numpy as np
-from build import (
+from numpy.typing import NDArray
+
+from scripts.ancestry_reference.build import (
     CHAINS,
     REFERENCE_VERSION,
     _sha256,
     read_bed,
     read_metadata,
 )
-from numpy.typing import NDArray
 
 # Component names (ADMIXTURE components are unordered, so they are
 # recognised by the reference population with the highest mean share). Named
@@ -116,7 +117,8 @@ def _lift(
 
 
 def _quantise(p: np.ndarray) -> np.ndarray:
-    return np.round(np.clip(p, 0, 1) * 65535).astype(np.uint16)
+    rounded: np.ndarray = np.round(np.clip(p, 0, 1) * 65535)
+    return rounded.astype(np.uint16)
 
 
 def _pca(genotypes: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -155,20 +157,23 @@ def _pca(genotypes: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     )
 
 
-def _components(k: int, q: np.ndarray, samples: list[str], meta) -> list[dict]:
+def _components(
+    k: int, q: np.ndarray, samples: list[str], meta: dict[str, dict[str, str]]
+) -> list[dict[str, object]]:
     by_population: dict[str, list[int]] = defaultdict(list)
     for i, s in enumerate(samples):
         by_population[meta[s]["hgdp_tgp_meta.Population"]].append(i)
     populations = sorted(by_population)
     means = np.array([q[by_population[p]].mean(axis=0) for p in populations])
-    components = []
+    components: list[dict[str, object]] = []
     for j in range(k):
         top = [populations[i] for i in np.argsort(-means[:, j])[:5]]
         region = meta[samples[by_population[top[0]][0]]]["hgdp_tgp_meta.Genetic.region"]
-        if k == 7:
-            name = REGION_NAMES[region]
-        else:
-            name = next((v for pops, v in NAMES_12.items() if top[0] in pops), None)
+        name = (
+            REGION_NAMES[region]
+            if k == 7
+            else next((v for pops, v in NAMES_12.items() if top[0] in pops), None)
+        )
         if name is None:
             raise SystemExit(
                 f"K={k} component {j}: no name for {top}; add one to NAMES"
@@ -239,7 +244,7 @@ def package(work: Path, ks: list[int], fastas: dict[str, str]) -> None:
     }
     arrays["info"] = np.array(json.dumps(info))
     out = work / f"wgsextract-ancestry-hgdp1kg-v{REFERENCE_VERSION}.npz"
-    np.savez_compressed(out, **arrays)
+    np.savez_compressed(out, allow_pickle=False, **arrays)
     print(json.dumps({k: v for k, v in info.items() if k != "components"}, indent=1))
     print(f"{out}: {out.stat().st_size:,} bytes, sha256 {_sha256(out)}")
     with gzip.open(out.with_suffix(".components.json.gz"), "wt") as f:

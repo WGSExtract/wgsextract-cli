@@ -76,7 +76,7 @@ lint:
 fmt:
     pixi run format
 
-# mypy on src/wgsextract_cli
+# mypy on the CLI and repository scripts
 typecheck:
     pixi run typecheck
 
