@@ -27,7 +27,17 @@ def _asset_payload(name: str, digest: str) -> dict:
     return {"assets": [{"name": name, "digest": f"sha256:{digest}"}]}
 
 
-def test_1712_release_digest_supports_url_encoded_tag_punctuation(monkeypatch):
+@pytest.mark.parametrize(
+    ("tag", "api_tag"),
+    [
+        ("v0.1.0%40rc", "v0.1.0%40rc"),
+        ("release/v0.1.0", "release%2Fv0.1.0"),
+        ("release%2Fv0.1.0", "release%2Fv0.1.0"),
+    ],
+)
+def test_1712_release_digest_keeps_valid_tag_as_one_api_segment(
+    tag, api_tag, monkeypatch
+):
     digest = "a" * 64
     seen_urls = []
 
@@ -38,12 +48,12 @@ def test_1712_release_digest_supports_url_encoded_tag_punctuation(monkeypatch):
     monkeypatch.setattr(ref_library.downloads, "urlopen", fake_urlopen)
 
     resolved = ref_library.downloads.resolve_github_release_asset_sha256(
-        "https://github.com/WGSExtract/wgsextract-cli/releases/download/v0.1.0%40rc/hs38.fa.gz"
+        f"https://github.com/WGSExtract/wgsextract-cli/releases/download/{tag}/hs38.fa.gz"
     )
 
     assert resolved == digest
     assert seen_urls == [
-        "https://api.github.com/repos/WGSExtract/wgsextract-cli/releases/tags/v0.1.0%40rc"
+        f"https://api.github.com/repos/WGSExtract/wgsextract-cli/releases/tags/{api_tag}"
     ]
 
 

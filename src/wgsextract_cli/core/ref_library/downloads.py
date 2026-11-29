@@ -70,7 +70,7 @@ def resolve_github_release_asset_sha256(url: str) -> str | None:
     latest = parts[2:5] == ["releases", "latest", "download"]
     if not tagged and not latest:
         return None
-    if len(parts) != 6:
+    if len(parts) < 6 or (latest and len(parts) != 6):
         raise ValueError("Invalid GitHub release asset URL path.")
     owner, repo = parts[:2]
     if (
@@ -79,9 +79,11 @@ def resolve_github_release_asset_sha256(url: str) -> str | None:
         or repo in {".", ".."}
     ):
         raise ValueError("Invalid owner or repository in GitHub release asset URL.")
-    tag, asset_name = parts[4:]
+    tag = "/".join(parts[4:-1])
+    asset_name = parts[-1]
     if tagged and (
-        tag in {"", ".", ".."} or re.search(r"[/\\%?#\s\x00-\x1f\x7f]", tag)
+        any(part in {"", ".", ".."} for part in tag.split("/"))
+        or re.search(r"[\\%?#\s\x00-\x1f\x7f]", tag)
     ):
         raise ValueError("Invalid tag in GitHub release asset URL.")
     if not asset_name or re.search(r"[/\\\x00-\x1f\x7f]", asset_name):
