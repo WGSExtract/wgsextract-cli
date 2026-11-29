@@ -1,6 +1,6 @@
 import { configEditorControls, initialCheckedOptions, initialConfigValues, initialFieldValues } from "../../../shared/rendering.js";
 import { api, setWorkspaceMoveRevision } from "./api.js";
-import { clamp, escapeAttribute, escapeHTML } from "./dom.js";
+import { escapeAttribute, escapeHTML } from "./dom.js";
 import { normalizeColorTheme, normalizeIconSet } from "./icons.js";
 import { errorMessage, renderIcon } from "./model.js";
 import { effectiveWebUIFont, shouldRenderInPageBundleLoader } from "./platform.js";
@@ -8,6 +8,8 @@ import { setRender } from "./rerender.js";
 import { captureFocus, restoreFocus } from "./focus-state.js";
 import { captureKeyedScrollStates, captureScrollState, restoreKeyedScrollStates, restoreScrollState, type ScrollSnapshot } from "./scroll-state.js";
 import { runSetup } from "./operations-setup.js";
+import { beginActionPrecheckRender, clearActionPrecheckCache, endActionPrecheckRender } from "./operations-data.js";
+import { finishSplitterDrag, refreshSplitterSizes } from "./splitters.js";
 import { state } from "./state.js";
 import { displayedAppVersion } from "./view/app-version.js";
 import { initializeTauriUpdater } from "./tauri-updater.js";
@@ -23,6 +25,7 @@ import type { BundleManifest, ManifestResponse } from "../../../shared/types.js"
 import { normalizeUIMode, visiblePages } from "../../../shared/ui-mode.js";
 import { networkAllowed } from "../../../shared/network-settings.js";
 import { showNetworkConsent } from "./network-consent.js";
+import { hideFloatingTooltip } from "./tooltips.js";
 const app: HTMLElement = (() => {
     const el = document.querySelector<HTMLElement>("#app");
     if (!el) {
@@ -36,12 +39,25 @@ let initialLaunch = true;
 // Declared before the top-level await below: bootstrap() reaches installDevReload().
 let devReloadInstalled = false;
 setRender(render);
-window.addEventListener("resize", () => revealPathInputEnds(app));
+window.addEventListener("resize", () => {
+    refreshSplitterSizes(app);
+    revealPathInputEnds(app);
+});
+window.addEventListener("unhandledrejection", (event) => {
+    console.error("Unhandled desktop UI rejection:", event.reason);
+    event.preventDefault();
+});
+window.addEventListener("error", (event) => {
+    console.error("Unhandled desktop UI error:", event.error ?? event.message);
+    event.preventDefault();
+});
 await bootstrap();
 async function bootstrap(locale?: string) {
     try {
         const bundle = await api<ManifestResponse>(`/api/manifest${locale ? `?locale=${encodeURIComponent(locale)}` : ""}`);
+        clearActionPrecheckCache();
         setWorkspaceMoveRevision(bundle.workspaceMoveRevision);
+        state.setupRevision = bundle.setupRevision ?? 0;
         state.manifest = bundle.manifest;
         state.iconMap = bundle.iconMap ?? {};
         state.labels = bundle.labels;
@@ -157,10 +173,11 @@ function render() {
     app.classList.toggle("sidebar-hidden", !state.isSidebarVisible);
     app.classList.toggle("bundle-action-visible", shouldRenderInPageBundleLoader());
     app.classList.toggle("setup-needed", setupNeedsAttention());
-    app.style.setProperty("--sidebar-width", `${clamp(state.sidebarWidth, 160, 420)}px`);
-    app.style.setProperty("--terminal-height", `${clamp(state.terminalHeight, 96, Math.max(96, window.innerHeight - 260))}px`);
     const activeTerminalID = activeTerminalEntryID();
-    app.innerHTML = `
+    hideFloatingTooltip();
+    beginActionPrecheckRender();
+    try {
+        app.innerHTML = `
     ${state.isSidebarVisible
         ? `<aside class="sidebar">
       <button type="button" class="sidebar-toggle sidebar-toggle-inside" data-sidebar-toggle title="${escapeAttribute(sidebarToggleTitle())}" aria-label="${escapeAttribute(sidebarToggleTitle())}">${renderIcon("sidebar.left", undefined, "◀")}</button>
@@ -185,6 +202,10 @@ function render() {
     ${renderSetupPromptDialog()}
     ${state.aboutDialogVisible ? renderAboutDialog() : ""}
   `;
+    } finally {
+        endActionPrecheckRender();
+    }
+    refreshSplitterSizes(app);
     restoreRenderScrollSnapshot(scrollSnapshot, activePage?.id, activeTerminalID);
     restoreFocus(app, focus);
     revealPathInputEnds(app);
@@ -271,6 +292,8 @@ function applyDocumentPreferences() {
     document.documentElement.dataset.font = effectiveWebUIFont(state.webUIFont);
 }
 function renderError(error: unknown) {
+    hideFloatingTooltip();
+    finishSplitterDrag();
     const message = errorMessage(error);
     app.dataset.state = "error";
     app.innerHTML = `<main class="loading-screen"><h1>${escapeHTML(state.labels.loadWebUITitle ?? "Could not load Web UI")}</h1><p class="inline-error">${escapeHTML(message)}</p></main>`;
@@ -299,7 +322,11 @@ function bindEventsAfterFirstPaint(serial: number) {
         }
         bindEventsModulePromise ??= import("./events.js");
         bindEventsModulePromise
-            .then(({ bindEvents }) => bindEvents(bootstrap))
-            .catch((error) => renderError(error));
+            .then(({ bindEvents }) => {
+                if (serial === renderSerial) bindEvents(bootstrap);
+            })
+            .catch((error) => {
+                if (serial === renderSerial) renderError(error);
+            });
     });
 }
