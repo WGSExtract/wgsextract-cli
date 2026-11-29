@@ -567,6 +567,10 @@ PIXI_INSTALLED_BY_SETUP=0
 PIXI_INSTALL_ROOT=""
 PIXI_BIN_DIR=""
 CREATED_USER_PIXI_HOME=""
+CREATED_EMPTY_USER_PIXI_HOME=""
+if created_by_install created_empty_user_pixi_home "${HOME%/}/.pixi"; then
+    CREATED_EMPTY_USER_PIXI_HOME="${HOME%/}/.pixi"
+fi
 if created_by_install created_user_pixi_home "${HOME%/}/.pixi" &&
     [ -d "${HOME%/}/.pixi" ]; then
     CREATED_USER_PIXI_HOME="${HOME%/}/.pixi"
@@ -897,6 +901,10 @@ if [ "$PIXI_ENV_DIR_CREATED" -eq 1 ]; then
 fi
 if [ -n "$CREATED_USER_PIXI_HOME" ]; then
     printf 'created_user_pixi_home\t%s\n' "$CREATED_USER_PIXI_HOME" >> "$METADATA_DIR/install-layout.txt"
+fi
+if [ -n "$CREATED_EMPTY_USER_PIXI_HOME" ] && [ -d "$CREATED_EMPTY_USER_PIXI_HOME" ] &&
+    [ ! -L "$CREATED_EMPTY_USER_PIXI_HOME" ]; then
+    printf 'created_empty_user_pixi_home\t%s\n' "$CREATED_EMPTY_USER_PIXI_HOME" >> "$METADATA_DIR/install-layout.txt"
 fi
 
 log "Writing launchers..."

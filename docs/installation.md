@@ -124,6 +124,8 @@ it; `--yes` keeps it unless you add `--remove-pixi`. That also removes Pixi's
 entries from simple shell `PATH` assignments without changing the profile's
 permissions or other entries. It deletes a profile only if installation
 created it and nothing else was added.
+The uninstaller also cleans up empty Pixi directories that installation
+created, without removing environments or a pre-existing Pixi home.
 
 Custom `WGSEXTRACT_BIN_DIR`, `WGSEXTRACT_PIXI_CACHE_DIR` and
 `WGSEXTRACT_PIXI_ENV_DIR` locations are recorded at install time.

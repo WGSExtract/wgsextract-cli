@@ -164,7 +164,17 @@ install_optional_tools() {
 
 if [ -n "${LAB_UPDATE_FROM:-}" ]; then
     # Update a real earlier release, then test what the update produced.
+    # Older installs could create an empty global Pixi skeleton without an
+    # ownership record. On this fresh guest, remove only that legacy side
+    # effect so the new uninstaller need not claim pre-existing directories.
+    had_pixi_home=0
+    if [ -e "$HOME/.pixi" ] || [ -L "$HOME/.pixi" ]; then
+        had_pixi_home=1
+    fi
     step install install_release
+    if [ "$had_pixi_home" = 0 ] && [ ! -L "$HOME/.pixi" ]; then
+        rmdir "$HOME/.pixi/envs" "$HOME/.pixi/bin" "$HOME/.pixi" 2>/dev/null || true
+    fi
     mark_user_data
     step update install_cli
     snapshot after_install

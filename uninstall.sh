@@ -167,6 +167,9 @@ remove_pixi_home() {
     if [ -d "$USER_PIXI_HOME/bin" ]; then
         rmdir "$USER_PIXI_HOME/bin"
     fi
+    if [ -d "$USER_PIXI_HOME/envs" ]; then
+        rmdir "$USER_PIXI_HOME/envs"
+    fi
     rmdir "$USER_PIXI_HOME"
     log "Removed installer-created Pixi directory: $USER_PIXI_HOME"
 }
@@ -182,11 +185,24 @@ pixi_home_is_owned() {
         [ -e "$pixi_entry" ] || [ -L "$pixi_entry" ] || continue
         case "$pixi_entry" in
             "$USER_PIXI_HOME/bin") [ -d "$pixi_entry" ] || return 1 ;;
+            "$USER_PIXI_HOME/envs")
+                [ -d "$pixi_entry" ] && [ ! -L "$pixi_entry" ] || return 1
+                pixi_env_entries="$(ls -A "$pixi_entry")" && [ -z "$pixi_env_entries" ] || return 1
+                ;;
             "$USER_PIXI_HOME/bin/pixi") [ -f "$pixi_entry" ] || return 1 ;;
             *) return 1 ;;
         esac
     done
     return 0
+}
+
+remove_empty_pixi_scaffolding() {
+    [ "$CREATED_EMPTY_USER_PIXI_HOME" = "$USER_PIXI_HOME" ] || return 0
+    for pixi_scaffold in "$USER_PIXI_HOME/envs" "$USER_PIXI_HOME/bin" "$USER_PIXI_HOME"; do
+        if [ -d "$pixi_scaffold" ] && ! has_symlink_component "$pixi_scaffold"; then
+            remove_empty_dir "$pixi_scaffold"
+        fi
+    done
 }
 
 remove_empty_dir() {
@@ -683,6 +699,7 @@ DEFAULT_PIXI_ENV_DIR="$INSTALL_DIR/app/.pixi/envs"
 CREATED_PIXI_CACHE_DIR=""
 CREATED_PIXI_ENV_DIR=""
 CREATED_USER_PIXI_HOME=""
+CREATED_EMPTY_USER_PIXI_HOME=""
 # install.sh records the directories it used; options and env vars still win.
 if [ -f "$INSTALL_DIR/install-layout.txt" ]; then
     while IFS="$(printf '\t')" read -r layout_key layout_path; do
@@ -697,6 +714,7 @@ if [ -f "$INSTALL_DIR/install-layout.txt" ]; then
             created_pixi_cache_dir) CREATED_PIXI_CACHE_DIR="$layout_path" ;;
             created_pixi_env_dir) CREATED_PIXI_ENV_DIR="$layout_path" ;;
             created_user_pixi_home) CREATED_USER_PIXI_HOME="$layout_path" ;;
+            created_empty_user_pixi_home) CREATED_EMPTY_USER_PIXI_HOME="$layout_path" ;;
         esac
     done < "$INSTALL_DIR/install-layout.txt"
 fi
@@ -903,6 +921,9 @@ if [ "$REMOVE_PIXI_SELECTED" = "1" ]; then
     remove_pixi_home
 else
     log "Keeping Pixi."
+fi
+if [ "$PIXI_REMOVAL" != "keep" ]; then
+    remove_empty_pixi_scaffolding
 fi
 
 validate_install_marker
