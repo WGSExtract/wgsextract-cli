@@ -281,8 +281,16 @@ function installDevReload() {
     }
     devReloadInstalled = true;
     const events = new EventSource("/dev/reload");
+    let connected = false;
     events.addEventListener("reload", () => window.location.reload());
-    events.addEventListener("error", () => events.close());
+    // EventSource reconnects after the dev server restarts; the new server has a new API token,
+    // so reload to pick it up rather than failing every request with 401.
+    events.addEventListener("ready", () => {
+        if (connected) {
+            window.location.reload();
+        }
+        connected = true;
+    });
 }
 function bindEventsAfterFirstPaint(serial: number) {
     requestAnimationFrame(() => {
