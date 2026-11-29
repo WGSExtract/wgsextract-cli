@@ -1,5 +1,4 @@
 import type { ActionReference, ActionSpec, CommandContext } from "../../../shared/types.js";
-import { runAction } from "./operations-actions.js";
 
 export type ActionInvocation = {
     action: ActionSpec;
@@ -10,8 +9,17 @@ export type ActionInvocation = {
 export type ActionInvocations = Map<string, ActionInvocation>;
 
 const actionSelector = "button[data-action-key]";
+const renderedInvocations = new WeakMap<HTMLElement, ActionInvocations>();
 
-export function bindActionEvents(root: HTMLElement, current: () => ActionInvocations) {
+export function setActionInvocations(root: HTMLElement, invocations?: ActionInvocations) {
+    if (invocations) {
+        renderedInvocations.set(root, invocations);
+    } else {
+        renderedInvocations.delete(root);
+    }
+}
+
+export function bindActionEvents(root: HTMLElement, run: (invocation: ActionInvocation, button: HTMLButtonElement) => void) {
     root.addEventListener("click", (event) => {
         const button = event.target instanceof Element
             ? event.target.closest<HTMLButtonElement>(actionSelector)
@@ -19,22 +27,20 @@ export function bindActionEvents(root: HTMLElement, current: () => ActionInvocat
         if (!button || !root.contains(button) || button.matches(":disabled")) {
             return;
         }
-        const invocation = current().get(button.dataset.actionKey ?? "");
+        const invocation = actionInvocationFor(root, button);
         if (invocation) {
-            void runAction(invocation.action, invocation.context, invocation.reference, { opener: button });
+            run(invocation, button);
         }
     });
 }
 
-export function captureActionFocus(root: HTMLElement, invocations: ActionInvocations) {
-    const active = root.ownerDocument.activeElement;
-    if (!(active instanceof HTMLButtonElement) || !root.contains(active)) {
-        return undefined;
-    }
-    return invocations.get(active.dataset.actionKey ?? "");
+export function actionInvocationFor(root: HTMLElement, button: HTMLButtonElement) {
+    return renderedInvocations.get(root)?.get(button.dataset.actionKey ?? "");
 }
 
-export function restoreActionFocus(root: HTMLElement, invocations: ActionInvocations, previous: ActionInvocation) {
+export function restoreActionFocus(root: HTMLElement, previous: ActionInvocation) {
+    const invocations = renderedInvocations.get(root);
+    if (!invocations) return;
     // The short keys are positional and may now belong to other rows.
     // Compare the original focus attributes' values only for matching candidates.
     for (const [key, { action, reference, context }] of invocations) {

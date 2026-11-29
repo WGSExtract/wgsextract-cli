@@ -274,6 +274,28 @@ try {
   await page.getByRole("row", { name: /Alpha/ }).waitFor();
   assert.equal(await page.getByRole("row", { name: /Zulu/ }).count(), 0);
 
+  // A result card's opener must survive a redraw that reuses its key for another row.
+  await filter.clear();
+  await page.route("**/api/existing-output", (route) => route.fulfill({ json: { kind: "display", cardPath: "/card.html" } }));
+  await page.route("**/api/result/card", (route) => route.fulfill({
+    json: { path: "/card.html", name: "Fixture", html: "<p>Existing result</p>" },
+  }));
+  await page.evaluate(async () => {
+    const { state } = await import("/client/state.js");
+    state.manifest.resultDocument = { schema: "wgsextract.result/1" };
+  });
+  const opener = page.getByRole("row", { name: /Zulu/ }).getByRole("button", { name: "Run" });
+  await opener.click();
+  const card = page.getByRole("dialog", { name: "Result card" });
+  await card.waitFor();
+  await page.evaluate(async () => {
+    const { state } = await import("/client/state.js");
+    state.librarySorts.set("control:fixture-rows", { column: "name", descending: true });
+  });
+  await redraw();
+  await card.getByRole("button", { name: "Close" }).press("Escape");
+  assert.equal(await opener.evaluate((button) => document.activeElement === button), true);
+
   await page.evaluate(async () => {
     const { state } = await import("/client/state.js");
     state.activePageID = "extract-vcf";

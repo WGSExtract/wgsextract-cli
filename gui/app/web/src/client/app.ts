@@ -8,6 +8,7 @@ import { setRender } from "./rerender.js";
 import { captureFocus, restoreFocus } from "./focus-state.js";
 import { captureKeyedScrollStates, captureScrollState, restoreKeyedScrollStates, restoreScrollState, type ScrollSnapshot } from "./scroll-state.js";
 import { runSetup } from "./operations-setup.js";
+import { runAction } from "./operations-actions.js";
 import { beginActionPrecheckRender, clearActionPrecheckCache, endActionPrecheckRender } from "./operations-data.js";
 import { finishSplitterDrag, refreshSplitterSizes } from "./splitters.js";
 import { state } from "./state.js";
@@ -26,7 +27,7 @@ import { normalizeUIMode, visiblePages } from "../../../shared/ui-mode.js";
 import { networkAllowed } from "../../../shared/network-settings.js";
 import { showNetworkConsent } from "./network-consent.js";
 import { hideFloatingTooltip } from "./tooltips.js";
-import { bindActionEvents, captureActionFocus, restoreActionFocus, type ActionInvocations } from "./action-invocations.js";
+import { bindActionEvents, setActionInvocations, type ActionInvocations } from "./action-invocations.js";
 import { bindLibraryEvents } from "./library-events.js";
 const app: HTMLElement = (() => {
     const el = document.querySelector<HTMLElement>("#app");
@@ -36,13 +37,14 @@ const app: HTMLElement = (() => {
     return el;
 })();
 let bindEventsModulePromise: Promise<typeof import("./events.js")> | null = null;
-let actionInvocations: ActionInvocations = new Map();
 let renderSerial = 0;
 let initialLaunch = true;
 // Declared before the top-level await below: bootstrap() reaches installDevReload().
 let devReloadInstalled = false;
 setRender(render);
-bindActionEvents(app, () => actionInvocations);
+bindActionEvents(app, ({ action, context, reference }, opener) => {
+    void runAction(action, context, reference, { opener });
+});
 bindLibraryEvents(app);
 window.addEventListener("resize", () => {
     refreshSplitterSizes(app);
@@ -159,8 +161,7 @@ function validPageID(pageID: string | undefined | null, manifest: BundleManifest
 function render() {
     const serial = ++renderSerial;
     discardPendingTerminalOutput();
-    const actionFocus = captureActionFocus(app, actionInvocations);
-    const focus = actionFocus ? null : captureFocus(app);
+    const focus = captureFocus(app);
     const scrollSnapshot = captureRenderScrollSnapshot();
     updateDocumentMetadata();
     document.documentElement.lang = state.localizationCode || "en";
@@ -209,14 +210,13 @@ function render() {
     ${renderSetupPromptDialog()}
     ${state.aboutDialogVisible ? renderAboutDialog() : ""}
   `;
-        actionInvocations = invocations;
+        setActionInvocations(app, invocations);
     } finally {
         endActionPrecheckRender();
     }
     refreshSplitterSizes(app);
     restoreRenderScrollSnapshot(scrollSnapshot, activePage?.id, activeTerminalID);
     restoreFocus(app, focus);
-    if (actionFocus) restoreActionFocus(app, invocations, actionFocus);
     revealPathInputEnds(app);
     app.dataset.state = "ready";
     window.dispatchEvent(new Event("wgsextract-gui-rendered"));
@@ -303,7 +303,7 @@ function applyDocumentPreferences() {
 function renderError(error: unknown) {
     hideFloatingTooltip();
     finishSplitterDrag();
-    actionInvocations.clear();
+    setActionInvocations(app);
     const message = errorMessage(error);
     app.dataset.state = "error";
     app.innerHTML = `<main class="loading-screen"><h1>${escapeHTML(state.labels.loadWebUITitle ?? "Could not load Web UI")}</h1><p class="inline-error">${escapeHTML(message)}</p></main>`;

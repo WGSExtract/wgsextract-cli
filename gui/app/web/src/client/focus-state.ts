@@ -1,18 +1,26 @@
-export type FocusSnapshot = {
+import { actionInvocationFor, restoreActionFocus, type ActionInvocation } from "./action-invocations.js";
+
+type ElementFocus = {
     selector: string;
     value?: string;
     selectionStart?: number | null;
     selectionEnd?: number | null;
 };
+export type FocusSnapshot = ElementFocus | { invocation: ActionInvocation };
 
 /**
  * Records which control has focus so a full re-render (which replaces the DOM) can put focus, an
- * uncommitted text value, and the caret back. Controls are matched by their tag and data attributes.
+ * uncommitted text value, and the caret back. Action buttons match their registered invocation
+ * rather than the positional key used by the current render.
  */
 export function captureFocus(root: HTMLElement): FocusSnapshot | null {
     const active = globalThis.document?.activeElement;
     if (!(active instanceof HTMLElement) || active === root || !root.contains(active)) {
         return null;
+    }
+    if (active instanceof HTMLButtonElement && active.dataset.actionKey !== undefined) {
+        const invocation = actionInvocationFor(root, active);
+        return invocation ? { invocation } : null;
     }
     const attributes = [...active.attributes]
         .filter((attribute) => attribute.name.startsWith("data-") || attribute.name === "id" || attribute.name === "name")
@@ -20,7 +28,7 @@ export function captureFocus(root: HTMLElement): FocusSnapshot | null {
     if (!attributes.length) {
         return null;
     }
-    const snapshot: FocusSnapshot = { selector: `${active.tagName.toLowerCase()}${attributes.join("")}` };
+    const snapshot: ElementFocus = { selector: `${active.tagName.toLowerCase()}${attributes.join("")}` };
     if (isTextEntry(active)) {
         snapshot.value = active.value;
         snapshot.selectionStart = active.selectionStart;
@@ -31,6 +39,10 @@ export function captureFocus(root: HTMLElement): FocusSnapshot | null {
 
 export function restoreFocus(root: HTMLElement, snapshot: FocusSnapshot | null) {
     if (!snapshot) {
+        return;
+    }
+    if ("invocation" in snapshot) {
+        restoreActionFocus(root, snapshot.invocation);
         return;
     }
     const element = root.querySelector<HTMLElement>(snapshot.selector);
