@@ -1,10 +1,12 @@
 """`info chip`: identify the vendor, chip and revision of a microarray raw-data file."""
 
+import html
 from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api.info import ChipParams
+from wgsextract_cli.core.atomic_output import atomic_write
 from wgsextract_cli.core.builds import display_build
 from wgsextract_cli.core.microarray.revisions import (
     Detection,
@@ -182,12 +184,91 @@ def _render_catalogue(revisions: tuple[Revision, ...]) -> str:
     return "\n".join(lines)
 
 
+def _html_catalogue(revisions: tuple[Revision, ...]) -> str:
+    def cell(value: object) -> str:
+        return f"<td>{html.escape('' if value is None else str(value))}</td>"
+
+    rows = "\n".join(
+        "<tr"
+        + ("" if r.detectable else ' class="composite"')
+        + ">"
+        + "".join(
+            cell(value)
+            for value in (
+                r.id,
+                r.vendor,
+                r.chip,
+                r.variant,
+                r.revision,
+                display_build(r.build) or r.build,
+                f"{r.markers:,}",
+                f"{r.exports} {r.period or ''}".strip() if r.exports else "",
+                _template_text(r),
+            )
+        )
+        + "</tr>"
+        for r in revisions
+    )
+    headers = "".join(
+        f"<th>{name}</th>"
+        for name in (
+            "ID",
+            "Vendor",
+            "Chip",
+            "Variant",
+            "Revision",
+            "Build",
+            "Markers",
+            "Public exports",
+            "Template",
+        )
+    )
+    return f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Known microarray chips</title>
+<style>
+:root {{ color-scheme: light dark; font-family: system-ui, sans-serif; }}
+body {{ margin: 2rem; }}
+table {{ border-collapse: collapse; width: 100%; font-size: 0.9rem; }}
+th, td {{ border-bottom: 1px solid #8884; padding: 0.35rem 0.6rem; text-align: left;
+  vertical-align: top; }}
+th {{ position: sticky; top: 0; background: Canvas; }}
+td:nth-child(7) {{ text-align: right; font-variant-numeric: tabular-nums; }}
+tr.composite {{ opacity: 0.6; }}
+</style>
+</head>
+<body>
+<h1>Known microarray chips</h1>
+<p>{len(revisions)} catalogued revisions. Dimmed rows are composite marker lists,
+not chips, and are not used for detection.</p>
+<table>
+<thead><tr>{headers}</tr></thead>
+<tbody>
+{rows}
+</tbody>
+</table>
+</body>
+</html>
+"""
+
+
 def run_chip(params: ChipParams) -> None:
     result = current_result()
     if params.list_revisions:
         revisions = load_catalogue()
         result.set_details({"revisions": [_revision_json(r) for r in revisions]})
         result.add_metrics(revisions=len(revisions))
+        if (folder := params.list_page_folder()) is not None:
+            page = folder.expanduser().absolute() / "known_chips.html"
+            page.parent.mkdir(parents=True, exist_ok=True)
+            atomic_write(
+                page, _html_catalogue(revisions).encode("utf-8"), new_mode=0o666
+            )
+            result.set_manifest_stem(page.with_suffix(""))
+            result.add_output(page, "chip_list_html")
         human_output(_render_catalogue(revisions))
         return
     input_file = str(params.input)

@@ -8,6 +8,8 @@ import sys
 import threading
 from pathlib import Path
 
+import pytest
+
 from tests.server_data import fake_data as fake_data
 from tests.server_helpers import FAKE_DIR, Mcp, _serve
 from tests.server_helpers import client as client
@@ -245,3 +247,24 @@ def test_mcp_offers_deleting_tools_only_with_allow_destructive(work):
     assert names["ref_library_delete"]["annotations"]["destructiveHint"] is True
     assert names["bam_index"]["annotations"]["destructiveHint"] is False
     assert allowed.close() == 0
+
+
+def test_chip_list_page_is_a_checked_write(tmp_path):
+    # PR review: --list saves known_chips.html, by default in config.toml's
+    # folder; a server must check that folder and a read-only one save nothing.
+    from wgsextract_cli.api import ChipParams
+    from wgsextract_cli.core.config import get_config_path
+    from wgsextract_cli.server.operations import RequestError, find, params_from_json
+
+    listing = ChipParams(list_revisions=True)
+    with pytest.raises(RequestError) as refused:
+        PathGuard([tmp_path]).check(listing)
+    assert refused.value.code == "path_not_allowed"
+    PathGuard([get_config_path().parent]).check(listing)
+    PathGuard([tmp_path]).check(ChipParams(list_revisions=True, html=False))
+    op = find("info/chip")
+    assert "html" not in op.schema(read_only=True)["properties"]
+    with pytest.raises(RequestError) as refused:
+        params_from_json(op, {"list_revisions": True, "html": True}, read_only=True)
+    assert refused.value.code == "read_only"
+    assert op.read_only_values()["html"] is False

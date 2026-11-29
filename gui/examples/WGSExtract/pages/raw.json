@@ -39,6 +39,7 @@
         },
         {
           "id": "info-chip-list",
+          "resultCard": true,
           "title": "actions.cli.info-chip-list.title",
           "tooltip": "actions.cli.info-chip-list.tooltip",
           "command": {

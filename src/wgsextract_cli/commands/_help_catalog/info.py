@@ -38,7 +38,9 @@ ENTRIES: dict[str, CommandHelp] = {
         "wgsextract info gene --gene CFTR --input sample.bam --min-depth 20 --json",
     ),
     "info chip": _h(
-        "Prints the vendor, chip and matching --formats template; writes no files.",
+        "Prints the vendor, chip and matching --formats template; --list also "
+        "saves known_chips.html (default: config output_directory, else "
+        "config.toml's folder).",
         "wgsextract info chip --input genome_raw_data.txt",
         "wgsextract info chip --list",
     ),

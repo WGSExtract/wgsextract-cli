@@ -18,7 +18,7 @@ from tests.smoke_utils import ensure_fake_data, run_cli
 from wgsextract_cli import api
 from wgsextract_cli.api._params import from_namespace
 from wgsextract_cli.core import execution_context, results
-from wgsextract_cli.core.config import settings
+from wgsextract_cli.core.config import get_config_path, settings
 from wgsextract_cli.core.process_registry import proc_registry
 from wgsextract_cli.core.utils import child_stdout_to_stderr, popen, run_command
 
@@ -112,6 +112,16 @@ def test_chip_list_is_quiet_and_structured(capsys):
     assert result.provenance.params["list_revisions"] is True
     assert capsys.readouterr().out == ""
     assert_valid(result)
+
+
+@pytest.mark.parametrize("given", [True, False], ids=["outdir", "config-folder"])
+def test_chip_list_saves_html_page(tmp_path, given):
+    outdir = tmp_path if given else None
+    result = api.info.chip(api.ChipParams(list_revisions=True, outdir=outdir))
+    page = ((outdir or get_config_path().parent) / "known_chips.html").absolute()
+    assert {o.role: Path(o.path) for o in result.outputs} == {"chip_list_html": page}
+    assert all(r["id"] in page.read_text("utf-8") for r in result.details["revisions"])
+    assert (page.parent / "manifests" / "known_chips.manifest.json").is_file()
 
 
 def test_cancelled_before_start():
