@@ -333,15 +333,17 @@ function Get-Archive([string]$Destination) {
         if ($repo -ieq 'https://github.com/WGSExtract/wgsextract-cli' -and $LegacyDigests.ContainsKey($ref)) {
             $url = "https://codeload.github.com/WGSExtract/wgsextract-cli/zip/refs/tags/$ref"
             if (-not $expected) { $expected = $LegacyDigests[$ref] }
-        } elseif ($ref -cmatch $releasePattern -and -not $expected) {
+        } elseif ($ref -cmatch $releasePattern) {
             $url = "$repo/releases/download/$ref/wgsextract-cli-source.zip"
-            Write-Host "Downloading trusted source archive SHA-256 from $url.sha256"
-            try { $response = Request @{ Uri = "$url.sha256" } }
-            catch { throw "Could not download the release source SHA-256: $($_.Exception.Message)" }
-            $content = $response.Content
-            if ($content -is [byte[]]) { $content = [Text.Encoding]::ASCII.GetString($content) }
-            $expected = ([string]$content).TrimEnd("`r", "`n")
-            if ($expected -cnotmatch '\A[0-9a-fA-F]{64}\z') { throw 'Invalid release source SHA-256.' }
+            if (-not $expected) {
+                Write-Host "Downloading trusted source archive SHA-256 from $url.sha256"
+                try { $response = Request @{ Uri = "$url.sha256" } }
+                catch { throw "Could not download the release source SHA-256: $($_.Exception.Message)" }
+                $content = $response.Content
+                if ($content -is [byte[]]) { $content = [Text.Encoding]::ASCII.GetString($content) }
+                $expected = ([string]$content).TrimEnd("`r", "`n")
+                if ($expected -cnotmatch '\A[0-9a-fA-F]{64}\z') { throw 'Invalid release source SHA-256.' }
+            }
         } else {
             $url = "$repo/archive/$ref.zip"
         }
@@ -352,9 +354,11 @@ function Get-Archive([string]$Destination) {
     } else {
         Request @{ Uri = $url; OutFile = $Destination } | Out-Null
     }
-    if ($expected -and (Get-FileHash -LiteralPath $Destination -Algorithm SHA256).Hash -ine $expected) {
+    $actual = (Get-FileHash -LiteralPath $Destination -Algorithm SHA256).Hash
+    if ($expected -and $actual -ine $expected) {
         throw 'WGS Extract CLI source archive SHA-256 verification failed.'
     }
+    return $actual.ToLowerInvariant()
 }
 
 function Enable-DurablePublication {
@@ -362,7 +366,10 @@ function Enable-DurablePublication {
     Add-Type -TypeDefinition @'
 using System;
 using System.ComponentModel;
+using System.IO;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.Win32.SafeHandles;
 
 namespace Wgse {
@@ -400,11 +407,50 @@ namespace Wgse {
                 if (file.IsInvalid || !GetFileInformationByHandle(file, out info))
                     throw new Win32Exception(Marshal.GetLastWin32Error());
                 if ((info.Attributes & 0x400) != 0)
-                    throw new InvalidOperationException("Refusing to publish a reparse point: " + path);
+                    throw new InvalidOperationException(
+                        "Refusing to publish a reparse point. Use a folder outside synced or redirected paths: " + path);
                 FileIdInfo id;
                 if (!GetFileInformationByHandleEx(file, 18, out id, Marshal.SizeOf(typeof(FileIdInfo))))
-                    throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not read stable file ID: " + path);
+                    throw new Win32Exception(Marshal.GetLastWin32Error(),
+                        "Could not read stable file ID. Use a local NTFS or ReFS folder: " + path);
                 return String.Format("{0:x16}{1:x16}{2:x16}", id.Volume, id.Low, id.High);
+            }
+        }
+
+        public static string TreeDigest(string path, bool flush) {
+            using (var hash = SHA256.Create())
+            using (var sink = new CryptoStream(Stream.Null, hash, CryptoStreamMode.Write))
+            using (var writer = new BinaryWriter(sink, Encoding.UTF8, true)) {
+                HashNode(path, writer, flush);
+                writer.Flush();
+                sink.FlushFinalBlock();
+                return BitConverter.ToString(hash.Hash).Replace("-", "").ToLowerInvariant();
+            }
+        }
+
+        private static void HashNode(string path, BinaryWriter writer, bool flush) {
+            var attributes = File.GetAttributes(path);
+            if ((attributes & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidOperationException(
+                    "Refusing to publish a reparse point. Use a folder outside synced or redirected paths: " + path);
+            bool directory = (attributes & FileAttributes.Directory) != 0;
+            writer.Write(directory);
+            if (directory) {
+                var children = Directory.GetFileSystemEntries(path);
+                Array.Sort(children, StringComparer.Ordinal);
+                writer.Write(children.Length);
+                foreach (var child in children) {
+                    writer.Write(Path.GetFileName(child));
+                    HashNode(child, writer, flush);
+                }
+            } else {
+                using (var file = new FileStream(path, FileMode.Open,
+                        flush ? FileAccess.ReadWrite : FileAccess.Read, FileShare.Read))
+                using (var hash = SHA256.Create()) {
+                    // Closing an extracted file does not make its bytes durable.
+                    if (flush) file.Flush(true);
+                    writer.Write(hash.ComputeHash(file));
+                }
             }
         }
 
@@ -419,7 +465,7 @@ namespace Wgse {
 }
 
 function Clear-Stage {
-    $paths = @('archive.zip', 'source', 'payload', 'publication.tmp', 'publication.json', 'preparing')
+    $paths = @('archive.zip', 'source', 'payload', 'publication.tmp', 'publication.json', 'published', 'preparing')
     for ($attempt = 1; ; $attempt++) {
         try {
             foreach ($name in $paths) {
@@ -445,16 +491,21 @@ function Clear-Stage {
 function Assert-PlainStage {
     $item = Get-Item -LiteralPath $stage -Force -ErrorAction SilentlyContinue
     if (-not $item) { return }
-    if (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        throw "Refusing to use a reparse point for bootstrap staging. Use a folder outside synced or redirected paths: $stage"
+    }
+    if (-not $item.PSIsContainer) {
         throw "Refusing to use existing bootstrap path: $stage"
     }
     $children = @(Get-ChildItem -LiteralPath $stage -Force)
     if (-not $children.Count) { return }
-    if (-not (Test-Path -LiteralPath $preparing -PathType Leaf)) {
+    $hasPreparing = Test-Path -LiteralPath $preparing -PathType Leaf
+    $hasPublished = Test-Path -LiteralPath $published -PathType Leaf
+    if ($hasPreparing -eq $hasPublished) {
         throw "Refusing to use an unrecognized bootstrap stage: $stage"
     }
     foreach ($child in $children) {
-        if ($child.Name -notin @('archive.zip', 'source', 'payload', 'publication.tmp', 'publication.json', 'preparing') -or
+        if ($child.Name -notin @('archive.zip', 'source', 'payload', 'publication.tmp', 'publication.json', 'published', 'preparing') -or
             ($child.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
             throw "Refusing to use unexpected bootstrap path: $($child.FullName)"
         }
@@ -463,7 +514,7 @@ function Assert-PlainStage {
 
 function New-Publication {
     $archive = Join-Path $stage 'archive.zip'
-    Get-Archive $archive
+    $digest = Get-Archive $archive
     $extract = Join-Path $stage 'source'
     # Use .NET's two-argument ZIP API, not an Archive module inherited from pwsh 7.
     Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -483,16 +534,16 @@ function New-Publication {
             throw "Refusing to overwrite an existing bootstrap path: $($entry.Name)"
         }
     }
-    # Persist the extracted bytes before the plan allows a reboot to publish
-    # them. The ZIP API only closes the files; it does not flush them to disk.
-    foreach ($entry in Get-ChildItem -LiteralPath $source -Recurse -Force -File) {
-        $file = [IO.File]::Open($entry.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Write)
-        try { $file.Flush($true) } finally { $file.Dispose() }
-    }
     $plan = @{
         format = 1
+        archiveSha256 = $digest
+        request = $request
         entries = @($files | ForEach-Object {
-            @{ name = $_.Name; id = [Wgse.SourcePublication]::Identity($_.FullName) }
+            @{
+                name = $_.Name
+                id = [Wgse.SourcePublication]::Identity($_.FullName)
+                sha256 = [Wgse.SourcePublication]::TreeDigest($_.FullName, $true)
+            }
         })
     }
     $pending = Join-Path $stage 'publication.tmp'
@@ -506,34 +557,55 @@ function New-Publication {
 function Complete-Publication {
     Enable-DurablePublication
     $plan = [IO.File]::ReadAllText($journal) | ConvertFrom-Json
-    if ($plan.format -ne 1 -or -not $plan.entries -or $plan.entries[-1].name -ne 'pixi.toml') {
+    if ($plan.format -ne 1 -or -not $plan.entries -or $plan.entries[-1].name -ne 'pixi.toml' -or
+        $plan.archiveSha256 -cnotmatch '\A[0-9a-f]{64}\z') {
         throw "Unrecognized bootstrap publication journal: $journal"
     }
-    # Validate recovery before moving anything else. A moved entry keeps its
-    # file ID; a path recreated by another process is not part of this install.
+    if ($env:WGSE_BOOTSTRAP_SHA256 -and $plan.archiveSha256 -ine $env:WGSE_BOOTSTRAP_SHA256) {
+        throw 'The interrupted source archive does not match the requested SHA-256.'
+    }
+    foreach ($key in $request.Keys) {
+        if ([string]$plan.request.$key -cne [string]$request[$key]) {
+            throw 'The interrupted source install used different inputs. Rerun with the original archive or release selection.'
+        }
+    }
+    # Validate identities and tree contents before moving anything else.
     $names = @{}
     $moves = @(foreach ($entry in $plan.entries) {
         $name = $entry.name
         if ($name -isnot [string] -or $name -match '[\\/:*?"<>|\x00-\x1f]|[. ]$' -or
             -not $name -or $name -in @('install_windows.bat', '.wgse-bootstrap') -or
-            $entry.id -cnotmatch '\A[0-9a-f]{48}\z' -or $names.ContainsKey($name)) {
+            $entry.id -cnotmatch '\A[0-9a-f]{48}\z' -or $entry.sha256 -cnotmatch '\A[0-9a-f]{64}\z' -or
+            $names.ContainsKey($name)) {
             throw "Invalid entry in bootstrap publication journal: $journal"
         }
         $names[$name] = $true
         $from = Join-Path $payload $name
         $to = Join-Path $installDir $name
-        if (Get-Item -LiteralPath $from -Force -ErrorAction SilentlyContinue) {
+        $staged = Get-Item -LiteralPath $from -Force -ErrorAction SilentlyContinue
+        if ($staged) {
             if ((Get-Item -LiteralPath $to -Force -ErrorAction SilentlyContinue) -or
                 [Wgse.SourcePublication]::Identity($from) -ne $entry.id) {
                 throw "Refusing to overwrite an existing or changed bootstrap path: $to"
             }
-            @{ from = $from; to = $to }
+            $path = $from
         } elseif (-not (Get-Item -LiteralPath $to -Force -ErrorAction SilentlyContinue) -or
             [Wgse.SourcePublication]::Identity($to) -ne $entry.id) {
             throw "A previously published bootstrap path is missing or was replaced: $to"
+        } else {
+            $path = $to
         }
+        if ([Wgse.SourcePublication]::TreeDigest($path, $false) -ne $entry.sha256) {
+            throw "A staged or published bootstrap path was changed: $path"
+        }
+        if ($staged) { @{ from = $from; to = $to } }
     })
-    foreach ($move in $moves) { [Wgse.SourcePublication]::Move($move.from, $move.to) }
+    foreach ($move in $moves) {
+        [Wgse.SourcePublication]::Move($move.from, $move.to)
+        Write-Host "Published source: $([IO.Path]::GetFileName($move.to))"
+    }
+    # Pixi and the CLI may now change the workspace even if a lock delays cleanup.
+    [Wgse.SourcePublication]::Move($preparing, $published)
     Clear-Stage
     Write-Host "Bootstrapped WGS Extract CLI into $installDir"
 }
@@ -543,8 +615,15 @@ if ($installDir -eq [IO.Path]::GetPathRoot($installDir)) { throw 'Refusing to in
 $installDir = $installDir.TrimEnd([IO.Path]::DirectorySeparatorChar)
 $stage = Join-Path $installDir '.wgse-bootstrap'
 $preparing = Join-Path $stage 'preparing'
+$published = Join-Path $stage 'published'
 $payload = Join-Path $stage 'payload'
 $journal = Join-Path $stage 'publication.json'
+$workspace = Join-Path $installDir 'pixi.toml'
+$request = @{
+    repository = [string]$env:WGSE_REPO_URL
+    ref = [string]$env:WGSE_REQUESTED_REF
+    archive = [string]$env:WGSE_BOOTSTRAP_ARCHIVE_URL
+}
 if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
     Enable-DurablePublication
     $lockKey = [Wgse.SourcePublication]::Identity($installDir)
@@ -558,13 +637,20 @@ try {
     try { $locked = $lock.WaitOne(0) } catch [Threading.AbandonedMutexException] { $locked = $true }
     if (-not $locked) { throw "Another standalone installer is already running in $installDir." }
     Assert-PlainStage
+    if (Test-Path -LiteralPath $published -PathType Leaf) {
+        if (-not (Test-Path -LiteralPath $workspace -PathType Leaf)) {
+            throw "The published workspace manifest was removed: $workspace"
+        }
+        Clear-Stage
+        return
+    }
     if (Test-Path -LiteralPath $journal -PathType Leaf) {
         Write-Host "Resuming interrupted source publication in $installDir"
         Complete-Publication
         return
     }
     if (Test-Path -LiteralPath $stage) { Clear-Stage }
-    if (Test-Path -LiteralPath (Join-Path $installDir 'pixi.toml') -PathType Leaf) { return }
+    if (Test-Path -LiteralPath $workspace -PathType Leaf) { return }
     $existing = @(Get-ChildItem -LiteralPath $installDir -Force | Where-Object Name -notin @('install_windows.bat', 'tmp'))
     if ($existing.Count -gt 0 -and $env:WGSE_ALLOW_NONEMPTY_BOOTSTRAP_DIR -ne '1') {
         throw 'Install directory is not empty. Move install_windows.bat to an empty directory or rerun with --allow-nonempty-bootstrap-dir.'

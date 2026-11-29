@@ -348,7 +348,7 @@ download_release_digest() {
         *) set -- ;;
     esac
     curl "$@" -fsSL --retry 3 --connect-timeout 15 --max-time 60 --max-filesize 128 \
-        -o "$digest_path" -- "$digest_url" || fail "Could not download the release source SHA-256. For an older release without a published digest, supply --archive-sha256 with a trusted digest."
+        -o "$digest_path" -- "$digest_url" || fail "Could not download the release source SHA-256. For an older release without a published digest, set WGSEXTRACT_ARCHIVE_URL and pass --archive-sha256 with a trusted digest."
     ARCHIVE_SHA256="$(cat "$digest_path")"
     case "$ARCHIVE_SHA256" in
         *[!0-9a-fA-F]*) fail "Invalid release source SHA-256." ;;
@@ -611,9 +611,11 @@ if [ -z "$ARCHIVE_URL" ]; then
     if [ -n "$LEGACY_ARCHIVE_SHA256" ]; then
         ARCHIVE_URL="https://codeload.github.com/WGSExtract/wgsextract-cli/tar.gz/refs/tags/$REF"
         ARCHIVE_SHA256="${ARCHIVE_SHA256:-$LEGACY_ARCHIVE_SHA256}"
-    elif is_release_tag "$REF" && [ -z "$ARCHIVE_SHA256" ]; then
+    elif is_release_tag "$REF"; then
         ARCHIVE_URL="$REPO_URL/releases/download/$REF/wgsextract-cli-source.tar.gz"
-        ARCHIVE_DIGEST_URL="$ARCHIVE_URL.sha256"
+        if [ -z "$ARCHIVE_SHA256" ]; then
+            ARCHIVE_DIGEST_URL="$ARCHIVE_URL.sha256"
+        fi
     else
         ARCHIVE_URL="$REPO_URL/archive/$REF.tar.gz"
         ARCHIVE_FALLBACK_URL="$(github_codeload_url "$REPO_URL" "$REF" || true)"

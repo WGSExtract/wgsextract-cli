@@ -42,19 +42,25 @@ function Save-InstallLayout([string]$Phase) {
 }
 
 function Interrupt-SourcePublication {
-    $arguments = '/d /s /c "install_windows.bat"'
-    $process = Start-Process -FilePath $env:ComSpec -ArgumentList $arguments -WorkingDirectory $InstallDir `
-        -RedirectStandardOutput (Join-Path $Evidence "bootstrap-interrupted.log") `
-        -RedirectStandardError (Join-Path $Evidence "bootstrap-interrupted.stderr") -PassThru
-    $marker = Join-Path $InstallDir "00-installlab-publication.txt"
-    $timer = [Diagnostics.Stopwatch]::StartNew()
+    $start = [Diagnostics.ProcessStartInfo]::new($env:ComSpec, '/d /s /c "install_windows.bat"')
+    $start.WorkingDirectory = $InstallDir
+    $start.UseShellExecute = $false
+    $start.RedirectStandardOutput = $true
+    $process = [Diagnostics.Process]::Start($start)
+    $log = [IO.File]::CreateText((Join-Path $Evidence "bootstrap-interrupted.log"))
+    $deadline = [DateTime]::UtcNow.AddSeconds(180)
     try {
-        while (-not $process.HasExited -and -not [IO.File]::Exists($marker) -and $timer.Elapsed.TotalSeconds -lt 180) {
-            Start-Sleep -Milliseconds 5
+        while ($true) {
+            $remaining = [int]($deadline - [DateTime]::UtcNow).TotalMilliseconds
+            $pending = $process.StandardOutput.ReadLineAsync()
+            if ($remaining -le 0 -or -not $pending.Wait($remaining) -or $null -eq $pending.Result) {
+                throw "Could not interrupt the installer during source publication."
+            }
+            $log.WriteLine($pending.Result)
+            if ($pending.Result -eq "Published source: 00-installlab-publication.txt") { break }
         }
-        if ($process.HasExited -or -not [IO.File]::Exists($marker)) {
-            throw "Could not interrupt the installer during source publication."
-        }
+        # Stop draining the pipe. Fixture entries fill it before pixi.toml can
+        # be published, so the kill does not have to beat a filesystem race.
     } finally {
         if (-not $process.HasExited) {
             & taskkill.exe /F /T /PID $process.Id | Out-Null
@@ -62,6 +68,7 @@ function Interrupt-SourcePublication {
                 throw "Could not kill the installer process tree."
             }
         }
+        $log.Dispose()
         $process.Dispose()
     }
     if ([IO.File]::Exists((Join-Path $InstallDir "pixi.toml"))) {

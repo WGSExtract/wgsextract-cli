@@ -9,7 +9,6 @@ import subprocess
 import sys
 import tarfile
 import threading
-import time
 import zipfile
 from collections.abc import Iterator
 from pathlib import Path
@@ -105,7 +104,9 @@ def _env(tmp_path: Path, install: Path) -> dict[str, str]:
     }
 
 
-@pytest.mark.parametrize("checksum", ["match", "mismatch", "malformed", "missing"])
+@pytest.mark.parametrize(
+    "checksum", ["match", "mismatch", "malformed", "missing", "explicit"]
+)
 def test_1753_standalone_verifies_latest_release_without_a_flag(
     tmp_path: Path, checksum: str
 ) -> None:
@@ -135,9 +136,15 @@ def test_1753_standalone_verifies_latest_release_without_a_flag(
         with tarfile.open(archive, "w:gz") as bundle:
             bundle.add(project, arcname="source")
         manifest = install / "app" / "pixi.toml"
-    if checksum != "missing":
+    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+    if checksum == "explicit":
+        if WINDOWS:
+            command = _windows_command(install, f"--archive-sha256 {digest}")
+        else:
+            command = ["sh", str(ROOT / "install.sh"), "--archive-sha256", digest]
+    elif checksum != "missing":
         content = {
-            "match": hashlib.sha256(archive.read_bytes()).hexdigest(),
+            "match": digest,
             "mismatch": "0" * 64,
             "malformed": "not a checksum",
         }[checksum]
@@ -152,7 +159,7 @@ def test_1753_standalone_verifies_latest_release_without_a_flag(
             text=True,
             timeout=90,
         )
-    if checksum == "match":
+    if checksum in {"match", "explicit"}:
         assert result.returncode == 0, result.stdout + result.stderr
         assert manifest.read_text() == (project / "pixi.toml").read_text()
     else:
@@ -179,7 +186,8 @@ def test_1753_windows_retry_rejects_replaced_files_after_a_kill(tmp_path: Path) 
             if path.is_file():
                 bundle.write(path, f"source/{path.relative_to(project).as_posix()}")
         bundle.writestr("source/00-published.txt", "from verified source")
-        # Leave time to kill cmd and its PowerShell child after one atomic move.
+        bundle.writestr("source/00-directory/child.txt", "from verified source")
+        # Fill the output pipe before the installer can publish the manifest.
         for i in range(1500):
             bundle.writestr(f"source/filler-{i:04}.txt", "")
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
@@ -187,16 +195,24 @@ def test_1753_windows_retry_rejects_replaced_files_after_a_kill(tmp_path: Path) 
     env["WGSEXTRACT_ARCHIVE_URL"] = str(archive)
     published = install / "00-published.txt"
     log = tmp_path / "interrupted-installer.log"
-    with log.open("w") as output:
-        process = subprocess.Popen(command, env=env, stdout=output, stderr=output)
+    with subprocess.Popen(
+        command, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
+    ) as process:
+        ready = threading.Event()
+
+        def read_to_first_publish() -> None:
+            assert process.stdout is not None
+            with log.open("w") as output:
+                for line in process.stdout:
+                    output.write(line)
+                    if line.rstrip() == "Published source: 00-published.txt":
+                        break
+            ready.set()
+
+        reader = threading.Thread(target=read_to_first_publish, daemon=True)
+        reader.start()
         try:
-            deadline = time.monotonic() + 90
-            while (
-                process.poll() is None
-                and not published.exists()
-                and time.monotonic() < deadline
-            ):
-                time.sleep(0.005)
+            assert ready.wait(90)
             assert published.exists(), log.read_text()
             assert process.poll() is None, log.read_text()
         finally:
@@ -208,17 +224,35 @@ def test_1753_windows_retry_rejects_replaced_files_after_a_kill(tmp_path: Path) 
                     timeout=15,
                 )
             process.wait(timeout=15)
+            reader.join(15)
     assert not (install / "pixi.toml").exists(), log.read_text()
     archive.unlink()
+
+    def retry(expected: str = digest) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            _windows_command(install, f"--archive-sha256 {expected}"),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=90,
+        )
+
+    wrong_digest = retry("0" * 64)
+    assert wrong_digest.returncode != 0, wrong_digest.stdout
+    assert "does not match the requested SHA-256" in wrong_digest.stderr
+    assert not (install / "pixi.toml").exists()
+
+    child = install / "00-directory" / "child.txt"
+    child.write_text("user-edited content")
+    changed = retry()
+    assert changed.returncode != 0, changed.stdout
+    assert "was changed" in changed.stderr
+    assert child.read_text() == "user-edited content"
+    child.write_text("from verified source")
+
     saved = tmp_path / "original published file"
     published.rename(saved)
     published.write_text("unrelated replacement")
-
-    def retry() -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
-            command, env=env, capture_output=True, text=True, timeout=90
-        )
-
     conflict = retry()
     assert conflict.returncode != 0, conflict.stdout
     assert "was replaced" in conflict.stderr
@@ -227,8 +261,17 @@ def test_1753_windows_retry_rejects_replaced_files_after_a_kill(tmp_path: Path) 
 
     published.rename(tmp_path / "saved unrelated replacement")
     saved.rename(published)
-    success = retry()
+    stage = install / ".wgse-bootstrap"
+    with (stage / "archive.zip").open("rb"):
+        success = retry()
     assert success.returncode == 0, success.stdout + success.stderr
     assert "Resuming interrupted source publication" in success.stdout
     assert (install / "pixi.toml").is_file()
-    assert not (install / ".wgse-bootstrap").exists()
+    assert stage.exists(), "Windows open file should defer stage cleanup"
+
+    cache = install / "src" / "wgsextract_cli" / "__pycache__"
+    cache.mkdir()
+    cleaned = retry()
+    assert cleaned.returncode == 0, cleaned.stdout + cleaned.stderr
+    assert not stage.exists()
+    assert cache.is_dir()

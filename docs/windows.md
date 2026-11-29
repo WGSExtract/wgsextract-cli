@@ -15,10 +15,16 @@ installs the Pixi environment and checks the tools with `wgsextract deps check`.
 
 The standalone download verifies the source ZIP before extracting it. If the
 installer is killed or Windows restarts during source publication, rerun it in
-the same folder. Leave `.wgse-bootstrap` in place so the installer can resume
+the same folder with the same archive or release selection. Leave
+`.wgse-bootstrap` in place so the installer can resume
 without downloading the ZIP again. If a destination has been replaced or
 already holds an unrelated file, the installer stops and names the conflict
 instead of overwriting it.
+
+For standalone source publication, use a local NTFS or ReFS folder outside
+OneDrive or other synced or redirected locations. In other locations, verify
+and extract the source ZIP yourself before running the installer from the
+extracted directory.
 
 If Pixi was installed for the first time, close and reopen PowerShell or the
 command prompt before running `pixi`, so the new window picks up the updated
@@ -29,7 +35,7 @@ user PATH.
 pixi run wgsextract --help
 ```
 
-The folder can be anywhere: another drive (`D:\WGSE`), or a path with spaces,
+The folder can be on another drive (`D:\WGSE`) or in a path with spaces,
 parentheses or `&` in it. Pixi goes in `%USERPROFILE%\.pixi`, or under
 `PIXI_HOME` if you have set Pixi's own `PIXI_HOME`; the installers and the CLI
 look for it there even when it is not on PATH.

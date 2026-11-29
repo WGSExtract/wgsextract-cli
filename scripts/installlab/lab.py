@@ -160,8 +160,8 @@ def stage_cli_release(serve: Path, extension: str, *, interrupt: bool) -> None:
     asset = release_dir / f"wgsextract-cli-source.{extension}"
     os.link(archive, asset)
     if interrupt:
-        # Widen the time between the first publish and the workspace manifest
-        # so the clean Windows guest can kill the real installer in between.
+        # Fill the installer's stdout pipe after the marker, holding publication
+        # while the clean Windows guest kills the real installer process tree.
         with zipfile.ZipFile(asset, "a") as source:
             source.writestr("wgsextract-cli-lab/00-installlab-publication.txt", "")
             for i in range(1500):

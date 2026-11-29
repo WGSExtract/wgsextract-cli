@@ -15,7 +15,7 @@ python3 scripts/installlab/lab.py run windows                    # fresh Windows
 python3 scripts/installlab/lab.py selftest linux                 # negative controls must fail
 python3 scripts/installlab/lab.py run linux --install-dir "WGS Extract"   # a path with a space
 python3 scripts/installlab/lab.py run linux --update-from v0.4.0        # update a real release
-python3 scripts/installlab/lab.py run linux --update-from v0.4.0 --verify-update-source
+python3 scripts/installlab/lab.py run linux --update-from v0.8.10 --verify-update-source
 python3 scripts/installlab/lab.py judge out/installlab/runs/<run>/results
 python3 scripts/installlab/lab.py run macos --gui-repo gui                 # the macOS app
 python3 scripts/installlab/lab.py prepare windows-gui            # once: WebView2 + a desktop
@@ -104,10 +104,11 @@ of failed tests only (`tmp_path_retention_policy = "failed"`).
    test, and runs the workload on the result. On a fresh guest, the scenario
    removes empty global Pixi directories left by that old installer before
    upgrading; the new installer cannot establish ownership of those paths.
-   Add `--verify-update-source` to install the older pin with this tree's
-   installer and verify its source digest. `--install-dir` installs into
-   another folder under `$HOME`, such as one whose path has a space. CI runs
-   both on Linux, updating from the latest release.
+   Add `--verify-update-source` to install a compatible earlier pin with this
+   tree's installer and check its source digest. Very old releases may require
+   their own installer for compatibility with the final checks. `--install-dir`
+   installs into another folder under `$HOME`, such as one whose path has a
+   space. CI runs both on Linux, updating from the latest release.
 5. `uninstall.sh --yes --remove-config --remove-pixi`, then the final snapshot.
 
 The Windows CLI scenario kills the first installer process after it publishes
