@@ -16,9 +16,10 @@ from unittest.mock import patch
 
 import pytest
 
-from tests.htslib_helpers import needs_htslib, sam_to_bam, write_fasta
+from tests.htslib_helpers import needs_htslib, run_wgsextract, sam_to_bam, write_fasta
+from wgsextract_cli import api
 from wgsextract_cli.commands.info import metrics, render, runner
-from wgsextract_cli.core.utils import WGSExtractError, run_command
+from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
 from wgsextract_cli.core.variant_files import calculate_bam_md5
 from wgsextract_cli.main import main
 
@@ -205,13 +206,65 @@ def test_unindexed_bam_still_gets_detailed_counts(genome, tmp_path):
 
 
 @needs_htslib
-def test_name_sorted_bam_is_reported_unsorted(genome, tmp_path):
+def test_name_sorted_bam_is_reported_name_sorted(genome, tmp_path):
     bam = _sample(genome, tmp_path / "m.bam", MALE)
     named = tmp_path / "n.bam"
     run_command(["samtools", "sort", "-n", "-o", str(named), bam])
     text = _info(named)
-    assert _field(text, "File Stats") == "Unsorted, Unindexed, 0.0 GBs"
+    assert _field(text, "File Stats") == "Name sorted, Unindexed, 0.0 GBs"
     assert _field(text, "Avg Insert Size") == "250 bp (SD=0 bp)"
+    assert "Alignment" not in text  # aligned, just not by coordinate
+
+
+def _ubam(genome, tmp_path: Path) -> Path:
+    """An unaligned BAM as GATK's pipelines start from: alignments reset (which
+    drops the @SQ lines), queryname-sorted, mates interleaved."""
+    bam = _sample(genome, tmp_path / "m.bam", MALE)
+    reset = tmp_path / "r.bam"
+    run_command(["samtools", "reset", "-o", str(reset), bam])
+    ubam = tmp_path / "u.bam"
+    run_command(["samtools", "sort", "-N", "-o", str(ubam), str(reset)])
+    return ubam
+
+
+@needs_htslib
+@pytest.mark.parametrize("detailed", [False, True], ids=["basic", "detailed"])
+def test_unaligned_bam_is_identified_on_the_info_card(genome, tmp_path, detailed):
+    ubam = _ubam(genome, tmp_path)
+    text = _info(ubam, *(["--detailed"] if detailed else []))
+    assert _field(text, "Alignment").startswith("Unaligned BAM (uBAM)")
+    assert _field(text, "Reference Genome") == "None"
+    assert _field(text, "File Stats") == "Unaligned, Name sorted, Unindexed, 0.0 GBs"
+    assert _field(text, "Avg Read Length").endswith("Paired-end, mates interleaved")
+    # Nothing that needs an alignment: no insert size, depth, sex or signature.
+    for absent in ("Avg Insert Size", "Avg Read Depth", "Bio Gender", "MD5"):
+        assert absent not in text
+    # 35 pairs plus the unmapped pair; the read count is a detailed metric.
+    assert ("Read Segs" in text) == detailed
+    if detailed:
+        assert _field(text, "Read Segs") == "0.0 M"
+
+
+@needs_htslib
+def test_unaligned_bam_that_kept_its_sequences_is_identified(genome, tmp_path):
+    ubam = _ubam(genome, tmp_path)
+    kept = tmp_path / "kept.bam"
+    header = "".join(f"@SQ\tSN:{c}\tLN:{n}\n" for c, n in LENGTHS.items())
+    reads = run_command(["samtools", "view", str(ubam)], capture_output=True).stdout
+    sam = tmp_path / "kept.sam"
+    sam.write_text("@HD\tVN:1.6\tSO:unsorted\n" + header + reads, newline="\n")
+    run_command(["samtools", "view", "-b", "-o", str(kept), str(sam)])
+    result = api.info.info(api.InfoParams(input=kept, outdir=tmp_path / "o"))
+    assert result.metrics["unaligned"] is True
+    assert result.metrics["sort_order"] == "unsorted"
+    assert "Unaligned, Unsorted, Unindexed" in _info(kept)
+
+
+@needs_htslib
+def test_unaligned_bam_has_no_coverage_to_calculate(genome, tmp_path):
+    ubam = _ubam(genome, tmp_path)
+    with pytest.raises(UsageError, match=r"unaligned BAM \(uBAM\)"):
+        run_wgsextract("info", "calculate-coverage", "--input", str(ubam))
 
 
 def _cram_without_reference(genome, tmp_path: Path) -> Path:

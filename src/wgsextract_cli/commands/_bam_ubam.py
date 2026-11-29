@@ -33,6 +33,7 @@ from wgsextract_cli.core.utils import (
 from wgsextract_cli.core.variant_files import (
     calculate_bam_md5,
     get_bam_header,
+    is_unaligned,
     resolve_reference,
     verify_paths_exist,
 )
@@ -227,6 +228,8 @@ def run_to_ubam(params: BamToUbamParams) -> None:
         result.add_input(r2, "fastq_r2")
     if input_path and not input_path.lower().endswith((".bam", ".cram")):
         raise WGSExtractError("--input must be a BAM or CRAM file.")
+    if input_path and is_unaligned(input_path):
+        raise UsageError(f"{Path(input_path).name} is an unaligned BAM (uBAM) already.")
     verify_dependencies(["samtools"])
     log_dependency_info(["samtools"])
 

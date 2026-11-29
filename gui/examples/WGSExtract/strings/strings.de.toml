@@ -49,13 +49,15 @@
 "actions.info-bam.bam-commands.bam-sort.title" = "Sortieren"  # i18n-source-hash:adc4e96a
 "actions.info-bam.bam-commands.bam-sort.tooltip" = "Sortieren Sie Ausrichtungen nach genomischen Koordinaten. Erforderlich für die meisten nachgelagerten Tools, einschließlich Variant Caller."  # i18n-source-hash:54055bea
 "actions.info-bam.bam-commands.bam-sort.alreadySortedTooltip" = "Diese Datei ist bereits nach Koordinaten sortiert."  # i18n-source-hash:fddaf146
+"actions.info-bam.bam-commands.bam-sort.unalignedTooltip" = "Dies ist ein nicht ausgerichtetes BAM (uBAM): Seine Reads haben keine Koordinaten zum Sortieren. Richten Sie es zuerst neu aus."  # i18n-source-hash:e6820021
 "actions.info-bam.bam-commands.bam-index.title" = "Indexieren"  # i18n-source-hash:c2df9b93
 "actions.info-bam.bam-commands.bam-index.tooltip" = "Erstellen Sie einen Random-Access-Index (.bai/.crai), damit Tools zu bestimmten Regionen springen können, ohne die ganze Datei zu lesen."  # i18n-source-hash:70e92856
 "actions.info-bam.bam-commands.bam-index.alreadyIndexedTooltip" = "Diese Datei ist bereits indexiert."  # i18n-source-hash:d0e978ae
+"actions.info-bam.bam-commands.bam-index.unalignedTooltip" = "Dies ist ein nicht ausgerichtetes BAM (uBAM): Seine Reads haben keine Koordinaten zum Indexieren. Richten Sie es zuerst neu aus."  # i18n-source-hash:ef77f1ff
 "actions.info-bam.bam-commands.bam-to-cram.title" = "Zu CRAM"  # i18n-source-hash:cf48cf11
 "actions.info-bam.bam-commands.bam-to-cram.tooltip" = "Konvertieren Sie BAM zur Langzeitspeicherung in CRAM; CRAM ist meist 30-50 % kleiner als BAM, ohne Datenverlust."  # i18n-source-hash:74aaf17b
 "actions.info-bam.bam-commands.bam-unsort.title" = "Unsortieren"  # i18n-source-hash:1559143b
-"actions.info-bam.bam-commands.bam-unsort.tooltip" = "Markieren Sie die Datei im Header als unsortiert. Selten nötig, aber nützlich für Tools, die einen bestimmten Header-Zustand erfordern."  # i18n-source-hash:ef606034
+"actions.info-bam.bam-commands.bam-unsort.tooltip" = "Schreiben Sie eine nach Read-Namen (queryname) sortierte Kopie, sodass jeder Read neben seinem Mate steht, wie in einer verschachtelten FASTQ."  # i18n-source-hash:5837748a
 "actions.info-bam.bam-commands.bam-unindex.title" = "Index entfernen"  # i18n-source-hash:a80eb955
 "actions.info-bam.bam-commands.bam-unindex.tooltip" = "Entfernen Sie die BAM/CRAM-Indexdatei, um eine Neuindexierung zu erzwingen oder den Arbeitsbereich zu bereinigen."  # i18n-source-hash:2f4cc4e7
 "actions.info-bam.bam-commands.cram-to-bam.title" = "Zu BAM"  # i18n-source-hash:7deb8c2b
@@ -64,7 +66,7 @@
 "actions.info-bam.bam-commands.bam-unalign.tooltip" = "Extrahieren Sie Rohreads aus der ausgewählten BAM/CRAM in FASTQ-Dateien im gemeinsamen Ausgabeverzeichnis."  # i18n-source-hash:199fc869
 "actions.info-bam.bam-commands.repair-ftdna-bam.title" = "FTDNA BAM reparieren"  # i18n-source-hash:e16c01d5
 "actions.info-bam.bam-commands.repair-ftdna-bam.tooltip" = "Beheben Sie Formatierungsfehler in Family Tree DNA BAM, die in Standardtools wie GATK zu Fehlern führen können."  # i18n-source-hash:f35cd54d
-"sections.info-bam.realign-commands.title" = "BAM/CRAM neu ausrichten"  # i18n-source-hash:be10d386
+"sections.info-bam.realign-commands.title" = "BAM/CRAM neu ausrichten/Ausrichtung aufheben"  # i18n-source-hash:126c9fdd
 "sections.info-bam.realign-commands.subtitle" = "Ein vorhandenes BAM an einer neuen Referenz neu ausrichten."  # i18n-source-hash:ec2dcf97
 "controls.info-bam.realign-commands.realign_ref.label" = "Neues Referenzgenom"  # i18n-source-hash:903a6c57
 "controls.info-bam.realign-commands.realign_ref.tooltip" = "FASTA-Referenzgenom zum Ausrichten. Dies ist die neue Zielreferenz, nicht die, die das Quell-BAM derzeit verwendet."  # i18n-source-hash:30943c35
@@ -690,7 +692,7 @@
 "options.cli.value.hg19.title" = "GRCh37"  # i18n-ignore i18n-source-hash:7c8c5b46
 "controls.cli.panel_pad_kb.label" = "Rand (kb)"  # i18n-source-hash:267ba3ac
 "controls.cli.panel_pad_kb.tooltip" = "Rand auf jeder Seite jedes Gens, in kb. Leer: 100."  # i18n-source-hash:fe7f4e3a
-"sections.cli.bam-tools.title" = "Weitere BAM-Werkzeuge"  # i18n-source-hash:1413dd54
+"sections.cli.bam-tools.title" = "BAM/CRAMs zusammenführen"  # i18n-source-hash:7237514f
 "controls.cli.ubam_sample.label" = "Probenname"  # i18n-source-hash:475107fb
 "controls.cli.ubam_sample.tooltip" = "Probenname (SM) der Read-Gruppe. Standard: der Name der Eingabedatei."  # i18n-source-hash:6cb4604f
 "controls.cli.ubam_library.label" = "Bibliotheksname"  # i18n-source-hash:082b9434

@@ -39,9 +39,9 @@ from wgsextract_cli.core.resource_estimates import (
 from wgsextract_cli.core.results import current_result, warn
 from wgsextract_cli.core.temp_directory import (
     configured_temp_directory,
-    input_scratch_directory,
 )
 from wgsextract_cli.core.utils import (
+    UsageError,
     WGSExtractError,
     get_sam_index_cmd,
     get_sam_sort_cmd,
@@ -51,6 +51,7 @@ from wgsextract_cli.core.utils import (
 from wgsextract_cli.core.variant_files import (
     calculate_bam_md5,
     get_bam_header,
+    is_unaligned,
     resolve_reference,
     verify_paths_exist,
 )
@@ -77,6 +78,17 @@ def _require_input(params: _InputParams) -> str:
     input_path = fspath(params.input)
     verify_paths_exist({"--input": input_path})
     return input_path
+
+
+def _refuse_unaligned(input_path: str, cram_opt: list[str] | None, why: str) -> None:
+    """Refuse an unaligned BAM (uBAM) where only an aligned file makes sense."""
+    if is_unaligned(input_path, cram_opt):
+        raise UsageError(f"{Path(input_path).name} is an unaligned BAM (uBAM): {why}")
+
+
+_UNALIGNED_NO_COORDINATES = (
+    "its reads have no coordinates to {}. Align it first ('wgsextract realign')."
+)
 
 
 def _alignment_format(path: str) -> tuple[str, str]:
@@ -171,6 +183,7 @@ def run_identify(params: BamIdentifyParams) -> None:
 def run_sort(params: BamSortParams) -> None:
     input_path, base, region = _setup(params, sort=True)
     threads, memory, outdir, cram_opt, resolved_ref = base
+    _refuse_unaligned(input_path, cram_opt, _UNALIGNED_NO_COORDINATES.format("sort by"))
     assert memory is not None
     memory = sort_memory(threads, memory, input_bytes=regular_files_bytes([input_path]))
 
@@ -238,6 +251,7 @@ def run_index(params: BamIndexParams) -> None:
     verify_dependencies(["samtools"])
     log_dependency_info(["samtools"])
     input_path = _require_input(params)
+    _refuse_unaligned(input_path, None, _UNALIGNED_NO_COORDINATES.format("index"))
 
     print_warning("GenBAMIndex")
 
@@ -274,40 +288,66 @@ def run_unindex(params: BamUnindexParams) -> None:
 
 
 def run_unsort(params: BamUnsortParams) -> None:
+    """Name-sort a copy: mates side by side, as in an interleaved FASTQ, and
+    SO:queryname in its header. Relabelling a coordinate-sorted file unsorted
+    would leave its mates apart."""
     verify_dependencies(["samtools"])
     log_dependency_info(["samtools"])
     input_path = fspath(params.input)
-    _, _, outdir, cram_opt, _ = base_args(
+    threads, memory, outdir, cram_opt, resolved_ref = base_args(
         input_path,
         ref=params.ref,
         outdir=params.outdir,
         threads=None,
         memory=None,
-        budget_memory=False,
+        stage="sort",
+    )
+    _refuse_unaligned(input_path, cram_opt, "its reads are in read-name order already.")
+    assert memory is not None
+    memory = sort_memory(threads, memory, input_bytes=regular_files_bytes([input_path]))
+
+    fmt, ext = _alignment_format(input_path)
+    preflight_resources(
+        lambda: estimate_resources(
+            "sort",
+            input_paths=[input_path],
+            output_dir=outdir,
+            temp_dir=configured_temp_directory(),
+            threads=threads,
+            memory=memory,
+            output_format=fmt,
+        )
+    )
+    # samtools sort keeps its spill files until the output is written, like
+    # the coordinate sort.
+    _preflight_sort_space(
+        input_path, outdir, "Coord", "Name Sort", None, "GenSortedBAM", threads
     )
 
-    _, ext = _alignment_format(input_path)
     out_file = derive_output_path(input_path, outdir, f"_unsorted{ext}")
     logging.info(
         LOG_MESSAGES["converting_file"].format(input=input_path, output=out_file)
     )
-    try:
-        with cleanup_files(on_failure=[out_file]):
-            header = run_command(
-                ["samtools", "view", "-H", *cram_opt, input_path], capture_output=True
-            ).stdout
-            with tempfile.TemporaryDirectory(
-                dir=input_scratch_directory(outdir)
-            ) as tempdir:
-                newhead = str(Path(tempdir, "newhead.sam"))
-                with open(newhead, "w", newline="\n") as f:
-                    f.write(header.replace("SO:coordinate", "SO:unsorted"))
-                with open(out_file, "wb") as f_out:
-                    run_command(
-                        ["samtools", "reheader", newhead, input_path], stdout=f_out
-                    )
-    except (OSError, subprocess.SubprocessError) as e:
-        raise WGSExtractError(f"Failed to unsort {input_path}: {e}") from e
+    # An index left by an earlier run would claim a coordinate order.
+    for index in _index_files(out_file):
+        index.unlink(missing_ok=True)
+    view_cmd = ["samtools", "view", "-uh", "--no-PG", *cram_opt, input_path]
+    with (
+        cleanup_files(on_failure=[out_file]),
+        tempfile.TemporaryDirectory(
+            dir=configured_temp_directory() or outdir, prefix=".sort_"
+        ) as tempdir,
+    ):
+        # contract: -N is Picard/GATK queryname order (strcmp), the order of
+        # uBAMs (bam to-ubam) and what GATK's tools check for.
+        sort_cmd = ["samtools", "sort", "-N", "-@", threads, "-m", memory]
+        sort_cmd += ["-T", str(Path(tempdir, "sort")), "-O", fmt]
+        if fmt == "CRAM" and resolved_ref:
+            sort_cmd += ["--reference", resolved_ref]
+        run_pipeline(
+            [view_cmd, sort_cmd + ["-o", out_file, "-"]], description="Name sort"
+        )
+    current_result().set_reference(resolved_ref)
     current_result().add_metrics(
         **record_alignment_output(out_file, "unsorted_alignment")
     )

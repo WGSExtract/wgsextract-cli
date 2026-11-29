@@ -685,11 +685,62 @@ def is_sorted(
         header = get_bam_header(bam_path, cram_opt)
     if not header:
         return False
+    return header_sort_order(header) == "coordinate"
+
+
+def header_sort_order(header: str) -> str | None:
+    """The @HD line's SO: value (coordinate, queryname, unsorted, unknown), or
+    None when the header declares none."""
     for line in header.splitlines():
-        if line.startswith("@HD"):
-            if "SO:coordinate" in line:
-                return True
-    return False
+        if line.startswith("@HD\t"):
+            for field in line.split("\t")[1:]:
+                if field.startswith("SO:"):
+                    return field[3:]
+    return None
+
+
+# Reads checked by is_unaligned when the header alone can't tell: an aligned
+# file has far more mapped reads than this among its first records.
+UNALIGNED_SAMPLE_RECORDS = 1000
+
+
+def is_unaligned(
+    bam_path: PathInput,
+    cram_opt: Sequence[str] | PathInput | None = None,
+    header: str | None = None,
+) -> bool:
+    """Whether the input is an unaligned BAM (uBAM): reads with no alignment,
+    queryname-sorted or unsorted with mates interleaved, every record RNAME *
+    and POS 0, as GATK's pipelines start from. No file extension says so.
+
+    A header without @SQ lines has no reference to align to. One that kept
+    them counts when it isn't coordinate-sorted and its first records are all
+    unmapped. A coordinate-sorted file is a regular BAM, even one holding only
+    unmapped reads (extract unmapped). An unreadable header says nothing.
+    """
+    if header is None:
+        header = get_bam_header(bam_path, cram_opt)
+    if not header:
+        return False
+    if not any(line.startswith("@SQ\t") for line in header.splitlines()):
+        return True
+    if header_sort_order(header) == "coordinate":
+        return False
+    if isinstance(cram_opt, (str, os.PathLike)):
+        cram_opt = ["-T", fspath(cram_opt)]
+    head = run_command(
+        ["samtools", "head", "-h", "0", "-n", str(UNALIGNED_SAMPLE_RECORDS)]
+        + list(cram_opt or [])
+        + [fspath(bam_path)],
+        capture_output=True,
+        check=False,
+    )
+    if head.returncode != 0:
+        return False
+    records = [line.split("\t", 4) for line in str(head.stdout).splitlines() if line]
+    return bool(records) and all(
+        len(r) > 3 and r[2] == "*" and int(r[1]) & 4 for r in records
+    )
 
 
 def get_file_version(filepath: PathInput) -> str:

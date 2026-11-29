@@ -27,16 +27,34 @@ export async function isIndexedAlignment(resolvedPath: string): Promise<boolean>
 
 /** Reads the BAM, CRAM, or SAM header to check whether `@HD` declares `SO:coordinate`. */
 export async function isSortedAlignment(resolvedPath: string): Promise<boolean> {
+    return (await alignmentHeaderState(resolvedPath)).sorted;
+}
+
+/**
+ * What one read of a BAM, CRAM, or SAM header tells: coordinate-sorted, and
+ * unaligned (a uBAM, see isUnalignedHeader). An unreadable header is neither.
+ */
+export async function alignmentHeaderState(resolvedPath: string): Promise<{ sorted: boolean; unaligned: boolean }> {
     const ext = path.extname(resolvedPath).toLowerCase();
     if (!sortedAlignmentExtensions.has(ext)) {
-        return false;
+        return { sorted: false, unaligned: false };
     }
     try {
         const header = await readAlignmentHeader(resolvedPath);
-        return isCoordinateSortedHeader(header);
+        return { sorted: isCoordinateSortedHeader(header), unaligned: isUnalignedHeader(header) };
     } catch {
-        return false;
+        return { sorted: false, unaligned: false };
     }
+}
+
+/**
+ * True for an unaligned BAM's (uBAM's) header: one without `@SQ` lines has no
+ * reference its reads could be aligned to. No file extension says so. The CLI's
+ * `info` also counts a uBAM that kept its `@SQ` lines, from its first reads.
+ */
+export function isUnalignedHeader(headerText: string): boolean {
+    const lines = headerText ? headerText.split(/\r?\n/) : [];
+    return lines.some((line) => line.startsWith("@")) && !lines.some((line) => line.startsWith("@SQ\t"));
 }
 
 /** True when a SAM header contains an `@HD` line with the `SO:coordinate` tag. */

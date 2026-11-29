@@ -8,7 +8,7 @@ import { decodeXML, environmentKey, formatGB, resolveBundlePath, resolveUserPath
 import { platformCommand } from "./platform-command.js";
 import { isPlatformScriptReference, resolvePlatformScriptPath } from "./platform-scripts.js";
 import { errnoCode, errorMessage } from "./errors.js";
-import { isIndexedAlignment, isSortedAlignment } from "./alignment-state.js";
+import { alignmentHeaderState, isIndexedAlignment } from "./alignment-state.js";
 import { dataSourceTransform, transformedPayload, type DataSourceTransform } from "./data-source-transform.js";
 
 const dataSourceTimeoutMs = 15_000;
@@ -222,6 +222,7 @@ async function fileStateForPath(id: string, rawPath: unknown, bundleRoot: string
         [`${id}.pathExtension`]: "",
         [`${id}.isIndexed`]: "false",
         [`${id}.isSorted`]: "false",
+        [`${id}.isUnaligned`]: "false",
         [`${id}.exists`]: "false",
         [`${id}.fileSize`]: "",
         [`${id}.fileSizeGB`]: "",
@@ -240,7 +241,9 @@ async function fileStateForPath(id: string, rawPath: unknown, bundleRoot: string
             values[`${id}.fileSize`] = String(info.size);
             values[`${id}.fileSizeGB`] = (Number(info.size) / 1_073_741_824).toFixed(2);
             values[`${id}.isIndexed`] = String(await isIndexedAlignment(resolvedPath));
-            values[`${id}.isSorted`] = String(await isSortedAlignment(resolvedPath));
+            const header = await alignmentHeaderState(resolvedPath);
+            values[`${id}.isSorted`] = String(header.sorted);
+            values[`${id}.isUnaligned`] = String(header.unaligned);
         }
     }
     catch (error) {

@@ -152,6 +152,8 @@ def _record_info(data: dict[str, Any], input_file: str) -> None:
         avg_insert_size=data.get("avg_insert_size"),
         size_gb=stats.get("size_gb"),
         sorted=stats.get("sorted"),
+        sort_order=stats.get("sort_order"),
+        unaligned=stats.get("unaligned"),
         indexed=stats.get("indexed"),
         duplicates_marked=health.get("duplicates_marked"),
         duplicate_pct=health.get("duplicate_pct"),

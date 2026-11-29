@@ -38,10 +38,12 @@ from wgsextract_cli.core.table_writer import (
     write_table,
 )
 from wgsextract_cli.core.temp_directory import configured_temp_directory
-from wgsextract_cli.core.utils import UsageError, WGSExtractError
+from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
 from wgsextract_cli.core.variant_files import (
     calculate_bam_md5,
+    header_sort_order,
     is_sorted,
+    is_unaligned,
     verify_paths_exist,
 )
 
@@ -78,6 +80,7 @@ from .render import (
     sampled_mapped_bases,
     sampled_primary_share,
 )
+from .unaligned import UNALIGNED_REFERENCE
 
 COVERAGE_COMMANDS = ("calculate-coverage", "coverage-sample")
 
@@ -145,9 +148,11 @@ def _guess_ref_model(
     A FASTA name counts as evidence only when the user named that FASTA; one a
     library search picked says nothing about the input.
     """
+    num_sns = len(sequence_lengths(header))
+    if num_sns == 0:
+        return UNALIGNED_REFERENCE, ""
     model = identify_reference(header, md5_sig, user_fasta)
     if model is None:
-        num_sns = len(sequence_lengths(header))
         return f"Unknown, {num_sns} SNs", ""
     logging.debug(f"Reference identified as {model.name} by {model.evidence}")
     return model.describe(), model.fasta
@@ -159,6 +164,7 @@ def _fast_metrics(
     md5_sig: str | None,
     resolved_ref: str | None,
     ref_model: tuple[str, str],
+    unaligned: bool = False,
 ) -> dict[str, Any]:
     from wgsextract_cli.core.variant_files import get_file_version
 
@@ -187,6 +193,8 @@ def _fast_metrics(
         "md5_signature": md5_sig,
         "file_stats": {
             "sorted": sorted_status,
+            "sort_order": header_sort_order(header),
+            "unaligned": unaligned,
             "indexed": indexed,
             "size_gb": size_gb,
             "version": get_file_version(input_p),
@@ -196,17 +204,18 @@ def _fast_metrics(
         "avg_read_len": avg_len,
         "std_read_len": None if unread else sample.std_len,
         "is_paired": None if unread else sample.is_paired,
-        "avg_insert_size": None if unread else sample.avg_tlen,
-        "std_insert_size": None if unread else sample.std_tlen,
+        # Unaligned reads have no template length to measure.
+        "avg_insert_size": None if unread or unaligned else sample.avg_tlen,
+        "std_insert_size": None if unread or unaligned else sample.std_tlen,
         "read_lengths": long_read_lengths(sample)
         if not unread and is_long_read_library(avg_len, header, first_qname)
         else None,
         "sequencer": None if unread and sequencer == "Unknown" else sequencer,
         "read_sample_error": sample.error if unread else None,
         "first_qname": first_qname,
-        "alignment_health": alignment_health(
-            input_p, cram_opt[1] if cram_opt else None
-        ),
+        "alignment_health": {}
+        if unaligned
+        else alignment_health(input_p, cram_opt[1] if cram_opt else None),
     }
 
 
@@ -358,6 +367,49 @@ def _mapped_reads(
     }
 
 
+def _unaligned_info(
+    data: dict[str, Any],
+    input_file: str,
+    header: str,
+    md5_sig: str | None,
+    resolved_ref: str | None,
+    ref_model: tuple[str, str],
+    *,
+    detailed: bool,
+    ignored_tables: bool,
+) -> None:
+    """Report an unaligned BAM (uBAM): its reads, sequencer and file state.
+    With no alignments there is no chromosome table, depth, sex or coverage;
+    detailed info adds the read count, from the whole file. ``data`` is the
+    cache, updated in place."""
+    if not data.get("avg_read_len") or not data["file_stats"].get("unaligned"):
+        data.clear()
+        data.update(
+            _fast_metrics(
+                input_file, header, md5_sig, resolved_ref, ref_model, unaligned=True
+            )
+        )
+    if ignored_tables:
+        logging.warning(
+            f"{Path(input_file).name} is an unaligned BAM (uBAM), which has no "
+            "chromosome table to write; showing its summary instead."
+        )
+    if detailed and data.get("unaligned_reads") is None:
+        cram_opt = (
+            ["-T", resolved_ref]
+            if resolved_ref and Path(resolved_ref).is_file()
+            else []
+        )
+        count = run_command(
+            ["samtools", "view", "-c", *cram_opt, input_file], capture_output=True
+        )
+        data["unaligned_reads"] = int(str(count.stdout).strip() or 0)
+    if detailed:
+        _print_detailed(data, False, (input_file, header))
+    else:
+        _print_fast(data, (input_file, header))
+
+
 def run_info(params: InfoLikeParams, *, as_csv: bool = False) -> None:
     """``info`` and its coverage subcommands; ``as_csv`` prints the detailed
     table as CSV (CLI only)."""
@@ -406,7 +458,22 @@ def run_info(params: InfoLikeParams, *, as_csv: bool = False) -> None:
         )
     logging.debug(f"Header fetch took {time.time() - t0:.3f}s")
 
-    md5_sig = calculate_bam_md5(input_file, header=header)
+    unaligned = is_unaligned(
+        input_file, ["-T", initial_ref] if initial_ref else None, header
+    )
+    if unaligned and info_cmd is not None:
+        raise UsageError(
+            f"{Path(input_file).name} is an unaligned BAM (uBAM): its reads have no "
+            "coordinates, so it has no coverage. Align it first ('wgsextract "
+            "realign')."
+        )
+
+    # A header without sequences has no reference to sign.
+    md5_sig = (
+        calculate_bam_md5(input_file, header=header)
+        if sequence_lengths(header)
+        else None
+    )
     user_fasta = ref if ref and is_fasta_path(ref) else None
     resolved_ref = resolve_reference(ref, md5_sig)
     # resolve_reference hands back a --ref folder as is when no FASTA in it
@@ -622,6 +689,28 @@ def run_info(params: InfoLikeParams, *, as_csv: bool = False) -> None:
         data["alignment_health"] = alignment_health(input_file, cram_ref)
         if cache:
             _save_cache(json_cache, data)
+
+    if data.get("file_stats"):
+        # Older caches lack these; both come from the header, so are cheap.
+        data["file_stats"]["sort_order"] = header_sort_order(header)
+        data["file_stats"]["unaligned"] = unaligned
+
+    if unaligned:
+        _unaligned_info(
+            data,
+            input_file,
+            header,
+            md5_sig,
+            resolved_ref,
+            ref_model,
+            detailed=detailed,
+            ignored_tables=as_csv or bool(table_format),
+        )
+        data["input_signature"] = signature
+        if cache:
+            _save_cache(json_cache, data)
+        logging.debug(f"Total info time: {time.time() - start_time:.3f}s")
+        return
 
     if info_cmd is None:
         if not detailed and data.get("avg_read_len"):
