@@ -2,7 +2,7 @@
 //! package never removes what the app's setup put in the user's home (the bundle's runtime, its
 //! Pixi environments, a reference library), so the app removes those itself: the bundle's
 //! uninstall steps (bundle-uninstall-cli.js, the Windows uninstaller's too), then the app's data.
-//! On macOS the app then moves itself to the Trash; on Linux the package manager removes the
+//! On macOS the app first moves itself to the Trash; on Linux the package manager removes the
 //! package. Windows does all of this in its NSIS uninstaller.
 
 use std::{
@@ -57,11 +57,7 @@ fn ask_to_remove_workspace<R: Runtime>(app: &AppHandle<R>, name: &str) -> bool {
     let paths = app.state::<AppPaths>();
     let workspace = Command::new(&paths.node_path)
         .arg(child_process_path(&uninstall_script(&paths)))
-        .args([
-            "--app-data-name",
-            &paths.app_data_name,
-            "--print-workspace",
-        ])
+        .args(["--app-data-name", &paths.app_data_name, "--print-workspace"])
         .arg(child_process_path(&paths.bundle_root))
         .output()
         .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string())
@@ -127,8 +123,20 @@ fn remove_setup_and_data<R: Runtime>(
     remove_workspace: bool,
 ) -> Result<(), String> {
     let paths = app.state::<AppPaths>();
-    let mut command = Command::new(&paths.node_path);
-    command.arg(child_process_path(&uninstall_script(&paths))).args([
+    let node = PathBuf::from(&paths.node_path);
+    let script = uninstall_script(&paths);
+    let bundle = paths.bundle_root.clone();
+    #[cfg(target_os = "macos")]
+    let (node, script, bundle) = {
+        let trashed = crate::app_trash::move_running_app_to_trash()?;
+        (
+            trashed.relocate(&node),
+            trashed.relocate(&script),
+            trashed.relocate(&bundle),
+        )
+    };
+    let mut command = Command::new(node);
+    command.arg(child_process_path(&script)).args([
         "--app-data-name",
         &paths.app_data_name,
         "--remove-app-data",
@@ -137,7 +145,7 @@ fn remove_setup_and_data<R: Runtime>(
         command.arg("--remove-workspace");
     }
     let status = command
-        .arg(child_process_path(&paths.bundle_root))
+        .arg(child_process_path(&bundle))
         .status()
         .map_err(|error| format!("could not run the uninstall steps: {error}"))?;
     if !status.success() {
@@ -150,12 +158,21 @@ fn remove_setup_and_data<R: Runtime>(
         app.path().app_cache_dir(),
         app.path().app_log_dir(),
     ]
-        .into_iter()
-        .flatten()
+    .into_iter()
+    .flatten()
     {
         remove_dir_if_present(&dir)?;
     }
-    remove_app(app)
+    #[cfg(target_os = "macos")]
+    {
+        let library_data = crate::app_trash::library_data_dirs(&app.config().identifier);
+        for dir in &library_data {
+            remove_dir_if_present(dir)?;
+        }
+        // The open webview can write its storage again before the app exits; sweep it once more after.
+        crate::app_trash::remove_after_exit(&library_data)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn remove_dir_if_present(path: &Path) -> Result<(), String> {
@@ -167,27 +184,8 @@ pub(crate) fn remove_dir_if_present(path: &Path) -> Result<(), String> {
 }
 
 #[cfg(target_os = "macos")]
-fn remove_app<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
-    let library_data = crate::app_trash::library_data_dirs(&app.config().identifier);
-    for dir in &library_data {
-        remove_dir_if_present(dir)?;
-    }
-    // The open webview can write its storage again before the app exits; sweep it once more after.
-    crate::app_trash::remove_after_exit(&library_data)?;
-    let trashed = crate::app_trash::move_running_app_to_trash()?;
-    eprintln!("[uninstall] Moved the app to {}", trashed.display());
-    Ok(())
-}
-
-/// The package manager removes a Linux app's files.
-#[cfg(not(target_os = "macos"))]
-fn remove_app<R: Runtime>(_app: &AppHandle<R>) -> Result<(), String> {
-    Ok(())
-}
-
-#[cfg(target_os = "macos")]
 fn app_removal_note(name: &str) -> String {
-    format!("{name} is then moved to the Trash.")
+    format!("{name} is moved to the Trash before its data is removed.")
 }
 
 #[cfg(not(target_os = "macos"))]
