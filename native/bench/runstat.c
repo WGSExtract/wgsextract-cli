@@ -7,6 +7,7 @@
  * seconds later if it is still running; the report then has timed_out=1.
  * Linux has no footprint or pageins counters, so those lines are left out. */
 #include <errno.h>
+#include <limits.h>
 #include <stdlib.h>
 #ifdef __APPLE__
 #include <libproc.h>
@@ -20,7 +21,7 @@
 #include <time.h>
 #include <unistd.h>
 
-static volatile pid_t child;
+static volatile sig_atomic_t child;
 static volatile sig_atomic_t timed_out;
 
 static void forward(int signo) {
@@ -40,9 +41,10 @@ int main(int argc, char **argv) {
     unsigned timeout = 0;
     if (argc > 2 && strcmp(argv[1], "-t") == 0) {
         char *end;
+        errno = 0;
         long value = strtol(argv[2], &end, 10);
-        if (*end || value <= 0) argc = 0;
-        timeout = (unsigned)value;
+        if (errno == ERANGE || *end || value <= 0 || (unsigned long)value > UINT_MAX) argc = 0;
+        else timeout = (unsigned)value;
         argv += 2;
         argc -= 2;
     }
@@ -79,6 +81,8 @@ int main(int argc, char **argv) {
             return 2;
         }
     clock_gettime(CLOCK_MONOTONIC, &end);
+    /* Stop forwarding before wait4 makes the PID available for reuse. */
+    child = 0;
     alarm(0);
     /* The exited child keeps its accounting until it is reaped. */
 #ifdef __APPLE__
