@@ -125,17 +125,11 @@ def _run_probe(
     tool: str, cmd: list[str], cwd: str | None = None
 ) -> subprocess.CompletedProcess[str]:
     """Run a probe command, retrying once with a longer limit on a timeout."""
+    from wgsextract_cli.core.process_registry import run_captured
+
     for timeout in (VERSION_PROBE_TIMEOUT, VERSION_PROBE_RETRY_TIMEOUT):
         try:
-            return subprocess.run(
-                cmd,
-                stdin=subprocess.DEVNULL,
-                capture_output=True,
-                text=True,
-                errors="replace",
-                timeout=timeout,
-                cwd=cwd,
-            )
+            return run_captured(cmd, timeout=timeout, cwd=cwd)
         except subprocess.TimeoutExpired:
             logging.debug(f"{cmd} timed out after {timeout} seconds")
     raise _SlowToStart(

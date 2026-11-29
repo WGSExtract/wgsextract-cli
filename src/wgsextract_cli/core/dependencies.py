@@ -210,16 +210,10 @@ def _java17_path(*, fresh: bool) -> str | None:
 
 
 def _is_java17(java_path: str) -> bool:
+    from wgsextract_cli.core.process_registry import run_captured
+
     try:
-        res = subprocess.run(
-            [java_path, "-version"],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            errors="replace",
-            timeout=10,
-            check=False,
-        )
+        res = run_captured([java_path, "-version"], timeout=10)
     except (OSError, subprocess.SubprocessError):
         return False
     combined = f"{res.stdout}\n{res.stderr}"

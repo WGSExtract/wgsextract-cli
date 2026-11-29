@@ -227,20 +227,40 @@ def _http_protocol() -> type[asyncio.Protocol]:
 
 
 def serve(tools: McpTools, token: str, sock: socket.socket) -> None:
-    """Serve until interrupted: Ctrl-C or SIGTERM stops it gracefully, then
-    is raised again."""
+    """Serve until interrupted, including while waiting for ASGI startup."""
+    import anyio
     import uvicorn
 
     # Uvicorn is an optional dependency and is absent from the lint environment.
     class SignalAwareServer(uvicorn.Server):  # type: ignore[misc, unused-ignore]
         async def startup(self, sockets: list[socket.socket] | None = None) -> None:
-            # Uvicorn now owns signal handling. Honor requests recorded
-            # before that handoff, e.g. while constructing the MCP app.
-            if stop.requested():
+            if self.should_exit or stop.requested():
                 self.should_exit = True
                 return
-            await super().startup(sockets)
 
+            loop = asyncio.get_running_loop()
+            with anyio.CancelScope() as startup:
+                timer: asyncio.TimerHandle
+
+                # Uvicorn sets should_exit on Ctrl-C, but its lifespan startup
+                # can still be waiting for the app to acknowledge startup.
+                def check_for_shutdown() -> None:
+                    nonlocal timer
+                    if self.should_exit or stop.requested():
+                        self.should_exit = True
+                        startup.cancel()
+                    else:
+                        timer = loop.call_later(0.1, check_for_shutdown)
+
+                timer = loop.call_later(0.1, check_for_shutdown)
+                try:
+                    await super().startup(sockets=sockets)
+                finally:
+                    timer.cancel()
+            if stop.requested():
+                self.should_exit = True
+
+    stop.checkpoint()
     port = sock.getsockname()[1]
     config = uvicorn.Config(
         build_app(tools, token, port),
@@ -254,4 +274,6 @@ def serve(tools: McpTools, token: str, sock: socket.socket) -> None:
         timeout_keep_alive=KEEP_ALIVE_SECONDS,
         timeout_graceful_shutdown=5,
     )
+    stop.checkpoint()
     SignalAwareServer(config).run(sockets=[sock])
+    stop.checkpoint()

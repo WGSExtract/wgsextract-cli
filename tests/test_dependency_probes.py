@@ -7,8 +7,10 @@ import json
 import logging
 import os
 import platform
+import signal
 import subprocess
 import sys
+from contextlib import suppress
 from pathlib import Path
 
 import pytest
@@ -304,6 +306,49 @@ def test_a_probe_gives_the_tool_no_input(host, monkeypatch):
             os.close(fd)
 
     assert version == "samtools 1.21"
+
+
+@posix_only
+@pytest.mark.parametrize(
+    ("tool", "executable"), [("samtools", "samtools"), ("java17", "java")]
+)
+def test_1766_ctrl_c_reaps_a_blocking_dependency_probe(
+    host: Path, tmp_path: Path, tool: str, executable: str
+) -> None:
+    pid_file = tmp_path / "probe.pid"
+    _tool(
+        host,
+        executable,
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        f"open({str(pid_file)!r}, 'w').write(str(os.getpid()))\n"
+        "os.kill(os.getppid(), signal.SIGINT)\n"
+        "time.sleep(60)",
+    )
+    script = f"""
+from wgsextract_cli.cli.bootstrap import signal_handlers
+from wgsextract_cli.core.dependency_checks import get_tool_version
+with signal_handlers():
+    try:
+        get_tool_version({tool!r})
+    except KeyboardInterrupt:
+        raise SystemExit(130)
+"""
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-c", script],
+            capture_output=True,
+            text=True,
+            timeout=8,
+        )
+        assert proc.returncode == 130, proc.stderr
+        pid = int(pid_file.read_text())
+        with pytest.raises(ProcessLookupError):
+            os.kill(pid, 0)
+        pid_file.unlink()
+    finally:
+        if pid_file.exists():
+            with suppress(ProcessLookupError):
+                os.kill(int(pid_file.read_text()), signal.SIGKILL)
 
 
 # Tools in another Pixi environment.
