@@ -130,13 +130,25 @@ class ProcessRegistry:
         return process
 
     def wait_for_descendants(
-        self, process: subprocess.Popen[Any], checkpoint: Callable[[], None]
-    ) -> None:
+        self,
+        process: subprocess.Popen[Any],
+        checkpoint: Callable[[], None],
+        *,
+        timeout: float | None = None,
+    ) -> bool:
         """Wait for a Windows job to finish before consuming or removing its logs."""
+        deadline = None if timeout is None else time.monotonic() + timeout
+        while self.has_live_windows_job(process):
+            checkpoint()
+            if deadline is not None and time.monotonic() >= deadline:
+                return False
+            time.sleep(0.05)
+        return True
+
+    def has_live_windows_job(self, process: subprocess.Popen[Any]) -> bool:
         if sys.platform == "win32" and (job := _owned_jobs.get(process)):
-            while job.has_processes():
-                checkpoint()
-                time.sleep(0.05)
+            return job.has_processes()
+        return False
 
     def unregister_process(self, key: str, process: subprocess.Popen[Any]) -> None:
         if sys.platform == "win32" and (job := _owned_jobs.get(process)):
@@ -156,12 +168,11 @@ class ProcessRegistry:
     def _unregister_process(self, key: str, process: subprocess.Popen[Any]) -> None:
         with self._lock:
             processes = self.processes.get(key)
-            if not processes:
-                return
-            processes.discard(process)
-            self._scopes.pop(process, None)
-            if not processes:
-                del self.processes[key]
+            if processes:
+                processes.discard(process)
+                self._scopes.pop(process, None)
+                if not processes:
+                    del self.processes[key]
         if sys.platform == "win32" and (job := _owned_jobs.get(process)):
             job.close()
 
@@ -283,7 +294,8 @@ def _terminate_windows_trees(processes: list[subprocess.Popen[Any]]) -> None:
         except subprocess.TimeoutExpired:
             logging.warning("Timed out waiting for cancelled process %s.", proc.pid)
         finally:
-            job.close()
+            if not job.has_processes():
+                job.close()
 
 
 def _terminate_unowned_windows_trees(

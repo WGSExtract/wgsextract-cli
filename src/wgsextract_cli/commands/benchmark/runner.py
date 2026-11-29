@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import logging
 import shutil
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from wgsextract_cli.api._runtime import cancel_event, checkpoint
+from wgsextract_cli.core.execution_context import context_thread
+from wgsextract_cli.core.process_registry import proc_registry
 from wgsextract_cli.core.runtime import default_thread_tuning_profile
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
@@ -25,6 +28,7 @@ from .environment import (
     _print_progress_header,
     _print_thread_policy,
 )
+from .execution import _BenchmarkStepDraining
 from .heavy import (
     _run_heavy_processing_steps,
 )
@@ -119,12 +123,28 @@ def run_benchmark(
             region,
             target_count,
         )
-    except BaseException:
+    except BaseException as error:
         token = cancel_event()
         if token is not None and token.cancelled:
             # A cancelled run's partial steps are of no use; cached datasets
             # live outside the run folder and stay.
-            shutil.rmtree(run_dir, ignore_errors=True)
+            if isinstance(error, _BenchmarkStepDraining):
+                process = error.process
+
+                def remove_after_exit() -> None:
+                    if proc_registry.wait_for_descendants(
+                        process, lambda: None, timeout=10
+                    ):
+                        shutil.rmtree(run_dir, ignore_errors=True)
+                    else:
+                        logging.warning(
+                            "Leaving cancelled benchmark run %s: tools are still exiting.",
+                            run_dir,
+                        )
+
+                context_thread(remove_after_exit, daemon=False).start()
+            else:
+                shutil.rmtree(run_dir, ignore_errors=True)
         raise
 
 

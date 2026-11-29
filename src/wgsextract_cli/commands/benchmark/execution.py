@@ -6,7 +6,7 @@ import time
 from collections.abc import Callable
 from contextlib import ExitStack
 from pathlib import Path
-from typing import IO, TextIO
+from typing import IO, Any, TextIO
 
 from wgsextract_cli.api._runtime import Cancelled, checkpoint
 from wgsextract_cli.core.config import config_args
@@ -133,6 +133,12 @@ def _completed_cli_step_result(
     )
 
 
+class _BenchmarkStepDraining(Cancelled):
+    def __init__(self, process: subprocess.Popen[Any]) -> None:
+        super().__init__("Cancelled.")
+        self.process = process
+
+
 def _run_cli_subprocess(
     command: list[str],
     stderr_log: Path,
@@ -177,12 +183,17 @@ def _run_cli_subprocess(
                     returncode = process.wait(timeout=0.5)
                     break
                 except subprocess.TimeoutExpired:
-                    pass
+                    if sys.platform == "win32":
+                        checkpoint()
             if sys.platform == "win32":
                 proc_registry.wait_for_descendants(process, checkpoint)
                 checkpoint()
-        except (Cancelled, KeyboardInterrupt):
+        except (Cancelled, KeyboardInterrupt) as error:
             terminate_trees([process])
+            if isinstance(error, Cancelled) and proc_registry.has_live_windows_job(
+                process
+            ):
+                raise _BenchmarkStepDraining(process) from error
             raise
         finally:
             proc_registry.unregister_process(key, process)
