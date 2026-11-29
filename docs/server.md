@@ -188,8 +188,10 @@ Job listings use a compact on-disk index rebuilt from the records on startup.
 On shutdown the server gives workers up to 30 seconds to stop, then allows
 five more seconds for job records and cleanup. MCP drains connections and
 tool calls within the same overall deadline. If storage is still blocked,
-it logs a warning and stops waiting. A previous server keeps the job directory
-locked until its outstanding writes finish or the process exits, so late
+it stops waiting for jobs and logs a warning. Keep stderr and any configured
+run log writable; the job shutdown deadline does not cover CLI logging.
+A previous server keeps the job directory locked until its outstanding
+writes finish or the process exits, so late
 writes cannot replace records recovered by a new server. An HTTP/JSON server
 restart preserves saved final records and marks saved queued or running jobs
 `interrupted`. If cleanup also stalls, the discovery file can be left behind;

@@ -156,16 +156,20 @@ def test_mcp_http_refuses_requests_without_the_token_or_a_local_host(work):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signal delivery")
-def test_1735_mcp_http_exits_with_an_unresponsive_submission(work: Path) -> None:
-    blocked = work / "queued-write"
+@pytest.mark.parametrize("blocked_io", ["queued-write", "index-read"])
+def test_1735_mcp_http_exits_with_unresponsive_job_storage(
+    work: Path, blocked_io: str
+) -> None:
+    blocked = work / blocked_io
     code = """
-import json, os, sys, threading
+import json, os, sqlite3, sys, threading
 from pathlib import Path
 from wgsextract_cli.main import main
 from wgsextract_cli.server import jobs
 
 blocked = Path(sys.argv.pop(1))
 replace = os.replace
+connect = sqlite3.connect
 def publish(source, dest, *args, **kwargs):
     dest = Path(dest)
     if dest.parent.name.startswith("mcp-") and dest.suffix == ".json":
@@ -174,7 +178,17 @@ def publish(source, dest, *args, **kwargs):
             threading.Event().wait()
     return replace(source, dest, *args, **kwargs)
 
-os.replace = publish
+def read_index(database, *args, **kwargs):
+    database = Path(database)
+    if database.name == "summaries.sqlite" and database.is_file():
+        blocked.touch()
+        threading.Event().wait()
+    return connect(database, *args, **kwargs)
+
+if blocked.name == "queued-write":
+    os.replace = publish
+else:
+    sqlite3.connect = read_index
 jobs.CANCEL_GRACE_SECONDS = 0.1
 jobs.SHUTDOWN_FLUSH_SECONDS = 0.1
 main()
@@ -199,6 +213,14 @@ main()
                 auth,
             )
             assert status == 202
+            call = (
+                {"name": "list_jobs"}
+                if blocked_io == "index-read"
+                else {
+                    "name": "example_genome_list",
+                    "arguments": {"target_root": str(work)},
+                }
+            )
             pending = threads.submit(
                 _post,
                 served.url,
@@ -206,10 +228,7 @@ main()
                     "jsonrpc": "2.0",
                     "id": 2,
                     "method": "tools/call",
-                    "params": {
-                        "name": "example_genome_list",
-                        "arguments": {"target_root": str(work)},
-                    },
+                    "params": call,
                 },
                 auth,
             )
@@ -221,6 +240,7 @@ main()
             assert served.proc.wait(timeout=3) == 0
             assert served.proc.stderr is not None
             assert "shutdown timed out" in served.proc.stderr.read()
+            assert list(served.discovery.parent.glob("mcp-*/summaries.sqlite"))
             with contextlib.suppress(OSError):
                 pending.result(timeout=3)
         finally:

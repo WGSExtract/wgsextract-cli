@@ -101,7 +101,37 @@ class _Guard:
         await self.app(scope, receive, send)
 
 
-async def _run_call(run: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+class _ToolCalls:
+    def __init__(self) -> None:
+        self._running = 0
+        self._condition = threading.Condition()
+
+    def wait(self) -> None:
+        with self._condition:
+            self._condition.wait_for(lambda: not self._running)
+
+    def start(self, call: Callable[[], None]) -> None:
+        def tracked_call() -> None:
+            try:
+                call()
+            finally:
+                with self._condition:
+                    self._running -= 1
+                    self._condition.notify_all()
+
+        with self._condition:
+            self._running += 1
+            try:
+                # AnyIO's worker threads are non-daemon, even with abandon_on_cancel.
+                context_thread(tracked_call, name="mcp-http-tool", daemon=True).start()
+            except BaseException:
+                self._running -= 1
+                raise
+
+
+async def _run_call(
+    run: Callable[[], dict[str, Any]], calls: _ToolCalls
+) -> dict[str, Any]:
     from anyio.to_thread import current_default_thread_limiter
 
     loop = asyncio.get_running_loop()
@@ -122,15 +152,14 @@ async def _run_call(run: Callable[[], dict[str, Any]]) -> dict[str, Any]:
                 loop.call_soon_threadsafe(limiter.release_on_behalf_of, borrower)
 
     try:
-        # AnyIO's worker threads are non-daemon, even with abandon_on_cancel.
-        context_thread(call, name="mcp-http-tool", daemon=True).start()
+        calls.start(call)
     except BaseException:
         limiter.release_on_behalf_of(borrower)
         raise
     return await asyncio.wrap_future(result)
 
 
-def build_app(tools: McpTools, token: str, port: int) -> ASGIApp:
+def build_app(tools: McpTools, token: str, port: int, calls: _ToolCalls) -> ASGIApp:
     """The ASGI app serving ``tools`` at ``/mcp`` to clients with ``token``."""
     import anyio
     import mcp_types as types
@@ -183,7 +212,7 @@ def build_app(tools: McpTools, token: str, port: int) -> ASGIApp:
         )
         try:
             # Tools can take minutes; the job keeps the thread, not the loop.
-            result = await _run_call(run)
+            result = await _run_call(run, calls)
         except InvalidParams as e:
             raise MCPError(types.INVALID_PARAMS, str(e)) from None
         except anyio.get_cancelled_exc_class():
@@ -221,11 +250,13 @@ def serve(tools: McpTools, token: str, sock: socket.socket) -> None:
     is raised again."""
     import uvicorn
 
+    calls = _ToolCalls()
     transport_closed = threading.Event()
     transport_grace = 5
 
     def wait_for_transport() -> None:
         transport_closed.wait()
+        calls.wait()
 
     class Server(uvicorn.Server):
         async def shutdown(self, sockets: list[socket.socket] | None = None) -> None:
@@ -237,7 +268,7 @@ def serve(tools: McpTools, token: str, sock: socket.socket) -> None:
 
     port = sock.getsockname()[1]
     config = uvicorn.Config(
-        build_app(tools, token, port),
+        build_app(tools, token, port, calls),
         lifespan="on",
         log_level="warning",
         access_log=False,
