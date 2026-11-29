@@ -269,6 +269,9 @@ def package(work: Path, ancestry: Path, ids: list[str], base: Path | None) -> No
         }
     arrays["info"] = np.array(json.dumps(info))
     out = work / NAME
-    np.savez_compressed(out, allow_pickle=False, **arrays)
+    # These dynamic keys only name arrays; don't pass the allow_pickle option
+    # because NumPy before 2.2 would serialize it as another entry.
+    archive_entries: dict[str, Any] = arrays
+    np.savez_compressed(out, **archive_entries)
     digest = hashlib.sha256(out.read_bytes()).hexdigest()
     print(f"{out} {out.stat().st_size / 1e6:.1f} MB sha256 {digest}")

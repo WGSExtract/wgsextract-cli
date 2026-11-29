@@ -9,6 +9,7 @@ import subprocess
 import urllib.request
 from collections import defaultdict
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
@@ -244,7 +245,10 @@ def package(work: Path, ks: list[int], fastas: dict[str, str]) -> None:
     }
     arrays["info"] = np.array(json.dumps(info))
     out = work / f"wgsextract-ancestry-hgdp1kg-v{REFERENCE_VERSION}.npz"
-    np.savez_compressed(out, allow_pickle=False, **arrays)
+    # These dynamic keys only name arrays; don't pass the allow_pickle option
+    # because NumPy before 2.2 would serialize it as another entry.
+    archive_entries: dict[str, Any] = arrays
+    np.savez_compressed(out, **archive_entries)
     print(json.dumps({k: v for k, v in info.items() if k != "components"}, indent=1))
     print(f"{out}: {out.stat().st_size:,} bytes, sha256 {_sha256(out)}")
     with gzip.open(out.with_suffix(".components.json.gz"), "wt") as f:
