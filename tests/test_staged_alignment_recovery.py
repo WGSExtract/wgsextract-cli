@@ -23,12 +23,15 @@ from wgsextract_cli.core.staged_alignment import (
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 
 
+@pytest.mark.parametrize("replaced", [False, True])
 def test_issue1724_reclaims_abandoned_publish_files_without_touching_live_runs(
     tmp_path: Path,
+    replaced: bool,
 ) -> None:
     output = tmp_path / "aligned.bam"
     output.write_bytes(b"previous alignment")
-    Path(f"{output}.bai").write_bytes(b"previous index")
+    index = Path(f"{output}.bai")
+    index.write_bytes(b"previous index")
     parts = workspace_path(str(output))
     parts.mkdir()
     checkpoint = parts / "parts.json"
@@ -46,6 +49,8 @@ replace = os.replace
 with staged_output_directory(target) as work:
     def interrupt(source, destination):
         if Path(destination) == target:
+            if sys.argv[2] == "True":
+                replace(source, destination)
             os._exit(0)
         replace(source, destination)
     with patch.object(os, "replace", interrupt):
@@ -57,7 +62,7 @@ with staged_output_directory(target) as work:
             sys.stdin.buffer.read(1)
 """
     with subprocess.Popen(
-        [sys.executable, "-c", script, str(output)],
+        [sys.executable, "-c", script, str(output), str(replaced)],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         text=True,
@@ -76,11 +81,16 @@ with staged_output_directory(target) as work:
             child.stdin.close()
             child.wait(timeout=10)
 
-    assert partial.exists()
-    assert output.read_bytes() == b"previous alignment"
+    assert output.read_bytes() == (
+        b"partial output" if replaced else b"previous alignment"
+    )
     with staged_output_directory(output) as work:
         assert not partial.exists()
         assert work != partial.parent
+        if replaced:
+            assert not index.exists()
+        else:
+            assert index.read_bytes() == b"previous index"
         assert checkpoint.read_text() == "validated checkpoint"
     assert not work.exists()
 

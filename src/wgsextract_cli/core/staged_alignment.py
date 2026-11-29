@@ -35,6 +35,7 @@ from wgsextract_cli.core.alignment.samtools_commands import (
     samtools_merge_budget,
     samtools_sort_resources,
 )
+from wgsextract_cli.core.atomic_output import recover_atomic_output
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.execution_context import context_thread
 from wgsextract_cli.core.file_lock import exclusive_lock
@@ -185,6 +186,9 @@ def staged_output_directory(output: Path) -> Iterator[Path]:
     directory = output.parent / f".wgse_staged_output-{key}"
     with exclusive_lock(directory, timeout=0):
         _private_directory(directory)
+        for attempt in directory.glob("attempt-*"):
+            if attempt.is_dir() and not attempt.is_symlink():
+                recover_atomic_output(output, attempt)
         # A killed parent may have left an encoder writing its old attempt.
         # Never reuse the old filename, even after reclaiming its disk space.
         shutil.rmtree(directory)

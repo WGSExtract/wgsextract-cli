@@ -115,6 +115,9 @@ def atomic_output(
                         continue
                     if stat.S_ISREG(info.st_mode):
                         _preserve_output_permissions(old, new, info)
+            if written and final.is_file():
+                with contextlib.suppress(OSError):
+                    os.link(final, previous)
             for number, index in enumerate(_indexes(final) if retire_indexes else []):
                 if index.exists() or index.is_symlink():
                     backup = Path(f"{staged}.previous-{number}{index.suffix}")
@@ -123,9 +126,6 @@ def atomic_output(
             # An index the writer made as it wrote (samtools --write-index) is
             # published after the data, so a crash can leave the new data
             # unindexed but never an index beside data it does not describe.
-            if written and final.is_file():
-                with contextlib.suppress(OSError):
-                    os.link(final, previous)
             os.replace(staged, final)
             replaced = True
             for ext in written:
@@ -152,6 +152,22 @@ def atomic_output(
         previous.unlink(missing_ok=True)
         for index in _indexes(staged):
             index.unlink(missing_ok=True)
+
+
+def recover_atomic_output(final: Path, attempt: Path) -> None:
+    """Restore retired indexes only if the previous primary is still in place."""
+    for previous in attempt.glob("*.previous"):
+        try:
+            unchanged = previous.samefile(final)
+        except FileNotFoundError:
+            continue
+        if not unchanged:
+            continue
+        staged = previous.with_suffix("")
+        for number, index in enumerate(_indexes(final)):
+            backup = Path(f"{staged}.previous-{number}{index.suffix}")
+            if os.path.lexists(backup) and not os.path.lexists(index):
+                os.replace(backup, index)
 
 
 def atomic_write(path: PathInput, data: bytes, *, new_mode: int = 0o600) -> None:
