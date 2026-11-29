@@ -349,7 +349,9 @@ def run_staged_alignment(
         )
     with exclusive_lock(_worker_lock(workspace), timeout=0):
         ticket = uuid.uuid4().hex
-        _worker_ticket_path(workspace).write_text(ticket, encoding="ascii")
+        _worker_ticket_path(workspace).write_text(
+            ticket, encoding="ascii", newline="\n"
+        )
     worker = [
         sys.executable,
         "-m",

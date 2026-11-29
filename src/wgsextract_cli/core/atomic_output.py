@@ -130,7 +130,7 @@ def atomic_output(
                         if not identity[1]:
                             raise
                         Path(f"{previous}.identity").write_text(
-                            json.dumps(identity), encoding="ascii"
+                            json.dumps(identity), encoding="ascii", newline="\n"
                         )
             for number, index in enumerate(_indexes(final) if retire_indexes else []):
                 if index.exists() or index.is_symlink():
