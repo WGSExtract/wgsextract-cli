@@ -14,13 +14,13 @@ globalThis.window = Object.assign(new EventTarget(), {
 });
 
 const { createInitialState, state } = await import("../dist/web/src/client/state.js");
-const { checkForUpdates, downloadUpdate, initializeTauriUpdater, installUpdate } = await import("../dist/web/src/client/tauri-updater.js");
+const { applyMenuCheckResult, checkForUpdates, downloadUpdate, initializeTauriUpdater, installUpdate, updateInProgressOrCached } = await import("../dist/web/src/client/tauri-updater.js");
 globalThis.fetch = async () => Response.json(state.networkSettings);
 
 function resetState() {
   Object.assign(state, createInitialState(), {
     applicationVersion: "1.0.0",
-    networkSettings: { consent: "accepted", privacyMode: false, checkForUpdatesAtLaunch: true, mode: "automatic", detectedCost: "unconstrained" },
+    networkSettings: { consent: "accepted", allowUpdateChecks: true, mode: "automatic", detectedCost: "unconstrained" },
   });
   delete globalThis.window.__TAURI__;
 }
@@ -156,11 +156,11 @@ test("does not invoke install without both updater resources", async () => {
   assert.equal(state.update.status, "idle");
 });
 
-test("#1052 Privacy mode keeps startup offline while subscribing to local updater progress", async () => {
+test("#1052 Network mode Off keeps startup offline while subscribing to local updater progress", async () => {
   resetState();
-  // The desktop shell asks for the startup check; Privacy mode overrides it.
+  // The desktop shell asks for the startup check; Network mode Off overrides it.
   state.autoUpdate = true;
-  state.networkSettings.privacyMode = true;
+  state.networkSettings.mode = "off";
   let progressHandler;
   const originalSetTimeout = globalThis.window.setTimeout;
   const pending = [];
@@ -172,8 +172,8 @@ test("#1052 Privacy mode keeps startup offline while subscribing to local update
     },
     event: {
       listen: async (event, handler) => {
-        assert.equal(event, "gfc-update-progress");
-        progressHandler = handler;
+        assert.ok(["gfc-update-progress", "gfc-update-menu-check"].includes(event), event);
+        if (event === "gfc-update-progress") progressHandler = handler;
         return () => {};
       },
     },
@@ -295,7 +295,30 @@ test("a check the user asked for still reports its failure", async () => {
   assert.equal(state.update.message, "error sending request for url");
 });
 
-test("turning on Privacy mode before the delayed startup check fires cancels it", async () => {
+test("unchecking Allow check for updates stops the startup check but not File > Check for Updates", async () => {
+  resetState();
+  state.autoUpdate = true;
+  state.networkSettings.allowUpdateChecks = false;
+  const originalSetTimeout = globalThis.window.setTimeout;
+  const pending = [];
+  globalThis.window.setTimeout = (callback) => { pending.push(callback); return 0; };
+  const commands = [];
+  setTauriMock(async (command) => { commands.push(command); return {}; });
+  try {
+    const updater = await freshUpdater("startup-update-checks-off");
+    updater.initializeTauriUpdater();
+    await new Promise((resolve) => setImmediate(resolve));
+    for (const callback of pending.splice(0)) callback();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(commands, []);
+    await updater.checkForUpdates();
+    assert.deepEqual(commands, ["gfc_update_check"]);
+  } finally {
+    globalThis.window.setTimeout = originalSetTimeout;
+  }
+});
+
+test("switching Network mode to Off before the delayed startup check fires cancels it", async () => {
   resetState();
   state.autoUpdate = true;
   const originalSetTimeout = globalThis.window.setTimeout;
@@ -308,11 +331,42 @@ test("turning on Privacy mode before the delayed startup check fires cancels it"
     updater.initializeTauriUpdater();
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(pending.length, 1);
-    state.networkSettings.privacyMode = true;
+    state.networkSettings.mode = "off";
     pending[0]();
     await new Promise((resolve) => setImmediate(resolve));
   } finally {
     globalThis.window.setTimeout = originalSetTimeout;
   }
   assert.equal(invoked, false);
+});
+
+test("an update being downloaded, installed or kept for a retry counts as in progress, so Rerun Setup leaves it alone", () => {
+  // Review of #1701: a fresh check closed the cached update bytes and forced another download.
+  resetState();
+  assert.equal(updateInProgressOrCached(), false);
+  for (const status of ["downloading", "downloaded", "installing"]) {
+    state.update.status = status;
+    assert.equal(updateInProgressOrCached(), true, status);
+  }
+  state.update.status = "error";
+  state.update.bytesRid = 7;
+  assert.equal(updateInProgressOrCached(), true, "a failed install keeps its bytes for a retry");
+});
+
+test("File > Check for Updates reports what it found, so the version warning follows it", async () => {
+  // Review of #1701: with automatic checks off, a release found from the menu and declined left the version uncolored.
+  const { isAppVersionOutOfDate } = await import("../dist/web/src/client/view/app-version.js");
+  resetState();
+  applyMenuCheckResult({ currentVersion: "1.0.0", availableVersion: "1.1.0" });
+  assert.equal(state.update.availableVersion, "1.1.0");
+  assert.equal(isAppVersionOutOfDate(), true);
+  applyMenuCheckResult({ currentVersion: "1.0.0", availableVersion: "" });
+  assert.equal(state.update.availableVersion, "");
+  assert.equal(state.update.status, "none");
+  assert.equal(isAppVersionOutOfDate(), false);
+
+  state.update.status = "downloaded";
+  state.update.availableVersion = "1.1.0";
+  applyMenuCheckResult({ currentVersion: "1.0.0", availableVersion: "" });
+  assert.equal(state.update.availableVersion, "1.1.0", "an update this window is handling keeps its state");
 });

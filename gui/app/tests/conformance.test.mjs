@@ -304,7 +304,8 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
   assert.equal(datasets.advancedOnly, undefined);
   const pageOrder = bundle.manifest.pages.map((page) => page.id);
   assert.equal(pageOrder.indexOf("datasets") + 1, pageOrder.indexOf("library"), "Datasets sits just above Reference Data");
-  assert.ok(pageOrder.indexOf("annotate") < pageOrder.indexOf("workflows"), "Annotate sits above Workflows");
+  // Owner's reorganization: Analyze and Extract groups for each file type, then Explore (Gene Region BED, Workflows last).
+  assert.deepEqual(pageOrder.slice(0, pageOrder.indexOf("datasets")), ["fastq", "info-bam", "vcf", "raw", "extract-fastq", "extract", "extract-vcf", "extract-raw", "gene-bed", "workflows"]);
   const datasetPaths = datasets.sections.find((section) => section.id === "dataset-paths");
   assert.equal(datasetPaths.title, "Library Paths");
   const myGenomesControl = datasetPaths.controls.find((control) => control.id === "mygenomes_library");
@@ -375,7 +376,7 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
     .sections[0].controls.find((control) => control.id === "bam_path");
   assert.equal(bamPath.defaultDirectory, "{{mygenomes_library}}");
   const fastqAlign = bundle.manifest.pages
-    .find((page) => page.id === "extract")
+    .find((page) => page.id === "extract-fastq")
     .sections.find((section) => section.id === "fastq-align")
     .actions.find((action) => action.id === "align");
   assert.equal(fastqAlign.estimatedDurationMinutes, 540);
@@ -385,7 +386,7 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
   });
   const calculateCoverage = bundle.manifest.pages
     .find((page) => page.id === "info-bam")
-    .sections.find((section) => section.id === "info-commands")
+    .sections.find((section) => section.id === "coverage")
     .actions.find((action) => action.id === "calculate-coverage");
   assert.equal(calculateCoverage.estimatedDurationMinutes, 120);
   const variantCalling = bundle.manifest.pages
@@ -395,10 +396,14 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
   assert.equal(callAction.command.executable, "{{bundleRoot}}/scripts/run-wgsextract.sh");
   assert.deepEqual(callAction.command.arguments.slice(0, 3), ["vcf", "call", "--input"]);
   assert.equal(callAction.estimatedDurationMinutes, 68);
-  const defaultVcfPath = settings.settings.find((setting) => setting.id === "vcf_path");
-  assert.equal(defaultVcfPath.defaultDirectory, "{{mygenomes_library}}");
+  // Per-command inputs are chosen on each command's page, and Haplogrep ships with the CLI.
+  for (const removed of ["ref_fasta", "vcf_path", "mother_vcf_path", "father_vcf_path", "haplogrep_path"]) {
+    assert.equal(settings.settings.some((setting) => setting.id === removed), false, removed);
+  }
+  const outputDirectory = settings.settings.find((setting) => setting.id === "out_dir");
+  assert.equal(outputDirectory.placeholder, "{{inputs}}/WGSEv6");
   const microarrayAction = bundle.manifest.pages
-    .find((page) => page.id === "microarray")
+    .find((page) => page.id === "extract")
     .sections.find((section) => section.id === "microarray-formats")
     .actions.find((action) => action.id === "microarray-generate");
   assert.equal(microarrayAction.command.executable, "{{bundleRoot}}/scripts/run-wgsextract.sh");
@@ -406,9 +411,10 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
   // Reference genome is automatically resolved from the BAM/CRAM header, so Microarray has no ref_fasta selector or --ref flag.
   assert.equal(microarrayAction.command.optionalArguments.some((args) => args.includes("--ref")), false);
   const microarrayRefControl = bundle.manifest.pages
-    .find((page) => page.id === "microarray")
-    .sections.find((section) => section.id === "microarray-inputs")
-    .controls.find((control) => control.id === "ref_fasta");
+    .find((page) => page.id === "extract")
+    .sections.filter((section) => section.id.startsWith("microarray-"))
+    .flatMap((section) => section.controls ?? [])
+    .find((control) => control.id === "ref_fasta");
   assert.equal(microarrayRefControl, undefined);
   assert.equal(
     conditionMatches(microarrayAction.disabledWhen[0], {
@@ -431,7 +437,7 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
     false,
   );
   const repairBamAction = bundle.manifest.pages
-    .find((page) => page.id === "info-bam")
+    .find((page) => page.id === "extract")
     .sections.find((section) => section.id === "bam-commands")
     .actions.find((action) => action.id === "repair-ftdna-bam");
   assert.equal(repairBamAction.command.executable, "{{bundleRoot}}/scripts/run-wgsextract.sh");
@@ -494,7 +500,10 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
   assert.deepEqual(spliceaiAction.command.optionalArguments[0], ["--spliceai-file", "{{library.spliceaiFile}}"]);
   assert.deepEqual(alphamissenseAction.command.optionalArguments[0], ["--am-file", "{{library.alphamissenseFile}}"]);
   assert.deepEqual(pharmgkbAction.command.optionalArguments[0], ["--pharmgkb-file", "{{library.pharmgkbFile}}"]);
-  const repairVcfAction = annotate.actions.find((action) => action.id === "vcf-repair-ftdna");
+  const repairVcfAction = bundle.manifest.pages
+    .find((page) => page.id === "extract-vcf")
+    .sections.find((section) => section.id === "vcf-management")
+    .actions.find((action) => action.id === "vcf-repair-ftdna");
   assert.equal(repairVcfAction.command.executable, "{{bundleRoot}}/scripts/run-wgsextract.sh");
   assert.deepEqual(repairVcfAction.command.arguments, ["repair", "ftdna-vcf", "--input", "{{vcf_path}}"]);
   assert.deepEqual(repairVcfAction.command.optionalArguments[0], ["--outdir", "{{out_dir}}"]);
@@ -553,8 +562,8 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
 test("WGSExtract Microarray page exposes CombinedKit v5 and all #1107 consumer formats", async (t) => {
   const copy = await exampleBundleCopy(t);
   const bundle = await loadLocalizedBundle("en", repoRoot, copy, copy);
-  const microarray = bundle.manifest.pages.find((page) => page.id === "microarray");
-  assert.ok(microarray, "microarray page exists");
+  // Generate Microarray Target Formats moved to Extract: BAM/CRAM in the owner's reorganization.
+  const microarray = bundle.manifest.pages.find((page) => page.id === "extract");
   const formats = microarray.sections
     .flatMap((section) => section.controls ?? [])
     .find((control) => control.id === "microarray_formats");

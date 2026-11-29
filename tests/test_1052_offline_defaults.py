@@ -235,9 +235,7 @@ def test_1052_reference_genomes_page_lists_offline_and_keeps_stale_cached_sizes(
     assert not blocked_network
 
 
-@pytest.mark.parametrize(
-    "page_name", ["extract", "vcf", "microarray", "library", "datasets"]
-)
+@pytest.mark.parametrize("page_name", ["extract", "vcf", "library", "datasets"])
 def test_1052_1060_page_catalog_data_sources_stay_offline(
     tmp_path, blocked_network, page_name
 ):

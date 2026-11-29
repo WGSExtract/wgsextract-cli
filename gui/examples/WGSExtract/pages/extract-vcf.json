@@ -1,0 +1,454 @@
+{
+  "id": "extract-vcf",
+  "title": "pages.extract-vcf.title",
+  "summary": "pages.extract-vcf.summary",
+  "headerTitle": "pages.extract-vcf.header",
+  "sidebarGroup": "sidebar.groups.extract",
+  "iconName": "vcf",
+  "textIcon": "🩺",
+  "sections": [
+    {
+      "id": "vcf-inputs",
+      "collapsible": false,
+      "title": "sections.vcf.vcf-inputs.title",
+      "iconName": "inspect-variants",
+      "textIcon": "🔎",
+      "controls": [
+        {
+          "id": "vcf_path",
+          "label": "controls.vcf.vcf-inputs.vcf_path.label",
+          "kind": "path",
+          "multiple": true,
+          "defaultDirectory": "{{mygenomes_library}}",
+          "tooltip": "controls.vcf.vcf-inputs.vcf_path.tooltip"
+        },
+        {
+          "id": "ref_path",
+          "label": "controls.vcf.vcf-inputs.ref_path.label",
+          "kind": "path",
+          "tooltip": "controls.vcf.vcf-inputs.ref_path.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "out_dir",
+          "label": "controls.vcf.vcf-inputs.out_dir.label",
+          "kind": "path",
+          "tooltip": "controls.vcf.vcf-inputs.out_dir.tooltip",
+          "advancedOnly": true
+        }
+      ]
+    },
+    {
+      "id": "vcf-management",
+      "title": "sections.vcf.vcf-management.title",
+      "iconName": "convert",
+      "textIcon": "🔁",
+      "actions": [
+        {
+          "id": "vcf-repair-ftdna",
+          "title": "actions.vcf.variant-calling.vcf-repair-ftdna.title",
+          "tooltip": "actions.vcf.variant-calling.vcf-repair-ftdna.tooltip",
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "repair",
+              "ftdna-vcf",
+              "--input",
+              "{{vcf_path}}"
+            ],
+            "optionalArguments": [
+              [
+                "--outdir",
+                "{{out_dir}}"
+              ],
+              [
+                "--output",
+                "{{repair_vcf_output}}"
+              ]
+            ]
+          }
+        },
+        {
+          "id": "vcf-table",
+          "title": "actions.annotate.v066.vcf-table.title",
+          "tooltip": "actions.annotate.v066.vcf-table.tooltip",
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "vcf",
+              "table",
+              "--vcf-input",
+              "{{vcf_path}}"
+            ],
+            "optionalArguments": [
+              [
+                "--sample",
+                "{{vcf_table_sample}}"
+              ],
+              [
+                "{{vcf_table_all_alleles}}"
+              ],
+              [
+                "{{vcf_table_no_sqlite}}"
+              ],
+              [
+                "--region",
+                "{{vcf_region}}"
+              ],
+              [
+                "--outdir",
+                "{{out_dir}}"
+              ],
+              [
+                "--format",
+                "{{vcf_table_format}}"
+              ],
+              [
+                "--pharmcat-json",
+                "{{vcf_table_pharmcat}}"
+              ]
+            ]
+          }
+        }
+      ],
+      "controls": [
+        {
+          "id": "vcf_region",
+          "label": "controls.vcf.variant-calling.vcf_region.label",
+          "kind": "text",
+          "placeholder": "controls.vcf.variant-calling.vcf_region.placeholder",
+          "tooltip": "controls.vcf.variant-calling.vcf_region.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "vcf_table_sample",
+          "label": "controls.annotate.v066.table-sample.label",
+          "kind": "text",
+          "tooltip": "controls.annotate.v066.table-sample.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "vcf_table_all_alleles",
+          "label": "controls.annotate.v066.table-all-alleles.label",
+          "kind": "checkboxGroup",
+          "options": [
+            {
+              "id": "--all-alleles",
+              "title": "controls.annotate.v066.table-all-alleles.label"
+            }
+          ],
+          "tooltip": "controls.annotate.v066.table-all-alleles.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "vcf_table_no_sqlite",
+          "label": "controls.annotate.v066.table-no-sqlite.label",
+          "kind": "checkboxGroup",
+          "options": [
+            {
+              "id": "--no-sqlite",
+              "title": "controls.annotate.v066.table-no-sqlite.label"
+            }
+          ],
+          "tooltip": "controls.annotate.v066.table-no-sqlite.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "vcf_table_format",
+          "label": "controls.cli.vcf_table_format.label",
+          "kind": "dropdown",
+          "options": [
+            {
+              "id": "",
+              "title": "options.cli.default.title"
+            },
+            {
+              "id": "tsv",
+              "title": "options.cli.value.tsv.title"
+            },
+            {
+              "id": "parquet",
+              "title": "options.cli.value.parquet.title"
+            }
+          ],
+          "tooltip": "controls.cli.vcf_table_format.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "vcf_table_pharmcat",
+          "label": "controls.cli.vcf_table_pharmcat.label",
+          "kind": "path",
+          "pathType": "file",
+          "tooltip": "controls.cli.vcf_table_pharmcat.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "repair_vcf_output",
+          "label": "controls.cli.repair_vcf_output.label",
+          "kind": "text",
+          "tooltip": "controls.cli.repair_vcf_output.tooltip",
+          "advancedOnly": true
+        }
+      ]
+    },
+    {
+      "id": "consensus",
+      "title": "sections.cli.consensus.title",
+      "subtitle": "sections.cli.consensus.subtitle",
+      "iconName": "fasta",
+      "textIcon": "🧬",
+      "advancedOnly": true,
+      "controls": [
+        {
+          "id": "fasta_region",
+          "label": "controls.cli.fasta_region.label",
+          "kind": "text",
+          "tooltip": "controls.cli.fasta_region.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "fasta_sample",
+          "label": "controls.cli.fasta_sample.label",
+          "kind": "text",
+          "tooltip": "controls.cli.fasta_sample.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "fasta_haplotype",
+          "label": "controls.cli.fasta_haplotype.label",
+          "kind": "dropdown",
+          "options": [
+            {
+              "id": "",
+              "title": "options.cli.default.title"
+            },
+            {
+              "id": "iupac",
+              "title": "options.cli.value.iupac.title"
+            },
+            {
+              "id": "alt",
+              "title": "options.cli.value.alt.title"
+            },
+            {
+              "id": "1",
+              "title": "options.cli.value.1.title"
+            },
+            {
+              "id": "2",
+              "title": "options.cli.value.2.title"
+            }
+          ],
+          "tooltip": "controls.cli.fasta_haplotype.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "fasta_uncalled",
+          "label": "controls.cli.fasta_uncalled.label",
+          "kind": "dropdown",
+          "options": [
+            {
+              "id": "",
+              "title": "options.cli.default.title"
+            },
+            {
+              "id": "auto",
+              "title": "options.cli.value.auto.title"
+            },
+            {
+              "id": "n",
+              "title": "options.cli.value.n.title"
+            },
+            {
+              "id": "ref",
+              "title": "options.cli.value.ref.title"
+            }
+          ],
+          "tooltip": "controls.cli.fasta_uncalled.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "fasta_include_filtered",
+          "label": "controls.cli.fasta_include_filtered.label",
+          "kind": "checkboxGroup",
+          "options": [
+            {
+              "id": "--include-filtered",
+              "title": "controls.cli.fasta_include_filtered.label"
+            }
+          ],
+          "tooltip": "controls.cli.fasta_include_filtered.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "fasta_mask",
+          "label": "controls.cli.fasta_mask.label",
+          "kind": "path",
+          "pathType": "file",
+          "tooltip": "controls.cli.fasta_mask.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "fasta_chain",
+          "label": "controls.cli.fasta_chain.label",
+          "kind": "checkboxGroup",
+          "options": [
+            {
+              "id": "--chain",
+              "title": "controls.cli.fasta_chain.label"
+            }
+          ],
+          "tooltip": "controls.cli.fasta_chain.tooltip",
+          "advancedOnly": true
+        }
+      ],
+      "actions": [
+        {
+          "id": "vcf-to-fasta",
+          "title": "actions.cli.vcf-to-fasta.title",
+          "tooltip": "actions.cli.vcf-to-fasta.tooltip",
+          "advancedOnly": true,
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "vcf",
+              "to-fasta",
+              "--vcf-input",
+              "{{vcf_path}}"
+            ],
+            "optionalArguments": [
+              [
+                "--ref",
+                "{{ref_path}}"
+              ],
+              [
+                "--region",
+                "{{fasta_region}}"
+              ],
+              [
+                "--sample",
+                "{{fasta_sample}}"
+              ],
+              [
+                "--haplotype",
+                "{{fasta_haplotype}}"
+              ],
+              [
+                "--uncalled",
+                "{{fasta_uncalled}}"
+              ],
+              [
+                "{{fasta_include_filtered}}"
+              ],
+              [
+                "--mask",
+                "{{fasta_mask}}"
+              ],
+              [
+                "{{fasta_chain}}"
+              ],
+              [
+                "--outdir",
+                "{{out_dir}}"
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "phasing",
+      "title": "sections.cli.phasing.title",
+      "subtitle": "sections.cli.phasing.subtitle",
+      "iconName": "phasing",
+      "textIcon": "🧬",
+      "advancedOnly": true,
+      "controls": [
+        {
+          "id": "bam_path",
+          "label": "controls.info-bam.inputs.bam_path.label",
+          "kind": "path",
+          "defaultDirectory": "{{mygenomes_library}}",
+          "tooltip": "controls.info-bam.inputs.bam_path.tooltip"
+        },
+        {
+          "id": "phase_region",
+          "label": "controls.cli.phase_region.label",
+          "kind": "text",
+          "tooltip": "controls.cli.phase_region.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "phase_phaser",
+          "label": "controls.cli.phase_phaser.label",
+          "kind": "dropdown",
+          "options": [
+            {
+              "id": "",
+              "title": "options.cli.default.title"
+            },
+            {
+              "id": "whatshap",
+              "title": "options.cli.value.whatshap.title"
+            },
+            {
+              "id": "longphase",
+              "title": "options.cli.value.longphase.title"
+            }
+          ],
+          "tooltip": "controls.cli.phase_phaser.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "phase_haplotag",
+          "label": "controls.cli.phase_haplotag.label",
+          "kind": "checkboxGroup",
+          "options": [
+            {
+              "id": "--haplotag",
+              "title": "controls.cli.phase_haplotag.label"
+            }
+          ],
+          "tooltip": "controls.cli.phase_haplotag.tooltip",
+          "advancedOnly": true
+        }
+      ],
+      "actions": [
+        {
+          "id": "vcf-phase",
+          "title": "actions.cli.vcf-phase.title",
+          "tooltip": "actions.cli.vcf-phase.tooltip",
+          "advancedOnly": true,
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "vcf",
+              "phase",
+              "--input",
+              "{{bam_path}}",
+              "--vcf-input",
+              "{{vcf_path}}"
+            ],
+            "optionalArguments": [
+              [
+                "--region",
+                "{{phase_region}}"
+              ],
+              [
+                "--phaser",
+                "{{phase_phaser}}"
+              ],
+              [
+                "{{phase_haplotag}}"
+              ],
+              [
+                "--qc-min-depth",
+                "{{qc_min_depth}}"
+              ]
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

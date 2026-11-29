@@ -2,8 +2,10 @@
   "id": "workflows",
   "title": "pages.workflows.title",
   "summary": "pages.workflows.summary",
-  "sidebarGroup": "sidebar.groups.analyze",
+  "sidebarGroup": "sidebar.groups.explore",
   "advancedOnly": true,
+  "iconName": "workflow",
+  "textIcon": "🧭",
   "sections": [
     {
       "id": "comprehensive",
@@ -628,7 +630,5 @@
         }
       ]
     }
-  ],
-  "iconName": "workflow",
-  "textIcon": "🧭"
+  ]
 }

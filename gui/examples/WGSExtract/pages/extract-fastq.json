@@ -1,0 +1,537 @@
+{
+  "id": "extract-fastq",
+  "title": "pages.extract-fastq.title",
+  "summary": "pages.extract-fastq.summary",
+  "headerTitle": "pages.extract-fastq.header",
+  "sidebarGroup": "sidebar.groups.extract",
+  "iconName": "fastq",
+  "textIcon": "📄",
+  "sections": [
+    {
+      "id": "fastq-inputs",
+      "collapsible": false,
+      "title": "sections.fastq.inputs.title",
+      "iconName": "sequence-reads",
+      "textIcon": "〰️",
+      "controls": [
+        {
+          "id": "fastq_r1",
+          "label": "controls.fastq.fastq-inputs.fastq_r1.label",
+          "kind": "path",
+          "defaultDirectory": "{{mygenomes_library}}",
+          "tooltip": "controls.fastq.fastq-inputs.fastq_r1.tooltip"
+        },
+        {
+          "id": "fastq_r2",
+          "label": "controls.fastq.fastq-inputs.fastq_r2.label",
+          "kind": "path",
+          "defaultDirectory": "{{mygenomes_library}}",
+          "tooltip": "controls.fastq.fastq-inputs.fastq_r2.tooltip"
+        },
+        {
+          "id": "out_dir",
+          "label": "controls.fastq.fastq-inputs.out_dir.label",
+          "kind": "path",
+          "tooltip": "controls.fastq.fastq-inputs.out_dir.tooltip",
+          "advancedOnly": true
+        }
+      ]
+    },
+    {
+      "id": "fastq-align",
+      "title": "sections.fastq.fastq-align.title",
+      "iconName": "sequence-reads",
+      "textIcon": "〰️",
+      "controls": [
+        {
+          "id": "ref_fasta",
+          "label": "controls.fastq.fastq-inputs.ref_fasta.label",
+          "kind": "dropdown",
+          "tooltip": "controls.fastq.fastq-inputs.ref_fasta.tooltip",
+          "dataSource": {
+            "path": "scripts/run-wgsextract.sh",
+            "arguments": [
+              "--json",
+              "ref",
+              "library",
+              "--list"
+            ],
+            "optionalArguments": [
+              [
+                "--ref",
+                "{{ref_path}}"
+              ]
+            ],
+            "transform": {
+              "module": "transforms/reference-genomes.mjs",
+              "export": "options"
+            }
+          },
+          "emptyText": "controls.reference-genome.emptyText"
+        },
+        {
+          "id": "fastq_output_format",
+          "label": "controls.fastq.fastq-inputs.fastq_output_format.label",
+          "kind": "dropdown",
+          "value": "BAM",
+          "tooltip": "controls.fastq.fastq-inputs.fastq_output_format.tooltip",
+          "options": [
+            {
+              "id": "BAM",
+              "title": "options.fastq.fastq-inputs.fastq_output_format.BAM.title",
+              "selected": true
+            },
+            {
+              "id": "CRAM",
+              "title": "options.fastq.fastq-inputs.fastq_output_format.CRAM.title"
+            }
+          ]
+        },
+        {
+          "id": "align_platform",
+          "label": "controls.cli.align_platform.label",
+          "kind": "dropdown",
+          "options": [
+            {
+              "id": "",
+              "title": "options.cli.default.title"
+            },
+            {
+              "id": "illumina",
+              "title": "options.cli.value.illumina.title"
+            },
+            {
+              "id": "dnbseq",
+              "title": "options.cli.value.dnbseq.title"
+            },
+            {
+              "id": "ultima",
+              "title": "options.cli.value.ultima.title"
+            },
+            {
+              "id": "pacbio",
+              "title": "options.cli.value.pacbio.title"
+            },
+            {
+              "id": "hifi",
+              "title": "options.cli.value.hifi.title"
+            },
+            {
+              "id": "clr",
+              "title": "options.cli.value.clr.title"
+            },
+            {
+              "id": "ont",
+              "title": "options.cli.value.ont.title"
+            },
+            {
+              "id": "nanopore",
+              "title": "options.cli.value.nanopore.title"
+            }
+          ],
+          "tooltip": "controls.cli.align_platform.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "align_aligner",
+          "label": "controls.cli.align_aligner.label",
+          "kind": "dropdown",
+          "options": [
+            {
+              "id": "",
+              "title": "options.cli.default.title"
+            },
+            {
+              "id": "auto",
+              "title": "options.cli.value.auto.title"
+            },
+            {
+              "id": "bwa",
+              "title": "options.cli.value.bwa.title"
+            },
+            {
+              "id": "bwa-mem2",
+              "title": "options.cli.value.bwa-mem2.title"
+            },
+            {
+              "id": "minimap2",
+              "title": "options.cli.value.minimap2.title"
+            },
+            {
+              "id": "pbmm2",
+              "title": "options.cli.value.pbmm2.title"
+            }
+          ],
+          "tooltip": "controls.cli.align_aligner.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "align_preset",
+          "label": "controls.cli.align_preset.label",
+          "kind": "dropdown",
+          "options": [
+            {
+              "id": "",
+              "title": "options.cli.default.title"
+            },
+            {
+              "id": "sr",
+              "title": "options.cli.value.sr.title"
+            },
+            {
+              "id": "map-pb",
+              "title": "options.cli.value.map-pb.title"
+            },
+            {
+              "id": "map-hifi",
+              "title": "options.cli.value.map-hifi.title"
+            },
+            {
+              "id": "map-ont",
+              "title": "options.cli.value.map-ont.title"
+            },
+            {
+              "id": "ccs",
+              "title": "options.cli.value.ccs.title"
+            },
+            {
+              "id": "subread",
+              "title": "options.cli.value.subread.title"
+            }
+          ],
+          "tooltip": "controls.cli.align_preset.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "align_sample",
+          "label": "controls.cli.align_sample.label",
+          "kind": "text",
+          "tooltip": "controls.cli.align_sample.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "align_input_ref",
+          "label": "controls.cli.align_input_ref.label",
+          "kind": "path",
+          "pathType": "file",
+          "tooltip": "controls.cli.align_input_ref.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "align_gpu",
+          "label": "controls.cli.align_gpu.label",
+          "kind": "checkboxGroup",
+          "options": [
+            {
+              "id": "--gpu",
+              "title": "controls.cli.align_gpu.label"
+            }
+          ],
+          "tooltip": "controls.cli.align_gpu.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "align_native_aligners",
+          "label": "controls.cli.align_native_aligners.label",
+          "kind": "dropdown",
+          "options": [
+            {
+              "id": "",
+              "title": "options.cli.default.title"
+            },
+            {
+              "id": "auto",
+              "title": "options.cli.value.auto.title"
+            },
+            {
+              "id": "off",
+              "title": "options.cli.value.off.title"
+            }
+          ],
+          "tooltip": "controls.cli.align_native_aligners.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "align_no_gpu_check",
+          "label": "controls.cli.align_no_gpu_check.label",
+          "kind": "checkboxGroup",
+          "options": [
+            {
+              "id": "--no-gpu-memory-check",
+              "title": "controls.cli.align_no_gpu_check.label"
+            }
+          ],
+          "tooltip": "controls.cli.align_no_gpu_check.tooltip",
+          "advancedOnly": true
+        }
+      ],
+      "actions": [
+        {
+          "id": "align",
+          "title": "actions.fastq.fastq-inputs.align.title",
+          "tooltip": "actions.fastq.fastq-inputs.align.tooltip",
+          "estimatedDurationMinutes": 540,
+          "precheck": {
+            "diskSpaceGB": "{{fastq_r1.fileSizeGB}} * 8",
+            "diskSpacePath": "{{out_dir}}"
+          },
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "align",
+              "--r1",
+              "{{fastq_r1}}",
+              "--ref",
+              "{{ref_fasta}}",
+              "--format",
+              "{{fastq_output_format}}"
+            ],
+            "optionalArguments": [
+              [
+                "--outdir",
+                "{{out_dir}}"
+              ],
+              [
+                "--r2",
+                "{{fastq_r2}}"
+              ],
+              [
+                "--platform",
+                "{{align_platform}}"
+              ],
+              [
+                "--aligner",
+                "{{align_aligner}}"
+              ],
+              [
+                "--preset",
+                "{{align_preset}}"
+              ],
+              [
+                "--sample",
+                "{{align_sample}}"
+              ],
+              [
+                "--input-ref",
+                "{{align_input_ref}}"
+              ],
+              [
+                "{{align_gpu}}"
+              ],
+              [
+                "--native-aligners",
+                "{{align_native_aligners}}"
+              ],
+              [
+                "{{align_no_gpu_check}}"
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "fastq-tools",
+      "title": "sections.cli.fastq-tools.title",
+      "iconName": "convert",
+      "textIcon": "📦",
+      "advancedOnly": true,
+      "controls": [
+        {
+          "id": "ubam_sample",
+          "label": "controls.cli.ubam_sample.label",
+          "kind": "text",
+          "tooltip": "controls.cli.ubam_sample.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "ubam_library",
+          "label": "controls.cli.ubam_library.label",
+          "kind": "text",
+          "tooltip": "controls.cli.ubam_library.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "ubam_platform",
+          "label": "controls.cli.ubam_platform.label",
+          "kind": "dropdown",
+          "options": [
+            {
+              "id": "",
+              "title": "options.cli.default.title"
+            },
+            {
+              "id": "ILLUMINA",
+              "title": "options.cli.value.ILLUMINA.title"
+            },
+            {
+              "id": "DNBSEQ",
+              "title": "options.cli.value.DNBSEQ.title"
+            },
+            {
+              "id": "ELEMENT",
+              "title": "options.cli.value.ELEMENT.title"
+            },
+            {
+              "id": "ULTIMA",
+              "title": "options.cli.value.ULTIMA.title"
+            },
+            {
+              "id": "PACBIO",
+              "title": "options.cli.value.PACBIO.title"
+            },
+            {
+              "id": "ONT",
+              "title": "options.cli.value.ONT.title"
+            },
+            {
+              "id": "IONTORRENT",
+              "title": "options.cli.value.IONTORRENT.title"
+            },
+            {
+              "id": "LS454",
+              "title": "options.cli.value.LS454.title"
+            },
+            {
+              "id": "SOLID",
+              "title": "options.cli.value.SOLID.title"
+            },
+            {
+              "id": "CAPILLARY",
+              "title": "options.cli.value.CAPILLARY.title"
+            }
+          ],
+          "tooltip": "controls.cli.ubam_platform.tooltip",
+          "advancedOnly": true
+        }
+      ],
+      "actions": [
+        {
+          "id": "fastq-to-ubam",
+          "title": "actions.cli.fastq-to-ubam.title",
+          "tooltip": "actions.cli.fastq-to-ubam.tooltip",
+          "advancedOnly": true,
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "bam",
+              "to-ubam",
+              "--r1",
+              "{{fastq_r1}}"
+            ],
+            "optionalArguments": [
+              [
+                "--r2",
+                "{{fastq_r2}}"
+              ],
+              [
+                "--sample",
+                "{{ubam_sample}}"
+              ],
+              [
+                "--library",
+                "{{ubam_library}}"
+              ],
+              [
+                "--platform",
+                "{{ubam_platform}}"
+              ],
+              [
+                "--outdir",
+                "{{out_dir}}"
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "pet-inputs",
+      "title": "sections.pet-analysis.pet-inputs.title",
+      "iconName": "paired-end",
+      "textIcon": "🐾",
+      "controls": [
+        {
+          "id": "pet_species",
+          "label": "controls.pet-analysis.pet-inputs.pet_species.label",
+          "kind": "dropdown",
+          "tooltip": "controls.pet-analysis.pet-inputs.pet_species.tooltip",
+          "value": "dog",
+          "options": [
+            {
+              "id": "dog",
+              "title": "options.pet-analysis.pet-inputs.pet_species.dog.title"
+            },
+            {
+              "id": "cat",
+              "title": "options.pet-analysis.pet-inputs.pet_species.cat.title"
+            }
+          ]
+        },
+        {
+          "id": "pet_fastq_r1",
+          "label": "controls.pet-analysis.pet-inputs.pet_fastq_r1.label",
+          "kind": "path",
+          "defaultDirectory": "{{mygenomes_library}}",
+          "tooltip": "controls.pet-analysis.pet-inputs.pet_fastq_r1.tooltip"
+        },
+        {
+          "id": "pet_fastq_r2",
+          "label": "controls.pet-analysis.pet-inputs.pet_fastq_r2.label",
+          "kind": "path",
+          "defaultDirectory": "{{mygenomes_library}}",
+          "tooltip": "controls.pet-analysis.pet-inputs.pet_fastq_r2.tooltip"
+        },
+        {
+          "id": "pet_output_format",
+          "label": "controls.pet-analysis.pet-inputs.pet_output_format.label",
+          "kind": "dropdown",
+          "tooltip": "controls.pet-analysis.pet-inputs.pet_output_format.tooltip",
+          "value": "BAM",
+          "options": [
+            {
+              "id": "BAM",
+              "title": "options.pet-analysis.pet-inputs.pet_output_format.BAM.title"
+            },
+            {
+              "id": "CRAM",
+              "title": "options.pet-analysis.pet-inputs.pet_output_format.CRAM.title"
+            }
+          ]
+        }
+      ],
+      "actions": [
+        {
+          "id": "pet-align",
+          "title": "actions.pet-analysis.pet-inputs.pet-align.title",
+          "tooltip": "actions.pet-analysis.pet-inputs.pet-align.tooltip",
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "pet-align",
+              "--species",
+              "{{pet_species}}",
+              "--r1",
+              "{{pet_fastq_r1}}",
+              "--ref",
+              "{{ref_path}}",
+              "--format",
+              "{{pet_output_format}}"
+            ],
+            "optionalArguments": [
+              [
+                "--outdir",
+                "{{out_dir}}"
+              ],
+              [
+                "--r2",
+                "{{pet_fastq_r2}}"
+              ]
+            ]
+          }
+        }
+      ],
+      "advancedOnly": true
+    }
+  ]
+}

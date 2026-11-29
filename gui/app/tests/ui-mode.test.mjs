@@ -168,15 +168,20 @@ test("every WGS Extract action shown in Basic can get its required inputs in Bas
 test("WGS Extract starts Basic with the common pages and keeps the expert ones for Advanced", () => {
   const manifest = wgsExtractManifest();
   const basicPages = visiblePages(manifest, "basic").map((page) => page.id);
-  assert.ok(!basicPages.includes("annotate"));
-  for (const id of ["datasets", "fastq", "info-bam", "vcf", "extract", "microarray", "ancestry", "library", "reference-genomes", "settings"]) {
+  for (const id of ["workflows", "gene-bed"]) assert.ok(!basicPages.includes(id), id);
+  // Owner's reorganization: Analyze and Extract pages for FASTQ, BAM/CRAM, VCF and RAW all show in Basic. Extract: RAW has
+  // no Basic cards yet but stays listed ("showWhenEmpty") because more are coming.
+  for (const id of ["datasets", "fastq", "info-bam", "vcf", "raw", "extract-fastq", "extract", "extract-vcf", "extract-raw", "library", "reference-genomes", "settings"]) {
     assert.ok(basicPages.includes(id), id);
   }
+  assert.deepEqual(visibleSections(manifest.pages.find((page) => page.id === "extract-raw"), "basic"), []);
   assert.equal(visiblePages(manifest, "advanced").length, manifest.pages.length);
 });
 
 test("the CLI features added for Advanced mode stay out of Basic", () => {
   const manifest = wgsExtractManifest();
+  // Analyze: RAW's chip identification was promoted to Basic by the owner's reorganization.
+  const promoted = new Set(["raw/chip_file", "raw/info-chip", "raw/info-chip-list"]);
   const leaks = [];
   for (const page of visiblePages(manifest, "basic")) {
     for (const section of visibleSections(page, "basic")) {
@@ -188,7 +193,7 @@ test("the CLI features added for Advanced mode stay out of Basic", () => {
       }
     }
   }
-  assert.deepEqual(leaks, []);
+  assert.deepEqual(leaks.filter((leak) => !promoted.has(leak)), []);
   const workflows = manifest.pages.find((page) => page.id === "workflows");
   assert.equal(workflows.advancedOnly, true);
   assert.ok(visiblePages(manifest, "advanced").some((page) => page.id === "workflows"));

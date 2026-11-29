@@ -2,7 +2,10 @@
   "id": "vcf",
   "title": "pages.vcf.title",
   "summary": "pages.vcf.summary",
-  "sidebarGroup": "sidebar.groups.convert",
+  "headerTitle": "pages.vcf.header",
+  "sidebarGroup": "sidebar.groups.analyze",
+  "iconName": "vcf",
+  "textIcon": "🩺",
   "sections": [
     {
       "id": "vcf-inputs",
@@ -100,9 +103,7 @@
         {
           "id": "vcf-variantqc",
           "row": 2,
-          "openOutput": [
-            "variantqc_report"
-          ],
+          "openOutput": ["variantqc_report"],
           "title": "actions.vcf.info-commands.vcf-variantqc.title",
           "tooltip": "actions.vcf.info-commands.vcf-variantqc.tooltip",
           "command": {
@@ -225,39 +226,6 @@
           "advancedOnly": true
         },
         {
-          "id": "vcf_table_sample",
-          "label": "controls.annotate.v066.table-sample.label",
-          "kind": "text",
-          "tooltip": "controls.annotate.v066.table-sample.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "vcf_table_all_alleles",
-          "label": "controls.annotate.v066.table-all-alleles.label",
-          "kind": "checkboxGroup",
-          "options": [
-            {
-              "id": "--all-alleles",
-              "title": "controls.annotate.v066.table-all-alleles.label"
-            }
-          ],
-          "tooltip": "controls.annotate.v066.table-all-alleles.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "vcf_table_no_sqlite",
-          "label": "controls.annotate.v066.table-no-sqlite.label",
-          "kind": "checkboxGroup",
-          "options": [
-            {
-              "id": "--no-sqlite",
-              "title": "controls.annotate.v066.table-no-sqlite.label"
-            }
-          ],
-          "tooltip": "controls.annotate.v066.table-no-sqlite.tooltip",
-          "advancedOnly": true
-        },
-        {
           "id": "vcf_annotate_cols",
           "label": "controls.cli.vcf_annotate_cols.label",
           "kind": "text",
@@ -269,42 +237,6 @@
           "label": "controls.cli.alphamissense_min_score.label",
           "kind": "text",
           "tooltip": "controls.cli.alphamissense_min_score.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "vcf_table_format",
-          "label": "controls.cli.vcf_table_format.label",
-          "kind": "dropdown",
-          "options": [
-            {
-              "id": "",
-              "title": "options.cli.default.title"
-            },
-            {
-              "id": "tsv",
-              "title": "options.cli.value.tsv.title"
-            },
-            {
-              "id": "parquet",
-              "title": "options.cli.value.parquet.title"
-            }
-          ],
-          "tooltip": "controls.cli.vcf_table_format.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "vcf_table_pharmcat",
-          "label": "controls.cli.vcf_table_pharmcat.label",
-          "kind": "path",
-          "pathType": "file",
-          "tooltip": "controls.cli.vcf_table_pharmcat.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "repair_vcf_output",
-          "label": "controls.cli.repair_vcf_output.label",
-          "kind": "text",
-          "tooltip": "controls.cli.repair_vcf_output.tooltip",
           "advancedOnly": true
         }
       ],
@@ -539,73 +471,6 @@
             ]
           },
           "advancedOnly": true
-        },
-        {
-          "id": "vcf-repair-ftdna",
-          "title": "actions.vcf.variant-calling.vcf-repair-ftdna.title",
-          "tooltip": "actions.vcf.variant-calling.vcf-repair-ftdna.tooltip",
-          "command": {
-            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-            "arguments": [
-              "repair",
-              "ftdna-vcf",
-              "--input",
-              "{{vcf_path}}"
-            ],
-            "optionalArguments": [
-              [
-                "--outdir",
-                "{{out_dir}}"
-              ],
-              [
-                "--output",
-                "{{repair_vcf_output}}"
-              ]
-            ]
-          },
-          "advancedOnly": true
-        },
-        {
-          "id": "vcf-table",
-          "title": "actions.annotate.v066.vcf-table.title",
-          "tooltip": "actions.annotate.v066.vcf-table.tooltip",
-          "command": {
-            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-            "arguments": [
-              "vcf",
-              "table",
-              "--vcf-input",
-              "{{vcf_path}}"
-            ],
-            "optionalArguments": [
-              [
-                "--sample",
-                "{{vcf_table_sample}}"
-              ],
-              [
-                "{{vcf_table_all_alleles}}"
-              ],
-              [
-                "{{vcf_table_no_sqlite}}"
-              ],
-              [
-                "--region",
-                "{{vcf_region}}"
-              ],
-              [
-                "--outdir",
-                "{{out_dir}}"
-              ],
-              [
-                "--format",
-                "{{vcf_table_format}}"
-              ],
-              [
-                "--pharmcat-json",
-                "{{vcf_table_pharmcat}}"
-              ]
-            ]
-          }
         }
       ]
     },
@@ -1182,30 +1047,35 @@
       ]
     },
     {
-      "id": "consensus",
-      "title": "sections.cli.consensus.title",
-      "subtitle": "sections.cli.consensus.subtitle",
-      "iconName": "fasta",
-      "textIcon": "🧬",
-      "advancedOnly": true,
+      "id": "trio-analysis",
+      "title": "sections.vcf.trio-analysis.title",
+      "iconName": "trio",
+      "textIcon": "👪",
       "controls": [
         {
-          "id": "fasta_region",
-          "label": "controls.cli.fasta_region.label",
-          "kind": "text",
-          "tooltip": "controls.cli.fasta_region.tooltip",
-          "advancedOnly": true
+          "id": "vcf_child",
+          "label": "controls.vcf.trio-analysis.vcf_child.label",
+          "kind": "path",
+          "defaultDirectory": "{{mygenomes_library}}",
+          "tooltip": "controls.vcf.trio-analysis.vcf_child.tooltip"
         },
         {
-          "id": "fasta_sample",
-          "label": "controls.cli.fasta_sample.label",
-          "kind": "text",
-          "tooltip": "controls.cli.fasta_sample.tooltip",
-          "advancedOnly": true
+          "id": "vcf_mother",
+          "label": "controls.vcf.trio-analysis.vcf_mother.label",
+          "kind": "path",
+          "defaultDirectory": "{{mygenomes_library}}",
+          "tooltip": "controls.vcf.trio-analysis.vcf_mother.tooltip"
         },
         {
-          "id": "fasta_haplotype",
-          "label": "controls.cli.fasta_haplotype.label",
+          "id": "vcf_father",
+          "label": "controls.vcf.trio-analysis.vcf_father.label",
+          "kind": "path",
+          "defaultDirectory": "{{mygenomes_library}}",
+          "tooltip": "controls.vcf.trio-analysis.vcf_father.tooltip"
+        },
+        {
+          "id": "trio_mode",
+          "label": "controls.cli.trio_mode.label",
           "kind": "dropdown",
           "options": [
             {
@@ -1213,28 +1083,225 @@
               "title": "options.cli.default.title"
             },
             {
-              "id": "iupac",
-              "title": "options.cli.value.iupac.title"
+              "id": "denovo",
+              "title": "options.cli.value.denovo.title"
             },
             {
-              "id": "alt",
-              "title": "options.cli.value.alt.title"
+              "id": "recessive",
+              "title": "options.cli.value.recessive.title"
             },
             {
-              "id": "1",
-              "title": "options.cli.value.1.title"
+              "id": "comphet",
+              "title": "options.cli.value.comphet.title"
             },
             {
-              "id": "2",
-              "title": "options.cli.value.2.title"
+              "id": "all",
+              "title": "options.cli.value.all.title"
             }
           ],
-          "tooltip": "controls.cli.fasta_haplotype.tooltip",
+          "tooltip": "controls.cli.trio_mode.tooltip",
           "advancedOnly": true
         },
         {
-          "id": "fasta_uncalled",
-          "label": "controls.cli.fasta_uncalled.label",
+          "id": "trio_proband_sex",
+          "label": "controls.cli.trio_proband_sex.label",
+          "kind": "dropdown",
+          "options": [
+            {
+              "id": "",
+              "title": "options.cli.default.title"
+            },
+            {
+              "id": "male",
+              "title": "options.cli.value.male.title"
+            },
+            {
+              "id": "female",
+              "title": "options.cli.value.female.title"
+            }
+          ],
+          "tooltip": "controls.cli.trio_proband_sex.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "trio_min_depth",
+          "label": "controls.cli.trio_min_depth.label",
+          "kind": "text",
+          "tooltip": "controls.cli.trio_min_depth.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "trio_vcf_input",
+          "label": "controls.cli.trio_vcf_input.label",
+          "kind": "path",
+          "pathType": "file",
+          "tooltip": "controls.cli.trio_vcf_input.tooltip",
+          "advancedOnly": true
+        }
+      ],
+      "actions": [
+        {
+          "id": "vcf-trio",
+          "resultCard": true,
+          "title": "actions.vcf.trio-analysis.vcf-trio.title",
+          "tooltip": "actions.vcf.trio-analysis.vcf-trio.tooltip",
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "vcf",
+              "trio",
+              "--proband",
+              "{{vcf_child}}",
+              "--mother",
+              "{{vcf_mother}}",
+              "--father",
+              "{{vcf_father}}"
+            ],
+            "optionalArguments": [
+              [
+                "--outdir",
+                "{{out_dir}}"
+              ],
+              [
+                "--region",
+                "{{vcf_region}}"
+              ],
+              [
+                "--mode",
+                "{{trio_mode}}"
+              ],
+              [
+                "--proband-sex",
+                "{{trio_proband_sex}}"
+              ],
+              [
+                "--min-depth",
+                "{{trio_min_depth}}"
+              ]
+            ]
+          }
+        },
+        {
+          "id": "vcf-trio-joint",
+          "resultCard": true,
+          "title": "actions.cli.vcf-trio-joint.title",
+          "tooltip": "actions.cli.vcf-trio-joint.tooltip",
+          "advancedOnly": true,
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "vcf",
+              "trio",
+              "--vcf-input",
+              "{{trio_vcf_input}}"
+            ],
+            "optionalArguments": [
+              [
+                "--mode",
+                "{{trio_mode}}"
+              ],
+              [
+                "--proband-sex",
+                "{{trio_proband_sex}}"
+              ],
+              [
+                "--min-depth",
+                "{{trio_min_depth}}"
+              ],
+              [
+                "--outdir",
+                "{{out_dir}}"
+              ]
+            ]
+          }
+        }
+      ],
+      "advancedOnly": true
+    },
+    {
+      "id": "vep-analysis",
+      "title": "sections.vcf.vep-analysis.title",
+      "iconName": "annotation",
+      "textIcon": "✅",
+      "controls": [
+        {
+          "id": "vep_input_vcf",
+          "label": "controls.vcf.vep-analysis.vep_input_vcf.label",
+          "kind": "path",
+          "defaultDirectory": "{{mygenomes_library}}",
+          "tooltip": "controls.vcf.vep-analysis.vep_input_vcf.tooltip"
+        },
+        {
+          "id": "vcf_vep_args",
+          "label": "controls.vcf.vep-analysis.vcf_vep_args.label",
+          "kind": "text",
+          "tooltip": "controls.vcf.vep-analysis.vcf_vep_args.tooltip"
+        },
+        {
+          "id": "vep_assembly",
+          "label": "controls.cli.vep_assembly.label",
+          "kind": "dropdown",
+          "options": [
+            {
+              "id": "",
+              "title": "options.cli.default.title"
+            },
+            {
+              "id": "GRCh37",
+              "title": "options.cli.value.GRCh37.title"
+            },
+            {
+              "id": "GRCh38",
+              "title": "options.cli.value.GRCh38.title"
+            }
+          ],
+          "tooltip": "controls.cli.vep_assembly.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "vep_preset",
+          "label": "controls.cli.vep_preset.label",
+          "kind": "dropdown",
+          "options": [
+            {
+              "id": "",
+              "title": "options.cli.default.title"
+            },
+            {
+              "id": "everything",
+              "title": "options.cli.value.everything.title"
+            },
+            {
+              "id": "fast",
+              "title": "options.cli.value.fast.title"
+            }
+          ],
+          "tooltip": "controls.cli.vep_preset.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "vep_engine",
+          "label": "controls.cli.vep_engine.label",
+          "kind": "dropdown",
+          "options": [
+            {
+              "id": "",
+              "title": "options.cli.default.title"
+            },
+            {
+              "id": "vep-rs",
+              "title": "options.cli.value.vep-rs.title"
+            },
+            {
+              "id": "ensembl",
+              "title": "options.cli.value.ensembl.title"
+            }
+          ],
+          "tooltip": "controls.cli.vep_engine.tooltip"
+        },
+        {
+          "id": "vep_vcf_type",
+          "label": "controls.cli.vep_vcf_type.label",
           "kind": "dropdown",
           "options": [
             {
@@ -1246,65 +1313,101 @@
               "title": "options.cli.value.auto.title"
             },
             {
-              "id": "n",
-              "title": "options.cli.value.n.title"
+              "id": "snp-indel",
+              "title": "options.cli.value.snp-indel.title"
             },
             {
-              "id": "ref",
-              "title": "options.cli.value.ref.title"
+              "id": "sv",
+              "title": "options.cli.value.sv.title"
+            },
+            {
+              "id": "cnv",
+              "title": "options.cli.value.cnv.title"
             }
           ],
-          "tooltip": "controls.cli.fasta_uncalled.tooltip",
+          "tooltip": "controls.cli.vep_vcf_type.tooltip",
           "advancedOnly": true
         },
         {
-          "id": "fasta_include_filtered",
-          "label": "controls.cli.fasta_include_filtered.label",
+          "id": "vep_cache_version",
+          "label": "controls.cli.vep_cache_version.label",
+          "kind": "text",
+          "tooltip": "controls.cli.vep_cache_version.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "vep_add_chr",
+          "label": "controls.cli.vep_add_chr.label",
           "kind": "checkboxGroup",
           "options": [
             {
-              "id": "--include-filtered",
-              "title": "controls.cli.fasta_include_filtered.label"
+              "id": "--add-chr",
+              "title": "controls.cli.vep_add_chr.label"
             }
           ],
-          "tooltip": "controls.cli.fasta_include_filtered.tooltip",
+          "tooltip": "controls.cli.vep_add_chr.tooltip",
           "advancedOnly": true
         },
         {
-          "id": "fasta_mask",
-          "label": "controls.cli.fasta_mask.label",
+          "id": "vep_region",
+          "label": "controls.cli.vep_region.label",
+          "kind": "text",
+          "tooltip": "controls.cli.vep_region.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "vep_format",
+          "label": "controls.cli.vep_format.label",
+          "kind": "dropdown",
+          "options": [
+            {
+              "id": "",
+              "title": "options.cli.default.title"
+            },
+            {
+              "id": "vcf",
+              "title": "options.cli.value.vcf.title"
+            },
+            {
+              "id": "tab",
+              "title": "options.cli.value.tab.title"
+            },
+            {
+              "id": "json",
+              "title": "options.cli.value.json.title"
+            }
+          ],
+          "tooltip": "controls.cli.vep_format.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "vep_ploidy",
+          "label": "controls.cli.vep_ploidy.label",
+          "kind": "text",
+          "tooltip": "controls.cli.vep_ploidy.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "vep_ploidy_file",
+          "label": "controls.cli.vep_ploidy_file.label",
           "kind": "path",
           "pathType": "file",
-          "tooltip": "controls.cli.fasta_mask.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "fasta_chain",
-          "label": "controls.cli.fasta_chain.label",
-          "kind": "checkboxGroup",
-          "options": [
-            {
-              "id": "--chain",
-              "title": "controls.cli.fasta_chain.label"
-            }
-          ],
-          "tooltip": "controls.cli.fasta_chain.tooltip",
+          "tooltip": "controls.cli.vep_ploidy_file.tooltip",
           "advancedOnly": true
         }
       ],
       "actions": [
         {
-          "id": "vcf-to-fasta",
-          "title": "actions.cli.vcf-to-fasta.title",
-          "tooltip": "actions.cli.vcf-to-fasta.tooltip",
-          "advancedOnly": true,
+          "id": "vcf-vep-run",
+          "title": "actions.vcf.vep-analysis.vcf-vep-run.title",
+          "tooltip": "actions.vcf.vep-analysis.vcf-vep-run.tooltip",
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "vcf",
-              "to-fasta",
-              "--vcf-input",
-              "{{vcf_path}}"
+              "vep",
+              "run",
+              "--input",
+              "{{vep_input_vcf}}"
             ],
             "optionalArguments": [
               [
@@ -1312,41 +1415,56 @@
                 "{{ref_path}}"
               ],
               [
-                "--region",
-                "{{fasta_region}}"
-              ],
-              [
-                "--sample",
-                "{{fasta_sample}}"
-              ],
-              [
-                "--haplotype",
-                "{{fasta_haplotype}}"
-              ],
-              [
-                "--uncalled",
-                "{{fasta_uncalled}}"
-              ],
-              [
-                "{{fasta_include_filtered}}"
-              ],
-              [
-                "--mask",
-                "{{fasta_mask}}"
-              ],
-              [
-                "{{fasta_chain}}"
+                "--vep-args={{vcf_vep_args}}"
               ],
               [
                 "--outdir",
                 "{{out_dir}}"
+              ],
+              [
+                "--assembly",
+                "{{vep_assembly}}"
+              ],
+              [
+                "--preset",
+                "{{vep_preset}}"
+              ],
+              [
+                "--engine",
+                "{{vep_engine}}"
+              ],
+              [
+                "--vcf-type",
+                "{{vep_vcf_type}}"
+              ],
+              [
+                "--vep-cache-version",
+                "{{vep_cache_version}}"
+              ],
+              [
+                "{{vep_add_chr}}"
+              ],
+              [
+                "--region",
+                "{{vep_region}}"
+              ],
+              [
+                "--format",
+                "{{vep_format}}"
+              ],
+              [
+                "--ploidy",
+                "{{vep_ploidy}}"
+              ],
+              [
+                "--ploidy-file",
+                "{{vep_ploidy_file}}"
               ]
             ]
           }
         }
-      ]
+      ],
+      "advancedOnly": true
     }
-  ],
-  "iconName": "vcf",
-  "textIcon": "🩺"
+  ]
 }

@@ -19,7 +19,7 @@ test("hydrates whitespace-only row metadata as empty", () => {
   assert.equal(rows[0].status, undefined);
 });
 
-const wgsPages = ["microarray", "extract", "fastq", "info-bam", "ancestry", "vcf", "settings", "library", "datasets"]
+const wgsPages = ["fastq", "info-bam", "vcf", "raw", "extract-fastq", "extract", "extract-vcf", "extract-raw", "gene-bed", "workflows", "settings", "library", "datasets"]
   .map((id) => JSON.parse(readFileSync(new URL(`../../examples/WGSExtract/pages/${id}.json`, import.meta.url), "utf8")));
 const wgsManifest = { pages: wgsPages };
 
@@ -34,13 +34,13 @@ function wgsCommand(pageID, actionID, fieldValues = {}, checkedOptions = {}) {
 }
 
 test("WGSExtract new options do not change default argv or selected formats", () => {
-  assert.deepEqual(wgsCommand("microarray", "microarray-generate"), [
+  assert.deepEqual(wgsCommand("extract", "microarray-generate"), [
     "microarray", "--input", "sample.bam", "--formats", "23andme_v35,23andme_v5,all",
   ]);
   for (const [page, action, flag] of [
     ["extract", "region-y", "--poz"], ["extract", "region-y", "--ybrowse"],
     ["extract", "unmapped", "--fastq"], ["extract", "vcf-gatk", "--scatter"],
-    ["extract", "realign", "--keep-fastq"], ["ancestry", "run-yleaf", "--tree-links"],
+    ["extract", "realign", "--keep-fastq"], ["info-bam", "run-yleaf", "--tree-links"],
     ["fastq", "multiqc", "--force"],
   ]) {
     assert.ok(!wgsCommand(page, action).includes(flag));
@@ -69,14 +69,14 @@ test("WGSExtract variant calling: type checkboxes, gVCF and Merged drive one vcf
 });
 
 test("WGSExtract Run Yleaf sends only native y-haplogroup flags (#538)", () => {
-  assert.deepEqual(wgsCommand("ancestry", "run-yleaf"), ["lineage", "y-haplogroup", "--input", "sample.bam"]);
-  assert.deepEqual(wgsCommand("ancestry", "run-yleaf", { yleaf_tree: "isogg" }, {
+  assert.deepEqual(wgsCommand("info-bam", "run-yleaf"), ["lineage", "y-haplogroup", "--input", "sample.bam"]);
+  assert.deepEqual(wgsCommand("info-bam", "run-yleaf", { yleaf_tree: "isogg" }, {
     yleaf_ancient: ["--ancient"], yleaf_no_ref_inference: ["--no-ref-inference"],
   }).slice(4), ["--tree", "isogg", "--ancient", "--no-ref-inference"]);
 });
 
 test("WGSExtract opt-in policies render flags and preserve manifest paths with spaces", () => {
-  const args = wgsCommand("microarray", "microarray-generate", {
+  const args = wgsCommand("extract", "microarray-generate", {
     microarray_min_gq: "20", microarray_min_dp: "5",
     aadr_sample_id: "research_sample", aadr_sex: "U",
     indel_format: "myheritage_v3", indel_manifest: "manifests/matching chip.csv",
@@ -88,7 +88,7 @@ test("WGSExtract opt-in policies render flags and preserve manifest paths with s
   });
 
   test("WGSExtract AADR 2M is a Reference Data download that unlocks the 2M format", () => {
-    const page = wgsPages.find((item) => item.id === "microarray");
+    const page = wgsPages.find((item) => item.id === "extract");
     const section = page.sections.find((item) => item.id === "microarray-formats");
     assert.deepEqual(section.dataSource.arguments, ["ref", "status", "--values"], "the section reads library.aadrInstalled");
     const formats = section.controls.find((control) => control.id === "microarray_formats");
@@ -103,7 +103,7 @@ test("WGSExtract opt-in policies render flags and preserve manifest paths with s
     assert.equal(optionDisabledReason(twoM, withPanel("true")), undefined, "2M is selectable once installed");
     assert.equal(withoutDisabledOptions(withPanel("false"), [formats]).checkedOptions.microarray_formats, "aadr_1240k");
     assert.equal(withoutDisabledOptions(withPanel("true"), [formats]).checkedOptions.microarray_formats, "aadr_1240k,aadr_2m");
-    assert.deepEqual(wgsCommand("microarray", "microarray-generate", {}, {
+    assert.deepEqual(wgsCommand("extract", "microarray-generate", {}, {
       microarray_formats: ["aadr_2m"],
     }), [
       "microarray", "--input", "sample.bam", "--formats", "aadr_2m",
@@ -117,7 +117,7 @@ test("WGSExtract opt-in policies render flags and preserve manifest paths with s
       .filter((action) => action.command.arguments.includes("aadr"))
       .map((action) => action.command.arguments.slice(0, 3));
     assert.deepEqual(aadrArgs, [["ref", "aadr", "--install"], ["ref", "aadr", "--delete"]]);
-    assert.ok(!wgsCommand("microarray", "microarray-generate").includes("aadr_2m"));
+    assert.ok(!wgsCommand("extract", "microarray-generate").includes("aadr_2m"));
   });
   assert.deepEqual(args.slice(3), [
     "--formats", "aadr_1240k,aadr_ho,myheritage_v3",
@@ -126,8 +126,8 @@ test("WGSExtract opt-in policies render flags and preserve manifest paths with s
     "--aadr-sample-id", "research_sample", "--aadr-sex", "U",
     "--indel-manifest", "myheritage_v3=manifests/matching chip.csv",
   ]);
-  assert.ok(!wgsCommand("microarray", "microarray-generate", { indel_format: "myheritage_v3" }).includes("--indel-manifest"));
-  assert.ok(!wgsCommand("microarray", "microarray-generate", { indel_manifest: "chip.csv" }).includes("--indel-manifest"));
+  assert.ok(!wgsCommand("extract", "microarray-generate", { indel_format: "myheritage_v3" }).includes("--indel-manifest"));
+  assert.ok(!wgsCommand("extract", "microarray-generate", { indel_manifest: "chip.csv" }).includes("--indel-manifest"));
 });
 
 test("WGSExtract region buttons write each checked format for their region", () => {
@@ -147,8 +147,8 @@ test("WGSExtract targeted opt-ins are restricted to the relevant commands", () =
   for (const [page, action, flag] of [
     ["extract", "region-y", "--poz"], ["extract", "region-y", "--ybrowse"],
     ["extract", "unmapped", "--fastq"], ["extract", "vcf-gatk", "--scatter"],
-    ["extract", "realign", "--keep-fastq"], ["ancestry", "run-yleaf", "--tree-links"],
-    ["ancestry", "run-haplogrep", "--tree-links"],
+    ["extract", "realign", "--keep-fastq"], ["info-bam", "run-yleaf", "--tree-links"],
+    ["info-bam", "run-haplogrep", "--tree-links"],
   ]) {
     assert.ok(wgsCommand(page, action, {}, choices).includes(flag));
   }
@@ -181,8 +181,8 @@ test("WGSExtract FastQC runs on R1, adds R2 when chosen and merges with MultiQC 
 });
 
 test("WGSExtract Run Haplogrep uses the Haplogrep installed with the CLI unless a path is set", () => {
-  assert.deepEqual(wgsCommand("ancestry", "run-haplogrep"), ["lineage", "mt-haplogroup", "--input", "sample.bam"]);
-  assert.deepEqual(wgsCommand("ancestry", "run-haplogrep", { haplogrep_path: "tools/haplogrep3" }).slice(4, 6), [
+  assert.deepEqual(wgsCommand("info-bam", "run-haplogrep"), ["lineage", "mt-haplogroup", "--input", "sample.bam"]);
+  assert.deepEqual(wgsCommand("info-bam", "run-haplogrep", { haplogrep_path: "tools/haplogrep3" }).slice(4, 6), [
     "--haplogrep-path", "tools/haplogrep3",
   ]);
 });
@@ -196,15 +196,16 @@ test("WGSExtract Realign re-aligns the BAM/CRAM chosen in Inputs", () => {
 test("WGSExtract Detailed Coverage adds the depth bins and, once run, only shows them again", async () => {
   const { isActionVisible } = await import("../dist/shared/rendering.js");
   const page = wgsPages.find((item) => item.id === "info-bam");
-  const section = page.sections.find((item) => item.id === "info-commands");
+  // Owner's reorganization: the coverage buttons and their status data source have their own Breadth of Coverage card.
+  const section = page.sections.find((item) => item.id === "coverage");
   // No BAM chosen leaves --input out (Windows PowerShell 5.1 drops an empty argument): nothing is current.
   assert.deepEqual(section.dataSource.arguments, ["--json", "info", "calculate-coverage", "--status"]);
   assert.deepEqual(section.dataSource.optionalArguments, [["--input", "{{bam_path}}"], ["--outdir", "{{out_dir}}"]]);
   const { values } = await import("../../examples/WGSExtract/transforms/coverage-status.mjs");
   assert.deepEqual(values({ details: { current: true } }), { values: { coverage_done: "true" } });
   assert.deepEqual(values({ details: { current: false } }), { values: { coverage_done: "false" } });
-  assert.deepEqual(section.actions.slice(0, 6).map((action) => action.id), [
-    "basic-info", "detailed-info", "view-bam", "coverage-sample", "calculate-coverage", "calculate-coverage-shown",
+  assert.deepEqual(section.actions.map((action) => action.id), [
+    "coverage-sample", "calculate-coverage", "calculate-coverage-shown", "coverage-by-bed",
   ]);
   const [run, shown] = ["calculate-coverage", "calculate-coverage-shown"].map((id) => section.actions.find((action) => action.id === id));
   for (const action of [run, shown]) {
@@ -224,21 +225,20 @@ test("WGSExtract Detailed Coverage adds the depth bins and, once run, only shows
   assert.deepEqual(visible("true"), ["calculate-coverage-shown"]);
 });
 
-test("WGSExtract BAM Info Commands puts Viewer after Detailed Info in Basic mode and moves Coverage to a second row", async () => {
+test("WGSExtract BAM Information puts Viewer after Detailed Info, and Coverage has its own Breadth of Coverage card", async () => {
   globalThis.localStorage = { getItem() { return null; }, setItem() {} };
   globalThis.window = { innerHeight: 900 };
   const { createInitialState, state } = await import("../dist/web/src/client/state.js");
   const { renderSection } = await import("../dist/web/src/client/view.js");
   const page = wgsPages.find((item) => item.id === "info-bam");
   const section = page.sections.find((item) => item.id === "info-commands");
+  const coverage = page.sections.find((item) => item.id === "coverage");
   const viewer = section.actions.find((action) => action.id === "view-bam");
 
   assert.equal(viewer.viewerInput, "bam_path");
   assert.notEqual(viewer.advancedOnly, true);
   assert.equal(viewer.row, undefined);
-  for (const id of ["coverage-sample", "calculate-coverage", "calculate-coverage-shown", "coverage-by-bed"]) {
-    assert.equal(section.actions.find((action) => action.id === id).row, 2, `${id} belongs on the second row`);
-  }
+  assert.notEqual(coverage.advancedOnly, true, "Breadth of Coverage shows in Basic");
 
   for (const uiMode of ["basic", "advanced"]) {
     Object.assign(state, createInitialState(), {
@@ -249,16 +249,18 @@ test("WGSExtract BAM Info Commands puts Viewer after Detailed Info in Basic mode
     });
     if (uiMode === "advanced") {
       state.toggledSections.add("info-bam/info-commands");
+      state.toggledSections.add("info-bam/coverage");
     }
     const html = renderSection(section, page);
-    const rows = [...html.matchAll(/<div class="action-row">([\s\S]*?)<\/div>/g)].map(([, body]) =>
+    const rowsOf = (markup) => [...markup.matchAll(/<div class="action-row">([\s\S]*?)<\/div>/g)].map(([, body]) =>
       [...body.matchAll(/data-action-id="([^"]+)"/g)].map(([, id]) => id),
     );
-    assert.deepEqual(rows[0], ["basic-info", "detailed-info", "view-bam"], `${uiMode} row 1`);
+    const rows = rowsOf(html);
+    assert.deepEqual(rows, [["basic-info", "detailed-info", "view-bam", ...(uiMode === "advanced" ? ["bam-identify"] : [])]], `${uiMode} Information`);
     assert.deepEqual(
-      rows[1],
-      uiMode === "basic" ? ["calculate-coverage"] : ["coverage-sample", "calculate-coverage", "coverage-by-bed"],
-      `${uiMode} row 2`,
+      rowsOf(renderSection(coverage, page)),
+      [uiMode === "basic" ? ["calculate-coverage"] : ["coverage-sample", "calculate-coverage", "coverage-by-bed"]],
+      `${uiMode} Breadth of Coverage`,
     );
     assert.match(html, /data-action-id="view-bam"\s+data-viewer-input="bam_path"/);
     assert.doesNotMatch(html, /data-action-id="view-bam"[^>]*disabled/);
@@ -270,17 +272,17 @@ test("WGSExtract BAM Info Commands puts Viewer after Detailed Info in Basic mode
 });
 
 test("WGSExtract Advanced CLI actions pass only the options that are set", () => {
-  assert.deepEqual(wgsCommand("info-bam", "bam-merge", { merge_input_1: "lane1.bam", merge_input_2: "lane2.bam" }), [
+  assert.deepEqual(wgsCommand("extract", "bam-merge", { merge_input_1: "lane1.bam", merge_input_2: "lane2.bam" }), [
     "bam", "merge", "lane1.bam", "lane2.bam",
   ]);
-  assert.deepEqual(wgsCommand("info-bam", "bam-merge", { merge_input_1: "a.bam", merge_input_2: "b.bam", merge_input_3: "c.bam", merge_sample: "HG002" }, { merge_cram: ["--cram"] }), [
+  assert.deepEqual(wgsCommand("extract", "bam-merge", { merge_input_1: "a.bam", merge_input_2: "b.bam", merge_input_3: "c.bam", merge_sample: "HG002" }, { merge_cram: ["--cram"] }), [
     "bam", "merge", "a.bam", "b.bam", "c.bam", "--cram", "--sample", "HG002",
   ]);
-  assert.deepEqual(wgsCommand("extract", "typing-str", { str_sex: "female" }), ["typing", "str", "--input", "sample.bam", "--sex", "female"]);
-  assert.deepEqual(wgsCommand("extract", "align", { fastq_r1: "r1.fq", align_platform: "ont" }, { align_gpu: ["--gpu"] }), [
+  assert.deepEqual(wgsCommand("info-bam", "typing-str", { str_sex: "female" }), ["typing", "str", "--input", "sample.bam", "--sex", "female"]);
+  assert.deepEqual(wgsCommand("extract-fastq", "align", { fastq_r1: "r1.fq", align_platform: "ont" }, { align_gpu: ["--gpu"] }), [
     "align", "--r1", "r1.fq", "--ref", "ref.fa", "--format", "BAM", "--platform", "ont", "--gpu",
   ]);
-  assert.deepEqual(wgsCommand("ancestry", "run-haplogrep", { haplogrep_tree: "mitotree-rcrs", qc_min_depth: "5" }), [
+  assert.deepEqual(wgsCommand("info-bam", "run-haplogrep", { haplogrep_tree: "mitotree-rcrs", qc_min_depth: "5" }), [
     "lineage", "mt-haplogroup", "--input", "sample.bam", "--tree", "mitotree-rcrs", "--qc-min-depth", "5",
   ]);
 });

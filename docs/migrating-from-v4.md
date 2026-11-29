@@ -65,29 +65,29 @@ tasks, Advanced adds every CLI option. Pages are named as in the app.
 
 | v44.2 action | Desktop page | CLI command | Notes |
 | --- | --- | --- | --- |
-| Select BAM, Stats | BAM: Detailed Info | `info --detailed` | Placed-unmapped reads are no longer counted as mapped |
-| Stats: WGS/WES/Poz coverage bins | BAM: Detailed Coverage | `info calculate-coverage`, `--by BED` | Bins and denominators differ |
-| Header (view, save) | BAM: Basic Info | `bam identify`, `info` | No header-text export |
-| Index, Sort, To BAM/CRAM | BAM / CRAM Management | `bam index`, `bam sort`, `bam to-cram`, `bam to-bam` | |
-| Realign | Realign BAM/CRAM | `realign` | |
-| Extract WES (TruSeq/xGen BED) | Extract: Custom Extract | `extract custom --region targets.bed` | Bring the BED; no named exome presets |
-| Microarray: formats, Recommended, Generate | Microarray: Generate | `microarray --formats ...` | `all` means CombinedKit only (below) |
-| MT FASTA / BAM / VCF | Extract: MT-only | `extract mito-fasta`, `extract mt-bam`, `extract mito-vcf` | |
-| Y BAM; Y+MT BAM | Extract: Y-only; Y and MT | `extract ydna-bam`, `extract y-mt-extract` | No `chrY_KI270740v1_random` reads (#1184) |
-| Y BAM (Poz) | Extract | `extract ydna-bam --poz` | |
-| Targeted Y VCF (yBrowse) | Extract | `extract ydna-vcf --ybrowse` | GRCh38; GRCh37 after `ref ybrowse --install --grch37`, lifted from GRCh38, not YBrowse's GRCh37 file ([lineage](lineage.md#grch37)) |
-| Y haplogroup (Yleaf) | Ancestry: Run Yleaf | `lineage y-haplogroup` | Yleaf 4.1.6-derived engine; trees selectable |
-| mt haplogroup (Haplogrep) | Ancestry: Run Mito Haplogrep | `lineage mt-haplogroup` | Haplogrep 3, not 2.4.0 |
-| Unmapped export | Extract: Unmapped | `extract unmapped`, `--fastq` | Paired singletons kept as a separate output |
-| Unalign | BAM: Unalign to FASTQ | `bam unalign` | |
-| Align (BWA, minimap2) | FASTQ: Run Align | `align` | Also BWA-MEM2 and pbmm2; platform checks |
-| fastp; FastQC (+MultiQC) | FASTQ: FastP; FastQC | `qc fastp`, `qc fastqc --multiqc` | |
-| Whole-genome SNP VCF | VCF: BCFTools | `vcf snp` | Sex-aware ploidy |
-| InDel VCF | VCF: BCFTools | `vcf indel` | v44.2 wrote no indels (below) |
-| Annotate / Filter / VariantQC ("Coming Soon" in v4) | VCF; Annotate | `vcf annotate`, `vcf filter`, `qc vcf` | New in practice: v4's buttons were stubs |
-| CNV / SV (hidden in v4) | VCF (Advanced) | `vcf cnv`, `vcf sv` | New |
-| DEBUG: subset | Extract: BAM Subset | `extract bam-subset --fraction 0.1` | |
-| DEBUG: parallel CombinedKit | Microarray | `microarray` (parallel with `--threads` above 1) | v4 kept its parallel path off; its comments report about 1% wrong values |
+| Select BAM, Stats | Analyze: BAM/CRAM: Detailed Info | `info --detailed` | Placed-unmapped reads are no longer counted as mapped |
+| Stats: WGS/WES/Poz coverage bins | Analyze: BAM/CRAM: Detailed Coverage | `info calculate-coverage`, `--by BED` | Bins and denominators differ |
+| Header (view, save) | Analyze: BAM/CRAM: Basic Info | `bam identify`, `info` | No header-text export |
+| Index, Sort, To BAM/CRAM | Extract: BAM/CRAM: BAM / CRAM Management | `bam index`, `bam sort`, `bam to-cram`, `bam to-bam` | |
+| Realign | Extract: BAM/CRAM: Realign BAM/CRAM | `realign` | |
+| Extract WES (TruSeq/xGen BED) | Extract: BAM/CRAM: Custom Extract | `extract custom --region targets.bed` | Bring the BED; no named exome presets |
+| Microarray: formats, Recommended, Generate | Extract: BAM/CRAM: Generate | `microarray --formats ...` | `all` means CombinedKit only (below) |
+| MT FASTA / BAM / VCF | Extract: BAM/CRAM: MT-only | `extract mito-fasta`, `extract mt-bam`, `extract mito-vcf` | |
+| Y BAM; Y+MT BAM | Extract: BAM/CRAM: Y-only; Y and MT | `extract ydna-bam`, `extract y-mt-extract` | No `chrY_KI270740v1_random` reads (#1184) |
+| Y BAM (Poz) | Extract: BAM/CRAM | `extract ydna-bam --poz` | |
+| Targeted Y VCF (yBrowse) | Extract: BAM/CRAM | `extract ydna-vcf --ybrowse` | GRCh38; GRCh37 after `ref ybrowse --install --grch37`, lifted from GRCh38, not YBrowse's GRCh37 file ([lineage](lineage.md#grch37)) |
+| Y haplogroup (Yleaf) | Analyze: BAM/CRAM: Run Yleaf | `lineage y-haplogroup` | Yleaf 4.1.6-derived engine; trees selectable |
+| mt haplogroup (Haplogrep) | Analyze: BAM/CRAM: Run Mito Haplogrep | `lineage mt-haplogroup` | Haplogrep 3, not 2.4.0 |
+| Unmapped export | Extract: BAM/CRAM: Unmapped | `extract unmapped`, `--fastq` | Paired singletons kept as a separate output |
+| Unalign | Extract: BAM/CRAM: To FASTQ (Advanced) | `bam unalign` | |
+| Align (BWA, minimap2) | Extract: FASTQ: Run Align | `align` | Also BWA-MEM2 and pbmm2; platform checks |
+| fastp; FastQC (+MultiQC) | Analyze: FASTQ: FastP; FastQC | `qc fastp`, `qc fastqc --multiqc` | |
+| Whole-genome SNP VCF | Extract: BAM/CRAM: BCFTools | `vcf snp` | Sex-aware ploidy |
+| InDel VCF | Extract: BAM/CRAM: BCFTools | `vcf indel` | v44.2 wrote no indels (below) |
+| Annotate / Filter / VariantQC ("Coming Soon" in v4) | Analyze: VCF | `vcf annotate`, `vcf filter`, `qc vcf` | New in practice: v4's buttons were stubs |
+| CNV / SV (hidden in v4) | Extract: BAM/CRAM (Advanced) | `vcf cnv`, `vcf sv` | New |
+| DEBUG: subset | Extract: BAM/CRAM: BAM Subset | `extract bam-subset --fraction 0.1` | |
+| DEBUG: parallel CombinedKit | Extract: BAM/CRAM: Generate | `microarray` (parallel with `--threads` above 1) | v4 kept its parallel path off; its comments report about 1% wrong values |
 | DEBUG: memory/threads | Settings | `cpu_threads`, `memory_limit`, `--threads` | |
 | Language, fonts, Save Window (JPEG) | Settings | none | No Finnish locale or screenshot save yet |
 

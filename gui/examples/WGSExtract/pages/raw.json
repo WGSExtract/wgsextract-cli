@@ -1,0 +1,56 @@
+{
+  "id": "raw",
+  "title": "pages.raw.title",
+  "summary": "pages.raw.summary",
+  "headerTitle": "pages.raw.header",
+  "sidebarGroup": "sidebar.groups.analyze",
+  "iconName": "microarray",
+  "textIcon": "▦",
+  "sections": [
+    {
+      "id": "chip",
+      "title": "sections.cli.chip.title",
+      "iconName": "chip",
+      "textIcon": "🔍",
+      "controls": [
+        {
+          "id": "chip_file",
+          "label": "controls.cli.chip_file.label",
+          "kind": "path",
+          "pathType": "file",
+          "tooltip": "controls.cli.chip_file.tooltip"
+        }
+      ],
+      "actions": [
+        {
+          "id": "info-chip",
+          "resultCard": true,
+          "title": "actions.cli.info-chip.title",
+          "tooltip": "actions.cli.info-chip.tooltip",
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "info",
+              "chip",
+              "--input",
+              "{{chip_file}}"
+            ]
+          }
+        },
+        {
+          "id": "info-chip-list",
+          "title": "actions.cli.info-chip-list.title",
+          "tooltip": "actions.cli.info-chip-list.tooltip",
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "info",
+              "chip",
+              "--list"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}
