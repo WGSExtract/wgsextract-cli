@@ -162,6 +162,10 @@ export class RemoteViewer {
                     method, headers: { authorization: `Bearer ${address.token}`, ...(bytes ? { range: `bytes=${first}-${last}` } : {}) },
                     redirect: "error", signal,
                 });
+                if (!upstream.ok && upstream.status !== 416) {
+                    await upstream.body?.cancel();
+                    throw new HttpError(502, "remoteUnavailable");
+                }
                 if (upstream.status !== (bytes ? 206 : 200)
                     || Number(upstream.headers.get("content-length")) !== bytes
                     || (bytes && upstream.headers.get("content-range") !== `bytes ${first}-${last}/${file.size}`)) {
@@ -204,8 +208,9 @@ export class RemoteViewer {
                 return;
             }
             await pipeline(Readable.from(parts()), response);
-        } catch {
+        } catch (error) {
             if (response.headersSent) response.destroy();
+            else if (error instanceof HttpError) throw error;
             else throw new HttpError(502, "remoteUnavailable");
         } finally {
             response.off("close", disconnect);

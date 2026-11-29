@@ -5,6 +5,17 @@ import { scheduleRender } from "./rerender.js";
 import { state } from "./state.js";
 import type { PrecheckResult } from "../../../shared/types.js";
 
+let backgroundPreflight: AbortController | undefined;
+
+export function clearSetupPreflight() {
+    backgroundPreflight?.abort();
+    backgroundPreflight = undefined;
+    state.setupPreflight = null;
+    state.setupPreflightError = "";
+    state.setupPreflightKey = "";
+    state.loadingSetupPreflight = false;
+}
+
 export function setupInstallSizeGB() {
     const value = Number(state.manifest?.setup?.initialInstallSizeGB);
     return Number.isFinite(value) && value > 0 ? value : null;
@@ -19,41 +30,44 @@ export function setupInstallSizePrecheck() {
 export function ensureSetupPreflight() {
     const precheck = setupInstallSizePrecheck();
     if (!precheck) {
-        state.setupPreflight = null;
-        state.setupPreflightError = "";
-        state.setupPreflightKey = "";
+        clearSetupPreflight();
         return null;
     }
     const key = JSON.stringify({ precheck, bundleRootPath: state.bundleRootPath });
     if (state.setupPreflightKey !== key) {
-        state.setupPreflight = null;
-        state.setupPreflightError = "";
-        state.loadingSetupPreflight = false;
+        clearSetupPreflight();
         state.setupPreflightKey = key;
     }
     if (state.setupPreflight || state.setupPreflightError || state.loadingSetupPreflight) {
         return state.setupPreflight;
     }
+    const request = new AbortController();
+    backgroundPreflight = request;
     state.loadingSetupPreflight = true;
     api<PrecheckResult>("/api/precheck", {
         method: "POST",
         body: { target: { kind: "setup" }, labels: precheckLabels() },
+        signal: request.signal,
     })
         .then((result) => {
+        if (request.signal.aborted) return;
         state.setupPreflight = result ?? { severity: "info", message: "" };
         state.setupPreflightError = "";
     })
         .catch((error) => {
+        if (request.signal.aborted) return;
         state.setupPreflight = null;
         state.setupPreflightError = errorMessage(error);
     })
         .finally(() => {
+        if (request.signal.aborted) return;
+        backgroundPreflight = undefined;
         state.loadingSetupPreflight = false;
         scheduleRender();
     });
     return null;
 }
-export async function resolveSetupPreflight() {
+export async function resolveSetupPreflight(signal: AbortSignal) {
     const precheck = setupInstallSizePrecheck();
     if (!precheck) {
         return null;
@@ -62,13 +76,16 @@ export async function resolveSetupPreflight() {
         const result = await api<PrecheckResult>("/api/precheck", {
             method: "POST",
             body: { target: { kind: "setup" }, labels: precheckLabels() },
+            signal,
         });
+        if (signal.aborted) return null;
         state.setupPreflight = result;
         state.setupPreflightError = "";
         state.setupPreflightKey = JSON.stringify({ precheck, bundleRootPath: state.bundleRootPath });
         return result;
     }
     catch (error) {
+        if (signal.aborted) return null;
         state.setupPreflight = null;
         state.setupPreflightError = errorMessage(error);
         return null;

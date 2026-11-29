@@ -2,7 +2,9 @@ import { api } from "./api.js";
 import { networkAllowed } from "../../../shared/network-settings.js";
 import { bundlePickerDefaultPath, rememberBundlePickerPath } from "./bundle-picker-memory.js";
 import { errorMessage } from "./model.js";
-import { clearDataSourceCache, clearFileStateCache } from "./operations-data.js";
+import { clearActionPrecheckCache, clearDataSourceCache, clearFileStateCache } from "./operations-data.js";
+import { blockSetupDuringContextChange } from "./operations-setup.js";
+import { clearSetupPreflight } from "./operations-setup-preflight.js";
 import { chooseLocalPath } from "./path-picker.js";
 import { scheduleRender } from "./rerender.js";
 import { state } from "./state.js";
@@ -29,6 +31,7 @@ export async function loadBundleFromPicker(bootstrap: Bootstrap) {
         return;
     }
     bundleLoadInFlight = true;
+    let unblockSetup: (() => void) | undefined;
     try {
         const selectedPath = await chooseLocalPath(
             {
@@ -42,6 +45,7 @@ export async function loadBundleFromPicker(bootstrap: Bootstrap) {
         if (!selectedPath) {
             return;
         }
+        unblockSetup = blockSetupDuringContextChange();
         await api<void>("/api/bundle/load", {
             method: "POST",
             body: { path: selectedPath },
@@ -57,6 +61,7 @@ export async function loadBundleFromPicker(bootstrap: Bootstrap) {
         scheduleRender();
     }
     finally {
+        unblockSetup?.();
         bundleLoadInFlight = false;
     }
 }
@@ -65,15 +70,10 @@ function resetBundleClientState() {
     state.activePageID = "";
     clearDataSourceCache();
     clearFileStateCache();
-    state.actionPrechecks.clear();
-    state.actionPrecheckErrors.clear();
+    clearActionPrecheckCache();
     state.actionResultNotices.clear();
-    state.loadingActionPrechecks.clear();
     state.setupRun = null;
-    state.setupPreflight = null;
-    state.setupPreflightError = "";
-    state.setupPreflightKey = "";
-    state.loadingSetupPreflight = false;
+    clearSetupPreflight();
     state.setupPromptVisible = false;
     state.setupPromptDismissed = false;
     state.aboutDialogVisible = false;

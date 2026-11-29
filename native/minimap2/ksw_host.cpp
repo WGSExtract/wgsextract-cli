@@ -11,6 +11,7 @@ extern "C" {
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <climits>
 #include <condition_variable>
@@ -19,6 +20,7 @@ extern "C" {
 #include <deque>
 #include <mutex>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <vector>
 #ifdef _WIN32
@@ -210,6 +212,7 @@ struct Fiber {
 #ifndef _WIN32
     void *stack = nullptr;
     size_t stack_size = 0;
+    ~Fiber() { if (stack_size) munmap(stack, stack_size); }
 #endif
     State state = Idle;
     bool started = false;
@@ -367,12 +370,11 @@ void Engine::run_for(int n_threads, For &job) {
         f.read.owner = &threads[k / n_fibers];
 #ifndef _WIN32
         void *m = mmap(nullptr, stack_size + guard, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
-        if (m == MAP_FAILED) {
-            fprintf(stderr, "[wgse-minimap2] out of memory for fiber stacks\n");
-            abort();
-        }
-        mprotect(m, guard, PROT_NONE);
+        if (m == MAP_FAILED)
+            throw std::system_error(errno, std::generic_category(), "fiber stack allocation");
         f.stack = m, f.stack_size = stack_size + guard;
+        if (mprotect(m, guard, PROT_NONE) != 0)
+            throw std::system_error(errno, std::generic_category(), "fiber stack protection");
         // The first switch to the fiber pops this frame and boots fiber_main(&f).
         void **frame = (void **)((char *)m + stack_size + guard - frame_size);
         memset(frame, 0, frame_size);
@@ -381,13 +383,18 @@ void Engine::run_for(int n_threads, For &job) {
 #endif
     }
     std::vector<std::thread> pool;
-    for (int t = 0; t < n_threads; ++t)
-        pool.emplace_back([&, t] { thread_main(threads[t], &fibers[(size_t)t * n_fibers], n_fibers, job); });
+    pool.reserve(n_threads);
+    try {
+        for (int t = 0; t < n_threads; ++t)
+            pool.emplace_back([&, t] {
+                thread_main(threads[t], &fibers[(size_t)t * n_fibers], n_fibers, job);
+            });
+    } catch (...) {
+        // Started workers share job.next, so they can finish without replaying work.
+        if (pool.empty()) throw;
+    }
     for (std::thread &t : pool) t.join();
     while (finishing_.load() != 0) std::this_thread::yield();
-#ifndef _WIN32
-    for (Fiber &f : fibers) munmap(f.stack, f.stack_size);
-#endif
 }
 
 // Runs this thread's fibers: resumes reads whose fills are done, starts new reads,
@@ -772,7 +779,13 @@ void wgse_ksw_for(int n_threads, void (*func)(void *, long, int), void *data, lo
     }
     For job;
     job.func = func, job.data = data, job.n = n;
-    engine->run_for(n_threads, job);
+    try {
+        engine->run_for(n_threads, job);
+    } catch (const std::exception &error) {
+        // Setup failed before a mapping thread started.
+        fprintf(stderr, "[wgse-minimap2] %s; mapping this batch on the CPU\n", error.what());
+        for (long i = 0; i < n; ++i) func(data, i, 0);
+    }
 }
 
 void wgse_ksw_set_scoring(int q, int e, int q2, int e2, const int8_t mat[25]) {

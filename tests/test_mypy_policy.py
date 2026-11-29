@@ -13,7 +13,10 @@ def assert_core_mypy_policy(root: Path) -> None:
         project = tomllib.load(config)
     settings = project.get("tool", {}).get("mypy", {})
     assert settings.get("strict") is True, "Keep [tool.mypy] strict = true"
-    assert settings.get("files") == "src/wgsextract_cli", "Keep core in mypy's scope"
+    scope = settings.get("files")
+    assert isinstance(scope, list) and {"src/wgsextract_cli", "scripts"} <= set(
+        scope
+    ), "Keep the CLI and repository scripts in mypy's scope"
     minimum = project["project"]["requires-python"].removeprefix(">=")
     assert settings.get("python_version") == minimum, (
         "Check mypy's Python target against the minimum supported Python"
@@ -35,6 +38,7 @@ def assert_core_mypy_policy(root: Path) -> None:
         - {
             "strict",
             "files",
+            "mypy_path",
             "python_version",
             "ignore_missing_imports",
             "overrides",
@@ -106,7 +110,7 @@ def test_1508_core_mypy_ratchet_rejects_weaker_config(
     )
     (tmp_path / "pyproject.toml").write_text(
         '[project]\nrequires-python = ">=3.10"\n'
-        f'[tool.mypy]\nfiles = "src/wgsextract_cli"\n{target}{strict}{change}\n'
+        f'[tool.mypy]\nfiles = ["src/wgsextract_cli", "scripts"]\n{target}{strict}{change}\n'
     )
     if error is None:
         assert_core_mypy_policy(tmp_path)

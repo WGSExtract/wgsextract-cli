@@ -185,7 +185,8 @@ the client to send the body.
 The event stream keeps the latest 1,024 events per job for active jobs and
 the 128 most recently finished jobs. Reconnecting with an older event ID
 returns only the events still in memory. Older job records and logs remain
-available on disk, but their events are not replayed.
+available on disk. For those jobs, and after a server restart, the stream
+sends just the job's final status, not its original events.
 Job listings use a compact on-disk index rebuilt from the records on startup.
 Event streams and requests waiting for unfinished jobs share at most half the
 configured connection slots (rounded down, minimum one). With two or more

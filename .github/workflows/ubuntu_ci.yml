@@ -69,9 +69,7 @@ jobs:
           pixi run -e lint -x python scripts/validate_site_sources.py
           pixi run -e lint -x actionlint
           pixi run -e lint -x python scripts/validate_github_actions.py
-          pixi run -e lint -x mypy src/wgsextract_cli
-          pixi run -e lint -x mypy --platform darwin src/wgsextract_cli
-          pixi run -e lint -x mypy --platform win32 src/wgsextract_cli
+          pixi run -e lint typecheck-platforms
   test-ubuntu:
     # The serial daily run seeds a complete observation map.
     if: ${{ !cancelled() && !inputs.optional-tools-only && !inputs.balanced-full-suite && !inputs.platform-certified && inputs.tests != '[]' }}
@@ -86,7 +84,6 @@ jobs:
       tests: ${{ inputs.tests || 'all' }}
       matrix: ${{ inputs.matrix }}
       smoke-only: ${{ inputs.smoke-only == true }}
-      skip-generic: ${{ github.event_name == 'pull_request' }}
       setup-checks: ${{ github.event_name != 'pull_request' || inputs.setup-checks }}
       move-modules: ${{ inputs.move-modules || '[]' }}
       # The merge queue records passing tests; the nightly reruns the full suite.

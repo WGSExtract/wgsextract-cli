@@ -139,7 +139,7 @@ def validate_abbr_toml(path: Path) -> list[str]:
     try:
         tomllib.loads(path.read_text(encoding="utf-8"))
     except tomllib.TOMLDecodeError as error:
-        return [f"{path.relative_to(ROOT)}:{error.lineno}: invalid TOML: {error.msg}"]
+        return [f"{path.relative_to(ROOT)}: invalid TOML: {error}"]
     return []
 
 

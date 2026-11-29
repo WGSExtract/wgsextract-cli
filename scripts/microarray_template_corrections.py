@@ -12,6 +12,7 @@ Needs REFLIB/hg19ToHg38.over.chain.gz and REFLIB/microarray/raw_file_templates.
 
 import gzip
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 from pyliftover import LiftOver
@@ -30,7 +31,7 @@ HEADER = """\
 """
 
 
-def _rows(path: Path):
+def _rows(path: Path) -> Iterator[tuple[str, str, str]]:
     opener = gzip.open if path.suffix == ".gz" else open
     with opener(path, "rt") as f:
         for line in f:

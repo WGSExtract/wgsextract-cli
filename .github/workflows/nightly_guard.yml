@@ -33,7 +33,5 @@ jobs:
           SHARD_OS: ${{ inputs.shard-os }}
         run: |
           if [ "$GITHUB_REF" != refs/heads/main ]; then exit 0; fi
-          flags=()
-          if [ "$SHARD_OS" != ubuntu ]; then flags+=(--skip-independent); fi
-          timeout 45 python3 -m scripts.ci_test_shards --os "$SHARD_OS" "${flags[@]}" \
+          timeout 45 python3 -m scripts.ci_test_shards --os "$SHARD_OS" \
             --repository "$GITHUB_REPOSITORY" --github-output "$GITHUB_OUTPUT"
