@@ -18,7 +18,7 @@ from scripts.server_transport_typescript import (
 from tests.server_helpers import Mcp, _serve
 from wgsextract_cli.core.output_schema import Constraints
 from wgsextract_cli.server.http_api import openapi_document
-from wgsextract_cli.server.jobs import Job
+from wgsextract_cli.server.job_record import Job
 
 ROOT = Path(__file__).resolve().parents[1]
 SCHEMAS = ROOT / "src/wgsextract_cli/assets/schemas"
