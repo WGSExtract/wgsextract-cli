@@ -1,6 +1,6 @@
 import { api } from "./api.js";
 import { bindGenomeViewerEvents } from "./genome-viewer-entry.js";
-import { configValueKey, rowMatchesFilter, splitPathList } from "../../../shared/rendering.js";
+import { configValueKey, splitPathList } from "../../../shared/rendering.js";
 import { installGlobalBundleLoadHandler, loadBundleFromPicker, type Bootstrap } from "./bundle-loading.js";
 import { bindCertificationLinks } from "./certification-links.js";
 import { normalizeColorTheme, normalizeIconSet } from "./icons.js";
@@ -26,7 +26,6 @@ import { setupPageID } from "./view.js";
 import type { ConfigSetting, ControlSpec } from "../../../shared/types.js";
 import { normalizeUIMode } from "../../../shared/ui-mode.js";
 import { bindNetworkSettings } from "./network-consent.js";
-import { nextLibrarySort } from "./view/library-sort.js";
 
 const app: HTMLElement = (() => {
     const el = document.querySelector<HTMLElement>("#app");
@@ -238,26 +237,6 @@ export function bindEvents(bootstrap: Bootstrap) {
             scheduleRender();
         });
     });
-    elements("[data-action-id]").forEach((button) => {
-        button.addEventListener("click", async () => {
-            let action;
-            let context;
-            let reference;
-            try {
-                action = JSON.parse(button.dataset.action ?? "");
-                context = JSON.parse(button.dataset.actionContext ?? "");
-                reference = JSON.parse(button.dataset.actionRef ?? "");
-            }
-            catch (error) {
-                const message = error instanceof Error ? error.message : String(error);
-                console.error("Failed to parse action data:", error);
-                appendTerminal("error", state.labels.terminalProcessErrorTitle, message);
-                scheduleRender();
-                return;
-            }
-            await runAction(action, context, reference, { opener: button });
-        });
-    });
     elements("[data-result-open], [data-result-reveal]").forEach((button) => {
         button.addEventListener("click", async () => {
             const reveal = button.dataset.resultReveal != null;
@@ -317,40 +296,6 @@ export function bindEvents(bootstrap: Bootstrap) {
         state.isSidebarVisible = !state.isSidebarVisible;
         localStorage.setItem("wgsextractGui.sidebarVisible", state.isSidebarVisible ? "true" : "false");
         scheduleRender();
-    });
-    // Filters a table in place: re-rendering would take focus from the box.
-    elements<HTMLInputElement>("[data-library-filter]").forEach((input) => {
-        input.addEventListener("input", () => {
-            const key = requiredDataset(input, "libraryFilter");
-            state.libraryFilters.set(key, input.value);
-            const table = input.closest(".library-list");
-            let shown = 0;
-            table?.querySelectorAll<HTMLTableRowElement>("tr[data-filter-text]").forEach((row) => {
-                row.hidden = !rowMatchesFilter(row.dataset.filterText ?? "", input.value);
-                shown += row.hidden ? 0 : 1;
-            });
-            const none = table?.querySelector<HTMLElement>("[data-library-no-matches]");
-            if (none) none.hidden = shown > 0;
-        });
-    });
-    elements("[data-library-sort]").forEach((button) => {
-        button.addEventListener("click", () => {
-            const key = requiredDataset(button, "librarySort");
-            state.librarySorts.set(key, nextLibrarySort(state.librarySorts.get(key), requiredDataset(button, "librarySortColumn")));
-            scheduleRender();
-        });
-    });
-    elements("[data-library-sort-reset]").forEach((button) => {
-        button.addEventListener("click", () => {
-            state.librarySorts.delete(requiredDataset(button, "librarySortReset"));
-            scheduleRender();
-        });
-    });
-    elements<HTMLInputElement>("[data-library-hide-rows]").forEach((input) => {
-        input.addEventListener("change", () => {
-            state.libraryHideRows.set(requiredDataset(input, "libraryHideRows"), input.checked);
-            scheduleRender();
-        });
     });
     elements("[data-section-toggle]").forEach((button) => {
         button.addEventListener("click", () => {

@@ -26,6 +26,8 @@ import { normalizeUIMode, visiblePages } from "../../../shared/ui-mode.js";
 import { networkAllowed } from "../../../shared/network-settings.js";
 import { showNetworkConsent } from "./network-consent.js";
 import { hideFloatingTooltip } from "./tooltips.js";
+import { bindActionEvents, captureActionFocus, restoreActionFocus, type ActionInvocations } from "./action-invocations.js";
+import { bindLibraryEvents } from "./library-events.js";
 const app: HTMLElement = (() => {
     const el = document.querySelector<HTMLElement>("#app");
     if (!el) {
@@ -34,11 +36,14 @@ const app: HTMLElement = (() => {
     return el;
 })();
 let bindEventsModulePromise: Promise<typeof import("./events.js")> | null = null;
+let actionInvocations: ActionInvocations = new Map();
 let renderSerial = 0;
 let initialLaunch = true;
 // Declared before the top-level await below: bootstrap() reaches installDevReload().
 let devReloadInstalled = false;
 setRender(render);
+bindActionEvents(app, () => actionInvocations);
+bindLibraryEvents(app);
 window.addEventListener("resize", () => {
     refreshSplitterSizes(app);
     revealPathInputEnds(app);
@@ -154,7 +159,8 @@ function validPageID(pageID: string | undefined | null, manifest: BundleManifest
 function render() {
     const serial = ++renderSerial;
     discardPendingTerminalOutput();
-    const focus = captureFocus(app);
+    const actionFocus = captureActionFocus(app, actionInvocations);
+    const focus = actionFocus ? null : captureFocus(app);
     const scrollSnapshot = captureRenderScrollSnapshot();
     updateDocumentMetadata();
     document.documentElement.lang = state.localizationCode || "en";
@@ -175,6 +181,7 @@ function render() {
     app.classList.toggle("setup-needed", setupNeedsAttention());
     const activeTerminalID = activeTerminalEntryID();
     hideFloatingTooltip();
+    const invocations: ActionInvocations = new Map();
     beginActionPrecheckRender();
     try {
         app.innerHTML = `
@@ -190,7 +197,7 @@ function render() {
     <div class="detail-shell">
       ${renderBundleActionBar()}
       ${renderSetupGlobalStatusBar()}
-      <main class="page-panel" data-page-panel-id="${escapeAttribute(activePage?.id ?? "")}">${activePage && networkAllowed(state.networkSettings, "explicit") ? renderPage(activePage) : ""}</main>
+      <main class="page-panel" data-page-panel-id="${escapeAttribute(activePage?.id ?? "")}">${activePage && networkAllowed(state.networkSettings, "explicit") ? renderPage(activePage, invocations) : ""}</main>
       ${state.isTerminalVisible ? `<div class="terminal-resizer" data-terminal-resizer role="separator" aria-orientation="horizontal" aria-label="Resize command output" tabindex="0"></div>` : ""}
       ${renderTerminalPane()}
     </div>
@@ -202,12 +209,14 @@ function render() {
     ${renderSetupPromptDialog()}
     ${state.aboutDialogVisible ? renderAboutDialog() : ""}
   `;
+        actionInvocations = invocations;
     } finally {
         endActionPrecheckRender();
     }
     refreshSplitterSizes(app);
     restoreRenderScrollSnapshot(scrollSnapshot, activePage?.id, activeTerminalID);
     restoreFocus(app, focus);
+    if (actionFocus) restoreActionFocus(app, invocations, actionFocus);
     revealPathInputEnds(app);
     app.dataset.state = "ready";
     window.dispatchEvent(new Event("wgsextract-gui-rendered"));
@@ -294,6 +303,7 @@ function applyDocumentPreferences() {
 function renderError(error: unknown) {
     hideFloatingTooltip();
     finishSplitterDrag();
+    actionInvocations.clear();
     const message = errorMessage(error);
     app.dataset.state = "error";
     app.innerHTML = `<main class="loading-screen"><h1>${escapeHTML(state.labels.loadWebUITitle ?? "Could not load Web UI")}</h1><p class="inline-error">${escapeHTML(message)}</p></main>`;
