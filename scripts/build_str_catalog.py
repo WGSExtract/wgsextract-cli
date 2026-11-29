@@ -118,8 +118,8 @@ def build(build_name: str, cache: Path) -> list[tuple[str, int, int, list[str], 
     catalog = json.loads(fetch(f"expansionhunter_{build_name}", cache))
     strchive = {}
     for line in fetch(f"strchive_{build_name}", cache).decode().splitlines():
-        _chrom, _start, _end, motifs, name = line.split("\t")
-        strchive[name.split("_", 1)[1]] = motifs.split(",")
+        _chrom, _start, _end, motif_list, name = line.split("\t")
+        strchive[name.split("_", 1)[1]] = motif_list.split(",")
     rows = []
     for locus in catalog:
         ids = locus.get("VariantId") or [locus["LocusId"]]

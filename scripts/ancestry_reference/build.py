@@ -56,6 +56,8 @@ META = ROOT + "metadata_and_qc/gnomad_meta_v1.tsv"
 OUTLIERS = ROOT + "pca/pca_outliers.txt"
 RELATED = ROOT + "pca_preprocessing/related_sample_ids.ht/"
 HERE = Path(__file__).resolve().parent
+if not __package__:
+    sys.path.insert(0, str(HERE.parents[1]))
 HOLDOUT_FRACTION = 0.1
 SEED = 620
 # Held out too: the 1000 Genomes sample whose public 30x CRAM validates the
@@ -294,7 +296,7 @@ def main() -> None:
             fastas = reference_fastas(args.config)
         except (OSError, ValueError) as error:
             parser.error(str(error))
-        from package import package
+        from scripts.ancestry_reference.package import package
 
         package(args.work, args.k, fastas)
 
