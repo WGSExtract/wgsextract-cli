@@ -389,7 +389,7 @@ def test_1717_windows_standalone_archive_digest_allows_safe_retry(
     assert not (root / "pixi.toml").exists()
     assert not list(root.glob(".wgse-bootstrap-*"))
 
-    verified = install(hashlib.sha256(source.read_bytes()).hexdigest())
+    verified = install(hashlib.sha256(source.read_bytes()).hexdigest().upper())
     assert verified.returncode == 0, verified.stdout + verified.stderr
     assert (root / "pixi.toml").is_file()
     assert not list(root.glob(".wgse-bootstrap-*"))
@@ -412,6 +412,31 @@ def test_1717_windows_missing_digest_does_not_consume_dry_run(tmp_path: Path) ->
     assert result.returncode == 2, result.stdout + result.stderr
     assert "requires a trusted" in result.stdout
     assert not (tmp_path / "tmp").exists()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="requires native cmd.exe")
+@pytest.mark.parametrize("root", ["--msys2-backup", "--dry-run"])
+def test_1717_windows_uninstall_distinguishes_msys2_path_from_option(
+    tmp_path: Path, root: str
+) -> None:
+    installer = tmp_path / "uninstall_windows.bat"
+    shutil.copy2(ROOT / installer.name, installer)
+
+    result = subprocess.run(
+        f'cmd.exe /d /s /c ""{installer}" --remove-msys2 --msys2-root {root} --dry-run"',
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+
+    if root == "--dry-run":
+        assert result.returncode == 2, result.stdout + result.stderr
+        assert "requires a path" in result.stdout
+    else:
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert root in result.stdout
+        assert "Dry run only" in result.stdout
 
 
 def test_1087_windows_uninstall_answers_new_workspace_prompt_without_accepting_errors(

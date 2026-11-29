@@ -5,9 +5,8 @@ rem check and remove other folders than the ones named.
 set "SCRIPT_DIR=%~dp0"
 powershell.exe -NoProfile -NonInteractive -Command "foreach ($name in @('SCRIPT_DIR','USERPROFILE','LOCALAPPDATA','APPDATA','PIXI_HOME','PIXI_CACHE_DIR','PIXI_PROJECT_ENVIRONMENT_DIR','MSYS2_ROOT')) { if ([Environment]::GetEnvironmentVariable($name) -match '[!]') { [Console]::Error.WriteLine('ERROR: Exclamation marks are not supported in ' + $name); exit 1 } }"
 if errorlevel 1 exit /b 1
-setlocal EnableDelayedExpansion
 
-cd /d "!SCRIPT_DIR!" || exit /b 1
+cd /d "%SCRIPT_DIR%" || exit /b 1
 
 set "ASSUME_YES=0"
 set "DRY_RUN=0"
@@ -18,25 +17,17 @@ set "REMOVE_PIXI_CACHE=1"
 set "REMOVE_PIXI=0"
 set "REMOVE_MSYS2=0"
 set "REQUESTED_PREREQ_REMOVAL=0"
-if defined MSYS2_ROOT (
-    set "WGSE_MSYS2_ROOT=!MSYS2_ROOT!"
-) else (
-    set "WGSE_MSYS2_ROOT=C:\msys64"
-)
+set "WGSE_MSYS2_ROOT="
 
 :parse_args
-setlocal DisableDelayedExpansion
 set "ARG=%~1"
-if not defined ARG (
-    endlocal
-    goto args_done
-)
+if not defined ARG goto args_done
+rem Expand the captured argument only inside this one local scope.
 setlocal EnableDelayedExpansion
 if /I "!ARG!"=="--help" goto usage
 if /I "!ARG!"=="-h" goto usage
 if /I "!ARG!"=="/?" goto usage
 if /I "!ARG!"=="--yes" (
-    endlocal
     endlocal
     set "ASSUME_YES=1"
     shift
@@ -44,13 +35,11 @@ if /I "!ARG!"=="--yes" (
 )
 if /I "!ARG!"=="-y" (
     endlocal
-    endlocal
     set "ASSUME_YES=1"
     shift
     goto parse_args
 )
 if /I "!ARG!"=="--dry-run" (
-    endlocal
     endlocal
     set "DRY_RUN=1"
     shift
@@ -58,13 +47,11 @@ if /I "!ARG!"=="--dry-run" (
 )
 if /I "!ARG!"=="--keep-config" (
     endlocal
-    endlocal
     set "KEEP_CONFIG=1"
     shift
     goto parse_args
 )
 if /I "!ARG!"=="--remove-config" (
-    endlocal
     endlocal
     set "REMOVE_CONFIG=1"
     shift
@@ -72,20 +59,17 @@ if /I "!ARG!"=="--remove-config" (
 )
 if /I "!ARG!"=="--keep-pixi-envs" (
     endlocal
-    endlocal
     set "KEEP_PIXI_ENVS=1"
     shift
     goto parse_args
 )
 if /I "!ARG!"=="--keep-pixi-cache" (
     endlocal
-    endlocal
     set "REMOVE_PIXI_CACHE=0"
     shift
     goto parse_args
 )
 if /I "!ARG!"=="--remove-prerequisites" (
-    endlocal
     endlocal
     set "REMOVE_PIXI=1"
     set "REQUESTED_PREREQ_REMOVAL=1"
@@ -94,14 +78,12 @@ if /I "!ARG!"=="--remove-prerequisites" (
 )
 if /I "!ARG!"=="--remove-pixi" (
     endlocal
-    endlocal
     set "REMOVE_PIXI=1"
     set "REQUESTED_PREREQ_REMOVAL=1"
     shift
     goto parse_args
 )
 if /I "!ARG!"=="--remove-msys2" (
-    endlocal
     endlocal
     set "REMOVE_MSYS2=1"
     set "REQUESTED_PREREQ_REMOVAL=1"
@@ -110,21 +92,26 @@ if /I "!ARG!"=="--remove-msys2" (
 )
 if /I "!ARG!"=="--msys2-root" (
     endlocal
-    endlocal
     shift
     goto parse_msys2_root
 )
 goto unknown_arg
 
 :parse_msys2_root
-setlocal DisableDelayedExpansion
 set "WGSE_MSYS2_ROOT=%~1"
 if not defined WGSE_MSYS2_ROOT goto missing_msys2_root
 setlocal EnableDelayedExpansion
+for %%O in (--help -h /? --yes -y --dry-run --keep-config --remove-config --keep-pixi-envs --keep-pixi-cache --remove-prerequisites --remove-pixi --remove-msys2 --msys2-root) do (
+    if /I "!WGSE_MSYS2_ROOT!"=="%%O" goto missing_msys2_root
+)
+endlocal
 shift
 goto parse_args
 
 :args_done
+setlocal EnableDelayedExpansion
+if not defined WGSE_MSYS2_ROOT set "WGSE_MSYS2_ROOT=!MSYS2_ROOT!"
+if not defined WGSE_MSYS2_ROOT set "WGSE_MSYS2_ROOT=C:\msys64"
 rem Pixi's own PIXI_HOME setting, where install_windows.bat installs it, else ~\.pixi.
 if not defined PIXI_HOME if defined USERPROFILE set "PIXI_HOME=!USERPROFILE!\.pixi"
 set "PIXI_DEFAULT_CACHE="

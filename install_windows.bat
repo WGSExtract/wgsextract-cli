@@ -5,13 +5,12 @@ rem check, use and remove other folders than the ones named.
 set "SCRIPT_DIR=%~dp0"
 powershell.exe -NoProfile -NonInteractive -Command "foreach ($name in @('SCRIPT_DIR','USERPROFILE','LOCALAPPDATA','PIXI_HOME','PIXI_CACHE_DIR','PIXI_PROJECT_ENVIRONMENT_DIR','WGSEXTRACT_REPO_URL','WGSEXTRACT_REF','WGSEXTRACT_RELEASE_TAG','WGSEXTRACT_ARCHIVE_URL','MSYS2_ROOT')) { if ([Environment]::GetEnvironmentVariable($name) -match '[!]' ) { [Console]::Error.WriteLine('ERROR: Exclamation marks are not supported in ' + $name); exit 1 } }"
 if errorlevel 1 exit /b 1
-setlocal EnableDelayedExpansion
 
 rem WGS Extract CLI installer for Windows. Like install.sh on macOS and Linux,
 rem everything comes from Pixi: Python, the CLI and the native Windows builds of
 rem samtools, bcftools, htslib, BWA, bwa-mem2, minimap2, fastp and samblaster.
 
-cd /d "!SCRIPT_DIR!" || exit /b 1
+cd /d "%SCRIPT_DIR%" || exit /b 1
 
 set "SKIP_PIXI_INSTALL=0"
 set "SKIP_PIXI_BOOTSTRAP=0"
@@ -21,24 +20,19 @@ set "ALLOW_NONEMPTY_BOOTSTRAP_DIR=0"
 set "WGSE_BOOTSTRAP_SHA256="
 
 :parse_args
-setlocal DisableDelayedExpansion
 set "ARG=%~1"
-if not defined ARG (
-    endlocal
-    goto args_done
-)
+if not defined ARG goto args_done
+rem Expand the captured argument only inside this one local scope.
 setlocal EnableDelayedExpansion
 if /I "!ARG!"=="--help" goto usage
 if /I "!ARG!"=="-h" goto usage
 if /I "!ARG!"=="/?" goto usage
 if /I "!ARG!"=="--archive-sha256" (
     endlocal
-    endlocal
     shift
     goto archive_sha256
 )
 if /I "!ARG!"=="--dry-run" (
-    endlocal
     endlocal
     set "DRY_RUN=1"
     shift
@@ -46,13 +40,11 @@ if /I "!ARG!"=="--dry-run" (
 )
 if /I "!ARG!"=="--skip-pixi-install" (
     endlocal
-    endlocal
     set "SKIP_PIXI_INSTALL=1"
     shift
     goto parse_args
 )
 if /I "!ARG!"=="--skip-pixi-bootstrap" (
-    endlocal
     endlocal
     set "SKIP_PIXI_BOOTSTRAP=1"
     shift
@@ -60,13 +52,11 @@ if /I "!ARG!"=="--skip-pixi-bootstrap" (
 )
 if /I "!ARG!"=="--skip-checks" (
     endlocal
-    endlocal
     set "SKIP_CHECKS=1"
     shift
     goto parse_args
 )
 if /I "!ARG!"=="--allow-nonempty-bootstrap-dir" (
-    endlocal
     endlocal
     set "ALLOW_NONEMPTY_BOOTSTRAP_DIR=1"
     shift
@@ -79,7 +69,6 @@ for %%O in (--skip-msys2-install --skip-pacman-setup --skip-package-install --sk
     if /I "!ARG!"=="%%O" (
         echo(Ignoring legacy option: !ARG!
         endlocal
-        endlocal
         shift
         goto parse_args
     )
@@ -87,7 +76,6 @@ for %%O in (--skip-msys2-install --skip-pacman-setup --skip-package-install --sk
 for %%O in (--msys2-root --bwa-binary-url --bwa-binary-sha256 --minimap2-binary-url --minimap2-binary-sha256 --samblaster-binary-url --samblaster-binary-sha256 --fastp-binary-url --fastp-binary-sha256) do (
     if /I "!ARG!"=="%%O" (
         echo(Ignoring legacy option: !ARG!
-        endlocal
         endlocal
         shift
         goto skip_legacy_value
@@ -97,29 +85,25 @@ if "!ARG:~0,2!"=="--" goto unknown_arg
 rem The old installer took the MSYS2 root as a bare argument.
 echo(Ignoring legacy MSYS2 root: !ARG!
 endlocal
-endlocal
 shift
 goto parse_args
 
 :skip_legacy_value
-setlocal DisableDelayedExpansion
 set "VALUE=%~1"
 if not defined VALUE goto missing_legacy_value
-endlocal
 shift
 goto parse_args
 
 :archive_sha256
-setlocal DisableDelayedExpansion
 set "WGSE_BOOTSTRAP_SHA256=%~1"
 if not defined WGSE_BOOTSTRAP_SHA256 goto missing_checksum
-powershell.exe -NoProfile -NonInteractive -Command "if ($env:WGSE_BOOTSTRAP_SHA256 -notmatch '\A[0-9a-f]{64}\z') { exit 2 }"
+powershell.exe -NoProfile -NonInteractive -Command "if ($env:WGSE_BOOTSTRAP_SHA256 -cnotmatch '\A[0-9A-Fa-f]{64}\z') { exit 2 }"
 if errorlevel 1 goto missing_checksum
-setlocal EnableDelayedExpansion
 shift
 goto parse_args
 
 :args_done
+setlocal EnableDelayedExpansion
 rem Do not install the x64 environment under Prism while ARM64 is unqualified.
 set "WGSE_NATIVE_ARCH=%PROCESSOR_ARCHITECTURE%"
 if defined PROCESSOR_ARCHITEW6432 set "WGSE_NATIVE_ARCH=%PROCESSOR_ARCHITEW6432%"

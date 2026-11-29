@@ -262,14 +262,6 @@ if ($Action -eq 'RemovePixi') {
     return
 }
 
-$layoutFile = Join-Path $Root 'tmp/.wgse-windows-install.json'
-Assert-PlainPath $layoutFile
-$layout = $null
-if (Test-Path -LiteralPath $layoutFile -PathType Leaf) {
-    $layout = Get-Content -LiteralPath $layoutFile -Raw | ConvertFrom-Json
-    if ($layout.root -ine $Root) { throw 'The Windows install layout belongs to another installation.' }
-}
-
 if ($Action -eq 'RecordPixi') {
     if (-not $layout -or -not $Path -or $exe -ine (Get-FullPath $Path)) {
         throw 'Cannot record Pixi ownership without a matching install layout.'

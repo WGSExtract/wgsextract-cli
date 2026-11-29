@@ -770,7 +770,7 @@ def test_uninstall_refuses_unsafe_external_directory(
     )
 
     assert result.returncode != 0
-    assert "Refusing to remove unsafe directory" in result.stderr
+    assert "Refusing to remove unsafe path" in result.stderr
     assert install_dir.exists()
 
 
@@ -795,6 +795,6 @@ def test_uninstall_refuses_symlinked_external_directory(tmp_path: Path) -> None:
     )
 
     assert result.returncode != 0
-    assert "Refusing to remove directory through a symlink" in result.stderr
+    assert "Refusing to remove path through a symlink" in result.stderr
     assert (cache_dir / "keep.txt").exists()
     assert install_dir.exists()

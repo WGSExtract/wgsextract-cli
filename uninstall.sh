@@ -238,12 +238,12 @@ physical_path() {
 validate_removal_path() {
     validation_target="$(trim_trailing_slashes "$1")"
     if has_symlink_component "$validation_target"; then
-        fail "Refusing to remove directory through a symlink: $1"
+        fail "Refusing to remove path through a symlink: $1"
     fi
     validation_physical_target="$(physical_path "$validation_target")"
     case "$validation_physical_target" in
         ""|"."|".."|"/"|"$PHYSICAL_HOME"|"$PHYSICAL_HOME/.pixi"|"/Applications"|"/Library"|"/System"|"/Users"|"/bin"|"/boot"|"/dev"|"/etc"|"/home"|"/lib"|"/lib64"|"/mnt"|"/opt"|"/opt/homebrew"|"/private"|"/private/tmp"|"/private/var"|"/private/var/tmp"|"/proc"|"/root"|"/run"|"/sbin"|"/srv"|"/sys"|"/tmp"|"/usr"|"/usr/bin"|"/usr/local"|"/var"|"/var/tmp")
-            fail "Refusing to remove unsafe directory: $1"
+            fail "Refusing to remove unsafe path: $1"
             ;;
     esac
     workspace_path="$(physical_path "$HOME/wgs-extract")"
