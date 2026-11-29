@@ -199,6 +199,7 @@ button:disabled {
   z-index: 4;
   background: var(--sidebar);
   cursor: col-resize;
+  touch-action: none;
 }
 
 .sidebar-resizer::after {
@@ -629,6 +630,7 @@ button:disabled {
   z-index: 4;
   background: var(--panel);
   cursor: row-resize;
+  touch-action: none;
 }
 
 .terminal-resizer::after {

@@ -490,6 +490,14 @@ packages:
 
     lock.write_text(document.replace("gatk4", "other"), encoding="utf-8")
     assert pixi_tools.locked_for_platform("gatk") is False
+    lock.write_text(
+        document.replace(
+            "linux-64:\n      - conda: https://example.invalid/noarch/gatk4-4.6.2.0-0.conda",
+            "linux-64: []",
+        ),
+        encoding="utf-8",
+    )
+    assert pixi_tools.locked_for_platform("gatk") is None
 
     pixi.set(list_returncode=0, list_stdout=None)
     lock.write_text(document.replace("version: 7", "version: 8"), encoding="utf-8")

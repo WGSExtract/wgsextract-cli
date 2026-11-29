@@ -4,6 +4,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <errno.h>
+#include <limits.h>
 #include <process.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -58,13 +59,21 @@ int getopt(int argc, char *const argv[], const char *optstring)
 int gettimeofday(struct timeval *tv, void *tz)
 {
 	FILETIME ft;
-	uint64_t t;
+	int64_t t, seconds;
 	(void)tz;
 	GetSystemTimePreciseAsFileTime(&ft);
 	/* 100 ns intervals since 1601 -> microseconds since 1970. */
-	t = ((uint64_t)ft.dwHighDateTime << 32 | ft.dwLowDateTime) / 10 - 11644473600000000ULL;
-	tv->tv_sec = (long)(t / 1000000);
-	tv->tv_usec = (long)(t % 1000000);
+	t = (int64_t)(((uint64_t)ft.dwHighDateTime << 32 | ft.dwLowDateTime) / 10)
+		- INT64_C(11644473600000000);
+	seconds = t / 1000000;
+	t %= 1000000;
+	if (t < 0) --seconds, t += 1000000;
+	if (seconds < LONG_MIN || seconds > LONG_MAX) {
+		errno = EOVERFLOW;
+		return -1;
+	}
+	tv->tv_sec = (long)seconds;
+	tv->tv_usec = (long)t;
 	return 0;
 }
 #endif
@@ -138,16 +147,17 @@ int pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*start)
 	uintptr_t handle;
 	if (!t) return ENOMEM;
 	t->start = start, t->arg = arg, t->detached = detached;
-	/* Suspended, so that t is complete before the thread can use (or free) it. */
-	handle = _beginthreadex(NULL, 0, wgse_thread_main, t, CREATE_SUSPENDED, NULL);
+	/* A detached worker can free t before _beginthreadex returns. Only
+	 * joinable workers need the handle saved before pthread_create returns. */
+	*thread = t;
+	handle = _beginthreadex(NULL, 0, wgse_thread_main, t, 0, NULL);
 	if (!handle) {
+		*thread = NULL;
 		free(t);
 		return EAGAIN;
 	}
-	t->handle = (HANDLE)handle;
-	*thread = t;
-	ResumeThread((HANDLE)handle);
 	if (detached) CloseHandle((HANDLE)handle);
+	else t->handle = (HANDLE)handle;
 	return 0;
 }
 
@@ -170,6 +180,11 @@ void pthread_exit(void *result)
 	_endthreadex(0);
 	__builtin_unreachable();
 }
+
+_Static_assert(sizeof(pthread_mutex_t) == sizeof(SRWLOCK) &&
+	_Alignof(pthread_mutex_t) == _Alignof(SRWLOCK), "pthread mutex layout");
+_Static_assert(sizeof(pthread_cond_t) == sizeof(CONDITION_VARIABLE) &&
+	_Alignof(pthread_cond_t) == _Alignof(CONDITION_VARIABLE), "pthread condition layout");
 
 int pthread_mutex_init(pthread_mutex_t *mutex, const pthread_mutexattr_t *attr)
 {

@@ -151,8 +151,9 @@ test("an action without a disk estimate shows no empty precheck banner", async (
   const { actionPrecheckKey, contextWithFileState } = await import("../dist/web/src/client/operations.js");
   const action = { id: "realign", title: "Realign", precheck: { diskSpaceGB: "10" }, command: { executable: "tool" } };
   const context = { fieldValues: {}, checkedOptions: {}, configValues: {}, rowValues: {} };
-  const key = actionPrecheckKey(action, contextWithFileState(context));
-  const render = () => renderActions([action], context, { pageID: "extract", sectionID: "realign" });
+  const owner = { pageID: "extract", sectionID: "realign" };
+  const key = actionPrecheckKey(action, contextWithFileState(context), { ...owner, actionID: action.id });
+  const render = () => renderActions([action], context, owner);
 
   state.actionPrechecks.set(key, {});
   assert.doesNotMatch(render(), /precheck-banner/);

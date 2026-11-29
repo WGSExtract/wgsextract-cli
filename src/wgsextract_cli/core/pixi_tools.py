@@ -345,10 +345,8 @@ def clear_pixi_caches() -> None:
 def _locked_package_available(pixi_cmd: str, env: str, tool: str) -> bool:
     """Whether the lockfile gives this platform's `env` the package providing `tool`.
 
-    Reads the lockfile only, so nothing is downloaded just to answer `deps check`.
-    `pixi list` sizes the app's editable source as "./" from the current
-    directory, walking it: from a checkout's root, with its .pixi, that takes
-    seconds. Given the manifest, it runs from an empty directory instead.
+    No downloads: the fallback runs `pixi list` from an empty directory when
+    the manifest is known, so sizing the editable source doesn't walk `.pixi`.
     """
     packages = _locked_packages(pixi_cmd, env)
     return packages is not None and PIXI_TOOL_PACKAGES.get(tool, tool) in packages
@@ -368,7 +366,7 @@ def _locked_packages(pixi_cmd: str, env: str) -> frozenset[str] | None:
                     packages = cached_locked_packages(lockfile, stamp).get(
                         (env, info.platform)
                     )
-                if packages is not None:
+                if packages:  # Empty entries still need Pixi's stale-lockfile check.
                     return packages
     try:
         return coalesced_package_query(
@@ -387,16 +385,25 @@ def _pixi_list_packages(workspace: _Workspace, env: str) -> frozenset[str]:
         "-e",
         env,
         "--no-install",
-        "--frozen",
         "--json",
     ]
+
+    def list_packages(cwd: str | None = None) -> object:
+        # A frozen query also returns [] for an environment absent from a
+        # stale lock. Only trust an empty result if Pixi validates the lock.
+        for mode in ("--frozen", "--locked"):
+            result = _pixi_query([*command, mode], cwd=cwd)
+            entries = json.loads(result.stdout) if result.returncode == 0 else None
+            if entries != []:
+                return entries
+        return []
+
     try:
         if workspace.manifest:
             with tempfile.TemporaryDirectory(prefix="wgse-pixi-") as empty:
-                result = _pixi_query(command, cwd=empty)
+                entries = list_packages(empty)
         else:
-            result = _pixi_query(command)
-        entries = json.loads(result.stdout) if result.returncode == 0 else None
+            entries = list_packages()
     except (OSError, subprocess.SubprocessError, ValueError) as error:
         raise _PixiQueryUnavailable from error
     if not isinstance(entries, list):

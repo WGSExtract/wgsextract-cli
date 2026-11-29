@@ -16,6 +16,7 @@
 #include <cstring>
 #include <condition_variable>
 #include <deque>
+#include <exception>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -23,6 +24,12 @@
 #include <thread>
 #include <sys/stat.h>
 #include <unistd.h>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 #ifdef __APPLE__
 #include <sys/sysctl.h>
 #endif
@@ -42,6 +49,14 @@ void *page_alloc(size_t page, size_t bytes) {
 #else
     void *memory = nullptr;
     return posix_memalign(&memory, page, bytes) == 0 ? memory : nullptr;
+#endif
+}
+
+bool replace_file(const char *partial, const char *file) {
+#ifdef _WIN32
+    return MoveFileExA(partial, file, MOVEFILE_REPLACE_EXISTING) != 0;
+#else
+    return rename(partial, file) == 0;
 #endif
 }
 
@@ -1437,13 +1452,18 @@ extern "C" void wgse_metal_free(void *memory) {
 extern "C" void *wgse_metal_calloc(size_t count, size_t size) {
     // Page-aligned so a GPU can use the index in place; contents as calloc's.
     const size_t page = static_cast<size_t>(getpagesize());
-    void *memory = nullptr;
-    if ((size && count > (SIZE_MAX - page) / size)
-        || !(memory = page_alloc(page, (count * size + page - 1) / page * page))) {
-        fprintf(stderr, "[wgse-bwa] failed to allocate %zu bytes for the index\n", count * size);
+    if (size && count > (SIZE_MAX - (page - 1)) / size) {
+        fprintf(stderr, "[wgse-bwa] index allocation size overflow\n");
         exit(EXIT_FAILURE);
     }
-    memset(memory, 0, (count * size + page - 1) / page * page);
+    const size_t bytes = count * size;
+    const size_t capacity = std::max(page, (bytes + page - 1) / page * page);
+    void *memory = page_alloc(page, capacity);
+    if (!memory) {
+        fprintf(stderr, "[wgse-bwa] failed to allocate %zu bytes for the index\n", bytes);
+        exit(EXIT_FAILURE);
+    }
+    memset(memory, 0, capacity);
     return memory;
 }
 
@@ -2037,20 +2057,20 @@ extern "C" void wgse_index_loaded(const char *hint, const bwt_t *bwt) {
     }
 }
 
-int wgse_densify_sa(const char *hint, unsigned interval, unsigned threads) {
+int wgse_densify_sa(const char *hint, unsigned interval, unsigned threads) try {
     const std::string prefix = index_prefix(hint);
     if (prefix.empty()) {
         fprintf(stderr, "[wgse-bwa] no BWA index found for %s\n", hint);
         return 1;
     }
     auto start = Clock::now();
-    bwt_t *bwt = bwt_restore_bwt((prefix + ".bwt").c_str());
-    bwt_restore_sa((prefix + ".sa").c_str(), bwt);
+    std::unique_ptr<bwt_t, decltype(&bwt_destroy)> bwt(
+        bwt_restore_bwt((prefix + ".bwt").c_str()), bwt_destroy);
+    bwt_restore_sa((prefix + ".sa").c_str(), bwt.get());
     const uint32_t shift = interval ? uint32_t(__builtin_ctz(interval)) : 0;
     if ((interval & (interval - 1)) || !dsa::supported(*bwt, shift)) {
         fprintf(stderr, "[wgse-bwa] cannot sample every %u rows of an index sampled every %d\n",
             interval, bwt->sa_intv);
-        bwt_destroy(bwt);
         return 1;
     }
     dsa::Header h = dsa::header(dsa::shape(*bwt), shift);
@@ -2058,9 +2078,14 @@ int wgse_densify_sa(const char *hint, unsigned interval, unsigned threads) {
     // Whole words of high bits per block, so threads never share one.
     constexpr uint64_t block = uint64_t(1) << 16;
     std::atomic<uint64_t> next{0};
+    std::atomic<bool> stop{false};
+    std::exception_ptr failure;
+    auto cancel = [&] {
+        if (!stop.exchange(true)) failure = std::current_exception();
+    };
     auto work = [&] {
         std::vector<uint64_t> rows, positions, values;
-        for (;;) {
+        while (!stop.load(std::memory_order_relaxed)) {
             const uint64_t first = next.fetch_add(block);
             if (first >= h.entries) return;
             const uint64_t last = std::min(first + block, h.entries);
@@ -2070,7 +2095,7 @@ int wgse_densify_sa(const char *hint, unsigned interval, unsigned threads) {
                 if (row <= bwt->seq_len) rows.push_back(row);
             }
             positions.resize(rows.size());
-            locate_rows(bwt, rows.data(), positions.data(), rows.size());
+            locate_rows(bwt.get(), rows.data(), positions.data(), rows.size());
             // Rows past the end (in the last block only) keep 0, as the GPU's build does.
             values.assign(last - first, 0);
             size_t k = 0;
@@ -2083,11 +2108,24 @@ int wgse_densify_sa(const char *hint, unsigned interval, unsigned threads) {
             }
         }
     };
+    auto worker = [&] {
+        try {
+            work();
+        } catch (...) {
+            cancel();
+        }
+    };
     std::vector<std::thread> pool;
-    for (unsigned t = 1; t < std::max(1u, threads); ++t) pool.emplace_back(work);
-    work();
+    try {
+        for (unsigned t = 1; t < threads && !stop.load(std::memory_order_relaxed); ++t)
+            pool.emplace_back(worker);
+        worker();
+    } catch (...) {
+        cancel();
+    }
     for (std::thread &thread : pool) thread.join();
-    bwt_destroy(bwt);
+    if (failure) std::rethrow_exception(failure);
+    bwt.reset();
     uint32_t crc = dsa::crc32c(0, low.data(), low.size() * sizeof(uint32_t));
     h.checksum = dsa::crc32c(crc, high.data(), high.size() * sizeof(uint32_t));
     const std::string file = dsa::path(prefix, shift), partial = file + ".partial";
@@ -2096,7 +2134,7 @@ int wgse_densify_sa(const char *hint, unsigned interval, unsigned threads) {
         && fwrite(low.data(), sizeof(uint32_t), low.size(), fp) == low.size()
         && fwrite(high.data(), sizeof(uint32_t), high.size(), fp) == high.size();
     if (fp) written = fclose(fp) == 0 && written;
-    if (!written || rename(partial.c_str(), file.c_str()) != 0) {
+    if (!written || !replace_file(partial.c_str(), file.c_str())) {
         fprintf(stderr, "[wgse-bwa] cannot write %s\n", file.c_str());
         remove(partial.c_str());
         return 1;
@@ -2104,6 +2142,9 @@ int wgse_densify_sa(const char *hint, unsigned interval, unsigned threads) {
     fprintf(stderr, "[wgse-bwa] wrote %s (%.2f GB) in %.1f sec\n", file.c_str(),
         double(sizeof(h) + (low.size() + high.size()) * sizeof(uint32_t)) / 1e9, seconds(start));
     return 0;
+} catch (const std::exception &error) {
+    fprintf(stderr, "[wgse-bwa] cannot densify suffix array: %s\n", error.what());
+    return 1;
 }
 
 // The index's side files, and the one mem would read: the densest that fits this

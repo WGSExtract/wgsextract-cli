@@ -6,6 +6,7 @@ import os
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -47,6 +48,8 @@ def staged_cache(
     if not enabled:
         yield cache_root
         return
+    if sys.platform == "win32":
+        raise OSError("Staging the apt cache requires a Unix host")
     import fcntl
 
     cache = cache_path(cache_root, profile, arch)
@@ -87,6 +90,8 @@ def container_apt(
     command = ["bash", "/apt-install.sh"]
     if not use_cache:
         return mounts, shlex.join([*command, *packages])
+    if sys.platform == "win32":
+        raise OSError("Using the apt cache requires a Unix host")
 
     cache = cache_path(cache_root, profile, arch)
     cache.mkdir(parents=True, exist_ok=True)

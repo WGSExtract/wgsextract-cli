@@ -80,7 +80,7 @@ def _members(corpus: Path, limit: int) -> dict[str, list[int]]:
     return {k: sorted(v)[:limit] for k, v in sorted(found.items())}
 
 
-def _count(text: io.StringIO, counts: dict[tuple[str, str, str], list[int]]) -> None:
+def _count(text: Iterable[str], counts: dict[tuple[str, str, str], list[int]]) -> None:
     """Add one export's alleles: [called, het, A, C, G, T] per marker."""
     for line in text:
         if not line.strip() or line[0] == "#":
@@ -146,7 +146,7 @@ def _aggregate(out_dir: Path, revision: str, payloads: Iterable[bytes | None]) -
         if data is None:
             continue
         try:
-            _count(_member_text(data), counts)  # type: ignore[arg-type]
+            _count(_member_text(data), counts)
         except (UnicodeDecodeError, ValueError, zipfile.BadZipFile) as error:
             print(f"{revision}: skipped a member ({error})", file=sys.stderr)
             continue

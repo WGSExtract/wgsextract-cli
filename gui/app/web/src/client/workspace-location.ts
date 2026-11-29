@@ -1,5 +1,6 @@
 import { apiStream, api } from "./api.js";
 import { errorMessage } from "./model.js";
+import { blockSetupDuringContextChange } from "./operations-setup.js";
 import { formatLinkedMoveFolder } from "../../../shared/workspace-move-message.js";
 import { scheduleRender } from "./rerender.js";
 import { state } from "./state.js";
@@ -103,6 +104,7 @@ async function moveWorkspace() {
     scheduleRender();
     let failure: string | null = null;
     const body = move.setting ? { folder: move.folder, controlID: move.setting.controlID, key: move.setting.key } : { folder: move.folder };
+    const unblockSetup = blockSetupDuringContextChange();
     try {
         await apiStream<WorkspaceMoveEvent>("/api/workspace-location/move", body, (event) => {
             if (event.type === "progress") {
@@ -122,6 +124,9 @@ async function moveWorkspace() {
         state.workspaceMove = null;
         saveSettingOnly = null;
         reportFailure(errorMessage(failure ?? error));
+    }
+    finally {
+        unblockSetup();
     }
 }
 

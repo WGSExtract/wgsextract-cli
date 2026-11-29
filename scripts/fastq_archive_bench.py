@@ -16,8 +16,10 @@ from itertools import islice
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from fastq_archive_cram import CramCodec
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from scripts.fastq_archive_cram import CramCodec  # noqa: E402
 from wgsextract_cli.core.fastq_archive import (
     Codec,
     line_content,
@@ -25,8 +27,8 @@ from wgsextract_cli.core.fastq_archive import (
     read_records,
     restore_archive,
     write_archive,
-)
-from wgsextract_cli.core.fastq_archive_streams import StreamCodec
+)  # noqa: E402
+from wgsextract_cli.core.fastq_archive_streams import StreamCodec  # noqa: E402
 
 _METHODS = ("bgzip", "cram31-repair", "stream-zstd")
 EDGE_MATES = (

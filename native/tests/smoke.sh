@@ -69,6 +69,9 @@ awk -F '\t' '
 
 if [ "$mode" = dense-sa ]; then
     "$binary" densify-sa reference.fa > dense-build.log 2>&1
+    cp reference.fa.wgse-sa16 first.wgse-sa16
+    "$binary" densify-sa -t 2 reference.fa > dense-rebuild.log 2>&1
+    cmp first.wgse-sa16 reference.fa.wgse-sa16
     "$binary" capabilities --json reference.fa > dense-capabilities.json 2> dense-capabilities.log
     grep -v '^@PG' cpu.sam > cpu.records
     for setting in on off; do

@@ -65,7 +65,9 @@ def test_1209_cancel_wins_when_worker_exits_before_cancel_thread(tmp_path, monke
         worker_command=[
             sys.executable,
             "-c",
-            "import sys; sys.stdin.readline(); sys.stdin.readline()",
+            "import sys; sys.stdin.readline(); "
+            'print(\'{"event":"progress","stage":"ready"}\', flush=True); '
+            "sys.stdin.readline()",
         ],
     )
     delayed = []
@@ -78,6 +80,8 @@ def test_1209_cancel_wins_when_worker_exits_before_cancel_thread(tmp_path, monke
         job = manager.submit(
             find("example-genome/list"), {"target_root": str(tmp_path)}
         )
+        events, _ = manager.events(job.id, 2, 10)
+        assert events and events[0]["stage"] == "ready"
         # Delay scheduling the stop thread while the real worker exits without a result.
         with monkeypatch.context() as schedule:
             schedule.setattr(threading.Thread, "start", postpone)
@@ -102,6 +106,8 @@ def test_1322_failed_worker_start_does_not_keep_workspace_busy(tmp_path):
         job = manager.submit(
             find("example-genome/list"), {"target_root": str(tmp_path)}, job_id=job_id
         )
+        job = manager.wait(job.id, 10)
+        assert job is not None
         assert job.status == "failed"
         assert job.error and "job log" in job.error["message"]
         assert not list((desktop_data_dir() / "workspace-activity").iterdir())
