@@ -202,7 +202,7 @@ public:
             }
             SeedParameters p = seed_parameters_;
             p.count = uint32_t(count);
-            const auto stream = seed_queue_.stream;
+            const auto stream = seed_queue_.stream.get();
             check(WGSE_GPU(MemcpyAsync)(bases_.data(), host_bases_.data(), bytes,
                 WGSE_GPU(MemcpyHostToDevice), stream), "seeding upload");
             check(WGSE_GPU(MemcpyAsync)(reads_.data(), host_reads_.data(), count * sizeof(SeedRead),
@@ -288,7 +288,7 @@ public:
             memcpy(host_rows_.data(), input.data() + offset, count * sizeof(uint64_t));
             LocateParameters p = locate_parameters_;
             p.count = uint32_t(count);
-            const auto stream = seed_queue_.stream;
+            const auto stream = seed_queue_.stream.get();
             check(WGSE_GPU(MemcpyAsync)(rows_.data(), host_rows_.data(), count * sizeof(uint64_t),
                 WGSE_GPU(MemcpyHostToDevice), stream), "locate upload");
             if (dense_ready_)
@@ -401,7 +401,7 @@ public:
         std::copy_n(start, rescue_max_segments + 1, next);
         for (size_t i = 0; i < jobs.size(); ++i)
             rescue_host_order_.data()[next[segments(jobs[i])]++] = uint32_t(i);
-        const auto stream = rescue_queue_.stream;
+        const auto stream = rescue_queue_.stream.get();
         check(WGSE_GPU(MemcpyAsync)(rescue_bases_.data(), rescue_host_bases_.data(), bases.size(),
             WGSE_GPU(MemcpyHostToDevice), stream), "rescue upload");
         check(WGSE_GPU(MemcpyAsync)(rescue_jobs_.data(), rescue_host_jobs_.data(),
@@ -464,7 +464,7 @@ public:
             bytes = std::max<size_t>(bytes, std::max(size_t(j.left_target) + j.left_tlen,
                 size_t(j.right_target) + j.right_tlen));
         }
-        const auto stream = b.queue.stream;
+        const auto stream = b.queue.stream.get();
         check(WGSE_GPU(MemcpyAsync)(b.device_bases.data(), b.bases, std::max<size_t>(bytes, 1),
             WGSE_GPU(MemcpyHostToDevice), stream), "extension upload");
         check(WGSE_GPU(MemcpyAsync)(b.device_jobs.data(), b.jobs, count * sizeof(ExtendJob),
