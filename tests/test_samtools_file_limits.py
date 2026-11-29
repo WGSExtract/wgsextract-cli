@@ -75,7 +75,7 @@ def test_issue1724_merge_counts_all_inputs_against_effective_limit() -> None:
 @pytest.mark.parametrize(
     "staged", [False, pytest.param(True, marks=needs_tools("samblaster"))]
 )
-def test_issue1724_rejected_alignment_preserves_existing_output(
+def test_issue1724_rejected_alignment_preserves_output_and_does_not_start_journal(
     tmp_path: Path, staged: bool
 ) -> None:
     resource = pytest.importorskip("resource")
@@ -83,24 +83,28 @@ def test_issue1724_rejected_alignment_preserves_existing_output(
     index = output.with_suffix(".bam.bai")
     output.write_bytes(b"previous alignment")
     index.write_bytes(b"previous index")
+    journal = tmp_path / "alignment.running"
     with (
         patch.object(resource, "getrlimit", return_value=(32, 32)),
         atomic_output_mode(False),
-        pytest.raises(WGSExtractError, match=r"spill.*ulimit"),
     ):
-        run_streamed_alignment(
-            ["samtools", "view", "-h", str(output)],
-            str(output),
-            threads="1",
-            memory="1M",
-            fmt="BAM",
-            ref="",
-            duplicates=None,
-            expected_reads=1,
-            input_bytes=1024**3,
-            staged_mode=staged,
-            index_suffixes=(".bwt",),
-        )
+        for _ in range(2):
+            with pytest.raises(WGSExtractError, match=r"spill.*ulimit"):
+                run_streamed_alignment(
+                    ["samtools", "view", "-h", str(output)],
+                    str(output),
+                    threads="1",
+                    memory="1M",
+                    fmt="BAM",
+                    ref="",
+                    duplicates=None,
+                    expected_reads=1,
+                    input_bytes=1024**3,
+                    staged_mode=staged,
+                    index_suffixes=(".bwt",),
+                    before_write=journal.touch,
+                )
+    assert not journal.exists()
     assert output.read_bytes() == b"previous alignment"
     assert index.read_bytes() == b"previous index"
 
@@ -154,7 +158,13 @@ def test_issue1724_real_sort_preflight_under_low_nofile_limit(tmp_path: Path) ->
         f"read\t0\tchr1\t{i}\t60\t100M\t*\t0\t0\t{seq}\t{qual}"
         for i in range(records, 0, -1)
     ]
-    source = sam_to_bam(lines, tmp_path / "reverse.bam")
+    compressed = sam_to_bam(lines, tmp_path / "reverse.bam")
+    source = tmp_path / "decoded.bam"
+    subprocess.run(
+        ["samtools", "view", "-u", "-o", str(source), compressed],
+        check=True,
+        timeout=30,
+    )
     output = tmp_path / "sorted.bam"
     script = """
 import resource
@@ -170,7 +180,7 @@ resource.setrlimit(resource.RLIMIT_NOFILE, (32, 32))
 try:
     command = get_sam_sort_cmd(
         output, threads="1", memory=memory, write_index=True,
-        input_bytes=Path(source).stat().st_size,
+        decoded_bytes=4 * Path(source).stat().st_size,
     )
 except WGSExtractError as exc:
     sys.exit(str(exc))
@@ -191,3 +201,32 @@ subprocess.run([*command, source], check=True)
     )
     assert f"chr1\t100000\t{records}\t0" in stats.splitlines()
     assert output.with_suffix(".bam.bai").is_file()
+
+
+@needs_htslib
+def test_issue1724_highly_compressed_alignment_does_not_undercount_spills(
+    tmp_path: Path,
+) -> None:
+    resource = pytest.importorskip("resource")
+    ref = write_fasta(tmp_path / "ref.fa", {"chr1": "A" * 10000})
+    seq, qual = "A" * 10_000, "I" * 10_000
+    lines = ["@SQ\tSN:chr1\tLN:10000"]
+    lines.extend(
+        f"read{i}\t0\tchr1\t1\t60\t10000M\t*\t0\t0\t{seq}\t{qual}" for i in range(3000)
+    )
+    bam = sam_to_bam(lines, tmp_path / "in.bam")
+    cram = tmp_path / "in.cram"
+    subprocess.run(
+        ["samtools", "view", "-C", "-T", str(ref), "-o", str(cram), bam],
+        check=True,
+        timeout=30,
+    )
+    with (
+        patch.object(resource, "getrlimit", return_value=(32, 32)),
+        pytest.raises(WGSExtractError, match=r"spill files.*32.*ulimit"),
+    ):
+        run_wgsextract(
+            "bam", "sort", "--input", str(cram), "--ref", str(ref), "--outdir",
+            str(tmp_path), "--threads", "1", "--memory", "2M",
+        )  # fmt: skip
+    assert not (tmp_path / "in_sorted.cram").exists()

@@ -6,7 +6,7 @@ import logging
 import os
 import shutil
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from wgsextract_cli.commands._extract_helpers import cleanup_files
@@ -21,7 +21,7 @@ from wgsextract_cli.core.alignment.samtools_commands import (
     samtools_sort_resources,
     written_index,
 )
-from wgsextract_cli.core.atomic_output import atomic_output_mode, atomic_outputs_enabled
+from wgsextract_cli.core.atomic_output import atomic_outputs_enabled, publish_output_set
 from wgsextract_cli.core.output_checks import record_alignment_output
 from wgsextract_cli.core.results import current_result, warn
 from wgsextract_cli.core.temp_directory import configured_temp_directory
@@ -106,6 +106,7 @@ def run_streamed_alignment(
     index_suffixes: Sequence[str] = (),
     discarded_fastq: Path | None = None,
     input_bytes: int | None = None,
+    before_write: Callable[[], None] | None = None,
 ) -> None:
     """Run the aligner (after any upstream stages feeding it), mark duplicates
     (with duplicate_marker's choice, or not at all for long reads: None), sort,
@@ -123,7 +124,11 @@ def run_streamed_alignment(
             )
         workspace = None
         try:
-            with atomic_output_mode(True), safe_output(out_path) as staged:
+            target = Path(out_path)
+            with tempfile.TemporaryDirectory(
+                dir=target.parent, prefix=".staged-"
+            ) as work:
+                staged = str(Path(work, target.name))
                 workspace = run_staged_alignment(
                     [*(upstream or []), list(align_cmd)],
                     out_path,
@@ -140,9 +145,23 @@ def run_streamed_alignment(
                     dense_sa=dense_sa,
                     index_suffixes=index_suffixes,
                     discarded_fastq=discarded_fastq,
+                    before_write=before_write,
                 )
                 if exact_reads is not None:
                     check_primary_reads(staged, exact_reads, ref)
+                publish_output_set(
+                    {
+                        Path(written_index(staged)): Path(written_index(target)),
+                        Path(staged): target,
+                    },
+                    retire=(
+                        *(
+                            Path(f"{target}{suffix}")
+                            for suffix in (".bai", ".crai", ".csi")
+                        ),
+                        target.with_suffix(".crai" if fmt == "CRAM" else ".bai"),
+                    ),
+                )
         except BaseException:
             if workspace is not None:
                 warn(
@@ -188,6 +207,8 @@ def run_streamed_alignment(
                 logging.info("Using samblaster for marking duplicates...")
                 stages.append(["samblaster"])
             stages.append(sort)
+        if before_write is not None:
+            before_write()
         with cleanup_files(
             on_failure=partial, preserve_outputs=atomic_outputs_enabled()
         ):

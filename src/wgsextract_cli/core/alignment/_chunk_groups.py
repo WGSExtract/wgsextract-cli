@@ -8,8 +8,6 @@ from dataclasses import dataclass
 from importlib import import_module
 from pathlib import Path
 
-from wgsextract_cli.core.alignment.samtools_commands import samtools_sort_resources
-
 
 def binary_group_splitter_available() -> bool:
     from importlib.metadata import PackageNotFoundError, version
@@ -27,7 +25,6 @@ class ChunkGroupOutput:
     splitter: list[str]
 
     def sort(self, target: Path, prefix: Path, threads: str, memory: str) -> list[str]:
-        threads, memory = samtools_sort_resources(threads, memory, input_bytes=None)
         argv = ["samtools", "sort", "--no-PG", "-@", threads, "-m", memory,
                 "-T", str(prefix)]  # fmt: skip
         if self.splitter:

@@ -2,6 +2,7 @@
 
 import re
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 
 from wgsextract_cli.core.alignment.samtools_commands import regular_files_bytes
@@ -52,7 +53,9 @@ def verify_bonefish() -> None:
         )
 
 
-def align_bonefish(job: AlignJob) -> None:
+def align_bonefish(
+    job: AlignJob, *, before_write: Callable[[], None] | None = None
+) -> None:
     verify_bonefish()
     setup = _prepare_alignment(job, ["samtools"], "bonefish alignment")
     ensure_fasta_index(setup.ref)
@@ -88,6 +91,7 @@ def align_bonefish(job: AlignJob) -> None:
             exact_reads=job.exact_reads,
             output_profile=job.output_profile or "default",
             input_bytes=regular_files_bytes([setup.r1]),
+            before_write=before_write,
         )
     except (OSError, subprocess.SubprocessError, WGSExtractError) as error:
         raise WGSExtractError(f"bonefish alignment failed: {error}") from error

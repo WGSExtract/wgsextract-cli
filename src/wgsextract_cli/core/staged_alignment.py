@@ -13,7 +13,7 @@ import subprocess
 import sys
 import threading
 import uuid
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -248,6 +248,7 @@ def run_staged_alignment(
     output_profile: str = "default",
     dense_sa: Path | None = None,
     discarded_fastq: Path | None = None,
+    before_write: Callable[[], None] | None = None,
 ) -> Path:
     """Keep validated stages on failure. Use Path operands for command input files."""
     workspace = workspace_path(out_path)
@@ -318,8 +319,14 @@ def run_staged_alignment(
             if complete and previous is None:
                 raise WGSExtractError("Staged checkpoint has no alignment contract")
             discarded = previous["discarded_reads"] if previous else 0
-            if not complete:
+            if complete:
+                assert manifest is not None
+                check_samtools_merge_fds(min(len(manifest["parts"]), 2))
+            else:
                 samtools_sort_resources(threads, memory, input_bytes=None)
+            if before_write is not None:
+                before_write()
+            if not complete:
                 if previous:
                     if _identity(raw) != previous["output"]:
                         raise WGSExtractError("Staged alignment checkpoint changed")

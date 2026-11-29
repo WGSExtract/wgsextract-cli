@@ -97,28 +97,36 @@ def _sort_consolidates() -> bool:
 
 
 def samtools_sort_resources(
-    threads: str, memory: str, *, input_bytes: int | None
+    threads: str,
+    memory: str,
+    *,
+    input_bytes: int | None,
+    decoded_bytes: int | None = None,
 ) -> tuple[str, str]:
     """Keep estimated sort spills within the child's open-file budget."""
     limit = raise_nofile_limit()
     if limit is None:
         return threads, memory
     budget = limit - _FD_HEADROOM
-    if input_bytes is None:
+    if decoded_bytes is None:
         if budget >= _SORT_MAX_SPILLS and _sort_consolidates():
             return threads, memory
-        if budget >= _SORT_MAX_SPILLS:
+        if budget < _SORT_MAX_SPILLS:
+            raise SamtoolsSortLimitError(
+                f"Cannot bound samtools sort spill files with an open-file "
+                f"limit of {limit} and no decoded-size bound. "
+                f"{open_file_limit_hint(_SORT_MAX_SPILLS + _FD_HEADROOM)}"
+            )
+        if input_bytes is None:
             logging.warning(
                 "Cannot estimate spill files for an unsized stream. If samtools sort "
                 "hits the open-file limit of %d, raise it or upgrade to samtools 1.17 or newer.",
                 limit,
             )
             return threads, memory
-        raise SamtoolsSortLimitError(
-            f"Cannot estimate samtools sort spills for this stream with an open-file "
-            f"limit of {limit}. {open_file_limit_hint(_SORT_MAX_SPILLS + _FD_HEADROOM)} "
-            "Alternatively, use a local input file so the spill count can be estimated."
-        )
+        # Legacy samtools has no fixed cap. Use an estimate when only encoded
+        # input size is available, not as proof when the limit is very low.
+        decoded_bytes = input_bytes * DECODED_BYTES_PER_INPUT_BYTE
 
     count = max(1, int(threads))
     amount, unit = parse_memory(memory)
@@ -126,13 +134,12 @@ def samtools_sort_resources(
     if per_thread < _MIB:
         raise WGSExtractError("samtools sort needs at least 1 MiB per thread.")
     total = count * per_thread
-    decoded = input_bytes * DECODED_BYTES_PER_INPUT_BYTE
-    spills = estimated_sort_spills(decoded, count, per_thread, consolidates=False)
+    spills = estimated_sort_spills(decoded_bytes, count, per_thread, consolidates=False)
     if budget >= 0 and spills <= budget:
         return threads, memory
     consolidates = _sort_consolidates()
     spills = estimated_sort_spills(
-        decoded, count, per_thread, consolidates=consolidates
+        decoded_bytes, count, per_thread, consolidates=consolidates
     )
     if budget >= 0 and spills <= budget:
         return threads, memory
@@ -143,7 +150,9 @@ def samtools_sort_resources(
     if (
         not consolidates
         and serial_mib >= 1
-        and estimated_sort_spills(decoded, 1, serial_mib * _MIB, consolidates=False)
+        and estimated_sort_spills(
+            decoded_bytes, 1, serial_mib * _MIB, consolidates=False
+        )
         <= budget
     ):
         logging.info(
@@ -187,9 +196,15 @@ def check_samtools_merge_fds(inputs: int) -> None:
 
 
 def samtools_sort_options(
-    threads: str, memory: str, *, input_bytes: int | None
+    threads: str,
+    memory: str,
+    *,
+    input_bytes: int | None,
+    decoded_bytes: int | None = None,
 ) -> list[str]:
-    threads, memory = samtools_sort_resources(threads, memory, input_bytes=input_bytes)
+    threads, memory = samtools_sort_resources(
+        threads, memory, input_bytes=input_bytes, decoded_bytes=decoded_bytes
+    )
     return ["-@", threads, "-m", memory]
 
 
@@ -263,6 +278,7 @@ def get_sam_sort_cmd(
     write_index: bool = False,
     *,
     input_bytes: int | None = None,
+    decoded_bytes: int | None = None,
 ) -> list[str]:
     """
     Return a command list for sorting BAM/CRAM read from stdin.
@@ -301,7 +317,9 @@ def get_sam_sort_cmd(
     if write_index and (name_sort or fmt not in ("BAM", "CRAM")):
         raise ValueError("Only a coordinate-sorted BAM or CRAM can be indexed")
     out = indexed_output(out_file) if write_index else fspath(out_file)
-    sort_options = samtools_sort_options(threads, memory, input_bytes=input_bytes)
+    sort_options = samtools_sort_options(
+        threads, memory, input_bytes=input_bytes, decoded_bytes=decoded_bytes
+    )
     cmd = ["samtools", "sort", *sort_options, "-o", out]
     if write_index:
         cmd.append("--write-index")

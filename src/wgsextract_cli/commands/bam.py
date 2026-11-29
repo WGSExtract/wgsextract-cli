@@ -46,6 +46,7 @@ from wgsextract_cli.core.utils import (
     WGSExtractError,
     get_sam_index_cmd,
     get_sam_sort_cmd,
+    popen,
     run_command,
     run_pipeline,
 )
@@ -206,7 +207,7 @@ def run_sort(params: BamSortParams) -> None:
         dir=configured_temp_directory() or outdir, prefix=".sort_"
     ) as tempdir:
 
-        def sort_command(size: int | None) -> list[str]:
+        def sort_command(decoded_bytes: int | None = None) -> list[str]:
             return get_sam_sort_cmd(
                 out_file,
                 threads,
@@ -214,21 +215,31 @@ def run_sort(params: BamSortParams) -> None:
                 fmt=fmt,
                 reference=resolved_ref,
                 temp_dir=tempdir,
-                input_bytes=size,
+                input_bytes=input_bytes,
+                decoded_bytes=decoded_bytes,
             )
 
         try:
-            stages = [view_cmd, sort_command(input_bytes)]
+            stages = [view_cmd, sort_command()]
         except SamtoolsSortLimitError:
-            if not region:
-                raise
-            # The full source may be much bigger than the indexed region.
-            selection = Path(tempdir, "region.bam")
-            run_command(
-                ["samtools", "view", "-b", "--no-PG", *cram_opt, "-o", selection,
-                 input_path, region]
-            )  # fmt: skip
-            stages = [[*sort_command(selection.stat().st_size), str(selection)]]
+            # Compressed bytes do not bound highly compressible BAM/CRAM.
+            # A BAM record is at least 36 bytes on disk; 4× covers the in-memory
+            # bam1_t, its alignment padding, and the unchanged payload.
+            decoded_bytes = 0
+            with popen(view_cmd, stdout=subprocess.PIPE) as reader:
+                assert reader.stdout is not None
+                try:
+                    while block := reader.stdout.read(4 * 1024**2):
+                        decoded_bytes += 4 * len(block)
+                        sort_command(decoded_bytes)
+                    if reader.wait():
+                        raise WGSExtractError(
+                            "samtools view failed while sizing sort input."
+                        )
+                finally:
+                    if reader.poll() is None:
+                        reader.kill()
+            stages = [view_cmd, sort_command(decoded_bytes)]
         for index in indexes:
             index.unlink(missing_ok=True)
         with cleanup_files(on_failure=partial):
