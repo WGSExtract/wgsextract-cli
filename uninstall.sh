@@ -467,7 +467,14 @@ remove_pixi_shell_profile_entries() (
                 match($0, /"[^"]*"/)
                 prefix = substr($0, 1, RSTART)
                 suffix = substr($0, RSTART + RLENGTH - 1)
-                count = split(substr($0, RSTART + 1, RLENGTH - 2), entries, ":")
+                assignment = substr($0, RSTART + 1, RLENGTH - 2)
+                simple = assignment
+                gsub(/\$(HOME|PATH)|\$\{(HOME|PATH)\}/, "", simple)
+                if (simple ~ /[$(){}]/) {
+                    print
+                    next
+                }
+                count = split(assignment, entries, ":")
                 kept = 0
                 replacement = ""
                 for (i = 1; i <= count; i++) {

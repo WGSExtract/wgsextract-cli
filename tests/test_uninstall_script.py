@@ -358,7 +358,10 @@ def test_1717_uninstall_preserves_profile_mode_and_other_path_entries(
     home = tmp_path / "home"
     make_fake_pixi_home(home, install)
     profile = home / ".zshrc"
-    profile.write_text('export PATH="/local tools:$HOME/.pixi/bin:$PATH:/other"\n')
+    complex_path = 'export PATH="$(printf %s /one:$HOME/.pixi/bin:/two):$PATH"\n'
+    profile.write_text(
+        'export PATH="/local tools:$HOME/.pixi/bin:$PATH:/other"\n' + complex_path
+    )
     profile.chmod(mode)
 
     run_uninstall(
@@ -370,7 +373,10 @@ def test_1717_uninstall_preserves_profile_mode_and_other_path_entries(
         env={"HOME": f"{home}/"},
     )
 
-    assert profile.read_text() == 'export PATH="/local tools:$PATH:/other"\n'
+    assert (
+        profile.read_text()
+        == 'export PATH="/local tools:$PATH:/other"\n' + complex_path
+    )
     assert profile.stat().st_mode & 0o777 == mode
 
 

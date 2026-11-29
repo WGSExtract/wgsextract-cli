@@ -207,7 +207,7 @@ if exist "!SCRIPT_DIR!tmp\.managed-help-cache" (
 )
 
 if "%REMOVE_PIXI%"=="1" (
-    powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "!SCRIPT_DIR!scripts\windows_install_layout.ps1" -Action RemovePixi
+    powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "!SCRIPT_DIR!scripts\windows_install_layout.ps1" -Action RemovePixi !LAYOUT_FLAGS!
     if errorlevel 1 exit /b 1
 ) else (
     echo Keeping Pixi install.

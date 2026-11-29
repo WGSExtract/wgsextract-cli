@@ -228,8 +228,11 @@ def test_1717_windows_uninstall_keeps_shared_pixi_bin_and_skips_unset_localappda
     assert other_tool.read_bytes() == b"keep"
 
 
+@pytest.mark.parametrize(
+    "cache_data", ["packages", "another-environment", "nested-kept-cache"]
+)
 def test_1717_windows_uninstall_uses_recorded_custom_pixi_paths(
-    tmp_path: Path,
+    tmp_path: Path, cache_data: str
 ) -> None:
     helper = ROOT / "scripts/windows_install_layout.ps1"
     root = tmp_path / "source"
@@ -237,6 +240,9 @@ def test_1717_windows_uninstall_uses_recorded_custom_pixi_paths(
     home = tmp_path / "lab user"
     cache = tmp_path / "other cache"
     envs = tmp_path / "shared envs"
+    own = envs / "wgsextract-123"
+    if cache_data == "nested-kept-cache":
+        cache = own / "envs/default/cache"
     env = {"PIXI_CACHE_DIR": str(cache), "PIXI_PROJECT_ENVIRONMENT_DIR": str(envs)}
     manifest = root / "pixi.toml"
     manifest.touch()
@@ -245,8 +251,11 @@ def test_1717_windows_uninstall_uses_recorded_custom_pixi_paths(
         helper, "-Action", "Record", "-Root", str(root), home=home, env=env
     )
     assert record.returncode == 0, record.stderr
-    cache.mkdir()
+    cache.mkdir(parents=True)
     (cache / "pkgs").mkdir()
+    other_cache_env = cache / "pkgs/other-project/envs/default/conda-meta"
+    if cache_data == "another-environment":
+        other_cache_env.mkdir(parents=True)
     for name, owner in [
         ("wgsextract-123", manifest),
         ("other-456", tmp_path / "other/pixi.toml"),
@@ -255,12 +264,20 @@ def test_1717_windows_uninstall_uses_recorded_custom_pixi_paths(
         metadata.mkdir(parents=True)
         (metadata / "pixi").write_text(json.dumps({"manifest_path": str(owner)}))
     result = powershell(
-        helper, "-Action", "RemoveProject", "-Root", str(root), home=home
+        helper,
+        "-Action",
+        "RemoveProject",
+        "-Root",
+        str(root),
+        *(["-KeepCache"] if cache_data == "nested-kept-cache" else []),
+        home=home,
     )
 
     assert result.returncode == 0, result.stderr
-    assert not cache.exists()
-    assert not (envs / "wgsextract-123").exists()
+    assert cache.exists() is (cache_data != "packages")
+    assert own.exists() is (cache_data == "nested-kept-cache")
+    if cache_data == "another-environment":
+        assert other_cache_env.is_dir()
     assert (envs / "other-456/envs/default/conda-meta/pixi").is_file()
 
 

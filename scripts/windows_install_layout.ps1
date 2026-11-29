@@ -96,21 +96,29 @@ function Assert-RemovalPath([string]$Target) {
     }
 }
 
-function Remove-PlainTree([string]$Target) {
+function Remove-PlainTree([string]$Target, [switch]$PixiCache) {
     Assert-RemovalPath $Target
     if (-not (Test-Path -LiteralPath $Target)) { return }
     if (-not (Test-Path -LiteralPath $Target -PathType Container)) {
         throw "Expected a directory: $Target"
     }
     # Do not recurse into a junction or symlink, including on PowerShell 5.1.
-    $pending = New-Object 'System.Collections.Generic.Stack[string]'
-    $pending.Push($Target)
+    $pending = New-Object 'System.Collections.Generic.Stack[object]'
+    $pending.Push(@{ Path = $Target; DisposableEnvs = $false })
     while ($pending.Count) {
-        foreach ($item in Get-ChildItem -LiteralPath $pending.Pop() -Force) {
+        $directory = $pending.Pop()
+        foreach ($item in Get-ChildItem -LiteralPath $directory.Path -Force) {
             if (Test-RedirectingReparsePoint $item) {
                 throw "Refusing to remove a directory containing a reparse point: $($item.FullName)"
             }
-            if ($item.PSIsContainer) { $pending.Push($item.FullName) }
+            if ($item.PSIsContainer) {
+                if ($PixiCache -and -not $directory.DisposableEnvs -and $item.Name -ieq 'conda-meta') {
+                    Write-Host "Keeping Pixi cache containing a project environment: $Target"
+                    return
+                }
+                $pending.Push(@{ Path = $item.FullName; DisposableEnvs = $directory.DisposableEnvs -or
+                    ($directory.Path -eq $Target -and $item.Name -ieq 'cached-envs-v0') })
+            }
         }
     }
     Write-Host "Removing: $Target"
@@ -136,7 +144,7 @@ function Remove-PixiCache([string]$Target) {
             return
         }
     }
-    Remove-PlainTree $Target
+    Remove-PlainTree $Target -PixiCache
 }
 
 function Test-SamePath([string]$Left, [string]$Right) {
@@ -148,6 +156,14 @@ function Test-SamePath([string]$Left, [string]$Right) {
         $Left = $Left.Substring(4)
     }
     return (Get-FullPath $Left) -ieq (Get-FullPath $Right)
+}
+
+function Test-ContainsPath([string]$Parent, [string]$Child) {
+    if (-not $Parent -or -not $Child) { return $false }
+    $base = (Get-FullPath $Parent).TrimEnd('\', '/')
+    $target = (Get-FullPath $Child).TrimEnd('\', '/')
+    return $base -ieq $target -or $target.StartsWith(
+        ($base + [IO.Path]::DirectorySeparatorChar), [StringComparison]::OrdinalIgnoreCase)
 }
 
 function Test-ProjectEnvironments([string]$Envs, [string]$Manifest) {
@@ -239,7 +255,7 @@ if ($Action -eq 'RemovePixi') {
     }
     Remove-PlainTree $homePath
     if ($layout.ownedPixiPathEntry) { Remove-UserPixiPath $bin }
-    if ($defaultCache -and $layout.ownedDefaultCache -ieq $defaultCache) {
+    if (-not $KeepCache -and $defaultCache -and $layout.ownedDefaultCache -ieq $defaultCache) {
         Remove-PixiCache $defaultCache
         Remove-EmptyDirectory (Split-Path -Parent $defaultCache)
     }
@@ -292,11 +308,13 @@ if ($Action -eq 'Record') {
 }
 
 $manifest = Join-Path $Root 'pixi.toml'
+$recordedCache = if ($layout) { $layout.cache }
 if (-not $KeepEnvironments) {
     $shared = Join-Path $Root '.pixi/envs'
     $linksParent = Split-Path -Parent $shared
     Assert-PlainPath $linksParent
     $link = Get-Item -LiteralPath $shared -Force -ErrorAction SilentlyContinue
+    $recognizedLink = $false
     $detachedRoot = if ($layout) { $layout.envs } else { Join-Path $Root 'tmp/pixi-envs/windows' }
     Assert-RemovalPath $detachedRoot
     if (Test-Path -LiteralPath $detachedRoot -PathType Container) {
@@ -308,9 +326,21 @@ if (-not $KeepEnvironments) {
                 $_.Name -ne 'envs' -and ($_.PSIsContainer -or $_.Name -notin @('.gitignore', '.condapackageignore'))
             } | Select-Object -First 1
             $projectEnvs = Join-Path $project.FullName 'envs'
-            if (-not $unexpected -and (Test-ProjectEnvironments $projectEnvs $manifest)) {
+            if (Test-ProjectEnvironments $projectEnvs $manifest) {
+                $matchesLink = $false
                 if ($link -and (Test-RedirectingReparsePoint $link) -and
                     @(foreach ($target in $link.Target) { if (Test-SamePath $target $projectEnvs) { $target } }).Count) {
+                    $matchesLink = $true
+                    $recognizedLink = $true
+                }
+                # Remove any owned cache separately, never as a side effect of
+                # deleting its parent environment (the cache may be shared).
+                if (Test-ContainsPath $project.FullName $recordedCache) {
+                    Write-Host "Keeping environments that contain the recorded Pixi cache: $($project.FullName)"
+                    continue
+                }
+                if ($unexpected) { continue }
+                if ($matchesLink) {
                     [IO.Directory]::Delete($shared)
                     $link = $null
                 }
@@ -321,10 +351,17 @@ if (-not $KeepEnvironments) {
             Remove-EmptyDirectory $detachedRoot
         }
     }
-    if ($link -and (Test-RedirectingReparsePoint $link)) {
+    if ($link -and (Test-RedirectingReparsePoint $link) -and -not $recognizedLink) {
         throw "Refusing to remove an unexpected Pixi environments link: $shared"
     }
-    if (Test-ProjectEnvironments $shared $manifest) { Remove-PlainTree $shared }
+    if ((-not $link -or -not (Test-RedirectingReparsePoint $link)) -and
+        (Test-ProjectEnvironments $shared $manifest)) {
+        if (Test-ContainsPath $shared $recordedCache) {
+            Write-Host "Keeping environments that contain the recorded Pixi cache: $shared"
+        } else {
+            Remove-PlainTree $shared
+        }
+    }
 }
 if (-not $KeepCache) {
     if ($layout -and $layout.ownedCache) {
@@ -333,8 +370,7 @@ if (-not $KeepCache) {
         Write-Host "Keeping pre-existing Pixi cache: $($layout.cache)"
     }
     if ($cache) {
-        $cachePrefix = $cache.TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
-        if ($layout -and ($layout.envs -ieq $cache -or $layout.envs.StartsWith($cachePrefix, [StringComparison]::OrdinalIgnoreCase))) {
+        if ((Test-ContainsPath $cache $layout.envs) -or (Test-ContainsPath $cache (Join-Path $Root '.pixi/envs'))) {
             Write-Host "Keeping Pixi cache containing the environments directory: $cache"
         } else {
             Remove-PixiCache $cache
