@@ -20,7 +20,7 @@ from urllib.parse import urlencode
 
 from scripts.ci_impact_results import file_results
 from scripts.ci_run_tests import test_targets
-from scripts.ci_test_tiers import SINGLE_OS_MODULES, module_shard, shared_fake_data
+from scripts.ci_test_tiers import module_shard, shared_fake_data
 
 MAX_JUNIT_BYTES = 16 * 1024 * 1024
 # Reserve 35 s for selector Pixi/setup/fetch and 40 s for the receipt job.
@@ -159,7 +159,6 @@ def plan(
     selection: str,
     durations: Mapping[str, float],
     *,
-    skip_independent: bool,
     gate: str = "",
     pull_request: bool = False,
 ) -> list[Shard]:
@@ -168,11 +167,7 @@ def plan(
     targets = test_targets(selection)
     if targets is None:
         targets = suite_files()
-    targets = sorted(
-        path
-        for path in set(targets)
-        if not skip_independent or Path(path).name not in SINGLE_OS_MODULES
-    )
+    targets = sorted(set(targets))
     median = max(1.0, statistics.median(durations.values()))
     groups = [
         Group(
@@ -309,7 +304,6 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--os", choices=LANES, required=True)
     parser.add_argument("--selection", default="all")
-    parser.add_argument("--skip-independent", action="store_true")
     parser.add_argument("--pull-request", action="store_true")
     parser.add_argument("--linux-observations", type=Path)
     parser.add_argument("--disable-symbol-selection", action="store_true")
@@ -346,7 +340,6 @@ def main() -> None:
         args.os,
         args.selection,
         durations,
-        skip_independent=args.skip_independent,
         pull_request=args.pull_request,
     )
     if args.os == "ubuntu" and len(shards) > 1 and args.linux_observations:
@@ -369,7 +362,6 @@ def main() -> None:
                 args.os,
                 selection if isinstance(selection, str) else json.dumps(selection),
                 durations,
-                skip_independent=args.skip_independent,
                 gate=decision["mode"],
                 pull_request=args.pull_request,
             )
