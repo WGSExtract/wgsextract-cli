@@ -180,6 +180,10 @@ export function localizationLabels(table: StringMap = {}) {
         workspaceLocationUseDefaultTitle: table["app.workspaceLocation.useDefault.title"] ?? "Use Default",
         workspaceLocationNote: table["app.workspaceLocation.note"] ??
             "Holds the settings file and the default location for folders you manage. Moving this workspace moves everything still in it. Folders already moved out of the workspace stay where they are. Allows you to manage where large folders of data are placed in your system.",
+        cloudOutputAdvice: table["app.storage.cloudOutputAdvice"] ??
+            "This folder appears to sync to the cloud. Write to a non-synced folder, then copy finished files here if needed.",
+        cloudWorkloadAdvice: table["app.storage.cloudWorkloadAdvice"] ??
+            "This folder appears to sync to the cloud. Choose a non-synced local SSD with plenty of free space.",
         workspaceLocationMoveTitle: table["app.workspaceLocation.move.title"] ?? "Move",
         workspaceLocationMoveConfirm: table["app.workspaceLocation.move.confirm"] ??
             "Move the users workspace and everything in it to %{path}? Running actions are stopped.",

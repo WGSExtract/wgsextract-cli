@@ -1,0 +1,232 @@
+"""Best-effort storage advisories without probing the selected filesystem."""
+
+import ntpath
+import os
+import posixpath
+import re
+import stat
+import subprocess
+import sys
+from pathlib import Path, PurePosixPath, PureWindowsPath
+from typing import Literal
+
+from wgsextract_cli.core.paths import PathInput, absolute_path, expand_path
+from wgsextract_cli.core.result_warnings import CLOUD_SYNCED_STORAGE, NETWORK_STORAGE
+from wgsextract_cli.core.results import warn
+
+StorageKind = Literal["cloud", "network"]
+StorageRole = Literal["scratch", "reference", "output"]
+
+_NETWORK_FILESYSTEMS = frozenset(
+    {"cifs", "smb", "smb2", "smb3", "smbfs", "nfs", "nfs4"}
+)
+_CLOUD_FILESYSTEMS = frozenset({"fuse.drivefs"})
+_CLOUD_NAMES = re.compile(
+    r"onedrive(?: - .+)?|dropbox(?: \(.+\)|-.+)?|"
+    r"google drive(?: - .+)?|googledrive(?:-.+)?|icloud ?drive"
+)
+
+
+def _cloud_path(parts: tuple[str, ...]) -> bool:
+    parts = tuple(part.casefold() for part in parts)
+    return any(_CLOUD_NAMES.fullmatch(part) for part in parts) or any(
+        parent == "library" and name == "mobile documents"
+        for parent, name in zip(parts, parts[1:], strict=False)
+    )
+
+
+def _unescape_mount_path(value: str) -> str:
+    return re.sub(r"\\([0-7]{3})", lambda match: chr(int(match[1], 8)), value)
+
+
+def _mount_types() -> dict[PurePosixPath, str]:
+    """Read the kernel mount list; never query a mount for free space or status."""
+    mounts: dict[PurePosixPath, str] = {}
+    try:
+        if sys.platform == "linux":
+            mountinfo = Path("/proc/self/mountinfo").read_text(
+                encoding="utf-8", errors="surrogateescape"
+            )
+            for line in mountinfo.splitlines():
+                prefix, separator, suffix = line.partition(" - ")
+                fields, filesystem = prefix.split(), suffix.split()
+                if separator and len(fields) >= 5 and filesystem:
+                    mounts[PurePosixPath(_unescape_mount_path(fields[4]))] = filesystem[
+                        0
+                    ]
+        elif sys.platform == "darwin":
+            # With no arguments mount lists the cached kernel mount table.
+            listing = subprocess.run(
+                ["/sbin/mount"],
+                check=True,
+                capture_output=True,
+                encoding="utf-8",
+                errors="surrogateescape",
+                timeout=2,
+            ).stdout
+            for line in listing.splitlines():
+                mounted, options_sep, options = line.rpartition(" (")
+                _, path_sep, target = mounted.partition(" on /")
+                if options_sep and path_sep:
+                    mounts[PurePosixPath("/" + target)] = options.rstrip(")").split(
+                        ",", 1
+                    )[0]
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return mounts
+
+
+def windows_remote_drive(root: str) -> bool:
+    """Ask the Win32 volume API whether a drive root is a mapped share."""
+    if sys.platform == "win32":
+        from ctypes import WinDLL
+        from ctypes.wintypes import LPCWSTR, UINT
+
+        try:
+            get_drive_type = WinDLL("kernel32").GetDriveTypeW
+        except OSError:
+            return False
+        get_drive_type.argtypes = (LPCWSTR,)
+        get_drive_type.restype = UINT
+        # DRIVE_REMOTE: ask about the drive root, not the selected path.
+        return int(get_drive_type(root)) == 4
+    return False
+
+
+def _filesystem(path: PurePosixPath, mounts: dict[PurePosixPath, str]) -> str | None:
+    return next(
+        (mounts[parent] for parent in (path, *path.parents) if parent in mounts), None
+    )
+
+
+if sys.platform == "darwin" or sys.platform == "linux":
+
+    def _local_entry(
+        path: PurePosixPath, mounts: dict[PurePosixPath, str]
+    ) -> tuple[os.stat_result, str | None]:
+        """Read a known macOS directory entry without crossing links or non-local mounts."""
+        if any(
+            _filesystem(parent, mounts) not in {"apfs", "hfs"}
+            for parent in (path, *path.parents)
+        ):
+            raise FileNotFoundError
+        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        fd = os.open("/", flags)
+        try:
+            for name in path.parts[1:-1]:
+                child = os.open(name, flags, dir_fd=fd)
+                os.close(fd)
+                fd = child
+            info = os.stat(path.name, dir_fd=fd, follow_symlinks=False)
+            link = (
+                os.readlink(path.name, dir_fd=fd)
+                if stat.S_ISLNK(info.st_mode)
+                else None
+            )
+            return info, link
+        finally:
+            os.close(fd)
+else:
+
+    def _local_entry(
+        path: PurePosixPath, mounts: dict[PurePosixPath, str]
+    ) -> tuple[os.stat_result, str | None]:
+        raise FileNotFoundError
+
+
+def _icloud_home_folder(path: PurePosixPath, mounts: dict[PurePosixPath, str]) -> bool:
+    try:
+        home = PurePosixPath(Path.home().as_posix())
+    except RuntimeError:
+        return False
+    if not path.is_relative_to(home):
+        return False
+    parts = path.relative_to(home).parts
+    if not parts or parts[0] not in {"Desktop", "Documents"}:
+        return False
+    folder = home / parts[0]
+    synced = home / "Library/Mobile Documents/com~apple~CloudDocs" / parts[0]
+    try:
+        info, link = _local_entry(folder, mounts)
+        if link is not None:
+            target = PurePosixPath(posixpath.normpath(folder.parent / link))
+            return _cloud_path(target.parts)
+        synced_info, _ = _local_entry(synced, mounts)
+        return stat.S_ISDIR(info.st_mode) and os.path.samestat(info, synced_info)
+    except OSError:
+        return False
+
+
+class StorageInspector:
+    def __init__(self) -> None:
+        self._mounts = _mount_types()
+
+    def classify(self, value: PathInput) -> StorageKind | None:
+        """Classify a directory without traversing it, even if it is not yet created."""
+        path = expand_path(value)
+        if sys.platform == "win32":
+            windows = PureWindowsPath(ntpath.abspath(path))
+            drive = windows.drive.casefold()
+            if drive.startswith("\\\\?\\unc\\") or (
+                drive.startswith("\\\\")
+                and not drive.startswith(("\\\\?\\", "\\\\.\\"))
+            ):
+                return "network"
+            if _cloud_path(windows.parts):
+                return "cloud"
+            if windows.anchor and windows_remote_drive(windows.anchor):
+                return "network"
+            return None
+
+        posix = PurePosixPath("/" + posixpath.abspath(path).lstrip("/"))
+        if _cloud_path(posix.parts):
+            return "cloud"
+        filesystem = _filesystem(posix, self._mounts)
+        if filesystem in _NETWORK_FILESYSTEMS:
+            return "network"
+        if filesystem in _CLOUD_FILESYSTEMS or (
+            sys.platform == "darwin" and _icloud_home_folder(posix, self._mounts)
+        ):
+            return "cloud"
+        return None
+
+
+_ROLE_LABEL: dict[StorageRole, str] = {
+    "scratch": "Temporary work",
+    "reference": "Reference data",
+    "output": "Final output",
+}
+
+
+def warn_storage(
+    storage: StorageInspector,
+    path: PathInput,
+    role: StorageRole,
+    *,
+    scratch_fallback: bool = False,
+) -> None:
+    path = absolute_path(expand_path(path))
+    kind = storage.classify(path)
+    # A network drive is fine for finished files when scratch is elsewhere.
+    if kind is None or (role == "output" and kind == "network"):
+        return
+    location = "cloud-synced" if kind == "cloud" else "on a network filesystem"
+    if role == "scratch":
+        hint = "Set temp_directory (or --tmp-dir) to a fast local SSD with ample free space."
+    elif role == "reference":
+        hint = "Keep the reference genomes and indexes on a fast local SSD."
+    else:
+        hint = "Write to a non-synced folder and copy completed files to the synced folder if needed."
+    label = (
+        "Temporary work (using the output directory)"
+        if scratch_fallback
+        else _ROLE_LABEL[role]
+    )
+    warn(
+        CLOUD_SYNCED_STORAGE if kind == "cloud" else NETWORK_STORAGE,
+        f"{label} appears to be {location}: {path}. {hint}",
+        path=os.fspath(path),
+        role=role,
+        hint=hint,
+        scratch_fallback=scratch_fallback,
+    )

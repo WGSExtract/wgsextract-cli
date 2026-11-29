@@ -44,7 +44,10 @@ from wgsextract_cli.core.resource_estimates import (
 )
 from wgsextract_cli.core.resource_policy import stage_thread_plan
 from wgsextract_cli.core.staged_alignment import workspace_path
-from wgsextract_cli.core.temp_directory import configured_temp_directory
+from wgsextract_cli.core.temp_directory import (
+    configured_temp_directory,
+    warn_workload_storage,
+)
 from wgsextract_cli.core.utils import (
     UsageError,
     WGSExtractError,
@@ -170,6 +173,7 @@ def _prepare_alignment(
     resolved_ref = resolve_reference(job.ref, md5_sig)
     if not resolved_ref or not Path(resolved_ref).is_file():
         raise UsageError(LOG_MESSAGES["ref_required_for"].format(task=task))
+    warn_workload_storage(outdir, resolved_ref)
     logging.info(f"Aligning to {resolved_ref}")
 
     stem = reads_stem(job.r1)

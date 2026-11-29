@@ -40,6 +40,7 @@ from wgsextract_cli.core.results import current_result, warn
 from wgsextract_cli.core.temp_directory import (
     configured_temp_directory,
     input_scratch_directory,
+    warn_workload_storage,
 )
 from wgsextract_cli.core.utils import (
     WGSExtractError,
@@ -171,6 +172,7 @@ def run_identify(params: BamIdentifyParams) -> None:
 def run_sort(params: BamSortParams) -> None:
     input_path, base, region = _setup(params, sort=True)
     threads, memory, outdir, cram_opt, resolved_ref = base
+    warn_workload_storage(outdir, resolved_ref)
     assert memory is not None
     memory = sort_memory(threads, memory, input_bytes=regular_files_bytes([input_path]))
 
