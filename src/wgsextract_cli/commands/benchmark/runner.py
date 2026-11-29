@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
-import logging
 import shutil
+import sys
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from wgsextract_cli.api._runtime import cancel_event, checkpoint
-from wgsextract_cli.core.execution_context import context_thread
 from wgsextract_cli.core.process_registry import proc_registry
+from wgsextract_cli.core.results import warn
 from wgsextract_cli.core.runtime import default_thread_tuning_profile
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
@@ -58,6 +59,44 @@ def _benchmark_root(params: BenchmarkParams) -> Path:
     if params.outdir:
         return params.outdir.expanduser().resolve()
     return (Path.cwd() / "out" / "benchmark").resolve()
+
+
+def _remove_cancelled_run(run_dir: Path, error: BaseException) -> None:
+    if sys.platform != "win32":
+        shutil.rmtree(run_dir, ignore_errors=True)
+        return
+
+    deadline = time.monotonic() + 20
+    if isinstance(
+        error, _BenchmarkStepDraining
+    ) and not proc_registry.wait_for_descendants(
+        error.process, lambda: None, timeout=20
+    ):
+        warn(
+            "benchmark_cancel_cleanup_incomplete",
+            f"Could not remove cancelled benchmark run {run_dir}: tools are still exiting.",
+        )
+        return
+
+    # Windows may still report a sharing violation after the job empties.
+    while True:
+        try:
+            shutil.rmtree(run_dir)
+            return
+        except OSError as exc:
+            try:
+                run_dir.stat()
+            except FileNotFoundError:
+                return
+            except OSError:
+                pass  # An inaccessible directory is not necessarily gone.
+            if not isinstance(exc, PermissionError) or time.monotonic() >= deadline:
+                warn(
+                    "benchmark_cancel_cleanup_incomplete",
+                    f"Could not remove cancelled benchmark run {run_dir}: {exc}",
+                )
+                return
+            time.sleep(0.05)
 
 
 def _benchmark_thread_plan(params: BenchmarkParams) -> BenchmarkThreadPlan:
@@ -128,23 +167,7 @@ def run_benchmark(
         if token is not None and token.cancelled:
             # A cancelled run's partial steps are of no use; cached datasets
             # live outside the run folder and stay.
-            if isinstance(error, _BenchmarkStepDraining):
-                process = error.process
-
-                def remove_after_exit() -> None:
-                    if proc_registry.wait_for_descendants(
-                        process, lambda: None, timeout=10
-                    ):
-                        shutil.rmtree(run_dir, ignore_errors=True)
-                    else:
-                        logging.warning(
-                            "Leaving cancelled benchmark run %s: tools are still exiting.",
-                            run_dir,
-                        )
-
-                context_thread(remove_after_exit, daemon=False).start()
-            else:
-                shutil.rmtree(run_dir, ignore_errors=True)
+            _remove_cancelled_run(run_dir, error)
         raise
 
 
