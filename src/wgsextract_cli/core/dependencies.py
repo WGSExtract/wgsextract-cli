@@ -79,9 +79,7 @@ def get_tool_path(tool: str, *, fresh: bool = False) -> str | None:
     ``clear_tool_caches`` drops them, and config reloads call it. Reports pass
     ``fresh=True`` to pick up external environment changes.
     """
-    if fresh:
-        return _resolve_tool_path_uncached(tool, fresh=True)
-    return _resolve_tool_path(tool, _tool_config_key(tool))
+    return _resolve_tool_path(tool, fresh=fresh)
 
 
 # Successful version probes, by command, with the files probed (get_tool_version).
@@ -89,7 +87,7 @@ tool_versions: dict[tuple[str, ...], tuple[tuple[object, ...], str]] = {}
 
 
 def clear_tool_caches() -> None:
-    _resolve_tool_path.cache_clear()
+    _cached_tool_path.cache_clear()
     tool_versions.clear()
     clear_pixi_caches()
     if "wgsextract_cli.core.mimalloc" in sys.modules:
@@ -202,8 +200,15 @@ def _tool_config_key(tool: str) -> tuple[str | None, ...]:
 
 
 @lru_cache(maxsize=256)
-def _resolve_tool_path(tool: str, config_key: tuple[str | None, ...]) -> str | None:
+def _cached_tool_path(tool: str, config_key: tuple[str | None, ...]) -> str | None:
     return _resolve_tool_path_uncached(tool)
+
+
+def _resolve_tool_path(tool: str, *, fresh: bool) -> str | None:
+    """Resolve a tool or its launcher without declaring another command dependency."""
+    if fresh:
+        return _resolve_tool_path_uncached(tool, fresh=True)
+    return _cached_tool_path(tool, _tool_config_key(tool))
 
 
 def _resolve_tool_path_uncached(tool: str, *, fresh: bool = False) -> str | None:
@@ -230,7 +235,10 @@ def _resolve_tool_path_uncached(tool: str, *, fresh: bool = False) -> str | None
             return on_path
         jar = find_discvrseq_jar()
         java = (
-            (get_tool_path("java17", fresh=fresh) or get_tool_path("java", fresh=fresh))
+            (
+                _resolve_tool_path("java17", fresh=fresh)
+                or _resolve_tool_path("java", fresh=fresh)
+            )
             if jar
             else None
         )
