@@ -216,17 +216,22 @@ class InfoGeneParams(Params):
 @dataclass(frozen=True, kw_only=True)
 class ChipParams(Params):
     """Identify the vendor, chip and revision of a consumer microarray
-    raw-data file, or list the catalogued revisions."""
+    raw-data file, or list the catalogued revisions and save them as
+    ``known_chips.html`` in the output folder."""
 
     COMMAND = "info chip"
+    # outdir only receives the --list page, which is written atomically.
+    ATOMIC_WRITES = frozenset({"outdir"})
 
     input: Path | None = optional_input_param(
         "Microarray raw-data file; required unless list_revisions."
     )
     ref: Path | None = ref_param()
+    outdir: Path | None = outdir_param("config.toml's folder (for --list)")
     list_revisions: bool = param(
         False,
-        help="List the catalogued chip revisions and their matching templates.",
+        help="List the catalogued chip revisions and their matching templates, "
+        "and save them as known_chips.html in the output folder.",
         flags=("--list",),
         dest="list",
         action="store_true",
