@@ -14,6 +14,12 @@
 #include "sys/resource.h"
 #include "sys/times.h"
 
+#ifdef __MINGW32__
+/* UCRT exports this function, but MinGW's stdlib.h does not declare it. */
+_CRTIMP _invalid_parameter_handler __cdecl
+_set_thread_local_invalid_parameter_handler(_invalid_parameter_handler handler);
+#endif
+
 /* Binary I/O, as on Unix: stdin/stdout/stderr and files opened without "b"
  * or "t" don't rewrite \n as \r\n (UCRT's binmode.o is empty, so it can't
  * do this). Runs before main(). */
