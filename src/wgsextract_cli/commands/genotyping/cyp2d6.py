@@ -27,6 +27,11 @@ from pathlib import Path
 
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api.genotyping import TypingCyp2d6Params
+from wgsextract_cli.core.alignment.samtools_commands import (
+    SAMTOOLS_SORT_DEFAULT_MEMORY,
+    check_samtools_merge_fds,
+    samtools_sort_options,
+)
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.results import current_result, warn
@@ -165,6 +170,10 @@ def rescue_alt_reads(
     chrom = aln.contig("22")
     start, end = RESCUE_WINDOW
     threads = aln.threads
+    check_samtools_merge_fds(2)
+    sort_opts = samtools_sort_options(
+        threads, SAMTOOLS_SORT_DEFAULT_MEMORY, input_bytes=None
+    )
 
     with open(region_bed) as f:
         norm = [
@@ -218,8 +227,7 @@ def rescue_alt_reads(
                 "samtools",
                 "sort",
                 "-u",
-                "-@",
-                threads,
+                *sort_opts,
                 "-T",
                 str(Path(work, "sort")),
                 "-",
