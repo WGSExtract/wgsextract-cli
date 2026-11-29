@@ -43,13 +43,17 @@ from pathlib import Path
 from threading import Event
 from typing import IO
 
+from wgsextract_cli.core import stop
+from wgsextract_cli.core._interruptible_pipe import interruptible_pipe
 from wgsextract_cli.core.alignment.cram_counts import open_crai
 from wgsextract_cli.core.alignment.metadata import get_bam_header
 from wgsextract_cli.core.alignment.samtools_commands import alignment_index
 from wgsextract_cli.core.execution_context import (
     ContextThreadPoolExecutor,
     context_thread,
+    current,
 )
+from wgsextract_cli.core.process_registry import proc_registry
 from wgsextract_cli.core.progress import ContigProgress
 from wgsextract_cli.core.ref_library.assets import read_fai_lengths
 from wgsextract_cli.core.ref_library.resolver import header_contig_lengths
@@ -266,6 +270,21 @@ def _pump(
     source_read, source_write = os.pipe()
     pipes = [os.pipe() for _ in sinks]
     errors: list[BaseException] = []
+    cancelled = cancel_event if cancel_event is not None else Event()
+    scope = current().process_scope
+
+    def cancel() -> None:
+        cancelled.set()
+        if scope is not None and stop.on_main_thread():
+            proc_registry.cleanup(scope)
+
+    def pipe(fd: int, mode: str) -> IO[bytes]:
+        stream = open(fd, mode)  # noqa: SIM115 -- owned by the pump below
+        if not stop.checkpoints_enabled():
+            return stream
+        wrapped = interruptible_pipe(stream, cancel)
+        assert wrapped is not None
+        return wrapped
 
     def run(stages: list[list[str]], stdin: int | None, stdout: int | None) -> None:
         own = stdout if stdin is None else stdin
@@ -277,7 +296,7 @@ def _pump(
                 stdout=stdout,
                 env=env,
                 description=description,
-                cancel_event=cancel_event,
+                cancel_event=cancelled,
             )
         except BaseException as error:
             errors.append(error)
@@ -286,28 +305,48 @@ def _pump(
             # or the writer see a broken pipe, once the child has gone.
             os.close(own)
 
-    threads = [context_thread(target=run, args=([source], None, source_write))]
+    threads = [
+        context_thread(target=run, args=([source], None, source_write), daemon=True)
+    ]
     threads += [
-        context_thread(target=run, args=(stages, read, None))
+        context_thread(target=run, args=(stages, read, None), daemon=True)
         for stages, (read, _) in zip(sinks, pipes, strict=True)
     ]
     for thread in threads:
         thread.start()
-    outputs: list[IO[bytes]] = [open(write, "wb") for _, write in pipes]
+    outputs = [pipe(write, "wb") for _, write in pipes]
     failure: BaseException | None = None
     try:
-        with open(source_read, "rb") as stream:
+        with pipe(source_read, "rb") as stream:
             copy(stream, outputs)
     except BaseException as error:
         failure = error
+        if isinstance(error, KeyboardInterrupt):
+            cancel()
     finally:
         for output in outputs:
             try:
                 output.close()
+            except KeyboardInterrupt as error:
+                cancel()
+                failure = error
             except OSError as error:
                 failure = failure or error
-        for thread in threads:
-            thread.join()
+        try:
+            for thread in threads:
+                if isinstance(failure, KeyboardInterrupt):
+                    thread.join(timeout=2)
+                    continue
+                while thread.is_alive():
+                    stop.checkpoint()
+                    thread.join(timeout=0.1)
+        except KeyboardInterrupt:
+            cancel()
+            for thread in threads:
+                thread.join(timeout=2)
+            raise
+    if isinstance(failure, KeyboardInterrupt):
+        raise failure
     # A sink that exits early breaks the pipe; its own error says why.
     if errors:
         raise errors[0]

@@ -732,7 +732,9 @@ def run_pipeline(
             args = _caller_args(stage)
             stage_name = " ".join([Path(args[0]).name, *args[1:2]]) if args else "?"
             tail = _stderr_tail(stderr_files[index])
-            downstream_ok = all(code == 0 for code in returncodes[index + 1 :])
+            downstream_ok = index < len(stages) - 1 and all(
+                code == 0 for code in returncodes[index + 1 :]
+            )
             if returncode == 0 or (is_sigpipe(returncode) and downstream_ok):
                 if tail:
                     logging.debug(f"{stage_name} stderr:\n{tail}")
@@ -747,7 +749,7 @@ def run_pipeline(
             raise WGSExtractError(f"{description} failed in " + "\n".join(failures))
         failed = False
     finally:
-        if failed:
+        if failed or any(proc.poll() is None for proc in procs):
             terminate_trees(procs)
         for proc in procs:
             close_pipes(proc)

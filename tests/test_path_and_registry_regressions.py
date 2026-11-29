@@ -35,25 +35,33 @@ def _process_live(pid: int) -> bool:
 
 
 @pytest.mark.parametrize(
-    ("detached", "stream", "parallel"),
+    ("detached", "stream", "pool_wait"),
     [
-        (False, False, False),
+        (False, False, "none"),
         pytest.param(
             True,
             False,
-            False,
+            "none",
             marks=pytest.mark.skipif(sys.platform == "win32", reason="POSIX sessions"),
         ),
-        (False, True, False),
-        (False, True, True),
+        (False, True, "none"),
+        (False, True, "future"),
+        (False, True, "shutdown"),
     ],
-    ids=["exited-launcher", "nested-session", "blocked-stream", "worker-future"],
+    ids=[
+        "exited-launcher",
+        "nested-session",
+        "blocked-stream",
+        "worker-future",
+        "pool-exit",
+    ],
 )
 def test_1746_interrupt_reaps_step_with_a_surviving_descendant(
-    tmp_path, detached, stream, parallel
+    tmp_path, detached, stream, pool_wait
 ):
     pids = tmp_path / "pids"
     interrupt = tmp_path / "interrupt"
+    closing_pool = tmp_path / "closing-pool"
     child = (
         "import os, signal, sys, time; from pathlib import Path; "
         "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
@@ -70,6 +78,7 @@ def test_1746_interrupt_reaps_step_with_a_surviving_descendant(
     script = textwrap.dedent(
         f"""
         import argparse, signal, subprocess, sys, threading, time
+        from contextlib import contextmanager
         from pathlib import Path
         from wgsextract_cli.cli.bootstrap import install_signal_handlers
         from wgsextract_cli.cli.dispatch import dispatch_command
@@ -89,11 +98,19 @@ def test_1746_interrupt_reaps_step_with_a_surviving_descendant(
                 run_command(command)
 
         def step(args):
-            if {parallel}:
-                with ContextThreadPoolExecutor(1) as pool:
-                    pool.submit(run_tool).result()
-            else:
+            if {pool_wait!r} == "none":
                 run_tool()
+                return
+
+            @contextmanager
+            def body():
+                yield
+                Path({str(closing_pool)!r}).touch()
+
+            with ContextThreadPoolExecutor(1) as pool, body():
+                future = pool.submit(run_tool)
+                if {pool_wait!r} == "future":
+                    future.result()
 
         def console_interrupt():
             path = Path({str(interrupt)!r})
@@ -116,9 +133,14 @@ def test_1746_interrupt_reaps_step_with_a_surviving_descendant(
     ) as cli:
         try:
             deadline = time.monotonic() + 15
-            while not pids.exists() and time.monotonic() < deadline:
+            while (
+                not pids.exists()
+                or (pool_wait == "shutdown" and not closing_pool.exists())
+            ) and time.monotonic() < deadline:
                 time.sleep(0.01)
             launcher_pid, child_pid = map(int, pids.read_text().split())
+            if pool_wait == "shutdown":
+                assert closing_pool.exists()
             while (
                 not detached
                 and _process_live(launcher_pid)

@@ -58,16 +58,38 @@ class ContextThreadPoolExecutor(ThreadPoolExecutor):
     ) -> None:
         from wgsextract_cli.core import stop
         from wgsextract_cli.core.execution_context import current
-        from wgsextract_cli.core.process_registry import proc_registry
 
         scope = current().process_scope
-        if scope is not None and stop.requested() and stop.on_main_thread():
-            # Kill scoped tools before joining workers that may be reading
-            # their output. Reject launches racing against cancellation.
-            proc_registry.cancel(scope)
-            try:
-                self.shutdown(wait=True, cancel_futures=True)
-            finally:
-                proc_registry.accept_new(scope)
-        else:
+        if (
+            scope is None
+            or not stop.on_main_thread()
+            or (not stop.requested() and not stop.checkpoints_enabled())
+        ):
             super().__exit__(exc_type, exc, tb)
+            return
+
+        try:
+            if stop.requested():
+                stop.checkpoint()
+                return
+            self.shutdown(wait=False)
+            # The executor owns the threads (including callbacks after a
+            # Future is done). Its public wait=True join cannot be polled.
+            for worker in self._threads:
+                while worker.is_alive():
+                    stop.checkpoint()
+                    worker.join(timeout=0.1)
+            stop.checkpoint()
+        finally:
+            if stop.requested():
+                self._cancel_and_join(scope)
+
+    def _cancel_and_join(self, scope: object) -> None:
+        from wgsextract_cli.core.process_registry import proc_registry
+
+        # Reject launches racing against cancellation before joining workers.
+        try:
+            proc_registry.cancel(scope)
+            self.shutdown(wait=True, cancel_futures=True)
+        finally:
+            proc_registry.accept_new(scope)
