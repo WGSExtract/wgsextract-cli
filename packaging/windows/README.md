@@ -42,6 +42,12 @@ Unix tools assume what Windows doesn't give them. The recipes deal with:
   exact generator, so BWA's random choices match Linux), `getrusage`, `times`,
   anonymous `mmap`, `pread`/`pwrite` and `getline`. The header is
   force-included (`-include wgse_compat.h`) and the object linked into each tool.
+  `pread`/`pwrite` reopen the disk file with the requested access and use an
+  independent handle, so sequential I/O on the descriptor keeps its position.
+  This requires compatible file sharing; an exclusive open returns `EACCES`
+  rather than moving the descriptor's cursor. `pwrite` honors the supplied
+  offset on CRT append descriptors with write access, but rejects native
+  append-only handles.
 - **No `fork`/`exec`.** bwa and bwa-mem2 lose their `< command` input pipes and
   `bwa shm`; bwa-mem2's launcher starts its CPU-specific build as a child
   process and waits for it, since Windows' `execv` returns immediately.
