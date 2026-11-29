@@ -100,7 +100,8 @@ def test_1211_windows_bootstrap_rejects_bad_archives_without_touching_user_files
         },
         capture_output=True,
         text=True,
-        timeout=30,
+        # #1769: about twice the 63.61 s hosted Windows tail observation.
+        timeout=128 if os.name == "nt" else 30,
     )
     assert result.returncode != 0, result.stdout
     assert reason in result.stderr
