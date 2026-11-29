@@ -25,10 +25,11 @@ from tests.server_helpers import client as client
 from tests.server_helpers import work as work
 
 # The loadgroup scheduler recognizes this import for shared fake_30x fixtures.
-from tests.smoke_utils import ensure_fake_data as ensure_fake_data
 from tests.smoke_utils import get_cli_command
 from wgsextract_cli.core.last_run import state_directory
 from wgsextract_cli.server.jobs import write_private_json
+
+pytestmark = pytest.mark.shared_fake_data
 
 
 def _job_logs(tmp_path: Path) -> str:

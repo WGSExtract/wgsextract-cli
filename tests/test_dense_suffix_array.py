@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.fakes.pixi import fake_pixi as fake_pixi
 from tests.htslib_helpers import write_fasta
 from tests.prepared_data import sparse_truncate
 from tests.test_alignment_commands import _samtools, _short_reads
@@ -76,20 +77,20 @@ os.execv({real!r}, [" ".join(["wgse-bwa", *options]), *args])
 
 @pytest.fixture
 def bwa_bin(request):
-    from tests.fake_tools import only_tools
+    from tests.fake_tool_launchers import only_tools
 
     return only_tools(request, "bwa", "samtools")
 
 
 @pytest.fixture
 def mem3_bin(request):
-    from tests.fake_tools import only_tools
+    from tests.fake_tool_launchers import only_tools
 
     return only_tools(request, "bwa", "bwa-mem2", "samtools")
 
 
 def _install(bindir, version="0.12.1", **capabilities):
-    from tests.fake_tools import python_tool
+    from tests.fake_tool_launchers import python_tool
 
     source = _FAKE_WGSE_BWA.format(
         capabilities=_capabilities("bwa", version=version, **capabilities),

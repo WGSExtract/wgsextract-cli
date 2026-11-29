@@ -276,12 +276,8 @@ def main() -> None:
         + json.dumps(
             [
                 target
-                for target in (
-                    sorted(path.as_posix() for path in Path("tests").glob("test_*.py"))
-                    if tests == "all"
-                    else tests
-                )
-                if Path(target).name in SINGLE_OS_MODULES
+                for target in (sorted(SINGLE_OS_MODULES) if tests == "all" else tests)
+                if target.split("::", 1)[0] in SINGLE_OS_MODULES
             ]
         )
         + "\n"

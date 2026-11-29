@@ -6,6 +6,8 @@ import re
 from functools import cache
 from pathlib import Path
 
+from scripts.ci_test_dependencies import ROOT, test_module_paths
+
 # These suites exercise real workflows, resumability and multiple tool stages.
 # Keep whole modules together: their module fixtures are intentionally shared.
 INTEGRATION_MODULES = frozenset(
@@ -325,14 +327,11 @@ def generic_test(path: Path) -> bool:
     return True
 
 
-@cache
-def generic_modules(root: Path) -> frozenset[str]:
-    return frozenset(
-        path.name for path in (root / "tests").glob("test_*.py") if generic_test(path)
-    )
-
-
-SINGLE_OS_MODULES = generic_modules(Path(__file__).resolve().parents[1])
+SINGLE_OS_MODULES = frozenset(
+    path.relative_to(ROOT).as_posix()
+    for path in test_module_paths(ROOT)
+    if generic_test(path)
+)
 
 
 def test_tier(path: str) -> str:
@@ -347,14 +346,21 @@ def module_shard(path: str, count: int) -> int:
 
 @cache
 def shared_fake_data(path: Path) -> bool:
-    """Whether a module uses the shared synthetic data (see xdist scheduler)."""
+    """Read the explicit module marker without importing tests during planning."""
     try:
         tree = ast.parse(path.read_bytes(), str(path))
     except (OSError, SyntaxError):
         return False
     return any(
-        isinstance(node, ast.ImportFrom)
-        and (node.module, node.level) in {("tests.smoke_utils", 0), ("smoke_utils", 1)}
-        and any(alias.name == "ensure_fake_data" for alias in node.names)
+        isinstance(node, ast.Assign)
+        and any(isinstance(t, ast.Name) and t.id == "pytestmark" for t in node.targets)
+        and any(
+            ast.unparse(mark) == "pytest.mark.shared_fake_data"
+            for mark in (
+                node.value.elts
+                if isinstance(node.value, (ast.List, ast.Tuple))
+                else (node.value,)
+            )
+        )
         for node in tree.body
     )

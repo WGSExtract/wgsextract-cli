@@ -14,6 +14,7 @@ from scripts.ci_test_dependencies import (
     GENERATED_DOCS,
     ROOT,
     docs_test_targets,
+    is_test_filename,
     test_inputs,
 )
 
@@ -159,7 +160,10 @@ class ImportGraph:
         return files
 
     def module(self, name: str) -> set[str]:
-        if name.split(".")[0].startswith("test_") and f"tests.{name}" in self.files:
+        if (
+            is_test_filename(f"{name.split('.', 1)[0]}.py")
+            and f"tests.{name}" in self.files
+        ):
             name = f"tests.{name}"
         parts = name.split(".")
         return {
@@ -413,7 +417,7 @@ def selection_context(root: Path) -> SelectionContext:
     tests = {
         file.relative_to(root).as_posix(): name
         for name, file in graph.files.items()
-        if name.startswith("tests.") and file.name.startswith("test_")
+        if name.startswith("tests.") and is_test_filename(file.name)
     }
     direct_closures = {test: graph.reaches(name) for test, name in tests.items()}
     return SelectionContext(
@@ -461,6 +465,7 @@ def select_tests(
             or (
                 path.startswith("tests/")
                 and path not in SERVER_TEST_HELPERS
+                and not (path.startswith("tests/fakes/") and path in by_path)
                 and (
                     Path(path).name == "conftest.py"
                     or "helper" in path

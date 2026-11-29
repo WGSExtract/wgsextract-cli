@@ -7,7 +7,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from tests.fake_tools import FakePixi, python_tool, require_bare_name_fakes
+from tests.fake_tool_launchers import python_tool, require_bare_name_fakes
+from tests.fakes.pixi import FakePixi
 from tests.htslib_helpers import needs_tools, run_wgsextract, sam_to_bam
 from wgsextract_cli.cli.platform_support import verify_platform_support
 from wgsextract_cli.core import dependency_checks, native_support, parabricks

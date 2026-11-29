@@ -18,7 +18,6 @@ from tests.server_helpers import client as client
 from tests.server_helpers import work as work
 
 # The loadgroup scheduler recognizes this import for shared fake_30x fixtures.
-from tests.smoke_utils import ensure_fake_data as ensure_fake_data
 from tests.test_vep_run import _vcf, ensembl_test_cache
 from tests.test_vep_run import fake_vep as fake_vep
 from wgsextract_cli.core import results
@@ -31,6 +30,8 @@ from wgsextract_cli.server.operations import (
     find,
     params_from_json,
 )
+
+pytestmark = pytest.mark.shared_fake_data
 
 CLI_ROOT = Path(__file__).resolve().parents[1]
 

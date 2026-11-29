@@ -20,6 +20,7 @@ from urllib.parse import urlencode
 
 from scripts.ci_impact_results import file_results
 from scripts.ci_run_tests import test_targets
+from scripts.ci_test_dependencies import test_module_paths
 from scripts.ci_test_tiers import SINGLE_OS_MODULES, module_shard, shared_fake_data
 
 MAX_JUNIT_BYTES = 16 * 1024 * 1024
@@ -59,16 +60,7 @@ def serial(seconds: int = 0, selection: str = "", gate: str = "") -> list[Shard]
 def suite_files() -> list[str]:
     return (
         test_targets(
-            json.dumps(
-                sorted(
-                    {
-                        path.as_posix()
-                        for pattern in ("test_*.py", "*_test.py")
-                        for path in Path("tests").rglob(pattern)
-                        if path.is_file()
-                    }
-                )
-            )
+            json.dumps(sorted(path.as_posix() for path in test_module_paths(Path())))
         )
         or []
     )
@@ -171,7 +163,7 @@ def plan(
     targets = sorted(
         path
         for path in set(targets)
-        if not skip_independent or Path(path).name not in SINGLE_OS_MODULES
+        if not skip_independent or path not in SINGLE_OS_MODULES
     )
     median = max(1.0, statistics.median(durations.values()))
     groups = [

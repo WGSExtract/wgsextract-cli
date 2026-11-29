@@ -11,6 +11,7 @@ import ast
 import fnmatch
 import os
 from collections import defaultdict
+from collections.abc import Iterator
 from functools import cache
 from pathlib import Path
 from typing import TypeAlias
@@ -137,6 +138,20 @@ SUBPROCESS_TEST_INPUTS = {
     # The driver is imported inside Python source passed to a separate process.
     "scripts/longrun.py": ("tests/test_longrun.py",),
 }
+
+
+def is_test_filename(name: str) -> bool:
+    return name.endswith(".py") and (
+        name.startswith("test_") or name.endswith("_test.py")
+    )
+
+
+def test_module_paths(root: Path) -> Iterator[Path]:
+    return (
+        path
+        for path in (root / "tests").rglob("*.py")
+        if is_test_filename(path.name) and path.is_file()
+    )
 
 
 def docs_test_targets(

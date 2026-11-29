@@ -200,13 +200,9 @@ def main() -> None:
                 [
                     target
                     for target in (
-                        targets
-                        if targets is not None
-                        else sorted(
-                            path.as_posix() for path in Path("tests").glob("test_*.py")
-                        )
+                        targets if targets is not None else sorted(SINGLE_OS_MODULES)
                     )
-                    if Path(target).name in SINGLE_OS_MODULES
+                    if target.split("::", 1)[0] in SINGLE_OS_MODULES
                 ]
             )
         )

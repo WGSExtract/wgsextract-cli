@@ -5,6 +5,8 @@ import pytest
 
 from tests.smoke_utils import check_tool, ensure_fake_data, run_cli, verify_vcf
 
+pytestmark = pytest.mark.shared_fake_data
+
 # --- DEPENDENCY CHECKS ---
 BCFTOOLS_MISSING = not check_tool("bcftools")
 SAMTOOLS_MISSING = not check_tool("samtools")

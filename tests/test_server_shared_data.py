@@ -27,22 +27,33 @@ def test_worker(request):
         "tests/test_server_jobs.py",
         "tests/test_server_lifecycle.py",
         "tests/test_server_mcp.py",
+        "tests/test_server_mcp_http.py",
+        "tests/test_server_fastq.py",
     )
     sources = {}
     for path in module_paths:
         source = (REPO_ROOT / path).read_text(encoding="utf-8")
-        imports = "\n".join(
+        declarations = "\n".join(
             ast.get_source_segment(source, node) or ""
             for node in ast.parse(source).body
             if isinstance(node, (ast.Import, ast.ImportFrom))
+            or (
+                isinstance(node, ast.Assign)
+                and any(
+                    isinstance(target, ast.Name) and target.id == "pytestmark"
+                    for target in node.targets
+                )
+            )
         )
-        sources[Path(path).stem] = imports + "\n" + test
+        sources[Path(path).stem] = declarations + "\n" + test
 
-    pytester.makeini("[pytest]\naddopts = --disable-plugin-autoload")
+    pytester.makeini(
+        "[pytest]\naddopts = --disable-plugin-autoload\nmarkers = shared_fake_data"
+    )
     pytester.makeconftest("from tests.conftest import pytest_xdist_make_scheduler")
     pytester.makepyfile(
         **sources,
-        test_other="from tests.smoke_utils import ensure_fake_data\n" + test,
+        test_smoke="import pytest\npytestmark = pytest.mark.shared_fake_data\n" + test,
     )
     (pytester.path / "out").mkdir()
     result = pytester.runpytest_subprocess(
@@ -56,10 +67,10 @@ def test_worker(request):
         "--basetemp",
         str(pytester.path / "out" / "pytest"),
     )
-    result.assert_outcomes(passed=4)
+    result.assert_outcomes(passed=len(sources) + 1)
     rows = [
         line.split()
         for line in (pytester.path / "workers.txt").read_text().splitlines()
     ]
-    assert sorted(name for name, _ in rows) == sorted((*sources, "test_other"))
+    assert sorted(name for name, _ in rows) == sorted((*sources, "test_smoke"))
     assert len({worker for _, worker in rows}) == 1

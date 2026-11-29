@@ -40,7 +40,11 @@ from scripts.ci_impact_symbols import SYMBOL_CONTRACTS, symbol_delta
 from scripts.ci_impact_wide import command_groups, sample_callers
 from scripts.ci_run_tests import test_targets
 from scripts.ci_select_tests import CI_TESTS, ci_path
-from scripts.ci_test_dependencies import docs_test_targets, test_inputs
+from scripts.ci_test_dependencies import (
+    docs_test_targets,
+    is_test_filename,
+    test_inputs,
+)
 from scripts.ci_test_tiers import SINGLE_OS_MODULES
 
 VARIANTS = ("decisive", "tight", "symbol", "widely_called")
@@ -383,10 +387,8 @@ def lane_tests(root: Path, head: str, *, skip_independent: bool) -> set[str]:
                     path
                     for path in tracked_python(root, head)
                     if path.startswith("tests/")
-                    and Path(path).name.startswith("test_")
-                    and (
-                        not skip_independent or Path(path).name not in SINGLE_OS_MODULES
-                    )
+                    and is_test_filename(Path(path).name)
+                    and (not skip_independent or path not in SINGLE_OS_MODULES)
                 )
             )
         )

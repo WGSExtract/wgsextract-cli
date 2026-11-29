@@ -20,6 +20,7 @@ from scripts.ci_impact_shadow import (
 )
 from scripts.ci_impact_static import module_name, parse_python, tracked_python
 from scripts.ci_select_tests import ImportGraph, ready_test_selection
+from scripts.ci_test_dependencies import is_test_filename
 
 
 def _import_graph_at(root: Path, rev: str) -> ImportGraph:
@@ -143,7 +144,7 @@ def plan(
                 or path == "conftest.py"
                 or (
                     path.startswith("tests/")
-                    and not path.rsplit("/", 1)[-1].startswith("test_")
+                    and not is_test_filename(path.rsplit("/", 1)[-1])
                 )
             ):
                 return fallback("legacy-test-harness-changed-since-map")

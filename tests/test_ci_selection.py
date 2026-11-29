@@ -100,6 +100,23 @@ def test_1537_split_server_helpers_select_their_consumers(
     assert unrelated not in selected
 
 
+@pytest.mark.parametrize(
+    ("fake", "consumers", "unrelated"),
+    [
+        ("deepvariant", {"test_deepvariant.py"}, "test_vcf_callers.py"),
+        ("pixi", {"test_pixi_env_probe.py"}, "test_parabricks.py"),
+        ("gvcf", {"test_clair3.py", "test_vcf_callers.py"}, "test_deepvariant.py"),
+    ],
+)
+def test_1709_split_fakes_select_their_consumers(
+    fake: str, consumers: set[str], unrelated: str
+) -> None:
+    selected = select_tests([f"tests/fakes/{fake}.py"])
+    assert selected != "all"
+    assert {f"tests/{name}" for name in consumers} <= set(selected)
+    assert f"tests/{unrelated}" not in selected
+
+
 def test_1537_server_http_changes_select_transport_and_queries() -> None:
     selected = select_tests(["src/wgsextract_cli/server/http_api.py"])
     assert selected == "all" or {
@@ -121,6 +138,20 @@ def repository(tmp_path: Path, files: dict[str, str]) -> Path:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
     return tmp_path
+
+
+def test_1709_split_fakes_select_nested_suffix_tests(tmp_path: Path) -> None:
+    fake = "tests/fakes/docker.py"
+    consumers = ["tests/nested/test_gpu.py", "tests/nested/workflow_test.py"]
+    root = repository(
+        tmp_path,
+        {
+            fake: "",
+            **dict.fromkeys(consumers, "from tests.fakes import docker"),
+            "tests/nested/test_unrelated.py": "import json",
+        },
+    )
+    assert select_tests([fake], repository=root) == consumers
 
 
 def test_ready_fast_fallback_keeps_affected_nightly_tests_and_safety_tests(
