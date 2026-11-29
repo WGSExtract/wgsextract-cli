@@ -10,13 +10,11 @@ import subprocess
 import sys
 import tempfile
 import threading
-import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from os import PathLike
 from pathlib import Path
 from typing import (
     IO,
-    Any,
     Concatenate,
     Literal,
     ParamSpec,
@@ -25,7 +23,8 @@ from typing import (
     overload,
 )
 
-from wgsextract_cli.core import execution_context, live_status
+from wgsextract_cli.core import execution_context, live_status, stop
+from wgsextract_cli.core._managed_popen import ManagedPopen
 from wgsextract_cli.core.alignment.samtools_commands import (
     get_sam_index_cmd as get_sam_index_cmd,
 )
@@ -42,10 +41,10 @@ from wgsextract_cli.core.process_registry import (
     cleanup_processes as cleanup_processes,
 )
 from wgsextract_cli.core.process_registry import (
+    close_pipes,
     is_sigpipe,
     proc_registry,
     process_group_kwargs,
-    remember_process_group,
     terminate_trees,
     wait_for_pipeline,
 )
@@ -353,6 +352,7 @@ def run_command(
     private_arguments: bool = False,
 ) -> subprocess.CompletedProcess[str]:
     """Run a registered subprocess; private arguments also hide raw errors."""
+    stop.checkpoint()
     capture_output = capture_output or private_arguments
     cmd_list = _normalize_subprocess_cmd(cmd)
     display_cmd = (
@@ -383,7 +383,8 @@ def run_command(
 
     text_mode = capture_output or stdout is None
     try:
-        process = subprocess.Popen(
+        process = proc_registry.spawn(
+            cmd_str,
             cmd_list,
             stdout=proc_stdout,
             stderr=proc_stderr,
@@ -392,7 +393,6 @@ def run_command(
             errors="replace" if text_mode else None,
             env=restricted_hts_env(cmd_list, env),
             cwd=cwd,
-            **process_group_kwargs(),
         )
     except OSError as error:
         for fd in (stderr_read, stderr_write):
@@ -401,7 +401,6 @@ def run_command(
         _start_relays(relays, launched=False)
         raise ToolLaunchError(launch_error_message(cmd_list[0], error)) from error
 
-    proc_registry.register_process(cmd_str, process)
     relay_threads = _start_relays(relays, launched=True)
     if stderr_read is not None:
         assert stderr_write is not None
@@ -413,24 +412,20 @@ def run_command(
         )
         stderr_thread.start()
     try:
-        if sys.platform == "win32":
-            # Infinite Windows waits defer Python's main-thread signal handlers.
-            while True:
-                try:
-                    res_stdout, res_stderr = process.communicate(timeout=0.5)
-                    break
-                except subprocess.TimeoutExpired:
-                    pass
-        else:
-            res_stdout, res_stderr = process.communicate()
+        while True:
+            stop.checkpoint()
+            try:
+                res_stdout, res_stderr = process.communicate(timeout=0.1)
+                break
+            except subprocess.TimeoutExpired:
+                pass
         for thread in [stderr_thread, *relay_threads]:
             if thread is None:
                 continue
-            if sys.platform == "win32":
-                while thread.is_alive():
-                    thread.join(timeout=0.5)
-            else:
-                thread.join()
+            while thread.is_alive():
+                stop.checkpoint()
+                thread.join(timeout=0.1)
+        stop.checkpoint()
         if check and process.returncode != 0:
             if stderr_read is not None:
                 res_stderr = "\n".join(
@@ -451,46 +446,14 @@ def run_command(
         return subprocess.CompletedProcess(
             cmd_list, process.returncode, res_stdout, res_stderr
         )
-    except KeyboardInterrupt:
-        if sys.platform == "win32":
-            # Only this operation's tools: other library calls keep theirs.
-            proc_registry.cleanup(execution_context.current().process_scope)
-        else:
-            # The tool runs in its own session, so Ctrl-C did not reach it.
-            terminate_trees([process])
+    except BaseException:
+        terminate_trees([process])
         raise
     finally:
+        close_pipes(process)
         proc_registry.unregister_process(cmd_str, process)
         if stderr_thread:
             stderr_thread.join(timeout=0.1)
-
-
-class _RelayedPopen(subprocess.Popen[Any]):
-    """A tool whose output to the terminal is relayed by threads: it is not
-    finished, for wait() and poll(), until they have copied all of it."""
-
-    relays: Sequence[threading.Thread] = ()  # noqa: TID251 -- an annotation
-
-    def poll(self) -> int | None:
-        returncode = super().poll()
-        if returncode is None or any(relay.is_alive() for relay in self.relays):
-            return None
-        return returncode
-
-    def wait(self, timeout: float | None = None) -> int:
-        if timeout is None:
-            returncode = super().wait()
-            for relay in self.relays:
-                while relay.is_alive():
-                    relay.join(0.5)  # an endless join defers Ctrl-C on Windows
-            return returncode
-        deadline = time.monotonic() + timeout
-        returncode = super().wait(timeout)
-        for relay in self.relays:
-            relay.join(max(0.0, deadline - time.monotonic()))
-            if relay.is_alive():
-                raise subprocess.TimeoutExpired(self.args, timeout)
-        return returncode
 
 
 @overload
@@ -530,6 +493,7 @@ def popen(
     Start a registered subprocess without waiting for it.
     Default text=False to allow binary pipes (BAM/BCF).
     """
+    stop.checkpoint()
     cmd_list = _normalize_subprocess_cmd(cmd)
     display_cmd = [redact_urls(part) for part in cmd_list]
     record_command(display_cmd)
@@ -540,10 +504,12 @@ def popen(
     relays: list[_Relay] = []
     child_stdout = _relay_if_terminal(_child_stdout(stdout), 1, "stdout", relays)
     child_stderr = _relay_if_terminal(stderr, 2, "stderr", relays)
-    launch = _RelayedPopen if relays else subprocess.Popen
+    interruptible = stop.checkpoints_enabled()
     try:
-        process = launch(
+        process = proc_registry.spawn(
+            cmd_str,
             cmd_list,
+            factory=ManagedPopen if relays or interruptible else None,
             stdout=child_stdout,
             stderr=child_stderr,
             stdin=stdin,
@@ -551,14 +517,13 @@ def popen(
             errors="replace" if text else None,
             env=restricted_hts_env(cmd_list, env),
             cwd=cwd,
-            **process_group_kwargs(),
         )
     except OSError as error:
         _start_relays(relays, launched=False)
         raise ToolLaunchError(launch_error_message(cmd_list[0], error)) from error
-    remember_process_group(process)
-    proc_registry.register_process(cmd_str, process)
-    if isinstance(process, _RelayedPopen):
+    if isinstance(process, ManagedPopen):
+        if interruptible:
+            process.make_pipes_interruptible()
         process.relays = _start_relays(relays, launched=True)
 
     def _unregister_finished_process() -> None:
@@ -671,6 +636,7 @@ def run_pipeline(
                     for line in lines:
                         monitor.read_line(line.decode(errors="replace"))
 
+    failed = True
     try:
         upstream: ProcessStream = stdin
         for index, stage in enumerate(stages):
@@ -779,14 +745,12 @@ def run_pipeline(
             failures.append(detail)
         if failures:
             raise WGSExtractError(f"{description} failed in " + "\n".join(failures))
+        failed = False
     finally:
-        terminate_trees([proc for proc in procs if proc.poll() is None])
+        if failed:
+            terminate_trees(procs)
         for proc in procs:
-            if proc.poll() is None:
-                proc.kill()
-                proc.wait()
-            if proc.stdout:
-                proc.stdout.close()
+            close_pipes(proc)
         if monitor:
             monitor.__exit__()
         pipeline_step.close()

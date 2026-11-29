@@ -12,6 +12,7 @@ from pathlib import Path
 
 from wgsextract_cli.core import runtime
 from wgsextract_cli.core.paths import absolute_path, expand_path, java_local_path
+from wgsextract_cli.core.process_registry import run_captured
 from wgsextract_cli.core.tool_catalog import (
     ENV_ONLY_TOOLS,
     JAVA_JAR,
@@ -132,21 +133,15 @@ def _pixi_query(
     """Run a quick pixi query, retrying once on a timeout."""
     for timeout in PIXI_QUERY_TIMEOUTS[:-1]:
         try:
-            return subprocess.run(
+            return run_captured(
                 command,
-                capture_output=True,
-                text=True,
-                errors="replace",
                 timeout=timeout,
                 cwd=cwd,
             )
         except subprocess.TimeoutExpired:
             pass
-    return subprocess.run(
+    return run_captured(
         command,
-        capture_output=True,
-        text=True,
-        errors="replace",
         timeout=PIXI_QUERY_TIMEOUTS[-1],
         cwd=cwd,
     )

@@ -6,6 +6,7 @@ from pathlib import Path, PureWindowsPath
 
 import pytest
 
+from tests.fake_tool_launchers import expose_tool_fakes, python_tool
 from tests.smoke_utils import run_cli
 from wgsextract_cli import api
 from wgsextract_cli.commands.sign import _manifest_name, _read_manifest
@@ -104,16 +105,21 @@ def test_verify_fails_when_ssh_keygen_never_exits(tmp_path, outputs, monkeypatch
     key = _key(tmp_path / "id")
     _create(outputs, key=key)
     manifest = outputs / "SHA256SUMS"
-    real_run = subprocess.run
+    from wgsextract_cli.commands import sign
 
-    def hang(cmd, **kwargs):
-        if getattr(kwargs.get("stdin"), "name", None) == str(manifest):
-            raise subprocess.TimeoutExpired(
-                cmd, 10, output=b"", stderr=b"incorrect signature\r\n"
-            )
-        return real_run(cmd, **kwargs)
-
-    monkeypatch.setattr(subprocess, "run", hang)
+    tools = tmp_path / "fake"
+    verifier = python_tool(
+        tools,
+        "ssh-keygen",
+        "import sys, time\n"
+        "print('incorrect signature', file=sys.stderr, flush=True)\n"
+        "time.sleep(60)\n",
+    )
+    if sys.platform == "win32":
+        monkeypatch.setattr(sign, "windows_verifier", lambda: verifier)
+    else:
+        expose_tool_fakes(monkeypatch, tools, "ssh-keygen")
+    monkeypatch.setattr(sign, "VERIFY_TIMEOUT_SECONDS", 2)
     with pytest.raises(api.CommandFailed, match="incorrect signature") as failed:
         _verify(manifest, public_key=Path(f"{key}.pub"))
     assert "ssh-keygen" in str(failed.value) and "did not finish" in str(failed.value)
@@ -161,7 +167,6 @@ def test_1358_verify_skips_openssh_that_hangs_above_8kib(
     for name in ("ssh-keygen.exe", "ssh.exe"):
         (broken / name).touch()
     real_run = subprocess.run
-    child_env = os.environ.copy()
 
     def run(cmd, **kwargs):
         exe = Path(cmd[0])
@@ -173,18 +178,27 @@ def test_1358_verify_skips_openssh_that_hangs_above_8kib(
             if len(kwargs["stdin"].read(8193)) > 8192:
                 raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
             return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
-        return real_run(cmd, env=child_env, **kwargs)
+        return real_run(cmd, **kwargs)
 
     folders = [broken]
     if working:
         folders.append(working)
     # Isolate discovery from the host's system installs without changing the
     # environment of the real verifier subprocess.
-    monkeypatch.setenv("SystemRoot", str(tmp_path))
-    for variable in ("ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"):
-        monkeypatch.delenv(variable, raising=False)
-    monkeypatch.setenv("PATH", ";".join(map(str, folders)))
-    monkeypatch.setattr(subprocess, "run", run)
+    from wgsextract_cli.commands import sign
+
+    real_discovery = sign.windows_verifier
+
+    def discover():
+        with monkeypatch.context() as isolated:
+            isolated.setenv("SystemRoot", str(tmp_path))
+            for variable in ("ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"):
+                isolated.delenv(variable, raising=False)
+            isolated.setenv("PATH", ";".join(map(str, folders)))
+            isolated.setattr(subprocess, "run", run)
+            return real_discovery()
+
+    monkeypatch.setattr(sign, "windows_verifier", discover)
 
     if fallback:
         verified = _verify(manifest, public_key=public_key)
@@ -208,17 +222,18 @@ def test_1358_sign_create_timeout_discards_incomplete_signature(
     key = _key(tmp_path / "id")
     manifest = outputs / "SHA256SUMS"
     signature = manifest.with_suffix(".sig")
-    real_run = subprocess.run
+    from wgsextract_cli.commands import sign
 
-    def run(cmd, **kwargs):
-        if Path(cmd[-1]) == manifest:
-            signature.write_bytes(b"incomplete signature")
-            if timeout := kwargs.get("timeout"):
-                raise subprocess.TimeoutExpired(cmd, timeout)
-            return subprocess.CompletedProcess(cmd, 0)
-        return real_run(cmd, **kwargs)
-
-    monkeypatch.setattr(subprocess, "run", run)
+    tools = tmp_path / "fake"
+    python_tool(
+        tools,
+        "ssh-keygen",
+        "import sys, time\nfrom pathlib import Path\n"
+        "Path(sys.argv[-1] + '.sig').write_bytes(b'incomplete signature')\n"
+        "time.sleep(60)\n",
+    )
+    expose_tool_fakes(monkeypatch, tools, "ssh-keygen")
+    monkeypatch.setattr(sign, "SIGN_TIMEOUT_SECONDS", 2)
     with pytest.raises(api.CommandFailed, match="did not finish") as failed:
         _create(outputs, key=key)
     assert "Git for Windows" in str(failed.value)

@@ -36,7 +36,6 @@ import logging
 import os
 import tempfile
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from concurrent.futures import as_completed
 from dataclasses import dataclass, field
 from functools import partial
 from itertools import groupby
@@ -55,6 +54,7 @@ from wgsextract_cli.core.progress import ContigProgress
 from wgsextract_cli.core.ref_library.assets import read_fai_lengths
 from wgsextract_cli.core.ref_library.resolver import header_contig_lengths
 from wgsextract_cli.core.resource_estimates import bcftools_batches as _batches
+from wgsextract_cli.core.stop import completed
 from wgsextract_cli.core.temp_directory import move_file, scratch_parent
 from wgsextract_cli.core.utils import WGSExtractError, run_command, run_pipeline
 
@@ -457,7 +457,7 @@ class _ContigCaller:
         with ContextThreadPoolExecutor(max_workers=self.workers) as pool:
             futures = [pool.submit(task) for task in tasks]
             try:
-                for future in as_completed(futures):
+                for future in completed(futures):
                     future.result()
             except BaseException:
                 if self.cancelled:

@@ -177,18 +177,17 @@ def _run_cli_subprocess(
             env=_subprocess_env(),
         )
         try:
-            # A timed wait: infinite Windows waits defer Ctrl-C handling.
             while True:
+                checkpoint()
                 try:
-                    returncode = process.wait(timeout=0.5)
+                    returncode = process.wait(timeout=0.1)
                     break
                 except subprocess.TimeoutExpired:
-                    if sys.platform == "win32":
-                        checkpoint()
+                    pass
             if sys.platform == "win32":
                 proc_registry.wait_for_descendants(process, checkpoint)
                 checkpoint()
-        except (Cancelled, KeyboardInterrupt) as error:
+        except BaseException as error:
             terminate_trees([process])
             if isinstance(error, Cancelled) and proc_registry.has_live_windows_job(
                 process

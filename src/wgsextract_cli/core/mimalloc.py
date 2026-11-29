@@ -28,6 +28,7 @@ from pathlib import Path
 from wgsextract_cli.core.dependencies import get_tool_path, pixi_env_prefix
 from wgsextract_cli.core.native_aligners import apple_silicon
 from wgsextract_cli.core.pixi_tools import is_pixi_tool_command
+from wgsextract_cli.core.process_registry import run_captured
 from wgsextract_cli.core.results import current_result
 from wgsextract_cli.core.tool_catalog import PIXI_TOOL_ENVS
 from wgsextract_cli.core.utils import UsageError
@@ -55,14 +56,10 @@ def _loads(bcftools: str, library: str) -> bool:
     """Whether ``bcftools`` starts with ``library`` injected and loaded."""
     env = {**os.environ, INJECT: library, "MIMALLOC_VERBOSE": "1"}
     try:
-        probe = subprocess.run(
+        probe = run_captured(
             [bcftools, "--version"],
             env=env,
-            capture_output=True,
-            text=True,
-            errors="replace",
             timeout=60,
-            check=False,
         )
     except (OSError, subprocess.SubprocessError) as error:
         logging.debug(f"mimalloc probe could not start bcftools: {error}")
@@ -137,19 +134,13 @@ def _samtools_variant_loads(
 ) -> bool:
     """Verify matching tool/HTS versions and activation of the static allocator."""
     try:
-        baseline = subprocess.run(
+        baseline = run_captured(
             [system[0], "--version"],
-            capture_output=True,
-            text=True,
-            errors="replace",
             timeout=60,
         )
-        variant = subprocess.run(
+        variant = run_captured(
             [candidate[0], "--version"],
             env={**os.environ, "MIMALLOC_SHOW_STATS": "1"},
-            capture_output=True,
-            text=True,
-            errors="replace",
             timeout=60,
         )
     except (OSError, subprocess.SubprocessError):

@@ -18,7 +18,6 @@ import sys
 import tempfile
 from collections import defaultdict
 from collections.abc import Sequence
-from concurrent.futures import as_completed
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
@@ -44,6 +43,7 @@ from wgsextract_cli.core.space_free_paths import (
     restore_vcf_paths,
     space_free_paths,
 )
+from wgsextract_cli.core.stop import completed
 from wgsextract_cli.core.temp_directory import move_file, scratch_parent
 from wgsextract_cli.core.ultima import read_groups
 from wgsextract_cli.core.utils import (
@@ -225,7 +225,7 @@ def run_whatshap(
     with ContextThreadPoolExecutor(max_workers=len(parts)) as pool:
         futures = [pool.submit(phase, part) for part in parts]
         try:
-            for future in as_completed(futures):
+            for future in completed(futures):
                 future.result()
         except BaseException:
             cancelled.set()

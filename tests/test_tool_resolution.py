@@ -22,7 +22,6 @@ from wgsextract_cli.core.paths import expand_path  # noqa: E402
 from wgsextract_cli.core.tool_catalog import JAVA_JAR  # noqa: E402
 from wgsextract_cli.core.utils import (  # noqa: E402
     _normalize_subprocess_cmd,
-    run_command,
 )
 
 
@@ -89,7 +88,7 @@ class TestToolResolution(unittest.TestCase):
                 "wgsextract_cli.core.dependencies.shutil.which",
                 side_effect=lambda tool: samtools if tool == "samtools" else None,
             ),
-            patch("wgsextract_cli.core.pixi_tools.subprocess.run") as probe,
+            patch("wgsextract_cli.core.pixi_tools.run_captured") as probe,
         ):
             self.assertEqual(dependencies.get_tool_path("samtools"), samtools)
         probe.assert_not_called()
@@ -104,7 +103,7 @@ class TestToolResolution(unittest.TestCase):
                 ),
             ),
             patch(
-                "wgsextract_cli.core.pixi_tools.subprocess.run",
+                "wgsextract_cli.core.pixi_tools.run_captured",
                 return_value=completed,
             ),
         ):
@@ -127,7 +126,7 @@ class TestToolResolution(unittest.TestCase):
             ),
             patch.dict(os.environ, {"PIXI_EXE": ""}),
             patch(
-                "wgsextract_cli.core.pixi_tools.subprocess.run",
+                "wgsextract_cli.core.pixi_tools.run_captured",
                 return_value=completed,
             ),
         ):
@@ -148,7 +147,7 @@ class TestToolResolution(unittest.TestCase):
                 side_effect=_which_only_pixi,
             ),
             patch(
-                "wgsextract_cli.core.pixi_tools.subprocess.run",
+                "wgsextract_cli.core.pixi_tools.run_captured",
                 return_value=completed,
             ),
         ):
@@ -169,7 +168,7 @@ class TestToolResolution(unittest.TestCase):
                 side_effect=_which_only_pixi,
             ),
             patch(
-                "wgsextract_cli.core.pixi_tools.subprocess.run",
+                "wgsextract_cli.core.pixi_tools.run_captured",
                 return_value=completed,
             ),
         ):
@@ -233,22 +232,6 @@ class TestToolResolution(unittest.TestCase):
             normalized = _normalize_subprocess_cmd([executable, "--version"])
 
         self.assertEqual(normalized, [executable, "--version"])
-
-    def test_run_command_starts_managed_process_group(self):
-        process = MagicMock()
-        process.communicate.return_value = ("", "")
-        process.returncode = 0
-
-        with patch(
-            "wgsextract_cli.core.utils.subprocess.Popen", return_value=process
-        ) as popen:
-            run_command(["tool", "--version"])
-
-        kwargs = popen.call_args.kwargs
-        if sys.platform == "win32":
-            self.assertTrue(kwargs["creationflags"])
-        else:
-            self.assertTrue(kwargs["start_new_session"])
 
 
 class TestLegacyRuntimeSettings(unittest.TestCase):

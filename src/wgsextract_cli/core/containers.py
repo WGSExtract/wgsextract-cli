@@ -22,6 +22,11 @@ from typing import Any
 
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.execution_context import context_thread, current
+from wgsextract_cli.core.process_registry import (
+    close_pipes,
+    run_captured,
+    terminate_trees,
+)
 from wgsextract_cli.core.ref_library.lookup import REF_PATH
 from wgsextract_cli.core.steps import RUN_TAG
 from wgsextract_cli.core.utils import (
@@ -238,7 +243,9 @@ def _kill_container(docker_path: str, name: str) -> None:
     # force-removal works. Leave time for both calls before server escalation.
     for args in (["kill"], ["rm", "-f"]):
         try:
-            result = engine_call([docker_path, *args, name], timeout=10)
+            result = run_captured(
+                [docker_path, *args, name], timeout=10, during_cleanup=True
+            )
         except (OSError, subprocess.SubprocessError) as error:
             failures.append(f"{args[0]}: {error}")
             continue
@@ -259,14 +266,7 @@ def engine_call(
 ) -> subprocess.CompletedProcess[str]:
     """A quick container engine query or command, bounded in case the daemon
     hangs. Unlike run_command, it works once the run has been cancelled."""
-    return subprocess.run(
-        cmd,
-        capture_output=True,
-        text=True,
-        errors="replace",
-        timeout=timeout,
-        check=False,
-    )
+    return run_captured(cmd, timeout=timeout)
 
 
 def tagged_containers(tags: Iterable[str]) -> list[str]:
@@ -304,7 +304,8 @@ def _oom_watch(docker_path: str, name: str) -> Iterator[threading.Event]:
         events = popen(
             [docker_path, "events", "--filter", f"container={name}",
              "--filter", "event=oom", "--format", "{{.Action}}"],
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            text=True,
         )  # fmt: skip
     except OSError as error:
         logging.warning(f"Out-of-memory kills won't be detected: {error}")
@@ -326,8 +327,6 @@ def _oom_watch(docker_path: str, name: str) -> Iterator[threading.Event]:
     try:
         yield killed
     finally:
-        events.terminate()
-        try:
-            events.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            events.kill()
+        terminate_trees([events])
+        close_pipes(events)
+        watcher.join(timeout=0.1)

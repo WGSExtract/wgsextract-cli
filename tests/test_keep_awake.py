@@ -1,8 +1,12 @@
-import subprocess
+import sys
+import time
+from contextlib import suppress
 from unittest.mock import Mock
 
+import psutil
 import pytest
 
+from tests.fake_tool_launchers import python_tool
 from tests.htslib_helpers import needs_htslib, sam_to_bam
 from wgsextract_cli.core import keep_awake as awake
 
@@ -15,44 +19,49 @@ def test_disabled_does_not_probe_or_launch(monkeypatch):
     which.assert_not_called()
 
 
-@pytest.mark.parametrize("failure", [None, OSError("denied")])
-def test_linux_lifecycle_does_not_mask_command_failure(monkeypatch, failure):
-    monkeypatch.setattr(awake.sys, "platform", "linux")
-    monkeypatch.setattr(awake.shutil, "which", lambda name: "/usr/bin/" + name)
-    process = Mock()
-    process.poll.return_value = None
-    process.stdin.close.side_effect = BrokenPipeError("helper already closed its pipe")
-    launch = Mock(return_value=process, side_effect=failure)
-    monkeypatch.setattr(awake.subprocess, "Popen", launch)
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX inhibitor executable")
+@pytest.mark.parametrize("platform", ["linux", "darwin"])
+def test_1746_inhibitor_tree_is_reaped_without_masking_failure(
+    tmp_path, monkeypatch, platform
+):
+    pids = tmp_path / "pids"
+    child = (
+        "import os, signal, sys, time; from pathlib import Path; "
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+        f"p = Path({str(pids)!r}); "
+        "p.with_suffix('.new').write_text(sys.argv[1] + ' ' + str(os.getpid())); "
+        "p.with_suffix('.new').replace(p); time.sleep(60)"
+    )
+    name = "systemd-inhibit" if platform == "linux" else "caffeinate"
+    helper = python_tool(
+        tmp_path,
+        name,
+        "import os, subprocess, sys\n"
+        f"subprocess.Popen([sys.executable, '-c', {child!r}, str(os.getpid())])\n",
+    )
+    monkeypatch.setattr(awake.sys, "platform", platform)
+    monkeypatch.setattr(
+        awake.shutil, "which", lambda tool: str(helper) if tool == name else None
+    )
     with pytest.raises(RuntimeError, match="command failed"), awake.keep_awake(True):
+        deadline = time.monotonic() + 10
+        while not pids.exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        helper_pid, child_pid = map(int, pids.read_text().split())
         raise RuntimeError("command failed")
-    if not failure:
-        assert launch.call_args.args[0][:2] == [
-            "/usr/bin/systemd-inhibit",
-            "--what=idle:sleep",
-        ]
-        process.stdin.close.assert_called_once()
-        process.terminate.assert_called_once()
-        process.wait.assert_called_once()
-
-
-def test_macos_helper_watches_current_process_and_is_reaped(monkeypatch):
-    monkeypatch.setattr(awake.sys, "platform", "darwin")
-    monkeypatch.setattr(awake.shutil, "which", lambda name: "/usr/bin/" + name)
-    process = Mock()
-    process.poll.return_value = None
-    process.wait.side_effect = [subprocess.TimeoutExpired("caffeinate", 5), 0]
-    launch = Mock(return_value=process)
-    monkeypatch.setattr(awake.subprocess, "Popen", launch)
-    with awake.keep_awake(True):
-        pass
-    assert launch.call_args.args[0] == [
-        "/usr/bin/caffeinate",
-        "-i",
-        "-w",
-        str(awake.os.getpid()),
-    ]
-    process.kill.assert_called_once()
+    assert not psutil.pid_exists(helper_pid)
+    with suppress(psutil.NoSuchProcess):
+        process = psutil.Process(child_pid)
+        try:
+            deadline = time.monotonic() + 2
+            while (
+                process.status() != psutil.STATUS_ZOMBIE and time.monotonic() < deadline
+            ):
+                time.sleep(0.01)
+            assert process.status() == psutil.STATUS_ZOMBIE
+        finally:
+            with suppress(psutil.NoSuchProcess):
+                process.kill()
 
 
 @pytest.mark.parametrize("previous", [0, 0x80000002])
