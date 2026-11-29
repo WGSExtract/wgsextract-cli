@@ -17,6 +17,7 @@ from wgsextract_cli.core.ref_library.assets import (
     reference_genomes_dir,
     resolve_reference_library,
 )
+from wgsextract_cli.core.storage_placement import warn_reference_storage
 from wgsextract_cli.core.utils import (
     UsageError,
     WGSExtractError,
@@ -83,6 +84,7 @@ def _input_cram_reference(job: RealignJob) -> list[str]:
         return []
     if job.input_ref:
         verify_paths_exist({"--input-ref": job.input_ref})
+        warn_reference_storage(job.input_ref)
         return ["-T", job.input_ref]
     reflib = resolve_reference_library()
     signature = calculate_bam_md5(job.input)
@@ -100,6 +102,7 @@ def _input_cram_reference(job: RealignJob) -> list[str]:
             "matches the sequence dictionary of the input CRAM. Pass the "
             "reference it was encoded with via --input-ref."
         )
+    warn_reference_storage(fasta)
     logging.info("Decoding input CRAM with %s", fasta)
     return ["-T", fasta]
 

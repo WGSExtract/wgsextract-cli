@@ -17,10 +17,7 @@ from wgsextract_cli.main import main
     [
         ("/data/Dropbox (Personal)/working", "cloud"),
         ("/Users/alex/Library/Mobile Documents/com~apple~CloudDocs/Work", "cloud"),
-        (
-            "/Users/alex/Library/CloudStorage/GoogleDrive-alex@example.com/My Drive",
-            "cloud",
-        ),
+        ("/Users/alex/Library/CloudStorage/OneDrive-Personal/work", "cloud"),
         ("/data/Dropbox backup/work", None),
         ("/data/Google Drive/../local", None),
     ],
@@ -97,7 +94,7 @@ def test_1727_macos_detects_an_icloud_desktop_alias_without_touching_target(
         (r"\\?\UNC\server\share\scratch", "network"),
         (r"Z:\scratch", "network"),
         (r"C:\Users\alex\OneDrive - Lab\ref", "cloud"),
-        (r"C:\Users\alex\OneDriveExport\ref", None),
+        (r"\\server\share\alex\OneDrive - Lab\ref", "cloud"),
     ],
 )
 def test_1727_windows_detects_unc_and_mapped_drives(monkeypatch, path, expected):

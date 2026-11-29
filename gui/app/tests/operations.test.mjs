@@ -87,6 +87,9 @@ test("#1727 Settings advises on cloud storage without disabling the folder choic
   assert.match(renderConfigSetting(control, setting, {}), /data-storage-advisory[^>]*>Choose a local SSD/);
   state.configValues["settings.temp"] = "/Users/alex/Dropbox backup/scratch";
   assert.doesNotMatch(renderConfigSetting(control, setting, {}), /data-storage-advisory/);
+  state.cloudStorageAliases = ["/Users/alex/Desktop"];
+  state.configValues["settings.temp"] = "/Users/alex/Desktop/scratch";
+  assert.match(renderConfigSetting(control, setting, {}), /data-storage-advisory[^>]*>Choose a local SSD/);
 
   state.workspaceMove = {
     folder: "C:\\Users\\alex\\OneDrive - Lab\\scratch",

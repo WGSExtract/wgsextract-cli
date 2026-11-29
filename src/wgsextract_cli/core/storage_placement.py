@@ -30,7 +30,7 @@ _CLOUD_NAMES = re.compile(
 def _cloud_path(parts: tuple[str, ...]) -> bool:
     parts = tuple(part.casefold() for part in parts)
     return any(_CLOUD_NAMES.fullmatch(part) for part in parts) or any(
-        parent == "library" and name == "mobile documents"
+        parent == "library" and name in {"mobile documents", "cloudstorage"}
         for parent, name in zip(parts, parts[1:], strict=False)
     )
 
@@ -167,13 +167,19 @@ class StorageInspector:
         if sys.platform == "win32":
             windows = PureWindowsPath(ntpath.abspath(path))
             drive = windows.drive.casefold()
-            if drive.startswith("\\\\?\\unc\\") or (
+            unc = drive.startswith("\\\\?\\unc\\") or (
                 drive.startswith("\\\\")
                 and not drive.startswith(("\\\\?\\", "\\\\.\\"))
-            ):
-                return "network"
-            if _cloud_path(windows.parts):
+            )
+            parts = (
+                (drive.rsplit("\\", 1)[-1], *windows.parts[1:])
+                if unc
+                else windows.parts
+            )
+            if _cloud_path(parts):
                 return "cloud"
+            if unc:
+                return "network"
             if windows.anchor and windows_remote_drive(windows.anchor):
                 return "network"
             return None
@@ -204,6 +210,7 @@ def warn_storage(
     role: StorageRole,
     *,
     scratch_fallback: bool = False,
+    system_temp: bool = False,
 ) -> None:
     path = absolute_path(expand_path(path))
     kind = storage.classify(path)
@@ -217,11 +224,11 @@ def warn_storage(
         hint = "Keep the reference genomes and indexes on a fast local SSD."
     else:
         hint = "Write to a non-synced folder and copy completed files to the synced folder if needed."
-    label = (
-        "Temporary work (using the output directory)"
-        if scratch_fallback
-        else _ROLE_LABEL[role]
-    )
+    label = _ROLE_LABEL[role]
+    if scratch_fallback:
+        label += " (using the output directory)"
+    elif system_temp:
+        label += " (using the system temp directory)"
     warn(
         CLOUD_SYNCED_STORAGE if kind == "cloud" else NETWORK_STORAGE,
         f"{label} appears to be {location}: {path}. {hint}",
@@ -229,4 +236,13 @@ def warn_storage(
         role=role,
         hint=hint,
         scratch_fallback=scratch_fallback,
+    )
+
+
+def warn_reference_storage(reference: PathInput) -> None:
+    """Check a reference FASTA selected independently of the main job setup."""
+    warn_storage(
+        StorageInspector(),
+        absolute_path(expand_path(reference)).parent,
+        "reference",
     )
