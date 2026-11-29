@@ -20,7 +20,12 @@ from tests.fakes.pixi import FakePixi
 from tests.fakes.pixi import fake_pixi as fake_pixi
 from wgsextract_cli import api
 from wgsextract_cli.cli.parser import build_parser
-from wgsextract_cli.core import dependency_checks, pixi_tools, windows_arm64
+from wgsextract_cli.core import (
+    dependency_checks,
+    execution_context,
+    pixi_tools,
+    windows_arm64,
+)
 from wgsextract_cli.core.config import scoped_config
 from wgsextract_cli.core.dependencies import clear_tool_caches, get_tool_path
 from wgsextract_cli.core.dependency_checks import (
@@ -28,6 +33,7 @@ from wgsextract_cli.core.dependency_checks import (
     get_tool_version,
     verify_dependencies,
 )
+from wgsextract_cli.core.process_registry import proc_registry
 from wgsextract_cli.core.tool_catalog import required_dependency_tools
 from wgsextract_cli.core.utils import (
     MissingDependencyError,
@@ -360,6 +366,23 @@ with signal_handlers():
         if pid_file.exists():
             with suppress(ProcessLookupError):
                 os.kill(int(pid_file.read_text()), signal.SIGKILL)
+
+
+def test_1766_cancelled_java_probe_does_not_cache_java_as_missing(host: Path) -> None:
+    java = _tool(host, "java", "err('openjdk version \"17.0.10\"')")
+    scope = object()
+    cancel = api.CancelToken()
+    unregister = cancel.on_cancel(lambda: proc_registry.cancel(scope))
+    try:
+        with execution_context.bound(cancel=cancel, process_scope=scope):
+            cancel.cancel()
+            with pytest.raises(api.Cancelled):
+                get_tool_path("java17")
+    finally:
+        unregister()
+        proc_registry.accept_new(scope)
+
+    assert _same_path(get_tool_path("java17"), java)
 
 
 # Tools in another Pixi environment.
