@@ -22,7 +22,8 @@ from typing import Any, TextIO
 from wgsextract_cli import __version__
 
 from .http_api import MAX_WAIT_SECONDS
-from .jobs import Job, JobManager
+from .job_record import JobSnapshot
+from .jobs import JobManager
 from .operations import (
     Operation,
     PathGuard,
@@ -256,17 +257,16 @@ class McpTools:
                 job = self.manager.wait(job.id, float(wait)) or job
             return job.view(), False
         if name == "cancel_job" and self.allow_jobs:
-            job = self._job(arguments)
-            if job.done:
-                raise RequestError(409, "finished", f"Job {job.id} already finished.")
-            return (self.manager.cancel(job.id) or job).view(), False
+            cancelled = self.manager.cancel(str(arguments.get("job_id")), strict=True)
+            assert cancelled is not None
+            return cancelled.view(), False
         raise InvalidParams(f"Unknown tool {name!r}.")
 
-    def _follow(self, job: Job, progress: Progress | None) -> Job:
+    def _follow(self, job: JobSnapshot, progress: Progress | None) -> JobSnapshot:
         """Wait for a job, relaying its events to ``progress``."""
         after = 0
         while True:
-            events, finished = self.manager.events(job, after, 15.0)
+            events, finished = self.manager.events(job.id, after, 15.0)
             for event in events:
                 after = event["seq"]
                 if progress is not None:
@@ -275,7 +275,7 @@ class McpTools:
             if finished:
                 return self.manager.get(job.id) or job
 
-    def _job(self, arguments: dict[str, Any]) -> Job:
+    def _job(self, arguments: dict[str, Any]) -> JobSnapshot:
         job_id = arguments.get("job_id")
         job = self.manager.get(str(job_id))
         if job is None:
