@@ -56,7 +56,7 @@ def remote_server(
         allowed_hosts=frozenset({HOST}),
         allowed_origins=frozenset({ORIGIN}),
         viewer_files=enabled,
-        public_url=f"https://{HOST}",
+        public_url=None if listen == "127.0.0.1" else f"https://{HOST}",
         max_connections=max_connections,
         header_timeout_seconds=header_timeout_seconds,
     )
@@ -78,11 +78,13 @@ def request(
     method: str = "GET",
     token: bool = True,
     origin: str | None = ORIGIN,
-    host: str = HOST,
+    host: str | None = None,
     range_header: str | None = None,
 ) -> tuple[int, dict[str, str], bytes]:
     connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)
-    headers = {"Host": host}
+    headers = {
+        "Host": host or (f"127.0.0.1:{server.server_port}" if server.loopback else HOST)
+    }
     if token:
         headers["Authorization"] = f"Bearer {server.token}"
     if origin is not None:
@@ -320,6 +322,42 @@ def test_issue_1227_unranged_head_reports_size_over_fallback_limit(
         assert "Content-Range" not in headers
         assert request(server, target)[0] == 416
         assert request(server, target, method="HEAD", token=False)[0] == 401
+
+
+@requires_safe_reads
+def test_1711_large_closed_get_range_is_bounded_but_head_reports_size(tmp_path):
+    file = tmp_path / secrets.token_hex(12)
+    size = 65 * 1024 * 1024
+    with file.open("wb") as output:
+        output.truncate(size)
+    with remote_server(tmp_path, listen="127.0.0.1") as server:
+        target = "/v1/viewer-file?" + urlencode({"path": str(file)})
+        options = {"range_header": f"bytes=0-{size - 1}", "origin": None}
+        assert request(server, target, **options)[0] == 416
+        status, headers, body = request(server, target, method="HEAD", **options)
+        assert (status, headers["Content-Length"], body) == (206, str(size), b"")
+        stamps = file.stat()
+        with file.open("r+b") as output:
+            output.write(b"changed")
+        os.utime(file, ns=(stamps.st_atime_ns, stamps.st_mtime_ns + 2_000_000_000))
+        status, replaced, _ = request(server, target, method="HEAD", **options)
+        assert status == 206 and replaced["ETag"] != headers["ETag"]
+
+
+def test_1711_viewer_preflight_refuses_duplicate_origin(tmp_path):
+    with remote_server(tmp_path, listen="127.0.0.1") as server:
+        with contextlib.closing(
+            http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+        ) as connection:
+            connection.putrequest("OPTIONS", "/v1/viewer-file")
+            connection.putheader("Origin", ORIGIN)
+            connection.putheader("Origin", ORIGIN)
+            connection.putheader("Access-Control-Request-Method", "GET")
+            connection.endheaders()
+            with connection.getresponse() as response:
+                assert response.status == 400
+                assert json.loads(response.read())["error"]["code"] == "bad_headers"
+                assert "Access-Control-Allow-Origin" not in response.headers
 
 
 def test_issue_1160_server_table_config_round_trip(tmp_path: Path) -> None:

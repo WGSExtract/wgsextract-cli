@@ -8,11 +8,13 @@ import { HttpError } from "./errors.js";
 import { RemoteViewerConnection } from "./remote-viewer-connection.js";
 import { byteRange, requireViewerLoopback, viewerTokenHeader } from "./viewer-files.js";
 
+const UPSTREAM_RANGE_BYTES = 64 * 1024 * 1024; // CLI viewer-file GET limit.
+
 interface Grant {
     connectionID: string;
     token: string;
     touched: number;
-    files: Map<string, { path: string; size: number }>;
+    files: Map<string, { path: string; size: number; versioned: boolean }>;
     controller: AbortController;
     owner: string;
 }
@@ -100,7 +102,7 @@ export class RemoteViewer {
                 throw new HttpError(response.status === 404 ? 404 : 502, "remoteUnavailable");
             }
             const fileID = randomBytes(24).toString("base64url");
-            entries.set(fileID, { path: file, size });
+            entries.set(fileID, { path: file, size, versioned: response.headers.has("etag") });
             urls.set(file, `/viewer-remote-data/${sessionID}/${fileID}`);
         }
         await this.connection.require(id);
@@ -138,9 +140,10 @@ export class RemoteViewer {
         if (!grant || !file || typeof supplied !== "string" || !equalToken(supplied, grant.token)) {
             throw new HttpError(401, "remoteGrantExpired");
         }
-        if (request.method !== "GET" && request.method !== "HEAD") throw new HttpError(405, "remoteReadOnly");
+        const { method } = request;
+        if (method !== "GET" && method !== "HEAD") throw new HttpError(405, "remoteReadOnly");
         const address = await this.connection.require(grant.connectionID);
-        const range = byteRange(request.headers.range, file.size, request.method === "HEAD");
+        const range = byteRange(request.headers.range, file.size, method === "HEAD");
         if (!range) {
             response.writeHead(416, { "content-range": `bytes */${file.size}`, "content-length": "0" });
             response.end();
@@ -152,26 +155,55 @@ export class RemoteViewer {
         try {
             const { start, end, partial } = range;
             const length = Math.max(0, end - start + 1);
-            const upstream = await fetch(remoteURL(address.url, file.path), {
-                method: request.method, headers: { authorization: `Bearer ${address.token}`, ...(length ? { range: `bytes=${start}-${end}` } : {}) },
-                redirect: "error", signal: AbortSignal.any([controller.signal, grant.controller.signal, AbortSignal.timeout(120_000)]),
-            });
-            if (upstream.status !== (length ? 206 : 200)
-                || Number(upstream.headers.get("content-length")) !== length
-                || (length && upstream.headers.get("content-range") !== `bytes ${start}-${end}/${file.size}`)) {
-                await upstream.body?.cancel();
+            const signal = AbortSignal.any([controller.signal, grant.controller.signal, AbortSignal.timeout(120_000)]);
+            const fetchPart = async (first: number, last: number) => {
+                const bytes = Math.max(0, last - first + 1);
+                const upstream = await fetch(remoteURL(address.url, file.path), {
+                    method, headers: { authorization: `Bearer ${address.token}`, ...(bytes ? { range: `bytes=${first}-${last}` } : {}) },
+                    redirect: "error", signal,
+                });
+                if (upstream.status !== (bytes ? 206 : 200)
+                    || Number(upstream.headers.get("content-length")) !== bytes
+                    || (bytes && upstream.headers.get("content-range") !== `bytes ${first}-${last}/${file.size}`)) {
+                    await upstream.body?.cancel();
+                    throw new HttpError(502, "remoteFileChanged");
+                }
+                return upstream;
+            };
+            // Older CLI servers don't send ETags or cap closed ranges. Keep their reads in one request.
+            const split = method === "GET" && file.versioned && length > UPSTREAM_RANGE_BYTES;
+            const firstEnd = split ? start + UPSTREAM_RANGE_BYTES - 1 : end;
+            const first = await fetchPart(start, firstEnd);
+            const etag = first.headers.get("etag");
+            if (split && !etag) {
+                await first.body?.cancel();
                 throw new HttpError(502, "remoteFileChanged");
+            }
+            async function* parts() {
+                if (!first.body) throw new HttpError(502, "remoteFileChanged");
+                yield* rangeChunks(first.body, firstEnd - start + 1);
+                for (let offset = firstEnd + 1; offset <= end;) {
+                    const last = Math.min(end, offset + UPSTREAM_RANGE_BYTES - 1);
+                    const next = await fetchPart(offset, last);
+                    if (next.headers.get("etag") !== etag) {
+                        await next.body?.cancel();
+                        throw new HttpError(502, "remoteFileChanged");
+                    }
+                    if (!next.body) throw new HttpError(502, "remoteFileChanged");
+                    yield* rangeChunks(next.body, last - offset + 1);
+                    offset = last + 1;
+                }
             }
             grant.touched = Date.now();
             response.writeHead(partial ? 206 : 200, { "content-type": "application/octet-stream", "cache-control": "no-store",
                 "accept-ranges": "bytes", "content-length": String(length),
                 ...(partial ? { "content-range": `bytes ${start}-${end}/${file.size}` } : {}) });
-            if (request.method === "HEAD" || length === 0 || !upstream.body) {
-                await upstream.body?.cancel();
+            if (method === "HEAD" || length === 0) {
+                await first.body?.cancel();
                 response.end();
                 return;
             }
-            await pipeline(Readable.from(rangeChunks(upstream.body, length)), response);
+            await pipeline(Readable.from(parts()), response);
         } catch {
             if (response.headersSent) response.destroy();
             else throw new HttpError(502, "remoteUnavailable");

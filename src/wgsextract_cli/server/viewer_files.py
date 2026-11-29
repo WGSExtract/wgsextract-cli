@@ -18,6 +18,7 @@ if sys.platform == "win32":
     from .operations import is_network_path
 
 MAX_FALLBACK_BYTES = 32 * 1024 * 1024
+MAX_CLOSED_RANGE_BYTES = 64 * 1024 * 1024
 CHUNK_BYTES = 64 * 1024
 
 
@@ -162,10 +163,10 @@ def _open_posix_viewer(value: str, guard: PathGuard) -> Iterator[BinaryIO]:
 def byte_range(
     header: str | None, size: int, *, bodyless: bool = False
 ) -> tuple[int, int, bool] | None:
-    """The whole-file fallback limit bounds bodies; a HEAD can report any size."""
+    """Bound ranged bodies; a HEAD can report a file or range of any size."""
     if not header:
         return (0, size - 1, False) if bodyless or size <= MAX_FALLBACK_BYTES else None
-    match = re.fullmatch(r"bytes=(\d{0,20})-(\d{0,20})", header)
+    match = re.fullmatch(r"bytes=([0-9]{0,20})-([0-9]{0,20})", header)
     if not match or not any(match.groups()) or size == 0:
         return None
     first, last = (int(v) if v else None for v in match.groups())
@@ -176,10 +177,7 @@ def byte_range(
         else min(size - 1, last if last is not None else size - 1)
     )
     explicit = first is not None and last is not None
-    if (
-        start > end
-        or start >= size
-        or (not explicit and end - start + 1 > MAX_FALLBACK_BYTES)
-    ):
+    maximum = MAX_CLOSED_RANGE_BYTES if explicit else MAX_FALLBACK_BYTES
+    if start > end or start >= size or (not bodyless and end - start + 1 > maximum):
         return None
     return start, end, True
