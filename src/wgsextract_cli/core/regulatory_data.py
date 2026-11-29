@@ -15,6 +15,7 @@ from tempfile import TemporaryDirectory
 
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.atomic_output import publish_output_set
+from wgsextract_cli.core.bgzf import bgzip_command
 from wgsextract_cli.core.download_progress import CancelEvent
 from wgsextract_cli.core.ref_library.assets import resolve_reference_library
 from wgsextract_cli.core.ref_library.downloads import download_file
@@ -175,7 +176,7 @@ def _compress_bed(source: Path, table: Path, cancel: CancelEvent | None) -> None
     with (
         opener(source, "rt", encoding="ascii") as stream,
         table.open("wb") as sink,
-        popen(["bgzip", "-c"], stdin=subprocess.PIPE, stdout=sink) as writer,
+        popen(bgzip_command("-c"), stdin=subprocess.PIPE, stdout=sink) as writer,
     ):
         assert writer.stdin is not None
         try:

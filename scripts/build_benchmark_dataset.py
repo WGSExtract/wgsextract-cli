@@ -447,16 +447,13 @@ def run(
     command: list[str],
     *,
     capture_output: bool = False,
-    stdout=None,
-) -> subprocess.CompletedProcess[str] | subprocess.CompletedProcess[bytes]:
+) -> subprocess.CompletedProcess[str]:
     print("+ " + " ".join(command), flush=True)
-    text = stdout is None
     return subprocess.run(
         command,
         check=True,
-        text=text,
+        text=True,
         capture_output=capture_output,
-        stdout=stdout,
     )
 
 

@@ -11,7 +11,7 @@ from wgsextract_cli.api._params import param_fields
 from wgsextract_cli.api.vcf import _VcfFileParams
 from wgsextract_cli.commands._messages.vcf import LOG_MESSAGES
 from wgsextract_cli.core import resource_releases
-from wgsextract_cli.core.bgzf import is_bgzf
+from wgsextract_cli.core.bgzf import bgzip_command, is_bgzf
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
 from wgsextract_cli.core.output_checks import (
@@ -149,12 +149,11 @@ def prepare_tabix_annotation(
             or Path(prepared_path).stat().st_mtime
             <= Path(annotation_path).stat().st_mtime
         ):
-            bgzip = get_tool_path("bgzip")
             logging.info(
                 "Compressing %s annotation resource: %s", label, annotation_path
             )
             with _staged_output(prepared_path) as tmp, open(tmp, "wb") as f_out:
-                run_command([bgzip, "-c", annotation_path], stdout=f_out)
+                run_command(bgzip_command("-c", annotation_path), stdout=f_out)
 
     if not is_bgzf(prepared_path):
         raise WGSExtractError(
