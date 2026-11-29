@@ -10,14 +10,15 @@ import time
 import weakref
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager, suppress
-from typing import Any
-
-import psutil
+from typing import TYPE_CHECKING, Any
 
 from wgsextract_cli.core import stop
 from wgsextract_cli.core._windows_job import WindowsJob
 from wgsextract_cli.core.download_progress import CancelEvent
 from wgsextract_cli.core.errors import WGSExtractError
+
+if TYPE_CHECKING:
+    import psutil
 
 _Popen = subprocess.Popen
 _owned_groups: weakref.WeakKeyDictionary[subprocess.Popen[Any], int] = (
@@ -143,6 +144,8 @@ class ProcessRegistry:
             self.register_process(key, process)
             if sys.platform == "win32" and process.poll() is None:
                 # Popen closes the primary thread handle; psutil can resume by PID.
+                import psutil
+
                 try:
                     psutil.Process(process.pid).resume()
                 except psutil.NoSuchProcess:
@@ -386,6 +389,8 @@ def _group_has_live_members(pgid: int) -> bool:
             return True
         # A dead launcher may leave a running descendant, or only zombies
         # waiting for their new parent to reap them. killpg(0) sees both.
+        import psutil
+
         for pid in psutil.pids():
             try:
                 if (
@@ -400,8 +405,10 @@ def _group_has_live_members(pgid: int) -> bool:
     return False
 
 
-def _outside_group(pid: int, pgid: int | None) -> set[psutil.Process]:
+def _outside_group(pid: int, pgid: int | None) -> "set[psutil.Process]":
     """Snapshot descendants (such as a nested CLI's tools) before signalling."""
+    import psutil
+
     outside: set[psutil.Process] = set()
     if sys.platform != "win32":
         with suppress(psutil.Error):
@@ -412,7 +419,9 @@ def _outside_group(pid: int, pgid: int | None) -> set[psutil.Process]:
     return outside
 
 
-def _live(process: psutil.Process) -> bool:
+def _live(process: "psutil.Process") -> bool:
+    import psutil
+
     try:
         return bool(process.is_running() and process.status() != psutil.STATUS_ZOMBIE)
     except psutil.NoSuchProcess:
@@ -423,9 +432,13 @@ def _live(process: psutil.Process) -> bool:
 
 def terminate_trees(processes: Sequence[subprocess.Popen[Any]]) -> None:
     """Terminate these processes' trees and reap their direct children."""
+    if not processes:
+        return
     if sys.platform == "win32":
         _terminate_windows_trees(list(processes))
         return
+    import psutil
+
     groups: set[int] = set()
     direct = []
     outside: set[psutil.Process] = set()
