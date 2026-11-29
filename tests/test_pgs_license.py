@@ -36,7 +36,6 @@ def test_864_1165_trait_warns_only_of_restrictive_author_licences(
     field said so. #1165: its replacement's CC BY 4.0, however the Catalog
     spells it, only asks for the citation the result carries, so it isn't
     reported as restricted; any further terms still are."""
-    import urllib.request
 
     pgs_id = CURATED["bmi"]
     url = f"https://ftp.ebi.ac.uk/pub/databases/spot/pgs/scores/{pgs_id}/h.txt.gz"
@@ -58,7 +57,7 @@ def test_864_1165_trait_warns_only_of_restrictive_author_licences(
             io.BytesIO(payload), {"Content-Length": str(len(payload))}, address
         )
 
-    monkeypatch.setattr(urllib.request, "urlopen", response)
+    monkeypatch.setattr("wgsextract_cli.core.pgs.http_response", response)
     result = api.score.pgs(
         api.ScorePgsParams(
             input=FIXTURES / "sample.vcf",

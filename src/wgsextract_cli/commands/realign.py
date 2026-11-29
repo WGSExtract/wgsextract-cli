@@ -254,13 +254,21 @@ def run_realign(params: RealignParams) -> None:
 
 
 def run(params: RealignParams) -> None:
+    from wgsextract_cli.core.execution_context import bound
+
     job = RealignJob.of(params)
     validate_output_profile(job.output_profile or "default")
     if is_url(job.input):
         check_url(job.input)
         remote_file(job.input)  # Reachable, or an error naming it.
+        with bound(remote_hts_input=job.input):
+            _run_job(job, params)
     else:
         verify_paths_exist({"--input": job.input})
+        _run_job(job, params)
+
+
+def _run_job(job: RealignJob, params: RealignParams) -> None:
     # The FASTA that decodes the CRAM, found to detect the platform.
     input_ref = job.input_ref
     input_cram_opt = None

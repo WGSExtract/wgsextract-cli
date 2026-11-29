@@ -50,7 +50,7 @@ NEEDS = {
         "haplogrep3",
         "java",
         "samtools",
-        optional="curl haplocheck tabix",
+        optional="haplocheck tabix",
     ),
 }
 

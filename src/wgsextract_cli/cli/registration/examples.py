@@ -31,7 +31,7 @@ CERTIFICATION = {
 
 NEEDS = {
     "example-genome list": _n(INSTANT),
-    "example-genome download": _n(DOWNLOAD, optional="curl"),
+    "example-genome download": _n(DOWNLOAD),
 }
 
 

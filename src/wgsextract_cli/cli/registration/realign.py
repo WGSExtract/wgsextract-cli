@@ -30,7 +30,7 @@ NEEDS = {
         HOURS,
         *_SAM,
         optional=(
-            "bcftools bgzip bonefish bwa bwa-mem2 bwa-mem3 curl gatk minimap2 pbmm2 sambamba samblaster"
+            "bcftools bgzip bonefish bwa bwa-mem2 bwa-mem3 gatk minimap2 pbmm2 sambamba samblaster"
         ),
     ),
 }

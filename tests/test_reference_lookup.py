@@ -8,6 +8,7 @@ server. A local HTTP server stands in for EBI's.
 import hashlib
 import os
 import secrets
+import shutil
 import subprocess
 import sys
 import threading
@@ -19,9 +20,12 @@ import pytest
 
 from tests.fake_tools import FakeDocker, require_bare_name_fakes
 from tests.htslib_helpers import needs_htslib, write_fasta
+from tests.http_server import serving
 from wgsextract_cli import api
 from wgsextract_cli.core import containers
 from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.execution_context import bound
+from wgsextract_cli.core.network_policy import network_options
 from wgsextract_cli.core.ref_library.lookup import local_ref_path
 from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.main import main
@@ -162,6 +166,43 @@ def test_api_cram_without_its_reference_fails_without_asking_a_server(
 
     assert result.exit_code == 1
     assert reference_server.requests == []
+
+
+@needs_htslib
+def test_1741_samtools_wrapper_blocks_implicit_but_allows_explicit_remote_reads(
+    tmp_path, orphan_cram, reference_server, monkeypatch
+):
+    if not _samtools_fetches_http_references():
+        pytest.skip("samtools here does not fetch http reference paths")
+    require_bare_name_fakes()
+    samtools = shutil.which("samtools")
+    if not samtools:
+        pytest.skip("requires a native samtools executable on PATH")
+    renamed = tmp_path / "SAMTOOLS-MIMALLOC.EXE"
+    renamed.symlink_to(Path(samtools).resolve())
+    monkeypatch.setenv("REF_PATH", _server_url(reference_server))
+    with pytest.raises(subprocess.CalledProcessError):
+        run_command([str(renamed), "view", str(orphan_cram)], capture_output=True)
+    assert not reference_server.requests
+
+    with serving(orphan_cram.read_bytes()) as server:
+        url = server.url_for("reads.cram")
+        command = [str(renamed), "view", "-H", url]
+        with pytest.raises(subprocess.CalledProcessError):
+            run_command(command, capture_output=True)
+        assert not server.requests
+        with (
+            network_options("off", False),
+            bound(remote_hts_input=url),
+            pytest.raises(subprocess.CalledProcessError),
+        ):
+            run_command(command, capture_output=True)
+        assert not server.requests
+        with network_options("full", False), bound(remote_hts_input=url):
+            result = run_command(command, capture_output=True)
+        assert "@SQ" in result.stdout
+        assert "reads.cram" in server.get_paths
+        assert not reference_server.requests
 
 
 @needs_htslib

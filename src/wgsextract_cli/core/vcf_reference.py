@@ -43,11 +43,13 @@ from wgsextract_cli.core.ref_library.assets import (
     read_fai_lengths,
     reference_genomes_dir,
 )
+from wgsextract_cli.core.ref_library.lookup import restricted_hts_env
 from wgsextract_cli.core.ref_library.models import (
     ReferenceModel,
     identify_reference,
     sequence_lengths,
 )
+from wgsextract_cli.core.tool_commands import _tool_command_parts
 from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.core.variant_files import calculate_bam_md5
 
@@ -177,13 +179,15 @@ def _stream_vcf_snps(
     if path.suffix.lower() == ".bcf":
         bcftools = get_tool_path("bcftools")
         if bcftools:
+            command = [*_tool_command_parts(bcftools), "view", "-H", vcf_path]
             proc = subprocess.Popen(
-                [bcftools, "view", "-H", vcf_path],
+                command,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
                 text=True,
                 encoding="utf-8",
                 errors="replace",
+                env=restricted_hts_env(command, None),
             )
             try:
                 assert proc.stdout is not None

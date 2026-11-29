@@ -20,7 +20,7 @@ CERTIFICATION = {
 }
 
 NEEDS = {
-    "score pgs": _n(MINUTES, "bcftools", optional="plink2 curl"),
+    "score pgs": _n(MINUTES, "bcftools", optional="plink2"),
 }
 
 

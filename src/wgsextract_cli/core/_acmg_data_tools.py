@@ -9,15 +9,17 @@ import time
 from http.client import HTTPException
 from pathlib import Path
 from urllib.error import HTTPError
-from urllib.request import Request, urlopen
+from urllib.request import Request
 
 from wgsextract_cli.core.acmg_regions import flags_at_sites, region_name
-from wgsextract_cli.core.cancellable_http import cancellable_http
+from wgsextract_cli.core.cancellable_http import http_response
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.download_progress import (
     CancelEvent,
     DownloadCancelled,
     format_bytes,
+    redact_url,
+    redact_urls,
 )
 from wgsextract_cli.core.network_policy import require_network
 from wgsextract_cli.core.ref_library.segmented import user_agent
@@ -82,6 +84,7 @@ def stream_reduced(
     ``GNOMAD_KEEP``. A dropped connection resumes at the byte it stopped at, so
     bcftools reads the file whole; returns the MD5 of what was streamed."""
     require_network("gnomAD ACMG VCF")
+    location = redact_url(url)
     partial = dest.with_name(dest.name + ".partial")
     command = [
         "bcftools", "annotate", "--no-version", "-x", f"^{GNOMAD_KEEP}",
@@ -99,16 +102,12 @@ def stream_reduced(
                 if done:
                     headers["Range"] = f"bytes={done}-"
                 try:
-                    request = Request(url, headers=headers)
-                    response = (
-                        cancellable_http(request, 120, cancel)
-                        if cancel is not None
-                        else urlopen(request, timeout=120)
-                    )
-                    with response as r:
+                    with http_response(
+                        Request(url, headers=headers), timeout=120, cancel=cancel
+                    ) as r:
                         if done and r.status != 206:
                             raise WGSExtractError(
-                                f"{url} ignored a byte-range request, so its "
+                                f"{location} ignored a byte-range request, so its "
                                 "stream can't resume."
                             )
                         while chunk := r.read(1 << 20):
@@ -128,7 +127,9 @@ def stream_reduced(
                     break  # bcftools stopped: its exit status and stderr say why
                 except HTTPError as e:
                     if e.code != 429 and e.code < 500:
-                        raise WGSExtractError(f"Streaming {url} failed: {e}") from e
+                        raise WGSExtractError(
+                            f"Streaming {location} failed: HTTP {e.code}"
+                        ) from e
                     failures = _retry(url, done, size, e, failures, attempts)
                 except (OSError, HTTPException) as e:
                     failures = _retry(url, done, size, e, failures, attempts)
@@ -158,15 +159,17 @@ def _retry(
     url: str, done: int, size: int, error: Exception, failures: int, attempts: int
 ) -> int:
     failures += 1
+    location = redact_url(url)
+    detail = redact_urls(str(error), sources=(url,))
     if failures >= attempts:
         raise WGSExtractError(
-            f"Streaming {url} failed at byte {done} of {size}: {error}"
+            f"Streaming {location} failed at byte {done} of {size}: {detail}"
         ) from error
     logging.warning(
         "Streaming %s stopped at %s (%s); resuming...",
-        Path(url).name,
+        Path(location).name,
         format_bytes(done),
-        error,
+        detail,
     )
     time.sleep(min(30, 2**failures))
     return failures

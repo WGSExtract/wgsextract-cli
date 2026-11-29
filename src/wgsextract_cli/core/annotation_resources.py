@@ -6,7 +6,6 @@ import subprocess
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from urllib.request import urlopen
 
 from wgsextract_cli.core.bgzf import ensure_bgzf, is_bgzf
 from wgsextract_cli.core.bigwig_resources import (
@@ -14,6 +13,7 @@ from wgsextract_cli.core.bigwig_resources import (
     download_phylop,
     open_bigwig,
 )
+from wgsextract_cli.core.cancellable_http import http_response as urlopen
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.download_progress import (
     CancelEvent,

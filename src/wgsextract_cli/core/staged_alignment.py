@@ -40,6 +40,7 @@ from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.execution_context import context_thread
 from wgsextract_cli.core.file_lock import exclusive_lock
 from wgsextract_cli.core.paths import expand_path
+from wgsextract_cli.core.ref_library.lookup import restricted_hts_env
 from wgsextract_cli.core.results import current_result, fingerprint, warn
 from wgsextract_cli.core.step_identity import file_identity
 from wgsextract_cli.core.temp_directory import configured_temp_directory
@@ -513,6 +514,7 @@ def _mark(options: argparse.Namespace) -> None:
     threads, memory = samtools_sort_resources(
         options.threads, options.memory, input_bytes=None
     )
+    env = restricted_hts_env(samtools, None)
     workspace: Path = options.workspace
     parts_dir = workspace / "parts"
     if parts_dir.is_symlink():
@@ -537,7 +539,7 @@ def _mark(options: argparse.Namespace) -> None:
         writer.stdin.close()
         if writer.wait():
             raise WGSExtractError("Staged chunk sorter failed")
-        subprocess.run([*samtools, "quickcheck", "-v", path], check=True)
+        subprocess.run([*samtools, "quickcheck", "-v", path], check=True, env=env)
         _sync_file(path)
         _sync_directory(parts_dir)
         manifest["parts"].append(
@@ -582,6 +584,7 @@ def _mark(options: argparse.Namespace) -> None:
                         "-",
                     ],
                     stdin=subprocess.PIPE,
+                    env=env,
                 )
                 assert writer.stdin is not None
                 writer.stdin.writelines(header)
@@ -604,6 +607,7 @@ def _mark(options: argparse.Namespace) -> None:
 
 def _merge(options: argparse.Namespace) -> None:
     samtools = _tool_command_parts(options.samtools)
+    env = restricted_hts_env(samtools, None)
     workspace: Path = options.workspace
     manifest_path = workspace / "parts.json"
     manifest = json.loads(manifest_path.read_text())
@@ -646,6 +650,7 @@ def _merge(options: argparse.Namespace) -> None:
                     listing,
                 ],
                 check=True,
+                env=env,
             )
             _sync_file(target)
             part = {
@@ -683,6 +688,7 @@ def _merge(options: argparse.Namespace) -> None:
             listing,
         ],
         stdout=subprocess.PIPE,
+        env=env,
     )
     encoding = (
         ["-O", "BAM,level=3"]
@@ -709,6 +715,7 @@ def _merge(options: argparse.Namespace) -> None:
             "-",
         ],
         stdin=subprocess.PIPE,
+        env=env,
     )
     assert merger.stdout is not None and encoder.stdin is not None
     in_header = True

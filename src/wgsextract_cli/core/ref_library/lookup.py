@@ -18,6 +18,7 @@ still reach the server. htsjdk (GATK, FastQC) downloads only when the
 
 from __future__ import annotations
 
+import ntpath
 import os
 import re
 import threading
@@ -29,8 +30,20 @@ REF_PATH = "REF_PATH"
 
 # How htslib's tokenise_search_path recognises a URL entry: an optional '|',
 # an optional 'URL=', a scheme, then '//host[:port]' whose colons don't split.
-_URL_START = re.compile(r"\|?(?:URL=)?(?:https?|ftp):{1,2}(?://)?[^:/]*[:/]?:?")
-_REMOTE = re.compile(r"\|?(?:URL=|https?:|ftp:)")
+_URL_START = re.compile(
+    r"\|?(?:URL=)?[a-z][a-z0-9+.-]*:{1,2}//[^:/]*[:/]?:?", re.IGNORECASE
+)
+_REMOTE = re.compile(r"\|?(?:URL=|[a-z][a-z0-9+.-]*://|https?:|ftp:)", re.IGNORECASE)
+_HTS_TOOLS = {
+    "samtools",
+    "samtools-mimalloc",
+    "bcftools",
+    "htsfile",
+    "tabix",
+    "bgzip",
+    "somalier",
+    "whatshap",
+}
 
 
 def _separator() -> str:
@@ -85,32 +98,43 @@ def local_ref_path(value: str | None, sep: str | None = None) -> str:
 def restricted_hts_env(
     command: Sequence[str], env: Mapping[str, str] | None
 ) -> Mapping[str, str] | None:
-    """Keep older HTSlib from following a remote CRAM @SQ UR on a cache miss."""
-    tools = {"samtools", "bcftools", "htsfile"}
-    executable = Path(command[0]).stem if command else ""
-    if executable not in tools and not (
-        executable == "pixi" and any(Path(arg).stem in tools for arg in command[1:])
+    """Keep HTSlib offline unless the command was given a remote input."""
+
+    def executable_name(arg: str) -> str:
+        return ntpath.basename(arg).casefold().removesuffix(".exe")
+
+    executable = executable_name(command[0]) if command else ""
+    if executable not in _HTS_TOOLS and not (
+        executable == "pixi"
+        and any(executable_name(arg) in _HTS_TOOLS for arg in command[1:])
     ):
         return env
     from wgsextract_cli.core.execution_context import current
     from wgsextract_cli.core.network_policy import network_mode
 
     mode = network_mode()
-    # An explicit remote alignment is authorized by realign's input checks;
-    # a local CRAM's embedded reference URL is not an opt-in.
-    explicit_remote = any(
-        arg.lower().startswith(("http://", "https://")) for arg in command[1:]
+    context = current()
+    # Only the alignment approved by realign grants access, not an arbitrary
+    # URL argument or a reference URL embedded in a local CRAM.
+    approved = context.remote_hts_input
+    explicit_remote = approved is not None and any(
+        arg.partition("##idx##")[0] == approved for arg in command[1:]
     )
+    inherited = os.environ if env is None else env
+    child = dict(inherited)
+    if os.name == "nt":
+        child = {key.upper(): value for key, value in child.items()}
+    child[REF_PATH] = local_ref_path(child.get(REF_PATH))
+    if _REMOTE.match(child.get("REF_CACHE", "")):
+        child.pop("REF_CACHE")
     if explicit_remote and (
-        mode == "full" or (mode == "low" and current().allow_large_download)
+        mode == "full" or (mode == "low" and context.allow_large_download)
     ):
-        return env
+        return child
     # A syntactically invalid libcurl proxy fails without DNS or a socket.
     # Clear NO_PROXY too: even a loopback UR must not bypass this guard.
     child = {
-        key: value
-        for key, value in (os.environ if env is None else env).items()
-        if not key.lower().endswith("_proxy")
+        key: value for key, value in child.items() if not key.lower().endswith("_proxy")
     }
     child["all_proxy"] = "http://["
     return child

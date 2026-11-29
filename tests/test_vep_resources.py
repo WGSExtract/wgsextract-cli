@@ -73,14 +73,14 @@ def _ensembl_engine(monkeypatch):
 
 
 # --- vep download / verify ------------------------------------------------------
-# The cache downloads for real (download_file, curl, tar) from a local HTTP
+# The cache downloads for real (download_file, tar) from a local HTTP
 # server; only the mirror table is pointed at it.
 
 _CACHE_FILE = "homo_sapiens_vep_116_GRCh38.tar.gz"
 _CACHE_PATH = f"release-116/variation/indexed_vep_cache/{_CACHE_FILE}"
 _CHECKSUMS_PATH = "release-116/variation/indexed_vep_cache/CHECKSUMS"
 
-needs_curl_tar = needs_tools("curl", "tar")
+needs_curl_tar = needs_tools("tar")
 
 
 def _cache_tarball(path: Path, chroms=("1", "MT"), version="116_GRCh38") -> bytes:
@@ -221,18 +221,17 @@ def _cancel_at(tool: str, token: api.CancelToken):
 
 
 @needs_curl_tar
-@pytest.mark.parametrize("tool", ["curl", "tar"])
 def test_cancelled_download_removes_the_tarball_and_keeps_the_old_cache(
-    tmp_path, ensembl, tool
+    tmp_path, ensembl
 ):
-    """Cancelled while checking the checksum or unpacking: no tarball, no
+    """Cancelled while unpacking: no tarball, no
     half-unpacked cache, and the release's old cache untouched."""
     old = _version_dir(tmp_path, ["1", "2"])
     token = api.CancelToken()
 
     result = api.vep.download(
         VepDownloadParams(vep_cache=tmp_path),
-        progress=_cancel_at(tool, token),
+        progress=_cancel_at("tar", token),
         cancel=token,
         check=False,
     )

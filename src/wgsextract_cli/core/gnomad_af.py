@@ -17,10 +17,10 @@ from dataclasses import dataclass
 from http.client import HTTPException
 from pathlib import Path
 from typing import IO
-from urllib.request import Request, urlopen
+from urllib.request import Request
 
 from wgsextract_cli.core.atomic_output import publish_output_set
-from wgsextract_cli.core.cancellable_http import cancellable_http
+from wgsextract_cli.core.cancellable_http import cancellable_http, open_http
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.download_progress import (
     CancelEvent,
@@ -143,7 +143,7 @@ def _remote_size(url: str, cancel_event: CancelEvent | None) -> int:
     response_cm = (
         cancellable_http(request, 60, cancel_event)
         if cancel_event is not None
-        else urlopen(request, timeout=60)
+        else open_http(request, timeout=60)
     )
     with response_cm as response:
         return int(response.headers.get("Content-Length") or 0)
@@ -242,7 +242,7 @@ def _stream_gnomad_contig(
                     response_cm = (
                         cancellable_http(url, 120, cancel_event)
                         if cancel_event is not None
-                        else urlopen(url, timeout=120)
+                        else open_http(url, timeout=120)
                     )
                     with response_cm as response:
                         while not cancelled() and (chunk := response.read(1 << 20)):

@@ -18,8 +18,6 @@ import sqlite3
 import struct
 import subprocess
 import time
-import urllib.error
-import urllib.request
 import zlib
 from collections import Counter, OrderedDict
 from collections.abc import Iterable, Iterator
@@ -31,6 +29,8 @@ from typing import TYPE_CHECKING, Any, TextIO
 from wgsextract_cli.api._runtime import checkpoint
 from wgsextract_cli.core import reference_evidence as evidence
 from wgsextract_cli.core.atomic_output import atomic_output
+from wgsextract_cli.core.cancellable_http import http_response
+from wgsextract_cli.core.download_progress import redact_urls
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, popen, run_command
 from wgsextract_cli.core.variant_confidence import SYMBOLIC_REFERENCE_ALTS, Thresholds
 
@@ -130,7 +130,7 @@ def _download(url: str, path: Path, *, large: bool = True) -> None:
         checkpoint()
         try:
             with atomic_output(path, retire_indexes=False) as staged:
-                with urllib.request.urlopen(url, timeout=60) as response:
+                with http_response(url, timeout=60) as response:
                     content_length = response.headers.get("Content-Length")
                     try:
                         expected = (
@@ -159,7 +159,6 @@ def _download(url: str, path: Path, *, large: bool = True) -> None:
             return
         except (
             OSError,
-            urllib.error.URLError,
             HTTPException,
             EOFError,
             zlib.error,
@@ -167,7 +166,8 @@ def _download(url: str, path: Path, *, large: bool = True) -> None:
             UnicodeDecodeError,
         ) as exc:
             if attempt == 2:
-                raise WGSExtractError(f"PGS download failed: {url}: {exc}") from exc
+                message = redact_urls(f"{url}: {exc}", sources=(url,))
+                raise WGSExtractError(f"PGS download failed: {message}") from exc
             time.sleep(2**attempt)
 
 

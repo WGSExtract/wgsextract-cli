@@ -26,7 +26,7 @@ import zlib
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import Future
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from email.utils import parsedate_to_datetime
 from functools import cached_property
@@ -34,12 +34,14 @@ from pathlib import Path
 from typing import BinaryIO
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
-from urllib.request import Request, getproxies, proxy_bypass, urlopen
+from urllib.request import Request
 
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core._tabix_sweep import sweep_local
+from wgsextract_cli.core.cancellable_http import http_response as urlopen
+from wgsextract_cli.core.cancellable_http import http_session
 from wgsextract_cli.core.dependencies import get_tool_path
-from wgsextract_cli.core.download_progress import CancelEvent
+from wgsextract_cli.core.download_progress import CancelEvent, redact_url, redact_urls
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
 from wgsextract_cli.core.network_policy import require_network
 from wgsextract_cli.core.ref_library.segmented import user_agent
@@ -138,8 +140,7 @@ def parse_tbi(raw: bytes) -> TabixIndex:
 
 
 class ByteSource:
-    """Byte ranges of a URL (one keep-alive connection per thread) or of a
-    local file, counting what was read."""
+    """Byte ranges of a URL or local file, counting what was read."""
 
     def __init__(self, location: str, cancel: CancelEvent | None = None):
         self.location = location
@@ -148,7 +149,7 @@ class ByteSource:
         self.bytes_read = 0
         self.requests = 0
         self._lock = threading.Lock()
-        self._local = threading.local()
+        self._worker = threading.local()
         self.etag = self.last_modified = ""
         self.local_identity: tuple[int, int, int, int, int] | None = None
         if self.remote:
@@ -158,7 +159,7 @@ class ByteSource:
             self.last_modified = headers.get("Last-Modified") or ""
             if not self.validator:
                 raise WGSExtractError(
-                    f"{location} has no strong ETag or Last-Modified validator; "
+                    f"{redact_url(location)} has no strong ETag or Last-Modified validator; "
                     "refusing unversioned range reads."
                 )
         else:
@@ -231,47 +232,33 @@ class ByteSource:
         request = Request(url, method="HEAD", headers={"User-Agent": user_agent(url)})
         for attempt in range(_ATTEMPTS):
             try:
-                with urlopen(request, timeout=60) as response:
+                with urlopen(request, timeout=60, cancel=self.cancel) as response:
                     length = response.headers.get("Content-Length") or ""
                     if not length.isdigit():
-                        raise WGSExtractError(f"{url} gave no size.")
+                        raise WGSExtractError(f"{redact_url(url)} gave no size.")
                     return response.url, int(length), response.headers
             except HTTPError as e:
                 if e.code == 404:
-                    raise FileNotFoundError(url) from e
+                    raise FileNotFoundError(redact_url(url)) from e
                 if e.code != 429 and e.code < 500:
-                    raise WGSExtractError(f"Reading {url} failed: {e}") from e
+                    raise WGSExtractError(
+                        f"Reading {redact_url(url)} failed: HTTP {e.code}"
+                    ) from e
                 self._wait(url, attempt, e)
             except (URLError, OSError, http.client.HTTPException) as e:
                 self._wait(url, attempt, e)
         raise AssertionError("unreachable")
 
     def _wait(self, url: str, attempt: int, error: Exception) -> None:
-        if attempt + 1 >= _ATTEMPTS:
-            raise WGSExtractError(f"Reading {url} failed: {error}") from error
         if self.cancel and self.cancel.is_set():
             raise WGSExtractError("Cancelled.")
-        logging.debug("Reading %s: %s; retrying.", url, error)
+        detail = redact_urls(str(error), sources=(url,))
+        if attempt + 1 >= _ATTEMPTS:
+            raise WGSExtractError(
+                f"Reading {redact_url(url)} failed: {detail}"
+            ) from error
+        logging.debug("Reading %s: %s; retrying.", redact_url(url), detail)
         time.sleep(0.5 * 2**attempt)
-
-    def _connection(self) -> http.client.HTTPConnection:
-        conn = getattr(self._local, "conn", None)
-        if conn is None:
-            parts = urlsplit(self.url)
-            kind = (
-                http.client.HTTPSConnection
-                if parts.scheme == "https"
-                else http.client.HTTPConnection
-            )
-            conn = kind(parts.netloc, timeout=120)
-            self._local.conn = conn
-        return conn
-
-    def _drop_connection(self) -> None:
-        conn = getattr(self._local, "conn", None)
-        if conn is not None:
-            conn.close()
-            self._local.conn = None
 
     def read(self, start: int, end: int) -> bytes:
         """Bytes ``[start, end)``, clipped to the file."""
@@ -296,8 +283,6 @@ class ByteSource:
         return data
 
     def _get(self, start: int, end: int) -> bytes:
-        parts = urlsplit(self.url)
-        target = parts.path + (f"?{parts.query}" if parts.query else "")
         headers = {
             "User-Agent": user_agent(self.url),
             "Range": f"bytes={start}-{end - 1}",
@@ -305,71 +290,47 @@ class ByteSource:
         # A strong ETag, else the date: a server whose file changed answers
         # with the whole new file (200) instead of the range.
         headers["If-Range"] = self.validator
-        if getproxies().get(parts.scheme) and not proxy_bypass(parts.hostname or ""):
-            return self._get_proxied(start, end, headers)
-        data = b""
-        for attempt in range(_ATTEMPTS):
-            conn = self._connection()
-            try:
-                conn.request("GET", target, headers=headers)
-                response = conn.getresponse()
-                if response.status == 206:
-                    if (
-                        response.headers.get("Content-Range")
-                        != f"bytes {start}-{end - 1}/{self.size}"
-                    ):
-                        raise SourceChanged(
-                            f"{self.url} returned an inconsistent byte range."
-                        )
-                    data = bytes(response.read(end - start + 1))
-                    if len(data) == end - start:
-                        if response.will_close:
-                            self._drop_connection()
-                        return data
-                    raise http.client.IncompleteRead(data, end - start - len(data))
-                self._drop_connection()
-                if response.status in (200, 416):
-                    raise SourceChanged(
-                        f"{self.url} changed during the run, or doesn't serve byte "
-                        f"ranges (HTTP {response.status}); run again to read it whole."
-                    )
-                if response.status != 429 and response.status < 500:
-                    raise WGSExtractError(
-                        f"Reading {self.url} failed: HTTP {response.status}"
-                    )
-                self._wait(self.url, attempt, OSError(f"HTTP {response.status}"))
-            except (OSError, http.client.HTTPException) as e:
-                self._drop_connection()
-                self._wait(self.url, attempt, e)
-        raise AssertionError("unreachable")
-
-    def _get_proxied(self, start: int, end: int, headers: dict[str, str]) -> bytes:
+        label = redact_url(self.url)
         for attempt in range(_ATTEMPTS):
             try:
-                with urlopen(
-                    Request(self.url, headers=headers), timeout=120
-                ) as response:
+                request = Request(self.url, headers=headers)
+                read = getattr(self._worker, "read", None)
+                opened = (
+                    read(request)
+                    if read is not None
+                    else urlopen(request, timeout=120, cancel=self.cancel)
+                )
+                with opened as response:
                     if (
                         response.status != 206
                         or response.headers.get("Content-Range")
                         != f"bytes {start}-{end - 1}/{self.size}"
                     ):
                         raise SourceChanged(
-                            f"{self.url} changed during the run, or ignores byte ranges."
+                            f"{label} changed during the run, or ignores byte ranges."
                         )
                     data = bytes(response.read(end - start + 1))
                     if len(data) != end - start:
                         raise http.client.IncompleteRead(data, end - start - len(data))
                     return data
             except HTTPError as e:
-                if e.code in (200, 416):
-                    raise SourceChanged(f"{self.url} changed during the run.") from e
+                if e.code == 416:
+                    raise SourceChanged(f"{label} changed during the run.") from e
                 if e.code != 429 and e.code < 500:
-                    raise WGSExtractError(f"Reading {self.url} failed: {e}") from e
+                    raise WGSExtractError(
+                        f"Reading {label} failed: HTTP {e.code}"
+                    ) from e
                 self._wait(self.url, attempt, e)
             except (URLError, OSError, http.client.HTTPException) as e:
                 self._wait(self.url, attempt, e)
         raise AssertionError("unreachable")
+
+    def start_worker(self, sessions: ExitStack, lock: threading.Lock) -> None:
+        if self.remote and not hasattr(self._worker, "read"):
+            with lock:
+                self._worker.read = sessions.enter_context(
+                    http_session(120, self.cancel)
+                )
 
 
 @dataclass
@@ -741,8 +702,11 @@ class TabixFile:
         # share the blocks read.
         size = max(8, min(_GROUP, -(-len(ordered) // (4 * max(1, workers)))))
         groups = [ordered[i : i + size] for i in range(0, len(ordered), size)]
+        sessions = ExitStack()
+        session_lock = threading.Lock()
 
         def run(group: list[tuple[int, int]]) -> list[bytes]:
+            self.source.start_worker(sessions, session_lock)
             search = _Search(_Blocks(self.source, self._typical), name, found)
             for lo, hi in group:
                 search.collect(lo, hi)
@@ -759,7 +723,10 @@ class TabixFile:
             while pending:
                 sink(pending.popleft().result())
         finally:
-            pool.shutdown(wait=True, cancel_futures=True)
+            try:
+                pool.shutdown(wait=True, cancel_futures=True)
+            finally:
+                sessions.close()
         return records
 
     def _sweep(

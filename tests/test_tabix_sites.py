@@ -13,7 +13,7 @@ import pytest
 from tests.htslib_helpers import bgzip_index, needs_htslib
 from tests.http_server import serving
 from wgsextract_cli.core import read_scope
-from wgsextract_cli.core.tabix_sites import TabixFile
+from wgsextract_cli.core.tabix_sites import ByteSource, TabixFile
 from wgsextract_cli.core.utils import WGSExtractError
 
 pytestmark = needs_htslib
@@ -277,10 +277,6 @@ def test_629_local_index_symlink_cannot_escape_read_scope(indexed, tmp_path):
 
 
 def test_629_range_reads_honor_proxy_configuration(indexed, monkeypatch):
-    from urllib.request import build_opener
-
-    from wgsextract_cli.core import tabix_sites
-
     vcf, records = indexed
     files = {"source": vcf.read_bytes(), "source.tbi": Path(f"{vcf}.tbi").read_bytes()}
     # A proxy receives an absolute URL. The fixture server accepts its path;
@@ -290,8 +286,20 @@ def test_629_range_reads_honor_proxy_configuration(indexed, monkeypatch):
         monkeypatch.setenv("http_proxy", proxy.base.rsplit("/", 1)[0])
         monkeypatch.setenv("no_proxy", "")
         monkeypatch.setenv("NO_PROXY", "")
-        monkeypatch.setattr(tabix_sites, "urlopen", build_opener().open)
         file = TabixFile(f"http://origin.invalid{proxy.prefix}source")
         sites = _sites(records, random.Random(3), 5)
         assert file.records_at("chr1", sites, workers=2) == _expected(records, sites)
         assert proxy.gets()
+
+
+def test_1741_byte_source_follows_head_and_range_redirects():
+    with serving(b"0123456789") as entry, serving(b"0123456789") as target:
+        entry.etags = target.etags = True
+        entry.redirects["initial"] = entry.url_for("ranges")
+        source = ByteSource(entry.url_for("initial"))
+        entry.redirects["ranges"] = target.url_for("final")
+
+        assert source.read(2, 6) == b"2345"
+        assert entry.raw_requests[1][:2] == ("HEAD", entry.prefix + "ranges")
+        assert target.gets() == ["bytes=2-5"]
+        assert target.raw_requests[0][2]["If-Range"] == source.etag

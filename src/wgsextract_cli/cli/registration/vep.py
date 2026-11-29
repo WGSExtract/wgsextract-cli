@@ -44,7 +44,7 @@ CERTIFICATION = {
 NEEDS = {
     # Minutes with vep-rs, the default; hours with Ensembl VEP.
     "vep run": _n(MINUTES, "bcftools", "tabix", "vep-rs", optional="samtools vep"),
-    "vep download": _n(DOWNLOAD, "samtools", "vep-cache-builder", optional="curl tar"),
+    "vep download": _n(DOWNLOAD, "samtools", "vep-cache-builder", optional="tar"),
     "vep verify": _n(SECONDS, scale=""),
     "vep delete": _n(SECONDS, scale=""),
 }

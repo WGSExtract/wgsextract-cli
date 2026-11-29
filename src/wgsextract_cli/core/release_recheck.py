@@ -22,10 +22,12 @@ from pathlib import Path
 from typing import Annotated, Any, Literal, TypedDict
 from urllib.error import URLError
 from urllib.parse import urlsplit
-from urllib.request import Request, urlopen
+from urllib.request import Request
 
 from wgsextract_cli.core import read_scope, resource_releases
+from wgsextract_cli.core.cancellable_http import http_response as urlopen
 from wgsextract_cli.core.docs_links import doc_url
+from wgsextract_cli.core.download_progress import redact_url, redact_urls
 from wgsextract_cli.core.errors import CodedError
 from wgsextract_cli.core.network_policy import require_network
 from wgsextract_cli.core.output_schema import Constraints
@@ -320,8 +322,9 @@ def lookup_online(used: Sequence[_Used]) -> AnswersDocument:
     contacted: list[str] = []
     for (resource_id, build), url in online_targets(used):
         require_network("Public release listing lookup", large=False)
-        contacted.append(url)
-        logging.info("Asking %s for the newest %s release.", url, resource_id)
+        location = redact_url(url)
+        contacted.append(location)
+        logging.info("Asking %s for the newest %s release.", location, resource_id)
         try:
             request = Request(url, headers={"User-Agent": "wgsextract-cli"})
             with urlopen(request, timeout=_TIMEOUT) as response:
@@ -341,7 +344,10 @@ def lookup_online(used: Sequence[_Used]) -> AnswersDocument:
         except (OSError, URLError, ValueError, HTTPException) as error:
             answers.append(
                 AnswerDocument(
-                    id=resource_id, build=build, latest=None, error=str(error)
+                    id=resource_id,
+                    build=build,
+                    latest=None,
+                    error=redact_urls(str(error), sources=(url,)),
                 )
             )
     return AnswersDocument(
