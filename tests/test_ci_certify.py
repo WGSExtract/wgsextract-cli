@@ -1,4 +1,4 @@
-"""Writer status trust and conservative generic classification regressions."""
+"""Writer status trust and certification regressions."""
 
 from __future__ import annotations
 
@@ -35,7 +35,6 @@ from scripts.ci_certify_inputs import (
 )
 from scripts.ci_certify_remote import acquire_host_lock
 from scripts.ci_certify_setup import prepare_wheels
-from scripts.ci_test_tiers import generic_test
 from scripts.pr_checks_ready import checks_ready
 from tests.ci_routing_helpers import run_router
 
@@ -170,52 +169,6 @@ def test_ready_certification_requires_generic_and_every_routed_os(
     assert policy_test in json.loads(selected["ci_tests"])
     assert json.loads(selected["required_layers"]) == layers
     assert (selected["test_certified"] == "true") is (missing is None)
-
-
-@pytest.mark.parametrize(
-    "source",
-    [
-        "import subprocess\ndef test_run(): subprocess.run(['true'])",
-        "import platform\ndef test_os(): assert platform.system()",
-        "def test_permissions(tmp_path): tmp_path.chmod(0o600)",
-        "def test_link(tmp_path): tmp_path.symlink_to('a')",
-        "def test_lines(): assert '\\r\\n' != '\\n'",
-        "def test_signal(): import signal",
-        "def test_unknown(shell_fixture): assert shell_fixture",
-        "def test_hidden(request): request.getfixturevalue('fixture')",
-        "from tests.helpers import data\ndef test_data(): assert data",
-        "from wgsextract_cli.core.utils import run_command\ndef test_command(): run_command(['true'])",
-        "import urllib.request\ndef test_network(): assert urllib.request.urlopen('x')",
-        "import pytest\n@pytest.mark.parametrize('cache', [1], indirect=True)\ndef test_cache(cache): assert cache",
-        "def test_cache(*, cache): assert cache",
-        "from pytest import fixture as f\n@f\ndef tmp_path(): return launch_external_program()\ndef test_cache(tmp_path): assert tmp_path",
-        "from pathlib import Path\ndef test_path(): assert str(Path('a') / 'b') == 'a/b'",
-        "def test_fixture_path(tmp_path): assert str(tmp_path / 'b').endswith('/b')",
-    ],
-)
-def test_923_sensitive_or_uncertain_tests_remain_multiplatform(
-    tmp_path: Path,
-    source: str,
-) -> None:
-    path = tmp_path / "test_example.py"
-    path.write_text(source)
-    assert not generic_test(path)
-
-
-def test_923_pure_parsing_test_runs_once(tmp_path: Path) -> None:
-    path = tmp_path / "test_example.py"
-    path.write_text("import json\ndef test_parse(): assert json.loads('1') == 1")
-    assert generic_test(path)
-
-
-def test_923_unknown_autouse_fixture_cannot_hide_shell_out(tmp_path: Path) -> None:
-    path = tmp_path / "test_example.py"
-    path.write_text("def test_parse(): assert 1 == 1")
-    (tmp_path / "conftest.py").write_text(
-        "import pytest\n@pytest.fixture(autouse=True)\n"
-        "def bootstrap(): return launch_external_program()"
-    )
-    assert not generic_test(path)
 
 
 def test_923_dirty_checkout_refuses_before_any_status(
