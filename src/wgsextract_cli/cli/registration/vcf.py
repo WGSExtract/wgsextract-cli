@@ -9,6 +9,7 @@ from wgsextract_cli.api.vcf import (
     VcfAcmgParams,
     VcfAlphamissenseParams,
     VcfAnnotateParams,
+    VcfBgzfParams,
     VcfCaddParams,
     VcfCallabilityParams,
     VcfCallParams,
@@ -155,6 +156,11 @@ CERTIFICATION = {
     "vcf unindex": tested(
         _REVIEWED, "test_vcf_info.py", "Index removal on fixture VCFs."
     ),
+    "vcf bgzf": tested(
+        _REVIEWED,
+        "test_vcf_info.py",
+        "Gzip and plain fixture VCFs recompressed as BGZF, content unchanged.",
+    ),
     "vcf gvcf-to-vcf": tested(
         _REVIEWED,
         "test_vcf_info.py",
@@ -291,6 +297,7 @@ NEEDS = {
     "vcf info": _n(SECONDS, "bcftools", optional="htsfile samtools tabix"),
     "vcf index": _n(SECONDS, "bcftools"),
     "vcf unindex": _n(SECONDS),
+    "vcf bgzf": _n(MINUTES, "bcftools", "bgzip", optional="tabix"),
     "vcf gvcf-to-vcf": _n(MINUTES, "bcftools", "tabix"),
     "vcf variantqc": _n(
         MINUTES, optional="bcftools bgzip discvrseq java17 samtools tabix"
@@ -393,6 +400,7 @@ cmd_index = command_handler("wgsextract_cli.commands.vcf.index_files", "cmd_vcf_
 cmd_unindex = command_handler(
     "wgsextract_cli.commands.vcf.index_files", "cmd_vcf_unindex"
 )
+cmd_bgzf = command_handler("wgsextract_cli.commands.vcf.index_files", "cmd_vcf_bgzf")
 cmd_gvcf_to_vcf = command_handler(
     "wgsextract_cli.commands.vcf.index_files", "cmd_gvcf_to_vcf"
 )
@@ -647,6 +655,13 @@ def register(
             "Delete a VCF's index files (.tbi, .csi).",
             VcfUnindexParams,
             cmd_unindex,
+        ),
+        (
+            "bgzf",
+            "Recompress a gzip or uncompressed VCF as BGZF, which most tools need, "
+            "and index it.",
+            VcfBgzfParams,
+            cmd_bgzf,
         ),
         (
             "gvcf-to-vcf",

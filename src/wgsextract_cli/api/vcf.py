@@ -103,6 +103,7 @@ from .vcf_specs.annotations import VcfSvFreqParams as VcfSvFreqParams
 from .vcf_specs.compare import VcfCompareParams as VcfCompareParams
 from .vcf_specs.files import HAPLOTYPES as HAPLOTYPES
 from .vcf_specs.files import VcfAnnotateParams as VcfAnnotateParams
+from .vcf_specs.files import VcfBgzfParams as VcfBgzfParams
 from .vcf_specs.files import VcfCallabilityParams as VcfCallabilityParams
 from .vcf_specs.files import VcfFilterParams as VcfFilterParams
 from .vcf_specs.files import VcfGraniteQcParams as VcfGraniteQcParams
@@ -480,6 +481,7 @@ __all__ = [
     "VcfInfoParams",
     "VcfIndexParams",
     "VcfUnindexParams",
+    "VcfBgzfParams",
     "VcfGvcfToVcfParams",
     "VcfTableParams",
     "VcfCompareParams",
@@ -501,6 +503,7 @@ __all__ = [
     "info",
     "index",
     "unindex",
+    "bgzf",
     "gvcf_to_vcf",
     "pharmcat",
     "pharmgkb",
@@ -699,6 +702,20 @@ def unindex(
     return execute(
         params, run_vcf_unindex, progress=progress, cancel=cancel, check=check
     )
+
+
+def bgzf(
+    params: VcfBgzfParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Write the VCF recompressed as BGZF (role ``bgzf_vcf``) and its index
+    (``bgzf_vcf_index``), or warn ``vcf_bgzf_unindexed`` when it can't be."""
+    from wgsextract_cli.commands.vcf.index_files import run_vcf_bgzf
+
+    return execute(params, run_vcf_bgzf, progress=progress, cancel=cancel, check=check)
 
 
 def gvcf_to_vcf(

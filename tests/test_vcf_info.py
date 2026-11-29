@@ -12,6 +12,7 @@ from tests.fake_tools import python_tool
 from tests.htslib_helpers import needs_tools, write_fasta
 from wgsextract_cli import api
 from wgsextract_cli.api import (
+    VcfBgzfParams,
     VcfGraniteQcParams,
     VcfGvcfToVcfParams,
     VcfIndexParams,
@@ -506,5 +507,27 @@ def test_vcf_index_then_unindex(tmp_path):
 def test_vcf_index_refuses_text_it_cannot_index(tmp_path):
     plain = _gvcf(tmp_path, "<*>", []).with_suffix("")  # s.g.vcf
     result = api.vcf.index(VcfIndexParams(vcf_input=plain), check=False)
-    assert result.error is not None and "vcf prepare" in result.error.message
+    assert result.error is not None and "vcf bgzf" in result.error.message
     assert not Path(f"{plain}.tbi").exists()
+
+
+@needs_tools("bcftools", "bgzip")
+@pytest.mark.parametrize("vendor", ["gzip", "plain"])
+def test_vcf_bgzf_recompresses_a_vendor_vcf_without_changing_it(tmp_path, vendor):
+    import gzip
+
+    from wgsextract_cli.core.bgzf import is_bgzf
+
+    plain = _gvcf(tmp_path, "<*>", []).with_suffix("")  # s.g.vcf
+    source = plain
+    if vendor == "gzip":  # what lab vendors often deliver
+        source = tmp_path / "vendor.vcf.gz"
+        source.write_bytes(gzip.compress(plain.read_bytes()))
+    result = api.vcf.bgzf(VcfBgzfParams(vcf_input=source, outdir=tmp_path / "o"))
+    out = tmp_path / "o" / (source.name if vendor == "gzip" else "s.g.vcf.gz")
+    assert [o.role for o in result.outputs] == ["bgzf_vcf", "bgzf_vcf_index"]
+    assert is_bgzf(str(out)) and Path(f"{out}.tbi").is_file()
+    assert gzip.decompress(out.read_bytes()) == plain.read_bytes()
+
+    again = api.vcf.bgzf(VcfBgzfParams(vcf_input=out), check=False)
+    assert again.error is not None and "BGZF already" in again.error.message

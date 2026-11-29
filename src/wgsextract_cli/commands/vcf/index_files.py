@@ -1,21 +1,27 @@
-"""``vcf index``, ``vcf unindex`` and ``vcf gvcf-to-vcf``: a VCF's index, and a
-regular VCF of a gVCF's variant calls."""
+"""``vcf index``, ``vcf unindex``, ``vcf bgzf`` and ``vcf gvcf-to-vcf``: a
+VCF's index and compression, and a regular VCF of a gVCF's variant calls."""
 
 from __future__ import annotations
 
 import logging
+import subprocess
 import tempfile
 from pathlib import Path
 
-from wgsextract_cli.api.vcf import VcfGvcfToVcfParams, VcfIndexParams, VcfUnindexParams
+from wgsextract_cli.api.vcf import (
+    VcfBgzfParams,
+    VcfGvcfToVcfParams,
+    VcfIndexParams,
+    VcfUnindexParams,
+)
 from wgsextract_cli.commands.qc._relate_vcf import is_gvcf
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.output_location import single_output_path
 from wgsextract_cli.core.paths import append_suffix
 from wgsextract_cli.core.ref_library.assets import input_stem
 from wgsextract_cli.core.reference_evidence_records import HEADER_KEY
-from wgsextract_cli.core.results import current_result, human_output
-from wgsextract_cli.core.temp_directory import scratch_directory
+from wgsextract_cli.core.results import current_result, human_output, warn
+from wgsextract_cli.core.temp_directory import move_file, scratch_directory
 from wgsextract_cli.core.utils import (
     UsageError,
     WGSExtractError,
@@ -38,7 +44,9 @@ def _index_files(vcf: Path) -> list[Path]:
     ]
 
 
-def _input(params: VcfIndexParams | VcfUnindexParams | VcfGvcfToVcfParams) -> Path:
+def _input(
+    params: VcfIndexParams | VcfUnindexParams | VcfBgzfParams | VcfGvcfToVcfParams,
+) -> Path:
     vcf = require_vcf_input(params)
     verify_paths_exist({"--vcf-input": vcf})
     return Path(vcf)
@@ -52,7 +60,7 @@ def run_vcf_index(params: VcfIndexParams) -> None:
         kind = "uncompressed" if compression == "plain" else "gzip, not BGZF"
         raise UsageError(
             f"{vcf.name} is {kind}, so it can't be indexed: 'wgsextract vcf "
-            "prepare' recompresses and indexes it."
+            "bgzf' recompresses it as BGZF and indexes it."
         )
     # A tabix index can't hold a contig over 512 Mb; a CSI can, and is a
     # BCF's only kind.
@@ -90,6 +98,64 @@ def run_vcf_unindex(params: VcfUnindexParams) -> None:
     human_output(
         f"Deleted {removed} index file{'s' if removed != 1 else ''} of {vcf.name}."
     )
+
+
+def _bgzf_output(vcf: Path, params: VcfBgzfParams) -> Path:
+    """The input's name (plus .gz when uncompressed) in the output folder; where
+    that is the input itself, <stem>_bgzf.vcf.gz beside it."""
+    lower = vcf.name.lower()
+    name = vcf.name if lower.endswith((".gz", ".bgz")) else f"{vcf.name}.gz"
+    if params.output is None:
+        folder = Path(params.outdir) if params.outdir else vcf.parent
+        if (folder / name).resolve() == vcf.resolve():
+            name = f"{input_stem(str(vcf))}_bgzf.vcf.gz"
+    return Path(single_output_path(vcf, params.output, params.outdir, name))
+
+
+def run_vcf_bgzf(params: VcfBgzfParams) -> None:
+    verify_dependencies(["bgzip", "bcftools"])
+    vcf = _input(params)
+    compression = input_compression(str(vcf))
+    if compression == "bgzf":
+        raise UsageError(f"{vcf.name} is BGZF already.")
+    if compression == "bcf":
+        raise UsageError(f"{vcf.name} is a BCF, which is BGZF already.")
+    final = _bgzf_output(vcf, params)
+    final.parent.mkdir(parents=True, exist_ok=True)
+    result = current_result()
+    result.expect_output(str(final))
+
+    with tempfile.TemporaryDirectory(
+        dir=final.parent, prefix=".wgse_publish_"
+    ) as staging:
+        staged = Path(staging, "bgzf.vcf.gz")
+        logging.info(f"Recompressing {vcf.name} as BGZF...")
+        # bgzip keeps every byte of the VCF; only the compression changes.
+        with open(staged, "wb") as out:
+            if compression == "gzip":
+                run_pipeline(
+                    [["bgzip", "-dc", str(vcf)], ["bgzip", "-c"]],
+                    stdout=out,
+                    description="Recompress as BGZF",
+                )
+            else:
+                run_command(["bgzip", "-c", str(vcf)], stdout=out)
+        try:
+            index: Path | None = publish_indexed_vcf(staged, final)
+        except (OSError, subprocess.SubprocessError, WGSExtractError) as e:
+            # Still BGZF, but unsorted (say): vcf prepare sorts and indexes it.
+            index = None
+            move_file(staged, final)
+            warn(
+                "vcf_bgzf_unindexed",
+                f"{final.name} is BGZF but couldn't be indexed ({e}); "
+                "'wgsextract vcf prepare' sorts and indexes it.",
+            )
+
+    result.add_output(final, "bgzf_vcf")
+    if index is not None:
+        result.add_output(index, "bgzf_vcf_index")
+    human_output(f"Wrote {final} (BGZF{', indexed' if index is not None else ''}).")
 
 
 # gVCF suffixes whose plain-VCF name drops the "g".
@@ -188,4 +254,5 @@ def run_gvcf_to_vcf(params: VcfGvcfToVcfParams) -> None:
 
 cmd_vcf_index = vcf_input_handler(VcfIndexParams, run_vcf_index)
 cmd_vcf_unindex = vcf_input_handler(VcfUnindexParams, run_vcf_unindex)
+cmd_vcf_bgzf = vcf_input_handler(VcfBgzfParams, run_vcf_bgzf)
 cmd_gvcf_to_vcf = vcf_input_handler(VcfGvcfToVcfParams, run_gvcf_to_vcf)

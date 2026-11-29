@@ -15,6 +15,8 @@
 ## Added
 
 - **VCF Management** starts with **Index**, which becomes **Unindex** once the
-  VCF has an index, then **To VCF**, enabled when a gVCF is selected: it
+  VCF has an index, then **BGZF**, which recompresses a vendor's gzip VCF
+  so tools accept it (greyed out once a VCF is BGZF; **Index** waits for it),
+  then **To VCF**, enabled when a gVCF is selected: it
   writes the gVCF's variant calls as a regular VCF. **Basic Info** says
   whether a file is a gVCF or a VCF.

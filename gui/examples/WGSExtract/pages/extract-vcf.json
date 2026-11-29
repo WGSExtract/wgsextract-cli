@@ -62,7 +62,14 @@
               "--vcf-input",
               "{{vcf_path}}"
             ]
-          }
+          },
+          "disabledTooltip": "actions.vcf.vcf-management.vcf-index.notBgzfTooltip",
+          "disabledWhen": [
+            {
+              "placeholder": "vcf_path.isBgzf",
+              "notEquals": "true"
+            }
+          ]
         },
         {
           "id": "vcf-unindex",
@@ -82,6 +89,33 @@
               "unindex",
               "--vcf-input",
               "{{vcf_path}}"
+            ]
+          }
+        },
+        {
+          "id": "vcf-bgzf",
+          "title": "actions.vcf.vcf-management.vcf-bgzf.title",
+          "tooltip": "actions.vcf.vcf-management.vcf-bgzf.tooltip",
+          "disabledTooltip": "actions.vcf.vcf-management.vcf-bgzf.alreadyBgzfTooltip",
+          "disabledWhen": [
+            {
+              "placeholder": "vcf_path.isBgzf",
+              "equals": "true"
+            }
+          ],
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "vcf",
+              "bgzf",
+              "--vcf-input",
+              "{{vcf_path}}"
+            ],
+            "optionalArguments": [
+              [
+                "--outdir",
+                "{{out_dir}}"
+              ]
             ]
           }
         },

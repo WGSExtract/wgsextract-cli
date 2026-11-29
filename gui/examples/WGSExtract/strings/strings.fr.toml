@@ -1284,6 +1284,10 @@
 "actions.vcf.vcf-management.vcf-index.tooltip" = "Indexer le VCF (.tbi, ou .csi pour un BCF) pour que les outils le lisent par région et comptent ses enregistrements aussitôt."  # i18n-source-hash:0079b7dd
 "actions.vcf.vcf-management.vcf-unindex.title" = "Désindexer"  # i18n-source-hash:a80eb955
 "actions.vcf.vcf-management.vcf-unindex.tooltip" = "Supprimer les fichiers d’index du VCF (.tbi, .csi)."  # i18n-source-hash:5b659dad
+"actions.vcf.vcf-management.vcf-index.notBgzfTooltip" = "Recompressez-le d’abord avec BGZF : un VCF gzip ou non compressé ne peut pas être indexé."  # i18n-source-hash:bbbdd2fa
+"actions.vcf.vcf-management.vcf-bgzf.title" = "BGZF"  # i18n-ignore
+"actions.vcf.vcf-management.vcf-bgzf.tooltip" = "Recompresser un VCF gzip (ou non compressé) en BGZF, ce qu’exigent la plupart des outils, et l’indexer. Écrit une copie dans le dossier de sortie ; rien d’autre ne change dans le VCF."  # i18n-source-hash:0e28223c
+"actions.vcf.vcf-management.vcf-bgzf.alreadyBgzfTooltip" = "Ce VCF est déjà compressé en BGZF."  # i18n-source-hash:6865a411
 "actions.vcf.vcf-management.vcf-gvcf-to-vcf.title" = "Vers VCF"  # i18n-source-hash:76214ef5
 "actions.vcf.vcf-management.vcf-gvcf-to-vcf.tooltip" = "Écrire les appels de variants du gVCF dans un VCF ordinaire : blocs de référence et non-appels retirés, allèles <NON_REF>/<*> supprimés."  # i18n-source-hash:5026bace
 "actions.vcf.vcf-management.vcf-gvcf-to-vcf.notGvcfTooltip" = "Sélectionnez un gVCF : ce fichier est déjà un VCF ordinaire."  # i18n-source-hash:cdbbbdfa

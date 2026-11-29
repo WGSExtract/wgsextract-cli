@@ -210,8 +210,11 @@ number of `repairs`.
 
 `vcf index` indexes a bgzipped VCF in place (`.tbi`, or `.csi` for contigs
 over 512 Mb) or a BCF (`.csi`), replacing any index it has; `vcf unindex`
-deletes them. A plain or gzip VCF can't be indexed: `vcf prepare` recompresses
-it.
+deletes them. A plain or gzip VCF can't be indexed. Lab vendors often deliver
+plain gzip, which many tools refuse: `vcf bgzf` recompresses it as BGZF and
+indexes it, changing nothing else (`bgzip` keeps every byte). It writes the
+input's name in the output folder, never over the input; `vcf prepare` also
+repairs what else stops other tools.
 
 `vcf info` says whether a file is a gVCF, with reference (no-variant) blocks
 beside its calls, or a VCF of calls only. It decides as the other gVCF-aware

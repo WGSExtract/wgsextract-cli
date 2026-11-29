@@ -20,6 +20,10 @@
 
 ## New
 
+- `vcf bgzf` recompresses a gzip (or uncompressed) VCF, as lab vendors often
+  deliver, as BGZF, which most tools need, and indexes it; nothing else in the
+  VCF changes, and the input is never overwritten
+  ([#1740, VCF indexes and gVCFs](https://github.com/WGSExtract/wgsextract-cli/pull/1740)).
 - `vcf index` and `vcf unindex` add or delete a VCF's `.tbi`/`.csi` index, and
   `vcf gvcf-to-vcf` writes a gVCF's variant calls as a regular indexed VCF
   ([#1740, VCF indexes and gVCFs](https://github.com/WGSExtract/wgsextract-cli/pull/1740)).

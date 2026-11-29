@@ -165,6 +165,10 @@ ENTRIES: dict[str, CommandHelp] = {
         "Deletes the VCF's .tbi and .csi index files; writes nothing.",
         f"wgsextract vcf unindex {_VCF_IN}",
     ),
+    "vcf bgzf": _h(
+        "<input name>(.gz) in the output folder + .tbi: the same VCF, BGZF compressed.",
+        f"wgsextract vcf bgzf {_VCF_IN}",
+    ),
     "vcf gvcf-to-vcf": _h(
         "<stem>.vcf.gz (sample.g.vcf.gz gives sample.vcf.gz) + .tbi: the "
         "gVCF's variant calls only.",

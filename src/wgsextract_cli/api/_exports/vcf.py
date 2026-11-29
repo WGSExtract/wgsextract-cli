@@ -11,6 +11,9 @@ from ..vcf import (
     VcfAnnotateParams as VcfAnnotateParams,
 )
 from ..vcf import (
+    VcfBgzfParams as VcfBgzfParams,
+)
+from ..vcf import (
     VcfCaddParams as VcfCaddParams,
 )
 from ..vcf import (

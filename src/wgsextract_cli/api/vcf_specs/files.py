@@ -49,7 +49,7 @@ class VcfInfoParams(_VcfFileParams):
 class VcfIndexParams(_VcfFileParams):
     """Index a bgzipped VCF (``.tbi``, or ``.csi`` for contigs over 512 Mb)
     or a BCF (``.csi``) in place, replacing any index it has. A plain or
-    gzip (not BGZF) VCF can't be indexed: ``vcf prepare`` recompresses it."""
+    gzip (not BGZF) VCF can't be indexed: ``vcf bgzf`` recompresses it."""
 
     COMMAND = "vcf index"
 
@@ -64,6 +64,30 @@ class VcfUnindexParams(_VcfFileParams):
     DELETES = True
 
     vcf_input: Path | None = _vcf_input_param(SHARED_CLI_HELP["arg_vcf_input"])
+
+
+@dataclass(frozen=True, kw_only=True)
+class VcfBgzfParams(_VcfFileParams):
+    """Recompress a gzip (not BGZF) or uncompressed VCF as BGZF, which most
+    tools need, and index it. Only the compression changes: ``bgzip`` keeps
+    every byte of the VCF. Written under the input's name (plus ``.gz``) in
+    the output folder, or ``<stem>_bgzf.vcf.gz`` where that would be the
+    input; the input is never changed. A BGZF VCF or a BCF is refused."""
+
+    COMMAND = "vcf bgzf"
+
+    vcf_input: Path | None = _vcf_input_param(SHARED_CLI_HELP["arg_vcf_input"])
+    output: Path | None = param(
+        None,
+        help="BGZF VCF to write (default: <outdir>/<input name>, .gz added).",
+        doc="BGZF VCF to write (default: the input's name in ``outdir``, with "
+        "``.gz`` added to an uncompressed one); never the input itself.",
+        path="file",
+    )
+
+    def write_folders(self) -> Iterator[Path]:
+        if self.output is not None:
+            yield self.output.parent
 
 
 @dataclass(frozen=True, kw_only=True)

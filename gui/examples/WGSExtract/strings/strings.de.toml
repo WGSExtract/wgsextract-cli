@@ -1284,6 +1284,10 @@
 "actions.vcf.vcf-management.vcf-index.tooltip" = "Indexieren Sie die VCF (.tbi, oder .csi für eine BCF), damit Tools sie nach Region lesen und ihre Einträge sofort zählen können."  # i18n-source-hash:0079b7dd
 "actions.vcf.vcf-management.vcf-unindex.title" = "Index entfernen"  # i18n-source-hash:a80eb955
 "actions.vcf.vcf-management.vcf-unindex.tooltip" = "Löschen Sie die Indexdateien der VCF (.tbi, .csi)."  # i18n-source-hash:5b659dad
+"actions.vcf.vcf-management.vcf-index.notBgzfTooltip" = "Komprimieren Sie sie zuerst mit BGZF neu: Eine gzip- oder unkomprimierte VCF kann nicht indexiert werden."  # i18n-source-hash:bbbdd2fa
+"actions.vcf.vcf-management.vcf-bgzf.title" = "BGZF"  # i18n-ignore
+"actions.vcf.vcf-management.vcf-bgzf.tooltip" = "Komprimieren Sie eine gzip- (oder unkomprimierte) VCF als BGZF neu, wie es die meisten Tools verlangen, und indexieren Sie sie. Schreibt eine Kopie in den Ausgabeordner; sonst ändert sich nichts an der VCF."  # i18n-source-hash:0e28223c
+"actions.vcf.vcf-management.vcf-bgzf.alreadyBgzfTooltip" = "Diese VCF ist bereits BGZF-komprimiert."  # i18n-source-hash:6865a411
 "actions.vcf.vcf-management.vcf-gvcf-to-vcf.title" = "Zu VCF"  # i18n-source-hash:76214ef5
 "actions.vcf.vcf-management.vcf-gvcf-to-vcf.tooltip" = "Schreiben Sie die Varianten-Calls der gVCF als normale VCF: Referenzblöcke und No-Calls entfernt, <NON_REF>/<*>-Allele gekürzt."  # i18n-source-hash:5026bace
 "actions.vcf.vcf-management.vcf-gvcf-to-vcf.notGvcfTooltip" = "Wählen Sie eine gVCF: Diese Datei ist bereits eine normale VCF."  # i18n-source-hash:cdbbbdfa
