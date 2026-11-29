@@ -141,6 +141,9 @@ def test_download_fetches_verifies_and_extracts_cache(tmp_path, ensembl):
 
 @needs_curl_tar
 def test_download_asks_the_mirror_for_the_release_and_assembly(tmp_path, ensembl):
+    ensembl.files["release-110/variation/indexed_vep_cache/CHECKSUMS"] = (
+        b"12345 1 mus_musculus_vep_110_GRCh37.tar.gz\n"
+    )
     result = api.vep.download(
         VepDownloadParams(
             vep_cache=tmp_path, species="mus_musculus", assembly="GRCh37",
@@ -202,6 +205,7 @@ def test_1712_download_without_a_usable_checksum_preserves_existing_cache(
     result = api.vep.download(VepDownloadParams(vep_cache=cache), check=False)
 
     assert result.error is not None and "VEP checksum" in result.error.message
+    assert _CACHE_PATH not in ensembl.get_paths
     assert sorted(p.name for p in old.iterdir()) == ["1", "2", "info.txt"]
     assert sorted(p.name for p in cache.iterdir()) == ["homo_sapiens"]
 

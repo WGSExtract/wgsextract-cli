@@ -80,7 +80,9 @@ def resolve_github_release_asset_sha256(url: str) -> str | None:
     ):
         raise ValueError("Invalid owner or repository in GitHub release asset URL.")
     tag, asset_name = parts[4:]
-    if tagged and (not re.fullmatch(r"[a-zA-Z0-9_.+-]+", tag) or tag in {".", ".."}):
+    if tagged and (
+        tag in {"", ".", ".."} or re.search(r"[/\\%?#\s\x00-\x1f\x7f]", tag)
+    ):
         raise ValueError("Invalid tag in GitHub release asset URL.")
     if not asset_name or re.search(r"[/\\\x00-\x1f\x7f]", asset_name):
         raise ValueError("Invalid filename in GitHub release asset URL.")

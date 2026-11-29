@@ -27,7 +27,7 @@ def _asset_payload(name: str, digest: str) -> dict:
     return {"assets": [{"name": name, "digest": f"sha256:{digest}"}]}
 
 
-def test_resolve_github_release_asset_sha256_tagged_url(monkeypatch):
+def test_1712_release_digest_supports_url_encoded_tag_punctuation(monkeypatch):
     digest = "a" * 64
     seen_urls = []
 
@@ -38,12 +38,12 @@ def test_resolve_github_release_asset_sha256_tagged_url(monkeypatch):
     monkeypatch.setattr(ref_library.downloads, "urlopen", fake_urlopen)
 
     resolved = ref_library.downloads.resolve_github_release_asset_sha256(
-        "https://github.com/WGSExtract/wgsextract-cli/releases/download/v0.1.0/hs38.fa.gz"
+        "https://github.com/WGSExtract/wgsextract-cli/releases/download/v0.1.0%40rc/hs38.fa.gz"
     )
 
     assert resolved == digest
     assert seen_urls == [
-        "https://api.github.com/repos/WGSExtract/wgsextract-cli/releases/tags/v0.1.0"
+        "https://api.github.com/repos/WGSExtract/wgsextract-cli/releases/tags/v0.1.0%40rc"
     ]
 
 
