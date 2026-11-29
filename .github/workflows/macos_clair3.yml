@@ -12,12 +12,18 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: native-macos-clair3-${{ github.ref }}
+  queue: max
+
 jobs:
   build:
     runs-on: macos-15
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Set up Pixi
         uses: ./.github/actions/setup-pixi
         with:

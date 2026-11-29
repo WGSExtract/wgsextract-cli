@@ -56,6 +56,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
+          persist-credentials: false
       - name: Set up lint-only Pixi environment
         uses: ./.github/actions/setup-pixi
         with:
@@ -118,6 +119,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Set up Pixi
         uses: ./.github/actions/setup-pixi
         with:
@@ -128,8 +131,9 @@ jobs:
         shell: bash
         run: |
           mkdir -p out
-          pixi run -e dev pytest tests/test_imputation.py -rs | tee out/imputation.txt
-          ! grep -q skipped out/imputation.txt
+          pixi run -e dev pytest tests/test_imputation.py -rs \
+            --basetemp=out/imputation-tmp --junitxml=out/imputation.xml
+          pixi run -e dev python -c 'import sys; from pathlib import Path; from scripts.ci_optional_tools import require_executed; require_executed(Path(sys.argv[1]))' out/imputation.xml
 
   # ONT end to end on real GIAB HG002 R10.4.1 reads (tests/fixtures/ont_hg002):
   # align with minimap2, then Sniffles from the opt-in pacbio environment.
@@ -139,6 +143,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Set up Pixi
         uses: ./.github/actions/setup-pixi
         with:
@@ -152,5 +158,6 @@ jobs:
         shell: bash
         run: |
           mkdir -p out
-          pixi run -e dev pytest tests/test_ont_hg002.py tests/test_phasing.py tests/test_somalier_relate.py -k "not clair3" -rs | tee out/ont-hg002.txt
-          ! grep -q skipped out/ont-hg002.txt
+          pixi run -e dev pytest tests/test_ont_hg002.py tests/test_phasing.py tests/test_somalier_relate.py -k "not clair3" -rs \
+            --basetemp=out/ont-hg002-tmp --junitxml=out/ont-hg002.xml
+          pixi run -e dev python -c 'import sys; from pathlib import Path; from scripts.ci_optional_tools import require_executed; require_executed(Path(sys.argv[1]))' out/ont-hg002.xml
