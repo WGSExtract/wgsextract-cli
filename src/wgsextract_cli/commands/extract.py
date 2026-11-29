@@ -34,6 +34,7 @@ from wgsextract_cli.core.output_checks import (
 from wgsextract_cli.core.ref_library.catalog import catalog_genome_for
 from wgsextract_cli.core.region_selection import is_region_file, region_output_suffix
 from wgsextract_cli.core.results import current_result, warn
+from wgsextract_cli.core.temp_directory import scratch_directory
 from wgsextract_cli.core.utils import (
     UsageError,
     WGSExtractError,
@@ -192,7 +193,7 @@ def _extract_regions(
 
 
 def _call_haploid_variants(bam: str, ref: str, out_vcf: str) -> int | None:
-    """Call variants on a haploid contig (chrM / chrY) into an indexed VCF."""
+    """Call haploid variants from a BAM into an indexed VCF."""
     from wgsextract_cli.core.atomic_output import atomic_outputs_enabled
 
     if not atomic_outputs_enabled():
@@ -420,22 +421,25 @@ def run_ydna_vcf(params: YdnaVcfParams) -> None:
     print_warning("ButtonYOnlyVCF", threads=base.threads)
     _warn_if_female(input_path, base.outdir, base.ref)
 
-    chr_y = get_chr_name(input_path, "Y", base.cram_opt)
-    out_bam = derive_output_path(input_path, base.outdir, "_Y_temp.bam")
-    out_vcf = derive_output_path(input_path, base.outdir, "_Y.vcf.gz")
+    selection = y_selection(input_path, base, params.y_scope, calls=True)
+    out_vcf = derive_output_path(
+        input_path, base.outdir, f"_Y{_scope_suffix(params.y_scope)}.vcf.gz"
+    )
 
     try:
-        with cleanup_files(
-            temp=[out_bam, out_bam + ".bai"],
-            on_failure=[out_vcf],
-            preserve_outputs=atomic_outputs_enabled(),
+        with (
+            cleanup_files(
+                on_failure=[out_vcf], preserve_outputs=atomic_outputs_enabled()
+            ),
+            scratch_directory(base.outdir, prefix=".ydna_vcf_") as work,
         ):
-            _extract_regions(base, input_path, out_bam, [chr_y])
+            out_bam = str(Path(work, "y.bam"))
+            _extract_regions(base, input_path, out_bam, selection.contigs)
             logging.info(LOG_MESSAGES["calling_y_variants"].format(output=out_vcf))
             _call_haploid_variants(out_bam, ref, out_vcf)
     except (OSError, subprocess.SubprocessError, WGSExtractError) as e:
         raise WGSExtractError(f"Y VCF extraction failed: {e}") from e
-    _published(out_vcf, "y_vcf")
+    _published_y(out_vcf, "y_vcf", selection)
 
 
 def run_y_mt_extract(params: YMtExtractParams) -> None:

@@ -93,6 +93,9 @@
 "actions.extract.extract-inputs.region-autox.tooltip" = "Extrahieren Sie die Chromosomen 1-22 und X in jedem angehakten Format. VCF und FASTA rufen SNPs im ganzen Genom auf und dauern Stunden."  # i18n-source-hash:fb3b69e8
 "controls.extract.extract-formats.extract_formats.label" = "Formate"  # i18n-source-hash:2804d9f1
 "controls.extract.extract-formats.extract_formats.tooltip" = "Formate, die jede Schaltfläche oben für ihre Region schreibt. FASTA und VCF benötigen das passende Referenzgenom."  # i18n-source-hash:eb90699f
+"controls.extract.extract-formats.extract_y_scope.label" = "Y-assoziierte Contigs einschließen"  # i18n-source-hash:58e93104
+"controls.extract.extract-formats.extract_y_scope.tooltip" = "Bei Nur Y und Y und MT das GRCh38-Y-Gerüst (chrY_KI270740v1_random) einschließen, sofern vorhanden. Für YFull-Uploads aus GRCh38 diese Option und BAM auswählen. Standardmäßig deaktiviert."  # i18n-source-hash:881bab39
+"controls.extract.extract-formats.extract_y_scope.conflict" = "Deaktivieren Sie „Y-assoziierte Contigs einschließen“, um diese Option für das primäre Y-Chromosom zu verwenden."  # i18n-source-hash:6f9e558b
 "options.extract.extract-formats.extract_formats.fasta.title" = "FASTA"  # i18n-ignore i18n-source-hash:1ff56876
 "options.extract.extract-formats.extract_formats.bam.title" = "BAM"  # i18n-ignore i18n-source-hash:43348cd9
 "options.extract.extract-formats.extract_formats.vcf.title" = "VCF"  # i18n-ignore i18n-source-hash:557dfc21

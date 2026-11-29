@@ -93,6 +93,9 @@
 "actions.extract.extract-inputs.region-autox.tooltip" = "Extraire les chromosomes 1 à 22 et X dans chaque format coché. Le VCF et le FASTA appellent les SNP sur tout le génome et prennent des heures."  # i18n-source-hash:fb3b69e8
 "controls.extract.extract-formats.extract_formats.label" = "Formats"  # i18n-ignore i18n-source-hash:2804d9f1
 "controls.extract.extract-formats.extract_formats.tooltip" = "Formats que chaque bouton ci-dessus écrit pour sa région. FASTA et VCF nécessitent le génome de référence correspondant."  # i18n-source-hash:eb90699f
+"controls.extract.extract-formats.extract_y_scope.label" = "Inclure les contigs associés à Y"  # i18n-source-hash:58e93104
+"controls.extract.extract-formats.extract_y_scope.tooltip" = "Pour Y seul ou Y et MT, inclut la séquence de GRCh38 associée à Y (chrY_KI270740v1_random) si elle est présente. Pour envoyer des données GRCh38 à YFull, cochez cette option et BAM. Désactivée par défaut."  # i18n-source-hash:881bab39
+"controls.extract.extract-formats.extract_y_scope.conflict" = "Décochez « Inclure les contigs associés à Y » pour utiliser cette option réservée au chromosome Y principal."  # i18n-source-hash:6f9e558b
 "options.extract.extract-formats.extract_formats.fasta.title" = "FASTA"  # i18n-ignore i18n-source-hash:1ff56876
 "options.extract.extract-formats.extract_formats.bam.title" = "BAM"  # i18n-ignore i18n-source-hash:43348cd9
 "options.extract.extract-formats.extract_formats.vcf.title" = "VCF"  # i18n-ignore i18n-source-hash:557dfc21
