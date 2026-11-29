@@ -70,15 +70,31 @@ def _which_tool(tool: str) -> str | None:
     return None
 
 
+@lru_cache(maxsize=256)
+def _cached_path_tool(tool: str) -> str | None:
+    return _which_tool(tool)
+
+
 def get_tool_path(tool: str) -> str | None:
     """Return how to invoke a tool (path or wrapper command), or None if missing.
 
     A tool on PATH (inside `pixi run`, the default environment's bin, or
     Library\\bin on Windows) comes first, then the tool's own Pixi environment.
-    Results are cached per process (resolution may spawn ``pixi run`` probes);
-    ``clear_tool_caches`` drops them, and config reloads call it.
+    Host lookups (which may spawn ``pixi run`` probes) are cached per
+    process. Configured and managed paths are resolved in the caller's
+    settings. ``clear_tool_caches`` drops host lookups on config reload.
     """
-    return _resolve_tool_path(tool)
+    if tool in {"java17", "granite"}:
+        configured = _configured_file(f"{tool}_executable")
+        if configured:
+            return configured
+    if tool == "discvrseq":
+        return _cached_path_tool(tool) or _discvrseq_command()
+    if tool not in ENV_ONLY_TOOLS and tool != "multiqc":
+        local = _cached_path_tool(tool) or managed_executable(tool)
+        if local:
+            return local
+    return _resolve_host_fallback(tool)
 
 
 # Successful version probes, by the command probed (see get_tool_version).
@@ -86,7 +102,8 @@ tool_versions: dict[tuple[str, ...], str] = {}
 
 
 def clear_tool_caches() -> None:
-    _resolve_tool_path.cache_clear()
+    _cached_path_tool.cache_clear()
+    _resolve_host_fallback.cache_clear()
     tool_versions.clear()
     locked_packages.clear()
     if "wgsextract_cli.core.mimalloc" in sys.modules:
@@ -114,23 +131,33 @@ def managed_jar_dir() -> Path:
 
 def managed_executable(tool: str) -> str | None:
     """``tool`` as ``deps install`` unpacked it from its official release."""
-    from wgsextract_cli.core.managed_binaries import managed_executable
+    from wgsextract_cli.core.managed_binaries import (
+        MANAGED_BINARIES,
+        managed_executable,
+    )
 
-    return managed_executable(tool)
+    return managed_executable(tool) if tool in MANAGED_BINARIES else None
 
 
-def find_discvrseq_jar(explicit: str | None = None) -> str | None:
-    """Locate DISCVRseq.jar from explicit path, config discvrseq_jar, or jartools folders."""
+def _configured_file(key: str) -> str | None:
     from wgsextract_cli.core.config import settings
 
-    if explicit and explicit.strip():
-        resolved = Path(expand_path(explicit.strip()))
-        return str(resolved) if resolved.is_file() else None
-    configured = settings.get("discvrseq_jar")
+    configured = settings.get(key)
     if isinstance(configured, str) and configured.strip():
         resolved = Path(expand_path(configured.strip()))
         if resolved.is_file():
             return str(resolved)
+    return None
+
+
+def find_discvrseq_jar(explicit: str | None = None) -> str | None:
+    """Locate DISCVRseq.jar from explicit path, config discvrseq_jar, or jartools folders."""
+    if explicit and explicit.strip():
+        resolved = Path(expand_path(explicit.strip()))
+        return str(resolved) if resolved.is_file() else None
+    configured = _configured_file("discvrseq_jar")
+    if configured:
+        return configured
     search_dirs: list[Path] = []
     for folder in (
         managed_jar_dir(),
@@ -150,6 +177,16 @@ def find_discvrseq_jar(explicit: str | None = None) -> str | None:
             ):
                 return str(entry)
     return None
+
+
+def _discvrseq_command() -> str | None:
+    jar = find_discvrseq_jar()
+    if not jar:
+        return None
+    java = get_tool_path("java17") or get_tool_path("java")
+    if not java:
+        return None
+    return _join_command([*_tool_command_parts(java), "-jar", jar])
 
 
 _JAVA17_RE = re.compile(r'(?:version\s+"|openjdk\s+)17(?:\.|\b)', re.IGNORECASE)
@@ -173,15 +210,8 @@ def _is_java17(java_path: str) -> bool:
 
 
 @lru_cache(maxsize=256)
-def _resolve_tool_path(tool: str) -> str | None:
+def _resolve_host_fallback(tool: str) -> str | None:
     if tool == "java17":
-        from wgsextract_cli.core.config import settings
-
-        configured = settings.get("java17_executable")
-        if isinstance(configured, str) and configured.strip():
-            resolved = Path(expand_path(configured.strip()))
-            if resolved.is_file():
-                return str(resolved)
         pixi_java17 = _host_pixi_tool_command("java17")
         if pixi_java17:
             return pixi_java17
@@ -189,34 +219,9 @@ def _resolve_tool_path(tool: str) -> str | None:
         if on_path and _is_java17(on_path):
             return on_path
         return None
-    if tool in ENV_ONLY_TOOLS:
-        return _host_pixi_tool_command(tool)
-    if tool == "discvrseq":
-        on_path = _which_tool("discvrseq")
-        if on_path:
-            return on_path
-        jar = find_discvrseq_jar()
-        java = (
-            (_resolve_tool_path("java17") or _resolve_tool_path("java"))
-            if jar
-            else None
-        )
-        if jar and java:
-            return _join_command([*_tool_command_parts(java), "-jar", jar])
-        return None
-    if tool == "granite":
-        from wgsextract_cli.core.config import settings
-
-        configured = settings.get("granite_executable")
-        if isinstance(configured, str) and configured.strip():
-            resolved = Path(expand_path(configured.strip()))
-            if resolved.is_file():
-                return str(resolved)
     if tool == "multiqc":
         return _host_pixi_tool_command("multiqc") or _which_tool("multiqc")
-    return (
-        _which_tool(tool) or managed_executable(tool) or _host_pixi_tool_command(tool)
-    )
+    return _host_pixi_tool_command(tool)
 
 
 def check_dependencies(tool_list: list[str], jar_dir: str | None = None) -> list[str]:
