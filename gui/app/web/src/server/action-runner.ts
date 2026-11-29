@@ -9,7 +9,7 @@ import { platformCommand } from "./platform-command.js";
 import { isPlatformScriptReference, resolvePlatformScriptPath } from "./platform-scripts.js";
 import { errnoCode, errorMessage } from "./errors.js";
 import { alignmentHeaderState, isIndexedAlignment } from "./alignment-state.js";
-import { isGvcfFile, isIndexedVariantFile, variantFileKind } from "./variant-state.js";
+import { isBgzfVariantFile, isGvcfFile, isIndexedVariantFile, variantFileKind } from "./variant-state.js";
 import { dataSourceTransform, transformedPayload, type DataSourceTransform } from "./data-source-transform.js";
 
 const dataSourceTimeoutMs = 15_000;
@@ -225,6 +225,7 @@ async function fileStateForPath(id: string, rawPath: unknown, bundleRoot: string
         [`${id}.isSorted`]: "false",
         [`${id}.isUnaligned`]: "false",
         [`${id}.isGvcf`]: "false",
+        [`${id}.isBgzf`]: "false",
         [`${id}.exists`]: "false",
         [`${id}.fileSize`]: "",
         [`${id}.fileSizeGB`]: "",
@@ -247,6 +248,7 @@ async function fileStateForPath(id: string, rawPath: unknown, bundleRoot: string
                 variantFile ? await isIndexedVariantFile(resolvedPath) : await isIndexedAlignment(resolvedPath),
             );
             values[`${id}.isGvcf`] = String(variantFile && (await isGvcfFile(resolvedPath)));
+            values[`${id}.isBgzf`] = String(variantFile && (await isBgzfVariantFile(resolvedPath)));
             const header = await alignmentHeaderState(resolvedPath);
             values[`${id}.isSorted`] = String(header.sorted);
             values[`${id}.isUnaligned`] = String(header.unaligned);

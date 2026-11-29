@@ -91,6 +91,25 @@ test("file state reports a VCF's index and whether it is a gVCF", async () => {
   }
 });
 
+test("file state tells a BGZF VCF from a vendor's plain-gzip one, and reads both", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "vcf-bgzf-"));
+  try {
+    const bgzipped = path.join(dir, "s.vcf.gz");
+    const vendor = path.join(dir, "vendor.g.vcf.gz");
+    const plain = path.join(dir, "s.vcf");
+    await writeFile(bgzipped, bgzf(plainVcf));
+    await writeFile(vendor, gzipSync(Buffer.from(gatkGvcf, "utf8")));
+    await writeFile(plain, plainVcf);
+    const state = await fileStateValues({ fieldValues: { bgzipped, vendor, plain } }, dir);
+    assert.equal(state["bgzipped.isBgzf"], "true");
+    assert.equal(state["vendor.isBgzf"], "false");
+    assert.equal(state["plain.isBgzf"], "false");
+    assert.equal(state["vendor.isGvcf"], "true"); // read from plain gzip too
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 async function extractVcfPage() {
   const manifestRaw = (await readFile(path.join(wgsExtract, "manifest.json"), "utf8")).replace(/^\s*\/\/.*$/gm, "");
   const manifest = JSON.parse(manifestRaw);
@@ -102,23 +121,27 @@ async function extractVcfPage() {
   return { manifest: localized, page: localized.pages.find((page) => page.id === "extract-vcf") };
 }
 
-test("VCF Management starts with Index (Unindex once indexed) then To VCF, enabled for a gVCF", async () => {
+test("VCF Management starts with Index (Unindex once indexed), BGZF, then To VCF for a gVCF", async () => {
   const { manifest, page } = await extractVcfPage();
   const management = page.sections.find((section) => section.id === "vcf-management");
-  const buttons = (uiMode, isIndexed, isGvcf) => {
+  const buttons = (uiMode, { isIndexed = "false", isGvcf = "false", isBgzf = "true" }) => {
     const context = {
       ...commandContextFromState({ manifest, uiMode, fieldValues: { vcf_path: "/tmp/s.vcf.gz" } }),
-      fileStateValues: { "vcf_path.isIndexed": isIndexed, "vcf_path.isGvcf": isGvcf },
+      fileStateValues: { "vcf_path.isIndexed": isIndexed, "vcf_path.isGvcf": isGvcf, "vcf_path.isBgzf": isBgzf },
     };
     return visibleActions(management.actions, uiMode)
       .filter((action) => isActionVisible(action, context))
-      .slice(0, 2)
+      .slice(0, 3)
       .map((action) => [action.title, disabledReason(action, context) ?? null]);
   };
   const notGvcf = "Select a gVCF: this file is a regular VCF already.";
+  const isBgzf = "This VCF is BGZF compressed already.";
+  const notBgzf = "Recompress it with BGZF first: a gzip or uncompressed VCF can't be indexed.";
   for (const uiMode of ["basic", "advanced"]) {
-    assert.deepEqual(buttons(uiMode, "false", "false"), [["Index", null], ["To VCF", notGvcf]]);
-    assert.deepEqual(buttons(uiMode, "true", "true"), [["Unindex", null], ["To VCF", null]]);
+    assert.deepEqual(buttons(uiMode, {}), [["Index", null], ["BGZF", isBgzf], ["To VCF", notGvcf]]);
+    assert.deepEqual(buttons(uiMode, { isIndexed: "true", isGvcf: "true" }), [["Unindex", null], ["BGZF", isBgzf], ["To VCF", null]]);
+    // A vendor's plain-gzip VCF: BGZF is the way to an index.
+    assert.deepEqual(buttons(uiMode, { isBgzf: "false" }), [["Index", notBgzf], ["BGZF", null], ["To VCF", notGvcf]]);
   }
 });
 

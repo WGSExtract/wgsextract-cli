@@ -1,11 +1,13 @@
 import { open, type FileHandle } from "node:fs/promises";
-import { gunzipSync } from "node:zlib";
+import { constants, gunzipSync } from "node:zlib";
 import { bgzfBlockSize, isRegularFile } from "./alignment-state.js";
 
 // Enough decompressed text for the header and the first records, where a
 // gVCF's reference blocks start.
 const maxTextBytes = 1024 * 1024;
 const maxCompressedBytes = 4 * 1024 * 1024;
+// Of a plain-gzip VCF, read without its end; VCF text compresses about tenfold.
+const maxGzipPrefixBytes = 256 * 1024;
 const gvcfSampleRecords = 1000;
 const bgzfMaxBlockBytes = 65_536;
 // The ALT of a reference block: GATK's <NON_REF>, bcftools' and DeepVariant's <*>, older <X>.
@@ -32,6 +34,31 @@ export async function isIndexedVariantFile(resolvedPath: string): Promise<boolea
     const withoutLast = resolvedPath.slice(0, resolvedPath.lastIndexOf("."));
     const candidates = [".tbi", ".csi"].flatMap((suffix) => [`${resolvedPath}${suffix}`, `${withoutLast}${suffix}`]);
     return (await Promise.all(candidates.map((candidate) => isRegularFile(candidate)))).some(Boolean);
+}
+
+/**
+ * Whether a VCF.gz or BCF is BGZF compressed: its first gzip member carries
+ * the BC extra field. A plain-gzip VCF (as lab vendors often deliver) or an
+ * uncompressed one is not, and most tools refuse it until it is.
+ */
+export async function isBgzfVariantFile(resolvedPath: string): Promise<boolean> {
+    if (!variantFileKind(resolvedPath)) {
+        return false;
+    }
+    let handle: FileHandle | undefined;
+    try {
+        handle = await open(resolvedPath, "r");
+        const fixed = await readAt(handle, 0, 12);
+        if (!fixed || fixed[0] !== 0x1f || fixed[1] !== 0x8b || (fixed[3]! & 4) === 0) {
+            return false;
+        }
+        const extra = await readAt(handle, 12, fixed.readUInt16LE(10));
+        return extra !== null && bgzfBlockSize(extra) !== null;
+    } catch {
+        return false;
+    } finally {
+        await handle?.close();
+    }
 }
 
 /**
@@ -97,7 +124,10 @@ async function readVariantText(filePath: string, kind: "vcf" | "bgzf" | "bcf"): 
             const { bytesRead } = await handle.read(buffer, 0, length, 0);
             return buffer.toString("utf8", 0, bytesRead);
         }
-        const data = await readBgzfPrefix(handle, info.size);
+        let data = await readBgzfPrefix(handle, info.size);
+        if (data.length === 0 && kind === "bgzf") {
+            data = await readGzipPrefix(handle, info.size);
+        }
         if (kind === "bcf") {
             // "BCF" 2 2, then the header text's length and the text.
             if (data.length < 9 || data.toString("latin1", 0, 3) !== "BCF") {
@@ -137,6 +167,21 @@ async function readBgzfPrefix(handle: FileHandle, fileSize: number): Promise<Buf
         offset += blockSize;
     }
     return Buffer.concat(chunks);
+}
+
+/** The start of a plain (not BGZF) gzip file's content, without its end. */
+async function readGzipPrefix(handle: FileHandle, fileSize: number): Promise<Buffer> {
+    const compressed = await readAt(handle, 0, Math.min(fileSize, maxGzipPrefixBytes));
+    if (!compressed || compressed[0] !== 0x1f || compressed[1] !== 0x8b) {
+        return Buffer.alloc(0);
+    }
+    try {
+        // A sync flush decompresses what was read without needing the end.
+        const data = gunzipSync(compressed, { finishFlush: constants.Z_SYNC_FLUSH, maxOutputLength: 16 * maxTextBytes });
+        return data.subarray(0, maxTextBytes);
+    } catch {
+        return Buffer.alloc(0);
+    }
 }
 
 async function readAt(handle: FileHandle, offset: number, length: number): Promise<Buffer | null> {
