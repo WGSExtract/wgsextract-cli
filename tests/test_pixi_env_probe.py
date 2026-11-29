@@ -415,7 +415,11 @@ def test_1723_pixi_prefixes_are_reused_until_workspace_changes(tmp_path, monkeyp
     pixi = FakePixi(tmp_path / "pixi", manifest)
     gatk = pixi.env("gatk")
     java = pixi.env("java17")
+    pixi_home = tmp_path / "pixi-home"
+    pixi_home.mkdir()
     monkeypatch.setenv("PIXI_EXE", str(pixi.exe))
+    monkeypatch.setenv("PIXI_HOME", str(pixi_home))
+    monkeypatch.delenv("PIXI_CONFIG_FILE", raising=False)
     monkeypatch.setattr(runtime, "source_checkout_root", lambda: app)
 
     assert pixi_tools.pixi_env_prefix("gatk") == gatk
@@ -424,6 +428,12 @@ def test_1723_pixi_prefixes_are_reused_until_workspace_changes(tmp_path, monkeyp
 
     manifest.write_text("# workspace changed", encoding="utf-8")
     assert pixi_tools.pixi_env_prefix("gatk") is None
+
+    pixi.set(info_stdout=None)
+    (pixi_home / "config.toml").write_text(
+        "detached-environments = true\n", encoding="utf-8"
+    )
+    assert pixi_tools.pixi_env_prefix("gatk") == gatk
 
 
 def test_1723_lock_changes_and_unknown_formats_fall_back(tmp_path, monkeypatch):
@@ -435,7 +445,7 @@ def test_1723_lock_changes_and_unknown_formats_fall_back(tmp_path, monkeypatch):
     monkeypatch.setenv("PIXI_EXE", str(pixi.exe))
     monkeypatch.setattr(runtime, "source_checkout_root", lambda: app)
     pixi.env("gatk", locked=("gatk4",), installed=False)
-    pixi.env("multiqc", installed=False)
+    pixi.env("granite", installed=False)
     pixi.set(
         list_returncode=1,
         list_stdout="unavailable",
@@ -447,7 +457,7 @@ def test_1723_lock_changes_and_unknown_formats_fall_back(tmp_path, monkeypatch):
                         "name": env,
                         "platforms": [{"name": "linux-64", "subdir": "linux-64"}],
                     }
-                    for env in ["gatk", "multiqc"]
+                    for env in ["gatk", "granite"]
                 ],
             }
         ),
@@ -461,17 +471,17 @@ environments:
       linux-64:
       - conda: https://example.invalid/noarch/gatk4-4.6.2.0-0.conda
       win-64: []
-  multiqc:
+  granite:
     packages:
       linux-64:
-      - pypi: https://example.invalid/multiqc-1.0-py3-none-any.whl
+      - pypi: https://example.invalid/granite_suite-1.0-py3-none-any.whl
 packages:
-- pypi: https://example.invalid/multiqc-1.0-py3-none-any.whl
-  name: multiqc
+- pypi: https://example.invalid/granite_suite-1.0-py3-none-any.whl
+  name: granite-suite
 """
     lock.write_text(document, encoding="utf-8")
     assert pixi_tools.locked_for_platform("gatk") is True
-    assert pixi_tools.locked_for_platform("multiqc") is True
+    assert pixi_tools.locked_for_platform("granite") is True
 
     lock.write_text(document.replace("gatk4", "other"), encoding="utf-8")
     assert pixi_tools.locked_for_platform("gatk") is False
@@ -479,7 +489,22 @@ packages:
     pixi.set(list_returncode=0, list_stdout=None)
     lock.write_text(document.replace("version: 7", "version: 8"), encoding="utf-8")
     assert pixi_tools.locked_for_platform("gatk") is True
-    assert pixi_tools.locked_for_platform("multiqc") is False
+    assert pixi_tools.locked_for_platform("granite") is False
+
+
+def test_1723_platform_change_and_recovered_pixi_query_are_visible(
+    fake_pixi, monkeypatch
+):
+    fake_pixi.env("deepvariant", installed=False)
+    monkeypatch.setenv("CONDA_OVERRIDE_CUDA", "0")
+    assert pixi_tools.locked_for_platform("wgse-deepvariant") is False
+
+    fake_pixi.set(list_returncode=1, list_stdout="unavailable")
+    monkeypatch.setenv("CONDA_OVERRIDE_CUDA", "12.9")
+    assert pixi_tools.locked_for_platform("wgse-deepvariant") is None
+
+    fake_pixi.set(list_returncode=0, list_stdout='[{"name": "wgse-deepvariant"}]')
+    assert pixi_tools.locked_for_platform("wgse-deepvariant") is True
 
 
 # GATK on Windows: java with the native GKL sidecar on its classpath.

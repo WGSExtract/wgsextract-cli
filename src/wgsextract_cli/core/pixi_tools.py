@@ -174,10 +174,35 @@ class _Workspace(NamedTuple):
     manifest: Path | None
     cwd: str | None
     files: tuple[tuple[Path, FileStamp | None], ...]
-    config: tuple[str | None, ...]
+    overrides: tuple[tuple[str, str], ...]
 
     def manifest_args(self) -> list[str]:
         return ["--manifest-path", str(self.manifest)] if self.manifest else []
+
+
+def _pixi_config_paths() -> list[Path]:
+    if config := os.environ.get("PIXI_CONFIG_FILE"):
+        return [Path(config).absolute()]
+    from platformdirs import user_config_path
+
+    home = Path.home()
+    files = [
+        home / ".pixi" / "config.toml",
+        user_config_path("pixi", appauthor=False, roaming=True) / "config.toml",
+    ]
+    if home_override := os.environ.get("PIXI_HOME"):
+        files.append(Path(home_override).absolute() / "config.toml")
+    if runtime.is_windows_host():
+        files.append(
+            Path(os.environ.get("PROGRAMDATA", "C:/ProgramData"), "pixi/config.toml")
+        )
+    else:
+        files.append(Path("/etc/pixi/config.toml"))
+        if sys.platform == "linux":
+            files.append(home / ".config" / "pixi" / "config.toml")
+        if xdg_config := os.environ.get("XDG_CONFIG_HOME"):
+            files.append(Path(xdg_config).absolute() / "pixi" / "config.toml")
+    return files
 
 
 def _workspace(pixi_cmd: str, manifest: Path | None) -> _Workspace:
@@ -208,14 +233,18 @@ def _workspace(pixi_cmd: str, manifest: Path | None) -> _Workspace:
                 ".pixi/config.toml",
             )
         )
-    if config := os.environ.get("PIXI_CONFIG_FILE"):
-        files.append(Path(config).absolute())
+    files.extend(_pixi_config_paths())
+    overrides = sorted(
+        (key, value)
+        for key, value in os.environ.items()
+        if key == "PIXI_NO_CONFIG" or key.startswith("CONDA_OVERRIDE_")
+    )
     return _Workspace(
         pixi_cmd,
         manifest,
         str(cwd) if cwd is not None else None,
         tuple((path, _file_stamp(path)) for path in dict.fromkeys(files)),
-        tuple(os.environ.get(key) for key in ("PIXI_HOME", "PIXI_NO_CONFIG")),
+        tuple(overrides),
     )
 
 
@@ -247,23 +276,23 @@ def _read_pixi_environments(workspace: _Workspace) -> dict[str, _Environment]:
         if not isinstance(env, dict) or not isinstance(name := env.get("name"), str):
             continue
         prefix = env.get("prefix")
-        # A nonstandard platform (e.g. linux-64-cuda) may depend on virtual
-        # package detection. Leave that choice to Pixi unless it resolved it.
-        resolved = env.get("resolved_platform")
-        platform = resolved.get("name") if isinstance(resolved, dict) else None
-        if not isinstance(platform, str) and isinstance(host, str):
-            supported = env.get("platforms")
-            if isinstance(supported, list):
-                matches = [
-                    p.get("name")
-                    for p in supported
-                    if isinstance(p, dict) and p.get("subdir") == host
-                ]
-                if matches == [host]:
-                    platform = host
+        # A nonstandard platform (e.g. linux-64-cuda) can depend on current
+        # virtual packages, not just the previously installed platform.
+        platform = None
+        supported = env.get("platforms")
+        if isinstance(host, str) and isinstance(supported, list):
+            matching_host = [
+                p for p in supported if isinstance(p, dict) and p.get("subdir") == host
+            ]
+            if (
+                len(matching_host) == 1
+                and matching_host[0].get("name") == host
+                and not matching_host[0].get("virtual_packages")
+            ):
+                platform = host
         result_by_name[name] = _Environment(
             Path(prefix) if isinstance(prefix, str) and prefix else None,
-            platform if isinstance(platform, str) else None,
+            platform,
         )
     return result_by_name
 
@@ -343,11 +372,18 @@ def _locked_packages(pixi_cmd: str, env: str) -> frozenset[str] | None:
                     packages = _read_lock(lockfile, stamp).get((env, info.platform))
                 if packages is not None:
                     return packages
-    return _pixi_list_packages(workspace, env)
+    try:
+        return _pixi_list_packages(workspace, env)
+    except _PixiListUnavailable:
+        return None
+
+
+class _PixiListUnavailable(Exception):
+    pass
 
 
 @lru_cache(maxsize=128)
-def _pixi_list_packages(workspace: _Workspace, env: str) -> frozenset[str] | None:
+def _pixi_list_packages(workspace: _Workspace, env: str) -> frozenset[str]:
     command = [
         workspace.pixi,
         "list",
@@ -365,10 +401,10 @@ def _pixi_list_packages(workspace: _Workspace, env: str) -> frozenset[str] | Non
         else:
             result = _pixi_query(command)
         entries = json.loads(result.stdout) if result.returncode == 0 else None
-    except (OSError, subprocess.SubprocessError, ValueError):
-        return None
+    except (OSError, subprocess.SubprocessError, ValueError) as error:
+        raise _PixiListUnavailable from error
     if not isinstance(entries, list):
-        return None
+        raise _PixiListUnavailable
     return frozenset(
         str(entry.get("name")) for entry in entries if isinstance(entry, dict)
     )

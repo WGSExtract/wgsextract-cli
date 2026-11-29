@@ -55,7 +55,8 @@ def read_locked_packages(path: Path) -> dict[tuple[str, str], frozenset[str]]:
             except ValueError:
                 return None
         if kind == "pypi" and (name := names.get((kind, location))):
-            return re.sub(r"[-_.]+", "-", name).lower()
+            # `pixi list --json` uses the wheel-normalized distribution name.
+            return re.sub(r"[-_.]+", "_", name).lower()
         return None
 
     result: dict[tuple[str, str], frozenset[str]] = {}

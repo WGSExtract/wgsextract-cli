@@ -76,7 +76,8 @@ def get_tool_path(tool: str, *, fresh: bool = False) -> str | None:
     A tool on PATH (inside `pixi run`, the default environment's bin, or
     Library\\bin on Windows) comes first, then the tool's own Pixi environment.
     Results are cached per process (resolution may spawn ``pixi run`` probes);
-    ``clear_tool_caches`` drops them, and config reloads call it.
+    ``clear_tool_caches`` drops them, and config reloads call it. Reports pass
+    ``fresh=True`` to pick up external environment changes.
     """
     if fresh:
         return _resolve_tool_path_uncached(tool, fresh=True)
