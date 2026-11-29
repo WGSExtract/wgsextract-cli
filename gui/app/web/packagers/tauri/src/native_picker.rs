@@ -14,6 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use tauri::Manager;
 use tauri_plugin_dialog::DialogExt;
 
 use crate::child_process_path;
@@ -128,6 +129,11 @@ fn handle_native_picker_request<R: tauri::Runtime>(
         return;
     }
     let mut dialog = app.dialog().file().set_title(title);
+    // Owned by the app window, the dialog stays in front of it and the app ignores clicks until it
+    // closes; unowned, it can open behind the window, and another Choose click opens a second one.
+    if let Some(window) = app.get_webview_window("main") {
+        dialog = dialog.set_parent(&window);
+    }
     if !default_path.is_empty() {
         dialog = dialog.set_directory(default_path);
     }
