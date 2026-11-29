@@ -33,24 +33,29 @@ def test_worker(request):
     sources = {}
     for path in module_paths:
         source = (REPO_ROOT / path).read_text(encoding="utf-8")
-        declarations = "\n".join(
+        markers = "\n".join(
             ast.get_source_segment(source, node) or ""
             for node in ast.parse(source).body
-            if isinstance(node, (ast.Import, ast.ImportFrom))
-            or (
-                isinstance(node, ast.Assign)
-                and any(
-                    isinstance(target, ast.Name) and target.id == "pytestmark"
-                    for target in node.targets
-                )
+            if isinstance(node, ast.Assign)
+            and any(
+                isinstance(target, ast.Name) and target.id == "pytestmark"
+                for target in node.targets
             )
         )
-        sources[Path(path).stem] = declarations + "\n" + test
+        sources[Path(path).stem] = f"import pytest\n{markers}\n{test}"
 
     pytester.makeini(
         "[pytest]\naddopts = --disable-plugin-autoload\nmarkers = shared_fake_data"
     )
-    pytester.makeconftest("from tests.conftest import pytest_xdist_make_scheduler")
+    pytester.makeconftest(
+        """
+import sys
+
+from tests.conftest import pytest_xdist_make_scheduler
+
+sys.modules["mcp"] = None
+"""
+    )
     pytester.makepyfile(
         **sources,
         test_smoke="import pytest\npytestmark = pytest.mark.shared_fake_data\n" + test,
