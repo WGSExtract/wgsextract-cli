@@ -340,6 +340,9 @@ def test_757_every_test_referenced_input_selects_pytest() -> None:
         if path in GENERATED_DOCS:
             assert docs_test_targets([path]), path
             continue
+        readers -= set(ci_test_targets([path]))
+        if not readers:
+            continue
         selected = routes([path])
         assert selected["cli"] or selected["docs"], path
         if not selected["cli"]:
