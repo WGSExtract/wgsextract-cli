@@ -2,7 +2,7 @@ import subprocess
 from io import TextIOWrapper
 from pathlib import Path
 
-from wgsextract_cli.api.vcf import VcfRegulatoryParams
+from wgsextract_cli.api.vcf_specs.annotations import VcfRegulatoryParams
 from wgsextract_cli.core import regulatory_data, regulatory_overlap
 from wgsextract_cli.core.atomic_output import atomic_output
 from wgsextract_cli.core.dependency_checks import verify_dependencies

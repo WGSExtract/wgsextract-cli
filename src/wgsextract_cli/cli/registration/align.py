@@ -11,7 +11,7 @@ from wgsextract_cli.commands._command_needs import (
     HOURS,
     _n,
 )
-from wgsextract_cli.commands._messages.align import CLI_HELP
+from wgsextract_cli.core.command_messages.align import CLI_HELP
 
 CERTIFICATION = {
     "align": validated(

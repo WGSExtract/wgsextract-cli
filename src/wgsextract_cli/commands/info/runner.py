@@ -14,7 +14,6 @@ from wgsextract_cli.api.info import (
     CoverageSampleParams,
     InfoParams,
 )
-from wgsextract_cli.commands._messages.info import LOG_MESSAGES
 from wgsextract_cli.core.alignment.health import alignment_health
 from wgsextract_cli.core.alignment.metadata import get_bam_header
 from wgsextract_cli.core.alignment.samtools_commands import alignment_index
@@ -23,6 +22,7 @@ from wgsextract_cli.core.builds import (
     build_from_chr1_length,
     build_from_path,
 )
+from wgsextract_cli.core.command_messages.info import LOG_MESSAGES
 from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,
     verify_dependencies,

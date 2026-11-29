@@ -8,10 +8,10 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from wgsextract_cli.api._params import param_fields
-from wgsextract_cli.api.vcf import _VcfFileParams
-from wgsextract_cli.commands._messages.vcf import LOG_MESSAGES
+from wgsextract_cli.api.vcf_specs.shared import _VcfFileParams
 from wgsextract_cli.core import resource_releases
 from wgsextract_cli.core.bgzf import bgzip_command, is_bgzf
+from wgsextract_cli.core.command_messages.vcf import LOG_MESSAGES
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
 from wgsextract_cli.core.output_checks import (

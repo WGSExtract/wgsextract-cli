@@ -1,4 +1,4 @@
-"""The engines ``vep run`` can annotate with, and what each needs.
+"""Shared descriptions of the engines ``vep run`` can annotate with.
 
 Each engine names its executable, where its cache lives under the VEP cache
 folder, and the VEP options it can't honour. ``vep run``, ``vep download``,

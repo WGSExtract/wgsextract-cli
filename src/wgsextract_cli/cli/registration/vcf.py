@@ -55,7 +55,7 @@ from wgsextract_cli.commands._command_needs import (
     SECONDS,
     _n,
 )
-from wgsextract_cli.commands._messages.vcf import CLI_HELP
+from wgsextract_cli.core.command_messages.vcf import CLI_HELP
 from wgsextract_cli.core.config import settings
 
 _REVIEWED = "2026-11-25"

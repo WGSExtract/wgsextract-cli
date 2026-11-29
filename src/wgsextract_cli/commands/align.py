@@ -24,7 +24,6 @@ from wgsextract_cli.api.align import ALIGNERS as ALIGNERS
 from wgsextract_cli.api.align import PLATFORMS as PLATFORMS
 from wgsextract_cli.api.align import AlignParams as AlignParams
 from wgsextract_cli.cli.registration.align import register as register
-from wgsextract_cli.commands._messages.align import LOG_MESSAGES as LOG_MESSAGES
 from wgsextract_cli.core import bwa_mem2 as bwa_mem2
 from wgsextract_cli.core import dense_suffix_array as dense_suffix_array
 from wgsextract_cli.core import ultima as ultima
@@ -73,6 +72,7 @@ from wgsextract_cli.core.atomic_output import (
 from wgsextract_cli.core.atomic_output import safe_output as safe_output
 from wgsextract_cli.core.chunked_alignment import Chunk as Chunk
 from wgsextract_cli.core.chunked_alignment import ChunkedAlignment as ChunkedAlignment
+from wgsextract_cli.core.command_messages.align import LOG_MESSAGES as LOG_MESSAGES
 from wgsextract_cli.core.config import settings as settings
 from wgsextract_cli.core.config import typed_settings as typed_settings
 from wgsextract_cli.core.dependencies import get_tool_path as get_tool_path

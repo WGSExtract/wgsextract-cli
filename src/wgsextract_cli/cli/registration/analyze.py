@@ -13,7 +13,7 @@ from wgsextract_cli.commands._command_needs import (
     INSTANT,
     _n,
 )
-from wgsextract_cli.commands._messages.analyze import CLI_HELP
+from wgsextract_cli.core.command_messages.analyze import CLI_HELP
 
 CERTIFICATION = {
     "analyze comprehensive": tested(

@@ -40,13 +40,13 @@ from wgsextract_cli.commands.benchmark import (
     fixtures,
     machine,
 )
-from wgsextract_cli.commands.benchmark.models import (
+from wgsextract_cli.core import dev_download_cache
+from wgsextract_cli.core.benchmark_models import (
     BenchmarkDatasetSpec,
     BenchmarkDerivedAlignment,
     BenchmarkJob,
     BenchmarkRemoteFile,
 )
-from wgsextract_cli.core import dev_download_cache
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.mini_genome import extract_zip_safely

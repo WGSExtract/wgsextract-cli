@@ -19,6 +19,7 @@ from wgsextract_cli.api._shared import (
     restart_param,
     threads_param,
 )
+from wgsextract_cli.core.acmg import require_opt_in
 from wgsextract_cli.core.paths import absolute_path, append_suffix
 from wgsextract_cli.core.utils import UsageError
 
@@ -240,8 +241,6 @@ class VcfAcmgParams(_AnnotatorParams):
     )
 
     def preflight(self) -> None:
-        from wgsextract_cli.commands.vcf.acmg import require_opt_in
-
         require_opt_in(self.research_acmg)
 
     def _acmg_inputs(self) -> Iterator[tuple[str, Path]]:
