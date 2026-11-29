@@ -4,7 +4,7 @@ import { lstat, readlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { posix } from "node:path";
 import { promisify } from "node:util";
-import { looksCloudSynced } from "../../../shared/storage-paths.js";
+import { looksCloudSynced, type CloudStorageAliases } from "../../../shared/storage-paths.js";
 
 async function macMountTable(): Promise<string> {
     // macOS mount without arguments reads only the cached mount list.
@@ -12,13 +12,15 @@ async function macMountTable(): Promise<string> {
     return stdout;
 }
 
-export async function cloudStorageAliases(): Promise<string[]> {
-    if (process.platform !== "darwin") return [];
+export async function cloudStorageAliases(): Promise<CloudStorageAliases | null> {
+    if (process.platform !== "darwin") return null;
     try {
-        return await macCloudStorageAliases(homedir(), await macMountTable());
+        const home = homedir();
+        const folders = await macCloudStorageAliases(home, await macMountTable());
+        return folders.length ? { home, folders } : null;
     }
     catch {
-        return [];
+        return null;
     }
 }
 

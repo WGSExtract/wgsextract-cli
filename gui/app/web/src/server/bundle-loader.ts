@@ -282,7 +282,7 @@ export async function loadLocalizedBundle(locale: string | undefined, repoRoot: 
         usingSystemDefaultLocale: !locale && !bundleState.localizationCode,
         bundleRootPath: bundleRoot,
         usersWorkspacePath: usersWorkspaceFor(bundleRoot),
-        cloudStorageAliases: rawManifest.id === "wgs-extract" ? await cloudStorageAliases() : [],
+        cloudStorageAliases: rawManifest.id === "wgs-extract" ? await cloudStorageAliases() : null,
         sourceRootPath: sourceBundleRoot,
         lastResultDocumentPaths: await lastResultDocumentPaths(bundleRoot),
         bundleState,

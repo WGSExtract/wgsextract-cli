@@ -62,7 +62,7 @@ function renderWorkspaceMoveStatus() {
     return `
         <div class="workspace-location-confirm">
           <p class="field-note">${escapeHTML(question)}</p>
-          ${move.setting ? renderStorageAdvisory(move.setting.key, destination) : ""}
+          ${renderStorageAdvisory(move.setting?.key, destination)}
           <span class="input-button-row">
             <button type="button" class="action-button primary" data-workspace-location-confirm>${escapeHTML(state.labels.workspaceLocationMoveTitle)}</button>
             ${move.setting ? `<button type="button" class="secondary-button" data-workspace-location-setting-only>${escapeHTML(state.labels.workspaceLocationSettingOnlyTitle)}</button>` : ""}

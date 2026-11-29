@@ -1,5 +1,10 @@
 const cloudFolder = /^(?:onedrive(?: - .+)?|dropbox(?: \(.+\)|-.+)?|google drive(?: - .+)?|googledrive(?:-.+)?|icloud ?drive)$/;
 
+export interface CloudStorageAliases {
+    home: string;
+    folders: string[];
+}
+
 /** Match familiar sync folders without opening the configured path. */
 export function looksCloudSynced(value: string): boolean {
     const parts: string[] = [];
