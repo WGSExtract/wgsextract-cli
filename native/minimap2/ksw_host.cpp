@@ -389,7 +389,7 @@ void Engine::run_for(int n_threads, For &job) {
             pool.emplace_back([&, t] {
                 thread_main(threads[t], &fibers[(size_t)t * n_fibers], n_fibers, job);
             });
-    } catch (const std::system_error &) {
+    } catch (...) {
         // Started workers share job.next, so they can finish without replaying work.
         if (pool.empty()) throw;
     }
