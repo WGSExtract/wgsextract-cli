@@ -48,7 +48,7 @@ const primaryKindSuffixes: readonly (readonly string[])[] = [
 ];
 const differentiatingServerParams = new Set([
     "detailed", "with_bins", "bins", "by", "region", "gene", "genes", "preset", "formats",
-    "ybrowse", "export", "filter", "expr", "sample", "build", "table_format", "fraction", "mode", "caller", "model", "panel",
+    "poz", "ybrowse", "export", "filter", "expr", "sample", "build", "table_format", "fraction", "mode", "caller", "model", "panel",
 ]);
 
 export interface ParsedInvocation {
@@ -167,6 +167,9 @@ function semanticFlags(flags: Map<string, string[] | boolean>, bundleRoot: strin
         if (ignoredFlags.has(key)) continue;
         if (typeof value === "boolean") {
             result.set(key, String(value));
+        } else if (key === "y_scope") {
+            const scope = value.at(-1);
+            if (scope != null && scope !== "primary") result.set(key, scope);
         } else {
             result.set(key, JSON.stringify(value.map((entry) => normalizeValue(entry, bundleRoot))));
         }
@@ -177,7 +180,7 @@ function semanticFlags(flags: Map<string, string[] | boolean>, bundleRoot: strin
 function paramsMatch(current: ParsedInvocation, params: LooseRecord, bundleRoot: string): boolean {
     for (const [key, value] of current.flags) {
         if (ignoredFlags.has(key)) continue;
-        const recorded = params[key];
+        const recorded = key === "y_scope" ? params[key] ?? "primary" : params[key];
         if (typeof value === "boolean") {
             if (Boolean(recorded) !== value) return false;
         } else if (!valuesEqual(value, recorded, bundleRoot)) {
@@ -191,7 +194,7 @@ function paramsMatch(current: ParsedInvocation, params: LooseRecord, bundleRoot:
             return false;
         }
     }
-    return true;
+    return current.flags.has("y_scope") || (params.y_scope ?? "primary") === "primary";
 }
 
 function valuesEqual(given: string[], recorded: unknown, bundleRoot: string): boolean {

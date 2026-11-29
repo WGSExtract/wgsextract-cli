@@ -1,6 +1,7 @@
 import contextlib
 import logging
 import subprocess
+import tempfile
 from pathlib import Path
 
 from wgsextract_cli.api._cli import cli_handler
@@ -20,7 +21,11 @@ from wgsextract_cli.api.extract import (
 from wgsextract_cli.cli.registration.extract import register as register
 from wgsextract_cli.commands._messages.extract import LOG_MESSAGES
 from wgsextract_cli.core.alignment.metadata import get_bam_header
-from wgsextract_cli.core.atomic_output import atomic_outputs_enabled
+from wgsextract_cli.core.atomic_output import (
+    atomic_output,
+    atomic_outputs_enabled,
+    safe_output,
+)
 from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,
     verify_dependencies,
@@ -46,6 +51,7 @@ from wgsextract_cli.core.variant_files import (
     calculate_bam_md5,
     ensure_vcf_indexed,
     get_chr_name,
+    publish_indexed_vcf,
 )
 from wgsextract_cli.core.vcf_output import uppercase_vcf
 from wgsextract_cli.core.warnings import print_warning
@@ -160,12 +166,6 @@ def _extract_regions(
 ) -> None:
     """Extract regions into an indexed BAM; warn if it got no reads, naming what
     it should hold (contents), for outputs the user keeps."""
-    from wgsextract_cli.core.atomic_output import (
-        atomic_output,
-        atomic_outputs_enabled,
-        safe_output,
-    )
-
     with cleanup_files(
         on_failure=[out_bam, out_bam + ".bai"],
         preserve_outputs=atomic_outputs_enabled(),
@@ -192,28 +192,37 @@ def _extract_regions(
         warn_if_no_reads(out_bam, contents, empty_hint)
 
 
-def _call_haploid_variants(bam: str, ref: str, out_vcf: str) -> int | None:
+def _call_haploid_variants(
+    bam: str, ref: str, out_vcf: str, *, atomic_pair: bool = False
+) -> int | None:
     """Call haploid variants from a BAM into an indexed VCF."""
-    from wgsextract_cli.core.atomic_output import atomic_outputs_enabled
-
-    if not atomic_outputs_enabled():
-        for stale_index in (out_vcf + ".tbi", out_vcf + ".csi"):
-            with contextlib.suppress(FileNotFoundError):
-                Path(stale_index).unlink()
-    from wgsextract_cli.core.atomic_output import safe_output
-
-    with safe_output(out_vcf) as staged:
-        run_pipeline(
-            [
-                ["bcftools", "mpileup", "-Ou", "-f", ref, bam],
-                *uppercase_vcf(["bcftools", "call", "--ploidy", "1", "-mv"], staged),
-            ],
-            description="Variant calling",
-        )
-    ensure_vcf_indexed(out_vcf)
+    if atomic_pair:
+        final = Path(out_vcf)
+        with tempfile.TemporaryDirectory(dir=final.parent, prefix=".y_calls_") as work:
+            staged_pair = Path(work, "calls.vcf.gz")
+            _write_haploid_variants(bam, ref, str(staged_pair))
+            publish_indexed_vcf(staged_pair, final)
+    else:
+        if not atomic_outputs_enabled():
+            for stale_index in (out_vcf + ".tbi", out_vcf + ".csi"):
+                with contextlib.suppress(FileNotFoundError):
+                    Path(stale_index).unlink()
+        with safe_output(out_vcf) as staged:
+            _write_haploid_variants(bam, ref, staged)
+        ensure_vcf_indexed(out_vcf)
     count = warn_if_no_variants(out_vcf, ref)
     current_result().add_metrics(variants=count)
     return count
+
+
+def _write_haploid_variants(bam: str, ref: str, out_vcf: str) -> None:
+    run_pipeline(
+        [
+            ["bcftools", "mpileup", "-Ou", "-f", ref, bam],
+            *uppercase_vcf(["bcftools", "call", "--ploidy", "1", "-mv"], out_vcf),
+        ],
+        description="Variant calling",
+    )
 
 
 def _warn_if_female(input_path: str, outdir: str, reference: str | None = None) -> None:
@@ -427,16 +436,11 @@ def run_ydna_vcf(params: YdnaVcfParams) -> None:
     )
 
     try:
-        with (
-            cleanup_files(
-                on_failure=[out_vcf], preserve_outputs=atomic_outputs_enabled()
-            ),
-            scratch_directory(base.outdir, prefix=".ydna_vcf_") as work,
-        ):
+        with scratch_directory(base.outdir, prefix=".ydna_vcf_") as work:
             out_bam = str(Path(work, "y.bam"))
             _extract_regions(base, input_path, out_bam, selection.contigs)
             logging.info(LOG_MESSAGES["calling_y_variants"].format(output=out_vcf))
-            _call_haploid_variants(out_bam, ref, out_vcf)
+            _call_haploid_variants(out_bam, ref, out_vcf, atomic_pair=True)
     except (OSError, subprocess.SubprocessError, WGSExtractError) as e:
         raise WGSExtractError(f"Y VCF extraction failed: {e}") from e
     _published_y(out_vcf, "y_vcf", selection)

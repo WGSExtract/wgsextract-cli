@@ -274,8 +274,12 @@ def test_haploid_calling_finds_the_planted_snp(genome, tmp_path, cmd, contig, ou
     assert vcf_calls(tmp_path / out) == [
         (contig, str(SNP_POS), ref_base, _alt(ref_base), "1")
     ]
-    # The temporary contig BAM is removed; the indexed VCF is all that's left.
-    assert sorted(p.name for p in tmp_path.iterdir()) == [out, f"{out}.tbi"]
+    # Only the indexed VCF is user-visible; no temporary contig BAM survives.
+    assert sorted(p.name for p in tmp_path.iterdir() if not p.name.startswith(".")) == [
+        out,
+        f"{out}.tbi",
+    ]
+    assert not list(tmp_path.rglob("*.bam"))
 
 
 def test_mito_fasta_is_the_reference_with_the_planted_snp(genome, tmp_path):

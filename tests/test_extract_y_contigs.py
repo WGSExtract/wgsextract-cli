@@ -348,6 +348,28 @@ def test_1721_ydna_vcf_rejects_associated_scope_with_ybrowse(tmp_path: Path) -> 
         api.YdnaVcfParams(input=tmp_path / "x.bam", y_scope="associated", ybrowse=True)
 
 
+def test_1721_failed_rerun_keeps_the_existing_y_vcf_and_index(
+    tmp_path: Path, chromosome_scale_ref: dict[str, str]
+) -> None:
+    bam = _snp_bam(tmp_path)
+    out = tmp_path / "output"
+    params = api.YdnaVcfParams(
+        input=Path(bam),
+        ref=Path(chromosome_scale_ref["full"]),
+        outdir=out,
+        y_scope="associated",
+    )
+    api.extract.ydna_vcf(params)
+    vcf = out / "snp_Y_associated.vcf.gz"
+    index = Path(f"{vcf}.tbi")
+    previous = vcf.read_bytes(), index.read_bytes()
+
+    Path(f"{bam}.bai").unlink()
+    with pytest.raises(api.CommandFailed, match="Y VCF extraction failed"):
+        api.extract.ydna_vcf(params)
+    assert (vcf.read_bytes(), index.read_bytes()) == previous
+
+
 @pytest.mark.parametrize(
     ("extract", "params", "fields"),
     [
