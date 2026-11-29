@@ -115,6 +115,11 @@ Most changes don't need a desktop build at all. Changes to TypeScript, bundles, 
 localized strings are checked with `make lint`, `make test`, and `make dev`; build the
 desktop app only after changing the Tauri shell or packaging.
 
+Run `make tauri-check` for Tauri unit tests and strict Clippy without packaging
+the app. It needs the native prerequisites below and the Clippy component
+(`rustup component add clippy`). `make ci` (or `just gui-ci` from the root) runs
+all checks; for browser-only work use `make lint` and `make test` instead.
+
 ## Manual prerequisites
 
 Setup never runs sudo, elevates, or installs system packages.
