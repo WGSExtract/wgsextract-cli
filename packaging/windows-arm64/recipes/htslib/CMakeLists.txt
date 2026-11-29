@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(wgse_htslib_arm64 VERSION 1.24 LANGUAGES C)
+project(wgse_htslib_arm64 VERSION "${WGSE_HTS_VERSION}" LANGUAGES C)
 option(WGSE_HTSLIB_TOOLS "Build and install standalone HTS tools" ON)
 if(NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8 OR NOT WGSE_HTSLIB_SOURCE)
     message(FATAL_ERROR "HTS qualification requires clang-cl ARM64 and WGSE_HTSLIB_SOURCE")
@@ -14,10 +14,11 @@ find_package(unofficial-tre CONFIG REQUIRED)
 find_package(PThreads4W REQUIRED)
 find_package(getopt CONFIG REQUIRED)
 set(WGSE_WINDOWS "${CMAKE_CURRENT_LIST_DIR}/../../../windows")
+set(WGSE_MSVC "${WGSE_WINDOWS}/compat/msvc-arm64")
 configure_file(config.h "${WGSE_HTSLIB_SOURCE}/config.h" COPYONLY)
 set(WGSE_HTS_CC "${CMAKE_C_COMPILER_ID} ${CMAKE_C_COMPILER_VERSION} ARM64")
 configure_file(config_vars.h.in "${WGSE_HTSLIB_SOURCE}/config_vars.h" @ONLY)
-file(WRITE "${WGSE_HTSLIB_SOURCE}/version.h" "#define HTS_VERSION_TEXT \"1.24\"\n")
+file(WRITE "${WGSE_HTSLIB_SOURCE}/version.h" "#define HTS_VERSION_TEXT \"${PROJECT_VERSION}\"\n")
 set(CORE_NAMES
     kfunc kstring bcf_sr_sort bgzf errmod faidx header hfile hts hts_expr hts_os
     md5 multipart probaln realn regidx region sam sam_mods simd synced_bcf_reader
@@ -37,7 +38,7 @@ foreach(name IN LISTS CODEC_NAMES)
     list(APPEND CORE_SOURCES "${WGSE_HTSLIB_SOURCE}/htscodecs/htscodecs/${name}.c")
 endforeach()
 add_library(hts STATIC ${CORE_SOURCES}
-    "${CMAKE_CURRENT_LIST_DIR}/../bwa/msvc_time.c")
+    "${WGSE_MSVC}/msvc_time.c")
 target_compile_definitions(hts PUBLIC
     WIN32 WIN32_LEAN_AND_MEAN __ARM_NEON=1 __PTW32_STATIC_LIB
     _CRT_SECURE_NO_WARNINGS _CRT_NONSTDC_NO_WARNINGS _USE_MATH_DEFINES
@@ -46,7 +47,8 @@ target_compile_options(hts PUBLIC
     /UNDEBUG /clang:-fsigned-char /FI"${CMAKE_CURRENT_LIST_DIR}/msvc_compat.h")
 target_include_directories(hts PUBLIC
     "${CMAKE_CURRENT_LIST_DIR}/include"
-    "${CMAKE_CURRENT_LIST_DIR}/../bwa/include"
+    "${WGSE_MSVC}/include"
+    "${WGSE_MSVC}"
     "${WGSE_WINDOWS}/compat/include"
     "${WGSE_HTSLIB_SOURCE}"
 )
@@ -76,5 +78,4 @@ foreach(name IN ITEMS cram_stop bam_seq cram_buffers)
     target_link_libraries(${name}_test PRIVATE hts)
 endforeach()
 add_executable(msvc_files_test "${CMAKE_CURRENT_LIST_DIR}/../../tests/msvc_files.c")
-target_include_directories(msvc_files_test PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../../compat")
 target_link_libraries(msvc_files_test PRIVATE hts)

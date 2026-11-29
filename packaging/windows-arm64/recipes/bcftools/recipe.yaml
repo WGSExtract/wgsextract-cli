@@ -1,20 +1,21 @@
 context:
-  version: "1.24"
+  upstream: ${{ load_from_file("../../../windows/upstream.yaml").hts_124 }}
+  version: ${{ upstream.version }}
 
 package:
   name: bcftools
   version: ${{ version }}
 
 source:
-  - url: https://github.com/samtools/bcftools/releases/download/${{ version }}/bcftools-${{ version }}.tar.bz2
-    sha256: 8caddc22610ee2851666047c859bb91da0c1e32d0c2ec553db6f153ad130e46f
+  - url: ${{ upstream.bcftools.url }}
+    sha256: ${{ upstream.bcftools.sha256 }}
     patches:
       - ../../../windows/recipes/bcftools/patches/0001-bounded-cram-stop-copy.patch
       - ../../../windows/recipes/bcftools/patches/0002-vector-bam-sequence-packing.patch
       - ../../../windows/recipes/bcftools/patches/0003-reuse-cram-buffers.patch
       - ../../../windows/recipes/bcftools/patches/0004-bulk-copy-single-sample.patch
-  - url: https://github.com/samtools/bcftools/releases/download/${{ version }}/bcftools-${{ version }}.tar.bz2
-    sha256: 8caddc22610ee2851666047c859bb91da0c1e32d0c2ec553db6f153ad130e46f
+  - url: ${{ upstream.bcftools.url }}
+    sha256: ${{ upstream.bcftools.sha256 }}
     target_directory: original-source
 
 build:

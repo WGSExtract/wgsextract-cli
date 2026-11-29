@@ -6,16 +6,8 @@
 #if defined(__AVX__) || defined(__AVX2__) || defined(__AVX512BW__)
 #error Only ARM64 NEON kernels are accepted
 #endif
-#include <stdint.h>
-#include <stddef.h>
-#include <sys/types.h>
-#include <sys/stat.h>
-#include <malloc.h>
-typedef intptr_t ssize_t;
+#include "wgse_msvc_types.h"
 typedef int pid_t;
-typedef int64_t wgse_off_t;
-#define off_t wgse_off_t
-#define alloca _alloca
 #define S_ISREG(mode) (((mode) & _S_IFMT) == _S_IFREG)
 #ifndef PATH_MAX
 #define PATH_MAX 4096

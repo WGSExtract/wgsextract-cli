@@ -21,7 +21,7 @@ foreach(name IN LISTS CORE_NAMES)
 endforeach()
 add_library(mem2_core STATIC ${CORE_SOURCES}
     "${WGSE_WINDOWS}/compat/wgse_compat.c"
-    "${CMAKE_CURRENT_LIST_DIR}/../bwa/msvc_time.c"
+    "${WGSE_WINDOWS}/compat/msvc-arm64/msvc_time.c"
 )
 target_compile_definitions(mem2_core PUBLIC
     ENABLE_PREFETCH V17=1 MATE_SORT=0 SAIS=1 __SSE2__=1 __SSE4_1__=1
@@ -31,7 +31,7 @@ target_compile_definitions(mem2_core PUBLIC
 target_compile_options(mem2_core PUBLIC /UNDEBUG /FI"${CMAKE_CURRENT_LIST_DIR}/msvc_compat.h")
 target_include_directories(mem2_core PUBLIC
     "${CMAKE_CURRENT_LIST_DIR}/include"
-    "${CMAKE_CURRENT_LIST_DIR}/../bwa/include"
+    "${WGSE_WINDOWS}/compat/msvc-arm64/include"
     "${WGSE_WINDOWS}/compat/include"
     "${WGSE_WINDOWS}/recipes/bwa-mem2/include"
     "${WGSE_MEM2_SOURCE}/sse2neon"

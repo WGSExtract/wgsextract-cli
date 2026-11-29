@@ -42,6 +42,10 @@ Unix tools assume what Windows doesn't give them. The recipes deal with:
   exact generator, so BWA's random choices match Linux), `getrusage`, `times`,
   anonymous `mmap`, `pread`/`pwrite` and `getline`. The header is
   force-included (`-include wgse_compat.h`) and the object linked into each tool.
+  Windows ARM64 uses the same object with its MSVC-ABI adapters in
+  `compat/msvc-arm64/`. The x64 clang-cl aligners use the adapters in
+  `native/windows/`; those supply a different `getopt` and `gettimeofday`
+  implementation from the ARM64 recipes.
 - **No `fork`/`exec`.** bwa and bwa-mem2 lose their `< command` input pipes and
   `bwa shm`; bwa-mem2's launcher starts its CPU-specific build as a child
   process and waits for it, since Windows' `execv` returns immediately.
@@ -141,7 +145,7 @@ Install Git for Windows (for Bash during tests) and Visual Studio 2022
 Build Tools with the x64 C++ tools and Windows SDK, then build from the root:
 
 ```powershell
-pixi exec --spec rattler-build==0.77.0 rattler-build build --no-build-id `
+pixi exec --spec rattler-build==0.77.0 rattler-build build --experimental --no-build-id `
     --recipe packaging/windows/recipes/wgse-bwa --channel conda-forge `
     --output-dir out/conda --target-platform win-64
 ```
@@ -223,11 +227,18 @@ $env:PATH = "$env:MSYS2_ROOT\ucrt64\bin;$env:MSYS2_ROOT\usr\bin;$env:PATH"
 $recipes = Get-ChildItem packaging/windows/recipes -Directory |
     Where-Object { $_.Name -notin 'wgse-bwa', 'wgse-minimap2' } |
     ForEach-Object { '--recipe'; $_.FullName }
-pixi exec --spec rattler-build==0.77.0 rattler-build build `
+pixi exec --spec rattler-build==0.77.0 rattler-build build --experimental `
     @recipes --output-dir out/conda --target-platform win-64
 ```
 
-An MSYS2 recipe is `recipe.yaml` (source URL and SHA-256, patches, tests)
+Shared upstream archive URLs, SHA-256 checksums and versions live in
+[`upstream.yaml`](upstream.yaml). The pinned rattler-build uses `--experimental`
+to load that file relative to each recipe. The `hts_124` group serves Samtools,
+the ARM64 HTS recipes and GLIMPSE2; `hts_125` serves x64 HTSlib and BCFtools.
+Keep the matching patch series until every package in the older group has been
+requalified against the newer release.
+
+An MSYS2 recipe is `recipe.yaml` (source, patches, tests)
 plus `build.sh`, which sources [recipes/env.sh](recipes/env.sh) for the shared
 flags. `wgse-bwa` and `wgse-minimap2` instead use `build.cmd`. To change a patch, unpack the source
 into a git repository, apply the patch, edit, and regenerate it with `git diff`
