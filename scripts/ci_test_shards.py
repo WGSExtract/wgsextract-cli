@@ -12,17 +12,20 @@ import subprocess
 import xml.etree.ElementTree as ET
 import zipfile
 from collections import defaultdict
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import IO, TypedDict
 from urllib.parse import urlencode
 
+from scripts.ci_github import ArtifactApi, gh_api_bytes
 from scripts.ci_impact_results import file_results
 from scripts.ci_run_tests import test_targets
 from scripts.ci_test_tiers import module_shard, shared_fake_data
 
 MAX_JUNIT_BYTES = 16 * 1024 * 1024
+SHARD_API = partial(gh_api_bytes, timeout=15)
 # Reserve 35 s for selector Pixi/setup/fetch and 40 s for the receipt job.
 UBUNTU_PR_SHARD_OVERHEAD = 75
 
@@ -216,15 +219,6 @@ def plan(
     return serial(round(wall), selection if gate else "", gate)
 
 
-Api = Callable[[str], bytes]
-
-
-def gh_api(path: str) -> bytes:
-    return subprocess.run(
-        ["gh", "api", path], capture_output=True, check=True, timeout=15
-    ).stdout
-
-
 def artifact_durations(evidence: dict[str, bytes], files: set[str]) -> dict[str, float]:
     durations: dict[str, float] = {}
     for label, archive in evidence.items():
@@ -251,7 +245,7 @@ def artifact_durations(evidence: dict[str, bytes], files: set[str]) -> dict[str,
 
 
 def trusted_durations(
-    repository: str, os: str, *, api: Api = gh_api
+    repository: str, os: str, *, api: ArtifactApi = SHARD_API
 ) -> dict[str, float]:
     """Only read completed schedules from this repository's exact main branch."""
     root = f"repos/{repository}/actions"

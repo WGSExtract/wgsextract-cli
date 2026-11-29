@@ -22,15 +22,12 @@ from typing import Any
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from scripts.ci_github import gh_json  # noqa: E402
 from scripts.ci_select_tests import select_tests, selection_context  # noqa: E402
 from scripts.ci_test_cache import Fingerprint, fingerprint  # noqa: E402
 from scripts.ci_test_dependencies import ROOT  # noqa: E402
 
 JOB = "replay"
-
-
-def gh_json(*args: str) -> Any:
-    return json.loads(subprocess.check_output(["gh", *args], text=True))
 
 
 def git(*args: str) -> str:

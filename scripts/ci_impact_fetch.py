@@ -13,15 +13,15 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
 
+from scripts.ci_github import ArtifactApi, gh_api_bytes, gh_api_object
 from scripts.ci_impact_shadow import fresh_observations, observation_map
-from scripts.ci_merge_group_passes import Api, get_json, gh_api
 
 WORKFLOW = "ubuntu_ci.yml"
 MEMBER = "linux.json.gz"
 MAX_BYTES = 32 * 1024 * 1024
 
 
-def _trusted_runs(api: Api, repository: str) -> list[dict[str, Any]]:
+def _trusted_runs(api: ArtifactApi, repository: str) -> list[dict[str, Any]]:
     prefix = f"repos/{repository}/actions/workflows/{WORKFLOW}/runs"
     recent = (
         (datetime.now(timezone.utc) - timedelta(hours=48))
@@ -40,7 +40,7 @@ def _trusted_runs(api: Api, repository: str) -> list[dict[str, Any]]:
         )
         runs.extend(
             run
-            for run in get_json(api, f"{prefix}?{query}")["workflow_runs"]
+            for run in gh_api_object(api, f"{prefix}?{query}")["workflow_runs"]
             if run.get("event") == event
             and run.get("head_branch") == "main"
             and run.get("path") == f".github/workflows/{WORKFLOW}"
@@ -51,11 +51,13 @@ def _trusted_runs(api: Api, repository: str) -> list[dict[str, Any]]:
     return runs
 
 
-def _artifact(api: Api, repository: str, run: dict[str, Any]) -> dict[str, Any] | None:
+def _artifact(
+    api: ArtifactApi, repository: str, run: dict[str, Any]
+) -> dict[str, Any] | None:
     prefix = f"repos/{repository}/actions"
     run_id, attempt = int(run["id"]), int(run["run_attempt"])
     name = f"linux-test-observations-{attempt}"
-    listed = get_json(api, f"{prefix}/runs/{run_id}/artifacts?name={name}")
+    listed = gh_api_object(api, f"{prefix}/runs/{run_id}/artifacts?name={name}")
     artifacts = []
     for artifact in listed["artifacts"]:
         origin = artifact.get("workflow_run") or {}
@@ -72,7 +74,9 @@ def _artifact(api: Api, repository: str, run: dict[str, Any]) -> dict[str, Any] 
     return artifacts[0] if len(artifacts) == 1 else None
 
 
-def _download(api: Api, repository: str, artifact: dict[str, Any]) -> bytes | None:
+def _download(
+    api: ArtifactApi, repository: str, artifact: dict[str, Any]
+) -> bytes | None:
     archive = api(f"repos/{repository}/actions/artifacts/{int(artifact['id'])}/zip")
     if (
         len(archive) > MAX_BYTES
@@ -91,7 +95,12 @@ def _download(api: Api, repository: str, artifact: dict[str, Any]) -> bytes | No
 
 
 def fetch(
-    root: Path, repository: str, base: str, output: Path, *, api: Api = gh_api
+    root: Path,
+    repository: str,
+    base: str,
+    output: Path,
+    *,
+    api: ArtifactApi = gh_api_bytes,
 ) -> int | None:
     """Write only a map validated against a successful run and the tested base."""
     output.unlink(missing_ok=True)
