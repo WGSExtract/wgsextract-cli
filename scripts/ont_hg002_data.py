@@ -30,6 +30,11 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from pysam import AlignedSegment
 
+if TYPE_CHECKING or __package__:
+    from scripts.maintainer_files import sha256_file as _sha256
+else:
+    from maintainer_files import sha256_file as _sha256
+
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "docs" / "data" / "ont_hg002_manifest.json"
 FIXTURE = ROOT / "tests" / "fixtures" / "ont_hg002"
@@ -51,14 +56,6 @@ WINDOW = (14_542_000, 14_554_000)  # 0-based, half-open
 PHASING_WINDOW = (14_255_000, 14_267_000)
 MIN_READ = 500
 SV_INFO = ("SVTYPE", "SVLEN")
-
-
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for block in iter(lambda: handle.read(1 << 20), b""):
-            digest.update(block)
-    return digest.hexdigest()
 
 
 def fetch(outdir: Path, names: list[str]) -> None:

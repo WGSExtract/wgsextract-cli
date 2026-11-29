@@ -45,6 +45,7 @@ def _stage_impact_scripts(root: Path) -> None:
         "ci_test_cache",
         "ci_test_dependencies",
         "ci_test_tiers",
+        "maintainer_git",
     )
     for name in names:
         file = f"{name}.py"

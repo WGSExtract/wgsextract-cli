@@ -88,10 +88,14 @@ DOCS_TARGET_INPUTS = {
         "gui/scripts/bump-wgsextract-cli.py",
         "justfile",
     ),
-    "tests/test_release_notes.py": ("scripts/release_notes.py",),
+    "tests/test_release_notes.py": (
+        "scripts/release_notes.py",
+        "scripts/maintainer_git.py",
+    ),
     "tests/test_build_mockup_previews.py": (
         "gui/mockups/**",
         "scripts/build_mockup_previews.py",
+        "scripts/maintainer_git.py",
     ),
     "tests/test_ci_changes.py": (
         "scripts/ci_*.py",
@@ -133,9 +137,21 @@ DOCS_ONLY_SCRIPTS = frozenset(
         "scripts/ci_optional_tools.py",
     }
 )
-SUBPROCESS_TEST_INPUTS = {
+EXPLICIT_TEST_INPUTS = {
     # The driver is imported inside Python source passed to a separate process.
     "scripts/longrun.py": ("tests/test_longrun.py",),
+    # Keep subprocess builders and indirect parametrized fetch calls visible.
+    "scripts/maintainer_files.py": (
+        "tests/test_build_reference_bootstrap.py",
+        "tests/test_build_yfull_tree.py",
+        "tests/test_maintainer_downloads.py",
+        "tests/test_ystr.py",
+    ),
+    "scripts/maintainer_git.py": (
+        "tests/test_build_yfull_tree.py",
+        "tests/test_ci_changes.py",
+        "tests/test_test_smells.py",
+    ),
 }
 
 
@@ -297,7 +313,7 @@ def test_inputs(root: Path = ROOT) -> dict[str, frozenset[str]]:
     """Map repository paths/globs to the test modules that reference them."""
     root = root.resolve()
     references: defaultdict[str, set[str]] = defaultdict(set)
-    for relative, readers in SUBPROCESS_TEST_INPUTS.items():
+    for relative, readers in EXPLICIT_TEST_INPUTS.items():
         references[relative].update(
             reader for reader in readers if (root / reader).is_file()
         )

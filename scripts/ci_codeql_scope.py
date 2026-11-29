@@ -11,8 +11,13 @@ from __future__ import annotations
 
 import argparse
 import json
-import subprocess
 from pathlib import Path, PurePosixPath
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING or __package__:
+    from scripts.maintainer_git import git_bytes
+else:
+    from maintainer_git import git_bytes
 
 # File types each extractor reads, from CodeQL's supported-languages table.
 EXTENSIONS = {
@@ -66,7 +71,7 @@ def languages(paths: list[str], crate_roots: set[PurePosixPath]) -> list[str]:
 
 
 def git_lines(*args: str) -> list[str]:
-    output = subprocess.check_output(["git", *args])
+    output = git_bytes(*args)
     return output.decode().rstrip("\0").split("\0") if output else []
 
 

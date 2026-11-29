@@ -34,6 +34,7 @@ on:
       - "gui/scripts/validate_site_sources.py"
       - "gui/mockups/**"
       - "scripts/build_mockup_previews.py"
+      - "scripts/maintainer_git.py"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 

@@ -11,6 +11,7 @@ from importlib.util import resolve_name
 from pathlib import Path
 
 from scripts.ci_test_dependencies import (
+    EXPLICIT_TEST_INPUTS,
     GENERATED_DOCS,
     ROOT,
     docs_test_targets,
@@ -51,6 +52,7 @@ CI_TESTS = (
     "tests/test_ci_test_usefulness.py",
     "tests/test_ci_test_budget.py",
     "tests/test_check_remote_resources.py",
+    "tests/test_maintainer_downloads.py",
 )
 SMOKE_TESTS = ("tests/test_microarray_vendor_formats.py", "tests/test_table_writer.py")
 # These helpers replaced imports from test_server.py. Their consumers still
@@ -475,7 +477,9 @@ def select_tests(
             for pattern, modules in inputs.items()
             if path == pattern or fnmatch.fnmatchcase(path, pattern)
             for test in modules
-            if ci_path(path) or test not in CI_TESTS
+            if ci_path(path)
+            or test not in CI_TESTS
+            or test in EXPLICIT_TEST_INPUTS.get(path, ())
         }
         selected.update(readers & tests.keys())
         reader_modules = {by_path[reader] for reader in readers if reader in by_path}

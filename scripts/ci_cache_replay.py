@@ -26,12 +26,13 @@ from scripts.ci_github import gh_json  # noqa: E402
 from scripts.ci_select_tests import select_tests, selection_context  # noqa: E402
 from scripts.ci_test_cache import Fingerprint, fingerprint  # noqa: E402
 from scripts.ci_test_dependencies import ROOT  # noqa: E402
+from scripts.maintainer_git import git_text  # noqa: E402
 
 JOB = "replay"
 
 
 def git(*args: str) -> str:
-    return subprocess.check_output(["git", *args], cwd=ROOT, text=True).strip()
+    return git_text(*args, cwd=ROOT).strip()
 
 
 def file_seconds(junit: list[Path]) -> dict[str, float]:

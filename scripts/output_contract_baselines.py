@@ -15,6 +15,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
+from scripts.maintainer_git import git_bytes
 from scripts.output_contract_surface import Finding, classify, flatten
 
 REGISTRY = "contracts/output-contracts.json"
@@ -38,12 +39,9 @@ def git_blob_id(data: bytes) -> str:
 
 def git(root: Path, *args: str) -> bytes | None:
     try:
-        done = subprocess.run(
-            ["git", *args], cwd=root, capture_output=True, check=False
-        )
-    except OSError:
+        return git_bytes(*args, cwd=root, stderr=subprocess.PIPE)
+    except (OSError, subprocess.CalledProcessError):
         return None
-    return done.stdout if done.returncode == 0 else None
 
 
 def version(release: str) -> tuple[int, ...]:

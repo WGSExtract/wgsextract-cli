@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import os
-import subprocess
 from dataclasses import dataclass
 from pathlib import Path
+
+from scripts.maintainer_git import git_bytes
 
 
 @dataclass(frozen=True)
@@ -23,7 +24,7 @@ class ImpactDiff:
 
 
 def _git(root: Path, *args: str) -> bytes:
-    return subprocess.check_output(["git", *args], cwd=root)
+    return git_bytes(*args, cwd=root)
 
 
 def _commit(root: Path, ref: str) -> str:
