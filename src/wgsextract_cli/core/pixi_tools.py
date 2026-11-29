@@ -256,6 +256,10 @@ class _Environment(NamedTuple):
 _metadata_lock = threading.Lock()
 
 
+class _PixiQueryUnavailable(Exception):
+    pass
+
+
 @lru_cache(maxsize=16)
 def _read_pixi_environments(workspace: _Workspace) -> dict[str, _Environment]:
     try:
@@ -264,12 +268,12 @@ def _read_pixi_environments(workspace: _Workspace) -> dict[str, _Environment]:
             cwd=workspace.cwd,
         )
         info = json.loads(result.stdout) if result.returncode == 0 else None
-    except (OSError, subprocess.SubprocessError, ValueError):
-        return {}
+    except (OSError, subprocess.SubprocessError, ValueError) as error:
+        raise _PixiQueryUnavailable from error
     if not isinstance(info, dict) or not isinstance(
         info.get("environments_info"), list
     ):
-        return {}
+        raise _PixiQueryUnavailable
     host = info.get("platform")
     result_by_name = {}
     for env in info["environments_info"]:
@@ -299,8 +303,11 @@ def _read_pixi_environments(workspace: _Workspace) -> dict[str, _Environment]:
 
 def _pixi_environments(workspace: _Workspace) -> dict[str, _Environment]:
     # lru_cache alone doesn't prevent duplicate misses from probe workers.
-    with _metadata_lock:
-        return _read_pixi_environments(workspace)
+    try:
+        with _metadata_lock:
+            return _read_pixi_environments(workspace)
+    except _PixiQueryUnavailable:
+        return {}
 
 
 @lru_cache(maxsize=8)
@@ -374,12 +381,8 @@ def _locked_packages(pixi_cmd: str, env: str) -> frozenset[str] | None:
                     return packages
     try:
         return _pixi_list_packages(workspace, env)
-    except _PixiListUnavailable:
+    except _PixiQueryUnavailable:
         return None
-
-
-class _PixiListUnavailable(Exception):
-    pass
 
 
 @lru_cache(maxsize=128)
@@ -402,9 +405,9 @@ def _pixi_list_packages(workspace: _Workspace, env: str) -> frozenset[str]:
             result = _pixi_query(command)
         entries = json.loads(result.stdout) if result.returncode == 0 else None
     except (OSError, subprocess.SubprocessError, ValueError) as error:
-        raise _PixiListUnavailable from error
+        raise _PixiQueryUnavailable from error
     if not isinstance(entries, list):
-        raise _PixiListUnavailable
+        raise _PixiQueryUnavailable
     return frozenset(
         str(entry.get("name")) for entry in entries if isinstance(entry, dict)
     )

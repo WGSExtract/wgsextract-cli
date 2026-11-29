@@ -429,10 +429,13 @@ def test_1723_pixi_prefixes_are_reused_until_workspace_changes(tmp_path, monkeyp
     manifest.write_text("# workspace changed", encoding="utf-8")
     assert pixi_tools.pixi_env_prefix("gatk") is None
 
-    pixi.set(info_stdout=None)
+    pixi.set(info_stdout="Pixi is unavailable")
     (pixi_home / "config.toml").write_text(
         "detached-environments = true\n", encoding="utf-8"
     )
+    assert pixi_tools.pixi_env_prefix("gatk") is None
+
+    pixi.set(info_stdout=None)
     assert pixi_tools.pixi_env_prefix("gatk") == gatk
 
 

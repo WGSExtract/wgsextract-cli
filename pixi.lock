@@ -37368,11 +37368,13 @@ packages:
 - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-14/bcftools-1.25-wgse_0.conda
   subdir: win-64
   sha256: 9fea7544c5dc2c24193c253b3f75d94647d5dcdc5f30382ecbbd2d4bf2f32e6e
+  channel: null
   license: MIT
   timestamp: 1795728442421
 - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-14/htslib-1.25-wgse_0.conda
   subdir: win-64
   sha256: 1805b91dc1616197256d6647c4ebe126252353010c28e3d8dd7379085d28d4f3
+  channel: null
   license: MIT
   timestamp: 1795728442444
 - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-9/bwa-0.7.19-wgse_3.conda
