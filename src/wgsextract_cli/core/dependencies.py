@@ -84,12 +84,18 @@ def get_tool_path(tool: str) -> str | None:
     process. Configured and managed paths are resolved in the caller's
     settings. ``clear_tool_caches`` drops host lookups on config reload.
     """
-    if tool in {"java17", "granite"}:
-        configured = _configured_file(f"{tool}_executable")
+    if tool == "java17":
+        return _java17_path()
+    if tool == "granite":
+        configured = _configured_file("granite_executable")
         if configured:
             return configured
     if tool == "discvrseq":
         return _cached_path_tool(tool) or _discvrseq_command()
+    return _host_or_managed_tool(tool)
+
+
+def _host_or_managed_tool(tool: str) -> str | None:
     if tool not in ENV_ONLY_TOOLS and tool != "multiqc":
         local = _cached_path_tool(tool) or managed_executable(tool)
         if local:
@@ -183,13 +189,17 @@ def _discvrseq_command() -> str | None:
     jar = find_discvrseq_jar()
     if not jar:
         return None
-    java = get_tool_path("java17") or get_tool_path("java")
+    java = _java17_path() or _host_or_managed_tool("java")
     if not java:
         return None
     return _join_command([*_tool_command_parts(java), "-jar", jar])
 
 
 _JAVA17_RE = re.compile(r'(?:version\s+"|openjdk\s+)17(?:\.|\b)', re.IGNORECASE)
+
+
+def _java17_path() -> str | None:
+    return _configured_file("java17_executable") or _resolve_host_fallback("java17")
 
 
 def _is_java17(java_path: str) -> bool:
