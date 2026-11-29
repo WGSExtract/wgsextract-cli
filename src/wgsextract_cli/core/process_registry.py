@@ -7,7 +7,7 @@ import sys
 import threading
 import time
 import weakref
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from wgsextract_cli.core._windows_job import WindowsJob
@@ -74,6 +74,82 @@ class ProcessRegistry:
             # Started after cancel(): it raced the cleanup, so stop it now.
             terminate_trees([process])
 
+    def spawn(
+        self, key: str, command: Sequence[str], **kwargs: Any
+    ) -> subprocess.Popen[Any]:
+        """Start and register a tool before a Windows launcher can spawn children."""
+        if (
+            sys.platform != "win32"
+            or threading.current_thread() is not threading.main_thread()
+        ):
+            return self._spawn(key, command, **kwargs)
+
+        from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
+
+        started: list[subprocess.Popen[Any]] = []
+
+        def launch() -> subprocess.Popen[Any]:
+            process = self._spawn(key, command, **kwargs)
+            started.append(process)
+            return process
+
+        # A main-thread signal can run between CreateProcess and registration.
+        # Let the worker complete ownership before unwinding an interrupted launch.
+        try:
+            with ContextThreadPoolExecutor(max_workers=1) as pool:
+                # Have a tracked worker before submitting a launch that owns a handle.
+                pool.submit(lambda: None).result()
+                return pool.submit(launch).result()
+        except (KeyboardInterrupt, SystemExit):
+            if started:
+                terminate_trees(started)
+                self.unregister_process(key, started[0])
+            raise
+
+    def _spawn(
+        self, key: str, command: Sequence[str], **kwargs: Any
+    ) -> subprocess.Popen[Any]:
+        flags = process_group_kwargs()
+        if sys.platform == "win32":
+            flags["creationflags"] |= 0x4  # CREATE_SUSPENDED
+        process = subprocess.Popen(command, **flags, **kwargs)
+        try:
+            self.register_process(key, process)
+            if sys.platform == "win32" and process.poll() is None:
+                # Popen closes the primary thread handle; psutil can resume by PID.
+                import psutil
+
+                try:
+                    psutil.Process(process.pid).resume()
+                except psutil.NoSuchProcess:
+                    pass  # Cancellation can terminate the suspended launcher.
+        except BaseException:
+            terminate_trees([process])
+            self.unregister_process(key, process)
+            raise
+        return process
+
+    def wait_for_descendants(
+        self,
+        process: subprocess.Popen[Any],
+        checkpoint: Callable[[], None],
+        *,
+        timeout: float | None = None,
+    ) -> bool:
+        """Wait for a Windows job to finish before consuming or removing its logs."""
+        deadline = None if timeout is None else time.monotonic() + timeout
+        while self.has_live_windows_job(process):
+            checkpoint()
+            if deadline is not None and time.monotonic() >= deadline:
+                return False
+            time.sleep(0.05)
+        return True
+
+    def has_live_windows_job(self, process: subprocess.Popen[Any]) -> bool:
+        if sys.platform == "win32" and (job := _owned_jobs.get(process)):
+            return job.has_processes()
+        return False
+
     def unregister_process(self, key: str, process: subprocess.Popen[Any]) -> None:
         if sys.platform == "win32" and (job := _owned_jobs.get(process)):
             if job.has_processes():
@@ -92,12 +168,11 @@ class ProcessRegistry:
     def _unregister_process(self, key: str, process: subprocess.Popen[Any]) -> None:
         with self._lock:
             processes = self.processes.get(key)
-            if not processes:
-                return
-            processes.discard(process)
-            self._scopes.pop(process, None)
-            if not processes:
-                del self.processes[key]
+            if processes:
+                processes.discard(process)
+                self._scopes.pop(process, None)
+                if not processes:
+                    del self.processes[key]
         if sys.platform == "win32" and (job := _owned_jobs.get(process)):
             job.close()
 
@@ -200,18 +275,27 @@ def _terminate_windows_trees(processes: list[subprocess.Popen[Any]]) -> None:
     for proc in processes:
         if job := _owned_jobs.get(proc):
             job.terminate()
-            owned.append(proc)
+            owned.append((proc, job))
         else:
             unowned.append(proc)
 
     _terminate_unowned_windows_trees(unowned)
     deadline = time.monotonic() + 2
-    for proc in owned:
+    for proc, job in owned:
         try:
             # Wait for the launcher itself, not any pipe relays in _RelayedPopen.
             subprocess.Popen.wait(proc, timeout=max(0.0, deadline - time.monotonic()))
+            while job.has_processes():
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    logging.warning("Timed out waiting for job %s to empty.", proc.pid)
+                    break
+                time.sleep(min(remaining, 0.01))
         except subprocess.TimeoutExpired:
             logging.warning("Timed out waiting for cancelled process %s.", proc.pid)
+        finally:
+            if not job.has_processes():
+                job.close()
 
 
 def _terminate_unowned_windows_trees(

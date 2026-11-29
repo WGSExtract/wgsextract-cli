@@ -83,6 +83,7 @@ class WindowsJob:
     def __init__(self, process_handle: int) -> None:
         if sys.platform == "win32":
             self._lock = threading.RLock()
+            self._terminating = False
             handle = _create(None, None)
             if not handle:
                 raise ctypes.WinError(ctypes.get_last_error())
@@ -138,13 +139,14 @@ class WindowsJob:
     def terminate(self) -> None:
         if sys.platform == "win32":
             with self._lock:
-                try:
-                    # Kill-on-close alone can give cancelled tools exit code 0.
-                    if self._close.alive and not _terminate(self._handle, 1):
-                        if self._close.alive:
-                            logging.warning(
-                                "Could not terminate the Windows job: %s",
-                                ctypes.WinError(ctypes.get_last_error()),
-                            )
-                finally:
+                # On success, the caller keeps the handle to wait for descendants.
+                if not self._close.alive or self._terminating:
+                    return
+                self._terminating = True
+                if not _terminate(self._handle, 1):
+                    if self._close.alive:
+                        logging.warning(
+                            "Could not terminate the Windows job: %s",
+                            ctypes.WinError(ctypes.get_last_error()),
+                        )
                     self._close()
