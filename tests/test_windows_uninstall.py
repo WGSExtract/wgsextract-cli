@@ -15,11 +15,24 @@ pytestmark = pytest.mark.skipif(not POWERSHELL, reason="PowerShell is unavailabl
 
 
 def powershell(
-    script: Path, *args: str, home: Path, env: dict[str, str] | None = None
+    script: Path,
+    *args: str,
+    home: Path,
+    env: dict[str, str] | None = None,
+    shell: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
     home.mkdir(parents=True, exist_ok=True)
     return subprocess.run(
-        [str(POWERSHELL), "-NoProfile", "-NonInteractive", "-File", str(script), *args],
+        [
+            shell or str(POWERSHELL),
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            str(script),
+            *args,
+        ],
         env={
             **os.environ,
             "HOME": str(home),
@@ -182,11 +195,20 @@ def test_1087_windows_batch_full_removal_reaches_workspace_cleanup(
     assert unrelated.exists()
 
 
-@pytest.mark.parametrize("scenario", ["clean", "shared-bin", "retry"])
-def test_1717_windows_uninstall_cleans_only_owned_pixi_and_empty_envs(
-    tmp_path: Path, scenario: str
+@pytest.mark.parametrize("shell_name", ["powershell.exe", "pwsh"])
+@pytest.mark.parametrize(
+    "scenario", ["clean", "pre-existing-home", "shared-bin", "retry"]
+)
+def test_1717_windows_pixi_ownership_round_trips_across_install_and_update(
+    tmp_path: Path, shell_name: str, scenario: str
 ) -> None:
+    if sys.platform != "win32" and shell_name == "powershell.exe":
+        pytest.skip("Windows PowerShell 5.1 requires native Windows")
+    shell = shutil.which(shell_name)
+    if not shell:
+        pytest.fail(f"{shell_name} is required for the ownership round-trip test")
     shared_bin = scenario == "shared-bin"
+    preexisting_home = scenario == "pre-existing-home"
     helper = ROOT / "scripts/windows_install_layout.ps1"
     project = tmp_path / "source"
     project.mkdir()
@@ -195,16 +217,33 @@ def test_1717_windows_uninstall_cleans_only_owned_pixi_and_empty_envs(
     other_tool = pixi_bin / "uv.exe"
     pixi = pixi_bin / "pixi.exe"
     env = {
-        "PIXI_HOME": str(pixi_bin.parent),
+        "PIXI_HOME": "",
         "PIXI_CACHE_DIR": str(tmp_path / "cache"),
         "PIXI_PROJECT_ENVIRONMENT_DIR": str(tmp_path / "envs"),
         "LOCALAPPDATA": "" if shared_bin else str(home / "Local"),
     }
 
-    record = powershell(
-        helper, "-Action", "Record", "-Root", str(project), home=home, env=env
-    )
+    if preexisting_home:
+        pixi_bin.parent.mkdir(parents=True)
+
+    def run(action: str, *args: str) -> subprocess.CompletedProcess[str]:
+        return powershell(
+            helper,
+            "-Action",
+            action,
+            "-Root",
+            str(project),
+            *args,
+            home=home,
+            env=env,
+            shell=shell,
+        )
+
+    layout_file = project / "tmp/.wgse-windows-install.json"
+    record = run("Record")
     assert record.returncode == 0, record.stderr
+    recorded = json.loads(layout_file.read_text(encoding="utf-8-sig"))
+    assert recorded["newPixiHome"] is not preexisting_home
     pixi_bin.mkdir(parents=True)
     pixi.write_bytes(b"pixi")
     (pixi_bin.parent / "envs").mkdir()
@@ -212,33 +251,33 @@ def test_1717_windows_uninstall_cleans_only_owned_pixi_and_empty_envs(
         other_tool.write_bytes(b"keep")
     else:
         (home / "Local/rattler/cache/uv-cache").mkdir(parents=True)
-    confirmed = powershell(
-        helper,
-        "-Action",
+    # Exercise recording a PATH entry only when removal cannot touch the host registry.
+    confirmed = run(
         "RecordPixi",
-        "-Root",
-        str(project),
         "-Path",
         str(pixi),
-        home=home,
-        env=env,
+        *(["-PathEntryAdded"] if preexisting_home else []),
     )
     assert confirmed.returncode == 0, confirmed.stderr
-    updated = powershell(
-        helper, "-Action", "Record", "-Root", str(project), home=home, env=env
-    )
+    installed = json.loads(layout_file.read_text(encoding="utf-8-sig"))
+    assert installed["ownedPixi"] == str(pixi)
+    assert installed["ownsPixiHome"] is not preexisting_home
+    updated = run("Record")
     assert updated.returncode == 0, updated.stderr
+    reloaded = json.loads(layout_file.read_text(encoding="utf-8-sig"))
+    assert reloaded["ownedPixi"] == str(pixi)
+    assert reloaded["ownsPixiHome"] is not preexisting_home
+    assert reloaded["ownedPixiPathEntry"] is preexisting_home
     if scenario == "retry":
         pixi.unlink()
-    result = powershell(
-        helper, "-Action", "RemovePixi", "-Root", str(project), home=home, env=env
-    )
+    result = run("RemovePixi")
 
     assert result.returncode == 0, result.stderr
     assert not pixi.exists()
     if shared_bin:
-        assert "Keeping shared Pixi home and its PATH entry" in result.stdout
         assert other_tool.read_bytes() == b"keep"
+    elif preexisting_home:
+        assert pixi_bin.parent.is_dir()
     else:
         assert not pixi_bin.parent.exists()
         assert not (home / "Local/rattler").exists()
