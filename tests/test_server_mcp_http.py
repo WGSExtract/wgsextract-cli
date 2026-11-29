@@ -301,6 +301,7 @@ def test_1766_ctrl_c_interrupts_mcp_http_lifespan_startup(work: Path) -> None:
 import asyncio
 import signal
 import sys
+from contextlib import asynccontextmanager
 from mcp.server.lowlevel import Server
 from wgsextract_cli.main import main
 
@@ -308,15 +309,14 @@ build = Server.streamable_http_app
 
 def build_slow(self, *args, **kwargs):
     app = build(self, *args, **kwargs)
-    async def slow_start(scope, receive, send):
-        if scope["type"] == "lifespan":
-            await receive()
-            print("lifespan startup entered", file=sys.stderr, flush=True)
-            signal.raise_signal(signal.SIGINT)
-            await asyncio.sleep(60)
-        else:
-            await app(scope, receive, send)
-    return slow_start
+    @asynccontextmanager
+    async def slow_start(_app):
+        print("lifespan startup entered", file=sys.stderr, flush=True)
+        signal.raise_signal(signal.SIGINT)
+        await asyncio.sleep(60)
+        yield
+    app.router.lifespan_context = slow_start
+    return app
 
 Server.streamable_http_app = build_slow
 main()
@@ -339,6 +339,7 @@ main()
     )
     assert proc.returncode == 0, proc.stderr
     assert "lifespan startup entered" in proc.stderr
+    assert "CancelledError" not in proc.stderr
     port = int(json.loads(proc.stdout)["url"].rsplit(":", 1)[1].split("/")[0])
     assert not _accepts("127.0.0.1", port)
     assert not (state_directory() / "server" / "mcp.json").exists()

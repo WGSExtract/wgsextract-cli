@@ -222,10 +222,14 @@ def qualified(path: str, model_type: str) -> bool:
 def _probe(path: str) -> tuple[tuple[int, ...], list[str]]:
     """The build's version and its --version lines."""
     from wgsextract_cli.api._runtime import checkpoint
-    from wgsextract_cli.core.process_registry import run_captured
+    from wgsextract_cli.core.process_registry import run_captured_pipes
 
     try:
-        probe = run_captured([path, "--version"], timeout=30, checkpoint=checkpoint)
+        probe = run_captured_pipes(
+            [path, "--version"],
+            timeout=30,
+            checkpoint=checkpoint,
+        )
     except (OSError, subprocess.SubprocessError) as e:
         raise WGSExtractError(f"{BINARY} ({path}) doesn't run: {e}") from e
     first = (probe.stdout or "").splitlines()[:1]

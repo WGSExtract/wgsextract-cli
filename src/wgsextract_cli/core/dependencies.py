@@ -211,11 +211,15 @@ def _java17_path(*, fresh: bool) -> str | None:
 
 def _is_java17(java_path: str) -> bool:
     from wgsextract_cli.api._runtime import checkpoint
-    from wgsextract_cli.core.process_registry import run_captured
+    from wgsextract_cli.core.process_registry import run_captured_pipes
 
     try:
         # A cancelled lookup must not cache Java 17 as absent.
-        res = run_captured([java_path, "-version"], timeout=10, checkpoint=checkpoint)
+        res = run_captured_pipes(
+            [java_path, "-version"],
+            timeout=10,
+            checkpoint=checkpoint,
+        )
     except (OSError, subprocess.SubprocessError):
         return False
     combined = f"{res.stdout}\n{res.stderr}"

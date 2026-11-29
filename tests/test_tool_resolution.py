@@ -11,15 +11,20 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from tests.fake_tools import FakePixi, python_tool
+
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../src")))
 
+from wgsextract_cli import api  # noqa: E402
 from wgsextract_cli.core import (  # noqa: E402
     config,
     dependencies,
+    execution_context,
     pixi_tools,
     runtime,
 )
 from wgsextract_cli.core.paths import expand_path  # noqa: E402
+from wgsextract_cli.core.process_registry import proc_registry  # noqa: E402
 from wgsextract_cli.core.tool_catalog import JAVA_JAR  # noqa: E402
 from wgsextract_cli.core.utils import (  # noqa: E402
     _normalize_subprocess_cmd,
@@ -132,6 +137,30 @@ def test_1713_java17_fallback_does_not_reuse_the_generic_java_path(
     assert dependencies.get_tool_path("java") == str(java[11])
     monkeypatch.setenv("PATH", str(java[17].parent))
     assert dependencies.get_tool_path("java17") == str(java[17])
+
+
+def test_1766_cancelled_java_probe_does_not_cache_java_as_missing(
+    fake_pixi: FakePixi,
+) -> None:
+    java = python_tool(
+        fake_pixi.host_bin,
+        "java",
+        "import sys\nprint('openjdk version \"17.0.10\"', file=sys.stderr)",
+    )
+    scope = object()
+    cancel = api.CancelToken()
+    unregister = cancel.on_cancel(lambda: proc_registry.cancel(scope))
+    try:
+        with execution_context.bound(cancel=cancel, process_scope=scope):
+            cancel.cancel()
+            with pytest.raises(api.Cancelled):
+                dependencies.get_tool_path("java17")
+    finally:
+        unregister()
+        proc_registry.accept_new(scope)
+
+    found = dependencies.get_tool_path("java17")
+    assert found is not None and Path(found) == java
 
 
 @pytest.mark.parametrize("windows", [True, False])
