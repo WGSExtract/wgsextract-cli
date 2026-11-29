@@ -27,6 +27,8 @@ def test_issue1724_reclaims_abandoned_publish_files_without_touching_live_runs(
     tmp_path: Path,
 ) -> None:
     output = tmp_path / "aligned.bam"
+    output.write_bytes(b"previous alignment")
+    Path(f"{output}.bai").write_bytes(b"previous index")
     parts = workspace_path(str(output))
     parts.mkdir()
     checkpoint = parts / "parts.json"
@@ -35,14 +37,24 @@ def test_issue1724_reclaims_abandoned_publish_files_without_touching_live_runs(
 import os
 import sys
 from pathlib import Path
+from unittest.mock import patch
+from wgsextract_cli.core.atomic_output import atomic_output
 from wgsextract_cli.core.staged_alignment import staged_output_directory
 
-with staged_output_directory(Path(sys.argv[1])) as work:
-    partial = work / "aligned.bam"
-    partial.write_bytes(b"partial output")
-    print(partial, flush=True)
-    sys.stdin.buffer.read(1)
-    os._exit(0)
+target = Path(sys.argv[1])
+replace = os.replace
+with staged_output_directory(target) as work:
+    def interrupt(source, destination):
+        if Path(destination) == target:
+            os._exit(0)
+        replace(source, destination)
+    with patch.object(os, "replace", interrupt):
+        with atomic_output(target, staging_directory=work, preserve_permissions=True) as staged:
+            partial = Path(staged)
+            partial.write_bytes(b"partial output")
+            Path(f"{staged}.bai").write_bytes(b"new index")
+            print(partial, flush=True)
+            sys.stdin.buffer.read(1)
 """
     with subprocess.Popen(
         [sys.executable, "-c", script, str(output)],
@@ -65,6 +77,7 @@ with staged_output_directory(Path(sys.argv[1])) as work:
             child.wait(timeout=10)
 
     assert partial.exists()
+    assert output.read_bytes() == b"previous alignment"
     with staged_output_directory(output) as work:
         assert not partial.exists()
         assert work != partial.parent

@@ -662,10 +662,13 @@ def test_issue872_owned_fastqs_retire_only_after_validated_alignment(tmp_path):
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX process-group cancellation")
-@needs_tools("samtools")
+@needs_tools("samtools", "samblaster")
 def test_issue872_cancelled_staged_worker_reaps_its_sort_child(tmp_path):
     samtools = get_tool_path("samtools")
     assert samtools is not None
+    output = str(tmp_path / "resumed.bam")
+    workspace = workspace_path(output)
+    workspace.mkdir(mode=0o700)
     worker = subprocess.Popen(
         [
             sys.executable,
@@ -673,7 +676,7 @@ def test_issue872_cancelled_staged_worker_reaps_its_sort_child(tmp_path):
             "wgsextract_cli.core.staged_alignment",
             "mark",
             "--workspace",
-            str(tmp_path),
+            str(workspace),
             "--samtools",
             samtools,
             "--memory",
@@ -704,6 +707,11 @@ def test_issue872_cancelled_staged_worker_reaps_its_sort_child(tmp_path):
                 break
             time.sleep(0.01)
         assert child_pid is not None
+        with pytest.raises(WGSExtractError, match="waiting for lock"):
+            run_staged_alignment(
+                [], output, output, memory="16M", fmt="BAM", ref="",
+                index_suffixes=(), expected_reads=1,
+            )  # fmt: skip
         os.killpg(worker.pid, signal.SIGTERM)
         worker.wait(timeout=10)
         assert not psutil.pid_exists(child_pid)

@@ -196,6 +196,14 @@ def staged_output_directory(output: Path) -> Iterator[Path]:
             directory.rmdir()
 
 
+def _worker_lock(workspace: Path) -> Path:
+    return workspace.with_name(workspace.name + "-worker")
+
+
+def _worker_ticket_path(workspace: Path) -> Path:
+    return workspace / "worker-ticket"
+
+
 def _contract(
     commands: Sequence[Sequence[object]], memory: str, chunks: int
 ) -> dict[str, Any]:
@@ -318,6 +326,9 @@ def run_staged_alignment(
         raise WGSExtractError(
             "Staged alignment requires installed samtools and samblaster"
         )
+    with exclusive_lock(_worker_lock(workspace), timeout=0):
+        ticket = uuid.uuid4().hex
+        _worker_ticket_path(workspace).write_text(ticket, encoding="ascii")
     worker = [
         sys.executable,
         "-m",
@@ -326,6 +337,8 @@ def run_staged_alignment(
         threads,
         "--compression-threads",
         compression_threads,
+        "--worker-ticket",
+        ticket,
     ]
     try:
         with _disk_guard(
@@ -697,6 +710,7 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("action", choices=("mark", "merge"))
     parser.add_argument("--workspace", type=Path, required=True)
+    parser.add_argument("--worker-ticket")
     parser.add_argument("--samtools", required=True)
     parser.add_argument("--memory", default="2G")
     parser.add_argument("--threads", default="1")
@@ -714,10 +728,18 @@ def main() -> None:
 
     signal.signal(signal.SIGTERM, interrupted)
     signal.signal(signal.SIGINT, interrupted)
-    if options.action == "mark":
-        _mark(options)
-    else:
-        _merge(options)
+    with exclusive_lock(_worker_lock(options.workspace), timeout=0):
+        if options.worker_ticket and (
+            not (ticket := _worker_ticket_path(options.workspace)).is_file()
+            or ticket.read_text(encoding="ascii") != options.worker_ticket
+        ):
+            raise WGSExtractError(
+                "Staged checkpoint ownership changed; the worker cannot resume."
+            )
+        if options.action == "mark":
+            _mark(options)
+        else:
+            _merge(options)
 
 
 if __name__ == "__main__":
