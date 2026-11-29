@@ -152,6 +152,12 @@ def test_1709_split_fakes_select_nested_suffix_tests(tmp_path: Path) -> None:
         },
     )
     assert select_tests([fake], repository=root) == consumers
+    for test in consumers:
+        assert {
+            "tests/test_ci_changes.py",
+            "tests/test_ci_landing.py",
+            "tests/test_ci_required.py",
+        } <= set(docs_test_targets([test], repository=root))
 
 
 def test_ready_fast_fallback_keeps_affected_nightly_tests_and_safety_tests(

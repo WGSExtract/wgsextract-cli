@@ -1,4 +1,4 @@
-"""Shared-data serialization contracts selected with their server-suite inputs."""
+"""Shared-data serialization for server and E2E fixture users."""
 
 import ast
 from pathlib import Path
@@ -13,7 +13,7 @@ from tests.test_ci_scheduling import (
 pytest_plugins = ["pytester"]
 
 
-def test_826_split_server_fixture_users_keep_shared_data_on_one_worker(
+def test_1709_server_and_e2e_fixtures_keep_shared_data_on_one_worker(
     pytester: pytest.Pytester,
 ) -> None:
     test = """
@@ -29,6 +29,8 @@ def test_worker(request):
         "tests/test_server_mcp.py",
         "tests/test_server_mcp_http.py",
         "tests/test_server_fastq.py",
+        "tests/test_e2e_fast_chrM.py",
+        "tests/test_e2e_full_genome.py",
     )
     sources = {}
     for path in module_paths:

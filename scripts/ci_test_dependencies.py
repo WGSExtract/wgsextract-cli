@@ -98,6 +98,7 @@ DOCS_TARGET_INPUTS = {
         "scripts/ci_*.py",
         "scripts/pr_checks_ready.py",
         ".github/**",
+        # fnmatchcase's * also matches /, including nested Python paths.
         "tests/*.py",
     ),
     "tests/test_github_actions_policy.py": (
