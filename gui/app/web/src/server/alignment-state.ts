@@ -41,7 +41,8 @@ export async function alignmentHeaderState(resolvedPath: string): Promise<{ sort
     }
     try {
         const header = await readAlignmentHeader(resolvedPath);
-        return { sorted: isCoordinateSortedHeader(header), unaligned: isUnalignedHeader(header) };
+        // Only a header read to its end shows that no @SQ line follows.
+        return { sorted: isCoordinateSortedHeader(header.text), unaligned: header.complete && isUnalignedHeader(header.text) };
     } catch {
         return { sorted: false, unaligned: false };
     }
@@ -74,17 +75,25 @@ export function isCoordinateSortedHeader(headerText: string): boolean {
     return false;
 }
 
-async function readAlignmentHeader(filePath: string): Promise<string> {
+/** A header's text, at most maxHeaderBytes of it, and whether that is all of it. */
+interface HeaderRead {
+    text: string;
+    complete: boolean;
+}
+
+const unread: HeaderRead = { text: "", complete: false };
+
+async function readAlignmentHeader(filePath: string): Promise<HeaderRead> {
     const handle = await open(filePath, "r");
     try {
         const info = await handle.stat();
         if (!info.isFile() || info.size < 4) {
-            return "";
+            return unread;
         }
         const prefix = Buffer.alloc(Math.min(4, info.size));
         const { bytesRead } = await handle.read(prefix, 0, prefix.length, 0);
         if (bytesRead < 4) {
-            return "";
+            return unread;
         }
         if (prefix[0] === 0x1f && prefix[1] === 0x8b) {
             return await readBamHeader(handle, info.size);
@@ -96,20 +105,23 @@ async function readAlignmentHeader(filePath: string): Promise<string> {
             const length = Math.min(info.size, maxHeaderBytes);
             const buffer = Buffer.alloc(length);
             const read = await handle.read(buffer, 0, length, 0);
-            return buffer.toString("utf8", 0, read.bytesRead);
+            const text = buffer.toString("utf8", 0, read.bytesRead);
+            // All of it: the whole file, or the records after it began.
+            return { text, complete: read.bytesRead === info.size || /\n[^@\r\n]/.test(text) };
         }
-        return "";
+        return unread;
     } finally {
         await handle.close();
     }
 }
 
-async function readBamHeader(handle: FileHandle, fileSize: number): Promise<string> {
+async function readBamHeader(handle: FileHandle, fileSize: number): Promise<HeaderRead> {
     const chunks: Buffer[] = [];
     let uncompressedBytes = 0;
     let offset = 0;
     let targetBytes = 8 + maxHeaderBytes;
     let parsedHeaderLength = false;
+    let headerLength = 0;
 
     while (offset < fileSize && uncompressedBytes < targetBytes && offset < maxReadBytes) {
         if (offset + 12 > fileSize) {
@@ -143,20 +155,23 @@ async function readBamHeader(handle: FileHandle, fileSize: number): Promise<stri
         if (!parsedHeaderLength && uncompressedBytes >= 8) {
             const head = Buffer.concat(chunks);
             if (head.toString("binary", 0, 4) !== bamMagic) {
-                return "";
+                return unread;
             }
-            const headerLength = head.readUInt32LE(4);
+            headerLength = head.readUInt32LE(4);
             targetBytes = 8 + Math.min(headerLength, maxHeaderBytes);
             parsedHeaderLength = true;
         }
     }
 
     if (!parsedHeaderLength) {
-        return "";
+        return unread;
     }
     const combined = Buffer.concat(chunks);
     const end = Math.min(targetBytes, combined.length);
-    return combined.toString("utf8", 8, end);
+    return {
+        text: combined.toString("utf8", 8, end),
+        complete: headerLength <= maxHeaderBytes && combined.length >= 8 + headerLength,
+    };
 }
 
 export function bgzfBlockSize(extra: Buffer): number | null {
@@ -173,18 +188,18 @@ export function bgzfBlockSize(extra: Buffer): number | null {
     return null;
 }
 
-async function readCramHeader(handle: FileHandle, fileSize: number): Promise<string> {
+async function readCramHeader(handle: FileHandle, fileSize: number): Promise<HeaderRead> {
     if (fileSize < 26) {
-        return "";
+        return unread;
     }
     const cursor = new BoundedFileCursor(handle, fileSize, maxReadBytes);
     const definition = await cursor.readBytes(26);
     if (definition.toString("ascii", 0, 4) !== cramMagic) {
-        return "";
+        return unread;
     }
     const major = definition[4]!;
     if (major < 2 || major > 3) {
-        return "";
+        return unread;
     }
 
     // Container 0 holds the SAM file header.
@@ -203,7 +218,7 @@ async function readCramHeader(handle: FileHandle, fileSize: number): Promise<str
     await cursor.readItf8(); // number of blocks
     const landmarkCount = await cursor.readItf8();
     if (landmarkCount < 0 || landmarkCount > 100_000) {
-        return "";
+        return unread;
     }
     for (let index = 0; index < landmarkCount; index++) {
         await cursor.readItf8();
@@ -216,13 +231,13 @@ async function readCramHeader(handle: FileHandle, fileSize: number): Promise<str
     const method = await cursor.readByte();
     const contentType = await cursor.readByte();
     if (contentType !== 0) {
-        return "";
+        return unread;
     }
     await cursor.readItf8(); // content id
     const compressedSize = await cursor.readItf8();
     const rawSize = await cursor.readItf8();
     if (compressedSize < 0 || compressedSize > maxReadBytes || rawSize < 0 || rawSize > maxUncompressedBytes) {
-        return "";
+        return unread;
     }
     const payload = await cursor.readBytes(compressedSize);
     const uncompressed = method === 0
@@ -231,14 +246,17 @@ async function readCramHeader(handle: FileHandle, fileSize: number): Promise<str
             ? gunzipSync(payload, { maxOutputLength: maxUncompressedBytes })
             : null;
     if (!uncompressed || uncompressed.length < 4) {
-        return "";
+        return unread;
     }
     const headerLength = uncompressed.readInt32LE(0);
     if (headerLength <= 0) {
-        return "";
+        return unread;
     }
     const end = Math.min(4 + headerLength, uncompressed.length, 4 + maxHeaderBytes);
-    return uncompressed.toString("utf8", 4, end);
+    return {
+        text: uncompressed.toString("utf8", 4, end),
+        complete: headerLength <= maxHeaderBytes && 4 + headerLength <= uncompressed.length,
+    };
 }
 
 class BoundedFileCursor {

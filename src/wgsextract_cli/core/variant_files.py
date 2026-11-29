@@ -699,8 +699,8 @@ def header_sort_order(header: str) -> str | None:
     return None
 
 
-# Reads checked by is_unaligned when the header alone can't tell: an aligned
-# file has far more mapped reads than this among its first records.
+# Records is_unaligned reads when the header alone can't tell. A file that
+# ends within them is decided by them; a longer one only by its index.
 UNALIGNED_SAMPLE_RECORDS = 1000
 
 
@@ -714,9 +714,12 @@ def is_unaligned(
     and POS 0, as GATK's pipelines start from. No file extension says so.
 
     A header without @SQ lines has no reference to align to. One that kept
-    them counts when it isn't coordinate-sorted and its first records are all
-    unmapped. A coordinate-sorted file is a regular BAM, even one holding only
-    unmapped reads (extract unmapped). An unreadable header says nothing.
+    them counts only when it isn't coordinate-sorted and no record is mapped:
+    all of them, when the file ends within ``UNALIGNED_SAMPLE_RECORDS``, else
+    by its index's counts. An aligned file can start with many unmapped
+    reads, so a longer unindexed one is taken as aligned. A coordinate-sorted
+    file is a regular BAM, even one holding only unmapped reads (extract
+    unmapped). An unreadable header says nothing.
     """
     if header is None:
         header = get_bam_header(bam_path, cram_opt)
@@ -729,7 +732,7 @@ def is_unaligned(
     if isinstance(cram_opt, (str, os.PathLike)):
         cram_opt = ["-T", fspath(cram_opt)]
     head = run_command(
-        ["samtools", "head", "-h", "0", "-n", str(UNALIGNED_SAMPLE_RECORDS)]
+        ["samtools", "head", "-h", "0", "-n", str(UNALIGNED_SAMPLE_RECORDS + 1)]
         + list(cram_opt or [])
         + [fspath(bam_path)],
         capture_output=True,
@@ -738,9 +741,28 @@ def is_unaligned(
     if head.returncode != 0:
         return False
     records = [line.split("\t", 4) for line in str(head.stdout).splitlines() if line]
-    return bool(records) and all(
+    if not records or not all(
         len(r) > 3 and r[2] == "*" and int(r[1]) & 4 for r in records
+    ):
+        return False
+    if len(records) <= UNALIGNED_SAMPLE_RECORDS:
+        return True  # the whole file was read
+    return _index_counts_no_mapped(bam_path)
+
+
+def _index_counts_no_mapped(bam_path: PathInput) -> bool:
+    """Whether the alignment's index counts no mapped record; False without one."""
+    from wgsextract_cli.core.alignment.samtools_commands import alignment_index
+
+    if alignment_index(bam_path) is None:
+        return False
+    stats = run_command(
+        ["samtools", "idxstats", fspath(bam_path)], capture_output=True, check=False
     )
+    if stats.returncode != 0:
+        return False
+    mapped = [line.split("\t")[2] for line in str(stats.stdout).splitlines() if line]
+    return all(count == "0" for count in mapped)
 
 
 def get_file_version(filepath: PathInput) -> str:

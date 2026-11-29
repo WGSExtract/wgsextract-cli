@@ -389,6 +389,9 @@ def _unaligned_info(
                 input_file, header, md5_sig, resolved_ref, ref_model, unaligned=True
             )
         )
+    # The cache migrations above fill these for aligned reads (a single-end
+    # insert size from the read length); unaligned reads have none.
+    data.update(avg_insert_size=None, std_insert_size=None, alignment_health={})
     if ignored_tables:
         logging.warning(
             f"{Path(input_file).name} is an unaligned BAM (uBAM), which has no "
@@ -656,6 +659,17 @@ def run_info(params: InfoLikeParams, *, as_csv: bool = False) -> None:
         logging.debug(
             f"Ignoring cache {json_cache}: it was made for reference "
             f"{data.get('ref_model_str')!r}, not {ref_model[0]!r}"
+        )
+        data = {}
+    # Likewise a cache made when the alignment classification said otherwise
+    # holds the other kind's metrics. One from before the classification is
+    # taken as aligned, unless this file is a uBAM. Checked before the older
+    # caches are migrated below, which would treat a uBAM's as aligned.
+    cached_unaligned = (data.get("file_stats") or {}).get("unaligned") is True
+    if data and cached_unaligned != unaligned:
+        logging.debug(
+            f"Ignoring cache {json_cache}: it was made for an "
+            f"{'unaligned' if cached_unaligned else 'aligned'} file"
         )
         data = {}
     # Long reads' length QC is part of the fast metrics since #338.

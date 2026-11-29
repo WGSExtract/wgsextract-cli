@@ -267,6 +267,53 @@ def test_unaligned_bam_has_no_coverage_to_calculate(genome, tmp_path):
         run_wgsextract("info", "calculate-coverage", "--input", str(ubam))
 
 
+def _unsorted_bam(path: Path, records: list[str]) -> Path:
+    sam = path.with_suffix(".sam")
+    header = "".join(f"@SQ\tSN:{c}\tLN:{n}\n" for c, n in LENGTHS.items())
+    text = "@HD\tVN:1.6\tSO:unsorted\n" + header + "\n".join(records) + "\n"
+    sam.write_text(text, newline="\n")
+    run_command(["samtools", "view", "-b", "-o", str(path), str(sam)])
+    return path
+
+
+@needs_htslib
+def test_aligned_bam_starting_with_many_unmapped_reads_is_not_a_ubam(genome, tmp_path):
+    # PR #1740 review: 1,000 unmapped first records don't make a uBAM when a
+    # mapped one follows.
+    unmapped = [
+        f"u{i}\t4\t*\t0\t0\t*\t*\t0\t0\t{'A' * 50}\t{QUAL}" for i in range(1001)
+    ]
+    mapped = _pairs("chr1", 1, genome["seqs"]["chr1"])
+    text = _info(_unsorted_bam(tmp_path / "late.bam", unmapped + mapped))
+    assert "Alignment" not in text
+    assert _field(text, "File Stats") == "Unsorted, Unindexed, 0.0 GBs"
+
+
+@needs_htslib
+def test_ubam_cache_never_reports_alignment_metrics(genome, tmp_path):
+    # PR #1740 review: a second run, and a cache from before uBAMs were told
+    # apart, must not bring back an insert size.
+    single = [r for r in run_command(
+        ["samtools", "view", str(_ubam(genome, tmp_path))], capture_output=True
+    ).stdout.splitlines() if int(r.split("\t")[1]) & 64]  # fmt: skip
+    ubam = _unsorted_bam(
+        tmp_path / "se.bam", [r.replace("\t77\t", "\t4\t") for r in single]
+    )
+    out = tmp_path / "o"
+    for _ in range(2):
+        result = api.info.info(api.InfoParams(input=ubam, outdir=out))
+        assert result.metrics["unaligned"] is True
+        assert result.metrics["avg_insert_size"] is None
+    cache = out / "manifests" / "se.bam.wgse_info.json"
+    stale = json.loads(cache.read_text())
+    del stale["file_stats"]["unaligned"]
+    stale.update(avg_insert_size=50.0, alignment_health={"duplicates_marked": False})
+    cache.write_text(json.dumps(stale))
+    result = api.info.info(api.InfoParams(input=ubam, outdir=out))
+    assert result.metrics["avg_insert_size"] is None
+    assert result.metrics["duplicates_marked"] is None
+
+
 def _cram_without_reference(genome, tmp_path: Path) -> Path:
     """A CRAM whose @SQ UR: points nowhere, so only --ref can decode it."""
     bam = _sample(genome, tmp_path / "m.bam", MALE)

@@ -419,9 +419,11 @@ Other commands' metrics:
 - `info` records the file state: `sorted` (by coordinate), `sort_order` (the
   header's `SO:` value, such as `coordinate`, `queryname` or `unsorted`),
   `indexed` and `unaligned`. An unaligned BAM (uBAM) has no `@SQ` lines, or
-  kept them but isn't coordinate-sorted and its first reads are all unmapped;
-  its card says so, and `bam sort`, `bam index`, `bam unsort`, `bam to-ubam`
-  and the coverage commands refuse it.
+  kept them but isn't coordinate-sorted and has no mapped record: all of its
+  records when it has at most 1,000, else by its index's counts (a longer
+  unindexed file is taken as aligned). Its card says so, and `bam sort`,
+  `bam index`, `bam unsort`, `bam to-ubam` and the coverage commands refuse
+  it.
 - `vcf pharmcat` records the source, callability thresholds, and counts of
   absent definitions filled or left missing in
   `details.pharmcat_reference_evidence`. The `pharmcat_reference_evidence`

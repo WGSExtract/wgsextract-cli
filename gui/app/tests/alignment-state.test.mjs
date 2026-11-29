@@ -273,6 +273,48 @@ test("an unaligned BAM (uBAM) is told by its header having no @SQ lines", async 
   }
 });
 
+/** A BAM whose header spans several BGZF blocks, as bgzip writes a long one. */
+function makeMultiBlockBam(headerText) {
+  const textBytes = Buffer.from(headerText, "utf8");
+  const payload = Buffer.alloc(8 + textBytes.length + 4);
+  payload.write("BAM\x01", 0, "binary");
+  payload.writeUInt32LE(textBytes.length, 4);
+  textBytes.copy(payload, 8);
+  const blocks = [];
+  for (let start = 0; start < payload.length; start += 60_000) {
+    const gzip = gzipSync(payload.subarray(start, start + 60_000));
+    const block = Buffer.alloc(gzip.length + 8);
+    gzip.copy(block, 0, 0, 10);
+    block[3] = (block[3] ?? 0) | 0x04;
+    block.writeUInt16LE(6, 10);
+    block[12] = 66;
+    block[13] = 67;
+    block.writeUInt16LE(2, 14);
+    block.writeUInt16LE(block.length - 1, 16);
+    gzip.copy(block, 18, 10);
+    blocks.push(block);
+  }
+  return Buffer.concat(blocks);
+}
+
+test("a header longer than is read never passes for a uBAM's (PR #1740 review)", async () => {
+  const comments = Array.from({ length: 6000 }, (_, i) => `@CO\tnote ${i} ${"x".repeat(40)}\n`).join("");
+  const dir = await mkdtemp(path.join(tmpdir(), "long-header-"));
+  try {
+    const aligned = path.join(dir, "aligned.bam");
+    const long = path.join(dir, "long_unaligned.bam");
+    // Over 256 KiB of @CO lines before the @SQ lines.
+    await writeFile(aligned, makeMultiBlockBam(`@HD\tVN:1.6\tSO:queryname\n${comments}@SQ\tSN:chr1\tLN:1000\n`));
+    await writeFile(long, makeMultiBlockBam(`@HD\tVN:1.6\tSO:queryname\n${comments}`));
+    const state = await fileStateValues({ fieldValues: { aligned, long } }, dir);
+    assert.equal(state["aligned.isUnaligned"], "false");
+    // Unseen lines could be @SQ lines: not known to be a uBAM, so not treated as one.
+    assert.equal(state["long.isUnaligned"], "false");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("To Unaligned BAM is hidden for an input that is one already", async () => {
   const { manifest } = await localizedBamCommands();
   const toUbam = manifest.pages
