@@ -25,6 +25,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+from wgsextract_cli.core.bgzf import bgzip_command
 from wgsextract_cli.core.builds import canonical_build
 from wgsextract_cli.core.errors import CodedError
 from wgsextract_cli.core.file_lock import build_lock
@@ -206,7 +207,9 @@ def _write_table(
     written = 0
     with (
         open(dest, "wb") as out,
-        popen(["bgzip", "-c"], stdin=subprocess.PIPE, stdout=out, text=True) as bgzip,
+        popen(
+            bgzip_command("-c"), stdin=subprocess.PIPE, stdout=out, text=True
+        ) as bgzip,
     ):
         assert bgzip.stdin is not None
         for chrom, pos, alleles, af in rows:
