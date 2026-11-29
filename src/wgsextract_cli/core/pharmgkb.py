@@ -30,6 +30,7 @@ from collections.abc import Iterable, Iterator, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 
+from wgsextract_cli.core.bgzf import bgzip_command
 from wgsextract_cli.core.download_progress import CancelEvent, ProgressCallback
 from wgsextract_cli.core.ref_library.layout import download_dirs, downloads_dir
 from wgsextract_cli.core.utils import run_command
@@ -207,7 +208,7 @@ def write_table(
         out.writelines(line + "\n" for line in header)
         out.write("#CHROM\tPOS\tREF\tALT\tPHARMGKB\n")
         out.writelines("\t".join(map(str, row)) + "\n" for row in rows)
-    run_command(["bgzip", "-f", plain], capture_output=True)
+    run_command(bgzip_command("-f", plain), capture_output=True)
     run_command(["tabix", "-f", "-s", "1", "-b", "2", "-e", "2", dest],
                 capture_output=True)  # fmt: skip
 

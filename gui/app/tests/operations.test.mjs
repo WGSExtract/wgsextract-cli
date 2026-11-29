@@ -15,7 +15,11 @@ globalThis.document = {
 };
 
 const { createInitialState, state } = await import("../dist/web/src/client/state.js");
-const { configSettingChanged, ensureDataSource, openBundleWorkspace, retryDataSource, runAction, runSetup } = await import("../dist/web/src/client/operations.js");
+const { configSettingChanged, ensureDataSource, fieldValueChanged, openBundleWorkspace, retryDataSource, runAction, runSetup } = await import("../dist/web/src/client/operations.js");
+const { beginActionPrecheckRender, endActionPrecheckRender, ensureActionPrecheck } = await import("../dist/web/src/client/operations-data.js");
+const { blockSetupDuringContextChange } = await import("../dist/web/src/client/operations-setup.js");
+const { ensureSetupPreflight } = await import("../dist/web/src/client/operations-setup-preflight.js");
+const { renderIconTitle, renderInlineError } = await import("../dist/web/src/client/model.js");
 const { renderActions, renderConfigSetting, renderDropdownControl, renderPage, renderTextControl } = await import("../dist/web/src/client/view.js");
 const { bindWorkspaceLocationEvents } = await import("../dist/web/src/client/workspace-location.js");
 
@@ -105,6 +109,85 @@ function setupStreamResponse() {
     },
   };
 }
+
+test("#1715 renders readable fallback icons and styles the default play button", () => {
+  resetState();
+  assert.match(renderInlineError("Could not load"), />⚠</);
+  assert.match(renderIconTitle("Example"), />•</);
+  const html = renderActions([{ id: "run", title: "Run" }], {}, { pageID: "page" });
+  assert.match(html, /class="emoji-icon play-icon">▶</);
+});
+
+test("#1715 a field edit discards old prechecks even if their response arrives later", async (t) => {
+  resetState();
+  const requests = [];
+  t.mock.method(globalThis, "fetch", (path, options) => {
+    if (path === "/api/state/save") return Promise.resolve(Response.json({}));
+    assert.equal(path, "/api/precheck");
+    const { promise, resolve } = Promise.withResolvers();
+    requests.push({ signal: options.signal, resolve });
+    return promise;
+  });
+  const reference = { pageID: "main", actionID: "run" };
+  ensureActionPrecheck("before", reference, { fieldValues: { input: "old.bam" } });
+  await fieldValueChanged("new.bam", { id: "input" });
+  assert.equal(requests[0].signal.aborted, true);
+  requests[0].resolve(Response.json({ severity: "warning", message: "Old disk warning" }));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(ensureActionPrecheck("before", reference, {}), null);
+  requests[1].resolve(Response.json({ severity: "info", message: "Current result" }));
+  await waitUntil(() => ensureActionPrecheck("before", reference, {})?.message === "Current result");
+  beginActionPrecheckRender();
+  endActionPrecheckRender();
+  assert.equal(ensureActionPrecheck("before", reference, {}), null, "A result from a page no longer displayed isn't retained");
+  requests[2].resolve(Response.json({}));
+});
+
+test("#1715 setup replaces an in-flight datasource load instead of leaving it stuck", async (t) => {
+  resetState();
+  const old = Promise.withResolvers();
+  const stream = setupStreamResponse();
+  let loads = 0;
+  t.mock.method(globalThis, "fetch", (path) => {
+    if (path === "/api/network-settings") return setupNetworkSettings();
+    if (path === "/api/state/save") return Promise.resolve(Response.json({}));
+    if (path === "/api/setup/stream") return Promise.resolve(stream.response);
+    assert.equal(path, "/api/datasource");
+    return ++loads === 1 ? old.promise : Promise.resolve(Response.json({ options: [{ id: "new" }] }));
+  });
+  const key = "control:test";
+  ensureDataSource(key, {}, {});
+  const setup = runSetup();
+  await waitUntil(() => state.setupRun?.status === "running");
+  stream.write({ type: "complete", result: { status: "success", results: [] } });
+  stream.close();
+  await setup;
+  ensureDataSource(key, {}, {});
+  old.resolve(Response.json({ options: [{ id: "old" }] }));
+  await waitUntil(() => state.fieldValues.test === "new");
+  assert.equal(loads, 2);
+});
+
+test("#1715 a setup preflight from the previous bundle cannot replace a current result", async (t) => {
+  resetState();
+  state.manifest.setup.initialInstallSizeGB = 6;
+  const replies = [];
+  t.mock.method(globalThis, "fetch", (path) => {
+    assert.equal(path, "/api/precheck");
+    const reply = Promise.withResolvers();
+    replies.push(reply);
+    return reply.promise;
+  });
+  ensureSetupPreflight();
+  const unblock = blockSetupDuringContextChange();
+  unblock();
+  ensureSetupPreflight();
+  replies[1].resolve(Response.json({ severity: "info", message: "Disk space available" }));
+  await waitUntil(() => ensureSetupPreflight()?.severity === "info");
+  replies[0].resolve(Response.json({ severity: "warning", message: "Not enough space in the previous bundle" }));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(ensureSetupPreflight()?.severity, "info");
+});
 
 test("streams setup output into a selectable setup terminal tab", async () => {
   resetState();

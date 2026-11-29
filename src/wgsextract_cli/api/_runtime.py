@@ -415,7 +415,10 @@ def _run(
             with (
                 atomic_output_mode(bool(settings.get("atomic_outputs", False))),
                 run_temporary_directory(None, fallback=getattr(params, "outdir", None)),
-                execution_context.bound(allow_downloads=_allows_downloads(params)),
+                execution_context.bound(
+                    allow_downloads=_allows_downloads(params),
+                    compression_threads=getattr(params, "threads", None),
+                ),
             ):
                 impl(params)
             checkpoint()

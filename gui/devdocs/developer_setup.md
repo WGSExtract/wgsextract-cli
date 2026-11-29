@@ -188,6 +188,17 @@ powershell -ExecutionPolicy Bypass -File scripts\dev-checkout-cli.ps1
 It uses your normal users workspace and settings. The repository's
 `.claude/launch.json` starts either script in the Claude desktop app's browser
 pane (`wgsextract-gui-dev` on Windows, `wgsextract-gui-dev-posix` elsewhere).
+
+After building the Web UI, run the desktop interaction checks from `gui/`:
+
+```sh
+node app/scripts/verify-desktop-interactions.mjs --out out/desktop-interactions
+```
+
+The script uses Playwright Chromium, or a local browser specified with
+`--chromium PATH`. It runs against an isolated local workspace and saves
+screenshots of the resized output pane, update retry, and setup confirmation.
+
 For a fork, push to your fork and open a PR against `WGSExtract/wgsextract-cli`.
 The repository's pre-commit hooks (installed by the root's developer setup,
 `docs/developer_setup.md`) scan staged changes for secrets and run `make lint`

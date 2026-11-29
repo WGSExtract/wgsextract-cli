@@ -369,9 +369,15 @@ def _run_command(
 def _run_handler(args: argparse.Namespace) -> None:
     from wgsextract_cli.core.atomic_output import atomic_output_mode
 
-    with keep_awake(
-        bool(getattr(args, "keep_awake", False))
-        and getattr(args, "command", None) not in READ_ONLY_COMMANDS
+    with (
+        # The parser already applied config. Don't let --threads auto re-read it.
+        execution_context.bound(
+            compression_threads=getattr(args, "threads", None) or "auto"
+        ),
+        keep_awake(
+            bool(getattr(args, "keep_awake", False))
+            and getattr(args, "command", None) not in READ_ONLY_COMMANDS
+        ),
     ):
         from wgsextract_cli.core.temp_directory import run_temporary_directory
 

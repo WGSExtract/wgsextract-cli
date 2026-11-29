@@ -99,8 +99,14 @@ const requestContext: RequestHandlerContext = {
     webRoot,
     loadBundle: (requestedSource) => exclusively(async () => {
         const nextRuntime = await loadBundleRuntime(requestedSource, false);
-        await terminateAllProcesses();
-        useBundleRuntime(nextRuntime);
+        requestContext.setupContextChanging = true;
+        try {
+            await terminateAllProcesses();
+            useBundleRuntime(nextRuntime);
+            requestContext.setupRevision = (requestContext.setupRevision ?? 0) + 1;
+        } finally {
+            requestContext.setupContextChanging = false;
+        }
         return {
             bundleRootPath: nextRuntime.bundleRoot,
             sourceRootPath: nextRuntime.sourceBundleRoot,
@@ -135,6 +141,7 @@ const requestContext: RequestHandlerContext = {
 
 function useBundleRuntime(nextRuntime: Awaited<ReturnType<typeof loadBundleRuntime>>) {
     bundleRuntime = nextRuntime;
+    // Workspace moves already have their own revision; a failed move can rebuild the same runtime.
     Object.assign(requestContext, nextRuntime);
 }
 

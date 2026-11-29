@@ -11,7 +11,7 @@ from wgsextract_cli.api._params import param_fields
 from wgsextract_cli.api.vcf import _VcfFileParams
 from wgsextract_cli.commands._messages.vcf import LOG_MESSAGES
 from wgsextract_cli.core import resource_releases
-from wgsextract_cli.core.bgzf import is_bgzf
+from wgsextract_cli.core.bgzf import bgzip_command, is_bgzf
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
 from wgsextract_cli.core.file_lock import build_lock
@@ -140,12 +140,11 @@ def _prepare_plain_annotation(source: Path, prepared: Path, label: str) -> None:
     except FileNotFoundError:
         pass
 
-    bgzip = get_tool_path("bgzip")
     logging.info("Compressing %s annotation resource: %s", label, source)
     with tempfile.TemporaryDirectory(dir=prepared.parent, prefix=".prepare-") as work:
         staged = Path(work, "table.gz")
         with staged.open("wb") as stream:
-            run_command([bgzip, "-c", source], stdout=stream)
+            run_command(bgzip_command("-c", str(source)), stdout=stream)
         if file_generation(source) != generation:
             raise WGSExtractError(
                 f"Annotation resource changed while compressing {source}; retry."
