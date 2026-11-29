@@ -115,6 +115,11 @@ Most changes don't need a desktop build at all. Changes to TypeScript, bundles, 
 localized strings are checked with `make lint`, `make test`, and `make dev`; build the
 desktop app only after changing the Tauri shell or packaging.
 
+Run `make tauri-check` for Tauri unit tests and strict Clippy without packaging
+the app. It needs the native prerequisites below and the Clippy component
+(`rustup component add clippy`). `make ci` (or `just gui-ci` from the root) runs
+all checks; for browser-only work use `make lint` and `make test` instead.
+
 ## Manual prerequisites
 
 Setup never runs sudo, elevates, or installs system packages.
@@ -188,6 +193,17 @@ powershell -ExecutionPolicy Bypass -File scripts\dev-checkout-cli.ps1
 It uses your normal users workspace and settings. The repository's
 `.claude/launch.json` starts either script in the Claude desktop app's browser
 pane (`wgsextract-gui-dev` on Windows, `wgsextract-gui-dev-posix` elsewhere).
+
+After building the Web UI, run the desktop interaction checks from `gui/`:
+
+```sh
+node app/scripts/verify-desktop-interactions.mjs --out out/desktop-interactions
+```
+
+The script uses Playwright Chromium, or a local browser specified with
+`--chromium PATH`. It runs against an isolated local workspace and saves
+screenshots of the resized output pane, update retry, and setup confirmation.
+
 For a fork, push to your fork and open a PR against `WGSExtract/wgsextract-cli`.
 The repository's pre-commit hooks (installed by the root's developer setup,
 `docs/developer_setup.md`) scan staged changes for secrets and run `make lint`

@@ -128,6 +128,7 @@ async function withTestServer(t, overrides = {}, { fresh = false, onRequestSettl
 }
 
 function apiFetch(baseURL, route, { body, headers = {}, method } = {}) {
+  if (route === "/api/setup/stream" && body && typeof body === "object") body = { setupRevision: 0, ...body };
   return fetch(`${baseURL}${route}`, {
     method: method ?? (body === undefined ? "GET" : "POST"),
     headers: {
@@ -613,6 +614,29 @@ test("POST /api/setup/stream emits setup completion", async (t) => {
   assert.equal(events.at(-1).result.status, "ok");
   assert.equal(calls.runProcess.length, 1);
 });
+
+for (const timing of ["during", "after"]) {
+  test(`#1715 submitted Setup consent cannot run ${timing} bundle replacement`, async (t) => {
+    const { baseURL, calls, context } = await withTestServer(t);
+    const { setupRevision } = await (await apiFetch(baseURL, "/api/manifest")).json();
+    const checking = Promise.withResolvers();
+    const changed = Promise.withResolvers();
+    t.mock.method(systemNetworkCost, "detect", async () => {
+      checking.resolve();
+      await changed.promise;
+      return "constrained";
+    });
+    const pending = apiFetch(baseURL, "/api/setup/stream", { body: { setupRevision, allowLargeDownload: true } });
+    await checking.promise;
+    if (timing === "during") context.setupContextChanging = true;
+    else context.setupRevision = setupRevision + 1;
+    changed.resolve();
+    const result = await pending;
+    assert.equal(result.status, 409);
+    assert.equal((await result.json()).error, "setupBundleChanged");
+    assert.equal(calls.runProcess.length, 0);
+  });
+}
 
 test("PR #531 review: nothing starts or writes while the workspace moves, so no change is lost with the old copy", async (t) => {
   let finishMove;

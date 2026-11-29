@@ -417,11 +417,9 @@ writer. CI needs `statuses: read` and the collaborator-permission API's
 **Metadata: read** (implicit in `GITHUB_TOKEN`); local `gh` needs commit-status
 write and PR-comment write access. No privileged token is given to PR code.
 
-Generic classification rejects uncertain imports/fixtures, subprocess/tool use,
-platform branches, concrete pathlib operations, permissions, signals, symlinks
-and line-ending behavior. Currently no existing module is proven generic under
-these deliberately strict rules; modules remain platform-sensitive until proven.
-Uncertified generic tests run once on Ubuntu; nightly retains full coverage.
+Regular pytest selections run in their routed OS lanes. The generic
+certification is separate: it covers lint, types and applicable policy checks,
+not a partition of the regular suite.
 When `local-ci/generic` and every routed platform status pass on the exact
 head, the PR area workflow skips its hosted test suites. Ubuntu tests require
 both `local-ci/linux-x64` and `local-ci/generic`; each other OS can still use
@@ -725,7 +723,7 @@ passed. A test file's hash covers:
   helpers, unknown paths);
 - how tests run: `os_tests.yml`, the four OS callers, `setup-pixi`, the
   runner, tier and cache scripts;
-- the test file's identity, the job (OS, tier, shard, OS-independent skip), Python version, platform
+- the test file's identity, the job (OS, tier, shard), Python version, platform
   and runner image (`ImageOS`, `ImageVersion`). Coverage flags are excluded.
 
 Equal hashes therefore mean the two trees differ only in files the selector
@@ -884,11 +882,8 @@ cache. The smoke job has a 10-minute budget; full suites run nightly and
 before release.
 
 Nightly regular pytest runs are uncached. ARM64 runs its selection in one job.
-Only the statically proven generic set is Ubuntu-x64-only in CI. Genotyping
-modules whose import closure includes command/tool behavior remain cross-platform.
-Ordinary local pytest still collects everything. `--ci-tier` and
-`--ci-skip-independent` narrow collection; `--ci-shard INDEX/COUNT` is the
-local stable-hash fallback.
+Ordinary local pytest collects everything. `--ci-tier` narrows collection;
+`--ci-shard INDEX/COUNT` is the local stable-hash fallback.
 
 Ready PRs can fan out regular Ubuntu x64, Windows and macOS pytest without
 adding a planning runner: the existing `changes` job reads the last usable

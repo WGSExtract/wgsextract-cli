@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <map>
 #include <mutex>
@@ -80,16 +81,22 @@ __global__ void pairhmm(const Row* reads, const unsigned char* haplotypes,
 template<class T> struct Buffer {
     T* pointer = nullptr;
     size_t capacity = 0;
-    ~Buffer() { if (pointer) cudaFree(pointer); }
-    bool resize(size_t count) {
-        if (count <= capacity) return true;
-        if (pointer) cudaFree(pointer);
+    // The CUDA context reclaims these at process exit. Do not call CUDA from
+    // a DSO destructor, after the runtime may have started shutting down.
+    size_t growth_bytes(size_t count) const {
+        return count > capacity ? (count - capacity) * sizeof(T) : 0;
+    }
+    cudaError_t resize(size_t count) {
+        if (count <= capacity) return cudaSuccess;
+        if (pointer) {
+            const auto status = cudaFree(pointer);
+            if (status != cudaSuccess) return status;
+        }
         pointer = nullptr;
         capacity = 0;
-        if (cudaMalloc(reinterpret_cast<void**>(&pointer), count * sizeof(T)) != cudaSuccess)
-            return false;
-        capacity = count;
-        return true;
+        const auto status = cudaMalloc(reinterpret_cast<void**>(&pointer), count * sizeof(T));
+        if (status == cudaSuccess) capacity = count;
+        return status;
     }
 };
 
@@ -102,9 +109,9 @@ class Device {
     bool disabled_ = false;
     unsigned long long gpu_pairs_ = 0;
 
-    bool fail(const char* reason) {
+    bool fail(const char* reason, bool permanent = true) {
         std::fprintf(stderr, "WGSE CUDA PairHMM: %s; using GKL CPU fallback.\n", reason);
-        disabled_ = true;
+        disabled_ = permanent;
         (void)cudaGetLastError();
         return false;
     }
@@ -139,13 +146,16 @@ public:
         if (cudaSetDevice(ordinal_) != cudaSuccess ||
             cudaMemGetInfo(&free, &total) != cudaSuccess)
             return fail("CUDA device unavailable");
-        const size_t bytes = rows.size() * sizeof(Row) + haps.size() +
-                             batch_size * (sizeof(Job) + sizeof(float));
-        if (free < bytes + reserve_bytes)
-            return fail("insufficient free GPU memory (includes a 256 MiB reserve)");
-        if (!rows_.resize(rows.size()) || !haplotypes_.resize(haps.size()) ||
-            !jobs_.resize(batch_size) || !results_.resize(batch_size))
-            return fail("CUDA allocation failed");
+        const size_t growth = rows_.growth_bytes(rows.size()) + haplotypes_.growth_bytes(haps.size())
+                            + jobs_.growth_bytes(batch_size) + results_.growth_bytes(batch_size);
+        if (growth && free < growth + reserve_bytes)
+            return fail("insufficient free GPU memory (includes a 256 MiB reserve)", false);
+        auto status = rows_.resize(rows.size());
+        if (status == cudaSuccess) status = haplotypes_.resize(haps.size());
+        if (status == cudaSuccess) status = jobs_.resize(batch_size);
+        if (status == cudaSuccess) status = results_.resize(batch_size);
+        if (status != cudaSuccess)
+            return fail("CUDA allocation failed", status != cudaErrorMemoryAllocation);
         if (cudaMemcpy(rows_.pointer, rows.data(), rows.size() * sizeof(Row),
                        cudaMemcpyHostToDevice) != cudaSuccess ||
             cudaMemcpy(haplotypes_.pointer, haps.data(), haps.size(),
@@ -183,14 +193,17 @@ bool wgse_cuda_pairhmm(const std::vector<testcase>& cases, std::vector<float>& r
     std::vector<Row> rows;
     std::vector<unsigned char> haps;
     std::vector<Job> jobs;
-    using ReadKey = std::tuple<const char*, const char*, const char*, const char*, const char*>;
+    using Address = std::uintptr_t;
+    using ReadKey = std::tuple<Address, Address, Address, Address, Address, int>;
+    using HapKey = std::pair<Address, int>;
     std::map<ReadKey, int> read_offsets;
-    std::map<const char*, int> hap_offsets;
+    std::map<HapKey, int> hap_offsets;
     int stride = 0;
     for (const testcase& tc : cases) {
         if (tc.rslen <= 0 || tc.rslen > max_read_length ||
             tc.haplen <= 0 || tc.haplen > 65536) return false;
-        const ReadKey key{tc.rs, tc.q, tc.i, tc.d, tc.c};
+        const ReadKey key{Address(tc.rs), Address(tc.q), Address(tc.i), Address(tc.d),
+                          Address(tc.c), tc.rslen};
         auto read = read_offsets.find(key);
         if (read == read_offsets.end()) {
             const int offset = int(rows.size());
@@ -203,12 +216,13 @@ bool wgse_cuda_pairhmm(const std::vector<testcase>& cases, std::vector<float>& r
             }
             read = read_offsets.emplace(key, offset).first;
         }
-        auto hap = hap_offsets.find(tc.hap);
+        const HapKey hap_key{Address(tc.hap), tc.haplen};
+        auto hap = hap_offsets.find(hap_key);
         if (hap == hap_offsets.end()) {
             const int offset = int(haps.size());
             for (int h = 0; h < tc.haplen; ++h)
                 haps.push_back(ConvertChar::get(tc.hap[h]));
-            hap = hap_offsets.emplace(tc.hap, offset).first;
+            hap = hap_offsets.emplace(hap_key, offset).first;
         }
         jobs.push_back({read->second, hap->second, tc.rslen, tc.haplen});
         stride = std::max(stride, tc.rslen + 1);

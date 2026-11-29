@@ -10,7 +10,6 @@ from typing import Any
 
 import pytest
 
-from scripts.ci_test_tiers import module_shard, shared_fake_data
 from tests.fake_tools import FakePixi
 from tests.home_isolation import isolate_home, state_directory_setting
 from tests.macos_openmp import sweep_unwritten_openmp_registrations
@@ -44,6 +43,8 @@ def pytest_xdist_make_scheduler(config: pytest.Config, log: Any) -> Any:
         return None
     from xdist.scheduler import LoadScopeScheduling
 
+    from scripts.ci_test_tiers import shared_fake_data
+
     class ModuleGroupScheduling(LoadScopeScheduling):  # type: ignore[misc]
         def _split_scope(self, nodeid: str) -> str:
             path = nodeid.split("::", 1)[0]
@@ -61,11 +62,6 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         choices=("all", "core", "integration"),
         default="all",
         help="Partition CI suites without changing the default local collection.",
-    )
-    group.addoption(
-        "--ci-skip-independent",
-        action="store_true",
-        help="Leave reviewed OS-independent tests to Ubuntu x64 CI.",
     )
     group.addoption(
         "--ci-shard",
@@ -129,19 +125,16 @@ def pytest_addoption(parser: pytest.Parser) -> None:
 def pytest_collection_modifyitems(
     config: pytest.Config, items: list[pytest.Item]
 ) -> None:
-    from scripts.ci_test_tiers import SINGLE_OS_MODULES, test_tier
-
     tier = config.getoption("--ci-tier")
-    skip_independent = config.getoption("--ci-skip-independent")
     shard = config.getoption("--ci-shard")
-    if tier == "all" and not skip_independent and shard is None:
+    if tier == "all" and shard is None:
         return
+    from scripts.ci_test_tiers import module_shard, shared_fake_data, test_tier
+
     selected: list[pytest.Item] = []
     deselected: list[pytest.Item] = []
     for item in items:
-        keep = (tier == "all" or test_tier(str(item.path)) == tier) and not (
-            skip_independent and item.path.name in SINGLE_OS_MODULES
-        )
+        keep = tier == "all" or test_tier(str(item.path)) == tier
         if shard is not None and keep:
             index, count = shard
             group = "shared-smoke" if shared_fake_data(item.path) else str(item.path)

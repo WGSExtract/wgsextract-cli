@@ -22,9 +22,10 @@ Usage: powershell -ExecutionPolicy Bypass -File .\make.ps1 <target> [NAME=value 
   mockups            Serve the UI redesign mockups (mockups/README.md).
   build              Compile the Web UI.
   build-tauri        Build the Tauri desktop app.
-  lint               Typecheck, validate bundles/locales, check duplication.
+  lint               Typecheck, validate bundles/locales, lint Python, check duplication.
   test               Run TypeScript and Python tests.
-  ci                 Run lint and tests.
+  tauri-check        Run Tauri unit tests and Clippy.
+  ci                 Run lint, tests and Tauri checks.
   package            Build the Tauri NSIS installer.
   clean              Remove build outputs.
 "@
@@ -56,6 +57,7 @@ $targets = @{
     "build-tauri" = @("build", "tauri")
     "lint" = @("lint")
     "test" = @("test")
+    "tauri-check" = @("tauri-check")
     "ci" = @("ci")
     "package" = @("package", "tauri")
     "clean" = @("clean")

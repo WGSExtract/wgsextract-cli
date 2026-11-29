@@ -72,11 +72,11 @@ repos:
         files: ^(site_src/.*\.(md|toml)|scripts/(build_site|validate_site_sources)\.py)$
       - id: mypy
         name: mypy (via pixi)
-        entry: pixi run mypy
+        entry: pixi run typecheck
         language: system
         types: [python]
         pass_filenames: false
-        files: ^src/wgsextract_cli/.*\.py$
+        files: ^(src/wgsextract_cli|scripts)/.*\.py$
       # The desktop app's own checks (typecheck, bundles, locales, duplication);
       # they need its dependencies: `just gui-setup`. Run with the app's uv
       # Python, like `just gui-lint`, so no system `python` is needed.

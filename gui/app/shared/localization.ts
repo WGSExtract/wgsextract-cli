@@ -198,6 +198,7 @@ export function localizationLabels(table: StringMap = {}) {
         terminalCopyTextLabel: table["app.terminal.copyText.label"] ?? "Copy terminal text",
         terminalCopiedTextLabel: table["app.terminal.copiedText.label"] ?? "Copied!",
         setupTitle: table["app.setup.status.title"] ?? "Setup",
+        setupBundleChanged: table["app.setup.bundleChanged"] ?? "The active bundle changed. Open Setup again.",
         setupRunButtonTitle: table["app.setup.runButton.title"] ?? "Run Setup",
         setupRerunButtonTitle: table["app.setup.rerunButton.title"] ?? "Rerun Setup",
         setupPromptBodyFormat: table["app.setup.prompt.bodyFormat"] ??
@@ -242,6 +243,8 @@ export function localizationLabels(table: StringMap = {}) {
         loadingTitle: table["app.loading.title"] ?? "Loading...",
         refreshingTitle: table["app.refreshing.title"] ?? "Refreshing...",
         retryButtonTitle: table["app.retryButton.title"] ?? "Retry",
+        updateDownloadFailedTitle: table["app.update.downloadFailed.title"] ?? "Update download failed",
+        updateRetryCheckTitle: table["app.update.retryCheck.title"] ?? "Retry check",
         sectionExpandLabel: table["app.section.expand.label"] ?? "Expand Section",
         sectionCollapseLabel: table["app.section.collapse.label"] ?? "Collapse Section",
         loadWebUITitle: table["app.error.loadWebUI.title"] ?? "Could not load Web UI",

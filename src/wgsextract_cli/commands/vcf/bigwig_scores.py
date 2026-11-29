@@ -7,6 +7,7 @@ from math import isnan
 from pathlib import Path
 from typing import Any
 
+from wgsextract_cli.core.bgzf import bgzip_command
 from wgsextract_cli.core.bigwig_resources import _pybigwig, open_bigwig
 from wgsextract_cli.core.output_checks import vcf_record_count
 from wgsextract_cli.core.temp_directory import scratch_parent
@@ -140,7 +141,7 @@ def annotate_from_bigwig(
             scores = str(Path(work, "scores.tsv.gz"))
             with open(scores, "wb") as out:
                 bgzip = popen(
-                    ["bgzip", "-c"],
+                    bgzip_command("-c", threads=threads),
                     stdin=subprocess.PIPE,
                     stdout=out,
                     text=True,

@@ -164,36 +164,46 @@ ssize_t pwrite(int fd, const void *buf, size_t count, off_t offset)
 
 ssize_t getline(char **lineptr, size_t *n, FILE *stream)
 {
-	size_t len = 0;
+	const size_t max_size = (size_t)PTRDIFF_MAX + 1;
+	size_t len = 0, capacity;
 	int c;
 	if (!lineptr || !n || !stream) {
 		errno = EINVAL;
 		return -1;
 	}
 	if (!*lineptr || *n == 0) {
+		char *grown = (char *)realloc(*lineptr, 256);
+		if (!grown) return -1;
+		*lineptr = grown;
 		*n = 256;
-		if (!(*lineptr = (char *)malloc(*n))) return -1;
 	}
+	capacity = *n < max_size ? *n : max_size;
 	/* A SAM record is hundreds of bytes: locking the CRT stream for every
 	 * byte dominates samblaster's parsing. Hold the stream lock for the whole
 	 * line, as POSIX getline does, and use the CRT's unlocked reader. */
 	_lock_file(stream);
 	while ((c = _getc_nolock(stream)) != EOF) {
-		if (len + 1 >= *n) {
-			size_t size = *n * 2;
+		if (len + 1 >= capacity) {
+			if (capacity == max_size) {
+				_unlock_file(stream);
+				errno = EOVERFLOW;
+				return -1;
+			}
+			size_t size = capacity > max_size / 2 ? max_size : capacity * 2;
 			char *grown = (char *)realloc(*lineptr, size);
 			if (!grown) {
 				_unlock_file(stream);
 				return -1;
 			}
 			*lineptr = grown;
-			*n = size;
+			*n = capacity = size;
 		}
 		(*lineptr)[len++] = (char)c;
 		if (c == '\n') break;
 	}
+	const int failed = c == EOF && ferror(stream);
 	_unlock_file(stream);
-	if (len == 0) return -1;
+	if (failed || len == 0) return -1;
 	(*lineptr)[len] = '\0';
 	return (ssize_t)len;
 }

@@ -76,7 +76,7 @@ lint:
 fmt:
     pixi run format
 
-# mypy on src/wgsextract_cli
+# mypy on the CLI and repository scripts
 typecheck:
     pixi run typecheck
 
@@ -143,7 +143,7 @@ gui-setup *args:
 gui-precheck:
     uv run --locked python tools/tasks.py precheck
 
-# The app's typecheck, bundle validation, locale lint and duplication check
+# The app's typecheck, bundle validation, locale and Python lint, and duplication check
 [working-directory("gui")]
 gui-lint:
     uv run --locked python tools/tasks.py lint
@@ -153,7 +153,7 @@ gui-lint:
 gui-test:
     uv run --locked python tools/tasks.py test
 
-# The app's lint and tests (mirrors GUI CI)
+# The app's lint and tests plus native Tauri checks (mirrors GUI CI)
 [working-directory("gui")]
 gui-ci:
     uv run --locked python tools/tasks.py ci

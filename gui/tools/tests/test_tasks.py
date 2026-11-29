@@ -11,16 +11,27 @@ import tasks  # noqa: E402
 
 class TaskResolutionTests(unittest.TestCase):
     def test_build_defaults_to_web(self) -> None:
-        self.assertEqual(tasks.resolve("build", None), [["npm", "--prefix", tasks.APP_DIR, "run", "build"]])
+        self.assertEqual(
+            tasks.resolve("build", None),
+            [["npm", "--prefix", tasks.APP_DIR, "run", "build"]],
+        )
 
     def test_run_web_passes_bundle_and_port(self) -> None:
-        with mock.patch.dict("os.environ", {"BUNDLE": "examples/GitHelper", "PORT": "9000"}):
+        with mock.patch.dict(
+            "os.environ", {"BUNDLE": "examples/GitHelper", "PORT": "9000"}
+        ):
             [command] = tasks.resolve("run", "web")
-        self.assertEqual(command[-4:-2], ["--bundle", str(Path("examples/GitHelper").resolve())])
+        self.assertEqual(
+            command[-4:-2], ["--bundle", str(Path("examples/GitHelper").resolve())]
+        )
         self.assertEqual(command[-2:], ["--port", "9000"])
 
     def test_lint_validates_every_example_bundle(self) -> None:
-        validate = next(command for command in tasks.lint("") if "bundle-validate-cli.js" in " ".join(command))
+        validate = next(
+            command
+            for command in tasks.lint("")
+            if "bundle-validate-cli.js" in " ".join(command)
+        )
         self.assertIn("examples/WGSExtract", validate)
         self.assertIn("tests/conformance/basic-bundle", validate)
 
@@ -32,10 +43,16 @@ class TaskResolutionTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             tasks.resolve("lint", "web")
 
-    def test_ci_runs_lint_then_tests(self) -> None:
+    def test_ci_runs_web_and_native_checks(self) -> None:
         commands = tasks.resolve("ci", None)
-        self.assertEqual(commands[: len(tasks.lint(""))], tasks.lint(""))
-        self.assertEqual(commands[len(tasks.lint("")) :], tasks.test(""))
+        self.assertEqual(
+            commands,
+            [
+                *tasks.resolve("lint", None),
+                *tasks.resolve("test", None),
+                *tasks.resolve("tauri-check", None),
+            ],
+        )
 
     def test_windows_package_uses_powershell_script(self) -> None:
         with mock.patch.object(tasks, "IS_WINDOWS", True):

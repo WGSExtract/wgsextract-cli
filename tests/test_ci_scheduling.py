@@ -109,18 +109,49 @@ def test_second():
     result.assert_outcomes(passed=2)
 
 
+def test_1705_single_file_collection_does_not_read_unselected_tests(
+    pytester: pytest.Pytester,
+) -> None:
+    # Check the unwanted file reads without a wall-clock assertion.
+    pytester.makeconftest(
+        f"""
+import sys
+from pathlib import Path
+
+repo_tests = Path({str(REPO_ROOT / "tests")!r})
+
+def audit(event, args):
+    if event == "open" and isinstance(args[0], str):
+        path = Path(args[0])
+        if path.parent == repo_tests and path.match("test_*.py"):
+            raise RuntimeError(f"Single-file collection read unrelated test {{path}}")
+
+sys.addaudithook(audit)
+from tests.conftest import pytest_addoption, pytest_collection_modifyitems
+"""
+    )
+    pytester.makepyfile(test_only="def test_selected(): pass")
+    result = pytester.runpytest_subprocess(
+        "--collect-only",
+        "-q",
+        "--basetemp",
+        str(pytester.path / "out" / "pytest"),
+        "test_only.py",
+    )
+    assert result.ret == pytest.ExitCode.OK
+    result.stdout.fnmatch_lines(["test_only.py::test_selected", "*1 test collected*"])
+
+
 @pytest.mark.parametrize(
-    ("tier", "skip", "passed", "deselected"),
+    ("tier", "passed", "deselected"),
     [
-        ("all", False, 3, 0),
-        ("core", False, 2, 1),
-        ("integration", False, 1, 2),
-        ("all", True, 3, 0),
-        ("core", True, 2, 1),
+        ("all", 3, 0),
+        ("core", 2, 1),
+        ("integration", 1, 2),
     ],
 )
 def test_761_ci_tiers_preserve_every_test_including_new_modules(
-    pytester: pytest.Pytester, tier: str, skip: bool, passed: int, deselected: int
+    pytester: pytest.Pytester, tier: str, passed: int, deselected: int
 ) -> None:
     pytester.makeconftest(
         """
@@ -132,11 +163,9 @@ from tests.conftest import pytest_addoption, pytest_collection_modifyitems
         test_genotyping="def test_genotype(): pass",
         test_new_feature="def test_new_feature(): pass",
     )
-    flags = ["--ci-skip-independent"] if skip else []
     result = pytester.runpytest_subprocess(
         "--ci-tier",
         tier,
-        *flags,
         "--basetemp",
         str(pytester.path / "out" / "pytest"),
     )
@@ -205,23 +234,18 @@ def test_1492_balance_three_jobs_without_splitting_shared_fixtures(
     durations = dict.fromkeys(files[:-1], 1200)
     durations.update({files[0]: 700, files[1]: 500})
     selection = json.dumps(files)
-    shards = plan("ubuntu", selection, durations, skip_independent=False)
+    shards = plan("ubuntu", selection, durations)
     contents = [set(json.loads(shard["selection"])) for shard in shards]
     assert len(shards) == 3
     assert len(set.union(*contents)) == sum(map(len, contents)) == len(files)
     assert any(set(files[:2]) <= group for group in contents)
     times = [shard["seconds"] for shard in shards]
     assert max(times) <= 1.2 * sum(times) / len(times)
-    assert shards == plan(
-        "ubuntu", json.dumps(files[::-1]), durations, skip_independent=False
-    )
+    assert shards == plan("ubuntu", json.dumps(files[::-1]), durations)
     for timing in (durations, {}):
-        assert (
-            len(plan("ubuntu", json.dumps(files[:2]), timing, skip_independent=False))
-            == 1
-        )
+        assert len(plan("ubuntu", json.dumps(files[:2]), timing)) == 1
     one_file = json.dumps([files[0]])
-    [small] = plan("ubuntu", one_file, durations, skip_independent=False, gate="symbol")
+    [small] = plan("ubuntu", one_file, durations, gate="symbol")
     assert json.loads(small["selection"]) == [files[0]]
     assert small["gate"] == "symbol"
 
@@ -241,14 +265,13 @@ def test_1492_ubuntu_pr_budget_includes_selector_and_receipt(
     durations = dict.fromkeys(files, float(seconds_per_module))
     selection = json.dumps(files)
 
-    assert len(plan("ubuntu", selection, durations, skip_independent=False)) == 2
+    assert len(plan("ubuntu", selection, durations)) == 2
     assert (
         len(
             plan(
                 "ubuntu",
                 selection,
                 durations,
-                skip_independent=False,
                 pull_request=True,
             )
         )
@@ -293,7 +316,7 @@ def test_1492_cross_module_xdist_group_stays_on_one_runner(
         )
     durations = dict.fromkeys(files, 350)
     durations.update({files[0]: 175, files[1]: 175})
-    shards = plan("windows", json.dumps(files), durations, skip_independent=False)
+    shards = plan("windows", json.dumps(files), durations)
     assert len(shards) == 2
     assert any(
         set(files[:2]) <= set(json.loads(shard["selection"])) for shard in shards
@@ -309,9 +332,7 @@ def test_1492_bad_fixture_marker_does_not_hide_pytest_collection(
     for path in files:
         Path(path).touch()
     Path(files[0]).write_text("pytest.mark.xdist_group(", encoding="utf-8")
-    shards = plan(
-        "macos", json.dumps(files), dict.fromkeys(files, 900), skip_independent=False
-    )
+    shards = plan("macos", json.dumps(files), dict.fromkeys(files, 900))
     assert len(shards) == 2
     assert {path for shard in shards for path in json.loads(shard["selection"])} == set(
         files
@@ -330,7 +351,6 @@ def test_1492_does_not_split_modules_already_running_concurrently(
         "ubuntu",
         json.dumps(files),
         dict(zip(files, [2500, 2300], strict=True)),
-        skip_independent=False,
     )
     assert shard["seconds"] == 2500
 
@@ -347,14 +367,14 @@ def test_1492_imputation_shard_owns_tool_setup_and_suffix_tests_are_collected(
     ]
     for path in files:
         Path(path).touch()
-    shards = plan("macos", "all", dict.fromkeys(files, 3000), skip_independent=False)
+    shards = plan("macos", "all", dict.fromkeys(files, 3000))
     assert set(suite_files()) == set(files)
     assert len(shards) == 1  # Two bins cannot meet the imbalance limit.
     for index in range(9):
         path = f"tests/test_more_{index}.py"
         Path(path).touch()
         files.append(path)
-    shards = plan("macos", "all", dict.fromkeys(files, 900), skip_independent=False)
+    shards = plan("macos", "all", dict.fromkeys(files, 900))
     assert len(shards) == 2
     assert "tests/test_imputation.py" in json.loads(shards[0]["selection"])
     assert any(

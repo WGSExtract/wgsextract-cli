@@ -17,6 +17,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from wgsextract_cli.core.bgzf import bgzip_command
 from wgsextract_cli.core.ref_library.layout import download_dirs
 from wgsextract_cli.core.utils import WGSExtractError, popen, run_command
 
@@ -116,7 +117,7 @@ def write_transcripts(
     partial = path.with_name(path.name + ".tmp.gz")
     try:
         with open(partial, "wb") as out:
-            proc = popen(["bgzip", "-c"], stdin=subprocess.PIPE, stdout=out)
+            proc = popen(bgzip_command("-c"), stdin=subprocess.PIPE, stdout=out)
             assert proc.stdin is not None
             with proc.stdin as stdin:
                 for line in header:

@@ -78,17 +78,12 @@ class SaContext {
 public:
     explicit SaContext(int ordinal) : ordinal_(ordinal), watchdog_(wgse_mem3_cuda_watchdog_floor()) {
         check(WGSE_GPU(SetDevice)(ordinal_), "device selection");
-        check(WGSE_GPU(StreamCreateWithFlags)(&stream_, WGSE_GPU(StreamNonBlocking)), "stream");
-        check(WGSE_GPU(EventCreateWithFlags)(&done_, WGSE_GPU(EventDisableTiming)), "event");
+        stream_.create();
+        done_.create();
         rows_.reserve(sa_batch_rows);
         values_.reserve(sa_batch_rows);
         host_rows_.reserve(sa_batch_rows);
         host_values_.reserve(sa_batch_rows);
-    }
-    ~SaContext() {
-        if (gpu_hung()) return;
-        if (done_) (void)WGSE_GPU(EventDestroy)(done_);
-        if (stream_) (void)WGSE_GPU(StreamDestroy)(stream_);
     }
     SaContext(const SaContext &) = delete;
     SaContext &operator=(const SaContext &) = delete;
@@ -102,8 +97,8 @@ public:
             check(WGSE_GPU(MemcpyAsync)(rows_.data(), host_rows_.data(), n * sizeof(int64_t),
                 WGSE_GPU(MemcpyHostToDevice), stream_), "suffix-array upload");
             if (wgse_mem3_cuda_take_hang("sa"))
-                spin<<<1, 1, 0, stream_>>>(uint64_t(watchdog_.limit(Watchdog::locate) * 2e9));
-            resolve_rows<<<blocks(n), block_size, 0, stream_>>>(index, table, rows_.data(),
+                spin<<<1, 1, 0, stream_.get()>>>(uint64_t(watchdog_.limit(Watchdog::locate) * 2e9));
+            resolve_rows<<<blocks(n), block_size, 0, stream_.get()>>>(index, table, rows_.data(),
                 values_.data(), uint32_t(n));
             check(WGSE_GPU(GetLastError)(), "suffix-array launch");
             check(WGSE_GPU(MemcpyAsync)(host_values_.data(), values_.data(), n * sizeof(int64_t),
@@ -130,8 +125,8 @@ public:
 private:
     int ordinal_;
     Watchdog watchdog_;
-    wgse_gpu_stream stream_ = nullptr;
-    wgse_gpu_event done_ = nullptr;
+    StreamHandle stream_;
+    EventHandle done_;
     DeviceBuffer<int64_t> rows_, values_;
     PinnedBuffer<int64_t> host_rows_, host_values_;
 };
@@ -141,29 +136,29 @@ private:
 void upload(void *device, const void *host, size_t bytes) {
     constexpr size_t chunk = size_t(64) << 20;
     PinnedBuffer<uint8_t> staging(2 * chunk);
-    wgse_gpu_stream stream = nullptr;
-    wgse_gpu_event sent[2] = {};
-    check(WGSE_GPU(StreamCreateWithFlags)(&stream, WGSE_GPU(StreamNonBlocking)), "stream");
+    StreamHandle stream;
+    EventHandle sent[2];
+    stream.create();
+    for (auto &event : sent) event.create();
+    bool pending = false;
     try {
-        for (auto &event : sent)
-            check(WGSE_GPU(EventCreateWithFlags)(&event, WGSE_GPU(EventDisableTiming)), "event");
         for (size_t offset = 0, k = 0; offset < bytes; offset += chunk, k ^= 1) {
             const size_t n = std::min(chunk, bytes - offset);
             uint8_t *buffer = staging.data() + k * chunk;
             if (offset >= 2 * chunk) check(WGSE_GPU(EventSynchronize)(sent[k]), "suffix-array upload");
             std::copy_n(static_cast<const uint8_t *>(host) + offset, n, buffer);
+            pending = true;
             check(WGSE_GPU(MemcpyAsync)(static_cast<uint8_t *>(device) + offset, buffer, n,
                 WGSE_GPU(MemcpyHostToDevice), stream), "suffix-array upload");
             check(WGSE_GPU(EventRecord)(sent[k], stream), "suffix-array upload");
         }
         check(WGSE_GPU(StreamSynchronize)(stream), "suffix-array upload");
     } catch (...) {
-        for (auto event : sent) if (event) (void)WGSE_GPU(EventDestroy)(event);
-        (void)WGSE_GPU(StreamDestroy)(stream);
+        // Destroying a stream does not wait for copies from the pinned staging buffer.
+        if (pending && !gpu_hung() && WGSE_GPU(StreamSynchronize)(stream) != WGSE_GPU_SUCCESS)
+            gpu_hung() = true;
         throw;
     }
-    for (auto event : sent) (void)WGSE_GPU(EventDestroy)(event);
-    (void)WGSE_GPU(StreamDestroy)(stream);
 }
 
 // As many contexts as mate rescue keeps: a worker waiting for one costs more than its 2 MiB.
@@ -173,6 +168,8 @@ class CudaSeedingDevice final : public SeedingDevice {
 public:
     CudaSeedingDevice(const void *checkpoints, size_t bytes, const SeedingLimits &limits)
         : watchdog_(wgse_mem3_cuda_watchdog_floor()) {
+        if (bytes % sizeof(sk::Checkpoint))
+            throw std::invalid_argument("the FM index has an incomplete checkpoint");
         std::string reason;
         ordinal_ = wgse_mem3_cuda_device(reason);
         if (ordinal_ < 0) throw std::runtime_error(reason);
@@ -189,8 +186,8 @@ public:
         if (needed > free)
             throw std::runtime_error("the FM index needs " + std::to_string(needed >> 20)
                 + " MiB of GPU memory, " + std::to_string(free >> 20) + " MiB free");
-        check(WGSE_GPU(StreamCreateWithFlags)(&stream_, WGSE_GPU(StreamNonBlocking)), "stream");
-        check(WGSE_GPU(EventCreateWithFlags)(&done_, WGSE_GPU(EventDisableTiming)), "event");
+        stream_.create();
+        done_.create();
         index_.reserve(bytes / sizeof(sk::Checkpoint));
         check(WGSE_GPU(Memcpy)(index_.data(), checkpoints, bytes, WGSE_GPU(MemcpyHostToDevice)),
             "FM index upload");
@@ -206,11 +203,6 @@ public:
         host_smems_.reserve(limits.reads * limits.capacity);
         counts_.reserve(limits.reads);
         host_counts_.reserve(limits.reads);
-    }
-    ~CudaSeedingDevice() override {
-        if (gpu_hung()) return;
-        if (done_) (void)WGSE_GPU(EventDestroy)(done_);
-        if (stream_) (void)WGSE_GPU(StreamDestroy)(stream_);
     }
 
     uint8_t *bases(size_t count) override {
@@ -233,7 +225,7 @@ public:
         const auto *index = index_.data();
         if (!have_prefixes_) {
             // The table depends only on the index (p.count, p.sentinel).
-            sk::seed_prefixes<<<blocks(sk::prefix_entries), block_size, 0, stream_>>>(index, p,
+            sk::seed_prefixes<<<blocks(sk::prefix_entries), block_size, 0, stream_.get()>>>(index, p,
                 prefixes_.data());
             have_prefixes_ = true;
         }
@@ -242,9 +234,9 @@ public:
         check(WGSE_GPU(MemcpyAsync)(reads_.data(), host_reads_.data(), count * sizeof(SeedRead),
             WGSE_GPU(MemcpyHostToDevice), stream_), "seeding upload");
         if (wgse_mem3_cuda_take_hang("collect_smems")) {
-            spin<<<1, 1, 0, stream_>>>(uint64_t(watchdog_.limit(Watchdog::seeding) * 2e9));
+            spin<<<1, 1, 0, stream_.get()>>>(uint64_t(watchdog_.limit(Watchdog::seeding) * 2e9));
         }
-        sk::collect_smems<<<blocks(count), block_size, 0, stream_>>>(index, p, bases_.data(),
+        sk::collect_smems<<<blocks(count), block_size, 0, stream_.get()>>>(index, p, bases_.data(),
             reads_.data(), scratch_.data(), smems_.data(), counts_.data(), prefixes_.data());
         check(WGSE_GPU(GetLastError)(), "seeding launch");
         check(WGSE_GPU(MemcpyAsync)(host_counts_.data(), counts_.data(), count * sizeof(SeedCount),
@@ -335,8 +327,8 @@ public:
 private:
     int ordinal_ = -1;
     Watchdog watchdog_;
-    wgse_gpu_stream stream_ = nullptr;
-    wgse_gpu_event done_ = nullptr;
+    StreamHandle stream_;
+    EventHandle done_;
     DeviceBuffer<sk::Checkpoint> index_;
     DeviceBuffer<sk::Prefix> prefixes_;
     bool have_prefixes_ = false;
