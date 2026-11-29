@@ -57,7 +57,7 @@ jobs:
           New-Item -ItemType Directory -Force out | Out-Null
           for ($attempt = 1; $attempt -le 20; $attempt++) {
             Write-Host "Server startup regression pass $attempt/20"
-            pixi run --locked -e dev pytest -q tests/test_server_job_startup.py -k "failing_to_record_a_started_job or windows_worker_descendants" --basetemp=out/pytest-server-startup
+            pixi run --locked -e dev pytest -q tests/test_server_job_startup.py -k "failing_to_record_a_started_job or worker_that_closes_its_control_pipe or windows_worker_descendants" --basetemp=out/pytest-server-startup
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
   nightly:
