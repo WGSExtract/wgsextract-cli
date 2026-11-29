@@ -7,7 +7,9 @@ import os
 import shlex
 import subprocess
 import sys
+import threading
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -508,6 +510,37 @@ def test_1723_platform_change_and_recovered_pixi_query_are_visible(
 
     fake_pixi.set(list_returncode=0, list_stdout='[{"name": "wgse-deepvariant"}]')
     assert pixi_tools.locked_for_platform("wgse-deepvariant") is True
+
+
+def test_1723_parallel_lock_fallback_runs_once_per_environment(tmp_path, monkeypatch):
+    starts = tmp_path / "list-starts"
+    pixi = python_tool(
+        tmp_path / "bin",
+        "pixi",
+        f"""\
+import sys, time
+if sys.argv[1] == "info":
+    print('{{"environments_info": []}}')
+elif sys.argv[1] == "list":
+    with open({str(starts)!r}, "a") as started:
+        started.write("started\\n")
+    time.sleep(0.3)
+    print('[{{"name": "t1k"}}]')
+""",
+    )
+    monkeypatch.setenv("PIXI_EXE", str(pixi))
+    ready = threading.Barrier(2)
+
+    def available(tool):
+        ready.wait(timeout=15)
+        return pixi_tools.locked_for_platform(tool)
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        assert list(executor.map(available, ("run-t1k", "t1k-build.pl"))) == [
+            True,
+            True,
+        ]
+    assert starts.read_text(encoding="utf-8").splitlines() == ["started"]
 
 
 # GATK on Windows: java with the native GKL sidecar on its classpath.

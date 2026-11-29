@@ -1,8 +1,53 @@
 """Read package membership from the supported Pixi lockfile format."""
 
 import re
+import threading
+from collections.abc import Callable, Hashable
+from concurrent.futures import Future
+from functools import lru_cache
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
+
+FileStamp = tuple[int, int, int, int, int]
+_query_lock = threading.Lock()
+_queries: dict[tuple[Hashable, str], Future[frozenset[str]]] = {}
+
+
+def file_stamp(path: Path) -> FileStamp | None:
+    try:
+        stat = path.stat()
+    except OSError:
+        return None
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
+def coalesced_package_query(
+    key: tuple[Hashable, str], query: Callable[[], frozenset[str]]
+) -> frozenset[str]:
+    """Share in-flight fallback answers (including errors), not future retries."""
+    with _query_lock:
+        pending = _queries.get(key)
+        if pending is None:
+            pending = _queries[key] = Future()
+            start = True
+        else:
+            start = False
+    if start:
+        try:
+            pending.set_result(query())
+        except BaseException as error:
+            pending.set_exception(error)
+        finally:
+            with _query_lock:
+                del _queries[key]
+    return pending.result()
+
+
+@lru_cache(maxsize=8)
+def cached_locked_packages(
+    path: Path, stamp: FileStamp
+) -> dict[tuple[str, str], frozenset[str]]:
+    return read_locked_packages(path)
 
 
 def _conda_name(location: str) -> str | None:

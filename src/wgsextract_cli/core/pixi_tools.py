@@ -15,7 +15,12 @@ from typing import NamedTuple
 
 from wgsextract_cli.core import runtime
 from wgsextract_cli.core.paths import absolute_path, expand_path, java_local_path
-from wgsextract_cli.core.pixi_lock import read_locked_packages
+from wgsextract_cli.core.pixi_lock import (
+    FileStamp,
+    cached_locked_packages,
+    coalesced_package_query,
+    file_stamp,
+)
 from wgsextract_cli.core.tool_catalog import (
     ENV_ONLY_TOOLS,
     JAVA_JAR,
@@ -158,17 +163,6 @@ def _pixi_query(
     )
 
 
-FileStamp = tuple[int, int, int, int, int]
-
-
-def _file_stamp(path: Path) -> FileStamp | None:
-    try:
-        stat = path.stat()
-    except OSError:
-        return None
-    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
-
-
 class _Workspace(NamedTuple):
     pixi: str
     manifest: Path | None
@@ -243,7 +237,7 @@ def _workspace(pixi_cmd: str, manifest: Path | None) -> _Workspace:
         pixi_cmd,
         manifest,
         str(cwd) if cwd is not None else None,
-        tuple((path, _file_stamp(path)) for path in dict.fromkeys(files)),
+        tuple((path, file_stamp(path)) for path in dict.fromkeys(files)),
         tuple(overrides),
     )
 
@@ -310,11 +304,6 @@ def _pixi_environments(workspace: _Workspace) -> dict[str, _Environment]:
         return {}
 
 
-@lru_cache(maxsize=8)
-def _read_lock(path: Path, stamp: FileStamp) -> dict[tuple[str, str], frozenset[str]]:
-    return read_locked_packages(path)
-
-
 def _app_workspace(pixi_cmd: str) -> _Workspace:
     manifest = _pixi_manifest_args()
     return _workspace(pixi_cmd, Path(manifest[1]) if manifest else None)
@@ -343,13 +332,13 @@ def pixi_run_install_stamp(command: list[str], env: str) -> tuple[object, ...] |
     marker = prefix / "conda-meta" / "pixi"
     if not marker.is_file():
         return None
-    return workspace, prefix, _file_stamp(prefix), _file_stamp(marker)
+    return workspace, prefix, file_stamp(prefix), file_stamp(marker)
 
 
 def clear_pixi_caches() -> None:
     with _metadata_lock:
         _read_pixi_environments.cache_clear()
-        _read_lock.cache_clear()
+        cached_locked_packages.cache_clear()
     _pixi_list_packages.cache_clear()
 
 
@@ -376,11 +365,15 @@ def _locked_packages(pixi_cmd: str, env: str) -> frozenset[str] | None:
             info = _pixi_environments(workspace).get(env)
             if info is not None and info.platform is not None:
                 with _metadata_lock:
-                    packages = _read_lock(lockfile, stamp).get((env, info.platform))
+                    packages = cached_locked_packages(lockfile, stamp).get(
+                        (env, info.platform)
+                    )
                 if packages is not None:
                     return packages
     try:
-        return _pixi_list_packages(workspace, env)
+        return coalesced_package_query(
+            (workspace, env), lambda: _pixi_list_packages(workspace, env)
+        )
     except _PixiQueryUnavailable:
         return None
 

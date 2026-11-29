@@ -14,11 +14,8 @@ from wgsextract_cli.core.native_support import (
     require_native_tool,
     tool_unsupported_reason,
 )
-from wgsextract_cli.core.pixi_tools import (
-    _file_stamp,
-    pixi_install_command,
-    pixi_run_install_stamp,
-)
+from wgsextract_cli.core.pixi_lock import file_stamp
+from wgsextract_cli.core.pixi_tools import pixi_install_command, pixi_run_install_stamp
 from wgsextract_cli.core.utils import MissingDependencyError, WGSExtractError
 from wgsextract_cli.core.windows_app_control import blocked_child, blocked_launch
 from wgsextract_cli.core.windows_arm64 import (
@@ -221,10 +218,10 @@ def _tool_version_at(tool: str, cmd_base: str, *, full_banner: bool = False) -> 
     executable = Path(shutil.which(full_cmd[0]) or full_cmd[0])
     fingerprint = (
         executable,
-        _file_stamp(executable),
+        file_stamp(executable),
         install_stamp,
         *(
-            (arg, _file_stamp(Path(arg)))
+            (arg, file_stamp(Path(arg)))
             for arg in full_cmd[1:]
             if Path(arg).is_absolute()
         ),

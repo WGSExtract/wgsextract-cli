@@ -182,6 +182,8 @@ def _tool_config_key(tool: str) -> tuple[str | None, ...]:
             keys = ("java17_executable",)
         case "granite":
             keys = ("granite_executable",)
+        case "dorado" | "plink2":
+            keys = ("jar_directory", "reference_library")
         case "discvrseq":
             keys = (
                 "discvrseq_jar",
