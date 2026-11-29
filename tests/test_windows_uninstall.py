@@ -182,30 +182,36 @@ def test_1087_windows_batch_full_removal_reaches_workspace_cleanup(
     assert unrelated.exists()
 
 
-def test_1717_windows_uninstall_keeps_shared_pixi_bin_and_skips_unset_localappdata(
-    tmp_path: Path,
+@pytest.mark.parametrize("scenario", ["clean", "shared-bin", "retry"])
+def test_1717_windows_uninstall_cleans_only_owned_pixi_and_empty_envs(
+    tmp_path: Path, scenario: str
 ) -> None:
+    shared_bin = scenario == "shared-bin"
     helper = ROOT / "scripts/windows_install_layout.ps1"
     project = tmp_path / "source"
     project.mkdir()
     home = tmp_path / "lab user"
     pixi_bin = home / ".pixi" / "bin"
-    pixi_bin.mkdir(parents=True)
     other_tool = pixi_bin / "uv.exe"
-    other_tool.write_bytes(b"keep")
     pixi = pixi_bin / "pixi.exe"
     env = {
         "PIXI_HOME": str(pixi_bin.parent),
         "PIXI_CACHE_DIR": str(tmp_path / "cache"),
         "PIXI_PROJECT_ENVIRONMENT_DIR": str(tmp_path / "envs"),
-        "LOCALAPPDATA": "",
+        "LOCALAPPDATA": "" if shared_bin else str(home / "Local"),
     }
 
     record = powershell(
         helper, "-Action", "Record", "-Root", str(project), home=home, env=env
     )
     assert record.returncode == 0, record.stderr
+    pixi_bin.mkdir(parents=True)
     pixi.write_bytes(b"pixi")
+    (pixi_bin.parent / "envs").mkdir()
+    if shared_bin:
+        other_tool.write_bytes(b"keep")
+    else:
+        (home / "Local/rattler/cache/uv-cache").mkdir(parents=True)
     confirmed = powershell(
         helper,
         "-Action",
@@ -218,14 +224,24 @@ def test_1717_windows_uninstall_keeps_shared_pixi_bin_and_skips_unset_localappda
         env=env,
     )
     assert confirmed.returncode == 0, confirmed.stderr
+    updated = powershell(
+        helper, "-Action", "Record", "-Root", str(project), home=home, env=env
+    )
+    assert updated.returncode == 0, updated.stderr
+    if scenario == "retry":
+        pixi.unlink()
     result = powershell(
         helper, "-Action", "RemovePixi", "-Root", str(project), home=home, env=env
     )
 
     assert result.returncode == 0, result.stderr
-    assert "Keeping shared Pixi home and its PATH entry" in result.stdout
     assert not pixi.exists()
-    assert other_tool.read_bytes() == b"keep"
+    if shared_bin:
+        assert "Keeping shared Pixi home and its PATH entry" in result.stdout
+        assert other_tool.read_bytes() == b"keep"
+    else:
+        assert not pixi_bin.parent.exists()
+        assert not (home / "Local/rattler").exists()
 
 
 @pytest.mark.parametrize(

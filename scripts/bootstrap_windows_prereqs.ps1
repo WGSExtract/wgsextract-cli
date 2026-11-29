@@ -257,7 +257,7 @@ function Ensure-Pixi {
     try {
         Copy-UrlOrFile -Source $url -Destination $download
         Assert-FileSha256 -Path $download -ExpectedSha256 $expected -Label "Pixi executable"
-        Move-Item -LiteralPath $download -Destination (Join-Path $bin "pixi.exe") -Force
+        [IO.File]::Move($download, (Join-Path $bin 'pixi.exe'))
         $environment = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey("Environment")
         try {
             $pathAdded = Add-PixiToUserPath -Directory $bin -Key $environment

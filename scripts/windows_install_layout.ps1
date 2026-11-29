@@ -228,52 +228,71 @@ if (Test-Path -LiteralPath $layoutFile -PathType Leaf) {
 }
 $homePath = if ($env:PIXI_HOME) { Get-FullPath $env:PIXI_HOME }
     elseif ($env:USERPROFILE) { Join-Path $env:USERPROFILE '.pixi' }
-$exe = if ($homePath) { Join-Path $homePath 'bin/pixi.exe' }
+$exe = if ($homePath) { Get-FullPath (Join-Path $homePath 'bin/pixi.exe') }
 $defaultCache = if ($env:LOCALAPPDATA) {
     Join-Path $env:LOCALAPPDATA 'rattler/cache'
 }
+$defaultCacheParent = if ($defaultCache) { Split-Path -Parent $defaultCache }
 
 if ($Action -eq 'RemovePixi') {
     if (-not $homePath) { throw 'Set PIXI_HOME or USERPROFILE before removing Pixi.' }
     $bin = Join-Path $homePath 'bin'
     Assert-RemovalPath $homePath
     Assert-PlainPath $exe
-    if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
-        Write-Host "No pixi.exe in $bin; keeping it and its PATH entry."
-        return
-    }
-    if (-not $layout -or $layout.ownedPixi -ine $exe) {
+    if (-not $layout -or -not (Test-SamePath $layout.ownedPixi $exe)) {
         Write-Host "Keeping Pixi and its PATH entry; this installer did not record creating $exe."
         return
     }
-    $otherBin = Get-ChildItem -LiteralPath $bin -Force | Where-Object Name -ine 'pixi.exe' | Select-Object -First 1
-    $otherHome = Get-ChildItem -LiteralPath $homePath -Force | Where-Object Name -ine 'bin' | Select-Object -First 1
+    $hasExe = Test-Path -LiteralPath $exe -PathType Leaf
+    $otherBin = if (Test-Path -LiteralPath $bin -PathType Container) {
+        Get-ChildItem -LiteralPath $bin -Force | Where-Object {
+            $_.Name -ine 'pixi.exe' -or $_.PSIsContainer
+        } | Select-Object -First 1
+    }
+    $otherHome = if (Test-Path -LiteralPath $homePath -PathType Container) {
+        Get-ChildItem -LiteralPath $homePath -Force | Where-Object {
+            if ($_.Name -ieq 'bin' -and $_.PSIsContainer) { return $false }
+            # Pixi initializes this directory even if the user never creates a
+            # global environment. Only its empty, ordinary directory is disposable.
+            if ($_.Name -ieq 'envs' -and $_.PSIsContainer -and -not (Test-RedirectingReparsePoint $_)) {
+                return [bool](Get-ChildItem -LiteralPath $_.FullName -Force | Select-Object -First 1)
+            }
+            return $true
+        } | Select-Object -First 1
+    }
     if ($otherBin -or $otherHome -or $layout.ownedPixiHome -ine $homePath) {
         Write-Host "Keeping shared Pixi home and its PATH entry; removing only $exe."
-        Remove-Item -LiteralPath $exe -Force
+        if ($hasExe) { Remove-Item -LiteralPath $exe -Force }
         return
     }
-    Remove-PlainTree $homePath
+    if ($hasExe) { Remove-Item -LiteralPath $exe -Force }
+    Remove-EmptyDirectory $bin
+    Remove-EmptyDirectory (Join-Path $homePath 'envs')
+    Remove-EmptyDirectory $homePath
+    if (Test-Path -LiteralPath $homePath) {
+        Write-Host "Keeping Pixi's PATH entry because its home still contains files: $homePath"
+        return
+    }
     if ($layout.ownedPixiPathEntry) { Remove-UserPixiPath $bin }
     if (-not $KeepCache -and $defaultCache -and $layout.ownedDefaultCache -ieq $defaultCache) {
         Remove-PixiCache $defaultCache
-        Remove-EmptyDirectory (Split-Path -Parent $defaultCache)
+        if ($layout.ownedDefaultCacheParent -ieq $defaultCacheParent) {
+            Remove-EmptyDirectory $defaultCacheParent
+        }
     }
     return
 }
 
 if ($Action -eq 'RecordPixi') {
-    if (-not $layout -or -not $Path -or $exe -ine (Get-FullPath $Path)) {
+    if (-not $layout -or -not (Test-SamePath $Path $exe) -or -not (Test-SamePath $layout.pixiCandidate $exe)) {
         throw 'Cannot record Pixi ownership without a matching install layout.'
     }
-    if (-not $layout.ownedPixi -and $layout.pixiCandidate -ieq $exe) {
-        $layout.ownedPixi = $exe
-        $layout.pixiCandidate = $null
-        $layout.ownedPixiHome = $layout.pixiHomeCandidate
-        $layout.pixiHomeCandidate = $null
-        $layout.ownedPixiPathEntry = [bool]$PathEntryAdded
-        $layout | ConvertTo-Json | Set-Content -LiteralPath $layoutFile -Encoding UTF8
-    }
+    $layout.ownedPixi = $exe
+    $layout.pixiCandidate = $null
+    if (-not $layout.ownedPixiHome) { $layout.ownedPixiHome = $layout.pixiHomeCandidate }
+    $layout.pixiHomeCandidate = $null
+    $layout.ownedPixiPathEntry = $layout.ownedPixiPathEntry -or [bool]$PathEntryAdded
+    $layout | ConvertTo-Json | Set-Content -LiteralPath $layoutFile -Encoding UTF8
     return
 }
 
@@ -284,15 +303,18 @@ if ($Action -eq 'Record') {
     Assert-RemovalPath $envs
     $ownedCache = (-not (Test-Path -LiteralPath $cache)) -or
         ($layout -and $layout.cache -ieq $cache -and $layout.ownedCache)
-    $ownedPixi = if ($exe -and $layout -and $layout.ownedPixi -ieq $exe) { $exe }
+    $ownedPixi = if ($layout -and (Test-SamePath $layout.ownedPixi $exe)) { $exe }
     $pixiCandidate = if ($exe -and -not (Test-Path -LiteralPath $exe)) { $exe }
     $ownedPixiHome = if ($homePath -and $layout -and $layout.ownedPixiHome -ieq $homePath) { $homePath }
     $pixiHomeCandidate = if ($homePath -and -not (Test-Path -LiteralPath $homePath)) { $homePath }
     $ownedDefaultCache = if ($defaultCache -and ((-not (Test-Path -LiteralPath $defaultCache)) -or
         ($layout -and $layout.ownedDefaultCache -ieq $defaultCache))) { $defaultCache }
+    $ownedDefaultCacheParent = if ($defaultCacheParent -and ((-not (Test-Path -LiteralPath $defaultCacheParent)) -or
+        ($layout -and $layout.ownedDefaultCacheParent -ieq $defaultCacheParent))) { $defaultCacheParent }
     $record = @{ root = $Root; cache = $cache; envs = $envs; ownedCache = $ownedCache;
         ownedPixi = $ownedPixi; pixiCandidate = $pixiCandidate; ownedPixiHome = $ownedPixiHome;
         pixiHomeCandidate = $pixiHomeCandidate; ownedDefaultCache = $ownedDefaultCache;
+        ownedDefaultCacheParent = $ownedDefaultCacheParent;
         ownedPixiPathEntry = [bool]($ownedPixi -and $layout.ownedPixiPathEntry) }
     New-Item -ItemType Directory -Path (Split-Path -Parent $layoutFile) -Force | Out-Null
     $record | ConvertTo-Json | Set-Content -LiteralPath $layoutFile -Encoding UTF8

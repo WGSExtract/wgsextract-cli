@@ -139,10 +139,12 @@ if "%SKIP_PIXI_BOOTSTRAP%"=="1" set "BOOTSTRAP_PREREQ_ARGS=-SkipPixiInstall"
 if exist "!SCRIPT_DIR!scripts\windows_install_layout.ps1" (
     powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "!SCRIPT_DIR!scripts\windows_install_layout.ps1" -Action Record
     if errorlevel 1 exit /b 1
-    set "BOOTSTRAP_PREREQ_ARGS=!BOOTSTRAP_PREREQ_ARGS! -RecordInstallerLayout"
+    echo Ensuring Pixi is installed...
+    powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "!SCRIPT_DIR!scripts\bootstrap_windows_prereqs.ps1" -PlainErrors -RecordInstallerLayout !BOOTSTRAP_PREREQ_ARGS!
+) else (
+    echo Ensuring Pixi is installed...
+    powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "!SCRIPT_DIR!scripts\bootstrap_windows_prereqs.ps1" -PlainErrors !BOOTSTRAP_PREREQ_ARGS!
 )
-echo Ensuring Pixi is installed...
-powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "!SCRIPT_DIR!scripts\bootstrap_windows_prereqs.ps1" -PlainErrors !BOOTSTRAP_PREREQ_ARGS!
 if errorlevel 1 exit /b 1
 
 rem Where Pixi is: PIXI_HOME (Pixi's own setting), then Pixi's default, ~\.pixi.
