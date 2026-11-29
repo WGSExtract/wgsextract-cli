@@ -25,6 +25,11 @@ on:
   schedule:
     - cron: "41 8 * * *"
   workflow_dispatch:
+    inputs:
+      server-startup-stress:
+        description: Repeat the server worker startup and cleanup regressions 20 times.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -35,7 +40,28 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  server-startup-stress:
+    if: github.event_name == 'workflow_dispatch' && inputs.server-startup-stress
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-pixi
+        with:
+          environments: dev
+      - name: Repeat server startup regressions
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          for ($attempt = 1; $attempt -le 20; $attempt++) {
+            Write-Host "Server startup regression pass $attempt/20"
+            pixi run --locked -e dev pytest -q tests/test_server_job_startup.py -k "failing_to_record_a_started_job or windows_worker_descendants" --basetemp=out/pytest-server-startup
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
   nightly:
+    if: ${{ !inputs.server-startup-stress }}
     uses: ./.github/workflows/nightly_guard.yml
     with:
       shard-os: windows
@@ -54,7 +80,7 @@ jobs:
       - run: pixi install --locked -e imputation
   test-windows:
     needs: nightly
-    if: ${{ !cancelled() && !inputs.platform-certified && inputs.tests != '[]' }}
+    if: ${{ !cancelled() && !inputs.server-startup-stress && !inputs.platform-certified && inputs.tests != '[]' }}
     uses: ./.github/workflows/os_tests.yml
     with:
       os: windows

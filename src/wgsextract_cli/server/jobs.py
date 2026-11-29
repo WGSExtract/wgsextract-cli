@@ -52,7 +52,7 @@ from .operations import (
     params_from_json,
 )
 from .transport import JobError, JobEvent, JobProgress, JobSummary, Status
-from .worker_process import detached, discard_worker, kill_worker
+from .worker_process import discard_worker, kill_worker, release_worker, spawn_worker
 
 MAX_FINISHED_JOBS = 128
 
@@ -530,7 +530,7 @@ class JobManager:
             log = open(self.log_path(job.id), "a", encoding="utf-8", newline="\n")  # noqa: SIM115
             phase = "start a worker"
             worker = _Worker(
-                subprocess.Popen(
+                spawn_worker(
                     self.worker_command,
                     stdin=subprocess.PIPE,
                     stdout=subprocess.PIPE,
@@ -538,7 +538,6 @@ class JobManager:
                     text=True,
                     encoding="utf-8",
                     errors="replace",
-                    **detached(),
                 )
             )
             phase = "start the job"
@@ -561,14 +560,20 @@ class JobManager:
         finally:
             try:
                 if worker is not None:
-                    with worker.stdin_lock:
-                        if code is None:
-                            discard_worker(worker.process, CANCEL_GRACE_SECONDS)
-                        else:
-                            for pipe in (worker.process.stdin, worker.process.stdout):
-                                if pipe is not None:
-                                    with contextlib.suppress(OSError, ValueError):
-                                        pipe.close()
+                    try:
+                        with worker.stdin_lock:
+                            if code is None:
+                                discard_worker(worker.process, CANCEL_GRACE_SECONDS)
+                            else:
+                                for pipe in (
+                                    worker.process.stdin,
+                                    worker.process.stdout,
+                                ):
+                                    if pipe is not None:
+                                        with contextlib.suppress(OSError, ValueError):
+                                            pipe.close()
+                    finally:
+                        release_worker(worker.process)
             finally:
                 try:
                     if log is not None:
@@ -688,7 +693,7 @@ class JobManager:
             except subprocess.TimeoutExpired:
                 if process.poll() is None:
                     logging.warning(f"Job {job_id} did not stop; killing its worker.")
-                    kill_worker(process.pid)
+                    kill_worker(process)
         finally:
             with self._lock:
                 self._stop_threads.discard(job_id)

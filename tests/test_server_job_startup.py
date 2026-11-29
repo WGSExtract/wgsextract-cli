@@ -38,17 +38,16 @@ _STARTUP_WORKER = (
 
 
 @pytest.fixture
-def worker_pids(monkeypatch):
-    pids: list[int] = []
-    spawn = subprocess.Popen
+def worker_processes(monkeypatch):
+    workers: list[subprocess.Popen] = []
 
-    def record(*args, **kwargs):
-        worker = spawn(*args, **kwargs)
-        pids.append(worker.pid)
-        return worker
+    class RecordedWorker(subprocess.Popen):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            workers.append(self)
 
-    monkeypatch.setattr(subprocess, "Popen", record)
-    return pids
+    monkeypatch.setattr(subprocess, "Popen", RecordedWorker)
+    return workers
 
 
 def _outdir(tmp_path, name):
@@ -57,7 +56,9 @@ def _outdir(tmp_path, name):
     return {"outdir": str(folder)}
 
 
-def test_1226_failing_to_record_a_started_job_frees_its_slot(tmp_path, worker_pids):
+def test_1226_failing_to_record_a_started_job_frees_its_slot(
+    tmp_path, worker_processes
+):
     jobs = tmp_path / "jobs"
     worker = [sys.executable, "-c", _STARTUP_WORKER, str(tmp_path / "closed")]
     manager = JobManager(jobs, config_path=None, worker_command=worker)
@@ -86,8 +87,10 @@ def test_1226_failing_to_record_a_started_job_frees_its_slot(tmp_path, worker_pi
         later = manager.submit(op, _outdir(tmp_path, "later"))
         done = manager.wait(later.id, 10)
         assert done is not None and done.status == "succeeded"
-        assert len(worker_pids) == 3
-        assert not [pid for pid in worker_pids if psutil.pid_exists(pid)]
+        assert len(worker_processes) == 3
+        # Windows can still report an exited PID while a process handle is open.
+        assert all(worker.returncode is not None for worker in worker_processes)
+        assert worker_processes[1].wait(timeout=5) != 0
     finally:
         manager.shutdown()
     # Once the disk recovered, the failure was saved too.
@@ -101,7 +104,9 @@ def test_1226_failing_to_record_a_started_job_frees_its_slot(tmp_path, worker_pi
         restarted.shutdown()
 
 
-def test_1226_a_worker_that_closes_its_control_pipe_is_stopped(tmp_path, worker_pids):
+def test_1226_a_worker_that_closes_its_control_pipe_is_stopped(
+    tmp_path, worker_processes
+):
     closed = tmp_path / "closed"
     closed.touch()
     manager = JobManager(
@@ -119,7 +124,8 @@ def test_1226_a_worker_that_closes_its_control_pipe_is_stopped(tmp_path, worker_
         assert failed is not None and failed.status == "failed"
         assert failed.error is not None
         assert "Could not start the job" in failed.error["message"]
-        assert not psutil.pid_exists(worker_pids[0])
+        assert worker_processes[0].returncode is not None
+        assert worker_processes[0].wait(timeout=5) != 0
 
         closed.unlink()
         later = manager.submit(op, _outdir(tmp_path, "later"))
@@ -149,6 +155,45 @@ def test_1226_a_job_that_cannot_be_recorded_is_refused_without_a_trace(tmp_path)
         retried = manager.submit(op, _outdir(tmp_path, "again"), job_id=job_id)
         done = manager.wait(retried.id, 10)
         assert done is not None and done.status == "succeeded"
+    finally:
+        manager.shutdown()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows Job Object")
+def test_1710_windows_worker_descendants_stop_before_the_job_finishes(tmp_path):
+    child_pid = tmp_path / "child"
+    worker = """
+import json, pathlib, subprocess, sys
+sys.stdin.readline()
+child = subprocess.Popen(
+    [sys.executable, "-c", "from threading import Event; Event().wait(45)"],
+    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+)
+pathlib.Path(sys.argv[1]).write_text(str(child.pid))
+print(json.dumps({'event': 'result', 'result': {'status': 'ok'}}))
+"""
+    manager = JobManager(
+        tmp_path / "jobs",
+        config_path=None,
+        worker_command=[sys.executable, "-c", worker, str(child_pid)],
+    )
+    try:
+        job = manager.submit(find("qc/fake-data"), _outdir(tmp_path, "shared"))
+        done = manager.wait(job.id, 10)
+        assert done is not None and done.status == "succeeded"
+        pid = int(child_pid.read_text())
+        try:
+            child = psutil.Process(pid)
+        except psutil.NoSuchProcess:
+            return
+        try:
+            child.wait(timeout=5)
+        except psutil.TimeoutExpired:
+            child.kill()
+            child.wait(timeout=5)
+            pytest.fail(
+                "The Windows worker's child kept running after the job finished"
+            )
     finally:
         manager.shutdown()
 
@@ -198,14 +243,14 @@ else:
 
 def test_1710_blocked_spawn_does_not_block_status_or_cancel(tmp_path, monkeypatch):
     entered, release = threading.Event(), threading.Event()
-    spawn = subprocess.Popen
+    spawn = jobs.spawn_worker
 
     def blocked_spawn(*args, **kwargs):
         entered.set()
         assert release.wait(10)
         return spawn(*args, **kwargs)
 
-    monkeypatch.setattr(subprocess, "Popen", blocked_spawn)
+    monkeypatch.setattr(jobs, "spawn_worker", blocked_spawn)
     manager = JobManager(
         tmp_path / "jobs",
         config_path=None,
@@ -241,7 +286,7 @@ def test_1710_blocked_spawn_does_not_block_status_or_cancel(tmp_path, monkeypatc
 
 def test_1710_shutdown_does_not_wait_for_unpublished_worker(tmp_path, monkeypatch):
     entered, release, reaped = (threading.Event() for _ in range(3))
-    spawn = subprocess.Popen
+    spawn = jobs.spawn_worker
 
     def blocked_spawn(*args, **kwargs):
         entered.set()
@@ -257,7 +302,7 @@ def test_1710_shutdown_does_not_wait_for_unpublished_worker(tmp_path, monkeypatc
         worker.wait = watch_reap
         return worker
 
-    monkeypatch.setattr(subprocess, "Popen", blocked_spawn)
+    monkeypatch.setattr(jobs, "spawn_worker", blocked_spawn)
     monkeypatch.setattr(jobs, "CANCEL_GRACE_SECONDS", 1.0)
     manager = JobManager(
         tmp_path / "jobs",
@@ -315,7 +360,7 @@ def test_1710_failed_launcher_thread_frees_the_job_slot(tmp_path, monkeypatch):
 
 
 def test_1710_log_enospc_reaps_worker_and_unblocks_same_folder(
-    tmp_path, monkeypatch, worker_pids
+    tmp_path, monkeypatch, worker_processes
 ):
     entered, fail = threading.Event(), threading.Event()
     job_id = "86f82f25-86e5-423f-acec-1c996d97e259"
@@ -373,7 +418,8 @@ print(json.dumps({'event': 'result', 'result': {'status': 'ok'}}))
         failed = manager.wait(job_id, 10)
         assert failed is not None and failed.status == "failed"
         assert failed.error and "disk full" in failed.error["message"]
-        assert wrapped[0].closed and not psutil.pid_exists(worker_pids[0])
+        assert wrapped[0].closed and worker_processes[0].returncode is not None
+        assert worker_processes[0].wait(timeout=5) != 0
         done = manager.wait(queued.id, 10)
         assert done is not None and done.status == "succeeded"
         assert not list(activity.iterdir())
