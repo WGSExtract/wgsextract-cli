@@ -17,6 +17,7 @@ from os import fspath
 from pathlib import Path
 
 from wgsextract_cli.api.bam import BamMergeParams
+from wgsextract_cli.core.alignment.samtools_commands import check_samtools_merge_fds
 from wgsextract_cli.core.alignment.sequencing import platform_from_metadata
 from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,
@@ -448,6 +449,7 @@ def run_merge(params: BamMergeParams) -> None:
     paths = [fspath(p) for p in params.inputs]
     if len(paths) < 2:
         raise UsageError("bam merge needs at least two input files.")
+    check_samtools_merge_fds(len(paths))
     verify_paths_exist({f"input {i}": path for i, path in enumerate(paths, 1)})
     for path in paths:
         current_result().add_input(path)

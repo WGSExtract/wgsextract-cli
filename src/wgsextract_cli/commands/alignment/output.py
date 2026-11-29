@@ -18,6 +18,7 @@ from wgsextract_cli.core.alignment.fastq import (
 from wgsextract_cli.core.alignment.profiles import output_profile_options
 from wgsextract_cli.core.alignment.samtools_commands import (
     indexed_output,
+    samtools_sort_resources,
     written_index,
 )
 from wgsextract_cli.core.atomic_output import atomic_outputs_enabled
@@ -50,6 +51,7 @@ def _sort_and_mark_stages(
     fmt: str,
     ref: str,
     output_profile: str = "default",
+    input_bytes: int | None = None,
 ) -> list[list[str]]:
     """samtools fixmate | sort | markdup, writing and indexing out_path. The
     sorted stream goes straight into markdup uncompressed, so the output is
@@ -60,9 +62,12 @@ def _sort_and_mark_stages(
     out_fmt = ["-O", "CRAM", "--reference", ref] if fmt == "CRAM" else ["-O", "BAM"]
     if fmt == "CRAM":
         out_fmt += output_profile_options(output_profile)
+    sort_threads, sort_mem = samtools_sort_resources(
+        threads, memory, input_bytes=input_bytes
+    )
     return [
         ["samtools", "fixmate", "-m", "-u", "-", "-"],
-        ["samtools", "sort", "-@", threads, "-m", memory, "-u", "-T", tmp, "-"],
+        ["samtools", "sort", "-@", sort_threads, "-m", sort_mem, "-u", "-T", tmp, "-"],
         ["samtools", "markdup", "-@", threads, "-T", tmp, *out_fmt, "--write-index",
          "-", indexed_output(out_path)],
     ]  # fmt: skip
@@ -100,6 +105,7 @@ def run_streamed_alignment(
     dense_sa: Path | None = None,
     index_suffixes: Sequence[str] = (),
     discarded_fastq: Path | None = None,
+    input_bytes: int | None = None,
 ) -> None:
     """Run the aligner (after any upstream stages feeding it), mark duplicates
     (with duplicate_marker's choice, or not at all for long reads: None), sort,
@@ -158,21 +164,7 @@ def run_streamed_alignment(
     with cleanup_files(on_failure=partial, preserve_outputs=atomic_outputs_enabled()):
         with safe_output(out_path) as staged:
             stages: list[Sequence[object]] = [*(upstream or []), list(align_cmd)]
-            sort = get_sam_sort_cmd(
-                staged,
-                threads,
-                memory,
-                fmt=fmt,
-                reference=ref,
-                sam_input=True,
-                write_index=True,
-            )
-            if fmt == "CRAM":
-                sort += output_profile_options(output_profile)
-            if duplicates == "samblaster":
-                logging.info("Using samblaster for marking duplicates...")
-                stages += [["samblaster"], sort]
-            elif duplicates == "markdup":
+            if duplicates == "markdup":
                 logging.info("Marking duplicates with samtools markdup...")
                 stages += _sort_and_mark_stages(
                     staged,
@@ -181,8 +173,24 @@ def run_streamed_alignment(
                     fmt=fmt,
                     ref=ref,
                     output_profile=output_profile,
+                    input_bytes=input_bytes,
                 )
             else:
+                sort = get_sam_sort_cmd(
+                    staged,
+                    threads,
+                    memory,
+                    fmt=fmt,
+                    reference=ref,
+                    sam_input=True,
+                    write_index=True,
+                    input_bytes=input_bytes,
+                )
+                if fmt == "CRAM":
+                    sort += output_profile_options(output_profile)
+                if duplicates == "samblaster":
+                    logging.info("Using samblaster for marking duplicates...")
+                    stages.append(["samblaster"])
                 stages.append(sort)
             run_pipeline(
                 stages,

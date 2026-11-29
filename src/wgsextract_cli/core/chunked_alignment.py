@@ -42,7 +42,10 @@ from wgsextract_cli.core.alignment._chunk_groups import (
     ChunkGroupOutput,
     chunk_group_output,
 )
-from wgsextract_cli.core.alignment.samtools_commands import alignment_index
+from wgsextract_cli.core.alignment.samtools_commands import (
+    alignment_index,
+    samtools_sort_options,
+)
 from wgsextract_cli.core.atomic_output import atomic_write
 from wgsextract_cli.core.ref_library.assets import header_sequences
 from wgsextract_cli.core.remote_input import copy_range, is_url
@@ -787,12 +790,15 @@ class ChunkedAlignment:
                     "Merging output group %d of %d ...", group + 1, len(groups)
                 )
                 files = self.workdir / f"group-{group:03d}.files"
+                inputs = [self._group_file(group, n) for n in range(len(self.chunks))]
+                sort_opts = samtools_sort_options(
+                    self.threads,
+                    self.memory,
+                    input_bytes=sum(sizes[group] for sizes in state["chunks"].values()),
+                )
                 atomic_write(
                     files,
-                    "".join(
-                        f"{self._group_file(group, n)}\n"
-                        for n in range(len(self.chunks))
-                    ).encode("utf-8"),
+                    "".join(f"{path}\n" for path in inputs).encode("utf-8"),
                 )
                 # Not samtools merge: it moves each record's RG tag to its
                 # end. sort is stable, so records of the same position keep
@@ -805,10 +811,7 @@ class ChunkedAlignment:
                             "samtools",
                             "sort",
                             "--no-PG",
-                            "-@",
-                            self.threads,
-                            "-m",
-                            self.memory,
+                            *sort_opts,
                             "-T",
                             str(sort_prefix),
                             *self._output_options(),

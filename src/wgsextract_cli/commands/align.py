@@ -447,6 +447,9 @@ def align_bwa(
             discarded_fastq=discarded_fastq,
             expected_reads=job.read_count,
             exact_reads=job.exact_reads,
+            input_bytes=regular_files_bytes(
+                read_paths or [p for p in (setup.r1, job.r2) if p]
+            ),
             staged_mode=aligner.staged,
             compression_threads=setup.compression_threads,
             retire_fastqs=job.retire_fastqs,

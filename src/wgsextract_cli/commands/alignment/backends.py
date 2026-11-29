@@ -174,6 +174,7 @@ def align_ultima(job: AlignJob, cram_opt: list[str] | None = None) -> None:
                 output_profile=job.output_profile or "default",
                 expected_reads=job.read_count,
                 exact_reads=job.exact_reads,
+                input_bytes=regular_files_bytes([reads]),
             )
         except (OSError, subprocess.SubprocessError, WGSExtractError) as e:
             raise WGSExtractError(f"{aligner.binary} alignment failed: {e}") from e
@@ -190,6 +191,7 @@ def _sort_and_mark_ultima(
     expected_reads: int | None = None,
     exact_reads: int | None = None,
     output_profile: str = "default",
+    input_bytes: int | None = None,
 ) -> None:
     """Sort the aligner's output, mark duplicates with Picard's flow mode (GATK),
     or samtools markdup when GATK is missing, then index."""
@@ -212,12 +214,18 @@ def _sort_and_mark_ultima(
             expected_reads=expected_reads,
             exact_reads=exact_reads,
             output_profile=output_profile,
+            input_bytes=input_bytes,
         )
         return
     sorted_bam = str(Path(tmp, "sorted.bam"))
     metrics = str(Path(setup.outdir, f"{setup.stem}_duplicate_metrics.txt"))
     sort = get_sam_sort_cmd(
-        sorted_bam, setup.threads, setup.sort_budget, sam_input=True, temp_dir=tmp
+        sorted_bam,
+        setup.threads,
+        setup.sort_budget,
+        sam_input=True,
+        temp_dir=tmp,
+        input_bytes=input_bytes,
     )
     partial = [out_path, out_path + ".bai", out_path + ".crai"]
     with cleanup_files(on_failure=partial, preserve_outputs=atomic_outputs_enabled()):
@@ -518,6 +526,7 @@ def align_minimap2(
             discarded_fastq=discarded_fastq,
             expected_reads=read_count if upstream else None,
             exact_reads=job.exact_reads,
+            input_bytes=regular_files_bytes(read_files) if upstream else input_bytes,
         )
     except (OSError, subprocess.SubprocessError, WGSExtractError) as e:
         raise WGSExtractError(f"{aligner.binary} alignment failed: {e}") from e

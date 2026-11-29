@@ -26,7 +26,13 @@ from wgsextract_cli.core.alignment.profiles import (
     OUTPUT_PROFILES,
     output_profile_options,
 )
-from wgsextract_cli.core.alignment.samtools_commands import indexed_output, parse_memory
+from wgsextract_cli.core.alignment.samtools_commands import (
+    check_samtools_merge_fds,
+    indexed_output,
+    parse_memory,
+    samtools_merge_budget,
+    samtools_sort_resources,
+)
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.execution_context import context_thread
 from wgsextract_cli.core.paths import expand_path
@@ -313,6 +319,7 @@ def run_staged_alignment(
                 raise WGSExtractError("Staged checkpoint has no alignment contract")
             discarded = previous["discarded_reads"] if previous else 0
             if not complete:
+                samtools_sort_resources(threads, memory, input_bytes=None)
                 if previous:
                     if _identity(raw) != previous["output"]:
                         raise WGSExtractError("Staged alignment checkpoint changed")
@@ -434,6 +441,9 @@ def run_staged_alignment(
 
 def _mark(options: argparse.Namespace) -> None:
     samtools = _tool_command_parts(options.samtools)
+    threads, memory = samtools_sort_resources(
+        options.threads, options.memory, input_bytes=None
+    )
     workspace: Path = options.workspace
     parts_dir = workspace / "parts"
     if parts_dir.is_symlink():
@@ -490,9 +500,9 @@ def _mark(options: argparse.Namespace) -> None:
                         *samtools,
                         "sort",
                         "-@",
-                        options.threads,
+                        threads,
                         "-m",
-                        options.memory,
+                        memory,
                         "-l",
                         "3",
                         "--no-PG",
@@ -536,6 +546,9 @@ def _merge(options: argparse.Namespace) -> None:
         if stale.name not in referenced:
             stale.unlink()
     fan_in = _FAN_IN
+    if (budget := samtools_merge_budget()) is not None:
+        check_samtools_merge_fds(min(len(parts), 2))
+        fan_in = min(fan_in, budget)
     while len(parts) > fan_in:
         replacement = []
         for start in range(0, len(parts), fan_in):

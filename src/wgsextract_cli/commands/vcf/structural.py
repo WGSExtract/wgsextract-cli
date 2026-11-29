@@ -14,6 +14,11 @@ from wgsextract_cli.api.vcf import VcfCnvParams, VcfSvParams
 from wgsextract_cli.commands._messages.vcf import LOG_MESSAGES
 from wgsextract_cli.core.alignment.cram_staging import stage_bam
 from wgsextract_cli.core.alignment.metadata import get_bam_header
+from wgsextract_cli.core.alignment.samtools_commands import (
+    SAMTOOLS_SORT_DEFAULT_MEMORY,
+    regular_files_bytes,
+    samtools_sort_options,
+)
 from wgsextract_cli.core.alignment.sequencing import (
     input_platform,
     pacbio_platform,
@@ -264,10 +269,16 @@ def _extract_region_bam_with_reference_header(
                 f"samtools BAM write failed (exit {sink_rc}): {_stderr_tail(sink_err)}"
             )
     if needs_sort:
+        sort_opts = samtools_sort_options(
+            "1",
+            SAMTOOLS_SORT_DEFAULT_MEMORY,
+            input_bytes=regular_files_bytes([extracted]),
+        )
         run_command(
             [
                 "samtools",
                 "sort",
+                *sort_opts,
                 "-T",
                 str(bed.with_suffix(".sort")),
                 "-o",

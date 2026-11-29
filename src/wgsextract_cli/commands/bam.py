@@ -172,7 +172,8 @@ def run_sort(params: BamSortParams) -> None:
     input_path, base, region = _setup(params, sort=True)
     threads, memory, outdir, cram_opt, resolved_ref = base
     assert memory is not None
-    memory = sort_memory(threads, memory, input_bytes=regular_files_bytes([input_path]))
+    input_bytes = regular_files_bytes([input_path])
+    memory = sort_memory(threads, memory, input_bytes=input_bytes)
 
     fmt, ext = _alignment_format(input_path)
     preflight_resources(
@@ -199,21 +200,25 @@ def run_sort(params: BamSortParams) -> None:
     # An index left by an earlier run would describe the old file: drop it, so
     # the one used below is the one sambamba writes as it sorts, or ours.
     indexes = _index_files(out_file)
-    for index in indexes:
-        index.unlink(missing_ok=True)
     partial = [out_file, *map(str, indexes)]
-    with (
-        cleanup_files(on_failure=partial),
-        tempfile.TemporaryDirectory(
-            dir=configured_temp_directory() or outdir, prefix=".sort_"
-        ) as tempdir,
-    ):
+    with tempfile.TemporaryDirectory(
+        dir=configured_temp_directory() or outdir, prefix=".sort_"
+    ) as tempdir:
         sort_cmd = get_sam_sort_cmd(
-            out_file, threads, memory, fmt=fmt, reference=resolved_ref, temp_dir=tempdir
+            out_file,
+            threads,
+            memory,
+            fmt=fmt,
+            reference=resolved_ref,
+            temp_dir=tempdir,
+            input_bytes=input_bytes,
         )
-        run_pipeline([view_cmd, sort_cmd], description="Coordinate sort")
-        if not alignment_index(out_file):  # samtools sort, unlike sambamba
-            run_command(get_sam_index_cmd(out_file))
+        for index in indexes:
+            index.unlink(missing_ok=True)
+        with cleanup_files(on_failure=partial):
+            run_pipeline([view_cmd, sort_cmd], description="Coordinate sort")
+            if not alignment_index(out_file):  # samtools sort, unlike sambamba
+                run_command(get_sam_index_cmd(out_file))
     current_result().set_reference(resolved_ref)
     current_result().add_metrics(
         **record_alignment_output(out_file, "sorted_alignment")
