@@ -150,8 +150,21 @@ test("#1726 the app and sandboxed result card launch help only on a trusted clic
     const errorUrl = `${pageUrl}#fastq_input_missing`;
     const warningUrl = `${pageUrl}#low_coverage`;
     await page.evaluate(async (docUrl) => {
-        const { renderResultNotice } = await import("/client/result-view.js");
-        document.body.insertAdjacentHTML("beforeend", renderResultNotice({ kind: "failure", message: "Input does not exist.", docUrl }));
+        const { actionNoticeKey } = await import("/client/result-view.js");
+        const { state } = await import("/client/state.js");
+        const { bindTooltipEvents } = await import("/client/tooltips.js");
+        const { renderActions } = await import("/client/view/actions.js");
+        const owner = { pageID: "settings", sectionID: "settings" };
+        const context = { fieldValues: {}, checkedOptions: {}, configValues: {}, rowValues: {} };
+        const action = { id: "diagnostics", title: "Run fixture", tooltip: "Run diagnostics fixture" };
+        state.actionResultNotices.set(actionNoticeKey({ ...owner, actionID: action.id }, context), {
+            kind: "failure", message: "Input does not exist.", docUrl,
+        });
+        const app = document.querySelector("#app");
+        app.insertAdjacentHTML("beforeend", renderActions([action], context, owner));
+        bindTooltipEvents();
+        // Keep the bound fixture outside the root that the real settings page updates.
+        document.body.append(app.lastElementChild);
     }, errorUrl);
     const bannerLink = page.getByRole("button", { name: "Troubleshooting guide" });
     assert.equal(await bannerLink.getAttribute("href"), null);

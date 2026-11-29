@@ -13,7 +13,7 @@ export function bindDiagnosticDocLinks(root: Document): void {
     const openLink = async (event: MouseEvent) => {
         if (event.type === "auxclick" && event.button !== 1) return;
         const link = event.target instanceof ElementType ? event.target.closest("button[data-diagnostic-doc]") : null;
-        if (!link || event.defaultPrevented) return;
+        if (!link) return;
         event.preventDefault();
         const url = diagnosticDocUrl(link.getAttribute("data-diagnostic-doc"));
         if (!event.isTrusted || !url) return;
