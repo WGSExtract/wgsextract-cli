@@ -31,9 +31,18 @@ import time
 import zipfile
 from pathlib import Path
 
-import windows_vm
-from housekeeping import lab_key, mark_used
-from windows_vm import ADMIN, BASE, BASE_VARS, TESTER, WIN_DIR, X64_HOST, log, sha256
+from scripts.installlab import windows_vm
+from scripts.installlab.housekeeping import lab_key, mark_used
+from scripts.installlab.windows_vm import (
+    ADMIN,
+    BASE,
+    BASE_VARS,
+    TESTER,
+    WIN_DIR,
+    X64_HOST,
+    log,
+    sha256,
+)
 
 # The app's Windows: a VM with the host's architecture, or the runner itself.
 GUEST_X64 = X64_HOST or (

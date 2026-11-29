@@ -54,22 +54,26 @@ from typing import Any
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
-sys.path.insert(0, str(HERE))
-import app_contract  # noqa: E402
-import apt_cache  # noqa: E402
-import gui_oracle  # noqa: E402
-import housekeeping  # noqa: E402
-import macos_policy  # noqa: E402
-import windows_gui_vm  # noqa: E402
-import windows_vm  # noqa: E402
-from docker_machine import DockerMachine, Machine  # noqa: E402
-from gui_build import (  # noqa: E402
+if not __package__:
+    sys.path.insert(0, str(REPO))
+
+from scripts.installlab import (  # noqa: E402
+    app_contract,
+    apt_cache,
+    gui_oracle,
+    housekeeping,
+    macos_policy,
+    windows_gui_vm,
+    windows_vm,
+)
+from scripts.installlab.docker_machine import DockerMachine, Machine  # noqa: E402
+from scripts.installlab.gui_build import (  # noqa: E402
     build_gui_artifacts,
     build_linux_gui_package,
     build_windows_gui_installer,
     pe_has_signature,
 )
-from oracle import Oracle, find_tools  # noqa: E402
+from scripts.installlab.oracle import Oracle, find_tools  # noqa: E402
 
 DATASET_URL = (
     "https://github.com/WGSExtract/wgsextract-cli/releases/download/v0.1.0/"
@@ -421,6 +425,8 @@ class HostMachine(Machine):
 
     def share_results(self) -> None:
         """The results folder must be writable by the user; nothing else is shared."""
+        if sys.platform == "win32":
+            raise OSError("Sharing native runner results requires a Unix host")
         os.chmod(self.results, 0o777)
         for parent in self.results.parents:
             mode = os.stat(parent).st_mode
@@ -929,7 +935,7 @@ def cmd_selftest(args: argparse.Namespace) -> None:
 
 
 # Corruptions of a passing run's evidence, each of which the oracle must catch.
-MUTATIONS = {
+MUTATIONS: dict[str, Callable[[Path], object]] = {
     "wrong-nonce": lambda r: (r / "nonce").write_text("0" * 32),
     "missing-step": lambda r: (r / "evidence" / "uninstall.rc").unlink(),
     "failed-step": lambda r: (r / "workload" / "evidence" / "snp.rc").write_text("1"),

@@ -111,7 +111,7 @@ def build_graph(directory: Path, database: Path) -> None:
 
 def write_subset(
     connection: sqlite3.Connection, relevant: set[int], output: Path
-) -> dict:
+) -> dict[str, object]:
     """Include visited historical aliases as well as requested template IDs."""
     selected: dict[int, str | None] = {}
     pending: collections.deque[int] = collections.deque()
