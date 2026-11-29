@@ -87,7 +87,8 @@ warn_unused_configs = true
 disallow_untyped_defs = true
 check_untyped_defs = true
 ignore_missing_imports = true
-files = "src/wgsextract_cli"
+files = ["src/wgsextract_cli", "scripts"]
+mypy_path = "src"
 
 [tool.coverage.run]
 data_file = "out/.coverage"

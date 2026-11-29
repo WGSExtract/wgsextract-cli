@@ -8,6 +8,7 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 
+from wgsextract_cli.core.bgzf import bgzip_command
 from wgsextract_cli.core.dependency_checks import get_tool_version
 from wgsextract_cli.core.utils import run_pipeline
 from wgsextract_cli.core.variant_files import publish_indexed_vcf
@@ -16,16 +17,24 @@ _UPPERCASE = [sys.executable, str(Path(__file__).with_name("vcf_alleles.py"))]
 
 
 def publish_called_vcf(
-    output: str, *, source: str | None = None, stages: Sequence[list[str]] = ()
+    output: str,
+    *,
+    source: str | None = None,
+    stages: Sequence[list[str]] = (),
+    use_compression_budget: bool = False,
 ) -> None:
-    """Publish a caller's text VCF (from a file or pipeline) with a fresh index."""
+    """Publish a caller's text VCF (from a file or pipeline) with a fresh index.
+
+    Only callers outside shard workers should opt into the full budget.
+    """
     uppercase = [*_UPPERCASE, *([source] if source is not None else [])]
+    compress = bgzip_command("-c") if use_compression_budget else ["bgzip", "-c"]
     final = Path(output)
     with tempfile.TemporaryDirectory(dir=final.parent, prefix=".wgse_call_") as work:
         staged = Path(work, final.name)
         with staged.open("wb") as stream:
             run_pipeline(
-                [*stages, uppercase, ["bgzip", "-c"]],
+                [*stages, uppercase, compress],
                 stdin=subprocess.DEVNULL,
                 stdout=stream,
                 description="Normalize caller VCF allele case",

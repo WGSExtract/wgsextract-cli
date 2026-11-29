@@ -32,8 +32,11 @@ import time
 import zipfile
 from pathlib import Path
 
-import apt_cache
-from housekeeping import LAB, lab_key, mark_used
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from scripts.installlab import apt_cache  # noqa: E402
+from scripts.installlab.housekeeping import LAB, lab_key, mark_used  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
@@ -381,6 +384,8 @@ def qmp_socket() -> Path:
 
 
 def qmp_command(qmp: Path, execute: str, **arguments: object) -> None:
+    if sys.platform == "win32":
+        raise OSError("QEMU's Unix control socket requires a Unix host")
     with socket.socket(socket.AF_UNIX) as s:
         s.settimeout(10)
         s.connect(str(qmp))
@@ -536,6 +541,8 @@ def docker() -> str:
 def give_back(path: str) -> str:
     """Shell command returning a container's root-owned output to the host user
     (Docker on Linux keeps root's ownership; Docker Desktop and OrbStack map it)."""
+    if sys.platform == "win32":
+        raise OSError("Returning Docker output ownership requires a Unix host")
     return f"chown -R {os.getuid()}:{os.getgid()} {path}"
 
 

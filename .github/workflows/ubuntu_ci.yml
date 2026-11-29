@@ -70,9 +70,7 @@ jobs:
           pixi run -e lint -x python scripts/validate_site_sources.py
           pixi run -e lint -x actionlint
           pixi run -e lint -x python scripts/validate_github_actions.py
-          pixi run -e lint -x mypy src/wgsextract_cli
-          pixi run -e lint -x mypy --platform darwin src/wgsextract_cli
-          pixi run -e lint -x mypy --platform win32 src/wgsextract_cli
+          pixi run -e lint typecheck-platforms
   test-ubuntu:
     # The serial daily run seeds a complete observation map.
     if: ${{ !cancelled() && !inputs.optional-tools-only && !inputs.balanced-full-suite && !inputs.platform-certified && inputs.tests != '[]' }}
