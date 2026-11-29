@@ -55,6 +55,12 @@ class VcfIndexParams(_VcfFileParams):
 
     vcf_input: Path | None = _vcf_input_param(SHARED_CLI_HELP["arg_vcf_input"])
 
+    def write_folders(self) -> Iterator[Path]:
+        # The index goes beside the VCF, whatever outdir says.
+        chosen = self.vcf_input or self.input
+        if chosen is not None:
+            yield chosen.expanduser().parent
+
 
 @dataclass(frozen=True, kw_only=True)
 class VcfUnindexParams(_VcfFileParams):
@@ -64,6 +70,12 @@ class VcfUnindexParams(_VcfFileParams):
     DELETES = True
 
     vcf_input: Path | None = _vcf_input_param(SHARED_CLI_HELP["arg_vcf_input"])
+
+    def write_folders(self) -> Iterator[Path]:
+        # The indexes it deletes are beside the VCF, whatever outdir says.
+        chosen = self.vcf_input or self.input
+        if chosen is not None:
+            yield chosen.expanduser().parent
 
 
 @dataclass(frozen=True, kw_only=True)

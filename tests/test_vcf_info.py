@@ -531,3 +531,81 @@ def test_vcf_bgzf_recompresses_a_vendor_vcf_without_changing_it(tmp_path, vendor
 
     again = api.vcf.bgzf(VcfBgzfParams(vcf_input=out), check=False)
     assert again.error is not None and "BGZF already" in again.error.message
+
+
+def test_vcf_index_and_unindex_reserve_the_vcfs_folder(tmp_path):
+    # PR #1740 review: the index changes beside the VCF, whatever outdir says.
+    vcf = tmp_path / "in" / "s.vcf.gz"
+    for cls in (VcfIndexParams, VcfUnindexParams):
+        folders = list(cls(vcf_input=vcf, outdir=tmp_path / "out").write_folders())
+        assert folders == [vcf.parent]
+
+
+@needs_tools("bcftools", "bgzip")
+def test_vcf_index_refuses_a_short_index_name_another_vcf_shares(tmp_path):
+    # PR #1740 review: s.vcf.gz and s.vcf.bgz both read s.vcf.csi.
+    gvcf = _gvcf(tmp_path, "<*>", [])
+    vcf = tmp_path / "s.vcf.gz"
+    gvcf.rename(vcf)
+    (tmp_path / "s.vcf.bgz").write_bytes(vcf.read_bytes())
+    shared = tmp_path / "s.vcf.csi"
+    shared.write_bytes(b"sibling's index")
+    for run in (api.vcf.index, api.vcf.unindex):
+        params = (VcfIndexParams if run is api.vcf.index else VcfUnindexParams)(
+            vcf_input=vcf
+        )
+        result = run(params, check=False)
+        assert (
+            result.error is not None and "share the index name" in result.error.message
+        )
+    assert shared.read_bytes() == b"sibling's index"
+
+
+@needs_tools("bcftools", "bgzip")
+def test_vcf_bgzf_unindexed_output_drops_the_old_index(tmp_path):
+    # PR #1740 review: an index from an earlier output would describe other offsets.
+    import gzip
+
+    lines = _GVCF_HEADER + [
+        "chr1\t300\t.\tA\tG\t60\t.\t.\tGT:PL\t1/1:90,30,0",
+        "chr1\t100\t.\tC\tT\t50\t.\t.\tGT:PL\t0/1:50,0,40",  # unsorted
+    ]
+    source = tmp_path / "vendor.vcf.gz"
+    source.write_bytes(gzip.compress(("\n".join(lines) + "\n").encode()))
+    out = tmp_path / "o" / "vendor.vcf.gz"
+    out.parent.mkdir()
+    out.write_bytes(b"earlier output")
+    Path(f"{out}.tbi").write_bytes(b"earlier index")
+    result = api.vcf.bgzf(VcfBgzfParams(vcf_input=source, outdir=out.parent))
+    assert [w.code for w in result.warnings] == ["vcf_bgzf_unindexed"]
+    assert not Path(f"{out}.tbi").exists()
+    assert gzip.decompress(out.read_bytes()) == gzip.decompress(source.read_bytes())
+
+
+@needs_tools("bcftools", "bgzip", "tabix")
+def test_gvcf_to_vcf_keeps_the_span_of_symbolic_calls(tmp_path):
+    # PR #1740 review: END is a <DEL>'s span, not only a block's.
+    header = [
+        _GVCF_HEADER[0],
+        '##ALT=<ID=DEL,Description="Deletion">',
+        *_GVCF_HEADER[1:],
+    ]
+    records = [
+        "chr1\t1\t.\tA\t<*>\t.\t.\tEND=99\tGT:PL\t0/0:0,30,90",
+        "chr1\t100\t.\tC\t<DEL>,<*>\t50\t.\tEND=200\tGT:PL\t0/1:50,0,40,60,70,80",
+    ]
+    plain = _write_vcf(tmp_path / "sv.g.vcf", header, records)
+    gvcf = tmp_path / "sv.g.vcf.gz"
+    subprocess.run(["bgzip", "-c", str(plain)], stdout=gvcf.open("wb"), check=True)
+    api.vcf.gvcf_to_vcf(VcfGvcfToVcfParams(vcf_input=gvcf, outdir=tmp_path / "o"))
+    view = subprocess.run(
+        ["bcftools", "view", str(tmp_path / "o" / "sv.vcf.gz")],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    calls = [line.split("\t") for line in view.splitlines() if line[:1] != "#"]
+    assert [(c[1], c[4], c[7]) for c in calls] == [
+        ("100", "<DEL>", "END=200;AC=1;AN=2")
+    ]
+    assert "##INFO=<ID=END," in view

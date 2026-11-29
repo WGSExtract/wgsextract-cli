@@ -64,8 +64,8 @@ export async function isBgzfVariantFile(resolvedPath: string): Promise<boolean> 
 /**
  * Whether a VCF is a gVCF, decided as the CLI's `is_gvcf` does: header lines
  * declaring reference evidence, else reference blocks among its first records
- * (a symbolic reference ALT, or ALT "." with an END). A BCF's records are
- * binary, so only its header counts. Unreadable says no.
+ * (a symbolic reference ALT, or ALT "." with an END). A BCF's binary records
+ * are decoded for the same test. Unreadable says no.
  */
 export async function isGvcfFile(resolvedPath: string): Promise<boolean> {
     const kind = variantFileKind(resolvedPath);
@@ -73,11 +73,78 @@ export async function isGvcfFile(resolvedPath: string): Promise<boolean> {
         return false;
     }
     try {
-        const text = await readVariantText(resolvedPath, kind);
-        return isGvcfText(text, kind !== "bcf");
+        const data = await readVariantData(resolvedPath, kind);
+        if (kind !== "bcf") {
+            return isGvcfText(data.toString("utf8"));
+        }
+        return isGvcfText(bcfHeaderText(data), false) || bcfHasReferenceBlock(data);
     } catch {
         return false;
     }
+}
+
+/** A BCF's header text: after "BCF" 2 2, its length, then the text. */
+function bcfHeaderText(data: Buffer): string {
+    if (data.length < 9 || data.toString("latin1", 0, 3) !== "BCF") {
+        return "";
+    }
+    return data.toString("utf8", 9, Math.min(9 + data.readUInt32LE(5), data.length));
+}
+
+/** A BCF2 typed value at `offset`: its type, element count and byte span. */
+function bcfTyped(data: Buffer, offset: number): { type: number; start: number; end: number } {
+    const descriptor = data[offset]!;
+    const type = descriptor & 0x0f;
+    let count = descriptor >> 4;
+    let start = offset + 1;
+    if (count === 15) {
+        const lengthType = data[start]! & 0x0f;
+        start += 1;
+        count = lengthType === 1 ? data.readInt8(start) : lengthType === 2 ? data.readInt16LE(start) : data.readInt32LE(start);
+        start += lengthType === 1 ? 1 : lengthType === 2 ? 2 : 4;
+    }
+    const size = type === 1 || type === 7 ? 1 : type === 2 ? 2 : 4;
+    return { type, start, end: start + count * size };
+}
+
+/**
+ * Whether any of a BCF's first records (as far as `data` holds them) is a
+ * reference block: an ALT that is only symbolic reference alleles, or no ALT
+ * spanning more than its one base (its END).
+ */
+export function bcfHasReferenceBlock(data: Buffer): boolean {
+    if (data.length < 9 || data.toString("latin1", 0, 3) !== "BCF") {
+        return false;
+    }
+    let offset = 9 + data.readUInt32LE(5);
+    for (let record = 0; record < gvcfSampleRecords && offset + 8 <= data.length; record++) {
+        const sharedLength = data.readUInt32LE(offset);
+        const individualLength = data.readUInt32LE(offset + 4);
+        const shared = offset + 8;
+        if (shared + sharedLength > data.length || sharedLength < 24) {
+            break; // cut off at the end of what was read
+        }
+        // CHROM, POS, rlen, QUAL, n_allele << 16 | n_info, n_fmt << 24 | n_sample
+        const span = data.readInt32LE(shared + 8);
+        const alleleCount = data.readUInt32LE(shared + 16) >>> 16;
+        let cursor = bcfTyped(data, shared + 24).end; // ID
+        const alts: string[] = [];
+        for (let index = 0; index < alleleCount; index++) {
+            const allele = bcfTyped(data, cursor);
+            if (index > 0) {
+                alts.push(data.toString("latin1", allele.start, allele.end));
+            }
+            cursor = allele.end;
+        }
+        if (alts.length > 0 && alts.every((alt) => symbolicReferenceAlts.has(alt))) {
+            return true;
+        }
+        if (alts.length === 0 && span > 1) {
+            return true;
+        }
+        offset = shared + sharedLength + individualLength;
+    }
+    return false;
 }
 
 /** isGvcfFile's decision on the start of a VCF's text; `withRecords` false for a BCF. */
@@ -111,32 +178,22 @@ export function isGvcfText(text: string, withRecords = true): boolean {
     });
 }
 
-async function readVariantText(filePath: string, kind: "vcf" | "bgzf" | "bcf"): Promise<string> {
+/** The start of a variant file's content: text for a VCF, decompressed bytes for a BCF. */
+async function readVariantData(filePath: string, kind: "vcf" | "bgzf" | "bcf"): Promise<Buffer> {
     const handle = await open(filePath, "r");
     try {
         const info = await handle.stat();
         if (!info.isFile()) {
-            return "";
+            return Buffer.alloc(0);
         }
         if (kind === "vcf") {
             const length = Math.min(info.size, maxTextBytes);
             const buffer = Buffer.alloc(length);
             const { bytesRead } = await handle.read(buffer, 0, length, 0);
-            return buffer.toString("utf8", 0, bytesRead);
+            return buffer.subarray(0, bytesRead);
         }
-        let data = await readBgzfPrefix(handle, info.size);
-        if (data.length === 0 && kind === "bgzf") {
-            data = await readGzipPrefix(handle, info.size);
-        }
-        if (kind === "bcf") {
-            // "BCF" 2 2, then the header text's length and the text.
-            if (data.length < 9 || data.toString("latin1", 0, 3) !== "BCF") {
-                return "";
-            }
-            const length = data.readUInt32LE(5);
-            return data.toString("utf8", 9, Math.min(9 + length, data.length));
-        }
-        return data.toString("utf8");
+        const data = await readBgzfPrefix(handle, info.size);
+        return data.length === 0 && kind === "bgzf" ? await readGzipPrefix(handle, info.size) : data;
     } finally {
         await handle.close();
     }

@@ -90,6 +90,15 @@ class FastqMergeParams(Params):
     outdir: Path | None = outdir_param()
     threads: int | None = threads_param()
 
+    def implied_paths(self) -> Iterator[tuple[str, Path]]:
+        # Merge reads every sibling it finds, not just the one named: a
+        # server checks each (found by name, before any is opened).
+        from wgsextract_cli.core.fastq_reads import sibling_paths
+
+        yield from super().implied_paths()
+        for sibling in sibling_paths(self.input.expanduser()):
+            yield "input", sibling
+
     def __post_init__(self) -> None:
         super().__post_init__()
         if not (self.merge_lanes or self.merge_runs or self.interleave):

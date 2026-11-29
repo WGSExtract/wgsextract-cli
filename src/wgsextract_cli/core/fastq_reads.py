@@ -94,6 +94,9 @@ class FastqFile:
     path: Path
     family: str  # the stem with the read, lane and chunk tokens taken out
     mate: int | None
+    # The file name's read token: a Casava header says 1:N: on single-end
+    # reads too, so only the name tells a lone R1 from a single-end file.
+    name_mate: int | None
     lane: int | None
     chunk: int
     run: str | None
@@ -141,25 +144,39 @@ def describe_fastq(path: PathInput) -> FastqFile:
         path=path,
         family=family,
         mate=origin.mate or mate,
+        name_mate=mate,
         lane=origin.lane if origin.lane is not None else lane,
         chunk=chunk,
         run=origin.run,
     )
 
 
-def sample_fastqs(path: PathInput) -> list[FastqFile]:
-    """The FASTQs beside ``path`` whose names differ from its name only in
-    the read, lane and chunk tokens: all of one sample's files, from one."""
+def sibling_paths(path: PathInput) -> list[Path]:
+    """The FASTQ paths beside ``path`` whose names differ from its name only
+    in the read, lane and chunk tokens, ``path`` among them. Decided by name
+    alone, opening nothing, so a server can check each before it is read."""
     path = Path(path)
     family = _parse_name(fastq_stem(path))[0]
+    try:
+        entries = sorted(path.parent.iterdir())
+    except OSError:
+        return [path]
     found = [
         candidate
-        for candidate in sorted(path.parent.iterdir())
-        if candidate.is_file()
-        and candidate.name.lower().endswith(FASTQ_SUFFIXES)
+        for candidate in entries
+        if candidate.name.lower().endswith(FASTQ_SUFFIXES)
         and _parse_name(fastq_stem(candidate))[0] == family
     ]
-    return [describe_fastq(candidate) for candidate in found]
+    return found or [path]
+
+
+def sample_fastqs(path: PathInput) -> list[FastqFile]:
+    """All of one sample's FASTQs (``sibling_paths``), described."""
+    return [
+        describe_fastq(candidate)
+        for candidate in sibling_paths(path)
+        if candidate.is_file()
+    ]
 
 
 def open_fastq(path: PathInput) -> IO[str]:
@@ -191,4 +208,6 @@ def fastq_records(handle: IO[str], path: PathInput) -> Iterator[list[str]]:
                 f"{Path(path).name} is not a valid FASTQ near read "
                 f"{header.strip()[:60]!r}."
             )
+        if not record[3].endswith("\n"):
+            record[3] += "\n"  # the file's last line, unterminated
         yield record

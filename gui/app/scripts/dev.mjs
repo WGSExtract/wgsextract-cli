@@ -87,7 +87,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   // A bundle edit restarts the server, as a server edit does: touching its
   // entry point trips node --watch, and the restart re-copies the bundle and
   // reloads the browser.
-  const bundleDir = bundleArgument(process.argv.slice(2));
+  // The server runs in appRoot and resolves a relative --bundle there too.
+  const bundleDir = bundleArgument(process.argv.slice(2), appRoot);
   const entry = path.join(appRoot, "dist", "web", "src", "server", "main.js");
   const bundleWatcher = bundleDir
     ? watchBundle(bundleDir, () => {

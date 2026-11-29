@@ -11,7 +11,7 @@ import logging
 import subprocess
 import tempfile
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import IO
 
@@ -115,6 +115,8 @@ def _plan_merge(
     params: FastqMergeParams, files: list[FastqFile]
 ) -> list[list[_Output]]:
     """The outputs, grouped as written together (a pair, or one file)."""
+    if not any(f.mate == 2 for f in files) and all(f.name_mate is None for f in files):
+        files = [replace(f, mate=None) for f in files]
     runs = {f.run for f in files}
     lanes = {f.lane for f in files}
     groups: dict[tuple[str | None, int | None], list[FastqFile]] = defaultdict(list)
@@ -143,6 +145,13 @@ def _plan_merge(
                 )
             plans.append([_Output(f"{base}.fastq.gz", "fastq", _order(members))])
             continue
+        if mates in ({1}, {2}):
+            missing = 2 if mates == {1} else 1
+            raise UsageError(
+                f"{base} has no read {missing} files beside "
+                + ", ".join(f.path.name for f in members)
+                + "."
+            )
         if None in mates or mates != {1, 2}:
             raise UsageError(
                 f"Can't tell read 1 from read 2 in every file of {family}: "
@@ -281,8 +290,11 @@ def run_split(params: FastqSplitParams) -> None:
                     )
                     writer = writers.get(key)
                     if writer is None:
+                        name = _part_name(family, *key)
+                        if (folder / name).resolve() == source.resolve():
+                            name = name.replace(".fastq.gz", "_split.fastq.gz")
                         writer = writers[key] = _BgzfWriter(
-                            Path(staging, _part_name(family, *key)), threads
+                            Path(staging, name), threads
                         )
                     writer.write("".join(record).encode("ascii"))
         finally:

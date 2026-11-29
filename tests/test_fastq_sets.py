@@ -168,3 +168,74 @@ def test_merge_and_split_need_something_to_do(tmp_path):
         FastqMergeParams(input=tmp_path / "x.fastq.gz")
     with pytest.raises(Exception, match="Choose how to split"):
         FastqSplitParams(input=tmp_path / "x.fastq.gz")
+
+
+def test_merge_declares_every_sibling_it_will_read(tmp_path):
+    # PR #1740 review: a server checks only declared paths; merge reads all.
+    _lane_pair(tmp_path, "HABCDEFXX", 1, 1)
+    params = FastqMergeParams(
+        input=tmp_path / "s_S16_L001_R1_001.fastq.gz", merge_lanes=True
+    )
+    declared = {path.name for _, path in params.implied_paths()}
+    assert declared == {"s_S16_L001_R1_001.fastq.gz", "s_S16_L001_R2_001.fastq.gz"}
+
+
+def test_split_never_publishes_over_its_input(tmp_path):
+    # PR #1740 review: an interleaved file named like its own R1 part.
+    reads = [_read("HABCDEFXX", 1, n, mate) for n in range(2) for mate in (1, 2)]
+    source = _fastq(tmp_path / "s_R1.fastq.gz", reads)
+    before = source.read_bytes()
+    result = api.fastq.split(
+        FastqSplitParams(input=source, split_pairs=True, outdir=tmp_path)
+    )
+    assert source.read_bytes() == before
+    assert sorted(Path(o.path).name for o in result.outputs) == [
+        "s_R1_split.fastq.gz",
+        "s_R2.fastq.gz",
+    ]
+
+
+def test_merge_lanes_of_a_single_end_casava_sample(tmp_path):
+    # PR #1740 review: Casava says 1:N: on single-end reads too.
+    for lane in (1, 2):
+        _fastq(
+            tmp_path / f"s_L00{lane}.fastq.gz",
+            [_read("HABCDEFXX", lane, n, 1) for n in range(2)],
+        )
+    result = api.fastq.merge(
+        FastqMergeParams(
+            input=tmp_path / "s_L001.fastq.gz", merge_lanes=True, outdir=tmp_path / "o"
+        )
+    )
+    assert [(Path(o.path).name, o.metrics["reads"]) for o in result.outputs] == [
+        ("s.fastq.gz", 4)
+    ]
+
+
+def test_merge_names_the_missing_mate(tmp_path):
+    for lane in (1, 2):
+        _fastq(
+            tmp_path / f"s_L00{lane}_R1_001.fastq.gz", [_read("HABCDEFXX", lane, 0, 1)]
+        )
+    result = api.fastq.merge(
+        FastqMergeParams(
+            input=tmp_path / "s_L001_R1_001.fastq.gz",
+            merge_lanes=True,
+            outdir=tmp_path / "o",
+        ),
+        check=False,
+    )
+    assert result.error is not None and "no read 2 files" in result.error.message
+
+
+def test_interleave_keeps_records_apart_when_a_file_lacks_its_last_newline(tmp_path):
+    # PR #1740 review: the last quality line ran into the next mate's header.
+    _lane_pair(tmp_path, "HABCDEFXX", 1, 2)
+    r1 = tmp_path / "s_S16_L001_R1_001.fastq.gz"
+    r1.write_bytes(gzip.compress(gzip.decompress(r1.read_bytes()).rstrip(b"\n")))
+    result = api.fastq.merge(
+        FastqMergeParams(input=r1, interleave=True, outdir=tmp_path / "o")
+    )
+    lines = gzip.decompress(Path(result.outputs[0].path).read_bytes()).splitlines()
+    assert len(lines) == 16 and all(line.startswith(b"@") for line in lines[::4])
+    assert result.outputs[0].metrics["reads"] == 4

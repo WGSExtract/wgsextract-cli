@@ -45,9 +45,9 @@ const evidenceBlocks = [
   "chr1\t1\t.\tA\t.\t.\t.\tEND=99\tGT\t0/0",
 ].join("\n") + "\n";
 
-/** One BGZF block holding `text`, as bgzip writes a small VCF. */
-function bgzf(text) {
-  const gzip = gzipSync(Buffer.from(text, "utf8"));
+/** One BGZF block holding `content` (text, or bytes as they are), as bgzip writes a small file. */
+function bgzf(content) {
+  const gzip = gzipSync(Buffer.isBuffer(content) ? content : Buffer.from(content, "utf8"));
   const total = gzip.length + 8; // XLEN and the 6-byte BC subfield
   const block = Buffer.alloc(total);
   gzip.copy(block, 0, 0, 10);
@@ -155,4 +155,46 @@ test("Variant Table is the page's last section, with its options", async () => {
     assert.ok(!management.controls.some((other) => other.id === control.id), control.id);
   }
   assert.ok(last.controls.some((control) => control.id === "vcf_table_format"));
+});
+
+/** A BGZF BCF holding one record with `alleles` (REF first) spanning `span` bases. */
+function bcf(alleles, span) {
+  const text = Buffer.from("##fileformat=VCFv4.2\n##contig=<ID=chr1,length=1000>\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n\0", "latin1");
+  const typedString = (value) => Buffer.concat([Buffer.from([(value.length << 4) | 7]), Buffer.from(value, "latin1")]);
+  const fixed = Buffer.alloc(24);
+  fixed.writeInt32LE(0, 0); // CHROM
+  fixed.writeInt32LE(0, 4); // POS
+  fixed.writeInt32LE(span, 8);
+  fixed.writeFloatLE(0, 12); // QUAL
+  fixed.writeUInt32LE(alleles.length << 16, 16);
+  fixed.writeUInt32LE(0, 20);
+  const shared = Buffer.concat([fixed, typedString("."), ...alleles.map(typedString)]);
+  const lengths = Buffer.alloc(8);
+  lengths.writeUInt32LE(shared.length, 0);
+  lengths.writeUInt32LE(0, 4);
+  const textLength = Buffer.alloc(4);
+  textLength.writeUInt32LE(text.length, 0);
+  return bgzf(Buffer.concat([Buffer.from("BCF\x02\x02", "latin1"), textLength, text, lengths, shared]));
+}
+
+test("a BCF gVCF is told by its records, not only its header (PR #1740 review)", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "bcf-state-"));
+  try {
+    const files = {
+      symbolic: bcf(["A", "<*>"], 99), // bcftools/DeepVariant block
+      evidence: bcf(["A"], 99), // no ALT, spanning to its END
+      calls: bcf(["A", "T"], 1),
+    };
+    const fieldValues = {};
+    for (const [name, data] of Object.entries(files)) {
+      fieldValues[name] = path.join(dir, `${name}.bcf`);
+      await writeFile(fieldValues[name], data);
+    }
+    const state = await fileStateValues({ fieldValues }, dir);
+    assert.equal(state["symbolic.isGvcf"], "true");
+    assert.equal(state["evidence.isGvcf"], "true");
+    assert.equal(state["calls.isGvcf"], "false");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
