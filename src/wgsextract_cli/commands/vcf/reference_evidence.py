@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING
 
 from wgsextract_cli.core import reference_evidence as evidence
 from wgsextract_cli.core.atomic_output import atomic_output
-from wgsextract_cli.core.bgzf import is_bgzf
+from wgsextract_cli.core.bgzf import bgzip_command, is_bgzf
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
 from wgsextract_cli.core.progress import ContigProgress
 from wgsextract_cli.core.ref_library.assets import read_fai_lengths
@@ -307,7 +307,7 @@ def clip_gvcf(
                 opener(source, "rt", encoding="utf-8", errors="surrogateescape", newline="") as reader,
                 Path(output).open("wb") as sink,
                 errors.open("w+", encoding="utf-8", newline="\n") as stderr,
-                popen(["bgzip", "-c"], stdin=subprocess.PIPE, stdout=sink, stderr=stderr) as writer,
+                popen(bgzip_command("-c"), stdin=subprocess.PIPE, stdout=sink, stderr=stderr) as writer,
             ):  # fmt: skip
                 assert writer.stdin is not None
                 with suppress(BrokenPipeError):
@@ -428,6 +428,7 @@ def publish_gvcf(
         text.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
         publish_called_vcf(
             output,
+            use_compression_budget=True,
             stages=(
                 ["bcftools", "reheader", "-h", str(text), source],
                 ["bgzip", "-dc"],

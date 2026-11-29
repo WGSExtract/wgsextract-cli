@@ -60,6 +60,40 @@ def imported(tmp_path: Path) -> Path:
     return library
 
 
+def test_1722_screen_bgzip_honours_cli_override_and_config(tmp_path: Path) -> None:
+    config = tmp_path / "config.toml"
+    config.write_text("cpu_threads = 2\n", encoding="utf-8")
+    bed = tmp_path / "screen.bed"
+    bed.write_bytes(BED)
+    tables = []
+    for expected, flags in [(2, []), (1, ["--threads", "1"])]:
+        library = tmp_path / f"library-{expected}"
+        rc, stdout, err = run_cli(
+            [
+                "--config",
+                str(config),
+                "--json",
+                *flags,
+                "ref",
+                "regulatory",
+                "--ref",
+                str(library),
+                "--bed",
+                str(bed),
+            ]
+        )
+        assert rc == 0, err
+        assert (
+            json.loads(stdout)["provenance"]["params"]["thread_plan"]["compression"]
+            == expected
+        )
+        tables.append(regulatory_data.path(str(library)))
+
+    assert tables[0].read_bytes() == tables[1].read_bytes()
+    row = run_command(["tabix", tables[0], "chr1:14-14"], capture_output=True)
+    assert row.stdout.strip() == "chr1\t13\t14\tEH38E3\tdELS"
+
+
 @pytest.mark.parametrize("chain", [False, True], ids=["standalone", "chain"])
 def test_1624_screen_tracks_only_changed_allele_bases(
     tmp_path: Path, imported: Path, chain: bool
