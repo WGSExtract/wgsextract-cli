@@ -347,8 +347,10 @@ test("library table headings sort ascending, then descending, and Default Sort r
     items: [{ id: "hs38", size: "3.1 GB" }, { id: "T2T v10", size: "" }, { id: "hg19", size: "900 MB" }, { id: "T2T v9", size: "12 GB" }],
   };
   const render = () => renderLibraryList(control, { fieldValues: {}, checkedOptions: {}, configValues: {}, rowValues: {} }, { pageID: "genomes", sectionID: "list", controlID: "genomes" });
+  // A cell's text: the text runs between its tags, read out rather than stripping tags from the markup.
+  const cellText = (html) => [...html.matchAll(/(?:^|>)([^<]*)/g)].map(([, text]) => text).join("").trim();
   const cells = (index) => [...render().matchAll(/<tr data-filter-text=[^>]*>([\s\S]*?)<\/tr>/g)]
-    .map((row) => [...row[1].matchAll(/<td>([\s\S]*?)<\/td>/g)][index]?.[1].replace(/<[^>]*>/g, "").trim());
+    .map((row) => cellText([...row[1].matchAll(/<td>([\s\S]*?)<\/td>/g)][index]?.[1] ?? ""));
   const sort = (column) => state.librarySorts.set("control:genomes", nextLibrarySort(state.librarySorts.get("control:genomes"), column));
   const resetButton = () => /<button[^>]*data-library-sort-reset="control:genomes"[^>]*>/.exec(render())?.[0] ?? "";
   const original = cells(0);
