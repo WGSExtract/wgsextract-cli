@@ -154,8 +154,12 @@ install_embedded_pixi() {
     [ "${pixi_version#v}" = "0.82.0" ] || fail "No trusted Pixi checksums for $pixi_version; use v0.82.0."
     pixi_repo_url="${PIXI_REPOURL:-https://github.com/prefix-dev/pixi}"
     pixi_home="${WGSEXTRACT_PIXI_HOME:-$INSTALL_DIR/.pixi}"
-    pixi_home="$(expand_home_path "$pixi_home")"
-    pixi_bin_dir="${WGSEXTRACT_PIXI_BIN_DIR:-$pixi_home/bin}"
+    pixi_home="$(absolute_path "$pixi_home")"
+    pixi_bin_dir="$(absolute_path "${WGSEXTRACT_PIXI_BIN_DIR:-$pixi_home/bin}")"
+    if [ "$pixi_bin_dir" = "${HOME%/}/.pixi/bin" ] &&
+        [ ! -e "${HOME%/}/.pixi" ] && [ ! -L "${HOME%/}/.pixi" ]; then
+        CREATED_USER_PIXI_HOME="${HOME%/}/.pixi"
+    fi
     pixi_asset="$(pixi_asset_name)"
     if [ "$pixi_version" = "latest" ]; then
         pixi_url="${PIXI_DOWNLOAD_URL:-${pixi_repo_url%/}/releases/latest/download/$pixi_asset}"
@@ -226,15 +230,19 @@ verify_pixi_download() {
         pixi-riscv64gc-unknown-linux-gnu) expected="e34c641729f54bc32c67bc70c07ba2a3fbdc0fbb5651f0d175ea30b42096d74c" ;;
         *) log "No trusted checksum for Pixi asset $2"; return 1 ;;
     esac
+    verify_sha256 "$1" "$expected"
+}
+
+verify_sha256() {
     if command_exists sha256sum; then
-        actual="$(sha256sum "$1" | awk '{print $1}')"
+        actual="$(sha256sum < "$1" | awk '{print $1}')"
     elif command_exists shasum; then
-        actual="$(shasum -a 256 "$1" | awk '{print $1}')"
+        actual="$(shasum -a 256 < "$1" | awk '{print $1}')"
     else
         log "SHA-256 verification requires sha256sum or shasum."
         return 1
     fi
-    [ "$actual" = "$expected" ]
+    [ "$actual" = "$2" ]
 }
 
 verify_xcode_command_line_tools() {
@@ -277,12 +285,13 @@ resolve_latest_release_tag() {
 }
 
 absolute_path() {
-    case "$1" in
+    expanded_path="$(expand_home_path "$1")"
+    case "$expanded_path" in
         /*)
-            printf '%s\n' "$1"
+            printf '%s\n' "$expanded_path"
             ;;
         *)
-            printf '%s/%s\n' "$(pwd -P)" "$1"
+            printf '%s/%s\n' "$(pwd -P)" "$expanded_path"
             ;;
     esac
 }
@@ -306,6 +315,27 @@ default_install_parent() {
 
     pwd -P
 }
+
+ARCHIVE_SHA256=""
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --archive-sha256)
+            [ "$#" -gt 1 ] || fail "--archive-sha256 requires a trusted SHA-256 digest."
+            ARCHIVE_SHA256="$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')"
+            case "$ARCHIVE_SHA256" in
+                *[!0-9a-f]*) fail "--archive-sha256 requires a 64-digit hexadecimal SHA-256 digest." ;;
+            esac
+            [ "${#ARCHIVE_SHA256}" -eq 64 ] || fail "--archive-sha256 requires a 64-digit hexadecimal SHA-256 digest."
+            shift
+            ;;
+        --help|-h)
+            log "Usage: install.sh [--archive-sha256 TRUSTED_SHA256]"
+            exit 0
+            ;;
+        *) fail "Unknown option: $1. Run install.sh --help for usage." ;;
+    esac
+    shift
+done
 
 DEFAULT_INSTALL_PARENT="$(default_install_parent)"
 INSTALL_DIR="$(absolute_path "${WGSEXTRACT_INSTALL_DIR:-$DEFAULT_INSTALL_PARENT/wgsextract-cli}")"
@@ -536,6 +566,11 @@ PIXI="${PIXI:-}"
 PIXI_INSTALLED_BY_SETUP=0
 PIXI_INSTALL_ROOT=""
 PIXI_BIN_DIR=""
+CREATED_USER_PIXI_HOME=""
+if created_by_install created_user_pixi_home "${HOME%/}/.pixi" &&
+    [ -d "${HOME%/}/.pixi" ]; then
+    CREATED_USER_PIXI_HOME="${HOME%/}/.pixi"
+fi
 CREATED_PROFILES=""
 WORK_DIR=""
 pixi_work_dir=""
@@ -619,6 +654,7 @@ restore_app() {
 
 SOURCE_DIR=""
 cleanup() {
+    set +e
     if [ "$APP_COMMITTED" -eq 0 ]; then
         keep_work_dir=0
         if [ -n "$LAUNCHER_STAGE" ] &&
@@ -681,6 +717,9 @@ mkdir -p "$EXTRACT_DIR"
 
 log "Downloading WGS Extract CLI from $ARCHIVE_URL"
 download_source_archive "$ARCHIVE_URL" "$ARCHIVE_FALLBACK_URL" "$ARCHIVE"
+if [ -n "$ARCHIVE_SHA256" ] && ! verify_sha256 "$ARCHIVE" "$ARCHIVE_SHA256"; then
+    fail "WGS Extract CLI source archive SHA-256 verification failed."
+fi
 tar -xzf "$ARCHIVE" -C "$EXTRACT_DIR"
 
 SOURCE_DIR="$(find "$EXTRACT_DIR" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
@@ -736,18 +775,21 @@ if [ -z "$PIXI" ]; then
 fi
 
 if grep -Eq '^[[:space:]]*requires-pixi([[:space:]]|=)' "$SOURCE_DIR/pixi.toml"; then
-    minimum_pixi="$(sed -n 's/^[[:space:]]*requires-pixi[[:space:]]*=[[:space:]]*">=\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)"[[:space:]]*$/\1/p' "$SOURCE_DIR/pixi.toml")"
+    # Pixi enforces the full version range when it loads the manifest.
+    minimum_pixi="$(sed -n 's/^[[:space:]]*requires-pixi[[:space:]]*=[[:space:]]*"[[:space:]]*>=[[:space:]]*\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)[[:space:]]*[,"][^#]*\(#.*\)\{0,1\}$/\1/p' "$SOURCE_DIR/pixi.toml")"
     [ -n "$minimum_pixi" ] || fail "Cannot read the minimum Pixi version from pixi.toml."
     installed_pixi="$("$PIXI" --version)" || fail "Could not run Pixi at $PIXI. Repair this installation and rerun setup."
     if ! printf '%s\n' "$installed_pixi" | awk -v minimum="$minimum_pixi" '
-        /^pixi [0-9]+\.[0-9]+\.[0-9]+$/ {
-            split($2, actual, ".")
+        /^pixi [0-9]+\.[0-9]+\.[0-9]+([-+][[:alnum:].+-]+)?$/ {
+            release = $2
+            sub(/[-+].*$/, "", release)
+            split(release, actual, ".")
             split(minimum, required, ".")
             for (i = 1; i <= 3; i++) {
                 if (actual[i] + 0 > required[i] + 0) exit 0
                 if (actual[i] + 0 < required[i] + 0) exit 1
             }
-            exit 0
+            exit ($2 ~ /^[^-+]+-/)
         }
         { exit 1 }
     '; then
@@ -852,6 +894,9 @@ if [ "$PIXI_CACHE_DIR_CREATED" -eq 1 ]; then
 fi
 if [ "$PIXI_ENV_DIR_CREATED" -eq 1 ]; then
     printf 'created_pixi_env_dir\t%s\n' "$PIXI_ENV_DIR" >> "$METADATA_DIR/install-layout.txt"
+fi
+if [ -n "$CREATED_USER_PIXI_HOME" ]; then
+    printf 'created_user_pixi_home\t%s\n' "$CREATED_USER_PIXI_HOME" >> "$METADATA_DIR/install-layout.txt"
 fi
 
 log "Writing launchers..."

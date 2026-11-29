@@ -50,7 +50,7 @@ def run_uninstall(
     )
 
 
-def make_fake_pixi_home(home: Path) -> Path:
+def make_fake_pixi_home(home: Path, install: Path | None = None) -> Path:
     pixi_home = home / ".pixi"
     pixi_bin = pixi_home / "bin"
     pixi_bin.mkdir(parents=True)
@@ -67,6 +67,8 @@ def make_fake_pixi_home(home: Path) -> Path:
         "set -x PIXI_BIN_PATH $HOME/.pixi/bin\nset -gx PATH $HOME/.pixi/bin $PATH\n",
         encoding="utf-8",
     )
+    if install is not None:
+        write_layout(install, created_user_pixi_home=pixi_home)
     return pixi_home
 
 
@@ -74,8 +76,21 @@ def assert_profile_backup_exists(home: Path) -> None:
     assert list(home.glob(".zshrc.wgsextract-uninstall-backup.*"))
 
 
-def test_uninstall_removes_default_install_tree(tmp_path: Path) -> None:
+@pytest.mark.parametrize("desktop_layout", [False, True])
+def test_1717_uninstall_removes_install_tree_with_either_launcher_layout(
+    tmp_path: Path, desktop_layout: bool
+) -> None:
     install_dir = make_fake_install(tmp_path)
+    if sys.platform == "darwin":
+        (install_dir / ".DS_Store").touch()
+    if desktop_layout:
+        (install_dir / "wgsextract").unlink()
+        bin_dir = install_dir / "bin"
+        bin_dir.mkdir()
+        (bin_dir / "wgsextract").write_text(
+            "#!/bin/sh\n# WGS Extract CLI installer launcher\n"
+        )
+        write_layout(install_dir, bin_dir=bin_dir)
 
     result = run_uninstall(install_dir / "uninstall.sh", "--yes")
 
@@ -169,7 +184,7 @@ def test_1087_1246_uninstall_refuses_symlinked_workspace_config_before_removing(
 def test_uninstall_yes_keeps_pixi_by_default(tmp_path: Path) -> None:
     install_dir = make_fake_install(tmp_path)
     home = tmp_path / "home"
-    pixi_home = make_fake_pixi_home(home)
+    pixi_home = make_fake_pixi_home(home, install_dir)
 
     result = run_uninstall(
         install_dir / "uninstall.sh",
@@ -202,7 +217,7 @@ def test_uninstall_eof_cancels_without_error(tmp_path: Path) -> None:
 def test_uninstall_interactive_can_remove_pixi(tmp_path: Path) -> None:
     install_dir = make_fake_install(tmp_path)
     home = tmp_path / "home"
-    pixi_home = make_fake_pixi_home(home)
+    pixi_home = make_fake_pixi_home(home, install_dir)
 
     result = run_uninstall(
         install_dir / "uninstall.sh",
@@ -224,10 +239,11 @@ def test_uninstall_interactive_can_remove_pixi(tmp_path: Path) -> None:
     assert_profile_backup_exists(home)
 
 
-def test_uninstall_yes_remove_pixi_removes_pixi(tmp_path: Path) -> None:
+@pytest.mark.parametrize("owned", [False, True])
+def test_1717_uninstall_removes_only_owned_pixi(tmp_path: Path, owned: bool) -> None:
     install_dir = make_fake_install(tmp_path)
     home = tmp_path / "home"
-    pixi_home = make_fake_pixi_home(home)
+    pixi_home = make_fake_pixi_home(home, install_dir if owned else None)
 
     result = run_uninstall(
         install_dir / "uninstall.sh",
@@ -236,13 +252,11 @@ def test_uninstall_yes_remove_pixi_removes_pixi(tmp_path: Path) -> None:
         env={"HOME": str(home)},
     )
 
-    assert "Removing Pixi directory" in result.stdout
+    assert ("Removed installer-created Pixi directory" in result.stdout) is owned
     assert not install_dir.exists()
-    assert not pixi_home.exists()
-    assert 'export PATH="$HOME/.pixi/bin:$PATH"' not in (home / ".zshrc").read_text(
-        encoding="utf-8"
-    )
-    assert_profile_backup_exists(home)
+    assert pixi_home.exists() is not owned
+    path_entry = 'export PATH="$HOME/.pixi/bin:$PATH"'
+    assert (path_entry in (home / ".zshrc").read_text()) is not owned
 
 
 def test_uninstall_pixi_profile_cleanup_preserves_non_path_mentions(
@@ -250,7 +264,7 @@ def test_uninstall_pixi_profile_cleanup_preserves_non_path_mentions(
 ) -> None:
     install_dir = make_fake_install(tmp_path)
     home = tmp_path / "home"
-    pixi_home = make_fake_pixi_home(home)
+    pixi_home = make_fake_pixi_home(home, install_dir)
     (home / ".zshrc").write_text(
         "\n".join(
             [
@@ -287,7 +301,7 @@ def test_uninstall_remove_pixi_handles_missing_pixi_executable(
 ) -> None:
     install_dir = make_fake_install(tmp_path)
     home = tmp_path / "home"
-    pixi_home = make_fake_pixi_home(home)
+    pixi_home = make_fake_pixi_home(home, install_dir)
     (pixi_home / "bin" / "pixi").unlink()
 
     result = run_uninstall(
@@ -297,7 +311,7 @@ def test_uninstall_remove_pixi_handles_missing_pixi_executable(
         env={"HOME": str(home)},
     )
 
-    assert "Removing Pixi directory" in result.stdout
+    assert "Removed installer-created Pixi directory" in result.stdout
     assert not install_dir.exists()
     assert not pixi_home.exists()
 
@@ -307,7 +321,7 @@ def test_uninstall_remove_pixi_refuses_symlinked_shell_profile(
 ) -> None:
     install_dir = make_fake_install(tmp_path)
     home = tmp_path / "home"
-    pixi_home = make_fake_pixi_home(home)
+    pixi_home = make_fake_pixi_home(home, install_dir)
     dotfiles_dir = home / "dotfiles"
     dotfiles_dir.mkdir()
     zshrc_target = dotfiles_dir / "zshrc"
@@ -332,6 +346,54 @@ def test_uninstall_remove_pixi_refuses_symlinked_shell_profile(
     assert "Refusing to edit symlinked shell profile" in result.stderr
     assert (home / ".zshrc").is_symlink()
     assert pixi_home.exists()
+    assert (install_dir / "uninstall.sh").is_file()
+    assert (install_dir / "app" / "pixi.toml").is_file()
+
+
+@pytest.mark.parametrize("mode", [0o400, 0o600])
+def test_1717_uninstall_preserves_profile_mode_and_other_path_entries(
+    tmp_path: Path, mode: int
+) -> None:
+    install = make_fake_install(tmp_path)
+    home = tmp_path / "home"
+    make_fake_pixi_home(home, install)
+    profile = home / ".zshrc"
+    profile.write_text('export PATH="/local tools:$HOME/.pixi/bin:$PATH:/other"\n')
+    profile.chmod(mode)
+
+    run_uninstall(
+        install / "uninstall.sh",
+        "--yes",
+        "--remove-pixi",
+        "--install-dir",
+        "~/../wgsextract-cli",
+        env={"HOME": f"{home}/"},
+    )
+
+    assert profile.read_text() == 'export PATH="/local tools:$PATH:/other"\n'
+    assert profile.stat().st_mode & 0o777 == mode
+
+
+@pytest.mark.parametrize("relative", ["unrelated.bam", "app/reference/keep.bam"])
+def test_1717_uninstall_refuses_user_data_inside_install(
+    tmp_path: Path, relative: str
+) -> None:
+    install = make_fake_install(tmp_path)
+    sample = install / relative
+    sample.parent.mkdir(exist_ok=True)
+    sample.write_bytes(b"keep")
+
+    result = subprocess.run(
+        [SH, str(install / "uninstall.sh"), "--yes", "--keep-pixi"],
+        text=True,
+        capture_output=True,
+        check=False,
+        timeout=15,
+    )
+
+    assert result.returncode != 0
+    assert sample.read_bytes() == b"keep"
+    assert (install / "uninstall.sh").is_file()
 
 
 def test_uninstall_refuses_empty_home(tmp_path: Path) -> None:
@@ -640,7 +702,7 @@ def test_1246_prompt_lists_config_and_pixi_home_it_will_remove(
 ) -> None:
     install_dir = make_fake_install(tmp_path)
     home = tmp_path / "home"
-    pixi_home = make_fake_pixi_home(home)
+    pixi_home = make_fake_pixi_home(home, install_dir)
     workspace = home / "wgs-extract"
     workspace.mkdir()
     (workspace / "config.toml").write_text("cpu_threads = 2\n")
@@ -685,7 +747,7 @@ def test_uninstall_refuses_external_launcher_that_is_not_generated(
     assert install_dir.exists()
 
 
-@pytest.mark.parametrize("cache_dir", ["/", "/usr/../usr"])
+@pytest.mark.parametrize("cache_dir", ["/", "/usr/../usr", "/home", "/mnt"])
 def test_uninstall_refuses_unsafe_external_directory(
     tmp_path: Path, cache_dir: str
 ) -> None:

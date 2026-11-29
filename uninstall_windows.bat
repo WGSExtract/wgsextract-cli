@@ -2,14 +2,12 @@
 setlocal EnableExtensions DisableDelayedExpansion
 rem Delayed expansion reads "!" in a path as a variable reference, so this would
 rem check and remove other folders than the ones named.
-for %%V in ("%~dp0" "%USERPROFILE%" "%LOCALAPPDATA%" "%APPDATA%" "%PIXI_HOME%") do (
-    set "WGSE_PATH_CHECK=%%~V"
-    call :reject_exclamation_mark || exit /b 1
-)
+set "SCRIPT_DIR=%~dp0"
+powershell.exe -NoProfile -NonInteractive -Command "foreach ($name in @('SCRIPT_DIR','USERPROFILE','LOCALAPPDATA','APPDATA','PIXI_HOME','PIXI_CACHE_DIR','PIXI_PROJECT_ENVIRONMENT_DIR','MSYS2_ROOT')) { if ([Environment]::GetEnvironmentVariable($name) -match '[!]') { [Console]::Error.WriteLine('ERROR: Exclamation marks are not supported in ' + $name); exit 1 } }"
+if errorlevel 1 exit /b 1
 setlocal EnableDelayedExpansion
 
-set "SCRIPT_DIR=%~dp0"
-cd /d "%SCRIPT_DIR%" || exit /b 1
+cd /d "!SCRIPT_DIR!" || exit /b 1
 
 set "ASSUME_YES=0"
 set "DRY_RUN=0"
@@ -21,103 +19,126 @@ set "REMOVE_PIXI=0"
 set "REMOVE_MSYS2=0"
 set "REQUESTED_PREREQ_REMOVAL=0"
 if defined MSYS2_ROOT (
-    set "WGSE_MSYS2_ROOT=%MSYS2_ROOT%"
+    set "WGSE_MSYS2_ROOT=!MSYS2_ROOT!"
 ) else (
     set "WGSE_MSYS2_ROOT=C:\msys64"
 )
 
 :parse_args
-if "%~1"=="" goto args_done
+setlocal DisableDelayedExpansion
 set "ARG=%~1"
+if not defined ARG (
+    endlocal
+    goto args_done
+)
+setlocal EnableDelayedExpansion
 if /I "!ARG!"=="--help" goto usage
 if /I "!ARG!"=="-h" goto usage
 if /I "!ARG!"=="/?" goto usage
 if /I "!ARG!"=="--yes" (
+    endlocal
+    endlocal
     set "ASSUME_YES=1"
     shift
     goto parse_args
 )
 if /I "!ARG!"=="-y" (
+    endlocal
+    endlocal
     set "ASSUME_YES=1"
     shift
     goto parse_args
 )
 if /I "!ARG!"=="--dry-run" (
+    endlocal
+    endlocal
     set "DRY_RUN=1"
     shift
     goto parse_args
 )
 if /I "!ARG!"=="--keep-config" (
+    endlocal
+    endlocal
     set "KEEP_CONFIG=1"
     shift
     goto parse_args
 )
 if /I "!ARG!"=="--remove-config" (
+    endlocal
+    endlocal
     set "REMOVE_CONFIG=1"
     shift
     goto parse_args
 )
 if /I "!ARG!"=="--keep-pixi-envs" (
+    endlocal
+    endlocal
     set "KEEP_PIXI_ENVS=1"
     shift
     goto parse_args
 )
 if /I "!ARG!"=="--keep-pixi-cache" (
+    endlocal
+    endlocal
     set "REMOVE_PIXI_CACHE=0"
     shift
     goto parse_args
 )
 if /I "!ARG!"=="--remove-prerequisites" (
+    endlocal
+    endlocal
     set "REMOVE_PIXI=1"
     set "REQUESTED_PREREQ_REMOVAL=1"
     shift
     goto parse_args
 )
 if /I "!ARG!"=="--remove-pixi" (
+    endlocal
+    endlocal
     set "REMOVE_PIXI=1"
     set "REQUESTED_PREREQ_REMOVAL=1"
     shift
     goto parse_args
 )
 if /I "!ARG!"=="--remove-msys2" (
+    endlocal
+    endlocal
     set "REMOVE_MSYS2=1"
     set "REQUESTED_PREREQ_REMOVAL=1"
     shift
     goto parse_args
 )
 if /I "!ARG!"=="--msys2-root" (
+    endlocal
+    endlocal
     shift
     goto parse_msys2_root
 )
 goto unknown_arg
 
 :parse_msys2_root
-if "%~1"=="" goto missing_msys2_root
+setlocal DisableDelayedExpansion
 set "WGSE_MSYS2_ROOT=%~1"
+if not defined WGSE_MSYS2_ROOT goto missing_msys2_root
+setlocal EnableDelayedExpansion
 shift
 goto parse_args
 
 :args_done
-set "PIXI_CACHE_DIR=%CD%\tmp\pixi-cache\windows"
-set "PIXI_PROJECT_ENVIRONMENT_DIR=%CD%\tmp\pixi-envs\windows"
-set "SHARED_PIXI_ENVS=%CD%\.pixi\envs"
 rem Pixi's own PIXI_HOME setting, where install_windows.bat installs it, else ~\.pixi.
-if not defined PIXI_HOME set "PIXI_HOME=%USERPROFILE%\.pixi"
-set "PIXI_BIN=%PIXI_HOME%\bin"
-set "PIXI_DEFAULT_CACHE=%LOCALAPPDATA%\rattler\cache"
-if defined LOCALAPPDATA (
-    set "CONFIG_FILE=%LOCALAPPDATA%\theontho\wgsextract\config.toml"
-) else (
-    set "CONFIG_FILE=%APPDATA%\wgsextract\wgsextract\config.toml"
-)
-set "LEGACY_CONFIG_FILE=%APPDATA%\wgsextract\wgsextract\config.toml"
-set "USERS_WORKSPACE=%USERPROFILE%\wgs-extract"
+if not defined PIXI_HOME if defined USERPROFILE set "PIXI_HOME=!USERPROFILE!\.pixi"
+set "PIXI_DEFAULT_CACHE="
+if defined LOCALAPPDATA set "PIXI_DEFAULT_CACHE=!LOCALAPPDATA!\rattler\cache"
+set "LEGACY_CONFIG_FILE="
+if defined APPDATA set "LEGACY_CONFIG_FILE=!APPDATA!\wgsextract\wgsextract\config.toml"
+set "CONFIG_FILE=!LEGACY_CONFIG_FILE!"
+if defined LOCALAPPDATA set "CONFIG_FILE=!LOCALAPPDATA!\theontho\wgsextract\config.toml"
+set "USERS_WORKSPACE="
+if defined USERPROFILE set "USERS_WORKSPACE=!USERPROFILE!\wgs-extract"
 
 echo --- WGS Extract CLI: Windows uninstaller ---
 echo Repository:        !CD!
-echo Pixi envs:         !PIXI_PROJECT_ENVIRONMENT_DIR!
-echo Shared Pixi envs:  !SHARED_PIXI_ENVS!
-echo Pixi cache:        !PIXI_CACHE_DIR!
+echo Pixi envs and cache: from the saved install layout
 echo Config file:       !CONFIG_FILE!
 echo Legacy config:     !LEGACY_CONFIG_FILE!
 echo Users workspace config: !USERS_WORKSPACE!\config.toml
@@ -147,72 +168,47 @@ if "%ASSUME_YES%"=="0" (
 )
 
 if "%REMOVE_CONFIG%"=="1" (
-    powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%SCRIPT_DIR%scripts\remove_users_workspace_config.ps1" -Workspace "%USERS_WORKSPACE%" -RemoveConfig
+    if defined USERS_WORKSPACE powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "!SCRIPT_DIR!scripts\remove_users_workspace_config.ps1" -Workspace "!USERS_WORKSPACE!" -RemoveConfig
     if errorlevel 1 exit /b 1
-    call :remove_config_file "%CONFIG_FILE%"
+    set "TARGET_CONFIG=!CONFIG_FILE!"
+    call :remove_config_file
     if errorlevel 1 exit /b 1
-    call :remove_config_file "%LEGACY_CONFIG_FILE%"
+    set "TARGET_CONFIG=!LEGACY_CONFIG_FILE!"
+    call :remove_config_file
     if errorlevel 1 exit /b 1
 ) else if "%KEEP_CONFIG%"=="0" (
-    call :clear_legacy_runtime_config "%CONFIG_FILE%"
+    set "TARGET_CONFIG=!CONFIG_FILE!"
+    call :clear_legacy_runtime_config
     if errorlevel 1 exit /b 1
-    if /I not "%LEGACY_CONFIG_FILE%"=="%CONFIG_FILE%" (
-        call :clear_legacy_runtime_config "%LEGACY_CONFIG_FILE%"
+    if /I not "!LEGACY_CONFIG_FILE!"=="!CONFIG_FILE!" (
+        set "TARGET_CONFIG=!LEGACY_CONFIG_FILE!"
+        call :clear_legacy_runtime_config
         if errorlevel 1 exit /b 1
     )
 ) else (
     echo Keeping WGS Extract config unchanged.
 )
 
-if "%KEEP_PIXI_ENVS%"=="0" (
-    call :remove_dir "%PIXI_PROJECT_ENVIRONMENT_DIR%"
-    if errorlevel 1 exit /b 1
-    call :remove_dir "%SHARED_PIXI_ENVS%"
-    if errorlevel 1 exit /b 1
-) else (
-    echo Keeping Pixi environments.
-)
+set "LAYOUT_FLAGS="
+if "!KEEP_PIXI_ENVS!"=="1" set "LAYOUT_FLAGS=-KeepEnvironments"
+if "!REMOVE_PIXI_CACHE!"=="0" set "LAYOUT_FLAGS=!LAYOUT_FLAGS! -KeepCache"
+powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "!SCRIPT_DIR!scripts\windows_install_layout.ps1" -Action RemoveProject !LAYOUT_FLAGS!
+if errorlevel 1 exit /b 1
 
-if "%REMOVE_PIXI_CACHE%"=="1" (
-    call :remove_dir "%PIXI_CACHE_DIR%"
+if exist "!SCRIPT_DIR!tmp\.managed-help-cache" (
+    set "TARGET_DIR=!SCRIPT_DIR!tmp\cache\cli"
+    call :remove_dir
     if errorlevel 1 exit /b 1
-) else (
-    echo Keeping Pixi cache.
-)
-
-if exist "%SCRIPT_DIR%tmp\.managed-help-cache" (
-    call :remove_dir "%SCRIPT_DIR%tmp\cache\cli"
+    set "TARGET_PATH=!SCRIPT_DIR!tmp\.managed-help-cache"
+    call :validate_path
     if errorlevel 1 exit /b 1
-    del /q "%SCRIPT_DIR%tmp\.managed-help-cache"
-    if exist "%SCRIPT_DIR%tmp\.managed-help-cache" exit /b 1
+    del /q "!TARGET_PATH!"
+    if exist "!TARGET_PATH!" exit /b 1
 )
 
 if "%REMOVE_PIXI%"=="1" (
-    rem PIXI_HOME may name any folder, shared with other files: remove it whole
-    rem only if it holds nothing but Pixi's own, and otherwise only pixi.exe.
-    if exist "%PIXI_BIN%\pixi.exe" (
-        call :find_non_pixi_entry
-        if defined NON_PIXI_ENTRY (
-            echo "!PIXI_HOME!" also holds "!NON_PIXI_ENTRY!"; removing only pixi.exe from it.
-            del /f /q "%PIXI_BIN%\pixi.exe"
-            if exist "%PIXI_BIN%\pixi.exe" (
-                echo ERROR: Could not remove "!PIXI_BIN!\pixi.exe"; close programs using it and rerun.
-                exit /b 1
-            )
-        ) else (
-            call :remove_dir "%PIXI_HOME%"
-            if errorlevel 1 exit /b 1
-        )
-    ) else (
-        echo No pixi.exe in "%PIXI_BIN%"; keeping "%PIXI_HOME%".
-    )
-    call :remove_user_path_entries "%PIXI_BIN%"
+    powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "!SCRIPT_DIR!scripts\windows_install_layout.ps1" -Action RemovePixi
     if errorlevel 1 exit /b 1
-    rem Pixi's own package cache: "pixi run" outside this installer, and the first
-    rem use of an optional environment, download there, not into this folder.
-    call :remove_dir "%PIXI_DEFAULT_CACHE%"
-    if errorlevel 1 exit /b 1
-    rmdir "%LOCALAPPDATA%\rattler" 2>nul
 ) else (
     echo Keeping Pixi install.
 )
@@ -220,11 +216,15 @@ if "%REMOVE_PIXI%"=="1" (
 rem Legacy: earlier WGS Extract installers installed MSYS2 (by default at
 rem C:\msys64) for their tools. Only an explicit --remove-msys2 removes it, since
 rem the MSYS2 there may be the user's own.
-if "%REMOVE_MSYS2%"=="1" call :validate_msys2_root "%WGSE_MSYS2_ROOT%"
-if errorlevel 1 exit /b 1
 if "%REMOVE_MSYS2%"=="1" (
-    call :stop_msys2_processes "%WGSE_MSYS2_ROOT%"
-    call :remove_dir "%WGSE_MSYS2_ROOT%"
+    set "TARGET_PATH=!WGSE_MSYS2_ROOT!"
+    call :validate_path
+    if errorlevel 1 exit /b 1
+    call :validate_msys2_root
+    if errorlevel 1 exit /b 1
+    call :stop_msys2_processes
+    set "TARGET_DIR=!WGSE_MSYS2_ROOT!"
+    call :remove_dir
     if errorlevel 1 exit /b 1
 )
 
@@ -234,80 +234,61 @@ exit /b 0
 
 :clear_legacy_runtime_config
 rem Settings of the old WSL/MSYS2 tool runtimes, which earlier installers wrote.
-set "TARGET_CONFIG=%~1"
-if "%TARGET_CONFIG%"=="" exit /b 0
-if not exist "%TARGET_CONFIG%" (
+if not defined TARGET_CONFIG exit /b 0
+set "TARGET_PATH=!TARGET_CONFIG!"
+call :validate_path
+if errorlevel 1 exit /b 1
+if not exist "!TARGET_CONFIG!" (
     echo Config file not found; nothing to clear: !TARGET_CONFIG!
     exit /b 0
 )
-set "CONFIG_TMP=%TARGET_CONFIG%.tmp"
-set "CONFIG_FILE_TO_CLEAR=%TARGET_CONFIG%"
-set "CONFIG_TMP_TO_WRITE=%CONFIG_TMP%"
-powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$configPath = $env:CONFIG_FILE_TO_CLEAR; $tempPath = $env:CONFIG_TMP_TO_WRITE; $pattern = '^\s*(tool_runtime|runtime|runtime_directory|runtime_dir|pacman_ucrt64_bin|pacman_bin)\s*='; $lines = @(Get-Content -LiteralPath $configPath | Where-Object { $_ -notmatch $pattern }); $encoding = New-Object System.Text.UTF8Encoding($false); [System.IO.File]::WriteAllLines($tempPath, [string[]]$lines, $encoding)"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference = 'Stop'; $configPath = $env:TARGET_CONFIG; $pattern = '^\s*(tool_runtime|runtime|runtime_directory|runtime_dir|pacman_ucrt64_bin|pacman_bin)\s*='; $original = @(Get-Content -LiteralPath $configPath); $lines = @($original | Where-Object { $_ -notmatch $pattern }); if ($lines.Count -eq $original.Count) { exit 0 }; if (-not ($lines -match '\S')) { Remove-Item -LiteralPath $configPath; exit 0 }; $tempPath = $configPath + '.wgse-' + [guid]::NewGuid().ToString('N'); try { [IO.File]::WriteAllLines($tempPath, [string[]]$lines, (New-Object System.Text.UTF8Encoding($false))); [IO.File]::Replace($tempPath, $configPath, $null) } finally { Remove-Item -LiteralPath $tempPath -ErrorAction SilentlyContinue }"
 if errorlevel 1 exit /b 1
-move /y "%CONFIG_TMP%" "%TARGET_CONFIG%" >nul
-if errorlevel 1 exit /b 1
-echo Cleared old runtime settings from config: !TARGET_CONFIG!
-rem A config that held only those defaults was the installer's; remove it.
-findstr /r /c:"[^ 	]" "%TARGET_CONFIG%" >nul 2>nul
-if errorlevel 1 call :remove_config_file "%TARGET_CONFIG%"
 exit /b 0
 
 :remove_config_file
-set "TARGET_CONFIG=%~1"
-if "%TARGET_CONFIG%"=="" exit /b 0
-if not exist "%TARGET_CONFIG%" exit /b 0
+if not defined TARGET_CONFIG exit /b 0
+set "TARGET_PATH=!TARGET_CONFIG!"
+call :validate_path
+if errorlevel 1 exit /b 1
+if not exist "!TARGET_CONFIG!" exit /b 0
+if exist "!TARGET_CONFIG!\NUL" (
+    echo ERROR: Refusing to remove a directory named config.toml: !TARGET_CONFIG!
+    exit /b 1
+)
 echo Removing config: !TARGET_CONFIG!
-del /f /q "%TARGET_CONFIG%"
-if exist "%TARGET_CONFIG%" (
+del /f /q "!TARGET_CONFIG!"
+if exist "!TARGET_CONFIG!" (
     echo ERROR: Could not remove !TARGET_CONFIG!
     exit /b 1
 )
 rem Its folders, if nothing else is in them: ...\wgsextract and the vendor folder.
-for %%P in ("%TARGET_CONFIG%\..") do rmdir "%%~fP" 2>nul
-for %%P in ("%TARGET_CONFIG%\..\..") do rmdir "%%~fP" 2>nul
+for %%P in ("!TARGET_CONFIG!\..") do rmdir "%%~fP" 2>nul
+for %%P in ("!TARGET_CONFIG!\..\..") do rmdir "%%~fP" 2>nul
 exit /b 0
 
 :remove_dir
-set "TARGET_DIR=%~1"
-if not exist "%TARGET_DIR%" (
-    echo Not found: !TARGET_DIR!
-    exit /b 0
-)
-echo Removing: !TARGET_DIR!
-rmdir /s /q "%TARGET_DIR%"
-rem rmdir reports success even when files in use were left behind.
-if exist "%TARGET_DIR%" (
-    echo ERROR: Could not completely remove !TARGET_DIR!; close programs using it and rerun.
-    exit /b 1
-)
-exit /b 0
+powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "!SCRIPT_DIR!scripts\windows_install_layout.ps1" -Action RemoveTree
+exit /b !errorlevel!
+
+:validate_path
+powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "!SCRIPT_DIR!scripts\windows_install_layout.ps1" -Action ValidatePath
+exit /b !errorlevel!
 
 :validate_msys2_root
-set "TARGET_MSYS2_ROOT=%~1"
-if "%TARGET_MSYS2_ROOT%"=="" (
+if not defined WGSE_MSYS2_ROOT (
     echo ERROR: MSYS2 root is empty; refusing to remove it.
     exit /b 1
 )
-set "WGSE_TARGET_MSYS2_ROOT=%TARGET_MSYS2_ROOT%"
+set "WGSE_TARGET_MSYS2_ROOT=!WGSE_MSYS2_ROOT!"
 powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$root = [System.IO.Path]::GetFullPath($env:WGSE_TARGET_MSYS2_ROOT).TrimEnd('\'); $driveRoot = [System.IO.Path]::GetPathRoot($root).TrimEnd('\'); $programFilesX86 = [Environment]::GetEnvironmentVariable('ProgramFiles(x86)'); $blocked = @($driveRoot, $env:SystemRoot, $env:USERPROFILE, $env:ProgramFiles, $programFilesX86); foreach ($item in $blocked) { if ($item -and $root -ieq ([System.IO.Path]::GetFullPath($item).TrimEnd('\'))) { throw ('Refusing to remove protected directory: ' + $root) } }; $pacman = Join-Path $root 'usr\bin\pacman.exe'; $bash = Join-Path $root 'usr\bin\bash.exe'; if (-not ((Test-Path -LiteralPath $pacman) -and (Test-Path -LiteralPath $bash))) { throw ('Refusing to remove MSYS2 root without expected usr\bin\pacman.exe and usr\bin\bash.exe markers: ' + $root) }"
 if errorlevel 1 exit /b 1
 exit /b 0
 
 :stop_msys2_processes
 rem Background MSYS2 programs (e.g. pacman's gpg-agent) lock its DLLs.
-set "WGSE_STOP_ROOT=%~1"
+set "WGSE_STOP_ROOT=!WGSE_MSYS2_ROOT!"
 powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$root = [System.IO.Path]::GetFullPath($env:WGSE_STOP_ROOT).TrimEnd('\') + '\'; Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { Write-Host ('Stopping ' + $_.Path); Stop-Process -Id $_.Id -Force; $_.WaitForExit(10000) | Out-Null }"
-exit /b 0
-
-:remove_user_path_entries
-set "PATH_TO_REMOVE=%~1"
-if "%PATH_TO_REMOVE%"=="" exit /b 0
-set "WGSE_PATH_TO_REMOVE=%PATH_TO_REMOVE%"
-rem Edit the raw value (keeping REG_EXPAND_SZ, %%USERPROFILE%% forms and empty entries)
-rem so the PATH ends up exactly as it was before Pixi added itself.
-powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$remove = [System.IO.Path]::GetFullPath($env:WGSE_PATH_TO_REMOVE).TrimEnd('\'); $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true); if (-not $key) { exit 0 }; $current = $key.GetValue('Path', $null, 'DoNotExpandEnvironmentNames'); if (-not $current) { exit 0 }; $kind = $key.GetValueKind('Path'); $kept = @(); $changed = $false; foreach ($entry in ($current -split ';')) { if ($entry) { try { $normalized = [System.IO.Path]::GetFullPath([Environment]::ExpandEnvironmentVariables($entry)).TrimEnd('\') } catch { $normalized = $entry.TrimEnd('\') }; if ($normalized -ieq $remove) { $changed = $true; continue } }; $kept += $entry }; if ($changed) { $key.SetValue('Path', ($kept -join ';'), $kind); [Environment]::SetEnvironmentVariable('WGSEXTRACT_UNINSTALL_NOTIFY', $null, 'User'); Write-Host ('Removed from user PATH: ' + $env:WGSE_PATH_TO_REMOVE) }"
-if errorlevel 1 exit /b 1
 exit /b 0
 
 :usage
@@ -323,7 +304,7 @@ echo   --remove-config       Delete WGS Extract config.toml, including your othe
 echo   --keep-pixi-envs      Leave local Pixi environments in place.
 echo   --keep-pixi-cache     Leave the local Windows Pixi cache in place.
 echo   --remove-prerequisites Remove the Pixi install used by the Windows installer.
-echo   --remove-pixi         Remove Pixi (%%PIXI_HOME%%, by default %%USERPROFILE%%\.pixi) and its user PATH entry.
+echo   --remove-pixi         Remove Pixi installed by this script; keep shared directories and PATH entries.
 echo   --remove-msys2        Legacy: remove the MSYS2 that earlier installers set up.
 echo   --msys2-root PATH     MSYS2 root for --remove-msys2. Defaults to %%MSYS2_ROOT%% or C:\msys64.
 echo   --dry-run             Print resolved paths and exit without changing anything.
@@ -335,22 +316,6 @@ echo ERROR: --msys2-root requires a path.
 exit /b 2
 
 :unknown_arg
-echo ERROR: Unknown option: %~1
+echo(ERROR: Unknown option: !ARG!
 echo Run uninstall_windows.bat --help for usage.
 exit /b 2
-
-:find_non_pixi_entry
-rem The first entry in PIXI_HOME that isn't one Pixi makes, if any.
-set "NON_PIXI_ENTRY="
-for /f "delims=" %%E in ('dir /b /a "%PIXI_HOME%" 2^>nul') do (
-    set "IS_PIXI_ENTRY=0"
-    for %%K in (bin envs manifests completions config.toml) do if /I "%%E"=="%%K" set "IS_PIXI_ENTRY=1"
-    if "!IS_PIXI_ENTRY!"=="0" if not defined NON_PIXI_ENTRY set "NON_PIXI_ENTRY=%%E"
-)
-exit /b 0
-
-:reject_exclamation_mark
-if not defined WGSE_PATH_CHECK exit /b 0
-if "%WGSE_PATH_CHECK:!=%"=="%WGSE_PATH_CHECK%" exit /b 0
-echo ERROR: Paths containing "!" are not supported: "%WGSE_PATH_CHECK%"
-exit /b 1

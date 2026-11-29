@@ -79,6 +79,7 @@ def empty_routing_checkout(tmp_path: Path) -> Path:
         (["uninstall.sh"], {"cli"}),
         (["uninstall_windows.bat"], {"cli"}),
         (["scripts/bootstrap_windows_prereqs.ps1"], {"cli"}),
+        (["scripts/windows_install_layout.ps1"], {"cli"}),
         (["src/wgsextract_cli/main.py"], {"cli"}),
         (["gui/app/web/packagers/tauri/Cargo.lock"], set()),
         (

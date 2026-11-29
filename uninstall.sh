@@ -14,6 +14,9 @@ fail() {
 
 absolute_path() {
     case "$1" in
+        "~"|"~"/*)
+            printf '%s%s\n' "$HOME" "${1#\~}"
+            ;;
         /*)
             printf '%s\n' "$1"
             ;;
@@ -76,7 +79,7 @@ Options:
   --pixi-env-dir PATH       Pixi environment directory used by the install.
   --keep-pixi-cache         Leave the Pixi cache directory in place.
   --keep-pixi-envs          Leave the Pixi environment directory in place.
-  --remove-pixi             Also remove Pixi from ~/.pixi without prompting.
+  --remove-pixi             Also remove installer-owned Pixi from ~/.pixi.
   --keep-pixi               Do not ask about removing Pixi.
   --remove-config           Also remove WGS Extract config.toml.
   --dry-run                 Print resolved paths and exit without changing anything.
@@ -126,6 +129,7 @@ remove_launcher_file() {
     if has_symlink_component "$launcher_target"; then
         fail "Refusing to remove launcher through a symlink: $launcher_target"
     fi
+    validate_removal_path "$launcher_target"
     if ! grep -F "# WGS Extract CLI installer launcher" "$launcher_target" >/dev/null 2>&1; then
         fail "Refusing to remove launcher that does not look like WGS Extract CLI: $launcher_target"
     fi
@@ -157,8 +161,32 @@ remove_pixi_home() {
     if has_symlink_component "$USER_PIXI_HOME"; then
         fail "Refusing to remove Pixi through a symlink: $USER_PIXI_HOME"
     fi
-    log "Removing Pixi directory: $USER_PIXI_HOME"
-    rm -rf "$USER_PIXI_HOME" || fail "Failed to remove Pixi directory: $USER_PIXI_HOME"
+    if [ -f "$USER_PIXI_HOME/bin/pixi" ]; then
+        remove_file "$USER_PIXI_HOME/bin/pixi"
+    fi
+    if [ -d "$USER_PIXI_HOME/bin" ]; then
+        rmdir "$USER_PIXI_HOME/bin"
+    fi
+    rmdir "$USER_PIXI_HOME"
+    log "Removed installer-created Pixi directory: $USER_PIXI_HOME"
+}
+
+pixi_home_is_owned() {
+    [ "$CREATED_USER_PIXI_HOME" = "$USER_PIXI_HOME" ] || return 1
+    if has_symlink_component "$USER_PIXI_HOME/bin/pixi"; then
+        fail "Refusing to remove Pixi through a symlink: $USER_PIXI_HOME"
+    fi
+    [ -d "$USER_PIXI_HOME" ] || return 1
+    for pixi_entry in "$USER_PIXI_HOME"/* "$USER_PIXI_HOME"/.[!.]* "$USER_PIXI_HOME"/..?* \
+        "$USER_PIXI_HOME/bin"/* "$USER_PIXI_HOME/bin"/.[!.]* "$USER_PIXI_HOME/bin"/..?*; do
+        [ -e "$pixi_entry" ] || [ -L "$pixi_entry" ] || continue
+        case "$pixi_entry" in
+            "$USER_PIXI_HOME/bin") [ -d "$pixi_entry" ] || return 1 ;;
+            "$USER_PIXI_HOME/bin/pixi") [ -f "$pixi_entry" ] || return 1 ;;
+            *) return 1 ;;
+        esac
+    done
+    return 0
 }
 
 remove_empty_dir() {
@@ -178,7 +206,10 @@ has_symlink_component() {
     symlink_path="$(trim_trailing_slashes "$1")"
     while [ -n "$symlink_path" ] && [ "$symlink_path" != "/" ] && [ "$symlink_path" != "." ]; do
         if [ -L "$symlink_path" ]; then
-            return 0
+            case "$OS_NAME:$symlink_path:$(readlink "$symlink_path")" in
+                Darwin:/tmp:private/tmp|Darwin:/tmp:/private/tmp|Darwin:/var:private/var|Darwin:/var:/private/var) ;;
+                *) return 0 ;;
+            esac
         fi
         symlink_parent="$(dirname "$symlink_path")"
         [ "$symlink_parent" = "$symlink_path" ] && break
@@ -211,16 +242,57 @@ validate_removal_path() {
     fi
     validation_physical_target="$(physical_path "$validation_target")"
     case "$validation_physical_target" in
-        ""|"."|".."|"/"|"$HOME"|"$HOME/.pixi"|"/Applications"|"/Library"|"/System"|"/Users"|"/bin"|"/etc"|"/opt"|"/opt/homebrew"|"/private"|"/private/tmp"|"/private/var/tmp"|"/sbin"|"/tmp"|"/usr"|"/usr/bin"|"/usr/local"|"/var"|"/var/tmp")
+        ""|"."|".."|"/"|"$PHYSICAL_HOME"|"$PHYSICAL_HOME/.pixi"|"/Applications"|"/Library"|"/System"|"/Users"|"/bin"|"/boot"|"/dev"|"/etc"|"/home"|"/lib"|"/lib64"|"/mnt"|"/opt"|"/opt/homebrew"|"/private"|"/private/tmp"|"/private/var"|"/private/var/tmp"|"/proc"|"/root"|"/run"|"/sbin"|"/srv"|"/sys"|"/tmp"|"/usr"|"/usr/bin"|"/usr/local"|"/var"|"/var/tmp")
             fail "Refusing to remove unsafe directory: $1"
             ;;
     esac
+    workspace_path="$(physical_path "$HOME/wgs-extract")"
+    if is_within_or_same "$workspace_path" "$validation_physical_target" ||
+        is_within_or_same "$validation_physical_target" "$workspace_path"; then
+        fail "Refusing to remove a users workspace directory: $1"
+    fi
 }
 
 validate_install_marker() {
-    if [ -d "$INSTALL_DIR" ] && [ ! -f "$INSTALL_DIR/app/pixi.toml" ]; then
+    [ -e "$INSTALL_DIR" ] || return 0
+    if [ ! -f "$INSTALL_DIR/app/pixi.toml" ] || [ ! -f "$INSTALL_DIR/uninstall.sh" ] ||
+        has_symlink_component "$INSTALL_DIR/app/pixi.toml" ||
+        has_symlink_component "$INSTALL_DIR/uninstall.sh"; then
         fail "$INSTALL_DIR does not look like a WGS Extract CLI install created by install.sh."
     fi
+    for install_entry in "$INSTALL_DIR"/* "$INSTALL_DIR"/.[!.]* "$INSTALL_DIR"/..?*; do
+        [ -e "$install_entry" ] || [ -L "$install_entry" ] || continue
+        if [ -L "$install_entry" ]; then
+            fail "Refusing to remove an unexpected link in the install: $install_entry"
+        fi
+        case "${install_entry##*/}" in
+            app|.pixi|wgsextract|uninstall.sh|install-layout.txt|install-manifest.json|created-dirs.txt|created-profiles.txt) ;;
+            .DS_Store)
+                [ "$OS_NAME" = "Darwin" ] && [ -f "$install_entry" ] ||
+                    fail "Refusing to remove unexpected Finder metadata path: $install_entry"
+                ;;
+            bin)
+                [ -d "$install_entry" ] || fail "Expected an installer launcher directory: $install_entry"
+                for bin_entry in "$install_entry"/* "$install_entry"/.[!.]* "$install_entry"/..?*; do
+                    [ -e "$bin_entry" ] || [ -L "$bin_entry" ] || continue
+                    if [ "$bin_entry" != "$install_entry/wgsextract" ] || [ -L "$bin_entry" ] ||
+                        [ ! -f "$bin_entry" ] || ! grep -Fq '# WGS Extract CLI installer launcher' "$bin_entry"; then
+                        fail "Refusing to remove an unexpected launcher path: $bin_entry"
+                    fi
+                done
+                ;;
+            *) fail "Refusing to remove an unexpected path in the install: $install_entry" ;;
+        esac
+    done
+    for data_dir in "$INSTALL_DIR/app/reference" "$INSTALL_DIR/app/genomes" "$INSTALL_DIR/app/jartools"; do
+        if [ -L "$data_dir" ]; then
+            fail "Refusing to remove a linked data directory: $data_dir"
+        fi
+        [ -e "$data_dir" ] || continue
+        if [ ! -d "$data_dir" ] || [ -n "$(ls -A "$data_dir")" ]; then
+            fail "Move your data out of $data_dir before uninstalling."
+        fi
+    done
 }
 
 # Pixi keeps a project's detached environments in <env dir>/<name>-<hash>/envs
@@ -257,7 +329,27 @@ owned_by_install() {
 # Whether cache $1 holds a Pixi or conda environment (a conda-meta folder)
 # outside $2. Pixi's own cached environments ($1/cached-envs-v0) are the cache's.
 holds_environments() {
-    [ -n "$(find "$1" \( -path "$2" -o -path "$1/cached-envs-v0" \) -prune -o -type d -name conda-meta -print 2>/dev/null | head -n 1)" ]
+    [ -d "$1" ] || return 1
+    escaped_env="$(printf '%s\n' "$2" | sed 's/[][?*\\]/\\&/g')"
+    escaped_cache="$(printf '%s\n' "$1/cached-envs-v0" | sed 's/[][?*\\]/\\&/g')"
+    if ! cache_envs="$(find "$1" \( -path "$escaped_env" -o -path "$escaped_cache" \) -prune -o -type d -name conda-meta -print)"; then
+        return 0
+    fi
+    [ -n "$cache_envs" ]
+}
+
+holds_unexpected_cache_entry() {
+    for cache_entry in "$1"/* "$1"/.[!.]* "$1"/..?*; do
+        [ -e "$cache_entry" ] || [ -L "$cache_entry" ] || continue
+        [ "$cache_entry" = "$ENV_REMOVAL" ] && continue
+        case "${cache_entry##*/}" in
+            cached-envs-v0|conda-pypi-mapping|pkgs|rattler|repodata|uv-cache)
+                [ -d "$cache_entry" ] && [ ! -L "$cache_entry" ] || return 0
+                ;;
+            *) return 0 ;;
+        esac
+    done
+    return 1
 }
 
 # Whether cache $1 holds the named or recorded Pixi envs folder.
@@ -326,16 +418,38 @@ is_created_profile() {
     printf '%s\n' "$created_profiles" | grep -Fx -- "$1" >/dev/null 2>&1
 }
 
-remove_pixi_shell_profile_entries() {
+remove_pixi_shell_profile_entries() (
+    profile_tmp=""
+    trap '[ -z "$profile_tmp" ] || rm -f "$profile_tmp"' EXIT
+    trap 'exit 1' HUP INT TERM
     for profile_path in "$HOME/.profile" "$HOME/.bash_profile" "$HOME/.bashrc" "$HOME/.zshrc" "$HOME/.config/fish/config.fish"; do
+        if has_symlink_component "$profile_path"; then
+            fail "Refusing to edit symlinked shell profile: $profile_path"
+        fi
         if [ ! -f "$profile_path" ]; then
             continue
         fi
-        if [ -L "$profile_path" ]; then
-            fail "Refusing to edit symlinked shell profile: $profile_path"
+        profile_suffix="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+        [ "${#profile_suffix}" -eq 32 ] || fail "Could not generate a shell profile staging name."
+        profile_stage="$profile_path.wgsextract-uninstall.$profile_suffix"
+        (umask 077; set -C; : > "$profile_stage") ||
+            fail "Could not stage shell profile: $profile_path"
+        profile_tmp="$profile_stage"
+        cp -p "$profile_path" "$profile_tmp" ||
+            fail "Could not preserve shell profile permissions: $profile_path"
+        profile_mode=""
+        if [ ! -w "$profile_tmp" ]; then
+            case "$OS_NAME" in
+                Darwin) profile_mode="$(stat -f '%Lp' "$profile_tmp")" ;;
+                *) profile_mode="$(stat -c '%a' "$profile_tmp")" ;;
+            esac
+            chmod u+w "$profile_tmp"
         fi
-        profile_tmp="$profile_path.wgsextract-uninstall.$$"
-        awk '
+        PIXI_PROFILE_BIN="$USER_PIXI_HOME/bin" awk '
+            function pixi_path(entry) {
+                return entry == "$HOME/.pixi/bin" || entry == "${HOME}/.pixi/bin" ||
+                    entry == "~/.pixi/bin" || entry == ENVIRON["PIXI_PROFILE_BIN"]
+            }
             /^# >>> pixi initialize >>>/ {
                 in_pixi_block = 1
                 next
@@ -347,14 +461,42 @@ remove_pixi_shell_profile_entries() {
             in_pixi_block {
                 next
             }
-            {
-                path_line = $0
-                comment_start = index(path_line, "#")
-                if (comment_start > 0) {
-                    path_line = substr(path_line, 1, comment_start - 1)
+            # Only rewrite simple PATH assignments; preserve shell code we
+            # cannot parse (for example command substitution or concatenation).
+            /^[[:space:]]*(export[[:space:]]+)?PATH="[^"\\`]*"[[:space:]]*(#.*)?$/ {
+                match($0, /"[^"]*"/)
+                prefix = substr($0, 1, RSTART)
+                suffix = substr($0, RSTART + RLENGTH - 1)
+                count = split(substr($0, RSTART + 1, RLENGTH - 2), entries, ":")
+                kept = 0
+                replacement = ""
+                for (i = 1; i <= count; i++) {
+                    if (!pixi_path(entries[i])) {
+                        replacement = replacement (kept++ ? ":" : "") entries[i]
+                    }
                 }
+                if (kept == count) print
+                else if (kept == 1 && (replacement == "$PATH" || replacement == "${PATH}")) next
+                else if (kept) print prefix replacement suffix
+                next
             }
-            index(path_line, ".pixi/bin") && (path_line ~ /^[[:space:]]*(export[[:space:]]+)?PATH=/ || path_line ~ /^[[:space:]]*set[[:space:]]+(-[-[:alnum:]]+[[:space:]]+)*PATH[[:space:]]/) {
+            /^[[:space:]]*(export[[:space:]]+)?PATH=/ {
+                assignment = $0
+                sub(/^[[:space:]]*(export[[:space:]]+)?PATH=/, "", assignment)
+                sub(/[[:space:]]+#.*/, "", assignment)
+                sub(/[[:space:]]+$/, "", assignment)
+                if (pixi_path(assignment) || assignment == "$HOME/.pixi/bin:$PATH" ||
+                    assignment == "~/.pixi/bin:$PATH" || assignment == "$PATH:$HOME/.pixi/bin" ||
+                    assignment == "$PATH:~/.pixi/bin") next
+            }
+            /^[[:space:]]*set[[:space:]]+(-[-[:alnum:]]+[[:space:]]+)*PATH[[:space:]]+/ {
+                assignment = $0
+                sub(/^[[:space:]]*set[[:space:]]+(-[-[:alnum:]]+[[:space:]]+)*PATH[[:space:]]+/, "", assignment)
+                sub(/[[:space:]]+#.*/, "", assignment)
+                sub(/[[:space:]]+$/, "", assignment)
+                if (pixi_path(assignment) || assignment == "$HOME/.pixi/bin $PATH" ||
+                    assignment == "~/.pixi/bin $PATH") next
+                print
                 next
             }
             {
@@ -369,6 +511,7 @@ remove_pixi_shell_profile_entries() {
             rm -f "$profile_tmp"
             fail "Could not safely update shell profile: $profile_path"
         }
+        [ -z "$profile_mode" ] || chmod "$profile_mode" "$profile_tmp"
         if cmp -s "$profile_path" "$profile_tmp"; then
             rm -f "$profile_tmp"
         elif is_created_profile "$profile_path" && ! grep -q '[^[:space:]]' "$profile_tmp"; then
@@ -380,7 +523,7 @@ remove_pixi_shell_profile_entries() {
                 profile_parent="$(dirname "$profile_parent")"
             done
         else
-            profile_backup="$profile_path.wgsextract-uninstall-backup.$(date +%Y%m%d%H%M%S).$$"
+            profile_backup="$profile_path.wgsextract-uninstall-backup.$profile_suffix"
             cp -p "$profile_path" "$profile_backup" || {
                 rm -f "$profile_tmp"
                 fail "Could not back up shell profile before editing: $profile_path"
@@ -392,12 +535,19 @@ remove_pixi_shell_profile_entries() {
             log "Removed Pixi PATH entries from: $profile_path"
             log "Backup saved as: $profile_backup"
         fi
+        profile_tmp=""
     done
-}
+)
 
 select_pixi_removal() {
     REMOVE_PIXI_SELECTED=0
     if [ "$PIXI_REMOVAL" = "keep" ]; then
+        return
+    fi
+    if ! pixi_home_is_owned; then
+        if [ -e "$USER_PIXI_HOME" ] || [ -L "$USER_PIXI_HOME" ]; then
+            log "Keeping Pixi and its PATH entries because its home is shared or not owned by this installation."
+        fi
         return
     fi
     if [ "$PIXI_REMOVAL" = "remove" ]; then
@@ -510,16 +660,22 @@ while [ "$#" -gt 0 ]; do
     shift
 done
 
-if [ -z "${HOME:-}" ] || [ "$HOME" = "/" ]; then
+HOME="$(trim_trailing_slashes "${HOME:-}")"
+PHYSICAL_HOME="$(physical_path "$HOME")"
+if [ -z "$HOME" ] || [ "$PHYSICAL_HOME" = "/" ]; then
     fail "HOME environment variable is not set or is unsafe."
 fi
+OS_NAME="$(uname -s)"
 
 INSTALL_DIR="$(absolute_path "$INSTALL_DIR_RAW")"
+validate_removal_path "$INSTALL_DIR"
+validate_install_marker
 DEFAULT_BIN_DIR="$INSTALL_DIR"
 DEFAULT_PIXI_CACHE_DIR="$INSTALL_DIR/.pixi/cache"
 DEFAULT_PIXI_ENV_DIR="$INSTALL_DIR/app/.pixi/envs"
 CREATED_PIXI_CACHE_DIR=""
 CREATED_PIXI_ENV_DIR=""
+CREATED_USER_PIXI_HOME=""
 # install.sh records the directories it used; options and env vars still win.
 if [ -f "$INSTALL_DIR/install-layout.txt" ]; then
     while IFS="$(printf '\t')" read -r layout_key layout_path; do
@@ -533,6 +689,7 @@ if [ -f "$INSTALL_DIR/install-layout.txt" ]; then
             pixi_env_dir) DEFAULT_PIXI_ENV_DIR="$layout_path" ;;
             created_pixi_cache_dir) CREATED_PIXI_CACHE_DIR="$layout_path" ;;
             created_pixi_env_dir) CREATED_PIXI_ENV_DIR="$layout_path" ;;
+            created_user_pixi_home) CREATED_USER_PIXI_HOME="$layout_path" ;;
         esac
     done < "$INSTALL_DIR/install-layout.txt"
 fi
@@ -541,8 +698,6 @@ LAUNCHER="$BIN_DIR/wgsextract"
 PIXI_CACHE_DIR="$(absolute_path "${PIXI_CACHE_DIR_RAW:-$DEFAULT_PIXI_CACHE_DIR}")"
 PIXI_ENV_DIR="$(absolute_path "${PIXI_ENV_DIR_RAW:-$DEFAULT_PIXI_ENV_DIR}")"
 USER_PIXI_HOME="$HOME/.pixi"
-
-validate_removal_path "$INSTALL_DIR"
 
 # Decide what goes before asking, so the prompt names exactly what is deleted.
 ENV_REMOVAL=""
@@ -581,6 +736,8 @@ else
     elif holds_environments "$cache_dir_check" "$ENV_REMOVAL"; then
         # Whichever env dir was named or recorded, never delete other environments.
         CACHE_NOTE="Keeping the Pixi cache, which holds Pixi environments: $PIXI_CACHE_DIR"
+    elif holds_unexpected_cache_entry "$cache_dir_check"; then
+        CACHE_NOTE="Keeping the Pixi cache, which holds an unexpected path: $PIXI_CACHE_DIR"
     else
         CACHE_REMOVAL="$PIXI_CACHE_DIR"
     fi
@@ -641,7 +798,7 @@ if [ "$REMOVE_CONFIG" = "1" ]; then
 $(config_paths)
 EOF
 fi
-if [ "$PIXI_REMOVAL" = "remove" ] && { [ -e "$USER_PIXI_HOME" ] || [ -L "$USER_PIXI_HOME" ]; }; then
+if [ "$PIXI_REMOVAL" = "remove" ] && pixi_home_is_owned; then
     log "  $USER_PIXI_HOME (Pixi, and its PATH lines in shell profiles)"
 fi
 for removal_note in "$ENV_NOTE" "$CACHE_NOTE"; do
@@ -655,8 +812,6 @@ if [ "$DRY_RUN" = "1" ]; then
     log "Dry run only; no changes were made."
     exit 0
 fi
-
-validate_install_marker
 
 if [ "$ASSUME_YES" = "0" ]; then
     printf 'Continue? [y/N] '
@@ -681,7 +836,6 @@ if is_within_or_same "$LAUNCHER" "$INSTALL_DIR"; then
     log "Launcher is inside the install directory and will be removed with it."
 else
     remove_launcher_file "$LAUNCHER"
-    remove_empty_dir "$BIN_DIR"
 fi
 
 if [ -n "$ENV_REMOVAL" ]; then
@@ -689,6 +843,7 @@ if [ -n "$ENV_REMOVAL" ]; then
 fi
 if [ "$KEEP_PIXI_ENVS" = "0" ] && [ -n "$CREATED_PIXI_ENV_DIR" ] &&
     [ "$(trim_trailing_slashes "$PIXI_ENV_DIR")" = "$(trim_trailing_slashes "$CREATED_PIXI_ENV_DIR")" ]; then
+    validate_removal_path "$PIXI_ENV_DIR"
     remove_empty_dir "$PIXI_ENV_DIR"
 fi
 if [ -n "$CACHE_REMOVAL" ]; then
@@ -704,11 +859,12 @@ if [ -f "$INSTALL_DIR/created-profiles.txt" ]; then
     created_profiles="$(cat "$INSTALL_DIR/created-profiles.txt")"
 fi
 
-remove_dir "$INSTALL_DIR"
-
 if [ "$REMOVE_CONFIG" = "1" ]; then
     # Loop in this shell, not a pipeline subshell, so `fail` exits the uninstaller.
     while IFS= read -r config_path; do
+        if has_symlink_component "$config_path"; then
+            fail "Refusing to remove config through a symlink: $config_path"
+        fi
         if [ "$config_path" = "$HOME/wgs-extract/config.toml" ]; then
             refuse_symlinked_users_workspace
             if in_unmarked_users_workspace "$config_path"; then
@@ -724,7 +880,8 @@ $(config_paths)
 EOF
     # Config parents that only exist because of this install (recorded by install.sh).
     while IFS= read -r created_dir; do
-        if [ -n "$created_dir" ]; then
+        if [ "$OS_NAME" = "Linux" ] && [ "$created_dir" = "${XDG_CONFIG_HOME:-$HOME/.config}" ] &&
+            (validate_removal_path "$created_dir") 2>/dev/null; then
             remove_empty_dir "$created_dir"
         fi
     done <<EOF
@@ -740,6 +897,9 @@ if [ "$REMOVE_PIXI_SELECTED" = "1" ]; then
 else
     log "Keeping Pixi."
 fi
+
+validate_install_marker
+remove_dir "$INSTALL_DIR"
 
 log ""
 log "Uninstall complete."

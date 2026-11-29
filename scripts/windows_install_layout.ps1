@@ -1,0 +1,343 @@
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)]
+    [ValidateSet('Record', 'RecordPixi', 'RemoveProject', 'RemovePixi', 'RemoveTree', 'ValidatePath')]
+    [string]$Action,
+    [string]$Root = $PWD.ProviderPath,
+    [string]$Path,
+    [switch]$PathEntryAdded,
+    [switch]$KeepEnvironments,
+    [switch]$KeepCache
+)
+
+$ErrorActionPreference = 'Stop'
+
+function Test-RedirectingReparsePoint($Item) {
+    if (-not ($Item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+    if ($Item.LinkType -or [IO.Path]::DirectorySeparatorChar -ne '\') { return $true }
+    # OneDrive placeholders are reparse points, but only the cloud tags are
+    # known not to redirect traversal. Refuse an unreadable or unknown tag.
+    if (-not ('WGSE.FileTags' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+namespace WGSE {
+    public static class FileTags {
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct FindData {
+            public uint Attributes, CreatedLow, CreatedHigh, AccessedLow, AccessedHigh;
+            public uint ModifiedLow, ModifiedHigh, SizeHigh, SizeLow, ReparseTag, Reserved;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string Name;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 14)] public string ShortName;
+        }
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+        private static extern IntPtr FindFirstFile(string path, out FindData data);
+        [DllImport("kernel32.dll")]
+        private static extern bool FindClose(IntPtr handle);
+        public static bool IsCloudPlaceholder(string path) {
+            FindData data;
+            IntPtr handle = FindFirstFile(path, out data);
+            if (handle == new IntPtr(-1)) return false;
+            FindClose(handle);
+            return (data.ReparseTag & 0xFFFF0FFFu) == 0x9000001Au;
+        }
+    }
+}
+'@
+    }
+    return -not [WGSE.FileTags]::IsCloudPlaceholder($Item.FullName)
+}
+
+function Get-FullPath([string]$Value) {
+    if ([IO.Path]::DirectorySeparatorChar -eq '\') {
+        $Value = $Value.Replace('/', '\')
+        if ($Value -match '^\\\\[?.]\\|^[A-Za-z]:(?!\\)|^\\(?!\\)') {
+            throw "Refusing an ambiguous Windows path: $Value"
+        }
+    }
+    if (-not [IO.Path]::IsPathRooted($Value)) {
+        $Value = Join-Path $Root $Value
+    }
+    $resolved = [IO.Path]::GetFullPath($Value)
+    if ($resolved -ne [IO.Path]::GetPathRoot($resolved)) { return $resolved.TrimEnd('\', '/') }
+    return $resolved
+}
+
+function Assert-PlainPath([string]$Target) {
+    for ($current = $Target; $current; $current = [IO.Path]::GetDirectoryName($current)) {
+        $item = Get-Item -LiteralPath $current -Force -ErrorAction SilentlyContinue
+        if ($item -and (Test-RedirectingReparsePoint $item)) {
+            throw "Refusing to use a path through a reparse point: $Target"
+        }
+    }
+}
+
+function Assert-RemovalPath([string]$Target) {
+    Assert-PlainPath $Target
+    $trim = $Target.TrimEnd('\', '/')
+    $blocked = @([IO.Path]::GetPathRoot($Target), $Root, $env:USERPROFILE,
+        $env:LOCALAPPDATA, $env:APPDATA, $env:SystemRoot, $env:ProgramFiles,
+        ${env:ProgramFiles(x86)}, $env:ProgramData)
+    if ($env:USERPROFILE) { $blocked += Join-Path $env:USERPROFILE 'wgs-extract' }
+    foreach ($entry in $blocked) {
+        if (-not $entry) { continue }
+        $protected = (Get-FullPath $entry).TrimEnd('\', '/')
+        # A custom folder must never contain a protected folder either.
+        if ($trim -ieq $protected -or $protected.StartsWith(
+            ($trim + [IO.Path]::DirectorySeparatorChar), [StringComparison]::OrdinalIgnoreCase)) {
+            throw "Refusing to remove a protected path: $Target"
+        }
+    }
+    if ($env:USERPROFILE) {
+        $workspace = Join-Path (Get-FullPath $env:USERPROFILE) 'wgs-extract'
+        if ($trim.StartsWith(($workspace + [IO.Path]::DirectorySeparatorChar), [StringComparison]::OrdinalIgnoreCase)) {
+            throw "Refusing to remove a path inside the users workspace: $Target"
+        }
+    }
+}
+
+function Remove-PlainTree([string]$Target) {
+    Assert-RemovalPath $Target
+    if (-not (Test-Path -LiteralPath $Target)) { return }
+    if (-not (Test-Path -LiteralPath $Target -PathType Container)) {
+        throw "Expected a directory: $Target"
+    }
+    # Do not recurse into a junction or symlink, including on PowerShell 5.1.
+    $pending = New-Object 'System.Collections.Generic.Stack[string]'
+    $pending.Push($Target)
+    while ($pending.Count) {
+        foreach ($item in Get-ChildItem -LiteralPath $pending.Pop() -Force) {
+            if (Test-RedirectingReparsePoint $item) {
+                throw "Refusing to remove a directory containing a reparse point: $($item.FullName)"
+            }
+            if ($item.PSIsContainer) { $pending.Push($item.FullName) }
+        }
+    }
+    Write-Host "Removing: $Target"
+    Remove-Item -LiteralPath $Target -Recurse -Force
+}
+
+function Remove-EmptyDirectory([string]$Target) {
+    if (Test-Path -LiteralPath $Target -PathType Container) {
+        if (-not (Get-ChildItem -LiteralPath $Target -Force | Select-Object -First 1)) {
+            [IO.Directory]::Delete($Target)
+        }
+    }
+}
+
+function Remove-PixiCache([string]$Target) {
+    Assert-RemovalPath $Target
+    if (Test-Path -LiteralPath $Target -PathType Container) {
+        $unexpected = Get-ChildItem -LiteralPath $Target -Force |
+            Where-Object Name -NotIn @('cached-envs-v0', 'conda-pypi-mapping', 'pkgs', 'rattler', 'repodata', 'uv-cache') |
+            Select-Object -First 1
+        if ($unexpected) {
+            Write-Host "Keeping Pixi cache containing an unexpected entry: $($unexpected.FullName)"
+            return
+        }
+    }
+    Remove-PlainTree $Target
+}
+
+function Test-SamePath([string]$Left, [string]$Right) {
+    if (-not $Left -or -not $Right) { return $false }
+    # Pixi and NTFS can report extended paths. Only normalize that prefix
+    # for comparisons, and only if it cannot change the path's identity.
+    if ($Left -match '^\\\\\?\\[A-Za-z]:\\') {
+        if ($Left -match '[. ](?:\\|$)') { return $false }
+        $Left = $Left.Substring(4)
+    }
+    return (Get-FullPath $Left) -ieq (Get-FullPath $Right)
+}
+
+function Test-ProjectEnvironments([string]$Envs, [string]$Manifest) {
+    Assert-PlainPath $Envs
+    if (-not (Test-Path -LiteralPath $Envs -PathType Container)) { return $false }
+    $entries = @(Get-ChildItem -LiteralPath $Envs -Force)
+    if (-not $entries.Count) { return $false }
+    foreach ($entry in $entries) {
+        $metadata = Join-Path $entry.FullName 'conda-meta/pixi'
+        if (-not $entry.PSIsContainer) { return $false }
+        Assert-PlainPath $metadata
+        if (-not (Test-Path -LiteralPath $metadata -PathType Leaf)) { return $false }
+        $record = Get-Content -LiteralPath $metadata -Raw | ConvertFrom-Json
+        if (-not (Test-SamePath $record.manifest_path $Manifest)) { return $false }
+    }
+    return $true
+}
+
+function Remove-UserPixiPath([string]$Bin) {
+    $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
+    if (-not $key) { return }
+    try {
+        $current = $key.GetValue('Path', $null, 'DoNotExpandEnvironmentNames')
+        if (-not $current) { return }
+        $kind = $key.GetValueKind('Path')
+        $kept = foreach ($entry in ($current -split ';')) {
+            if ($entry) {
+                try { $normalized = [IO.Path]::GetFullPath([Environment]::ExpandEnvironmentVariables($entry)).TrimEnd('\') }
+                catch { $normalized = $entry.TrimEnd('\') }
+                if ($normalized -ieq $Bin) { continue }
+            }
+            $entry
+        }
+        $replacement = $kept -join ';'
+        if ($replacement -cne $current) {
+            $key.SetValue('Path', $replacement, $kind)
+            [Environment]::SetEnvironmentVariable('WGSEXTRACT_UNINSTALL_NOTIFY', $null, 'User')
+            Write-Host "Removed from user PATH: $Bin"
+        }
+    } finally { $key.Dispose() }
+}
+
+$Root = [IO.Path]::GetFullPath($Root)
+if ($Action -eq 'ValidatePath') {
+    if (-not $Path) { $Path = $env:TARGET_PATH }
+    if ($Path) { Assert-PlainPath (Get-FullPath $Path) }
+    return
+}
+if ($Action -eq 'RemoveTree') {
+    if (-not $Path) { $Path = $env:TARGET_DIR }
+    if (-not $Path) { throw 'A directory is required.' }
+    Remove-PlainTree (Get-FullPath $Path)
+    return
+}
+
+$layoutFile = Join-Path $Root 'tmp/.wgse-windows-install.json'
+Assert-PlainPath $layoutFile
+$layout = $null
+if (Test-Path -LiteralPath $layoutFile -PathType Leaf) {
+    $layout = Get-Content -LiteralPath $layoutFile -Raw | ConvertFrom-Json
+    if ($layout.root -ine $Root) { throw 'The Windows install layout belongs to another installation.' }
+}
+$homePath = if ($env:PIXI_HOME) { Get-FullPath $env:PIXI_HOME }
+    elseif ($env:USERPROFILE) { Join-Path $env:USERPROFILE '.pixi' }
+$exe = if ($homePath) { Join-Path $homePath 'bin/pixi.exe' }
+$defaultCache = if ($env:LOCALAPPDATA) {
+    Join-Path $env:LOCALAPPDATA 'rattler/cache'
+}
+
+if ($Action -eq 'RemovePixi') {
+    if (-not $homePath) { throw 'Set PIXI_HOME or USERPROFILE before removing Pixi.' }
+    $bin = Join-Path $homePath 'bin'
+    Assert-RemovalPath $homePath
+    Assert-PlainPath $exe
+    if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
+        Write-Host "No pixi.exe in $bin; keeping it and its PATH entry."
+        return
+    }
+    if (-not $layout -or $layout.ownedPixi -ine $exe) {
+        Write-Host "Keeping Pixi and its PATH entry; this installer did not record creating $exe."
+        return
+    }
+    $otherBin = Get-ChildItem -LiteralPath $bin -Force | Where-Object Name -ine 'pixi.exe' | Select-Object -First 1
+    $otherHome = Get-ChildItem -LiteralPath $homePath -Force | Where-Object Name -ine 'bin' | Select-Object -First 1
+    if ($otherBin -or $otherHome -or $layout.ownedPixiHome -ine $homePath) {
+        Write-Host "Keeping shared Pixi home and its PATH entry; removing only $exe."
+        Remove-Item -LiteralPath $exe -Force
+        return
+    }
+    Remove-PlainTree $homePath
+    if ($layout.ownedPixiPathEntry) { Remove-UserPixiPath $bin }
+    if ($defaultCache -and $layout.ownedDefaultCache -ieq $defaultCache) {
+        Remove-PixiCache $defaultCache
+        Remove-EmptyDirectory (Split-Path -Parent $defaultCache)
+    }
+    return
+}
+
+$layoutFile = Join-Path $Root 'tmp/.wgse-windows-install.json'
+Assert-PlainPath $layoutFile
+$layout = $null
+if (Test-Path -LiteralPath $layoutFile -PathType Leaf) {
+    $layout = Get-Content -LiteralPath $layoutFile -Raw | ConvertFrom-Json
+    if ($layout.root -ine $Root) { throw 'The Windows install layout belongs to another installation.' }
+}
+
+if ($Action -eq 'RecordPixi') {
+    if (-not $layout -or -not $Path -or $exe -ine (Get-FullPath $Path)) {
+        throw 'Cannot record Pixi ownership without a matching install layout.'
+    }
+    if (-not $layout.ownedPixi -and $layout.pixiCandidate -ieq $exe) {
+        $layout.ownedPixi = $exe
+        $layout.pixiCandidate = $null
+        $layout.ownedPixiHome = $layout.pixiHomeCandidate
+        $layout.pixiHomeCandidate = $null
+        $layout.ownedPixiPathEntry = [bool]$PathEntryAdded
+        $layout | ConvertTo-Json | Set-Content -LiteralPath $layoutFile -Encoding UTF8
+    }
+    return
+}
+
+if ($Action -eq 'Record') {
+    $cache = Get-FullPath $env:PIXI_CACHE_DIR
+    $envs = Get-FullPath $env:PIXI_PROJECT_ENVIRONMENT_DIR
+    Assert-RemovalPath $cache
+    Assert-RemovalPath $envs
+    $ownedCache = (-not (Test-Path -LiteralPath $cache)) -or
+        ($layout -and $layout.cache -ieq $cache -and $layout.ownedCache)
+    $ownedPixi = if ($exe -and $layout -and $layout.ownedPixi -ieq $exe) { $exe }
+    $pixiCandidate = if ($exe -and -not (Test-Path -LiteralPath $exe)) { $exe }
+    $ownedPixiHome = if ($homePath -and $layout -and $layout.ownedPixiHome -ieq $homePath) { $homePath }
+    $pixiHomeCandidate = if ($homePath -and -not (Test-Path -LiteralPath $homePath)) { $homePath }
+    $ownedDefaultCache = if ($defaultCache -and ((-not (Test-Path -LiteralPath $defaultCache)) -or
+        ($layout -and $layout.ownedDefaultCache -ieq $defaultCache))) { $defaultCache }
+    $record = @{ root = $Root; cache = $cache; envs = $envs; ownedCache = $ownedCache;
+        ownedPixi = $ownedPixi; pixiCandidate = $pixiCandidate; ownedPixiHome = $ownedPixiHome;
+        pixiHomeCandidate = $pixiHomeCandidate; ownedDefaultCache = $ownedDefaultCache;
+        ownedPixiPathEntry = [bool]($ownedPixi -and $layout.ownedPixiPathEntry) }
+    New-Item -ItemType Directory -Path (Split-Path -Parent $layoutFile) -Force | Out-Null
+    $record | ConvertTo-Json | Set-Content -LiteralPath $layoutFile -Encoding UTF8
+    return
+}
+
+$manifest = Join-Path $Root 'pixi.toml'
+if (-not $KeepEnvironments) {
+    $shared = Join-Path $Root '.pixi/envs'
+    $linksParent = Split-Path -Parent $shared
+    Assert-PlainPath $linksParent
+    $link = Get-Item -LiteralPath $shared -Force -ErrorAction SilentlyContinue
+    $detachedRoot = if ($layout) { $layout.envs } else { Join-Path $Root 'tmp/pixi-envs/windows' }
+    Assert-RemovalPath $detachedRoot
+    if (Test-Path -LiteralPath $detachedRoot -PathType Container) {
+        foreach ($project in Get-ChildItem -LiteralPath $detachedRoot -Directory -Force) {
+            if (Test-RedirectingReparsePoint $project) {
+                throw "Refusing to remove through a reparse point: $($project.FullName)"
+            }
+            $unexpected = Get-ChildItem -LiteralPath $project.FullName -Force | Where-Object {
+                $_.Name -ne 'envs' -and ($_.PSIsContainer -or $_.Name -notin @('.gitignore', '.condapackageignore'))
+            } | Select-Object -First 1
+            $projectEnvs = Join-Path $project.FullName 'envs'
+            if (-not $unexpected -and (Test-ProjectEnvironments $projectEnvs $manifest)) {
+                if ($link -and (Test-RedirectingReparsePoint $link) -and
+                    @(foreach ($target in $link.Target) { if (Test-SamePath $target $projectEnvs) { $target } }).Count) {
+                    [IO.Directory]::Delete($shared)
+                    $link = $null
+                }
+                Remove-PlainTree $project.FullName
+            }
+        }
+        if (-not $layout -or $detachedRoot -ieq (Join-Path $Root 'tmp/pixi-envs/windows')) {
+            Remove-EmptyDirectory $detachedRoot
+        }
+    }
+    if ($link -and (Test-RedirectingReparsePoint $link)) {
+        throw "Refusing to remove an unexpected Pixi environments link: $shared"
+    }
+    if (Test-ProjectEnvironments $shared $manifest) { Remove-PlainTree $shared }
+}
+if (-not $KeepCache) {
+    if ($layout -and $layout.ownedCache) {
+        $cache = $layout.cache
+    } elseif ($layout) {
+        Write-Host "Keeping pre-existing Pixi cache: $($layout.cache)"
+    }
+    if ($cache) {
+        $cachePrefix = $cache.TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
+        if ($layout -and ($layout.envs -ieq $cache -or $layout.envs.StartsWith($cachePrefix, [StringComparison]::OrdinalIgnoreCase))) {
+            Write-Host "Keeping Pixi cache containing the environments directory: $cache"
+        } else {
+            Remove-PixiCache $cache
+        }
+    }
+}

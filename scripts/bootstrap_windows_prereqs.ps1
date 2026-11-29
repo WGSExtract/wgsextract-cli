@@ -8,7 +8,8 @@ param(
     # For a launcher that only reads the exit code (install_windows.bat): on
     # failure print just the message and exit 1. Without it errors are thrown,
     # so a calling script (dev_setup.ps1) stops too.
-    [switch]$PlainErrors
+    [switch]$PlainErrors,
+    [switch]$RecordInstallerLayout
 )
 
 $ErrorActionPreference = "Stop"
@@ -213,7 +214,9 @@ function Add-PixiToUserPath {
         $Key.SetValue(
             "Path", "$Directory;$userPath", [Microsoft.Win32.RegistryValueKind]::ExpandString
         )
+        return $true
     }
+    return $false
 }
 
 function Ensure-Pixi {
@@ -257,11 +260,14 @@ function Ensure-Pixi {
         Move-Item -LiteralPath $download -Destination (Join-Path $bin "pixi.exe") -Force
         $environment = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey("Environment")
         try {
-            Add-PixiToUserPath -Directory $bin -Key $environment
+            $pathAdded = Add-PixiToUserPath -Directory $bin -Key $environment
         } finally {
             $environment.Dispose()
         }
         Add-PathForCurrentProcess $bin
+        if ($RecordInstallerLayout) {
+            & (Join-Path $PSScriptRoot 'windows_install_layout.ps1') -Action RecordPixi -Path (Join-Path $bin 'pixi.exe') -PathEntryAdded:$pathAdded
+        }
         $pixi = Get-Command pixi -ErrorAction SilentlyContinue
         if (-not $pixi) {
             throw "Pixi installation completed, but pixi was not found on PATH."
@@ -277,12 +283,14 @@ function Ensure-Pixi {
 function Assert-PixiVersion {
     param([string]$Executable)
     $manifest = Get-Content -LiteralPath (Join-Path $PSScriptRoot "..\pixi.toml") -Raw
-    $requirement = [regex]::Match($manifest, '(?m)^requires-pixi = ">=([0-9]+\.[0-9]+\.[0-9]+)"\r?$')
+    # Pixi enforces the full version range when it loads the manifest.
+    $requirement = [regex]::Match($manifest, '(?m)^[ \t]*requires-pixi[ \t]*=[ \t]*"[ \t]*>=[ \t]*([0-9]+\.[0-9]+\.[0-9]+)[ \t]*[,"]')
     if (-not $requirement.Success) { throw "Cannot read the minimum Pixi version from pixi.toml." }
     $minimum = $requirement.Groups[1].Value
     $installed = & $Executable --version
-    if ($LASTEXITCODE -ne 0 -or "$installed" -notmatch '^pixi ([0-9]+\.[0-9]+\.[0-9]+)$' -or
-        [version]$Matches[1] -lt [version]$minimum) {
+    if ($LASTEXITCODE -ne 0 -or "$installed" -notmatch '^pixi ([0-9]+\.[0-9]+\.[0-9]+)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$' -or
+        [version]$Matches[1] -lt [version]$minimum -or
+        ([version]$Matches[1] -eq [version]$minimum -and $Matches[2])) {
         throw "Pixi >=$minimum is required; found $installed at $Executable. Update that Pixi installation (for example with 'pixi self-update'), then rerun setup. Your Pixi installation was not changed."
     }
 }

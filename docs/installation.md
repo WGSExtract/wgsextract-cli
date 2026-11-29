@@ -38,10 +38,17 @@ On Windows, clone or download the repository and run `install_windows.bat`
 from PowerShell. It installs Pixi if missing, then the CLI and WGS Extract's
 native builds of samtools, bcftools, BWA, bwa-mem2, minimap2, fastp and
 samblaster into Pixi. The standalone installer checks the downloaded source
-archive in a private staging directory before copying it into the install
-directory. No WSL or MSYS2 is needed. See [Windows](windows.md).
+archive in a private staging directory before publishing it into the install
+directory, without overwriting existing files. No WSL or MSYS2 is needed. See
+[Windows](windows.md).
 
 ## Installer options
+
+To verify a source archive before extracting it, pass a trusted 64-digit
+SHA-256 digest: `sh install.sh --archive-sha256 HASH` (or `sh -s --
+--archive-sha256 HASH` when piping the script to `sh`). The standalone Windows
+installer accepts the same option for its ZIP. Use a digest from an
+independently trusted source; the installer does not fetch one.
 
 These are installer inputs, not runtime CLI configuration. Set them before
 running `install.sh`:
@@ -105,16 +112,18 @@ does not sweep the system temporary directory during normal use.
 ./wgsextract-cli/uninstall.sh --yes
 ```
 
-This removes the installation, launcher, Pixi environments and cache under
-it, **including reference data in the default `app/reference/` location**.
-Updating by rerunning the installer instead keeps `app/reference/`,
-`app/genomes/` and Pixi environments.
+This removes the installation, launcher, Pixi environments and cache under it.
+If `app/reference/`, `app/genomes/` or `app/jartools/` contain files, move them
+outside the install directory before uninstalling. The uninstaller refuses to
+remove those files or an unexpected top-level entry. Updating by rerunning the
+installer keeps the data in those directories.
 
-Configuration is kept unless `--remove-config` is given. Interactive runs
-ask whether to remove Pixi from `~/.pixi`; `--yes` keeps it unless you add
-`--remove-pixi`. That also removes Pixi's `PATH` line from shell profiles,
-and deletes a profile such as `~/.zshrc` only if installation created it and
-nothing else was added.
+Configuration is kept unless `--remove-config` is given. If the installer
+created `~/.pixi` and it is not shared, interactive runs ask whether to remove
+it; `--yes` keeps it unless you add `--remove-pixi`. That also removes Pixi's
+entries from simple shell `PATH` assignments without changing the profile's
+permissions or other entries. It deletes a profile only if installation
+created it and nothing else was added.
 
 Custom `WGSEXTRACT_BIN_DIR`, `WGSEXTRACT_PIXI_CACHE_DIR` and
 `WGSEXTRACT_PIXI_ENV_DIR` locations are recorded at install time.

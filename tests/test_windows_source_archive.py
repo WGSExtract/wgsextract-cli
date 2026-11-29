@@ -21,10 +21,10 @@ SHELLS = [
 
 
 def _bootstrap_command() -> str:
-    return next(
-        line.split(' -Command "', 1)[1].removesuffix('"')
-        for line in WINDOWS_INSTALLER.read_text().splitlines()
-        if "Bootstrapped WGS Extract CLI into" in line
+    section = WINDOWS_INSTALLER.read_text().split("\n:bootstrap_source\n", 1)[1]
+    script = section.split(" -Command ^\n", 1)[1].split("\nif errorlevel", 1)[0]
+    return "\n".join(
+        line.strip().removesuffix(" ^")[1:-1] for line in script.splitlines()
     )
 
 
@@ -107,7 +107,7 @@ def test_1211_windows_bootstrap_rejects_bad_archives_without_touching_user_files
     assert sentinel.read_text() == "user data"
     assert existing_file.read_text() == "previous file"
     assert not (app / "should-not-copy.txt").exists()
-    assert not list(temp_dir.glob("wgse-bootstrap-*"))
+    assert not list(app.glob(".wgse-bootstrap-*"))
 
 
 @pytest.mark.parametrize("shell", SHELLS or [None])
@@ -210,4 +210,5 @@ def test_windows_archive_module_mismatch_does_not_break_install(
     assert (app / "install_windows.bat").read_text() == (
         "installer" if installer == "gui" else "original bootstrap"
     )
+    assert not list(app.glob(".wgse-bootstrap-*"))
     assert not list(temp_dir.glob("wgse-bootstrap-*"))

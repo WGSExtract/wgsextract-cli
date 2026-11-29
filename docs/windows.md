@@ -27,8 +27,14 @@ parentheses or `&` in it. Pixi goes in `%USERPROFILE%\.pixi`, or under
 `PIXI_HOME` if you have set Pixi's own `PIXI_HOME`; the installers and the CLI
 look for it there even when it is not on PATH.
 
-`uninstall_windows.bat` removes the environments and clears old runtime
-settings from `config.toml`; `--remove-prerequisites` also removes Pixi.
+`uninstall_windows.bat` removes this project's Pixi environments from the
+location recorded at install time, removes its installer-created cache,
+and clears old runtime settings from `config.toml`. It keeps a pre-existing
+cache and other projects' environments, including in custom locations set by
+`PIXI_CACHE_DIR` or `PIXI_PROJECT_ENVIRONMENT_DIR`. `--remove-prerequisites`
+can also remove Pixi installed by this script. If Pixi shares its `bin`
+directory with other tools, the uninstaller keeps the directory and its
+`PATH` entry. It does not delete the source folder.
 Installers before this one set up MSYS2 (by default at `C:\msys64`) for their
 tools. Nothing uses it now; `uninstall_windows.bat --remove-msys2` removes it if
 you have no other use for it.

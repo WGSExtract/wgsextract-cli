@@ -1,8 +1,10 @@
+import hashlib
 import json
 import os
 import shutil
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -13,7 +15,7 @@ pytestmark = pytest.mark.skipif(not POWERSHELL, reason="PowerShell is unavailabl
 
 
 def powershell(
-    script: Path, *args: str, home: Path
+    script: Path, *args: str, home: Path, env: dict[str, str] | None = None
 ) -> subprocess.CompletedProcess[str]:
     home.mkdir(parents=True, exist_ok=True)
     return subprocess.run(
@@ -26,6 +28,7 @@ def powershell(
             "APPDATA": str(home / "Roaming"),
             "XDG_CACHE_HOME": str(home / "cache"),
             "POWERSHELL_TELEMETRY_OPTOUT": "1",
+            **(env or {}),
         },
         capture_output=True,
         text=True,
@@ -93,25 +96,36 @@ def test_1087_windows_uninstall_keeps_unmarked_workspace_config(
     assert config.read_text() == "unrelated = true\n"
 
 
-def test_1087_windows_uninstall_refuses_a_workspace_link(tmp_path: Path) -> None:
+@pytest.mark.parametrize("config_link", [False, True])
+def test_1717_windows_uninstall_refuses_workspace_links(
+    tmp_path: Path, config_link: bool
+) -> None:
     shared = tmp_path / "shared"
     shared.mkdir()
     config = shared / "config.toml"
     config.write_text("cpu_threads = 3\n")
     (shared / ".users-workspace").write_text("WGS Extract users workspace\n")
-    link = tmp_path / "linked"
+    workspace = tmp_path / "workspace"
+    link = workspace
     try:
-        link.symlink_to(shared, target_is_directory=True)
+        if config_link:
+            workspace.mkdir()
+            shutil.copyfile(shared / ".users-workspace", workspace / ".users-workspace")
+            link = workspace / "config.toml"
+            link.symlink_to(config)
+        else:
+            link.symlink_to(shared, target_is_directory=True)
     except OSError:
         pytest.skip("directory links unavailable")
     result = powershell(
         ROOT / "scripts/remove_users_workspace_config.ps1",
         "-Workspace",
-        str(link),
+        str(workspace),
         "-RemoveConfig",
         home=tmp_path / "home",
     )
     assert result.returncode != 0
+    assert link.is_symlink()
     assert config.read_text() == "cpu_threads = 3\n"
 
 
@@ -125,6 +139,7 @@ def test_1087_windows_batch_full_removal_reaches_workspace_cleanup(
     shutil.copy2(
         ROOT / "scripts/remove_users_workspace_config.ps1", install / "scripts"
     )
+    shutil.copy2(ROOT / "scripts/windows_install_layout.ps1", install / "scripts")
     home = tmp_path / "lab user"
     workspace = home / "wgs-extract"
     workspace.mkdir(parents=True)
@@ -165,6 +180,221 @@ def test_1087_windows_batch_full_removal_reaches_workspace_cleanup(
     assert not marker.exists()
     assert not help_cache.exists()
     assert unrelated.exists()
+
+
+def test_1717_windows_uninstall_keeps_shared_pixi_bin_and_skips_unset_localappdata(
+    tmp_path: Path,
+) -> None:
+    helper = ROOT / "scripts/windows_install_layout.ps1"
+    project = tmp_path / "source"
+    project.mkdir()
+    home = tmp_path / "lab user"
+    pixi_bin = home / ".pixi" / "bin"
+    pixi_bin.mkdir(parents=True)
+    other_tool = pixi_bin / "uv.exe"
+    other_tool.write_bytes(b"keep")
+    pixi = pixi_bin / "pixi.exe"
+    env = {
+        "PIXI_HOME": str(pixi_bin.parent),
+        "PIXI_CACHE_DIR": str(tmp_path / "cache"),
+        "PIXI_PROJECT_ENVIRONMENT_DIR": str(tmp_path / "envs"),
+        "LOCALAPPDATA": "",
+    }
+
+    record = powershell(
+        helper, "-Action", "Record", "-Root", str(project), home=home, env=env
+    )
+    assert record.returncode == 0, record.stderr
+    pixi.write_bytes(b"pixi")
+    confirmed = powershell(
+        helper,
+        "-Action",
+        "RecordPixi",
+        "-Root",
+        str(project),
+        "-Path",
+        str(pixi),
+        home=home,
+        env=env,
+    )
+    assert confirmed.returncode == 0, confirmed.stderr
+    result = powershell(
+        helper, "-Action", "RemovePixi", "-Root", str(project), home=home, env=env
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "Keeping shared Pixi home and its PATH entry" in result.stdout
+    assert not pixi.exists()
+    assert other_tool.read_bytes() == b"keep"
+
+
+def test_1717_windows_uninstall_uses_recorded_custom_pixi_paths(
+    tmp_path: Path,
+) -> None:
+    helper = ROOT / "scripts/windows_install_layout.ps1"
+    root = tmp_path / "source"
+    root.mkdir()
+    home = tmp_path / "lab user"
+    cache = tmp_path / "other cache"
+    envs = tmp_path / "shared envs"
+    env = {"PIXI_CACHE_DIR": str(cache), "PIXI_PROJECT_ENVIRONMENT_DIR": str(envs)}
+    manifest = root / "pixi.toml"
+    manifest.touch()
+
+    record = powershell(
+        helper, "-Action", "Record", "-Root", str(root), home=home, env=env
+    )
+    assert record.returncode == 0, record.stderr
+    cache.mkdir()
+    (cache / "pkgs").mkdir()
+    for name, owner in [
+        ("wgsextract-123", manifest),
+        ("other-456", tmp_path / "other/pixi.toml"),
+    ]:
+        metadata = envs / name / "envs/default/conda-meta"
+        metadata.mkdir(parents=True)
+        (metadata / "pixi").write_text(json.dumps({"manifest_path": str(owner)}))
+    result = powershell(
+        helper, "-Action", "RemoveProject", "-Root", str(root), home=home
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert not cache.exists()
+    assert not (envs / "wgsextract-123").exists()
+    assert (envs / "other-456/envs/default/conda-meta/pixi").is_file()
+
+
+def test_1717_windows_uninstall_refuses_a_replaced_cache_link(tmp_path: Path) -> None:
+    helper = ROOT / "scripts/windows_install_layout.ps1"
+    root = tmp_path / "source"
+    root.mkdir()
+    home = tmp_path / "home"
+    shared = tmp_path / "data"
+    shared.mkdir()
+    sample = shared / "keep.bam"
+    sample.write_bytes(b"keep")
+    cache = tmp_path / "cache"
+    record = powershell(
+        helper,
+        "-Action",
+        "Record",
+        "-Root",
+        str(root),
+        home=home,
+        env={
+            "PIXI_CACHE_DIR": str(cache),
+            "PIXI_PROJECT_ENVIRONMENT_DIR": str(tmp_path / "envs"),
+        },
+    )
+    assert record.returncode == 0, record.stderr
+    try:
+        cache.symlink_to(shared, target_is_directory=True)
+    except OSError:
+        pytest.skip("directory links unavailable")
+
+    result = powershell(
+        helper, "-Action", "RemoveProject", "-Root", str(root), home=home
+    )
+
+    assert result.returncode != 0
+    assert "reparse point" in result.stderr
+    assert sample.read_bytes() == b"keep"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="requires native cmd.exe")
+@pytest.mark.parametrize("script", ["install_windows.bat", "uninstall_windows.bat"])
+def test_1717_windows_batch_reports_literal_option_text(
+    tmp_path: Path, script: str
+) -> None:
+    installer = tmp_path / script
+    shutil.copy2(ROOT / script, installer)
+    literal = "--unknown&(literal)"
+
+    result = subprocess.run(
+        f'cmd.exe /d /s /c ""{installer}" "{literal}""',
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+
+    assert result.returncode == 2, result.stdout + result.stderr
+    assert f"Unknown option: {literal}" in result.stdout
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="requires native cmd.exe")
+def test_1717_windows_standalone_archive_digest_allows_safe_retry(
+    tmp_path: Path,
+) -> None:
+    if not shutil.which("pixi"):
+        pytest.skip("standalone install smoke requires a real Pixi on PATH")
+    root = tmp_path / "source & tools"
+    root.mkdir()
+    installer = root / "install_windows.bat"
+    shutil.copy2(ROOT / installer.name, installer)
+    home = tmp_path / "lab user"
+    home.mkdir()
+    source = tmp_path / "source.zip"
+    with zipfile.ZipFile(source, "w") as archive:
+        for path in (
+            "pixi.toml",
+            "pixi.lock",
+            "pyproject.toml",
+            "src/wgsextract_cli/__init__.py",
+            "scripts/bootstrap_windows_prereqs.ps1",
+            "scripts/windows_install_layout.ps1",
+        ):
+            archive.write(ROOT / path, f"wgsextract-cli/{path}")
+    env = {
+        **os.environ,
+        "USERPROFILE": str(home),
+        "LOCALAPPDATA": str(home / "Local"),
+        "PIXI_HOME": str(home / ".pixi"),
+        "PIXI_CACHE_DIR": str(root / "cache"),
+        "PIXI_PROJECT_ENVIRONMENT_DIR": str(root / "envs"),
+        "WGSEXTRACT_ARCHIVE_URL": str(source),
+    }
+
+    def install(digest: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            f'cmd.exe /d /s /c ""{installer}" --skip-pixi-install '
+            f'--skip-pixi-bootstrap --skip-checks --archive-sha256 {digest}"',
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+
+    wrong = install("0" * 64)
+    assert wrong.returncode != 0
+    assert "SHA-256 verification failed" in wrong.stderr
+    assert not (root / "pixi.toml").exists()
+    assert not list(root.glob(".wgse-bootstrap-*"))
+
+    verified = install(hashlib.sha256(source.read_bytes()).hexdigest())
+    assert verified.returncode == 0, verified.stdout + verified.stderr
+    assert (root / "pixi.toml").is_file()
+    assert not list(root.glob(".wgse-bootstrap-*"))
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="requires native cmd.exe")
+def test_1717_windows_missing_digest_does_not_consume_dry_run(tmp_path: Path) -> None:
+    installer = tmp_path / "install_windows.bat"
+    shutil.copy2(ROOT / installer.name, installer)
+    (tmp_path / "pixi.toml").touch()
+
+    result = subprocess.run(
+        f'cmd.exe /d /s /c ""{installer}" --archive-sha256 --dry-run"',
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+
+    assert result.returncode == 2, result.stdout + result.stderr
+    assert "requires a trusted" in result.stdout
+    assert not (tmp_path / "tmp").exists()
 
 
 def test_1087_windows_uninstall_answers_new_workspace_prompt_without_accepting_errors(

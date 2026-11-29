@@ -224,6 +224,13 @@ test "$(cat "$install_dir/app/reference/genomes/keep.fa")" = "genome"
 grep -Fx "$created_cache_record" "$install_dir/install-layout.txt" >/dev/null
 
 # Uninstall without repeating the custom directories: install-layout.txt has them.
+if HOME="$home_dir" PATH="$fake_bin:$PATH" "$install_dir/uninstall.sh" --yes >"$work_dir/uninstall-data.log" 2>&1; then
+    printf 'uninstall should refuse to delete user data\n' >&2
+    exit 1
+fi
+test "$(cat "$install_dir/app/reference/genomes/keep.fa")" = "genome"
+rm "$install_dir/app/reference/genomes/keep.fa"
+rmdir "$install_dir/app/reference/genomes"
 HOME="$home_dir" PATH="$fake_bin:$PATH" "$install_dir/uninstall.sh" --yes >/dev/null
 test ! -e "$install_dir"
 test ! -e "$pixi_cache_dir"
