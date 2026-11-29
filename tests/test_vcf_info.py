@@ -13,7 +13,10 @@ from tests.htslib_helpers import needs_tools, write_fasta
 from wgsextract_cli import api
 from wgsextract_cli.api import (
     VcfGraniteQcParams,
+    VcfGvcfToVcfParams,
+    VcfIndexParams,
     VcfInfoParams,
+    VcfUnindexParams,
     VcfVariantQcParams,
 )
 from wgsextract_cli.core.dependencies import (
@@ -402,3 +405,106 @@ def test_vcf_variantqc_real_discvrseq_reads_any_indexed_bgzipped_vcf(
     assert any(o.role == "variantqc_report" for o in result.outputs)
     assert '{"name":"nSNPs","data":[2,0,2]}' in report
     assert '{"name":"nInsertions","data":[1,0,1]}' in report
+
+
+_GVCF_HEADER = [
+    "##fileformat=VCFv4.2",
+    '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">',
+    '##FORMAT=<ID=PL,Number=G,Type=Integer,Description="Likelihoods">',
+    '##INFO=<ID=END,Number=1,Type=Integer,Description="Block end">',
+    "##contig=<ID=chr1,length=1000>",
+    "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1",
+]
+
+
+def _gvcf(tmp_path: Path, ref_alt: str, extra_header: list[str]) -> Path:
+    """Reference blocks, a no-call and two calls, with ``ref_alt`` as the
+    symbolic allele (GATK's <NON_REF>, bcftools' <*>)."""
+    alt = f",{ref_alt}"
+    records = [
+        f"chr1\t1\t.\tA\t{ref_alt}\t.\t.\tEND=99\tGT:PL\t0/0:0,30,90",
+        f"chr1\t100\t.\tC\tT{alt}\t50\t.\t.\tGT:PL\t0/1:50,0,40,60,70,80",
+        f"chr1\t101\t.\tG\t{ref_alt}\t.\t.\tEND=199\tGT:PL\t0/0:0,30,90",
+        f"chr1\t200\t.\tT\t{ref_alt}\t.\t.\t.\tGT:PL\t./.:.",
+        f"chr1\t300\t.\tA\tG{alt}\t60\t.\t.\tGT:PL\t1/1:90,30,0,90,30,90",
+    ]
+    header = [_GVCF_HEADER[0], *extra_header, *_GVCF_HEADER[1:]]
+    plain = _write_vcf(tmp_path / "s.g.vcf", header, records)
+    gz = tmp_path / "s.g.vcf.gz"
+    subprocess.run(["bgzip", "-c", str(plain)], stdout=gz.open("wb"), check=True)
+    return gz
+
+
+@needs_tools("bcftools", "bgzip", "tabix")
+@pytest.mark.parametrize(
+    ("ref_alt", "extra_header"),
+    [
+        (
+            "<NON_REF>",
+            [
+                '##ALT=<ID=NON_REF,Description="Any other allele">',
+                "##GVCFBlock0-20=minGQ=0(inclusive),maxGQ=20(exclusive)",
+            ],
+        ),
+        ("<*>", ['##ALT=<ID=*,Description="Other alleles">']),
+    ],
+    ids=["gatk", "bcftools"],
+)
+def test_gvcf_to_vcf_keeps_only_the_variant_calls(tmp_path, ref_alt, extra_header):
+    gvcf = _gvcf(tmp_path, ref_alt, extra_header)
+    info = api.vcf.info(VcfInfoParams(vcf_input=gvcf))
+    assert info.details is not None and info.details["is_gvcf"] is True
+    assert "gVCF: variant calls and reference" in info.text
+
+    result = api.vcf.gvcf_to_vcf(
+        VcfGvcfToVcfParams(vcf_input=gvcf, outdir=tmp_path / "o")
+    )
+    out = tmp_path / "o" / "s.vcf.gz"
+    assert result.outputs[0].metrics["records"] == 2
+    view = subprocess.run(
+        ["bcftools", "view", str(out)], capture_output=True, text=True, check=True
+    ).stdout
+    calls = [line.split("\t") for line in view.splitlines() if line[:1] != "#"]
+    # The calls keep their genotype, their symbolic allele and its likelihoods go.
+    assert [(c[1], c[4], c[9]) for c in calls] == [
+        ("100", "T", "0/1:50,0,40"),
+        ("300", "G", "1/1:90,30,0"),
+    ]
+    for gone in ("NON_REF", "GVCFBlock", "ID=*,", "ID=END,"):
+        assert gone not in view
+    assert Path(f"{out}.tbi").is_file()
+    converted = api.vcf.info(VcfInfoParams(vcf_input=out))
+    assert converted.details is not None and converted.details["is_gvcf"] is False
+    assert "VCF: variant calls only" in converted.text
+
+
+@needs_tools("bcftools", "bgzip", "tabix")
+def test_gvcf_to_vcf_refuses_a_vcf_with_no_reference_blocks(tmp_path):
+    gvcf = _gvcf(tmp_path, "<*>", [])
+    api.vcf.gvcf_to_vcf(VcfGvcfToVcfParams(vcf_input=gvcf, outdir=tmp_path / "o"))
+    result = api.vcf.gvcf_to_vcf(
+        VcfGvcfToVcfParams(vcf_input=tmp_path / "o" / "s.vcf.gz"), check=False
+    )
+    assert result.error is not None and "is not a gVCF" in result.error.message
+
+
+@needs_tools("bcftools", "bgzip")
+def test_vcf_index_then_unindex(tmp_path):
+    gvcf = _gvcf(tmp_path, "<*>", [])
+    indexed = api.vcf.index(VcfIndexParams(vcf_input=gvcf))
+    assert [o.role for o in indexed.outputs] == ["vcf_index"]
+    assert Path(f"{gvcf}.tbi").is_file()
+    info = api.vcf.info(VcfInfoParams(vcf_input=gvcf))
+    assert info.details is not None and info.details["indexed"] is True
+
+    removed = api.vcf.unindex(VcfUnindexParams(vcf_input=gvcf))
+    assert removed.metrics["removed_indexes"] == 1
+    assert not list(tmp_path.glob("*.tbi")) and not list(tmp_path.glob("*.csi"))
+
+
+@needs_tools("bcftools")
+def test_vcf_index_refuses_text_it_cannot_index(tmp_path):
+    plain = _gvcf(tmp_path, "<*>", []).with_suffix("")  # s.g.vcf
+    result = api.vcf.index(VcfIndexParams(vcf_input=plain), check=False)
+    assert result.error is not None and "vcf prepare" in result.error.message
+    assert not Path(f"{plain}.tbi").exists()

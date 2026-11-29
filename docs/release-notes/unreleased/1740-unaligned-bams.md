@@ -12,6 +12,18 @@
   header unsorted
   ([#1740, unaligned BAMs](https://github.com/WGSExtract/wgsextract-cli/pull/1740)).
 
+- `vcf info` says whether a file is a gVCF or a VCF of calls only, on a
+  `File Type` line. It decides from the reference blocks among the first
+  records, as the other gVCF-aware commands do, so a VCF genotyped from gVCFs
+  no longer reads as one
+  ([#1740, VCF indexes and gVCFs](https://github.com/WGSExtract/wgsextract-cli/pull/1740)).
+
+## New
+
+- `vcf index` and `vcf unindex` add or delete a VCF's `.tbi`/`.csi` index, and
+  `vcf gvcf-to-vcf` writes a gVCF's variant calls as a regular indexed VCF
+  ([#1740, VCF indexes and gVCFs](https://github.com/WGSExtract/wgsextract-cli/pull/1740)).
+
 ## Fixes
 
 - `bam sort`, `bam index`, `bam unsort`, `bam to-ubam` and the coverage

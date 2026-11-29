@@ -81,7 +81,7 @@ CERTIFICATION = {
 
 NEEDS = {
     "bam sort": _n(HOURS, *_SAM, optional="bcftools sambamba"),
-    "bam index": _n(MINUTES, *_SAM, optional="sambamba"),
+    "bam index": _n(MINUTES, *_SAM, optional="bcftools sambamba"),
     "bam unindex": _n(INSTANT, *_SAM),
     "bam unsort": _n(HOURS, *_SAM, optional="bcftools"),
     "bam to-cram": _n(MINUTES, *_SAM, optional="bcftools sambamba"),

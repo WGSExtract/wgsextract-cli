@@ -56,6 +56,7 @@ const defaultTests = [
   "tests/existing-output.test.mjs",
   "tests/prerequisites.test.mjs",
   "tests/alignment-state.test.mjs",
+  "tests/variant-state.test.mjs",
   "tests/ui-mode.test.mjs",
   "tests/command-certification.test.mjs",
   "tests/docs-links.test.mjs",

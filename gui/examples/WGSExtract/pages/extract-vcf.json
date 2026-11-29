@@ -45,6 +45,74 @@
       "textIcon": "🔁",
       "actions": [
         {
+          "id": "vcf-index",
+          "title": "actions.vcf.vcf-management.vcf-index.title",
+          "tooltip": "actions.vcf.vcf-management.vcf-index.tooltip",
+          "visibleWhen": [
+            {
+              "placeholder": "vcf_path.isIndexed",
+              "notEquals": "true"
+            }
+          ],
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "vcf",
+              "index",
+              "--vcf-input",
+              "{{vcf_path}}"
+            ]
+          }
+        },
+        {
+          "id": "vcf-unindex",
+          "title": "actions.vcf.vcf-management.vcf-unindex.title",
+          "role": "destructive",
+          "tooltip": "actions.vcf.vcf-management.vcf-unindex.tooltip",
+          "visibleWhen": [
+            {
+              "placeholder": "vcf_path.isIndexed",
+              "equals": "true"
+            }
+          ],
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "vcf",
+              "unindex",
+              "--vcf-input",
+              "{{vcf_path}}"
+            ]
+          }
+        },
+        {
+          "id": "vcf-gvcf-to-vcf",
+          "title": "actions.vcf.vcf-management.vcf-gvcf-to-vcf.title",
+          "tooltip": "actions.vcf.vcf-management.vcf-gvcf-to-vcf.tooltip",
+          "disabledTooltip": "actions.vcf.vcf-management.vcf-gvcf-to-vcf.notGvcfTooltip",
+          "disabledWhen": [
+            {
+              "placeholder": "vcf_path.isGvcf",
+              "notEquals": "true"
+            }
+          ],
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "vcf",
+              "gvcf-to-vcf",
+              "--vcf-input",
+              "{{vcf_path}}"
+            ],
+            "optionalArguments": [
+              [
+                "--outdir",
+                "{{out_dir}}"
+              ]
+            ]
+          }
+        },
+        {
           "id": "vcf-repair-ftdna",
           "title": "actions.vcf.variant-calling.vcf-repair-ftdna.title",
           "tooltip": "actions.vcf.variant-calling.vcf-repair-ftdna.tooltip",
@@ -67,121 +135,9 @@
               ]
             ]
           }
-        },
-        {
-          "id": "vcf-table",
-          "title": "actions.annotate.v066.vcf-table.title",
-          "tooltip": "actions.annotate.v066.vcf-table.tooltip",
-          "command": {
-            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-            "arguments": [
-              "vcf",
-              "table",
-              "--vcf-input",
-              "{{vcf_path}}"
-            ],
-            "optionalArguments": [
-              [
-                "--sample",
-                "{{vcf_table_sample}}"
-              ],
-              [
-                "{{vcf_table_all_alleles}}"
-              ],
-              [
-                "{{vcf_table_no_sqlite}}"
-              ],
-              [
-                "--region",
-                "{{vcf_region}}"
-              ],
-              [
-                "--outdir",
-                "{{out_dir}}"
-              ],
-              [
-                "--format",
-                "{{vcf_table_format}}"
-              ],
-              [
-                "--pharmcat-json",
-                "{{vcf_table_pharmcat}}"
-              ]
-            ]
-          }
         }
       ],
       "controls": [
-        {
-          "id": "vcf_region",
-          "label": "controls.vcf.variant-calling.vcf_region.label",
-          "kind": "text",
-          "placeholder": "controls.vcf.variant-calling.vcf_region.placeholder",
-          "tooltip": "controls.vcf.variant-calling.vcf_region.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "vcf_table_sample",
-          "label": "controls.annotate.v066.table-sample.label",
-          "kind": "text",
-          "tooltip": "controls.annotate.v066.table-sample.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "vcf_table_all_alleles",
-          "label": "controls.annotate.v066.table-all-alleles.label",
-          "kind": "checkboxGroup",
-          "options": [
-            {
-              "id": "--all-alleles",
-              "title": "controls.annotate.v066.table-all-alleles.label"
-            }
-          ],
-          "tooltip": "controls.annotate.v066.table-all-alleles.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "vcf_table_no_sqlite",
-          "label": "controls.annotate.v066.table-no-sqlite.label",
-          "kind": "checkboxGroup",
-          "options": [
-            {
-              "id": "--no-sqlite",
-              "title": "controls.annotate.v066.table-no-sqlite.label"
-            }
-          ],
-          "tooltip": "controls.annotate.v066.table-no-sqlite.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "vcf_table_format",
-          "label": "controls.cli.vcf_table_format.label",
-          "kind": "dropdown",
-          "options": [
-            {
-              "id": "",
-              "title": "options.cli.default.title"
-            },
-            {
-              "id": "tsv",
-              "title": "options.cli.value.tsv.title"
-            },
-            {
-              "id": "parquet",
-              "title": "options.cli.value.parquet.title"
-            }
-          ],
-          "tooltip": "controls.cli.vcf_table_format.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "vcf_table_pharmcat",
-          "label": "controls.cli.vcf_table_pharmcat.label",
-          "kind": "path",
-          "pathType": "file",
-          "tooltip": "controls.cli.vcf_table_pharmcat.tooltip",
-          "advancedOnly": true
-        },
         {
           "id": "repair_vcf_output",
           "label": "controls.cli.repair_vcf_output.label",
@@ -447,6 +403,128 @@
               ]
             ]
           }
+        }
+      ]
+    },
+    {
+      "id": "variant-table",
+      "title": "sections.vcf.variant-table.title",
+      "iconName": "report",
+      "textIcon": "📋",
+      "actions": [
+        {
+          "id": "vcf-table",
+          "title": "actions.annotate.v066.vcf-table.title",
+          "tooltip": "actions.annotate.v066.vcf-table.tooltip",
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "vcf",
+              "table",
+              "--vcf-input",
+              "{{vcf_path}}"
+            ],
+            "optionalArguments": [
+              [
+                "--sample",
+                "{{vcf_table_sample}}"
+              ],
+              [
+                "{{vcf_table_all_alleles}}"
+              ],
+              [
+                "{{vcf_table_no_sqlite}}"
+              ],
+              [
+                "--region",
+                "{{vcf_region}}"
+              ],
+              [
+                "--outdir",
+                "{{out_dir}}"
+              ],
+              [
+                "--format",
+                "{{vcf_table_format}}"
+              ],
+              [
+                "--pharmcat-json",
+                "{{vcf_table_pharmcat}}"
+              ]
+            ]
+          }
+        }
+      ],
+      "controls": [
+        {
+          "id": "vcf_region",
+          "label": "controls.vcf.variant-calling.vcf_region.label",
+          "kind": "text",
+          "placeholder": "controls.vcf.variant-calling.vcf_region.placeholder",
+          "tooltip": "controls.vcf.variant-calling.vcf_region.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "vcf_table_sample",
+          "label": "controls.annotate.v066.table-sample.label",
+          "kind": "text",
+          "tooltip": "controls.annotate.v066.table-sample.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "vcf_table_all_alleles",
+          "label": "controls.annotate.v066.table-all-alleles.label",
+          "kind": "checkboxGroup",
+          "options": [
+            {
+              "id": "--all-alleles",
+              "title": "controls.annotate.v066.table-all-alleles.label"
+            }
+          ],
+          "tooltip": "controls.annotate.v066.table-all-alleles.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "vcf_table_no_sqlite",
+          "label": "controls.annotate.v066.table-no-sqlite.label",
+          "kind": "checkboxGroup",
+          "options": [
+            {
+              "id": "--no-sqlite",
+              "title": "controls.annotate.v066.table-no-sqlite.label"
+            }
+          ],
+          "tooltip": "controls.annotate.v066.table-no-sqlite.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "vcf_table_format",
+          "label": "controls.cli.vcf_table_format.label",
+          "kind": "dropdown",
+          "options": [
+            {
+              "id": "",
+              "title": "options.cli.default.title"
+            },
+            {
+              "id": "tsv",
+              "title": "options.cli.value.tsv.title"
+            },
+            {
+              "id": "parquet",
+              "title": "options.cli.value.parquet.title"
+            }
+          ],
+          "tooltip": "controls.cli.vcf_table_format.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "vcf_table_pharmcat",
+          "label": "controls.cli.vcf_table_pharmcat.label",
+          "kind": "path",
+          "pathType": "file",
+          "tooltip": "controls.cli.vcf_table_pharmcat.tooltip",
+          "advancedOnly": true
         }
       ]
     }

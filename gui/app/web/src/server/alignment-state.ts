@@ -159,7 +159,7 @@ async function readBamHeader(handle: FileHandle, fileSize: number): Promise<stri
     return combined.toString("utf8", 8, end);
 }
 
-function bgzfBlockSize(extra: Buffer): number | null {
+export function bgzfBlockSize(extra: Buffer): number | null {
     for (let offset = 0; offset + 4 <= extra.length;) {
         const subLen = extra.readUInt16LE(offset + 2);
         if (offset + 4 + subLen > extra.length) {
@@ -332,7 +332,7 @@ async function readExact(handle: FileHandle, offset: number, length: number): Pr
     return bytesRead === length ? buffer : null;
 }
 
-async function isRegularFile(filePath: string): Promise<boolean> {
+export async function isRegularFile(filePath: string): Promise<boolean> {
     try {
         const info = await stat(filePath);
         return info.isFile();

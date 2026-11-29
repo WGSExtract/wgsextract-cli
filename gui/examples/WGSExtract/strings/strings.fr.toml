@@ -1280,6 +1280,14 @@
 "sections.info-bam.coverage.title" = "Étendue de la couverture"  # i18n-source-hash:7f4fadbb
 "pages.info-bam.header" = "Analyser : BAM/CRAM"  # i18n-source-hash:7361d58e
 "sections.vcf.vcf-management.title" = "Gestion des VCF"  # i18n-source-hash:b16cb2b5
+"actions.vcf.vcf-management.vcf-index.title" = "Indexer"  # i18n-source-hash:c2df9b93
+"actions.vcf.vcf-management.vcf-index.tooltip" = "Indexer le VCF (.tbi, ou .csi pour un BCF) pour que les outils le lisent par région et comptent ses enregistrements aussitôt."  # i18n-source-hash:0079b7dd
+"actions.vcf.vcf-management.vcf-unindex.title" = "Désindexer"  # i18n-source-hash:a80eb955
+"actions.vcf.vcf-management.vcf-unindex.tooltip" = "Supprimer les fichiers d’index du VCF (.tbi, .csi)."  # i18n-source-hash:5b659dad
+"actions.vcf.vcf-management.vcf-gvcf-to-vcf.title" = "Vers VCF"  # i18n-source-hash:76214ef5
+"actions.vcf.vcf-management.vcf-gvcf-to-vcf.tooltip" = "Écrire les appels de variants du gVCF dans un VCF ordinaire : blocs de référence et non-appels retirés, allèles <NON_REF>/<*> supprimés."  # i18n-source-hash:5026bace
+"actions.vcf.vcf-management.vcf-gvcf-to-vcf.notGvcfTooltip" = "Sélectionnez un gVCF : ce fichier est déjà un VCF ordinaire."  # i18n-source-hash:cdbbbdfa
+"sections.vcf.variant-table.title" = "Table des variants"  # i18n-source-hash:edf38ae9
 "pages.vcf.header" = "Analyser : VCF"  # i18n-source-hash:8048d5df
 "pages.raw.title" = "RAW"  # i18n-ignore
 "pages.raw.summary" = "Les fichiers RAW de génotypage de puces à ADN et les FASTA consensus contiennent des données de génotype entièrement traitées et qualifiées. Utilisez cette page pour analyser ces fichiers et en rendre compte."  # i18n-source-hash:a957c27a

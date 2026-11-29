@@ -59,10 +59,16 @@ from ..vcf import (
     VcfGtexParams as VcfGtexParams,
 )
 from ..vcf import (
+    VcfGvcfToVcfParams as VcfGvcfToVcfParams,
+)
+from ..vcf import (
     VcfImputeParams as VcfImputeParams,
 )
 from ..vcf import (
     VcfIndelParams as VcfIndelParams,
+)
+from ..vcf import (
+    VcfIndexParams as VcfIndexParams,
 )
 from ..vcf import (
     VcfInfoParams as VcfInfoParams,
@@ -108,6 +114,9 @@ from ..vcf import (
 )
 from ..vcf import (
     VcfTrioParams as VcfTrioParams,
+)
+from ..vcf import (
+    VcfUnindexParams as VcfUnindexParams,
 )
 from ..vcf import (
     VcfVariantQcParams as VcfVariantQcParams,
