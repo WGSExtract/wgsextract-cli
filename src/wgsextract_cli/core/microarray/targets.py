@@ -26,6 +26,7 @@ from pathlib import Path
 
 from pyliftover import LiftOver
 
+from wgsextract_cli.core.bgzf import bgzip_command
 from wgsextract_cli.core.builds import canonical_build
 from wgsextract_cli.core.file_lock import build_lock as _build_lock
 from wgsextract_cli.core.microarray.coordinates import sole_placement
@@ -573,7 +574,7 @@ def _write_target(markers: dict[tuple[str, int], str], out: str) -> None:
             ):
                 f.write(f"{chrom}\t{pos}\t{rsid}\n")
         with open(staged, "wb") as gz:
-            run_command(["bgzip", "-c", plain], stdout=gz)
+            run_command(bgzip_command("-c", plain), stdout=gz)
         run_command(["tabix", "-f", "-s", "1", "-b", "2", "-e", "2", staged])
         Path(staged).replace(out)
         Path(staged + ".tbi").replace(out + ".tbi")

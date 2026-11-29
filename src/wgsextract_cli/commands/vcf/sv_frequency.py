@@ -10,6 +10,7 @@ from wgsextract_cli.api.vcf import VcfSvFreqParams
 from wgsextract_cli.core import gnomad_sv
 from wgsextract_cli.core import sv_frequency as svf
 from wgsextract_cli.core.atomic_output import safe_output
+from wgsextract_cli.core.bgzf import bgzip_command
 from wgsextract_cli.core.builds import canonical_build
 from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,
@@ -89,7 +90,7 @@ def run_sv_freq(params: VcfSvFreqParams) -> None:
                 ["bcftools", "view", input_file], stdout=subprocess.PIPE,
                 stderr=err, text=True,
             )  # fmt: skip
-            writer = popen(["bgzip", "-c"], stdin=subprocess.PIPE, stdout=sink)
+            writer = popen(bgzip_command("-c"), stdin=subprocess.PIPE, stdout=sink)
             assert reader.stdout is not None and writer.stdin is not None
             try:
                 for line in svf.annotate_lines(
