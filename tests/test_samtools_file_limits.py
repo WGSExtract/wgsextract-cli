@@ -96,6 +96,7 @@ def test_issue1724_rejected_alignment_preserves_existing_output(
             fmt="BAM",
             ref="",
             duplicates=None,
+            expected_reads=1,
             input_bytes=1024**3,
             staged_mode=staged,
             index_suffixes=(".bwt",),
