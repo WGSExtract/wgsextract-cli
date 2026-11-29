@@ -59,6 +59,10 @@ def serve_file(handler: Handler, query: dict[str, list[str]]) -> None:
         handler.abort_response()
 
 
+def _file_version(info: os.stat_result) -> tuple[int, int, int, int, int]:
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
 def _serve_file(handler: Handler, query: dict[str, list[str]]) -> None:
     if not handler.server.viewer_files:
         raise RequestError(404, "not_found", "Viewer files are disabled.")
@@ -66,9 +70,10 @@ def _serve_file(handler: Handler, query: dict[str, list[str]]) -> None:
     if len(values) != 1:
         raise RequestError(400, "usage", "Supply exactly one absolute file path.")
     with open_viewer_file(values[0], handler.server.guard) as file:
-        info = os.fstat(file.fileno())
+        descriptor = file.fileno()
+        info = os.fstat(descriptor)
         size = info.st_size
-        version = (info.st_dev, info.st_ino, size, info.st_mtime_ns, info.st_ctime_ns)
+        version = _file_version(info)
         etag = hashlib.sha256(repr(version).encode("ascii")).hexdigest()
         selected = byte_range(
             handler.headers.get("Range"), size, bodyless=handler.command == "HEAD"
@@ -105,7 +110,7 @@ def _serve_file(handler: Handler, query: dict[str, list[str]]) -> None:
         file.seek(start)
         while remaining:
             chunk = file.read(min(CHUNK_BYTES, remaining))
-            if not chunk:
+            if not chunk or _file_version(os.fstat(descriptor)) != version:
                 handler.abort_response()
                 return
             handler.wfile.write(chunk)

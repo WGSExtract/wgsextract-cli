@@ -355,7 +355,9 @@ On Windows, use an absolute path under a canonical allowed root on a local
 drive. UNC paths and mapped network drives are not supported. The server opens
 each component relative to a pinned directory handle and refuses symlinks,
 junctions and other reparse points along the path, even if they point inside
-an allowed root. Use the file's direct local path instead.
+an allowed root. Use the file's direct local path instead. The viewer also
+refuses files with an open writer on Windows, where writes can become visible
+before the file timestamp changes.
 
 On Unix, the server pins the canonical path with directory-relative, no-follow
 opens. On platforms without a safe open method, file serving fails closed with
@@ -372,10 +374,11 @@ if the file changes between requests.
 Update the desktop app along with the server if you need larger ranges. The
 current app requests those in smaller pieces; older apps may show a read
 error for a range larger than 64 MiB.
-Read/seek failures after response headers abort the connection instead
-of inserting an error response into the genomic bytes. Clients must reject an
-incomplete body. For browser requests, only an exact configured app origin receives CORS
-access, including preflight for `Authorization` and `Range`. The endpoint sends
+Read/seek failures and detected in-place file changes after response headers
+abort the connection rather than adding an error to the genomic bytes.
+Clients must reject an incomplete body. For browser requests, only an exact
+configured app origin receives CORS access, including preflight for
+`Authorization` and `Range`. The endpoint sends
 no wildcard CORS or credential/cookie permission. Keep the general API token in
 your trusted client backend; do not give it to a genome viewer page.
 

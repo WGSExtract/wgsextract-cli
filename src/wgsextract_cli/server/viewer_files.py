@@ -86,7 +86,13 @@ if sys.platform == "win32":
                 raise RequestError(
                     404, "not_found", "Viewer file does not exist."
                 ) from None
-            except (OSError, ValueError):
+            except (OSError, ValueError) as error:
+                if getattr(error, "winerror", None) == 32:  # ERROR_SHARING_VIOLATION
+                    raise RequestError(
+                        409,
+                        "file_changed",
+                        "Viewer file is busy; close writers and retry.",
+                    ) from None
                 raise RequestError(
                     403, "path_not_allowed", "Viewer file cannot be opened safely."
                 ) from None

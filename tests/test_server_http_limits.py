@@ -312,11 +312,25 @@ def test_1173_review_directory_and_fdopen_failures_do_not_leak_descriptors(
 
 
 @requires_safe_reads
-def test_1173_review_read_error_aborts_without_appending_http_bytes(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    "changed",
+    [
+        pytest.param(False, id="read-error"),
+        pytest.param(
+            True,
+            marks=pytest.mark.skipif(
+                sys.platform == "win32", reason="Windows denies write sharing"
+            ),
+            id="file-change-1711",
+        ),
+    ],
+)
+def test_1173_and_1711_stream_failure_aborts_without_appending_http_bytes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, changed: bool
 ) -> None:
-    file = tmp_path / "reads"
+    file = tmp_path / secrets.token_hex(12)
     file.write_bytes(b"0123456789")
+    original = file.stat()
     fdopen = os.fdopen
 
     class BrokenRead:
@@ -332,7 +346,16 @@ def test_1173_review_read_error_aborts_without_appending_http_bytes(
 
         def read(self, size: int) -> bytes:
             if self.read_once:
-                raise OSError(errno.EIO, "read failure")
+                if not changed:
+                    raise OSError(errno.EIO, "read failure")
+                with file.open("r+b") as output:
+                    output.seek(4)
+                    output.write(b"abcdef")
+                os.utime(
+                    file,
+                    ns=(original.st_atime_ns, original.st_mtime_ns + 2_000_000_000),
+                )
+                return self.file.read(size)
             self.read_once = True
             return self.file.read(min(size, 4))
 
@@ -346,9 +369,11 @@ def test_1173_review_read_error_aborts_without_appending_http_bytes(
             self.close()
 
     monkeypatch.setattr(os, "fdopen", BrokenRead)
-    with remote_server(tmp_path) as server:
+    with remote_server(tmp_path, listen="127.0.0.1") as server:
         with pytest.raises(http.client.IncompleteRead) as failure:
-            request(server, "/v1/viewer-file?" + urlencode({"path": str(file)}))
+            request(
+                server, "/v1/viewer-file?" + urlencode({"path": str(file)}), origin=None
+            )
         assert failure.value.partial == b"0123"
 
 

@@ -336,12 +336,40 @@ def test_1711_large_closed_get_range_is_bounded_but_head_reports_size(tmp_path):
         assert request(server, target, **options)[0] == 416
         status, headers, body = request(server, target, method="HEAD", **options)
         assert (status, headers["Content-Length"], body) == (206, str(size), b"")
+
+
+@requires_safe_reads
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="Windows writer exclusion tested separately"
+)
+def test_1711_viewer_etag_changes_after_same_size_edit(tmp_path):
+    file = tmp_path / secrets.token_hex(12)
+    file.write_bytes(b"0123456789")
+    with remote_server(tmp_path, listen="127.0.0.1") as server:
+        target = "/v1/viewer-file?" + urlencode({"path": str(file)})
+        status, headers, _ = request(server, target, method="HEAD", origin=None)
+        assert status == 200
         stamps = file.stat()
         with file.open("r+b") as output:
             output.write(b"changed")
         os.utime(file, ns=(stamps.st_atime_ns, stamps.st_mtime_ns + 2_000_000_000))
-        status, replaced, _ = request(server, target, method="HEAD", **options)
-        assert status == 206 and replaced["ETag"] != headers["ETag"]
+        status, replaced, _ = request(server, target, method="HEAD", origin=None)
+        assert status == 200 and replaced["ETag"] != headers["ETag"]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="native Windows file sharing")
+def test_1711_windows_refuses_viewer_file_while_writer_is_open(tmp_path):
+    file = tmp_path / secrets.token_hex(12)
+    file.write_bytes(b"0123456789")
+    with remote_server(tmp_path, listen="127.0.0.1") as server:
+        target = "/v1/viewer-file?" + urlencode({"path": str(file)})
+        with file.open("r+b") as output:
+            output.write(b"changed")
+            output.flush()
+            status, _, body = request(server, target, origin=None)
+            assert (status, json.loads(body)["error"]["code"]) == (409, "file_changed")
+        status, _, body = request(server, target, origin=None)
+        assert (status, body) == (200, b"changed789")
 
 
 def test_1711_viewer_preflight_refuses_duplicate_origin(tmp_path):
