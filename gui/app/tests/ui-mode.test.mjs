@@ -237,3 +237,23 @@ test("WGS Extract asks before an Example Datasets download over 25 GB", async ()
     assert.equal(Boolean(visible[0].confirm), confirms, `${all} ${tag}`);
   }
 });
+
+test("Extract: FASTQ's FASTQ Management offers Merge and Split in Basic, merging lanes by default", () => {
+  const page = wgsExtractManifest().pages.find((candidate) => candidate.id === "extract-fastq");
+  const sections = visibleSections(page, "basic");
+  assert.deepEqual(sections.slice(0, 2).map((section) => section.id), ["fastq-inputs", "fastq-management"]);
+  const management = sections[1];
+  assert.deepEqual(visibleActions(management.actions, "basic").map((action) => action.command.arguments.slice(0, 2)), [
+    ["fastq", "merge"],
+    ["fastq", "split"],
+  ]);
+  const flags = Object.fromEntries(visibleControls(management, "basic").map((control) => [control.options[0].id, Boolean(control.options[0].selected)]));
+  assert.deepEqual(flags, {
+    "--merge-lanes": true,
+    "--interleave": false,
+    "--merge-runs": false,
+    "--split-pairs": false,
+    "--split-lanes": false,
+    "--split-runs": false,
+  });
+});

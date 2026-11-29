@@ -28,6 +28,13 @@
   `vcf gvcf-to-vcf` writes a gVCF's variant calls as a regular indexed VCF
   ([#1740, VCF indexes and gVCFs](https://github.com/WGSExtract/wgsextract-cli/pull/1740)).
 
+- `fastq merge` joins a sample's per-lane or per-run FASTQs (as Nucleus
+  Genomics delivers), found from any one of them, into one R1/R2 pair or an
+  interleaved file; `fastq split` splits a FASTQ by each read's mate, lane or
+  run, which disentangles files a vendor merged from different runs. See
+  [Merging and splitting FASTQs](https://github.com/WGSExtract/wgsextract-cli/blob/main/docs/fastq-merge-split.md)
+  ([#1740, FASTQ merge and split](https://github.com/WGSExtract/wgsextract-cli/pull/1740)).
+
 ## Fixes
 
 - `bam sort`, `bam index`, `bam unsort`, `bam to-ubam` and the coverage

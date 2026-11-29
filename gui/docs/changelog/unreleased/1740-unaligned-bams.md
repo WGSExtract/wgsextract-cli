@@ -20,3 +20,7 @@
   then **To VCF**, enabled when a gVCF is selected: it
   writes the gVCF's variant calls as a regular VCF. **Basic Info** says
   whether a file is a gVCF or a VCF.
+- **Extract: FASTQ** has a new **FASTQ Management** section: **Merge FASTQs**
+  finds a sample's other FASTQs from **FASTQ R1** and merges them as checked
+  (**Merge lanes**, on by default, **Interleave pairs**, **Merge runs**), and
+  **Split FASTQ** splits one by **Split pairs**, **Split lanes** or **Split runs**.
