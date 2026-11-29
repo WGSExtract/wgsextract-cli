@@ -275,7 +275,7 @@ def test_1492_duration_matrix_leaves_queue_and_arm64_single_job() -> None:
     plan = (WORKFLOWS / "pr_ci.yml").read_text().split("id: shards", 1)[1]
     assert "if: github.event_name == 'pull_request'" in plan.split("env:", 1)[0]
     assert "writer: ${{ strategy.job-index == 0 }}" in suite
-    assert 'cache-job "os=$OS tier=all shard=all ' in suite
+    assert 'cache-job "os=$OS tier=all shard=all"' in suite
 
 
 @pytest.mark.parametrize(

@@ -102,7 +102,7 @@ def plan(
     manifest = evidence["manifest"]
     if not fresh_observations(root, manifest):
         return fallback("legacy-stale-map")
-    tests = lane_tests(root, diff.head, skip_independent=event == "pull_request")
+    tests = lane_tests(root, diff.head)
     candidates, reasons, unmatched = compute(root, diff, tests, evidence)
     if any(
         reason.startswith("universal-")

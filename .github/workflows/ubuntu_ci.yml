@@ -87,7 +87,6 @@ jobs:
       tests: ${{ inputs.tests || 'all' }}
       matrix: ${{ inputs.matrix }}
       smoke-only: ${{ inputs.smoke-only == true }}
-      skip-generic: ${{ github.event_name == 'pull_request' }}
       setup-checks: ${{ github.event_name != 'pull_request' || inputs.setup-checks }}
       move-modules: ${{ inputs.move-modules || '[]' }}
       # The merge queue records passing tests; the nightly reruns the full suite.

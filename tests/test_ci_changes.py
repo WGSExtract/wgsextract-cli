@@ -122,7 +122,6 @@ def test_release_only_lanes_are_not_exported_by_the_pr_router(
         "tests": "[]",
         "ci": "false",
         "ci_tests": "[]",
-        "generic_tests": "[]",
         "queue_runners": "[]",
         "queue_tests": "[]",
         "required_layers": '["generic"]',
