@@ -33,8 +33,11 @@ if (parentPid !== undefined) {
   setInterval(watch, 100);
 }
 const token = randomUUID();
+const apiPath = "/" + randomUUID() + "/v1";
 const jobs = new Map();
 const watchers = new Map();
+let droppedReads = process.argv.includes("--drop-job-reads") ? 2 : 0;
+let dropNextCancel = process.argv.includes("--drop-cancel");
 function send(job, type, data) {
   job.events.push({ type, data });
   for (const response of watchers.get(job.id) ?? []) {
@@ -55,7 +58,12 @@ const server = createServer(async (request, response) => {
   }
   let body = "";
   for await (const chunk of request) body += chunk;
-  const [, kind, ...rest] = new URL(request.url, "http://x").pathname.replace(/^\/v1/, "").split("/");
+  const url = new URL(request.url, "http://x");
+  if (!url.pathname.startsWith(apiPath + "/")) {
+    response.writeHead(404).end();
+    return;
+  }
+  const [, kind, ...rest] = url.pathname.slice(apiPath.length).split("/");
   if (request.method === "POST" && kind === "ops") {
     const operation = rest.join("/");
     if (!["slow", "quick", "noisy", "malformed", "missing", "lost", "gateway-error", "unconfirmed", "cancel-recovered"].includes(operation)) {
@@ -63,7 +71,7 @@ const server = createServer(async (request, response) => {
       response.end(JSON.stringify({ error: { code: "path_not_allowed", message: "not allowed" } }));
       return;
     }
-    const query = new URL(request.url, "http://x").search;
+    const query = url.search;
     const id = request.headers["x-wgse-job-id"] ?? "job_" + (jobs.size + 1);
     const job = { id, status: "running", events: [], log: "params " + body + (query ? " query " + query : "") + "\n" };
     jobs.set(job.id, job);
@@ -76,7 +84,8 @@ const server = createServer(async (request, response) => {
     }
     if (operation === "unconfirmed") job.hideFromLookup = true;
     send(job, "status", { status: "running" });
-    send(job, "progress", { stage: "reading", message: "chr1", fraction: 0.5 });
+    job.progress = { stage: "reading", message: "chr1", fraction: 0.5 };
+    send(job, "progress", job.progress);
     if (operation === "noisy") job.log = "x".repeat(2 * 1024 * 1024) + "\nlast line\n";
     if (operation !== "slow" && operation !== "cancel-recovered") setTimeout(() => finish(job, "succeeded", 0), 50);
     return;
@@ -89,9 +98,18 @@ const server = createServer(async (request, response) => {
   if (kind !== "jobs" || !job || job.hideFromLookup) {
     response.writeHead(404).end();
   } else if (request.method === "DELETE") {
+    if (dropNextCancel) {
+      dropNextCancel = false;
+      request.socket.destroy();
+      return;
+    }
     response.writeHead(202).end();
     setTimeout(() => finish(job, "cancelled", null), 50);
   } else if (rest[1] === "events") {
+    if (process.argv.includes("--events-busy")) {
+      response.writeHead(503, { "content-type": "application/json" }).end(JSON.stringify({ error: { code: "busy" } }));
+      return;
+    }
     response.writeHead(200, { "content-type": "text/event-stream" });
     response.write(": keepalive\n\n");
     watchers.set(job.id, [...(watchers.get(job.id) ?? []), response]);
@@ -99,6 +117,9 @@ const server = createServer(async (request, response) => {
     if (job.status !== "running") response.end();
   } else if (rest[1] === "log") {
     response.writeHead(200).end(job.log);
+  } else if (droppedReads > 0) {
+    droppedReads--;
+    request.socket.destroy();
   } else {
     const { events, ...record } = job;
     response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(record));
@@ -106,7 +127,7 @@ const server = createServer(async (request, response) => {
 });
 server.listen(0, "127.0.0.1", () => {
   console.log("starting up");
-  console.log(JSON.stringify({ url: "http://127.0.0.1:" + server.address().port + "/v1/", token, client_job_ids: !process.argv.includes("--server-ids") }));
+  console.log(JSON.stringify({ url: "http://127.0.0.1:" + server.address().port + apiPath + "/", token, client_job_ids: !process.argv.includes("--server-ids") }));
 });
 `;
 
@@ -294,6 +315,29 @@ test("cancelling a server action cancels its job", async (t) => {
 
   await assert.rejects(running, /Process cancelled\./);
   const address = await jobServer.address();
+  const { jobs } = await (await fetch(`${address.url}/jobs`, { headers: { authorization: `Bearer ${address.token}` } })).json();
+  assert.deepEqual(jobs.map((job) => job.status), ["cancelled"]);
+});
+
+test("#1711: busy event streams and transient poll failures keep following the original job", async (t) => {
+  const bundle = await withBundle(t);
+  const server = bundle.startServer(["{{bundleRoot}}/server.mjs", "--events-busy", "--drop-job-reads"]);
+  const { result, output } = await run(bundle, action("quick"), server);
+  assert.equal(result.exitCode, 0);
+  assert.match(output, /\[progress\] reading: chr1 \(50%\)/);
+  assert.match(output, /\[job\] succeeded/);
+  assert.equal(await readFile(path.join(bundle.bundleRoot, "executions"), "utf8"), "server\n");
+});
+
+test("#1711: cancelling an action while polling still cancels its job", async (t) => {
+  const bundle = await withBundle(t);
+  const server = bundle.startServer(["{{bundleRoot}}/server.mjs", "--events-busy", "--drop-cancel"]);
+  const controller = new AbortController();
+  const running = run(bundle, action("slow"), server, controller.signal, undefined, (event) => {
+    if (event.type === "output" && event.text.includes("[job] running")) controller.abort();
+  });
+  await assert.rejects(running, /Process cancelled\./);
+  const address = await server.address();
   const { jobs } = await (await fetch(`${address.url}/jobs`, { headers: { authorization: `Bearer ${address.token}` } })).json();
   assert.deepEqual(jobs.map((job) => job.status), ["cancelled"]);
 });

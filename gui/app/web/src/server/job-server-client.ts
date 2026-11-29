@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import type { LooseRecord } from "../../../shared/types.js";
 import type { Job as TransportJob } from "../../../shared/generated/server-transport.js";
 import { errorMessage } from "./errors.js";
@@ -28,6 +29,8 @@ export type StartJobResult =
     | { kind: "rejected" | "unavailable" | "indeterminate"; reason: string };
 
 const submissionTimeoutMs = 15_000;
+const jobPollIntervalMs = 500;
+const transientConnectionCodes = new Set(["ECONNREFUSED", "ECONNRESET", "EPIPE", "UND_ERR_SOCKET"]);
 
 /** Starts a job once. A lost reply can be recovered by reading the original ID, not by submitting again. */
 export async function startJob(address: JobServerAddress, id: string | null, operation: string, parameters: LooseRecord, card = false): Promise<StartJobResult> {
@@ -78,9 +81,16 @@ function responseErrorCode(body: LooseRecord | undefined): string | undefined {
     return undefined;
 }
 
-/** Reads the job's server-sent events until the server ends the stream, which it does once the job has finished. */
+/** Follows the job to completion. Busy event streams fall back to short status requests. */
 export async function followJob(address: JobServerAddress, id: string, onEvent: (event: JobEvent) => void, signal?: AbortSignal): Promise<void> {
-    const response = await request(address, "GET", `/jobs/${encodeURIComponent(id)}/events`, undefined, signal);
+    const response = await retryJobRequest(() =>
+        request(address, "GET", `/jobs/${encodeURIComponent(id)}/events`, undefined, signal), signal);
+    if (response.status === 503) {
+        const body = await response.json().catch(() => undefined) as LooseRecord | undefined;
+        if (responseErrorCode(body) === "busy") {
+            return pollJob(address, id, onEvent, signal);
+        }
+    }
     if (!response.ok || !response.body) {
         throw new Error(`Job events for ${id}: HTTP ${response.status}`);
     }
@@ -98,8 +108,54 @@ export async function followJob(address: JobServerAddress, id: string, onEvent: 
     }
 }
 
+async function pollJob(address: JobServerAddress, id: string, onEvent: (event: JobEvent) => void, signal?: AbortSignal): Promise<void> {
+    let lastStatus: string | undefined;
+    let lastProgress: string | undefined;
+    while (true) {
+        const job = await getJob(address, id, signal);
+        if (job.status !== lastStatus) {
+            lastStatus = job.status;
+            onEvent({ type: "status", data: { status: job.status } });
+        }
+        const progress = job.progress;
+        if (progress && typeof progress === "object" && !Array.isArray(progress)) {
+            const key = JSON.stringify(progress);
+            if (key !== lastProgress) {
+                lastProgress = key;
+                onEvent({ type: "progress", data: progress as LooseRecord });
+            }
+        }
+        if (typeof job.finished === "string" || typeof job.exit_code === "number"
+            || ["succeeded", "failed", "cancelled", "interrupted"].includes(job.status)) {
+            return;
+        }
+        await pauseJobRequest(jobPollIntervalMs, signal);
+    }
+}
+
+async function retryJobRequest<T>(send: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    for (let attempt = 0; ; attempt += 1) {
+        try {
+            return await send();
+        }
+        catch (error) {
+            const cause = error instanceof TypeError ? error.cause : undefined;
+            const code = cause instanceof Error && "code" in cause ? cause.code : undefined;
+            // At its connection limit the server may close a socket without an HTTP response.
+            if (signal?.aborted || attempt >= 3 || typeof code !== "string" || !transientConnectionCodes.has(code)) {
+                throw error;
+            }
+            await pauseJobRequest(jobPollIntervalMs * 2 ** attempt, signal);
+        }
+    }
+}
+
+function pauseJobRequest(ms: number, signal?: AbortSignal) {
+    return delay(ms, undefined, signal ? { signal } : undefined);
+}
+
 export async function cancelJob(address: JobServerAddress, id: string): Promise<void> {
-    const response = await request(address, "DELETE", `/jobs/${encodeURIComponent(id)}`);
+    const response = await retryJobRequest(() => request(address, "DELETE", `/jobs/${encodeURIComponent(id)}`));
     // 409: it had already finished.
     if (!response.ok && response.status !== 409) {
         throw new Error(`Cancelling job ${id}: HTTP ${response.status}`);
@@ -107,7 +163,8 @@ export async function cancelJob(address: JobServerAddress, id: string): Promise<
 }
 
 export async function getJob(address: JobServerAddress, id: string, signal?: AbortSignal): Promise<JobRecord> {
-    const response = await request(address, "GET", `/jobs/${encodeURIComponent(id)}`, undefined, signal);
+    const response = await retryJobRequest(() =>
+        request(address, "GET", `/jobs/${encodeURIComponent(id)}`, undefined, signal), signal);
     const body = await response.json().catch(() => undefined) as LooseRecord | undefined;
     if (!response.ok || !isJobRecord(body) || body.id !== id) {
         throw new Error(`Job ${id}: HTTP ${response.status}: ${describeError(body)}`);
@@ -117,7 +174,8 @@ export async function getJob(address: JobServerAddress, id: string, signal?: Abo
 
 /** The job's whole log, or "" when the server has none. */
 export async function jobLog(address: JobServerAddress, id: string): Promise<string> {
-    const response = await request(address, "GET", `/jobs/${encodeURIComponent(id)}/log?tail=0`);
+    const response = await retryJobRequest(() =>
+        request(address, "GET", `/jobs/${encodeURIComponent(id)}/log?tail=0`));
     return response.ok ? response.text() : "";
 }
 
