@@ -1,0 +1,21 @@
+## Changed
+
+- `info` identifies an unaligned BAM (uBAM: no alignments, mates interleaved,
+  as GATK's pipelines start from) and says so on its summary: no reference,
+  depth, insert size or sex, and `--detailed` counts its reads instead of
+  writing a chromosome table. An aligned BAM that isn't coordinate-sorted now
+  reads "Name sorted" rather than "Unsorted". The result manifest records
+  `sort_order` and `unaligned`
+  ([#1740, unaligned BAMs](https://github.com/WGSExtract/wgsextract-cli/pull/1740)).
+- `bam unsort` writes a copy sorted by read name (Picard/GATK queryname
+  order), so each read's mate sits beside it, instead of only relabelling the
+  header unsorted
+  ([#1740, unaligned BAMs](https://github.com/WGSExtract/wgsextract-cli/pull/1740)).
+
+## Fixes
+
+- `bam sort`, `bam index`, `bam unsort`, `bam to-ubam` and the coverage
+  commands refuse an unaligned BAM, which has no coordinates, instead of
+  writing a meaningless result. `realign` aligns one, but asks for `--ref`
+  rather than guessing a reference and indexing it
+  ([#1740, unaligned BAMs](https://github.com/WGSExtract/wgsextract-cli/pull/1740)).
