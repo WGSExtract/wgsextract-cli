@@ -29,6 +29,7 @@ using wgse_gpu_stream = cudaStream_t;
 #include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <limits>
 #include <mutex>
 #include <stdexcept>
 #include <string>
@@ -56,12 +57,48 @@ inline void check(wgse_gpu_error error, const char *what) {
         throw std::runtime_error(std::string("GPU ") + what + ": " + error_description(error));
 }
 
+class StreamHandle {
+public:
+    StreamHandle() = default;
+    StreamHandle(const StreamHandle &) = delete;
+    StreamHandle &operator=(const StreamHandle &) = delete;
+    ~StreamHandle() {
+        if (handle_ && !gpu_hung()) (void)WGSE_GPU(StreamDestroy)(handle_);
+    }
+    void create() {
+        check(WGSE_GPU(StreamCreateWithFlags)(&handle_, WGSE_GPU(StreamNonBlocking)), "stream");
+    }
+    wgse_gpu_stream get() const { return handle_; }
+    operator wgse_gpu_stream() const { return get(); }
+
+private:
+    wgse_gpu_stream handle_ = nullptr;
+};
+
+class EventHandle {
+public:
+    EventHandle() = default;
+    EventHandle(const EventHandle &) = delete;
+    EventHandle &operator=(const EventHandle &) = delete;
+    ~EventHandle() {
+        if (handle_ && !gpu_hung()) (void)WGSE_GPU(EventDestroy)(handle_);
+    }
+    void create(bool timed = false) {
+        check(WGSE_GPU(EventCreateWithFlags)(&handle_,
+            timed ? WGSE_GPU(EventDefault) : WGSE_GPU(EventDisableTiming)), "event");
+    }
+    operator wgse_gpu_event() const { return handle_; }
+
+private:
+    wgse_gpu_event handle_ = nullptr;
+};
+
 struct DeviceMemory {
     static constexpr const char *what = "allocation";
     static wgse_gpu_error allocate(void **pointer, size_t bytes) {
         return WGSE_GPU(Malloc)(pointer, bytes);
     }
-    static void free(void *pointer) { (void)WGSE_GPU(Free)(pointer); }
+    static void free(void *pointer) noexcept { (void)WGSE_GPU(Free)(pointer); }
 };
 
 // Page-locked host memory, which the GPU copies to and from at full speed.
@@ -70,7 +107,7 @@ struct PinnedMemory {
     static wgse_gpu_error allocate(void **pointer, size_t bytes) {
         return wgse_gpu_host_alloc(pointer, bytes);
     }
-    static void free(void *pointer) { (void)wgse_gpu_host_free(pointer); }
+    static void free(void *pointer) noexcept { (void)wgse_gpu_host_free(pointer); }
 };
 
 // `count` T of Memory, uninitialised. Freeing waits for all of the device's
@@ -92,17 +129,27 @@ public:
     void reserve(size_t count) {
         if (count <= count_ && data_) return;
         count = std::max<size_t>(count, 1);
-        if (data_) count += count / 2;
-        T *grown = nullptr;
-        check(Memory::allocate(reinterpret_cast<void **>(&grown), count * sizeof(T)), Memory::what);
+        constexpr size_t max_count = std::numeric_limits<size_t>::max() / sizeof(T);
+        if (count > max_count) throw std::length_error("GPU buffer size overflow");
+        if (data_) count += std::min(count / 2, max_count - count);
+        // Record ownership before allocating: on failure, never free a buffer
+        // while another stage may be executing on the GPU.
         if (data_) outgrown_.push_back(data_);
-        data_ = grown;
+        void *grown = nullptr;
+        try {
+            check(Memory::allocate(&grown, count * sizeof(T)), Memory::what);
+        } catch (...) {
+            if (data_) outgrown_.pop_back();
+            throw;
+        }
+        data_ = static_cast<T *>(grown);
         count_ = count;
     }
-    void release() {
-        if (data_) outgrown_.push_back(data_);
-        if (!gpu_hung())
+    void release() noexcept {
+        if (!gpu_hung()) {
             for (T *pointer : outgrown_) Memory::free(pointer);
+            if (data_) Memory::free(data_);
+        }
         outgrown_.clear();
         data_ = nullptr;
         count_ = 0;
@@ -132,7 +179,10 @@ public:
     explicit Watchdog(double floor_seconds = 60, double factor = 20)
         : floor_(floor_seconds), factor_(factor) {}
 
-    void set_floor(double seconds) { floor_ = seconds; }
+    void set_floor(double seconds) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        floor_ = seconds;
+    }
 
     double limit(Stage stage) const {
         std::lock_guard<std::mutex> lock(mutex_);

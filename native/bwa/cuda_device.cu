@@ -101,17 +101,12 @@ void rescue_class(int segments, const uint8_t *bases, const RescueJob *jobs, uin
 
 // A stream and an event marking the end of the work queued on it.
 struct Queue {
-    wgse_gpu_stream stream = nullptr;
-    wgse_gpu_event done = nullptr;
+    StreamHandle stream;
+    EventHandle done;
 
     Queue() {
-        check(WGSE_GPU(StreamCreateWithFlags)(&stream, WGSE_GPU(StreamNonBlocking)), "stream");
-        check(WGSE_GPU(EventCreateWithFlags)(&done, WGSE_GPU(EventDisableTiming)), "event");
-    }
-    ~Queue() {
-        if (gpu_hung()) return;
-        if (done) (void)WGSE_GPU(EventDestroy)(done);
-        if (stream) (void)WGSE_GPU(StreamDestroy)(stream);
+        stream.create();
+        done.create();
     }
     Queue(const Queue &) = delete;
     Queue &operator=(const Queue &) = delete;
@@ -314,7 +309,8 @@ public:
         const uint32_t **high) override {
         select();
         LocateParameters &p = locate_parameters_;
-        if (!sa_ready_ || shift == 0 || (uint64_t(1) << shift) >= p.sa_intv || p.seq_len >> 33
+        if (!sa_ready_ || shift == 0 || shift >= 64 ||
+            (uint64_t(1) << shift) >= p.sa_intv || p.seq_len >> 33
             || slice == 0 || slice % 32) return false;
         const uint64_t entries = (p.seq_len / p.sa_intv + 1) * ((p.sa_intv >> shift) - 1);
         const uint64_t words = (entries + 31) / 32;
@@ -335,8 +331,8 @@ public:
             LocateParameters current = p;
             current.dense_offset = uint32_t(first);
             current.count = uint32_t(std::min<uint64_t>(slice, entries - first));
-            sk::locate_dense_build<<<blocks((current.count + 31) / 32 * 32), block_size, 0,
-                seed_queue_.stream>>>(index_.data(), sa_.data(), current, dense_low_.data(),
+            sk::locate_dense_build<<<blocks((size_t(current.count) + 31) / 32 * 32), block_size, 0,
+                seed_queue_.stream.get()>>>(index_.data(), sa_.data(), current, dense_low_.data(),
                 dense_high_.data());
             seed_queue_.finish(watchdog_, Watchdog::locate, "dense samples");
         }
@@ -583,9 +579,9 @@ private:
         size_t free = 0, total = 0;
         check(WGSE_GPU(MemGetInfo)(&free, &total), "memory query");
         constexpr size_t margin = size_t(1) << 30;
-        if (bytes + margin > free)
+        if (free < margin || bytes > free - margin)
             throw std::runtime_error(std::string("GPU memory: the ") + what + " needs "
-                + std::to_string((bytes + margin) >> 20) + " MiB, "
+                + std::to_string((bytes >> 20) + (margin >> 20)) + " MiB, "
                 + std::to_string(free >> 20) + " MiB free");
     }
 
