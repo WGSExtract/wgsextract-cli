@@ -103,6 +103,7 @@ const requestContext: RequestHandlerContext = {
         try {
             await terminateAllProcesses();
             useBundleRuntime(nextRuntime);
+            requestContext.setupRevision = (requestContext.setupRevision ?? 0) + 1;
         } finally {
             requestContext.setupContextChanging = false;
         }
@@ -140,7 +141,8 @@ const requestContext: RequestHandlerContext = {
 
 function useBundleRuntime(nextRuntime: Awaited<ReturnType<typeof loadBundleRuntime>>) {
     bundleRuntime = nextRuntime;
-    Object.assign(requestContext, nextRuntime, { setupRevision: (requestContext.setupRevision ?? 0) + 1 });
+    // Workspace moves already have their own revision; a failed move can rebuild the same runtime.
+    Object.assign(requestContext, nextRuntime);
 }
 
 shutdownController.installParentMonitor();

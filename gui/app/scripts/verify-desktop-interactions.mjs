@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, readFile, rm } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -87,6 +87,16 @@ try {
   await redraw();
   resumeImport.resolve();
   await page.evaluate(async () => { await import("/client/events.js"); });
+
+  const headers = { "x-gfc-token": await page.locator('meta[name="gfc-api-token"]').getAttribute("content") };
+  const { setupRevision } = await (await page.request.get(`${base}/api/manifest`, { headers })).json();
+  const occupiedFolder = path.join(output, "occupied-workspace");
+  await mkdir(occupiedFolder, { recursive: true });
+  await writeFile(path.join(occupiedFolder, "keep.txt"), "Keep this file\n");
+  const move = await page.request.post(`${base}/api/workspace-location/move`, { headers, data: { folder: occupiedFolder } });
+  assert.match(await move.text(), /already has files/);
+  const setupAfterMove = await page.request.post(`${base}/api/setup/stream`, { headers, data: { setupRevision, automatic: true } });
+  assert.equal(setupAfterMove.status(), 403, "The rejected move must not stale the Setup context; offline automatic Setup is still denied");
 
   // Two renders waiting for the same import must bind the live sidebar button only once.
   await page.locator("[data-sidebar-toggle]").click();
