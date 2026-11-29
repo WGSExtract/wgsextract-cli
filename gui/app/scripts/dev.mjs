@@ -1,6 +1,35 @@
 import { spawn, spawnSync } from "node:child_process";
+import { utimesSync, watch } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+
+/** The folder `--bundle PATH` (or `--bundle=PATH`) names, resolved against `cwd`; null without one. */
+export function bundleArgument(argv, cwd = process.cwd()) {
+  for (let index = 0; index < argv.length; index++) {
+    const arg = argv[index];
+    if (arg === "--bundle" && index + 1 < argv.length) return path.resolve(cwd, argv[index + 1]);
+    if (arg.startsWith("--bundle=")) return path.resolve(cwd, arg.slice("--bundle=".length));
+  }
+  return null;
+}
+
+/**
+ * Call `onChange` once a burst of edits under the bundle folder settles. The
+ * server copies the bundle into its workspace only when it starts, so a page,
+ * string or script edit is invisible until it restarts. Dotfiles and Python
+ * caches are not the bundle's content. Returns the watcher, to close.
+ */
+export function watchBundle(bundleDir, onChange, { debounceMs = 300 } = {}) {
+  let timer;
+  const watcher = watch(bundleDir, { recursive: true }, (_event, name) => {
+    const parts = String(name ?? "").split(/[\\/]/);
+    if (parts.some((part) => part.startsWith(".") || part === "__pycache__")) return;
+    clearTimeout(timer);
+    timer = setTimeout(onChange, debounceMs);
+  });
+  watcher.on("close", () => clearTimeout(timer));
+  return watcher;
+}
 
 export function supervise(children) {
   let stopping = false;
@@ -55,5 +84,22 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     "--watch", ...(process.platform === "linux" ? [] : ["--watch-path=dist/web/src/server"]),
     "dist/web/src/server/main.js", ...process.argv.slice(2),
   ], { cwd: appRoot, stdio: "inherit", env: { ...process.env, WEBUI_DEV_RELOAD: "1" } });
+  // A bundle edit restarts the server, as a server edit does: touching its
+  // entry point trips node --watch, and the restart re-copies the bundle and
+  // reloads the browser.
+  const bundleDir = bundleArgument(process.argv.slice(2));
+  const entry = path.join(appRoot, "dist", "web", "src", "server", "main.js");
+  const bundleWatcher = bundleDir
+    ? watchBundle(bundleDir, () => {
+      console.log(`Bundle changed in ${bundleDir}; restarting the server.`);
+      const now = new Date();
+      try {
+        utimesSync(entry, now, now);
+      } catch (error) {
+        console.error(`Could not restart the server for the bundle change: ${error.message}`);
+      }
+    })
+    : null;
   process.exitCode = await supervise([compiler, server]).done;
+  bundleWatcher?.close();
 }
