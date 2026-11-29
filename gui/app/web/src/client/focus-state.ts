@@ -18,17 +18,21 @@ export function captureFocus(root: HTMLElement): FocusSnapshot | null {
     if (!(active instanceof HTMLElement) || active === root || !root.contains(active)) {
         return null;
     }
-    if (active instanceof HTMLButtonElement && active.dataset.actionKey !== undefined) {
-        const invocation = actionInvocationFor(root, active);
-        return invocation ? { invocation } : null;
+    const attributes = [...active.attributes];
+    if (active.tagName === "BUTTON") {
+        const key = attributes.find(({ name }) => name === "data-action-key")?.value;
+        if (key !== undefined) {
+            const invocation = actionInvocationFor(root, key);
+            return invocation ? { invocation } : null;
+        }
     }
-    const attributes = [...active.attributes]
+    const selectorAttributes = attributes
         .filter((attribute) => attribute.name.startsWith("data-") || attribute.name === "id" || attribute.name === "name")
         .map((attribute) => `[${attribute.name}="${CSS.escape(attribute.value)}"]`);
-    if (!attributes.length) {
+    if (!selectorAttributes.length) {
         return null;
     }
-    const snapshot: ElementFocus = { selector: `${active.tagName.toLowerCase()}${attributes.join("")}` };
+    const snapshot: ElementFocus = { selector: `${active.tagName.toLowerCase()}${selectorAttributes.join("")}` };
     if (isTextEntry(active)) {
         snapshot.value = active.value;
         snapshot.selectionStart = active.selectionStart;

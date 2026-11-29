@@ -27,15 +27,15 @@ export function bindActionEvents(root: HTMLElement, run: (invocation: ActionInvo
         if (!button || !root.contains(button) || button.matches(":disabled")) {
             return;
         }
-        const invocation = actionInvocationFor(root, button);
+        const invocation = actionInvocationFor(root, button.dataset.actionKey);
         if (invocation) {
             run(invocation, button);
         }
     });
 }
 
-export function actionInvocationFor(root: HTMLElement, button: HTMLButtonElement) {
-    return renderedInvocations.get(root)?.get(button.dataset.actionKey ?? "");
+export function actionInvocationFor(root: HTMLElement, key: string | undefined) {
+    return key === undefined ? undefined : renderedInvocations.get(root)?.get(key);
 }
 
 export function restoreActionFocus(root: HTMLElement, previous: ActionInvocation) {
