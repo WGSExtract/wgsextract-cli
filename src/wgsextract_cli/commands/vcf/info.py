@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.api.vcf_specs.files import VcfInfoParams
+from wgsextract_cli.commands.qc._relate_vcf import is_gvcf
 from wgsextract_cli.core import sample_workspace
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.dependency_checks import (
@@ -54,7 +55,6 @@ def _parse_header_metadata(header: str) -> dict[str, Any]:
     fileformat = ""
     sources: list[str] = []
     samples: list[str] = []
-    is_gvcf = False
     for line in header.splitlines():
         if line.startswith("#CHROM\t"):
             cols = line.split("\t")
@@ -63,14 +63,6 @@ def _parse_header_metadata(header: str) -> dict[str, Any]:
             continue
         if not fileformat and (m := _VCF_FORMAT_RE.match(line)):
             fileformat = m.group(1).strip()
-        if line.startswith("##ALT=<ID=NON_REF") or line.startswith("##GVCFBlock"):
-            is_gvcf = True
-        if (
-            line.startswith("##INFO=<ID=END,")
-            and not is_gvcf
-            and "GVCF" in header.upper()
-        ):
-            is_gvcf = True
         if m := _SOURCE_RE.match(line):
             sources.append(m.group(1).strip())
         elif m := _GATK_RE.match(line):
@@ -86,7 +78,6 @@ def _parse_header_metadata(header: str) -> dict[str, Any]:
         "fileformat": fileformat or "VCF",
         "sources": unique_sources,
         "samples": samples,
-        "is_gvcf": is_gvcf,
     }
 
 
@@ -172,8 +163,14 @@ def _content_summary(chroms: list[str]) -> str:
 
 
 def _render_vcf_info(data: dict[str, Any]) -> str:
+    kind = (
+        "gVCF: variant calls and reference (no-variant) blocks"
+        if data.get("is_gvcf")
+        else "VCF: variant calls only"
+    )
     lines = [
         f"{'File':<28}{data['filename']}",
+        f"{'File Type':<28}{kind}",
         f"{'Reference Genome':<28}{data['reference_model']}",
     ]
     if data.get("md5_signature"):
@@ -299,7 +296,8 @@ def run_vcf_info(params: VcfInfoParams) -> None:
         "file_content": _content_summary(present_chroms),
         "sources": meta["sources"],
         "fileformat": meta["fileformat"],
-        "is_gvcf": meta["is_gvcf"],
+        # Decided as the other gVCF-aware commands do: header, then records.
+        "is_gvcf": is_gvcf(str(path), header),
         "container_format": container_format,
         "index": index_suffix,
         "indexed": index_suffix is not None,
