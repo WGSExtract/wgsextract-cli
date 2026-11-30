@@ -12,7 +12,7 @@ from statistics import median
 from typing import NamedTuple
 
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api.genotyping import TypingTargetCnvParams
+from wgsextract_cli.api._specs.genotyping import TypingTargetCnvParams
 from wgsextract_cli.commands.info.metrics import (
     contig_key,
     is_long_read_library,

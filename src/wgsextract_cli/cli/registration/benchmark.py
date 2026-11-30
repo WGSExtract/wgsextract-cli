@@ -4,7 +4,7 @@ import argparse
 from functools import wraps
 
 from wgsextract_cli.api._cli import add_arguments
-from wgsextract_cli.api.benchmark import BenchmarkParams
+from wgsextract_cli.api._specs.benchmark import BenchmarkParams
 from wgsextract_cli.cli._lazy import command_handler
 from wgsextract_cli.commands._certification import tested
 from wgsextract_cli.commands._command_needs import (

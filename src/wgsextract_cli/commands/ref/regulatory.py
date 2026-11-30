@@ -2,7 +2,7 @@ import logging
 
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._runtime import cancel_event
-from wgsextract_cli.api.ref import RefRegulatoryParams
+from wgsextract_cli.api._specs.ref import RefRegulatoryParams
 from wgsextract_cli.core import regulatory_data
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.results import current_result

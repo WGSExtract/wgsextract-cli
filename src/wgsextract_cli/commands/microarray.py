@@ -11,7 +11,7 @@ from pathlib import Path
 from pyliftover import LiftOver
 
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api.microarray import MicroarrayParams
+from wgsextract_cli.api._specs.microarray import MicroarrayParams
 from wgsextract_cli.cli.registration.microarray import register as register
 from wgsextract_cli.core.aadr_resources import AADR_2M_FILENAME, require_aadr_2m
 from wgsextract_cli.core.alignment.health import warn_about_alignment

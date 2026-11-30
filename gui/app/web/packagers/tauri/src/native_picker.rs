@@ -17,7 +17,7 @@ use std::{
 use tauri::Manager;
 use tauri_plugin_dialog::DialogExt;
 
-use crate::child_process_path;
+use crate::{child_process_path, native_strings::NativeStrings};
 
 const MAX_REQUEST_BYTES: usize = 16 * 1024;
 const MAX_CONNECTIONS: usize = 8;
@@ -110,16 +110,20 @@ fn handle_native_picker_request<R: tauri::Runtime>(
     };
     let values = parse_query(query);
     let kind = values.get("kind").map(String::as_str).unwrap_or("file");
+    let strings = NativeStrings::for_app(app);
+    let multiple = values.get("multiple").map(String::as_str) == Some("true");
     let title = values
         .get("title")
         .map(String::as_str)
-        .unwrap_or(if kind == "directory" {
-            "Choose directory"
-        } else {
-            "Choose file"
+        .filter(|title| !title.is_empty())
+        .unwrap_or_else(|| {
+            strings.text(match kind {
+                "directory" | "folder" => "app.desktop.picker.directory",
+                "file" if multiple => "app.desktop.picker.files",
+                _ => "app.desktop.picker.file",
+            })
         });
     let default_path = values.get("defaultPath").map(String::as_str).unwrap_or("");
-    let multiple = values.get("multiple").map(String::as_str) == Some("true");
     if !valid_dialog_options(title, default_path) {
         write_json_response(
             &mut stream,
@@ -182,7 +186,7 @@ fn handle_native_picker_request<R: tauri::Runtime>(
         "directory" | "folder" => dialog.blocking_pick_folder(),
         "file" => dialog.blocking_pick_file(),
         "bundle" => dialog
-            .add_filter("Bundle", BUNDLE_EXTENSIONS)
+            .add_filter(strings.text("app.desktop.picker.bundle"), BUNDLE_EXTENSIONS)
             .blocking_pick_file(),
         _ => {
             write_json_response(

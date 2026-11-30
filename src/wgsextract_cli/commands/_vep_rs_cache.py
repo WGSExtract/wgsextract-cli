@@ -39,7 +39,10 @@ from wgsextract_cli.core.utils import WGSExtractError, run_command
 from wgsextract_cli.core.vep_engines import CHM13
 
 if TYPE_CHECKING:
-    from wgsextract_cli.api.vep import VepDownloadParams, VepVerifyParams
+    from wgsextract_cli.api._specs.vep import (
+        VepDownloadParams,
+        VepVerifyParams,
+    )
 
 _CHROMOSOMES = [str(c) for c in range(1, 23)] + ["X", "Y", "MT"]
 

@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import argparse
 
-import wgsextract_cli.api.support as support
 from wgsextract_cli.api._cli import add_arguments
+from wgsextract_cli.api._specs.support import ReportIssueParams
 from wgsextract_cli.cli._lazy import command_handler
 from wgsextract_cli.commands._certification import tested
 from wgsextract_cli.commands._command_needs import (
@@ -37,7 +37,7 @@ def register(
         help="Report a problem: preview a redacted bug report, then open it as a pre-filled GitHub issue.",
         description="Build a bug report about this installation and the last run (or --run FILE), with names, paths, reads, genotypes and secrets removed. It is shown first and saved locally; nothing is uploaded. The browser opens GitHub's new-issue form only after you agree (or with --open), and you submit it yourself.",
     )
-    add_arguments(parser, support.ReportIssueParams)
+    add_arguments(parser, ReportIssueParams)
     browser = parser.add_mutually_exclusive_group()
     browser.add_argument(
         "--print",

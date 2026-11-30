@@ -2,7 +2,7 @@ import argparse
 from pathlib import Path
 
 from wgsextract_cli.api._cli import add_arguments, cli_handler
-from wgsextract_cli.api.lineage import YStrParams
+from wgsextract_cli.api._specs.lineage import YStrParams
 from wgsextract_cli.core.builds import build_from_chr1_length, build_from_path
 from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,

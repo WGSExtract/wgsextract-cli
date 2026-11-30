@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 
 from wgsextract_cli.api._cli import add_arguments
-from wgsextract_cli.api.pet import PetAlignParams
+from wgsextract_cli.api._specs.pet import PetAlignParams
 from wgsextract_cli.cli._lazy import command_handler
 from wgsextract_cli.commands._certification import tested
 from wgsextract_cli.commands._command_needs import (

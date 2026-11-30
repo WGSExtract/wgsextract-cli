@@ -4,6 +4,7 @@ import { visibleOptions } from "../../../../shared/ui-mode.js";
 import type { ActionInvocations } from "../action-invocations.js";
 import { escapeAttribute, escapeHTML } from "../dom.js";
 import { commandContext, displayOption, renderInlineError, renderLoadingInline, renderTooltip } from "../model.js";
+import { desktopText } from "../desktop-text.js";
 import { ensureDataSource } from "../operations.js";
 import { state } from "../state.js";
 import { renderCheckboxGroup } from "./checkbox-group.js";
@@ -102,7 +103,8 @@ export function renderTextControl(control: ControlSpec) {
     const multiList = isMultiPath && paths.length > 1
         ? `<ol class="multi-path-list" data-multi-path-list="${escapeAttribute(control.id)}">${paths.map((entry, index) => {
             const name = entry.split(/[\\/]/).pop() ?? entry;
-            return `<li class="multi-path-item" title="${escapeAttribute(entry)}"><span class="multi-path-index">${index + 1}.</span><span class="multi-path-name">${escapeHTML(name)}</span>${index === 0 ? `<span class="multi-path-badge">primary</span>` : ""}<button type="button" class="multi-path-remove" data-path-remove="${escapeAttribute(control.id)}:${index}" aria-label="Remove ${escapeAttribute(name)}" title="Remove ${escapeAttribute(name)}">×</button></li>`;
+            const removeLabel = escapeAttribute(desktopText("desktop.removePath", { name }));
+            return `<li class="multi-path-item" title="${escapeAttribute(entry)}"><span class="multi-path-index">${index + 1}.</span><span class="multi-path-name">${escapeHTML(name)}</span>${index === 0 ? `<span class="multi-path-badge">${escapeHTML(desktopText("desktop.primaryPath"))}</span>` : ""}<button type="button" class="multi-path-remove" data-path-remove="${escapeAttribute(control.id)}:${index}" aria-label="${removeLabel}" title="${removeLabel}">×</button></li>`;
         }).join("")}</ol>`
         : "";
     return `

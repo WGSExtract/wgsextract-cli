@@ -11,7 +11,10 @@ from typing import TYPE_CHECKING
 
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._runtime import checkpoint
-from wgsextract_cli.api.fastq import FastqArchiveParams, FastqRestoreParams
+from wgsextract_cli.api._specs.fastq import (
+    FastqArchiveParams,
+    FastqRestoreParams,
+)
 from wgsextract_cli.core.errors import CodedError
 from wgsextract_cli.core.fastq_archive import (
     FastqArchiveError,

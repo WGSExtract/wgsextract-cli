@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api.info import ChipParams
+from wgsextract_cli.api._specs.info import ChipParams
 from wgsextract_cli.core.atomic_output import atomic_write
 from wgsextract_cli.core.builds import display_build
 from wgsextract_cli.core.microarray.revisions import (

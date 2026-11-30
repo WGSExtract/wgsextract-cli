@@ -24,6 +24,8 @@ type UpdateCheckResponse = {
     body?: string | null;
 };
 
+type UpdateCheckError = { code: string; detail: string };
+
 type UpdateDownloadResponse = {
     bytesRid: number;
 };
@@ -71,6 +73,16 @@ async function initializeTauriUpdaterWhenReady() {
         }).catch(console.error);
     });
     scheduleStartupUpdate();
+}
+
+export async function syncNativeStrings() {
+    if (!isTauriRuntime(window as TauriGlobal)) return;
+    const strings = state.labels.desktopStrings;
+    if (!strings) return;
+    const tauri = await waitForTauriAPI();
+    if (tauri && state.labels.desktopStrings === strings) {
+        await tauri.core.invoke("gfc_set_native_strings", { strings });
+    }
 }
 
 function scheduleStartupUpdate() {
@@ -160,7 +172,7 @@ async function runUpdateCheck(options: UpdateCheckOptions) {
     state.update.supported = true;
     state.update.checked = true;
     state.update.status = "checking";
-    state.update.message = "Checking for updates...";
+    state.update.errorDetail = "";
     scheduleRender();
     try {
         const priorUpdateRid = state.update.updateRid ?? null;
@@ -179,7 +191,6 @@ async function runUpdateCheck(options: UpdateCheckOptions) {
         state.update.percent = null;
         if (result.availableVersion && result.updateRid != null) {
             state.update.status = "available";
-            state.update.message = `Version ${result.availableVersion} is ready to download.`;
             state.update.popoverVisible = Boolean(options.revealOnAvailable);
             scheduleRender();
             if (options.autoDownloadAndInstall) {
@@ -192,28 +203,26 @@ async function runUpdateCheck(options: UpdateCheckOptions) {
             return;
         }
         state.update.status = "none";
-        state.update.message = "You are already running the latest version.";
         state.update.popoverVisible = false;
     } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        if (message.startsWith("This build is not configured for updates")) {
+        const failure = updateCheckError(error);
+        const message = failure?.detail ?? updateErrorDetail(error);
+        if (failure?.code === "not-configured") {
             state.update.supported = false;
             state.update.status = "none";
-            state.update.message = "";
             state.update.popoverVisible = false;
             console.info("Updater disabled:", message);
             return;
         }
         if (options.quietOnError) {
             state.update.status = "idle";
-            state.update.message = "";
             state.update.popoverVisible = false;
             console.warn("Startup update check failed:", message);
             return;
         }
         state.update.status = "error";
         state.update.failure = "check";
-        state.update.message = message;
+        state.update.errorDetail = message;
         state.update.popoverVisible = Boolean(options.revealOnAvailable);
         console.error("Update check failed:", error);
     } finally {
@@ -237,8 +246,10 @@ export async function downloadUpdate(acceptedBy = "user") {
         return;
     }
     state.update.status = "downloading";
-    state.update.message = "Downloading update...";
-    state.update.percent = state.update.percent ?? 0;
+    state.update.errorDetail = "";
+    state.update.downloadedBytes = 0;
+    state.update.contentLength = null;
+    state.update.percent = null;
     state.update.popoverVisible = true;
     scheduleRender();
     try {
@@ -249,12 +260,11 @@ export async function downloadUpdate(acceptedBy = "user") {
         state.update.bytesRid = result.bytesRid;
         state.update.status = "downloaded";
         state.update.percent = 100;
-        state.update.message = "Download complete. Ready to install.";
         return true;
     } catch (error) {
         state.update.status = "error";
         state.update.failure = "download";
-        state.update.message = error instanceof Error ? error.message : String(error);
+        state.update.errorDetail = updateErrorDetail(error);
         console.error("Update download failed:", error);
     } finally {
         scheduleRender();
@@ -267,7 +277,7 @@ export async function installUpdate() {
         return;
     }
     state.update.status = "installing";
-    state.update.message = "Starting installer. The app may close while the update is installed.";
+    state.update.errorDetail = "";
     state.update.popoverVisible = true;
     scheduleRender();
     try {
@@ -278,7 +288,7 @@ export async function installUpdate() {
     } catch (error) {
         state.update.status = "error";
         state.update.failure = "install";
-        state.update.message = error instanceof Error ? error.message : String(error);
+        state.update.errorDetail = updateErrorDetail(error);
         console.error("Update install failed:", error);
         scheduleRender();
     }
@@ -297,10 +307,18 @@ function applyProgressEvent(event: UpdateProgressEvent) {
     }
     if (event.event === "finished") {
         state.update.percent = 100;
-        state.update.message = "Download complete. Ready to install.";
-    } else if (state.update.status === "downloading") {
-        state.update.message = "Downloading update...";
     }
+}
+
+function updateCheckError(error: unknown): UpdateCheckError | undefined {
+    if (error && typeof error === "object" && "code" in error && "detail" in error
+        && typeof error.code === "string" && typeof error.detail === "string") {
+        return { code: error.code, detail: error.detail };
+    }
+}
+
+function updateErrorDetail(error: unknown) {
+    return error instanceof Error ? error.message : String(error);
 }
 
 function tauriAPI() {

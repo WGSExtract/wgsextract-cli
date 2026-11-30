@@ -52,7 +52,7 @@ from .reports import (
 )
 
 if TYPE_CHECKING:
-    from wgsextract_cli.api.benchmark import BenchmarkParams
+    from wgsextract_cli.api._specs.benchmark import BenchmarkParams
 
 
 def _benchmark_root(params: BenchmarkParams) -> Path:

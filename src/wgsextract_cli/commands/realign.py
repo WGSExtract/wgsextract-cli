@@ -35,7 +35,7 @@ from typing import NamedTuple as NamedTuple
 from typing import cast as cast
 from urllib.parse import urlsplit as urlsplit
 
-from wgsextract_cli.api.align import RealignParams as RealignParams
+from wgsextract_cli.api._specs.align import RealignParams as RealignParams
 from wgsextract_cli.cli.registration.realign import register as register
 from wgsextract_cli.core import bwa_mem2 as bwa_mem2
 from wgsextract_cli.core import ultima as ultima

@@ -31,10 +31,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import functools
 import getpass
-import hashlib
-import http.server
 import json
 import os
 import secrets
@@ -44,10 +41,8 @@ import signal
 import subprocess
 import sys
 import tarfile
-import threading
 import time
 import zipfile
-from collections.abc import Iterator
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -72,6 +67,13 @@ from scripts.installlab.gui_build import (  # noqa: E402
     pe_has_signature,
 )
 from scripts.installlab.oracle import Oracle, find_tools  # noqa: E402
+from scripts.installlab.source_artifacts import (  # noqa: E402
+    LAB_RELEASE_TAG,
+    build_artifacts,
+    http_server,
+    sha256,
+    stage_cli_release,
+)
 
 DATASET_URL = (
     "https://github.com/WGSExtract/wgsextract-cli/releases/download/v0.1.0/"
@@ -109,42 +111,7 @@ def run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
     return result
 
 
-def sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
 # --- artifacts ------------------------------------------------------------------
-
-
-def build_artifacts(work: Path) -> dict[str, Path]:
-    """install.sh, a source archive of this tree, the guest scripts and the dataset."""
-    serve = work / "serve"
-    serve.mkdir(parents=True)
-    shutil.copy2(REPO / "install.sh", serve / "install.sh")
-
-    # The tree under test, as a release archive would contain it.
-    listed = run(
-        ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"],
-        cwd=REPO,
-        capture_output=True,
-    ).stdout.split("\0")
-    with tarfile.open(serve / "wgsextract-cli.tar.gz", "w:gz") as tar:
-        for rel in filter(None, listed):
-            source = REPO / rel
-            if source.exists() or source.is_symlink():
-                tar.add(source, arcname=f"wgsextract-cli-lab/{rel}", recursive=False)
-
-    dataset = fetch_dataset(housekeeping.LAB / "cache")
-    shutil.copy2(dataset, serve / "dataset.tar.gz")
-
-    guest = work / "guest"
-    shutil.copytree(HERE / "guest", guest)
-    shutil.copy2(app_contract.plan_path, guest / "gui-plan.json")
-    return {"serve": serve, "guest": guest, "dataset": dataset}
 
 
 def fetch_dataset(cache: Path) -> Path:
@@ -191,23 +158,6 @@ def fetch_dataset(cache: Path) -> Path:
 def dataset_dir() -> Path:
     fetch_dataset(housekeeping.LAB / "cache")
     return housekeeping.LAB / "cache" / "unpacked" / "hg19-mini-hg00096"
-
-
-class _QuietHandler(http.server.SimpleHTTPRequestHandler):
-    def log_message(self, format: str, *args: object) -> None:
-        pass
-
-
-@contextlib.contextmanager
-def http_server(directory: Path, host: str) -> Iterator[int]:
-    """Serve the artifacts over HTTP, so the guest downloads them like a user."""
-    handler = functools.partial(_QuietHandler, directory=str(directory))
-    server = http.server.ThreadingHTTPServer((host, 0), handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    try:
-        yield server.server_address[1]
-    finally:
-        server.shutdown()
 
 
 # --- machines -------------------------------------------------------------------
@@ -618,6 +568,7 @@ def run_scenario(
     install_dir: str | None = None,
     update_from: str | None = None,
     *,
+    verify_update_source: bool = False,
     use_apt_cache: bool = True,
 ) -> Path:
     stamp = time.strftime("%Y%m%d-%H%M%S")
@@ -630,12 +581,16 @@ def run_scenario(
     )
     results = work / "results"
     results.mkdir(parents=True)
-    artifacts = build_artifacts(work)
+    artifacts = build_artifacts(
+        work, REPO, fetch_dataset(housekeeping.LAB / "cache"), app_contract.plan_path
+    )
     meta: dict[str, object] = {"product": product}
     if install_dir:
         meta["install_dir"] = install_dir
     if update_from:
         meta["update_from"] = update_from
+    windows_target = target.startswith("windows")
+    interrupt = windows_target and not gui and mode == "install" and not sabotage
     if gui and target == "linux":
         if mode != "control":
             meta["installer"] = build_linux_gui_package(
@@ -708,6 +663,12 @@ def run_scenario(
             machine.apt_profile = "linux/legacy-update"
             machine.prerequisites = apt_cache.LINUX_UPDATE_PACKAGES
     with machine:
+        if not gui:
+            stage_cli_release(
+                artifacts["serve"],
+                "zip" if windows_target else "tar.gz",
+                interrupt=interrupt,
+            )
         if gui and gui.test_sign:
             assert isinstance(machine, windows_gui_vm.QemuWindowsGuiMachine)
             installer_path = artifacts["serve"] / str(meta["installer"])
@@ -736,6 +697,12 @@ def run_scenario(
                 env["LAB_INSTALL_DIR"] = install_dir
             if update_from:
                 env["LAB_UPDATE_FROM"] = update_from
+                if verify_update_source:
+                    env["LAB_VERIFY_UPDATE_SOURCE"] = "1"
+            if not gui:
+                del env["LAB_ARCHIVE_URL"]
+                env["LAB_SOURCE_REPO"] = base
+                env["LAB_SOURCE_TAG"] = LAB_RELEASE_TAG
             if gui:
                 env["LAB_DMG_URL"] = f"{base}/WGSExtract.dmg"
                 env["LAB_RUNNER_URL"] = f"{base}/gui-runner.tar.gz"
@@ -765,9 +732,10 @@ def run_scenario(
                 log(f"Running the app {mode} scenario on {target} machine {name}...")
                 machine.exec(env, "gui-scenario.ps1")
                 return results
-            if target.startswith("windows"):
+            if windows_target:
                 env["LAB_INSTALLER_URL"] = f"{base}/install_windows.bat"
-                env["LAB_ARCHIVE_URL"] = f"{base}/wgsextract-cli.zip"
+                if interrupt:
+                    env["LAB_INTERRUPT_SOURCE_PUBLICATION"] = "1"
                 log(f"Running the {mode} scenario on {target} machine {name}...")
                 machine.exec(env, "scenario.ps1")
                 return results
@@ -867,6 +835,13 @@ def cmd_prepare(args: argparse.Namespace) -> None:
 
 def cmd_run(args: argparse.Namespace) -> None:
     gui = args.gui_repo or args.gui_installer
+    verify_update_source = getattr(args, "verify_update_source", False)
+    if verify_update_source and (
+        not args.update_from or gui or args.target.startswith("windows")
+    ):
+        raise SystemExit(
+            "--verify-update-source requires --update-from for a POSIX CLI install."
+        )
     if gui and args.target not in ("macos", "windows", "linux", "host", "windows-host"):
         raise SystemExit("The app is tested on the macos, windows and linux targets.")
     if gui and args.target == "host" and sys.platform != "darwin":
@@ -888,6 +863,7 @@ def cmd_run(args: argparse.Namespace) -> None:
         args if gui else None,
         install_dir=args.install_dir,
         update_from=args.update_from,
+        verify_update_source=verify_update_source,
         use_apt_cache=not args.no_apt_cache,
     )
     if args.no_judge:
@@ -1025,6 +1001,11 @@ def main() -> None:
         "--update-from",
         metavar="TAG",
         help="Install this published release first, then update it to this tree.",
+    )
+    p.add_argument(
+        "--verify-update-source",
+        action="store_true",
+        help="With --update-from, install that pin with this tree's POSIX installer.",
     )
     p.set_defaults(func=cmd_run)
     p = sub.add_parser(
