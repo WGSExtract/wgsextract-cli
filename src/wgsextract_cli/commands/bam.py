@@ -20,6 +20,7 @@ from wgsextract_cli.api.bam import (
 from wgsextract_cli.cli.registration.bam import register as register
 from wgsextract_cli.commands._messages.bam import LOG_MESSAGES
 from wgsextract_cli.core.alignment.samtools_commands import (
+    SamtoolsSortLimitError,
     alignment_index,
     regular_files_bytes,
     sort_memory,
@@ -45,6 +46,7 @@ from wgsextract_cli.core.utils import (
     WGSExtractError,
     get_sam_index_cmd,
     get_sam_sort_cmd,
+    popen,
     run_command,
     run_pipeline,
 )
@@ -172,7 +174,8 @@ def run_sort(params: BamSortParams) -> None:
     input_path, base, region = _setup(params, sort=True)
     threads, memory, outdir, cram_opt, resolved_ref = base
     assert memory is not None
-    memory = sort_memory(threads, memory, input_bytes=regular_files_bytes([input_path]))
+    input_bytes = regular_files_bytes([input_path])
+    memory = sort_memory(threads, memory, input_bytes=input_bytes)
 
     fmt, ext = _alignment_format(input_path)
     preflight_resources(
@@ -199,21 +202,50 @@ def run_sort(params: BamSortParams) -> None:
     # An index left by an earlier run would describe the old file: drop it, so
     # the one used below is the one sambamba writes as it sorts, or ours.
     indexes = _index_files(out_file)
-    for index in indexes:
-        index.unlink(missing_ok=True)
     partial = [out_file, *map(str, indexes)]
-    with (
-        cleanup_files(on_failure=partial),
-        tempfile.TemporaryDirectory(
-            dir=configured_temp_directory() or outdir, prefix=".sort_"
-        ) as tempdir,
-    ):
-        sort_cmd = get_sam_sort_cmd(
-            out_file, threads, memory, fmt=fmt, reference=resolved_ref, temp_dir=tempdir
-        )
-        run_pipeline([view_cmd, sort_cmd], description="Coordinate sort")
-        if not alignment_index(out_file):  # samtools sort, unlike sambamba
-            run_command(get_sam_index_cmd(out_file))
+    with tempfile.TemporaryDirectory(
+        dir=configured_temp_directory() or outdir, prefix=".sort_"
+    ) as tempdir:
+
+        def sort_command(decoded_bytes: int | None = None) -> list[str]:
+            return get_sam_sort_cmd(
+                out_file,
+                threads,
+                memory,
+                fmt=fmt,
+                reference=resolved_ref,
+                temp_dir=tempdir,
+                input_bytes=input_bytes,
+                decoded_bytes=decoded_bytes,
+            )
+
+        try:
+            stages = [view_cmd, sort_command()]
+        except SamtoolsSortLimitError:
+            # Compressed bytes do not bound highly compressible BAM/CRAM.
+            # A BAM record is at least 36 bytes on disk; 4× covers the in-memory
+            # bam1_t, its alignment padding, and the unchanged payload.
+            decoded_bytes = 0
+            with popen(view_cmd, stdout=subprocess.PIPE) as reader:
+                assert reader.stdout is not None
+                try:
+                    while block := reader.stdout.read(4 * 1024**2):
+                        decoded_bytes += 4 * len(block)
+                        sort_command(decoded_bytes)
+                    if reader.wait():
+                        raise WGSExtractError(
+                            "samtools view failed while sizing sort input."
+                        )
+                finally:
+                    if reader.poll() is None:
+                        reader.kill()
+            stages = [view_cmd, sort_command(decoded_bytes)]
+        for index in indexes:
+            index.unlink(missing_ok=True)
+        with cleanup_files(on_failure=partial):
+            run_pipeline(stages, description="Coordinate sort")
+            if not alignment_index(out_file):  # samtools sort, unlike sambamba
+                run_command(get_sam_index_cmd(out_file))
     current_result().set_reference(resolved_ref)
     current_result().add_metrics(
         **record_alignment_output(out_file, "sorted_alignment")

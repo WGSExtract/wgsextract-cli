@@ -240,7 +240,7 @@ def _realign_long_reads(
     _align(
         journal,
         decision,
-        lambda: align_cmd.run(align_job),
+        lambda start: align_cmd.run(align_job, before_write=start),
         keep_partial=bool(plan) and decision.partial,
     )
     # Only now that the align step is recorded: a run killed before keeps

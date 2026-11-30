@@ -350,33 +350,37 @@ def add_read_inputs(r1: Path | None, r2: Path | None) -> None:
             result.add_input(path, role)
 
 
-def run(job: AlignJob) -> None:
+def run(job: AlignJob, *, before_write: Callable[[], None] | None = None) -> None:
     _cram_reference(job)
     job.platform = _alignment_file_platform(job) or resolve_platform(
         job.platform, job.r1, job.input_ref, job.r2
     )
     aligner = select_aligner(job)
     if job.platform == "ultima":
-        align_ultima(job, job.input_cram_opt)
+        align_ultima(job, job.input_cram_opt, before_write=before_write)
         return
     _refuse_unreadable_reads(job, aligner)
     # pbmm2 reads a PacBio BAM itself, whatever platform was resolved.
     if not is_long_read(job) and aligner != "pbmm2":
         _refuse_short_read_alignment_file(job)
     if job.gpu:
+        if before_write is not None:
+            before_write()
         _run_gpu(job, aligner)
         return
     if aligner == "pbmm2":
+        if before_write is not None:
+            before_write()
         align_pbmm2(job)
     elif aligner == "minimap2":
-        align_minimap2(job)
+        align_minimap2(job, before_write=before_write)
     elif aligner == "bonefish":
         from .alignment.bonefish import align_bonefish, record_bonefish_certification
 
         record_bonefish_certification()
-        align_bonefish(job)
+        align_bonefish(job, before_write=before_write)
     else:
-        align_bwa(job)
+        align_bwa(job, before_write=before_write)
 
 
 def warn_bwa_mem3_fast(binary: str) -> None:
@@ -427,8 +431,6 @@ def align_bwa(
     ]  # fmt: skip
     ref = Path(setup.ref)
     try:
-        if before_write is not None:
-            before_write()
         command = (
             [*align_cmd, "-p", ref, "-"]
             if upstream
@@ -445,8 +447,12 @@ def align_bwa(
             duplicates=duplicate_marker(paired=bool(job.r2)),
             upstream=list(upstream) if upstream else None,
             discarded_fastq=discarded_fastq,
+            before_write=before_write,
             expected_reads=job.read_count,
             exact_reads=job.exact_reads,
+            input_bytes=regular_files_bytes(
+                read_paths or [p for p in (setup.r1, job.r2) if p]
+            ),
             staged_mode=aligner.staged,
             compression_threads=setup.compression_threads,
             retire_fastqs=job.retire_fastqs,
