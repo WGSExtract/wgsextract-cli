@@ -54,18 +54,14 @@ from ._tables import CHROMOSOME_TABLE as CHROMOSOME_TABLE
 from ._tables import QC_TABLE as QC_TABLE
 from ._tables import _export_tables
 from .cache import info_cache_path, input_signature, legacy_cache_folders
+from .detailed import CHROMOSOME_CSV_COLUMNS, _detailed_metrics
 from .metrics import (
-    DEPTH_COUNTED,
-    DEPTH_SAMPLED,
     LONG_READ_MIN_LEN,
     SEX_INFERENCE_VERSION,
     SEX_MEASUREMENT_UNAVAILABLE,
     IdxStat,
-    contig_key,
     determine_sequencer,
-    generate_chrom_table,
     get_file_stats,
-    infer_sex_call,
     is_long_read_library,
     long_read_lengths,
     long_read_mapped_pct,
@@ -219,99 +215,6 @@ def _fast_metrics(
     }
 
 
-def _detailed_metrics(
-    data: dict[str, Any],
-    idx_stats: list[Any],
-    total_unmapped: int,
-    coverage_map: dict[str, str],
-    n_lengths: dict[str, int],
-    mapped_bases: dict[str, float] | None = None,
-    input_file: str | None = None,
-    reference: str | None = None,
-) -> dict[str, Any]:
-    total_reads = sum(s["mapped"] + s["unmapped"] for s in idx_stats)
-    avg_len = data["avg_read_len"]
-    ref_model_str = data["ref_model_str"]
-    ref_model_name = reference_model_name(ref_model_str)
-
-    mapped_by_key: dict[str, int] = {}
-    for s in idx_stats:
-        if s["name"] != "*":
-            key = contig_key(s["name"])
-            mapped_by_key[key] = mapped_by_key.get(key, 0) + s["mapped"]
-    call = infer_sex_call(idx_stats, alignment=input_file, reference=reference)
-    gender = call.sex
-
-    chrom_table = generate_chrom_table(
-        idx_stats,
-        avg_len,
-        gender,
-        ref_model_name,
-        coverage_map,
-        n_counts=n_lengths,
-        mapped_bases=mapped_bases,
-    )
-    total_row = next(r for r in chrom_table if r[1] == "Total")
-    other_row = next((r for r in chrom_table if r[1] == "Other"), None)
-    mapped_segs = total_row[4] + (other_row[4] if other_row else 0)
-    total_bases = total_row[8] + (other_row[8] if other_row else 0)
-    eff_len = total_row[2] - total_row[3] + 0.0001
-    # Measured mapped bases exclude soft clips, so the unmapped reads are added
-    # to them, rather than every record counted at the mean read length.
-    raw_bases = (
-        total_bases + total_unmapped * avg_len
-        if mapped_bases is not None
-        else total_reads * avg_len
-    )
-
-    present = {k for k, v in mapped_by_key.items() if v > 0}
-    content = {
-        "Auto": any(k.isdigit() for k in present),
-        "X": "X" in present,
-        "Y": "Y" in present,
-        "Mito": "M" in present,
-        "Other": any(not k.isdigit() and k not in {"X", "Y", "M"} for k in present),
-        "Unmap": total_unmapped > 0,
-    }
-
-    si = io.StringIO()
-    cw = csv.writer(si)
-    cw.writerow(CHROMOSOME_CSV_COLUMNS)
-    for row in chrom_table:
-        cw.writerow(
-            [row[1], row[2], row[3], row[4], f"{row[5]:.2f}", f"{row[6]:.0f}", row[7]]
-        )
-
-    return {
-        "gender": gender,
-        "sex_call": list(call),
-        "sex_inference_version": SEX_INFERENCE_VERSION,
-        "refined_ns": bool(n_lengths),
-        # The N counts depth and breadth left out; new ones recompute the table.
-        "n_lengths_digest": n_lengths_digest(n_lengths),
-        "file_content": ", ".join(k for k, v in content.items() if v),
-        "depth_method": DEPTH_SAMPLED if mapped_bases is not None else DEPTH_COUNTED,
-        # Marks the depths current; left out when long reads couldn't be
-        # sampled, so the next run (or genotype QC) tries again.
-        "contig_bases": {row[1]: round(row[8]) for row in chrom_table}
-        if mapped_bases is not None or avg_len <= LONG_READ_MIN_LEN
-        else None,
-        "metrics": {
-            "ard_mapped": total_row[8] / eff_len,
-            "ard_raw": raw_bases / eff_len,
-            "gbases_mapped": total_bases / (10**9),
-            "gbases_raw": raw_bases / (10**9),
-            "reads_mapped_m": mapped_segs / 1_000_000,
-            "reads_raw_m": total_reads / 1_000_000,
-            "reads_mapped_pct": (mapped_segs / total_reads * 100)
-            if total_reads > 0
-            else 0,
-            "reads_raw_pct": 100.0,
-        },
-        "chrom_table_csv": si.getvalue(),
-    }
-
-
 def _warn_depth_needs_index(input_file: str) -> None:
     logging.warning(
         f"{Path(input_file).name} has no index, so long reads' depth is "
@@ -355,18 +258,6 @@ def _mapped_reads(
         "mapped_read_pct": long_read_mapped_pct(idx_stats, share),
         "mapped_read_method": f"estimate from {starts:,} sampled records",
     }
-
-
-# The detailed chromosome table's CSV columns (`info --detailed --csv`).
-CHROMOSOME_CSV_COLUMNS = [
-    "Seq Name",
-    "Model Len",
-    "Model N Len",
-    "# Segs Map",
-    "Map Gbases",
-    "Map ARD",
-    "Breadth Coverage",
-]
 
 
 def _unaligned_info(
