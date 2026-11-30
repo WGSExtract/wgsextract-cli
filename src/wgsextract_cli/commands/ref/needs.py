@@ -10,6 +10,7 @@ from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
 
+from wgsextract_cli.commands._readiness_tools import command_tools
 from wgsextract_cli.core import sample_workspace
 from wgsextract_cli.core.managed_binaries import license_required
 from wgsextract_cli.core.optional_tools import installable, missing_tools
@@ -59,7 +60,10 @@ def check_command(argv: list[str]) -> list[MissingReference]:
             return []
         with sample_workspace.recording_paused():
             missing = missing_references(parsed)
-        missing += [_missing_tool(tool, parsed) for tool in missing_tools(parsed)]
+        missing += [
+            _missing_tool(tool, parsed)
+            for tool in missing_tools(parsed, command_tools(parsed))
+        ]
     return [_with_config(item, config) for item in missing]
 
 

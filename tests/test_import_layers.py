@@ -127,3 +127,11 @@ def test_1785_legacy_param_pickle_path_and_source_discovery() -> None:
     assert "class AlignParams(" in inspect.getsource(legacy)
     params = api.AlignParams(r1="sample.fastq")
     assert pickle.loads(pickle.dumps(params)) == params
+
+
+def test_1786_core_does_not_import_execution_layers() -> None:
+    upper = ("api", "cli", "commands", "main", "__main__", "server")
+    violations = _forbidden(
+        (PACKAGE / "core").rglob("*.py"), {f"wgsextract_cli.{layer}" for layer in upper}
+    )
+    assert not violations, "\n".join(violations)

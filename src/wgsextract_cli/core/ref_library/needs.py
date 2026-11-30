@@ -241,14 +241,14 @@ def selected_vcf(args: argparse.Namespace) -> str | None:
     """The VCF a VCF command reads, chosen as its handler chooses it
     (``vcf_input_handler``): --vcf-input or config default_input_vcf, or
     --input."""
-    from wgsextract_cli.commands.vcf.basic import _select_vcf_input
     from wgsextract_cli.core.config import settings
+    from wgsextract_cli.core.vcf_input import select_vcf_input
 
     view = argparse.Namespace(**vars(args))
     explicit: set[str] = getattr(args, "_explicit_dests", set())
     if getattr(view, "vcf_input", None) is None and "vcf_input" not in explicit:
         view.vcf_input = settings.get("default_input_vcf")
-    selected = _select_vcf_input(view)
+    selected = select_vcf_input(view)
     return expand_path(selected) if selected else None
 
 

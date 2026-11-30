@@ -44,6 +44,17 @@ def test_cohort_1288_manifest_children_are_not_http_or_mcp_inputs():
     assert find_tool("cohort_summarize") is None
 
 
+def test_1786_folder_policy_refuses_nul_in_run_and_request_paths(tmp_path):
+    from wgsextract_cli.core import read_scope
+
+    malformed = str(tmp_path / "input") + "\0.bam"
+    with read_scope.limited_to_folders([tmp_path]):
+        assert not read_scope.may_follow(malformed)
+    with pytest.raises(RequestError) as refused:
+        PathGuard([tmp_path]).check_path("input", malformed)
+    assert (refused.value.status, refused.value.code) == (400, "usage")
+
+
 @pytest.mark.parametrize(
     ("op", "field"),
     [

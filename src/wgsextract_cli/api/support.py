@@ -62,7 +62,13 @@ def build_issue_report(
     if result is not None:
         run = RunRecord(f"result of '{result.command}'", result.to_dict())
     else:
-        run = load_run(params.run, last_failed=params.last_failed)
+        from wgsextract_cli.commands.registry import COMMAND_TIERS
+
+        run = load_run(
+            params.run,
+            commands={tier.name for tier in COMMAND_TIERS},
+            last_failed=params.last_failed,
+        )
     return build_report(
         run=run,
         title=params.title,

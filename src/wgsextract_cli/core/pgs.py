@@ -26,11 +26,11 @@ from http.client import HTTPException
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TextIO
 
-from wgsextract_cli.api._runtime import checkpoint
 from wgsextract_cli.core import reference_evidence as evidence
 from wgsextract_cli.core.atomic_output import atomic_output
 from wgsextract_cli.core.cancellable_http import http_response
 from wgsextract_cli.core.download_progress import redact_urls
+from wgsextract_cli.core.operation_signals import checkpoint
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, popen, run_command
 from wgsextract_cli.core.variant_confidence import SYMBOLIC_REFERENCE_ALTS, Thresholds
 

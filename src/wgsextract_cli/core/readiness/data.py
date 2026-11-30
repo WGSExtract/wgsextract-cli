@@ -12,6 +12,7 @@ rebuilt by the run itself (``ensure_vcf_indexed``) and is only reported.
 from __future__ import annotations
 
 import argparse
+from collections.abc import Iterable
 from pathlib import Path
 
 from wgsextract_cli.core.alignment.metadata import get_bam_header
@@ -55,7 +56,11 @@ OUTPUT_FIELDS = frozenset({"out", "output"})
 FAMILY_FIELDS = {"vcf deepvariant": frozenset({"checkpoint"})}
 
 
-def data_items(command: str, args: argparse.Namespace) -> list[Item]:
+def data_items(
+    command: str,
+    args: argparse.Namespace,
+    file_options: Iterable[tuple[str, str, object]],
+) -> list[Item]:
     """The input, reference and annotation items of a command line, then
     every other file its options name."""
     items = input_items(command, args)
@@ -66,7 +71,7 @@ def data_items(command: str, args: argparse.Namespace) -> list[Item]:
     if annotation:
         items += [annotation_item(annotation), *_annotation_reference(annotation)]
     reported = {i.path for i in items} | {i.name for i in items}
-    return items + given_file_items(command, args, reported)
+    return items + given_file_items(command, args, reported, file_options)
 
 
 def _remote(location: str) -> Item:
@@ -98,28 +103,23 @@ def input_items(command: str, args: argparse.Namespace) -> list[Item]:
 
 
 def given_file_items(
-    command: str, args: argparse.Namespace, reported: set[str | None]
+    command: str,
+    args: argparse.Namespace,
+    reported: set[str | None],
+    file_options: Iterable[tuple[str, str, object]],
 ) -> list[Item]:
     """The files the command's other options name (FASTQ mates, catalogs,
     BEDs, ...), which must exist; the reference is the reference items'."""
-    from wgsextract_cli.api._cli import command_params
-    from wgsextract_cli.api._params import param_fields
-
-    cls = command_params(command)
-    if cls is None:
-        return []
     # A VCF command reads the one VCF its handler selects (input_items).
     chosen = {"input", "vcf_input"} if reads_vcf(command, args) else set()
     items = []
-    for field in param_fields(cls):
+    for name, flag, value in file_options:
         if (
-            field.spec.path not in ("file", "file_or_directory")
-            or field.name in OUTPUT_FIELDS
-            or field.name in ("ref", "input_ref", *chosen)
-            or field.name in FAMILY_FIELDS.get(command, ())
+            name in OUTPUT_FIELDS
+            or name in ("ref", "input_ref", *chosen)
+            or name in FAMILY_FIELDS.get(command, ())
         ):
             continue
-        value = getattr(args, field.dest, None)
         values = value if isinstance(value, (list, tuple)) else [value]
         for given in (str(v) for v in values if v):
             if is_url(given):
@@ -131,7 +131,6 @@ def given_file_items(
             if path in reported:
                 continue
             reported.add(path)
-            flag = field.flags[0]
             if Path(path).exists():
                 items.append(Item("input", path, INSTALLED, detail=flag, path=path))
             else:

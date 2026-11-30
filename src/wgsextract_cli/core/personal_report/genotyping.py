@@ -88,7 +88,7 @@ def _pharmacogenomics(ctx: _Context) -> ReportSectionDocument:
 def _pharmcat_findings(
     section: ReportSectionDocument, source: Source, ctx: _Context
 ) -> None:
-    from wgsextract_cli.commands.vcf.pharmcat import summarize
+    from wgsextract_cli.core.pharmcat_calls import summarize
 
     phenotypes = source.output("pharmcat_phenotypes")
     try:
@@ -196,8 +196,8 @@ def _check_outside_calls(
     evidence: this report's Cyrius (CYP2D6) or T1K (HLA) finding for the gene,
     and only while PharmCAT's diplotype is that caller's newest call.
     Unresolved Cyrius candidates stay a note, never a call."""
-    from wgsextract_cli.commands.genotyping.cyp2d6 import pharmcat_copy_numbers
-    from wgsextract_cli.commands.genotyping.hla import PHARMCAT_GENES, two_field
+    from wgsextract_cli.core.cyp2d6_calls import pharmcat_copy_numbers
+    from wgsextract_cli.core.hla_calls import PHARMCAT_GENES, two_field
 
     callers = {
         f["gene"]: f for f in section["findings"] if f["gene"] and "pgx" not in f
@@ -426,11 +426,11 @@ def repeat_expansions(ctx: _Context) -> ReportSectionDocument:
 
 
 def _smn_finding(section: ReportSectionDocument, source: Source, ctx: _Context) -> None:
-    from wgsextract_cli.commands.genotyping.smn import (
+    from wgsextract_cli.core.smn_evidence import (
         MAX_COVERAGE_MAD,
         MIN_DEPTH,
     )
-    from wgsextract_cli.commands.genotyping.smn import (
+    from wgsextract_cli.core.smn_evidence import (
         NOT_DIAGNOSIS as SMN_NOT_DIAGNOSIS,
     )
 
@@ -511,7 +511,7 @@ def _hla_findings(
 ) -> None:
     """The HLA-A and HLA-B diplotypes ``typing hla`` called (those PharmCAT
     takes), labelled by T1K's allele qualities."""
-    from wgsextract_cli.commands.genotyping.hla import (
+    from wgsextract_cli.core.hla_calls import (
         PHARMCAT_GENES,
         parse_t1k,
         reported_diplotype,

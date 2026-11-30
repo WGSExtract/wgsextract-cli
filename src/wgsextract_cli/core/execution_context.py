@@ -27,10 +27,10 @@ from wgsextract_cli.core._context_state import ConfigState, execution
 if TYPE_CHECKING:
     import threading
 
-    from wgsextract_cli.api._runtime import CancelToken, ProgressCallback
     from wgsextract_cli.core._context_executor import (
         ContextThreadPoolExecutor as ContextThreadPoolExecutor,
     )
+    from wgsextract_cli.core.operation_signals import CancelToken, ProgressCallback
     from wgsextract_cli.core.results import CommandResult
 
 

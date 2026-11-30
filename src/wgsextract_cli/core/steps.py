@@ -191,7 +191,7 @@ def _tool_versions(tools: Sequence[str]) -> dict[str, str | None]:
 
 
 def _report(message: str) -> None:
-    from wgsextract_cli.api._runtime import report
+    from wgsextract_cli.core.operation_signals import report
 
     report("step", message)
 

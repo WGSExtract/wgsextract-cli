@@ -80,6 +80,7 @@ DOCS_TARGET_INPUTS = {
     "tests/test_regen.py": (
         "scripts/regen*",
         "src/wgsextract_cli/cli/help_index.py",
+        "src/wgsextract_cli/commands/_help_catalog/**",
         "scripts/gen_server_openapi.py",
         "justfile",
     ),
