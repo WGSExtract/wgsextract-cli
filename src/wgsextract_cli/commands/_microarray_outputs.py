@@ -1,0 +1,235 @@
+"""Convert the combined microarray calls into vendor and AADR formats."""
+
+import functools
+import logging
+import subprocess
+import time
+from collections.abc import Callable
+from pathlib import Path
+
+from pyliftover import LiftOver
+
+from wgsextract_cli.api.microarray import MicroarrayParams
+from wgsextract_cli.core.builds import is_hg38_build, is_t2t_build
+from wgsextract_cli.core.command_messages.microarray import LOG_MESSAGES
+from wgsextract_cli.core.config import settings
+from wgsextract_cli.core.microarray.aadr import (
+    aadr_panel,
+    aadr_vcf_nocalls,
+    write_aadr_outputs,
+)
+from wgsextract_cli.core.microarray.formats import (
+    COMBINED_V3_FORMAT,
+    resolve_format_key,
+)
+from wgsextract_cli.core.microarray.identity import identity_policy
+from wgsextract_cli.core.microarray.indels import IndelCalls
+from wgsextract_cli.core.microarray.quirks import quirks_mode
+from wgsextract_cli.core.microarray.targets import (
+    chain_to_grch37,
+    installed_lifted_chain,
+    lifted_chain,
+)
+from wgsextract_cli.core.microarray.templates import GenotypeTally
+from wgsextract_cli.core.paths import absolute_path
+from wgsextract_cli.core.ref_library.assets import resolve_reference_library
+from wgsextract_cli.core.reference_resolver import ReferenceLibrary
+from wgsextract_cli.core.utils import WGSExtractError
+
+from ._microarray_combined import record_aadr, record_kept, record_kit, record_liftover
+
+PACKAGED_ASSETS = absolute_path(__file__).parents[1] / "assets"
+
+
+def _template_search_roots(ref_fasta: str, lib: ReferenceLibrary) -> list[str]:
+    roots = []
+    ref_dir = str(Path(ref_fasta).parent)
+    if ref_dir:
+        roots.append(ref_dir)
+    # Templates ship with the reference library (`ref bootstrap`); search it too
+    # when --ref is a FASTA kept elsewhere. Last, the few the CLI ships itself.
+    for root in (lib.root, resolve_reference_library(), str(PACKAGED_ASSETS)):
+        if root and root not in roots:
+            roots.append(root)
+    return roots
+
+
+def _liftover_chain_for(lib: ReferenceLibrary, *, download: bool = False) -> str | None:
+    """Return the hg38->hg19 chain when liftover is needed (vendor templates use hg19)."""
+    if lib.build and is_t2t_build(lib.build):
+        raise WGSExtractError(
+            "Microarray formats use hg19 coordinates; T2T input is not supported."
+        )
+    if not (lib.build and is_hg38_build(lib.build)):
+        return None
+    if lib.liftover_chain:
+        return lib.liftover_chain
+    if download and lib.root:
+        return chain_to_grch37(lib.root, "GRCh38", lib.resource_roots)
+    raise WGSExtractError(
+        "hg38 input needs the hg38ToHg19 liftover chain "
+        "(hg38ToHg19.over.chain.gz) for microarray formats, "
+        f"but it isn't in {lib.searched_description()} (or their downloads/, ref/ and "
+        "microarray/ subdirectories). Rerun with --download to fetch it, "
+        "or set reference_library in config.toml to a library that has it."
+    )
+
+
+def _convert_microarray_outputs(
+    *,
+    params: MicroarrayParams,
+    outdir: str,
+    base_name: str,
+    lib: ReferenceLibrary,
+    combined_kit_txt: str,
+    ref_fasta: str,
+    start_total: float,
+    aadr_vcf: str | None = None,
+    aadr_workdir: str | None = None,
+    aadr_liftover: LiftOver | None = None,
+    indel_calls: IndelCalls | None = None,
+    legacy_combined_kit_txt: str | None = None,
+    formats: list[str] | None = None,
+    resolve_template_roots: Callable[
+        [str, ReferenceLibrary], list[str]
+    ] = _template_search_roots,
+) -> dict[str, GenotypeTally]:
+    """Write the requested outputs (``formats``, default all of
+    ``params.formats``); return each vendor file's autosomal tally."""
+    from wgsextract_cli.core.microarray.combined_v3 import convert_to_combined_v3
+    from wgsextract_cli.core.microarray.templates import (
+        convert_to_vendor_format,
+        get_template_format,
+        liftover_hg38_to_hg19,
+    )
+
+    identity = identity_policy(params)
+    quirks = quirks_mode(params)
+    converter: Callable[..., GenotypeTally] = convert_to_vendor_format
+    if identity.resolve_rsids:
+        converter = functools.partial(converter, identity=identity)
+    if quirks != "corrected":
+        converter = functools.partial(converter, quirks=quirks)
+
+    template_search_roots = resolve_template_roots(ref_fasta, lib)
+    liftover: dict[str, int] = {}
+    requested_formats = params.formats.split(",") if formats is None else formats
+
+    # 3. Liftover if needed (vendor templates use hg19 coordinates)
+    final_txt = legacy_combined_kit_txt or combined_kit_txt
+    chain = (
+        _liftover_chain_for(lib)
+        if any(aadr_panel(key) is None for key in requested_formats)
+        else None
+    )
+    if chain:
+        combined_path = Path(final_txt)
+        hg19_txt = str(combined_path.with_name(combined_path.stem + "_hg19.txt"))
+        logging.info(LOG_MESSAGES["micro_liftover_warn"])
+        start_lift = time.time()
+        try:
+            lifted = liftover_hg38_to_hg19(
+                final_txt,
+                hg19_txt,
+                chain,
+                templates_dir=template_search_roots,
+                reflib_dir=(
+                    resolve_reference_library()
+                    if settings.get("reference_library")
+                    else None
+                ),
+            )
+        except (OSError, ValueError) as e:
+            raise WGSExtractError(f"Microarray liftover failed: {e}") from e
+        # Kept on the outputs too, so a run that reuses them reports them.
+        liftover = {f"liftover_{key}": n for key, n in lifted._asdict().items()}
+        record_liftover(liftover)
+        final_txt = hg19_txt
+        record_kept(hg19_txt, outdir, "combined_kit_hg19", liftover)
+        logging.info(f"Liftover took {time.time() - start_lift:.2f}s")
+
+    # 4. Convert to vendor formats
+    start_fmt = time.time()
+    tallies: dict[str, GenotypeTally] = {}
+    vcf_nocalls = None
+    written_panels: set[str] = set()
+    for fmt_key in requested_formats:
+        panel = aadr_panel(fmt_key)
+        if panel:
+            if panel in written_panels:
+                continue
+            output_prefix = str(Path(outdir, f"{base_name}_AADR_{panel}"))
+            try:
+                if not written_panels and aadr_vcf:
+                    vcf_nocalls = aadr_vcf_nocalls(aadr_vcf, aadr_workdir or outdir)
+                write_aadr_outputs(
+                    panel,
+                    (
+                        combined_kit_txt
+                        if panel == "2m"
+                        else legacy_combined_kit_txt or combined_kit_txt
+                    ),
+                    output_prefix,
+                    sample_id=params.aadr_sample_id,
+                    sex=params.aadr_sex,
+                    lifter=aadr_liftover,
+                    vcf_nocalls=vcf_nocalls,
+                    reflib_dir=getattr(lib, "root", None),
+                )
+            except (
+                OSError,
+                ValueError,
+                subprocess.SubprocessError,
+                WGSExtractError,
+            ) as e:
+                raise WGSExtractError(f"Failed to generate AADR {panel}: {e}") from e
+            record_aadr(outdir, base_name, panel)
+            written_panels.add(panel)
+            continue
+        real_fmt = resolve_format_key(fmt_key)
+        if real_fmt is None:
+            continue
+
+        logging.info(LOG_MESSAGES["micro_generating_fmt"].format(format=real_fmt))
+
+        fmt_info = get_template_format(real_fmt)
+        suffix = fmt_info["suffix"] if fmt_info else ".txt"
+        output_file = str(Path(outdir, f"{base_name}_{real_fmt}{suffix}"))
+        try:
+            if real_fmt == COMBINED_V3_FORMAT:
+                hg18_chain = (
+                    lifted_chain(lib.root, "NCBI36", lib.resource_roots)
+                    if lib.root
+                    else installed_lifted_chain(None, "NCBI36", lib.resource_roots)
+                )
+                tallies[real_fmt] = convert_to_combined_v3(
+                    final_txt,
+                    output_file,
+                    template_search_roots,
+                    hg18_chain,
+                    identity=identity,
+                )
+            else:
+                lift_chain = (
+                    lifted_chain(lib.root, fmt_info["build"], lib.resource_roots)
+                    if fmt_info and fmt_info.get("build") and lib.root
+                    else None
+                )
+                format_converter = (
+                    functools.partial(converter, indel_calls=indel_calls[real_fmt])
+                    if indel_calls is not None and real_fmt in indel_calls
+                    else converter
+                )
+                tallies[real_fmt] = format_converter(
+                    real_fmt, final_txt, output_file, template_search_roots, lift_chain
+                )
+        except (OSError, ValueError, WGSExtractError) as e:
+            raise WGSExtractError(f"Failed to generate {real_fmt}: {e}") from e
+        record_kit(output_file, real_fmt, tallies[real_fmt], liftover)
+        logging.info(f"Generated {output_file}")
+    fmt_duration = time.time() - start_fmt
+    logging.info(f"Format conversion (all) took {fmt_duration:.2f}s")
+
+    total_duration = time.time() - start_total
+    logging.info(f"Total microarray process took {total_duration:.2f}s")
+    return tallies

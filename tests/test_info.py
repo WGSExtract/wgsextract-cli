@@ -770,6 +770,8 @@ def test_partial_region_needs_no_n_counts_and_csv_is_one_table(tmp_path):
     out = _run_info(bam, "info", "--csv", *args, "--with-bins")
     rows = list(csv.reader(out.splitlines()))
     assert [r[0] for r in rows] == ["Seq Name", "chr1"]
+    bins = tmp_path / "s.bam_chr1_1_6000_coverage_bins.tsv"
+    assert rows == list(csv.reader(bins.read_text().splitlines(), delimiter="\t"))
 
 
 def test_truncated_bins_report_is_rescanned(tmp_path):

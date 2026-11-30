@@ -30,12 +30,10 @@ from wgsextract_cli.core.dependency_checks import (
 from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.ref_library.assets import is_fasta_path
 from wgsextract_cli.core.ref_library.models import identify_reference, sequence_lengths
-from wgsextract_cli.core.results import current_result, human_output, warn
+from wgsextract_cli.core.results import current_result, warn
 from wgsextract_cli.core.table_writer import (
     check_format,
     provenance,
-    table_path,
-    write_table,
 )
 from wgsextract_cli.core.temp_directory import configured_temp_directory
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
@@ -71,6 +69,7 @@ from .metrics import (
     run_body_sample,
 )
 from .ncounts import n_lengths_digest, reference_n_lengths
+from .regional import report_region
 from .render import (
     MAPPING_UNAVAILABLE,
     exact_mapped_read_pct,
@@ -358,6 +357,76 @@ def _mapped_reads(
     }
 
 
+def _current_cached_metrics(
+    input_file: str,
+    header: str,
+    resolved_ref: str | None,
+    model_description: str,
+    outdir: str,
+    json_cache: str,
+    signature: dict[str, int | str] | None,
+    *,
+    save_upgrades: bool,
+) -> tuple[dict[str, Any], bool]:
+    data = _load_cache(json_cache, signature)
+    # Earlier releases cached beside the output folder's files, or, without
+    # --outdir, beside the input or in the wgse/ folder beside it.
+    for folder in (outdir, *legacy_cache_folders(input_file)):
+        if data:
+            break
+        data = _load_cache(
+            str(Path(folder, f"{Path(input_file).name}.wgse_info.json")), signature
+        )
+    call = data.get("sex_call")
+    sex_unavailable = (
+        isinstance(call, list)
+        and len(call) == 3
+        and call[1] == SEX_MEASUREMENT_UNAVAILABLE
+    )
+    # Classifying the header is cheap, so it is redone every run. A cache made
+    # when it said otherwise (older detection, or a different --ref) is stale,
+    # including its chromosome table, which depends on the build.
+    if data and data.get("ref_model_str") != model_description:
+        logging.debug(
+            f"Ignoring cache {json_cache}: it was made for reference "
+            f"{data.get('ref_model_str')!r}, not {model_description!r}"
+        )
+        data = {}
+    # Long reads' length QC is part of the fast metrics since #338.
+    if (
+        data.get("avg_read_len")
+        and is_long_read_library(data["avg_read_len"], header, data.get("first_qname"))
+        and not data.get("read_lengths")
+    ):
+        logging.debug(f"Ignoring cache {json_cache}: it has no read-length QC")
+        data = {}
+    # Likewise the sequencer, from the cached first read name and the header.
+    if data.get("avg_read_len"):
+        data["sequencer"] = determine_sequencer(data.get("first_qname"), header)
+    # Single-end caches written before insert size fell back to read length
+    # stored 0 bp (SD=0 bp); refresh them from the cached read-length stats.
+    if (
+        data.get("avg_read_len")
+        and data.get("is_paired") is False
+        and not data.get("avg_insert_size")
+    ):
+        data["avg_insert_size"] = data["avg_read_len"]
+        data["std_insert_size"] = data.get("std_read_len", 0)
+        if save_upgrades:
+            _save_cache(json_cache, data)
+
+    if data.get("avg_read_len") and "alignment_health" not in data:
+        # A cache from before these checks existed.
+        cram_ref = (
+            resolved_ref if resolved_ref and Path(resolved_ref).is_file() else None
+        )
+        data["alignment_health"] = alignment_health(input_file, cram_ref)
+        if save_upgrades:
+            _save_cache(json_cache, data)
+
+    return data, sex_unavailable
+
+
 def run_info(params: InfoLikeParams, *, as_csv: bool = False) -> None:
     """``info`` and its coverage subcommands; ``as_csv`` prints the detailed
     table as CSV (CLI only)."""
@@ -494,134 +563,35 @@ def run_info(params: InfoLikeParams, *, as_csv: bool = False) -> None:
     logging.debug(f"Output directory: {str(absolute_path(outdir))}")
 
     if region:
-        # Header lengths are enough to choose sampled windows. Regional work
-        # must not gather global read counts, sex, or first-record QC.
-        stats = [
-            IdxStat(name=name, length=length, mapped=0, unmapped=0)
-            for name, length in sequence_lengths(header).items()
-        ]
-        coverage = reports.coverage_map(
-            info_cmd,
+        report_region(
             input_file,
             resolved_ref,
-            stats,
+            header,
             outdir,
             region,
             n_lengths,
+            metadata,
+            info_cmd=info_cmd,
+            table_format=table_format,
+            as_csv=as_csv,
+            with_bins=isinstance(params, CalculateCoverageParams) and params.with_bins,
         )
-        current_result().set_details({"region": region, "breadth": coverage})
-        with_bins = isinstance(params, CalculateCoverageParams) and params.with_bins
-        if as_csv and not with_bins:  # with bins, their CSV is the one stream
-            stream = io.StringIO(newline="")
-            writer = csv.writer(stream, lineterminator="\n")
-            writer.writerow(["Seq Name", "Breadth Coverage"])
-            writer.writerows(coverage.items())
-            human_output(stream.getvalue(), end="")
-        elif not as_csv:
-            human_output(
-                f"Region: {region}\nSeq Name\tBreadth Coverage\n"
-                + "".join(f"{name}\t{breadth}\n" for name, breadth in coverage.items())
-            )
-        if table_format:
-            path = table_path(
-                Path(
-                    outdir, Path(input_file).name + region_file_tag(region) + "_breadth"
-                ),
-                table_format,
-            )
-            write_table(
-                path,
-                [CHROMOSOME_TABLE[0], CHROMOSOME_TABLE[-1]],
-                [
-                    (name, float(value.lstrip("~").rstrip("% ").strip()))
-                    for name, value in coverage.items()
-                ],
-                table_format,
-                metadata={
-                    **metadata,
-                    "breadth": "sampled estimate (coverage-sample)"
-                    if info_cmd == "coverage-sample"
-                    else "exact (calculate-coverage)",
-                },
-            )
-            current_result().add_output(path, "coverage_table")
-        if with_bins:
-            from .bins import run_depth_bins
-
-            bins_path = run_depth_bins(
-                input_file,
-                resolved_ref,
-                sequence_lengths(header),
-                outdir,
-                region,
-                "tsv",
-                metadata,
-                reuse=True,
-                n_lengths=n_lengths,
-                display="csv" if as_csv else "table",
-            )
-            current_result().add_output(bins_path, "coverage_bins")
         return
 
     json_cache = str(info_cache_path(input_file, outdir))
     table_stem = Path(outdir, Path(input_file).name + region_file_tag(region))
     signature = input_signature(input_file)
     cache = cache and signature is not None
-    data = _load_cache(json_cache, signature)
-    # Earlier releases cached beside the output folder's files, or, without
-    # --outdir, beside the input or in the wgse/ folder beside it.
-    for folder in (outdir, *legacy_cache_folders(input_file)):
-        if data:
-            break
-        data = _load_cache(
-            str(Path(folder, f"{Path(input_file).name}.wgse_info.json")), signature
-        )
-    call = data.get("sex_call")
-    sex_unavailable = (
-        isinstance(call, list)
-        and len(call) == 3
-        and call[1] == SEX_MEASUREMENT_UNAVAILABLE
+    data, sex_unavailable = _current_cached_metrics(
+        input_file,
+        header,
+        resolved_ref,
+        ref_model[0],
+        outdir,
+        json_cache,
+        signature,
+        save_upgrades=cache,
     )
-    # Classifying the header is cheap, so it is redone every run. A cache made
-    # when it said otherwise (older detection, or a different --ref) is stale,
-    # including its chromosome table, which depends on the build.
-    if data and data.get("ref_model_str") != ref_model[0]:
-        logging.debug(
-            f"Ignoring cache {json_cache}: it was made for reference "
-            f"{data.get('ref_model_str')!r}, not {ref_model[0]!r}"
-        )
-        data = {}
-    # Long reads' length QC is part of the fast metrics since #338.
-    if (
-        data.get("avg_read_len")
-        and is_long_read_library(data["avg_read_len"], header, data.get("first_qname"))
-        and not data.get("read_lengths")
-    ):
-        logging.debug(f"Ignoring cache {json_cache}: it has no read-length QC")
-        data = {}
-    # Likewise the sequencer, from the cached first read name and the header.
-    if data.get("avg_read_len"):
-        data["sequencer"] = determine_sequencer(data.get("first_qname"), header)
-    # Single-end caches written before insert size fell back to read length
-    # stored 0 bp (SD=0 bp); refresh them from the cached read-length stats.
-    if (
-        data.get("avg_read_len")
-        and data.get("is_paired") is False
-        and not data.get("avg_insert_size")
-    ):
-        data["avg_insert_size"] = data["avg_read_len"]
-        data["std_insert_size"] = data.get("std_read_len", 0)
-        if cache:
-            _save_cache(json_cache, data)
-
-    if data.get("avg_read_len") and "alignment_health" not in data:
-        # A cache from before these checks existed.
-        cram_ref = (
-            resolved_ref if resolved_ref and Path(resolved_ref).is_file() else None
-        )
-        data["alignment_health"] = alignment_health(input_file, cram_ref)
-        if cache:
-            _save_cache(json_cache, data)
 
     if info_cmd is None:
         if not detailed and data.get("avg_read_len"):
