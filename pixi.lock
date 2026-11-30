@@ -1217,16 +1217,16 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/win-64/vcomp14-14.51.36247-h1c3f1cb_44.conda
       - conda: https://conda.anaconda.org/conda-forge/win-64/xz-5.8.3-hb6c8415_1.conda
       - conda: https://conda.anaconda.org/conda-forge/win-64/xz-tools-5.8.3-hfd05255_1.conda
-      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-10/samtools-1.24-wgse_4.conda
-      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-12/wgse-bwa-0.14.1-win64_wgse_0.conda
-      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-13/wgse-minimap2-0.4.1-win64_wgse_0.conda
-      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-14/bcftools-1.25-wgse_0.conda
-      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-14/htslib-1.25-wgse_0.conda
-      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-9/bwa-0.7.19-wgse_3.conda
-      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-9/bwa-mem2-2.3-wgse_2.conda
-      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-9/fastp-1.4.0-wgse_1.conda
-      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-9/minimap2-2.31-wgse_1.conda
-      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-9/samblaster-0.1.26-wgse_2.conda
+      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/bcftools-1.25-wgse_0.conda
+      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/bwa-0.7.19-wgse_3.conda
+      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/bwa-mem2-2.3-wgse_2.conda
+      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/fastp-1.4.0-wgse_1.conda
+      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/htslib-1.25-wgse_0.conda
+      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/minimap2-2.31-wgse_1.conda
+      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/samblaster-0.1.26-wgse_2.conda
+      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/samtools-1.24-wgse_4.conda
+      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/wgse-bwa-0.14.1-win64_wgse_0.conda
+      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/wgse-minimap2-0.4.1-win64_wgse_0.conda
       - pypi: ./
       - pypi: https://files.pythonhosted.org/packages/12/0e/5c5a916cea73b455850083ccf76078de655face3dfe4126848570c57a6dd/backports_zstd-1.8.0-cp313-cp313-win_amd64.whl
       - pypi: https://files.pythonhosted.org/packages/45/74/bb9161943fb65caf24e4bb04c788f5c7815e6cb78ac595e7f46781033c82/numpy-2.5.5-cp313-cp313-win_amd64.whl
@@ -2248,16 +2248,16 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/win-64/xz-tools-5.8.3-hfd05255_1.conda
       - conda: https://conda.anaconda.org/conda-forge/win-64/yaml-0.2.7-h7a3f0e1_0.conda
       - conda: https://conda.anaconda.org/conda-forge/win-64/zstd-1.5.7-h534d264_7.conda
-      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-10/samtools-1.24-wgse_4.conda
-      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-12/wgse-bwa-0.14.1-win64_wgse_0.conda
-      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-13/wgse-minimap2-0.4.1-win64_wgse_0.conda
-      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-14/bcftools-1.25-wgse_0.conda
-      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-14/htslib-1.25-wgse_0.conda
-      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-9/bwa-0.7.19-wgse_3.conda
-      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-9/bwa-mem2-2.3-wgse_2.conda
-      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-9/fastp-1.4.0-wgse_1.conda
-      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-9/minimap2-2.31-wgse_1.conda
-      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-9/samblaster-0.1.26-wgse_2.conda
+      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/bcftools-1.25-wgse_0.conda
+      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/bwa-0.7.19-wgse_3.conda
+      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/bwa-mem2-2.3-wgse_2.conda
+      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/fastp-1.4.0-wgse_1.conda
+      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/htslib-1.25-wgse_0.conda
+      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/minimap2-2.31-wgse_1.conda
+      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/samblaster-0.1.26-wgse_2.conda
+      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/samtools-1.24-wgse_4.conda
+      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/wgse-bwa-0.14.1-win64_wgse_0.conda
+      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/wgse-minimap2-0.4.1-win64_wgse_0.conda
       - pypi: ./
       - pypi: https://files.pythonhosted.org/packages/03/bd/f7e92f928be51649fb5ab5b230a5a1ff86c43402836b8989d16c6491fe75/polars-2.2.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/04/4b/29cac41a4d98d144bf5f6d33995617b185d14b22401f75ca86f384e87ff1/h11-0.16.0-py3-none-any.whl
@@ -2888,7 +2888,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/win-64/vc-14.5-hda273ae_44.conda
       - conda: https://conda.anaconda.org/conda-forge/win-64/vc14_runtime-14.51.36247-hb06f545_44.conda
       - conda: https://conda.anaconda.org/conda-forge/win-64/vcomp14-14.51.36247-h1c3f1cb_44.conda
-      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-9/gkl-0.8.11-wgse_1.conda
+      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/gkl-0.8.11-wgse_1.conda
   granite:
     channels:
     - url: https://conda.anaconda.org/conda-forge/
@@ -4626,16 +4626,16 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/win-64/vcomp14-14.51.36247-h1c3f1cb_44.conda
       - conda: https://conda.anaconda.org/conda-forge/win-64/xz-5.8.3-hb6c8415_1.conda
       - conda: https://conda.anaconda.org/conda-forge/win-64/xz-tools-5.8.3-hfd05255_1.conda
-      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-10/samtools-1.24-wgse_4.conda
-      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-12/wgse-bwa-0.14.1-win64_wgse_0.conda
-      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-13/wgse-minimap2-0.4.1-win64_wgse_0.conda
-      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-14/bcftools-1.25-wgse_0.conda
-      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-14/htslib-1.25-wgse_0.conda
-      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-9/bwa-0.7.19-wgse_3.conda
-      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-9/bwa-mem2-2.3-wgse_2.conda
-      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-9/fastp-1.4.0-wgse_1.conda
-      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-9/minimap2-2.31-wgse_1.conda
-      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-9/samblaster-0.1.26-wgse_2.conda
+      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/bcftools-1.25-wgse_0.conda
+      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/bwa-0.7.19-wgse_3.conda
+      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/bwa-mem2-2.3-wgse_2.conda
+      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/fastp-1.4.0-wgse_1.conda
+      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/htslib-1.25-wgse_0.conda
+      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/minimap2-2.31-wgse_1.conda
+      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/samblaster-0.1.26-wgse_2.conda
+      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/samtools-1.24-wgse_4.conda
+      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/wgse-bwa-0.14.1-win64_wgse_0.conda
+      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/wgse-minimap2-0.4.1-win64_wgse_0.conda
       - pypi: ./
       - pypi: https://files.pythonhosted.org/packages/04/4b/29cac41a4d98d144bf5f6d33995617b185d14b22401f75ca86f384e87ff1/h11-0.16.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/12/0e/5c5a916cea73b455850083ccf76078de655face3dfe4126848570c57a6dd/backports_zstd-1.8.0-cp313-cp313-win_amd64.whl
@@ -5664,16 +5664,16 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/win-64/vcomp14-14.51.36247-h1c3f1cb_44.conda
       - conda: https://conda.anaconda.org/conda-forge/win-64/xz-5.8.3-hb6c8415_1.conda
       - conda: https://conda.anaconda.org/conda-forge/win-64/xz-tools-5.8.3-hfd05255_1.conda
-      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-10/samtools-1.24-wgse_4.conda
-      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-12/wgse-bwa-0.14.1-win64_wgse_0.conda
-      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-13/wgse-minimap2-0.4.1-win64_wgse_0.conda
-      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-14/bcftools-1.25-wgse_0.conda
-      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-14/htslib-1.25-wgse_0.conda
-      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-9/bwa-0.7.19-wgse_3.conda
-      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-9/bwa-mem2-2.3-wgse_2.conda
-      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-9/fastp-1.4.0-wgse_1.conda
-      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-9/minimap2-2.31-wgse_1.conda
-      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-9/samblaster-0.1.26-wgse_2.conda
+      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/bcftools-1.25-wgse_0.conda
+      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/bwa-0.7.19-wgse_3.conda
+      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/bwa-mem2-2.3-wgse_2.conda
+      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/fastp-1.4.0-wgse_1.conda
+      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/htslib-1.25-wgse_0.conda
+      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/minimap2-2.31-wgse_1.conda
+      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/samblaster-0.1.26-wgse_2.conda
+      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/samtools-1.24-wgse_4.conda
+      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/wgse-bwa-0.14.1-win64_wgse_0.conda
+      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/wgse-minimap2-0.4.1-win64_wgse_0.conda
       - pypi: ./
       - pypi: https://files.pythonhosted.org/packages/12/0e/5c5a916cea73b455850083ccf76078de655face3dfe4126848570c57a6dd/backports_zstd-1.8.0-cp313-cp313-win_amd64.whl
       - pypi: https://files.pythonhosted.org/packages/45/74/bb9161943fb65caf24e4bb04c788f5c7815e6cb78ac595e7f46781033c82/numpy-2.5.5-cp313-cp313-win_amd64.whl
@@ -6562,16 +6562,16 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/win-64/vcomp14-14.51.36247-h1c3f1cb_44.conda
       - conda: https://conda.anaconda.org/conda-forge/win-64/xz-5.8.3-hb6c8415_1.conda
       - conda: https://conda.anaconda.org/conda-forge/win-64/xz-tools-5.8.3-hfd05255_1.conda
-      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-10/samtools-1.24-wgse_4.conda
-      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-12/wgse-bwa-0.14.1-win64_wgse_0.conda
-      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-13/wgse-minimap2-0.4.1-win64_wgse_0.conda
-      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-14/bcftools-1.25-wgse_0.conda
-      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-14/htslib-1.25-wgse_0.conda
-      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-9/bwa-0.7.19-wgse_3.conda
-      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-9/bwa-mem2-2.3-wgse_2.conda
-      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-9/fastp-1.4.0-wgse_1.conda
-      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-9/minimap2-2.31-wgse_1.conda
-      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-9/samblaster-0.1.26-wgse_2.conda
+      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/bcftools-1.25-wgse_0.conda
+      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/bwa-0.7.19-wgse_3.conda
+      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/bwa-mem2-2.3-wgse_2.conda
+      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/fastp-1.4.0-wgse_1.conda
+      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/htslib-1.25-wgse_0.conda
+      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/minimap2-2.31-wgse_1.conda
+      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/samblaster-0.1.26-wgse_2.conda
+      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/samtools-1.24-wgse_4.conda
+      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/wgse-bwa-0.14.1-win64_wgse_0.conda
+      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/wgse-minimap2-0.4.1-win64_wgse_0.conda
       - pypi: ./
       - pypi: https://files.pythonhosted.org/packages/12/0e/5c5a916cea73b455850083ccf76078de655face3dfe4126848570c57a6dd/backports_zstd-1.8.0-cp313-cp313-win_amd64.whl
       - pypi: https://files.pythonhosted.org/packages/45/74/bb9161943fb65caf24e4bb04c788f5c7815e6cb78ac595e7f46781033c82/numpy-2.5.5-cp313-cp313-win_amd64.whl
@@ -6811,8 +6811,8 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/win-64/vc-14.5-hda273ae_44.conda
       - conda: https://conda.anaconda.org/conda-forge/win-64/vc14_runtime-14.51.36247-hb06f545_44.conda
       - conda: https://conda.anaconda.org/conda-forge/win-64/vcomp14-14.51.36247-h1c3f1cb_44.conda
-      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-14/bcftools-1.25-wgse_0.conda
-      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-14/htslib-1.25-wgse_0.conda
+      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/bcftools-1.25-wgse_0.conda
+      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/htslib-1.25-wgse_0.conda
   phasing:
     channels:
     - url: https://conda.anaconda.org/conda-forge/
@@ -37315,63 +37315,72 @@ packages:
   - __osx >=11.0
   license: MIT
   timestamp: 1794466105525
-- conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-10/samtools-1.24-wgse_4.conda
+- conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/bcftools-1.25-wgse_0.conda
   subdir: win-64
-  sha256: 91d89b823a9f91359d2e7f10897b482f502bce9699dae5a11792a55bfc7ae851
-  license: MIT
-  timestamp: 1795214403708
-- conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-12/wgse-bwa-0.14.1-win64_wgse_0.conda
-  subdir: win-64
-  sha256: 3ea3b80a46b2fc6c59539a9a07604709c2de9d465889fb287871e22a12b9fde0
-  license: GPL-3.0-or-later AND Zlib
-  timestamp: 1795434391225
-- conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-13/wgse-minimap2-0.4.1-win64_wgse_0.conda
-  subdir: win-64
-  sha256: fc58634d78c57b6851192918f3bb511ee3dc219317ad46316e00014684dddfab
-  license: GPL-3.0-or-later AND MIT AND Zlib
-  timestamp: 1795461787127
-- conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-14/bcftools-1.25-wgse_0.conda
-  subdir: win-64
-  sha256: 9fea7544c5dc2c24193c253b3f75d94647d5dcdc5f30382ecbbd2d4bf2f32e6e
+  sha256: a70b5c29d321ba882df490f6f72fb6c2b9a560942f0555788454eecdae880602
   channel: null
   license: MIT
-  timestamp: 1795728442421
-- conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-14/htslib-1.25-wgse_0.conda
+  timestamp: 1796004921427
+- conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/bwa-0.7.19-wgse_3.conda
   subdir: win-64
-  sha256: 1805b91dc1616197256d6647c4ebe126252353010c28e3d8dd7379085d28d4f3
+  sha256: 0eb2d6f9f782f9f0a96755f5cc9d3912ea5ac754958245a33b8914d308c4d6c8
   channel: null
-  license: MIT
-  timestamp: 1795728442444
-- conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-9/bwa-0.7.19-wgse_3.conda
-  subdir: win-64
-  sha256: f1afc4d1048aa99912510b42a8f1e037b80c151ab6e56052fed9df953d34fd80
   license: GPL-3.0-only
-  timestamp: 1794794359540
-- conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-9/bwa-mem2-2.3-wgse_2.conda
+  timestamp: 1796004921438
+- conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/bwa-mem2-2.3-wgse_2.conda
   subdir: win-64
-  sha256: 5e73e9d98f91f5a595bf71d7e9028c140d2e3a000042fd3f1ce0ee1214d68e63
+  sha256: 3cb40fe2d70384e95001fc98f2836ae76d3cc324ee0f3185f8fa91489780eddf
+  channel: null
   license: MIT
-  timestamp: 1794794359542
-- conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-9/fastp-1.4.0-wgse_1.conda
+  timestamp: 1796004921440
+- conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/fastp-1.4.0-wgse_1.conda
   subdir: win-64
-  sha256: 5eb220baf09497eff42cf175f4cdc8a3d85de88e0e37987c2b4815e3e32e6bed
+  sha256: cfb6abb6a98905074213c61b33ebe4a9b5a3eaa769cdeff1cd97afe57b29f500
+  channel: null
   license: MIT
-  timestamp: 1794794359543
-- conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-9/gkl-0.8.11-wgse_1.conda
+  timestamp: 1796004921443
+- conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/gkl-0.8.11-wgse_1.conda
   subdir: win-64
-  sha256: 1ea538cb6e08b31a7bd37def0195ccd417634f221477a76f7e5e5aeb147ff6b2
+  sha256: 74ae99a6e9762ff80a8696396b556da10d9a866b125fe813a0c4aab67e5e653b
+  channel: null
   license: MIT AND BSD-3-Clause AND (GPL-3.0-or-later WITH GCC-exception-3.1)
-  timestamp: 1794794359545
-- conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-9/minimap2-2.31-wgse_1.conda
+  timestamp: 1796004921445
+- conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/htslib-1.25-wgse_0.conda
   subdir: win-64
-  sha256: 1cd0e2770487968abf684a04fbe591f1f81d23d60b2edd30c5207a19fe547bbf
+  sha256: 279e3edda518516657111c70f1a142a073f9c767204cdc528d5a0005d035ac70
+  channel: null
   license: MIT
-  timestamp: 1794794359548
-- conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-9/samblaster-0.1.26-wgse_2.conda
+  timestamp: 1796004921447
+- conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/minimap2-2.31-wgse_1.conda
   subdir: win-64
-  sha256: 195387af307f978dee16cac77ad332c7943a118a6c2c66c20d3fa5afd27b1003
+  sha256: d2e199e8564eb6b326b7f8cc930ac01600c149013d51c3cda566a84f92d31323
+  channel: null
   license: MIT
-  timestamp: 1794794359550
+  timestamp: 1796004921449
+- conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/samblaster-0.1.26-wgse_2.conda
+  subdir: win-64
+  sha256: bbb54b871425d816aab7aae9ee0d4e906c8fad88741a8d5dea05b6c8be41d581
+  channel: null
+  license: MIT
+  timestamp: 1796004921453
+- conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/samtools-1.24-wgse_4.conda
+  subdir: win-64
+  sha256: 40e6965e866766eef7ca2d9d3accff98be35c62f58e96b973c9fe45fce1e5072
+  channel: null
+  license: MIT
+  timestamp: 1796004921455
+- conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/wgse-bwa-0.14.1-win64_wgse_0.conda
+  subdir: win-64
+  sha256: 0b94dba5c15dc56cb51fa5c464e165ff1dc634cbf283f63483fcbfe9f00aadf7
+  channel: null
+  license: GPL-3.0-or-later AND Zlib
+  timestamp: 1796004877022
+- conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/wgse-minimap2-0.4.1-win64_wgse_0.conda
+  subdir: win-64
+  sha256: ca0704334f357e56a8f02a72777b1957fd85418893a3a6399ebdecdd269168dd
+  channel: null
+  license: GPL-3.0-or-later AND MIT AND Zlib
+  timestamp: 1796004853743
 - pypi: ./
   name: wgsextract-cli
   requires_dist:
