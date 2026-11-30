@@ -98,7 +98,7 @@ def local_ref_path(value: str | None, sep: str | None = None) -> str:
 def restricted_hts_env(
     command: Sequence[str], env: Mapping[str, str] | None
 ) -> Mapping[str, str] | None:
-    """Keep HTSlib offline unless the command was given a remote input."""
+    """Keep HTSlib offline unless network policy allows its explicit URL."""
 
     def executable_name(arg: str) -> str:
         name, suffix = ntpath.splitext(ntpath.basename(arg).casefold())
@@ -115,11 +115,10 @@ def restricted_hts_env(
 
     mode = network_mode()
     context = current()
-    # Only the alignment approved by realign grants access, not an arbitrary
-    # URL argument or a reference URL embedded in a local CRAM.
-    approved = context.remote_hts_input
-    explicit_remote = approved is not None and any(
-        arg.partition("##idx##")[0] == approved for arg in command[1:]
+    # A URL passed by the caller is explicit; a URL hidden in a local CRAM
+    # header or a reference search path must not enable network access.
+    explicit_remote = any(
+        arg.lower().startswith(("http://", "https://")) for arg in command[1:]
     )
     inherited = os.environ if env is None else env
     child = dict(inherited)

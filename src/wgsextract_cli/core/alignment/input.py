@@ -11,7 +11,6 @@ from wgsextract_cli.core.utils import WGSExtractError, run_command
 def validate_alignment_input(path: PathInput, *, allow_remote: bool = False) -> None:
     from os import fspath
 
-    from wgsextract_cli.core.execution_context import bound
     from wgsextract_cli.core.remote_input import check_url, is_url
 
     if is_url(path):
@@ -19,8 +18,7 @@ def validate_alignment_input(path: PathInput, *, allow_remote: bool = False) -> 
             raise WGSExtractError("This operation needs a local BAM or CRAM input.")
         url = fspath(path)
         check_url(url)
-        with bound(remote_hts_input=url):
-            _quickcheck(url)  # htslib reads its header and EOF by range.
+        _quickcheck(url)  # htslib reads its header and EOF by range.
         return
     file = Path(path).expanduser()
     if not file.is_file():

@@ -25,7 +25,6 @@ from tests.http_server import serving
 from wgsextract_cli import api
 from wgsextract_cli.core import containers
 from wgsextract_cli.core.dependencies import get_tool_path
-from wgsextract_cli.core.execution_context import bound
 from wgsextract_cli.core.network_policy import network_options
 from wgsextract_cli.core.process_registry import run_captured
 from wgsextract_cli.core.ref_library.lookup import local_ref_path
@@ -172,7 +171,18 @@ def test_api_cram_without_its_reference_fails_without_asking_a_server(
 
 
 @needs_htslib
-def test_1741_managed_samtools_cannot_read_an_unapproved_url() -> None:
+@pytest.mark.parametrize(
+    ("mode", "bulk", "allowed"),
+    [
+        ("off", False, False),
+        ("low", False, False),
+        ("low", True, True),
+        ("full", False, True),
+    ],
+)
+def test_1741_managed_samtools_remote_url_obeys_network_mode(
+    mode: str, bulk: bool, allowed: bool
+) -> None:
     if not _samtools_fetches_http_references():
         pytest.skip("samtools here does not fetch http reference paths")
     samtools = get_tool_path("samtools")
@@ -180,13 +190,15 @@ def test_1741_managed_samtools_cannot_read_an_unapproved_url() -> None:
     with serving(b"@HD\tVN:1.6\n@SQ\tSN:chr1\tLN:30\n") as server:
         url = server.url_for("reads.sam")
         command = [*_tool_command_parts(samtools), "view", "-H", url]
-        result = run_captured(command, timeout=10)
-        assert result.returncode != 0
-        assert not server.requests
-        with network_options("full", False), bound(remote_hts_input=url):
-            result = run_captured(command, timeout=10, check=True)
-        assert "@SQ" in result.stdout
-        assert "reads.sam" in server.get_paths
+        with network_options(mode, bulk):
+            result = run_captured(command, timeout=10)
+        if allowed:
+            assert result.returncode == 0
+            assert "@SQ" in result.stdout
+            assert "reads.sam" in server.get_paths
+        else:
+            assert result.returncode != 0
+            assert not server.requests
 
 
 @needs_htslib
@@ -219,17 +231,13 @@ def test_1741_samtools_wrapper_blocks_implicit_but_allows_explicit_remote_reads(
     with serving(orphan_cram.read_bytes()) as server:
         url = server.url_for("reads.cram")
         command = [*prefix, "view", "-H", url]
-        with pytest.raises(subprocess.CalledProcessError):
-            run_command(command, capture_output=True)
-        assert not server.requests
         with (
             network_options("off", False),
-            bound(remote_hts_input=url),
             pytest.raises(subprocess.CalledProcessError),
         ):
             run_command(command, capture_output=True)
         assert not server.requests
-        with network_options("full", False), bound(remote_hts_input=url):
+        with network_options("full", False):
             result = run_command(command, capture_output=True)
         assert "@SQ" in result.stdout
         assert "reads.cram" in server.get_paths

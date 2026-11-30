@@ -11,7 +11,6 @@ from tests.fake_tool_launchers import python_tool, require_bare_name_fakes
 from tests.htslib_helpers import needs_tools, sam_to_bam, write_fasta
 from tests.http_server import serving
 from wgsextract_cli.core.alignment.cram_reference import cram_reference_cache
-from wgsextract_cli.core.execution_context import bound
 from wgsextract_cli.core.network_policy import network_options
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 
@@ -117,8 +116,7 @@ def test_1591_legacy_native_url_fallback_obeys_mode(
         )
         reads = http.url_for("reads.cram") if remote_input else "reads.cram"
         with network_options(mode, confirm_bulk):
-            with bound(remote_hts_input=reads if remote_input else None):
-                run = run_command(["samtools", "view", reads], True, check=False)
+            run = run_command(["samtools", "view", reads], True, check=False)
         if allowed:
             assert run.stdout == "remote reads"
             assert http.get_paths == ["reads.cram"]

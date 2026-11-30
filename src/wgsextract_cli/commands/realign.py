@@ -266,8 +266,6 @@ def run_realign(params: RealignParams) -> None:
 
 
 def run(params: RealignParams) -> None:
-    from wgsextract_cli.core.execution_context import bound
-
     job = RealignJob.of(params)
     validate_output_profile(job.output_profile or "default")
     if is_url(job.input):
@@ -282,9 +280,6 @@ def run(params: RealignParams) -> None:
         else:
             check_url(job.input)
             remote_file(job.input)  # Reachable, or an error naming it.
-            with bound(remote_hts_input=job.input):
-                _run_job(job, params)
-            return
     else:
         verify_paths_exist({"--input": job.input})
         # A uBAM has no sequence dictionary to find the target reference by:
@@ -294,10 +289,6 @@ def run(params: RealignParams) -> None:
                 f"{Path(job.input).name} is an unaligned BAM (uBAM), so it names no "
                 "reference to align to: pass --ref."
             )
-    _run_job(job, params)
-
-
-def _run_job(job: RealignJob, params: RealignParams) -> None:
     input_cram_opt = _resolve_input_platform(job)
     if is_url(job.input) and not (align_cmd.is_long_read(job) and not job.r1):
         raise UsageError(
