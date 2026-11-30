@@ -23,6 +23,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: native-linux-aligners-${{ github.ref }}
+  queue: max
+
 jobs:
   test:
     strategy:
@@ -33,6 +37,8 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       # The CPU build's tests, which the packages (built without them) skip: the
       # exact NEON seed extension and reference unpacking against upstream's (NEON on
       # ARM64, SSE2/AVX2 on x86-64), batched mate rescue and seed extension against
@@ -58,6 +64,8 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Pixi
         uses: ./.github/actions/setup-pixi
@@ -102,6 +110,8 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Pixi
         uses: ./.github/actions/setup-pixi
@@ -123,6 +133,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && inputs.release_tag != ''
     needs: [ build, test ]
     runs-on: ubuntu-latest
+    timeout-minutes: 75
     permissions:
       contents: write
     steps:

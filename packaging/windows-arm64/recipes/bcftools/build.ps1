@@ -15,6 +15,7 @@ foreach ($version in @("original", "candidate")) {
     "-DCMAKE_TOOLCHAIN_FILE=$repo\scratch\vcpkg\scripts\buildsystems\vcpkg.cmake" `
     "-DVCPKG_MANIFEST_DIR=$repo\packaging\windows-arm64\recipes\htslib" `
     "-DVCPKG_TARGET_TRIPLET=arm64-windows-static" `
+    "-DWGSE_HTS_VERSION=$env:PKG_VERSION" `
     "-DWGSE_BCFTOOLS_SOURCE=$env:SRC_DIR" "-DCMAKE_INSTALL_PREFIX=$env:PREFIX"
 if ($LASTEXITCODE) { throw "bcftools ARM64 configure failed" }
 & cmake --build $build --config Release --parallel 4 2>&1 |
@@ -36,7 +37,7 @@ if ($LASTEXITCODE) { throw "bcftools ARM64 install failed" }
 & "$repo\scripts\audit_windows_arm64.ps1" -Prefix $env:PREFIX -Report "$evidence\pe.json"
 $notices = Join-Path $env:PREFIX "Library\share\bcftools\licenses"
 New-Item -ItemType Directory -Force -Path $notices | Out-Null
-Copy-Item "$env:SRC_DIR\htslib-1.24\LICENSE" "$notices\htslib.txt"
+Copy-Item "$env:SRC_DIR\htslib-$env:PKG_VERSION\LICENSE" "$notices\htslib.txt"
 foreach ($dependency in @("zlib", "libdeflate", "bzip2", "liblzma", "tre", "pthreads", "getopt-win32")) {
     Copy-Item "$build\vcpkg_installed\arm64-windows-static\share\$dependency\copyright" `
         (Join-Path $notices "$dependency.txt")

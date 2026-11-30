@@ -34,6 +34,13 @@ function Step([string]$Name, [string[]]$Command, [string]$Cwd = $env:USERPROFILE
     Invoke-Step -Evidence $Evidence -Name $Name -WorkingDirectory $Cwd -Command $Command | Out-Null
 }
 
+function Save-InstallLayout([string]$Phase) {
+    $layout = Join-Path $InstallDir "tmp\.wgse-windows-install.json"
+    if (Test-Path -LiteralPath $layout -PathType Leaf) {
+        Copy-Item -LiteralPath $layout -Destination (Join-Path $Evidence "layout-$Phase.json")
+    }
+}
+
 Save-Snapshot "baseline"
 # Tools the installer must provide must not be reachable before it runs.
 $survey = foreach ($tool in "pixi", "samtools", "bcftools", "java", "python", "conda", "mamba", "bash", "gcc", "perl") {
@@ -70,6 +77,7 @@ if ($Sabotage -eq "noop-installer") {
     Step "install" @($installer) $InstallDir
 }
 Update-SessionEnvironment
+Save-InstallLayout "after-install"
 Save-Snapshot "after_install"
 
 $datasetArchive = Join-Path $DataParent "dataset.tar.gz"
@@ -115,6 +123,7 @@ if ($Sabotage -eq "noop-installer") {
     Step "update" @($installer) $InstallDir
 }
 Update-SessionEnvironment
+Save-InstallLayout "after-update"
 Step "update_kept_data" @("type", (Join-Path $InstallDir "reference\lab-marker"))
 Step "post_update_mt" @("pixi", "run", "wgsextract", "lineage", "mt-haplogroup", "--download",
     "--input", (Join-Path $Data "HG00096.hg19-mini.bam"), "--ref", (Join-Path $Data "hg19-mini.fa.gz"),

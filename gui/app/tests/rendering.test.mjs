@@ -505,6 +505,7 @@ test("icon-only action buttons omit empty title spans so icons stay centered", a
     },
   });
 
+  const invocations = new Map();
   const html = renderActions(
     [
       {
@@ -521,10 +522,15 @@ test("icon-only action buttons omit empty title spans so icons stay centered", a
     { fieldValues: {}, checkedOptions: {}, configValues: {}, rowValues: {} },
     { pageID: "library", sectionID: "genomes", controlID: "genome_table" },
     true,
+    invocations,
   );
 
   assert.match(html, /action-button primary compact icon-only/);
-  assert.match(html, /data-action-ref="\{&quot;pageID&quot;:&quot;library&quot;,&quot;sectionID&quot;:&quot;genomes&quot;,&quot;controlID&quot;:&quot;genome_table&quot;,&quot;actionID&quot;:&quot;delete&quot;\}"/);
+  const key = html.match(/data-action-key="([^"]+)"/)?.[1];
+  assert.deepEqual(invocations.get(key)?.reference, {
+    pageID: "library", sectionID: "genomes", controlID: "genome_table", actionID: "delete",
+  });
+  assert.doesNotMatch(html, /\bdata-action(?:-ref|-context)?=/);
   assert.match(html, /<span class="action-icon" aria-hidden="true">/);
   assert.doesNotMatch(html, /<span><\/span>/);
 });
@@ -799,24 +805,26 @@ test("a checkbox option disabled by its section's status keeps its choice while 
     checkedOptions: { formats: new Set(["a", "b"]), extra: new Set(["c"]) },
   });
   state.dataSourcePayloads.set("control:extra", { options: [option("c")] });
-  const runFormats = (html) => {
-    const encoded = html.match(/data-action-context="([^"]*)"/)?.[1] ?? "";
-    const context = JSON.parse(encoded.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&"));
-    return [context.checkedOptions.formats, context.checkedOptions.extra];
+  const render = () => {
+    const invocations = new Map();
+    const html = renderSection(section, page, invocations);
+    const key = html.match(/data-action-key="([^"]+)"/)?.[1];
+    const { checkedOptions } = invocations.get(key).context;
+    return { html, formats: [checkedOptions.formats, checkedOptions.extra] };
   };
 
   state.loadingDataSources.add("section:formats-section");
-  let html = renderSection(section, page);
-  assert.deepEqual(runFormats(html), ["a", ""], "unknown status: b and the data source's c are disabled");
+  const { html, formats } = render();
+  assert.deepEqual(formats, ["a", ""], "unknown status: b and the data source's c are disabled");
   assert.match(html, /class="disabled" data-tooltip="Install it first\." tabindex="0"/);
 
   state.loadingDataSources.delete("section:formats-section");
   state.dataSourcePayloads.set("section:formats-section", { values: { "library.aadrInstalled": "true" } });
-  assert.deepEqual(runFormats(renderSection(section, page)), ["a,b", "c"]);
+  assert.deepEqual(render().formats, ["a,b", "c"]);
 
   state.dataSourcePayloads.delete("section:formats-section");
   state.loadingDataSources.add("section:formats-section");
-  assert.deepEqual(runFormats(renderSection(section, page)), ["a,b", "c"], "a reload keeps the last status");
+  assert.deepEqual(render().formats, ["a,b", "c"], "a reload keeps the last status");
   state.loadingDataSources.clear();
   state.dataSourcePayloads.clear();
 });

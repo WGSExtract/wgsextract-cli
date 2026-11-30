@@ -1,13 +1,14 @@
 context:
-  version: "0.1.26"
+  upstream: ${{ load_from_file("../../../windows/upstream.yaml").samblaster }}
+  version: ${{ upstream.version }}
 
 package:
   name: samblaster
   version: ${{ version }}
 
 source:
-  url: https://github.com/GregoryFaust/samblaster/archive/refs/tags/v.${{ version }}.tar.gz
-  sha256: 6b42a53d64a3ed340852028546693a24c860f236fd70e90c2b24fde9dcc4fd63
+  url: ${{ upstream.url }}
+  sha256: ${{ upstream.sha256 }}
 
 build:
   number: 0

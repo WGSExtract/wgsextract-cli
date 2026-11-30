@@ -27,9 +27,10 @@ from http.client import HTTPException, IncompleteRead
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
-from urllib.request import Request, urlopen
+from urllib.request import Request
 
 from wgsextract_cli.core.cancellable_http import cancellable_http
+from wgsextract_cli.core.cancellable_http import open_http as urlopen
 from wgsextract_cli.core.download_progress import (
     CancelEvent,
     DownloadCancelled,

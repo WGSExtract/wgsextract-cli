@@ -223,6 +223,10 @@ def test_1778_mockup_git_helper_edits_trigger_pages_deployment() -> None:
     assert "pages.yml" in triggered_workflows(["scripts/maintainer_git.py"])
 
 
+def test_1781_shared_site_validator_changes_trigger_pages() -> None:
+    assert "pages.yml" in triggered_workflows(["scripts/site_source_validation.py"])
+
+
 def test_docs_fast_path_909_pr_code_still_runs_external_workflows() -> None:
     assert {
         "codeql.yml",

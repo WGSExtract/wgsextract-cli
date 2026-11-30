@@ -1,3 +1,5 @@
+# shellcheck shell=bash
+# shellcheck disable=SC1091
 source "$(cygpath -u "$RECIPE_DIR")/../env.sh"
 
 BUILD_U=$(cygpath -u "$BUILD_PREFIX")
@@ -34,11 +36,7 @@ g++ "${COMMON[@]}" -mavx -shared "$NATIVE/pairhmm/IntelPairHmm.cc" \
 RES="$SRC_U/.wgse/jar/com/intel/gkl/native"
 mkdir -p "$RES" "$PREFIX_U/Library/share/gkl"
 for dll in gkl_utils gkl_pairhmm gkl_pairhmm_omp gkl_smithwaterman; do
-    deps=$(ldd "$BIN/$dll.dll" | grep -viE '/c/windows/' || true)
-    if [ -n "$deps" ]; then
-        echo "$dll links non-system DLLs: $deps" >&2
-        exit 1
-    fi
+    check_system_dlls "$BIN/$dll.dll"
     objdump -p "$BIN/$dll.dll" > "$SRC_U/.wgse/$dll-exports.txt"
     grep -q 'Java_com_intel_gkl_' "$SRC_U/.wgse/$dll-exports.txt"
     cp "$BIN/$dll.dll" "$RES/"

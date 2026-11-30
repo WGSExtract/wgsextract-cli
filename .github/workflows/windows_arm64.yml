@@ -14,6 +14,8 @@ on:
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     paths:
       - packaging/windows-arm64/**
+      - packaging/windows/compat/**
+      - packaging/windows/upstream.yaml
       - scripts/audit_windows_arm64.ps1
       - scripts/qualify_windows_arm64_process.ps1
       - scripts/restore_pixi_hashes.py
@@ -55,9 +57,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        recipe: [python, python-source, bwa, minimap2, bwa-mem2, htslib, samblaster, samtools, bcftools, openjdk, fastp, curl, fastqc, haplogrep3, haplocheck, setuptools]
+        recipe: [python-source, bwa, minimap2, bwa-mem2, htslib, samblaster, samtools, bcftools, openjdk, fastp, curl, fastqc, haplogrep3, haplocheck, setuptools]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13.17"
@@ -79,7 +83,7 @@ jobs:
           install: "false"
       - name: Check out pinned MSVC dependency recipes
         id: vcpkg-ports
-        if: matrix.recipe != 'python' && matrix.recipe != 'python-source' && matrix.recipe != 'samblaster' && matrix.recipe != 'openjdk' && matrix.recipe != 'fastqc' && matrix.recipe != 'haplogrep3' && matrix.recipe != 'haplocheck' && matrix.recipe != 'setuptools'
+        if: matrix.recipe != 'python-source' && matrix.recipe != 'samblaster' && matrix.recipe != 'openjdk' && matrix.recipe != 'fastqc' && matrix.recipe != 'haplogrep3' && matrix.recipe != 'haplocheck' && matrix.recipe != 'setuptools'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: microsoft/vcpkg
@@ -94,7 +98,7 @@ jobs:
       - name: Package native components
         shell: pwsh
         run: |
-          pixi exec --spec rattler-build==0.77.0 rattler-build build `
+          pixi exec --spec rattler-build==0.77.0 rattler-build build --experimental `
             --recipe-dir "packaging/windows-arm64/recipes/${{ matrix.recipe }}" --target-platform win-arm64 `
             --output-dir out/conda
           if ($LASTEXITCODE) { throw "ARM64 recipe failed" }
@@ -120,6 +124,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13.17"

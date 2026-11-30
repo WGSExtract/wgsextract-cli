@@ -8,7 +8,6 @@ import plistlib
 import re
 import subprocess
 import sys
-import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -34,7 +33,6 @@ class SigningIdentity:
 
 
 TEAM_ID_PATTERN = re.compile(r"\(([A-Z0-9]{10})\)")
-DIST_LOG_IDENTITY_PATTERN = re.compile(r"Developer ID Application: [^\n\r]+\([A-Z0-9]{10}\)")
 SIGNING_IDENTITY_PATTERN = re.compile(r'\)\s+([0-9A-F]+)\s+"([^"]+)"(?:\s+\(([^)]+)\))?')
 DELETE_EXPIRED_COMMAND = "uv run python scripts/dev.py signing delete-expired-identities"
 
@@ -159,28 +157,8 @@ def choose_team(teams: list[Team], preferred_team_id: str | None) -> Team | None
 
 
 
-def load_recent_distribution_identity(team_id: str | None) -> SigningIdentity | None:
-    temp_root = Path(tempfile.gettempdir())
-    logs = sorted(temp_root.glob("GUIForCLIMac_*.xcdistributionlogs/IDEDistribution.verbose.log"), reverse=True)
-    for log_path in logs[:10]:
-        try:
-            text = log_path.read_text(encoding="utf-8", errors="ignore")
-        except OSError:
-            continue
-        matches = DIST_LOG_IDENTITY_PATTERN.findall(text)
-        for name in reversed(matches):
-            team_match = TEAM_ID_PATTERN.search(name)
-            match_team_id = team_match.group(1) if team_match else None
-            if team_id and match_team_id != team_id:
-                continue
-            return SigningIdentity(hash="", name=name, team_id=match_team_id, kind="developer_id_application")
-    return None
-
-
-
 def choose_signing_identity(identities: list[SigningIdentity], team_id: str | None) -> SigningIdentity | None:
-    preferred_kinds = ["developer_id_application", "apple_distribution"]
-    for kind in preferred_kinds:
+    for kind in ("developer_id_application", "apple_distribution", "apple_development"):
         matching = [identity for identity in identities if identity.kind == kind]
         if team_id:
             team_matching = [identity for identity in matching if identity.team_id == team_id]
@@ -188,16 +166,6 @@ def choose_signing_identity(identities: list[SigningIdentity], team_id: str | No
                 return team_matching[0]
         if matching:
             return matching[0]
-    recent_distribution_identity = load_recent_distribution_identity(team_id)
-    if recent_distribution_identity is not None:
-        return recent_distribution_identity
-    matching = [identity for identity in identities if identity.kind == "apple_development"]
-    if team_id:
-        team_matching = [identity for identity in matching if identity.team_id == team_id]
-        if team_matching:
-            return team_matching[0]
-    if matching:
-        return matching[0]
     return None
 
 

@@ -1,10 +1,11 @@
 cmake_minimum_required(VERSION 3.24)
-project(wgse_samtools_arm64 VERSION 1.24 LANGUAGES C)
+project(wgse_samtools_arm64 VERSION "${WGSE_HTS_VERSION}" LANGUAGES C)
 if(NOT WGSE_SAMTOOLS_SOURCE)
     message(FATAL_ERROR "WGSE_SAMTOOLS_SOURCE is required")
 endif()
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-set(WGSE_HTSLIB_SOURCE "${WGSE_SAMTOOLS_SOURCE}/htslib-1.24")
+set(WGSE_HTSDIR "htslib-${WGSE_HTS_VERSION}")
+set(WGSE_HTSLIB_SOURCE "${WGSE_SAMTOOLS_SOURCE}/${WGSE_HTSDIR}")
 set(WGSE_HTSLIB_TOOLS OFF CACHE BOOL "" FORCE)
 add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/../htslib" hts-build)
 file(WRITE "${WGSE_SAMTOOLS_SOURCE}/config.h" "/* Curses disabled, as on Windows x64. */\n")
@@ -29,7 +30,7 @@ foreach(name IN LISTS APP_NAMES)
     list(APPEND APP_SOURCES "${WGSE_SAMTOOLS_SOURCE}/${name}.c")
 endforeach()
 set_source_files_properties("${WGSE_SAMTOOLS_SOURCE}/stats_isize.c"
-    PROPERTIES COMPILE_OPTIONS "/FI${CMAKE_CURRENT_LIST_DIR}/../../compat/msvc_no_minmax.h")
+    PROPERTIES COMPILE_OPTIONS "/FI${CMAKE_CURRENT_LIST_DIR}/../../../windows/compat/msvc-arm64/msvc_no_minmax.h")
 add_executable(samtools ${APP_SOURCES}
     "${WGSE_SAMTOOLS_SOURCE}/lz4/lz4.c"
     "${CMAKE_CURRENT_LIST_DIR}/../../../windows/compat/wgse_compat.c")

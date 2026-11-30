@@ -43,6 +43,8 @@ jobs:
         os: [ubuntu-24.04, macos-latest, windows-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Supply Linux system prerequisites (administrator step, not setup)
         if: runner.os == 'Linux'
         timeout-minutes: 30
