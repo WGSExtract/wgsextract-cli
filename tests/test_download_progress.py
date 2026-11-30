@@ -9,7 +9,6 @@ from wgsextract_cli.core.download_progress import (
     DownloadCancelled,
     PercentProgressLogger,
     copy_response_to_file,
-    curl_progress_args,
     require_http_url,
 )
 
@@ -108,11 +107,3 @@ def test_copy_response_to_file_raises_when_cancelled_after_partial_write():
 def test_require_http_url_rejects_non_network_schemes():
     with pytest.raises(ValueError, match="Unsupported download URL scheme"):
         require_http_url("file:///tmp/reference.fa.gz")
-
-
-def test_curl_progress_args_uses_progress_bar_only_for_tty(monkeypatch):
-    monkeypatch.setattr("sys.stderr.isatty", lambda: True)
-    assert curl_progress_args() == ["--progress-bar"]
-
-    monkeypatch.setattr("sys.stderr.isatty", lambda: False)
-    assert curl_progress_args() == ["--silent", "--show-error"]

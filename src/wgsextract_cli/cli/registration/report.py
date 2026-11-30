@@ -21,7 +21,7 @@ CERTIFICATION = {
 }
 
 NEEDS = {
-    "report": _n(SECONDS, scale=" from existing results", optional="curl"),
+    "report": _n(SECONDS, scale=" from existing results"),
 }
 
 

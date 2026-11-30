@@ -16,12 +16,11 @@ DATA = os.urandom(600_000)
 
 @pytest.fixture
 def server(monkeypatch):
-    """One-connection urllib downloads (no curl, no GitHub lookup, no sleeping)."""
+    """One-connection downloads (no GitHub lookup, no sleeping)."""
     srv = RangeServer(DATA)
     monkeypatch.setattr(
-        downloads, "resolve_github_release_asset_sha256", lambda u: None
+        downloads, "resolve_github_release_asset_sha256", lambda u, **kwargs: None
     )
-    monkeypatch.setattr(downloads, "curl_progress_args", lambda: ["--silent"])
     monkeypatch.setattr(downloads.time, "sleep", lambda s: None)
     yield srv
     srv.close()
@@ -130,7 +129,7 @@ def test_1225_without_validators_only_a_pinned_checksum_allows_a_resume(
     _validators(server, "none")
     digest = hashlib.sha256(DATA).hexdigest()
     monkeypatch.setattr(
-        downloads, "resolve_github_release_asset_sha256", lambda _: digest
+        downloads, "resolve_github_release_asset_sha256", lambda _, **kwargs: digest
     )
     dest = tmp_path / "hs38.fa.gz"
     server.leave_partial(server.url, dest, DATA[: len(DATA) // 2])

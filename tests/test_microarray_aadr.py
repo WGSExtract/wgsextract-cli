@@ -67,7 +67,6 @@ def test_issue_1249_missing_aadr_chain_is_fetched_once(
     from tests.test_microarray_indels import CONTEXT, LEFT, RIGHT, _manifest
     from tests.test_microarray_vcf_indels import _targets
     from wgsextract_cli import api
-    from wgsextract_cli.core.ref_library import downloads
 
     name = microarray_targets.HG19_TO_HG38_CHAIN.name
     # GRCh37 chr1:100 (rs1) is GRCh38 chr1:200.
@@ -106,7 +105,6 @@ def test_issue_1249_missing_aadr_chain_is_fetched_once(
     out = tmp_path / "out"
     server = RangeServer(None, {name: data})
     try:
-        monkeypatch.setattr(downloads, "curl_progress_args", lambda: ["--silent"])
         monkeypatch.setattr(
             microarray_targets,
             "HG19_TO_HG38_CHAIN",

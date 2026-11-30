@@ -112,7 +112,6 @@ def served(monkeypatch):
         return _Response(files[request.full_url])
 
     monkeypatch.setattr(downloads, "urlopen", urlopen)
-    monkeypatch.setattr(downloads, "curl_progress_args", lambda: ["--silent"])
     monkeypatch.setattr(downloads.time, "sleep", lambda _: None)
     return files, fetched
 

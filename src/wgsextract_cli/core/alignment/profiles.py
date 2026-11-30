@@ -3,6 +3,7 @@
 import subprocess
 
 from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.ref_library.lookup import restricted_hts_env
 from wgsextract_cli.core.tool_commands import _tool_command_parts
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
@@ -50,12 +51,14 @@ def probe_cram_output_version(options: list[str]) -> tuple[int, int] | None:
     tool = get_tool_path("samtools")
     if not tool:
         raise WGSExtractError("samtools is required for CRAM output.")
+    command = [*_tool_command_parts(tool), "view", "-C", *options, "-o", "-", "-"]
     output = subprocess.run(
-        [*_tool_command_parts(tool), "view", "-C", *options, "-o", "-", "-"],
+        command,
         input=b"@HD\tVN:1.6\n",
         capture_output=True,
         check=True,
         timeout=30,
+        env=restricted_hts_env(command, None),
     ).stdout
     if len(output) >= 6 and output[:4] == b"CRAM":
         return output[4], output[5]

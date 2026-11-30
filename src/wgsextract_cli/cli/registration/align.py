@@ -27,7 +27,7 @@ NEEDS = {
     "align": _n(
         HOURS,
         *_SAM,
-        optional="bcftools bonefish bwa bwa-mem2 bwa-mem3 curl gatk minimap2 pbmm2 sambamba samblaster",
+        optional="bcftools bonefish bwa bwa-mem2 bwa-mem3 gatk minimap2 pbmm2 sambamba samblaster",
     ),
 }
 

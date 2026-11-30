@@ -39,7 +39,7 @@ CERTIFICATION = {
 NEEDS = {
     "panel bed": _n(INSTANT),
     "panel check": _n(INSTANT),
-    "panel audit": _n(SECONDS, "bcftools", optional="curl"),
+    "panel audit": _n(SECONDS, "bcftools"),
 }
 
 

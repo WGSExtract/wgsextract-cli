@@ -89,19 +89,18 @@ def test_bsd_sum_matches_reference(tmp_path, size):
         assert (int(out[0]), int(out[1])) == expected
 
 
-def test_vep_checksums_parse_three_field_lines(tmp_path):
+def test_vep_checksums_parse_three_field_lines():
     from wgsextract_cli.commands._vep_resources import _expected_bsd_sum
 
-    checksums = tmp_path / "CHECKSUMS"
-    checksums.write_text(
+    checksums = (
         "44494 27192563 homo_sapiens_merged_vep_115_GRCh38.tar.gz\n"
         "01402 24680623 homo_sapiens_vep_115_GRCh38.tar.gz\n"
     )
-    assert _expected_bsd_sum(str(checksums), "homo_sapiens_vep_115_GRCh38.tar.gz") == (
+    assert _expected_bsd_sum(checksums, "homo_sapiens_vep_115_GRCh38.tar.gz") == (
         1402,
         24680623,
     )
-    assert _expected_bsd_sum(str(checksums), "missing.tar.gz") is None
+    assert _expected_bsd_sum(checksums, "missing.tar.gz") is None
 
 
 # --- VEP run / analyze ----------------------------------------------------------

@@ -34,7 +34,7 @@ CERTIFICATION = {
 
 NEEDS = {
     "methylation pileup": _n(HOURS, "modkit", "samtools", "tabix", optional="bcftools"),
-    "methylation regions": _n(MINUTES, "samtools", optional="modkit curl"),
+    "methylation regions": _n(MINUTES, "samtools", optional="modkit"),
 }
 
 

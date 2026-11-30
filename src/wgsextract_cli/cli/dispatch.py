@@ -363,7 +363,10 @@ def _run_command(
     ):
         from wgsextract_cli.core.alignment.input import validate_alignment_input
 
-        validate_alignment_input(input_path)
+        if command_reads_urls(args) and is_url(input_path):
+            validate_alignment_input(input_path, allow_remote=True)
+        else:
+            validate_alignment_input(input_path)
     from wgsextract_cli.core.output_location import make_output_folder
 
     if (

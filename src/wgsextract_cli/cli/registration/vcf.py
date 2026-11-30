@@ -311,7 +311,7 @@ NEEDS = {
     "vcf filter": _n(MINUTES, *_VCF, optional="bgzip samtools"),
     "vcf table": _n(MINUTES, "bcftools", optional="bgzip tabix"),
     "vcf compare": _n(MINUTES, "bcftools", optional="samtools tabix"),
-    "vcf callability": _n(SECONDS, "bcftools", optional="curl"),
+    "vcf callability": _n(SECONDS, "bcftools"),
     "vcf clinvar": _n(MINUTES, *_VCF, optional="bgzip samtools"),
     "vcf revel": _n(MINUTES, *_VCF, optional="bgzip samtools"),
     "vcf gnomad": _n(MINUTES, *_VCF, optional="bgzip samtools"),
@@ -361,7 +361,7 @@ NEEDS = {
     "vcf spliceai": _n(MINUTES, *_VCF, optional="bgzip samtools"),
     "vcf alphamissense": _n(MINUTES, *_VCF, optional="bgzip samtools"),
     "vcf pharmcat": _n(
-        MINUTES, "bcftools", "pharmcat", "samtools", "tabix", optional="bgzip curl"
+        MINUTES, "bcftools", "pharmcat", "samtools", "tabix", optional="bgzip"
     ),
     "vcf chain-annotate": _n(MINUTES, *_VCF, optional="bgzip samtools vep vep-rs"),
 }

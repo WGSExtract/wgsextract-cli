@@ -310,9 +310,8 @@ def _record_partial_version(dest: Path, size: int) -> None:
 
 def _no_curl_download(monkeypatch):
     monkeypatch.setattr(
-        downloads, "resolve_github_release_asset_sha256", lambda u: None
+        downloads, "resolve_github_release_asset_sha256", lambda u, **kwargs: None
     )
-    monkeypatch.setattr(downloads, "curl_progress_args", lambda: [])
     monkeypatch.setattr(downloads, "restore_cached_download", lambda *a, **k: False)
     monkeypatch.setattr(downloads, "store_download_in_dev_cache", lambda *a, **k: None)
 

@@ -3,6 +3,7 @@ import os
 import platform
 import shutil
 import signal
+import socket
 import sys
 import tempfile
 from collections.abc import Callable, Iterator
@@ -29,6 +30,22 @@ _POWERSHELL_TEST_MODULES = frozenset(
         "test_windows_uninstall.py",
     }
 )
+
+
+@pytest.fixture(params=["native", "windows-polling"])
+def cancellable_socket_mode(monkeypatch, request) -> None:
+    if request.param == "windows-polling":
+        from wgsextract_cli.core import cancellable_http
+
+        shutdown = socket.socket.shutdown
+
+        def delayed_shutdown(sock, how):
+            if how != socket.SHUT_RDWR:
+                shutdown(sock, how)
+
+        monkeypatch.setattr(cancellable_http, "is_windows_host", lambda: True)
+        # Winsock need not wake a thread blocked in a socket read on shutdown.
+        monkeypatch.setattr(socket.socket, "shutdown", delayed_shutdown)
 
 
 def _parse_ci_shard(value: str) -> tuple[int, int] | None:

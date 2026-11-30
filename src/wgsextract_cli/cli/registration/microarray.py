@@ -24,9 +24,7 @@ CERTIFICATION = {
 }
 
 NEEDS = {
-    "microarray": _n(
-        MINUTES, "bcftools", "bgzip", "samtools", "tabix", optional="curl"
-    ),
+    "microarray": _n(MINUTES, "bcftools", "bgzip", "samtools", "tabix"),
 }
 
 

@@ -533,6 +533,11 @@ def managed_process(
     **kwargs: Any,
 ) -> Iterator[subprocess.Popen[Any]]:
     """Own a direct tool and its streams even if its caller stops early."""
+    from wgsextract_cli.core.ref_library.lookup import restricted_hts_env
+
+    env = restricted_hts_env(command, kwargs.pop("env", None))
+    if env is not None:
+        kwargs["env"] = env
     registry = registry or proc_registry
     key = str(command[0])
     process = registry.spawn(key, command, new_group=new_group, **kwargs)

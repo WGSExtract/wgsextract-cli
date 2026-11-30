@@ -24,7 +24,7 @@ CERTIFICATION = {
 NEEDS = {
     "benchmark": _n(
         HOURS,
-        optional="bcftools bgzip curl samtools tabix",
+        optional="bcftools bgzip samtools tabix",
         scale=" for the full suite",
     ),
 }

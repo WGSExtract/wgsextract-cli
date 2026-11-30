@@ -66,7 +66,7 @@ from wgsextract_cli.core.gene_map import (
 )
 
 # Module level so the per-command dependency scan sees the chain download
-# (curl, optionally) that `ref bootstrap` and `ref aadr` make.
+# that `ref bootstrap` and `ref aadr` make.
 from wgsextract_cli.core.microarray.targets import hg19_to_hg38_chain
 from wgsextract_cli.core.ref_library import removal as library_removal
 from wgsextract_cli.core.ref_library.assets import (
@@ -284,7 +284,7 @@ def _record_genome(final_path: str, before: dict[str, tuple[int, int]]) -> None:
     result.set_manifest_stem(Path(final_path).parent / name)
 
 
-_LIBRARY_DEPS = ["curl", "samtools", "bcftools", "tabix", "bgzip", "htsfile"]
+_LIBRARY_DEPS = ["samtools", "bcftools", "tabix", "bgzip", "htsfile"]
 
 
 def run_library(params: RefLibraryParams) -> None:

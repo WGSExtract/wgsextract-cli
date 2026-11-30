@@ -524,6 +524,14 @@ asset downloads can still follow GitHub's HTTPS CDN redirects. If an expected
 checksum cannot be obtained, fail before using the download rather than
 retrying without verification.
 
+Use `http_response` as a context manager for HTTP metadata and byte ranges.
+It closes the response and uses the running operation's cancellation token.
+Keep the caller's network permission checks ahead of any request. Use the
+common subprocess helpers (or `restricted_hts_env` for direct HTSlib calls)
+so local inputs cannot cause implicit reference lookups over the network.
+An HTTP(S) URL passed directly to an HTSlib tool can be opened when network
+mode permits bulk reads. Check any separate download consent before launch.
+
 The desktop app handles the prompts and passes the appropriate CLI flags.
 Keep startup requests behind the first-launch choice and the **Network
 mode** and **Allow check for updates** settings (**Settings → Setup**). After that choice, distinguish
