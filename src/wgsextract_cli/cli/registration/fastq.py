@@ -55,34 +55,35 @@ def register(
         "a sample's FASTQs by lane, run and mate.",
     )
     commands = fastq.add_subparsers(dest="fastq_cmd", required=True)
-    for name, params, help_text, module in (
+    # Literal module names: CI's test selector resolves each handler statically.
+    for name, params, help_text, handler in (
         (
             "archive",
             FastqArchiveParams,
             "Compress one or two FASTQ files into a byte-exact archive.",
-            "wgsextract_cli.commands.fastq",
+            command_handler("wgsextract_cli.commands.fastq", "cmd_archive"),
         ),
         (
             "restore",
             FastqRestoreParams,
             "Restore and verify plain FASTQ bytes from an archive.",
-            "wgsextract_cli.commands.fastq",
+            command_handler("wgsextract_cli.commands.fastq", "cmd_restore"),
         ),
         (
             "merge",
             FastqMergeParams,
             "Merge a sample's per-lane or per-run FASTQs, found from any one of them, "
             "into one file per mate, or one interleaved file.",
-            "wgsextract_cli.commands.fastq_sets",
+            command_handler("wgsextract_cli.commands.fastq_sets", "cmd_merge"),
         ),
         (
             "split",
             FastqSplitParams,
             "Split a FASTQ by each read's name: interleaved pairs into R1 and R2, "
             "or reads by lane or sequencing run.",
-            "wgsextract_cli.commands.fastq_sets",
+            command_handler("wgsextract_cli.commands.fastq_sets", "cmd_split"),
         ),
     ):
         sub = commands.add_parser(name, parents=[base_parser], help=help_text)
         add_arguments(sub, params)
-        sub.set_defaults(func=command_handler(module, f"cmd_{name}"))
+        sub.set_defaults(func=handler)
