@@ -21,6 +21,7 @@ const { blockSetupDuringContextChange } = await import("../dist/web/src/client/o
 const { ensureSetupPreflight } = await import("../dist/web/src/client/operations-setup-preflight.js");
 const { renderIconTitle, renderInlineError } = await import("../dist/web/src/client/model.js");
 const { renderActions, renderConfigSetting, renderDropdownControl, renderPage, renderTextControl } = await import("../dist/web/src/client/view.js");
+const { renderSettingFolderMoveDialog, renderWorkspaceLocationRows } = await import("../dist/web/src/client/view/workspace-location.js");
 const { bindWorkspaceLocationEvents } = await import("../dist/web/src/client/workspace-location.js");
 
 function setupNetworkSettings() {
@@ -73,6 +74,42 @@ test("Settings numeric dropdowns select the loaded number without converting sto
   const boundDropdown = renderDropdownControl({ id: "workers", label: "Workers", options: setting.options });
   assert.match(boundDropdown, /value="8"\s+selected/);
   assert.equal(state.fieldValues.workers, 8);
+});
+
+test("#1727 Settings advises on cloud storage without disabling the folder choice", () => {
+  resetState();
+  state.labels.cloudWorkloadAdvice = "Choose a local SSD.";
+  state.usersWorkspacePath = "/Users/alex/Library/Mobile Documents/com~apple~CloudDocs";
+  const control = { id: "settings" };
+  const setting = { id: "temp", key: "temp_directory", kind: "path", label: "Temporary Directory" };
+  state.configValues["settings.temp"] = "{{usersWorkspace}}/scratch";
+  assert.match(renderConfigSetting(control, setting, {}), /aria-describedby="setting-settings-temp-storage-advisory"/);
+  assert.match(renderConfigSetting(control, setting, {}), /data-storage-advisory[^>]*>Choose a local SSD/);
+  state.configValues["settings.temp"] = "/Users/alex/Dropbox backup/scratch";
+  assert.doesNotMatch(renderConfigSetting(control, setting, {}), /data-storage-advisory/);
+  state.cloudStorageAliases = { home: "/Users/alex", folders: ["/Users/alex/Desktop"] };
+  state.configValues["settings.temp"] = "~/Desktop/scratch";
+  assert.match(renderConfigSetting(control, setting, {}), /data-storage-advisory[^>]*>Choose a local SSD/);
+
+  state.workspaceMove = {
+    folder: "C:\\Users\\alex\\OneDrive - Lab\\scratch",
+    setting: { controlID: control.id, key: setting.key, from: "/current" },
+    running: false,
+    percent: 0,
+  };
+  const dialog = renderSettingFolderMoveDialog();
+  assert.match(dialog, /data-storage-advisory[^>]*>Choose a local SSD/);
+  assert.match(dialog, /data-workspace-location-setting-only>/);
+});
+
+test("#1727 moving the entire workspace to synced storage shows advice before confirming", () => {
+  resetState();
+  state.labels.cloudWorkloadAdvice = "Choose a local SSD.";
+  state.workspaceLocation = { workspaceRoot: "/current", defaultRoot: "/default", usingDefault: false };
+  state.workspaceMove = { folder: "/Users/alex/Dropbox/wgs", running: false, percent: 0 };
+  const rows = renderWorkspaceLocationRows();
+  assert.match(rows, /data-storage-advisory[^>]*>Choose a local SSD/);
+  assert.match(rows, /data-workspace-location-confirm>/);
 });
 
 async function waitUntil(predicate) {

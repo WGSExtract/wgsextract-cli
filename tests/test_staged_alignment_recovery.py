@@ -1,5 +1,7 @@
 import json
 import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -13,8 +15,104 @@ from wgsextract_cli.commands.align import read_group, run_streamed_alignment
 from wgsextract_cli.commands.alignment.short_reads import bwa_index_suffixes
 from wgsextract_cli.core import results
 from wgsextract_cli.core.resource_estimates import estimate_resources
-from wgsextract_cli.core.staged_alignment import run_staged_alignment, workspace_path
+from wgsextract_cli.core.staged_alignment import (
+    run_staged_alignment,
+    staged_output_directory,
+    workspace_path,
+)
 from wgsextract_cli.core.utils import WGSExtractError, run_command
+
+
+@pytest.mark.parametrize(
+    ("replaced", "hardlinks", "different_case"),
+    [
+        (False, True, False),
+        (True, True, False),
+        (False, False, False),
+        (True, False, False),
+        pytest.param(False, True, True, id="case-distinct-recovery"),
+    ],
+)
+def test_issue1724_reclaims_abandoned_publish_files_without_touching_live_runs(
+    tmp_path: Path,
+    replaced: bool,
+    hardlinks: bool,
+    different_case: bool,
+) -> None:
+    output = tmp_path / "aligned.bam"
+    output.write_bytes(b"previous alignment")
+    retry = output.with_name("Aligned.bam") if different_case else output
+    if different_case:
+        if retry.exists():
+            pytest.skip("requires a case-sensitive filesystem")
+        retry.write_bytes(b"another alignment")
+    index = Path(f"{output}.bai")
+    index.write_bytes(b"previous index")
+    parts = workspace_path(str(output))
+    parts.mkdir()
+    checkpoint = parts / "parts.json"
+    checkpoint.write_text("validated checkpoint")
+    script = """
+import os
+import sys
+from contextlib import nullcontext
+from pathlib import Path
+from unittest.mock import patch
+from wgsextract_cli.core.atomic_output import atomic_output
+from wgsextract_cli.core.staged_alignment import staged_output_directory
+
+target = Path(sys.argv[1])
+replace = os.replace
+with staged_output_directory(target) as work:
+    def interrupt(source, destination):
+        if Path(destination) == target:
+            if sys.argv[2] == "True":
+                replace(source, destination)
+            os._exit(0)
+        replace(source, destination)
+    link = nullcontext() if sys.argv[3] == "True" else patch.object(os, "link", side_effect=OSError)
+    with patch.object(os, "replace", interrupt), link:
+        with atomic_output(target, staging_directory=work, preserve_permissions=True) as staged:
+            partial = Path(staged)
+            partial.write_bytes(b"partial output")
+            Path(f"{staged}.bai").write_bytes(b"new index")
+            print(partial, flush=True)
+            sys.stdin.buffer.read(1)
+"""
+    with subprocess.Popen(
+        [sys.executable, "-c", script, str(output), str(replaced), str(hardlinks)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    ) as child:
+        assert child.stdin is not None and child.stdout is not None
+        try:
+            path = child.stdout.readline().strip()
+            assert path
+            partial = Path(path)
+            with pytest.raises(WGSExtractError, match="waiting for lock"):
+                with staged_output_directory(output):
+                    pytest.fail("another run still owns the staging directory")
+            with staged_output_directory(tmp_path / "other.bam"):
+                assert partial.read_bytes() == b"partial output"
+        finally:
+            child.stdin.close()
+            child.wait(timeout=10)
+
+    assert output.read_bytes() == (
+        b"partial output" if replaced else b"previous alignment"
+    )
+    with staged_output_directory(retry) as work:
+        assert not partial.exists()
+        assert work != partial.parent
+        if replaced:
+            assert not index.exists()
+        else:
+            assert index.read_bytes() == b"previous index"
+        assert checkpoint.read_text() == "validated checkpoint"
+    if different_case:
+        assert retry.read_bytes() == b"another alignment"
+    assert not work.exists()
 
 
 @needs_tools("bwa", "samtools", "samblaster")

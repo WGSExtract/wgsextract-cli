@@ -9,12 +9,14 @@ from .cli.argv import config_path_from_argv, show_version, version_only
 from .cli.stdio import configure_stdio_encoding
 from .core.config import reload_settings, set_config_path
 from .core.errors import WGSExtractError
+from .core.file_limits import raise_nofile_limit
 from .core.workspace_activity import WORKSPACE_LEASE_ARGUMENT, workspace_use
 
 __all__ = ["main"]
 
 
 def main(argv: Sequence[str] | None = None, *, admitted_by: str | None = None) -> None:
+    raise_nofile_limit()
     configure_stdio_encoding()
     with ExitStack() as workspace:
         try:

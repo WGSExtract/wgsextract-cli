@@ -1,4 +1,19 @@
-# Native HTS patch validation
+# Native Windows validation
+
+## Positioned I/O
+
+The Windows CI `positioned-io` dispatch compiles `positioned_io.c` against the
+shim rather than testing previously published packages. The same test exercises
+the system calls on POSIX:
+
+```sh
+mkdir -p out/positioned-io
+cc -Wall -Wextra -Werror -O2 -D_FILE_OFFSET_BITS=64 -pthread \
+  packaging/windows/tests/positioned_io.c -o out/positioned-io/test
+out/positioned-io/test out/positioned-io/test.bin
+```
+
+## HTS patches
 
 The Windows recipes run `cram_stop.c`, `bam_seq.c` and `cram_buffers.c` against
 all three patched HTS builds. On Linux/glibc with GCC, run the same tests under

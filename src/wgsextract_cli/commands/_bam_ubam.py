@@ -14,6 +14,7 @@ from wgsextract_cli.api.bam import BamToUbamParams
 from wgsextract_cli.core import ultima
 from wgsextract_cli.core.alignment.samtools_commands import (
     regular_files_bytes,
+    samtools_sort_resources,
     sort_memory,
 )
 from wgsextract_cli.core.dependency_checks import (
@@ -231,8 +232,10 @@ def run_to_ubam(params: BamToUbamParams) -> None:
     log_dependency_info(["samtools"])
 
     threads, memory = get_resource_defaults(params.threads, params.memory)
-    memory = sort_memory(
-        threads, memory, input_bytes=regular_files_bytes(p for p in (source, r2) if p)
+    input_bytes = regular_files_bytes(p for p in (source, r2) if p)
+    memory = sort_memory(threads, memory, input_bytes=input_bytes)
+    sort_threads, sort_mem = samtools_sort_resources(
+        threads, memory, input_bytes=input_bytes
     )
     outdir = Path(params.outdir) if params.outdir else absolute_path(source).parent
     outdir.mkdir(parents=True, exist_ok=True)
@@ -267,7 +270,7 @@ def run_to_ubam(params: BamToUbamParams) -> None:
             if input_path
             else _fastq_stages(params, source, r2, threads)
         )
-        stages.append(_sort_cmd(out_file, threads, memory, temp_dir))
+        stages.append(_sort_cmd(out_file, sort_threads, sort_mem, temp_dir))
         logging.info(f"Writing unaligned BAM {out_file}...")
         try:
             with cleanup_files(on_failure=[out_file]):

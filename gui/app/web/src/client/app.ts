@@ -78,6 +78,7 @@ async function bootstrap(locale?: string) {
         state.exitCodeReference = new Map((bundle.manifest.exitCodeReference ?? []).map((entry) => [Number(entry.code), entry]));
         state.bundleRootPath = bundle.bundleRootPath;
         state.usersWorkspacePath = bundle.usersWorkspacePath ?? "";
+        state.cloudStorageAliases = bundle.cloudStorageAliases ?? null;
         state.sourceRootPath = bundle.sourceRootPath;
         state.lastResultDocumentPaths = bundle.lastResultDocumentPaths ?? {};
         ensureMainTerminal();

@@ -72,6 +72,11 @@ class FileRef:
     def remote(self) -> bool:
         return urlsplit(self.location).scheme in ("https", "http")
 
+    def same_content(self, other: "FileRef") -> bool:
+        if self.sha256 is not None and other.sha256 is not None:
+            return self.sha256 == other.sha256
+        return self.location == other.location
+
 
 @dataclass(frozen=True)
 class CustomTreeSpec:
@@ -486,6 +491,12 @@ def ensure_custom_tree(
         ancient_files=ancient,
         qc=rules,
         origin="custom-tree",
+        alternate_ancient_builds=frozenset(
+            build
+            for build, ref in spec.positions_ancient.items()
+            if (regular := spec.positions.get(build)) is not None
+            and not ref.same_content(regular)
+        ),
     )
 
 

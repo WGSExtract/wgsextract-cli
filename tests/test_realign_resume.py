@@ -5,10 +5,11 @@ import os
 import platform
 import re
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
-from tests.htslib_helpers import needs_tools, sam_to_bam
+from tests.htslib_helpers import needs_tools, sam_to_bam, write_read_pairs
 from tests.test_realign import (
     _args as _args,
 )
@@ -156,6 +157,34 @@ def test_failed_realign_retains_selected_workspace_fastqs_for_recovery(
     assert all(Path(path).exists() for path in pair)
 
 
+@needs_tools("bwa", "samtools")
+def test_issue1724_repeated_realign_preflight_refusals_keep_the_previous_bam(
+    tmp_path, genome_and_ref
+):
+    resource = pytest.importorskip("resource")
+    genome, ref = genome_and_ref
+    source, _ = _old_alignment(tmp_path, genome)
+    r1, r2 = tmp_path / "reads_R1.fq", tmp_path / "reads_R2.fq"
+    write_read_pairs(genome, r1, r2, range(10, 1000, 20))
+    out = tmp_path / "out"
+    options = {
+        "ref": ref,
+        "r1": str(r1),
+        "r2": str(r2),
+        "outdir": str(out),
+        "aligner": "bwa",
+        "native_aligners": "off",
+    }
+    realign.run(_args(source, **options))
+    (alignment,) = out.glob("*_aligned.bam")
+    previous = alignment.read_bytes()
+    with patch.object(resource, "getrlimit", return_value=(32, 32)):
+        for _ in range(2):
+            with pytest.raises(WGSExtractError, match=r"spill.*ulimit"):
+                realign.run(_args(source, force_steps=("align",), **options))
+            assert alignment.read_bytes() == previous
+
+
 @needs_tools("samtools")
 def test_force_step_index_reindexes_an_alignment_its_aligner_indexed(
     tmp_path, monkeypatch, source
@@ -170,7 +199,8 @@ def test_force_step_index_reindexes_an_alignment_its_aligner_indexed(
     out = tmp_path / "x_aligned.bam"
     calls = []
 
-    def align_ultima(*_args):
+    def align_ultima(*_args, before_write):
+        before_write()
         calls.append("align")
         out.write_bytes(Path(aligned).read_bytes())
         Path(f"{out}.bai").write_text("the aligner's index")

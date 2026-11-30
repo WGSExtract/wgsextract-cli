@@ -3,6 +3,7 @@
 import contextlib
 import errno
 import hashlib
+import json
 import logging
 import os
 import shutil
@@ -68,12 +69,25 @@ def _indexes(path: Path) -> list[Path]:
     return indexes
 
 
+def _file_identity(path: Path) -> list[int]:
+    info = path.stat()
+    return [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns]
+
+
 @contextlib.contextmanager
-def atomic_output(path: PathInput, *, retire_indexes: bool = True) -> Iterator[str]:
+def atomic_output(
+    path: PathInput,
+    *,
+    retire_indexes: bool = True,
+    staging_directory: Path | None = None,
+    preserve_permissions: bool = False,
+) -> Iterator[str]:
     final = Path(path)
     suffix = "".join(final.suffixes)
     base = final.name[: -len(suffix)] if suffix else final.name
     staged = final.with_name(f".{base}.{uuid.uuid4().hex}.partial{suffix}")
+    if staging_directory is not None:
+        staged = staging_directory / staged.name
     retired: list[tuple[Path, Path]] = []
     published: list[Path] = []
     previous = Path(f"{staged}.previous")
@@ -85,6 +99,39 @@ def atomic_output(path: PathInput, *, retire_indexes: bool = True) -> Iterator[s
 
             raise WGSExtractError(f"Output writer did not produce {final}")
         try:
+            written = [
+                ext
+                for ext in (".bai", ".crai", ".csi", ".tbi")
+                if Path(str(staged) + ext).is_file()
+            ]
+            if preserve_permissions:
+                modes = [(final, staged)]
+                for ext in written:
+                    old_index = Path(f"{final}{ext}")
+                    if not old_index.is_file() and (final.suffix.lower(), ext) in (
+                        (".bam", ".bai"),
+                        (".cram", ".crai"),
+                    ):
+                        old_index = final.with_suffix(ext)
+                    modes.append((old_index, Path(f"{staged}{ext}")))
+                for old, new in modes:
+                    try:
+                        info = old.stat()
+                    except FileNotFoundError:
+                        continue
+                    if stat.S_ISREG(info.st_mode):
+                        _preserve_output_permissions(old, new, info)
+            if written and final.is_file():
+                try:
+                    os.link(final, previous)
+                except OSError:
+                    if staging_directory is not None:
+                        identity = _file_identity(final)
+                        if not identity[1]:
+                            raise
+                        Path(f"{previous}.identity").write_text(
+                            json.dumps(identity), encoding="ascii", newline="\n"
+                        )
             for number, index in enumerate(_indexes(final) if retire_indexes else []):
                 if index.exists() or index.is_symlink():
                     backup = Path(f"{staged}.previous-{number}{index.suffix}")
@@ -93,14 +140,6 @@ def atomic_output(path: PathInput, *, retire_indexes: bool = True) -> Iterator[s
             # An index the writer made as it wrote (samtools --write-index) is
             # published after the data, so a crash can leave the new data
             # unindexed but never an index beside data it does not describe.
-            written = [
-                ext
-                for ext in (".bai", ".crai", ".csi", ".tbi")
-                if Path(str(staged) + ext).is_file()
-            ]
-            if written and final.is_file():
-                with contextlib.suppress(OSError):
-                    os.link(final, previous)
             os.replace(staged, final)
             replaced = True
             for ext in written:
@@ -125,8 +164,34 @@ def atomic_output(path: PathInput, *, retire_indexes: bool = True) -> Iterator[s
     finally:
         staged.unlink(missing_ok=True)
         previous.unlink(missing_ok=True)
+        if staging_directory is not None:
+            Path(f"{previous}.identity").unlink(missing_ok=True)
         for index in _indexes(staged):
             index.unlink(missing_ok=True)
+
+
+def recover_atomic_output(final: Path, attempt: Path) -> None:
+    """Restore retired indexes only if the previous primary is still in place."""
+    for previous in attempt.glob("*.previous*"):
+        try:
+            if previous.suffix == ".identity":
+                unchanged = json.loads(
+                    previous.read_text(encoding="ascii")
+                ) == _file_identity(final)
+                staged = previous.with_suffix("").with_suffix("")
+            elif previous.suffix == ".previous":
+                unchanged = previous.samefile(final)
+                staged = previous.with_suffix("")
+            else:
+                continue
+        except (FileNotFoundError, ValueError):
+            continue
+        if not unchanged:
+            continue
+        for number, index in enumerate(_indexes(final)):
+            backup = Path(f"{staged}.previous-{number}{index.suffix}")
+            if os.path.lexists(backup) and not os.path.lexists(index):
+                os.replace(backup, index)
 
 
 def atomic_write(path: PathInput, data: bytes, *, new_mode: int = 0o600) -> None:
