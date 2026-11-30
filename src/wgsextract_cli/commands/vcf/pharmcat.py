@@ -27,7 +27,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-from wgsextract_cli.api.vcf import VcfPharmcatParams
+from wgsextract_cli.api.vcf_specs.annotations import VcfPharmcatParams
 from wgsextract_cli.core import reference_evidence, runtime, variant_confidence
 from wgsextract_cli.core.alignment.metadata import get_vcf_build
 from wgsextract_cli.core.atomic_output import atomic_output

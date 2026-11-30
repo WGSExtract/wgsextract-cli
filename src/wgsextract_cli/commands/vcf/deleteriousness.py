@@ -2,9 +2,9 @@ import logging
 import tempfile
 from pathlib import Path
 
-from wgsextract_cli.api.vcf import VcfCaddParams, VcfGerpParams
-from wgsextract_cli.commands._messages.vcf import LOG_MESSAGES
+from wgsextract_cli.api.vcf_specs.annotations import VcfCaddParams, VcfGerpParams
 from wgsextract_cli.core import resource_releases
+from wgsextract_cli.core.command_messages.vcf import LOG_MESSAGES
 from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,
     verify_dependencies,

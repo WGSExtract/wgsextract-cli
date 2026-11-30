@@ -1,3 +1,5 @@
+"""Shared benchmark profiles, datasets and execution models."""
+
 import sys
 from dataclasses import dataclass
 from pathlib import Path

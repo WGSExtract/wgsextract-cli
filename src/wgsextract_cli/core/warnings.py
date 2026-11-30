@@ -3,7 +3,6 @@ import math
 import shutil
 from pathlib import Path
 
-from wgsextract_cli.commands._messages.info import SYSTEM_MESSAGES as INFO_MESSAGES
 from wgsextract_cli.commands._messages.lineage import (
     SYSTEM_MESSAGES as LINEAGE_MESSAGES,
 )
@@ -12,6 +11,7 @@ from wgsextract_cli.commands._messages.realign import (
 )
 from wgsextract_cli.core.alignment.cram_counts import cram_read_counts
 from wgsextract_cli.core.alignment.samtools_commands import alignment_index
+from wgsextract_cli.core.command_messages.info import SYSTEM_MESSAGES as INFO_MESSAGES
 from wgsextract_cli.core.messages import SYSTEM_MESSAGES
 from wgsextract_cli.core.paths import PathInput
 from wgsextract_cli.core.utils import run_command
