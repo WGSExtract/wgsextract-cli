@@ -36,13 +36,13 @@ const stderr = [];
 child.stdout.on("data", (chunk) => stdout.push(chunk));
 child.stderr.on("data", (chunk) => stderr.push(chunk));
 
-for (const signal of ["SIGINT", "SIGTERM"]) {
-  process.on(signal, () => {
-    child.kill(signal);
-  });
-}
+const forwardSignal = (signal) => child.kill(signal);
+process.on("SIGINT", forwardSignal);
+process.on("SIGTERM", forwardSignal);
 
-child.on("close", (code, signal) => {
+child.on("close", async (code, signal) => {
+  process.off("SIGINT", forwardSignal);
+  process.off("SIGTERM", forwardSignal);
   try {
     rmSync(isolatedRoot, { recursive: true, force: true, maxRetries: 3 });
   } catch (error) {
@@ -52,21 +52,22 @@ child.on("close", (code, signal) => {
   const stdoutText = Buffer.concat(stdout).toString("utf8");
   const stderrText = Buffer.concat(stderr).toString("utf8");
   if (signal) {
-    writeBufferedOutput(stdoutText, stderrText);
+    await writeBufferedOutput(stdoutText, stderrText);
     process.kill(process.pid, signal);
     return;
   }
+  // Let buffered output drain before exiting; Node's reporter puts the failure stacks last.
+  process.exitCode = code ?? 1;
   if (code === 0) {
     console.log(successSummary(stdoutText));
   } else {
-    writeBufferedOutput(stdoutText, stderrText);
+    await writeBufferedOutput(stdoutText, stderrText);
   }
-  process.exit(code ?? 1);
 });
 
 child.on("error", (error) => {
   console.error(error);
-  process.exit(1);
+  process.exitCode = 1;
 });
 
 function successSummary(output) {
@@ -91,10 +92,8 @@ function successSummary(output) {
 }
 
 function writeBufferedOutput(stdoutText, stderrText) {
-  if (stdoutText.length > 0) {
-    process.stdout.write(stdoutText);
-  }
-  if (stderrText.length > 0) {
-    process.stderr.write(stderrText);
-  }
+  return Promise.all([
+    stdoutText && new Promise((resolve) => process.stdout.write(stdoutText, resolve)),
+    stderrText && new Promise((resolve) => process.stderr.write(stderrText, resolve)),
+  ]);
 }
