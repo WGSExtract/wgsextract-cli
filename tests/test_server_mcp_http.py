@@ -10,9 +10,11 @@ import signal
 import socket
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Any
@@ -65,8 +67,9 @@ def _serve(
     cancel_grace_seconds: float | None = None,
     transport_limits: tuple[int, int] | None = None,
     stderr: IO[str] | int = subprocess.DEVNULL,
+    command: list[str] | None = None,
 ) -> Iterator[Served]:
-    command = get_cli_command()
+    command = command or get_cli_command()
     setup = ""
     if cancel_grace_seconds is not None:
         # Scale the clock boundary without replacing the worker or process kill.
@@ -166,6 +169,99 @@ def test_mcp_http_refuses_requests_without_the_token_or_a_local_host(work):
 
         status, _ = _post(served.url, INITIALIZE, auth)
         assert status == 200
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signal delivery")
+@pytest.mark.parametrize("blocked_io", ["queued-write", "index-read"])
+def test_1735_mcp_http_exits_with_unresponsive_job_storage(
+    work: Path, blocked_io: str
+) -> None:
+    blocked = work / blocked_io
+    code = """
+import json, os, sqlite3, sys, threading
+from pathlib import Path
+from wgsextract_cli.main import main
+from wgsextract_cli.server import jobs
+
+blocked = Path(sys.argv.pop(1))
+replace = os.replace
+connect = sqlite3.connect
+def publish(source, dest, *args, **kwargs):
+    dest = Path(dest)
+    if dest.parent.name.startswith("mcp-") and dest.suffix == ".json":
+        if json.loads(Path(source).read_text())["status"] == "queued":
+            blocked.touch()
+            threading.Event().wait()
+    return replace(source, dest, *args, **kwargs)
+
+def read_index(database, *args, **kwargs):
+    database = Path(database)
+    if database.name == "summaries.sqlite" and database.is_file():
+        blocked.touch()
+        threading.Event().wait()
+    return connect(database, *args, **kwargs)
+
+if blocked.name == "queued-write":
+    os.replace = publish
+else:
+    sqlite3.connect = read_index
+jobs.CANCEL_GRACE_SECONDS = 0.1
+jobs.SHUTDOWN_FLUSH_SECONDS = 0.1
+main()
+"""
+    with (
+        _serve(
+            "--allow",
+            str(work),
+            command=[sys.executable, "-c", code, str(blocked)],
+            stderr=subprocess.PIPE,
+        ) as served,
+        ThreadPoolExecutor(max_workers=1) as threads,
+    ):
+        try:
+            auth = {"Authorization": f"Bearer {served.token}"}
+            status, headers = _post(served.url, INITIALIZE, auth)
+            assert status == 200
+            auth["Mcp-Session-Id"] = headers["Mcp-Session-Id"]
+            status, _ = _post(
+                served.url,
+                {"jsonrpc": "2.0", "method": "notifications/initialized"},
+                auth,
+            )
+            assert status == 202
+            call = (
+                {"name": "list_jobs"}
+                if blocked_io == "index-read"
+                else {
+                    "name": "example_genome_list",
+                    "arguments": {"target_root": str(work)},
+                }
+            )
+            pending = threads.submit(
+                _post,
+                served.url,
+                {
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "tools/call",
+                    "params": call,
+                },
+                auth,
+            )
+            deadline = time.monotonic() + 10
+            while not blocked.exists():
+                assert time.monotonic() < deadline, "MCP job did not reach storage"
+                time.sleep(0.02)
+            served.proc.send_signal(signal.SIGTERM)
+            assert served.proc.wait(timeout=3) == 0
+            assert served.proc.stderr is not None
+            assert "shutdown timed out" in served.proc.stderr.read()
+            assert list(served.discovery.parent.glob("mcp-*/summaries.sqlite"))
+            with contextlib.suppress(OSError):
+                pending.result(timeout=3)
+        finally:
+            if served.proc.poll() is None:
+                served.proc.kill()
 
 
 @pytest.mark.parametrize("name", ["Host", "Origin", "Authorization"])

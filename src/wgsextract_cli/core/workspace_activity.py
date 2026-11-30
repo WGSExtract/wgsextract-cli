@@ -15,6 +15,7 @@ class _Lease:
     def __init__(self, name: str | None) -> None:
         self.name = name
         self.active = True
+        self.release_deadline: float | None = None
 
 
 class WorkspaceLease:
@@ -118,14 +119,54 @@ def workspace_use(admitted_by: str | None = None) -> Iterator[None]:
         return
 
     held = hold_workspace(admitted_by)
-    with held.cleanup:
-        lease = _Lease(held.name)
-        token = _lease.set(lease)
+    lease = _Lease(held.name)
+    token = _lease.set(lease)
+    try:
+        yield
+    finally:
+        lease.active = False
+        _lease.reset(token)
+        if lease.release_deadline is None:
+            held.cleanup.close()
+        else:
+            _release_by(held, lease.release_deadline)
+
+
+def bound_workspace_release(deadline: float) -> None:
+    """Keep the CLI's outer lease release within the server shutdown budget."""
+    lease = _lease.get()
+    if lease is not None and lease.active and lease.name is not None:
+        if lease.release_deadline is None or deadline < lease.release_deadline:
+            lease.release_deadline = deadline
+
+
+def _release_by(held: WorkspaceLease, deadline: float) -> None:
+    import logging
+    import time
+
+    from wgsextract_cli.core.execution_context import context_thread
+
+    errors: list[Exception] = []
+
+    def release() -> None:
         try:
-            yield
-        finally:
-            lease.active = False
-            _lease.reset(token)
+            held.cleanup.close()
+        except Exception as exc:
+            errors.append(exc)
+
+    thread = context_thread(release, name="workspace-release", daemon=True)
+    try:
+        thread.start()
+    except RuntimeError as exc:
+        logging.warning("Could not release workspace lease %s: %s", held.name, exc)
+        return
+    thread.join(max(0, deadline - time.monotonic()))
+    if thread.is_alive():
+        logging.warning("Workspace lease cleanup timed out for %s.", held.name)
+    elif errors:
+        logging.warning(
+            "Could not release workspace lease %s: %s", held.name, errors[0]
+        )
 
 
 def _pid_exists(pid: int) -> bool:
