@@ -29,13 +29,16 @@ from __future__ import annotations
 
 import argparse
 import gzip
-import hashlib
 import re
 import urllib.parse
-import urllib.request
 from collections import defaultdict
 from pathlib import Path
-from typing import cast
+from typing import TYPE_CHECKING, cast
+
+if TYPE_CHECKING or __package__:
+    from scripts.maintainer_files import fetch_pinned
+else:
+    from maintainer_files import fetch_pinned
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "src" / "wgsextract_cli" / "assets" / "panel"
@@ -75,16 +78,7 @@ _SELECT_TAGS = (("MANE Select", "mane_select"), ("RefSeq Select", "refseq_select
 
 
 def fetch(url: str, sha256: str, cache: Path) -> Path:
-    path = cache / url.rsplit("/", 1)[1]
-    if not path.exists():
-        print(f"downloading {url}")
-        partial = path.with_suffix(path.suffix + ".part")
-        urllib.request.urlretrieve(url, partial)
-        partial.rename(path)
-    digest = hashlib.sha256(path.read_bytes()).hexdigest()
-    if digest != sha256:
-        raise SystemExit(f"{path}: sha256 {digest}, expected {sha256}")
-    return path
+    return fetch_pinned(url, sha256, cache)
 
 
 def contigs(report: Path) -> tuple[dict[str, str], dict[str, int]]:

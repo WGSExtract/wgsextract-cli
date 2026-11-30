@@ -25,17 +25,23 @@ import csv
 import gzip
 import json
 import re
-import sys
 from collections import Counter, defaultdict
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pyliftover import LiftOver
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
-from scripts.build_yfull_tree import chr_y, sequence_identity, sha256_file, write_pack
 from wgsextract_cli.ydna.yleaf_native.markers import Marker, read_markers
+
+if TYPE_CHECKING or __package__:
+    from scripts.build_yfull_tree import (
+        chr_y,
+        sequence_identity,
+        sha256_file,
+        write_pack,
+    )
+else:
+    from build_yfull_tree import chr_y, sequence_identity, sha256_file, write_pack
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = ROOT / "src/wgsextract_cli/ydna/yleaf_native"

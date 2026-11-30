@@ -37,6 +37,7 @@ import sys
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from wgsextract_cli.ydna.ystr.locations import (
     KMER,
@@ -45,6 +46,11 @@ from wgsextract_cli.ydna.ystr.locations import (
     revcomp,
     strand_placements,
 )
+
+if TYPE_CHECKING or __package__:
+    from scripts.maintainer_files import sha256_file
+else:
+    from maintainer_files import sha256_file
 
 SEARCH_PAD = 60
 MAX_WIDEN = 120
@@ -257,7 +263,7 @@ def fetch(url: str, dest: Path, sha256: str | None, *, download: bool = False) -
         request = urllib.request.Request(url, headers={"User-Agent": "wgsextract"})
         with urllib.request.urlopen(request, timeout=120) as response:
             dest.write_bytes(response.read())
-    digest = hashlib.sha256(dest.read_bytes()).hexdigest()
+    digest = sha256_file(dest)
     if sha256 and digest != sha256:
         raise SystemExit(f"{dest}: SHA-256 {digest} != pinned {sha256}")
     return dest
