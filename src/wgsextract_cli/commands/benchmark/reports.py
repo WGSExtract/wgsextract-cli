@@ -7,13 +7,13 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
+from wgsextract_cli.core.benchmark_models import BenchmarkResult, _say
 from wgsextract_cli.core.results import current_result
 
 from .machine import (
     MACHINE_STAT_FIELDS,
     _machine_stat_display_value,
 )
-from .models import BenchmarkResult, _say
 
 
 def _system_metadata() -> dict[str, str]:

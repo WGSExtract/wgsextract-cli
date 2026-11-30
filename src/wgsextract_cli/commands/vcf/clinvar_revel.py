@@ -4,10 +4,10 @@ import tempfile
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 
-from wgsextract_cli.api.vcf import VcfClinvarParams, VcfRevelParams
-from wgsextract_cli.commands._messages.vcf import LOG_MESSAGES
+from wgsextract_cli.api.vcf_specs.annotations import VcfClinvarParams, VcfRevelParams
 from wgsextract_cli.core import clinical_evidence as ce
 from wgsextract_cli.core import variant_confidence
+from wgsextract_cli.core.command_messages.vcf import LOG_MESSAGES
 from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,
     verify_dependencies,

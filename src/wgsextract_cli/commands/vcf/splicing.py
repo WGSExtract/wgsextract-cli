@@ -1,14 +1,14 @@
 import logging
 from pathlib import Path
 
-from wgsextract_cli.api.vcf import (
+from wgsextract_cli.api.vcf_specs.annotations import (
     VcfAlphamissenseParams,
     VcfPharmgkbParams,
     VcfSpliceaiParams,
 )
-from wgsextract_cli.commands._messages.vcf import LOG_MESSAGES
 from wgsextract_cli.core.alignment.metadata import get_vcf_build
 from wgsextract_cli.core.builds import is_hg38_build
+from wgsextract_cli.core.command_messages.vcf import LOG_MESSAGES
 from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,
     verify_dependencies,

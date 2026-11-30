@@ -116,8 +116,10 @@ class BamUnindexParams(_InputParams):
 
 @dataclass(frozen=True, kw_only=True)
 class BamUnsortParams(_InputParams):
-    """A copy marked unsorted (``SO:unsorted``) as ``<input>_unsorted.bam``
-    (or ``.cram``); the reads are unchanged."""
+    """A name-sorted copy as ``<input>_unsorted.bam`` (or ``.cram``): Picard
+    and GATK's queryname order (``SO:queryname``), so mates sit side by side
+    as in an interleaved FASTQ. An unaligned BAM is refused: its reads are in
+    this order already."""
 
     COMMAND = "bam unsort"
 
@@ -352,7 +354,7 @@ def unsort(
     cancel: CancelToken | None = None,
     check: bool = True,
 ) -> CommandResult:
-    """Write the copy marked unsorted (output role ``unsorted_alignment``)."""
+    """Write the name-sorted copy (output role ``unsorted_alignment``)."""
     from wgsextract_cli.commands.bam import run_unsort
 
     return execute(params, run_unsort, progress=progress, cancel=cancel, check=check)

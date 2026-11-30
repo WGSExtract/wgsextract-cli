@@ -359,33 +359,29 @@ def test_unindex_removes_every_index_samtools_would_use(genome, tmp_path, index_
 # --- unsort ---------------------------------------------------------------
 
 
-def test_unsort_only_relabels_the_header(genome, tmp_path):
+def test_unsort_name_sorts_so_mates_sit_side_by_side(genome, tmp_path):
     _bam("unsort", "--input", genome["bam"], "--outdir", str(tmp_path))
     out = tmp_path / "s_unsorted.bam"
-    assert _records(out) == _records(genome["bam"])
-    expected = [
-        h.replace("SO:coordinate", "SO:unsorted") for h in _header(genome["bam"])
-    ]
-    assert _header(out) == expected
-    assert "SO:coordinate" in _header(genome["bam"])[0]
+    assert sorted(_records(out)) == sorted(_records(genome["bam"]))
+    # strcmp (Picard queryname) order, each name's records together.
+    names = [r[0] for r in _records(out)]
+    assert [n for i, n in enumerate(names) if names[i - 1 : i] != [n]] == sorted(
+        set(names)
+    )
+    header = _header(out)
+    assert "SO:queryname" in header[0]
+    # Still aligned: the sequences and read groups stay.
+    assert header[1:] == _header(genome["bam"])[1:]
 
 
 def test_unsort_cram_keeps_it_readable_with_the_reference(
     genome, tmp_path, no_remote_refs
 ):
-    cram = _cram(genome, tmp_path)
-    _bam(
-        "unsort",
-        "--input",
-        str(cram),
-        "--ref",
-        genome["ref"],
-        "--outdir",
-        str(tmp_path / "o"),
-    )
+    cram, outdir = _cram(genome, tmp_path), str(tmp_path / "o")
+    _bam("unsort", "--input", str(cram), "--ref", genome["ref"], "--outdir", outdir)
     out = tmp_path / "o" / "s_unsorted.cram"
-    assert "SO:unsorted" in _header(out)[0]
-    assert _records(out, genome["ref"]) == _records(genome["bam"])
+    assert "SO:queryname" in _header(out)[0]
+    assert sorted(_records(out, genome["ref"])) == sorted(_records(genome["bam"]))
 
 
 # --- to-cram / to-bam -----------------------------------------------------

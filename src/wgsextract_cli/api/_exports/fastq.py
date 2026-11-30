@@ -5,5 +5,11 @@ from ..fastq import (
     FastqArchiveParams as FastqArchiveParams,
 )
 from ..fastq import (
+    FastqMergeParams as FastqMergeParams,
+)
+from ..fastq import (
     FastqRestoreParams as FastqRestoreParams,
+)
+from ..fastq import (
+    FastqSplitParams as FastqSplitParams,
 )

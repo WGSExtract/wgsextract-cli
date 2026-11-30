@@ -23,8 +23,8 @@ from wgsextract_cli.core.utils import (
     WGSExtractError,
     run_command,
 )
+from wgsextract_cli.core.vep_engines import require_assembly
 
-from ._vep_engines import require_assembly
 from ._vep_rs_cache import build_vep_rs_cache, verify_vep_rs_cache
 
 if TYPE_CHECKING:

@@ -82,6 +82,19 @@ def _reads(path: Path | str, *args: str) -> dict[str, list[str]]:
 
 
 @needs_samtools
+def test_1709_merge_refuses_to_overwrite_an_input(tmp_path: Path) -> None:
+    run1 = _run(tmp_path / "run1.bam", 1)
+    run2 = _run(tmp_path / "run2.bam", 2)
+    index = run1.with_name("run1.bam.bai")
+    original = run1.read_bytes(), index.read_bytes()
+
+    with pytest.raises(api.CommandFailed, match="would overwrite an input"):
+        _merge(tmp_path, [run1, run2], output=str(run1))
+
+    assert (run1.read_bytes(), index.read_bytes()) == original
+
+
+@needs_samtools
 @pytest.mark.parametrize("cram", [False, True])
 def test_runs_keep_their_read_groups_sample_and_mod_tags(tmp_path, cram):
     run1 = _run(tmp_path / "run1.bam", 1)

@@ -5,10 +5,11 @@ import { actionPrecheckKey, contextWithFileState, ensureActionPrecheck } from ".
 import { actionNoticeKey, renderResultNotice } from "../result-view.js";
 import { state } from "../state.js";
 import { renderCertificationBadge } from "./certification-badge.js";
+import type { ActionInvocations } from "../action-invocations.js";
 import type { ActionReference, ActionSpec, CommandContext, ManifestLocation, PrecheckResult } from "../../../../shared/types.js";
 
 /** Groups a section's actions by their optional 1-based `row`, omitting rows whose actions are all hidden. */
-export function renderActionRows(actions: ActionSpec[], context: CommandContext, owner: ManifestLocation): string {
+export function renderActionRows(actions: ActionSpec[], context: CommandContext, owner: ManifestLocation, invocations: ActionInvocations): string {
   const rows = new Map<number, ActionSpec[]>();
   for (const action of actions) {
     const row = action.row ?? 1;
@@ -17,13 +18,13 @@ export function renderActionRows(actions: ActionSpec[], context: CommandContext,
     rows.set(row, group);
   }
   return [...rows.values()]
-    .map((group) => renderActions(group, context, owner))
+    .map((group) => renderActions(group, context, owner, false, invocations))
     .filter(Boolean)
     .map((html) => `<div class="action-row">${html}</div>`)
     .join("");
 }
 
-export function renderActions(actions: ActionSpec[], context: CommandContext, owner: ManifestLocation, compact = false) {
+export function renderActions(actions: ActionSpec[], context: CommandContext, owner: ManifestLocation, compact = false, invocations: ActionInvocations = new Map()) {
   const resolvedContext = contextWithFileState(context);
   return actions
     .filter((action) => isActionVisible(action, resolvedContext))
@@ -48,6 +49,8 @@ export function renderActions(actions: ActionSpec[], context: CommandContext, ow
       const roleClass = action.role === "destructive" ? "danger" : action.role === "secondary" ? "secondary" : "primary";
       const showsPrecheck = Boolean(precheck?.message);
       const noticeKey = actionNoticeKey(reference, resolvedContext);
+      const key = invocations.size.toString(36);
+      invocations.set(key, { action, reference, context: resolvedContext });
       return `
         <span class="action-stack${compact ? " compact" : ""}${showsPrecheck ? " has-precheck" : ""}" data-tooltip="${escapeAttribute(tooltipText)}" ${disabledText || isLoadingPrecheck ? 'tabindex="0"' : ""}>
           ${showsPrecheck && precheck ? renderPrecheckBanner(precheck) : isLoadingPrecheck ? renderLoadingInline(state.labels.refreshingTitle) : ""}
@@ -56,9 +59,7 @@ export function renderActions(actions: ActionSpec[], context: CommandContext, ow
             : ""}
           <button type="button" class="action-button ${roleClass} ${compact ? "compact" : ""} ${action.iconOnly ? "icon-only" : ""}" data-action-id="${escapeAttribute(action.id)}"
             ${action.viewerInput ? `data-viewer-input="${escapeAttribute(action.viewerInput)}"` : ""}
-            data-action="${escapeAttribute(JSON.stringify(action))}"
-            data-action-ref="${escapeAttribute(JSON.stringify(reference))}"
-            data-action-context="${escapeAttribute(JSON.stringify(resolvedContext))}"
+            data-action-key="${key}"
             ${disabledText || isLoadingPrecheck ? "disabled" : ""}>
             <span class="action-icon" aria-hidden="true">${renderIcon(action.iconName, action.textIcon, "▶")}</span>
             ${action.iconOnly ? "" : `<span>${escapeHTML(action.title)}</span>`}

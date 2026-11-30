@@ -10,7 +10,7 @@ from typing import Any
 
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._params import with_config_defaults
-from wgsextract_cli.api.vcf import (
+from wgsextract_cli.api.vcf_specs.calling import (
     VcfCallParams,
     VcfCnvParams,
     VcfIndelParams,

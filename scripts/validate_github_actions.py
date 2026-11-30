@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Require allow-listed remote actions, immutable SHA pins and version comments."""
+"""Validate GitHub Actions pins, checkout credentials and workflow defaults."""
 
 from __future__ import annotations
 
@@ -7,13 +7,12 @@ import re
 import sys
 from pathlib import Path
 
+import yaml
+from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
+
 ROOT = Path(__file__).resolve().parents[1]
 # Workflows, and the repository's own composite actions.
-WORKFLOW_GLOBS = (".github/workflows/*.y*ml", ".github/actions/*/action.y*ml")
-USES_RE = re.compile(
-    r"^(?P<indent>\s*)(?:-\s+)?uses:\s+(?P<target>['\"]?[^'\"\s#]+['\"]?)"
-    r"(?:\s+#\s*(?P<comment>.*))?\s*$"
-)
+WORKFLOW_GLOBS = (".github/workflows/*.y*ml", ".github/actions/**/action.y*ml")
 # Remote actions that only one local composite action may wrap, so their pins
 # and inputs (such as the Pixi version and cache policy) live in one place.
 WRAPPED_ACTIONS = {
@@ -23,6 +22,14 @@ WRAPPED_ACTIONS = {
 }
 PINNED_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 VERSION_RE = re.compile(r"^v\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$")
+DOCKER_DIGEST_RE = re.compile(r"^docker://[^@\s]+@sha256:[0-9a-f]{64}$")
+CHECKOUT_WRITE_EXCEPTIONS = {
+    ("app_release_watch.yml", "main-site", "Checkout main site for release update"),
+    ("pages.yml", "sync-main-site", "Checkout wgsextract.github.io"),
+    ("pixi_updates.yml", "pull-request", "Checkout for lockfile update"),
+    ("release.yml", "tag", "Checkout for release tag"),
+}
+CHECKOUT_EXCEPTION_COMMENT = "allow-persist-credentials:"
 
 
 # Each version/SHA lives in its workflow, so Dependabot need not update a
@@ -49,115 +56,173 @@ ALLOWED_ACTIONS = {
 }
 
 
-def _strip_quotes(value: str) -> str:
-    if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
-        return value[1:-1]
-    return value
+def _scalar(node: Node | None) -> str:
+    return node.value if isinstance(node, ScalarNode) else ""
 
 
-def _is_local_or_docker_action(target: str) -> bool:
-    return target.startswith(("./", "../", "docker://"))
+def _mapping(node: Node | None, path: Path, errors: list[str]) -> dict[str, Node]:
+    result: dict[str, Node] = {}
+    if isinstance(node, MappingNode):
+        for key, value in node.value:
+            name = _scalar(key).lower()
+            if name in result:
+                errors.append(f"{path}:{key.start_mark.line + 1}: duplicate {name} key")
+            result[name] = value
+    return result
 
 
-def validate_concurrency(text: str, workflow: Path) -> list[str]:
+def _validate_concurrency(node: Node | None, path: Path, errors: list[str]) -> None:
     """Cover queue:max until actionlint understands GitHub's new schema key."""
+    fields = _mapping(node, path, errors)
+    if "queue" not in fields:
+        return
+    location = f"{path}:{fields['queue'].start_mark.line + 1}"
+    if _scalar(fields["queue"]) != "max":
+        errors.append(f"{location}: queue must be max")
+    cancel = fields.get("cancel-in-progress")
+    if cancel is not None and _scalar(cancel).lower() != "false":
+        errors.append(f"{location}: queue:max conflicts with cancel-in-progress")
+
+
+def _comment(node: ScalarNode, lines: list[str]) -> str:
+    mark = node.end_mark
+    if mark.line >= len(lines):
+        return ""
+    line = lines[mark.line][mark.column :]
+    return line.partition("#")[2].strip()
+
+
+def _action_errors(node: ScalarNode, path: Path, lines: list[str]) -> list[str]:
+    target = node.value
+    location = f"{path}:{node.start_mark.line + 1}"
+    if target.startswith(("./", "../")):
+        return []
+    if target.startswith("docker://"):
+        if not DOCKER_DIGEST_RE.fullmatch(target):
+            return [f"{location}: Docker action must be pinned to a full sha256 digest"]
+        return []
+    if "@" not in target:
+        return [f"{location}: remote action is missing @ref"]
+
+    action, ref = target.rsplit("@", 1)
+    normalized_action = action.lower()
+    wrapper = WRAPPED_ACTIONS.get(normalized_action)
+    if wrapper and path.as_posix() != wrapper:
+        return [
+            f"{location}: use ./{Path(wrapper).parent.as_posix()} instead of {action}"
+        ]
+    if normalized_action not in ALLOWED_ACTIONS:
+        return [
+            f"{location}: add {normalized_action} to ALLOWED_ACTIONS after reviewing its source"
+        ]
+
     errors = []
-    lines = text.splitlines()
-    for index, line in enumerate(lines):
-        match = re.fullmatch(r"(\s*)concurrency:\s*(?:#.*)?", line)
-        if match is None:
+    if not PINNED_SHA_RE.fullmatch(ref):
+        errors.append(f"{location}: {action} is not pinned to a full commit SHA")
+    comment = _comment(node, lines).split()
+    if not comment or not VERSION_RE.fullmatch(comment[0]):
+        errors.append(f"{location}: {action} needs a version comment such as # v1.2.3")
+    return errors
+
+
+def _validate_steps(
+    steps: Node | None, path: Path, job: str, lines: list[str], errors: list[str]
+) -> None:
+    if not isinstance(steps, SequenceNode):
+        return
+    for step in steps.value:
+        fields = _mapping(step, path, errors)
+        uses = fields.get("uses")
+        if not isinstance(uses, ScalarNode):
             continue
-        indent = len(match[1])
-        fields: dict[str, str] = {}
-        for child in lines[index + 1 :]:
-            content = child.partition("#")[0].strip()
-            if not content:
-                continue
-            child_indent = len(child) - len(child.lstrip())
-            if child_indent <= indent:
-                break
-            if child_indent == indent + 2 and ":" in content:
-                key, value = content.split(":", 1)
-                if key == "queue" and key in fields:
-                    errors.append(f"{workflow}:{index + 1}: duplicate queue key")
-                fields[key] = _strip_quotes(value.strip())
-        if "queue" in fields:
-            if fields["queue"] != "max":
-                errors.append(f"{workflow}:{index + 1}: queue must be max")
-            if fields.get("cancel-in-progress", "false") != "false":
-                errors.append(
-                    f"{workflow}:{index + 1}: queue:max conflicts with cancel-in-progress"
-                )
+        errors.extend(_action_errors(uses, path, lines))
+        if uses.value.partition("@")[0].lower() != "actions/checkout":
+            continue
+        inputs = _mapping(fields.get("with"), path, errors)
+        credentials = inputs.get("persist-credentials")
+        if _scalar(credentials).lower() == "false":
+            continue
+        if (
+            job
+            and (path.name, job, _scalar(fields.get("name")))
+            in CHECKOUT_WRITE_EXCEPTIONS
+            and isinstance(credentials, ScalarNode)
+            and credentials.value == "true"
+            and (comment := _comment(credentials, lines)).startswith(
+                CHECKOUT_EXCEPTION_COMMENT
+            )
+            and comment.removeprefix(CHECKOUT_EXCEPTION_COMMENT).strip()
+        ):
+            continue
+        errors.append(
+            f"{path}:{uses.start_mark.line + 1}: checkout requires persist-credentials: false"
+        )
+
+
+def validate_workflow(path: Path, text: str) -> list[str]:
+    """Validate actual YAML fields rather than examples embedded in shell scripts."""
+    try:
+        root = yaml.compose(text, Loader=yaml.SafeLoader)
+    except yaml.YAMLError as exc:
+        return [f"{path}: {exc}"]
+    errors: list[str] = []
+    lines = text.splitlines()
+    fields = _mapping(root, path, errors)
+    if path.parts[:2] == (".github", "actions"):
+        runs = _mapping(fields.get("runs"), path, errors)
+        _validate_steps(runs.get("steps"), path, "", lines, errors)
+        image = runs.get("image")
+        if (
+            _scalar(runs.get("using")) == "docker"
+            and isinstance(image, ScalarNode)
+            and image.value.startswith("docker://")
+        ):
+            errors.extend(_action_errors(image, path, lines))
+        return errors
+
+    permissions = fields.get("permissions")
+    if not isinstance(permissions, MappingNode) and _scalar(permissions) not in {
+        "read-all",
+        "write-all",
+    }:
+        errors.append(f"{path}: declare top-level permissions")
+    _validate_concurrency(fields.get("concurrency"), path, errors)
+    for name, job in _mapping(fields.get("jobs"), path, errors).items():
+        job_fields = _mapping(job, path, errors)
+        _validate_concurrency(job_fields.get("concurrency"), path, errors)
+        uses = job_fields.get("uses")
+        if isinstance(uses, ScalarNode):
+            errors.extend(_action_errors(uses, path, lines))
+            continue
+        timeout = _scalar(job_fields.get("timeout-minutes"))
+        if not re.fullmatch(r"[1-9][0-9]*|\$\{\{\s*.+?\s*\}\}", timeout, re.S):
+            errors.append(
+                f"{path}:{job.start_mark.line + 1}: {name} needs timeout-minutes"
+            )
+        _validate_steps(job_fields.get("steps"), path, name, lines, errors)
     return errors
 
 
 def validate_workflows() -> list[str]:
     errors: list[str] = []
-    workflows = sorted(path for glob in WORKFLOW_GLOBS for path in ROOT.glob(glob))
-    for workflow in workflows:
+    for workflow in sorted(path for glob in WORKFLOW_GLOBS for path in ROOT.glob(glob)):
         errors.extend(
-            validate_concurrency(workflow.read_text(encoding="utf-8"), workflow)
+            validate_workflow(
+                workflow.relative_to(ROOT), workflow.read_text(encoding="utf-8")
+            )
         )
-        for line_number, line in enumerate(
-            workflow.read_text(encoding="utf-8").splitlines(), start=1
-        ):
-            match = USES_RE.match(line)
-            if match is None:
-                continue
-
-            target = _strip_quotes(match.group("target"))
-            if _is_local_or_docker_action(target):
-                continue
-
-            if "@" not in target:
-                errors.append(
-                    f"{workflow}:{line_number}: remote action is missing @ref"
-                )
-                continue
-
-            action, ref = target.rsplit("@", 1)
-            normalized_action = action.lower()
-            wrapper = WRAPPED_ACTIONS.get(normalized_action)
-            if wrapper and workflow.relative_to(ROOT).as_posix() != wrapper:
-                errors.append(
-                    f"{workflow}:{line_number}: use ./{Path(wrapper).parent.as_posix()}"
-                    f" instead of {normalized_action}"
-                )
-                continue
-            if normalized_action not in ALLOWED_ACTIONS:
-                errors.append(
-                    f"{workflow}:{line_number}: add {normalized_action} to "
-                    "ALLOWED_ACTIONS after reviewing its source"
-                )
-                continue
-
-            comment = match.group("comment")
-            version = comment.split()[0] if comment else None
-            if PINNED_SHA_RE.fullmatch(ref) is None:
-                errors.append(
-                    f"{workflow}:{line_number}: {action} is not pinned to a "
-                    "full commit SHA"
-                )
-
-            if version is None or VERSION_RE.fullmatch(version) is None:
-                found = version if version is not None else "no version comment"
-                errors.append(
-                    f"{workflow}:{line_number}: {action} has {found}; use "
-                    "a version comment such as # v1.2.3"
-                )
-
     return errors
 
 
 def main() -> int:
     errors = validate_workflows()
     if errors:
-        print("GitHub Actions version policy failed:", file=sys.stderr)
+        print("GitHub Actions policy failed:", file=sys.stderr)
         for error in errors:
             print(f"  - {error}", file=sys.stderr)
         return 1
 
-    print("GitHub Actions version policy passed.")
+    print("GitHub Actions policy passed.")
     return 0
 
 

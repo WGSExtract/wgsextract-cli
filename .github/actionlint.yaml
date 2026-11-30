@@ -3,5 +3,25 @@
 # its value and rejects cancel-in-progress conflicts.
 paths:
   .github/workflows/rerun_lost_runners.yml:
-    ignore:
+    ignore: &queue-max-schema
       - '^unexpected key "queue" for "concurrency" section\. expected one of "cancel-in-progress", "group"$'
+  .github/workflows/aligner_bench.yml:
+    ignore: *queue-max-schema
+  .github/workflows/gatk_windows.yml:
+    ignore: *queue-max-schema
+  .github/workflows/gkl_windows.yml:
+    ignore: *queue-max-schema
+  .github/workflows/install_lab.yml:
+    ignore: *queue-max-schema
+  .github/workflows/linux_aligners.yml:
+    ignore: *queue-max-schema
+  .github/workflows/linux_deepvariant.yml:
+    ignore: *queue-max-schema
+  .github/workflows/macos_aligners.yml:
+    ignore: *queue-max-schema
+  .github/workflows/macos_clair3.yml:
+    ignore: *queue-max-schema
+  .github/workflows/macos_deepvariant.yml:
+    ignore: *queue-max-schema
+  .github/workflows/mirror_reference_genomes.yml:
+    ignore: *queue-max-schema

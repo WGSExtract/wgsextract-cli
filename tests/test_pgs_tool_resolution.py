@@ -6,7 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from tests.fake_tools import FakePixi, python_tool
+from tests.fake_tool_launchers import python_tool
+from tests.fakes.pixi import FakePixi
 from wgsextract_cli import api
 
 FIXTURES = Path(__file__).parent / "fixtures" / "pgs"

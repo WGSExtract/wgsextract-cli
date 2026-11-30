@@ -20,7 +20,7 @@ from typing import Any
 import psutil
 import pytest
 
-from tests.fake_tools import python_tool
+from tests.fake_tool_launchers import python_tool
 from tests.home_isolation import state_directory_setting
 from tests.htslib_helpers import bgzip_index, needs_tools, run_wgsextract, sam_to_bam
 from wgsextract_cli.commands import _analyze_workflows as wf

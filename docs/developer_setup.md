@@ -274,7 +274,8 @@ builds the site and checks the published references.
 
 Keep command-specific messages with the code that uses them. If registration
 and implementation both need the same strings, use the group's lightweight
-module under `src/wgsextract_cli/commands/_messages/`.
+module under `src/wgsextract_cli/core/command_messages/` or, for strings used
+only by the CLI and its runner, `src/wgsextract_cli/commands/_messages/`.
 
 ### Benchmark fixture ploidy
 
@@ -451,6 +452,15 @@ helper import paths. Its `deepvariant_pipeline/` package separates model/image
 selection (`models.py`), host/postprocess resource planning (`resources.py`) and
 resumable stage execution (`stages.py`).
 
+### Python import layers
+
+API modules import command implementations inside operation functions, not at
+module level. Put help text and other data needed on both sides in a shared
+module so importing parameter definitions doesn't load command runners.
+For VCF, runners and the public `api.vcf` facade both use the declarations
+under `api/vcf_specs/`. Keep these declarations independent of runners so
+implementations don't have to import the API dispatch facade.
+
 ### Python module size ratchet
 
 `pixi run lint` checks Python files under `src/`, `tests/` and `scripts/`.
@@ -519,9 +529,10 @@ keep shared helpers and function-scoped fixtures, so existing imports and fixtur
 behavior remain stable. New integration modules must retain their CI tier.
 Imported fixture aliases preserve autouse behavior too: report siblings retain
 `served_lists` so their gene-list downloads stay isolated behind the fake network.
-Modules using the shared `out/fake_30x` fixtures also retain a direct
-`ensure_fake_data` import: the loadgroup scheduler uses it to keep shared-data
-generation on one worker, even when the fixture itself is imported.
+Modules using the shared `out/fake_30x` data set
+`pytestmark = pytest.mark.shared_fake_data`. The shard planner and loadgroup
+scheduler use that marker to keep these modules together, including when
+they use the data through an imported fixture.
 The standalone `test_server_shared_data.py` guard names its source inputs with
 explicit repository-relative paths, so affected-test selection runs it whenever
 those consumer modules change.
@@ -541,7 +552,7 @@ tests never removes their checks from readiness or certification.
   - the result manifest
   - structured warnings
   - documented CLI and API behaviour
-- **Use real tools on tiny data.** Prefer the fake genomes and fixtures with real samtools and bcftools. The helpers live in `tests/htslib_helpers.py`, `tests/fake_tools.py` and `tests/smoke_utils.py`. For Pixi environments, the `fake_pixi` fixture runs a stand-in pixi with fake environments in a temporary folder. For disk-space preflights, `tests/disk_volumes.Volumes` puts folders on fake volumes with a set amount of free space and makes inputs look bigger than they are.
+- **Use real tools on tiny data.** Prefer the fake genomes and fixtures with real samtools and bcftools. The helpers live in `tests/htslib_helpers.py` and `tests/smoke_utils.py`. Import tool stand-ins from their specific modules under `tests/fakes/` so changes select only their consumers. For Pixi environments, import the `fake_pixi` fixture from `tests.fakes.pixi` to run a stand-in pixi with fake environments in a temporary folder. For disk-space preflights, `tests/disk_volumes.Volumes` puts folders on fake volumes with a set amount of free space and makes inputs look bigger than they are.
 - **Mock only true boundaries:** network, containers, GPU, very slow tools, the OS or platform, and the clock. Don't patch private helpers (`_name`) or the command runner to record what would have run.
 - **Assert argv only where the flags are the scientific contract.** For example, a caller's ploidy or a minimum mapping quality. Assert just those flags, with a `# contract: <why>` comment.
 - **Check message codes or key facts, not whole prose.** Help text is checked once, by the generated-help and doc tests.

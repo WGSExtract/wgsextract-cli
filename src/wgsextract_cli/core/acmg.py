@@ -8,6 +8,8 @@ are a research aid, never a diagnosis.
 
 from __future__ import annotations
 
+from wgsextract_cli.core.utils import UsageError
+
 DISCLAIMER = (
     "Research use only; not a diagnosis. These ACMG/AMP classes are computed "
     "automatically by fastVEP from public databases, without the clinical, "
@@ -26,3 +28,11 @@ CLASSES = {
     "B": "Benign",
 }
 PATHOGENIC = ("P", "LP")
+
+
+def require_opt_in(research_acmg: bool) -> None:
+    if not research_acmg:
+        raise UsageError(
+            "vcf acmg runs only with --research-acmg (research_acmg in the API), "
+            f"which confirms that you read this: {DISCLAIMER}"
+        )

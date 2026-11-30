@@ -11,6 +11,7 @@ from pathlib import Path
 from scripts.ci_efficiency_report import ReportGitHub
 from scripts.ci_github import ArtifactApi, GitHub, gh_api_bytes
 from scripts.ci_test_budget import TOTAL, Cost, load_baseline, totals
+from scripts.ci_test_dependencies import is_test_filename
 from scripts.ci_test_usefulness import (
     MARKER,
     TITLE,
@@ -117,7 +118,7 @@ def measure(
     tests = {
         path
         for path in git(root, "ls-files", "-z", "--", "tests").split("\0")
-        if Path(path).name.startswith("test_") and path.endswith(".py")
+        if is_test_filename(Path(path).name)
     }
     evidence = collect(api, start, end, now, tests, download)
     rows = summarize(evidence.reports)
