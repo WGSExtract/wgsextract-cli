@@ -433,6 +433,7 @@ against HG002 GRCh38 GIAB v4.2.1 with no QUAL tuning:
 
 The paired whole-genome outputs were not identical: two VCF variant keys
 (CHROM/POS/REF/ALT/FILTER/GT) appeared only in CPU and one only in MPS.
+Some records with matching keys had different QUAL or annotations.
 MPS emitted one extra gVCF reference record; the other reference records
 matched in every column.
 
