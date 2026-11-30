@@ -20,6 +20,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 APP_DIR = "app"
+TAURI_MANIFEST = f"{APP_DIR}/web/packagers/tauri/Cargo.toml"
 IS_WINDOWS = sys.platform.startswith("win")
 PYTHON = sys.executable
 PYTHON_TEST_DIRS = ("tools/tests", "tools/localization/tests", "tools/packaging/tests")
@@ -80,7 +81,7 @@ def lint(_: str) -> list[Command]:
             *bundle_paths(),
         ],
         python("tools/localization/lint_locales.py", "--strict"),
-        python("-m", "compileall", "-q", "tools", "scripts"),
+        python("-m", "ruff", "check", "tools", "scripts", "tests"),
         [
             "npx",
             "--prefix",
@@ -102,6 +103,14 @@ def test(_: str) -> list[Command]:
     return [
         npm("test"),
         *(python("-m", "unittest", "discover", "-s", path) for path in test_dirs),
+    ]
+
+
+def tauri_check(_: str) -> list[Command]:
+    manifest = ["--locked", "--manifest-path", TAURI_MANIFEST]
+    return [
+        ["cargo", "test", *manifest],
+        ["cargo", "clippy", *manifest, "--all-targets", "--", "-D", "warnings"],
     ]
 
 
@@ -156,7 +165,7 @@ CLEAN_SCRIPT = (
 
 
 def ci(_: str) -> list[Command]:
-    return [*lint(""), *test("")]
+    return [*lint(""), *test(""), *tauri_check("")]
 
 
 # action -> (handler, default target, allowed targets)
@@ -165,6 +174,7 @@ ACTIONS: dict[str, tuple[Callable[[str], list[Command]], str, tuple[str, ...]]] 
     "precheck": (precheck, "", ()),
     "lint": (lint, "", ()),
     "test": (test, "", ()),
+    "tauri-check": (tauri_check, "", ()),
     "ci": (ci, "", ()),
     "build": (build, "web", ("web", "tauri")),
     "run": (run, "web", ("web", "dev", "tauri")),
@@ -191,8 +201,15 @@ def resolve(action: str, target: str | None) -> list[Command]:
 
 def execute(command: Command) -> int:
     executable = shutil.which(command[0]) or command[0]
+    env = None
+    if command[0] == "cargo":
+        # Native unit tests don't need the release bundle or its generated assets.
+        env = {
+            **os.environ,
+            "TAURI_CONFIG": '{"build":{"frontendDist":null},"bundle":{"resources":[]}}',
+        }
     return subprocess.run(
-        [executable, *command[1:]], cwd=REPO_ROOT, check=False
+        [executable, *command[1:]], cwd=REPO_ROOT, check=False, env=env
     ).returncode
 
 

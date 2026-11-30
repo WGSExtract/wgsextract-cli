@@ -15,6 +15,7 @@ globalThis.window = Object.assign(new EventTarget(), {
 
 const { createInitialState, state } = await import("../dist/web/src/client/state.js");
 const { applyMenuCheckResult, checkForUpdates, downloadUpdate, initializeTauriUpdater, installUpdate, updateInProgressOrCached } = await import("../dist/web/src/client/tauri-updater.js");
+const { renderUpdatePopover } = await import("../dist/web/src/client/view/update.js");
 globalThis.fetch = async () => Response.json(state.networkSettings);
 
 function resetState() {
@@ -31,6 +32,42 @@ function setTauriMock(invoke) {
     event: { listen: async () => () => {} },
   };
 }
+
+test("#1715 a check error without an update resource offers to retry the check", async () => {
+  resetState();
+  setTauriMock(async () => { throw new Error("Offline"); });
+  await checkForUpdates({ revealOnAvailable: true });
+  const popover = renderUpdatePopover();
+  assert.match(popover, /data-update-retry-check[^>]*>Retry check</);
+  assert.doesNotMatch(popover, /data-update-download/);
+});
+
+test("#1715 a failed recheck offers Retry check even with a retained update resource", async () => {
+  resetState();
+  setTauriMock(async () => ({ currentVersion: "1.0", availableVersion: "1.1", updateRid: 7 }));
+  await checkForUpdates();
+  setTauriMock(async () => { throw new Error("Offline"); });
+  await checkForUpdates({ revealOnAvailable: true });
+
+  assert.equal(state.update.updateRid, 7);
+  assert.match(renderUpdatePopover(), /data-update-retry-check[^>]*>Retry check</);
+});
+
+test("#1715 repeated clicks invoke the installer only once", async () => {
+  resetState();
+  Object.assign(state.update, { status: "downloaded", updateRid: 7, bytesRid: 8 });
+  const installed = Promise.withResolvers();
+  const calls = [];
+  setTauriMock((command) => {
+    calls.push(command);
+    return installed.promise;
+  });
+  const first = installUpdate();
+  const second = installUpdate();
+  assert.deepEqual(calls, ["gfc_update_install"]);
+  installed.resolve();
+  await Promise.all([first, second]);
+});
 
 test("dedupes concurrent updater checks", async () => {
   resetState();
@@ -226,6 +263,15 @@ test("#1052 Network mode Off keeps startup offline while subscribing to local up
 async function freshUpdater(tag) {
   return import(`../dist/web/src/client/tauri-updater.js?${tag}`);
 }
+
+test("#1715 browser mode does not start polling for the updater bridge", async (t) => {
+  resetState();
+  const timeout = t.mock.method(window, "setTimeout", () => 0);
+  const updater = await freshUpdater("plain-browser");
+  updater.initializeTauriUpdater();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(timeout.mock.callCount(), 0);
+});
 
 async function runStartup(tag, invoke) {
   const originalSetTimeout = globalThis.window.setTimeout;

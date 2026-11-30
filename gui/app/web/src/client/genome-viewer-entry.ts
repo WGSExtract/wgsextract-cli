@@ -1,4 +1,5 @@
 import { openGenePage } from "./gene-page.js";
+import { firstPathValue } from "../../../shared/rendering.js";
 import { openGenomeViewer } from "./genome-viewer-launcher.js";
 import { commandContext, elements } from "./model.js";
 import { runAction } from "./operations.js";
@@ -35,7 +36,7 @@ export function bindGenomeViewerEvents() {
                 void runAction(matched.action, commandContext(), matched.reference, { opener: button });
                 return;
             }
-            openGenomeViewer(state.localizationCode, state.labels, button, String(state.fieldValues[controlID] ?? ""));
+            openGenomeViewer(state.localizationCode, state.labels, button, firstPathValue(state.fieldValues[controlID]));
         });
     });
     elements<HTMLButtonElement>("[data-result-viewer]").forEach((button) => {

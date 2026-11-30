@@ -40,9 +40,8 @@ void wgse_srand48(long seed);
 
 #define fsync(fd) _commit(fd)
 
-/* Positioned I/O on a CRT file descriptor (OVERLAPPED ReadFile/WriteFile).
- * Unlike POSIX, the descriptor's file position may move, so don't mix these
- * with read/write/lseek on the same descriptor. */
+/* Positioned I/O on a CRT file descriptor, without moving its file position.
+ * The disk file must allow reopening for the requested access. */
 ssize_t pread(int fd, void *buf, size_t count, off_t offset);
 ssize_t pwrite(int fd, const void *buf, size_t count, off_t offset);
 

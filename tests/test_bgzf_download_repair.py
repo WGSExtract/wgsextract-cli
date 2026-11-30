@@ -1,7 +1,9 @@
 """Exercise repair through the shared downloader with real BGZF and HTTP."""
 
+import gzip
 import hashlib
 import os
+import random
 import shutil
 import subprocess
 from collections.abc import Iterator
@@ -11,13 +13,47 @@ import pytest
 
 from tests.htslib_helpers import needs_tools
 from tests.http_server import RangeServer, serving
+from wgsextract_cli.core.bgzf import ensure_bgzf, is_bgzf
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.ref_library import downloads, segmented
 from wgsextract_cli.core.ref_library.segmented import ranged_revision
+from wgsextract_cli.core.utils import run_command
 
 pytestmark = needs_tools("bgzip")
 
 Panel = tuple[bytes, list[tuple[int, int]]]
+
+
+@needs_tools("samtools")
+@pytest.mark.parametrize("compressed", [False, True], ids=["plain", "gzip"])
+def test_1722_threaded_bgzf_preserves_bytes_and_fasta_index(
+    tmp_path: Path, compressed: bool
+) -> None:
+    bases = "".join(random.Random(1722).choices("ACGT", k=200_000))
+    fasta = (
+        ">chrA\n"
+        + "\n".join(bases[i : i + 80] for i in range(0, len(bases), 80))
+        + "\n"
+    ).encode()
+    payload = gzip.compress(fasta) if compressed else fasta
+    extension = ".fa.gz" if compressed else ".fa"
+    outputs = []
+    for threads in (1, 2):
+        source = tmp_path / f"ref-{threads}{extension}"
+        source.write_bytes(payload)
+        path = ensure_bgzf(str(source), threads=threads)
+        assert path is not None
+        assert is_bgzf(path)
+        outputs.append(Path(path))
+    serial, threaded = outputs
+    assert serial.read_bytes() == threaded.read_bytes()
+    assert gzip.decompress(threaded.read_bytes()) == fasta
+
+    run_command(["samtools", "faidx", threaded])
+    region = run_command(
+        ["samtools", "faidx", threaded, "chrA:65000-66000"], capture_output=True
+    )
+    assert "".join(region.stdout.splitlines()[1:]) == bases[64_999:66_000]
 
 
 @pytest.fixture

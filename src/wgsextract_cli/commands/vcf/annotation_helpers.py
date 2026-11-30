@@ -11,14 +11,20 @@ from wgsextract_cli.api._params import param_fields
 from wgsextract_cli.api.vcf import _VcfFileParams
 from wgsextract_cli.commands._messages.vcf import LOG_MESSAGES
 from wgsextract_cli.core import resource_releases
-from wgsextract_cli.core.bgzf import is_bgzf
+from wgsextract_cli.core.bgzf import bgzip_command, is_bgzf
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
+from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.output_checks import (
     vcf_record_count,
     warn_if_nothing_annotated,
 )
-from wgsextract_cli.core.paths import absolute_path, expand_path
+from wgsextract_cli.core.paths import (
+    absolute_path,
+    append_suffix,
+    expand_path,
+    file_generation,
+)
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 from wgsextract_cli.core.results import current_result
 from wgsextract_cli.core.temp_directory import (
@@ -124,6 +130,35 @@ def _move_into_place(path: str, final: str) -> None:
         Path(index).unlink(missing_ok=True)
 
 
+def _prepare_plain_annotation(source: Path, prepared: Path, label: str) -> None:
+    marker = append_suffix(prepared, ".source")
+    generation = file_generation(source)
+    fingerprint = f"{generation}\n".encode("ascii")
+    try:
+        if prepared.is_file() and marker.read_bytes() == fingerprint:
+            return
+    except FileNotFoundError:
+        pass
+
+    logging.info("Compressing %s annotation resource: %s", label, source)
+    with tempfile.TemporaryDirectory(dir=prepared.parent, prefix=".prepare-") as work:
+        staged = Path(work, "table.gz")
+        with staged.open("wb") as stream:
+            run_command(bgzip_command("-c", str(source)), stdout=stream)
+        if file_generation(source) != generation:
+            raise WGSExtractError(
+                f"Annotation resource changed while compressing {source}; retry."
+            )
+        staged_marker = Path(work, "source")
+        staged_marker.write_bytes(fingerprint)
+        # A stopped rebuild must not leave previous metadata or indexes on new data.
+        marker.unlink(missing_ok=True)
+        for suffix in (".tbi", ".csi"):
+            append_suffix(prepared, suffix).unlink(missing_ok=True)
+        staged.replace(prepared)
+        staged_marker.replace(marker)
+
+
 def prepare_tabix_annotation(
     annotation_path: str,
     label: str,
@@ -136,26 +171,26 @@ def prepare_tabix_annotation(
 
         return str(ensure_vcf_prepared(annotation_path))
 
-    prepared_path = annotation_path
-    if not annotation_path.lower().endswith((".gz", ".bgz")):
-        key = hashlib.sha256(str(Path(annotation_path).resolve()).encode()).hexdigest()[
-            :16
-        ]
-        copies = Path(input_scratch_directory(), f"annotation-{key}")
-        copies.mkdir(exist_ok=True)
-        prepared_path = str(copies / (Path(annotation_path).name + ".gz"))
-        if (
-            not Path(prepared_path).exists()
-            or Path(prepared_path).stat().st_mtime
-            <= Path(annotation_path).stat().st_mtime
-        ):
-            bgzip = get_tool_path("bgzip")
-            logging.info(
-                "Compressing %s annotation resource: %s", label, annotation_path
-            )
-            with _staged_output(prepared_path) as tmp, open(tmp, "wb") as f_out:
-                run_command([bgzip, "-c", annotation_path], stdout=f_out)
+    if annotation_path.lower().endswith((".gz", ".bgz")):
+        return _index_tabix_annotation(
+            annotation_path, label, seq_col, begin_col, end_col
+        )
 
+    source = Path(annotation_path).absolute()
+    key = hashlib.sha256(str(source.resolve()).encode()).hexdigest()[:16]
+    copies = Path(input_scratch_directory(), f"annotation-{key}")
+    copies.mkdir(exist_ok=True)
+    prepared = copies / f"{source.name}.gz"
+    with build_lock(str(copies / ".prepare.lock")):
+        _prepare_plain_annotation(source, prepared, label)
+        return _index_tabix_annotation(
+            str(prepared), label, seq_col, begin_col, end_col
+        )
+
+
+def _index_tabix_annotation(
+    prepared_path: str, label: str, seq_col: str, begin_col: str, end_col: str
+) -> str:
     if not is_bgzf(prepared_path):
         raise WGSExtractError(
             f"{label} resource {prepared_path} is plain gzip, not BGZF, so it cannot "

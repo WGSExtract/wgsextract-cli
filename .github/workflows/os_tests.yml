@@ -27,9 +27,6 @@ on:
         description: Install the hs38 reference library the reference-backed tests read.
         type: boolean
         default: false
-      skip-generic:
-        type: boolean
-        default: false
       setup-checks:
         type: boolean
         default: true
@@ -290,13 +287,10 @@ jobs:
           QUEUE_DEDUPE: ${{ inputs.queue-dedupe }}
           MERGE_GROUP_RUN: ${{ steps.merge-group.outcome == 'success' && steps.merge-group.outputs.run || '' }}
           SYMBOL_DISABLED: ${{ vars.CI_DISABLE_SYMBOL_SELECTION }}
-          # Ubuntu x64 alone runs the reviewed OS-independent tests.
-          SKIP_INDEPENDENT: ${{ inputs.os != 'ubuntu' || inputs.skip-generic }}
         # -n logical overrides test-ci's -n auto: with psutil installed, auto
         # counts physical cores, two of the four vCPUs on hosted x64 runners (#1305).
         run: |
           args=(-n logical)
-          if [ "$SKIP_INDEPENDENT" = true ]; then args+=(--ci-skip-independent); fi
           if [ "$EVENT" != pull_request ] && [ "$EVENT" != merge_group ]; then
             args+=(--cov=wgsextract_cli --cov-report=xml:out/coverage.xml)
           fi
@@ -304,7 +298,7 @@ jobs:
             args+=(--cov-context=test --cov-config=.github/coverage-impact.ini)
           fi
           # A module earns the same hash whichever duration bin it lands in.
-          cache=(--cache-job "os=$OS tier=all shard=all skip-independent=$SKIP_INDEPENDENT")
+          cache=(--cache-job "os=$OS tier=all shard=all")
           main_cache=(--cache-read main=out/test-cache/main/passed.json)
           for index in 2 3; do
             if [ -f "out/test-cache/main-shard-$index/passed.json" ]; then

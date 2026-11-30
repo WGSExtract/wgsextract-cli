@@ -399,8 +399,8 @@ def test_cleanup_problem_does_not_fail_a_finished_realign(
     monkeypatch.setenv("PATH", f"{host.bin}{os.pathsep}{os.environ['PATH']}")
     fakes = _Fakes(monkeypatch)
 
-    def align(args):
-        fakes.align(args)
+    def align(args, *, before_write):
+        fakes.align(args, before_write=before_write)
         Path(args.r1).unlink()
 
     monkeypatch.setattr(realign.align_cmd, "run", align)

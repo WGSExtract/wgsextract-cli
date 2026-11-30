@@ -67,6 +67,34 @@ export function showNetworkConsent(onChoice: (acceptedHere: boolean) => void) {
     dialog.showModal();
 }
 
+export async function confirmSetupDownload(signal: AbortSignal) {
+    if (signal.aborted) return false;
+    const { labels } = state;
+    const dialog = document.createElement("dialog");
+    dialog.className = "network-consent-dialog";
+    dialog.dataset.setupDownloadConfirmation = "";
+    dialog.setAttribute("aria-labelledby", "setup-download-confirmation-title");
+    dialog.setAttribute("aria-describedby", "setup-download-confirmation-message");
+    dialog.innerHTML = `
+      <h2 id="setup-download-confirmation-title">${escapeHTML(labels.setupTitle)}</h2>
+      <p id="setup-download-confirmation-message">${escapeHTML(labels.networkConfirmSetup)}</p>
+      <form class="modal-actions" method="dialog">
+        <button class="secondary-button" value="cancel" autofocus>${escapeHTML(labels.networkNotNow)}</button>
+        <button class="action-button primary" value="run">${escapeHTML(labels.setupRunButtonTitle)}</button>
+      </form>`;
+    document.body.append(dialog);
+    const cancel = () => dialog.close("cancel");
+    try {
+        dialog.showModal();
+        signal.addEventListener("abort", cancel, { once: true });
+        await new Promise<void>((resolve) => dialog.addEventListener("close", () => resolve(), { once: true }));
+        return !signal.aborted && dialog.returnValue === "run";
+    } finally {
+        signal.removeEventListener("abort", cancel);
+        dialog.remove();
+    }
+}
+
 let savingSettings = false;
 let settingsVisible = false;
 export async function fetchNetworkSettings() {

@@ -275,7 +275,7 @@ def test_1492_duration_matrix_leaves_queue_and_arm64_single_job() -> None:
     plan = (WORKFLOWS / "pr_ci.yml").read_text().split("id: shards", 1)[1]
     assert "if: github.event_name == 'pull_request'" in plan.split("env:", 1)[0]
     assert "writer: ${{ strategy.job-index == 0 }}" in suite
-    assert 'cache-job "os=$OS tier=all shard=all ' in suite
+    assert 'cache-job "os=$OS tier=all shard=all"' in suite
 
 
 def test_1038_smoke_shares_setup_and_preserves_first_failure_evidence() -> None:
@@ -689,4 +689,4 @@ def test_queue_smoke_cannot_invoke_the_hosted_pr_os_suites() -> None:
     assert 'get_tool_path("fastvep")' in queue
     ubuntu = (WORKFLOWS / "ubuntu_ci.yml").read_text()
     lint = ubuntu.split("\n  lint:\n", 1)[1].split("\n  test-ubuntu:\n", 1)[0]
-    assert "mypy" in lint and "certified" not in lint
+    assert "pixi run -e lint typecheck-platforms" in lint and "certified" not in lint

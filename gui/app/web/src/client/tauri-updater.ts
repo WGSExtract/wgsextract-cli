@@ -2,6 +2,7 @@ import { scheduleRender } from "./rerender.js";
 import { state } from "./state.js";
 import { networkAllowed } from "../../../shared/network-settings.js";
 import { fetchNetworkSettings } from "./network-consent.js";
+import { isTauriRuntime } from "./platform.js";
 
 type TauriInvoke = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
 type TauriListen = <T>(
@@ -123,6 +124,8 @@ type UpdateCheckOptions = {
     activity?: "startup-update";
     revealOnAvailable?: boolean;
     autoDownloadAndInstall?: boolean;
+    /** Setup is not an explicit check: honor the preference again after its confirmation. */
+    requireEnabled?: boolean;
     /** A startup check nobody asked for: when it fails (offline, say), leave no error button behind. */
     quietOnError?: boolean;
 };
@@ -147,7 +150,8 @@ export async function checkForUpdates(options: UpdateCheckOptions = {}) {
 
 async function runUpdateCheck(options: UpdateCheckOptions) {
     const freshSettings = await fetchNetworkSettings().catch(() => undefined);
-    if (!freshSettings || !networkAllowed(freshSettings, options.activity ?? "external")) return;
+    if (!freshSettings || (options.requireEnabled && !freshSettings.allowUpdateChecks)
+        || !networkAllowed(freshSettings, options.activity ?? "external")) return;
     const tauri = tauriAPI();
     if (!tauri) {
         state.update.supported = false;
@@ -208,6 +212,7 @@ async function runUpdateCheck(options: UpdateCheckOptions) {
             return;
         }
         state.update.status = "error";
+        state.update.failure = "check";
         state.update.message = message;
         state.update.popoverVisible = Boolean(options.revealOnAvailable);
         console.error("Update check failed:", error);
@@ -248,6 +253,7 @@ export async function downloadUpdate(acceptedBy = "user") {
         return true;
     } catch (error) {
         state.update.status = "error";
+        state.update.failure = "download";
         state.update.message = error instanceof Error ? error.message : String(error);
         console.error("Update download failed:", error);
     } finally {
@@ -257,7 +263,7 @@ export async function downloadUpdate(acceptedBy = "user") {
 
 export async function installUpdate() {
     const tauri = tauriAPI();
-    if (!tauri || state.update.updateRid == null || state.update.bytesRid == null) {
+    if (!tauri || state.update.status === "installing" || state.update.updateRid == null || state.update.bytesRid == null) {
         return;
     }
     state.update.status = "installing";
@@ -271,6 +277,7 @@ export async function installUpdate() {
         });
     } catch (error) {
         state.update.status = "error";
+        state.update.failure = "install";
         state.update.message = error instanceof Error ? error.message : String(error);
         console.error("Update install failed:", error);
         scheduleRender();
@@ -308,6 +315,7 @@ function tauriAPI() {
 }
 
 async function waitForTauriAPI() {
+    if (!isTauriRuntime(window as TauriGlobal)) return null;
     const deadline = Date.now() + 10_000;
     let tauri = tauriAPI();
     while (!tauri && Date.now() < deadline) {

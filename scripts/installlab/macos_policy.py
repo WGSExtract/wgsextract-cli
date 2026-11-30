@@ -84,7 +84,7 @@ def restore(ssh: list[str], vnc_log: Path, evidence: Path) -> None:
         return
     print(before.stderr.strip(), flush=True)
     require_ui_tools()
-    from vncdotool import api  # type: ignore[import-untyped]
+    from vncdotool import api
 
     match = re.search(r"vnc://[^\s]+", vnc_log.read_text())
     if match is None:
