@@ -37,15 +37,19 @@ from wgsextract_cli.api.vcf_specs.calling import (
 from wgsextract_cli.api.vcf_specs.compare import VcfCompareParams
 from wgsextract_cli.api.vcf_specs.files import (
     VcfAnnotateParams,
+    VcfBgzfParams,
     VcfCallabilityParams,
     VcfFilterParams,
     VcfGraniteQcParams,
+    VcfGvcfToVcfParams,
     VcfImputeParams,
+    VcfIndexParams,
     VcfInfoParams,
     VcfPrepareParams,
     VcfTableParams,
     VcfToFastaParams,
     VcfTrioParams,
+    VcfUnindexParams,
     VcfVariantQcParams,
 )
 from wgsextract_cli.api.vcf_specs.shared import _VcfFileParams
@@ -149,6 +153,22 @@ CERTIFICATION = {
     ),
     "vcf info": tested(
         _REVIEWED, "test_vcf_info.py", "VCF statistics and build checks on fixtures."
+    ),
+    "vcf index": tested(
+        _REVIEWED, "test_vcf_info.py", "Tabix and CSI indexes of fixture VCFs."
+    ),
+    "vcf unindex": tested(
+        _REVIEWED, "test_vcf_info.py", "Index removal on fixture VCFs."
+    ),
+    "vcf bgzf": tested(
+        _REVIEWED,
+        "test_vcf_info.py",
+        "Gzip and plain fixture VCFs recompressed as BGZF, content unchanged.",
+    ),
+    "vcf gvcf-to-vcf": tested(
+        _REVIEWED,
+        "test_vcf_info.py",
+        "Variant calls of fixture GATK and bcftools gVCFs checked with bcftools.",
     ),
     "vcf variantqc": validated(
         "2026-11-26",
@@ -279,6 +299,10 @@ NEEDS = {
     "vcf indel": _n(HOURS, *_CALL),
     "vcf call": _n(HOURS, *_CALL, optional="bgzip delly pbsv sambamba sniffles"),
     "vcf info": _n(SECONDS, "bcftools", optional="htsfile samtools tabix"),
+    "vcf index": _n(SECONDS, "bcftools"),
+    "vcf unindex": _n(SECONDS),
+    "vcf bgzf": _n(MINUTES, "bcftools", "bgzip", optional="tabix"),
+    "vcf gvcf-to-vcf": _n(MINUTES, "bcftools", "tabix"),
     "vcf variantqc": _n(
         MINUTES, optional="bcftools bgzip discvrseq java17 samtools tabix"
     ),
@@ -376,6 +400,14 @@ cmd_granite_qc = command_handler(
 cmd_impute = command_handler("wgsextract_cli.commands.vcf.imputation", "cmd_impute")
 cmd_indel = command_handler("wgsextract_cli.commands.vcf.basic", "cmd_indel")
 cmd_info = command_handler("wgsextract_cli.commands.vcf.info", "cmd_vcf_info")
+cmd_index = command_handler("wgsextract_cli.commands.vcf.index_files", "cmd_vcf_index")
+cmd_unindex = command_handler(
+    "wgsextract_cli.commands.vcf.index_files", "cmd_vcf_unindex"
+)
+cmd_bgzf = command_handler("wgsextract_cli.commands.vcf.index_files", "cmd_vcf_bgzf")
+cmd_gvcf_to_vcf = command_handler(
+    "wgsextract_cli.commands.vcf.index_files", "cmd_gvcf_to_vcf"
+)
 cmd_pharmcat = command_handler("wgsextract_cli.commands.vcf.pharmcat", "cmd_pharmcat")
 cmd_prepare = command_handler("wgsextract_cli.commands.vcf.prepare", "cmd_prepare")
 cmd_pharmgkb = command_handler("wgsextract_cli.commands.vcf.splicing", "cmd_pharmgkb")
@@ -615,6 +647,32 @@ def register(
             "Quick summary of a VCF, gVCF or BCF: reference build/model, samples, format, and record counts.",
             VcfInfoParams,
             cmd_info,
+        ),
+        (
+            "index",
+            "Index a bgzipped VCF (.tbi) or a BCF (.csi) in place.",
+            VcfIndexParams,
+            cmd_index,
+        ),
+        (
+            "unindex",
+            "Delete a VCF's index files (.tbi, .csi).",
+            VcfUnindexParams,
+            cmd_unindex,
+        ),
+        (
+            "bgzf",
+            "Recompress a gzip or uncompressed VCF as BGZF, which most tools need, "
+            "and index it.",
+            VcfBgzfParams,
+            cmd_bgzf,
+        ),
+        (
+            "gvcf-to-vcf",
+            "Write a gVCF's variant calls as a regular VCF: reference blocks and "
+            "no-calls dropped, <NON_REF>/<*> alleles trimmed.",
+            VcfGvcfToVcfParams,
+            cmd_gvcf_to_vcf,
         ),
         (
             "variantqc",

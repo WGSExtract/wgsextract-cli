@@ -24,6 +24,7 @@ from .breadth import (
     whole_contig_ns,
 )
 from .metrics import IdxStat, contig_key, is_primary_contig
+from .unaligned import file_stats_line, read_length_lines, render_unaligned
 
 
 def _health_lines(health: Mapping[str, Any]) -> list[str]:
@@ -50,31 +51,10 @@ def _health_lines(health: Mapping[str, Any]) -> list[str]:
     return lines
 
 
-def _read_length_lines(lengths: Mapping[str, Any] | None, detailed: bool) -> list[str]:
-    """Long reads' N50, mapped fraction and (detailed) length histogram."""
-    if not lengths:
-        return []
-    lines = [f"{'Read N50':<28}{lengths['read_n50']:,} bp, {lengths['method']}"]
-    if lengths.get("mapped_read_pct") is not None:
-        lines.append(
-            f"{'Mapped Reads':<28}{lengths['mapped_read_pct']:.1f} % of reads, "
-            f"{lengths['mapped_read_method']}"
-        )
-    elif lengths.get("mapped_read_method"):
-        lines.append(f"{'Mapped Reads':<28}{lengths['mapped_read_method']}")
-    if detailed:
-        lines.append(f"{'Read Lengths':<28}{'reads':>8}{'bases':>8}")
-        for row in lengths["length_histogram"]:
-            low, high = row["min_bp"] / 1000, row["max_bp"]
-            label = f"{low:g}-{high / 1000:g} kb" if high else f">= {low:g} kb"
-            lines.append(
-                f"  {label:<26}{row['reads_pct']:>7.1f}%{row['bases_pct']:>7.1f}%"
-            )
-    return lines
-
-
 def render_info(data: Mapping[str, Any], detailed: bool = False) -> str:
     """Generate the formatted console output string."""
+    if (data.get("file_stats") or {}).get("unaligned"):
+        return render_unaligned(data, detailed)
     output_lines = []
     if detailed and data.get("chrom_table_csv"):
         reader = list(csv.DictReader(io.StringIO(data["chrom_table_csv"])))
@@ -144,7 +124,7 @@ def render_info(data: Mapping[str, Any], detailed: bool = False) -> str:
         output_lines.append(
             f"{LOG_MESSAGES['info_avg_insert_size']:<28}{data.get('avg_insert_size', 0):.0f} bp (SD={data.get('std_insert_size', 0):.0f} bp)"
         )
-        output_lines.extend(_read_length_lines(data.get("read_lengths"), detailed))
+        output_lines.extend(read_length_lines(data.get("read_lengths"), detailed))
     else:
         output_lines.append(
             f"{LOG_MESSAGES['info_avg_read_len']:<28}{LOG_MESSAGES['info_could_not_compute']}"
@@ -176,9 +156,7 @@ def render_info(data: Mapping[str, Any], detailed: bool = False) -> str:
     output_lines.extend(_health_lines(data.get("alignment_health") or {}))
 
     fstats = data.get("file_stats", {})
-    output_lines.append(
-        f"{LOG_MESSAGES['info_file_stats']:<28}{'Sorted' if fstats.get('sorted') else 'Unsorted'}, {'Indexed' if fstats.get('indexed') else 'Unindexed'}, {fstats.get('size_gb', 0):.1f} GBs"
-    )
+    output_lines.append(file_stats_line(fstats))
     if fstats.get("version"):
         output_lines.append(f"{'File Format':<28}{fstats['version']}")
 
@@ -219,7 +197,8 @@ def render_info(data: Mapping[str, Any], detailed: bool = False) -> str:
             "  Mapped Reads    - Long reads: % of reads (not records) that map.",
             "  File Content    - Auto (Autosomes), X/Y, Mito, Other (Alts), Unmap.",
             "  Sequencer       - Identified sequencing platform based on read IDs.",
-            "  File Stats      - Binary status (Sorted/Indexed) and file size.",
+            "  File Stats      - Sorted (by coordinate), Name sorted (mates side by",
+            "                    side) or Unsorted; Indexed or not; file size.",
             "=" * 60,
         ]
         output_lines.extend(glossary)

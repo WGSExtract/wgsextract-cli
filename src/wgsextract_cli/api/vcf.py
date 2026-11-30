@@ -103,14 +103,18 @@ from .vcf_specs.annotations import VcfSvFreqParams as VcfSvFreqParams
 from .vcf_specs.compare import VcfCompareParams as VcfCompareParams
 from .vcf_specs.files import HAPLOTYPES as HAPLOTYPES
 from .vcf_specs.files import VcfAnnotateParams as VcfAnnotateParams
+from .vcf_specs.files import VcfBgzfParams as VcfBgzfParams
 from .vcf_specs.files import VcfCallabilityParams as VcfCallabilityParams
 from .vcf_specs.files import VcfFilterParams as VcfFilterParams
 from .vcf_specs.files import VcfGraniteQcParams as VcfGraniteQcParams
+from .vcf_specs.files import VcfGvcfToVcfParams as VcfGvcfToVcfParams
+from .vcf_specs.files import VcfIndexParams as VcfIndexParams
 from .vcf_specs.files import VcfInfoParams as VcfInfoParams
 from .vcf_specs.files import VcfPrepareParams as VcfPrepareParams
 from .vcf_specs.files import VcfTableParams as VcfTableParams
 from .vcf_specs.files import VcfToFastaParams as VcfToFastaParams
 from .vcf_specs.files import VcfTrioParams as VcfTrioParams
+from .vcf_specs.files import VcfUnindexParams as VcfUnindexParams
 from .vcf_specs.files import VcfVariantQcParams as VcfVariantQcParams
 from .vcf_specs.shared import _OVERRIDE_HELP as _OVERRIDE_HELP
 from .vcf_specs.shared import _AnnotatorParams as _AnnotatorParams
@@ -475,6 +479,10 @@ __all__ = [
     "VcfSpliceaiParams",
     "VcfGraniteQcParams",
     "VcfInfoParams",
+    "VcfIndexParams",
+    "VcfUnindexParams",
+    "VcfBgzfParams",
+    "VcfGvcfToVcfParams",
     "VcfTableParams",
     "VcfCompareParams",
     "VcfToFastaParams",
@@ -493,6 +501,10 @@ __all__ = [
     "granite_qc",
     "indel",
     "info",
+    "index",
+    "unindex",
+    "bgzf",
+    "gvcf_to_vcf",
     "pharmcat",
     "pharmgkb",
     "phylop",
@@ -662,6 +674,64 @@ def info(
     from wgsextract_cli.commands.vcf.info import run_vcf_info
 
     return execute(params, run_vcf_info, progress=progress, cancel=cancel, check=check)
+
+
+def index(
+    params: VcfIndexParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Index the VCF in place (output role ``vcf_index``)."""
+    from wgsextract_cli.commands.vcf.index_files import run_vcf_index
+
+    return execute(params, run_vcf_index, progress=progress, cancel=cancel, check=check)
+
+
+def unindex(
+    params: VcfUnindexParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Delete the VCF's indexes (metric ``removed_indexes``)."""
+    from wgsextract_cli.commands.vcf.index_files import run_vcf_unindex
+
+    return execute(
+        params, run_vcf_unindex, progress=progress, cancel=cancel, check=check
+    )
+
+
+def bgzf(
+    params: VcfBgzfParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Write the VCF recompressed as BGZF (role ``bgzf_vcf``) and its index
+    (``bgzf_vcf_index``), or warn ``vcf_bgzf_unindexed`` when it can't be."""
+    from wgsextract_cli.commands.vcf.index_files import run_vcf_bgzf
+
+    return execute(params, run_vcf_bgzf, progress=progress, cancel=cancel, check=check)
+
+
+def gvcf_to_vcf(
+    params: VcfGvcfToVcfParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Write the gVCF's variant calls as a VCF (role ``variant_vcf``, with its
+    ``records``) and its index (``variant_vcf_index``)."""
+    from wgsextract_cli.commands.vcf.index_files import run_gvcf_to_vcf
+
+    return execute(
+        params, run_gvcf_to_vcf, progress=progress, cancel=cancel, check=check
+    )
 
 
 def variantqc(

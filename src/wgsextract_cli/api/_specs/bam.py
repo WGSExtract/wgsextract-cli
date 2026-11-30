@@ -116,8 +116,10 @@ class BamUnindexParams(_InputParams):
 
 @dataclass(frozen=True, kw_only=True)
 class BamUnsortParams(_InputParams):
-    """A copy marked unsorted (``SO:unsorted``) as ``<input>_unsorted.bam``
-    (or ``.cram``); the reads are unchanged."""
+    """A name-sorted copy as ``<input>_unsorted.bam`` (or ``.cram``): Picard
+    and GATK's queryname order (``SO:queryname``), so mates sit side by side
+    as in an interleaved FASTQ. An unaligned BAM is refused: its reads are in
+    this order already."""
 
     COMMAND = "bam unsort"
 

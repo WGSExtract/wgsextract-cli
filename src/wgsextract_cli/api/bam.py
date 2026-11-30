@@ -93,7 +93,7 @@ def unsort(
     cancel: CancelToken | None = None,
     check: bool = True,
 ) -> CommandResult:
-    """Write the copy marked unsorted (output role ``unsorted_alignment``)."""
+    """Write the name-sorted copy (output role ``unsorted_alignment``)."""
     from wgsextract_cli.commands.bam import run_unsort
 
     return execute(params, run_unsort, progress=progress, cancel=cancel, check=check)
