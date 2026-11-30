@@ -47,7 +47,6 @@ from .long_reads import (
 from .mapping import (
     _align,
     _align_step,
-    _align_streamed,
     _index_step,
     _resume_alignment,
 )
@@ -147,7 +146,9 @@ def _run_steps(
         _align(
             journal,
             decision,
-            lambda: align_cmd.align_ultima(align_job, cram_reference),
+            lambda start: align_cmd.align_ultima(
+                align_job, cram_reference, before_write=start
+            ),
         )
         return
 
@@ -482,7 +483,7 @@ def _run_steps(
                 temp_parent=outdir,
                 cram_opt=cram_opt,
             ) as stream:
-                _align_streamed(
+                _align(
                     journal,
                     align_decision,
                     lambda before_write: mapper(
@@ -560,7 +561,11 @@ def _run_steps(
             align_step, after=[extract_decision] if extract_decision else []
         )
     try:
-        _align(journal, align_decision, lambda: align_cmd.run(align_job))
+        _align(
+            journal,
+            align_decision,
+            lambda start: align_cmd.run(align_job, before_write=start),
+        )
     except BaseException:
         if (
             need_extract

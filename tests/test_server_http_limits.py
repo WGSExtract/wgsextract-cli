@@ -5,6 +5,7 @@ import http.client
 import json
 import os
 import queue
+import secrets
 import socket
 import struct
 import subprocess
@@ -32,10 +33,11 @@ from tests.test_server_remote_viewer import (
     requires_safe_reads,
 )
 from wgsextract_cli.core.config import get_config_path
-from wgsextract_cli.server import http_api
+from wgsextract_cli.server import http_api, http_limits
 from wgsextract_cli.server.http_api import Server
 from wgsextract_cli.server.http_limits import LimitedHTTPServer
 from wgsextract_cli.server.jobs import JobManager
+from wgsextract_cli.server.listener import exact_headers
 from wgsextract_cli.server.operations import PathGuard
 
 
@@ -138,29 +140,106 @@ def test_1173_review_numeric_bind_never_attempts_reverse_dns(
         assert request(server, "/v1/health")[0] == 200
 
 
-@pytest.mark.parametrize("authorized,status", [(False, 401), (True, 400)])
-def test_1173_review_continue_is_followed_by_final_error_response(
-    tmp_path: Path, authorized: bool, status: int
+@pytest.mark.parametrize(
+    ("token", "extra", "status"),
+    [
+        (None, "Content-Length: 2", 401),
+        (TOKEN, "Content-Length: 1048577", 413),
+        (TOKEN, "Content-Length: 2\r\nOrigin: https://example.invalid", 403),
+        (TOKEN, "Content-Length: 2\r\nContent-Type: text/plain", 415),
+        (TOKEN, "Content-Length: 2\r\nContent-Type: application/json", 100),
+    ],
+)
+def test_1711_expect_continue_validates_before_first_response(
+    client,
+    token,
+    extra,
+    status,
 ) -> None:
-    with remote_server(tmp_path, enabled=False) as server:
-        connection = http.client.HTTPConnection(
-            "127.0.0.1", server.server_port, timeout=5
+    url = urlsplit(client.url)
+    auth = f"Authorization: Bearer {token}\r\n" if token else ""
+    with (
+        socket.create_connection((url.hostname, url.port), timeout=5) as peer,
+        peer.makefile("rb") as stream,
+    ):
+        peer.sendall(
+            (
+                "POST /v1/ops/info HTTP/1.1\r\n"
+                f"Host: {url.netloc}\r\n{auth}Expect: 100-continue\r\n{extra}\r\n\r\n"
+            ).encode()
         )
-        headers = {
-            "Host": HOST,
-            "Expect": "100-continue",
-            "Content-Length": "0",
-            "Content-Type": "application/json",
-        }
-        if authorized:
-            headers["Authorization"] = f"Bearer {server.token}"
-        try:
-            connection.request("POST", "/v1/ops/info", headers=headers)
-            response = connection.getresponse()
-            assert response.status == status
-            assert "error" in json.loads(response.read())
-        finally:
-            connection.close()
+        # http.client skips provisional responses; inspect the first status.
+        assert int(stream.readline().split()[1]) == status
+
+
+@pytest.mark.parametrize(
+    ("entry", "origins"),
+    [
+        ("lab.example?", False),
+        ("https://lab.example#", True),
+        ("lab.example:", False),
+        ("https://@lab.example", True),
+        ("HTTPS://lab.example", True),
+    ],
+)
+def test_1711_allow_lists_require_exact_host_or_origin(entry, origins):
+    with pytest.raises(ValueError, match="exact"):
+        exact_headers(entry, origins=origins)
+
+
+def test_1711_thread_start_failure_closes_accepted_peer(tmp_path, monkeypatch):
+    original = threading.Thread.start
+
+    def start(thread):
+        if thread.name.endswith("(process_request_thread)"):
+            raise RuntimeError("thread unavailable")
+        original(thread)
+
+    monkeypatch.setattr(threading.Thread, "start", start)
+    with LimitedHTTPServer(
+        ("127.0.0.1", 0),
+        BaseHTTPRequestHandler,
+        max_connections=1,
+        header_timeout_seconds=5,
+    ) as server:
+        with socket.create_connection(server.server_address, timeout=5) as peer:
+            accepted, address = server.get_request()
+            with accepted:
+                with pytest.raises(RuntimeError, match="thread unavailable"):
+                    server.process_request(accepted, address)
+                assert peer.recv(1) == b""
+
+
+@requires_safe_reads
+def test_1711_viewer_drops_stalled_writer(tmp_path, monkeypatch):
+    monkeypatch.setattr(http_limits, "WRITE_TIMEOUT_SECONDS", 0.3)
+    path = tmp_path / secrets.token_hex(12)
+    with path.open("wb") as file:
+        file.truncate(32 * 1024 * 1024)
+    with remote_server(tmp_path, listen="127.0.0.1", max_connections=1) as server:
+        peer = socket.socket()
+        with peer:
+            peer.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+            peer.settimeout(5)
+            peer.connect(("127.0.0.1", server.server_port))
+            peer.sendall(
+                (
+                    f"GET /v1/viewer-file?{urlencode({'path': str(path)})} HTTP/1.1\r\n"
+                    f"Host: 127.0.0.1:{server.server_port}\r\n"
+                    f"Authorization: Bearer {server.token}\r\n\r\n"
+                ).encode()
+            )
+            assert peer.recv(1, socket.MSG_PEEK) == b"H"
+            # Don't consume the body; the writer must relinquish its only slot.
+            deadline = time.monotonic() + 5
+            while True:
+                try:
+                    if request(server, "/v1/health", origin=None)[0] == 200:
+                        break
+                except (ConnectionError, http.client.RemoteDisconnected):
+                    pass
+                assert time.monotonic() < deadline
+                time.sleep(0.05)
 
 
 def test_1173_review_loopback_rejects_public_advertisement(tmp_path: Path) -> None:
@@ -233,11 +312,25 @@ def test_1173_review_directory_and_fdopen_failures_do_not_leak_descriptors(
 
 
 @requires_safe_reads
-def test_1173_review_read_error_aborts_without_appending_http_bytes(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    "changed",
+    [
+        pytest.param(False, id="read-error"),
+        pytest.param(
+            True,
+            marks=pytest.mark.skipif(
+                sys.platform == "win32", reason="Windows denies write sharing"
+            ),
+            id="file-change-1711",
+        ),
+    ],
+)
+def test_1173_and_1711_stream_failure_aborts_without_appending_http_bytes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, changed: bool
 ) -> None:
-    file = tmp_path / "reads"
+    file = tmp_path / secrets.token_hex(12)
     file.write_bytes(b"0123456789")
+    original = file.stat()
     fdopen = os.fdopen
 
     class BrokenRead:
@@ -253,7 +346,16 @@ def test_1173_review_read_error_aborts_without_appending_http_bytes(
 
         def read(self, size: int) -> bytes:
             if self.read_once:
-                raise OSError(errno.EIO, "read failure")
+                if not changed:
+                    raise OSError(errno.EIO, "read failure")
+                with file.open("r+b") as output:
+                    output.seek(4)
+                    output.write(b"abcdef")
+                os.utime(
+                    file,
+                    ns=(original.st_atime_ns, original.st_mtime_ns + 2_000_000_000),
+                )
+                return self.file.read(size)
             self.read_once = True
             return self.file.read(min(size, 4))
 
@@ -267,9 +369,11 @@ def test_1173_review_read_error_aborts_without_appending_http_bytes(
             self.close()
 
     monkeypatch.setattr(os, "fdopen", BrokenRead)
-    with remote_server(tmp_path) as server:
+    with remote_server(tmp_path, listen="127.0.0.1") as server:
         with pytest.raises(http.client.IncompleteRead) as failure:
-            request(server, "/v1/viewer-file?" + urlencode({"path": str(file)}))
+            request(
+                server, "/v1/viewer-file?" + urlencode({"path": str(file)}), origin=None
+            )
         assert failure.value.partial == b"0123"
 
 

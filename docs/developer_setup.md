@@ -492,6 +492,14 @@ opt-in never permits sending sample files, genotypes or variant coordinates
 to a server. Ask separately and disclose the data and destination before
 the request.
 
+For HTTP transfers, use `core.cancellable_http` for requests or
+`ref_library.download_file` for resumable files. HTTP(S) download redirects
+cannot downgrade HTTPS, and authorization and cookies stay on their original
+origin. The GitHub release checksum lookup also rejects cross-origin redirects;
+asset downloads can still follow GitHub's HTTPS CDN redirects. If an expected
+checksum cannot be obtained, fail before using the download rather than
+retrying without verification.
+
 The desktop app handles the prompts and passes the appropriate CLI flags.
 Keep startup requests behind the first-launch choice and the **Network
 mode** and **Allow check for updates** settings (**Settings → Setup**). After that choice, distinguish
@@ -561,227 +569,25 @@ Keep each change small and state how you'll verify it. Most problems show up whe
 
 ## Retire stale agent worktrees
 
-The post-work cleanup checklist does not schedule itself. On a Linux host, run
-these commands from the primary checkout on `main`:
+The Linux `cleanup-worktrees` command, optional activity inspector and
+schedule live in [skill-dump's workstation tooling](https://github.com/theontho/skill-dump/tree/main/tools/worktree-cleanup).
+Run `skill-dump update` and follow that guide to configure the primary
+checkout, GitHub repository (`WGSExtract/wgsextract-cli`) and maintainer
+account locally. Keep `scratch` as the worktree directory to audit the same
+scope as before. Sibling worktrees remain out of scope. If `origin` still uses
+the former GitHub URL, add `origin_aliases = ["theontho/wgsextract-cli"]` to
+the local config or update `origin` to the canonical URL.
 
-```sh
-python3 scripts/cleanup_worktrees.py                   # offline audit, no removals
-python3 scripts/cleanup_worktrees.py --github          # verify eligibility only
-python3 scripts/cleanup_worktrees.py --github --apply  # retire eligible worktrees
-python3 scripts/cleanup_worktrees.py --github --trim-caches  # preview cache trimming too
-python3 scripts/cleanup_worktrees.py --github --inspector --include-detached  # preview detached cleanup too
-```
+Run `cleanup-worktrees` from the primary checkout on `main` for an offline
+dry run. `--github` checks PR eligibility using `gh`; only `--apply` with
+`--github` permits removal. See `out/worktree-cleanup/` for the private
+report. Disable any former schedule before migrating and verify the installed
+inspector with a dry run before approving a replacement schedule.
 
-`--github` uses an existing authenticated `gh` session to request PR metadata
-from github.com. Branch names, commit IDs and worktree contents are matched
-locally, never uploaded. A candidate must live directly under `scratch/`.
-A checkout on a branch must exactly match
-the head of its latest PR from this repository, merged into `main` at least a
-day ago and authored by the authenticated account. Git removes the worktree
-without `--force`; the branch stays. An authentication or state error stops the
-run. The private JSON report in `out/worktree-cleanup/` records skips, removals
-and errors.
-
-Detached checkouts are skipped unless you pass `--include-detached`. Their
-exact HEAD must be reachable from the local `origin/main` tracking ref (the
-tool never fetches it), or match the head of a latest same-repository PR
-authored by the authenticated account and merged into `main` or closed
-against `main` at least a day ago. Before removing a detached checkout,
-apply saves its exact commit locally under
-`refs/worktree-cleanup/detached/<head>` so even an unmerged PR tip remains
-recoverable without GitHub. The report gives the recovery ref; for example,
-`git worktree add --detach scratch/recovered <ref>` restores the checkout.
-
-New worktrees on a host with [shared certification references](ci_routing.md#writer-self-certification)
-can use `just certify-setup --link-reference` instead of copying a reference
-directory. The linked library lives outside the worktree; cleanup still
-blocks removal when a symlink from the store or another checkout points into
-the worktree being removed.
-A detached checkout with an in-progress Git operation or older commits
-recoverable only from its HEAD reflog is retained.
-The inspector is restricted to the same direct children of `scratch/`;
-sibling coordinator checkouts such as `~/src/wt-cert42` are out of scope.
-The schedule template does not opt into detached cleanup.
-
-Dirty, locked, active or linked worktrees are left alone. Tracked
-files must also match the exact committed Git blobs byte for byte, except that
-files up to 1 MiB explicitly marked `text eol=crlf` may match after converting
-uniform CRLF endings back to LF. This check does not rely on Git's cached file
-metadata. Other line-ending changes, smudge filters, and submodules can retain
-a checkout even if Git reports it clean. Activity is checked through Linux
-`/proc` across process UIDs.
-If Linux hides or denies
-inspection of a process, the run reports the error and does not remove
-unverified worktrees. Use the optional inspector below when unprivileged
-process visibility is insufficient. Use `git worktree lock` to reserve a
-checkout that might be eligible for cleanup, including while a job is queued:
-the process scan cannot see reservations that have no process using the path.
-Do not start work in an eligible checkout during cleanup. Symlinks are checked
-in this repository and its registered worktrees, including shared Git
-metadata and each checkout's effective `core.hooksPath`. If a symlinked
-Git metadata directory could hide dependencies, cleanup keeps the candidates.
-Unreadable paths are recorded in `unreadable_dependency_paths` in the private
-report. They may hide links, so cleanup leaves potential deletion targets in
-place with `dependency-unverified`.
-If
-any `hook.<name>.command` is configured, cleanup retains every candidate
-and reports the hook key: arbitrary hook commands can depend on paths that
-cleanup cannot verify. Lock a worktree if a hook script in a hooks directory
-or another project depends on its files.
-Nothing manages your reference library.
-Samples and other unknown files block removal. With `--trim-caches --apply`, the same
-PR and activity checks allow trimming verified generated Pixi, Ruff, mypy and
-pytest caches in retained worktrees. Unrecognized cache contents, unlocked
-Conda packages and links to a cache block trimming that cache. Pixi package
-files must match local installed Conda or wheel checksums; missing or
-mismatched checksums retain the environment without fetching metadata.
-Only the named cache directories are deleted; the checkout, branch and other
-files stay.
-Python bytecode blocks worktree retirement unless it can be reproduced from
-tracked or archived source. Unlisted bytecode in Pixi environments must match
-bytecode regenerated from verified installed source. A matching header is
-not enough; caches from another Python version or a source-rewriting tool
-such as pytest may therefore be retained.
-The report distinguishes cache trimming from worktree retirement.
-Use `--disposable-output 'scratch/build/*.o'` (repeatable) to identify
-additional ignored artifacts you can recreate. The pattern matches from the
-worktree root under `out/`, `tmp/`, or `scratch/`; `*` does not cross a `/`.
-Preview without `--apply` and check `disposable_outputs` in the private report.
-Matching files that cannot be archived as small text evidence are discarded.
-In a retained checkout that otherwise passes the same Git, PR and activity
-checks, the report lists independent files in `planned_outputs`; `--apply`
-deletes those files without removing the checkout. Incoming links protect
-individual files as well as whole checkouts.
-A match does not override tracked or unignored
-changes, cache verification, links, sensitive names, or the usual worktree
-safety checks. It does not recursively approve matching directories.
-Small UTF-8 logs under `out/` and recognised Python, shell, Lua
-and R source files under `scratch/`, plus `state/last-run.json` and
-`state/last-failed-run.json` (1 MiB per file, 32 MiB total), are copied
-to a private, local directory in `out/archive/` without following links. They
-are not executed. Do not put secrets in run logs or scratch sources.
-
-### Install the read-only activity inspector (Linux administrator)
-
-Linux can hide the cwd, mappings and file descriptors of services and login
-processes even from other processes of the same UID. The optional inspector
-reads this state across process UIDs without granting the cleanup command or Sheprd any elevated
-permissions. It accepts only inode-verified registered worktree names in one
-repository, checks the local Unix peer UID, and returns matching numeric PIDs
-or an unverifiable result, never process paths or arguments. The service
-cannot run Git, remove a checkout, or run caller-supplied commands. If a
-process's mount namespace or view of the root cannot be safely compared, it
-does not certify inactivity. A private root or masked `/home` alone does not
-prove inactivity: the inspector still checks retained descriptors, mappings,
-working directories and invocation paths, and rejects visible mount aliases.
-
-From the separately reviewed revision, as the ordinary repository owner,
-stage the exact committed blobs and prepare local settings under `out/`.
-Verify `pwd -P` is the registered **primary** checkout and `id -u` is its
-non-root owner:
-
-```sh
-reviewed=FULL_REVIEWED_COMMIT_SHA
-mkdir -p out/worktree-inspector-install
-git show "$reviewed:scripts/worktree_activity_inspector.py" \
-  > out/worktree-inspector-install/inspector.py
-for unit in wgse-worktree-inspector.service wgse-worktree-inspector.socket; do
-  git show "$reviewed:scripts/worktree-inspector/$unit" \
-    > "out/worktree-inspector-install/$unit" || break
-done
-printf '[Socket]\nSocketUser=%s\n' "$(id -u)" \
-  > out/worktree-inspector-install/owner.conf
-```
-
-Create `out/worktree-inspector-install/config.toml` with these two entries,
-using the actual primary canonical path and numeric owner UID:
-
-```toml
-repository = "/home/OWNER/src/wgsextract-cli"
-uid = 1000
-```
-
-An administrator explicitly installs the reviewed files; no worktree script
-is executed as root. The example uses an existing authorized `sudo-session`
-grant. On updates, stop the socket and service before replacing their files.
-Use systemd and system Python 3.11 or newer. Stop on any failure; verify the
-installed service and socket against the reviewed commit and inspector
-SHA-256 against `INSPECTOR_SHA256` in the reviewed `scripts/cleanup_worktrees.py`
-**before** enabling the socket.
-
-```sh
-sudo-session run -- /usr/bin/install -d -m 0755 \
-  /usr/local/lib/wgse-worktree-inspector /etc/wgse-worktree-inspector \
-  /etc/systemd/system/wgse-worktree-inspector.socket.d
-sudo-session run -- /usr/bin/install -m 0644 \
-  out/worktree-inspector-install/inspector.py /usr/local/lib/wgse-worktree-inspector/inspector.py
-sudo-session run -- /usr/bin/install -m 0644 \
-  out/worktree-inspector-install/wgse-worktree-inspector.service \
-  out/worktree-inspector-install/wgse-worktree-inspector.socket /etc/systemd/system/
-sudo-session run -- /usr/bin/install -m 0644 out/worktree-inspector-install/config.toml \
-  /etc/wgse-worktree-inspector/config.toml
-sudo-session run -- /usr/bin/install -m 0644 out/worktree-inspector-install/owner.conf \
-  /etc/systemd/system/wgse-worktree-inspector.socket.d/owner.conf
-/usr/bin/sha256sum /usr/local/lib/wgse-worktree-inspector/inspector.py
-git show "$reviewed:scripts/worktree-inspector/wgse-worktree-inspector.service" \
-  | cmp - /etc/systemd/system/wgse-worktree-inspector.service
-git show "$reviewed:scripts/worktree-inspector/wgse-worktree-inspector.socket" \
-  | cmp - /etc/systemd/system/wgse-worktree-inspector.socket
-sudo-session run -- /usr/bin/systemd-analyze verify \
-  wgse-worktree-inspector.service wgse-worktree-inspector.socket
-sudo-session run -- /usr/bin/systemctl daemon-reload
-sudo-session run -- /usr/bin/systemctl enable --now wgse-worktree-inspector.socket
-```
-
-Before enabling any cleanup schedule, run
-`python3 scripts/cleanup_worktrees.py --github --inspector` from the primary
-checkout **without** `--apply`. Verify it identifies a live test process as
-busy and reports a clear, otherwise eligible worktree accurately. When the
-socket is unavailable, unverifiable, or serving a different inspector digest,
-`--inspector` never falls back or removes worktrees. Local inspection checks
-each live Linux task and rejects external bind mounts of the checkout or its
-contents. It stops if any task's filesystem view or references cannot be
-verified; use the installed inspector on such hosts. To suspend inspection,
-disable the socket and stop the service; pause the Sheprd schedule as well.
-
-### Enable or disable daily cleanup on a machine
-
-Scheduled cleanup is off by default. The plan in `scripts/worktree-inspector/`
-is a template outside Sheprd's automation directory. Enable it only on a
-Linux machine you choose, as the owner of the
-primary checkout on `main`. Leave it off on other hosts. First verify the
-installed inspector and its busy/clear results as described above. Make sure
-the owner's Sheprd automation service is running, `agent-coord` is available,
-and `gh` is authenticated for the repository.
-
-```sh
-mkdir -p .herdr/automations
-install -m 0644 scripts/worktree-inspector/stale-worktrees.luau .herdr/automations/stale-worktrees.luau
-/usr/bin/sheprd-automate repo add "$PWD"
-/usr/bin/sheprd-automate check .herdr/automations/stale-worktrees.luau
-/usr/bin/sheprd automation approve .herdr/automations/stale-worktrees.luau
-/usr/bin/sheprd-automate status
-```
-
-The owner must approve the exact plan in Sheprd; agents must not approve it.
-After an update changes the pinned script, install the updated template and
-repeat the exact-plan approval before enabling scheduled cleanup again.
-Confirm `status` shows the next run. To turn scheduling off on that machine,
-use `sheprd-automate disable SCRIPT`, with the script ID from `sheprd-automate
-status`, and confirm no next run is listed. If a run is already active,
-`sheprd-automate stop RUN` stops it; disabling prevents future runs.
-To turn the same approved plan back on, rerun the prerequisites and use
-`sheprd-automate enable SCRIPT`.
-
-The scheduled run
-uses GitHub explicitly, runs no agents, and reports success or failure in
-Sheprd. It retires eligible worktrees and trims verified caches in retained
-worktrees, without pulling `main` or installing anything. If the inventory
-helper changes, update its SHA-256 in the janitor. When the janitor changes,
-update its hash in the template. On each enabled host, disable the old
-plan, copy and check the new one, and have the owner approve it before
-enabling it again. An inspector upgrade also needs a separately reviewed
-administrator install and matching digests.
+Worktrees can still use `just certify-setup --link-reference` with
+[shared certification references](ci_routing.md#writer-self-certification).
+The agent tool checks incoming links from the store and other worktrees
+before removing a checkout.
 
 ## Release a change
 

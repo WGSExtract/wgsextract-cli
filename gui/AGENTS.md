@@ -65,7 +65,7 @@ benchmarks) live on the `old-experimental` branch; do not reintroduce them here.
 
 - npm (`app/package.json`) is the dependency source of truth.
 - Keep reusable logic in `shared/` or the server, not in the Tauri shell; the shell only hosts the window, menus, native pickers, and updates.
-- Use Node's built-in test runner (`node:test`) for tests under `app/tests`, and add new test files to `scripts/run-node-tests.mjs`.
+- Use Node's built-in test runner (`node:test`) for `app/tests/*.test.mjs`. The test runner discovers these files automatically.
 - Prefer explicit error handling over non-null assertions and unchecked casts.
 - Every user-visible string goes through the localization tables in `resources/BuiltinStrings`.
 - Insert built-in translations in case-sensitive key order in every locale. Keep each entry on one physical line (use `\n` inside strings), with any translation marker on that same line. The localization linter enforces this for the built-in catalogs, not for bundle catalogs.

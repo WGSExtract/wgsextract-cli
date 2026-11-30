@@ -1,9 +1,25 @@
 import assert from "node:assert/strict";
+import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
 
 const { expandPathTokens, parseArgs } = await import("../dist/web/src/server/paths.js");
+const { macCloudStorageAliases } = await import("../dist/web/src/server/storage-paths.js");
+
+test("#1727 macOS finds a local iCloud Desktop alias without following it", {skip: process.platform === "win32"}, async () => {
+  const home = await realpath(await mkdtemp(path.join(tmpdir(), "gfc-storage-")));
+  const localMounts = "/dev/disk1 on / (apfs, local)";
+  try {
+    await symlink(path.join(home, "Library/Mobile Documents/com~apple~CloudDocs/Desktop"), path.join(home, "Desktop"), "dir");
+    await mkdir(path.join(home, "Documents"));
+    assert.deepEqual(await macCloudStorageAliases(home, localMounts), [path.join(home, "Desktop")]);
+    assert.deepEqual(await macCloudStorageAliases(home, `${localMounts}\n//host/share on ${home} (smbfs, nodev)`), []);
+  } finally {
+    await rm(home, {recursive: true, force: true});
+  }
+});
 
 test("path token expansion preserves unset environment variables", () => {
   const key = "WGSEXTRACT_GUI_MISSING_TEST_PATH_TOKEN";

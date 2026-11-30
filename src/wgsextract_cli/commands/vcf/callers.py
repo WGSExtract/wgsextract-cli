@@ -116,7 +116,12 @@ def _gatk_tmp_dir() -> str:
     bundled config from a temp path with a space ("Unable to automatically
     instantiate codec"), and on Windows %TEMP% is under the user's profile, so
     any user whose name has a space would hit it; use the 8.3 short path there."""
-    path = tempfile.mkdtemp(prefix="wgse-gatk-", dir=configured_temp_directory())
+    from wgsextract_cli.core.storage_placement import StorageInspector, warn_storage
+
+    configured = configured_temp_directory()
+    path = tempfile.mkdtemp(prefix="wgse-gatk-", dir=configured)
+    if configured is None:
+        warn_storage(StorageInspector(), Path(path).parent, "scratch", system_temp=True)
     if " " in path and sys.platform == "win32":
         buffer = ctypes.create_unicode_buffer(32768)
         if ctypes.windll.kernel32.GetShortPathNameW(path, buffer, len(buffer)):

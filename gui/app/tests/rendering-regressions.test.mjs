@@ -157,33 +157,38 @@ test("#1721: rendered extraction sends associated scope only to Y and Y+MT, with
     fieldValues: { bam_path: "/genomes/sample.bam" },
     checkedOptions: { extract_formats: new Set(["bam", "vcf"]) },
   });
-  const { actions } = page.sections.find((section) => section.id === "extract-inputs");
-  const args = (html, id) => {
-    const encoded = html.match(new RegExp(`data-action-id="${id}"[^>]+data-action-context="([^"]+)"`))[1];
-    const context = JSON.parse(encoded.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&"));
-    return renderedCommand(actions.find((action) => action.id === id).command, context).arguments;
+  const render = () => {
+    const invocations = new Map();
+    return { html: renderPage(page, invocations), invocations };
   };
-  assert.match(renderPage(page), /Include Y-associated contigs/);
-  assert.ok(!args(renderPage(page), "region-y").includes(flag));
+  const args = ({ html, invocations }, id) => {
+    const key = html.match(new RegExp(`data-action-id="${id}"[^>]+data-action-key="([^"]+)"`))?.[1];
+    const invocation = invocations.get(key);
+    assert.ok(invocation, `rendered ${id} button has an invocation`);
+    return renderedCommand(invocation.action.command, invocation.context).arguments;
+  };
+  const basic = render();
+  assert.match(basic.html, /Include Y-associated contigs/);
+  assert.ok(!args(basic, "region-y").includes(flag));
 
   state.uiMode = "advanced";
   state.toggledSections.add("extract/extract-inputs");
   state.checkedOptions.extract_poz = new Set(["--poz"]);
   state.checkedOptions.extract_ybrowse = new Set(["--ybrowse"]);
-  assert.deepEqual(args(renderPage(page), "region-y").slice(-2), ["--poz", "--ybrowse"]);
+  assert.deepEqual(args(render(), "region-y").slice(-2), ["--poz", "--ybrowse"]);
 
   state.checkedOptions.extract_y_scope = new Set([flag]);
-  const html = renderPage(page);
-  assert.match(html, /data-check-group="extract_y_scope"[^>]+checked/);
-  assert.match(html, /data-check-group="extract_poz"[^>]+disabled/);
-  assert.match(html, /data-check-group="extract_ybrowse"[^>]+disabled/);
+  const associated = render();
+  assert.match(associated.html, /data-check-group="extract_y_scope"[^>]+checked/);
+  assert.match(associated.html, /data-check-group="extract_poz"[^>]+disabled/);
+  assert.match(associated.html, /data-check-group="extract_ybrowse"[^>]+disabled/);
   for (const id of ["region-y", "region-ymt"]) {
-    const argv = args(html, id);
+    const argv = args(associated, id);
     assert.ok(argv.includes(flag));
     assert.ok(!argv.includes("--poz") && !argv.includes("--ybrowse"));
   }
   for (const id of ["region-mt", "region-autox"]) {
-    assert.ok(!args(html, id).includes(flag));
+    assert.ok(!args(associated, id).includes(flag));
   }
 });
 

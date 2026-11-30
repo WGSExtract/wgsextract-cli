@@ -44,18 +44,26 @@ STATIC_LDFLAGS="-static -s"
 COMPAT_LIBS="$COMPAT_OBJ -lpsapi"
 JOBS=${CPU_COUNT:-4}
 
+check_system_dlls() {
+    local deps system_root
+    # ldd reports MSYS2 paths even when SystemRoot is on another drive.
+    system_root=$(cygpath -u "${SYSTEMROOT:-${SystemRoot:?Windows system root is not set}}") || return
+    deps=$(ldd "$1") || return
+    deps=$(grep -viF -- "${system_root%/}/" <<< "$deps" || true)
+    if [ -n "$deps" ]; then
+        printf '%s links non-system DLLs:\n%s\n' "$1" "$deps" >&2
+        return 1
+    fi
+}
+
 # install_exe NAME...: copy built executables into the package's bin and
 # prove each runs and links only system DLLs.
 install_exe() {
-    local exe deps
+    local exe dest
     for exe in "$@"; do
-        install -m 755 "$exe" "$BIN/$(basename "${exe%.exe}").exe"
-        deps=$(ldd "$BIN/$(basename "${exe%.exe}").exe" | grep -viE '/c/windows/' || true)
-        if [ -n "$deps" ]; then
-            echo "$exe links non-system DLLs:" >&2
-            echo "$deps" >&2
-            exit 1
-        fi
+        dest="$BIN/$(basename "${exe%.exe}").exe"
+        install -m 755 "$exe" "$dest"
+        check_system_dlls "$dest"
     done
 }
 

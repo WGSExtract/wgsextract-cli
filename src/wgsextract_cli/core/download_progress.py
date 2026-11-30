@@ -101,6 +101,31 @@ def curl_progress_args() -> list[str]:
     return ["--silent", "--show-error"]
 
 
+def curl_download_args() -> list[str]:
+    """Start curl with only HTTP(S) and HTTPS-only redirects.
+
+    Curl's redirect protocols apply to every hop, so permitting HTTP redirects
+    even from an HTTP origin would allow a later HTTPS hop to downgrade.
+    """
+    return [
+        "curl",
+        "--disable",  # must be first: never read curlrc
+        "--globoff",
+        "--proto",
+        "=http,https",
+        "--proto-redir",
+        "=https",
+        "--connect-timeout",
+        "30",
+        "--speed-limit",
+        "1",
+        "--speed-time",
+        "60",
+        "--location",
+        "--fail",
+    ]
+
+
 class PercentProgressLogger:
     """Log download progress at newline-friendly percentage intervals."""
 

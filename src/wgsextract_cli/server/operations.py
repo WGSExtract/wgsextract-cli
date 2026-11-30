@@ -376,6 +376,8 @@ class PathGuard:
 
     def check_path(self, name: str, value: str | os.PathLike[str]) -> None:
         text = os.fspath(value)
+        if "\0" in text:
+            raise RequestError(400, "usage", f"{name!r} contains a NUL character.")
         refused = RequestError(
             403,
             "path_not_allowed",
@@ -405,6 +407,8 @@ class PathGuard:
         self._check_paths(params)
         params = with_config_defaults(params, only={"outdir"})
         self._check_paths(params)
+        for name, path in params.implied_paths():
+            self.check_path(name, path)
         return params
 
     def _check_paths(self, params: Params) -> None:
@@ -425,8 +429,6 @@ class PathGuard:
                         f"{item.name!r}: a server request can't read a file "
                         "with an @FILE operand.",
                     )
-        for name, path in params.implied_paths():
-            self.check_path(name, path)
 
     def _check_text(self, name: str, text: str) -> None:
         """A text value that names a file when one exists there (a BED file

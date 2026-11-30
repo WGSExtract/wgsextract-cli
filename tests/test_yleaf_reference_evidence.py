@@ -33,6 +33,19 @@ META = (
 )
 
 
+def test_1729_gvcf_block_depth_does_not_trigger_low_pass_hint(tmp_path, native_tables):
+    vcf = _vcf(
+        tmp_path / "blocks.vcf.gz",
+        {"chrY": 1000},
+        "chrY\t90\t.\tA\t<NON_REF>\t.\tPASS\tEND=160\tGT:DP:GQ\t0:2:60\n",
+        META,
+    )
+    result = CommandResult(command="lineage y-haplogroup")
+    with collecting(result):
+        analyze(Path(vcf), tmp_path / "out", build="hg38", no_ref_inference=True)
+    assert "y_low_pass" not in {warning.code for warning in result.warnings}
+
+
 @pytest.mark.parametrize("reference_alt", ["<NON_REF>", "<*>", "."])
 @pytest.mark.parametrize("quality_model", ["gq", "bcftools", "provenance"])
 def test_1169_variant_only_vcf_does_not_drift_to_reference_r1b(

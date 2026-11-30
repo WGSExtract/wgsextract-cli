@@ -1,4 +1,5 @@
 import { pathInputAttributes } from "./view/path-input.js";
+import { renderStorageAdvisory } from "./view/storage-advisory.js";
 import { applyDataSourcePayload, configValueKey, rowMatchesFilter, firstPathValue, hydrateRows, isSectionVisible, optionDisabledReason, rowContext, splitPathList, withoutDisabledOptions, } from "../../../shared/rendering.js";
 import { escapeAttribute, escapeHTML } from "./dom.js";
 import { buildTagStyle, commandContext, configDataSourceContext, displayOption, localizedStatus, localizedTag, renderIcon, renderIconTitle, renderInlineError, renderLoadingBox, renderLoadingInline, renderTooltip, resolveText, tagStyle, } from "./model.js";
@@ -11,6 +12,7 @@ import { renderSetupStatusSection, renderStandardOptionsAccessory } from "./view
 import { renderSettingFolderMoveDialog, renderWorkspaceLocationRows } from "./view/workspace-location.js";
 import { renderAppVersion } from "./view/app-version.js";
 import { renderDefaultSortButton, renderSortableHeading, sortedRows } from "./view/library-sort.js";
+import type { ActionInvocations } from "./action-invocations.js";
 export { renderSetupGlobalStatusBar, renderSetupPromptDialog, setupHasNeverRun, setupNeedsAttention, setupPageID, setupPromptMessage, } from "./view/setup.js";
 import { renderUpdateNavigationItem } from "./view/update.js";
 import { actionTitledForUIMode, basicCommandPrefixes, commandRunBy, isShownInUIMode, visibleActions, visibleControls, visibleOptions, visiblePages, visibleRows, visibleSections, type UIMode } from "../../../shared/ui-mode.js";
@@ -140,7 +142,7 @@ function renderNavigationEntries(entries: NavigationEntry[], showGroupTitles = t
 export function renderNavigationGroups(pages: BundlePage[], showGroupTitles = true) {
     return renderNavigationEntries(pages.map((page) => ({ group: String(page.sidebarGroup ?? ""), html: renderPageNavigationItem(page) })), showGroupTitles);
 }
-export function renderPage(page: BundlePage) {
+export function renderPage(page: BundlePage, invocations: ActionInvocations = new Map()) {
     return `
     <article>
       <header class="page-header">
@@ -149,7 +151,7 @@ export function renderPage(page: BundlePage) {
       </header>
       ${page.id === "settings" ? `${renderSetupStatusSection()}${renderStandardOptionsAccessory()}` : ""}
       <div class="sections">
-        ${renderSections(page)}
+        ${renderSections(page, invocations)}
       </div>
       ${renderSettingFolderMoveDialog()}
     </article>
@@ -173,13 +175,13 @@ export function isSectionExpanded(page: BundlePage, section: PageSection): boole
     }
     return (section.collapsible === "open") !== state.toggledSections.has(sectionExpansionKey(page, section));
 }
-function renderSections(page: BundlePage): string {
+function renderSections(page: BundlePage, invocations: ActionInvocations): string {
     let parentCollapsed = false;
     const sections = visibleSections(page, state.uiMode);
     const rendered = sections
         .map((section, index) => {
             if (section.subsection === true) {
-                return parentCollapsed ? "" : renderSection(section, page);
+                return parentCollapsed ? "" : renderSection(section, page, invocations);
             }
             parentCollapsed = !isSectionExpanded(page, section);
             const subsectionControls: ControlSpec[] = [];
@@ -187,7 +189,7 @@ function renderSections(page: BundlePage): string {
                 if (child.subsection !== true) break;
                 subsectionControls.push(...visibleControls(child, state.uiMode));
             }
-            return renderSection(section, page, subsectionControls);
+            return renderSection(section, page, invocations, subsectionControls);
         });
     return rendered.join("");
 }
@@ -200,7 +202,7 @@ function renderSectionToggle(page: BundlePage, section: PageSection, expanded: b
 }
 /** Each section data source's last values, shown while it reloads. */
 const lastSectionValues = new Map<string, ValueMap>();
-export function renderSection(section: PageSection, page: BundlePage, subsectionControls: ControlSpec[] = []) {
+export function renderSection(section: PageSection, page: BundlePage, invocations: ActionInvocations = new Map(), subsectionControls: ControlSpec[] = []) {
     const key = `section:${section.id}`;
     const location: ManifestLocation = { pageID: page.id, sectionID: String(section.id ?? "") };
     if (section.dataSource) {
@@ -258,19 +260,19 @@ export function renderSection(section: PageSection, page: BundlePage, subsection
       ${controls.length
         ? `<div class="controls">
         ${workspaceRows}
-        ${renderControls(controls, context, location)}
+        ${renderControls(controls, context, location, invocations)}
       </div>`
         : ""}
       ${state.loadingDataSources.has(key) ? renderLoadingBox(state.labels.loadingTitle) : ""}
       ${state.dataSourceErrors.has(key)
         ? renderInlineError(state.dataSourceErrors.get(key), `<button type="button" data-retry-source="${escapeAttribute(key)}">${escapeHTML(state.labels.retryButtonTitle)}</button>`)
         : ""}
-      ${sectionActions.length ? renderActionRows(sectionActions, context, location) : ""}
+      ${sectionActions.length ? renderActionRows(sectionActions, context, location, invocations) : ""}
     </section>
   `;
 }
 /** Consecutive `"layout": "inline"` checkbox groups share one row, each with its options side by side. */
-function renderControls(controls: ControlSpec[], context: CommandContext, location: ManifestLocation): string {
+function renderControls(controls: ControlSpec[], context: CommandContext, location: ManifestLocation, invocations: ActionInvocations): string {
     const isInline = (control: ControlSpec) => control.kind === "checkboxGroup" && control.layout === "inline";
     let html = "";
     let row: string[] = [];
@@ -282,16 +284,16 @@ function renderControls(controls: ControlSpec[], context: CommandContext, locati
     };
     for (const control of controls) {
         if (isInline(control)) {
-            row.push(renderControl(control, context, location));
+            row.push(renderControl(control, context, location, invocations));
             continue;
         }
         flush();
-        html += renderControl(control, context, location);
+        html += renderControl(control, context, location, invocations);
     }
     flush();
     return html;
 }
-export function renderControl(control: ControlSpec, sectionContext: CommandContext, sectionLocation: ManifestLocation) {
+export function renderControl(control: ControlSpec, sectionContext: CommandContext, sectionLocation: ManifestLocation, invocations: ActionInvocations = new Map()) {
     const key = `control:${control.id}`;
     const location: ManifestLocation = { ...sectionLocation, controlID: control.id };
     let renderedControl = control;
@@ -323,7 +325,7 @@ export function renderControl(control: ControlSpec, sectionContext: CommandConte
             body = renderInfoGrid(renderedControl);
             break;
         case "libraryList":
-            body = renderLibraryList(renderedControl, sectionContext, location);
+            body = renderLibraryList(renderedControl, sectionContext, location, invocations);
             break;
         case "configEditor":
             body = renderConfigEditor(renderedControl, location);
@@ -532,7 +534,7 @@ export function hiddenRowTags(control: ControlSpec, checked: boolean | undefined
     return hide.tags.map(String);
 }
 
-export function renderLibraryList(control: ControlSpec, context: CommandContext, location: ManifestLocation) {
+export function renderLibraryList(control: ControlSpec, context: CommandContext, location: ManifestLocation, invocations: ActionInvocations = new Map()) {
     const listed = modeRows(control, state.manifest, state.uiMode);
     const key = `control:${control.id}`;
     const hiddenTags = hiddenRowTags(control, state.libraryHideRows.get(key));
@@ -582,7 +584,7 @@ export function renderLibraryList(control: ControlSpec, context: CommandContext,
             return `<tr data-filter-text="${escapeAttribute(filterText)}" ${rowMatchesFilter(filterText, filter) ? "" : "hidden"}>
                       ${columns.map((column) => `<td>${renderRowCell(row, column)}</td>`).join("")}
                       ${(control.rowActions ?? []).length
-                ? `<td><div class="row-actions">${renderActions((control.rowActions ?? []).map((action) => actionTitledForUIMode(action, state.uiMode)), contextForRow, location, true)}</div></td>`
+                ? `<td><div class="row-actions">${renderActions((control.rowActions ?? []).map((action) => actionTitledForUIMode(action, state.uiMode)), contextForRow, location, true, invocations)}</div></td>`
                 : ""}
                     </tr>`;
         })
@@ -662,12 +664,14 @@ export function renderConfigSetting(control: ControlSpec, setting: ConfigSetting
     `;
     }
     const inputID = `setting-${control.id}-${setting.id}`;
+    const advisoryID = `${inputID}-storage-advisory`;
+    const advisory = setting.kind === "path" ? renderStorageAdvisory(setting.key ?? setting.id, value, advisoryID) : "";
     return `
     <div class="form-row">
       <label class="row-label" for="${escapeAttribute(inputID)}">${escapeHTML(setting.label)}${renderTooltip(setting.tooltip)}</label>
       ${setting.kind === "path"
-        ? `<span class="input-button-row"><input id="${escapeAttribute(inputID)}" type="text" ${pathInputAttributes(value)} placeholder="${escapeAttribute(setting.placeholder ?? "")}" ${common}>
-              <button type="button" class="secondary-button" data-config-path-prompt="${escapeAttribute(control.id)}:${escapeAttribute(setting.id)}">${escapeHTML(state.labels.chooseButtonTitle)}</button></span>`
+        ? `<div><span class="input-button-row"><input id="${escapeAttribute(inputID)}" type="text" ${pathInputAttributes(value)} placeholder="${escapeAttribute(setting.placeholder ?? "")}" ${common}${advisory ? ` aria-describedby="${escapeAttribute(advisoryID)}"` : ""}>
+              <button type="button" class="secondary-button" data-config-path-prompt="${escapeAttribute(control.id)}:${escapeAttribute(setting.id)}">${escapeHTML(state.labels.chooseButtonTitle)}</button></span>${advisory}</div>`
         : `<input id="${escapeAttribute(inputID)}" type="text" value="${escapeAttribute(value)}" placeholder="${escapeAttribute(setting.placeholder ?? "")}" ${common}>`}
     </div>
   `;

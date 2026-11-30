@@ -147,6 +147,7 @@ export interface ManifestResponse {
     setupRevision?: number;
     bundleRootPath: string;
     usersWorkspacePath?: string;
+    cloudStorageAliases?: import("./storage-paths.js").CloudStorageAliases | null;
     sourceRootPath: string;
     lastResultDocumentPaths?: LastResultDocumentPaths;
     fieldValues?: ValueMap;
@@ -268,6 +269,7 @@ export interface WebUIState {
     networkSettings: import("./network-settings.js").NetworkSettings;
     bundleRootPath: string;
     usersWorkspacePath: string;
+    cloudStorageAliases: import("./storage-paths.js").CloudStorageAliases | null;
     homePath?: string;
     lastResultDocumentPaths: LastResultDocumentPaths;
     sourceRootPath: string;

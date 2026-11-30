@@ -153,6 +153,7 @@ def run(job: PetJob) -> None:
             fmt=job.format,
             ref=ref_file,
             duplicates=duplicate_marker(paired=bool(job.r2)),
+            input_bytes=regular_files_bytes(paths_to_check.values()),
         )
     except (OSError, subprocess.SubprocessError) as e:
         raise WGSExtractError(f"Alignment error: {e}") from e

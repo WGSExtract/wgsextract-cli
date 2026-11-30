@@ -37,7 +37,6 @@ try {
   }
   assert.ok(base, "The local verification server must report its port");
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
-  page.setDefaultTimeout(5000);
   const externalRequests = [];
   await page.route("**/*", (route) => {
     if (new URL(route.request().url()).origin === base) return route.continue();
@@ -222,9 +221,82 @@ try {
   assert.equal(setupRan, true);
   assert.equal(await page.evaluate(() => window.updateChecks), 2, "Setup checks the current update preference after confirmation");
 
+  // #1719: actions with the same manifest ID on different rows still target
+  // the correct row, including a click before the next animation frame.
+  const actionRequests = [];
+  await page.route("**/api/run/stream", (route) => {
+    actionRequests.push(route.request().postDataJSON());
+    return route.fulfill({
+      contentType: "application/x-ndjson",
+      body: '{"type":"complete","result":{"exitCode":0,"command":"fixture"}}\n',
+    });
+  });
   await page.evaluate(async () => {
     const { state } = await import("/client/state.js");
     delete state.manifest.prerequisites;
+    delete state.manifest.resultDocument;
+    state.activePageID = "action-fixture";
+    state.manifest.pages.push({
+      id: state.activePageID, title: "Action fixture",
+      sections: [{ id: "fixture", controls: [{
+        id: "fixture-rows", kind: "libraryList", label: "Fixture rows",
+        columns: [{ id: "name", title: "Name" }],
+        rows: [
+          { id: "z", title: "Zulu", values: { path: '/two "x".bam' } },
+          { id: "a", title: "Alpha", values: { path: "/one.bam" } },
+          { id: "disabled", title: "Disabled" },
+        ],
+        rowActions: [{ id: "run", title: "Run", command: { executable: "fixture", arguments: ["{{row.path}}"] } }],
+      }] }],
+    });
+  });
+  await redraw();
+  await page.getByRole("row", { name: /Zulu/ }).getByRole("button", { name: "Run" }).focus();
+  const actionRequest = page.waitForResponse("**/api/run/stream");
+  const focusAfterSort = await page.evaluate(() => new Promise((resolve) => {
+    window.addEventListener("wgsextract-gui-rendered", () => {
+      const focused = document.activeElement;
+      resolve(focused?.closest("tr")?.cells[0]?.textContent.trim());
+      document.querySelector("tr[data-filter-text^='disabled'] .action-icon").dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      focused?.querySelector(".action-icon").dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    }, { once: true });
+    document.querySelector("[data-library-sort]").click();
+  }));
+  assert.equal(focusAfterSort, "Zulu");
+  await actionRequest;
+  await redraw();
+  assert.deepEqual(actionRequests.map(({ action, context }) => [action.controlID, context.rowValues.path]), [
+    ["fixture-rows", '/two "x".bam'],
+  ]);
+  const filter = page.getByRole("searchbox");
+  await filter.fill("alpha");
+  await page.getByRole("row", { name: /Alpha/ }).waitFor();
+  assert.equal(await page.getByRole("row", { name: /Zulu/ }).count(), 0);
+
+  // A result card's opener must survive a redraw that reuses its key for another row.
+  await filter.clear();
+  await page.route("**/api/existing-output", (route) => route.fulfill({ json: { kind: "display", cardPath: "/card.html" } }));
+  await page.route("**/api/result/card", (route) => route.fulfill({
+    json: { path: "/card.html", name: "Fixture", html: "<p>Existing result</p>" },
+  }));
+  await page.evaluate(async () => {
+    const { state } = await import("/client/state.js");
+    state.manifest.resultDocument = { schema: "wgsextract.result/1" };
+  });
+  const opener = page.getByRole("row", { name: /Zulu/ }).getByRole("button", { name: "Run" });
+  await opener.click();
+  const card = page.getByRole("dialog", { name: "Result card" });
+  await card.waitFor();
+  await page.evaluate(async () => {
+    const { state } = await import("/client/state.js");
+    state.librarySorts.set("control:fixture-rows", { column: "name", descending: true });
+  });
+  await redraw();
+  await card.getByRole("button", { name: "Close" }).press("Escape");
+  assert.equal(await opener.evaluate((button) => document.activeElement === button), true);
+
+  await page.evaluate(async () => {
+    const { state } = await import("/client/state.js");
     state.activePageID = "extract-vcf";
     state.fieldValues.vcf_path = "/primary.vcf.gz\n/secondary.vcf.gz";
   });

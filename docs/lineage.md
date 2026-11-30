@@ -64,6 +64,27 @@ another caller. See
 [personal-report.md](personal-report.md#mitochondrial-dna-heteroplasmy-at-reviewed-variants)
 for how the report reads them.
 
+## Low-pass WGS
+
+For kits sold as roughly 2× WGS, check each chromosome's depth. The
+advertised depth usually describes the autosomes.
+
+- **mtDNA:** You may have enough mitochondrial reads for a haplogroup even
+  at 2× autosomal depth. Run `lineage mt-haplogroup` on the alignment and
+  check mitochondrial coverage before trusting the call.
+- **Y-DNA:** Use sparse Y reads to place a sample on the existing tree.
+  Expect a broader branch or no call; use deeper Y data to look for new
+  branches. Try `lineage y-haplogroup --input lowpass.cram --ancient` with
+  a tree that has an ancient panel. The flag selects the panel; it leaves
+  `--min-reads` at 10 unless you change it. If you lower that threshold
+  to use sparse markers, treat the placement as tentative. With a distinct
+  ancient panel available, `y_low_pass` flags a median below four reads at Y
+  markers with measured depth. It ignores missing sites and gVCF reference
+  blocks, so this is not a whole-chromosome depth estimate.
+- **Autosomes:** At 2×, direct calls can miss one allele at heterozygous
+  sites. Follow the [low-pass imputation workflow](imputation.md#low-pass-autosomal-workflow)
+  for chip exports and reports.
+
 ## Y haplogroups and STRs
 
 `lineage y-haplogroup` uses native code derived from

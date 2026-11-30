@@ -16,3 +16,7 @@ before publishing. Dispatch it with `target=arm64` and a new
 each asset's SHA-256; update the two URLs and checksums in `pixi.toml` and
 refresh `pixi.lock` with the repository's pinned Pixi. Windows keeps the
 separate [existing recipe](../glimpse2/README.md).
+
+Both recipes use the GLIMPSE2 archive and HTSlib 1.24 version from
+[`../windows/upstream.yaml`](../windows/upstream.yaml). Pass `--experimental`
+to the pinned `rattler-build` when building the recipe directly.
