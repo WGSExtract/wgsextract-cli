@@ -36,6 +36,7 @@ from wgsextract_cli.core.output_checks import (
     warn_if_no_reads,
     warn_if_no_variants,
 )
+from wgsextract_cli.core.ref_library.assets import input_stem
 from wgsextract_cli.core.ref_library.catalog import catalog_genome_for
 from wgsextract_cli.core.region_selection import is_region_file, region_output_suffix
 from wgsextract_cli.core.results import current_result, warn
@@ -193,14 +194,27 @@ def _extract_regions(
 
 
 def _call_haploid_variants(
-    bam: str, ref: str, out_vcf: str, *, atomic_pair: bool = False
+    bam: str, ref: str, out_vcf: str, *, original_alignment: str | None = None
 ) -> int | None:
-    """Call haploid variants from a BAM into an indexed VCF."""
-    if atomic_pair:
+    """Call haploid variants; for a scratch BAM, publish the named VCF and index together."""
+    if original_alignment is not None:
         final = Path(out_vcf)
         with tempfile.TemporaryDirectory(dir=final.parent, prefix=".y_calls_") as work:
             staged_pair = Path(work, "calls.vcf.gz")
             _write_haploid_variants(bam, ref, str(staged_pair))
+            samples = run_command(
+                ["bcftools", "query", "-l", staged_pair], capture_output=True
+            ).stdout.splitlines()
+            if samples == [bam]:
+                # bcftools used the scratch path in place of a read-group SM.
+                name = "_".join(input_stem(original_alignment).split()) or "sample"
+                names = Path(work, "samples.txt")
+                names.write_text(f"{name}\n", encoding="utf-8")
+                renamed = Path(work, "named.vcf.gz")
+                run_command(
+                    ["bcftools", "reheader", "-s", names, "-o", renamed, staged_pair]
+                )
+                staged_pair = renamed
             publish_indexed_vcf(staged_pair, final)
     else:
         if not atomic_outputs_enabled():
@@ -440,7 +454,7 @@ def run_ydna_vcf(params: YdnaVcfParams) -> None:
             out_bam = str(Path(work, "y.bam"))
             _extract_regions(base, input_path, out_bam, selection.contigs)
             logging.info(LOG_MESSAGES["calling_y_variants"].format(output=out_vcf))
-            _call_haploid_variants(out_bam, ref, out_vcf, atomic_pair=True)
+            _call_haploid_variants(out_bam, ref, out_vcf, original_alignment=input_path)
     except (OSError, subprocess.SubprocessError, WGSExtractError) as e:
         raise WGSExtractError(f"Y VCF extraction failed: {e}") from e
     _published_y(out_vcf, "y_vcf", selection)

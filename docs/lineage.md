@@ -202,6 +202,10 @@ chrY alone. A header without @SQ lines or a chrY fails; so does calling, or a
 CRAM, whose reference lacks the included contig or has no `.fai` or `.dict`
 to show it. Nothing is downloaded.
 
+For `extract ydna-vcf` without `--ybrowse`, the VCF keeps the alignment's
+read-group sample names. Without a sample name, it uses the input filename
+without its extension, with whitespace replaced by underscores.
+
 Records are taken by position, as for chrY: secondary, supplementary and
 unmapped mates placed on a selected contig are kept, each record once, in
 header order with a BAM index; a mate mapped elsewhere and unplaced unmapped

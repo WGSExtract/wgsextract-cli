@@ -255,7 +255,7 @@ def chromosome_scale_ref(tmp_path_factory):
     }
 
 
-def _snp_bam(tmp_path: Path) -> str:
+def _snp_bam(tmp_path: Path, sample: str | None = None) -> str:
     """Twelve reads carrying C over position 300 of chrY and of the Y random
     contig, against an all-A reference."""
     header = [
@@ -264,9 +264,12 @@ def _snp_bam(tmp_path: Path) -> str:
         "@SQ\tSN:chrM\tLN:16569",
         f"@SQ\tSN:chrY_KI270740v1_random\tLN:{GRCH38['KI']}",
     ]
+    if sample is not None:
+        header.append(f"@RG\tID:reads\tSM:{sample}")
+    read_group = "\tRG:Z:reads" if sample is not None else ""
     reads = [
         f"{c}_{s}\t0\t{c}\t{s}\t60\t100M\t*\t0\t0\t"
-        f"{'A' * (300 - s)}C{'A' * (s - 201)}\t{'I' * 100}"
+        f"{'A' * (300 - s)}C{'A' * (s - 201)}\t{'I' * 100}{read_group}"
         for c in ("chrY", "chrY_KI270740v1_random")
         for s in range(251, 300, 4)
     ]
@@ -346,6 +349,41 @@ def test_1721_ydna_vcf_calls_and_reports_only_selected_contigs(
 def test_1721_ydna_vcf_rejects_associated_scope_with_ybrowse(tmp_path: Path) -> None:
     with pytest.raises(api.UsageError, match="--ybrowse"):
         api.YdnaVcfParams(input=tmp_path / "x.bam", y_scope="associated", ybrowse=True)
+
+
+@pytest.mark.parametrize(("sample", "expected"), [(None, "snp"), ("donor", "donor")])
+def test_1721_ydna_vcf_keeps_the_sample_name_on_reruns(
+    tmp_path: Path,
+    chromosome_scale_ref: dict[str, str],
+    sample: str | None,
+    expected: str,
+) -> None:
+    bam = _snp_bam(tmp_path, sample)
+    out = tmp_path / "output"
+    argv = [
+        "extract",
+        "ydna-vcf",
+        "--input",
+        bam,
+        "--outdir",
+        str(out),
+        "--ref",
+        chromosome_scale_ref["full"],
+        "--threads",
+        "2",
+        "--y-scope",
+        "associated",
+    ]
+    names = []
+    for _ in range(2):
+        code, _, stderr = run_cli(argv)
+        assert code == 0, stderr
+        result = run_command(
+            ["bcftools", "query", "-l", out / "snp_Y_associated.vcf.gz"],
+            capture_output=True,
+        )
+        names.append(result.stdout.splitlines())
+    assert names == [[expected], [expected]]
 
 
 def test_1721_failed_rerun_keeps_the_existing_y_vcf_and_index(
