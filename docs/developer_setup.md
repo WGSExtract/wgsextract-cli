@@ -492,6 +492,14 @@ opt-in never permits sending sample files, genotypes or variant coordinates
 to a server. Ask separately and disclose the data and destination before
 the request.
 
+For HTTP transfers, use `core.cancellable_http` for requests or
+`ref_library.download_file` for resumable files. HTTP(S) download redirects
+cannot downgrade HTTPS, and authorization and cookies stay on their original
+origin. The GitHub release checksum lookup also rejects cross-origin redirects;
+asset downloads can still follow GitHub's HTTPS CDN redirects. If an expected
+checksum cannot be obtained, fail before using the download rather than
+retrying without verification.
+
 The desktop app handles the prompts and passes the appropriate CLI flags.
 Keep startup requests behind the first-launch choice and the **Network
 mode** and **Allow check for updates** settings (**Settings → Setup**). After that choice, distinguish

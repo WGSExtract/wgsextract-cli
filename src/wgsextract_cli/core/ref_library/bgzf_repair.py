@@ -10,9 +10,9 @@ from http.client import HTTPException
 from io import BytesIO
 from typing import BinaryIO
 from urllib.error import HTTPError
-from urllib.request import Request, urlopen
+from urllib.request import Request
 
-from wgsextract_cli.core.cancellable_http import cancellable_http
+from wgsextract_cli.core.cancellable_http import cancellable_http, open_http
 from wgsextract_cli.core.download_progress import (
     CancelEvent,
     DownloadCancelled,
@@ -123,7 +123,7 @@ class _RangeSource:
             response_cm = (
                 cancellable_http(request, TIMEOUT_SECONDS, self.cancel)
                 if self.cancel is not None
-                else urlopen(request, timeout=TIMEOUT_SECONDS)
+                else open_http(request, timeout=TIMEOUT_SECONDS)
             )
             with response_cm as response:
                 if (
