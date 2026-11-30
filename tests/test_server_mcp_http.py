@@ -23,13 +23,12 @@ from urllib.parse import urlsplit
 import psutil
 import pytest
 
-from tests.fake_tools import python_tool
+from tests.fake_tool_launchers import python_tool
 from tests.server_data import fake_data as fake_data
 from tests.server_helpers import FAKE_DIR, interrupt_serve_announcement
 from tests.server_helpers import work as work
 
 # The loadgroup scheduler recognizes this import for shared fake_30x fixtures.
-from tests.smoke_utils import ensure_fake_data as ensure_fake_data
 from tests.smoke_utils import get_cli_command
 from wgsextract_cli.core.last_run import state_directory
 
@@ -39,6 +38,8 @@ import anyio  # noqa: E402
 import httpx2  # noqa: E402
 from mcp.client.session import ClientSession  # noqa: E402
 from mcp.client.streamable_http import streamable_http_client  # noqa: E402
+
+pytestmark = pytest.mark.shared_fake_data
 
 INITIALIZE = {
     "jsonrpc": "2.0",

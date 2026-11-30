@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.fake_tools import python_tool
+from tests.fake_tool_launchers import python_tool
 
 LAB_SCRIPTS = Path(__file__).resolve().parents[1] / "scripts" / "installlab"
 DAY = 86400

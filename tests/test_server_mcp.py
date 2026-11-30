@@ -17,14 +17,13 @@ from tests.server_data import fake_data as fake_data
 from tests.server_helpers import FAKE_DIR, Mcp, _serve
 from tests.server_helpers import client as client
 from tests.server_helpers import work as work
-
-# The loadgroup scheduler recognizes this import for shared fake_30x fixtures.
-from tests.smoke_utils import ensure_fake_data as ensure_fake_data
 from wgsextract_cli.core.results import SCHEMA_ID
 from wgsextract_cli.server import jobs
 from wgsextract_cli.server.jobs import JobManager
 from wgsextract_cli.server.mcp_server import McpServer
 from wgsextract_cli.server.operations import PathGuard, find
+
+pytestmark = pytest.mark.shared_fake_data
 
 
 def _indexed_bam(work: Path, bam: Path) -> Path:

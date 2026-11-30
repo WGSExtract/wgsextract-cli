@@ -309,6 +309,35 @@ def test_929_complete_report_keeps_closed_headers_and_open_section_extensions(
         )
 
 
+def test_1709_report_schema_requires_a_research_only_panel_audit(
+    tmp_path: Path,
+) -> None:
+    report = personal_report.build_report(tmp_path, sources=[])
+    sections = report["sections"]
+    panel_section = {
+        **sections["lineage"],
+        "research_only": True,
+        "disclaimer": "Research use only; not a diagnosis.",
+    }
+    validator = Draft202012Validator(report_schema())
+
+    validator.validate(
+        {**report, "sections": {**sections, "panel_audit": panel_section}}
+    )
+    for mislabeled in (
+        {**panel_section, "research_only": False},
+        {key: value for key, value in panel_section.items() if key != "disclaimer"},
+    ):
+        errors = list(
+            validator.iter_errors(
+                {**report, "sections": {**sections, "panel_audit": mislabeled}}
+            )
+        )
+        assert any(
+            list(error.path)[:2] == ["sections", "panel_audit"] for error in errors
+        )
+
+
 def test_929_generated_counts_keep_required_counters_and_bounded_extensions() -> None:
     validate = component_validator("reportClinvarCounts")
     counts = {

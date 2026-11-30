@@ -1,6 +1,6 @@
 #include <assert.h>
 #include <string.h>
-#include "../compat/msvc_format.h"
+#include "msvc_format.h"
 
 int main(void)
 {

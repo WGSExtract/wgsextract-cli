@@ -25,18 +25,26 @@ def registry_key(root: Path = PACKAGE_ROOT) -> str:
     digest = hashlib.sha256()
     files = [
         path
-        for folder in ("api", "cli", "commands/_help_catalog", "commands/_messages")
+        for folder in (
+            "api",
+            "cli",
+            "commands/_help_catalog",
+            "commands/_messages",
+            "core/command_messages",
+        )
         for path in (root / folder).rglob("*.py")
     ]
     files.extend((root / "commands").glob("*.py"))
     files.extend(
         root / path
         for path in (
+            "core/benchmark_models.py",
             "core/certification.py",
             "core/config.py",
             "core/messages.py",
             "core/network_options.py",
             "core/settings_schema.py",
+            "core/vep_engines.py",
         )
     )
     for path in sorted(files):

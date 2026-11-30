@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from tests.fake_tools import require_bare_name_fakes
+from tests.fake_tool_launchers import require_bare_name_fakes
 from tests.htslib_helpers import (
     needs_htslib,
     run_wgsextract,

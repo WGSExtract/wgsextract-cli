@@ -107,7 +107,7 @@ def test_benchmark_md5_failure_drops_unchecked_shared_cache(
     server, tmp_path, monkeypatch
 ):
     from wgsextract_cli.commands.benchmark import datasets
-    from wgsextract_cli.commands.benchmark.models import BenchmarkRemoteFile
+    from wgsextract_cli.core.benchmark_models import BenchmarkRemoteFile
     from wgsextract_cli.core.utils import WGSExtractError
 
     monkeypatch.setitem(settings, "dev", {"download_cache": True})
@@ -242,7 +242,7 @@ def test_md5_download_is_not_published_unchecked_during_verification(
     server, tmp_path, monkeypatch, interrupted
 ):
     from wgsextract_cli.commands.benchmark import datasets
-    from wgsextract_cli.commands.benchmark.models import BenchmarkRemoteFile
+    from wgsextract_cli.core.benchmark_models import BenchmarkRemoteFile
 
     monkeypatch.setitem(settings, "dev", {"download_cache": True})
     monkeypatch.setattr(
@@ -586,7 +586,7 @@ def test_a_checksum_mismatch_deletes_the_download(server, tmp_path, monkeypatch)
     assert not (tmp_path / "hs38.fa.gz.partial").exists()
 
 
-def test_an_unreachable_release_lookup_downloads_without_its_checksum(
+def test_1712_unreachable_release_lookup_requires_a_checksum(
     server, tmp_path, monkeypatch, caplog
 ):
     def rate_limited(url):
@@ -595,10 +595,14 @@ def test_an_unreachable_release_lookup_downloads_without_its_checksum(
     monkeypatch.setattr(downloads, "resolve_github_release_asset_sha256", rate_limited)
     dest = tmp_path / "hs38.fa.gz"
 
-    assert downloads.download_file(server.url, str(dest))
-
+    assert not downloads.download_file(server.url, str(dest))
+    assert not server.requests
+    assert not dest.exists()
+    assert "rate limit exceeded" in caplog.text
+    assert downloads.download_file(
+        server.url, str(dest), expected_sha256=hashlib.sha256(DATA).hexdigest()
+    )
     assert dest.read_bytes() == DATA
-    assert "Continuing without GitHub asset SHA-256 verification" in caplog.text
 
 
 def test_unusable_release_metadata_fails_before_downloading(

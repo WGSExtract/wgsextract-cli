@@ -10,6 +10,15 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from wgsextract_cli.api._runtime import cancel_event, checkpoint
+from wgsextract_cli.core.benchmark_models import (
+    EXCLUDED_OPERATIONS,
+    PROFILE_DEFAULTS,
+    REAL_BENCHMARK_DATASETS,
+    BenchmarkJob,
+    BenchmarkResult,
+    BenchmarkThreadPlan,
+    _say,
+)
 from wgsextract_cli.core.process_registry import proc_registry
 from wgsextract_cli.core.results import warn
 from wgsextract_cli.core.runtime import default_thread_tuning_profile
@@ -37,15 +46,6 @@ from .machine import (
     _machine_stats,
     _print_machine_stats,
     _record_base_file_size,
-)
-from .models import (
-    EXCLUDED_OPERATIONS,
-    PROFILE_DEFAULTS,
-    REAL_BENCHMARK_DATASETS,
-    BenchmarkJob,
-    BenchmarkResult,
-    BenchmarkThreadPlan,
-    _say,
 )
 from .reports import (
     _write_report,

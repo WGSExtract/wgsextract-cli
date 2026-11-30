@@ -8,7 +8,12 @@ from pathlib import Path
 
 import pytest
 
-from scripts.installlab import gui_oracle, lab, macos_policy
+from scripts.installlab import (
+    app_contract,
+    evidence_mutations,
+    gui_oracle,
+    macos_policy,
+)
 from scripts.installlab.app_contract import load_contract
 
 LAB_SCRIPTS = Path(__file__).resolve().parents[1] / "scripts" / "installlab"
@@ -41,7 +46,7 @@ def test_1065_mutation_evidence_excludes_unreadable_locks_and_guards(tmp_path):
         path.chmod(0)
     try:
         destination = tmp_path / "mutant"
-        lab.copy_mutation_evidence(source, destination)
+        evidence_mutations.copy_mutation_evidence(source, destination)
         assert (destination / "evidence" / "snp.rc").read_text() == "0\n"
         assert (
             destination / "workload" / "reference" / "chain.gz"
@@ -54,7 +59,9 @@ def test_1065_mutation_evidence_excludes_unreadable_locks_and_guards(tmp_path):
         unreadable.chmod(0)
         if os.name != "nt" and not os.access(unreadable, os.R_OK):
             with pytest.raises(shutil.Error):
-                lab.copy_mutation_evidence(source, tmp_path / "bad-mutant")
+                evidence_mutations.copy_mutation_evidence(
+                    source, tmp_path / "bad-mutant"
+                )
     finally:
         for path in [*locks, evidence / "snp.rc"]:
             path.chmod(0o600)
@@ -113,7 +120,7 @@ def test_no_window_mutation_removes_the_active_runtime_evidence(oracle, runtime)
     )
     (oracle.results / "startup.txt").write_text("window_appeared_ms=42\n")
     (oracle.results / "app-stdout.txt").write_text("metric webAppRendered_ms=42\n")
-    lab.GUI_MUTATIONS["no-window"](oracle.results)
+    evidence_mutations.GUI_MUTATIONS["no-window"](oracle.results)
     current = gui_oracle.GuiOracle(oracle.results, "nonce", {}, signed=True)
     current.check_app_reports()
     window = next(
@@ -136,7 +143,7 @@ def test_gatekeeper_off_mutation_is_checked_by_both_macos_runtimes(oracle, runti
     assert checks["baseline.gatekeeper_enabled"]
     assert checks["baseline.gatekeeper_policy"]
 
-    lab.GUI_MUTATIONS["gatekeeper-off"](oracle.results)
+    evidence_mutations.GUI_MUTATIONS["gatekeeper-off"](oracle.results)
     current = gui_oracle.GuiOracle(oracle.results, "nonce", {}, signed=True)
     checks = {check.name: check.ok for check in current.run(oracle.results, [])}
     assert not checks["baseline.gatekeeper_enabled"]
@@ -149,7 +156,7 @@ def test_tauri_preferences_mutation_uses_the_current_identifier(oracle):
         )
     )
     (oracle.results / "inventory-after_uninstall.txt").write_text("")
-    lab.GUI_MUTATIONS["preferences-kept"](oracle.results)
+    evidence_mutations.GUI_MUTATIONS["preferences-kept"](oracle.results)
     current = gui_oracle.GuiOracle(oracle.results, "nonce", {}, signed=True)
     added = (oracle.results / "inventory-after_uninstall.txt").read_text().splitlines()
     assert added[0].endswith(current.app.emptied_preferences)
@@ -168,7 +175,7 @@ def test_tauri_preferences_mutation_uses_the_current_identifier(oracle):
 def test_mutations_plant_the_run_machines_paths(tmp_path, meta, home):
     # Where lab.py ran says nothing about a container's or VM's paths.
     (tmp_path / "lab-run.json").write_text(json.dumps(meta))
-    assert lab._planted(tmp_path)["home"] == home
+    assert evidence_mutations._planted(tmp_path)["home"] == home
 
 
 def _linux_run(results: Path, timeline: list[str] | None, signal_text: str) -> None:
@@ -298,7 +305,7 @@ def test_the_step_beside_setup_mutation_fails_a_clean_timeline(oracle):
         "",
     )
     assert _linux_checks(oracle.results)["app.setup_alone"].startswith("ok")
-    lab.LINUX_GUI_MUTATIONS["step-beside-setup"](oracle.results)
+    evidence_mutations.LINUX_GUI_MUTATIONS["step-beside-setup"](oracle.results)
     assert _linux_checks(oracle.results)["app.setup_alone"] == (
         "FAIL: steps started while the app ran setup: uninstall"
     )
@@ -561,7 +568,7 @@ def test_801_action_failed_mutation_corrupts_a_required_selected_plan_step(
     plan = scripts / "gui" / "wgsextract-plan.json"
     plan.write_text(json.dumps({"steps": [{"id": step}]}))
     _, oracle_type = load_contract(tmp_path / "tag")
-    monkeypatch.setattr(lab.app_contract, "plan_path", plan)
+    monkeypatch.setattr(app_contract, "plan_path", plan)
     results = tmp_path / "evidence"
     results.mkdir()
     _linux_run(results, None, "")
@@ -570,7 +577,7 @@ def test_801_action_failed_mutation_corrupts_a_required_selected_plan_step(
     before = oracle_type(results, "nonce", {}, signed=False)
     before.check_app_reports()
     assert next(c.ok for c in before.checks if c.name == "app.actions")
-    lab.GUI_MUTATIONS["action-failed"](results)
+    evidence_mutations.GUI_MUTATIONS["action-failed"](results)
     after = oracle_type(results, "nonce", {}, signed=False)
     after.check_app_reports()
     assert not next(c.ok for c in after.checks if c.name == "app.actions")

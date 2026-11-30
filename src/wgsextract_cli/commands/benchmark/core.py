@@ -1,17 +1,17 @@
 from collections.abc import Callable
 from pathlib import Path
 
+from wgsextract_cli.core.benchmark_models import (
+    BenchmarkDataset,
+    BenchmarkJob,
+    BenchmarkResult,
+)
 from wgsextract_cli.core.builds import ploidy_preset
 from wgsextract_cli.core.utils import WGSExtractError
 
 from .execution import (
     _run_cli_step,
     _skipped_result,
-)
-from .models import (
-    BenchmarkDataset,
-    BenchmarkJob,
-    BenchmarkResult,
 )
 from .setup import _run_core_benchmark_setup_steps
 

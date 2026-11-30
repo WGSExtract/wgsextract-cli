@@ -14,7 +14,6 @@ from pyliftover import LiftOver
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api.microarray import MicroarrayParams
 from wgsextract_cli.cli.registration.microarray import register as register
-from wgsextract_cli.commands._messages.microarray import LOG_MESSAGES
 from wgsextract_cli.core.aadr_resources import AADR_2M_FILENAME, require_aadr_2m
 from wgsextract_cli.core.alignment.health import warn_about_alignment
 from wgsextract_cli.core.builds import (
@@ -22,6 +21,7 @@ from wgsextract_cli.core.builds import (
     is_hg38_build,
     is_t2t_build,
 )
+from wgsextract_cli.core.command_messages.microarray import LOG_MESSAGES
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,

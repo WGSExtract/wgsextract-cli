@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.fake_tools import python_tool
+from tests.fake_tool_launchers import python_tool
 from wgsextract_cli import api
 from wgsextract_cli.api.methylation import MethylationPileupParams
 from wgsextract_cli.cli.parser import build_parser

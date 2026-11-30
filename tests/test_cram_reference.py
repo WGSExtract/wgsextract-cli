@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.fake_tools import python_tool, require_bare_name_fakes
+from tests.fake_tool_launchers import python_tool, require_bare_name_fakes
 from tests.htslib_helpers import needs_tools, sam_to_bam, write_fasta
 from tests.http_server import serving
 from wgsextract_cli.core.alignment.cram_reference import cram_reference_cache

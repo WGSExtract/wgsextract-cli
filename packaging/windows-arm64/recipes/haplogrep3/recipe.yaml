@@ -1,3 +1,6 @@
+context:
+  sdk: ${{ load_from_file("../../../windows/upstream.yaml").openjdk_arm64 }}
+
 package:
   name: haplogrep3
   version: "3.2.2"
@@ -10,8 +13,8 @@ source:
   - url: https://github.com/genepi/phylotree-fu-rcrs/releases/download/1.3/phylotree-fu-rcrs-1.3.zip
     sha256: ffb1d30c57b2d72d4451785f6a1c7c9ecce273971d2fafaa01f0ca94c566ced1
     target_directory: tree
-  - url: https://aka.ms/download-jdk/microsoft-jdk-17.0.21.0.2-windows-aarch64.zip
-    sha256: 2c0e7679022f1666da64b586f9941e86481c6f369212e918be3e505581085336
+  - url: ${{ sdk.url }}
+    sha256: ${{ sdk.sha256 }}
     target_directory: sdk
 
 build:

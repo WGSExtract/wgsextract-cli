@@ -266,7 +266,7 @@
       "id": "bam-unalign",
       "kind": "action",
       "pageID": "extract",
-      "sectionID": "bam-tools",
+      "sectionID": "realign-commands",
       "actionID": "bam-unalign",
       "timeoutSeconds": 900
     },

@@ -21,7 +21,7 @@ from types import SimpleNamespace
 import psutil
 import pytest
 
-from tests.fake_tools import python_tool, require_bare_name_fakes
+from tests.fake_tool_launchers import python_tool, require_bare_name_fakes
 from tests.home_isolation import isolate_home
 from tests.htslib_helpers import (
     bgzip_index,
@@ -40,13 +40,13 @@ from wgsextract_cli.commands.benchmark import (
     fixtures,
     machine,
 )
-from wgsextract_cli.commands.benchmark.models import (
+from wgsextract_cli.core import dev_download_cache
+from wgsextract_cli.core.benchmark_models import (
     BenchmarkDatasetSpec,
     BenchmarkDerivedAlignment,
     BenchmarkJob,
     BenchmarkRemoteFile,
 )
-from wgsextract_cli.core import dev_download_cache
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.mini_genome import extract_zip_safely
@@ -107,7 +107,7 @@ def served(monkeypatch):
     files: dict[str, bytes] = {}
     fetched: list[str] = []
 
-    def urlopen(request, timeout):
+    def urlopen(request, timeout, *, allow_cross_origin=True):
         fetched.append(request.full_url)
         if request.full_url not in files:
             raise urllib.error.URLError("404")

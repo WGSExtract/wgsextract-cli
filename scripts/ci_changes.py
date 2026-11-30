@@ -29,6 +29,7 @@ from scripts.ci_test_dependencies import (  # noqa: E402
     DOCS_TEST_MODULES,
     GENERATED_DOCS,
     ROOT,
+    SITE_SOURCE_VALIDATORS,
     docs_test_targets,
     test_inputs,
 )
@@ -38,10 +39,9 @@ SITE_PREFIXES = ("site/", "site_src/", "gui/site_src/", "gui/mockups/")
 SITE_SCRIPTS = (
     "scripts/build_site.py",
     "scripts/build_docs_html.py",
-    "scripts/validate_site_sources.py",
     "scripts/build_mockup_previews.py",
     "gui/scripts/build_site.py",
-    "gui/scripts/validate_site_sources.py",
+    *SITE_SOURCE_VALIDATORS,
 )
 INSTALL_FILES = {
     "pixi.toml",
@@ -52,6 +52,7 @@ INSTALL_FILES = {
     "uninstall.sh",
     "uninstall_windows.bat",
     "scripts/bootstrap_windows_prereqs.ps1",
+    "scripts/windows_install_layout.ps1",
     "scripts/build_package_artifacts.py",
     "scripts/gen_server_openapi.py",
     "scripts/package_smoke.py",
@@ -117,8 +118,7 @@ def ready_optional_tests(paths: list[str], affected: list[str] | str) -> list[st
 def site_validation(paths: list[str]) -> bool:
     return any(
         path.startswith(("site_src/", "gui/site_src/"))
-        or path
-        in {"scripts/validate_site_sources.py", "gui/scripts/validate_site_sources.py"}
+        or path in SITE_SOURCE_VALIDATORS
         for path in paths
     )
 
@@ -141,6 +141,7 @@ def routes(
     result = dict.fromkeys(
         ("cli", "docs", "native", "site", "fast", "draft_cli"), False
     )
+    policy_tests = set(ci_test_targets(paths, repository=repository))
     for path in paths:
         if ci_path(path):
             continue
@@ -159,7 +160,7 @@ def routes(
             )
         )
         # Non-Markdown test inputs still take precedence over area exclusions.
-        uncovered = readers - DOCS_TEST_MODULES
+        uncovered = readers - DOCS_TEST_MODULES - policy_tests
         if uncovered or (path.endswith(".py") and not docs_python):
             result["cli"] = True
         if (
@@ -181,7 +182,7 @@ def routes(
         # Unknown paths deliberately fail open to the full CLI matrix.
         result["cli"] = True
     tests = select_tests(paths, repository=repository)
-    covered = set(ci_test_targets(paths, repository=repository)) | {
+    covered = policy_tests | {
         target.split("::")[0]
         for target in documentation_targets(paths, tests, repository=repository)
     }
@@ -291,7 +292,8 @@ def main() -> None:
             + "\n"
         )
         output += f"{os}_smoke={str(not selected['cli'] and bool(targets)).lower()}\n"
-    output += f"ci={str(any(ci_path(path) for path in paths)).lower()}\n"
+    ci = bool(ci_tests) or any(ci_path(path) for path in paths)
+    output += f"ci={str(ci).lower()}\n"
     output += "ci_tests=" + json.dumps(ci_tests) + "\n"
     output += (
         "python_files="

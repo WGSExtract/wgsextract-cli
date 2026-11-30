@@ -13,7 +13,8 @@ from unittest.mock import patch
 
 import pytest
 
-from tests.fake_tools import only_tools, python_tool, require_bare_name_fakes
+from tests.fake_tool_launchers import only_tools, python_tool, require_bare_name_fakes
+from tests.fakes.pixi import fake_pixi as fake_pixi
 from tests.htslib_helpers import (
     caller_output_names,
     needs_htslib,

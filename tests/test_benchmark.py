@@ -10,7 +10,7 @@ from typing import Any
 import psutil
 import pytest
 
-from tests.fake_tools import python_tool, require_bare_name_fakes
+from tests.fake_tool_launchers import python_tool, require_bare_name_fakes
 from tests.htslib_helpers import needs_tools
 from wgsextract_cli.commands import benchmark as _benchmark_entry
 from wgsextract_cli.commands.benchmark import core as _benchmark_core
@@ -20,10 +20,10 @@ from wgsextract_cli.commands.benchmark import execution as _benchmark_execution
 from wgsextract_cli.commands.benchmark import fixtures as _benchmark_fixtures
 from wgsextract_cli.commands.benchmark import heavy as _benchmark_heavy
 from wgsextract_cli.commands.benchmark import machine as _benchmark_machine
-from wgsextract_cli.commands.benchmark import models as _benchmark_models
 from wgsextract_cli.commands.benchmark import qc as _benchmark_qc
 from wgsextract_cli.commands.benchmark import reports as _benchmark_reports
 from wgsextract_cli.commands.benchmark import setup as _benchmark_setup
+from wgsextract_cli.core import benchmark_models as _benchmark_models
 from wgsextract_cli.core.runtime import default_thread_tuning_profile
 
 

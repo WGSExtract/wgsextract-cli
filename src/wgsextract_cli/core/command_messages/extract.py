@@ -1,4 +1,4 @@
-"""Messages for the extract commands."""
+"""Shared messages for the extract commands."""
 
 CLI_HELP = {
     "cmd_bam-subset": "Create a smaller version of your BAM file using a random fraction of reads (e.g. 0.1 for 10%%). Useful for testing pipelines quickly.",

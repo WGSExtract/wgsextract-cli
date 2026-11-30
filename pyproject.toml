@@ -24,6 +24,7 @@ dependencies = [
     "platformdirs",  # For cross-platform configuration directories
     "tomli; python_version < '3.11'", # TOML parser for Python < 3.11
     "tomli-w",       # TOML writer
+    "PyYAML>=6",    # Pixi lockfile package discovery for deps list/check
     "numpy>=1.24",   # qc ancestry: projection onto the reference allele frequencies
     "backports.zstd>=1.0; python_version < '3.14'",  # FASTQ archives: stdlib Zstandard on 3.14+
 ]
@@ -118,4 +119,5 @@ addopts = "-m 'not remote'"
 markers = [
     "real_config: reads the developer's real config.toml instead of an isolated empty one",
     "remote: reads live third-party data over the network",
+    "shared_fake_data: module uses the shared synthetic genome in out/fake_30x",
 ]

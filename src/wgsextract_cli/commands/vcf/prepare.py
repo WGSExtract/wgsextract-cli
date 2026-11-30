@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from wgsextract_cli.api._runtime import cancel_event
-from wgsextract_cli.api.vcf import VcfPrepareParams
+from wgsextract_cli.api.vcf_specs.files import VcfPrepareParams
 from wgsextract_cli.core.bgzf import is_bgzf
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.output_location import single_output_path

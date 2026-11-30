@@ -246,7 +246,7 @@ def test_1087_interactive_cli_bootstrap_marks_workspace_before_writing_config(
 
 def test_1322_cli_cannot_start_or_save_during_a_desktop_move(tmp_path, monkeypatch):
     file = tmp_path / "config.toml"
-    file.write_text("cpu_threads = 2\n")
+    file.write_text(state_directory_setting(tmp_path) + "cpu_threads = 2\n")
     # The desktop publishes its PID before any files are moved.
     activity = desktop_data_dir() / "workspace-activity"
     activity.mkdir(parents=True, exist_ok=True)

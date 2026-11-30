@@ -10,8 +10,7 @@ from pathlib import Path
 from typing import IO
 
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api.vcf import VcfCnvParams, VcfSvParams
-from wgsextract_cli.commands._messages.vcf import LOG_MESSAGES
+from wgsextract_cli.api.vcf_specs.calling import VcfCnvParams, VcfSvParams
 from wgsextract_cli.core.alignment.cram_staging import stage_bam
 from wgsextract_cli.core.alignment.metadata import get_bam_header
 from wgsextract_cli.core.alignment.samtools_commands import (
@@ -24,6 +23,7 @@ from wgsextract_cli.core.alignment.sequencing import (
     pacbio_platform,
     refuse_mixed_platforms,
 )
+from wgsextract_cli.core.command_messages.vcf import LOG_MESSAGES
 from wgsextract_cli.core.dependencies import PIXI_TOOL_ENVS, get_tool_path
 from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,

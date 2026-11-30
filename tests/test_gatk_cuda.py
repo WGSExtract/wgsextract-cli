@@ -7,8 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from tests.fake_tool_launchers import expose_tool_fakes
-from tests.fake_tools import python_tool
+from tests.fake_tool_launchers import expose_tool_fakes, python_tool
 from tests.htslib_helpers import require_runnable, sam_to_bam, write_fasta
 from wgsextract_cli.api.vcf import VcfGatkParams
 from wgsextract_cli.core import native_pairhmm, native_support
