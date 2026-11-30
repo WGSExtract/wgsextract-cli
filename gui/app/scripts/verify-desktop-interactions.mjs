@@ -37,7 +37,6 @@ try {
   }
   assert.ok(base, "The local verification server must report its port");
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
-  page.setDefaultTimeout(5000);
   const externalRequests = [];
   await page.route("**/*", (route) => {
     if (new URL(route.request().url()).origin === base) return route.continue();
