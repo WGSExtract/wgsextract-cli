@@ -355,12 +355,17 @@ def test_cram_with_reference(genome, tmp_path, no_remote_refs):
 
 
 @needs_htslib
-def test_sample_sex_from_idxstats_and_from_the_info_cache(genome, tmp_path):
+def test_1786_sample_sex_uses_the_current_info_cache(genome, tmp_path):
     bam = _sample(genome, tmp_path / "m.bam", MALE)
     assert metrics.sample_sex(bam) == "Unknown"
     _info(bam, "--detailed")
-    with patch.object(metrics, "parse_idxstats", side_effect=AssertionError):
-        assert metrics.sample_sex(bam) == "Unknown"
+    cache = tmp_path / "manifests" / "m.bam.wgse_info.json"
+    data = json.loads(cache.read_text())
+    # Distinguish a cache hit from an independent measurement of the toy BAM.
+    data["gender"] = "Female"
+    data["sex_call"] = ["Female", "non-PAR depth", "medium"]
+    cache.write_text(json.dumps(data))
+    assert metrics.sample_sex(bam) == "Female"
 
 
 @needs_htslib

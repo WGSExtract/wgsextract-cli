@@ -17,8 +17,6 @@ import re
 import shutil
 import subprocess
 import tempfile
-from collections.abc import Callable
-from dataclasses import dataclass
 from pathlib import Path
 
 from wgsextract_cli.api._cli import cli_handler
@@ -27,6 +25,11 @@ from wgsextract_cli.api._specs.genotyping import (
     TypingHlaParams,
     index_folder,
 )
+from wgsextract_cli.core.hla_calls import PHARMCAT_GENES
+from wgsextract_cli.core.hla_calls import HlaCall as HlaCall
+from wgsextract_cli.core.hla_calls import parse_t1k as parse_t1k
+from wgsextract_cli.core.hla_calls import reported_diplotype as reported_diplotype
+from wgsextract_cli.core.hla_calls import two_field as two_field
 from wgsextract_cli.core.paths import expand_path
 from wgsextract_cli.core.read_scope import may_follow
 from wgsextract_cli.core.results import current_result, warn
@@ -39,65 +42,8 @@ RELEASE_FILE = "release.txt"
 # The MHC (GRCh38 chr6:28,510,120-33,480,577, GRCh37 chr6:28,477,797-33,448,354).
 MHC = {"hg38": (28_510_119, 33_480_577), "hg19": (28_477_796, 33_448_354)}
 _EXTRA_CONTIG = re.compile(r"^(?:HLA-|(?:chr)?6_)")
-# Genes PharmCAT takes as outside calls, and those worth logging.
-PHARMCAT_GENES = ("HLA-A", "HLA-B")
 REPORTED_GENES = ("HLA-A", "HLA-B", "HLA-C", "HLA-DRB1", "HLA-DQA1", "HLA-DQB1",
                   "HLA-DPA1", "HLA-DPB1")  # fmt: skip
-
-
-@dataclass(frozen=True)
-class HlaCall:
-    gene: str
-    # Each allele T1K called: its equally likely names, and quality.
-    alleles: tuple[tuple[tuple[str, ...], int], ...]
-
-    def diplotype(self, resolve: Callable[[str], str] = str) -> str | None:
-        """Both alleles when T1K is confident in each and its tied names agree
-        once resolved (e.g. to two fields); homozygous when it found one."""
-        called = []
-        for names, quality in self.alleles:
-            resolved = {resolve(name) for name in names}
-            if quality <= 0 or len(resolved) != 1:
-                return None
-            called.append(resolved.pop())
-        if not called:
-            return None
-        return "/".join(called * 2 if len(called) == 1 else called)
-
-
-def parse_t1k(genotype_tsv: str) -> list[HlaCall]:
-    """T1K's genotype TSV: gene, allele count, then (alleles, abundance,
-    quality) for up to two alleles, and secondary alleles."""
-    calls = []
-    with open(genotype_tsv) as f:
-        for line in f:
-            fields = line.rstrip("\n").split("\t")
-            if len(fields) < 8:
-                continue
-            alleles = tuple(
-                (tuple(fields[i].split(",")), int(fields[i + 2]))
-                for i in (2, 5)[: int(fields[1])]
-            )
-            calls.append(HlaCall(fields[0], alleles))
-    return calls
-
-
-def two_field(allele: str) -> str:
-    """HLA-A*02:01:01:02 -> *02:01, keeping an expression suffix
-    (*01:01:01:02N -> *01:01N), as PharmCAT names HLA alleles."""
-    name = allele.split("*", 1)[-1]
-    suffix = name[-1] if name[-1].isalpha() else ""
-    return "*" + ":".join(name.rstrip(suffix).split(":")[:2]) + suffix
-
-
-def reported_diplotype(call: HlaCall | None) -> str | None:
-    """The diplotype `typing hla` reports: full resolution where T1K's tied
-    names agree, else two fields as for PharmCAT."""
-    if call is None:
-        return None
-    return call.diplotype(lambda a: "*" + a.split("*", 1)[-1]) or call.diplotype(
-        two_field
-    )
 
 
 def _build_index(directory: str) -> None:

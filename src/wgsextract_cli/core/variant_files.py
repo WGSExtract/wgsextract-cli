@@ -281,8 +281,8 @@ def publish_indexed_vcf(
     """Index ``staged``, run ``verify`` on it, and publish it with its index as
     ``final``, retiring indexes a reader could pick up instead; returns the
     published index."""
-    from wgsextract_cli.api._runtime import checkpoint
     from wgsextract_cli.core.atomic_output import publish_output_set
+    from wgsextract_cli.core.operation_signals import checkpoint
 
     # Let the indexer see restrictions the publisher will preserve.
     if final.is_file():

@@ -12,13 +12,10 @@ from __future__ import annotations
 import functools
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 from wgsextract_cli.core.config import settings
+from wgsextract_cli.core.microarray.options import QuirksOptions
 from wgsextract_cli.core.utils import WGSExtractError
-
-if TYPE_CHECKING:
-    from wgsextract_cli.api.microarray import MicroarrayParams
 
 STRAND_TABLE = (
     Path(__file__).resolve().parents[2] / "assets/microarray/revisions/strand.tsv"
@@ -155,7 +152,7 @@ def vendor_strand_flips(format_name: str) -> frozenset[tuple[str, str, str]]:
     )
 
 
-def quirks_mode(params: MicroarrayParams) -> str:
+def quirks_mode(params: QuirksOptions) -> str:
     mode = params.quirks
     if mode is None:
         mode = settings.get("microarray_quirks", "corrected")

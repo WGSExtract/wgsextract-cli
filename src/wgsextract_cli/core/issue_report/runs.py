@@ -9,7 +9,7 @@ import os
 import re
 import subprocess
 import sys
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -36,7 +36,9 @@ class RunRecord:
         return bool(self.manifest.get("exit_code"))
 
 
-def load_run(path: Path | None, *, last_failed: bool = False) -> RunRecord | None:
+def load_run(
+    path: Path | None, *, commands: Collection[str], last_failed: bool = False
+) -> RunRecord | None:
     """The run to report on: ``path`` (a result manifest, a run log or its
     ``.provenance.json``) or else the last (failed) run this computer recorded."""
     from wgsextract_cli.core.last_run import load_last_run
@@ -54,14 +56,18 @@ def load_run(path: Path | None, *, last_failed: bool = False) -> RunRecord | Non
     if name.endswith(".log"):
         provenance = Path(str(path) + ".provenance.json")
         manifest = (
-            _from_provenance(_read_json(provenance)) if provenance.is_file() else {}
+            _from_provenance(_read_json(provenance), commands)
+            if provenance.is_file()
+            else {}
         )
         return RunRecord("run log (--run)", manifest, _tail_lines(path))
     document = _read_json(path)
     if name.endswith(".provenance.json"):
         log = Path(str(path)[: -len(".provenance.json")])
         tail = _tail_lines(log) if log.is_file() else []
-        return RunRecord("run log provenance (--run)", _from_provenance(document), tail)
+        return RunRecord(
+            "run log provenance (--run)", _from_provenance(document, commands), tail
+        )
     schema = document.get("schema")
     if schema == "wgsextract.last-run/1":
         return RunRecord(
@@ -116,12 +122,11 @@ _INPUT_OPTIONS = {
 }
 
 
-def _from_provenance(document: Mapping[str, Any]) -> dict[str, Any]:
+def _from_provenance(
+    document: Mapping[str, Any], commands: Collection[str]
+) -> dict[str, Any]:
     """A run log's provenance as a (partial) result manifest."""
-    from wgsextract_cli.commands.registry import COMMAND_TIERS
-
     argv = [str(a) for a in document.get("argv") or []]
-    commands = {tier.name for tier in COMMAND_TIERS}
     words: list[str] = []
     params: dict[str, str] = {}
     for i, arg in enumerate(argv):
