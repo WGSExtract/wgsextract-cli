@@ -31,8 +31,11 @@ from wgsextract_cli.core.variant_files import (
 )
 
 if TYPE_CHECKING:
-    from wgsextract_cli.api.genotyping import _TypingParams
-    from wgsextract_cli.api.qc import QcAncestryParams, QcContaminationParams
+    from wgsextract_cli.api._specs.genotyping import _TypingParams
+    from wgsextract_cli.api._specs.qc import (
+        QcAncestryParams,
+        QcContaminationParams,
+    )
 
 _ALT_CONTIG = re.compile(r"^(?:chr)?(?P<chrom>[0-9XY]+)_\w+_alt$")
 

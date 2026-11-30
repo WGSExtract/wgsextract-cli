@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from wgsextract_cli.api._runtime import checkpoint
-from wgsextract_cli.api.methylation import MethylationPileupParams
+from wgsextract_cli.api._specs.methylation import MethylationPileupParams
 from wgsextract_cli.cli.registration.methylation import register as register
 from wgsextract_cli.commands._extract_helpers import cleanup_files
 from wgsextract_cli.commands.vcf.basic import plain_reference

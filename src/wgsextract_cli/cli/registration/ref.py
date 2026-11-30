@@ -6,41 +6,45 @@ from functools import wraps
 
 from wgsextract_cli.api._cli import add_arguments
 from wgsextract_cli.api._params import Params
-from wgsextract_cli.api.ref import (
-    RefAadrParams,
-    RefAcmgDataParams,
-    RefAlphamissenseParams,
-    RefAncestryParams,
-    RefBootstrapParams,
-    RefCaddParams,
-    RefClinvarParams,
+from wgsextract_cli.api._ref_acmg import RefAcmgDataParams
+from wgsextract_cli.api._ref_genomes import (
     RefCountNsParams,
-    RefCytobandsParams,
-    RefDbsnpParams,
     RefDenseSaParams,
     RefDownloadParams,
-    RefGeneMapParams,
-    RefGerpParams,
-    RefGnomadParams,
-    RefGnomadSvParams,
-    RefGtexParams,
-    RefImputationParams,
     RefIndexParams,
     RefLibraryDeleteParams,
     RefLibraryListParams,
     RefLibraryParams,
-    RefMicroarrayTargetsParams,
-    RefPharmgkbParams,
-    RefPhylopParams,
-    RefRecheckParams,
-    RefRegulatoryParams,
-    RefRevelParams,
-    RefSomalierParams,
-    RefSpliceaiParams,
     RefStatusParams,
     RefTestGenomeParams,
     RefVerifyParams,
-    RefYbrowseParams,
+)
+from wgsextract_cli.api._ref_recheck import RefRecheckParams
+from wgsextract_cli.api._ref_resources import (
+    RefAlphamissenseParams,
+    RefCaddParams,
+    RefClinvarParams,
+    RefDbsnpParams,
+    RefGerpParams,
+    RefGnomadParams,
+    RefGtexParams,
+    RefPharmgkbParams,
+    RefPhylopParams,
+    RefRevelParams,
+    RefSpliceaiParams,
+)
+from wgsextract_cli.api._ref_ybrowse import RefYbrowseParams
+from wgsextract_cli.api._specs.ref import (
+    RefAadrParams,
+    RefAncestryParams,
+    RefBootstrapParams,
+    RefCytobandsParams,
+    RefGeneMapParams,
+    RefGnomadSvParams,
+    RefImputationParams,
+    RefMicroarrayTargetsParams,
+    RefRegulatoryParams,
+    RefSomalierParams,
 )
 from wgsextract_cli.cli._lazy import command_handler
 from wgsextract_cli.commands._certification import REPO, experimental, tested, validated

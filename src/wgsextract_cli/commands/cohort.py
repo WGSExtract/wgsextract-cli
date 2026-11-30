@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from wgsextract_cli.api._runtime import checkpoint
-from wgsextract_cli.api.cohort import CohortSummarizeParams
+from wgsextract_cli.api._specs.cohort import CohortSummarizeParams
 from wgsextract_cli.commands.cohort_counts import CohortRow, chromosome_rows
 from wgsextract_cli.commands.cohort_inputs import (
     Cohort,
