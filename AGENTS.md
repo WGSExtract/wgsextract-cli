@@ -75,10 +75,10 @@ Long-running work is driven by a supervisor agent that works through GitHub issu
 
 - **Queue.** The open issues are the work queue. Take them in this order:
   1. open `efficiency` issues (CI cost, tests, flakes, process, token use), oldest first; they come before everything else, bugs included, because they speed up all other work. Tracking issues such as #764 (development efficiency tracking) are indexes, not tasks: work their linked issues
-  2. open `bug` issues, oldest first; bugs come before new features and roadmap items
-  3. the "Up next" list at the top of the roadmap tracking issue (label `roadmap`), in the order listed; it overrides milestones
-  4. the oldest open milestone
-  5. the rest of the roadmap tracking issue
+  2. open `bug` issues, oldest first; bugs come before new features
+  3. the oldest open milestone other than `Later`
+  4. open issues with no milestone
+  - GitHub milestones are the roadmap; there is no roadmap tracking issue. Issues in the `Later` milestone wait until an owner moves them to an active milestone.
   - Skip issues labelled `check-later` (parked by an owner, for example waiting on a future release or an owner decision), and don't list them as blocked or waiting in status reports. An owner removes the label to bring one back.
 - **Machine labels.** A `machine-<host>` label claims an issue for one machine. Its description names the agent that owns it: the agent on that machine, or the supervisor that drives it remotely.
   - An issue carries at most one machine label. Every other agent skips a labelled issue; an owner moves it by swapping the label. To coordinate, comment on the issue.
