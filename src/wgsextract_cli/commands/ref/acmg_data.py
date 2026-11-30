@@ -4,8 +4,8 @@ import logging
 from pathlib import Path
 
 from wgsextract_cli.api._cli import cli_handler
+from wgsextract_cli.api._ref_acmg import RefAcmgDataParams
 from wgsextract_cli.api._runtime import cancel_event
-from wgsextract_cli.api.ref import RefAcmgDataParams
 from wgsextract_cli.core import acmg_data, read_scope
 from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,

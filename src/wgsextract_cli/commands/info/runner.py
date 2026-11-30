@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api.info import (
+from wgsextract_cli.api._specs.info import (
     CalculateCoverageParams,
     CoverageSampleParams,
     InfoParams,

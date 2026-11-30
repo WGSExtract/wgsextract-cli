@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 from typing import Any
 
-from wgsextract_cli.api.panel import PanelAuditParams
+from wgsextract_cli.api._specs.panel import PanelAuditParams
 from wgsextract_cli.core import exon_callability as ec
 from wgsextract_cli.core import panel_audit as audit
 from wgsextract_cli.core import panel_calibration as calibration

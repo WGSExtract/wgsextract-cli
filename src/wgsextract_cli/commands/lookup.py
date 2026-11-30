@@ -6,7 +6,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from wgsextract_cli.api.lookup import LookupParams
+from wgsextract_cli.api._specs.lookup import LookupParams
 from wgsextract_cli.cli.registration.lookup import register as register
 from wgsextract_cli.core.lookup import Request
 from wgsextract_cli.core.lookup import lookup as run_query

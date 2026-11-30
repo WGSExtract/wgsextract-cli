@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 
 from wgsextract_cli.api._cli import add_arguments
-from wgsextract_cli.api.sample import (
+from wgsextract_cli.api._specs.sample import (
     SampleSetParams,
     SampleShowParams,
     SampleUnsetParams,

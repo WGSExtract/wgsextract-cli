@@ -79,7 +79,7 @@ from ._microarray_combined import _command_lines, _reference_alleles
 from ._microarray_vcf import _expand_gvcf_targets, _prepare_microarray_vcf
 
 if TYPE_CHECKING:
-    from wgsextract_cli.api.microarray import MicroarrayParams
+    from wgsextract_cli.api._specs.microarray import MicroarrayParams
 
 
 def _regions(region: str | None) -> list[tuple[str, int, int]]:

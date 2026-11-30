@@ -1,6 +1,6 @@
 """`sample show|set|unset`: a sample's workspace, wgsextract.sample.toml."""
 
-from wgsextract_cli.api.sample import (
+from wgsextract_cli.api._specs.sample import (
     SampleSetParams,
     SampleShowParams,
     SampleUnsetParams,
