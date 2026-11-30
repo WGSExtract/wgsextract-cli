@@ -296,11 +296,7 @@ $LegacyDigests = @{
 function Request([hashtable]$Options) {
     for ($attempt = 1; ; $attempt++) {
         try {
-            $response = Invoke-WebRequest @Options -UseBasicParsing -TimeoutSec 60 -UserAgent 'wgsextract-cli-installer'
-            if ($response -and ([uri]$Options.Uri).Scheme -eq 'https' -and (Get-ResponseUri $response).Scheme -ne 'https') {
-                throw 'Refusing a source download redirected away from HTTPS.'
-            }
-            return $response
+            return Request-Once $Options
         } catch {
             if ($attempt -ge 3) { throw }
             Start-Sleep -Seconds $attempt
@@ -308,9 +304,48 @@ function Request([hashtable]$Options) {
     }
 }
 
-function Get-ResponseUri($Response) {
-    if ($Response.BaseResponse.ResponseUri) { return $Response.BaseResponse.ResponseUri }
-    return $Response.BaseResponse.RequestMessage.RequestUri
+function Request-Once([hashtable]$Options) {
+    $current = [uri]$Options.Uri
+    for ($redirect = 0; $redirect -le 10; $redirect++) {
+        if ($current.Scheme -notin @('https', 'http')) { throw 'Source downloads require HTTP or HTTPS.' }
+        $webRequest = [Net.WebRequest]::CreateHttp($current)
+        $webRequest.AllowAutoRedirect = $false
+        $webRequest.Timeout = 60000
+        $webRequest.ReadWriteTimeout = 60000
+        $webRequest.UserAgent = 'wgsextract-cli-installer'
+        if ($Options.Method) { $webRequest.Method = $Options.Method }
+        $response = $null
+        try {
+            $response = $webRequest.GetResponse()
+            $status = [int]$response.StatusCode
+            if ($status -in @(301, 302, 303, 307, 308)) {
+                $location = $response.Headers['Location']
+                if (-not $location) { throw 'Source redirect has no destination.' }
+                $next = [uri]::new($current, $location)
+                if ($current.Scheme -eq 'https' -and $next.Scheme -ne 'https') {
+                    throw 'Refusing a source download redirected away from HTTPS.'
+                }
+                $current = $next
+            } elseif ($status -ne 200) {
+                throw "Unexpected source download response: HTTP $status"
+            } elseif ($Options.Method -eq 'HEAD') {
+                return $response.ResponseUri
+            } elseif ($Options.OutFile) {
+                $file = [IO.File]::Create($Options.OutFile)
+                try { $response.GetResponseStream().CopyTo($file) } finally { $file.Dispose() }
+                return
+            } else {
+                $buffer = [char[]]::new(129)
+                $reader = [IO.StreamReader]::new($response.GetResponseStream())
+                try { $count = $reader.ReadBlock($buffer, 0, $buffer.Length) } finally { $reader.Dispose() }
+                if ($count -eq $buffer.Length) { throw 'Release source SHA-256 response is too large.' }
+                return [string]::new($buffer, 0, $count)
+            }
+        } finally {
+            if ($response) { $response.Dispose() }
+        }
+    }
+    throw 'Too many source download redirects.'
 }
 
 function Get-Archive([string]$Destination) {
@@ -321,8 +356,7 @@ function Get-Archive([string]$Destination) {
     $releasePattern = '\Av[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?\z'
     if (-not $url) {
         if ($ref -eq 'latest') {
-            $response = Request @{ Uri = "$repo/releases/latest"; Method = 'Head' }
-            $final = (Get-ResponseUri $response).AbsoluteUri
+            $final = (Request @{ Uri = "$repo/releases/latest"; Method = 'HEAD' }).AbsoluteUri
             $tagPrefix = "$repo/releases/tag/"
             if (-not $final.StartsWith($tagPrefix, [StringComparison]::OrdinalIgnoreCase)) {
                 throw 'Could not determine latest release tag.'
@@ -337,10 +371,8 @@ function Get-Archive([string]$Destination) {
             $url = "$repo/releases/download/$ref/wgsextract-cli-source.zip"
             if (-not $expected) {
                 Write-Host "Downloading trusted source archive SHA-256 from $url.sha256"
-                try { $response = Request @{ Uri = "$url.sha256" } }
+                try { $content = Request @{ Uri = "$url.sha256" } }
                 catch { throw "Could not download the release source SHA-256: $($_.Exception.Message)" }
-                $content = $response.Content
-                if ($content -is [byte[]]) { $content = [Text.Encoding]::ASCII.GetString($content) }
                 $expected = ([string]$content).TrimEnd("`r", "`n")
                 if ($expected -cnotmatch '\A[0-9a-fA-F]{64}\z') { throw 'Invalid release source SHA-256.' }
             }
@@ -600,6 +632,7 @@ function Complete-Publication {
         }
         if ($staged) { @{ from = $from; to = $to } }
     })
+    Write-Host "Publishing source in PowerShell process $PID"
     foreach ($move in $moves) {
         [Wgse.SourcePublication]::Move($move.from, $move.to)
         Write-Host "Published source: $([IO.Path]::GetFileName($move.to))"

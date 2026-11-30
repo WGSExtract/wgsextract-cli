@@ -47,6 +47,7 @@ function Interrupt-SourcePublication {
     $start.UseShellExecute = $false
     $start.RedirectStandardOutput = $true
     $process = [Diagnostics.Process]::Start($start)
+    $publisher = $null
     $log = [IO.File]::CreateText((Join-Path $Evidence "bootstrap-interrupted.log"))
     $deadline = [DateTime]::UtcNow.AddSeconds(180)
     try {
@@ -57,20 +58,27 @@ function Interrupt-SourcePublication {
                 throw "Could not interrupt the installer during source publication."
             }
             $log.WriteLine($pending.Result)
+            if ($pending.Result -match '^Publishing source in PowerShell process ([0-9]+)$') {
+                $publisher = [Diagnostics.Process]::GetProcessById([int]$Matches[1])
+            }
             if ($pending.Result -eq "Published source: 00-installlab-publication.txt") { break }
         }
         # Stop draining the pipe. Fixture entries fill it before pixi.toml can
         # be published, so the kill does not have to beat a filesystem race.
     } finally {
+        if ($publisher) {
+            if (-not $publisher.HasExited) { $publisher.Kill() }
+            if (-not $publisher.WaitForExit(15000)) { throw "Could not stop the source publisher." }
+            $publisher.Dispose()
+        }
+        if (-not $process.WaitForExit(15000)) { $process.Kill() }
         if (-not $process.HasExited) {
-            & taskkill.exe /F /T /PID $process.Id | Out-Null
-            if ($LASTEXITCODE -ne 0 -or -not $process.WaitForExit(15000)) {
-                throw "Could not kill the installer process tree."
-            }
+            if (-not $process.WaitForExit(15000)) { throw "Could not stop the installer." }
         }
         $log.Dispose()
         $process.Dispose()
     }
+    if (-not $publisher) { throw "Could not identify the source publisher." }
     if ([IO.File]::Exists((Join-Path $InstallDir "pixi.toml"))) {
         throw "The installer finished publishing before the interruption."
     }

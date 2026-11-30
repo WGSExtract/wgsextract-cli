@@ -4,7 +4,9 @@ import hashlib
 import http.server
 import os
 import platform
+import re
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
@@ -31,6 +33,14 @@ class _ReleaseServer(http.server.SimpleHTTPRequestHandler):
             self.end_headers()
         else:
             super().do_HEAD()
+
+    def do_GET(self) -> None:
+        if self.path.startswith(f"/releases/download/{TAG}/"):
+            self.send_response(302)
+            self.send_header("Location", f"/assets/{self.path.rsplit('/', 1)[-1]}")
+            self.end_headers()
+        else:
+            super().do_GET()
 
 
 @contextlib.contextmanager
@@ -118,7 +128,7 @@ def test_1753_standalone_verifies_latest_release_without_a_flag(
     tag_page = releases / "releases" / "tag" / TAG
     tag_page.parent.mkdir(parents=True)
     tag_page.touch()
-    release_dir = releases / "releases" / "download" / TAG
+    release_dir = releases / "assets"
     release_dir.mkdir(parents=True)
     if WINDOWS:
         install.mkdir()
@@ -199,12 +209,19 @@ def test_1753_windows_retry_rejects_replaced_files_after_a_kill(tmp_path: Path) 
         command, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
     ) as process:
         ready = threading.Event()
+        publisher = None
 
         def read_to_first_publish() -> None:
+            nonlocal publisher
             assert process.stdout is not None
             with log.open("w") as output:
                 for line in process.stdout:
                     output.write(line)
+                    if match := re.fullmatch(
+                        r"Publishing source in PowerShell process ([0-9]+)",
+                        line.rstrip(),
+                    ):
+                        publisher = int(match[1])
                     if line.rstrip() == "Published source: 00-published.txt":
                         break
             ready.set()
@@ -214,16 +231,16 @@ def test_1753_windows_retry_rejects_replaced_files_after_a_kill(tmp_path: Path) 
         try:
             assert ready.wait(90)
             assert published.exists(), log.read_text()
+            assert publisher is not None, log.read_text()
             assert process.poll() is None, log.read_text()
         finally:
-            if process.poll() is None:
-                subprocess.run(
-                    ["taskkill", "/F", "/T", "/PID", str(process.pid)],
-                    capture_output=True,
-                    check=True,
-                    timeout=15,
-                )
-            process.wait(timeout=15)
+            if publisher is not None and process.poll() is None:
+                os.kill(publisher, signal.SIGTERM)
+            try:
+                process.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=15)
             reader.join(15)
     assert not (install / "pixi.toml").exists(), log.read_text()
     archive.unlink()
