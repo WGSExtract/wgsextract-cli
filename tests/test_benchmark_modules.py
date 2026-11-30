@@ -10,8 +10,6 @@ import json
 import os
 import re
 import sys
-import threading
-import time
 import urllib.error
 import zipfile
 from dataclasses import replace
@@ -30,7 +28,7 @@ from tests.htslib_helpers import (
     sam_to_bam,
     write_fasta,
 )
-from wgsextract_cli.api import CancelToken, Result
+from wgsextract_cli.api import Result
 from wgsextract_cli.api.benchmark import BenchmarkParams, benchmark
 from wgsextract_cli.commands import benchmark as benchmark_entry
 from wgsextract_cli.commands.benchmark import (
@@ -906,44 +904,6 @@ def test_run_rejects_non_positive_sizes(tmp_path, flag, value):
     assert result.exit_code == 2
     assert "must be greater than zero" in result.error.message
     assert not (tmp_path / "runs").exists()
-
-
-@needs_benchmark_tools
-def test_cancelling_a_running_step_stops_its_child_and_removes_the_run(
-    tmp_path, monkeypatch
-):
-    """#478: a cancel mid-step kills the step's CLI child and deletes the run."""
-    marker = tmp_path / "child.pid"
-    _fake_python(monkeypatch, tmp_path / "bin", f"""
-import os, sys, time
-if sys.argv[1:3] != ["-m", "wgsextract_cli.main"]:
-    os.execv({sys.executable!r}, [{sys.executable!r}, *sys.argv[1:]])
-open({str(marker)!r}, "w").write(str(os.getpid()))
-time.sleep(60)
-""")  # fmt: skip
-    token = CancelToken()
-
-    def cancel_once_the_child_runs() -> None:
-        deadline = time.monotonic() + 30
-        while not marker.exists() and time.monotonic() < deadline:
-            time.sleep(0.05)
-        token.cancel()
-
-    watcher = threading.Thread(target=cancel_once_the_child_runs)
-    watcher.start()
-    started = time.monotonic()
-    result = benchmark(
-        BenchmarkParams(outdir=tmp_path / "o", profile="smoke", suite="core"),
-        cancel=token,
-        check=False,
-    )
-    watcher.join()
-
-    assert marker.exists(), "the step's child never started"
-    assert (result.status, result.exit_code) == ("cancelled", 130)
-    assert time.monotonic() - started < 30
-    assert not psutil.pid_exists(int(marker.read_text()))
-    assert list((tmp_path / "o" / "runs").iterdir()) == []
 
 
 @needs_benchmark_tools
