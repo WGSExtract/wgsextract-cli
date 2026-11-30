@@ -771,16 +771,23 @@ def main() -> None:
     from wgsextract_cli.cli.bootstrap import signal_handlers
 
     action = _mark if options.action == "mark" else _merge
-    with signal_handlers(), exclusive_lock(_worker_lock(options.workspace), timeout=0):
-        if options.worker_ticket and (
-            not (ticket := _worker_ticket_path(options.workspace)).is_file()
-            or ticket.read_text(encoding="ascii") != options.worker_ticket
-        ):
-            raise WGSExtractError(
-                "Staged checkpoint ownership changed; the worker cannot resume."
-            )
+
+    def run_owned_action() -> None:
+        # A stopped worker may still be unwinding I/O after the main
+        # thread's bounded join. Keep ownership with the writer.
+        with exclusive_lock(_worker_lock(options.workspace), timeout=0):
+            if options.worker_ticket and (
+                not (ticket := _worker_ticket_path(options.workspace)).is_file()
+                or ticket.read_text(encoding="ascii") != options.worker_ticket
+            ):
+                raise WGSExtractError(
+                    "Staged checkpoint ownership changed; the worker cannot resume."
+                )
+            action(options)
+
+    with signal_handlers():
         try:
-            stop.wait_for_io(lambda: action(options), unblock=proc_registry.cancel)
+            stop.wait_for_io(run_owned_action, unblock=proc_registry.cancel)
         except KeyboardInterrupt:
             if stop.signum is not None:
                 raise SystemExit(128 + stop.signum) from None
