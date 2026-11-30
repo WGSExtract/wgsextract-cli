@@ -6,14 +6,15 @@ import { state } from "./state.js";
 import { appendTerminal } from "./terminal.js";
 import { setTerminalVisible } from "./terminal-visibility.js";
 
-/** Covers links rendered later as well as links in the sandboxed result card. */
-export function bindDiagnosticDocLinks(root: Document): void {
-    const ElementType = root.defaultView?.Element;
-    if (!ElementType) return;
-    const openLink = async (event: MouseEvent) => {
+export function bindDiagnosticDocLinks(root: HTMLElement | Document): void {
+    const doc = "defaultView" in root ? root : root.ownerDocument;
+    const view = doc.defaultView;
+    if (!view) return;
+    const openLink = async (event: Event) => {
+        if (!(event instanceof view.MouseEvent)) return;
         if (event.type === "auxclick" && event.button !== 1) return;
-        const link = event.target instanceof ElementType ? event.target.closest("button[data-diagnostic-doc]") : null;
-        if (!link) return;
+        const link = event.target instanceof view.Element ? event.target.closest("button[data-diagnostic-doc]") : null;
+        if (!link || !root.contains(link) || link.matches(":disabled")) return;
         event.preventDefault();
         const url = diagnosticDocUrl(link.getAttribute("data-diagnostic-doc"));
         if (!event.isTrusted || !url) return;
@@ -25,6 +26,6 @@ export function bindDiagnosticDocLinks(root: Document): void {
             scheduleRender();
         }
     };
-    root.addEventListener("click", openLink);
-    root.addEventListener("auxclick", openLink);
+    root.addEventListener("click", (event) => void openLink(event));
+    root.addEventListener("auxclick", (event) => void openLink(event));
 }

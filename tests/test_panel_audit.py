@@ -251,6 +251,7 @@ def _weighted_audit(
         header.replace("IMPACT|SYMBOL", "IMPACT|SYMBOL|CLIN_SIG")
         + '##FILTER=<ID=LowQual,Description="Low quality">\n'
         + '##ALT=<ID=DEL,Description="Symbolic deletion">\n'
+        + '##INFO=<ID=SpliceAI,Number=.,Type=String,Description="SpliceAI">\n'
         + "".join(
             f'##INFO=<ID={name},Number={number},Type=String,Description="{name}">\n'
             for name, number in [
@@ -308,7 +309,12 @@ def _weighted_audit(
     ("score_order", "clause", "dosage", "problem"),
     [
         (["not_a_score"], {"min_revel": 0.5}, {"hom": 0.5}, "defaults.score_order[0]"),
-        (["revel"], {"min_cadd_phred": 20}, {"cis": 1}, "defaults.qualify[0]"),
+        (
+            ["revel"],
+            {"min_unknown": 0.5},
+            {"cis": 1},
+            "defaults.qualify[0].min_unknown",
+        ),
         (
             ["revel", "cadd_phred"],
             {"min_revel": 0.5, "min_cadd_phred": 20},
@@ -344,6 +350,87 @@ def test_1617_panel_check_rejects_invalid_fallback_rules_and_weights(
     assert result.exit_code == 1
     details = cast(dict[str, Any], result.details)
     assert problem in {finding["location"] for finding in details["problems"]}
+
+
+@needs_htslib
+def test_1730_unlisted_spliceai_qualifies_independently_of_listed_scores(
+    tmp_path: Path,
+) -> None:
+    missense = "CSQ=A|missense_variant|MODERATE|MTHFR"
+    synonymous = "CSQ=A|synonymous_variant|LOW|MTHFR"
+    splice = "SpliceAI=A|MTHFR"
+    group, _ = _weighted_audit(
+        tmp_path,
+        [
+            (
+                "A",
+                "PASS",
+                f"{missense};REVEL=0.2;CADD_PHRED=30;{splice}|0|0|0|0",
+                "0/1:.",
+            ),
+            ("A", "PASS", f"{synonymous};CADD_PHRED=15;{splice}|0.85|0|0|0", "0/1:."),
+            ("A", "PASS", f"{missense};REVEL=0.2;{splice}|0.85|0|0|0", "0/1:."),
+            ("A", "PASS", f"{missense};{splice}|0.8|0|0|0", "0/1:."),
+            ("A", "PASS", f"{missense};REVEL=0.9;{splice}|0.85|0|0|0", "0/1:."),
+            ("A", "PASS", f"{synonymous};{splice}|1.2|0|0|0", "0/1:."),
+            ("A", "PASS", f"{synonymous};{splice}|NaN|.|.|.", "0/1:."),
+        ],
+        {
+            "score_order": ["revel", "alphamissense", "cadd_phred"],
+            "qualify": [
+                {
+                    "min_revel": 0.5,
+                    "consequences": ["missense_variant"],
+                    "weight": 0.75,
+                },
+                {"min_alphamissense": 0.5, "consequences": ["missense_variant"]},
+                {"min_cadd_phred": 25, "consequences": ["missense_variant"]},
+                {"min_spliceai": 0.8, "weight": 0.5},
+            ],
+        },
+    )
+    (gene,) = group["genes"]
+    assert [
+        (a["pos"], a["clause_weight"], a["missing"]) for a in gene["qualifying"]
+    ] == [
+        (11796322, 0.5, []),
+        (11796323, 0.5, []),
+        (11796324, 0.5, []),
+        (11796325, 0.75, []),
+    ]
+    assert [(a["pos"], a["missing"]) for a in gene["unscored"]] == [
+        (11796326, ["spliceai_max"]),
+        (11796327, ["spliceai_max"]),
+    ]
+    assert group["burden"]["weighted_allele_copies"] == 2.25
+
+
+@needs_htslib
+def test_1730_listed_zero_still_wins_even_without_an_applicable_clause(
+    tmp_path: Path,
+) -> None:
+    group, _ = _weighted_audit(
+        tmp_path,
+        [
+            (
+                "A",
+                "PASS",
+                "CSQ=A|missense_variant|MODERATE|MTHFR;REVEL=0.9;SpliceAI=A|MTHFR|0|0|0|0",
+                "0/1:.",
+            ),
+            ("A", "PASS", "CSQ=A|missense_variant|MODERATE|MTHFR;REVEL=0.9", "0/1:."),
+        ],
+        {
+            "score_order": ["spliceai", "revel"],
+            "qualify": [
+                {"min_spliceai": 0.8, "consequences": ["intron_variant"]},
+                {"min_revel": 0.5},
+            ],
+        },
+    )
+    (gene,) = group["genes"]
+    assert [a["pos"] for a in gene["qualifying"]] == [11796322]
+    assert not gene["unscored"]
 
 
 @needs_htslib

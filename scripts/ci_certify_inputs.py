@@ -226,7 +226,7 @@ def validate_bootstrap(
 
 
 def check_reference_bytes(
-    root: Path, retained: Path, *, shared: bool = False, genomes: Path | None = None
+    root: Path, retained: Path, *, shared: bool = False
 ) -> dict[Path, list[int]]:
     from wgsextract_cli.core.constants import BOOTSTRAP_FILENAME, BOOTSTRAP_SHA256
     from wgsextract_cli.core.microarray.targets import HG19_TO_HG38_CHAIN
@@ -247,7 +247,7 @@ def check_reference_bytes(
         return value
 
     name, expected = hs38_pin()
-    genomes = genomes if genomes is not None else root / "genomes"
+    genomes = root / "genomes"
     if shared:
         for suffix in ("fai", "gzi"):
             index = genomes / f"{name}.{suffix}"
@@ -287,31 +287,18 @@ def check_reference_bytes(
 
 
 def validate_reference() -> None:
-    from wgsextract_cli.core.config import ensure_settings_loaded
-    from wgsextract_cli.core.ref_library.assets import (
-        reference_genomes_dir,
-        resolve_reference_library,
-    )
-
-    ensure_settings_loaded()
-    store = ReferenceStore.for_checkout(Path.cwd())
-    root = Path(resolve_reference_library())
+    checkout = Path.cwd()
+    store = ReferenceStore.for_checkout(checkout)
+    root = checkout / "reference"
     resolved = root.resolve()
-    genomes = Path(reference_genomes_dir(root))
     if is_store_library(resolved, store.store):
-        if (
-            resolved != store.library
-            or genomes.resolve() != store.library / "genomes"
-            or not store.verified()
-        ):
+        if resolved != store.library or not store.verified():
             raise ValueError(
                 f"Shared certification reference is unverified or out of date: {root}; "
                 "see the shared reference recovery steps in docs/ci_routing.md"
             )
     else:
-        check_reference_bytes(
-            root, Path("out/certify/inputs").absolute(), genomes=genomes
-        )
+        check_reference_bytes(root, checkout / "out/certify/inputs")
 
 
 if __name__ == "__main__":

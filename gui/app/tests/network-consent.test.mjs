@@ -162,8 +162,6 @@ test("#1726 the app and sandboxed result card launch help only on a trusted clic
         const app = document.querySelector("#app");
         app.insertAdjacentHTML("beforeend", renderActions([action], context, owner));
         bindTooltipEvents();
-        // Keep the bound fixture outside the root that the real settings page updates.
-        document.body.append(app.lastElementChild);
     }, errorUrl);
     const bannerLink = page.getByRole("button", { name: "Troubleshooting guide" });
     assert.equal(await bannerLink.getAttribute("href"), null);

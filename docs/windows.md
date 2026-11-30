@@ -329,9 +329,10 @@ the bwa-mem2 index for your reference, run:
 pixi run wgsextract ref index --aligner bwa-mem2 --ref C:\path\to\reference.fa
 ```
 
-Native full-human index construction is supported with the pinned
-`windows-tools-8` bwa-mem2 `2.3-wgse_2` package. It fixes the large-transfer
-and 64-bit-offset corruption tracked in [#264](https://github.com/WGSExtract/wgsextract-cli/issues/264).
+The pinned bwa-mem2 `2.3-wgse_2` package from `windows-tools-15` supports
+native full-human index construction. It includes the fixes for large-transfer
+and 64-bit-offset corruption tracked in [#264](https://github.com/WGSExtract/wgsextract-cli/issues/264),
+first verified with `windows-tools-8`.
 All five index files for the 3,217,346,917-base GRCh38 reference were verified
 byte-identical to a Linux-built index. Building it needs roughly 80 GB of RAM;
 the CLI checks its build-memory estimate before starting. Existing indexes and
@@ -349,7 +350,7 @@ estimate before choosing it. `--aligner bwa` selects the lower-memory option;
 ### wgse-bwa and optional NVIDIA CUDA
 
 The default Pixi environment on Windows x86-64 includes `wgse-bwa` from
-[`windows-tools-12`](https://github.com/WGSExtract/wgsextract-cli/releases/tag/windows-tools-12).
+[`windows-tools-15`](https://github.com/WGSExtract/wgsextract-cli/releases/tag/windows-tools-15).
 When BWA is selected, `align` and `realign` use the validated `wgse-bwa.exe`
 from the environment. No manual PATH or configuration changes are needed.
 Run `pixi run wgsextract deps check --tool wgse-bwa` to see the installed path.
@@ -390,7 +391,7 @@ identical decoded BAM records: 99.81% mapped and 99.12% properly paired.
 ### wgse-minimap2 for long reads
 
 The default Pixi environment on Windows x86-64 includes `wgse-minimap2` from
-[`windows-tools-13`](https://github.com/WGSExtract/wgsextract-cli/releases/tag/windows-tools-13).
+[`windows-tools-15`](https://github.com/WGSExtract/wgsextract-cli/releases/tag/windows-tools-15).
 With `native_aligners = "auto"`, `align` and `realign` use it instead of
 stock minimap2 for long reads. No manual PATH or configuration changes are
 needed. Run `pixi run wgsextract deps check --tool wgse-minimap2` to see the
