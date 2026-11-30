@@ -10,10 +10,10 @@ from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 from wgsextract_cli.core.microarray.chm13 import CHM13Catalogue
 from wgsextract_cli.core.microarray.chm13_calls import canonical_chromosome
+from wgsextract_cli.core.microarray.command_output import command_lines
 from wgsextract_cli.core.microarray.identity import identity_policy
 from wgsextract_cli.core.microarray.indel_probes import (
     IndelProbe,
@@ -27,6 +27,7 @@ from wgsextract_cli.core.microarray.indels import (
     _normalize_sites,
     _query_lines,
 )
+from wgsextract_cli.core.microarray.options import IndelOptions
 from wgsextract_cli.core.microarray.quality import quality_policy
 from wgsextract_cli.core.microarray.templates import (
     _resolve_templates_for_format,
@@ -36,9 +37,6 @@ from wgsextract_cli.core.microarray.templates import (
     vendor_output_profile,
 )
 from wgsextract_cli.core.utils import WGSExtractError, run_command, run_pipeline
-
-if TYPE_CHECKING:
-    from wgsextract_cli.api.microarray import MicroarrayParams
 
 _FLANK = 15
 _MAX_REPEAT_SHIFT = 4096
@@ -376,7 +374,7 @@ def likelihood_gq(gt: str, values: str) -> str:
 def _native_calls(
     vcf: str,
     sites: dict[str, IndelSite],
-    params: MicroarrayParams,
+    params: IndelOptions,
     directory: Path,
     marker_ids: dict[str, str],
     ploidies: dict[str, int],
@@ -384,8 +382,14 @@ def _native_calls(
     from wgsextract_cli.core.microarray.indels import _calls_from_vcf
 
     quality = quality_policy(params)
-    query_params = replace(params, min_dp=max(4, quality.min_dp), min_gq=0)
-    result = _calls_from_vcf(vcf, sites, query_params, str(directory), marker_ids)
+    result = _calls_from_vcf(
+        vcf,
+        sites,
+        params,
+        str(directory),
+        marker_ids,
+        quality=replace(quality, min_dp=max(4, quality.min_dp), min_gq=0),
+    )
     policy = replace(
         quality, min_dp=max(4, quality.min_dp), min_gq=max(20, quality.min_gq)
     )
@@ -414,7 +418,7 @@ def call_chm13_indels(
     bindings: dict[str, str],
     roots: list[str],
     *,
-    params: MicroarrayParams,
+    params: IndelOptions,
     catalogue: CHM13Catalogue,
     names: Mapping[str, str],
     fasta: str,
@@ -425,8 +429,6 @@ def call_chm13_indels(
     threads: str,
 ) -> IndelCalls:
     """Overlay only a bound vendor's exact probe rows; never modify SNP calls."""
-    from wgsextract_cli.commands._microarray_combined import _command_lines
-
     directory.mkdir()
     probes: dict[str, IndelProbe] = {}
     metadata = {}
@@ -564,7 +566,7 @@ def call_chm13_indels(
             newline="\n",
         )
         evidence = flank_evidence(
-            _command_lines(
+            command_lines(
                 [
                     "samtools",
                     "view",

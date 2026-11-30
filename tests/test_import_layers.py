@@ -66,3 +66,15 @@ assert "wgsextract_cli.api.vcf" not in sys.modules
         cwd=SOURCE.parent,
         check=True,
     )
+
+
+def test_1786_core_does_not_import_execution_layers() -> None:
+    upper = ("api", "cli", "commands", "main", "__main__", "server")
+    targets = tuple(f"wgsextract_cli.{layer}." for layer in upper)
+    violations = sorted(
+        f"{path.relative_to(PACKAGE)}:{line}: {module}"
+        for path in (PACKAGE / "core").rglob("*.py")
+        for line, module in _imports(path, eager_only=False)
+        if f"{module}.".startswith(targets)
+    )
+    assert not violations, "\n".join(violations)

@@ -10,6 +10,8 @@ from concurrent.futures import (
     as_completed,
     wait,
 )
+from contextlib import contextmanager
+from types import FrameType
 from typing import TypeVar
 
 from wgsextract_cli.core.execution_context import context_thread
@@ -25,6 +27,34 @@ def reset(*, installed: bool = False) -> None:
     signum = None
     _delivered = False
     _installed = installed
+
+
+def install_signal_handlers() -> None:
+    import signal
+
+    reset(installed=True)
+
+    def signal_handler(received: int, frame: FrameType | None) -> None:
+        global signum
+        if signum is None:
+            signum = received
+
+    signal.signal(signal.SIGTERM, signal_handler)
+    signal.signal(signal.SIGINT, signal_handler)
+
+
+@contextmanager
+def signal_handlers() -> Iterator[None]:
+    import signal
+
+    previous = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
+    install_signal_handlers()
+    try:
+        yield
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+        reset()
 
 
 def requested() -> bool:

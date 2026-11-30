@@ -124,8 +124,8 @@ def _aggregate(
 def _cached_depths(
     alignment: str, outdir: str | None, n_basis: str
 ) -> dict[str, float] | None:
-    from wgsextract_cli.commands.info.cache import cached_info
-    from wgsextract_cli.commands.info.metrics import SEX_INFERENCE_VERSION
+    from wgsextract_cli.core.alignment.info_cache import cached_info
+    from wgsextract_cli.core.alignment.metrics import SEX_INFERENCE_VERSION
 
     info = cached_info(alignment, outdir, "chrom_table_csv")
     # The table hides chrY for a Female, so one from an older infer_sex is
@@ -158,14 +158,14 @@ def _counted_depths(
 ) -> tuple[dict[str, float], str] | None:
     """Depths from CRAM container base totals or BAM index read counts, with
     `info`'s N adjustment."""
-    from wgsextract_cli.commands.info.metrics import (
+    from wgsextract_cli.core.alignment.coverage_sampling import sampled_mapped_bases
+    from wgsextract_cli.core.alignment.metadata import get_bam_header
+    from wgsextract_cli.core.alignment.metrics import (
         LONG_READ_MIN_LEN,
         IdxStat,
         generate_chrom_table,
         parse_idxstats,
     )
-    from wgsextract_cli.commands.info.render import sampled_mapped_bases
-    from wgsextract_cli.core.alignment.metadata import get_bam_header
     from wgsextract_cli.core.builds import build_from_chr1_length
     from wgsextract_cli.core.ref_library.models import sequence_lengths
 
@@ -261,8 +261,8 @@ def _counted_depths(
 def read_length(alignment: str, outdir: str | None = None) -> float:
     """Mean read length: recorded in the sample workspace, else from `info`'s
     cache, else from sampled reads (then recorded). 0.0 when unknown."""
-    from wgsextract_cli.commands.info.cache import cached_info
-    from wgsextract_cli.commands.info.metrics import run_body_sample
+    from wgsextract_cli.core.alignment.info_cache import cached_info
+    from wgsextract_cli.core.alignment.metrics import run_body_sample
 
     fact = sample_workspace.known("read_length", alignment)
     if fact is not None and isinstance(fact.value, (str, int, float)):
@@ -289,7 +289,7 @@ def target_depths(
     cheaply known. Missing targets are unknown; duplicates are counted, as in
     `info`. Only a map of every target is recorded and reused: a partial one
     (e.g. from a CRAM without its index) is estimated again next time."""
-    from wgsextract_cli.commands.info.ncounts import (
+    from wgsextract_cli.core.alignment.ncounts import (
         alignment_n_lengths,
         n_lengths_digest,
     )
@@ -439,8 +439,8 @@ def _region_intervals(region: str, lengths: Mapping[str, int]) -> list[Interval]
 
 def contigs_with_reads(alignment: str, ref: str | None) -> dict[str, int]:
     """Length of each contig the index places mapped reads on."""
-    from wgsextract_cli.commands.info.metrics import parse_idxstats
     from wgsextract_cli.core.alignment.metadata import get_bam_header
+    from wgsextract_cli.core.alignment.metrics import parse_idxstats
     from wgsextract_cli.core.ref_library.models import sequence_lengths
 
     index = alignment_index(alignment)
@@ -500,7 +500,7 @@ def covered_depths(
     few long reads are decoded twice. Without a region, only bases with reads
     count, and when no window has any, every read on the target's contigs is
     counted. A target with no reads there has depth 0."""
-    from wgsextract_cli.commands.info.render import _sample_windows
+    from wgsextract_cli.core.alignment.coverage_sampling import sample_windows
     from wgsextract_cli.core.alignment.metadata import get_bam_header
     from wgsextract_cli.core.ref_library.models import sequence_lengths
 
@@ -522,7 +522,7 @@ def covered_depths(
     intervals = [i for i in intervals if contig_target(i[0]) in wanted]
     if not intervals:
         return {}
-    windows = [(c, s + 1, e) for c, s, e in _sample_windows(intervals, COVERED_WINDOWS)]
+    windows = [(c, s + 1, e) for c, s, e in sample_windows(intervals, COVERED_WINDOWS)]
     rows = _bedcov(alignment, windows, ref)
     if not regional:
         found = {contig_target(c) for (c, *_), _d, covered in rows if covered}
