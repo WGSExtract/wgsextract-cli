@@ -35,12 +35,18 @@ class _ReleaseServer(http.server.SimpleHTTPRequestHandler):
             super().do_HEAD()
 
     def do_GET(self) -> None:
-        if self.path.startswith(f"/releases/download/{TAG}/"):
-            self.send_response(302)
-            self.send_header("Location", f"/assets/{self.path.rsplit('/', 1)[-1]}")
-            self.end_headers()
-        else:
-            super().do_GET()
+        for asset in (
+            "wgsextract-cli-source.tar.gz",
+            "wgsextract-cli-source.tar.gz.sha256",
+            "wgsextract-cli-source.zip",
+            "wgsextract-cli-source.zip.sha256",
+        ):
+            if self.path == f"/releases/download/{TAG}/{asset}":
+                self.send_response(302)
+                self.send_header("Location", f"/assets/{asset}")
+                self.end_headers()
+                return
+        super().do_GET()
 
 
 @contextlib.contextmanager

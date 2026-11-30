@@ -31,10 +31,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import functools
 import getpass
-import hashlib
-import http.server
 import json
 import os
 import secrets
@@ -44,10 +41,8 @@ import signal
 import subprocess
 import sys
 import tarfile
-import threading
 import time
 import zipfile
-from collections.abc import Iterator
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -72,6 +67,13 @@ from scripts.installlab.gui_build import (  # noqa: E402
     pe_has_signature,
 )
 from scripts.installlab.oracle import Oracle, find_tools  # noqa: E402
+from scripts.installlab.source_artifacts import (  # noqa: E402
+    LAB_RELEASE_TAG,
+    build_artifacts,
+    http_server,
+    sha256,
+    stage_cli_release,
+)
 
 DATASET_URL = (
     "https://github.com/WGSExtract/wgsextract-cli/releases/download/v0.1.0/"
@@ -109,62 +111,7 @@ def run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
     return result
 
 
-def sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
 # --- artifacts ------------------------------------------------------------------
-
-
-def build_artifacts(work: Path) -> dict[str, Path]:
-    """install.sh, a source archive of this tree, the guest scripts and the dataset."""
-    serve = work / "serve"
-    serve.mkdir(parents=True)
-    shutil.copy2(REPO / "install.sh", serve / "install.sh")
-
-    # The tree under test, as a release archive would contain it.
-    listed = run(
-        ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"],
-        cwd=REPO,
-        capture_output=True,
-    ).stdout.split("\0")
-    with tarfile.open(serve / "wgsextract-cli.tar.gz", "w:gz") as tar:
-        for rel in filter(None, listed):
-            source = REPO / rel
-            if source.exists() or source.is_symlink():
-                tar.add(source, arcname=f"wgsextract-cli-lab/{rel}", recursive=False)
-
-    dataset = fetch_dataset(housekeeping.LAB / "cache")
-    shutil.copy2(dataset, serve / "dataset.tar.gz")
-
-    guest = work / "guest"
-    shutil.copytree(HERE / "guest", guest)
-    shutil.copy2(app_contract.plan_path, guest / "gui-plan.json")
-    return {"serve": serve, "guest": guest, "dataset": dataset}
-
-
-LAB_RELEASE_TAG = "v999.0.0"
-
-
-def stage_cli_release(serve: Path, extension: str, *, interrupt: bool) -> None:
-    """Expose the lab archive and digest using the published release layout."""
-    archive = serve / f"wgsextract-cli.{extension}"
-    release_dir = serve / "releases" / "download" / LAB_RELEASE_TAG
-    release_dir.mkdir(parents=True, exist_ok=True)
-    asset = release_dir / f"wgsextract-cli-source.{extension}"
-    os.link(archive, asset)
-    if interrupt:
-        # Fill the installer's stdout pipe after the marker, holding publication
-        # while the clean Windows guest kills the real installer process tree.
-        with zipfile.ZipFile(asset, "a") as source:
-            source.writestr("wgsextract-cli-lab/00-installlab-publication.txt", "")
-            for i in range(1500):
-                source.writestr(f"wgsextract-cli-lab/zz-installlab-{i:04}.txt", "")
-    asset.with_name(f"{asset.name}.sha256").write_text(f"{sha256(asset)}\n")
 
 
 def fetch_dataset(cache: Path) -> Path:
@@ -211,23 +158,6 @@ def fetch_dataset(cache: Path) -> Path:
 def dataset_dir() -> Path:
     fetch_dataset(housekeeping.LAB / "cache")
     return housekeeping.LAB / "cache" / "unpacked" / "hg19-mini-hg00096"
-
-
-class _QuietHandler(http.server.SimpleHTTPRequestHandler):
-    def log_message(self, format: str, *args: object) -> None:
-        pass
-
-
-@contextlib.contextmanager
-def http_server(directory: Path, host: str) -> Iterator[int]:
-    """Serve the artifacts over HTTP, so the guest downloads them like a user."""
-    handler = functools.partial(_QuietHandler, directory=str(directory))
-    server = http.server.ThreadingHTTPServer((host, 0), handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    try:
-        yield server.server_address[1]
-    finally:
-        server.shutdown()
 
 
 # --- machines -------------------------------------------------------------------
@@ -651,7 +581,9 @@ def run_scenario(
     )
     results = work / "results"
     results.mkdir(parents=True)
-    artifacts = build_artifacts(work)
+    artifacts = build_artifacts(
+        work, REPO, fetch_dataset(housekeeping.LAB / "cache"), app_contract.plan_path
+    )
     meta: dict[str, object] = {"product": product}
     if install_dir:
         meta["install_dir"] = install_dir
@@ -903,7 +835,8 @@ def cmd_prepare(args: argparse.Namespace) -> None:
 
 def cmd_run(args: argparse.Namespace) -> None:
     gui = args.gui_repo or args.gui_installer
-    if args.verify_update_source and (
+    verify_update_source = getattr(args, "verify_update_source", False)
+    if verify_update_source and (
         not args.update_from or gui or args.target.startswith("windows")
     ):
         raise SystemExit(
@@ -930,7 +863,7 @@ def cmd_run(args: argparse.Namespace) -> None:
         args if gui else None,
         install_dir=args.install_dir,
         update_from=args.update_from,
-        verify_update_source=args.verify_update_source,
+        verify_update_source=verify_update_source,
         use_apt_cache=not args.no_apt_cache,
     )
     if args.no_judge:
