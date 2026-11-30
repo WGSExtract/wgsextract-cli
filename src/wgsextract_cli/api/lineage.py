@@ -62,7 +62,7 @@ def y_haplogroup(
     ``qc_score``, ``details["predictions"]`` every Yleaf prediction row and
     ``details["tree"]`` the tree's ``id``, ``name``, ``version``, ``date`` and
     ``license``."""
-    from wgsextract_cli.commands._lineage_ydna import run_y_haplogroup
+    from wgsextract_cli.commands._lineage.ydna import run_y_haplogroup
 
     return execute(
         params, run_y_haplogroup, progress=progress, cancel=cancel, check=check
@@ -78,7 +78,7 @@ def y_str(
 ) -> CommandResult:
     """Y-STR calls; ``details["calls"]`` lists every marker with its value and
     read support."""
-    from wgsextract_cli.commands._lineage_ystr import run_y_str
+    from wgsextract_cli.commands._lineage.ystr import run_y_str
 
     return execute(params, run_y_str, progress=progress, cancel=cancel, check=check)
 
@@ -95,6 +95,6 @@ def y_private(
     ``definition``, the ``marker_sets`` used, the ``callable_mask``, the
     ``filters`` and the ``counts`` at each step, and lists the
     ``candidates``."""
-    from wgsextract_cli.commands._lineage_yprivate import run_y_private
+    from wgsextract_cli.commands._lineage.yprivate import run_y_private
 
     return execute(params, run_y_private, progress=progress, cancel=cancel, check=check)

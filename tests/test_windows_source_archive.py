@@ -3,6 +3,7 @@
 import os
 import shutil
 import subprocess
+import sys
 import zipfile
 from pathlib import Path
 
@@ -50,6 +51,9 @@ def test_1211_windows_bootstrap_rejects_bad_archives_without_touching_user_files
     tmp_path: Path, malformed: str, reason: str
 ) -> None:
     app = tmp_path / "installed app"
+    if sys.platform == "darwin":
+        # #1829: exceed the old macOS mutex name limit even with shallow basetemp.
+        app = tmp_path / ("deep-install-" * 14) / app.name
     previous_stage = app / "tmp/bootstrap"
     previous_stage.mkdir(parents=True)
     sentinel = previous_stage / "keep.txt"
@@ -98,8 +102,12 @@ def test_1211_windows_bootstrap_rejects_bad_archives_without_touching_user_files
         # #1769: about twice the 63.61 s hosted Windows tail observation.
         timeout=128 if os.name == "nt" else 30,
     )
-    assert result.returncode != 0, result.stdout
-    assert reason in result.stderr
+    diagnostic = (
+        f"Exit status: {result.returncode}\n"
+        f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
+    )
+    assert result.returncode > 0, diagnostic
+    assert reason in result.stderr, diagnostic
     assert sentinel.read_text() == "user data"
     assert existing_file.read_text() == "previous file"
     assert not (app / "should-not-copy.txt").exists()

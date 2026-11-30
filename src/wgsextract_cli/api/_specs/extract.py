@@ -119,8 +119,10 @@ class YdnaBamParams(_ExtractParams):
 
 @dataclass(frozen=True, kw_only=True)
 class YdnaVcfParams(_ExtractParams):
-    """Y-chromosome variants as ``<input>_Y.vcf.gz``, called haploid, or with
-    ``ybrowse`` the installed yBrowse SNP targets as ``<input>_Y_ybrowse.vcf.gz``."""
+    """Y-chromosome variants as ``<input>_Y.vcf.gz``, called haploid.
+    ``y_scope="associated"`` also calls the reference's Y-associated contigs,
+    writing ``<input>_Y_associated.vcf.gz``. ``ybrowse`` instead calls the
+    installed primary-Y SNP targets as ``<input>_Y_ybrowse.vcf.gz``."""
 
     COMMAND = "extract ydna-vcf"
 
@@ -130,6 +132,12 @@ class YdnaVcfParams(_ExtractParams):
         "GRCh37 after ref ybrowse --grch37; no downloads).",
         action="store_true",
     )
+    y_scope: str = _y_scope_param()
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if self.ybrowse and self.y_scope != "primary":
+            raise UsageError("--ybrowse cannot be used with --y-scope associated.")
 
     def implied_paths(self) -> Iterator[tuple[str, Path]]:
         yield from _ybrowse_paths(self.ybrowse)

@@ -2,8 +2,10 @@
 
 import re
 import threading
-from collections.abc import Callable, Hashable
-from concurrent.futures import Future
+from _thread import LockType
+from collections.abc import Callable, Hashable, Iterator
+from concurrent.futures import Future, wait
+from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -11,6 +13,19 @@ from urllib.parse import unquote, urlsplit
 FileStamp = tuple[int, int, int, int, int]
 _query_lock = threading.Lock()
 _queries: dict[tuple[Hashable, str], Future[frozenset[str]]] = {}
+
+
+@contextmanager
+def hold_metadata_lock(lock: LockType) -> Iterator[None]:
+    from wgsextract_cli.core.operation_signals import checkpoint
+
+    while not lock.acquire(timeout=0.1):
+        checkpoint()
+    try:
+        checkpoint()
+        yield
+    finally:
+        lock.release()
 
 
 def file_stamp(path: Path) -> FileStamp | None:
@@ -25,22 +40,37 @@ def coalesced_package_query(
     key: tuple[Hashable, str], query: Callable[[], frozenset[str]]
 ) -> frozenset[str]:
     """Share in-flight fallback answers (including errors), not future retries."""
-    with _query_lock:
-        pending = _queries.get(key)
-        if pending is None:
-            pending = _queries[key] = Future()
-            start = True
-        else:
-            start = False
-    if start:
-        try:
-            pending.set_result(query())
-        except BaseException as error:
-            pending.set_exception(error)
-        finally:
-            with _query_lock:
-                del _queries[key]
-    return pending.result()
+    from wgsextract_cli.core.operation_signals import Cancelled, checkpoint
+
+    while True:
+        checkpoint()
+        with _query_lock:
+            pending = _queries.get(key)
+            if pending is None:
+                pending = _queries[key] = Future()
+                break
+
+        while not pending.done():
+            checkpoint()
+            wait((pending,), timeout=0.1)
+        checkpoint()
+        if not pending.cancelled():
+            return pending.result()
+
+    try:
+        result = query()
+        pending.set_result(result)
+        return result
+    except Cancelled:
+        # The owner stopped, not the shared query's other callers.
+        raise
+    except BaseException as error:
+        pending.set_exception(error)
+        raise
+    finally:
+        with _query_lock:
+            del _queries[key]
+            pending.cancel()
 
 
 @lru_cache(maxsize=8)

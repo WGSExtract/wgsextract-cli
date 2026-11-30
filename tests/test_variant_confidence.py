@@ -616,15 +616,21 @@ def test_relabelling_replaces_earlier_labels():
     assert sum("ID=WGSE_CONF," in line for line in twice) == 1
 
 
-def test_multisample_vcfs_are_judged_by_their_first_sample():
+def test_multisample_vcfs_are_judged_by_their_first_sample(caplog):
     text = _text(["100 . C T 50 PASS . GT:AD:DP:GQ 0/1:15,15:30:99"])
-    text = text.replace("\tS\n", "\tS\tT\n").replace(":99\n", ":99\t0/0:30,0:30:99\n")
+    text = text.replace("\tS\n", "\tparticipant_a\tT\n").replace(
+        ":99\n", ":99\t0/0:30,0:30:99\n"
+    )
     t = Thresholds(min_depth=10, high_depth=20, min_gq=20, high_gq=30)
     with results.collecting(results.CommandResult(command="test")):
         summary = list(label_records(text.splitlines(), t))[-1]
-        warnings = [w.code for w in results.current_result().warnings]
+        (warning,) = results.current_result().warnings
     assert summary.counts["high"] == 1
-    assert warnings == ["confidence_first_sample_only"]
+    assert warning.code == "confidence_first_sample_only"
+    assert warning.details["sample"] == "participant_a"
+    # #1726: the first sample's identifier is not logged.
+    (message,) = [r.message for r in caplog.records if "first sample" in r.message]
+    assert "participant_a" not in message
 
 
 def test_multisample_site_totals_are_not_one_samples_evidence():

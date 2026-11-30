@@ -64,7 +64,10 @@ for arg in "$@"; do printf '%s\\0' "$arg"; done > "$(dirname "$0")/../calls"
 # argparse error, or an option the CLI documents as deprecated.
 PARSE_CHECK = """
 import argparse, contextlib, io, json, sys
+from wgsextract_cli.api._params import from_namespace
+from wgsextract_cli.api.extract import ExtractRegionParams
 from wgsextract_cli.cli.parser import build_parser, parse_args
+from wgsextract_cli.core.utils import UsageError
 
 sys.argv[0] = "wgsextract"
 parser, base_parser = build_parser()
@@ -96,9 +99,14 @@ for argv in json.load(sys.stdin):
     try:
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(stderr):
             args, _ = parse_args(parser, base_parser, argv)
+        if getattr(args, "_command", None) == "extract region":
+            from_namespace(ExtractRegionParams, args)
     except SystemExit as error:
         lines = stderr.getvalue().strip().splitlines()
         results.append(lines[-1] if lines else f"argparse exited {error.code}")
+        continue
+    except UsageError as error:
+        results.append(str(error))
         continue
     if not hasattr(args, "func"):
         results.append("not a runnable subcommand")
@@ -244,6 +252,7 @@ class BundleSandbox:
             "extract_formats": "fasta,bam,vcf",
             "extract_poz": "--poz",
             "extract_ybrowse": "--ybrowse",
+            "extract_y_scope": "--y-scope=associated",
             "extract_unmapped_fastq": "--fastq",
             "lineage_tree_links": "--tree-links",
             "realign_keep_fastq": "--keep-fastq",
@@ -463,9 +472,8 @@ def data_source_arguments(source: dict) -> list[str]:
 def bundle_commands() -> Iterator[tuple[str, str, list[str]]]:
     """Yield (label, script, arguments) for everything the bundle can run.
 
-    Optional argument groups are always included, so every flag is checked;
-    a command with both flags of a pair the CLI takes only one of is checked
-    once with each.
+    Include optional groups so every flag is checked, splitting a command into
+    separate invocations when some groups cannot be used together.
     """
     manifest = load_json(BUNDLE / "manifest.json")
     for phase in ("setup", "uninstall"):
@@ -509,16 +517,24 @@ def bundle_commands() -> Iterator[tuple[str, str, list[str]]]:
                 groups = command.get("optionalArguments", [])
                 flags = {group[0] for group in groups if group}
                 pairs = [pair for pair in EXCLUSIVE_FLAGS if set(pair) <= flags]
-                for left_out in [pair[i] for pair in pairs for i in (0, 1)] or [None]:
+                omit: list[tuple[str, ...]] = [
+                    (pair[i],) for pair in pairs for i in (0, 1)
+                ] or [()]
+                if {"{{extract_y_scope}}", "{{extract_poz}}", "{{extract_ybrowse}}"} <= flags:
+                    omit = [
+                        ("{{extract_y_scope}}",),
+                        ("{{extract_poz}}", "{{extract_ybrowse}}"),
+                    ]
+                for left_out in omit:
                     arguments = command.get("arguments", []) + [
                         argument
                         for group in groups
-                        if not group or group[0] != left_out
+                        if not group or group[0] not in left_out
                         for argument in group
                     ]
                     yield (
                         f"{label}:{action['id']}"
-                        + (f" without {left_out}" if left_out else ""),
+                        + (f" without {', '.join(left_out)}" if left_out else ""),
                         script_name(command["executable"]),
                         arguments,
                     )

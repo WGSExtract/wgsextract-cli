@@ -107,7 +107,7 @@
   padding: 6px 0;
 }
 
-.result-notice button {
+.result-notice button[data-result-open-setup] {
   margin-top: 4px;
 }
 

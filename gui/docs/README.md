@@ -26,11 +26,12 @@ Welcome to the user documentation for the **WGS Extract desktop app** (the graph
 | [Built-in genome viewer](genome-viewer.md) | Inspecting local BAM/CRAM alignments, VCF variants, RefSeq genes, and optional remote server viewing |
 | [Gene page](gene-page.md) | Viewing one gene's RefSeq transcripts, exon coverage, and annotated variants offline |
 
-## Analysis page guides (coming soon)
+## Analysis guides
 
-Detailed guides for the analysis and workflow pages (FASTQ, BAM, VCF, Extract,
-Microarray, Ancestry, Annotate, and Workflow) will be added once the upcoming
-analysis-page restructure is finished. Until then:
+- [Run and troubleshoot advanced analyses](advanced-analysis.md) — choose inputs and resources, review warnings and open troubleshooting links.
+- [Choose an advanced analysis](../../docs/advanced-analysis.md) — when to call, annotate, phase, impute, type or use a research panel.
+
+For other analysis and workflow pages:
 
 - Hover over any button, field, or table row in the app to see its built-in tooltip.
 - For the underlying bioinformatics behavior, flags, and file formats, see the

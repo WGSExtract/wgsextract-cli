@@ -30,8 +30,8 @@ type RequireNone<T extends never> = T;
 // Reject even one optional key, including nullable/defaulted wire fields.
 // Like an error's code, a file's artifact is written only for BAM/CRAM/VCF/BCF files (#1182).
 type FileFieldsRequired = RequireNone<Exclude<OptionalKeys<ResultFileRecord>, "artifact">>;
-type WarningFieldsRequired = RequireNone<OptionalKeys<ResultWarningRecord>>;
-type ErrorFieldsRequired = RequireNone<Exclude<OptionalKeys<ResultErrorRecord>, "code">>;
+type WarningFieldsRequired = RequireNone<Exclude<OptionalKeys<ResultWarningRecord>, "doc_url">>;
+type ErrorFieldsRequired = RequireNone<Exclude<OptionalKeys<ResultErrorRecord>, "code" | "doc_url">>;
 // Certification is optional because the same schema ID covers older manifests.
 type ResultFieldsRequired = RequireNone<Exclude<OptionalKeys<ResultDocumentRecord>, "certification">>;
 type ProvenanceFieldsRequired = RequireNone<OptionalKeys<ResultProvenanceRecord>>;
@@ -195,6 +195,25 @@ test("failed runs map to a usage or missing-tool notice, from the document or th
   });
   assert.equal(resultNotice(null, 1, "boom\n"), undefined);
   assert.equal(parseResultDocument({ schema: "other/1", status: "ok" }, "wgsextract.result/1"), null);
+});
+
+test("#1726: a coded failure and documented warning have external help links", () => {
+  const page = "https://wgse.bio/wgsextract-cli/docs/error-codes.html";
+  const document = parseResultDocument({
+    schema: "wgsextract.result/1", status: "failed",
+    error: { kind: "failure", code: "fastq_input_missing", message: "Input does not exist.", doc_url: `${page}#fastq_input_missing` },
+    warnings: [
+      { code: "low_coverage", message: "Too few reads.", doc_url: `${page}#low_coverage` },
+      { code: "untrusted", message: "Unrelated warning.", doc_url: "https://example.org/" },
+    ],
+  }, "wgsextract.result/1");
+
+  const notice = renderResultNotice(resultNotice(document, 1, ""));
+  assert.match(notice, /data-diagnostic-doc="[^"]+#fastq_input_missing">Troubleshooting guide/);
+  const summary = renderResultSummary(document);
+  assert.match(summary, /data-diagnostic-doc="[^"]+#fastq_input_missing"/);
+  assert.match(summary, /data-diagnostic-doc="[^"]+#low_coverage"/);
+  assert.doesNotMatch(summary, /(?:href|data-diagnostic-doc)="https:\/\/example\.org|href="[^"]*error-codes\.html/);
 });
 
 test("the result summary lists outputs to open, warnings and metrics; the notice offers setup", () => {

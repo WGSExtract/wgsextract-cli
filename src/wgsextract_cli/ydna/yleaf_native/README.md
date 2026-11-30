@@ -15,6 +15,13 @@ optional reference FASTA. The CLI exposes the same settings through
 
 The adapter calls only the existing samtools/bcftools tools, not Yleaf.
 No tools or full reference genomes are automatically installed/downloaded.
+Native Yleaf reads only primary-Y coordinates. The GRCh38 marker tables from
+YFull/YBrowse 14.06.0 and the pinned Yleaf v4.1.6 YFull v10, FTDNA and ISOGG
+panels (including the ancient variants) contain no markers on
+`chrY_KI270740v1_random` (`KI270740.1`). Reads or VCF records on that scaffold
+are not used in native Yleaf calls. A custom `--pos-file` must also use
+primary-Y coordinates; positions on different contigs are not interchangeable.
+
 CRAM requires the matching reference. VCF block expansion also needs
 the matching reference (`--ref`, or the configured reference library).
 An incompatible detected FASTA/build combination is rejected, including when

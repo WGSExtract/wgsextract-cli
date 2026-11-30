@@ -25,15 +25,12 @@ import math as math
 import os as os
 import shutil as shutil
 import stat as stat
-from collections.abc import Callable as Callable
 from collections.abc import Mapping as Mapping
 from dataclasses import dataclass as dataclass
 from dataclasses import replace as replace
 from pathlib import Path as Path
 from typing import Any as Any
 from typing import NamedTuple as NamedTuple
-from typing import cast as cast
-from urllib.parse import urlsplit as urlsplit
 
 from wgsextract_cli.api._specs.align import RealignParams as RealignParams
 from wgsextract_cli.cli.registration.realign import register as register
@@ -46,13 +43,6 @@ from wgsextract_cli.core.alignment.memory import (
 from wgsextract_cli.core.alignment.memory import (
     estimate_mapping_memory as estimate_mapping_memory,
 )
-from wgsextract_cli.core.alignment.memory import (
-    least_mapping_memory as least_mapping_memory,
-)
-from wgsextract_cli.core.alignment.memory import reference_bases as reference_bases
-from wgsextract_cli.core.alignment.metadata import (
-    cram_encoded_with as cram_encoded_with,
-)
 from wgsextract_cli.core.alignment.metadata import get_bam_header as get_bam_header
 from wgsextract_cli.core.alignment.profiles import (
     validate_output_profile as validate_output_profile,
@@ -64,13 +54,8 @@ from wgsextract_cli.core.alignment.read_counts import (
     fastq_input_statistics as fastq_input_statistics,
 )
 from wgsextract_cli.core.alignment.read_counts import unpaired_sample as unpaired_sample
-from wgsextract_cli.core.alignment.samtools_commands import parse_memory as parse_memory
-from wgsextract_cli.core.alignment.samtools_commands import (
-    regular_files_bytes as regular_files_bytes,
-)
 from wgsextract_cli.core.alignment.samtools_commands import sort_memory as sort_memory
 from wgsextract_cli.core.alignment.sequencing import input_platform as input_platform
-from wgsextract_cli.core.alignment.sequencing import pacbio_platform as pacbio_platform
 from wgsextract_cli.core.alignment.sequencing import (
     record_platform_choice as record_platform_choice,
 )
@@ -78,8 +63,6 @@ from wgsextract_cli.core.atomic_output import atomic_output as atomic_output
 from wgsextract_cli.core.chunked_alignment import ChunkPlan as ChunkPlan
 from wgsextract_cli.core.chunked_alignment import chunked_disk as chunked_disk
 from wgsextract_cli.core.chunked_alignment import contigs as contigs
-from wgsextract_cli.core.chunked_alignment import parse_size as parse_size
-from wgsextract_cli.core.chunked_alignment import plan_chunks as plan_chunks
 from wgsextract_cli.core.dependency_checks import (
     log_dependency_info as log_dependency_info,
 )
@@ -87,49 +70,24 @@ from wgsextract_cli.core.dependency_checks import (
     verify_dependencies as verify_dependencies,
 )
 from wgsextract_cli.core.native_aligners import AlignerCommand as AlignerCommand
-from wgsextract_cli.core.native_aligners import (
-    native_gpu_preference as native_gpu_preference,
-)
 from wgsextract_cli.core.paths import absolute_path as absolute_path
-from wgsextract_cli.core.ref_library.assets import (
-    find_fasta_by_signature as find_fasta_by_signature,
-)
 from wgsextract_cli.core.ref_library.assets import input_stem as input_stem
-from wgsextract_cli.core.ref_library.assets import (
-    reference_genomes_dir as reference_genomes_dir,
-)
-from wgsextract_cli.core.ref_library.assets import (
-    resolve_reference_library as resolve_reference_library,
-)
 from wgsextract_cli.core.remote_input import check_public
 from wgsextract_cli.core.remote_input import check_url as check_url
-from wgsextract_cli.core.remote_input import fetch_index as fetch_index
-from wgsextract_cli.core.remote_input import index_files as index_files
-from wgsextract_cli.core.remote_input import input_size as input_size
 from wgsextract_cli.core.remote_input import is_url as is_url
 from wgsextract_cli.core.remote_input import remote_file as remote_file
-from wgsextract_cli.core.remote_input import with_index as with_index
 from wgsextract_cli.core.resource_estimates import GIB as GIB
 from wgsextract_cli.core.resource_estimates import HostRequirement as HostRequirement
 from wgsextract_cli.core.resource_estimates import (
     PreflightEstimate as PreflightEstimate,
 )
-from wgsextract_cli.core.resource_estimates import alignment_hours as alignment_hours
-from wgsextract_cli.core.resource_estimates import (
-    check_host_requirement as check_host_requirement,
-)
 from wgsextract_cli.core.resource_estimates import (
     estimate_resources as estimate_resources,
-)
-from wgsextract_cli.core.resource_estimates import (
-    long_read_alignment_hours as long_read_alignment_hours,
 )
 from wgsextract_cli.core.resource_estimates import long_read_disk as long_read_disk
 from wgsextract_cli.core.resource_estimates import (
     preflight_resources as preflight_resources,
 )
-from wgsextract_cli.core.resource_policy import stage_thread_plan as stage_thread_plan
-from wgsextract_cli.core.results import current_result as current_result
 from wgsextract_cli.core.steps import Decision as Decision
 from wgsextract_cli.core.steps import ResumePolicy
 from wgsextract_cli.core.steps import Step as Step
@@ -142,7 +100,6 @@ from wgsextract_cli.core.temp_directory import warn_workload_storage
 from wgsextract_cli.core.utils import UsageError as UsageError
 from wgsextract_cli.core.utils import WGSExtractError as WGSExtractError
 from wgsextract_cli.core.utils import get_resource_defaults as get_resource_defaults
-from wgsextract_cli.core.utils import run_pipeline as run_pipeline
 from wgsextract_cli.core.variant_files import calculate_bam_md5 as calculate_bam_md5
 from wgsextract_cli.core.variant_files import is_unaligned
 from wgsextract_cli.core.variant_files import resolve_reference as resolve_reference

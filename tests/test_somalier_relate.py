@@ -234,7 +234,7 @@ def test_the_same_person_twice_is_flagged(family, tmp_path):
 @needs_somalier
 def test_a_sex_override_that_the_reads_contradict_is_flagged(family, tmp_path):
     """#614: the somalier sex is recorded beside the sample's sex, and a
-    disagreement is a warning."""
+    disagreement is a warning without the values (#1726)."""
     folder = tmp_path / "me"
     folder.mkdir()
     for suffix in ("", ".bai"):
@@ -253,6 +253,7 @@ def test_a_sex_override_that_the_reads_contradict_is_flagged(family, tmp_path):
         "inferred": "Male",
         "recorded": "Female",
     }
+    assert all(value not in warning.message for value in ("dad", "Male", "Female"))
     shown = api.sample.show(api.SampleShowParams(input=bam)).details
     assert "somalier_sex" in str(shown) and "Male" in str(shown)
 
@@ -314,7 +315,7 @@ def test_1630_a_vcf_and_a_bam_relate_with_lowercase_sites(family, tmp_path):
 @needs_somalier
 def test_a_renamed_sketch_keeps_its_sample(family, tmp_path):
     """#614 review: a .somalier file renamed by its user is matched by the
-    sample inside it: sex and the PED check still apply."""
+    sample inside it: the PED warning still applies, without values (#1726)."""
     first = _relate(family, tmp_path / "a", "dad.bam", "kid.bam")
     sketches = {
         Path(o.path).stem: Path(o.path)
@@ -331,9 +332,9 @@ def test_a_renamed_sketch_keeps_its_sample(family, tmp_path):
     rows = {r["sample"]: r for r in _table(_output(result, "relate_samples"))}
     assert rows["dad"]["sex"] == "Male"
     assert rows["dad"]["input"] == str(renamed)
-    assert [
-        w.details["sample"] for w in result.warnings if w.code == "ped_sex_mismatch"
-    ] == ["dad"]
+    (warning,) = [w for w in result.warnings if w.code == "ped_sex_mismatch"]
+    assert warning.details["sample"] == "dad"
+    assert all(value not in warning.message for value in ("dad", "Male", "Female"))
     assert _pairs(result)[frozenset(("dad", "kid"))]["expected_relatedness"] == "0.500"
 
 

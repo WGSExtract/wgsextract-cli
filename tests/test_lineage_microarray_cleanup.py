@@ -12,13 +12,10 @@ import pytest
 
 from tests.htslib_helpers import needs_htslib, needs_tools, run_wgsextract, sam_to_bam
 from tests.microarray_helpers import microarray_params
-from wgsextract_cli.commands import (
-    _lineage_ydna,
-    _microarray_combined,
-    _microarray_vcf,
-    lineage,
-    microarray,
-)
+from wgsextract_cli.commands import lineage, microarray
+from wgsextract_cli.commands._lineage import ydna as _lineage_ydna
+from wgsextract_cli.commands._microarray import combined as _microarray_combined
+from wgsextract_cli.commands._microarray import vcf as _microarray_vcf
 from wgsextract_cli.commands.info import cache as info_cache
 from wgsextract_cli.commands.info import metrics
 from wgsextract_cli.core import variant_files

@@ -9,16 +9,20 @@ per-launch bearer token and a local Host and Origin, as the HTTP API does.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import functools
 import logging
 import socket
 import sys
 import threading
+import time
 from collections.abc import Callable
+from concurrent.futures import Future
 from typing import TYPE_CHECKING, Any, cast
 
 from wgsextract_cli import __version__
 from wgsextract_cli.core import stop
+from wgsextract_cli.core.execution_context import context_thread
 from wgsextract_cli.core.utils import MissingDependencyError
 
 from .http_request import MAX_BODY_BYTES
@@ -27,7 +31,7 @@ from .mcp_server import INSTRUCTIONS, InvalidParams, McpTools
 from .operations import RequestError
 
 if TYPE_CHECKING:
-    from starlette.types import ASGIApp, Receive, Scope, Send
+    from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 PATH = "/mcp"
 MAX_CONCURRENCY = 32
@@ -102,11 +106,67 @@ class _Guard:
         await self.app(scope, receive, send)
 
 
-def build_app(tools: McpTools, token: str, port: int) -> ASGIApp:
+class _ToolCalls:
+    def __init__(self) -> None:
+        self._running = 0
+        self._condition = threading.Condition()
+
+    def wait(self) -> None:
+        with self._condition:
+            self._condition.wait_for(lambda: not self._running)
+
+    def start(self, call: Callable[[], None]) -> None:
+        def tracked_call() -> None:
+            try:
+                call()
+            finally:
+                with self._condition:
+                    self._running -= 1
+                    self._condition.notify_all()
+
+        with self._condition:
+            self._running += 1
+            try:
+                # AnyIO's worker threads are non-daemon, even with abandon_on_cancel.
+                context_thread(tracked_call, name="mcp-http-tool", daemon=True).start()
+            except BaseException:
+                self._running -= 1
+                raise
+
+
+async def _run_call(
+    run: Callable[[], dict[str, Any]], calls: _ToolCalls
+) -> dict[str, Any]:
+    from anyio.to_thread import current_default_thread_limiter
+
+    loop = asyncio.get_running_loop()
+    limiter = current_default_thread_limiter()
+    borrower = object()
+    await limiter.acquire_on_behalf_of(borrower)
+    result: Future[dict[str, Any]] = Future()
+    result.set_running_or_notify_cancel()
+
+    def call() -> None:
+        try:
+            result.set_result(run())
+        except BaseException as error:
+            result.set_exception(error)
+        finally:
+            # A cancelled request still uses capacity until its tool returns.
+            with contextlib.suppress(RuntimeError):
+                loop.call_soon_threadsafe(limiter.release_on_behalf_of, borrower)
+
+    try:
+        calls.start(call)
+    except BaseException:
+        limiter.release_on_behalf_of(borrower)
+        raise
+    return await asyncio.wrap_future(result)
+
+
+def build_app(tools: McpTools, token: str, port: int, calls: _ToolCalls) -> ASGIApp:
     """The ASGI app serving ``tools`` at ``/mcp`` to clients with ``token``."""
     import anyio
-    import anyio.from_thread
-    import anyio.to_thread
     import mcp_types as types
     from mcp.server.context import ServerRequestContext
     from mcp.server.lowlevel import Server
@@ -126,6 +186,7 @@ def build_app(tools: McpTools, token: str, port: int) -> ASGIApp:
         jobs: list[str] = []
         cancelled = False
         lock = threading.Lock()
+        loop = asyncio.get_running_loop()
 
         def started(job_id: str) -> None:
             # A job submitted after the call was cancelled is cancelled at once.
@@ -136,10 +197,14 @@ def build_app(tools: McpTools, token: str, port: int) -> ASGIApp:
                 tools.manager.cancel(job_id)
 
         def progress(step: int, message: str) -> None:
+            report = ctx.session.report_progress(step, None, message)
             try:
-                anyio.from_thread.run(
-                    functools.partial(ctx.session.report_progress, step, None, message)
-                )
+                try:
+                    update = asyncio.run_coroutine_threadsafe(report, loop)
+                except RuntimeError:
+                    report.close()
+                    raise
+                update.result()
             except Exception:  # the call was cancelled or the client left
                 logging.debug("MCP progress not sent", exc_info=True)
 
@@ -152,7 +217,7 @@ def build_app(tools: McpTools, token: str, port: int) -> ASGIApp:
         )
         try:
             # Tools can take minutes; the job keeps the thread, not the loop.
-            result = await anyio.to_thread.run_sync(run, abandon_on_cancel=True)
+            result = await _run_call(run, calls)
         except InvalidParams as e:
             raise MCPError(types.INVALID_PARAMS, str(e)) from None
         except anyio.get_cancelled_exc_class():
@@ -227,23 +292,87 @@ def _http_protocol() -> type[asyncio.Protocol]:
 
 
 def serve(tools: McpTools, token: str, sock: socket.socket) -> None:
-    """Serve until interrupted: Ctrl-C or SIGTERM stops it gracefully, then
-    is raised again."""
+    """Serve until interrupted, including while waiting for ASGI startup."""
+    import anyio
     import uvicorn
+
+    startup_interrupted = False
+    calls = _ToolCalls()
+    transport_closed = threading.Event()
+    transport_grace = 5
+
+    def wait_for_transport() -> None:
+        transport_closed.wait()
+        calls.wait()
 
     # Uvicorn is an optional dependency and is absent from the lint environment.
     class SignalAwareServer(uvicorn.Server):  # type: ignore[misc, unused-ignore]
+        should_exit: bool
+
         async def startup(self, sockets: list[socket.socket] | None = None) -> None:
-            # Uvicorn now owns signal handling. Honor requests recorded
-            # before that handoff, e.g. while constructing the MCP app.
-            if stop.requested():
+            if self.should_exit or stop.requested():
                 self.should_exit = True
                 return
-            await super().startup(sockets)
 
+            loop = asyncio.get_running_loop()
+            with anyio.CancelScope() as startup:
+                timer: asyncio.TimerHandle
+
+                # Uvicorn sets should_exit on Ctrl-C, but its lifespan startup
+                # can still be waiting for the app to acknowledge startup.
+                def check_for_shutdown() -> None:
+                    nonlocal startup_interrupted, timer
+                    if self.should_exit or stop.requested():
+                        startup_interrupted = True
+                        self.should_exit = True
+                        startup.cancel()
+                    else:
+                        timer = loop.call_later(0.1, check_for_shutdown)
+
+                timer = loop.call_later(0.1, check_for_shutdown)
+                try:
+                    await super().startup(sockets=sockets)
+                finally:
+                    timer.cancel()
+            if stop.requested():
+                self.should_exit = True
+
+        async def shutdown(self, sockets: list[socket.socket] | None = None) -> None:
+            deadline = tools.manager.begin_shutdown(wait_for_transport)
+            self.config.timeout_graceful_shutdown = min(
+                transport_grace, int(max(0, deadline - time.monotonic()))
+            )
+            await super().shutdown(sockets)
+
+    stop.checkpoint()
     port = sock.getsockname()[1]
+    app = build_app(tools, token, port, calls)
+
+    async def serve_app(scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "lifespan":
+            await app(scope, receive, send)
+            return
+
+        async def send_lifespan(message: Message) -> None:
+            # Starlette reports the active exception as a lifespan failure
+            # before re-raising it. A shutdown-triggered cancellation isn't one.
+            if (
+                startup_interrupted
+                and message["type"]
+                in {"lifespan.startup.failed", "lifespan.shutdown.failed"}
+                and isinstance(sys.exc_info()[1], asyncio.CancelledError)
+            ):
+                return
+            await send(message)
+
+        try:
+            await app(scope, receive, send_lifespan)
+        except asyncio.CancelledError:
+            if not startup_interrupted:
+                raise
+
     config = uvicorn.Config(
-        build_app(tools, token, port),
+        serve_app,
         lifespan="on",
         http=_http_protocol(),
         ws="none",
@@ -252,6 +381,11 @@ def serve(tools: McpTools, token: str, sock: socket.socket) -> None:
         server_header=False,
         limit_concurrency=MAX_CONCURRENCY,
         timeout_keep_alive=KEEP_ALIVE_SECONDS,
-        timeout_graceful_shutdown=5,
+        timeout_graceful_shutdown=transport_grace,
     )
-    SignalAwareServer(config).run(sockets=[sock])
+    try:
+        stop.checkpoint()
+        SignalAwareServer(config).run(sockets=[sock])
+    finally:
+        transport_closed.set()
+    stop.checkpoint()

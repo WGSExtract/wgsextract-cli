@@ -23,6 +23,7 @@ are generated from their sources.
 | [Installation](installation.md) | Install, pin versions, update or uninstall |
 | [Migrating from v4](migrating-from-v4.md) | Map WGS Extract v4 buttons to current pages/commands and read what changed |
 | [Running commands](usage.md) | Discover help, understand outputs/progress, log runs or report a problem |
+| [Troubleshooting](error-codes.md) | Look up error and warning codes and learn how to recover |
 | [Privacy](privacy.md) | Review network permissions and destinations |
 | [Windows](windows.md) | Use native Windows tools and GATK |
 | [Linux ARM64](linux-arm64.md) | Check supported tools and qualification |
@@ -51,6 +52,7 @@ are generated from their sources.
 | [Lineage](lineage.md) | Extract Y/mtDNA, call haplogroups/STRs, set up yBrowse and review data licences |
 | [FTDNA VCF repair](ftdna-vcf-repair.md) | Turn legacy Big Y FILTER expressions into declared IDs |
 | [Variant workflows](variants.md) | Call/annotate, analyse trios and type pharmacogenes/repeats |
+| [Choosing an advanced analysis](advanced-analysis.md) | Decide when to call, annotate, phase, impute, type or use a research panel |
 | [Compare local VCFs](variant-comparison.md) | Compare calls across callers or family members |
 | [Variant confidence](variant-confidence.md) | Understand technical evidence labels and caller accuracy |
 | [Built-in genome viewer](../gui/docs/genome-viewer.md) | Inspect local reads and variants, or open an extraction result at its locus |

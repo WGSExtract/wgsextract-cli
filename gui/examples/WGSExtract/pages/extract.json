@@ -514,6 +514,9 @@
                 "{{extract_ybrowse}}"
               ],
               [
+                "{{extract_y_scope}}"
+              ],
+              [
                 "--ref",
                 "{{ref_path}}"
               ],
@@ -542,6 +545,9 @@
               "{{extract_formats}}"
             ],
             "optionalArguments": [
+              [
+                "{{extract_y_scope}}"
+              ],
               [
                 "--ref",
                 "{{ref_path}}"
@@ -610,13 +616,32 @@
           "tooltip": "controls.extract.extract-formats.extract_formats.tooltip"
         },
         {
+          "id": "extract_y_scope",
+          "label": "controls.extract.extract-formats.extract_y_scope.label",
+          "kind": "checkboxGroup",
+          "options": [
+            {
+              "id": "--y-scope=associated",
+              "title": "controls.extract.extract-formats.extract_y_scope.label"
+            }
+          ],
+          "tooltip": "controls.extract.extract-formats.extract_y_scope.tooltip"
+        },
+        {
           "id": "extract_poz",
           "label": "controls.extract.post-v063.poz.label",
           "kind": "checkboxGroup",
           "options": [
             {
               "id": "--poz",
-              "title": "controls.extract.post-v063.poz.label"
+              "title": "controls.extract.post-v063.poz.label",
+              "disabledWhen": [
+                {
+                  "placeholder": "extract_y_scope",
+                  "equals": "--y-scope=associated"
+                }
+              ],
+              "disabledTooltip": "controls.extract.extract-formats.extract_y_scope.conflict"
             }
           ],
           "tooltip": "controls.extract.post-v063.poz.tooltip",
@@ -629,7 +654,14 @@
           "options": [
             {
               "id": "--ybrowse",
-              "title": "controls.extract.post-v063.ybrowse.label"
+              "title": "controls.extract.post-v063.ybrowse.label",
+              "disabledWhen": [
+                {
+                  "placeholder": "extract_y_scope",
+                  "equals": "--y-scope=associated"
+                }
+              ],
+              "disabledTooltip": "controls.extract.extract-formats.extract_y_scope.conflict"
             }
           ],
           "tooltip": "controls.extract.post-v063.ybrowse.tooltip",

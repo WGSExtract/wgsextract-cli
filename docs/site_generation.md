@@ -22,6 +22,12 @@ GitHub-compatible heading anchors. Both CLI and GUI error messages use
 `https://wgse.bio/wgsextract-cli/...` short URLs (`src/wgsextract_cli/core/docs_links.py`
 and `gui/app/shared/docs-links.ts`) pointing to these rendered pages.
 
+For a new structured error code, update `ErrorCode` in `core/errors.py` and
+add a heading with that exact code to the
+[troubleshooting guide](error-codes.md). The published heading anchor is the
+URL fragment; keep it stable even if the message changes. A test checks
+that these URLs resolve in the locally rendered site without fetching them.
+
 New website landing pages in `site_src/` still need front matter with an `output`
 name and, when appropriate, an entry in `NAV_ITEMS` in `scripts/build_site.py`.
 

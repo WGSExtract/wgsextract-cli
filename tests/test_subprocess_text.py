@@ -1,4 +1,4 @@
-"""Reading a tool's output as text never fails on bytes that aren't UTF-8.
+"""Capture tool output and clean up its subprocesses without getting stuck.
 
 On Windows, Python runs in UTF-8 mode (pixi.toml), so text-mode pipes decode
 UTF-8, strictly by default; but Windows' own messages, and some tools', come in
@@ -19,8 +19,11 @@ from pathlib import Path
 
 import pytest
 
+from tests.fake_tool_launchers import python_tool
+from tests.fakes.pixi import FakePixi
+from tests.fakes.pixi import fake_pixi as fake_pixi
 from wgsextract_cli.commands.vcf import compare_inputs
-from wgsextract_cli.core import utils
+from wgsextract_cli.core import dependency_checks, utils
 from wgsextract_cli.core.process_registry import process_group_kwargs
 from wgsextract_cli.core.utils import UsageError, popen, run_command, wait_with_cancel
 
@@ -124,6 +127,82 @@ def test_1213_wait_with_cancel_terminates_and_reaps_process_tree() -> None:
         finally:
             with suppress(ProcessLookupError):
                 os.kill(child_pid, signal.SIGKILL)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signal delivery")
+@pytest.mark.parametrize(
+    ("tool", "executable"),
+    [
+        ("samtools", "samtools"),
+        ("java17", "java"),
+        ("wgse-deepvariant", "wgse-deepvariant"),
+    ],
+)
+def test_1766_ctrl_c_reaps_a_blocking_dependency_probe(
+    fake_pixi: FakePixi, tmp_path: Path, tool: str, executable: str
+) -> None:
+    pid_file = tmp_path / "probe.pid"
+    path = python_tool(
+        fake_pixi.host_bin,
+        executable,
+        "import os, signal, time\n"
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        f"open({str(pid_file)!r}, 'w').write(str(os.getpid()))\n"
+        "os.kill(os.getppid(), signal.SIGINT)\n"
+        "time.sleep(180)\n",
+    )
+    probe = (
+        f"require({str(path)!r}, weights=False)"
+        if tool == "wgse-deepvariant"
+        else f"get_tool_version({tool!r})"
+    )
+    script = f"""
+from wgsextract_cli.cli.bootstrap import signal_handlers
+from wgsextract_cli.core.dependency_checks import get_tool_version
+from wgsextract_cli.core.native_deepvariant import require
+with signal_handlers():
+    try:
+        {probe}
+    except KeyboardInterrupt:
+        raise SystemExit(130)
+"""
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-c", script],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        assert proc.returncode == 130, proc.stderr
+        pid = int(pid_file.read_text())
+        with pytest.raises(ProcessLookupError):
+            os.kill(pid, 0)
+        pid_file.unlink()
+    finally:
+        if pid_file.exists():
+            with suppress(ProcessLookupError):
+                os.kill(int(pid_file.read_text()), signal.SIGKILL)
+
+
+@pytest.mark.parametrize("inherits_output", [True, False])
+def test_1766_version_probe_respects_wrapper_pipe_eof(
+    fake_pixi: FakePixi, monkeypatch: pytest.MonkeyPatch, inherits_output: bool
+) -> None:
+    body = (
+        "import subprocess, sys\n"
+        "banner = 'import time; time.sleep(0.4); print(\"samtools 1.21\")'\n"
+        "subprocess.Popen([sys.executable, '-c', banner])\n"
+        if inherits_output
+        else "import subprocess, sys\n"
+        "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'],"
+        " stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
+        'print("samtools 1.21")\n'
+    )
+    python_tool(fake_pixi.host_bin, "samtools", body)
+    monkeypatch.setattr(dependency_checks, "VERSION_PROBE_TIMEOUT", 6)
+    monkeypatch.setattr(dependency_checks, "VERSION_PROBE_RETRY_TIMEOUT", 10)
+
+    assert dependency_checks.get_tool_version("samtools") == "samtools 1.21"
 
 
 def _undecodable_text_calls(tree: ast.AST) -> list[int]:

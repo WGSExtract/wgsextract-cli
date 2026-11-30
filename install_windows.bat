@@ -663,7 +663,12 @@ if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
 } else {
     # The PowerShell payload is exercised on other platforms before the
     # Windows-only publication boundary.
-    $lockKey = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($installDir)).Replace('/', '_')
+    $lockHash = [Security.Cryptography.SHA256]::Create()
+    try {
+        $lockKey = [BitConverter]::ToString($lockHash.ComputeHash([Text.Encoding]::UTF8.GetBytes($installDir))).Replace('-', '')
+    } finally {
+        $lockHash.Dispose()
+    }
 }
 $lock = [Threading.Mutex]::new($false, "Global\WGSExtractBootstrap-$lockKey")
 try {

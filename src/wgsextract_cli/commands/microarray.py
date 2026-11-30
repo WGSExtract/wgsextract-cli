@@ -90,20 +90,20 @@ from wgsextract_cli.core.variant_files import (
 from wgsextract_cli.core.variant_sample import indexed_sample_vcf, prepare_input_vcf
 from wgsextract_cli.core.warnings import print_warning
 
-from . import _microarray_reuse as reuse
-from ._microarray_combined import (
+from ._microarray import reuse
+from ._microarray.combined import (
     _write_microarray_combined_kit,
     record_kept,
     record_microarray_run,
     replay_liftover,
 )
-from ._microarray_outputs import PACKAGED_ASSETS as PACKAGED_ASSETS
-from ._microarray_outputs import (
+from ._microarray.outputs import PACKAGED_ASSETS as PACKAGED_ASSETS
+from ._microarray.outputs import (
     _convert_microarray_outputs,
     _liftover_chain_for,
 )
-from ._microarray_outputs import _template_search_roots as _template_search_roots
-from ._microarray_vcf import (
+from ._microarray.outputs import _template_search_roots as _template_search_roots
+from ._microarray.vcf import (
     _alignment_chromosomes,
     _normalize_region_args_for_input,
     _prepare_microarray_vcf,
@@ -246,7 +246,7 @@ def _run(params: MicroarrayParams, cleanup: contextlib.ExitStack) -> None:
             )
 
     if lib.build and is_t2t_build(lib.build):
-        from ._microarray_chm13 import run_chm13
+        from ._microarray.chm13 import run_chm13
 
         check_depth()
         try:
@@ -320,7 +320,7 @@ def _run(params: MicroarrayParams, cleanup: contextlib.ExitStack) -> None:
         )
 
     # Reuse what an earlier run made from these same inputs (see
-    # _microarray_reuse); regenerate only what changed or is missing.
+    # _microarray/reuse.py); regenerate only what changed or is missing.
     if not ref_vcf_tab and not aadr_panels:
         raise WGSExtractError(
             "--ref-vcf-tab is required and could not be auto-resolved."

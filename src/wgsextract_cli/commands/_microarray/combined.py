@@ -30,7 +30,7 @@ from wgsextract_cli.core.variant_files import (
     match_chromosome_name,
 )
 
-from ._microarray_reuse import SIDECAR_SUFFIX
+from .reuse import SIDECAR_SUFFIX
 
 if TYPE_CHECKING:
     from wgsextract_cli.api._specs.microarray import MicroarrayParams

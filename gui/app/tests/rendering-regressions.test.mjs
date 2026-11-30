@@ -139,6 +139,59 @@ test("WGSExtract region buttons write each checked format for their region", () 
   ]);
 });
 
+test("#1721: rendered extraction sends associated scope only to Y and Y+MT, without primary-only presets", async () => {
+  globalThis.localStorage = { getItem() { return null; }, setItem() {} };
+  globalThis.window = { innerHeight: 900 };
+  const { localizeManifest } = await import("../dist/shared/localization.js");
+  const { createInitialState, state } = await import("../dist/web/src/client/state.js");
+  const { renderPage } = await import("../dist/web/src/client/view/page.js");
+  const extract = wgsPages.find((page) => page.id === "extract");
+  const sections = extract.sections.filter(({ id }) => ["extract-inputs", "extract-formats"].includes(id));
+  const english = parseFlatToml(readFileSync(new URL("../../examples/WGSExtract/strings/strings.en.toml", import.meta.url), "utf8"));
+  const manifest = localizeManifest({ pages: [{ ...extract, sections }] }, english);
+  const [page] = manifest.pages;
+  const flag = "--y-scope=associated";
+  Object.assign(state, createInitialState(), {
+    manifest,
+    uiMode: "basic",
+    fieldValues: { bam_path: "/genomes/sample.bam" },
+    checkedOptions: { extract_formats: new Set(["bam", "vcf"]) },
+  });
+  const render = () => {
+    const invocations = new Map();
+    return { html: renderPage(page, invocations), invocations };
+  };
+  const args = ({ html, invocations }, id) => {
+    const key = html.match(new RegExp(`data-action-id="${id}"[^>]+data-action-key="([^"]+)"`))?.[1];
+    const invocation = invocations.get(key);
+    assert.ok(invocation, `rendered ${id} button has an invocation`);
+    return renderedCommand(invocation.action.command, invocation.context).arguments;
+  };
+  const basic = render();
+  assert.match(basic.html, /Include Y-associated contigs/);
+  assert.ok(!args(basic, "region-y").includes(flag));
+
+  state.uiMode = "advanced";
+  state.toggledSections.add("extract/extract-inputs");
+  state.checkedOptions.extract_poz = new Set(["--poz"]);
+  state.checkedOptions.extract_ybrowse = new Set(["--ybrowse"]);
+  assert.deepEqual(args(render(), "region-y").slice(-2), ["--poz", "--ybrowse"]);
+
+  state.checkedOptions.extract_y_scope = new Set([flag]);
+  const associated = render();
+  assert.match(associated.html, /data-check-group="extract_y_scope"[^>]+checked/);
+  assert.match(associated.html, /data-check-group="extract_poz"[^>]+disabled/);
+  assert.match(associated.html, /data-check-group="extract_ybrowse"[^>]+disabled/);
+  for (const id of ["region-y", "region-ymt"]) {
+    const argv = args(associated, id);
+    assert.ok(argv.includes(flag));
+    assert.ok(!argv.includes("--poz") && !argv.includes("--ybrowse"));
+  }
+  for (const id of ["region-mt", "region-autox"]) {
+    assert.ok(!args(associated, id).includes(flag));
+  }
+});
+
 test("WGSExtract targeted opt-ins are restricted to the relevant commands", () => {
   const choices = {
     extract_poz: ["--poz"], extract_ybrowse: ["--ybrowse"], extract_unmapped_fastq: ["--fastq"],

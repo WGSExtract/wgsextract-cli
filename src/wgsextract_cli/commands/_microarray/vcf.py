@@ -43,7 +43,7 @@ from wgsextract_cli.core.variant_sample import (
     subset_vcf_sample,
 )
 
-from ._microarray_combined import _command_lines, _fasta_chromosomes, _open_text
+from .combined import _command_lines, _fasta_chromosomes, _open_text
 
 if TYPE_CHECKING:
     from wgsextract_cli.api._specs.microarray import MicroarrayParams

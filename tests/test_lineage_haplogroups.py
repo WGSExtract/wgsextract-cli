@@ -25,7 +25,7 @@ from tests.htslib_helpers import (
 from tests.test_1052_offline_defaults import blocked_network as blocked_network
 from tests.yleaf_helpers import native_tables as native_tables
 from wgsextract_cli.api import CommandFailed
-from wgsextract_cli.commands._lineage_ydna import _yleaf_build
+from wgsextract_cli.commands._lineage.ydna import _yleaf_build
 from wgsextract_cli.core.ref_library.mitochondrial import (
     CHM13_CHRM,
     CHM13_CHRM_MD5,
@@ -494,7 +494,7 @@ def test_y_haplogroup_uses_the_vcf_build(tmp_path, monkeypatch):
 def test_y_build_override_cannot_infer_against_an_incompatible_fasta(
     tmp_path, monkeypatch, reference_build, no_inference, mismatch
 ):
-    from wgsextract_cli.commands import _lineage_ydna
+    from wgsextract_cli.commands._lineage import ydna
     from wgsextract_cli.ydna.yleaf_native import analysis
 
     reference = write_fasta(tmp_path / f"{reference_build}.fa", {"chrY": "A" * 400})
@@ -504,7 +504,7 @@ def test_y_build_override_cannot_infer_against_an_incompatible_fasta(
         "chrY\t130\t.\tA\tG\t50\tPASS\t.\tGT\t1\n",
     )
     monkeypatch.setattr(
-        _lineage_ydna,
+        ydna,
         "ReferenceLibrary",
         lambda *a, **k: SimpleNamespace(fasta=str(reference), build="hg19"),
     )

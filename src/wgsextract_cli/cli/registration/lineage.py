@@ -56,7 +56,7 @@ NEEDS = {
 
 
 cmd_mtdna = command_handler("wgsextract_cli.commands.lineage", "cmd_mtdna")
-cmd_ydna = command_handler("wgsextract_cli.commands._lineage_ydna", "cmd_ydna")
+cmd_ydna = command_handler("wgsextract_cli.commands._lineage.ydna", "cmd_ydna")
 
 
 def add_ystr_parser(
@@ -67,7 +67,7 @@ def add_ystr_parser(
     parser = subparsers.add_parser("y-str", parents=[base_parser], help=help_text)
     add_arguments(parser, YStrParams)
     parser.set_defaults(
-        func=command_handler("wgsextract_cli.commands._lineage_ystr", "cmd_ystr")
+        func=command_handler("wgsextract_cli.commands._lineage.ystr", "cmd_ystr")
     )
 
 
@@ -94,7 +94,7 @@ def register(
     add_arguments(private_parser, YPrivateParams)
     private_parser.set_defaults(
         func=command_handler(
-            "wgsextract_cli.commands._lineage_yprivate", "cmd_y_private"
+            "wgsextract_cli.commands._lineage.yprivate", "cmd_y_private"
         )
     )
     mtdna_parser = lin_subs.add_parser(

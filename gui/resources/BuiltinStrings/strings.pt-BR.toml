@@ -161,6 +161,8 @@
 "app.result.status.failed" = "Falhou"  # i18n-source-hash:09fef5d8
 "app.result.status.ok" = "Concluído"  # i18n-source-hash:1798b3ba
 "app.result.title" = "Resultado"  # i18n-source-hash:5faa59d4
+"app.result.troubleshooting.openError" = "Não foi possível abrir o guia de solução de problemas"  # i18n-source-hash:f2a9a9b1
+"app.result.troubleshooting.title" = "Guia de solução de problemas"  # i18n-source-hash:ff7a543b
 "app.result.usage.title" = "Verifique as opções selecionadas"  # i18n-source-hash:fe89b952
 "app.result.warnings.title" = "Avisos"  # i18n-source-hash:1430f976
 "app.retryButton.title" = "Tentar novamente"  # i18n-source-hash:9f5cd8a2
