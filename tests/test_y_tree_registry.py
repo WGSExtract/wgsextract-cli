@@ -14,6 +14,7 @@ from tests.yleaf_helpers import MARKERS
 from tests.yleaf_helpers import native_tables as native_tables
 from wgsextract_cli.core.config import get_config_path, reload_settings
 from wgsextract_cli.core.ref_library import downloads
+from wgsextract_cli.core.results import CommandResult, collecting
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.ydna.yleaf_native import custom_trees
 
@@ -33,6 +34,10 @@ GENOTYPES = ((100, 1), (110, 1), (120, 1), (130, 1), (140, 0), (150, 0))
 
 @pytest.fixture
 def kit(tmp_path) -> str:
+    return _kit_at_depth(tmp_path, 20)
+
+
+def _kit_at_depth(tmp_path: Path, depth: int) -> str:
     plain = tmp_path / "kit.vcf"
     plain.write_text(
         "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=248956422>\n"
@@ -41,7 +46,7 @@ def kit(tmp_path) -> str:
         '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Depth">\n'
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tkit\n"
         + "".join(
-            f"chrY\t{pos}\t.\tA\tG\t50\tPASS\t.\tGT:DP\t{gt}:20\n"
+            f"chrY\t{pos}\t.\tA\tG\t50\tPASS\t.\tGT:DP\t{gt}:{depth}\n"
             for pos, gt in GENOTYPES
         )
     )
@@ -149,6 +154,37 @@ def test_only_the_selected_marker_panel_is_needed(kit, tmp_path):
     assert rows[1].split("\t")[1] == "X1a"
     with pytest.raises(WGSExtractError, match="no hg38 marker table"):
         _call(kit, tmp_path / "ancient", "--tree", "xtree", "--ancient")
+
+
+@pytest.mark.parametrize("panel", ["remote", "same_path", "pinned_revision"])
+def test_1729_custom_tree_hint_needs_no_ancient_panel_download(tmp_path, panel):
+    kit = _kit_at_depth(tmp_path, 2)
+    _, markers = _x_tree(get_config_path().parent / "trees")
+    url = 'url = "https://example.invalid/x_hg38.txt"'
+    digest = hashlib.sha256(markers.read_bytes()).hexdigest()
+    regular = '"trees/x_hg38.txt"'
+    if panel == "pinned_revision":
+        library = tmp_path / "references"
+        _configure(f"reference_library = {_toml(library)}\n")
+        cached = library / "yleaf/trees/custom" / digest / markers.name
+        cached.parent.mkdir(parents=True)
+        cached.write_bytes(markers.read_bytes())
+        regular = f'{{{url}, sha256 = "{digest}"}}'
+    distinct_panel = panel != "same_path"
+    location = url if distinct_panel else 'path = "trees/x_hg38.txt"'
+    ancient_digest = "0" * 64 if distinct_panel else digest
+    _configure(
+        '[y_trees.xtree]\nversion = "1"\ntree = "trees/x.json"\n'
+        f"positions.hg38 = {regular}\n"
+        f'positions_ancient.hg38 = {{{location}, sha256 = "{ancient_digest}"}}\n'
+    )
+    result = CommandResult(command="lineage y-haplogroup")
+    with collecting(result):
+        rows, _ = _call(kit, tmp_path / "out", "--tree", "xtree", "--min-reads", "2")
+    assert rows[1].split("\t")[1] == "X1a"
+    assert (
+        "y_low_pass" in {warning.code for warning in result.warnings}
+    ) is distinct_panel
 
 
 def test_missing_tree_file_is_a_file_not_found_error(kit, tmp_path):

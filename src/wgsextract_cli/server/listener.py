@@ -2,9 +2,58 @@
 
 from __future__ import annotations
 
+import hmac
 import ipaddress
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from urllib.parse import urlsplit
+
+from .operations import RequestError
+
+
+def check_singletons(values: Callable[[str], Sequence[str]], *additional: str) -> None:
+    for name in ("Host", "Origin", "Authorization", *additional):
+        if len(values(name)) > 1:
+            raise RequestError(
+                400, "bad_headers", "Duplicate request headers are refused."
+            )
+
+
+def local_hosts(port: int) -> frozenset[str]:
+    """The Host headers a server on 127.0.0.1:``port`` answers."""
+    return frozenset({f"127.0.0.1:{port}", f"localhost:{port}"})
+
+
+def check_headers(
+    header: Callable[[str], str | None],
+    hosts: frozenset[str],
+    token: str | None,
+    discovery: str,
+    origins: frozenset[str] | None = None,
+) -> None:
+    """Apply the shared Host, Origin and (if required) bearer-token policy."""
+    if (header("Host") or "") not in hosts:
+        raise RequestError(403, "bad_host", "Unexpected Host header.")
+    origin = header("Origin")
+    accepted_origins = (
+        origins
+        if origins is not None
+        else frozenset(f"http://{host}" for host in hosts)
+    )
+    if origin and origin not in accepted_origins:
+        raise RequestError(403, "bad_origin", "Cross-origin requests are refused.")
+    if token is None:
+        return
+    scheme, _, sent = (header("Authorization") or "").partition(" ")
+    if scheme.lower() != "bearer" or not hmac.compare_digest(
+        sent.strip().encode(), token.encode()
+    ):
+        raise RequestError(
+            401,
+            "unauthorized",
+            "Send 'Authorization: Bearer <token>'; `wgsextract serve` "
+            f"printed the token and saved it in its {discovery}.",
+        )
 
 
 @dataclass(frozen=True)
@@ -53,17 +102,20 @@ def exact_headers(
 ) -> frozenset[str]:
     entries = (values,) if isinstance(values, str) else (values or ())
     for entry in entries:
-        parsed = urlsplit(entry if origins else f"http://{entry}")
+        url = entry if origins else f"http://{entry}"
         try:
+            parsed = urlsplit(url)
+            bracket_tail = parsed.netloc.partition("]")[2]
             valid = (
                 bool(parsed.hostname)
                 and parsed.scheme in ("http", "https")
-                and not parsed.username
-                and not parsed.password
-                and not parsed.path
-                and not parsed.query
-                and not parsed.fragment
-                and not any(c.isspace() or c in "*\\," for c in entry)
+                and f"{parsed.scheme}://{parsed.netloc}" == url
+                and not parsed.netloc.endswith(":")
+                and (not bracket_tail or bracket_tail.startswith(":"))
+                and not any(
+                    c.isspace() or ord(c) <= 32 or ord(c) == 127 or c in "*\\,@"
+                    for c in entry
+                )
             )
             if parsed.port is not None and not 1 <= parsed.port <= 65535:
                 valid = False

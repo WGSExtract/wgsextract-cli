@@ -8,19 +8,21 @@ per-launch bearer token and a local Host and Origin, as the HTTP API does.
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import logging
 import socket
 import sys
 import threading
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from wgsextract_cli import __version__
 from wgsextract_cli.core import stop
 from wgsextract_cli.core.utils import MissingDependencyError
 
-from .http_api import MAX_BODY_BYTES, check_headers, local_hosts
+from .http_request import MAX_BODY_BYTES
+from .listener import check_headers, check_singletons, local_hosts
 from .mcp_server import INSTRUCTIONS, InvalidParams, McpTools
 from .operations import RequestError
 
@@ -28,7 +30,9 @@ if TYPE_CHECKING:
     from starlette.types import ASGIApp, Receive, Scope, Send
 
 PATH = "/mcp"
-
+MAX_CONCURRENCY = 32
+KEEP_ALIVE_SECONDS = 5
+INPUT_TIMEOUT_SECONDS = 10
 
 SDK_RANGE = ">=2.3,<3"
 
@@ -84,6 +88,7 @@ class _Guard:
 
             headers = Headers(scope=scope)
             try:
+                check_singletons(headers.getlist)
                 check_headers(headers.get, self.hosts, self.token, "mcp.json")
             except RequestError as e:
                 extra = {"WWW-Authenticate": "Bearer"} if e.status == 401 else {}
@@ -141,7 +146,7 @@ def build_app(tools: McpTools, token: str, port: int) -> ASGIApp:
         run: Callable[[], dict[str, Any]] = functools.partial(
             tools.call,
             params.name,
-            params.arguments or {},
+            {} if params.arguments is None else params.arguments,
             progress=progress,
             started=started,
         )
@@ -180,6 +185,47 @@ def build_app(tools: McpTools, token: str, port: int) -> ASGIApp:
     return _Guard(app, token, hosts)
 
 
+def _http_protocol() -> type[asyncio.Protocol]:
+    from uvicorn.protocols.http.h11_impl import H11Protocol
+
+    # Uvicorn is installed in dev, but its base class is Any in the lint environment.
+    class TimedHttp(H11Protocol):  # type: ignore[misc, unused-ignore]
+        _input_deadline: asyncio.TimerHandle | None = None
+
+        def _arm_input_deadline(self) -> None:
+            self._cancel_input_deadline()
+            self._input_deadline = self.loop.call_later(
+                INPUT_TIMEOUT_SECONDS, self.transport.close
+            )
+
+        def _cancel_input_deadline(self) -> None:
+            if self._input_deadline is not None:
+                self._input_deadline.cancel()
+                self._input_deadline = None
+
+        def connection_made(self, transport: asyncio.BaseTransport) -> None:
+            super().connection_made(cast(asyncio.Transport, transport))
+            self._arm_input_deadline()
+
+        def handle_events(self) -> None:
+            super().handle_events()
+            if self.cycle is not None and not (
+                self.cycle.more_body or self.cycle.response_complete
+            ):
+                self._cancel_input_deadline()
+
+        def on_response_complete(self) -> None:
+            # Start before the base class processes any buffered next request.
+            self._arm_input_deadline()
+            super().on_response_complete()
+
+        def connection_lost(self, exc: Exception | None) -> None:
+            self._cancel_input_deadline()
+            super().connection_lost(exc)
+
+    return TimedHttp
+
+
 def serve(tools: McpTools, token: str, sock: socket.socket) -> None:
     """Serve until interrupted: Ctrl-C or SIGTERM stops it gracefully, then
     is raised again."""
@@ -198,9 +244,13 @@ def serve(tools: McpTools, token: str, sock: socket.socket) -> None:
     config = uvicorn.Config(
         build_app(tools, token, port),
         lifespan="on",
+        http=_http_protocol(),
+        ws="none",
         log_level="warning",
         access_log=False,
         server_header=False,
+        limit_concurrency=MAX_CONCURRENCY,
+        timeout_keep_alive=KEEP_ALIVE_SECONDS,
         timeout_graceful_shutdown=5,
     )
     SignalAwareServer(config).run(sockets=[sock])

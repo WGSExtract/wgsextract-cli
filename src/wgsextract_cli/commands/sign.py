@@ -44,6 +44,7 @@ _CHUNK = 4 << 20
 _FINGERPRINT = re.compile(r"(\S+) key (SHA256:\S+)")
 # Verifying a manifest takes well under a second.
 VERIFY_TIMEOUT_SECONDS = 10
+_MAX_PUBLIC_KEY_BYTES = 64 * 1024
 # Leave time to enter a key passphrase, but bound hangs in Win32 OpenSSH.
 SIGN_TIMEOUT_SECONDS = 60
 
@@ -145,6 +146,7 @@ def create_manifest(params: SignCreateParams) -> None:
     )
     if not files:
         raise WGSExtractError("No files to sign.")
+    _refuse_unreadable(files)
     base = manifest.parent
     names = [_manifest_name(f, base) for f in files]
     if any("\n" in n or "\\" in n for n in names):
@@ -240,7 +242,10 @@ def _verify_signature(
     with tempfile.TemporaryDirectory() as tmp:
         if params.public_key:
             with open(params.public_key, "rb") as f:
-                fields = f.read().split(maxsplit=2)
+                key = f.read(_MAX_PUBLIC_KEY_BYTES + 1)
+            if len(key) > _MAX_PUBLIC_KEY_BYTES:
+                raise UsageError("--public-key exceeds 64 KiB.")
+            fields = key.split(maxsplit=2)
             try:
                 key_type, key_data = (field.decode("ascii") for field in fields[:2])
             except ValueError as exc:

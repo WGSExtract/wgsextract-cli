@@ -4,7 +4,6 @@ server on stdio or streamable HTTP (``--mcp``). See docs/server.md."""
 from __future__ import annotations
 
 import argparse
-import io
 import logging
 import os
 import secrets
@@ -219,11 +218,7 @@ def _serve_mcp(manager: JobManager, guard: PathGuard, *, allow_jobs: bool) -> No
         # The client may stop sending or reading. Don't let a blocked
         # transport thread hold a global stdio buffer during interpreter exit.
         with (
-            io.TextIOWrapper(
-                os.fdopen(os.dup(sys.stdin.fileno()), "rb", buffering=0),
-                encoding=sys.stdin.encoding,
-                errors=sys.stdin.errors,
-            ) as stdin,
+            os.fdopen(os.dup(sys.stdin.fileno()), "rb") as stdin,
             os.fdopen(
                 os.dup(sys.stdout.fileno()),
                 "w",

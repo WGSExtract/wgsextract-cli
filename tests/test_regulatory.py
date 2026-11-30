@@ -11,6 +11,7 @@ from uuid import uuid4
 import pytest
 from smoke_utils import run_cli
 
+from tests.home_isolation import state_directory_setting
 from tests.http_server import serving
 from wgsextract_cli import api
 from wgsextract_cli.api.ref import RefRegulatoryParams
@@ -62,7 +63,10 @@ def imported(tmp_path: Path) -> Path:
 
 def test_1722_screen_bgzip_honours_cli_override_and_config(tmp_path: Path) -> None:
     config = tmp_path / "config.toml"
-    config.write_text("cpu_threads = 2\n", encoding="utf-8")
+    config.write_text(
+        "cpu_threads = 2\n" + state_directory_setting(tmp_path),
+        encoding="utf-8",
+    )
     bed = tmp_path / "screen.bed"
     bed.write_bytes(BED)
     tables = []
