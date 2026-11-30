@@ -365,7 +365,8 @@ class TestBamAdvancedSmoke:
         res = subprocess.run(
             ["samtools", "view", "-H", unsorted_bam], capture_output=True, text=True
         )
-        assert "SO:unsorted" in res.stdout
+        # Unsort name-sorts (Picard queryname order), mates side by side.
+        assert "SO:queryname" in res.stdout
 
 
 class TestExtractAdvancedSmoke:
