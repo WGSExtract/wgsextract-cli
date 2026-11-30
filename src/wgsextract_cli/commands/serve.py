@@ -89,6 +89,7 @@ def run(args: argparse.Namespace) -> None:
 
 def _run(args: argparse.Namespace) -> None:
     from wgsextract_cli.core.last_run import state_directory
+    from wgsextract_cli.core.workspace_activity import bound_workspace_release
     from wgsextract_cli.server.jobs import JobManager
 
     if args.openapi:
@@ -193,6 +194,7 @@ def _run(args: argparse.Namespace) -> None:
                 and args.public_url is None,
             )
     finally:
+        bound_workspace_release(manager.begin_shutdown())
         manager.shutdown()
 
 

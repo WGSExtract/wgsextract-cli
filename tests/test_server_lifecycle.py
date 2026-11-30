@@ -202,6 +202,65 @@ def test_serve_command_publishes_its_address_and_cleans_up(tmp_path, work):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signal delivery")
+def test_1735_standalone_serve_exits_with_an_unresponsive_workspace_marker(
+    tmp_path: Path, work: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("WGSEXTRACT_GUI_APP_DATA", raising=False)
+    appdata = desktop_data_dir()
+    appdata.mkdir(parents=True, exist_ok=True)
+    blocked = tmp_path / "workspace-delete"
+    code = """
+import sys, threading
+from pathlib import Path
+from wgsextract_cli.main import main
+from wgsextract_cli.server import jobs
+
+blocked = Path(sys.argv.pop(1))
+unlink = Path.unlink
+def delete(path, *args, **kwargs):
+    if path.parent.name == "workspace-activity" and path.name.startswith("use-"):
+        blocked.write_text(path.name)
+        threading.Event().wait()
+    return unlink(path, *args, **kwargs)
+
+Path.unlink = delete
+jobs.CANCEL_GRACE_SECONDS = 0.1
+jobs.SHUTDOWN_FLUSH_SECONDS = 0.9
+main()
+"""
+    config = tmp_path / "config.toml"
+    config.write_text(state_directory_setting(tmp_path))
+    args = ["--config", str(config), "serve", "--allow", str(work), "--ready-json"]
+    with subprocess.Popen(
+        [sys.executable, "-c", code, str(blocked), *args],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    ) as proc:
+        try:
+            assert proc.stdout is not None
+            info = json.loads(proc.stdout.readline())
+            reply = Client(info["url"].removesuffix("/v1")).request(
+                "GET", "/health", token=None
+            )
+            assert reply[0] == 200
+            markers = appdata / "workspace-activity"
+            (marker,) = markers.glob(f"use-{proc.pid}-*")
+            proc.send_signal(signal.SIGTERM)
+            _, stderr = proc.communicate(timeout=5)
+            assert proc.returncode == 0
+            assert "Workspace lease cleanup timed out" in stderr
+            assert blocked.read_text() == marker.name
+            assert marker.is_file()
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+
+    subprocess.run([*get_cli_command(), "--version"], check=True, capture_output=True)
+    assert not marker.exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signal delivery")
 def test_1735_serve_exits_with_an_unresponsive_terminal_write(
     tmp_path: Path, work: Path
 ) -> None:
