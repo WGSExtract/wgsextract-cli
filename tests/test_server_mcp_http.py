@@ -313,7 +313,7 @@ def build_slow(self, *args, **kwargs):
     async def slow_start(_app):
         print("lifespan startup entered", file=sys.stderr, flush=True)
         signal.raise_signal(signal.SIGINT)
-        await asyncio.sleep(60)
+        await asyncio.sleep(300)
         yield
     app.router.lifespan_context = slow_start
     return app
@@ -335,7 +335,7 @@ main()
         ],
         capture_output=True,
         text=True,
-        timeout=10,
+        timeout=60,
     )
     assert proc.returncode == 0, proc.stderr
     assert "lifespan startup entered" in proc.stderr

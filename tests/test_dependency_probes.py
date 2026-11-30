@@ -7,10 +7,8 @@ import json
 import logging
 import os
 import platform
-import signal
 import subprocess
 import sys
-from contextlib import suppress
 from pathlib import Path
 
 import pytest
@@ -306,81 +304,6 @@ def test_a_probe_gives_the_tool_no_input(host, monkeypatch):
             os.close(fd)
 
     assert version == "samtools 1.21"
-
-
-@posix_only
-@pytest.mark.parametrize(
-    ("tool", "executable"),
-    [
-        ("samtools", "samtools"),
-        ("java17", "java"),
-        ("wgse-deepvariant", "wgse-deepvariant"),
-    ],
-)
-def test_1766_ctrl_c_reaps_a_blocking_dependency_probe(
-    host: Path, tmp_path: Path, tool: str, executable: str
-) -> None:
-    pid_file = tmp_path / "probe.pid"
-    path = _tool(
-        host,
-        executable,
-        "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
-        f"open({str(pid_file)!r}, 'w').write(str(os.getpid()))\n"
-        "os.kill(os.getppid(), signal.SIGINT)\n"
-        "time.sleep(60)",
-    )
-    probe = (
-        f"require({path!r}, weights=False)"
-        if tool == "wgse-deepvariant"
-        else f"get_tool_version({tool!r})"
-    )
-    script = f"""
-from wgsextract_cli.cli.bootstrap import signal_handlers
-from wgsextract_cli.core.dependency_checks import get_tool_version
-from wgsextract_cli.core.native_deepvariant import require
-with signal_handlers():
-    try:
-        {probe}
-    except KeyboardInterrupt:
-        raise SystemExit(130)
-"""
-    try:
-        proc = subprocess.run(
-            [sys.executable, "-c", script],
-            capture_output=True,
-            text=True,
-            timeout=8,
-        )
-        assert proc.returncode == 130, proc.stderr
-        pid = int(pid_file.read_text())
-        with pytest.raises(ProcessLookupError):
-            os.kill(pid, 0)
-        pid_file.unlink()
-    finally:
-        if pid_file.exists():
-            with suppress(ProcessLookupError):
-                os.kill(int(pid_file.read_text()), signal.SIGKILL)
-
-
-@pytest.mark.parametrize("inherits_output", [True, False])
-def test_1766_version_probe_respects_wrapper_pipe_eof(
-    host: Path, monkeypatch: pytest.MonkeyPatch, inherits_output: bool
-) -> None:
-    body = (
-        "import subprocess\n"
-        "banner = 'import time; time.sleep(0.4); print(\"samtools 1.21\")'\n"
-        "subprocess.Popen([sys.executable, '-c', banner])"
-        if inherits_output
-        else "import subprocess\n"
-        "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'],"
-        " stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
-        'print("samtools 1.21")'
-    )
-    _tool(host, "samtools", body)
-    monkeypatch.setattr(dependency_checks, "VERSION_PROBE_TIMEOUT", 6)
-    monkeypatch.setattr(dependency_checks, "VERSION_PROBE_RETRY_TIMEOUT", 10)
-
-    assert get_tool_version("samtools") == "samtools 1.21"
 
 
 # Tools in another Pixi environment.

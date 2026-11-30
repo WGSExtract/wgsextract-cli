@@ -5,13 +5,16 @@ import json
 import os
 import sys
 import tempfile
+import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 
 from tests.fake_tools import FakePixi, python_tool
+from tests.fakes.pixi import fake_pixi as fake_pixi
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../src")))
 
@@ -24,7 +27,6 @@ from wgsextract_cli.core import (  # noqa: E402
     runtime,
 )
 from wgsextract_cli.core.paths import expand_path  # noqa: E402
-from wgsextract_cli.core.process_registry import proc_registry  # noqa: E402
 from wgsextract_cli.core.tool_catalog import JAVA_JAR  # noqa: E402
 from wgsextract_cli.core.utils import (  # noqa: E402
     _normalize_subprocess_cmd,
@@ -140,25 +142,36 @@ def test_1713_java17_fallback_does_not_reuse_the_generic_java_path(
 
 
 def test_1766_cancelled_java_probe_does_not_cache_java_as_missing(
-    fake_pixi: FakePixi,
+    fake_pixi: FakePixi, tmp_path: Path
 ) -> None:
+    started = tmp_path / "java-started"
+    banner = "import sys\nprint('openjdk version \"17.0.10\"', file=sys.stderr)"
     java = python_tool(
         fake_pixi.host_bin,
         "java",
-        "import sys\nprint('openjdk version \"17.0.10\"', file=sys.stderr)",
+        f"from pathlib import Path\nimport time\nPath({str(started)!r}).touch()\n"
+        f"time.sleep(30)\n{banner}\n",
     )
-    scope = object()
     cancel = api.CancelToken()
-    unregister = cancel.on_cancel(lambda: proc_registry.cancel(scope))
-    try:
-        with execution_context.bound(cancel=cancel, process_scope=scope):
-            cancel.cancel()
-            with pytest.raises(api.Cancelled):
-                dependencies.get_tool_path("java17")
-    finally:
-        unregister()
-        proc_registry.accept_new(scope)
 
+    def lookup() -> str | None:
+        with execution_context.bound(cancel=cancel):
+            return dependencies.get_tool_path("java17")
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        query = executor.submit(lookup)
+        try:
+            deadline = time.monotonic() + 20
+            while not started.exists() and not query.done():
+                assert time.monotonic() < deadline, "Java probe did not start"
+                time.sleep(0.05)
+        finally:
+            cancel.cancel()
+        assert started.exists()
+        with pytest.raises(api.Cancelled):
+            query.result(timeout=10)
+
+    python_tool(fake_pixi.host_bin, "java", banner)
     found = dependencies.get_tool_path("java17")
     assert found is not None and Path(found) == java
 
