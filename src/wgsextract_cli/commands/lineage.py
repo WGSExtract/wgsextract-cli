@@ -10,7 +10,7 @@ from typing import Any
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._specs.lineage import MtHaplogroupParams
 from wgsextract_cli.cli.registration.lineage import register as register
-from wgsextract_cli.commands._messages.lineage import LOG_MESSAGES, SYSTEM_MESSAGES
+from wgsextract_cli.core.command_messages.lineage import LOG_MESSAGES, SYSTEM_MESSAGES
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,

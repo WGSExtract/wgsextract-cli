@@ -390,7 +390,7 @@ def align_minimap2(
             tool="Minimap2",
         )
     )
-    logging.info("Using minimap2 preset %s for %s reads.", preset, job.platform)
+    logging.info("Using minimap2 preset %s.", preset)
     duplicates = duplicate_marker(paired=bool(job.r2)) if preset == "sr" else None
     read_files = read_paths or [path for path in (job.r1, job.r2) if path]
     # Pipes and devices report no size; only regular files bound the batches.

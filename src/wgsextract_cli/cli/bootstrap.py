@@ -1,12 +1,15 @@
 import logging
 import os
 import sys
-from collections.abc import Iterator
-from contextlib import contextmanager
-from types import FrameType
 from typing import TYPE_CHECKING, TextIO
 
 from wgsextract_cli.core import stop
+from wgsextract_cli.core.stop import (
+    install_signal_handlers as install_signal_handlers,
+)
+from wgsextract_cli.core.stop import (
+    signal_handlers as signal_handlers,
+)
 
 SIGNAL_EXPLANATIONS = {
     "SIGHUP": "terminal or parent session closed",
@@ -90,33 +93,6 @@ def configure_logging(*, debug: bool = False, quiet: bool = False) -> None:
         logging.getLogger().setLevel(logging.DEBUG)
     elif quiet:
         logging.getLogger().setLevel(logging.ERROR)
-
-
-def install_signal_handlers() -> None:
-    import signal
-
-    stop.reset(installed=True)
-
-    def signal_handler(signum: int, frame: FrameType | None) -> None:
-        if stop.signum is None:
-            stop.signum = signum
-
-    signal.signal(signal.SIGTERM, signal_handler)
-    signal.signal(signal.SIGINT, signal_handler)
-
-
-@contextmanager
-def signal_handlers() -> Iterator[None]:
-    import signal
-
-    previous = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
-    install_signal_handlers()
-    try:
-        yield
-    finally:
-        for sig, handler in previous.items():
-            signal.signal(sig, handler)
-        stop.reset()
 
 
 def start_parent_monitor(parent_pid: int | None) -> None:

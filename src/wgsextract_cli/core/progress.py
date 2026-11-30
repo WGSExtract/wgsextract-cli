@@ -275,7 +275,7 @@ class ContigProgress:
         self._lock = threading.Lock()
 
     def done(self, contig: str) -> None:
-        from wgsextract_cli.api._runtime import report
+        from wgsextract_cli.core.operation_signals import report
 
         # Under the lock, so events arrive in order and fractions only grow.
         with self._lock:
@@ -290,6 +290,6 @@ class ContigProgress:
 
 def _report(count: str, fraction: float | None) -> None:
     # The CLI renders heartbeat events on its progress line (cli/dispatch).
-    from wgsextract_cli.api._runtime import report
+    from wgsextract_cli.core.operation_signals import report
 
     report("heartbeat", count, fraction)

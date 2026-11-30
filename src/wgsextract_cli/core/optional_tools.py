@@ -566,21 +566,20 @@ def executable_override(tool: str, args: argparse.Namespace) -> str | None:
     return str(named) if named else None
 
 
-def command_tools(args: argparse.Namespace) -> list[str]:
+def command_tools(
+    command: str,
+    args: argparse.Namespace,
+    tools: Iterable[str],
+    optional: Iterable[str],
+) -> list[str]:
     """The external tools the parsed command line ``args`` runs, by catalog
     name: those every run of the command needs (``COMMAND_NEEDS``), those an
     option selects (``--caller sniffles``, ``--plink2-check``), and those the
     command picks by its own rules (``vcf phase``'s default phaser, ``vep
     run``'s engine)."""
-    from wgsextract_cli.commands._command_needs import COMMAND_NEEDS
-
-    command = str(getattr(args, "_command", "") or "")
-    needs = COMMAND_NEEDS.get(command)
-    if needs is None or command.split()[0] in {"deps", "help", "serve"}:
-        return []
     if getattr(args, "delete", False) is True:
         return []  # `ref imputation --delete` removes files; it runs no tools.
-    wanted = [*needs.tools, *_chosen(args, needs.optional)]
+    wanted = [*tools, *_chosen(args, optional)]
     if command in ("vep run", "vep download"):
         wanted = [tool for tool in wanted if tool not in _VEP_TOOLS]
     if resolver := _COMMAND_TOOLS.get(command):
@@ -588,7 +587,7 @@ def command_tools(args: argparse.Namespace) -> list[str]:
     return list(dict.fromkeys(TOOL_ALIASES.get(t, t) for t in wanted))
 
 
-def missing_tools(args: argparse.Namespace) -> list[str]:
+def missing_tools(args: argparse.Namespace, tools: Iterable[str]) -> list[str]:
     """The optional tools of ``command_tools`` that aren't installed. Tools
     this platform can't have, and tools whose executable the user named, are
     left to the command."""
@@ -597,7 +596,7 @@ def missing_tools(args: argparse.Namespace) -> list[str]:
     unavailable = set(platform_unavailable_tools())
     return [
         tool
-        for tool in command_tools(args)
+        for tool in tools
         if tool in OPTIONAL_TOOLS
         and tool not in unavailable
         and not executable_override(tool, args)

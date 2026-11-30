@@ -7,13 +7,11 @@ import gzip
 import zlib
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, NamedTuple
+from typing import NamedTuple
 
 from wgsextract_cli.core.config import settings
+from wgsextract_cli.core.microarray.options import IdentityOptions
 from wgsextract_cli.core.utils import WGSExtractError
-
-if TYPE_CHECKING:
-    from wgsextract_cli.api.microarray import MicroarrayParams
 
 _RSID_MAP = (
     Path(__file__).resolve().parents[2] / "assets/microarray/rsid/dbsnp157.tsv.gz"
@@ -100,7 +98,7 @@ class MicroarrayIdentity:
         return None
 
 
-def identity_policy(params: MicroarrayParams | None = None) -> MicroarrayIdentity:
+def identity_policy(params: IdentityOptions | None = None) -> MicroarrayIdentity:
     """The marker identity checks: ``params`` first, then config.toml."""
     strand = params.strand_ambiguous if params else None
     if strand is None:
