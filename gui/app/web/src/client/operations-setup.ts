@@ -6,29 +6,63 @@ import { state } from "./state.js";
 import { appendTerminal, appendTerminalOutput, runningActionControllers } from "./terminal.js";
 import { findTerminalEntry } from "./terminal-output.js";
 import { persistBundleState } from "./operations-state.js";
-import { resolveSetupPreflight } from "./operations-setup-preflight.js";
+import { clearActionPrecheckCache, clearDataSourceCache } from "./operations-data.js";
+import { clearSetupPreflight, resolveSetupPreflight } from "./operations-setup-preflight.js";
 import { effectiveNetworkMode, networkAllowed } from "../../../shared/network-settings.js";
-import { fetchNetworkSettings } from "./network-consent.js";
+import { confirmSetupDownload, fetchNetworkSettings } from "./network-consent.js";
 import { checkForUpdates, updateInProgressOrCached } from "./tauri-updater.js";
 import type { SetupRun, SetupStepResult, TerminalEntry } from "../../../shared/types.js";
 
 let setupElapsedTimer: ReturnType<typeof setInterval> | null = null;
 let runningSetup: AbortController | null = null;
+let pendingSetup: AbortController | null = null;
+let setupContextChanges = 0;
+let setupContextRevision = 0;
+
+export function currentSetupContextRevision() {
+    return setupContextRevision;
+}
+
+/** Pending download consent and preflight apply only to the bundle and workspace that requested them. */
+export function blockSetupDuringContextChange() {
+    setupContextChanges++;
+    setupContextRevision++;
+    pendingSetup?.abort();
+    clearSetupPreflight();
+    return () => {
+        setupContextChanges--;
+        // The old UI can still receive clicks while a change is in flight.
+        setupContextRevision++;
+    };
+}
 
 export async function runSetup(automatic = false) {
-    if (state.setupRun?.status === "running") {
-        return;
+    if (setupContextChanges || pendingSetup || runningSetup || state.setupRun?.status === "running") return;
+    const request = new AbortController();
+    pendingSetup = request;
+    try {
+        await executeSetup(automatic, request);
+    } finally {
+        pendingSetup = null;
     }
+}
+
+async function executeSetup(automatic: boolean, controller: AbortController) {
+    const { signal } = controller;
+    const setupRevision = state.setupRevision;
+    const contextRevision = currentSetupContextRevision();
     const settings = await fetchNetworkSettings().catch(() => undefined);
-    if (!settings || !networkAllowed(settings, automatic ? "startup-setup" : "external")) return;
+    if (signal.aborted || !settings || !networkAllowed(settings, automatic ? "startup-setup" : "external")) return;
     const mode = effectiveNetworkMode(settings);
-    const allowLargeDownload = mode === "low" && window.confirm(state.labels.networkConfirmSetup ?? "");
-    if (mode === "low" && !allowLargeDownload) return;
+    const allowLargeDownload = mode === "low" && await confirmSetupDownload(signal);
+    if (signal.aborted || (mode === "low" && !allowLargeDownload)) return;
     // Rerunning setup also checks whether the app itself has an update, when allowed; at startup the launch check does.
     // An update already downloading, installing or downloaded keeps its result, so its bytes are not fetched again.
-    if (!automatic && settings.allowUpdateChecks && !updateInProgressOrCached()) void checkForUpdates({ revealOnAvailable: true });
-    const preflight = await resolveSetupPreflight();
-    if (runningSetup) return;
+    if (!automatic && settings.allowUpdateChecks && !updateInProgressOrCached()) {
+        void checkForUpdates({ revealOnAvailable: true, requireEnabled: true });
+    }
+    const preflight = await resolveSetupPreflight(signal);
+    if (signal.aborted) return;
     if (preflight?.severity === "warning") {
         const setupID = appendTerminal("error", preflight.title ?? state.labels.setupTitle ?? "Setup", preflight.message ?? "");
         state.activeTerminalID = setupID;
@@ -49,7 +83,6 @@ export async function runSetup(automatic = false) {
     // A new run's outcome decides whether its steps show, not an earlier run's manual toggle.
     state.setupExpanded = null;
     // Closing the setup tab (or cancelling) aborts the stream, which stops the server-side setup run.
-    const controller = new AbortController();
     runningSetup = controller;
     runningActionControllers.set(setupID, controller);
     scheduleRender();
@@ -57,33 +90,37 @@ export async function runSetup(automatic = false) {
     try {
         await apiStream<SetupStreamEvent>(
             "/api/setup/stream",
-            { locale: state.localizationCode, automatic, allowLargeDownload },
-            (event) => applySetupEvent(event, entry()),
-            { signal: controller.signal, label: "Setup stream" },
+            { locale: state.localizationCode, automatic, allowLargeDownload, setupRevision },
+            (event) => { if (!signal.aborted) applySetupEvent(event, entry()); },
+            { signal, label: "Setup stream" },
         );
-        if (state.setupRun?.status && state.setupRun.status !== "running") {
+        if (!signal.aborted && state.setupRun?.status && state.setupRun.status !== "running") {
             await persistBundleState();
         }
     }
     catch (error) {
         clearSetupElapsedTimer();
-        const message = controller.signal.aborted ? "Setup cancelled." : errorMessage(error);
+        const contextChanged = contextRevision !== currentSetupContextRevision();
+        if (contextChanged && (!state.setupRun || state.setupRevision !== setupRevision)) return;
+        const message = signal.aborted ? "Setup cancelled." : errorMessage(error);
         const tab = entry();
         if (tab) {
-            tab.kind = controller.signal.aborted ? "cancelled" : "error";
+            tab.kind = signal.aborted ? "cancelled" : "error";
             tab.body = [tab.body, message].filter(Boolean).join("\n");
         }
         state.setupRun = { status: "failed", results: state.setupRun?.results ?? [], error: message, completedAt: new Date().toISOString() };
-        await persistBundleState();
+        if (!contextChanged) await persistBundleState();
     }
     finally {
         runningActionControllers.delete(setupID);
         runningSetup = null;
         // Results from before setup, errors included, may no longer hold now that its tools are installed.
-        state.dataSourcePayloads.clear();
-        state.dataSourceErrors.clear();
+        if (state.setupRevision === setupRevision) {
+            clearDataSourceCache();
+            clearActionPrecheckCache();
+        }
+        scheduleRender();
     }
-    scheduleRender();
 }
 /** Cancels the running setup, if any; the server terminates the current step's process tree. */
 export function cancelSetup() {

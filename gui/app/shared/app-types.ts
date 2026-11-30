@@ -66,6 +66,7 @@ export interface UpdateState {
     checked: boolean;
     popoverVisible: boolean;
     status: string;
+    failure?: "check" | "download" | "install";
     currentVersion: string;
     availableVersion: string;
     updateRid: number | null;
@@ -143,6 +144,7 @@ export interface ManifestResponse {
     appVersionDev?: boolean;
     workspaceLocation?: WorkspaceLocationInfo;
     workspaceMoveRevision?: string;
+    setupRevision?: number;
     bundleRootPath: string;
     usersWorkspacePath?: string;
     sourceRootPath: string;
@@ -272,6 +274,7 @@ export interface WebUIState {
     appVersion: string;
     appVersionDev: boolean;
     workspaceLocation: WorkspaceLocationInfo | null;
+    setupRevision: number;
     workspaceLocationDraft: string | null;
     /** A move of the users workspace (`folder` null for its default location) or, with `setting`, of one setting's folder. */
     workspaceMove: { folder: string | null; setting?: { controlID: string; key: string; from: string } | undefined; running: boolean; percent: number } | null;

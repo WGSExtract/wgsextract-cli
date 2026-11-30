@@ -182,16 +182,25 @@ def _locked_packages(pixi_cmd: str, env: str) -> frozenset[str] | None:
         "-e",
         env,
         "--no-install",
-        "--frozen",
         "--json",
     ]
+
+    def list_packages(cwd: str | None = None) -> object:
+        # A frozen query also returns [] for an environment absent from a
+        # stale lock. Only trust an empty result if Pixi validates the lock.
+        for mode in ("--frozen", "--locked"):
+            result = _pixi_query([*command, mode], cwd=cwd)
+            entries = json.loads(result.stdout) if result.returncode == 0 else None
+            if entries != []:
+                return entries
+        return []
+
     try:
         if manifest:
             with tempfile.TemporaryDirectory(prefix="wgse-pixi-") as empty:
-                result = _pixi_query(command, cwd=empty)
+                entries = list_packages(empty)
         else:
-            result = _pixi_query(command)
-        entries = json.loads(result.stdout) if result.returncode == 0 else None
+            entries = list_packages()
     except (OSError, subprocess.SubprocessError, ValueError):
         return None
     if not isinstance(entries, list):

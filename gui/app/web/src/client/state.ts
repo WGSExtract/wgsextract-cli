@@ -35,6 +35,7 @@ export function createInitialState(): WebUIState {
         appVersion: "",
         appVersionDev: false,
         workspaceLocation: null,
+        setupRevision: 0,
         workspaceLocationDraft: null,
         workspaceMove: null,
         activePageID: "",

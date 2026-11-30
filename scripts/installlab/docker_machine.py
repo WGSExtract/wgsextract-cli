@@ -7,9 +7,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-import apt_cache
-import housekeeping
-from windows_vm import docker, log
+from scripts.installlab import apt_cache, housekeeping
+from scripts.installlab.windows_vm import docker, log
 
 
 class Machine:

@@ -8,6 +8,7 @@ import { elements, errorMessage, findControl, resolveText } from "./model.js";
 import { invalidateAfterFieldChange } from "./list-cache.js";
 import { checkedOptionsChanged, clearDataSourceCache, clearFileStateCache, configSettingChanged, fieldValueChanged, loadConfig, cancelSetup, openBundleWorkspace, persistBundleState, retryActionPrecheck, retryDataSource, runAction, runSetup, saveConfig } from "./operations.js";
 import { cancelPendingAlreadyRun, forceRunPendingAlreadyRun } from "./operations-already-run.js";
+import { currentSetupContextRevision } from "./operations-setup.js";
 import { cancelPendingPrerequisites, continuePendingPrerequisites, installPendingPrerequisites } from "./operations-prerequisites-dialog.js";
 import { bindAlreadyRunFocus } from "./view/already-run.js";
 import { chooseLocalPath } from "./path-picker.js";
@@ -16,7 +17,7 @@ import { openResultCard } from "./result-card-dialog.js";
 import { nextFrame, scheduleRender } from "./rerender.js";
 import { bindSplitters } from "./splitters.js";
 import { state } from "./state.js";
-import { dismissUpdatePopover, downloadUpdate, installUpdate, toggleUpdatePopover } from "./tauri-updater.js";
+import { checkForUpdates, dismissUpdatePopover, downloadUpdate, installUpdate, toggleUpdatePopover } from "./tauri-updater.js";
 import { activeTerminalCopyText, appendTerminal, closeTerminalTab, openJob } from "./terminal.js";
 import { applyUIModeTerminalVisibility, setTerminalVisible } from "./terminal-visibility.js";
 import { bindTooltipEvents } from "./tooltips.js";
@@ -98,11 +99,12 @@ export function bindEvents(bootstrap: Bootstrap) {
     });
     elements("[data-setup-global-start], [data-setup-prompt-run]").forEach((button) => {
         button.addEventListener("click", async () => {
+            const setupContext = currentSetupContextRevision();
             state.setupPromptVisible = false;
             state.setupPromptDismissed = true;
             state.activePageID = setupPageID();
             await persistAndRender();
-            await runSetup();
+            if (setupContext === currentSetupContextRevision()) await runSetup();
         });
     });
     app.querySelector("[data-setup-prompt-dismiss]")?.addEventListener("click", () => {
@@ -452,6 +454,9 @@ function bindUpdateEvents() {
         event.preventDefault();
         event.stopPropagation();
         await installUpdate();
+    });
+    app.querySelector("[data-update-retry-check]")?.addEventListener("click", () => {
+        void checkForUpdates({ revealOnAvailable: true });
     });
     if (!updateOutsideClickBound) {
         updateOutsideClickBound = true;

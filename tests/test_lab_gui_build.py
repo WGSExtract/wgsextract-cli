@@ -1,13 +1,12 @@
 import re
 import shutil
 import subprocess
-import sys
 import tarfile
 from pathlib import Path
 
 import pytest
 
-from scripts.installlab import app_source
+from scripts.installlab import app_source, gui_build, lab
 
 LAB_SCRIPTS = Path(__file__).resolve().parents[1] / "scripts" / "installlab"
 
@@ -121,10 +120,6 @@ def test_cache_poisoning_refuses_unpublished_app_sources(monkeypatch):
 
 @pytest.fixture
 def dmg_lab(tmp_path, monkeypatch):
-    monkeypatch.syspath_prepend(str(LAB_SCRIPTS))
-    monkeypatch.delitem(sys.modules, "gui_build", raising=False)
-    import gui_build
-
     gui = tmp_path / "gui"
     gui.mkdir()
     dmg = tmp_path / "test.dmg"
@@ -207,9 +202,6 @@ def test_test_sign_only_on_a_disposable_windows_vm(
     monkeypatch, target, mode, installer
 ):
     # --test-sign makes the machine trust a new root; only the throwaway VM may.
-    monkeypatch.syspath_prepend(str(LAB_SCRIPTS))
-    import lab
-
     monkeypatch.setattr(lab, "run_scenario", lambda *a, **k: pytest.fail("ran"))
     args = lab.argparse.Namespace(
         target=target,

@@ -24,7 +24,8 @@ from wgsextract_cli import __version__
 
 from .http_limits import LimitedHandler, LimitedHTTPServer
 from .job_logs import read_job_log
-from .jobs import Job, JobManager
+from .job_record import JobSnapshot
+from .jobs import JobManager
 from .listener import exact_headers, parse_listener
 from .operations import PathGuard, RequestError, find, operations, params_from_json
 from .queries import QUERIES
@@ -139,7 +140,7 @@ class Server(LimitedHTTPServer):
         )
 
 
-def job_view(job: Job, query: dict[str, list[str]]) -> JobView:
+def job_view(job: JobSnapshot, query: dict[str, list[str]]) -> JobView:
     return job.view(full=_flag(query, "full"))
 
 
@@ -427,7 +428,7 @@ class Handler(LimitedHandler):
             job = self.server.manager.wait(job.id, wait) or job
         self._send_json(200 if job.done else 202, job_view(job, query))
 
-    def _job(self, match: re.Match[str]) -> Job:
+    def _job(self, match: re.Match[str]) -> JobSnapshot:
         job = self.server.manager.get(match["id"])
         if job is None:
             raise RequestError(404, "unknown_job", f"No job {match['id']!r}.")
@@ -445,12 +446,8 @@ class Handler(LimitedHandler):
         self._send_json(200, job_view(job, query))
 
     def cancel_job(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
-        job = self._job(match)
-        if job.done:
-            raise RequestError(
-                409, "finished", f"Job {job.id} already finished ({job.status})."
-            )
-        job = self.server.manager.cancel(job.id) or job
+        job = self.server.manager.cancel(match["id"], strict=True)
+        assert job is not None
         self._send_json(200 if job.done else 202, job_view(job, query))
 
     def rerun_job(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
@@ -495,7 +492,7 @@ class Handler(LimitedHandler):
         self.close_connection = True
         while True:
             events, finished = self.server.manager.events(
-                job, after, SSE_KEEPALIVE_SECONDS
+                job.id, after, SSE_KEEPALIVE_SECONDS
             )
             for event in events:
                 after = event["seq"]

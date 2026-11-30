@@ -11,6 +11,7 @@ import time
 import unittest
 from contextlib import suppress
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import psutil
@@ -20,7 +21,10 @@ from tests.fake_tool_launchers import python_tool
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../src")))
 
+from wgsextract_cli.api import CancelToken
+from wgsextract_cli.api.benchmark import BenchmarkParams, benchmark
 from wgsextract_cli.core import execution_context, process_registry
+from wgsextract_cli.core._windows_job import WindowsJob
 from wgsextract_cli.core.dependencies import get_jar_dir
 from wgsextract_cli.core.process_registry import proc_registry
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
@@ -450,6 +454,106 @@ def test_797_windows_benchmark_launcher_cannot_spawn_before_job_assignment(
     result = _run_cli_subprocess([str(launcher)], tmp_path / "stderr.log")
     assert result.returncode == 0
     assert marker.exists()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="requires a Windows Job Object")
+@pytest.mark.parametrize("drains", [True, False], ids=["job-exits", "job-times-out"])
+def test_1704_windows_cancel_keeps_logs_until_descendants_drain(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, drains: bool
+) -> None:
+    ready = tmp_path / "descendant.pid"
+    release = tmp_path / "release"
+    runs = tmp_path / "o" / "runs"
+    descendant = f"""
+import os, time
+from pathlib import Path
+
+print("descendant owns this log", flush=True)
+ready = Path({str(ready)!r})
+pending = ready.with_suffix(".pending")
+pending.write_text(str(os.getpid()))
+pending.replace(ready)
+deadline = time.monotonic() + 15
+while not Path({str(release)!r}).exists() and time.monotonic() < deadline:
+    time.sleep(0.01)
+"""
+    launcher = python_tool(
+        tmp_path / "bin",
+        "python",
+        f"""
+import os, subprocess, sys
+if sys.argv[1:3] != ["-m", "wgsextract_cli.main"]:
+    os.execv({sys.executable!r}, [{sys.executable!r}, *sys.argv[1:]])
+subprocess.Popen(
+    [{sys.executable!r}, "-c", {descendant!r}], stdout=sys.stdout, stderr=sys.stderr
+)
+""",
+    )
+    monkeypatch.setattr(sys, "executable", str(launcher))
+
+    token = CancelToken()
+    child: psutil.Process | None = None
+    run_while_draining: tuple[str, bool] | None = None
+    cancelled_at = 0.0
+    elapsed = 0.0
+    benchmark_thread = threading.current_thread()
+
+    def run_contents() -> tuple[str, bool]:
+        (log,) = runs.glob("*/logs/00-generate-bam.stdout.log")
+        # A sharing violation protects the open log but not the dataset directory.
+        return log.read_text(encoding="utf-8"), (log.parent.parent / "dataset").is_dir()
+
+    def sleep(seconds: float) -> None:
+        nonlocal cancelled_at, child, elapsed, run_while_draining
+        if threading.current_thread() is not benchmark_thread or not ready.exists():
+            time.sleep(seconds)
+            return
+        if child is None:
+            child = psutil.Process(int(ready.read_text()))
+            cancelled_at = time.monotonic()
+            token.cancel()
+            return
+        elapsed += seconds
+        # Beyond the short termination waits, but within the cleanup deadline.
+        if drains and elapsed >= 8 and run_while_draining is None:
+            run_while_draining = run_contents()
+            release.touch()
+            child.wait(timeout=5)
+        if elapsed >= 35:
+            pytest.fail("benchmark exceeded the cancellation cleanup deadline")
+
+    # Simulate asynchronous OS termination without faking job membership.
+    monkeypatch.setattr(WindowsJob, "terminate", lambda self: None)
+    monkeypatch.setattr(
+        process_registry,
+        "time",
+        SimpleNamespace(monotonic=lambda: elapsed, sleep=sleep),
+    )
+    try:
+        result = benchmark(
+            BenchmarkParams(
+                outdir=runs.parent, profile="smoke", suite="core", threads=2
+            ),
+            cancel=token,
+            check=False,
+        )
+        assert child is not None, "benchmark never waited for the live descendant"
+        assert (result.status, result.exit_code) == ("cancelled", 130)
+        assert time.monotonic() - cancelled_at < 10
+        warnings = {warning.code: warning.message for warning in result.warnings}
+        cleanup_code = "benchmark_cancel_cleanup_incomplete"
+        if drains:
+            assert run_while_draining == ("descendant owns this log\n", True)
+            assert not list(runs.iterdir())
+            assert cleanup_code not in warnings
+        else:
+            assert child.is_running()
+            assert run_contents() == ("descendant owns this log\n", True)
+            assert "tools are still exiting" in warnings[cleanup_code]
+    finally:
+        release.touch()
+        if child is not None:
+            child.wait(timeout=5)
 
 
 if __name__ == "__main__":

@@ -106,6 +106,7 @@
 "app.section.collapse.label" = "Recolher seção"  # i18n-source-hash:40c6fc64
 "app.section.expand.label" = "Expandir seção"  # i18n-source-hash:f642051a
 "app.settingsFile.label" = "Arquivo de configurações"  # i18n-source-hash:a05c5b26
+"app.setup.bundleChanged" = "O pacote ativo mudou. Abra a configuração novamente."  # i18n-source-hash:b988b6ab
 "app.setup.finished.format" = "Configuração concluída: %{status}"  # i18n-source-hash:85bfd045
 "app.setup.finished.title" = "Configuração concluída"  # i18n-source-hash:31a66a22
 "app.setup.prompt.appNameFallback" = "Esta app"  # i18n-source-hash:c078223b
@@ -176,6 +177,8 @@
 "app.uiMode.basic" = "Básico"  # i18n-source-hash:aa2c96da
 "app.uiMode.basic.tooltip" = "Mostra as tarefas comuns, com as configurações recomendadas escolhidas para você."  # i18n-source-hash:3bb8871d
 "app.uiMode.label" = "Modo"  # i18n-source-hash:a7b93d21
+"app.update.downloadFailed.title" = "Falha ao baixar a atualização"  # i18n-source-hash:5dbe5b1c
+"app.update.retryCheck.title" = "Verificar novamente"  # i18n-source-hash:9141badf
 "app.version.dev" = "Dev"  # i18n-ignore
 "app.version.devTooltip" = "Uma versão de desenvolvimento a partir do código-fonte, baseada na versão %{version}. Ela sempre conta como desatualizada."  # i18n-source-hash:a97fc33b
 "app.version.outOfDateTooltip" = "Uma versão mais recente está disponível. Use File > Check for Updates... ou Executar configuração novamente."  # i18n-source-hash:b6d1a6fd

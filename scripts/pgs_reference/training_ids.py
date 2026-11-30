@@ -21,9 +21,10 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent / "ancestry_reference"))
+if not __package__:
+    sys.path.insert(0, str(HERE.parents[1]))
 
-import build as ancestry_build  # noqa: E402
+from scripts.ancestry_reference import build as ancestry_build  # noqa: E402
 
 
 def main() -> None:

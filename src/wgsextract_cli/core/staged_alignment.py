@@ -10,9 +10,11 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 import threading
+import unicodedata
 import uuid
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import Any
@@ -26,9 +28,17 @@ from wgsextract_cli.core.alignment.profiles import (
     OUTPUT_PROFILES,
     output_profile_options,
 )
-from wgsextract_cli.core.alignment.samtools_commands import indexed_output, parse_memory
+from wgsextract_cli.core.alignment.samtools_commands import (
+    check_samtools_merge_fds,
+    indexed_output,
+    parse_memory,
+    samtools_merge_budget,
+    samtools_sort_resources,
+)
+from wgsextract_cli.core.atomic_output import recover_atomic_output
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.execution_context import context_thread
+from wgsextract_cli.core.file_lock import exclusive_lock
 from wgsextract_cli.core.paths import expand_path
 from wgsextract_cli.core.process_registry import (
     managed_process,
@@ -162,6 +172,65 @@ def workspace_path(out_path: str) -> Path:
     return parent / f".{Path(out_path).name}.staged-{key}"
 
 
+def _private_directory(path: Path) -> None:
+    if path.is_symlink():
+        raise WGSExtractError(f"Staged workspace must not be a symbolic link: {path}")
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if sys.platform != "win32":
+        info = path.stat()
+        if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) & 0o077:
+            raise WGSExtractError(
+                "Staged workspace must be owned by this user with mode 0700"
+            )
+
+
+@contextmanager
+def staged_output_directory(output: Path) -> Iterator[Path]:
+    """Keep disposable output on the destination volume, separate from checkpoints."""
+    name = unicodedata.normalize("NFC", output.name.casefold())
+    key = hashlib.sha256(os.fsencode(name)).hexdigest()[:32]
+    directory = output.parent / f".wgse_staged_output-{key}"
+    with exclusive_lock(directory, timeout=0):
+        _private_directory(directory)
+        for attempt in directory.glob("attempt-*"):
+            if attempt.is_dir() and not attempt.is_symlink():
+                try:
+                    original = json.loads(
+                        (attempt / "destination").read_text(encoding="ascii")
+                    )
+                except FileNotFoundError:
+                    continue
+                if (
+                    not isinstance(original, str)
+                    or not original
+                    or Path(original).name != original
+                    or unicodedata.normalize("NFC", original.casefold()) != name
+                ):
+                    raise WGSExtractError(
+                        f"Invalid staged output destination in {attempt}"
+                    )
+                recover_atomic_output(output.with_name(original), attempt)
+        # A killed parent may have left an encoder writing its old attempt.
+        # Never reuse the old filename, even after reclaiming its disk space.
+        shutil.rmtree(directory)
+        _private_directory(directory)
+        try:
+            with tempfile.TemporaryDirectory(dir=directory, prefix="attempt-") as work:
+                attempt = Path(work)
+                _save(attempt / "destination", output.name)
+                yield attempt
+        finally:
+            directory.rmdir()
+
+
+def _worker_lock(workspace: Path) -> Path:
+    return workspace.with_name(workspace.name + "-worker")
+
+
+def _worker_ticket_path(workspace: Path) -> Path:
+    return workspace / "worker-ticket"
+
+
 def _contract(
     commands: Sequence[Sequence[object]], memory: str, chunks: int
 ) -> dict[str, Any]:
@@ -248,18 +317,11 @@ def run_staged_alignment(
     output_profile: str = "default",
     dense_sa: Path | None = None,
     discarded_fastq: Path | None = None,
+    before_write: Callable[[], None] | None = None,
 ) -> Path:
     """Keep validated stages on failure. Use Path operands for command input files."""
     workspace = workspace_path(out_path)
-    if workspace.is_symlink():
-        raise WGSExtractError("Staged workspace must not be a symbolic link")
-    workspace.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if sys.platform != "win32":
-        info = workspace.stat()
-        if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) & 0o077:
-            raise WGSExtractError(
-                "Staged workspace must be owned by this user with mode 0700"
-            )
+    _private_directory(workspace)
     amount, unit = parse_memory(memory)
     size = int(amount * (GIB if unit == "G" else 1024**2))
     chunks = chunk_records or max(
@@ -291,6 +353,11 @@ def run_staged_alignment(
         raise WGSExtractError(
             "Staged alignment requires installed samtools and samblaster"
         )
+    with exclusive_lock(_worker_lock(workspace), timeout=0):
+        ticket = uuid.uuid4().hex
+        _worker_ticket_path(workspace).write_text(
+            ticket, encoding="ascii", newline="\n"
+        )
     worker = [
         sys.executable,
         "-m",
@@ -299,6 +366,8 @@ def run_staged_alignment(
         threads,
         "--compression-threads",
         compression_threads,
+        "--worker-ticket",
+        ticket,
     ]
     try:
         with _disk_guard(
@@ -318,6 +387,13 @@ def run_staged_alignment(
             if complete and previous is None:
                 raise WGSExtractError("Staged checkpoint has no alignment contract")
             discarded = previous["discarded_reads"] if previous else 0
+            if complete:
+                assert manifest is not None
+                check_samtools_merge_fds(min(len(manifest["parts"]), 2))
+            else:
+                samtools_sort_resources(threads, memory, input_bytes=None)
+            if before_write is not None:
+                before_write()
             if not complete:
                 if previous:
                     if _identity(raw) != previous["output"]:
@@ -440,6 +516,9 @@ def run_staged_alignment(
 
 def _mark(options: argparse.Namespace) -> None:
     samtools = _tool_command_parts(options.samtools)
+    threads, memory = samtools_sort_resources(
+        options.threads, options.memory, input_bytes=None
+    )
     workspace: Path = options.workspace
     parts_dir = workspace / "parts"
     if parts_dir.is_symlink():
@@ -502,9 +581,9 @@ def _mark(options: argparse.Namespace) -> None:
                             *samtools,
                             "sort",
                             "-@",
-                            options.threads,
+                            threads,
                             "-m",
-                            options.memory,
+                            memory,
                             "-l",
                             "3",
                             "--no-PG",
@@ -554,6 +633,9 @@ def _merge(options: argparse.Namespace) -> None:
         if stale.name not in referenced:
             stale.unlink()
     fan_in = _FAN_IN
+    if (budget := samtools_merge_budget()) is not None:
+        check_samtools_merge_fds(min(len(parts), 2))
+        fan_in = min(fan_in, budget)
     while len(parts) > fan_in:
         replacement = []
         for start in range(0, len(parts), fan_in):
@@ -673,6 +755,7 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("action", choices=("mark", "merge"))
     parser.add_argument("--workspace", type=Path, required=True)
+    parser.add_argument("--worker-ticket")
     parser.add_argument("--samtools", required=True)
     parser.add_argument("--memory", default="2G")
     parser.add_argument("--threads", default="1")
@@ -688,7 +771,14 @@ def main() -> None:
     from wgsextract_cli.cli.bootstrap import signal_handlers
 
     action = _mark if options.action == "mark" else _merge
-    with signal_handlers():
+    with signal_handlers(), exclusive_lock(_worker_lock(options.workspace), timeout=0):
+        if options.worker_ticket and (
+            not (ticket := _worker_ticket_path(options.workspace)).is_file()
+            or ticket.read_text(encoding="ascii") != options.worker_ticket
+        ):
+            raise WGSExtractError(
+                "Staged checkpoint ownership changed; the worker cannot resume."
+            )
         try:
             stop.wait_for_io(lambda: action(options), unblock=proc_registry.cancel)
         except KeyboardInterrupt:

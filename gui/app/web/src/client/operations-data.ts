@@ -26,6 +26,7 @@ const keyGenerations = new Map<string, number>();
 
 export function clearDataSourceCache() {
     dataSourceGeneration += 1;
+    keyGenerations.clear();
     state.dataSourcePayloads.clear();
     state.dataSourceErrors.clear();
     state.loadingDataSources.clear();
@@ -79,24 +80,59 @@ export function ensureDataSource(key: string, source: ManifestLocation, context:
         }
     });
 }
+const pendingPrechecks = new Map<string, AbortController>();
+let visiblePrechecks: Set<string> | undefined;
+
+export function beginActionPrecheckRender() {
+    visiblePrechecks = new Set();
+}
+
+export function endActionPrecheckRender() {
+    const visible = visiblePrechecks;
+    visiblePrechecks = undefined;
+    if (visible) dropActionPrechecks((key) => !visible.has(key));
+}
+
+export function clearActionPrecheckCache() {
+    dropActionPrechecks(() => true);
+}
+
+function dropActionPrechecks(drop: (key: string) => boolean) {
+    for (const [key, request] of pendingPrechecks) {
+        if (!drop(key)) continue;
+        request.abort();
+        pendingPrechecks.delete(key);
+        state.loadingActionPrechecks.delete(key);
+    }
+    for (const cache of [state.actionPrechecks, state.actionPrecheckErrors]) {
+        for (const key of cache.keys()) {
+            if (drop(key)) cache.delete(key);
+        }
+    }
+}
+
 export function ensureActionPrecheck(key: string, reference: ActionReference, context: CommandContext) {
+    if (key) visiblePrechecks?.add(key);
     if (!key || state.actionPrechecks.has(key) || state.actionPrecheckErrors.has(key) || state.loadingActionPrechecks.has(key)) {
         return state.actionPrechecks.get(key) ?? null;
     }
-    state.actionPrecheckErrors.delete(key);
+    const request = new AbortController();
+    pendingPrechecks.set(key, request);
     state.loadingActionPrechecks.add(key);
     api<PrecheckResult>("/api/precheck", {
         method: "POST",
         body: { target: { kind: "action", ...reference }, context, labels: precheckLabels() },
+        signal: request.signal,
     })
         .then((result) => {
-        state.actionPrechecks.set(key, result);
-        state.actionPrecheckErrors.delete(key);
+        if (!request.signal.aborted) state.actionPrechecks.set(key, result);
     })
         .catch((error) => {
-        state.actionPrecheckErrors.set(key, errorMessage(error));
+        if (!request.signal.aborted) state.actionPrecheckErrors.set(key, errorMessage(error));
     })
         .finally(() => {
+        if (request.signal.aborted) return;
+        pendingPrechecks.delete(key);
         state.loadingActionPrechecks.delete(key);
         scheduleRender();
     });
@@ -160,9 +196,9 @@ function fileStateKey(context: CommandContext) {
         bundleRootPath: context.bundleRootPath,
     });
 }
-export function actionPrecheckKey(action: ActionSpec, context: CommandContext) {
+export function actionPrecheckKey(action: ActionSpec, context: CommandContext, reference: ActionReference) {
     return JSON.stringify({
-        actionID: action.id,
+        reference,
         precheck: action.precheck,
         fieldValues: context.fieldValues,
         checkedOptions: checkedOptionsForContext(context.checkedOptions ?? {}),

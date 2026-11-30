@@ -34,6 +34,7 @@ export function renderUpdatePopover() {
     const percentLabel = percent == null ? "" : `${Math.round(percent)}%`;
     const update = state.update;
     const heading = updatePopoverHeading();
+    const summary = updateStatusSummary();
     const showVersionList = Boolean(update.availableVersion);
     const versionList = showVersionList
         ? `
@@ -46,7 +47,7 @@ export function renderUpdatePopover() {
       <section id="update-popover" class="update-popover" data-update-popover data-update-surface role="dialog" aria-label="${escapeAttribute(heading)}" tabindex="-1">
         <header>
           <strong>${escapeHTML(heading)}</strong>
-          <span>${escapeHTML(updateStatusSummary())}</span>
+          ${summary ? `<span>${escapeHTML(summary)}</span>` : ""}
         </header>${versionList}
         ${renderUpdateProgress(percentLabel)}
         ${update.message ? `<p class="update-message">${escapeHTML(update.message)}</p>` : ""}
@@ -74,6 +75,9 @@ function renderUpdateAction() {
         case "available":
             return `<button type="button" class="update-primary-action" data-update-download>Download</button>`;
         case "error":
+            if (state.update.failure === "check") {
+                return `<button type="button" class="update-primary-action" data-update-retry-check>${escapeHTML(state.labels.updateRetryCheckTitle ?? "Retry check")}</button>`;
+            }
             // If download already completed but install failed, offer retry install rather than re-download.
             if (state.update.bytesRid != null) {
                 return `<button type="button" class="update-primary-action" data-update-install>Retry install</button>`;
@@ -101,7 +105,7 @@ function updateButtonTitle() {
         case "installing":
             return "Installing update";
         case "error":
-            return state.update.bytesRid != null ? "Install failed" : "Update check failed";
+            return updateErrorTitle();
         default:
             return "Update available";
     }
@@ -112,9 +116,20 @@ function updatePopoverHeading() {
         case "checking":
             return "Checking for updates";
         case "error":
-            return state.update.bytesRid != null ? "Install failed" : "Update check failed";
+            return updateErrorTitle();
         default:
             return "Update available";
+    }
+}
+
+function updateErrorTitle() {
+    switch (state.update.failure) {
+        case "download":
+            return state.labels.updateDownloadFailedTitle ?? "Update download failed";
+        case "install":
+            return "Install failed";
+        default:
+            return "Update check failed";
     }
 }
 
@@ -129,7 +144,8 @@ function updateStatusSummary() {
         case "installing":
             return "Installer starting";
         case "error":
-            return state.update.bytesRid != null ? "Installer did not complete" : "Could not reach the update server";
+            return state.update.failure === "download" ? ""
+                : state.update.failure === "install" ? "Installer did not complete" : "Could not reach the update server";
         default:
             return `${state.update.currentVersion || state.applicationVersion || "Current"} -> ${state.update.availableVersion || "new version"}`;
     }

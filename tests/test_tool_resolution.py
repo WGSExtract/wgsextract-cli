@@ -1,6 +1,7 @@
 """Where tools come from: PATH (the Pixi environment) first, then the tool's
 own Pixi environment, the same on Windows as on macOS and Linux."""
 
+import json
 import os
 import sys
 import tempfile
@@ -33,6 +34,104 @@ def _outside_a_pixi_environment(monkeypatch):
 
 
 PIXI_EXE = r"C:\Users\test\.pixi\bin\pixi.exe"
+
+
+@pytest.mark.parametrize("tool", ["java17", "granite"])
+def test_1713_scoped_config_resolves_its_own_executable(tmp_path, tool):
+    configs = []
+    for name in ("outer", "inner"):
+        executable = tmp_path / f"{name}-{tool}.exe"
+        executable.touch()
+        path = tmp_path / f"{name}.toml"
+        path.write_text(f"{tool}_executable = {json.dumps(str(executable))}\n")
+        configs.append((path, str(executable)))
+
+    (outer, outer_tool), (inner, inner_tool) = configs
+    with config.scoped_config(outer):
+        assert dependencies.get_tool_path(tool) == outer_tool
+        with config.scoped_config(inner):
+            assert dependencies.get_tool_path(tool) == inner_tool
+        assert dependencies.get_tool_path(tool) == outer_tool
+
+
+@pytest.mark.parametrize(
+    "jar_setting", ["discvrseq_jar", "jar_directory", "reference_library"]
+)
+def test_1713_scoped_config_resolves_its_own_discvrseq(
+    tmp_path, monkeypatch, jar_setting
+):
+    monkeypatch.setenv("PATH", str(tmp_path))
+    configs = []
+    for name in ("outer", "inner"):
+        library = tmp_path / name
+        jars = library / "jartools"
+        jars.mkdir(parents=True)
+        jar = jars / "DISCVRseq.jar"
+        jar.touch()
+        java = library / "java.exe"
+        java.touch()
+        setting_value = {
+            "discvrseq_jar": jar,
+            "jar_directory": jars,
+            "reference_library": library,
+        }[jar_setting]
+        path = library / "config.toml"
+        path.write_text(
+            f"{jar_setting} = {json.dumps(str(setting_value))}\n"
+            f"java17_executable = {json.dumps(str(java))}\n"
+        )
+        configs.append((path, str(java), str(jar)))
+
+    (outer, outer_java, outer_jar), (inner, inner_java, inner_jar) = configs
+    with config.scoped_config(outer):
+        outer_command = dependencies.get_tool_path("discvrseq")
+        assert (
+            outer_command and outer_java in outer_command and outer_jar in outer_command
+        )
+        with config.scoped_config(inner):
+            command = dependencies.get_tool_path("discvrseq")
+            assert command and inner_java in command and inner_jar in command
+        assert dependencies.get_tool_path("discvrseq") == outer_command
+
+
+def test_1713_scoped_config_resolves_its_own_managed_tool(tmp_path, monkeypatch):
+    from wgsextract_cli.core import managed_binaries
+
+    monkeypatch.setattr(managed_binaries, "host_platform", lambda: "linux-64")
+    monkeypatch.setenv("PATH", str(tmp_path))
+    for name in ("first", "second"):
+        jars = tmp_path / name
+        executable = jars / "dorado" / "release" / "bin" / "dorado"
+        executable.parent.mkdir(parents=True)
+        executable.touch()
+        path = tmp_path / f"{name}.toml"
+        path.write_text(f"jar_directory = {json.dumps(str(jars))}\n")
+        with config.scoped_config(path):
+            assert dependencies.get_tool_path("dorado") == str(executable)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell script tool")
+def test_1713_java17_fallback_does_not_reuse_the_generic_java_path(
+    tmp_path, monkeypatch
+):
+    java = {}
+    for version in (11, 17):
+        executable = tmp_path / str(version) / "java"
+        executable.parent.mkdir()
+        executable.write_text(
+            f"#!/bin/sh\nprintf 'openjdk version \"{version}.0\"\\n'\n"
+        )
+        executable.chmod(0o755)
+        java[version] = executable
+
+    pixi = tmp_path / "pixi"
+    pixi.write_text("#!/bin/sh\nexit 1\n")
+    pixi.chmod(0o755)
+    monkeypatch.setenv("PIXI_EXE", str(pixi))
+    monkeypatch.setenv("PATH", str(java[11].parent))
+    assert dependencies.get_tool_path("java") == str(java[11])
+    monkeypatch.setenv("PATH", str(java[17].parent))
+    assert dependencies.get_tool_path("java17") == str(java[17])
 
 
 @pytest.mark.parametrize("windows", [True, False])
