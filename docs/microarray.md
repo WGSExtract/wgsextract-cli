@@ -17,6 +17,7 @@ export PLINK and EIGENSTRAT instead.
 ```bash
 wgsextract microarray --input sample.cram --formats 23andme_v5
 wgsextract info chip --input raw-data.zip
+wgsextract info chip --input raw-data.zip --detailed
 wgsextract info chip --list
 ```
 
@@ -26,10 +27,18 @@ revisions. Identical markers give confidence 1; otherwise confidence is the
 marker-ID Jaccard similarity to the closest
 [catalogued revision](../src/wgsextract_cli/assets/microarray/revisions/README.md),
 halved for tied revisions. It names the matching `--formats` template, or
-the closest one and added/dropped markers. `--list` lists the catalogue and
-saves it as `known_chips.html` in the output folder (config `output_directory`,
-else the folder holding `config.toml`; `--no-html` saves nothing); `--json` puts detection or catalogue in
-manifest `details`.
+the closest one and added/dropped markers. `--detailed` computes formatting and
+coordinate-order integrity counters, per-chromosome call/no-call/zygosity/ploidy
+stats, fully-reference / half-variant / fully-variant rates against packaged
+offline GRCh37 and GRCh38 reference-base tables (falling back to a matching
+indexed local FASTA via `--ref` or the reference library for uncatalogued sites
+or other builds), and an allele distribution table (percentages at or above 1%,
+exact probe counts below 1%); it saves `<stem>_raw_info.html` alongside the
+result card (`--no-html` skips writing the standalone HTML file). `--list` lists
+the catalogue and saves it as `known_chips.html` in the output folder (config
+`output_directory`, else the folder holding `config.toml`; `--no-html` saves
+nothing); `--json` puts detection, detailed summary, or catalogue in manifest
+`details`.
 
 ## Coordinates and targets
 

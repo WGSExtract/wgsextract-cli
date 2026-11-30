@@ -977,6 +977,8 @@
 "actions.cli.vcf-to-fasta.tooltip" = "Ihr Konsensgenom bauen: die Referenz-FASTA mit Ihren Varianten."  # i18n-source-hash:f31ad42f
 "actions.cli.info-chip.title" = "Chip bestimmen"  # i18n-source-hash:cc1f0a99
 "actions.cli.info-chip.tooltip" = "Anbieter, Chip und Revision einer Rohdatendatei bestimmen, mit Konfidenzwert und passendem Format."  # i18n-source-hash:2fe11dff
+"actions.cli.info-chip-detailed.title" = "Detaillierte Infos"  # i18n-source-hash:f59644e8
+"actions.cli.info-chip-detailed.tooltip" = "Eine Mikroarray-Rohdatendatei im Detail analysieren: Integritätsprüfungen, Sonden pro Chromosom, No-Calls, Zygotie, Referenz-/Halbvarianten-/Variantenanteile, Ploidie und Allelverteilung. Zeigt eine Ergebniskarte und speichert einen HTML-Bericht."  # i18n-source-hash:b2a44bb6
 "actions.cli.info-chip-list.title" = "Bekannte Chips auflisten"  # i18n-source-hash:3baba3ab
 "actions.cli.info-chip-list.tooltip" = "Die katalogisierten Chip-Revisionen und ihre Formate auflisten."  # i18n-source-hash:4e463cd9
 "actions.cli.ref-clinvar.title" = "ClinVar herunterladen"  # i18n-source-hash:1451f064

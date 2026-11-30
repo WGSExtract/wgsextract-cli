@@ -38,6 +38,22 @@
           }
         },
         {
+          "id": "info-chip-detailed",
+          "resultCard": true,
+          "title": "actions.cli.info-chip-detailed.title",
+          "tooltip": "actions.cli.info-chip-detailed.tooltip",
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "info",
+              "chip",
+              "--input",
+              "{{chip_file}}",
+              "--detailed"
+            ]
+          }
+        },
+        {
           "id": "info-chip-list",
           "resultCard": true,
           "title": "actions.cli.info-chip-list.title",

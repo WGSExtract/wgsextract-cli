@@ -973,6 +973,8 @@
 "actions.cli.vcf-to-fasta.tooltip" = "Build your consensus genome: the reference FASTA with your variants applied."
 "actions.cli.info-chip.title" = "Identify Chip"
 "actions.cli.info-chip.tooltip" = "Tell the vendor, chip and revision of a raw-data file, with a confidence score and the matching format."
+"actions.cli.info-chip-detailed.title" = "Detailed Info"
+"actions.cli.info-chip-detailed.tooltip" = "Analyze a microarray raw-data file in detail: integrity checks, per-chromosome probes, no-calls, zygosity, reference/half-variant/variant rates, ploidy, and allele breakdown. Displays a result card and saves an HTML report."
 "actions.cli.info-chip-list.title" = "List Known Chips"
 "actions.cli.info-chip-list.tooltip" = "List the catalogued chip revisions and their formats."
 "actions.cli.ref-clinvar.title" = "Download ClinVar"

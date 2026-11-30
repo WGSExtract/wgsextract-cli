@@ -54,7 +54,7 @@ NEEDS = {
     "info calculate-coverage": _n(MINUTES, *_SAM, optional="bcftools"),
     "info coverage-sample": _n(MINUTES, *_SAM, optional="bcftools"),
     "info gene": _n(SECONDS, *_SAM, optional="bcftools tabix", scale=" for a gene"),
-    "info chip": _n(SECONDS, scale=" for a raw-data file"),
+    "info chip": _n(SECONDS, optional="samtools", scale=" for a raw-data file"),
 }
 
 

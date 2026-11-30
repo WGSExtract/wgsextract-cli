@@ -100,8 +100,10 @@ def chip(
     cancel: CancelToken | None = None,
     check: bool = True,
 ) -> CommandResult:
-    """Identify a raw-data file's chip; ``details`` holds the candidates and
-    ``metrics`` the best ``revision``, ``match`` and ``confidence``."""
+    """Identify a raw-data file's chip or (with ``detailed=True``) compute its
+    full per-chromosome, reference-comparison, ploidy, and allele summary.
+    ``details`` holds the candidates (and summary tables in detailed mode) and
+    ``metrics`` the headline counts and rates."""
     from wgsextract_cli.commands.info.chip import run_chip
 
     return execute(params, run_chip, progress=progress, cancel=cancel, check=check)

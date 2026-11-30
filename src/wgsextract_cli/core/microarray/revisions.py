@@ -55,6 +55,12 @@ _BUILD_CUES = (
     ("NCBI36", re.compile(r"\bbuild\s*36\b|\bNCBI\s*36\b|\bhg18\b", re.I)),
     ("GRCh37", re.compile(r"\bbuild\s*37\b|\bGRCh\s*37\b|\bhg19\b", re.I)),
     ("GRCh38", re.compile(r"\bbuild\s*38\b|\bGRCh\s*38\b|\bhg38\b", re.I)),
+    (
+        "CHM13",
+        re.compile(
+            r"\bT2T[-\s]*CHM13(?:v[\d.]+)?\b|\bCHM13(?:v[\d.]+)?\b|\bhs1\b", re.I
+        ),
+    ),
 )
 _CHIP_CUES = (
     re.compile(r"array version:?\s*([A-Za-z0-9._-]+)", re.I),
