@@ -14,6 +14,7 @@ from typing import Any
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from scripts.ci_github import gh_json  # noqa: E402
 from scripts.ci_select_tests import select_tests  # noqa: E402
 from scripts.ci_test_dependencies import ROOT  # noqa: E402
 
@@ -22,10 +23,6 @@ FAILED_TEST = re.compile(r"\b(?:FAILED|ERROR)\s+(tests/[^\s:]+\.py)(?=::|\s|$)")
 
 def failed_test_files(log: str) -> set[str]:
     return {match.group(1) for match in FAILED_TEST.finditer(log)}
-
-
-def gh_json(*args: str) -> Any:
-    return json.loads(subprocess.check_output(["gh", *args], text=True))
 
 
 def replay(

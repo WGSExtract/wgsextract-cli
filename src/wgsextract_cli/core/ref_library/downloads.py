@@ -17,10 +17,11 @@ from http.client import HTTPException, IncompleteRead
 from pathlib import Path
 from typing import Protocol
 from urllib.error import HTTPError, URLError
-from urllib.parse import unquote, urlparse
-from urllib.request import Request, urlopen
+from urllib.parse import quote, unquote, urlparse
+from urllib.request import Request
 
 from wgsextract_cli.core.cancellable_http import cancellable_http
+from wgsextract_cli.core.cancellable_http import open_http as urlopen
 from wgsextract_cli.core.dev_download_cache import (
     restore_cached_download,
     store_download_in_dev_cache,
@@ -29,6 +30,7 @@ from wgsextract_cli.core.download_progress import (
     DownloadCancelled,
     DownloadIncomplete,
     copy_response_to_file,
+    curl_download_args,
     curl_progress_args,
     redact_urls,
     require_http_url,
@@ -54,23 +56,40 @@ DOWNLOAD_TIMEOUT_SECONDS = 60
 DOWNLOAD_ATTEMPTS = 5
 # Failures that leave a usable .partial behind.
 _RESUMABLE = (DownloadIncomplete, IncompleteRead, TimeoutError, ConnectionError)
+_MAX_RELEASE_METADATA = 4 * 1024 * 1024
 
 
 def resolve_github_release_asset_sha256(url: str) -> str | None:
     """Return GitHub's sha256 digest for a release asset URL, if applicable."""
     parsed = urlparse(url)
-    if parsed.netloc.lower() != "github.com":
+    if (parsed.hostname or "").rstrip(".") != "github.com":
         return None
 
     parts = [unquote(part) for part in parsed.path.strip("/").split("/")]
-    if len(parts) == 6 and parts[2:4] == ["releases", "download"]:
-        owner, repo, tag, asset_name = parts[0], parts[1], parts[4], parts[5]
-        api_url = f"https://api.github.com/repos/{owner}/{repo}/releases/tags/{tag}"
-    elif len(parts) == 6 and parts[2:5] == ["releases", "latest", "download"]:
-        owner, repo, asset_name = parts[0], parts[1], parts[5]
-        api_url = f"https://api.github.com/repos/{owner}/{repo}/releases/latest"
-    else:
+    tagged = parts[2:4] == ["releases", "download"]
+    latest = parts[2:5] == ["releases", "latest", "download"]
+    if not tagged and not latest:
         return None
+    if len(parts) < 6 or (latest and len(parts) != 6):
+        raise ValueError("Invalid GitHub release asset URL path.")
+    owner, repo = parts[:2]
+    if (
+        not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9-]{0,38}", owner)
+        or not re.fullmatch(r"[a-zA-Z0-9_.-]{1,100}", repo)
+        or repo in {".", ".."}
+    ):
+        raise ValueError("Invalid owner or repository in GitHub release asset URL.")
+    tag = "/".join(parts[4:-1])
+    asset_name = parts[-1]
+    if tagged and (
+        any(part in {"", ".", ".."} for part in tag.split("/"))
+        or re.search(r"[\\%?#\s\x00-\x1f\x7f]", tag)
+    ):
+        raise ValueError("Invalid tag in GitHub release asset URL.")
+    if not asset_name or re.search(r"[/\\\x00-\x1f\x7f]", asset_name):
+        raise ValueError("Invalid filename in GitHub release asset URL.")
+    suffix = f"tags/{quote(tag, safe='')}" if tagged else "latest"
+    api_url = f"https://api.github.com/repos/{owner}/{repo}/releases/{suffix}"
 
     headers = {
         "Accept": "application/vnd.github+json",
@@ -83,11 +102,16 @@ def resolve_github_release_asset_sha256(url: str) -> str | None:
 
     require_network("GitHub release checksum lookup", large=False)
     req = Request(api_url, headers=headers)
-    with urlopen(req, timeout=30) as response:
-        release = json.loads(response.read().decode("utf-8"))
+    with urlopen(req, timeout=30, allow_cross_origin=False) as response:
+        payload = response.read(_MAX_RELEASE_METADATA + 1)
+    if len(payload) > _MAX_RELEASE_METADATA:
+        raise ValueError("GitHub release metadata exceeded the response size limit.")
+    release = json.loads(payload)
+    if not isinstance(release, dict) or not isinstance(release.get("assets"), list):
+        raise ValueError("Unexpected GitHub release metadata; expected an assets list.")
 
-    for asset in release.get("assets", []):
-        if asset.get("name") != asset_name:
+    for asset in release["assets"]:
+        if not isinstance(asset, dict) or asset.get("name") != asset_name:
             continue
         digest = str(asset.get("digest", ""))
         match = re.fullmatch(r"(?i)sha256:([a-f0-9]{64})", digest)
@@ -285,17 +309,12 @@ def _download_file(
             expected_sha256 = expected_sha256.lower()
         elif resolve_release_digest:
             expected_sha256 = resolve_github_release_asset_sha256(url)
-    except OSError as e:
-        logging.warning(
-            "Could not resolve GitHub release asset checksum for %s: %s. "
-            "Continuing without GitHub asset SHA-256 verification.",
-            redact_urls(url),
-            redact_urls(str(e), sources=(url,)),
-        )
-        expected_sha256 = None
-    except ValueError as e:
+    except (OSError, HTTPException, ValueError) as e:
+        if isinstance(e, HTTPError):
+            e.close()
         logging.error(
-            "Could not resolve GitHub release asset checksum for %s: %s",
+            "Could not resolve GitHub release asset checksum for %s: %s. "
+            "Retry the lookup or supply an independently verified SHA-256.",
             redact_urls(url),
             redact_urls(str(e), sources=(url,)),
         )
@@ -401,8 +420,8 @@ def _download_file(
             # file at dest. -L follows redirects, --fail keeps HTTP error pages
             # out of the file. -D writes the reply's headers as they arrive,
             # so even an interrupted download records its version.
-            cmd = ["curl", "-L", "--fail", *curl_args]
-            cmd.extend(["-D", f"{partial_dest}.source", "-o", partial_dest, url])
+            cmd = [*curl_download_args(), *curl_args]
+            cmd.extend(["-D", f"{partial_dest}.source", "-o", partial_dest, "--", url])
             try:
                 run_command(cmd, capture_output=False, redact_output_urls=True)
             finally:

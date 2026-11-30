@@ -42,6 +42,7 @@ class RangeServer:
     get_errors[path]: sequence of error statuses to return before serving GETs.
     etags: send each file's ETag (a hash of its content), as S3 does.
     dates: send a Last-Modified date that changes with the content.
+    redirects[path]: send a 302 to this URL instead of serving a body.
     weak_etags: send ETags marked weak (W/"...").
     fixed_date: send it as every reply's Date and, with dates, as the
     Last-Modified of any content: a file rewritten within the second.
@@ -66,6 +67,7 @@ class RangeServer:
         self.head_status: int | None = None
         self.bare_416 = False  # leave Content-Range out of 416s, as Ensembl does
         self.statuses: dict[str, int] = {}
+        self.redirects: dict[str, str] = {}
         self.get_errors: dict[str, list[int]] = {}
         self.etags = False
         self.dates = False
@@ -109,6 +111,12 @@ class RangeServer:
 
             def _body(self, path: str) -> bytes | None:
                 server.paths.append(path)
+                if path in server.redirects:
+                    self.send_response(302)
+                    self.send_header("Location", server.redirects[path])
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return None
                 if path in server.statuses:
                     self.send_error(server.statuses[path])
                     return None
@@ -151,7 +159,9 @@ class RangeServer:
                     return
                 server.requests.append(("HEAD", None))
                 data = self._body(path)
-                if data is None and path in server.statuses:
+                if data is None and (
+                    path in server.statuses or path in server.redirects
+                ):
                     return
                 if server.head_status or data is None:
                     self.send_error(server.head_status or 404)
@@ -175,7 +185,9 @@ class RangeServer:
                     self.send_error(errors.pop(0))
                     return
                 data = self._body(path)
-                if data is None and path in server.statuses:
+                if data is None and (
+                    path in server.statuses or path in server.redirects
+                ):
                     return
                 if server.get_status or data is None:
                     self.send_error(server.get_status or 404)

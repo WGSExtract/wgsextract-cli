@@ -13,7 +13,12 @@ from pathlib import Path
 
 from wgsextract_cli.core.alignment.metadata import get_bam_header as get_bam_header
 from wgsextract_cli.core.messages import LOG_MESSAGES
-from wgsextract_cli.core.paths import PathInput, append_suffix, expand_path
+from wgsextract_cli.core.paths import (
+    PathInput,
+    append_suffix,
+    expand_path,
+    file_generation,
+)
 from wgsextract_cli.core.ref_library.resolver import (
     ReferenceLibrary,
     header_contig_lengths,
@@ -189,7 +194,7 @@ def ensure_vcf_indexed(vcf_path: PathInput) -> None:
             )
             if need_csi:
                 run_command([tabix, "-f", "-C", "-p", "vcf", staged_vcf])
-            if _vcf_index_generation(vcf) != generation:
+            if file_generation(vcf) != generation:
                 raise WGSExtractError(f"VCF changed while indexing {vcf}; retry.")
             published: dict[Path, os.stat_result] = {}
             if need_csi and all(index.suffix != ".csi" for index in destinations):
@@ -220,11 +225,6 @@ def ensure_vcf_indexed(vcf_path: PathInput) -> None:
         ) from exc
 
 
-def _vcf_index_generation(path: Path) -> tuple[int, int, int, int, int]:
-    info = path.stat()
-    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
-
-
 def _stage_vcf_for_indexing(
     source: Path, staged: Path
 ) -> tuple[int, int, int, int, int]:
@@ -236,10 +236,10 @@ def _stage_vcf_for_indexing(
         try:
             os.link(source, staged)
         except OSError:
-            generation = _vcf_index_generation(source)
+            generation = file_generation(source)
             shutil.copyfile(source, staged)
             return generation
-    return _vcf_index_generation(staged)
+    return file_generation(staged)
 
 
 def _publish_vcf_index(source: Path, destination: Path, vcf: Path) -> os.stat_result:
@@ -264,7 +264,7 @@ def _check_published_indexes(
     published: Mapping[Path, os.stat_result],
 ) -> None:
     with contextlib.suppress(FileNotFoundError):
-        if _vcf_index_generation(vcf) == generation:
+        if file_generation(vcf) == generation:
             return
     # A replacement can retain an older mtime, so the next run must not
     # treat any index we just published as current.

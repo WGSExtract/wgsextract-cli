@@ -136,6 +136,7 @@ from wgsextract_cli.core.steps import resume_policy as resume_policy
 from wgsextract_cli.core.temp_directory import (
     configured_temp_directory as configured_temp_directory,
 )
+from wgsextract_cli.core.temp_directory import warn_workload_storage
 from wgsextract_cli.core.utils import UsageError as UsageError
 from wgsextract_cli.core.utils import WGSExtractError as WGSExtractError
 from wgsextract_cli.core.utils import get_resource_defaults as get_resource_defaults
@@ -339,6 +340,7 @@ def run(params: RealignParams) -> None:
         Path.cwd() if is_url(job.input) else absolute_path(job.input).parent
     )
     Path(outdir).mkdir(parents=True, exist_ok=True)
+    warn_workload_storage(outdir, target if target and Path(target).is_file() else None)
     # The alignment writes here too, not beside a URL's path.
     job.outdir = outdir
 

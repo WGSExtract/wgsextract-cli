@@ -13,10 +13,12 @@ from pathlib import Path
 from scripts.ci_test_dependencies import (
     GENERATED_DOCS,
     ROOT,
+    SITE_SOURCE_VALIDATORS,
     docs_test_targets,
     test_inputs,
 )
 
+SITE_SOURCE_TEST = "tests/test_ci_site_sources.py"
 CI_TESTS = (
     "tests/test_ci_changes.py",
     "tests/test_ci_landing.py",
@@ -28,6 +30,7 @@ CI_TESTS = (
     "tests/test_ci_main_dedupe_policy.py",
     "tests/test_workflow_readiness.py",
     "tests/test_workflow_paths.py",
+    SITE_SOURCE_TEST,
     "tests/test_python_size.py",
     "tests/test_test_smells.py",
     "tests/test_mypy_policy.py",
@@ -551,4 +554,11 @@ def ci_test_targets(paths: list[str], *, repository: Path = ROOT) -> list[str]:
     selected = select_tests(
         [path for path in paths if ci_path(path)], repository=repository
     )
-    return list(CI_TESTS) if selected == "all" else list(selected)
+    if isinstance(selected, str):
+        return list(CI_TESTS)
+    if (
+        SITE_SOURCE_VALIDATORS.intersection(paths)
+        and (repository / SITE_SOURCE_TEST).is_file()
+    ):
+        return sorted({*selected, SITE_SOURCE_TEST})
+    return selected

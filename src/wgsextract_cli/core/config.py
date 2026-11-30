@@ -454,8 +454,6 @@ def scoped_config(path: str | os.PathLike[str] | None = None) -> Iterator[None]:
     invalid file."""
     from wgsextract_cli.core.execution_context import bound
 
-    # Unlike reload_settings, this leaves the tool caches: they are shared
-    # with the calls running beside this one and don't depend on settings.
     with bound(config=ConfigState(path=_resolve(path))):
         _load()
         yield
@@ -553,14 +551,15 @@ def _update_table(
 
 
 def _apply_config_updates(config: dict[str, Any], updates: dict[str, Any]) -> None:
+    """Merge save_config's ``updates`` into the settings read from config.toml."""
     from wgsextract_cli.core.settings_schema import (
         DEV_PATH_SETTINGS,
         DEV_TABLE,
         MOVED_TO_DEV,
+        PATH_SETTINGS,
         SETTINGS,
     )
 
-    """Merge save_config's ``updates`` into the settings read from config.toml."""
     for legacy_key in LEGACY_SETTINGS:
         config.pop(legacy_key, None)
     for key, value in updates.items():
@@ -587,8 +586,13 @@ def _apply_config_updates(config: dict[str, Any], updates: dict[str, Any]) -> No
                 config.pop(alias, None)
         if value is None or value == "":
             config.pop(key, None)
-        else:
+        elif key in PATH_SETTINGS:
             config[key] = _normalize_path_setting(value)
+        elif isinstance(value, Path):
+            # A caller can disambiguate a name-or-path setting with a Path.
+            config[key] = str(value.expanduser())
+        else:
+            config[key] = value
 
 
 @workspace_use()

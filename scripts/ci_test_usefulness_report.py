@@ -4,14 +4,12 @@ from __future__ import annotations
 
 import argparse
 import json
-from collections.abc import Callable
 from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from scripts.ci_efficiency_report import ReportGitHub
-from scripts.ci_github import GitHub
-from scripts.ci_merge_group_passes import gh_api
+from scripts.ci_github import ArtifactApi, GitHub, gh_api_bytes
 from scripts.ci_test_budget import TOTAL, Cost, load_baseline, totals
 from scripts.ci_test_usefulness import (
     MARKER,
@@ -109,7 +107,7 @@ def measure(
     run_id: int,
     output: Path,
     *,
-    download: Callable[[str], bytes] = gh_api,
+    download: ArtifactApi = gh_api_bytes,
 ) -> str:
     midnight = now.astimezone(timezone.utc).replace(
         hour=0, minute=0, second=0, microsecond=0

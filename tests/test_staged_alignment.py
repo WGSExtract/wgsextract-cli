@@ -225,6 +225,16 @@ def test_issue872_staged_merge_honours_lossless_output_profile(
     reads = _short_reads(tmp_path)
     ordinary, _ = _align(reads, reads.ref, tmp_path / "ordinary")
     output = str(tmp_path / "staged.cram")
+    sibling = tmp_path / "staged.bam"
+    sibling_index = sibling.with_suffix(".bai")
+    sibling.write_bytes(b"other alignment")
+    sibling_index.write_bytes(b"other index")
+    old_index = Path(output).with_suffix(".crai")
+    old_index.write_bytes(b"stale alternate index")
+    destinations = [Path(output), Path(output + ".crai")]
+    for path in destinations:
+        path.write_bytes(b"previous version")
+        path.chmod(0o600)
     run_streamed_alignment(
         [
             "bwa",
@@ -257,6 +267,10 @@ def test_issue872_staged_merge_honours_lossless_output_profile(
         line.split("\t")[:11] for line in expected.splitlines()
     ]
     assert Path(output + ".crai").is_file()
+    assert sibling_index.read_bytes() == b"other index"
+    assert not old_index.exists()
+    if os.name == "posix":
+        assert [path.stat().st_mode & 0o777 for path in destinations] == [0o600, 0o600]
     assert not workspace_path(output).exists()
 
 
@@ -648,10 +662,13 @@ def test_issue872_owned_fastqs_retire_only_after_validated_alignment(tmp_path):
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX process-group cancellation")
-@needs_tools("samtools")
+@needs_tools("samtools", "samblaster")
 def test_issue872_cancelled_staged_worker_reaps_its_sort_child(tmp_path):
     samtools = get_tool_path("samtools")
     assert samtools is not None
+    output = str(tmp_path / "resumed.bam")
+    workspace = workspace_path(output)
+    workspace.mkdir(mode=0o700)
     worker = subprocess.Popen(
         [
             sys.executable,
@@ -659,7 +676,7 @@ def test_issue872_cancelled_staged_worker_reaps_its_sort_child(tmp_path):
             "wgsextract_cli.core.staged_alignment",
             "mark",
             "--workspace",
-            str(tmp_path),
+            str(workspace),
             "--samtools",
             samtools,
             "--memory",
@@ -690,6 +707,11 @@ def test_issue872_cancelled_staged_worker_reaps_its_sort_child(tmp_path):
                 break
             time.sleep(0.01)
         assert child_pid is not None
+        with pytest.raises(WGSExtractError, match="waiting for lock"):
+            run_staged_alignment(
+                [], output, output, memory="16M", fmt="BAM", ref="",
+                index_suffixes=(), expected_reads=1,
+            )  # fmt: skip
         os.killpg(worker.pid, signal.SIGTERM)
         worker.wait(timeout=10)
         assert not psutil.pid_exists(child_pid)

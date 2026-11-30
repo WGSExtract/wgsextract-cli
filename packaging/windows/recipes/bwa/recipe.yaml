@@ -1,13 +1,14 @@
 context:
-  version: "0.7.19"
+  upstream: ${{ load_from_file("../../upstream.yaml").bwa }}
+  version: ${{ upstream.version }}
 
 package:
   name: bwa
   version: ${{ version }}
 
 source:
-  - url: https://github.com/lh3/bwa/archive/refs/tags/v${{ version }}.tar.gz
-    sha256: cdff5db67652c5b805a3df08c4e813a822c65791913eccfb3cf7d528588f37bc
+  - url: ${{ upstream.url }}
+    sha256: ${{ upstream.sha256 }}
     patches:
       # 64-bit file offsets, no POSIX pipes/sockets/shared memory, and size_t logs.
       - patches/0001-windows-native-build.patch

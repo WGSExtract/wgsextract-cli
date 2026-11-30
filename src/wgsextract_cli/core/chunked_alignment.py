@@ -31,7 +31,7 @@ import os
 import re
 import shutil
 import struct
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -42,7 +42,10 @@ from wgsextract_cli.core.alignment._chunk_groups import (
     ChunkGroupOutput,
     chunk_group_output,
 )
-from wgsextract_cli.core.alignment.samtools_commands import alignment_index
+from wgsextract_cli.core.alignment.samtools_commands import (
+    alignment_index,
+    samtools_sort_options,
+)
 from wgsextract_cli.core.atomic_output import atomic_write
 from wgsextract_cli.core.ref_library.assets import header_sequences
 from wgsextract_cli.core.remote_input import copy_range, is_url
@@ -430,13 +433,17 @@ class ChunkedAlignment:
     def workdir(self) -> Path:
         return Path(self.output + ".chunks")
 
-    def run(self) -> None:
-        """Write the output (without its index), resuming the work of an
-        interrupted run with the same plan when ``resume`` allows it."""
+    def run(self, *, before_write: Callable[[], None] | None = None) -> None:
+        """Resume unfinished chunks, then publish the output without its index."""
         groups = output_groups(contigs(self.reference))
         state = self._state(groups)
+        missing_chunks = len(state["chunks"]) < len(self.chunks)
+        if not state.get("done") and missing_chunks:
+            samtools_sort_options(self.threads, self.memory, input_bytes=None)
+        if before_write is not None:
+            before_write()
         if not state.get("done"):
-            if len(state["chunks"]) < len(self.chunks):
+            if missing_chunks:
                 self._preflight()
                 index = self._index(state)
                 complete = next(iter(state["chunks"]), None)
@@ -456,8 +463,6 @@ class ChunkedAlignment:
                 Path(self.output + index).unlink(missing_ok=True)
             Path(self.output).with_suffix(".bai").unlink(missing_ok=True)
             os.replace(self._assembly(), self.output)
-
-    # --- state -----------------------------------------------------------
 
     def _engine(self) -> str:
         """The aligner's version, so that another build restarts the work."""
@@ -707,8 +712,6 @@ class ChunkedAlignment:
             ]
         return ["-O", "BAM"]
 
-    # --- steps -----------------------------------------------------------
-
     def _index(self, state: dict[str, Any]) -> str:
         """The aligner's index of the reference, built once for every chunk."""
         index = str(self.workdir / "reference.mmi")
@@ -787,12 +790,15 @@ class ChunkedAlignment:
                     "Merging output group %d of %d ...", group + 1, len(groups)
                 )
                 files = self.workdir / f"group-{group:03d}.files"
+                inputs = [self._group_file(group, n) for n in range(len(self.chunks))]
+                sort_opts = samtools_sort_options(
+                    self.threads,
+                    self.memory,
+                    input_bytes=sum(sizes[group] for sizes in state["chunks"].values()),
+                )
                 atomic_write(
                     files,
-                    "".join(
-                        f"{self._group_file(group, n)}\n"
-                        for n in range(len(self.chunks))
-                    ).encode("utf-8"),
+                    "".join(f"{path}\n" for path in inputs).encode("utf-8"),
                 )
                 # Not samtools merge: it moves each record's RG tag to its
                 # end. sort is stable, so records of the same position keep
@@ -805,10 +811,7 @@ class ChunkedAlignment:
                             "samtools",
                             "sort",
                             "--no-PG",
-                            "-@",
-                            self.threads,
-                            "-m",
-                            self.memory,
+                            *sort_opts,
                             "-T",
                             str(sort_prefix),
                             *self._output_options(),

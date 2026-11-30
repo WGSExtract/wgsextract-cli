@@ -1,6 +1,7 @@
 import { escapeAttribute, escapeHTML } from "../dom.js";
 import { formatLabel } from "../model.js";
 import { state } from "../state.js";
+import { renderStorageAdvisory } from "./storage-advisory.js";
 
 /** The users workspace's own rows, at the top of the section holding the settings file's editor. */
 export function renderWorkspaceLocationRows() {
@@ -61,6 +62,7 @@ function renderWorkspaceMoveStatus() {
     return `
         <div class="workspace-location-confirm">
           <p class="field-note">${escapeHTML(question)}</p>
+          ${renderStorageAdvisory(move.setting?.key, destination)}
           <span class="input-button-row">
             <button type="button" class="action-button primary" data-workspace-location-confirm>${escapeHTML(state.labels.workspaceLocationMoveTitle)}</button>
             ${move.setting ? `<button type="button" class="secondary-button" data-workspace-location-setting-only>${escapeHTML(state.labels.workspaceLocationSettingOnlyTitle)}</button>` : ""}

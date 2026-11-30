@@ -327,7 +327,9 @@ class _Fakes:
         for path in (r1, r2):
             Path(path).write_text("@r\nA\n+\nI\n")
 
-    def align(self, args):
+    def align(self, args, *, before_write=None):
+        if before_write is not None:
+            before_write()
         self.aligned.append((args.r1, args.r2))
         if self.align_error:
             raise self.align_error

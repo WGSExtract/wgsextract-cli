@@ -1,5 +1,6 @@
 context:
-  version: "2.3"
+  upstream: ${{ load_from_file("../../upstream.yaml").bwa_mem2 }}
+  version: ${{ upstream.version }}
 
 package:
   name: bwa-mem2
@@ -7,8 +8,8 @@ package:
 
 source:
   # GitHub's tag archive lacks the safestringlib submodule; this one has it.
-  url: https://github.com/bwa-mem2/bwa-mem2/releases/download/v${{ version }}/Source_code_including_submodules.tar.gz
-  sha256: 0c48a1ea800af499ae7264b4c8908c4ca35fbe5a7df2ad6106c79aa94bb49cbb
+  url: ${{ upstream.url }}
+  sha256: ${{ upstream.sha256 }}
   patches:
     # Windows' long is 32-bit: 64-bit file offsets (a human index is 6-10 GB),
     # popcounts and SIMD mask bits (else seeding never finishes). Also no POSIX

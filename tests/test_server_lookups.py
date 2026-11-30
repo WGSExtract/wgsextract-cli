@@ -20,9 +20,85 @@ import pytest
 from tests.server_helpers import Client, Mcp, _serve
 from tests.server_helpers import client as client
 from tests.server_helpers import work as work
+from wgsextract_cli.server import queries
+from wgsextract_cli.server.jobs import JobManager
+from wgsextract_cli.server.mcp_server import McpTools
 from wgsextract_cli.server.operations import (
     PathGuard,
 )
+
+
+def test_1711_large_lookup_document_and_nul_path_are_rejected(client, work):
+    manifest = work / "large.manifest.json"
+    with manifest.open("wb") as stream:
+        stream.truncate(16 * 1024 * 1024 + 1)
+    for path, expected in (
+        (str(manifest), (413, "too_large")),
+        (f"{manifest}\0", (400, "usage")),
+    ):
+        status, body = client.request(
+            "GET", "/manifest?" + urllib.parse.urlencode({"path": path})
+        )
+        assert (status, body["error"]["code"]) == expected
+
+
+@pytest.mark.parametrize("bound", ["rows", "time", "sql"])
+def test_1711_sparse_variant_search_stops_at_scan_budget(
+    client, work, monkeypatch, bound
+):
+    params = {"rsid": "rs999"}
+    if bound == "sql":
+        path = work / "variants.sqlite"
+        with contextlib.closing(sqlite3.connect(path)) as db, db:
+            db.execute("CREATE TABLE variants (rsid TEXT)")
+            db.executemany("INSERT INTO variants VALUES (?)", [("rs1",)] * 300)
+        monkeypatch.setattr(queries, "MAX_SQL_STEPS", 1000)
+    else:
+        path = work / "variants.tsv"
+        path.write_text("rsid\n" + "rs1\n" * 10)
+        if bound == "rows":
+            monkeypatch.setattr(queries, "MAX_SCAN_ROWS", 5)
+        else:
+            ticks = iter([100.0, 101.0, 111.0])
+            monkeypatch.setattr(queries, "monotonic", lambda: next(ticks))
+    status, body = client.request(
+        "GET", "/variants?" + urllib.parse.urlencode({"path": str(path), **params})
+    )
+    assert (status, body["error"]["code"]) == (400, "query_limit")
+
+
+def test_1711_unexpected_lookup_errors_do_not_expose_exception_text(
+    work,
+    client,
+    monkeypatch,
+):
+    path = work / "sample.manifest.json"
+    secret = "private operating system detail"
+    realpath = os.path.realpath
+
+    def failing_realpath(value, *args, **kwargs):
+        if os.fspath(value) == str(path):
+            raise RuntimeError(secret)
+        return realpath(value, *args, **kwargs)
+
+    monkeypatch.setattr(os.path, "realpath", failing_realpath)
+    status, body = client.request(
+        "GET", "/manifest?" + urllib.parse.urlencode({"path": str(path)})
+    )
+    assert (status, body["error"]["code"]) == (500, "internal")
+    assert secret not in body["error"]["message"]
+
+    manager = JobManager(work / "jobs", config_path=None)
+    try:
+        tools = McpTools(manager, PathGuard([work]), allow_jobs=False)
+        reply = tools.call("read_manifest", {"path": str(path)})
+        assert (
+            reply["isError"]
+            and reply["structuredContent"]["error"]["code"] == "internal"
+        )
+        assert secret not in json.dumps(reply)
+    finally:
+        manager.shutdown()
 
 
 def _pharmcat_run(sample: Path, folder: Path) -> None:

@@ -20,15 +20,14 @@ import { isolateWorkspaceEnvironment } from "./workspace-fixture.mjs";
 const app = path.resolve(import.meta.dirname, "..");
 const executablePath = process.platform === "linux" && existsSync("/usr/bin/chromium")
     ? "/usr/bin/chromium" : chromium.executablePath();
-// Match the Playwright launch default used by the viewer tests, independently of page waits.
 const browserStartupTimeout = 30_000;
-const operationTimeout = 6_000;
+const fixtureTimeout = 6_000;
 
 async function within(promise, description) {
     let timer;
     try {
         return await Promise.race([promise, new Promise((_, reject) => {
-            timer = setTimeout(() => reject(new Error(`${description} timed out after ${operationTimeout} ms`)), operationTimeout);
+            timer = setTimeout(() => reject(new Error(`${description} timed out after ${fixtureTimeout} ms`)), fixtureTimeout);
         })]);
     } finally {
         clearTimeout(timer);
@@ -105,7 +104,6 @@ async function browserFixture(t, { cost = "unconstrained", cli = false } = {}) {
     });
     const [page] = browserContext.pages();
     assert.ok(page, "Chromium started without an initial page");
-    page.setDefaultTimeout(operationTimeout);
     const origin = `http://127.0.0.1:${server.address().port}`;
     const setupCalls = [], external = [];
     await page.route((url) => url.origin !== origin, (route) => {
@@ -130,6 +128,7 @@ async function browserFixture(t, { cost = "unconstrained", cli = false } = {}) {
             } },
         };
     });
+    // Keep Playwright's page timeout: loading local modules can take longer than fixture cleanup under CPU contention.
     await page.goto(origin, { waitUntil: "domcontentloaded" });
     await page.locator("html[data-test-updater-ready]").waitFor({ state: "attached" });
     return {
@@ -386,7 +385,7 @@ test("#1591 the lifecycle walkthrough confirms manual setup on an unknown-cost c
     const { page, setupCalls } = await browserFixture(t, { cost: "unknown" });
     const prompt = page.getByRole("button", { name: "OK", exact: true });
 
-    await completeLifecycleSetup(page, prompt, operationTimeout);
+    await completeLifecycleSetup(page, prompt);
 
     assert.equal(setupCalls.length, 1);
     // The save lands before the final re-render; the banner must then go.

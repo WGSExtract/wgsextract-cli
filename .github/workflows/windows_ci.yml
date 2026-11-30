@@ -30,6 +30,10 @@ on:
         description: Repeat the server worker startup and cleanup regressions 20 times.
         type: boolean
         default: false
+      positioned-io:
+        description: Compile and test the Windows positioned I/O shim instead of running the Python suite.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -40,6 +44,27 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  positioned-io:
+    if: github.event_name == 'schedule' || inputs.positioned-io
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: msys2/setup-msys2@ec48f7c5447b3140e2b088413ae3a55687bccb6e # v2.33.0
+        with:
+          msystem: UCRT64
+          install: mingw-w64-ucrt-x86_64-gcc
+      - name: Test native pread and pwrite
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          mkdir -p out/positioned-io
+          gcc -Wall -Wextra -Werror -O2 -D_FILE_OFFSET_BITS=64 -Ipackaging/windows/compat/include \
+            packaging/windows/tests/positioned_io.c packaging/windows/compat/wgse_compat.c \
+            -lpsapi -o out/positioned-io/test.exe
+          ./out/positioned-io/test.exe out/positioned-io/test.bin
   server-startup-stress:
     if: github.event_name == 'workflow_dispatch' && inputs.server-startup-stress
     runs-on: windows-latest
@@ -61,7 +86,7 @@ jobs:
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
   nightly:
-    if: ${{ !inputs.server-startup-stress }}
+    if: ${{ !inputs.server-startup-stress && !inputs.positioned-io }}
     uses: ./.github/workflows/nightly_guard.yml
     with:
       shard-os: windows
@@ -80,7 +105,7 @@ jobs:
       - run: pixi install --locked -e imputation
   test-windows:
     needs: nightly
-    if: ${{ !cancelled() && !inputs.server-startup-stress && !inputs.platform-certified && inputs.tests != '[]' }}
+    if: ${{ !cancelled() && !inputs.server-startup-stress && !inputs.positioned-io && !inputs.platform-certified && inputs.tests != '[]' }}
     uses: ./.github/workflows/os_tests.yml
     with:
       os: windows

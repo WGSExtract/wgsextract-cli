@@ -1,10 +1,13 @@
+context:
+  upstream: ${{ load_from_file("../../../windows/upstream.yaml").openjdk_arm64 }}
+
 package:
   name: openjdk
-  version: "17.0.21"
+  version: ${{ upstream.version }}
 
 source:
-  url: https://aka.ms/download-jdk/microsoft-jdk-17.0.21.0.2-windows-aarch64.zip
-  sha256: 2c0e7679022f1666da64b586f9941e86481c6f369212e918be3e505581085336
+  url: ${{ upstream.url }}
+  sha256: ${{ upstream.sha256 }}
 
 build:
   number: 0

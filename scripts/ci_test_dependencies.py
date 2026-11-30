@@ -51,6 +51,13 @@ GENERATED_DOCS = frozenset(
         "site_src/reference.md",
     }
 )
+SITE_SOURCE_VALIDATORS = frozenset(
+    {
+        "scripts/site_source_validation.py",
+        "scripts/validate_site_sources.py",
+        "gui/scripts/validate_site_sources.py",
+    }
+)
 DOCS_TARGET_INPUTS = {
     "tests/test_site_references.py": (
         "src/wgsextract_cli/**",
@@ -59,7 +66,6 @@ DOCS_TARGET_INPUTS = {
         "scripts/gen_config_docs.py",
         "scripts/site_certification.py",
         "scripts/site_references.py",
-        "scripts/validate_site_sources.py",
         "docs/data/configuration-guide.md",
         "site_src/api.md",
         "site_src/certification.md",
@@ -129,7 +135,7 @@ DOCS_ONLY_SCRIPTS = frozenset(
         "scripts/build_mockup_previews.py",
         "scripts/pr_checks_ready.py",
         "scripts/validate_github_actions.py",
-        "scripts/validate_site_sources.py",
+        *SITE_SOURCE_VALIDATORS,
         "scripts/ci_optional_tools.py",
     }
 )

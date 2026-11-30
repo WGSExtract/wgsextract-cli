@@ -1,0 +1,45 @@
+import { rowMatchesFilter } from "../../../shared/rendering.js";
+import { scheduleRender } from "./rerender.js";
+import { state } from "./state.js";
+import { nextLibrarySort } from "./view/library-sort.js";
+
+export function bindLibraryEvents(root: HTMLElement) {
+    root.addEventListener("input", ({ target }) => {
+        if (!(target instanceof HTMLInputElement) || !target.dataset.libraryFilter) {
+            return;
+        }
+        state.libraryFilters.set(target.dataset.libraryFilter, target.value);
+        // Filter in place so the search box keeps focus and its caret.
+        const table = target.closest(".library-list");
+        let shown = 0;
+        table?.querySelectorAll<HTMLTableRowElement>("tr[data-filter-text]").forEach((row) => {
+            row.hidden = !rowMatchesFilter(row.dataset.filterText ?? "", target.value);
+            shown += row.hidden ? 0 : 1;
+        });
+        const none = table?.querySelector<HTMLElement>("[data-library-no-matches]");
+        if (none) none.hidden = shown > 0;
+    });
+    root.addEventListener("click", ({ target }) => {
+        const button = target instanceof Element
+            ? target.closest<HTMLButtonElement>("button[data-library-sort], button[data-library-sort-reset]")
+            : null;
+        if (!button || !root.contains(button) || button.matches(":disabled")) {
+            return;
+        }
+        const { librarySort, librarySortColumn, librarySortReset } = button.dataset;
+        if (librarySort && librarySortColumn) {
+            state.librarySorts.set(librarySort, nextLibrarySort(state.librarySorts.get(librarySort), librarySortColumn));
+        } else if (librarySortReset) {
+            state.librarySorts.delete(librarySortReset);
+        } else {
+            return;
+        }
+        scheduleRender();
+    });
+    root.addEventListener("change", ({ target }) => {
+        if (target instanceof HTMLInputElement && target.dataset.libraryHideRows) {
+            state.libraryHideRows.set(target.dataset.libraryHideRows, target.checked);
+            scheduleRender();
+        }
+    });
+}
