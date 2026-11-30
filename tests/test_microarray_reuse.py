@@ -301,6 +301,8 @@ def test_a_new_format_generates_only_that_format(run: Any) -> None:
     # Converted from the kept combined kit: no genotypes were called again.
     assert _stamps(outdir, V3, KIT, CALLS) == before
     assert _genotypes(outdir / V5) == {rsid: gt for rsid, _, gt in MARKERS}
+    # This fixture installs the same markers for both vendor formats.
+    assert _genotypes(outdir / V5) == _genotypes(outdir / V3)
     reused = _reused(outdir)
     assert reused[V3] and reused[KIT] and not reused[V5]
     assert (outdir / f"{V5}.inputs.json").is_file()

@@ -269,6 +269,54 @@ def run(params: RealignParams) -> None:
                 f"{Path(job.input).name} is an unaligned BAM (uBAM), so it names no "
                 "reference to align to: pass --ref."
             )
+    input_cram_opt = _resolve_input_platform(job)
+    if is_url(job.input) and not (align_cmd.is_long_read(job) and not job.r1):
+        raise UsageError(
+            "realign streams an http(s) --input for ONT and PacBio reads only. "
+            "Download it first to realign other reads."
+        )
+    if align_cmd.is_long_read(job) and not job.r1:
+        _check_long_read_options(job)
+    # Reject bad aligner/platform/preset combinations before hours of extraction.
+    selected_aligner = align_cmd.select_aligner(job)
+    target = _prepare_alignment_target(job, selected_aligner)
+
+    threads, memory = get_resource_defaults(job.threads, job.memory)
+    # A URL's output goes to the current directory unless --outdir says.
+    outdir = job.outdir or str(
+        Path.cwd() if is_url(job.input) else absolute_path(job.input).parent
+    )
+    Path(outdir).mkdir(parents=True, exist_ok=True)
+    warn_workload_storage(outdir, target if target and Path(target).is_file() else None)
+    # The alignment writes here too, not beside a URL's path.
+    job.outdir = outdir
+
+    policy = resume_policy(params)
+    if job.r1:
+        logical_r1, logical_r2 = job.r1, job.r2
+    elif job.platform == "ultima" or align_cmd.is_long_read(job):
+        logical_r1, logical_r2 = job.input, None
+    else:
+        base = input_stem(job.input)
+        logical_r1 = f"{base}_R1.fastq.gz"
+        logical_r2 = f"{base}_R2.fastq.gz"
+    journal_output = align_cmd.aligned_output_path(
+        outdir, logical_r1, logical_r2, job.format, selected_aligner
+    )
+    with StepJournal.for_output(journal_output, "realign", policy) as journal:
+        _run_steps(
+            job,
+            journal,
+            selected_aligner=selected_aligner,
+            target=target,
+            outdir=outdir,
+            threads=threads,
+            memory=memory,
+            input_cram_opt=input_cram_opt,
+        )
+
+
+def _resolve_input_platform(job: RealignJob) -> list[str] | None:
     # The FASTA that decodes the CRAM, found to detect the platform.
     input_ref = job.input_ref
     input_cram_opt = None
@@ -288,15 +336,10 @@ def run(params: RealignParams) -> None:
     )
     if detected:
         record_platform_choice(job.input, detected)
-    if is_url(job.input) and not (align_cmd.is_long_read(job) and not job.r1):
-        raise UsageError(
-            "realign streams an http(s) --input for ONT and PacBio reads only. "
-            "Download it first to realign other reads."
-        )
-    if align_cmd.is_long_read(job) and not job.r1:
-        _check_long_read_options(job)
-    # Reject bad aligner/platform/preset combinations before hours of extraction.
-    selected_aligner = align_cmd.select_aligner(job)
+    return input_cram_opt
+
+
+def _prepare_alignment_target(job: RealignJob, selected_aligner: str) -> str | None:
     if selected_aligner == "bonefish":
         from .alignment.bonefish import record_bonefish_certification
 
@@ -333,37 +376,4 @@ def run(params: RealignParams) -> None:
         align_cmd.bwa_mem3_command(job)
         if target and Path(target).is_file():
             align_cmd.require_bwa_mem3_index(target)
-
-    threads, memory = get_resource_defaults(job.threads, job.memory)
-    # A URL's output goes to the current directory unless --outdir says.
-    outdir = job.outdir or str(
-        Path.cwd() if is_url(job.input) else absolute_path(job.input).parent
-    )
-    Path(outdir).mkdir(parents=True, exist_ok=True)
-    warn_workload_storage(outdir, target if target and Path(target).is_file() else None)
-    # The alignment writes here too, not beside a URL's path.
-    job.outdir = outdir
-
-    policy = resume_policy(params)
-    if job.r1:
-        logical_r1, logical_r2 = job.r1, job.r2
-    elif job.platform == "ultima" or align_cmd.is_long_read(job):
-        logical_r1, logical_r2 = job.input, None
-    else:
-        base = input_stem(job.input)
-        logical_r1 = f"{base}_R1.fastq.gz"
-        logical_r2 = f"{base}_R2.fastq.gz"
-    journal_output = align_cmd.aligned_output_path(
-        outdir, logical_r1, logical_r2, job.format, selected_aligner
-    )
-    with StepJournal.for_output(journal_output, "realign", policy) as journal:
-        _run_steps(
-            job,
-            journal,
-            selected_aligner=selected_aligner,
-            target=target,
-            outdir=outdir,
-            threads=threads,
-            memory=memory,
-            input_cram_opt=input_cram_opt,
-        )
+    return target
