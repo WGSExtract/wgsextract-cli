@@ -367,7 +367,7 @@ function inputValueKey(placeholder: string) {
         return placeholder;
     }
     const suffix = placeholder.slice(separator + 1);
-    if (["exists", "fileSize", "fileSizeGB", "isIndexed", "isSorted", "pathExtension", "parentDir"].includes(suffix)) {
+    if (["exists", "fileSize", "fileSizeGB", "isBgzf", "isGvcf", "isIndexed", "isSorted", "isUnaligned", "pathExtension", "parentDir"].includes(suffix)) {
         return placeholder.slice(0, separator);
     }
     return placeholder;

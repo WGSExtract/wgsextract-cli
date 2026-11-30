@@ -19,13 +19,9 @@ from wgsextract_cli.api.extract import (
     _ExtractParams,
 )
 from wgsextract_cli.cli.registration.extract import register as register
-from wgsextract_cli.commands._messages.extract import LOG_MESSAGES
 from wgsextract_cli.core.alignment.metadata import get_bam_header
-from wgsextract_cli.core.atomic_output import (
-    atomic_output,
-    atomic_outputs_enabled,
-    safe_output,
-)
+from wgsextract_cli.core.atomic_output import atomic_outputs_enabled
+from wgsextract_cli.core.command_messages.extract import LOG_MESSAGES
 from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,
     verify_dependencies,
@@ -167,6 +163,8 @@ def _extract_regions(
 ) -> None:
     """Extract regions into an indexed BAM; warn if it got no reads, naming what
     it should hold (contents), for outputs the user keeps."""
+    from wgsextract_cli.core.atomic_output import atomic_output, safe_output
+
     with cleanup_files(
         on_failure=[out_bam, out_bam + ".bai"],
         preserve_outputs=atomic_outputs_enabled(),
@@ -197,6 +195,8 @@ def _call_haploid_variants(
     bam: str, ref: str, out_vcf: str, *, original_alignment: str | None = None
 ) -> int | None:
     """Call haploid variants; for a scratch BAM, publish the named VCF and index together."""
+    from wgsextract_cli.core.atomic_output import safe_output
+
     if original_alignment is not None:
         final = Path(out_vcf)
         with tempfile.TemporaryDirectory(dir=final.parent, prefix=".y_calls_") as work:

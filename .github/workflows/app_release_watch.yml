@@ -54,6 +54,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           sparse-checkout: scripts/update_main_site.py
           sparse-checkout-cone-mode: false
       - name: Is the main site's v6 row behind the latest app release?
@@ -103,12 +104,15 @@ jobs:
       - if: steps.key.outputs.set
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           path: cli
           sparse-checkout: scripts/update_main_site.py
           sparse-checkout-cone-mode: false
       - if: steps.key.outputs.set
+        name: Checkout main site for release update
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: true # allow-persist-credentials: push the release row with the main-site deploy key.
           repository: WGSExtract/wgsextract.github.io
           path: main-site
           ssh-key: ${{ secrets.MAIN_SITE_DEPLOY_KEY }}

@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from wgsextract_cli.commands._messages.extract import CLI_HELP
+from wgsextract_cli.core.command_messages.extract import CLI_HELP
 from wgsextract_cli.core.messages import CLI_HELP as SHARED_CLI_HELP
 from wgsextract_cli.core.results import CommandResult
 from wgsextract_cli.core.utils import UsageError

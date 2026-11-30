@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.fake_tools import python_tool
+from tests.fake_tool_launchers import python_tool
 from tests.htslib_helpers import (
     bgzip_index,
     needs_htslib,

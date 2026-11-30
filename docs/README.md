@@ -42,6 +42,7 @@ are generated from their sources.
 | --- | --- |
 | [Commands](https://wgsextract.github.io/wgsextract-cli/commands.html) | Find a command starting from your input |
 | [FASTQ archives](fastq-archive.md) | Compress and restore reads offline without changing FASTQ bytes |
+| [Merging and splitting FASTQs](fastq-merge-split.md) | Join a vendor's per-lane or per-run FASTQs, or split one by mate, lane or run |
 | [Microarray](microarray.md) | Export consumer files with explicit call/identity policies |
 | [Microarray indels](microarray-indels.md) | Supply sequence-defined insertion/deletion probes |
 | [CHM13 microarrays](microarray-chm13.md) | Project qualified CHM13 input to hg19/rCRS |

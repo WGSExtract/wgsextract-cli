@@ -11,12 +11,12 @@ from urllib.request import Request, urlopen
 
 import pytest
 
-from wgsextract_cli.commands.benchmark.models import (
+from wgsextract_cli.core import annotation_resources as ar
+from wgsextract_cli.core import bigwig_resources, gene_lists, gnomad_af, pharmgkb
+from wgsextract_cli.core.benchmark_models import (
     DEFAULT_REAL_DATASET_URL,
     REAL_BENCHMARK_DATASETS,
 )
-from wgsextract_cli.core import annotation_resources as ar
-from wgsextract_cli.core import bigwig_resources, gene_lists, gnomad_af, pharmgkb
 from wgsextract_cli.core.constants import BOOTSTRAP_URL
 from wgsextract_cli.core.gene_map import GENE_MAP_URLS
 from wgsextract_cli.core.ref_library.catalog import (

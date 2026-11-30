@@ -96,14 +96,21 @@ def module_shard(path: str, count: int) -> int:
 
 @cache
 def shared_fake_data(path: Path) -> bool:
-    """Whether a module uses the shared synthetic data (see xdist scheduler)."""
+    """Read the explicit module marker without importing tests during planning."""
     try:
         tree = ast.parse(path.read_bytes(), str(path))
     except (OSError, SyntaxError):
         return False
     return any(
-        isinstance(node, ast.ImportFrom)
-        and (node.module, node.level) in {("tests.smoke_utils", 0), ("smoke_utils", 1)}
-        and any(alias.name == "ensure_fake_data" for alias in node.names)
+        isinstance(node, ast.Assign)
+        and any(isinstance(t, ast.Name) and t.id == "pytestmark" for t in node.targets)
+        and any(
+            ast.unparse(mark) == "pytest.mark.shared_fake_data"
+            for mark in (
+                node.value.elts
+                if isinstance(node.value, (ast.List, ast.Tuple))
+                else (node.value,)
+            )
+        )
         for node in tree.body
     )

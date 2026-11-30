@@ -18,7 +18,7 @@ SHA = r"[0-9a-f]{40}"
 DIGEST = r"[0-9a-f]{64}"
 PIXI = re.compile(
     rf"(?P<group>pixi-v2-(?P<os>Linux|Windows|macOS)-(?:X64|ARM64)-"
-    rf"v\d+\.\d+\.\d+-(?:cli|lint|optional-tools))-(?P<lock>{DIGEST})-(?P<workspace>{DIGEST})"
+    rf"v\d+\.\d+\.\d+-(?:cli|lint|ci-policy|optional-tools))-(?P<lock>{DIGEST})-(?P<workspace>{DIGEST})"
 )
 CODEQL = re.compile(
     rf"(?P<group>codeql-overlay-base-database-\d+-[0-9a-f]{{16}}-[a-z][a-z0-9-]*-"

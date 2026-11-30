@@ -75,6 +75,10 @@
             {
               "placeholder": "bam_path.isSorted",
               "notEquals": "true"
+            },
+            {
+              "placeholder": "bam_path.isUnaligned",
+              "notEquals": "true"
             }
           ],
           "command": {
@@ -114,6 +118,10 @@
             {
               "placeholder": "bam_path.isSorted",
               "equals": "true"
+            },
+            {
+              "placeholder": "bam_path.isUnaligned",
+              "notEquals": "true"
             }
           ],
           "disabledWhen": [
@@ -147,6 +155,47 @@
           }
         },
         {
+          "id": "bam-sort-unaligned",
+          "title": "actions.info-bam.bam-commands.bam-sort.title",
+          "tooltip": "actions.info-bam.bam-commands.bam-sort.tooltip",
+          "disabledTooltip": "actions.info-bam.bam-commands.bam-sort.unalignedTooltip",
+          "visibleWhen": [
+            {
+              "placeholder": "bam_path.isUnaligned",
+              "equals": "true"
+            }
+          ],
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "bam",
+              "sort",
+              "--input",
+              "{{bam_path}}"
+            ],
+            "optionalArguments": [
+              [
+                "--outdir",
+                "{{out_dir}}"
+              ],
+              [
+                "--region",
+                "{{bam_region}}"
+              ],
+              [
+                "--gene",
+                "{{bam_gene}}"
+              ]
+            ]
+          },
+          "disabledWhen": [
+            {
+              "placeholder": "bam_path.isUnaligned",
+              "equals": "true"
+            }
+          ]
+        },
+        {
           "id": "bam-unsort",
           "title": "actions.info-bam.bam-commands.bam-unsort.title",
           "role": "destructive",
@@ -156,6 +205,10 @@
             {
               "placeholder": "bam_path.isSorted",
               "equals": "true"
+            },
+            {
+              "placeholder": "bam_path.isUnaligned",
+              "notEquals": "true"
             }
           ],
           "command": {
@@ -176,6 +229,10 @@
           "visibleWhen": [
             {
               "placeholder": "bam_path.isIndexed",
+              "notEquals": "true"
+            },
+            {
+              "placeholder": "bam_path.isUnaligned",
               "notEquals": "true"
             }
           ],
@@ -202,6 +259,10 @@
             {
               "placeholder": "bam_path.isIndexed",
               "equals": "true"
+            },
+            {
+              "placeholder": "bam_path.isUnaligned",
+              "notEquals": "true"
             }
           ],
           "disabledWhen": [
@@ -221,6 +282,33 @@
           }
         },
         {
+          "id": "bam-index-unaligned",
+          "title": "actions.info-bam.bam-commands.bam-index.title",
+          "tooltip": "actions.info-bam.bam-commands.bam-index.tooltip",
+          "disabledTooltip": "actions.info-bam.bam-commands.bam-index.unalignedTooltip",
+          "visibleWhen": [
+            {
+              "placeholder": "bam_path.isUnaligned",
+              "equals": "true"
+            }
+          ],
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "bam",
+              "index",
+              "--input",
+              "{{bam_path}}"
+            ]
+          },
+          "disabledWhen": [
+            {
+              "placeholder": "bam_path.isUnaligned",
+              "equals": "true"
+            }
+          ]
+        },
+        {
           "id": "bam-unindex",
           "title": "actions.info-bam.bam-commands.bam-unindex.title",
           "role": "destructive",
@@ -230,6 +318,10 @@
             {
               "placeholder": "bam_path.isIndexed",
               "equals": "true"
+            },
+            {
+              "placeholder": "bam_path.isUnaligned",
+              "notEquals": "true"
             }
           ],
           "command": {
@@ -1010,6 +1102,80 @@
           ],
           "tooltip": "controls.cli.realign_force_step.tooltip",
           "advancedOnly": true
+        },
+        {
+          "id": "ubam_sample",
+          "label": "controls.cli.ubam_sample.label",
+          "kind": "text",
+          "tooltip": "controls.cli.ubam_sample.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "ubam_library",
+          "label": "controls.cli.ubam_library.label",
+          "kind": "text",
+          "tooltip": "controls.cli.ubam_library.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "ubam_platform",
+          "label": "controls.cli.ubam_platform.label",
+          "kind": "dropdown",
+          "options": [
+            {
+              "id": "",
+              "title": "options.cli.default.title"
+            },
+            {
+              "id": "ILLUMINA",
+              "title": "options.cli.value.ILLUMINA.title"
+            },
+            {
+              "id": "DNBSEQ",
+              "title": "options.cli.value.DNBSEQ.title"
+            },
+            {
+              "id": "ELEMENT",
+              "title": "options.cli.value.ELEMENT.title"
+            },
+            {
+              "id": "ULTIMA",
+              "title": "options.cli.value.ULTIMA.title"
+            },
+            {
+              "id": "PACBIO",
+              "title": "options.cli.value.PACBIO.title"
+            },
+            {
+              "id": "ONT",
+              "title": "options.cli.value.ONT.title"
+            },
+            {
+              "id": "IONTORRENT",
+              "title": "options.cli.value.IONTORRENT.title"
+            },
+            {
+              "id": "LS454",
+              "title": "options.cli.value.LS454.title"
+            },
+            {
+              "id": "SOLID",
+              "title": "options.cli.value.SOLID.title"
+            },
+            {
+              "id": "CAPILLARY",
+              "title": "options.cli.value.CAPILLARY.title"
+            }
+          ],
+          "tooltip": "controls.cli.ubam_platform.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "unalign_se",
+          "label": "controls.cli.unalign_se.label",
+          "kind": "text",
+          "tooltip": "controls.cli.unalign_se.tooltip",
+          "advancedOnly": true
         }
       ],
       "actions": [
@@ -1087,6 +1253,83 @@
               ]
             ]
           }
+        },
+        {
+          "id": "bam-to-ubam",
+          "title": "actions.cli.bam-to-ubam.title",
+          "tooltip": "actions.cli.bam-to-ubam.tooltip",
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "bam",
+              "to-ubam",
+              "--input",
+              "{{bam_path}}"
+            ],
+            "optionalArguments": [
+              [
+                "--sample",
+                "{{ubam_sample}}"
+              ],
+              [
+                "--library",
+                "{{ubam_library}}"
+              ],
+              [
+                "--platform",
+                "{{ubam_platform}}"
+              ],
+              [
+                "--outdir",
+                "{{out_dir}}"
+              ]
+            ]
+          },
+          "visibleWhen": [
+            {
+              "placeholder": "bam_path.isUnaligned",
+              "notEquals": "true"
+            }
+          ]
+        },
+        {
+          "id": "bam-unalign",
+          "title": "actions.info-bam.bam-commands.bam-unalign.title",
+          "tooltip": "actions.info-bam.bam-commands.bam-unalign.tooltip",
+          "estimatedDurationMinutes": 75,
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "bam",
+              "unalign",
+              "--input",
+              "{{bam_path}}"
+            ],
+            "optionalArguments": [
+              [
+                "--outdir",
+                "{{out_dir}}"
+              ],
+              [
+                "--region",
+                "{{bam_region}}"
+              ],
+              [
+                "--gene",
+                "{{bam_gene}}"
+              ],
+              [
+                "--se",
+                "{{unalign_se}}"
+              ]
+            ]
+          },
+          "prerequisiteArguments": [
+            "bam",
+            "unalign",
+            "--input",
+            "{{bam_path}}"
+          ]
         }
       ]
     },
@@ -2397,73 +2640,6 @@
       "advancedOnly": true,
       "controls": [
         {
-          "id": "ubam_sample",
-          "label": "controls.cli.ubam_sample.label",
-          "kind": "text",
-          "tooltip": "controls.cli.ubam_sample.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "ubam_library",
-          "label": "controls.cli.ubam_library.label",
-          "kind": "text",
-          "tooltip": "controls.cli.ubam_library.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "ubam_platform",
-          "label": "controls.cli.ubam_platform.label",
-          "kind": "dropdown",
-          "options": [
-            {
-              "id": "",
-              "title": "options.cli.default.title"
-            },
-            {
-              "id": "ILLUMINA",
-              "title": "options.cli.value.ILLUMINA.title"
-            },
-            {
-              "id": "DNBSEQ",
-              "title": "options.cli.value.DNBSEQ.title"
-            },
-            {
-              "id": "ELEMENT",
-              "title": "options.cli.value.ELEMENT.title"
-            },
-            {
-              "id": "ULTIMA",
-              "title": "options.cli.value.ULTIMA.title"
-            },
-            {
-              "id": "PACBIO",
-              "title": "options.cli.value.PACBIO.title"
-            },
-            {
-              "id": "ONT",
-              "title": "options.cli.value.ONT.title"
-            },
-            {
-              "id": "IONTORRENT",
-              "title": "options.cli.value.IONTORRENT.title"
-            },
-            {
-              "id": "LS454",
-              "title": "options.cli.value.LS454.title"
-            },
-            {
-              "id": "SOLID",
-              "title": "options.cli.value.SOLID.title"
-            },
-            {
-              "id": "CAPILLARY",
-              "title": "options.cli.value.CAPILLARY.title"
-            }
-          ],
-          "tooltip": "controls.cli.ubam_platform.tooltip",
-          "advancedOnly": true
-        },
-        {
           "id": "merge_input_1",
           "label": "controls.cli.merge_input_1.label",
           "kind": "path",
@@ -2534,49 +2710,9 @@
           "kind": "text",
           "tooltip": "controls.cli.merge_sample.tooltip",
           "advancedOnly": true
-        },
-        {
-          "id": "unalign_se",
-          "label": "controls.cli.unalign_se.label",
-          "kind": "text",
-          "tooltip": "controls.cli.unalign_se.tooltip",
-          "advancedOnly": true
         }
       ],
       "actions": [
-        {
-          "id": "bam-to-ubam",
-          "title": "actions.cli.bam-to-ubam.title",
-          "tooltip": "actions.cli.bam-to-ubam.tooltip",
-          "advancedOnly": true,
-          "command": {
-            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-            "arguments": [
-              "bam",
-              "to-ubam",
-              "--input",
-              "{{bam_path}}"
-            ],
-            "optionalArguments": [
-              [
-                "--sample",
-                "{{ubam_sample}}"
-              ],
-              [
-                "--library",
-                "{{ubam_library}}"
-              ],
-              [
-                "--platform",
-                "{{ubam_platform}}"
-              ],
-              [
-                "--outdir",
-                "{{out_dir}}"
-              ]
-            ]
-          }
-        },
         {
           "id": "bam-merge",
           "title": "actions.cli.bam-merge.title",
@@ -2617,46 +2753,6 @@
               ]
             ]
           }
-        },
-        {
-          "id": "bam-unalign",
-          "title": "actions.info-bam.bam-commands.bam-unalign.title",
-          "tooltip": "actions.info-bam.bam-commands.bam-unalign.tooltip",
-          "estimatedDurationMinutes": 75,
-          "command": {
-            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-            "arguments": [
-              "bam",
-              "unalign",
-              "--input",
-              "{{bam_path}}"
-            ],
-            "optionalArguments": [
-              [
-                "--outdir",
-                "{{out_dir}}"
-              ],
-              [
-                "--region",
-                "{{bam_region}}"
-              ],
-              [
-                "--gene",
-                "{{bam_gene}}"
-              ],
-              [
-                "--se",
-                "{{unalign_se}}"
-              ]
-            ]
-          },
-          "prerequisiteArguments": [
-            "bam",
-            "unalign",
-            "--input",
-            "{{bam_path}}"
-          ],
-          "advancedOnly": true
         }
       ]
     }

@@ -1,18 +1,23 @@
 """Finding a tool in a Pixi environment: in this process when the CLI already
 runs in that environment (`pixi run` takes seconds on Windows), else inside it
-through pixi. Pixi is the fake from tests/fake_tools.py."""
+through pixi. Pixi is the fake from tests/fakes/pixi.py."""
 
+import json
 import os
 import shlex
 import subprocess
 import sys
+import threading
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from tests.fake_tools import FakePixi, python_tool
+from tests.fake_tool_launchers import python_tool
+from tests.fakes.pixi import FakePixi
+from tests.fakes.pixi import fake_pixi as fake_pixi
 from wgsextract_cli.core import (
     dependency_checks,
     native_support,
@@ -402,7 +407,150 @@ def test_pixi_env_prefix_without_a_usable_answer(fake_pixi, stdout):
     assert pixi_tools.pixi_env_prefix("gatk") == fake_pixi.root / "envs" / "gatk"
 
     fake_pixi.set(info_stdout=stdout)
+    pixi_tools.clear_pixi_caches()
     assert pixi_tools.pixi_env_prefix("gatk") is None
+
+
+def test_1723_pixi_prefixes_are_reused_until_workspace_changes(tmp_path, monkeypatch):
+    app = tmp_path / "workspace"
+    app.mkdir()
+    manifest = app / "pixi.toml"
+    manifest.write_text("", encoding="utf-8")
+    pixi = FakePixi(tmp_path / "pixi", manifest)
+    gatk = pixi.env("gatk")
+    java = pixi.env("java17")
+    pixi_home = tmp_path / "pixi-home"
+    pixi_home.mkdir()
+    monkeypatch.setenv("PIXI_EXE", str(pixi.exe))
+    monkeypatch.setenv("PIXI_HOME", str(pixi_home))
+    monkeypatch.delenv("PIXI_CONFIG_FILE", raising=False)
+    monkeypatch.setattr(runtime, "source_checkout_root", lambda: app)
+
+    assert pixi_tools.pixi_env_prefix("gatk") == gatk
+    pixi.set(info_stdout='{"environments_info": []}')
+    assert pixi_tools.pixi_env_prefix("java17") == java
+
+    manifest.write_text("# workspace changed", encoding="utf-8")
+    assert pixi_tools.pixi_env_prefix("gatk") is None
+
+    pixi.set(info_stdout="Pixi is unavailable")
+    (pixi_home / "config.toml").write_text(
+        "detached-environments = true\n", encoding="utf-8"
+    )
+    assert pixi_tools.pixi_env_prefix("gatk") is None
+
+    pixi.set(info_stdout=None)
+    assert pixi_tools.pixi_env_prefix("gatk") == gatk
+
+
+def test_1723_lock_changes_and_unknown_formats_fall_back(tmp_path, monkeypatch):
+    app = tmp_path / "workspace"
+    app.mkdir()
+    manifest = app / "pixi.toml"
+    manifest.write_text("", encoding="utf-8")
+    pixi = FakePixi(tmp_path / "pixi", manifest)
+    monkeypatch.setenv("PIXI_EXE", str(pixi.exe))
+    monkeypatch.setattr(runtime, "source_checkout_root", lambda: app)
+    pixi.env("gatk", locked=("gatk4",), installed=False)
+    pixi.env("granite", installed=False)
+    pixi.set(
+        list_returncode=1,
+        list_stdout="unavailable",
+        info_stdout=json.dumps(
+            {
+                "platform": "linux-64",
+                "environments_info": [
+                    {
+                        "name": env,
+                        "platforms": [{"name": "linux-64", "subdir": "linux-64"}],
+                    }
+                    for env in ["gatk", "granite"]
+                ],
+            }
+        ),
+    )
+    lock = app / "pixi.lock"
+    document = """\
+version: 7
+environments:
+  gatk:
+    packages:
+      linux-64:
+      - conda: https://example.invalid/noarch/gatk4-4.6.2.0-0.conda
+      win-64: []
+  granite:
+    packages:
+      linux-64:
+      - pypi: https://example.invalid/granite_suite-1.0-py3-none-any.whl
+packages:
+- pypi: https://example.invalid/granite_suite-1.0-py3-none-any.whl
+  name: granite-suite
+"""
+    lock.write_text(document, encoding="utf-8")
+    assert pixi_tools.locked_for_platform("gatk") is True
+    assert pixi_tools.locked_for_platform("granite") is True
+
+    lock.write_text(document.replace("gatk4", "other"), encoding="utf-8")
+    assert pixi_tools.locked_for_platform("gatk") is False
+    lock.write_text(
+        document.replace(
+            "linux-64:\n      - conda: https://example.invalid/noarch/gatk4-4.6.2.0-0.conda",
+            "linux-64: []",
+        ),
+        encoding="utf-8",
+    )
+    assert pixi_tools.locked_for_platform("gatk") is None
+
+    pixi.set(list_returncode=0, list_stdout=None)
+    lock.write_text(document.replace("version: 7", "version: 8"), encoding="utf-8")
+    assert pixi_tools.locked_for_platform("gatk") is True
+    assert pixi_tools.locked_for_platform("granite") is False
+
+
+def test_1723_platform_change_and_recovered_pixi_query_are_visible(
+    fake_pixi, monkeypatch
+):
+    fake_pixi.env("deepvariant", installed=False)
+    monkeypatch.setenv("CONDA_OVERRIDE_CUDA", "0")
+    assert pixi_tools.locked_for_platform("wgse-deepvariant") is False
+
+    fake_pixi.set(list_returncode=1, list_stdout="unavailable")
+    monkeypatch.setenv("CONDA_OVERRIDE_CUDA", "12.9")
+    assert pixi_tools.locked_for_platform("wgse-deepvariant") is None
+
+    fake_pixi.set(list_returncode=0, list_stdout='[{"name": "wgse-deepvariant"}]')
+    assert pixi_tools.locked_for_platform("wgse-deepvariant") is True
+
+
+def test_1723_parallel_lock_fallback_runs_once_per_environment(tmp_path, monkeypatch):
+    starts = tmp_path / "list-starts"
+    pixi = python_tool(
+        tmp_path / "bin",
+        "pixi",
+        f"""\
+import sys, time
+if sys.argv[1] == "info":
+    print('{{"environments_info": []}}')
+elif sys.argv[1] == "list":
+    with open({str(starts)!r}, "a") as started:
+        started.write("started\\n")
+    time.sleep(0.3)
+    print('[{{"name": "t1k"}}]')
+""",
+    )
+    monkeypatch.setenv("PIXI_EXE", str(pixi))
+    ready = threading.Barrier(2)
+
+    def available(tool):
+        ready.wait(timeout=15)
+        return pixi_tools.locked_for_platform(tool)
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        assert list(executor.map(available, ("run-t1k", "t1k-build.pl"))) == [
+            True,
+            True,
+        ]
+    assert starts.read_text(encoding="utf-8").splitlines() == ["started"]
 
 
 # GATK on Windows: java with the native GKL sidecar on its classpath.

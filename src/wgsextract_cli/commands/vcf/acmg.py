@@ -28,9 +28,9 @@ from pathlib import Path
 from typing import IO
 
 from wgsextract_cli.api._runtime import cancel_event
-from wgsextract_cli.api.vcf import VcfAcmgParams
+from wgsextract_cli.api.vcf_specs.annotations import VcfAcmgParams
 from wgsextract_cli.core import acmg_data, acmg_sites, read_scope
-from wgsextract_cli.core.acmg import DISCLAIMER
+from wgsextract_cli.core.acmg import DISCLAIMER, require_opt_in
 from wgsextract_cli.core.acmg_regions import region_tracks
 from wgsextract_cli.core.builds import canonical_build
 from wgsextract_cli.core.csq_alleles import csq_entries, csq_for_allele, split_origin
@@ -111,14 +111,6 @@ _HEADER = (
     REGION_HEADER,
 )
 _UNSAFE = re.compile(r"[,;=\s]")
-
-
-def require_opt_in(research_acmg: bool) -> None:
-    if not research_acmg:
-        raise UsageError(
-            "vcf acmg runs only with --research-acmg (research_acmg in the API), "
-            f"which confirms that you read this: {DISCLAIMER}"
-        )
 
 
 @dataclass

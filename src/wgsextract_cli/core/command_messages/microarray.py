@@ -1,4 +1,4 @@
-"""Messages for the microarray commands."""
+"""Shared messages for the microarray commands."""
 
 CLI_HELP = {
     "cmd_microarray": "Simulate a consumer microarray (like 23andMe or AncestryDNA) from your WGS data.",

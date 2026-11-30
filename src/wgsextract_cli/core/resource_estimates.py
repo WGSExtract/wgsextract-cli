@@ -498,7 +498,7 @@ def estimate_vep_download(
 ) -> PreflightEstimate:
     """Disk and memory a vep-rs cache build needs: the downloads and the
     unpacked genome stay until the cache beside them is complete."""
-    from wgsextract_cli.commands._vep_engines import CHM13
+    from wgsextract_cli.core.vep_engines import CHM13
 
     _, free = _disk_space(cache_dir)
     if assembly == CHM13:
