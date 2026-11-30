@@ -1,0 +1,119 @@
+.setup-status-card {
+  display: grid;
+  gap: 12px;
+}
+
+.setup-status-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+}
+
+.setup-status-header > div:first-child {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.setup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.setup-status-header h3,
+.setup-status-header p {
+  margin: 0;
+}
+
+.setup-status-header p {
+  margin-top: 6px;
+}
+
+.setup-header-tool {
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
+.setup-step-list {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Network mode and Allow check for updates, below the steps. */
+.setup-network-controls {
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+}
+
+.setup-step {
+  display: grid;
+  grid-template-columns: auto minmax(140px, 1fr) auto auto auto;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel-subtle);
+}
+
+.setup-step-status {
+  display: inline-grid;
+  place-items: center;
+  inline-size: 20px;
+  block-size: 20px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.setup-step-main {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.setup-step-title {
+  font-weight: 650;
+}
+
+.setup-step-kind,
+.setup-step-duration,
+.setup-step-label {
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
+.setup-step-duration {
+  min-width: 3ch;
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+
+.setup-step.ok .setup-step-status {
+  border-color: color-mix(in srgb, var(--success) 55%, transparent);
+  color: var(--success);
+}
+
+.setup-step.warning .setup-step-status {
+  border-color: color-mix(in srgb, var(--warning) 55%, transparent);
+  color: var(--warning);
+}
+
+.setup-step.failed .setup-step-status {
+  border-color: color-mix(in srgb, var(--danger) 55%, transparent);
+  color: var(--danger);
+}
+
+.setup-step.running .setup-step-status {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  color: var(--accent);
+}
