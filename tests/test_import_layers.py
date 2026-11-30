@@ -98,6 +98,7 @@ def test_1785_runners_and_registration_use_specs_not_dispatch() -> None:
 
 
 def test_1785_runner_and_parser_imports_do_not_load_dispatch_facades() -> None:
+    """#1785/#1788: parsing must not eagerly import facades or command helpers."""
     subprocess.run(
         [
             sys.executable,
@@ -114,6 +115,10 @@ facades = {sorted(FACADES)!r}
 assert not (loaded := set(facades).intersection(sys.modules)), loaded
 command_index(build_parser()[0])
 assert not (loaded := set(facades).intersection(sys.modules)), loaded
+for package in ("wgsextract_cli.commands._lineage", "wgsextract_cli.commands._microarray"):
+    assert not (loaded := [
+        name for name in sys.modules if name == package or name.startswith(package + ".")
+    ]), loaded
 """,
         ],
         cwd=SOURCE.parent,

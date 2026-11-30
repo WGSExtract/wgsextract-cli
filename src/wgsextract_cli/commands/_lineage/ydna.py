@@ -272,7 +272,7 @@ def run_y_haplogroup(params: YHaplogroupParams, *, tree_links: bool = False) -> 
     human_output("-" * 30)
     human_output(content)
     if tree_links:
-        from ._lineage_links import print_tree_links
+        from .links import print_tree_links
 
         for row in rows:
             # The terminal SNP, rather than the long-form lineage, identifies

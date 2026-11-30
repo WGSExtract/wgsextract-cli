@@ -59,14 +59,14 @@ from wgsextract_cli.core.variant_files import (
     verify_paths_exist,
 )
 
-from . import _lineage_heteroplasmy as heteroplasmy
-from ._lineage_chm13 import (
+from ._lineage import heteroplasmy
+from ._lineage.chm13 import (
     has_reference_calls,
     lift_heteroplasmies,
     map_to_rcrs,
     site_depths,
 )
-from ._lineage_ydna import (
+from ._lineage.ydna import (
     extract_vcf_chromosome,
     resolve_lineage_tool,
     tool_command,
@@ -645,7 +645,7 @@ def _print_haplogrep_result(
     if contamination:
         _report_contamination(contamination)
     if tree_links:
-        from ._lineage_links import print_tree_links
+        from ._lineage.links import print_tree_links
 
         print_tree_links(row["Haplogroup"], mitochondrial=True)
     human_output("-" * 30 + "\n")

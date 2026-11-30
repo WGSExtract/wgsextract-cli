@@ -36,9 +36,9 @@ from wgsextract_cli.core.ref_library.assets import resolve_reference_library
 from wgsextract_cli.core.reference_resolver import ReferenceLibrary
 from wgsextract_cli.core.utils import WGSExtractError
 
-from ._microarray_combined import record_aadr, record_kept, record_kit, record_liftover
+from .combined import record_aadr, record_kept, record_kit, record_liftover
 
-PACKAGED_ASSETS = absolute_path(__file__).parents[1] / "assets"
+PACKAGED_ASSETS = absolute_path(__file__).parents[2] / "assets"
 
 
 def _template_search_roots(ref_fasta: str, lib: ReferenceLibrary) -> list[str]:

@@ -36,7 +36,7 @@ from wgsextract_cli.core.utils import WGSExtractError, run_command, run_pipeline
 from wgsextract_cli.core.variant_files import calculate_bam_md5, verify_paths_exist
 from wgsextract_cli.core.y_contigs import primary_y
 
-from ._extract_poz import poz_intervals, y_build
+from .._extract_poz import poz_intervals, y_build
 
 VCF_SUFFIXES = (".vcf", ".vcf.gz", ".bcf")
 EXCESS_CANDIDATES = 50

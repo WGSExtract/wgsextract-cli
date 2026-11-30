@@ -509,10 +509,10 @@ def test_vcf_legacy_opt_in_fills_absent_targets_with_the_reference(tmp_path, lib
 def test_vcf_with_no_variant_at_any_target_warns(
     tmp_path, library, monkeypatch, caplog
 ):
-    from wgsextract_cli.commands import _microarray_combined
+    from wgsextract_cli.commands._microarray import combined
 
     # A kit this small can be all reference; the warning is for a whole chip's.
-    monkeypatch.setattr(_microarray_combined, "MIN_TARGETS_TO_EXPECT_A_VARIANT", 1)
+    monkeypatch.setattr(combined, "MIN_TARGETS_TO_EXPECT_A_VARIANT", 1)
     fasta, _ = library
     vcf = _vcf(tmp_path / "elsewhere.vcf", ("1",), ["1 1500 . C G 50 PASS . GT 0/1"])
 
