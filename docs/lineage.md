@@ -186,12 +186,13 @@ no download. Without `--poz`, whole-Y extraction is unchanged.
 
 ### Y-associated contigs (`--y-scope`)
 
-`extract ydna-bam`, `extract y-mt-extract` and `extract region --target y|ymt`
-read only the primary chrY (and chrM) by default: `--y-scope primary`.
+`extract ydna-bam`, `extract ydna-vcf`, `extract y-mt-extract` and
+`extract region --target y|ymt` read only the primary chrY (and chrM for Y+MT)
+by default: `--y-scope primary`.
 `--y-scope associated` adds the reference's Y-associated contigs, writing
-`_Y_associated.bam`, `_Y_MT_associated.bam` (and for `region`,
-`_Y_associated.vcf.gz`/`.fasta`). Of GRCh37, GRCh38 and T2T-CHM13v2.0 only
-GRCh38 assigns one: the 37,240 bp unlocalized scaffold `chrY_KI270740v1_random`,
+an `_associated` suffix before the extension. Of GRCh37, GRCh38 and
+T2T-CHM13v2.0 only GRCh38 assigns one: the 37,240 bp unlocalized scaffold
+`chrY_KI270740v1_random`,
 also named `KI270740.1`, `NT_187395.1` and `HSCHRY_RANDOM_CTG1` (NCBI assembly
 report GCA_000001405.15). The alignment header's contig is read only when its
 length, its `M5` (if recorded) and a GRCh38-length chrY all match; a
@@ -201,6 +202,10 @@ chrY alone. A header without @SQ lines or a chrY fails; so does calling, or a
 CRAM, whose reference lacks the included contig or has no `.fai` or `.dict`
 to show it. Nothing is downloaded.
 
+For `extract ydna-vcf` without `--ybrowse`, the VCF keeps the alignment's
+read-group sample names. Without a sample name, it uses the input filename
+without its extension, with whitespace replaced by underscores.
+
 Records are taken by position, as for chrY: secondary, supplementary and
 unmapped mates placed on a selected contig are kept, each record once, in
 header order with a BAM index; a mate mapped elsewhere and unplaced unmapped
@@ -208,6 +213,12 @@ reads are not. The result's `details` list each considered contig with
 `included`, `reason` and, for BAMs, `mapped_records` and
 `placed_unmapped_records`; outputs record `y_scope` and `contigs`. `--poz`
 and `--ybrowse` take primary chrY only.
+
+For YFull BAM uploads from GRCh38, choose `--y-scope associated`. In the
+desktop app, check **Include Y-associated contigs** and **BAM**, then choose
+**Y-only** or **Y and MT**. This option is off by default and does not change
+native `lineage y-haplogroup` results: the current Yleaf marker panels contain
+only primary-Y positions.
 
 **Differences from WGS Extract v4.** v44.2 always added
 `chrY_KI270740v1_random` to chr-named build-38 Y and Y+MT BAMs

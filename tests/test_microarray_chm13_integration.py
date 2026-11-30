@@ -11,7 +11,7 @@ import pytest
 from scripts.build_microarray_chm13_map import write_site_map
 from tests.microarray_helpers import microarray_params
 from tests.path_budget import utf16_len
-from wgsextract_cli.commands import _microarray_chm13 as command
+from wgsextract_cli.commands._microarray import chm13 as command
 from wgsextract_cli.core import library_cache
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.microarray import aadr

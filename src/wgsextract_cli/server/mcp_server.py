@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import sys
 import threading
 from collections.abc import Callable, Mapping
 from dataclasses import replace
@@ -299,7 +301,7 @@ class McpServer:
         guard: PathGuard,
         *,
         allow_jobs: bool,
-        stdout: TextIO,
+        stdout: TextIO | None = None,
     ) -> None:
         self.manager = manager
         self.tools = McpTools(manager, guard, allow_jobs=allow_jobs)
@@ -310,6 +312,7 @@ class McpServer:
         self._cancelled: set[object] = set()
         self._threads: list[threading.Thread] = []
         self._calls_lock = threading.Lock()
+        self._closing = False
 
     # Transport -------------------------------------------------------------
 
@@ -329,15 +332,32 @@ class McpServer:
                         continue
                     self.handle_line(text)
         finally:
-            self.manager.shutdown()
-            for thread in self._threads:
+            self.shutdown()
+
+    def shutdown(self) -> None:
+        with self._calls_lock:
+            self._closing = True
+            threads = tuple(self._threads)
+
+        def join_calls() -> None:
+            for thread in threads:
                 thread.join()
 
+        self.manager.shutdown(wait_for_clients=join_calls)
+
     def _send(self, message: dict[str, Any]) -> None:
-        text = json.dumps({"jsonrpc": "2.0", **message}, separators=(",", ":"))
+        text = json.dumps({"jsonrpc": "2.0", **message}, separators=(",", ":")) + "\n"
         with self._write_lock:
-            self._out.write(text + "\n")
-            self._out.flush()
+            if self._out is not None:
+                self._out.write(text)
+                self._out.flush()
+            else:
+                # A blocked client must not hold CPython's buffered stdout lock
+                # when the daemon call thread outlives the shutdown deadline.
+                fd = sys.stdout.fileno()
+                output = memoryview(text.encode("ascii"))
+                while output:
+                    output = output[os.write(fd, output) :]
 
     def _reply(self, request_id: object, result: dict[str, Any]) -> None:
         self._send({"id": request_id, "result": result})
@@ -380,30 +400,9 @@ class McpServer:
             if isinstance(request_id, bool) or not isinstance(request_id, (str, int)):
                 self._error(None, INVALID_REQUEST, "Invalid request ID.")
                 return
-            with self._calls_lock:
-                duplicate = request_id in self._calls
-            if duplicate:
-                self._error(request_id, INVALID_REQUEST, "Request ID already in use.")
-                return
-            self._threads = [t for t in self._threads if t.is_alive()]
-            if len(self._threads) >= MAX_TOOL_THREADS:
-                self._error(request_id, SERVER_BUSY, "Too many active tool calls.")
-                return
-            # Tools can take minutes, so each runs on its own thread.
-            with self._calls_lock:
-                self._calls[request_id] = None
-            thread = threading.Thread(
-                target=self._call_tool, args=(request_id, params), daemon=True
-            )
-            try:
-                thread.start()
-            except RuntimeError:
-                with self._calls_lock:
-                    self._calls.pop(request_id)
-                logging.exception("Could not start MCP tool thread")
-                self._error(request_id, INTERNAL_ERROR_CODE, INTERNAL_ERROR)
-            else:
-                self._threads.append(thread)
+            error = self._start_call(request_id, params)
+            if error is not None:
+                self._error(request_id, *error)
             return
         handler = self._methods().get(method)
         if handler is None:
@@ -416,6 +415,30 @@ class McpServer:
         except Exception:
             logging.exception("MCP request failed")
             self._error(request_id, INTERNAL_ERROR_CODE, INTERNAL_ERROR)
+
+    def _start_call(
+        self, request_id: str | int, params: dict[str, Any]
+    ) -> tuple[int, str] | None:
+        with self._calls_lock:
+            if self._closing:
+                return SERVER_BUSY, "Server is shutting down."
+            if request_id in self._calls:
+                return INVALID_REQUEST, "Request ID already in use."
+            self._threads = [t for t in self._threads if t.is_alive()]
+            if len(self._threads) >= MAX_TOOL_THREADS:
+                return SERVER_BUSY, "Too many active tool calls."
+            self._calls[request_id] = None
+            thread = threading.Thread(
+                target=self._call_tool, args=(request_id, params), daemon=True
+            )
+            try:
+                thread.start()
+            except RuntimeError:
+                self._calls.pop(request_id)
+                logging.exception("Could not start MCP tool thread")
+                return INTERNAL_ERROR_CODE, INTERNAL_ERROR
+            self._threads.append(thread)
+        return None
 
     def _methods(self) -> dict[str, Callable[[dict[str, Any]], dict[str, Any]]]:
         return {

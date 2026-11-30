@@ -18,18 +18,11 @@ describes it.
 
 from __future__ import annotations
 
-import csv as csv
-import gzip as gzip
 import json as json
 import os as os
 import re as re
-import zlib as zlib
 from collections.abc import Callable as Callable
 from collections.abc import Iterable as Iterable
-from collections.abc import Mapping as Mapping
-from collections.abc import Sequence as Sequence
-from dataclasses import dataclass as dataclass
-from dataclasses import field as field
 from datetime import datetime as datetime
 from datetime import timezone as timezone
 from importlib import resources as resources
@@ -44,17 +37,10 @@ from wgsextract_cli.core import clinical_evidence as clinical_evidence
 from wgsextract_cli.core import contamination as contamination
 from wgsextract_cli.core import cpic_data as cpic_data
 from wgsextract_cli.core import gene_lists as gene_lists
-from wgsextract_cli.core import read_scope as read_scope
 from wgsextract_cli.core import variant_confidence as variant_confidence
-from wgsextract_cli.core.builds import build_from_chr1_length as build_from_chr1_length
-from wgsextract_cli.core.builds import canonical_build as canonical_build
-from wgsextract_cli.core.builds import is_hg37_build as is_hg37_build
-from wgsextract_cli.core.builds import is_hg38_build as is_hg38_build
 from wgsextract_cli.core.cpic_data import CpicData as CpicData
-from wgsextract_cli.core.multiqc import find_documents as find_documents
 from wgsextract_cli.core.pgx_context import PgxContext as PgxContext
 from wgsextract_cli.core.ref_library.assets import input_stem as input_stem
-from wgsextract_cli.core.ref_library.models import sequence_lengths as sequence_lengths
 from wgsextract_cli.core.report_documents import (
     ReportAttemptDocument as ReportAttemptDocument,
 )

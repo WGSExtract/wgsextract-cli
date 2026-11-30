@@ -21,7 +21,7 @@ from tests.home_isolation import state_directory_setting
 from tests.htslib_helpers import needs_htslib, write_fasta
 from tests.test_microarray_library import MARKERS, _library, _sample_bam
 from wgsextract_cli.api.microarray import MicroarrayParams
-from wgsextract_cli.commands import _microarray_reuse as reuse
+from wgsextract_cli.commands._microarray import reuse
 from wgsextract_cli.core.microarray.targets import build_genome_wide_target
 from wgsextract_cli.core.results import CommandResult, collecting
 

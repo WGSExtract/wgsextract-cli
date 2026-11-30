@@ -6,8 +6,9 @@ the full CLI matrix; mixed PRs run the union of their areas.
 
 When moving modules, audit workflow `paths` filters as well as the import graph
 and ownership/review path lists. The remote-resource/real-chip concordance
-workflow covers both remaining flat `core/microarray_*.py` modules and the
-`core/microarray/**` package; Markdown exclusions still apply.
+workflow covers `commands/microarray.py`, `commands/_microarray/**`, the
+remaining flat `core/microarray_*.py` modules, and `core/microarray/**`;
+Markdown exclusions still apply.
 
 Remote-resource URL probes compare the resolved inventories at the PR's base
 and head (including composed URLs and version changes), checking only added
@@ -884,6 +885,11 @@ Modules that use shared `out/fake_30x` data must declare
 `pytestmark = pytest.mark.shared_fake_data`, including when they use it
 through a fixture from `tests/server_data.py`. The planner and scheduler
 use that marker to keep all shared-data modules in one shard and on one worker.
+
+On Linux ARM64, the xdist scheduler keeps modules that launch PowerShell
+on one worker to avoid overlapping `pwsh` startups (#1831). Other modules
+still run in parallel. The lane uses PowerShell from the hosted runner image;
+PowerShell crashes still fail tests and are not retried.
 
 - **Core:** every test not explicitly listed in `INTEGRATION_MODULES` in
   `scripts/ci_test_tiers.py`. New tests automatically join this tier.

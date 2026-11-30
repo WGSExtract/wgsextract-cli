@@ -123,8 +123,8 @@ def ydna_vcf(
     cancel: CancelToken | None = None,
     check: bool = True,
 ) -> CommandResult:
-    """Call Y-chromosome variants (output role ``y_vcf``; the ``variants``
-    metric counts them)."""
+    """Call haploid variants on the selected Y contigs (output role ``y_vcf``;
+    the ``variants`` metric counts them)."""
     from wgsextract_cli.commands.extract import run_ydna_vcf
 
     return execute(params, run_ydna_vcf, progress=progress, cancel=cancel, check=check)

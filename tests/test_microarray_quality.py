@@ -42,7 +42,7 @@ def test_filtered_and_nonfinite_quality_are_explicit_no_calls():
 
 
 def test_quality_does_not_silently_select_a_sample(monkeypatch, tmp_path):
-    from wgsextract_cli.commands import _microarray_combined
+    from wgsextract_cli.commands._microarray import combined as _microarray_combined
 
     monkeypatch.setattr(
         _microarray_combined, "_command_lines", lambda *_args: iter(["S1\n", "S2\n"])

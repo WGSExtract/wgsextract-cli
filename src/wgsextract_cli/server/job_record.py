@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
+import tempfile
 from collections import deque
 from collections.abc import Mapping
 from copy import deepcopy
@@ -169,3 +171,16 @@ def save_record(directory: Path, record: Mapping[str, Any]) -> None:
     staged = path.with_suffix(".json.tmp")
     staged.write_text(json.dumps(record, indent=1), encoding="utf-8", newline="\n")
     os.replace(staged, path)
+
+
+def write_private_json(path: Path, data: Mapping[str, Any]) -> None:
+    """Atomically publish ``data`` readable by this user only."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(data, f, indent=1)
+        os.replace(temporary, path)
+    finally:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(temporary)

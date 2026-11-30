@@ -70,6 +70,50 @@ def test_worker(request):
     assert workers["test_first"] == workers["test_second"] != workers["test_other"]
 
 
+def test_1831_linux_arm64_powershell_tests_do_not_overlap(
+    pytester: pytest.Pytester,
+) -> None:
+    pytester.makeconftest("""
+from unittest.mock import patch
+from tests.conftest import pytest_xdist_make_scheduler as make_scheduler
+
+def pytest_xdist_make_scheduler(config, log):
+    with patch("sys.platform", "linux"), patch("platform.machine", return_value="aarch64"):
+        return make_scheduler(config, log)
+""")
+    test = """
+from pathlib import Path
+
+def test_worker(request):
+    worker = request.config.workerinput["workerid"]
+    Path(__name__ + ".worker").write_text(worker)
+"""
+    pytester.makepyfile(
+        test_windows_native_optional_deps=test,
+        test_windows_source_archive=test,
+        test_other=test,
+    )
+    (pytester.path / "out").mkdir()
+    result = pytester.runpytest_subprocess(
+        "-p",
+        "xdist.plugin",
+        "-n",
+        "2",
+        "--dist",
+        "loadgroup",
+        "--basetemp",
+        str(pytester.path / "out" / "pytest"),
+    )
+
+    result.assert_outcomes(passed=3)
+    worker = {path.stem: path.read_text() for path in pytester.path.glob("*.worker")}
+    assert (
+        worker["test_windows_native_optional_deps"]
+        == worker["test_windows_source_archive"]
+        != worker["test_other"]
+    )
+
+
 def test_explicit_config_override_does_not_leak_between_tests(
     pytester: pytest.Pytester,
 ) -> None:
