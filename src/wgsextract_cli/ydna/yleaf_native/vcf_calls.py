@@ -92,7 +92,8 @@ def query_vcf(
     min_quality: int = 20,
     min_reads: int = 10,
     majority: int = 90,
-) -> tuple[dict[int, Call], bool]:
+    measure_marker_depth: bool = False,
+) -> tuple[dict[int, Call], bool, dict[int, int]]:
     if not positions:
         raise WGSExtractError("The Y marker panel contains no positions.")
     samples = run_command(
@@ -129,6 +130,7 @@ def query_vcf(
     observed_spans: dict[str, list[tuple[int, int]]] = defaultdict(list)
     serial = 0
     calls: dict[int, Call] = {}
+    marker_depths: dict[int, int] = {}
     reference_positions: set[int] = set()
     with (
         (work / "vcf-errors.txt").open("w+", encoding="utf-8", newline="\n") as errors,
@@ -191,6 +193,16 @@ def query_vcf(
                 values = dict(
                     zip(fields[8].split(":"), fields[9].split(":"), strict=False)
                 )
+                if measure_marker_depth and not block and start in positions:
+                    # Reference block depth is not a measurement at each marker.
+                    dp = values.get("DP", ".")
+                    depth = int(dp) if dp != "." else 0
+                    if dp == ".":
+                        ad = values.get("AD", ".").split(",")
+                        if all(d == "." or d.isdecimal() for d in ad):
+                            depth = sum(int(d) for d in ad if d != ".")
+                    if depth > 0:
+                        marker_depths[start] = max(depth, marker_depths.get(start, 0))
                 if not block and values.get("DP", ".") == "." and not call.description:
                     values["DP"] = str(call.reads)
                     fields[8], fields[9] = ":".join(values), ":".join(values.values())
@@ -312,9 +324,10 @@ def query_vcf(
         if any(codes):
             errors.seek(0)
             raise WGSExtractError(f"Reading Y VCF failed: {errors.read()[-500:]}")
-    return calls, any(
+    has_reference_evidence = any(
         pos in reference_positions
         and not call.description
         and call.base in ("A", "C", "G", "T")
         for pos, call in calls.items()
     )
+    return calls, has_reference_evidence, marker_depths

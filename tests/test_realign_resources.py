@@ -241,8 +241,8 @@ def test_stream_overlap_without_ram_uses_files_without_changing_aligner(
     )
     chosen = []
 
-    def align_files(args):
-        fakes.align(args)
+    def align_files(args, *, before_write):
+        fakes.align(args, before_write=before_write)
         chosen.append(
             realign.align_cmd.short_read_aligner(
                 args.aligner, str(ref), reads=args.read_count
@@ -402,7 +402,8 @@ def test_ultima_realign_counts_index_once_and_passes_through_unknown_counts(
     monkeypatch.setattr(realign_mapping, "indexed_read_count", count)
     monkeypatch.setattr(realign_steps, "indexed_read_count", count)
 
-    def align_ultima(args, *_a):
+    def align_ultima(args, *_a, before_write):
+        before_write()
         calls.append(("align", args.read_count))
         Path(tmp_path, "x_aligned.bam").write_text("aligned")
         Path(tmp_path, "x_aligned.bam.bai").write_text("index")

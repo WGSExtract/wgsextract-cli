@@ -148,6 +148,8 @@
 "app.status.actionBlocked" = "Action blocked"
 "app.status.ready" = "Ready"
 "app.status.runningAction.format" = "Running %{action}"
+"app.storage.cloudOutputAdvice" = "This folder appears to sync to the cloud. Write to a non-synced folder, then copy finished files here if needed."
+"app.storage.cloudWorkloadAdvice" = "This folder appears to sync to the cloud. Choose a non-synced local SSD with plenty of free space."
 "app.terminal.autoscroll.label" = "Auto-scroll"
 "app.terminal.cancelButton.title" = "Cancel"
 "app.terminal.cancellationRequested.line" = "Cancellation requested."

@@ -1,5 +1,6 @@
 /* Implementations for wgse_compat.h and sys/resource.h. */
 #include <windows.h>
+#include <winternl.h>
 #include <psapi.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -12,6 +13,12 @@
 #include "sys/mman.h"
 #include "sys/resource.h"
 #include "sys/times.h"
+
+#ifdef __MINGW32__
+/* UCRT exports this function, but MinGW's stdlib.h does not declare it. */
+_CRTIMP _invalid_parameter_handler __cdecl
+_set_thread_local_invalid_parameter_handler(_invalid_parameter_handler handler);
+#endif
 
 /* Binary I/O, as on Unix: stdin/stdout/stderr and files opened without "b"
  * or "t" don't rewrite \n as \r\n (UCRT's binmode.o is empty, so it can't
@@ -116,50 +123,134 @@ int getrusage(int who, struct rusage *usage)
 	return 0;
 }
 
-static OVERLAPPED at_offset(off_t offset)
+static int positioned_errno(DWORD error)
 {
-	OVERLAPPED o;
-	memset(&o, 0, sizeof(o));
-	o.Offset = (DWORD)((uint64_t)offset & 0xFFFFFFFFu);
-	o.OffsetHigh = (DWORD)((uint64_t)offset >> 32);
-	return o;
+	switch (error) {
+	case ERROR_INVALID_HANDLE: return EBADF;
+	case ERROR_ACCESS_DENIED:
+	case ERROR_SHARING_VIOLATION: return EACCES;
+	case ERROR_DISK_FULL:
+	case ERROR_HANDLE_DISK_FULL: return ENOSPC;
+	case ERROR_INVALID_PARAMETER:
+	case ERROR_NEGATIVE_SEEK: return EINVAL;
+	case ERROR_NOT_ENOUGH_MEMORY:
+	case ERROR_OUTOFMEMORY: return ENOMEM;
+	default: return EIO;
+	}
 }
 
 /* One call moves at most 1 GiB (ReadFile/WriteFile take a DWORD count);
  * callers loop on short counts, as POSIX allows. */
 #define WGSE_IO_CHUNK ((size_t)1 << 30)
 
-ssize_t pread(int fd, void *buf, size_t count, off_t offset)
+static void __cdecl ignore_invalid_fd(const wchar_t *expression, const wchar_t *function,
+				     const wchar_t *file, unsigned int line, uintptr_t reserved)
 {
+	(void)expression;
+	(void)function;
+	(void)file;
+	(void)line;
+	(void)reserved;
+}
+
+static ssize_t positioned_io(int fd, void *read_buf, const void *write_buf,
+			     size_t count, off_t offset, int writing)
+{
+	typedef NTSTATUS (NTAPI *query_file_fn)(HANDLE, PIO_STATUS_BLOCK, PVOID,
+					       ULONG, FILE_INFORMATION_CLASS);
+	/* These information classes and mode bits are defined in the WDK,
+	 * but are not exposed by all user-mode SDK headers. */
+	enum {
+		file_access_information = 8, file_mode_information = 16,
+		file_write_through = 0x02, file_no_intermediate_buffering = 0x08
+	};
+	ACCESS_MASK granted;
+	ULONG mode;
+	IO_STATUS_BLOCK status;
+	const DWORD access = writing ? FILE_WRITE_DATA : FILE_READ_DATA;
+	int saved_errno = errno;
+	_invalid_parameter_handler previous = _set_thread_local_invalid_parameter_handler(ignore_invalid_fd);
 	HANDLE h = (HANDLE)_get_osfhandle(fd);
-	OVERLAPPED o = at_offset(offset);
-	DWORD done = 0;
-	if (h == INVALID_HANDLE_VALUE) {
+	_set_thread_local_invalid_parameter_handler(previous);
+	if (h == INVALID_HANDLE_VALUE || h == (HANDLE)(intptr_t)-2) {
 		errno = EBADF;
 		return -1;
 	}
-	if (!ReadFile(h, buf, (DWORD)(count < WGSE_IO_CHUNK ? count : WGSE_IO_CHUNK), &done, &o)) {
-		if (GetLastError() == ERROR_HANDLE_EOF) return 0;
+	if (offset < 0) {
+		errno = EINVAL;
+		return -1;
+	}
+	SetLastError(ERROR_SUCCESS);
+	DWORD type = GetFileType(h);
+	if (type != FILE_TYPE_DISK) {
+		DWORD error = GetLastError();
+		errno = type == FILE_TYPE_UNKNOWN && error != ERROR_SUCCESS
+			? positioned_errno(error) : ESPIPE;
+		return -1;
+	}
+	query_file_fn query_file = (query_file_fn)(void (*)(void))
+		GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQueryInformationFile");
+	/* Reopening must not upgrade a read-only or append-only handle just
+	 * because the process itself can open the file for writing. */
+	if (!query_file || query_file(h, &status, &granted, sizeof(granted),
+				     (FILE_INFORMATION_CLASS)file_access_information) != 0) {
 		errno = EIO;
 		return -1;
 	}
+	if (!(granted & access)) {
+		errno = EBADF;
+		return -1;
+	}
+	if (query_file(h, &status, &mode, sizeof(mode),
+		       (FILE_INFORMATION_CLASS)file_mode_information) != 0) {
+		errno = EIO;
+		return -1;
+	}
+	DWORD flags = FILE_FLAG_OVERLAPPED;
+	if (mode & file_write_through) flags |= FILE_FLAG_WRITE_THROUGH;
+	if (mode & file_no_intermediate_buffering) flags |= FILE_FLAG_NO_BUFFERING;
+
+	/* Even with an explicit OVERLAPPED offset, a synchronous handle moves
+	 * its cursor. DuplicateHandle shares that cursor; ReOpenFile gives us
+	 * an independent handle to the same file. Never fall back to seeking
+	 * the original handle, even if its sharing mode prevents reopening. */
+	HANDLE io = ReOpenFile(h, access | SYNCHRONIZE,
+			      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+			      flags);
+	if (io == INVALID_HANDLE_VALUE) {
+		errno = positioned_errno(GetLastError());
+		return -1;
+	}
+	OVERLAPPED o = {0};
+	o.Offset = (DWORD)(uint64_t)offset;
+	o.OffsetHigh = (DWORD)((uint64_t)offset >> 32);
+	DWORD bytes = (DWORD)(count < WGSE_IO_CHUNK ? count : WGSE_IO_CHUNK);
+	DWORD done = 0;
+	BOOL ok = writing ? WriteFile(io, write_buf, bytes, NULL, &o)
+			  : ReadFile(io, read_buf, bytes, NULL, &o);
+	DWORD error = ok ? ERROR_SUCCESS : GetLastError();
+	/* This private handle has only one operation, so no event is needed. */
+	if (ok || error == ERROR_IO_PENDING) {
+		ok = GetOverlappedResult(io, &o, &done, TRUE);
+		error = ok ? ERROR_SUCCESS : GetLastError();
+	}
+	CloseHandle(io);
+	if (!ok && (writing || error != ERROR_HANDLE_EOF)) {
+		errno = positioned_errno(error);
+		return -1;
+	}
+	errno = saved_errno;
 	return (ssize_t)done;
+}
+
+ssize_t pread(int fd, void *buf, size_t count, off_t offset)
+{
+	return positioned_io(fd, buf, NULL, count, offset, 0);
 }
 
 ssize_t pwrite(int fd, const void *buf, size_t count, off_t offset)
 {
-	HANDLE h = (HANDLE)_get_osfhandle(fd);
-	OVERLAPPED o = at_offset(offset);
-	DWORD done = 0;
-	if (h == INVALID_HANDLE_VALUE) {
-		errno = EBADF;
-		return -1;
-	}
-	if (!WriteFile(h, buf, (DWORD)(count < WGSE_IO_CHUNK ? count : WGSE_IO_CHUNK), &done, &o)) {
-		errno = GetLastError() == ERROR_DISK_FULL ? ENOSPC : EIO;
-		return -1;
-	}
-	return (ssize_t)done;
+	return positioned_io(fd, NULL, buf, count, offset, 1);
 }
 
 ssize_t getline(char **lineptr, size_t *n, FILE *stream)

@@ -28,4 +28,7 @@ ctest --test-dir build -R "^bwa_(release_dense_sa|capabilities|smoke|cuda_cpu_fa
 rem Don't ship the binary with the benchmark/failure-injection flags enabled.
 cmake -S native -B build -DBUILD_TESTING=OFF || exit /b 1
 cmake --build build --parallel 8 || exit /b 1
+rem A CUDA DLL in the import table would prevent CPU startup without the driver.
+dumpbin /dependents "build\bwa\wgse-bwa.exe" > "build\bwa\imports.txt" || exit /b 1
+findstr /i /r /c:"nvcuda[.]dll" /c:"cudart.*[.]dll" "build\bwa\imports.txt" && exit /b 1
 cmake --install build --prefix "%PREFIX%\Library" || exit /b 1

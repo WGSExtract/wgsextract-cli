@@ -148,6 +148,8 @@
 "app.status.actionBlocked" = "Ação bloqueada"  # i18n-source-hash:304a5f14
 "app.status.ready" = "Pronto"  # i18n-source-hash:20c7c552
 "app.status.runningAction.format" = "Executando %{action}"  # i18n-source-hash:6d273d1a
+"app.storage.cloudOutputAdvice" = "Esta pasta parece ser sincronizada com a nuvem. Grave em uma pasta não sincronizada e, se necessário, copie os arquivos concluídos para cá."  # i18n-source-hash:34cd4e41
+"app.storage.cloudWorkloadAdvice" = "Esta pasta parece ser sincronizada com a nuvem. Escolha uma pasta não sincronizada em um SSD local com bastante espaço livre."  # i18n-source-hash:43543310
 "app.terminal.autoscroll.label" = "Rolagem automática"  # i18n-source-hash:a03e7fab
 "app.terminal.cancelButton.title" = "Cancelar"  # i18n-source-hash:77dfd213
 "app.terminal.cancellationRequested.line" = "Cancelamento solicitado."  # i18n-source-hash:4db8fc7e

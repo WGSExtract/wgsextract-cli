@@ -64,6 +64,8 @@ export type LabelTextKey =
     | "workspaceLocationCurrentLabel"
     | "workspaceLocationUseDefaultTitle"
     | "workspaceLocationNote"
+    | "cloudOutputAdvice"
+    | "cloudWorkloadAdvice"
     | "workspaceLocationMoveTitle"
     | "workspaceLocationMoveConfirm"
     | "workspaceLocationMovingFormat"

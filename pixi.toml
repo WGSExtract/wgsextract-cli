@@ -472,12 +472,12 @@ actionlint = ">=1.7.12,<2"
 tomli = ">=2.0.1"
 
 [feature.lint.tasks]
-# Worktree cleanup requires Linux. Longrun and the resource-usage benchmarks
-# require Unix. Check the real system APIs where each tool can run.
+# Longrun and the resource-usage benchmarks require Unix. Check the real
+# system APIs where each tool can run.
 typecheck-platforms = """
 mypy --platform linux --cache-dir .mypy_cache/linux &&
-mypy --platform darwin --cache-dir .mypy_cache/darwin --exclude '^scripts/(cleanup_worktrees|cleanup_worktree_(activity|git|inventory)|worktree_activity_inspector)[.]py$' &&
-mypy --platform win32 --cache-dir .mypy_cache/win32 --exclude '^scripts/(cleanup_worktrees|cleanup_worktree_(activity|git|inventory)|worktree_activity_inspector|longrun|fastq_archive_bench|benchmark_microarray_parallel)[.]py$'
+mypy --platform darwin --cache-dir .mypy_cache/darwin &&
+mypy --platform win32 --cache-dir .mypy_cache/win32 --exclude '^scripts/(longrun|fastq_archive_bench|benchmark_microarray_parallel)[.]py$'
 """
 
 [feature.dev.dependencies]

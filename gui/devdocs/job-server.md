@@ -81,7 +81,11 @@ ready line. The GUI sends the ID header only to those servers.
 | `GET /jobs/{id}/log?tail=0` | The job's whole log as text; it is added to the action's output. |
 | `DELETE /jobs/{id}` | Cancels the job. 409 means it had already finished. |
 
-When the user cancels the action, the app sends `DELETE` and follows the job's events until it has finished, for up to a minute.
+If the server returns `503 busy` for the event stream, the app polls the
+same job without requesting a server-side wait. Job reads and cancellation
+briefly retry transient connection failures; they never resubmit a job. When
+the user cancels the action, the app sends `DELETE` and keeps following the
+job for up to a minute.
 
 To explicitly reject before creating a job, return `{"error": {"code": "...", "message": "..."}}`
 with one of these status and code combinations:

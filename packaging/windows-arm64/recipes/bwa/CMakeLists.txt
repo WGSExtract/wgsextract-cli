@@ -13,6 +13,7 @@ find_package(PThreads4W REQUIRED)
 find_package(getopt CONFIG REQUIRED)
 
 set(WGSE_WINDOWS "${CMAKE_CURRENT_LIST_DIR}/../../../windows")
+set(WGSE_MSVC "${WGSE_WINDOWS}/compat/msvc-arm64")
 add_library(bwa_core STATIC
     "${WGSE_BWA_SOURCE}/utils.c"
     "${WGSE_BWA_SOURCE}/kthread.c"
@@ -31,7 +32,7 @@ add_library(bwa_core STATIC
     "${WGSE_BWA_SOURCE}/is.c"
     "${WGSE_BWA_SOURCE}/bwtindex.c"
     "${WGSE_WINDOWS}/compat/wgse_compat.c"
-    msvc_time.c
+    "${WGSE_MSVC}/msvc_time.c"
 )
 target_compile_definitions(bwa_core PUBLIC
     _CRT_SECURE_NO_WARNINGS _CRT_NONSTDC_NO_WARNINGS _USE_MATH_DEFINES
@@ -39,11 +40,11 @@ target_compile_definitions(bwa_core PUBLIC
 )
 target_compile_options(bwa_core PUBLIC
     /UNDEBUG
-    /FI"${CMAKE_CURRENT_LIST_DIR}/msvc_compat.h"
+    /FI"${WGSE_MSVC}/bwa_posix.h"
 )
 set_source_files_properties("${WGSE_BWA_SOURCE}/ksw.c" PROPERTIES COMPILE_OPTIONS "/showIncludes")
 target_include_directories(bwa_core PUBLIC
-    "${CMAKE_CURRENT_LIST_DIR}/include"
+    "${WGSE_MSVC}/include"
     "${WGSE_WINDOWS}/compat/include"
     "${WGSE_BWA_SOURCE}"
 )

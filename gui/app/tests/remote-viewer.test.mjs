@@ -36,6 +36,7 @@ async function fixture(t) {
     let redirect = false;
     let unavailable = false;
     let delayedHead;
+    let version = 0, replaceAfterRead = false;
     const remote = await listen(t, async (request, response) => {
         if (request.headers.authorization !== `Bearer ${remoteToken}`) { response.writeHead(401).end(); return; }
         const url = new URL(request.url, "http://localhost");
@@ -59,9 +60,17 @@ async function fixture(t) {
             response.writeHead(416, { "content-range": `bytes */${bytes.length}`, "content-length": "0" }).end();
             return;
         }
-        response.writeHead(range ? 206 : 200, { "content-length": String(end - start + 1),
+        if (request.method === "GET" && end - start + 1 > 64 * 1024 * 1024) {
+            response.writeHead(416, { "content-range": `bytes */${bytes.length}`, "content-length": "0" }).end();
+            return;
+        }
+        response.writeHead(range ? 206 : 200, { "content-length": String(end - start + 1), etag: `"file-${version}"`,
             ...(range ? { "content-range": `bytes ${start}-${end}/${bytes.length}` } : {}) });
         response.end(request.method === "HEAD" ? undefined : bytes.subarray(start, end + 1));
+        if (replaceAfterRead && request.method === "GET") {
+            replaceAfterRead = false;
+            version++;
+        }
     });
     const selected = path.join(root, "operator-config.toml");
     await writeFile(selected, `url = ${JSON.stringify(`${remote.base}/v1`)}\ntoken = ${JSON.stringify(remoteToken)}\n`);
@@ -103,6 +112,7 @@ async function fixture(t) {
     });
     return { ...backend, bundle, selected, privateConfig, remoteToken, files, requests, post, configure, open,
         data, index, fasta, context, setRedirect: (value) => { redirect = value; },
+        replaceAfterNextRead: () => { replaceAfterRead = true; },
         setUnavailable: () => { unavailable = true; },
         delayHead() {
             let arrived, release;
@@ -120,6 +130,36 @@ async function fixture(t) {
         },
     };
 }
+
+test("#1711: a large viewer range streams across the CLI limit without mixing versions", async (t) => {
+    const f = await fixture(t);
+    const size = 64 * 1024 * 1024 + 8;
+    const file = Buffer.alloc(size);
+    file.write("last", size - 4);
+    f.files.set(f.data, file);
+    const session = await (await f.open(await f.configure())).json();
+    const track = session.files.tracks[0];
+    const read = () => fetch(`${f.base}${track.url}`, {
+        headers: { ...track.headers, range: `bytes=4-${size - 1}` },
+    });
+    const r = await read();
+    assert.equal(r.status, 206);
+    assert.equal(r.headers.get("content-range"), `bytes 4-${size - 1}/${size}`);
+    let length = 0, tail = Buffer.alloc(0);
+    for await (const chunk of r.body) {
+        length += chunk.length;
+        tail = Buffer.concat([tail, chunk.subarray(-4)]).subarray(-4);
+    }
+    assert.equal(length, size - 4);
+    assert.equal(tail.toString(), "last");
+    f.replaceAfterNextRead();
+    const replaced = await read();
+    await assert.rejects(async () => {
+        for await (const _chunk of replaced.body) {
+            // Drain the partial response and observe the aborted stream.
+        }
+    });
+});
 
 test("#1160: configuring and loading a saved destination makes no remote request or token response", async (t) => {
     const f = await fixture(t);

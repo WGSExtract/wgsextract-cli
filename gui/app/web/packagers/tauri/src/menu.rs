@@ -4,10 +4,12 @@ use tauri::Manager;
 pub(crate) const CHECK_FOR_UPDATES_MENU_ID: &str = "check-for-updates";
 pub(crate) const LOAD_BUNDLE_MENU_ID: &str = "load-bundle";
 pub(crate) const ABOUT_MENU_ID: &str = "about-wgsextract-gui";
+#[cfg(target_os = "macos")]
+pub(crate) const QUIT_MENU_ID: &str = "quit-wgsextract-gui";
 
 pub(crate) fn app_menu<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<Menu<R>> {
     let menu = Menu::default(app)?;
-    replace_about_menu_item(app, &menu)?;
+    replace_app_menu_items(app, &menu)?;
     let load_bundle = MenuItem::with_id(
         app,
         LOAD_BUNDLE_MENU_ID,
@@ -27,7 +29,7 @@ pub(crate) fn app_menu<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::R
 }
 
 #[cfg(target_os = "macos")]
-fn replace_about_menu_item<R: tauri::Runtime>(
+fn replace_app_menu_items<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     menu: &Menu<R>,
 ) -> tauri::Result<()> {
@@ -36,14 +38,23 @@ fn replace_about_menu_item<R: tauri::Runtime>(
         return Ok(());
     };
     let _ = app_menu.remove_at(0)?;
-    let about_label = format!("About {}", app_name(app));
+    let name = app_name(app);
+    let about_label = format!("About {name}");
     let about = MenuItem::with_id(app, ABOUT_MENU_ID, about_label, true, None::<&str>)?;
     app_menu.insert(&about, 0)?;
+    // The default Quit invokes AppKit's terminate: directly, bypassing ExitRequested.
+    let items = app_menu.items()?;
+    if let Some(item) = items.last().and_then(|item| item.as_predefined_menuitem()) {
+        let index = items.len() - 1;
+        let quit = MenuItem::with_id(app, QUIT_MENU_ID, item.text()?, true, Some("Cmd+Q"))?;
+        let _ = app_menu.remove_at(index)?;
+        app_menu.insert(&quit, index)?;
+    }
     Ok(())
 }
 
 #[cfg(not(target_os = "macos"))]
-fn replace_about_menu_item<R: tauri::Runtime>(
+fn replace_app_menu_items<R: tauri::Runtime>(
     _app: &tauri::AppHandle<R>,
     _menu: &Menu<R>,
 ) -> tauri::Result<()> {
@@ -59,25 +70,11 @@ fn add_platform_menu_items<R: tauri::Runtime>(
     #[cfg(target_os = "macos")]
     add_check_for_updates_to_app_menu(app, menu, check_for_updates)?;
 
-    #[cfg(target_os = "macos")]
-    add_items_to_file_menu(app, menu, &[load_bundle])?;
-
+    let mut leading_items = vec![load_bundle];
     #[cfg(not(target_os = "macos"))]
-    add_items_to_file_menu(app, menu, &[load_bundle, check_for_updates])?;
-
+    leading_items.push(check_for_updates);
     #[cfg(not(windows))]
-    add_uninstall_to_file_menu(app, menu)?;
-
-    Ok(())
-}
-
-/// Neither the Trash nor a Linux package manager removes what setup put in the user's home; the
-/// app's Uninstall does. Windows uses its NSIS uninstaller.
-#[cfg(not(windows))]
-fn add_uninstall_to_file_menu<R: tauri::Runtime>(
-    app: &tauri::AppHandle<R>,
-    menu: &Menu<R>,
-) -> tauri::Result<()> {
+    // Windows uses its NSIS uninstaller.
     let uninstall = MenuItem::with_id(
         app,
         crate::app_uninstall::UNINSTALL_MENU_ID,
@@ -85,12 +82,9 @@ fn add_uninstall_to_file_menu<R: tauri::Runtime>(
         true,
         None::<&str>,
     )?;
-    if let Some(file_menu) = find_submenu_by_text(menu, "File")? {
-        // After Load Bundle and Check for Updates, before the separator.
-        file_menu.insert(&uninstall, 2)?;
-    }
-
-    Ok(())
+    #[cfg(not(windows))]
+    leading_items.push(&uninstall);
+    add_items_to_file_menu(app, menu, &leading_items)
 }
 
 #[cfg(target_os = "macos")]
@@ -159,7 +153,8 @@ fn find_submenu_by_text<R: tauri::Runtime>(
 
 pub(crate) fn request_about<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     if let Some(window) = app.get_webview_window("main") {
-        if let Err(error) = window.eval("window.dispatchEvent(new Event('wgsextract-gui-show-about'))")
+        if let Err(error) =
+            window.eval("window.dispatchEvent(new Event('wgsextract-gui-show-about'))")
         {
             eprintln!("Failed to dispatch about event: {error}");
         }

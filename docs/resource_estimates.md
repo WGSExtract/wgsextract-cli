@@ -710,31 +710,40 @@ pair (2026-11-18) recorded 86.77 min for CPU because the host slept during the
 run, and is superseded by this repeat.
 
 For **capacity planning only**, multiplying chr20 by 47.9 gives about 24 GiB
-temporary space and 1.47 GiB output. The same mechanical scaling gives
-12.1 h for MPS, **not a measured or reliable whole-genome ETA**: chr20's
-depth/candidate mix, including its pericentromere, is not representative.
-Do not scale peak RSS linearly or assume the whole genome fits from this
-slice alone. Its measured temp peak also exceeds the current CPU-path
-preflight estimate (~0.18 GiB); reserve space from measurements, not that
-estimate alone. Before paired whole genomes, check large-contig/gather memory
-and staging disk, and use run-scoped sleep prevention and failure
-notifications.
+temporary space and 1.47 GiB output. This is a linear projection, not a
+measurement of a single whole-genome invocation. The measured chr20 temp
+peak exceeds the CPU-path preflight estimate (~0.18 GiB); reserve space from
+measurements, not that estimate alone. Peak RSS does not scale linearly with
+genome length.
 
-**M1 Pro whole primary genome:** The [HG002 ONT MPS + LongPhase run](https://github.com/WGSExtract/wgsextract-cli/issues/1101#issuecomment-7214587498)
-used four caller threads, gVCF, Clair3 2.0.5 and `macos-clair3-2`. It called
-chr1–22, chrX, chrY and chrM serially in separate native-caller runs, excluding
-unplaced and decoy contigs. Measured totals exclude pauses and failed attempts.
+**M1 Pro whole primary genome (32 GiB):** The [paired CPU and MPS runs](https://github.com/WGSExtract/wgsextract-cli/issues/1101#issuecomment-7264733347)
+used public HG002 ONT reads, GRCh38 no-alt, four caller threads, gVCF,
+LongPhase and Clair3 2.0.5 (`macos-clair3-2`). Each backend called chr1–22,
+chrX, chrY and chrM serially in separate native-caller runs, excluding
+unplaced and decoy contigs.
 
-| Phase | Total elapsed | Peak sampled process-tree RSS | Disk |
-| --- | ---: | ---: | ---: |
-| Stage public CRAM into indexed per-contig BAMs | 358.58 min | Not measured | 14.17 GiB largest BAM |
-| Call variants with MPS and LongPhase | 500.53 min (8 h 21 min) | 8.46 GiB | 1.27 GiB peak caller temp; 1.30 GiB total VCF + gVCF |
+| Metric | CPU | MPS |
+| --- | ---: | ---: |
+| Caller wall time (sum of awake contig times) | 687.38 min (11 h 27 min) | 500.53 min (8 h 21 min) |
+| Peak sampled caller process-tree RSS (chrX) | 8.466 GiB | 8.462 GiB |
+| Peak caller temporary space | 1.275 GiB | 1.275 GiB |
+| Total compressed VCF + gVCF | 1.30 GiB | 1.30 GiB |
+| CRAM-to-indexed-BAM staging time (separate) | 312.48 min | 358.58 min |
+| Largest staged BAM | 14.17 GiB | 14.17 GiB |
 
-These are per-contig workflow measurements, not estimates of a single
-whole-genome CLI invocation. Sampled tree RSS can double-count shared pages
-and does not measure unified GPU-memory use. The whole-genome CPU baseline
-was not measured, so the paired chr20 speedup cannot be applied to this run.
-See the [accuracy results](ont.md#clair3-optional).
+MPS was 1.37× as fast for calling. Caller times exclude staging, scoring,
+waits and retries; these are not timings for one whole-genome CLI invocation.
+Power and thermal conditions were not controlled. Sampled tree RSS can
+double-count shared pages and does not measure GPU allocations in unified
+memory. See the [accuracy results](ont.md#clair3-optional).
+
+**16 GB M1 planning estimate (not measured):** For the same serial,
+four-thread CPU workflow, use about 11.5 h of caller time (plus staging) and
+8.5 GiB peak caller tree RSS as starting estimates from the 32 GiB M1 Pro.
+Actual time depends on CPU speed and memory pressure. RSS is not total
+system memory; leave room for macOS and other processes. These figures do
+not establish that a 16 GB Mac can run MPS or a single whole-genome call
+without swapping.
 
 ### Clair3's temporary space
 
@@ -846,7 +855,9 @@ about 97 GiB for a local copy of this input if needed.
 Both callers read a primary-only CRAM 3.0 copy (81.4 GB) of the realigned
 output from the Apple M1 run in #431. `vcf clair3` checks
 [its temporary space](#clair3s-temporary-space)
-before it starts. The realign preflight first budgeted the output at 1.7x
+before it starts. See also the [Apple Silicon Clair3 measurements](#clair3-on-the-gpu)
+for the separate benchmark using the original HG002 ONT alignment.
+The realign preflight first budgeted the output at 1.7x
 the input CRAM; this genome needed 1.79x, so it now budgets 1.8x ([long-read
 disk](#long-read-disk)). Each of these steps prints its [host
 requirement](#whole-genome-host-requirement) first: for this CRAM on 7 threads,

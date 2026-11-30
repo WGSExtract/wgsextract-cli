@@ -2,12 +2,15 @@
 
 import gzip
 import hashlib
+import http.client
+import logging
 import os
 import random
 import shutil
 import subprocess
 from collections.abc import Iterator
 from pathlib import Path
+from urllib.request import HTTPSHandler
 
 import pytest
 
@@ -139,6 +142,39 @@ def test_1619_repairs_only_damaged_bgzf_blocks(
         f"bytes={second}-{second + 17}",
         f"bytes={second}-{second_end - 1}",
     ]
+
+
+def test_1712_pinned_bgzf_repair_rejects_https_downgrade(
+    server, bgzf_panel, tmp_path, monkeypatch, caplog
+):
+    # Keep the HTTPS URL for redirect evaluation but use a loopback socket
+    # without TLS so the test needs no certificates or installed trust roots.
+    def open_test_https(handler, request):
+        return handler.do_open(http.client.HTTPConnection, request)
+
+    monkeypatch.setattr(HTTPSHandler, "https_open", open_test_https)
+    caplog.set_level(logging.DEBUG)
+    data, blocks = bgzf_panel
+
+    with serving(data) as target:
+
+        def corrupt(start, body):
+            server.redirects["panel"] = target.url
+            return _flip_bytes(start, body, blocks[0][1] - 8)
+
+        server.transform_get = corrupt
+        url = server.url_for("panel").replace("http://", "https://", 1)
+        dest = tmp_path / "panel.vcf.gz"
+        assert not downloads.download_file(
+            url,
+            str(dest),
+            progress_callback=lambda *_: None,
+            expected_sha256=hashlib.sha256(data).hexdigest(),
+            use_cache=False,
+        )
+        assert not target.requests
+        assert not dest.exists()
+        assert "HTTPS redirect to unencrypted HTTP" in caplog.text
 
 
 @pytest.mark.parametrize("corruption", ["BSIZE", "XLEN", "truncated"])

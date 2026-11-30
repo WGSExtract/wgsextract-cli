@@ -8,6 +8,7 @@ import { setRender } from "./rerender.js";
 import { captureFocus, restoreFocus } from "./focus-state.js";
 import { captureKeyedScrollStates, captureScrollState, restoreKeyedScrollStates, restoreScrollState, type ScrollSnapshot } from "./scroll-state.js";
 import { runSetup } from "./operations-setup.js";
+import { runAction } from "./operations-actions.js";
 import { beginActionPrecheckRender, clearActionPrecheckCache, endActionPrecheckRender } from "./operations-data.js";
 import { finishSplitterDrag, refreshSplitterSizes } from "./splitters.js";
 import { state } from "./state.js";
@@ -27,6 +28,8 @@ import { networkAllowed } from "../../../shared/network-settings.js";
 import { showNetworkConsent } from "./network-consent.js";
 import { hideFloatingTooltip } from "./tooltips.js";
 import { bindDiagnosticDocLinks } from "./diagnostic-doc-links.js";
+import { bindActionEvents, setActionInvocations, type ActionInvocations } from "./action-invocations.js";
+import { bindLibraryEvents } from "./library-events.js";
 const app: HTMLElement = (() => {
     const el = document.querySelector<HTMLElement>("#app");
     if (!el) {
@@ -41,6 +44,10 @@ let initialLaunch = true;
 let devReloadInstalled = false;
 setRender(render);
 bindDiagnosticDocLinks(document);
+bindActionEvents(app, ({ action, context, reference }, opener) => {
+    void runAction(action, context, reference, { opener });
+});
+bindLibraryEvents(app);
 window.addEventListener("resize", () => {
     refreshSplitterSizes(app);
     revealPathInputEnds(app);
@@ -80,6 +87,7 @@ async function bootstrap(locale?: string) {
         state.exitCodeReference = new Map((bundle.manifest.exitCodeReference ?? []).map((entry) => [Number(entry.code), entry]));
         state.bundleRootPath = bundle.bundleRootPath;
         state.usersWorkspacePath = bundle.usersWorkspacePath ?? "";
+        state.cloudStorageAliases = bundle.cloudStorageAliases ?? null;
         state.sourceRootPath = bundle.sourceRootPath;
         state.lastResultDocumentPaths = bundle.lastResultDocumentPaths ?? {};
         ensureMainTerminal();
@@ -177,6 +185,7 @@ function render() {
     app.classList.toggle("setup-needed", setupNeedsAttention());
     const activeTerminalID = activeTerminalEntryID();
     hideFloatingTooltip();
+    const invocations: ActionInvocations = new Map();
     beginActionPrecheckRender();
     try {
         app.innerHTML = `
@@ -192,7 +201,7 @@ function render() {
     <div class="detail-shell">
       ${renderBundleActionBar()}
       ${renderSetupGlobalStatusBar()}
-      <main class="page-panel" data-page-panel-id="${escapeAttribute(activePage?.id ?? "")}">${activePage && networkAllowed(state.networkSettings, "explicit") ? renderPage(activePage) : ""}</main>
+      <main class="page-panel" data-page-panel-id="${escapeAttribute(activePage?.id ?? "")}">${activePage && networkAllowed(state.networkSettings, "explicit") ? renderPage(activePage, invocations) : ""}</main>
       ${state.isTerminalVisible ? `<div class="terminal-resizer" data-terminal-resizer role="separator" aria-orientation="horizontal" aria-label="Resize command output" tabindex="0"></div>` : ""}
       ${renderTerminalPane()}
     </div>
@@ -204,6 +213,7 @@ function render() {
     ${renderSetupPromptDialog()}
     ${state.aboutDialogVisible ? renderAboutDialog() : ""}
   `;
+        setActionInvocations(app, invocations);
     } finally {
         endActionPrecheckRender();
     }
@@ -296,6 +306,7 @@ function applyDocumentPreferences() {
 function renderError(error: unknown) {
     hideFloatingTooltip();
     finishSplitterDrag();
+    setActionInvocations(app);
     const message = errorMessage(error);
     app.dataset.state = "error";
     app.innerHTML = `<main class="loading-screen"><h1>${escapeHTML(state.labels.loadWebUITitle ?? "Could not load Web UI")}</h1><p class="inline-error">${escapeHTML(message)}</p></main>`;

@@ -30,6 +30,7 @@ export function createInitialState(): WebUIState {
         networkSettings: { consent: "pending", allowUpdateChecks: false, mode: "automatic", detectedCost: "unknown" },
         bundleRootPath: "",
         usersWorkspacePath: "",
+        cloudStorageAliases: null,
         lastResultDocumentPaths: {},
         sourceRootPath: "",
         appVersion: "",

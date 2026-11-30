@@ -130,3 +130,16 @@ Below that, the card edits your shared `config.toml` directly (see the CLI
 Per-command inputs, such as the reference genome or the input, mother and
 father VCFs, are chosen on each command's own page. Haplogrep is part of the
 installed CLI and needs no path.
+
+### Choose drives for large runs
+
+Set **Temporary Directory**, **Reference Data Library**, and **Reference Genome
+Library** to folders on a fast local SSD with ample free space. Source BAM/CRAM
+files and finished results can live on a slower external or network drive once
+the temporary folder is on the SSD. If you leave **Temporary Directory** unset,
+large jobs can write temporary files alongside the results.
+
+Avoid active work in OneDrive, iCloud Drive (including Desktop and Documents if
+synced), Dropbox, and Google Drive. Settings warns when a folder path looks
+cloud-synced, but you can still save it. Copy completed files to the synced
+folder after the run if you need them there.

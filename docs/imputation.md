@@ -22,6 +22,29 @@ Above about 8x, call the reads directly (`vcf snp`, `vcf deepvariant`):
 imputation adds little there and can only find variants the panel holds.
 `vcf impute` warns (`high_depth_imputation`) when the reads are deeper.
 
+## Low-pass autosomal workflow
+
+Start with your GRCh38 BAM or CRAM. Try `chr20` using the commands above,
+then use `--chromosomes chr1-22` in both commands for all autosomes.
+`ref imputation --install` downloads public panel data; your reads stay local.
+
+For a [chip export](microarray.md), disable the read depth and genotype
+quality thresholds because GLIMPSE2 does not supply those fields:
+
+```sh
+wgsextract microarray --input imputed.vcf.gz --min-dp 0 --min-gq 0
+```
+
+The imputation-confidence filter still applies. Run [`report`](personal-report.md)
+on the sample folder or workspace to summarize the analyses you ran.
+Expect no-calls at chip sites outside the panel or below the genotype
+confidence cutoff. Imputation tends to work better for common variants
+and for samples whose ancestry the panel represents. Confirm any important
+finding with direct sequencing or a targeted test.
+
+Use your original alignment for [mtDNA and Y-DNA placement](lineage.md#low-pass-wgs);
+the autosomal panel covers neither.
+
 ## The reference panel
 
 `ref imputation --install --chromosomes chr20` (or `chr1-22`, or `all`)

@@ -2,6 +2,7 @@
 spoken to with the official MCP SDK's client."""
 
 import contextlib
+import http.client
 import ipaddress
 import json
 import os
@@ -15,6 +16,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Any
+from urllib.parse import urlsplit
 
 import psutil
 import pytest
@@ -60,17 +62,30 @@ class Served:
 def _serve(
     *args: str,
     cancel_grace_seconds: float | None = None,
+    transport_limits: tuple[int, int] | None = None,
     stderr: IO[str] | int = subprocess.DEVNULL,
 ) -> Iterator[Served]:
     command = get_cli_command()
+    setup = ""
     if cancel_grace_seconds is not None:
         # Scale the clock boundary without replacing the worker or process kill.
+        setup += (
+            "from wgsextract_cli.server import jobs; "
+            f"jobs.CANCEL_GRACE_SECONDS = {cancel_grace_seconds!r}; "
+        )
+    if transport_limits is not None:
+        concurrency, idle_timeout = transport_limits
+        setup += (
+            "from wgsextract_cli.server import mcp_http; "
+            f"mcp_http.MAX_CONCURRENCY = {concurrency!r}; "
+            f"mcp_http.KEEP_ALIVE_SECONDS = {idle_timeout!r}; "
+            f"mcp_http.INPUT_TIMEOUT_SECONDS = {idle_timeout!r}; "
+        )
+    if setup:
         command = [
             sys.executable,
             "-c",
-            "from wgsextract_cli.server import jobs; "
-            f"jobs.CANCEL_GRACE_SECONDS = {cancel_grace_seconds!r}; "
-            "from wgsextract_cli.main import main; main()",
+            setup + "from wgsextract_cli.main import main; main()",
         ]
     proc = subprocess.Popen(
         [*command, "serve", "--mcp-transport", "http", "--ready-json", *args],
@@ -150,6 +165,71 @@ def test_mcp_http_refuses_requests_without_the_token_or_a_local_host(work):
 
         status, _ = _post(served.url, INITIALIZE, auth)
         assert status == 200
+
+
+@pytest.mark.parametrize("name", ["Host", "Origin", "Authorization"])
+def test_1711_mcp_http_refuses_duplicate_security_headers(work, name):
+    with _serve("--allow", str(work)) as served:
+        url = urlsplit(served.url)
+        body = json.dumps(INITIALIZE).encode()
+        with contextlib.closing(
+            http.client.HTTPConnection(url.hostname, url.port, timeout=5)
+        ) as peer:
+            peer.putrequest("POST", url.path, skip_host=True)
+            for key, value in {
+                "Host": url.netloc,
+                "Origin": f"http://{url.netloc}",
+                "Authorization": f"Bearer {served.token}",
+                "Content-Type": "application/json",
+                "Accept": "application/json, text/event-stream",
+                "Content-Length": str(len(body)),
+            }.items():
+                peer.putheader(key, value)
+                if key == name:
+                    peer.putheader(key, value)
+            peer.endheaders(body)
+            with peer.getresponse() as response:
+                assert response.status == 400
+                if (
+                    name != "Host"
+                ):  # uvicorn can refuse duplicate Host before middleware.
+                    assert json.loads(response.read())["error"]["code"] == "bad_headers"
+
+
+def test_1711_mcp_http_bounds_admission_and_expires_idle_keep_alive(work):
+    with _serve("--allow", str(work), transport_limits=(3, 2)) as served:
+        url = urlsplit(served.url)
+        with contextlib.ExitStack() as stack:
+            connections = [
+                stack.enter_context(
+                    contextlib.closing(
+                        http.client.HTTPConnection(url.hostname, url.port, timeout=8)
+                    )
+                )
+                for _ in range(3)
+            ]
+            for connection, expected in zip(connections, (401, 401, 503), strict=True):
+                connection.request("GET", url.path)
+                with connection.getresponse() as reply:
+                    assert reply.status == expected
+                    reply.read()
+            idle = connections[0].sock
+            assert idle is not None
+            assert idle.recv(1) == b""
+        assert (
+            _post(served.url, INITIALIZE, {"Authorization": f"Bearer {served.token}"})[
+                0
+            ]
+            == 200
+        )
+
+
+def test_1711_mcp_http_expires_incomplete_request_before_it_gets_a_reply(work):
+    with _serve("--allow", str(work), transport_limits=(3, 2)) as served:
+        url = urlsplit(served.url)
+        with socket.create_connection((url.hostname, url.port), timeout=8) as peer:
+            peer.sendall(f"GET {url.path} HTTP/1.1\r\n".encode("ascii"))
+            assert peer.recv(1) == b""
 
 
 def _accepts(host: str, port: int) -> bool:

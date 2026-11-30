@@ -148,6 +148,8 @@
 "app.status.actionBlocked" = "Aktion blockiert"  # i18n-source-hash:304a5f14
 "app.status.ready" = "Bereit"  # i18n-source-hash:20c7c552
 "app.status.runningAction.format" = "%{action} wird ausgeführt"  # i18n-source-hash:6d273d1a
+"app.storage.cloudOutputAdvice" = "Dieser Ordner wird vermutlich mit der Cloud synchronisiert. Speichern Sie die Ausgaben in einem nicht synchronisierten Ordner und kopieren Sie fertige Dateien bei Bedarf hierher."  # i18n-source-hash:34cd4e41
+"app.storage.cloudWorkloadAdvice" = "Dieser Ordner wird vermutlich mit der Cloud synchronisiert. Wählen Sie einen nicht synchronisierten Ordner auf einer lokalen SSD mit ausreichend freiem Speicherplatz."  # i18n-source-hash:43543310
 "app.terminal.autoscroll.label" = "Automatisch scrollen"  # i18n-source-hash:a03e7fab
 "app.terminal.cancelButton.title" = "Abbrechen"  # i18n-source-hash:77dfd213
 "app.terminal.cancellationRequested.line" = "Abbruch angefordert."  # i18n-source-hash:4db8fc7e

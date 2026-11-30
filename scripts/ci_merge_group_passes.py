@@ -14,11 +14,9 @@ from __future__ import annotations
 
 import argparse
 import io
-import json
 import subprocess
 import sys
 import zipfile
-from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
@@ -26,34 +24,19 @@ from urllib.parse import urlencode
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from scripts.ci_github import ArtifactApi, gh_api_bytes, gh_api_object  # noqa: E402
 from scripts.ci_test_cache import Manifest  # noqa: E402
 
 WORKFLOW = "pr_ci.yml"
 MEMBER = "passed.json"
 MAX_PAGES = 10
 
-Api = Callable[[str], bytes]
 
-
-def gh_api(path: str) -> bytes:
-    """The GitHub boundary; gh follows the artifact's signed download redirect."""
-    return subprocess.run(
-        ["gh", "api", path], check=True, capture_output=True, timeout=120
-    ).stdout
-
-
-def get_json(api: Api, path: str) -> dict[str, Any]:
-    data = json.loads(api(path))
-    if not isinstance(data, dict):
-        raise ValueError(f"Unexpected response from {path}")
-    return data
-
-
-def required_passed(api: Api, repository: str, run_id: int) -> bool:
+def required_passed(api: ArtifactApi, repository: str, run_id: int) -> bool:
     """Whether the latest attempt of the run's ``required`` job succeeded."""
     jobs: list[dict[str, Any]] = []
     for page in range(1, MAX_PAGES + 1):
-        data = get_json(
+        data = gh_api_object(
             api,
             f"repos/{repository}/actions/runs/{run_id}/jobs"
             f"?filter=latest&per_page=100&page={page}",
@@ -68,11 +51,11 @@ def required_passed(api: Api, repository: str, run_id: int) -> bool:
 
 
 def queue_manifest(
-    repository: str, sha: str, artifact: str, *, api: Api = gh_api
+    repository: str, sha: str, artifact: str, *, api: ArtifactApi = gh_api_bytes
 ) -> tuple[bytes, str] | None:
     """The newest passing merge group's executed-test manifest at ``sha``."""
     query = urlencode({"event": "merge_group", "head_sha": sha, "per_page": 100})
-    runs = get_json(
+    runs = gh_api_object(
         api, f"repos/{repository}/actions/workflows/{WORKFLOW}/runs?{query}"
     )["workflow_runs"]
     for run in sorted(runs, key=lambda run: int(run["id"]), reverse=True):
@@ -85,7 +68,7 @@ def queue_manifest(
             and required_passed(api, repository, run_id)
         ):
             continue
-        listed = get_json(
+        listed = gh_api_object(
             api,
             f"repos/{repository}/actions/runs/{run_id}/artifacts"
             f"?{urlencode({'name': artifact, 'per_page': 100})}",
@@ -107,7 +90,12 @@ def queue_manifest(
 
 
 def fetch(
-    repository: str, sha: str, artifact: str, output: Path, *, api: Api = gh_api
+    repository: str,
+    sha: str,
+    artifact: str,
+    output: Path,
+    *,
+    api: ArtifactApi = gh_api_bytes,
 ) -> str | None:
     """Write a usable manifest to ``output`` and return its run, or write nothing."""
     try:

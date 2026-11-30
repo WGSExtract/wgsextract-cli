@@ -7,7 +7,10 @@ use std::{
     env, fs,
     net::TcpListener,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicBool, AtomicI32, Ordering},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
     time::Instant,
 };
 
@@ -37,7 +40,6 @@ use menu::{
 };
 use native_picker::start_native_picker_listener;
 
-static NODE_PID: AtomicI32 = AtomicI32::new(0);
 const PORT_FILE_ENV: &str = "GFC_PORT_FILE";
 
 struct StartupClock {
@@ -62,21 +64,15 @@ fn main() {
         return;
     }
 
+    // signal-hook only wakes a listener in the signal handler; Tauri and the
+    // backend are touched from normal threads, never from signal context.
     #[cfg(unix)]
-    unsafe {
-        libc::signal(
-            libc::SIGTERM,
-            handle_signal as *const () as libc::sighandler_t,
-        );
-        libc::signal(
-            libc::SIGINT,
-            handle_signal as *const () as libc::sighandler_t,
-        );
-    }
+    let mut signals = signal_hook::iterator::Signals::new([libc::SIGINT, libc::SIGTERM])
+        .expect("could not register shutdown signals");
 
     let started_at = Instant::now();
 
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
@@ -92,6 +88,8 @@ fn main() {
                 ABOUT_MENU_ID => request_about(app),
                 CHECK_FOR_UPDATES_MENU_ID => request_check_for_updates(app),
                 LOAD_BUNDLE_MENU_ID => request_load_bundle(app),
+                #[cfg(target_os = "macos")]
+                menu::QUIT_MENU_ID => app.exit(0),
                 app_uninstall::UNINSTALL_MENU_ID => app_uninstall::request_uninstall(app),
                 _ => {}
             }
@@ -118,7 +116,6 @@ fn main() {
                 application_version: &application_version,
                 api_token: &api_token,
             })?;
-            NODE_PID.store(node_pid as i32, Ordering::SeqCst);
             println!("node_pid={node_pid}");
             print_metric(started_at, "nodeProcessStarted");
             print_metric(started_at, "serverRootReady");
@@ -155,15 +152,15 @@ fn main() {
             let init_script = format!(
                 r##"
                 (() => {{
-                  if (location.origin !== {origin:?}) {{
+                  if (location.origin !== {js_origin}) {{
                     return;
                   }}
                   window.__WGSEXTRACT_GUI_TAURI__ = true;
-                  Object.defineProperty(window, "__GFC_API_TOKEN__", {{ value: {api_token:?}, writable: false, configurable: false }});
-                  window.WGSEXTRACT_GUI_APPLICATION_NAME = {application_name:?};
-                  window.WGSEXTRACT_GUI_APPLICATION_VERSION = {application_version:?};
-                  window.WGSEXTRACT_GUI_AUTO_UPDATE = {auto_update:?};
-                  window.WGSEXTRACT_GUI_AUTO_ACCEPT_UPDATE = {auto_accept_update:?};
+                  Object.defineProperty(window, "__GFC_API_TOKEN__", {{ value: {js_api_token}, writable: false, configurable: false }});
+                  window.WGSEXTRACT_GUI_APPLICATION_NAME = {js_application_name};
+                  window.WGSEXTRACT_GUI_APPLICATION_VERSION = {js_application_version};
+                  window.WGSEXTRACT_GUI_AUTO_UPDATE = {auto_update};
+                  window.WGSEXTRACT_GUI_AUTO_ACCEPT_UPDATE = {auto_accept_update};
                   window.WGSEXTRACT_GUI_AUTO_UPDATE_DELAY_SECONDS = {auto_update_delay_seconds};
                   window.WGSEXTRACT_GUI_AUTO_UPDATE_ACTION_DELAY_SECONDS = {auto_update_action_delay_seconds};
                   const started = performance.now();
@@ -191,19 +188,23 @@ fn main() {
                   window.addEventListener("wgsextract-gui-rendered", notify);
                   document.addEventListener("DOMContentLoaded", notify);
                   window.addEventListener("load", notify);
+                  {overlay_script}
                 }})();
-                {overlay_script}
-                "##
+                "##,
+                js_origin = serde_json::to_string(&origin)?,
+                js_api_token = serde_json::to_string(&api_token)?,
+                js_application_name = serde_json::to_string(&application_name)?,
+                js_application_version = serde_json::to_string(&application_version)?,
             );
-            let url = format!("http://127.0.0.1:{port}/")
-                .parse()
-                .map_err(|error| format!("Invalid WebUI URL: {error}"))?;
+            let url = tauri::Url::parse(&origin)?;
+            let allowed_origin = url.origin();
             let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
                 .title(window_title(&application_name, &application_version))
                 .inner_size(1200.0, 800.0)
                 // Below this the Web UI's narrow layout no longer fits its controls.
                 .min_inner_size(640.0, 480.0)
                 .initialization_script(&init_script)
+                .on_navigation(move |url| url.scheme() == "http" && url.origin() == allowed_origin)
                 .on_document_title_changed(|window, title| {
                     let _ = window.set_title(&title);
                 })
@@ -226,15 +227,46 @@ fn main() {
             );
             Ok(())
         })
-        .on_window_event(|window, event| {
-            if matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
-                let app = window.app_handle();
-                app.state::<BackendProcess>().terminate();
+        .build(tauri::generate_context!())
+        .expect("failed to build WGS Extract GUI Tauri app");
+    #[cfg(unix)]
+    {
+        let app = app.handle().clone();
+        std::thread::spawn(move || {
+            if signals.forever().next().is_some() {
                 app.exit(0);
+                // Keep handling signals until graceful shutdown finishes.
+                for _ in signals.forever() {}
             }
-        })
-        .run(tauri::generate_context!())
-        .expect("failed to run WGS Extract GUI Tauri app");
+        });
+    }
+
+    let shutdown_complete = Arc::new(AtomicBool::new(false));
+    let mut shutting_down = false;
+    app.run(move |app, event| {
+        #[cfg(unix)]
+        if matches!(event, tauri::RunEvent::Exit) {
+            // External OS shutdown can bypass ExitRequested. Never wait here.
+            app.state::<BackendProcess>().signal_group_on_exit();
+        }
+        if let tauri::RunEvent::ExitRequested { api, code, .. } = event {
+            // Tauri cannot defer a restart; the updater stops the backend before requesting it.
+            if code == Some(tauri::RESTART_EXIT_CODE) || shutdown_complete.load(Ordering::Acquire) {
+                return;
+            }
+            api.prevent_exit();
+            if !shutting_down {
+                shutting_down = true;
+                let app = app.clone();
+                let shutdown_complete = Arc::clone(&shutdown_complete);
+                tauri::async_runtime::spawn_blocking(move || {
+                    app.state::<BackendProcess>().terminate();
+                    shutdown_complete.store(true, Ordering::Release);
+                    app.exit(code.unwrap_or(0));
+                });
+            }
+        }
+    });
 }
 
 /// Test harnesses (the Windows lifecycle/update scripts) set GFC_PORT_FILE to learn the backend port.
@@ -264,17 +296,6 @@ fn write_private_file(path: &Path, contents: &str) -> std::io::Result<()> {
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     // On Windows the file inherits the harness-chosen directory's ACL (a per-user log directory).
     options.open(path)?.write_all(contents.as_bytes())
-}
-
-#[cfg(unix)]
-extern "C" fn handle_signal(_signal: libc::c_int) {
-    let pid = NODE_PID.load(Ordering::SeqCst);
-    if pid > 0 {
-        unsafe {
-            libc::kill(pid, libc::SIGTERM);
-        }
-    }
-    std::process::exit(0);
 }
 
 #[derive(Clone)]
