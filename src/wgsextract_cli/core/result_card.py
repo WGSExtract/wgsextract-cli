@@ -213,8 +213,11 @@ def render_card(result: CommandResult, *, manifest_name: str | None = None) -> s
         body.append(
             f'<section class="warnings"><h2>Warnings</h2><ul>{items}</ul></section>'
         )
+    card_html = result.card_html()
     text = _private(_ANSI.sub("", result.text), result).strip("\n")
-    if text:
+    if card_html:
+        body.append(card_html)
+    elif text:
         body.append(f"<section><h2>Result</h2><pre>{escape(text)}</pre></section>")
     if result.metrics:
         rows = _rows(
@@ -224,7 +227,7 @@ def render_card(result: CommandResult, *, manifest_name: str | None = None) -> s
         # Printed results usually show the headline numbers already.
         body.append(
             f"<details><summary>Metrics</summary>{table}</details>"
-            if text
+            if (text or card_html)
             else f"<section><h2>Metrics</h2>{table}</section>"
         )
     outputs = [r for r in result.outputs if r.role != CARD_ROLE]
@@ -436,14 +439,14 @@ _PAGE: Final = """<!doctype html>
 <style>
 :root {{
   --bg: #f4f5f7; --card: #ffffff; --ink: #1d2330; --muted: #5d6677;
-  --line: #dde1e8; --accent: #2457a6; --code-bg: #f6f7f9;
+  --line: #dde1e8; --accent: #2457a6; --code-bg: #f6f7f9; --row-alt: #f8f9fb; --total-bg: #eef3fb;
   --ok: #1f7a4a; --failed: #b42318; --cancelled: #8a6100;
   --warn-bg: #fff7e0; --warn-line: #e8c76a; --error-bg: #fdecea; --error-line: #f1a39b;
 }}
 @media (prefers-color-scheme: dark) {{
   :root {{
     --bg: #14171c; --card: #1d2128; --ink: #e6e9ef; --muted: #9aa3b2;
-    --line: #333a45; --accent: #7aa7f0; --code-bg: #171a20;
+    --line: #333a45; --accent: #7aa7f0; --code-bg: #171a20; --row-alt: #222730; --total-bg: #222d40;
     --ok: #5cc98d; --failed: #ff8a80; --cancelled: #e5b94e;
     --warn-bg: #2e2714; --warn-line: #6b5a24; --error-bg: #34191a; --error-line: #7a3530;
   }}
@@ -454,7 +457,7 @@ body {{
   font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
 }}
 main {{
-  max-width: 860px; margin: 0 auto; background: var(--card);
+  max-width: 980px; margin: 0 auto; background: var(--card);
   border: 1px solid var(--line); border-radius: 10px; overflow: hidden;
 }}
 header {{
@@ -475,7 +478,23 @@ th {{ font-weight: 500; color: var(--muted); width: 9.5em; padding-right: 12px; 
 .files td {{ padding-right: 12px; overflow-wrap: anywhere; }}
 .num {{ text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }}
 .facts td {{ overflow-wrap: anywhere; }}
+.raw-summary-facts th {{ width: 22em; }}
 .muted {{ color: var(--muted); }}
+.muted-note {{ margin: 0 0 8px; font-size: 12px; color: var(--muted); }}
+.table-wrap {{ overflow-x: auto; }}
+.data-table {{ font-size: 13px; }}
+.data-table th, .data-table td {{
+  width: auto; padding: 5px 8px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap;
+}}
+.data-table th.num, .data-table td.num {{ text-align: right; }}
+.data-table th {{ font-weight: 600; color: var(--muted); background: var(--code-bg); }}
+.data-table tbody tr:nth-child(even) {{ background: var(--row-alt); }}
+.data-table tbody tr.total-row {{ background: var(--total-bg); font-weight: 600; }}
+.allele-code code {{ font-weight: 600; background: var(--code-bg); padding: 1px 5px; border-radius: 4px; }}
+.allele-grid td:nth-child(2n):not(:last-child),
+.allele-grid th:nth-child(2n):not(:last-child) {{
+  border-right: 1px solid var(--line); padding-right: 14px;
+}}
 code, pre {{ font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; }}
 pre {{
   margin: 0; padding: 12px 14px; background: var(--code-bg); border: 1px solid var(--line);

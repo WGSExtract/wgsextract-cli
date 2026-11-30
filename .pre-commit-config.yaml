@@ -11,12 +11,13 @@ repos:
         exclude: ^src/wgsextract_cli/ydna/yleaf_native/UCSC-liftOver-README\.txt$|^packaging/(windows/recipes|arm64)/.*\.patch$
       - id: check-yaml
       - id: check-added-large-files
-        # Shipped coordinate data; the CHM13 site-map loader enforces its 7 MiB cap.
+        # Shipped coordinate data; the CHM13 site-map and ref-base loaders enforce size caps.
         # The panel gene spans and target-CNV masks enable offline runs.
         exclude: |
           (?x)^src/wgsextract_cli/assets/(
             microarray/raw_file_templates/body/|
             microarray/chm13/v2/chm13-sites-v1-[0-9a-f]{16}\.bin\.gz$|
+            microarray/ref_bases/(grch37|grch38)\.bin\.gz$|
             panel/genes_(hg38|t2t|hg19)\.tsv\.gz$|
             target_cnv/(hg38|t2t|hg19)\.mask\.bed\.gz$
           )

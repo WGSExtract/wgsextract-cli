@@ -974,6 +974,8 @@
 "actions.cli.vcf-to-fasta.tooltip" = "Construire votre génome consensus : la FASTA de référence avec vos variants appliqués."  # i18n-source-hash:f31ad42f
 "actions.cli.info-chip.title" = "Identifier la puce"  # i18n-source-hash:cc1f0a99
 "actions.cli.info-chip.tooltip" = "Indiquer le fournisseur, la puce et la révision d’un fichier de données brutes, avec un score de confiance et le format correspondant."  # i18n-source-hash:2fe11dff
+"actions.cli.info-chip-detailed.title" = "Infos détaillées"  # i18n-source-hash:f59644e8
+"actions.cli.info-chip-detailed.tooltip" = "Analyser en détail un fichier de données brutes de puce : contrôles d’intégrité, sondes par chromosome, appels manquants, zygosité, taux de référence/semi-variant/variant, ploïdie et répartition des allèles. Affiche une carte de résultat et enregistre un rapport HTML."  # i18n-source-hash:b2a44bb6
 "actions.cli.info-chip-list.title" = "Lister les puces connues"  # i18n-source-hash:3baba3ab
 "actions.cli.info-chip-list.tooltip" = "Lister les révisions de puces cataloguées et leurs formats."  # i18n-source-hash:4e463cd9
 "actions.cli.ref-clinvar.title" = "Télécharger ClinVar"  # i18n-source-hash:1451f064

@@ -217,18 +217,30 @@ class InfoGeneParams(Params):
 @dataclass(frozen=True, kw_only=True)
 class ChipParams(Params):
     """Identify the vendor, chip and revision of a consumer microarray
-    raw-data file, or list the catalogued revisions (saved as
-    ``known_chips.html`` in the output folder unless html is off)."""
+    raw-data file, compute a detailed per-chromosome/allele/reference summary
+    with ``--detailed`` (saved as ``<stem>_raw_info.html`` unless html is off),
+    or list the catalogued revisions (saved as ``known_chips.html`` unless html
+    is off)."""
 
     COMMAND = "info chip"
-    # html and outdir only place the --list page, which is written atomically.
-    ATOMIC_WRITES = frozenset({"html", "outdir"})
+    # html, detailed, and outdir place HTML/card reports, written atomically.
+    ATOMIC_WRITES = frozenset({"detailed", "html", "outdir"})
 
     input: Path | None = optional_input_param(
         "Microarray raw-data file; required unless list_revisions."
     )
     ref: Path | None = ref_param()
-    outdir: Path | None = outdir_param("config.toml's folder (for --list)")
+    outdir: Path | None = outdir_param(
+        "WGSEv6/ beside input (for --detailed) or config.toml's folder (for --list)"
+    )
+    detailed: bool = param(
+        False,
+        help="Compute a detailed RAW file summary (per-chromosome calls, zygosity, "
+        "reference/half-variant/variant rates, ploidy, and allele table) and write "
+        "an HTML report alongside the result card.",
+        action="store_true",
+        writes=True,
+    )
     list_revisions: bool = param(
         False,
         help="List the catalogued chip revisions and their matching templates.",
@@ -238,20 +250,22 @@ class ChipParams(Params):
     )
     html: bool = param(
         True,
-        help="With --list, save the list as known_chips.html in the output folder "
-        "(default: on)",
-        doc="With list_revisions, save the list as ``known_chips.html`` in the "
-        "output folder.",
+        help="Save the HTML report (known_chips.html for --list, "
+        "<stem>_raw_info.html for --detailed) in the output folder (default: on)",
+        doc="Save the HTML report (``known_chips.html`` for list_revisions or "
+        "``<stem>_raw_info.html`` for detailed) in the output folder.",
         action="boolean_optional",
         safe_value=False,
     )
 
     def __post_init__(self) -> None:
         super().__post_init__()
-        if self.input is None and not self.list_revisions:
-            from wgsextract_cli.core.utils import UsageError
+        from wgsextract_cli.core.utils import UsageError
 
+        if self.input is None and not self.list_revisions:
             raise UsageError("--input required (a microarray raw-data file).")
+        if self.detailed and self.list_revisions:
+            raise UsageError("--detailed can't be combined with --list.")
 
     def list_page_folder(self) -> Path | None:
         """Where --list saves known_chips.html: outdir, else config.toml's
@@ -264,11 +278,26 @@ class ChipParams(Params):
 
         return get_config_path().parent
 
+    def detailed_page_folder(self) -> Path | None:
+        """Where --detailed saves <stem>_raw_info.html: outdir, else
+        output_directory([input]) (config.toml's output_directory or WGSEv6/
+        beside the input file); None when --detailed is off or --no-html."""
+        if not (self.detailed and self.html) or self.input is None:
+            return None
+        if self.outdir is not None:
+            return Path(self.outdir)
+        from wgsextract_cli.core.config import output_directory
+
+        folder = output_directory([str(self.input)])
+        return Path(folder) if folder else self.input.expanduser().absolute().parent
+
     def implied_paths(self) -> Iterator[tuple[str, Path]]:
-        # The config-folder fallback is a write destination too: a server checks it.
+        # The fallback folder is a write destination too: a server checks it.
         yield from super().implied_paths()
-        if self.outdir is None and (folder := self.list_page_folder()) is not None:
-            yield "outdir", folder
+        if self.outdir is None:
+            folder = self.list_page_folder() or self.detailed_page_folder()
+            if folder is not None:
+                yield "outdir", folder
 
 
 def info(

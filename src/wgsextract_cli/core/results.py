@@ -284,6 +284,7 @@ class CommandResult:
         self._text_lock = threading.RLock()
         self._text: list[str] = []
         self._text_sink: Callable[[str], object] | None = None
+        self._card_html: str = ""
         self.lineage = Lineage()
 
     # --- recording -------------------------------------------------------
@@ -297,6 +298,15 @@ class CommandResult:
         with self._lock:
             if not any(r.path == record.path and r.role == role for r in self.inputs):
                 self.inputs.append(record)
+
+    def set_card_html(self, html_fragment: str) -> None:
+        """Store rich static HTML body for the run's result card (not serialized to JSON)."""
+        with self._lock:
+            self._card_html = html_fragment
+
+    def card_html(self) -> str:
+        with self._lock:
+            return self._card_html
 
     def add_output(
         self,

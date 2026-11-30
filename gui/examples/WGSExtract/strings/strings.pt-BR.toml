@@ -974,6 +974,8 @@
 "actions.cli.vcf-to-fasta.tooltip" = "Montar seu genoma de consenso: o FASTA de referência com suas variantes aplicadas."  # i18n-source-hash:f31ad42f
 "actions.cli.info-chip.title" = "Identificar chip"  # i18n-source-hash:cc1f0a99
 "actions.cli.info-chip.tooltip" = "Informar o fornecedor, o chip e a revisão de um arquivo de dados brutos, com pontuação de confiança e o formato correspondente."  # i18n-source-hash:2fe11dff
+"actions.cli.info-chip-detailed.title" = "Informações detalhadas"  # i18n-source-hash:f59644e8
+"actions.cli.info-chip-detailed.tooltip" = "Analisar detalhadamente um arquivo de dados brutos de microarranjo: verificações de integridade, sondas por cromossomo, ausências de chamada, zigosidade, taxas de referência/meia-variante/variante, ploidia e distribuição de alelos. Exibe um cartão de resultado e salva um relatório HTML."  # i18n-source-hash:b2a44bb6
 "actions.cli.info-chip-list.title" = "Listar chips conhecidos"  # i18n-source-hash:3baba3ab
 "actions.cli.info-chip-list.tooltip" = "Listar as revisões de chips catalogadas e seus formatos."  # i18n-source-hash:4e463cd9
 "actions.cli.ref-clinvar.title" = "Baixar ClinVar"  # i18n-source-hash:1451f064
