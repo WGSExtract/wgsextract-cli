@@ -90,11 +90,15 @@ class ArtifactWarning:
     reason: str
 
 
-class ArtifactSizeLimit(ValueError):
-    """A listed artifact is too large to read within the review's bounds."""
+class ArtifactRejected(ValueError):
+    """Artifact metadata or ZIP entries exceed the review's reading policy."""
+
+    def __init__(self, code: str, reason: str) -> None:
+        super().__init__(reason)
+        self.code = code
 
 
-ArtifactUnavailable = GhApiError | ArtifactSizeLimit
+ArtifactUnavailable = GhApiError | ArtifactRejected
 
 
 @dataclass
@@ -113,9 +117,7 @@ class Evidence:
     def warn_artifact(
         self, artifact: Row, run: int, error: ArtifactUnavailable
     ) -> None:
-        code = (
-            "size_limit" if isinstance(error, ArtifactSizeLimit) else "download_failed"
-        )
+        code = error.code if isinstance(error, ArtifactRejected) else "download_failed"
         self.artifact_warnings.append(
             ArtifactWarning(
                 int(artifact["id"]), artifact["name"], run, code, str(error)
@@ -236,8 +238,8 @@ def members(
     if size <= 0:
         raise ValueError(f"Invalid size for Actions artifact {aid}")
     if size > MAX_BYTES:
-        raise ArtifactSizeLimit(
-            f"ZIP size exceeds the limit for Actions artifact {aid}"
+        raise ArtifactRejected(
+            "size_limit", f"ZIP size exceeds the limit for Actions artifact {aid}"
         )
     raw = download(f"repos/{repository}/actions/artifacts/{aid}/zip")
     if len(raw) > MAX_BYTES or artifact.get("digest") != (
@@ -247,10 +249,13 @@ def members(
     with zipfile.ZipFile(io.BytesIO(raw)) as archive:
         entries = [entry for entry in archive.infolist() if entry.filename in names]
         if len({entry.filename for entry in entries}) != len(entries):
-            raise ValueError(f"Duplicate member in Actions artifact {aid}")
+            raise ArtifactRejected(
+                "duplicate_member", f"Duplicate member in Actions artifact {aid}"
+            )
         if sum(entry.file_size for entry in entries) > MAX_BYTES:
-            raise ArtifactSizeLimit(
-                f"Expanded member sizes exceed the limit for Actions artifact {aid}"
+            raise ArtifactRejected(
+                "size_limit",
+                f"Expanded member sizes exceed the limit for Actions artifact {aid}",
             )
         return {entry.filename: archive.read(entry) for entry in entries}
 
@@ -316,7 +321,7 @@ def load_coverage(
     ):
         try:
             contents = members(api.repository, artifact, {"linux.json.gz"}, download)
-        except (GhApiError, ArtifactSizeLimit) as error:
+        except (GhApiError, ArtifactRejected) as error:
             evidence.warn_artifact(artifact, run_id, error)
             continue
         evidence.coverage = coverage_map(
@@ -483,7 +488,7 @@ def collect_junit(
         )
         try:
             contents = members(api.repository, artifact, names, fetch)
-        except (GhApiError, ArtifactSizeLimit) as error:
+        except (GhApiError, ArtifactRejected) as error:
             return error
         budget = None
         if item.full_ubuntu:

@@ -406,8 +406,9 @@ def test_weekly_review_keeps_junit_when_optional_coverage_lookup_hits_deadline(
     assert "**Warning:** Coverage artifact discovery" in body
 
 
-def test_weekly_review_omits_windows_junit_above_zip_expansion_limit(
-    tmp_path: Path,
+@pytest.mark.parametrize("invalid", ["oversized", "duplicate"])
+def test_weekly_review_excludes_unsafe_windows_junit_artifact(
+    tmp_path: Path, invalid: str
 ) -> None:
     git(tmp_path, "init", "-q")
     (tmp_path / TEST_FILE).parent.mkdir()
@@ -417,13 +418,21 @@ def test_weekly_review_omits_windows_junit_above_zip_expansion_limit(
     created = "2026-11-18T10:00:00Z"
     xml = pytest_xml({"test_case": ""})
     api.run(10, created, xml)
-    api.artifact(
-        10,
-        created,
-        "tests-windows-all",
-        "pytest.xml",
-        xml.encode().ljust(17_018_953),
-    )
+    member = "pytest.xml"
+    if invalid == "oversized":
+        api.artifact(
+            10, created, "tests-windows-all", member, xml.encode().ljust(17_018_953)
+        )
+    else:
+        with pytest.warns(UserWarning, match="Duplicate name"):
+            api.artifact(
+                10,
+                created,
+                "tests-windows-all",
+                member,
+                b"not JUnit",
+                extra_members={member: b"also not JUnit"},
+            )
     output = tmp_path / "report.json"
     body = measure(
         api, tmp_path, stamp("2026-11-23T06:43:00Z"), 90, output, download=api.download
@@ -433,8 +442,12 @@ def test_weekly_review_omits_windows_junit_above_zip_expansion_limit(
     assert report["tests"][0]["passes"] == 1
     (warning,) = report["artifact_warnings"]
     assert warning["name"] == "tests-windows-all"
-    assert warning["code"] == "size_limit"
-    assert "Expanded" in warning["reason"]
+    if invalid == "oversized":
+        assert warning["code"] == "size_limit"
+        assert "Expanded" in warning["reason"]
+    else:
+        assert warning["code"] == "duplicate_member"
+        assert "Duplicate member" in warning["reason"]
     assert "**Warning:**" in body
 
 
