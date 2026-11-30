@@ -404,15 +404,12 @@ def collect(
         else partial(gh_api_bytes, retry=True, deadline=deadline)
     )
     evidence = Evidence()
-    collect_junit(api, start, end, tests, fetch, evidence)
-    try:
-        if deadline is not None and monotonic() >= deadline:
+    with api.request_deadline(deadline):
+        collect_junit(api, start, end, tests, fetch, evidence)
+        try:
+            load_coverage(api, as_of - timedelta(days=7), as_of, fetch, evidence)
+        except subprocess.TimeoutExpired:
             evidence.coverage_lookup_timed_out = True
-        else:
-            with api.request_deadline(deadline):
-                load_coverage(api, as_of - timedelta(days=7), as_of, fetch, evidence)
-    except subprocess.TimeoutExpired:
-        evidence.coverage_lookup_timed_out = True
     if not evidence.reports and (
         evidence.artifact_warnings or evidence.coverage_lookup_timed_out
     ):

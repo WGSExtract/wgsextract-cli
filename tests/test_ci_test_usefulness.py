@@ -376,14 +376,21 @@ def test_weekly_review_records_artifact_download_failures_without_counting_a_pas
         assert SOURCE in report["coverage_by_test_file"][TEST_FILE]
 
 
-def test_weekly_review_keeps_junit_when_optional_coverage_lookup_hits_deadline(
-    tmp_path: Path, fake_gh: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("lookup", ["junit", "coverage"])
+def test_weekly_review_bounds_evidence_discovery(
+    tmp_path: Path, fake_gh: Path, monkeypatch: pytest.MonkeyPatch, lookup: str
 ) -> None:
-    class SlowCoverage(FixtureGitHub):
+    endpoint = (
+        "actions/artifacts?"
+        if lookup == "junit"
+        else "actions/workflows/ubuntu_ci.yml/runs?"
+    )
+
+    class SlowDiscovery(FixtureGitHub):
         def api(
             self, method: str, path: str, data: dict[str, Any] | None = None
         ) -> Any:
-            if path.startswith("actions/workflows/ubuntu_ci.yml/runs?"):
+            if path.startswith(endpoint):
                 monkeypatch.setattr(
                     "scripts.ci_github.monotonic", lambda: monotonic() + 20 * 60
                 )
@@ -394,10 +401,15 @@ def test_weekly_review_keeps_junit_when_optional_coverage_lookup_hits_deadline(
     (tmp_path / TEST_FILE).parent.mkdir()
     (tmp_path / TEST_FILE).write_text("def test_case():\n    pass\n", encoding="utf-8")
     git(tmp_path, "add", TEST_FILE)
-    api = SlowCoverage()
+    api = SlowDiscovery()
     api.run(10, "2026-11-18T10:00:00Z", pytest_xml({"test_case": ""}))
     (fake_gh / "1.zip").write_bytes(api.downloads[1])
     output = tmp_path / "report.json"
+    if lookup == "junit":
+        with pytest.raises(subprocess.TimeoutExpired):
+            measure(api, tmp_path, stamp("2026-11-23T06:43:00Z"), 90, output)
+        assert not output.exists()
+        return
     body = measure(api, tmp_path, stamp("2026-11-23T06:43:00Z"), 90, output)
     report = json.loads(output.read_text(encoding="utf-8"))
     assert report["tests"][0]["passes"] == 1
