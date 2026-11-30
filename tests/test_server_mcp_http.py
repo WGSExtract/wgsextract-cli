@@ -104,8 +104,7 @@ def _serve(
         info = json.loads(line)
         discovery = state_directory() / "server" / "mcp.json"
         assert json.loads(discovery.read_text()) == info
-        # The discovery line precedes uvicorn's startup/signal handlers.
-        # Wait for a real response before a quick test can interrupt startup.
+        # Discovery precedes ASGI startup; verify the endpoint is serving.
         status, _ = _post(
             info["url"], INITIALIZE, {"Authorization": f"Bearer {info['token']}"}
         )
@@ -388,6 +387,57 @@ def test_799_interrupting_discovery_announcement_exits_cleanly(
     )
     assert json.loads(proc.stdout)["url"].startswith("http://127.0.0.1:")
     assert proc.returncode == 0
+    assert not (state_directory() / "server" / "mcp.json").exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signal delivery")
+def test_1766_ctrl_c_interrupts_mcp_http_lifespan_startup(work: Path) -> None:
+    # Stall at the ASGI boundary after Uvicorn has installed its signal handlers.
+    code = """
+import asyncio
+import signal
+import sys
+from contextlib import asynccontextmanager
+from mcp.server.lowlevel import Server
+from wgsextract_cli.main import main
+
+build = Server.streamable_http_app
+
+def build_slow(self, *args, **kwargs):
+    app = build(self, *args, **kwargs)
+    @asynccontextmanager
+    async def slow_start(_app):
+        print("lifespan startup entered", file=sys.stderr, flush=True)
+        signal.raise_signal(signal.SIGINT)
+        await asyncio.sleep(300)
+        yield
+    app.router.lifespan_context = slow_start
+    return app
+
+Server.streamable_http_app = build_slow
+main()
+"""
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            code,
+            "serve",
+            "--mcp-transport",
+            "http",
+            "--ready-json",
+            "--allow",
+            str(work),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert "lifespan startup entered" in proc.stderr
+    assert "CancelledError" not in proc.stderr
+    port = int(json.loads(proc.stdout)["url"].rsplit(":", 1)[1].split("/")[0])
+    assert not _accepts("127.0.0.1", port)
     assert not (state_directory() / "server" / "mcp.json").exists()
 
 

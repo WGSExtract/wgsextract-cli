@@ -513,10 +513,14 @@ def test_1398_apple_silicon_reports_intel_glimpse_without_rosetta(
     binary.touch(mode=0o755)
     monkeypatch.setenv("PATH", str(tmp_path))
 
-    def cannot_launch(*args, **kwargs):
-        raise OSError(getattr(errno, "EBADARCH", 86), "Bad CPU type in executable")
+    launch = subprocess.Popen
 
-    monkeypatch.setattr(subprocess, "run", cannot_launch)
+    def simulate_rosetta(command, *args, **kwargs):
+        if command[0] == str(binary):
+            raise OSError(getattr(errno, "EBADARCH", 86), "Bad CPU type in executable")
+        return launch(command, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", simulate_rosetta)
     try:
         with pytest.raises(MissingDependencyError, match="incompatible CPU") as error:
             verify_dependencies(["GLIMPSE2_ligate"])

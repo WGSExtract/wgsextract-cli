@@ -31,7 +31,7 @@ from .mcp_server import INSTRUCTIONS, InvalidParams, McpTools
 from .operations import RequestError
 
 if TYPE_CHECKING:
-    from starlette.types import ASGIApp, Receive, Scope, Send
+    from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 PATH = "/mcp"
 MAX_CONCURRENCY = 32
@@ -292,10 +292,11 @@ def _http_protocol() -> type[asyncio.Protocol]:
 
 
 def serve(tools: McpTools, token: str, sock: socket.socket) -> None:
-    """Serve until interrupted: Ctrl-C or SIGTERM stops it gracefully, then
-    is raised again."""
+    """Serve until interrupted, including while waiting for ASGI startup."""
+    import anyio
     import uvicorn
 
+    startup_interrupted = False
     calls = _ToolCalls()
     transport_closed = threading.Event()
     transport_grace = 5
@@ -306,13 +307,35 @@ def serve(tools: McpTools, token: str, sock: socket.socket) -> None:
 
     # Uvicorn is an optional dependency and is absent from the lint environment.
     class SignalAwareServer(uvicorn.Server):  # type: ignore[misc, unused-ignore]
+        should_exit: bool
+
         async def startup(self, sockets: list[socket.socket] | None = None) -> None:
-            # Uvicorn now owns signal handling. Honor requests recorded
-            # before that handoff, e.g. while constructing the MCP app.
-            if stop.requested():
+            if self.should_exit or stop.requested():
                 self.should_exit = True
                 return
-            await super().startup(sockets)
+
+            loop = asyncio.get_running_loop()
+            with anyio.CancelScope() as startup:
+                timer: asyncio.TimerHandle
+
+                # Uvicorn sets should_exit on Ctrl-C, but its lifespan startup
+                # can still be waiting for the app to acknowledge startup.
+                def check_for_shutdown() -> None:
+                    nonlocal startup_interrupted, timer
+                    if self.should_exit or stop.requested():
+                        startup_interrupted = True
+                        self.should_exit = True
+                        startup.cancel()
+                    else:
+                        timer = loop.call_later(0.1, check_for_shutdown)
+
+                timer = loop.call_later(0.1, check_for_shutdown)
+                try:
+                    await super().startup(sockets=sockets)
+                finally:
+                    timer.cancel()
+            if stop.requested():
+                self.should_exit = True
 
         async def shutdown(self, sockets: list[socket.socket] | None = None) -> None:
             deadline = tools.manager.begin_shutdown(wait_for_transport)
@@ -321,9 +344,35 @@ def serve(tools: McpTools, token: str, sock: socket.socket) -> None:
             )
             await super().shutdown(sockets)
 
+    stop.checkpoint()
     port = sock.getsockname()[1]
+    app = build_app(tools, token, port, calls)
+
+    async def serve_app(scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "lifespan":
+            await app(scope, receive, send)
+            return
+
+        async def send_lifespan(message: Message) -> None:
+            # Starlette reports the active exception as a lifespan failure
+            # before re-raising it. A shutdown-triggered cancellation isn't one.
+            if (
+                startup_interrupted
+                and message["type"]
+                in {"lifespan.startup.failed", "lifespan.shutdown.failed"}
+                and isinstance(sys.exc_info()[1], asyncio.CancelledError)
+            ):
+                return
+            await send(message)
+
+        try:
+            await app(scope, receive, send_lifespan)
+        except asyncio.CancelledError:
+            if not startup_interrupted:
+                raise
+
     config = uvicorn.Config(
-        build_app(tools, token, port, calls),
+        serve_app,
         lifespan="on",
         http=_http_protocol(),
         ws="none",
@@ -335,6 +384,8 @@ def serve(tools: McpTools, token: str, sock: socket.socket) -> None:
         timeout_graceful_shutdown=transport_grace,
     )
     try:
+        stop.checkpoint()
         SignalAwareServer(config).run(sockets=[sock])
     finally:
         transport_closed.set()
+    stop.checkpoint()
