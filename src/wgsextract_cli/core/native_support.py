@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 
+from wgsextract_cli.core.process_registry import run_captured
 from wgsextract_cli.core.utils import WGSExtractError
 
 
@@ -28,14 +29,11 @@ def _apple_silicon() -> bool:
         return True
     sysctl = shutil.which("sysctl") or "/usr/sbin/sysctl"
     try:
-        found = subprocess.run(
+        found = run_captured(
             [sysctl, "-n", "hw.optional.arm64"],
-            capture_output=True,
-            text=True,
-            errors="replace",
-            check=False,
+            timeout=5,
         )
-    except OSError:
+    except (OSError, subprocess.TimeoutExpired):
         return False
     return found.returncode == 0 and found.stdout.strip() == "1"
 

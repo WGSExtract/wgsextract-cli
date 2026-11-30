@@ -1,4 +1,4 @@
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import { Readable } from "node:stream";
@@ -6,6 +6,7 @@ import { pipeline } from "node:stream/promises";
 import { localViewerLocus, ViewerFileError, type LibraryViewerSession } from "../../../shared/genome-viewer.js";
 import { HttpError } from "./errors.js";
 import { RemoteViewerConnection } from "./remote-viewer-connection.js";
+import { tokenMatches } from "./token-comparison.js";
 import { byteRange, requireViewerLoopback, viewerTokenHeader } from "./viewer-files.js";
 
 const UPSTREAM_RANGE_BYTES = 64 * 1024 * 1024; // CLI viewer-file GET limit.
@@ -137,7 +138,7 @@ export class RemoteViewer {
         const grant = match?.[1] ? this.grants.get(match[1]) : undefined;
         const file = match?.[2] ? grant?.files.get(match[2]) : undefined;
         const supplied = request.headers[viewerTokenHeader];
-        if (!grant || !file || typeof supplied !== "string" || !equalToken(supplied, grant.token)) {
+        if (!grant || !file || !tokenMatches(supplied, grant.token)) {
             throw new HttpError(401, "remoteGrantExpired");
         }
         const { method } = request;
@@ -234,11 +235,6 @@ function remotePath(value: string) {
         || /^[/\\]{2}|^\\\\[?.]/.test(value) || !(value.startsWith("/") || /^[A-Za-z]:[\\/]/.test(value))) {
         throw new HttpError(403, "remotePathInvalid");
     }
-}
-
-function equalToken(actual: string, expected: string) {
-    const a = Buffer.from(actual), b = Buffer.from(expected);
-    return a.length === b.length && timingSafeEqual(a, b);
 }
 
 async function* rangeChunks(body: ReadableStream<Uint8Array>, length: number) {

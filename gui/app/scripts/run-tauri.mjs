@@ -7,6 +7,7 @@ import { spawn, execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { loadBundleMetadata } from "./bundle-metadata.mjs";
+import { watchStyles } from "./web-styles.mjs";
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const execFileAsync = promisify(execFile);
@@ -50,12 +51,15 @@ export async function main(argv = process.argv.slice(2), platform = os.platform(
   }
 
   await prepareBranding({ development: isDevelopmentBuild(argv) });
+  let styles;
   try {
+    if (argv[0] === "dev") styles = watchStyles();
     await run(process.execPath, [tauriScript, ...argv, "-c", generatedConfigPath], {
       cwd: tauriDir,
       env: tauriChildEnv(process.env, platform),
     });
   } finally {
+    styles?.close();
     await cleanupGeneratedFiles();
   }
 }

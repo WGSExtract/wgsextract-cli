@@ -1,0 +1,98 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
+import path from "node:path";
+import { bundleArchiveFormat } from "../bundle-archive.js";
+import { loadLocaleOptions } from "../bundle-loader.js";
+import { HttpError } from "../errors.js";
+import { json } from "../http.js";
+import { readNetworkSettings } from "../network-settings.js";
+import { pickPath } from "../path-picker.js";
+import { requiredString } from "../request-bodies.js";
+import { usersWorkspaceFor, usersWorkspaceLocationInfo } from "../users-workspace.js";
+import type { PostRoutes, RequestHandlerContext } from "./context.js";
+import { jsonRoute } from "./json.js";
+import { assertCurrentWorkspace } from "./workspace.js";
+
+type ManifestResponse = Record<string, unknown> & { appVersion?: string; appVersionDev?: boolean; autoRunSetup?: boolean };
+
+const maxRememberedPicks = 16;
+
+export function bundleRoutes(context: RequestHandlerContext): PostRoutes {
+    // Bundles can only be loaded from folders the user picked in a native dialog during this session.
+    const pickedBundlePaths = new Set<string>();
+    return {
+        "/api/path/pick": jsonRoute(context, async (body) => {
+            const result = await pickPath({ kind: body.kind, title: body.title, defaultPath: body.defaultPath, multiple: body.multiple, bundleRoot: context.bundleRoot, nativePicker: context.nativePicker });
+            if (!result.cancelled && (result.kind === "directory" || path.basename(result.path).toLowerCase() === "manifest.json" || bundleArchiveFormat(result.path) != null)) {
+                pickedBundlePaths.add(result.path);
+                for (const stale of [...pickedBundlePaths].slice(0, -maxRememberedPicks)) {
+                    pickedBundlePaths.delete(stale);
+                }
+            }
+            return result;
+        }),
+        "/api/bundle/load": jsonRoute(context, async (body) => {
+            const requested = requiredString(body, "path");
+            if (!pickedBundlePaths.delete(requested)) {
+                throw new HttpError(403, "Bundles can only be loaded from a path chosen in the file dialog.");
+            }
+            return context.loadBundle(requested);
+        }),
+        "/api/shutdown": jsonRoute(context, async () => {
+            setTimeout(() => context.shutdown("apiShutdown"), 0).unref();
+            return { ok: true };
+        }),
+    };
+}
+
+export async function serveBundleInfo(url: URL, request: IncomingMessage, response: ServerResponse, context: RequestHandlerContext) {
+    if (url.pathname === "/api/locales") {
+        json(response, await loadLocaleOptions(context.repoRoot, context.bundleRoot));
+        return true;
+    }
+    if (url.pathname === "/api/network-settings") {
+        json(response, await readNetworkSettings());
+        return true;
+    }
+    if (url.pathname === "/api/manifest") {
+        const setupRevision = context.setupRevision ?? 0;
+        const before = await assertCurrentWorkspace(context);
+        const locale = url.searchParams.has("locale") ? url.searchParams.get("locale") || undefined : context.defaultLocale;
+        const loaded = await context.localizedBundleLoader.load(locale, preferredLocales(request.headers["accept-language"]));
+        if (before !== await assertCurrentWorkspace(context)) throw new HttpError(409, "workspaceMoveStale");
+        const body = {
+            ...withAutoRunSetup(withAppVersion(loaded, context.appVersion, context.appVersionDev)),
+            networkSettings: await readNetworkSettings(),
+            workspaceLocation: await usersWorkspaceLocationInfo(context.manifest, usersWorkspaceFor(context.bundleRoot)),
+            workspaceMoveRevision: before,
+            setupRevision,
+        };
+        if (setupRevision !== (context.setupRevision ?? 0)) throw new HttpError(409, "setupBundleChanged");
+        json(response, context.enableDevReload ? { ...body, devReload: true } : body);
+        return true;
+    }
+    return false;
+}
+
+function withAppVersion(bundle: ManifestResponse, appVersion: unknown, dev = false): ManifestResponse {
+    const version = String(appVersion ?? "").trim();
+    return version ? { ...bundle, appVersion: version, ...(dev ? { appVersionDev: true } : {}) } : bundle;
+}
+
+function withAutoRunSetup(bundle: ManifestResponse): ManifestResponse {
+    const raw = String(process.env.WGSEXTRACT_GUI_AUTO_RUN_SETUP ?? "").trim().toLowerCase();
+    return ["1", "true", "yes", "on"].includes(raw) ? { ...bundle, autoRunSetup: true } : bundle;
+}
+
+export function preferredLocales(header: string | string[] | undefined) {
+    return String(Array.isArray(header) ? header.join(",") : header ?? "")
+        .split(",")
+        .map((entry, index) => {
+            const [tag = "", ...params] = entry.split(";").map((part) => part.trim());
+            const qParam = params.find((part) => part.toLowerCase().startsWith("q="));
+            const q = qParam ? Number(qParam.slice(2)) : 1;
+            return { tag, q: Number.isFinite(q) ? q : 0, index };
+        })
+        .filter(({ tag, q }) => Boolean(tag) && tag !== "*" && q > 0)
+        .sort((left, right) => right.q - left.q || left.index - right.index)
+        .map(({ tag }) => tag);
+}

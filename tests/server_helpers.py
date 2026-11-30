@@ -119,7 +119,7 @@ def client(tmp_path: Path, work: Path) -> Iterator[Client]:
 
 
 def interrupt_serve_announcement(
-    work: Path, stop_signal: int, *args: str
+    work: Path, stop_signal: int, *args: str, during_mcp_setup: bool = False
 ) -> subprocess.CompletedProcess[str]:
     # The OS stream boundary: interrupt at the ready line, before HTTP startup,
     # rather than depending on subprocess scheduling.
@@ -135,7 +135,15 @@ class InterruptOnReady:
         return result
     def flush(self):
         sys.__stdout__.flush()
-sys.stdout = InterruptOnReady()
+if {during_mcp_setup!r}:
+    from wgsextract_cli.server import mcp_http
+    build_app = mcp_http.build_app
+    def interrupt_build(*args, **kwargs):
+        os.kill(os.getpid(), {stop_signal})
+        return build_app(*args, **kwargs)
+    mcp_http.build_app = interrupt_build
+else:
+    sys.stdout = InterruptOnReady()
 main()
 """
     return subprocess.run(

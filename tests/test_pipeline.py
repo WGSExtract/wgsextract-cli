@@ -1,6 +1,8 @@
 import os
+import signal
 import subprocess
 import sys
+from contextlib import suppress
 from pathlib import Path
 from threading import Event
 
@@ -62,6 +64,37 @@ def test_run_pipeline_tolerates_sigpipe_when_consumer_succeeds():
             [["yes"], [PY, "-c", "import sys; sys.stdin.readline()"]],
             stdout=devnull,
         )
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="SIGPIPE is POSIX-only")
+def test_1746_last_stage_sigpipe_does_not_leave_upstream_alive(tmp_path):
+    ready = tmp_path / "upstream.pid"
+    try:
+        upstream = [
+            PY,
+            "-c",
+            "import os,sys,time; from pathlib import Path; "
+            "p=Path(sys.argv[1]); q=p.with_suffix('.new'); "
+            "q.write_text(str(os.getpid())); q.replace(p); time.sleep(60)",
+            ready,
+        ]
+        downstream = [
+            PY,
+            "-c",
+            "import os,signal,sys,time; from pathlib import Path\n"
+            "while not Path(sys.argv[1]).exists(): time.sleep(.01)\n"
+            "signal.signal(signal.SIGPIPE, signal.SIG_DFL)\n"
+            "os.kill(os.getpid(), signal.SIGPIPE)",
+            ready,
+        ]
+        with pytest.raises(WGSExtractError, match="failed in"):
+            run_pipeline([upstream, downstream], fail_fast=True)
+        with pytest.raises(ProcessLookupError):
+            os.kill(int(ready.read_text()), 0)
+    finally:
+        if ready.exists():
+            with suppress(ProcessLookupError):
+                os.kill(int(ready.read_text()), signal.SIGKILL)
 
 
 def test_run_pipeline_requires_a_stage():

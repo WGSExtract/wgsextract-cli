@@ -144,7 +144,7 @@ test("#1721: rendered extraction sends associated scope only to Y and Y+MT, with
   globalThis.window = { innerHeight: 900 };
   const { localizeManifest } = await import("../dist/shared/localization.js");
   const { createInitialState, state } = await import("../dist/web/src/client/state.js");
-  const { renderPage } = await import("../dist/web/src/client/view.js");
+  const { renderPage } = await import("../dist/web/src/client/view/page.js");
   const extract = wgsPages.find((page) => page.id === "extract");
   const sections = extract.sections.filter(({ id }) => ["extract-inputs", "extract-formats"].includes(id));
   const english = parseFlatToml(readFileSync(new URL("../../examples/WGSExtract/strings/strings.en.toml", import.meta.url), "utf8"));
@@ -282,7 +282,7 @@ test("WGSExtract BAM Information puts Viewer after Detailed Info, and Coverage h
   globalThis.localStorage = { getItem() { return null; }, setItem() {} };
   globalThis.window = { innerHeight: 900 };
   const { createInitialState, state } = await import("../dist/web/src/client/state.js");
-  const { renderSection } = await import("../dist/web/src/client/view.js");
+  const { renderSection } = await import("../dist/web/src/client/view/page.js");
   const page = wgsPages.find((item) => item.id === "info-bam");
   const section = page.sections.find((item) => item.id === "info-commands");
   const coverage = page.sections.find((item) => item.id === "coverage");

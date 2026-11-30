@@ -209,7 +209,7 @@ def _call_haploid_variants(
                 # bcftools used the scratch path in place of a read-group SM.
                 name = "_".join(input_stem(original_alignment).split()) or "sample"
                 names = Path(work, "samples.txt")
-                names.write_text(f"{name}\n", encoding="utf-8")
+                names.write_text(f"{name}\n", encoding="utf-8", newline="\n")
                 renamed = Path(work, "named.vcf.gz")
                 run_command(
                     ["bcftools", "reheader", "-s", names, "-o", renamed, staged_pair]

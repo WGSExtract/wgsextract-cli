@@ -10,7 +10,7 @@ import { bundleEnvironment, expandWorkspaceToken } from "./paths.js";
 import { resolvePlatformScriptPath } from "./platform-scripts.js";
 import { installPrerequisite, missingPrerequisites } from "./prerequisites.js";
 import type { ResultPaths } from "./result-paths.js";
-import type { RequestHandlerContext } from "./routes.js";
+import type { RequestHandlerContext } from "./routes/context.js";
 import { viewerLibraries } from "./viewer-session.js";
 
 export type GenePageProblem = { problem: string; fileName?: string; message?: string };
