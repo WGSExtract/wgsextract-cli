@@ -1,0 +1,34 @@
+.terminal-resizer {
+  position: relative;
+  z-index: 4;
+  background: var(--panel);
+  cursor: row-resize;
+  touch-action: none;
+}
+
+.terminal-resizer::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  inset-block-start: 3px;
+  height: 1px;
+  background: var(--separator);
+}
+
+.terminal-resizer:hover,
+.terminal-resizer:focus-visible {
+  background: var(--accent-soft);
+  outline: none;
+}
+
+body.resizing-sidebar,
+body.resizing-sidebar * {
+  cursor: col-resize !important;
+  user-select: none;
+}
+
+body.resizing-terminal,
+body.resizing-terminal * {
+  cursor: row-resize !important;
+  user-select: none;
+}

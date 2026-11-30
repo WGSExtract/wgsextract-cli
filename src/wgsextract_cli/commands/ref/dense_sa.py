@@ -139,7 +139,17 @@ def _build(ref: str, interval: int, threads: int | None) -> None:
     )
     count = get_resource_threads(threads)
     with build_lock(f"{ref}.dense-sa.lock"):
-        run_command([native.path, "densify-sa", "-i", str(interval), "-t", count, ref])
+        run_command(
+            [
+                native.path,
+                "densify-sa",
+                "-i",
+                str(interval),
+                "-t",
+                count,
+                dense_suffix_array.index_argument(ref),
+            ]
+        )
     if not target.is_file():
         raise WGSExtractError(f"wgse-bwa densify-sa did not write {target}")
     size = target.stat().st_size

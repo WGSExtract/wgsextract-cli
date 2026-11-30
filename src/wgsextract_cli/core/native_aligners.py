@@ -26,6 +26,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
+from wgsextract_cli.core.process_registry import run_captured
 from wgsextract_cli.core.results import current_result, warn
 from wgsextract_cli.core.utils import UsageError
 
@@ -403,12 +404,8 @@ def _probe(path: str, mtime_ns: int, size: int) -> dict[str, object] | str:
 
 def _read_capabilities(path: str) -> dict[str, object] | str:
     try:
-        completed = subprocess.run(
+        completed = run_captured(
             [path, "capabilities", "--json"],
-            capture_output=True,
-            text=True,
-            errors="replace",
-            check=False,
             timeout=_PROBE_TIMEOUT_SECONDS,
         )
     except subprocess.TimeoutExpired:

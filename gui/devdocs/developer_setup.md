@@ -204,6 +204,10 @@ The script uses Playwright Chromium, or a local browser specified with
 `--chromium PATH`. It runs against an isolated local workspace and saves
 screenshots of the resized output pane, update retry, and setup confirmation.
 
+Edit the desktop styles in `app/web/styles/`. The build joins these files in
+the cascade order listed in `app/scripts/web-styles.mjs`. `make dev` and
+`make tauri` rebuild the generated `app/web/styles.css` on edits.
+
 For a fork, push to your fork and open a PR against `WGSExtract/wgsextract-cli`.
 The repository's pre-commit hooks (installed by the root's developer setup,
 `docs/developer_setup.md`) scan staged changes for secrets and run `make lint`

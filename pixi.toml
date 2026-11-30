@@ -40,7 +40,7 @@ gatk4 = ">=4.6.2.0,<5"
 # The sidecar implements GKL 0.8.11's JNI ABI bundled with this GATK version.
 gatk4 = "==4.6.2.0"
 # gatk-windows-tools-begin
-gkl = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-9/gkl-0.8.11-wgse_1.conda", sha256 = "1ea538cb6e08b31a7bd37def0195ccd417634f221477a76f7e5e5aeb147ff6b2" }
+gkl = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/gkl-0.8.11-wgse_1.conda", sha256 = "74ae99a6e9762ff80a8696396b556da10d9a866b125fe813a0c4aab67e5e653b" }
 # gatk-windows-tools-end
 
 # PharmCAT's pipeline is a release download the user extracts (see
@@ -72,8 +72,8 @@ libcblas = { build = "*_accelerate" }
 
 [feature.pharmcat.target.win-64.dependencies]
 # pharmcat-windows-tools-begin
-bcftools = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-14/bcftools-1.25-wgse_0.conda", sha256 = "9fea7544c5dc2c24193c253b3f75d94647d5dcdc5f30382ecbbd2d4bf2f32e6e" }
-htslib = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-14/htslib-1.25-wgse_0.conda", sha256 = "1805b91dc1616197256d6647c4ebe126252353010c28e3d8dd7379085d28d4f3" }
+bcftools = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/bcftools-1.25-wgse_0.conda", sha256 = "a70b5c29d321ba882df490f6f72fb6c2b9a560942f0555788454eecdae880602" }
+htslib = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/htslib-1.25-wgse_0.conda", sha256 = "279e3edda518516657111c70f1a142a073f9c767204cdc528d5a0005d035ac70" }
 # pharmcat-windows-tools-end
 
 [feature.bio-tools.target.unix.dependencies]
@@ -125,16 +125,16 @@ haplocheck = "==1.3.3"
 # `python packaging/windows/pin.py <tag>`, then `pixi lock`. For partial releases,
 # update only the selected URL/SHA-256 entries by hand; never use pin.py.
 # windows-tools-begin
-bcftools = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-14/bcftools-1.25-wgse_0.conda", sha256 = "9fea7544c5dc2c24193c253b3f75d94647d5dcdc5f30382ecbbd2d4bf2f32e6e" }
-bwa = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-9/bwa-0.7.19-wgse_3.conda", sha256 = "f1afc4d1048aa99912510b42a8f1e037b80c151ab6e56052fed9df953d34fd80" }
-bwa-mem2 = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-9/bwa-mem2-2.3-wgse_2.conda", sha256 = "5e73e9d98f91f5a595bf71d7e9028c140d2e3a000042fd3f1ce0ee1214d68e63" }
-fastp = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-9/fastp-1.4.0-wgse_1.conda", sha256 = "5eb220baf09497eff42cf175f4cdc8a3d85de88e0e37987c2b4815e3e32e6bed" }
-htslib = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-14/htslib-1.25-wgse_0.conda", sha256 = "1805b91dc1616197256d6647c4ebe126252353010c28e3d8dd7379085d28d4f3" }
-minimap2 = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-9/minimap2-2.31-wgse_1.conda", sha256 = "1cd0e2770487968abf684a04fbe591f1f81d23d60b2edd30c5207a19fe547bbf" }
-samblaster = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-9/samblaster-0.1.26-wgse_2.conda", sha256 = "195387af307f978dee16cac77ad332c7943a118a6c2c66c20d3fa5afd27b1003" }
-samtools = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-10/samtools-1.24-wgse_4.conda", sha256 = "91d89b823a9f91359d2e7f10897b482f502bce9699dae5a11792a55bfc7ae851" }
-wgse-bwa = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-12/wgse-bwa-0.14.1-win64_wgse_0.conda", sha256 = "3ea3b80a46b2fc6c59539a9a07604709c2de9d465889fb287871e22a12b9fde0" }
-wgse-minimap2 = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-13/wgse-minimap2-0.4.1-win64_wgse_0.conda", sha256 = "fc58634d78c57b6851192918f3bb511ee3dc219317ad46316e00014684dddfab" }
+bcftools = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/bcftools-1.25-wgse_0.conda", sha256 = "a70b5c29d321ba882df490f6f72fb6c2b9a560942f0555788454eecdae880602" }
+bwa = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/bwa-0.7.19-wgse_3.conda", sha256 = "0eb2d6f9f782f9f0a96755f5cc9d3912ea5ac754958245a33b8914d308c4d6c8" }
+bwa-mem2 = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/bwa-mem2-2.3-wgse_2.conda", sha256 = "3cb40fe2d70384e95001fc98f2836ae76d3cc324ee0f3185f8fa91489780eddf" }
+fastp = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/fastp-1.4.0-wgse_1.conda", sha256 = "cfb6abb6a98905074213c61b33ebe4a9b5a3eaa769cdeff1cd97afe57b29f500" }
+htslib = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/htslib-1.25-wgse_0.conda", sha256 = "279e3edda518516657111c70f1a142a073f9c767204cdc528d5a0005d035ac70" }
+minimap2 = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/minimap2-2.31-wgse_1.conda", sha256 = "d2e199e8564eb6b326b7f8cc930ac01600c149013d51c3cda566a84f92d31323" }
+samblaster = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/samblaster-0.1.26-wgse_2.conda", sha256 = "bbb54b871425d816aab7aae9ee0d4e906c8fad88741a8d5dea05b6c8be41d581" }
+samtools = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/samtools-1.24-wgse_4.conda", sha256 = "40e6965e866766eef7ca2d9d3accff98be35c62f58e96b973c9fe45fce1e5072" }
+wgse-bwa = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/wgse-bwa-0.14.1-win64_wgse_0.conda", sha256 = "0b94dba5c15dc56cb51fa5c464e165ff1dc634cbf283f63483fcbfe9f00aadf7" }
+wgse-minimap2 = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/wgse-minimap2-0.4.1-win64_wgse_0.conda", sha256 = "ca0704334f357e56a8f02a72777b1957fd85418893a3a6399ebdecdd269168dd" }
 # windows-tools-end
 
 # macOS bcftools 1.25 requires htslib 1.25; Delly still requires 1.24.

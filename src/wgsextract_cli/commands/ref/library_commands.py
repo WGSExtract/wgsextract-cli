@@ -390,49 +390,58 @@ def cmd_library(args: argparse.Namespace) -> None:
         print(f" {i:2}) {g['label']}{status}")
     print("=" * 80)
 
+    from wgsextract_cli.core._interruptible_pipe import Prompt
+
     try:
-        choice = input("\nEnter choice (number or G): ").strip().upper()
-        if not choice or choice == "0":
-            print("Exiting library manager.")
-            return
-
-        if choice == "G":
-            if are_gene_maps_installed(reflib_dir):
-                confirm = input("Gene maps already installed. Delete? (y/n): ").lower()
-                if confirm == "y":
-                    _delete_gene_maps(reflib_dir)
-            else:
-                _download_gene_maps(reflib_dir)
-            return
-
-        if choice in _MENU_DOWNLOADS:
-            name, downloader = _MENU_DOWNLOADS[choice]
-            _run_downloader(reflib_dir, name, downloader)
-            return
-
-        idx = int(choice) - 1
-        if not 0 <= idx < len(genomes):
-            print("Invalid choice.")
-            return
-        genome = genomes[idx]
-        status = get_genome_status(genome["final"], reflib_dir)
-        restart = False
-        if status == "installed":
-            print(f"\n{genome['final']} is already installed.")
-            if input("Re-download anyway? [y/N]: ").strip().lower() != "y":
-                return
-            restart = True
-        elif status == "incomplete":
-            print(f"\n{genome['final']} is incomplete.")
-            action = input("[R]esume, [D]elete, or [C]ancel? ").strip().lower()
-            if action == "d":
-                _delete_genome(genome, reflib_dir)
-                return
-            if action not in ("r", "resume"):
-                return
-        _install_genome(genome, reflib_dir, restart=restart)
+        with Prompt() as prompt:
+            _choose_library_item(genomes, reflib_dir, prompt)
     except (ValueError, EOFError, KeyboardInterrupt):
         print("\nExiting library manager.")
+
+
+def _choose_library_item(
+    genomes: Sequence[dict[str, str]], reflib_dir: str, prompt: Callable[[str], str]
+) -> None:
+    choice = prompt("\nEnter choice (number or G): ").strip().upper()
+    if not choice or choice == "0":
+        print("Exiting library manager.")
+        return
+
+    if choice == "G":
+        if are_gene_maps_installed(reflib_dir):
+            confirm = prompt("Gene maps already installed. Delete? (y/n): ").lower()
+            if confirm == "y":
+                _delete_gene_maps(reflib_dir)
+        else:
+            _download_gene_maps(reflib_dir)
+        return
+
+    if choice in _MENU_DOWNLOADS:
+        name, downloader = _MENU_DOWNLOADS[choice]
+        _run_downloader(reflib_dir, name, downloader)
+        return
+
+    idx = int(choice) - 1
+    if not 0 <= idx < len(genomes):
+        print("Invalid choice.")
+        return
+    genome = genomes[idx]
+    status = get_genome_status(genome["final"], reflib_dir)
+    restart = False
+    if status == "installed":
+        print(f"\n{genome['final']} is already installed.")
+        if prompt("Re-download anyway? [y/N]: ").strip().lower() != "y":
+            return
+        restart = True
+    elif status == "incomplete":
+        print(f"\n{genome['final']} is incomplete.")
+        action = prompt("[R]esume, [D]elete, or [C]ancel? ").strip().lower()
+        if action == "d":
+            _delete_genome(genome, reflib_dir)
+            return
+        if action not in ("r", "resume"):
+            return
+    _install_genome(genome, reflib_dir, restart=restart)
 
 
 def _install_from_mirrors(

@@ -3,7 +3,7 @@ import { writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import type { RequestHandlerContext } from "./routes.js";
+import type { RequestHandlerContext } from "./routes/context.js";
 import { createOneShotBundlePreload, loadLocalizedBundle, loadManifestFromRoot, resolveBundleSourceRoot } from "./bundle-loader.js";
 import { createDevReload } from "./dev-reload.js";
 import { createJobServer } from "./job-server.js";

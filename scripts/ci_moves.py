@@ -10,6 +10,7 @@ from pathlib import Path
 
 from scripts.ci_select_tests import import_graph, selection_context
 from scripts.ci_test_dependencies import ROOT, test_inputs
+from scripts.maintainer_git import git_bytes
 
 WHOLE_SOURCE_GLOBS = frozenset(
     {"src/**", "src/**/*.py", "src/wgsextract_cli/**", "src/wgsextract_cli/**/*.py"}
@@ -90,9 +91,7 @@ def select_moves(
     base: str, head: str, *, repository: Path = ROOT
 ) -> MoveSelection | None:
     def git(*args: str) -> bytes:
-        return subprocess.check_output(
-            ["git", *args], cwd=repository, stderr=subprocess.PIPE
-        )
+        return git_bytes(*args, cwd=repository, stderr=subprocess.PIPE)
 
     try:
         # PR checkout is a synthetic merge commit. Its analyzed tree must still

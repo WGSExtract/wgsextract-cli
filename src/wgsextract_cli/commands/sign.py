@@ -11,6 +11,7 @@ import tempfile
 from collections.abc import Sequence
 from pathlib import Path, PurePath
 
+from wgsextract_cli.api._runtime import checkpoint
 from wgsextract_cli.api._specs.sign import (
     MANIFEST_NAME,
     SignCreateParams,
@@ -26,8 +27,13 @@ from wgsextract_cli.commands._sign_keygen import (
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.atomic_output import atomic_output
 from wgsextract_cli.core.config import settings
-from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
+from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor, current
 from wgsextract_cli.core.paths import PathInput, absolute_path, append_suffix
+from wgsextract_cli.core.process_registry import (
+    managed_process,
+    run_captured,
+    wait_for_process,
+)
 from wgsextract_cli.core.results import current_result, manifest_path_for, warn
 from wgsextract_cli.core.utils import (
     UsageError,
@@ -42,10 +48,10 @@ _SIGNER = "wgsextract-signer"
 _CHUNK = 4 << 20
 _FINGERPRINT = re.compile(r"(\S+) key (SHA256:\S+)")
 # Verifying a manifest takes well under a second.
-_VERIFY_TIMEOUT = 10
+VERIFY_TIMEOUT_SECONDS = 10
 _MAX_PUBLIC_KEY_BYTES = 64 * 1024
 # Leave time to enter a key passphrase, but bound hangs in Win32 OpenSSH.
-_WINDOWS_SIGN_TIMEOUT = 60
+SIGN_TIMEOUT_SECONDS = 60
 
 
 def _ssh_keygen() -> str:
@@ -58,10 +64,22 @@ def _ssh_keygen() -> str:
     return path
 
 
+def _has_terminal() -> bool:
+    if sys.platform == "win32":
+        return sys.stdin.isatty()
+    try:
+        fd = os.open("/dev/tty", os.O_RDONLY | os.O_NOCTTY)
+    except OSError:
+        return False
+    os.close(fd)
+    return True
+
+
 def _sha256(path: PathInput) -> str:
     digest = hashlib.sha256()
     with Path(path).open("rb") as f:
         while chunk := f.read(_CHUNK):
+            checkpoint()
             digest.update(chunk)
     return digest.hexdigest()
 
@@ -138,18 +156,48 @@ def create_manifest(params: SignCreateParams) -> None:
     result.add_metrics(files=len(files), signed=False)
 
     if keygen:
-        # Inherit the terminal so ssh-keygen can prompt for a key passphrase.
-        cmd = [keygen, "-Y", "sign", "-f", str(key), "-n", NAMESPACE, str(manifest)]
-        timeout = _WINDOWS_SIGN_TIMEOUT if sys.platform == "win32" else None
+        cmd = [
+            keygen,
+            "-Y",
+            "sign",
+            "-f",
+            str(key),
+            "-n",
+            NAMESPACE,
+            "--",
+            str(manifest),
+        ]
+        server_job = current().server_job
+        interactive = not server_job and _has_terminal()
+        timeout = (
+            SIGN_TIMEOUT_SECONDS if sys.platform == "win32" or server_job else None
+        )
         try:
-            signed = subprocess.run(cmd, timeout=timeout).returncode == 0
+            # POSIX OpenSSH opens /dev/tty itself for passphrases; don't
+            # detach a foreground signer from the terminal.
+            with managed_process(
+                cmd,
+                new_group=not interactive,
+                stdin=subprocess.DEVNULL if server_job else None,
+                env={**os.environ, "SSH_ASKPASS_REQUIRE": "never"}
+                if server_job
+                else None,
+            ) as process:
+                signed = wait_for_process(process, timeout, checkpoint=checkpoint) == 0
         except subprocess.TimeoutExpired:
             signature.unlink(missing_ok=True)
+            hint = (
+                " Put Git for Windows' usr\\bin before the inbox OpenSSH on PATH."
+                if sys.platform == "win32"
+                else ""
+            )
             raise WGSExtractError(
                 f"Signing FAILED: {keygen_description(Path(keygen))} did not finish "
-                f"within {timeout} seconds. Put Git for Windows' usr\\bin "
-                "before the inbox OpenSSH on PATH."
+                f"within {timeout} seconds.{hint}"
             ) from None
+        except BaseException:
+            signature.unlink(missing_ok=True)
+            raise
         if not signed or not signature.is_file():
             signature.unlink(missing_ok=True)
             raise WGSExtractError("ssh-keygen could not sign the manifest.")
@@ -210,13 +258,11 @@ def _verify_signature(
         cmd = [str(keygen), "-Y", *trust, "-n", NAMESPACE, "-s", str(signature)]
         with manifest.open("rb") as stdin:
             try:
-                res = subprocess.run(
+                res = run_captured(
                     cmd,
                     stdin=stdin,
-                    capture_output=True,
-                    text=True,
-                    errors="replace",
-                    timeout=_VERIFY_TIMEOUT,
+                    timeout=VERIFY_TIMEOUT_SECONDS,
+                    checkpoint=checkpoint,
                 )
             except subprocess.TimeoutExpired as e:
                 message = "".join(

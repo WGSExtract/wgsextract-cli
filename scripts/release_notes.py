@@ -24,6 +24,12 @@ import sys
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING or __package__:
+    from scripts.maintainer_git import git_text
+else:
+    from maintainer_git import git_text
 
 if sys.version_info >= (3, 11):
     import tomllib
@@ -131,10 +137,7 @@ def git(notes: Path, *args: str) -> list[str] | None:
     repository = notes.parents[1]
     if not (repository / ".git").exists():
         return None
-    command = ["git", "-C", str(repository), *args]
-    return subprocess.run(
-        command, capture_output=True, text=True, check=True
-    ).stdout.splitlines()
+    return git_text("-C", str(repository), *args, stderr=subprocess.PIPE).splitlines()
 
 
 def project_version(notes: Path, revision: str) -> str | None:

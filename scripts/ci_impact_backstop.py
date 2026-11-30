@@ -20,6 +20,7 @@ from scripts.ci_github import GitHub
 from scripts.ci_impact_results import file_results
 from scripts.ci_issues import IssueReports
 from scripts.ci_test_dependencies import test_module_paths
+from scripts.maintainer_git import git_text
 
 SHA = re.compile(r"[0-9a-f]{40}")
 TEST = re.compile(
@@ -132,7 +133,7 @@ def line_detection(
 
 
 def git(root: Path, *args: str) -> str:
-    return subprocess.check_output(["git", *args], cwd=root, text=True).strip()
+    return git_text(*args, cwd=root).strip()
 
 
 def green_nightly(gh: GitHub, root: Path, run: int, head: str) -> str | None:
