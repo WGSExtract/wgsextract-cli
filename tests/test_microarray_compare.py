@@ -417,3 +417,121 @@ def test_microarray_compare_strand_quirk_conditional_normalization(
     assert summary.exact_matches == 3
     assert summary.mismatches == 1
     assert [m.rsid for m in summary.mismatch_records] == ["rs_q3"]
+
+
+def test_microarray_compare_duplicate_coords_hg18_par2_self_and_retire_html(tmp_path):
+    # 1. Same-build duplicate coordinates: exercises _pair_bucket() across
+    #    exact rsID pairing, SNV/InDel class pairing with differing vendor IDs,
+    #    and called-first ordering when one duplicate is a no-call.
+    dup1 = tmp_path / "dup1.txt"
+    dup2 = tmp_path / "dup2.txt"
+    dup1.write_text(
+        "# build 37\n"
+        "rs_same\t1\t10000\tAA\n"
+        "i_indel_1\t1\t10000\tII\n"
+        "rs_nc\t1\t20000\t--\n"
+        "rs_called\t1\t20000\tGG\n",
+        encoding="utf-8",
+    )
+    dup2.write_text(
+        "# build 37\n"
+        "i_indel_2\t1\t10000\tII\n"
+        "rs_same\t1\t10000\tAA\n"
+        "rs_other\t1\t20000\tGG\n",
+        encoding="utf-8",
+    )
+    outdir_dup = tmp_path / "out_dup"
+    rc, stdout, stderr = run_cli(
+        [
+            "microarray",
+            "compare",
+            "--input",
+            str(dup1),
+            "--input2",
+            str(dup2),
+            "--outdir",
+            str(outdir_dup),
+            "--json",
+        ]
+    )
+    assert rc == 0, stderr
+    dup_details = json.loads(stdout)["details"]
+    assert dup_details["match_mode"] == "coordinates"
+    assert dup_details["common_snps"] == 3
+    assert dup_details["comparable_snps"] == 3
+    assert dup_details["exact_matches"] == 3
+    assert dup_details["only_in_file1"] == 1
+    assert (outdir_dup / "dup1_vs_dup2_compare.html").is_file()
+
+    # Re-running with --no-html retires the stale HTML file.
+    rc, _, stderr = run_cli(
+        [
+            "microarray",
+            "compare",
+            "--input",
+            str(dup1),
+            "--input2",
+            str(dup2),
+            "--outdir",
+            str(outdir_dup),
+            "--no-html",
+        ]
+    )
+    assert rc == 0, stderr
+    assert not (outdir_dup / "dup1_vs_dup2_compare.html").exists()
+    assert (outdir_dup / "dup1_vs_dup2_mismatches.tsv").is_file()
+
+    # 2. NCBI36/hg18 PAR2 lumped into X (154,584,238..154,913,754, disjoint from
+    #    GRCh37 PAR2) reconciles to diploid XY and matches explicit GRCh37 chr 25.
+    hg18 = tmp_path / "legacy_hg18.txt"
+    hg19 = tmp_path / "modern_hg19.txt"
+    hg18.write_text(
+        "# reference human assembly build 36\nrs_par2_hg18\tX\t154700000\tAG\n",
+        encoding="utf-8",
+    )
+    hg19.write_text(
+        "# reference human assembly build 37\nrs_par2_hg18\t25\t155050000\tGA\n",
+        encoding="utf-8",
+    )
+    outdir_par = tmp_path / "out_hg18"
+    rc, stdout, stderr = run_cli(
+        [
+            "microarray",
+            "compare",
+            "--input",
+            str(hg18),
+            "--input2",
+            str(hg19),
+            "--outdir",
+            str(outdir_par),
+            "--no-html",
+            "--json",
+        ]
+    )
+    assert rc == 0, stderr
+    par_details = json.loads(stdout)["details"]
+    assert par_details["match_mode"] == "rsid"
+    by_chr = {row["chrom"]: row for row in par_details["chromosomes"]}
+    assert by_chr["XY"]["exact"] == 1
+    assert by_chr["XY"]["ploidy_mode"] == "diploid"
+
+    # 3. Self-comparison completes cleanly at 100% match.
+    outdir_self = tmp_path / "out_self"
+    rc, stdout, stderr = run_cli(
+        [
+            "microarray",
+            "compare",
+            "--input",
+            str(dup2),
+            "--input2",
+            str(dup2),
+            "--outdir",
+            str(outdir_self),
+            "--no-html",
+            "--json",
+        ]
+    )
+    assert rc == 0, stderr
+    self_details = json.loads(stdout)["details"]
+    assert self_details["exact_matches"] == 3
+    assert self_details["mismatches"] == 0

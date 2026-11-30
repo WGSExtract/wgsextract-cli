@@ -17,11 +17,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from wgsextract_cli.core.builds import canonical_build
 from wgsextract_cli.core.microarray.raw_parse import (
     COMPLEMENT,
     INDEL_BASES,
     ParsedRawFile,
+    build_key,
     is_par_raw_chrom,
     is_x_par,
     normalize_genotype,
@@ -263,18 +263,6 @@ class _ChromAccum:
     partial: int = 0
     mixed_indel: int = 0
     mismatch: int = 0
-
-
-def _build_key(build: str | None) -> str | None:
-    if not build:
-        return None
-    canon = canonical_build(build)
-    if canon is not None:
-        return canon
-    cleaned = build.strip().lower().replace("-", "").replace("_", "").replace(" ", "")
-    if cleaned in {"36", "b36", "build36", "hg18", "ncbi36"}:
-        return "hg18"
-    return cleaned
 
 
 def _chrom_sort_key(chrom: str) -> tuple[int, int, str]:
@@ -598,8 +586,8 @@ def compare_raw_files(
     parsed1 = parse_raw_file(path1, template_roots=template_roots)
     parsed2 = parse_raw_file(path2, template_roots=template_roots)
 
-    b1 = _build_key(parsed1.build)
-    b2 = _build_key(parsed2.build)
+    b1 = build_key(parsed1.build)
+    b2 = build_key(parsed2.build)
     build_mismatch = bool(b1 and b2 and b1 != b2)
     match_mode = "rsid" if build_mismatch else "coordinates"
 

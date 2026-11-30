@@ -42,10 +42,25 @@ INDEL_BASES = frozenset("ID")
 COMPLEMENT = str.maketrans("ACGT", "TGCA")
 PAR_RAW_CHROMS = frozenset({"25", "XY", "PAR", "PAR1", "PAR2"})
 X_PAR_RANGES: dict[str, tuple[tuple[int, int], ...]] = {
+    "hg18": ((1, 2709520), (154584238, 154913754)),
     "hg19": ((60001, 2699520), (154931044, 155260560)),
     "hg38": ((10001, 2781479), (155701383, 156030895)),
     "t2t": ((1, 2394410), (153925835, 154259566)),
 }
+
+
+def build_key(build: str | None) -> str | None:
+    """Normalize a build string to a canonical key (including ``hg18`` for NCBI36)."""
+    if not build:
+        return None
+    canon = canonical_build(build)
+    if canon is not None:
+        return canon
+    cleaned = build.strip().lower().replace("-", "").replace("_", "").replace(" ", "")
+    if cleaned in {"36", "b36", "build36", "hg18", "ncbi36"}:
+        return "hg18"
+    return cleaned
+
 
 RawRow = tuple[str, str, str, int, str]
 StrandQuirkMap = dict[tuple[str, str, int], tuple[frozenset[str], frozenset[str]]]
@@ -100,8 +115,10 @@ def is_x_par(raw_chrom: str, pos: int, build: str | None) -> bool:
     """Return True if a probe lies in the pseudoautosomal region (PAR1/PAR2)."""
     if is_par_raw_chrom(raw_chrom):
         return True
-    canon = (canonical_build(build) or "") if build else ""
-    ranges = X_PAR_RANGES.get(canon, X_PAR_RANGES["hg19"])
+    if normalize_chrom(raw_chrom) != "X":
+        return False
+    key = build_key(build) or ""
+    ranges = X_PAR_RANGES.get(key, X_PAR_RANGES["hg19"])
     return any(start <= pos <= end for start, end in ranges)
 
 
@@ -288,7 +305,7 @@ def parse_raw_file(
     path: str | Path, *, template_roots: Sequence[str] = ()
 ) -> ParsedRawFile:
     """Read, parse, and detect metadata for a consumer microarray RAW export."""
-    file_path = Path(path)
+    file_path = Path(path).expanduser()
     try:
         md5_hex = file_md5(file_path)
         text = decode_text(read_raw_bytes(file_path))

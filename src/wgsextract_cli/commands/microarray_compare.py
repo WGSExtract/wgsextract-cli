@@ -28,8 +28,9 @@ from wgsextract_cli.core.variant_files import verify_paths_exist
 
 
 def _template_roots(ref: str | None) -> list[str]:
+    ref_path = Path(ref).expanduser() if ref else None
     searches = [
-        str(Path(ref).parent if Path(ref).is_file() else ref) if ref else None,
+        str(ref_path.parent if ref_path.is_file() else ref_path) if ref_path else None,
         resolve_reference_library(),
         str(_PACKAGED_TEMPLATES),
     ]
@@ -66,9 +67,7 @@ def run_microarray_compare(params: MicroarrayCompareParams) -> None:
 
     with tempfile.TemporaryDirectory(dir=folder, prefix=".wgse_raw_compare_") as work:
         work_dir = Path(work)
-        staged_tsv = work_dir / mismatches_path.name
-        write_mismatches_tsv(staged_tsv, summary)
-        staged_map: dict[Path, Path] = {staged_tsv: mismatches_path}
+        staged_map: dict[Path, Path] = {}
         if params.html:
             staged_html = work_dir / html_path.name
             staged_html.write_text(
@@ -77,7 +76,15 @@ def run_microarray_compare(params: MicroarrayCompareParams) -> None:
                 newline="\n",
             )
             staged_map[staged_html] = html_path
-        publish_output_set(staged_map)
+        # List the always-written mismatches TSV last so publish_output_set locks
+        # on the same primary file under both --html and --no-html.
+        staged_tsv = work_dir / mismatches_path.name
+        write_mismatches_tsv(staged_tsv, summary)
+        staged_map[staged_tsv] = mismatches_path
+        publish_output_set(
+            staged_map,
+            retire=() if params.html else (html_path,),
+        )
 
     result.set_manifest_stem(folder / f"{stem}_compare")
     result.add_output(mismatches_path, "raw_compare_mismatches", kind="tsv")

@@ -121,16 +121,24 @@ def render_raw_compare_text(summary: RawCompareSummary) -> str:
         f"{_fmt_pct(summary.mismatch_pct, count=summary.mismatches, total=summary.comparable_snps):>7}"
     )
 
+    show_mixed = summary.mixed_indels > 0
     lines += [
         "",
         "CHROMOSOME SUMMARY",
         "------------------",
-        f"{'Chr':<6} {'Compared':>10} {'Exact':>10} {'Partial':>9} {'Mismatch':>10} {'Matching':>10}  {'Ploidy'}",
+        (
+            f"{'Chr':<6} {'Compared':>10} {'Exact':>10} {'Partial':>9} {'Mixed':>8} "
+            f"{'Mismatch':>10} {'Matching':>10}  {'Ploidy'}"
+            if show_mixed
+            else f"{'Chr':<6} {'Compared':>10} {'Exact':>10} {'Partial':>9} "
+            f"{'Mismatch':>10} {'Matching':>10}  {'Ploidy'}"
+        ),
     ]
     for row in summary.chromosomes:
+        mixed_cell = f" {row.mixed_indel:>8,}" if show_mixed else ""
         lines.append(
             f"{row.chrom:<6} {row.compared:>10,} {row.exact:>10,} "
-            f"{row.partial:>9,} {row.mismatch:>10,} "
+            f"{row.partial:>9,}{mixed_cell} {row.mismatch:>10,} "
             f"{_fmt_pct(row.matching_pct, count=row.exact, total=row.compared):>10}  {row.ploidy_mode}"
         )
 
@@ -251,6 +259,8 @@ def render_raw_compare_body_html(summary: RawCompareSummary) -> str:
         for label, count, pct in match_rows
     )
 
+    show_mixed = summary.mixed_indels > 0
+    mixed_th = '<th class="num">Mixed</th>' if show_mixed else ""
     chrom_rows = [
         (
             '<tr class="total-row">'
@@ -258,7 +268,8 @@ def render_raw_compare_body_html(summary: RawCompareSummary) -> str:
             f'<td class="num">{summary.comparable_snps:,}</td>'
             f'<td class="num">{summary.exact_matches:,}</td>'
             f'<td class="num">{summary.partial_matches:,}</td>'
-            f'<td class="num">{summary.mismatches:,}</td>'
+            + (f'<td class="num">{summary.mixed_indels:,}</td>' if show_mixed else "")
+            + f'<td class="num">{summary.mismatches:,}</td>'
             f'<td class="num">{esc(_fmt_pct(summary.matching_pct, count=summary.exact_matches, total=summary.comparable_snps))}</td>'
             "<td>-</td>"
             "</tr>"
@@ -271,7 +282,8 @@ def render_raw_compare_body_html(summary: RawCompareSummary) -> str:
             f'<td class="num">{row.compared:,}</td>'
             f'<td class="num">{row.exact:,}</td>'
             f'<td class="num">{row.partial:,}</td>'
-            f'<td class="num">{row.mismatch:,}</td>'
+            + (f'<td class="num">{row.mixed_indel:,}</td>' if show_mixed else "")
+            + f'<td class="num">{row.mismatch:,}</td>'
             f'<td class="num">{esc(_fmt_pct(row.matching_pct, count=row.exact, total=row.compared))}</td>'
             f"<td>{esc(row.ploidy_mode)}</td>"
             "</tr>"
@@ -347,7 +359,7 @@ def render_raw_compare_body_html(summary: RawCompareSummary) -> str:
         '<div class="table-wrap"><table class="data-table">'
         "<thead><tr>"
         '<th>Chr</th><th class="num">Compared</th><th class="num">Exact</th>'
-        '<th class="num">Partial</th><th class="num">Mismatch</th>'
+        f'<th class="num">Partial</th>{mixed_th}<th class="num">Mismatch</th>'
         '<th class="num">Matching</th><th>Ploidy</th>'
         "</tr></thead>"
         f"<tbody>{''.join(chrom_rows)}</tbody></table></div>"
