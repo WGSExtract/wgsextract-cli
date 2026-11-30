@@ -164,18 +164,21 @@ class FileRecord:
         *,
         kind: str | None = None,
         metrics: Mapping[str, Scalar] | None = None,
+        probe_remote: bool = True,
     ) -> FileRecord:
-        from wgsextract_cli.core.remote_input import is_url, remote_file
+        from wgsextract_cli.core.remote_input import is_url, remote_file, shown
 
         if is_url(path):
-            remote = remote_file(os.fspath(path))
+            url = os.fspath(path)
+            remote = remote_file(url) if probe_remote else None
+            display = remote.url if remote else shown(url)
             return cls(
-                path=remote.url,
-                kind=kind or file_kind(Path(urlsplit(remote.url).path)),
+                path=display,
+                kind=kind or file_kind(Path(urlsplit(display).path)),
                 role=role,
-                exists=True,
-                size_bytes=remote.size,
-                fingerprint=remote.fingerprint,
+                exists=remote is not None,
+                size_bytes=remote.size if remote else None,
+                fingerprint=remote.fingerprint if remote else None,
                 metrics=dict(metrics or {}),
             )
         absolute = Path(path).expanduser().absolute()

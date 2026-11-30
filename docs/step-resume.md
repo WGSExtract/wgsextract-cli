@@ -217,7 +217,7 @@ Each of the three commands takes these options:
 |---|---|
 | `--force` (alias `--no-resume`) | Rerun every step, ignoring the journal. |
 | `--force-step STEP` | Rerun `STEP` and the steps that use its outputs. Repeatable. For `analyze comprehensive`, `annotate` and `discovery` force the step for every VCF. |
-| `--dry-run` | Print each step, whether it would run or be skipped, and why. Runs nothing. |
+| `--dry-run` | Print each step, whether it would run or be skipped, and why. Realign also estimates disk space by stage and filesystem. |
 
 ```console
 $ wgsextract realign --input sample_hg19.bam --ref hs38.fa --dry-run
@@ -231,6 +231,46 @@ The plan is also in the run's [result manifest](result-manifest.md) as
 `details.steps`, along with the metrics `steps_run` and `steps_skipped`.
 Library users see each decision as a `step` progress event (see the
 [API](https://wgsextract.github.io/wgsextract-cli/api.html)).
+
+### Plan a realignment across two volumes
+
+Put collation and sort spills on a fast SSD with `--tmp-dir`, and keep the
+source and `--outdir` on another filesystem with room for the result. Two
+folders on one filesystem still share the same free space. Use reliable
+mounts and keep the output directory and its journal together; realign does
+not move your source or relocate checkpoints across volumes for you.
+
+```sh
+wgsextract realign --input /data/source.bam --ref /references/hs38.fa \
+  --outdir /data/realigned --tmp-dir /scratch/wgse \
+  --format CRAM --dry-run
+```
+
+Look at **remaining / free** for each stage and filesystem. The plan shows
+the bytes read, kept, used as scratch and written as new results. Existing
+files already occupy disk space. When a result is replaced atomically,
+the previous copy stays in place while the new one is written. Only the
+new copy counts against free space. Reused journal steps do not need to
+write their output again.
+Add `--json` or `--result-file PATH` to read the same estimates under
+`details.stage_plan`. The plan's top-level `volumes` show the maximum
+remaining requirement per filesystem, not the sum of stage estimates.
+`null` means a size or comparison is unknown. An offline preview of a remote input needs
+`--platform`; it leaves remote sizes and reuse unverified.
+
+Eligible paired short reads stream extraction into mapping and sorting, so
+there is no separate extraction checkpoint. If concurrent RAM is too low,
+realign can extract to files instead. ONT and PacBio normally stream tagged
+reads and use resumable chunks when eligible. `--keep-fastq` retains the
+extraction beside the result and takes the file path. Choose direct
+`--format CRAM` when the exact target FASTA is available to downstream
+readers; this reduces output size, not sort spill.
+
+For the [measured 30× HG002 restart](resource_estimates.md#realign-on-two-filesystems),
+budget about **56 GiB of SSD scratch** if the **48 GiB of FASTQs** are kept
+beside the result, or **104 GiB of SSD scratch** if the FASTQs are staged
+there. The BAM was about **31 GiB**, separate from the source. These are
+planning examples; use your own dry run before removing `--dry-run`.
 
 ## One run at a time
 

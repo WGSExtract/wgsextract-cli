@@ -7,10 +7,10 @@ import argparse
 import logging
 import os
 import secrets
-import shutil
 import sys
 import tempfile
 from collections.abc import Iterable
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -89,6 +89,7 @@ def run(args: argparse.Namespace) -> None:
 
 def _run(args: argparse.Namespace) -> None:
     from wgsextract_cli.core.last_run import state_directory
+    from wgsextract_cli.core.workspace_activity import bound_workspace_release
     from wgsextract_cli.server.jobs import JobManager
 
     if args.openapi:
@@ -145,6 +146,7 @@ def _run(args: argparse.Namespace) -> None:
     from wgsextract_cli.core.execution_context import current
     from wgsextract_cli.core.network_policy import network_mode
 
+    discovery = state / ("mcp.json" if transport == "http" else "server.json")
     manager = JobManager(
         jobs,
         config_path=get_config_path(),
@@ -159,6 +161,10 @@ def _run(args: argparse.Namespace) -> None:
         allowed=roots,
         network=network_mode(),
         allow_large_download=current().allow_large_download,
+        ephemeral=bool(transport),
+        remove_discovery=partial(_remove_discovery, discovery)
+        if transport != "stdio"
+        else None,
     )
     try:
         if transport == "stdio":
@@ -168,7 +174,7 @@ def _run(args: argparse.Namespace) -> None:
                 manager,
                 guard,
                 port,
-                state / "mcp.json",
+                discovery,
                 allow_jobs=args.allow_jobs,
                 ready_json=args.ready_json,
             )
@@ -177,7 +183,7 @@ def _run(args: argparse.Namespace) -> None:
                 manager,
                 guard,
                 port,
-                state / "server.json",
+                discovery,
                 ready_json=args.ready_json,
                 listen=args.listen or configured.server.listen,
                 explicit_port=args.port is not None,
@@ -188,9 +194,8 @@ def _run(args: argparse.Namespace) -> None:
                 and args.public_url is None,
             )
     finally:
+        bound_workspace_release(manager.begin_shutdown())
         manager.shutdown()
-        if transport:
-            shutil.rmtree(jobs, ignore_errors=True)
 
 
 def _mcp_transport(args: argparse.Namespace) -> str | None:
@@ -213,26 +218,18 @@ def _serve_mcp(manager: JobManager, guard: PathGuard, *, allow_jobs: bool) -> No
         "WGS Extract MCP server on stdio"
         + (" (jobs allowed)" if allow_jobs else " (read-only queries)")
     )
+    server = McpServer(manager, guard, allow_jobs=allow_jobs)
 
     def serve() -> None:
-        # The client may stop sending or reading. Don't let a blocked
-        # transport thread hold a global stdio buffer during interpreter exit.
-        with (
-            os.fdopen(os.dup(sys.stdin.fileno()), "rb") as stdin,
-            os.fdopen(
-                os.dup(sys.stdout.fileno()),
-                "w",
-                encoding=sys.stdout.encoding,
-                errors=sys.stdout.errors,
-                newline="\n",
-            ) as stdout,
-        ):
-            McpServer(manager, guard, allow_jobs=allow_jobs, stdout=stdout).serve(stdin)
+        # A blocked transport must not hold CPython's global stdin buffer.
+        with os.fdopen(os.dup(sys.stdin.fileno()), "rb") as stdin:
+            server.serve(stdin)
 
     try:
         stop.wait_for_io(serve)
     except (KeyboardInterrupt, SystemExit):
         logging.info("Stopping the MCP server.")
+        server.shutdown()
 
 
 def _serve_mcp_http(
@@ -272,7 +269,6 @@ def _serve_mcp_http(
         logging.info("Stopping the MCP server.")
     finally:
         sock.close()
-        _remove_discovery(discovery)
 
 
 def _serve_http(
@@ -349,7 +345,6 @@ def _serve_http(
         logging.info("Stopping the server.")
     finally:
         server.server_close()
-        _remove_discovery(discovery)
 
 
 def _announce(

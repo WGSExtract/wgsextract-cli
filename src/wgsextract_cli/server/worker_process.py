@@ -8,6 +8,8 @@ import os
 import signal
 import subprocess
 import sys
+import threading
+import time
 from collections.abc import Sequence
 from typing import Any
 
@@ -51,6 +53,29 @@ def kill_worker(worker: subprocess.Popen[str]) -> None:
     # It leads its own process group: this also stops what has left its tree.
     with contextlib.suppress(OSError):
         os.killpg(pid, signal.SIGKILL)
+
+
+def stop_worker(
+    process: subprocess.Popen[str],
+    stdin_lock: threading.Lock,
+    job_id: str,
+    timeout: float,
+) -> None:
+    """Close the control pipe to request cancellation; bound startup waits too."""
+    deadline = time.monotonic() + timeout
+    if stdin_lock.acquire(timeout=timeout):
+        try:
+            if process.stdin is not None:
+                with contextlib.suppress(OSError, ValueError):
+                    process.stdin.close()
+        finally:
+            stdin_lock.release()
+    try:
+        process.wait(max(0, deadline - time.monotonic()))
+    except subprocess.TimeoutExpired:
+        if process.poll() is None:
+            logging.warning("Job %s did not stop; killing its worker.", job_id)
+            kill_worker(process)
 
 
 def discard_worker(worker: subprocess.Popen[str], timeout: float) -> None:

@@ -9,6 +9,8 @@ import subprocess
 import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Any
 
 import psutil
 import pytest
@@ -304,6 +306,7 @@ def test_1710_shutdown_does_not_wait_for_unpublished_worker(tmp_path, monkeypatc
 
     monkeypatch.setattr(jobs, "spawn_worker", blocked_spawn)
     monkeypatch.setattr(jobs, "CANCEL_GRACE_SECONDS", 1.0)
+    monkeypatch.setattr(jobs, "SHUTDOWN_FLUSH_SECONDS", 1.0)
     manager = JobManager(
         tmp_path / "jobs",
         config_path=None,
@@ -357,6 +360,71 @@ def test_1710_failed_launcher_thread_frees_the_job_slot(tmp_path, monkeypatch):
         assert done is not None and done.status == "succeeded"
     finally:
         manager.shutdown()
+
+
+def test_1735_blocked_workspace_release_does_not_block_job_records_or_worker_stop(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    worker_processes: list[subprocess.Popen[str]],
+) -> None:
+    activity = desktop_data_dir() / "workspace-activity"
+    activity.mkdir(parents=True)
+    entered, release, persisted = (threading.Event() for _ in range(3))
+    later_id = "a4a89cb1-6ba0-4bbb-8cb7-c3501c1aed56"
+    later_record = tmp_path / "jobs" / f"{later_id}.json"
+    unlink = Path.unlink
+    replace = os.replace
+
+    def blocked_unlink(path: Path, *args: Any, **kwargs: Any) -> None:
+        if (
+            path.parent == activity
+            and path.name.startswith("use-")
+            and not entered.is_set()
+        ):
+            entered.set()
+            assert release.wait(10)
+        unlink(path, *args, **kwargs)
+
+    def watch_replace(source: Path, dest: Path, *args: Any, **kwargs: Any) -> None:
+        replace(source, dest, *args, **kwargs)
+        if (
+            dest == later_record
+            and json.loads(dest.read_text())["status"] == "succeeded"
+        ):
+            persisted.set()
+
+    monkeypatch.setattr(Path, "unlink", blocked_unlink)
+    monkeypatch.setattr(os, "replace", watch_replace)
+    monkeypatch.setattr(jobs, "CANCEL_GRACE_SECONDS", 0.1)
+    monkeypatch.setattr(jobs, "SHUTDOWN_FLUSH_SECONDS", 0.1)
+    manager = JobManager(
+        tmp_path / "jobs",
+        config_path=None,
+        max_jobs=2,
+        worker_command=[
+            sys.executable,
+            "-c",
+            _STARTUP_WORKER,
+            str(tmp_path / "closed"),
+        ],
+    )
+    op = find("qc/fake-data")
+    with ThreadPoolExecutor(max_workers=1) as threads:
+        try:
+            holder = manager.submit(op, _outdir(tmp_path, "hold"))
+            events, _ = manager.events(holder.id, 2, 10)
+            assert events and events[0]["stage"] == "ready"
+            finished = manager.submit(op, _outdir(tmp_path, "finish"))
+            assert entered.wait(10)
+            manager.submit(op, _outdir(tmp_path, "later"), job_id=later_id)
+            assert persisted.wait(5)
+            threads.submit(manager.shutdown).result(timeout=3)
+            worker_processes[0].wait(timeout=3)
+        finally:
+            release.set()
+            manager.shutdown()
+    saved = manager.wait(finished.id, 10)
+    assert saved is not None and saved.status == "succeeded"
 
 
 def test_1710_log_enospc_reaps_worker_and_unblocks_same_folder(
