@@ -11,10 +11,11 @@ from pathlib import Path
 
 import pytest
 
-from tests.fake_tools import FakePixi
+from tests.fakes.pixi import FakePixi
+from tests.fakes.pixi import fake_pixi as fake_pixi
 from wgsextract_cli import api
 from wgsextract_cli.core import issue_report
-from wgsextract_cli.core.issue_report import Redactor
+from wgsextract_cli.core.issue_report.redaction import Redactor
 from wgsextract_cli.main import main
 
 USER = "jdoe42"
@@ -241,6 +242,21 @@ def test_command_line_paths_with_spaces_are_reduced_whole() -> None:
 def test_public_download_urls_keep_their_path() -> None:
     url = "https://ftp.ebi.ac.uk/pub/databases/x/GRCh38_full.fa.gz"
     assert Redactor().text(f"Downloading {url}.") == f"Downloading {url}."
+
+
+def test_1709_encoded_sample_path_is_private_even_on_a_public_host() -> None:
+    redactor = Redactor(sensitive=["Example Person"])
+    url = "https://ftp.ebi.ac.uk/uploads/Example%20Person.vcf.gz?signature=example"
+
+    cleaned = redactor.text(f"Could not download {url}.")
+
+    assert "https://ftp.ebi.ac.uk/<path>/<file>.vcf.gz." in cleaned
+    assert all(
+        part not in cleaned for part in ("Example%20Person", "uploads", "signature")
+    )
+    assert (
+        redactor.counts["URL path"] == redactor.counts["URL credentials or query"] == 1
+    )
 
 
 def test_settings_lists_are_redacted(monkeypatch: pytest.MonkeyPatch) -> None:

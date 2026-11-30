@@ -6,6 +6,18 @@ from pathlib import Path
 
 import psutil
 
+from wgsextract_cli.core.benchmark_models import (
+    BENCHMARK_EXTERNAL_TOOLS,
+    DEFAULT_REAL_DATASET_URL,
+    PROGRESS_STEP_WIDTH,
+    REAL_BENCHMARK_DATASETS,
+    BenchmarkDataset,
+    BenchmarkJob,
+    BenchmarkResult,
+    BenchmarkThreadPlan,
+    _read_fai,
+    _say,
+)
 from wgsextract_cli.core.dependencies import (
     get_tool_path,
     get_tool_runtime,
@@ -32,18 +44,6 @@ from .datasets import (
 )
 from .execution import (
     _tool_active_for_benchmark,
-)
-from .models import (
-    BENCHMARK_EXTERNAL_TOOLS,
-    DEFAULT_REAL_DATASET_URL,
-    PROGRESS_STEP_WIDTH,
-    REAL_BENCHMARK_DATASETS,
-    BenchmarkDataset,
-    BenchmarkJob,
-    BenchmarkResult,
-    BenchmarkThreadPlan,
-    _read_fai,
-    _say,
 )
 
 

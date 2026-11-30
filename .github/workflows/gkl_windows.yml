@@ -6,12 +6,18 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: native-gkl-windows-${{ github.ref }}
+  queue: max
+
 jobs:
   native-gkl:
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: msys2/setup-msys2@ec48f7c5447b3140e2b088413ae3a55687bccb6e # v2.33.0
         id: msys2
         with:

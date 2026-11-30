@@ -8,6 +8,13 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
+from wgsextract_cli.core.benchmark_models import (
+    BenchmarkDataset,
+    BenchmarkDatasetSpec,
+    BenchmarkDerivedAlignment,
+    BenchmarkJob,
+    BenchmarkRemoteFile,
+)
 from wgsextract_cli.core.dev_download_cache import (
     benchmark_dataset_cache_root,
     dev_download_cache_enabled,
@@ -22,14 +29,6 @@ from wgsextract_cli.core.ref_library.downloads import download_file
 from wgsextract_cli.core.utils import (
     WGSExtractError,
     run_command,
-)
-
-from .models import (
-    BenchmarkDataset,
-    BenchmarkDatasetSpec,
-    BenchmarkDerivedAlignment,
-    BenchmarkJob,
-    BenchmarkRemoteFile,
 )
 
 

@@ -184,6 +184,26 @@ def test_new_untracked_files_are_checked_and_broken_ones_skipped(
     assert "skipped tests/test_broken.py" in result.stdout
 
 
+def test_1709_nested_tests_check_extended_tool_argv(tmp_path: Path) -> None:
+    nested = _repo(tmp_path) / "nested" / "callers"
+    nested.mkdir(parents=True)
+    tracked = nested / "test_tracked.py"
+    tracked.write_text("def test_caller(cmd):\n    assert cmd\n")
+    _commit(tmp_path, "add nested test")
+    tracked.write_text(
+        'def test_caller(cmd):\n    assert cmd == ["vep-rs", "--help"]\n'
+    )
+    (nested / "test_untracked.py").write_text(
+        'def test_caller(cmd):\n    assert cmd == ["/bin/bwa-mem3", "mem"]\n'
+    )
+
+    result = _smells(tmp_path, flags=("--check",))
+
+    assert result.returncode == 1
+    assert "tests/nested/callers/test_tracked.py:2: TS002" in result.stdout
+    assert "tests/nested/callers/test_untracked.py:2: TS002" in result.stdout
+
+
 def test_non_ascii_test_paths_keep_their_own_findings(tmp_path: Path) -> None:
     tests = _repo(tmp_path)
     (tests / "test_é.py").write_text(OLD)

@@ -1,3 +1,4 @@
+import hashlib
 import os
 import shutil
 import subprocess
@@ -262,6 +263,77 @@ def test_1138_pinned_release_without_pixi_minimum_installs_but_bad_constraint_fa
         assert result.returncode == 1
         assert "Cannot read the minimum Pixi version" in result.stderr
         assert (app / "keep").read_text() == "existing app"
+
+
+@pytest.mark.parametrize(
+    ("valid_digest", "cleanup_fails"),
+    [(False, False), (False, True), (True, False)],
+    ids=["bad-digest", "failed-cleanup", "valid-digest"],
+)
+def test_1717_installer_verifies_source_digest_and_expands_tilde(
+    tmp_path: Path, valid_digest: bool, cleanup_fails: bool
+) -> None:
+    payload = tmp_path / "source"
+    payload.mkdir()
+    (payload / "pixi.toml").write_text(
+        '[workspace]\nplatforms = ["linux-64", "linux-aarch64", "osx-arm64", "osx-64"]\n'
+        'requires-pixi = ">=0.82.0,<1" # minimum and upper bound\n'
+    )
+    shutil.copy(ROOT / "uninstall.sh", payload / "uninstall.sh")
+    archive = tmp_path / "source.tar.gz"
+    with tarfile.open(archive, "w:gz") as tar:
+        tar.add(payload, arcname="wgsextract-cli")
+    digest = (
+        hashlib.sha256(archive.read_bytes()).hexdigest() if valid_digest else "0" * 64
+    )
+    binary = tmp_path / "pixi"
+    binary.write_text(
+        '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "pixi 0.83.0-beta.1"; fi\n'
+    )
+    binary.chmod(0o755)
+    home = tmp_path / "home"
+    home.mkdir()
+    path = os.environ.get("PATH", os.defpath)
+    if cleanup_fails:
+        fake_bin = tmp_path / "fake-bin"
+        fake_bin.mkdir()
+        rm = fake_bin / "rm"
+        rm.write_text("#!/bin/sh\nexit 1\n")
+        rm.chmod(0o755)
+        path = str(fake_bin) + os.pathsep + path
+    result = subprocess.run(
+        [str(SH), str(ROOT / "install.sh"), "--archive-sha256", digest],
+        env={
+            **os.environ,
+            "HOME": str(home),
+            "PATH": path,
+            "PIXI": str(binary),
+            "WGSEXTRACT_NO_OPEN": "1",
+            "WGSEXTRACT_INSTALL_DIR": "~/install",
+            "WGSEXTRACT_BIN_DIR": "~/bin",
+            "WGSEXTRACT_PIXI_CACHE_DIR": "~/cache",
+            "WGSEXTRACT_PIXI_ENV_DIR": "~/envs",
+            "WGSEXTRACT_ARCHIVE_URL": str(archive),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=15,
+    )
+
+    if valid_digest:
+        assert result.returncode == 0, result.stderr
+        assert (home / "install/app/pixi.toml").is_file()
+        assert (home / "bin/wgsextract").is_file()
+        assert (home / "cache").is_dir()
+        assert (
+            str(home / "envs") in (home / "install/app/.pixi/config.toml").read_text()
+        )
+    else:
+        assert result.returncode != 0
+        assert "SHA-256 verification failed" in result.stderr
+        assert not (home / "install/app").exists()
+        assert not (home / "install/.app-install-lock").exists()
 
 
 @pytest.mark.parametrize(

@@ -8,7 +8,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from wgsextract_cli.commands._messages.info import CLI_HELP
+from wgsextract_cli.core.command_messages.info import CLI_HELP
 from wgsextract_cli.core.messages import CLI_HELP as SHARED_CLI_HELP
 from wgsextract_cli.core.results import CommandResult
 

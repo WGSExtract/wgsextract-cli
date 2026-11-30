@@ -12,7 +12,7 @@ import glob
 from dataclasses import replace
 from pathlib import Path
 
-from wgsextract_cli.api.vcf import VcfDeepvariantParams
+from wgsextract_cli.api.vcf_specs.calling import VcfDeepvariantParams
 from wgsextract_cli.core import native_deepvariant
 from wgsextract_cli.core.containers import docker_info
 from wgsextract_cli.core.dependencies import get_tool_path

@@ -6,7 +6,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import { fileStateValues } from "../dist/web/src/server/action-runner.js";
-import { isCoordinateSortedHeader, isIndexedAlignment, isSortedAlignment } from "../dist/web/src/server/alignment-state.js";
+import { isCoordinateSortedHeader, isIndexedAlignment, isSortedAlignment, isUnalignedHeader } from "../dist/web/src/server/alignment-state.js";
 import { loadManifestFromRoot } from "../dist/web/src/server/bundle-loader.js";
 import { localizeManifest, parseTomlStrings } from "../dist/shared/localization.js";
 import { commandContextFromState, disabledReason, isActionVisible } from "../dist/shared/rendering.js";
@@ -166,18 +166,19 @@ test("alignment header inspection reads the real repo BAM fixture", async () => 
 test("Extract Sort/Index buttons reflect actual status in Basic (disabled when done) and Advanced (Unsort/Unindex when done)", async () => {
   const { manifest, section } = await localizedBamCommands();
 
-  const sortAndIndexButtons = (uiMode, { bamPath = path.join(tmpdir(), "sample.bam"), isSorted = "false", isIndexed = "false" }) => {
+  const sortAndIndexButtons = (uiMode, { bamPath = path.join(tmpdir(), "sample.bam"), isSorted = "false", isIndexed = "false", isUnaligned = "false" }) => {
     const context = {
       ...commandContextFromState({ manifest, uiMode, fieldValues: { bam_path: bamPath } }),
       fileStateValues: {
         "bam_path.isSorted": isSorted,
         "bam_path.isIndexed": isIndexed,
+        "bam_path.isUnaligned": isUnaligned,
         "bam_path.pathExtension": bamPath ? "bam" : "",
       },
     };
     return visibleActions(section.actions, uiMode)
       .filter((action) => isActionVisible(action, context))
-      .filter((action) => ["bam-sort", "bam-sort-done", "bam-unsort", "bam-index", "bam-index-done", "bam-unindex"].includes(action.id))
+      .filter((action) => action.id.startsWith("bam-sort") || action.id.startsWith("bam-index") || ["bam-unsort", "bam-unindex"].includes(action.id))
       .map((action) => ({
         id: action.id,
         title: action.title,
@@ -233,4 +234,93 @@ test("Extract Sort/Index buttons reflect actual status in Basic (disabled when d
     { id: "bam-unsort", title: "Unsort", disabled: false, disabledReason: null },
     { id: "bam-unindex", title: "Unindex", disabled: false, disabledReason: null },
   ]);
+
+  // An unaligned BAM (uBAM) has no coordinates: Sort and Index stay disabled in
+  // both modes, even beside a stray index, and never turn into Unsort or Unindex.
+  const unalignedButtons = [
+    { id: "bam-sort-unaligned", title: "Sort", disabled: true, disabledReason: "This is an unaligned BAM (uBAM): its reads have no coordinates to sort by. Realign it first." },
+    { id: "bam-index-unaligned", title: "Index", disabled: true, disabledReason: "This is an unaligned BAM (uBAM): its reads have no coordinates to index. Realign it first." },
+  ];
+  for (const uiMode of ["basic", "advanced"]) {
+    for (const isIndexed of ["false", "true"]) {
+      assert.deepEqual(sortAndIndexButtons(uiMode, { isUnaligned: "true", isIndexed }), unalignedButtons, `${uiMode}, indexed ${isIndexed}`);
+    }
+  }
+});
+
+test("an unaligned BAM (uBAM) is told by its header having no @SQ lines", async () => {
+  const ubamHeader = "@HD\tVN:1.6\tSO:queryname\n@RG\tID:rg1\tSM:s1\n";
+  const alignedHeader = "@HD\tVN:1.6\tSO:queryname\n@SQ\tSN:chr1\tLN:1000\n";
+  assert.equal(isUnalignedHeader(ubamHeader), true);
+  assert.equal(isUnalignedHeader(alignedHeader), false);
+  assert.equal(isUnalignedHeader(""), false); // unreadable says nothing
+  const dir = await mkdtemp(path.join(tmpdir(), "ubam-state-"));
+  try {
+    const ubam = path.join(dir, "sample_unaligned.bam");
+    const aligned = path.join(dir, "sample.bam");
+    await writeFile(ubam, makeBamBuffer(ubamHeader));
+    await writeFile(aligned, makeBamBuffer(alignedHeader));
+    const state = await fileStateValues({ fieldValues: { bam_path: ubam, other: aligned } }, dir);
+    assert.equal(state["bam_path.isUnaligned"], "true");
+    assert.equal(state["bam_path.isSorted"], "false");
+    assert.equal(state["other.isUnaligned"], "false");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+/** A BAM whose header spans several BGZF blocks, as bgzip writes a long one. */
+function makeMultiBlockBam(headerText) {
+  const textBytes = Buffer.from(headerText, "utf8");
+  const payload = Buffer.alloc(8 + textBytes.length + 4);
+  payload.write("BAM\x01", 0, "binary");
+  payload.writeUInt32LE(textBytes.length, 4);
+  textBytes.copy(payload, 8);
+  const blocks = [];
+  for (let start = 0; start < payload.length; start += 60_000) {
+    const gzip = gzipSync(payload.subarray(start, start + 60_000));
+    const block = Buffer.alloc(gzip.length + 8);
+    gzip.copy(block, 0, 0, 10);
+    block[3] = (block[3] ?? 0) | 0x04;
+    block.writeUInt16LE(6, 10);
+    block[12] = 66;
+    block[13] = 67;
+    block.writeUInt16LE(2, 14);
+    block.writeUInt16LE(block.length - 1, 16);
+    gzip.copy(block, 18, 10);
+    blocks.push(block);
+  }
+  return Buffer.concat(blocks);
+}
+
+test("a header longer than is read never passes for a uBAM's (PR #1740 review)", async () => {
+  const comments = Array.from({ length: 6000 }, (_, i) => `@CO\tnote ${i} ${"x".repeat(40)}\n`).join("");
+  const dir = await mkdtemp(path.join(tmpdir(), "long-header-"));
+  try {
+    const aligned = path.join(dir, "aligned.bam");
+    const long = path.join(dir, "long_unaligned.bam");
+    // Over 256 KiB of @CO lines before the @SQ lines.
+    await writeFile(aligned, makeMultiBlockBam(`@HD\tVN:1.6\tSO:queryname\n${comments}@SQ\tSN:chr1\tLN:1000\n`));
+    await writeFile(long, makeMultiBlockBam(`@HD\tVN:1.6\tSO:queryname\n${comments}`));
+    const state = await fileStateValues({ fieldValues: { aligned, long } }, dir);
+    assert.equal(state["aligned.isUnaligned"], "false");
+    // Unseen lines could be @SQ lines: not known to be a uBAM, so not treated as one.
+    assert.equal(state["long.isUnaligned"], "false");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("To Unaligned BAM is hidden for an input that is one already", async () => {
+  const { manifest } = await localizedBamCommands();
+  const toUbam = manifest.pages
+    .flatMap((page) => page.sections ?? [])
+    .find((section) => section.id === "realign-commands")
+    .actions.find((action) => action.id === "bam-to-ubam");
+  const context = (isUnaligned) => ({
+    ...commandContextFromState({ manifest, uiMode: "basic", fieldValues: { bam_path: "/tmp/s.bam" } }),
+    fileStateValues: { "bam_path.isUnaligned": isUnaligned },
+  });
+  assert.equal(isActionVisible(toUbam, context("false")), true);
+  assert.equal(isActionVisible(toUbam, context("true")), false);
 });

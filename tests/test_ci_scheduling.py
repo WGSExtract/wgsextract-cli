@@ -41,9 +41,15 @@ from tests.smoke_utils import ensure_fake_data
 
 def test_worker(request):
     with Path("workers.txt").open("a") as output:
-        output.write(request.config.workerinput["workerid"] + "\\n")
+        output.write(f'{__name__} {request.config.workerinput["workerid"]}\\n')
 """
-    pytester.makepyfile(test_first=test, test_second=test)
+    mark = "import pytest\npytestmark = pytest.mark.shared_fake_data\n"
+    pytester.makeini(
+        "[pytest]\naddopts = --disable-plugin-autoload\nmarkers = shared_fake_data"
+    )
+    pytester.makepyfile(
+        test_first=mark + test, test_second=mark + test, test_other=test
+    )
     (pytester.path / "out").mkdir()
     result = pytester.runpytest_subprocess(
         "-p",
@@ -57,9 +63,11 @@ def test_worker(request):
         str(pytester.path / "out" / "pytest"),
     )
 
-    result.assert_outcomes(passed=2)
-    workers = (pytester.path / "workers.txt").read_text().splitlines()
-    assert len(workers) == 2 and len(set(workers)) == 1
+    result.assert_outcomes(passed=3)
+    workers = dict(
+        row.split() for row in (pytester.path / "workers.txt").read_text().splitlines()
+    )
+    assert workers["test_first"] == workers["test_second"] != workers["test_other"]
 
 
 def test_explicit_config_override_does_not_leak_between_tests(
@@ -229,7 +237,7 @@ def test_1492_balance_three_jobs_without_splitting_shared_fixtures(
         Path(path).touch()
     for path in files[:2]:
         Path(path).write_text(
-            "from tests.smoke_utils import ensure_fake_data\n", encoding="utf-8"
+            "pytestmark = pytest.mark.shared_fake_data\n", encoding="utf-8"
         )
     durations = dict.fromkeys(files[:-1], 1200)
     durations.update({files[0]: 700, files[1]: 500})
@@ -359,11 +367,11 @@ def test_1492_imputation_shard_owns_tool_setup_and_suffix_tests_are_collected(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    Path("tests").mkdir()
+    Path("tests/nested").mkdir(parents=True)
     files = [
         "tests/test_imputation.py",
-        "tests/workflow_test.py",
-        "tests/test_helpers.py",
+        "tests/nested/workflow_test.py",
+        "tests/nested/test_helpers.py",
     ]
     for path in files:
         Path(path).touch()
@@ -377,8 +385,8 @@ def test_1492_imputation_shard_owns_tool_setup_and_suffix_tests_are_collected(
     shards = plan("macos", "all", dict.fromkeys(files, 900))
     assert len(shards) == 2
     assert "tests/test_imputation.py" in json.loads(shards[0]["selection"])
-    assert any(
-        "tests/workflow_test.py" in json.loads(shard["selection"]) for shard in shards
+    assert {path for shard in shards for path in json.loads(shard["selection"])} == set(
+        files
     )
 
 

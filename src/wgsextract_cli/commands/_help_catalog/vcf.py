@@ -157,6 +157,23 @@ ENTRIES: dict[str, CommandHelp] = {
         "writes no files unless --card is set.",
         f"wgsextract vcf info {_VCF_IN}",
     ),
+    "vcf index": _h(
+        "<input>.tbi (or .csi for a BCF or contigs over 512 Mb) beside the VCF.",
+        f"wgsextract vcf index {_VCF_IN}",
+    ),
+    "vcf unindex": _h(
+        "Deletes the VCF's .tbi and .csi index files; writes nothing.",
+        f"wgsextract vcf unindex {_VCF_IN}",
+    ),
+    "vcf bgzf": _h(
+        "<input name>(.gz) in the output folder + .tbi: the same VCF, BGZF compressed.",
+        f"wgsextract vcf bgzf {_VCF_IN}",
+    ),
+    "vcf gvcf-to-vcf": _h(
+        "<stem>.vcf.gz (sample.g.vcf.gz gives sample.vcf.gz) + .tbi: the "
+        "gVCF's variant calls only.",
+        "wgsextract vcf gvcf-to-vcf --vcf-input sample.g.vcf.gz",
+    ),
     "vcf variantqc": _h(
         "<stem>.variantqc.html interactive VariantQC report from DISCVRSeq.",
         f"wgsextract vcf variantqc {_VCF_IN}",

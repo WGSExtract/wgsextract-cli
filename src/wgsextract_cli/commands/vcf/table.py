@@ -14,7 +14,7 @@ from contextlib import ExitStack
 from pathlib import Path
 from typing import IO
 
-from wgsextract_cli.api.vcf import VcfTableParams
+from wgsextract_cli.api.vcf_specs.files import VcfTableParams
 from wgsextract_cli.core import _variant_table_protein as protein
 from wgsextract_cli.core import acmg
 from wgsextract_cli.core.atomic_output import atomic_output

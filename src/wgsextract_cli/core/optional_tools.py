@@ -486,8 +486,8 @@ def _vep_tools(args: argparse.Namespace, *, download: bool) -> list[str]:
     """The engine's tools when ``--engine`` or config ``vep_engine`` names
     one; otherwise ``vep`` picks it from the caches it finds, and reports
     a missing tool itself."""
-    from wgsextract_cli.commands._vep_engines import ENGINES
     from wgsextract_cli.core.config import settings
+    from wgsextract_cli.core.vep_engines import ENGINES
 
     engine = ENGINES.get(
         str(getattr(args, "engine", None) or settings.get("vep_engine") or "")

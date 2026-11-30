@@ -50,9 +50,7 @@ from wgsextract_cli.core.variant_files import (
     calculate_bam_md5,
     ensure_vcf_indexed,
 )
-
-from ._analyze_workflows import detect_vcf_type
-from ._vep_engines import (
+from wgsextract_cli.core.vep_engines import (
     CHM13,
     VepEngine,
     refuse_unsupported_args,
@@ -60,6 +58,8 @@ from ._vep_engines import (
     resolve_engine,
     vep_engine,
 )
+
+from ._analyze_workflows import detect_vcf_type
 from ._vep_resources import preprocess_vcf_chr_prefix
 from .vcf.call_cleanup import indel_cleanup_pipeline
 

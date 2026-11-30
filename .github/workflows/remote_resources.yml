@@ -16,11 +16,11 @@ on:
       - src/wgsextract_cli/assets/resource_mirrors.json
       - src/wgsextract_cli/assets/report/gene_lists.json
       - src/wgsextract_cli/assets/microarray/chm13/**
-      - src/wgsextract_cli/commands/benchmark/models.py
       - src/wgsextract_cli/commands/benchmark/chip.py
       - src/wgsextract_cli/commands/microarray.py
       - src/wgsextract_cli/commands/_microarray_*.py
       - src/wgsextract_cli/core/annotation_resources.py
+      - src/wgsextract_cli/core/benchmark_models.py
       - src/wgsextract_cli/core/bigwig_resources.py
       - src/wgsextract_cli/core/constants.py
       - src/wgsextract_cli/core/gene_map.py

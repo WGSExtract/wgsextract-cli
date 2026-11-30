@@ -11,7 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from tests.fake_tools import only_tools, python_tool, require_bare_name_fakes
+from tests.fake_tool_launchers import only_tools, python_tool, require_bare_name_fakes
+from tests.fakes.pixi import fake_pixi as fake_pixi
 from tests.htslib_helpers import (
     needs_htslib,
     needs_tools,
