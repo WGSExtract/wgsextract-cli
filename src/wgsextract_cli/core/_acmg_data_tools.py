@@ -12,8 +12,13 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from wgsextract_cli.core.acmg_regions import flags_at_sites, region_name
+from wgsextract_cli.core.cancellable_http import cancellable_http
 from wgsextract_cli.core.dependencies import get_tool_path
-from wgsextract_cli.core.download_progress import CancelEvent, format_bytes
+from wgsextract_cli.core.download_progress import (
+    CancelEvent,
+    DownloadCancelled,
+    format_bytes,
+)
 from wgsextract_cli.core.network_policy import require_network
 from wgsextract_cli.core.ref_library.segmented import user_agent
 from wgsextract_cli.core.utils import WGSExtractError, popen, wait_with_cancel
@@ -94,7 +99,13 @@ def stream_reduced(
                 if done:
                     headers["Range"] = f"bytes={done}-"
                 try:
-                    with urlopen(Request(url, headers=headers), timeout=120) as r:
+                    request = Request(url, headers=headers)
+                    response = (
+                        cancellable_http(request, 120, cancel)
+                        if cancel is not None
+                        else urlopen(request, timeout=120)
+                    )
+                    with response as r:
                         if done and r.status != 206:
                             raise WGSExtractError(
                                 f"{url} ignored a byte-range request, so its "
@@ -106,9 +117,13 @@ def stream_reduced(
                             sink.write(chunk)
                             digest.update(chunk)
                             done += len(chunk)
+                    if cancel and cancel.is_set():
+                        raise WGSExtractError("Cancelled.")
                     if done < size:
                         raise ConnectionError(f"the server sent {done} of {size} bytes")
                     break
+                except DownloadCancelled as e:
+                    raise WGSExtractError("Cancelled.") from e
                 except BrokenPipeError:
                     break  # bcftools stopped: its exit status and stderr say why
                 except HTTPError as e:

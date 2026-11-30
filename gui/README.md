@@ -74,8 +74,9 @@ make dev BUNDLE=examples/GitHelper PORT=9000
 | `make dev` | Serve the Web UI with TypeScript watch and server reload. |
 | `make tauri` | Run the Tauri desktop app in dev mode. |
 | `make build` / `make build-tauri` | Compile the Web UI / build the desktop app. |
-| `make lint` | Typecheck, validate example bundles, lint locales, compile Python tooling, check duplication. |
+| `make lint` | Typecheck, validate example bundles, lint locales and Python tooling, check duplication. |
 | `make test` | Run TypeScript and Python tooling tests. |
+| `make tauri-check` | Run Tauri unit tests and Clippy without packaging the app. |
 | `make ci` | Lint and test, as CI does. |
 | `make package` | Build Tauri distributables for this host into `out/release/tauri/`. |
 | `make package-windows-cross` | Cross-build the Windows installer from macOS or Linux. |

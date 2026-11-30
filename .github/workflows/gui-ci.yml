@@ -19,7 +19,6 @@ on:
       - "!gui/mockups/**"
       - "!gui/site_src/**"
       - "!gui/site/**"
-      - "!gui/scripts/*site*.py"
       - "!**/*.md"
   schedule:
     - cron: "31 6 * * *"
@@ -103,8 +102,13 @@ jobs:
           path: ~/.cache/ms-playwright
           key: viewer-chromium-${{ runner.os }}-${{ hashFiles('gui/app/package-lock.json') }}
 
+      - name: Install GUI Python lint tools
+        run: python3 -m pip install --group './pyproject.toml:lint'
+
       - name: Lint and test
-        run: python3 tools/tasks.py ci
+        run: |
+          python3 tools/tasks.py lint
+          python3 tools/tasks.py test
 
       # Direct invocation cannot silently skip if tool/browser provisioning breaks.
       - name: Require the offline viewer memory regression

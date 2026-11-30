@@ -239,3 +239,19 @@ def test_docs_fast_path_909_pr_code_still_runs_external_workflows() -> None:
 )
 def test_1537_server_transport_inputs_trigger_gui_type_build(path: str) -> None:
     assert "gui-ci.yml" in triggered_workflows([path], "pull_request")
+
+
+@pytest.mark.parametrize(
+    ("path", "native"),
+    [
+        ("gui/app/web/packagers/tauri/src/native_picker.rs", True),
+        ("gui/app/web/packagers/tauri/Cargo.lock", True),
+        ("gui/tools/tasks.py", True),
+        ("gui/app/tests/alignment-state.test.mjs", False),
+        ("gui/scripts/build_site.py", False),
+    ],
+)
+def test_1706_gui_checks_route_rust_and_python_changes(path: str, native: bool) -> None:
+    workflows = triggered_workflows([path], "pull_request", action="ready_for_review")
+    assert "gui-ci.yml" in workflows
+    assert ("gui-rust.yml" in workflows) is native

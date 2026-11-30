@@ -329,6 +329,9 @@ endfunction()
 wgse_minimap2_executable(wgse-minimap2 wgse_minimap2_core)
 
 if(BUILD_TESTING)
+    add_executable(minimap2-windows-sort-scratch tests/windows_sort_scratch.cpp windows_sort_scratch.cpp)
+    target_link_libraries(minimap2-windows-sort-scratch PRIVATE Threads::Threads)
+    add_test(NAME minimap2_windows_sort_scratch COMMAND minimap2-windows-sort-scratch)
     add_test(NAME minimap2_capabilities COMMAND wgse-minimap2 capabilities --json)
     set_tests_properties(minimap2_capabilities PROPERTIES
         PASS_REGULAR_EXPRESSION "\"engine\":\"minimap2\".*\"metal_hardware_supported\":")

@@ -156,27 +156,16 @@ def _index_step(out_path: str) -> Step:
 def _align(
     journal: StepJournal,
     decision: Decision,
-    run: Callable[[], None],
+    run: Callable[[Callable[[], None]], None],
     *,
     keep_partial: bool = False,
 ) -> None:
-    """Run the align step. Aligners index their output as they write it, so
-    that index is then recorded as the index step. ``keep_partial``: the
-    aligner resumes an interrupted attempt's work (a chunked alignment)."""
-    aligning = journal.start(decision, keep_partial=keep_partial)
-    run()
-    _finish_alignment(journal, aligning)
-
-
-def _align_streamed(
-    journal: StepJournal, decision: Decision, run: Callable[[Callable[[], None]], None]
-) -> None:
-    """Do not change the journal until the mapper accepts the streaming plan."""
+    """Journal alignment only once preflight passes and the mapper is ready."""
     aligning: StepRun | None = None
 
     def before_write() -> None:
         nonlocal aligning
-        aligning = journal.start(decision)
+        aligning = journal.start(decision, keep_partial=keep_partial)
 
     run(before_write)
     assert aligning is not None

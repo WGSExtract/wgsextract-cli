@@ -96,6 +96,8 @@ export interface RequestHandlerContext {
     runProcess: RunProcess;
     shutdown: (reason: string) => void;
     sourceBundleRoot: string;
+    setupContextChanging?: boolean;
+    setupRevision?: number;
     webRoot: string;
     workspaceMoveRevision?: string;
 }
@@ -518,6 +520,7 @@ async function handleGet(url: URL, request: IncomingMessage, response: ServerRes
         return;
     }
     if (url.pathname === "/api/manifest") {
+        const setupRevision = context.setupRevision ?? 0;
         const before = await assertCurrentWorkspace(context);
         const locale = url.searchParams.has("locale") ? url.searchParams.get("locale") || undefined : context.defaultLocale;
         const loaded = await context.localizedBundleLoader.load(locale, preferredLocales(request.headers["accept-language"]));
@@ -527,7 +530,9 @@ async function handleGet(url: URL, request: IncomingMessage, response: ServerRes
             networkSettings: await readNetworkSettings(),
             workspaceLocation: await usersWorkspaceLocationInfo(context.manifest, usersWorkspaceFor(context.bundleRoot)),
             workspaceMoveRevision: before,
+            setupRevision,
         };
+        if (setupRevision !== (context.setupRevision ?? 0)) throw new HttpError(409, "setupBundleChanged");
         json(response, context.enableDevReload ? { ...body, devReload: true } : body);
         return;
     }
@@ -579,10 +584,17 @@ function rememberDynamicActions(context: RequestHandlerContext, location: Return
 async function handleStepStream(request: IncomingMessage, response: ServerResponse, context: RequestHandlerContext, runner: StepRunner) {
     const body = await withCurrentWorkspace(context, () => readBody(request, context), request);
     const setup = runner === runSetup;
+    const assertSetupRevision = () => {
+        if (setup && (context.setupContextChanging || body.setupRevision !== (context.setupRevision ?? 0))) {
+            throw new HttpError(409, "setupBundleChanged");
+        }
+    };
+    assertSetupRevision();
     const setupActivity = body.automatic === true ? "startup-setup" : "external";
     const confirmed = setupActivity === "external" && body.allowLargeDownload === true;
     const checkSetupNetwork = async () => {
         const settings = await readNetworkSettings();
+        assertSetupRevision();
         if (!networkAllowed(settings, setupActivity) || (effectiveNetworkMode(settings) === "low" && !confirmed)) {
             throw new HttpError(403, "Setup downloads are not allowed by the Network mode setting.");
         }
@@ -593,14 +605,18 @@ async function handleStepStream(request: IncomingMessage, response: ServerRespon
     }
     const runProcess: RunProcess = setup ? async (executable, args, options) => {
         await checkSetupNetwork();
+        assertSetupRevision();
         return context.runProcess(executable, confirmed && isBootstrapLibrary(executable, args) ? [...args, "--allow-large-download"] : args, options);
     } : context.runProcess;
     const bundle = await context.localizedBundleLoader.load(requestedLocale(body, context.defaultLocale), preferredLocales(request.headers["accept-language"]));
-    await withCurrentWorkspace(context, () => streamNDJSON(
-        response,
-        (emit, signal) => runner(bundle.manifest, context.bundleRoot, runProcess, wrapEmitWithEventLog(emit), bundle.labels ?? {}, signal),
-        (error) => ({ type: "complete", result: { status: "failed", results: [], error } }),
-    ), request);
+    await withCurrentWorkspace(context, () => {
+        assertSetupRevision();
+        return streamNDJSON(
+            response,
+            (emit, signal) => runner(bundle.manifest, context.bundleRoot, runProcess, wrapEmitWithEventLog(emit), bundle.labels ?? {}, signal),
+            (error) => ({ type: "complete", result: { status: "failed", results: [], error } }),
+        );
+    }, request);
 }
 
 function withAppVersion(bundle: ManifestResponse, appVersion: unknown, dev = false): ManifestResponse {

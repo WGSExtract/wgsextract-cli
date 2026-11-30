@@ -608,8 +608,8 @@ def test_use_config_inside_a_scope_selects_the_process_config(tmp_path):
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell script tool")
 def test_entering_a_scoped_config_keeps_the_tool_versions_found(tmp_path, monkeypatch):
     """#824 review: entering scoped_config cleared the process's tool caches
-    while other calls read them (a KeyError in deps check); a scope's settings
-    don't change which tools are installed."""
+    while other calls read them (a KeyError in deps check). A scope with the
+    same tool command can reuse its version probe."""
     from wgsextract_cli.core.dependency_checks import get_tool_version
 
     bin_dir = tmp_path / "bin"
