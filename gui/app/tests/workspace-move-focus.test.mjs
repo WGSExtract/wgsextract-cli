@@ -39,10 +39,10 @@ test("1087 folder move focuses its dialog, traps Tab, cancels with Escape and re
     app.querySelectorAll = () => [];
     globalThis.document = { activeElement: opener };
     const { state, createInitialState } = await import("../dist/web/src/client/state.js");
-    const { bindWorkspaceLocationEvents } = await import("../dist/web/src/client/workspace-location.js");
+    const { bindWorkspaceLocationDialog } = await import("../dist/web/src/client/workspace-location.js");
     Object.assign(state, createInitialState());
     state.workspaceMove = { folder: "/new", setting: { controlID: "settings", key: "library", from: "/old" }, running: false, percent: 0 };
-    bindWorkspaceLocationEvents(app);
+    bindWorkspaceLocationDialog(app);
     assert.equal(globalThis.document.activeElement, move);
     cancel.focus();
     dialog.listeners.keydown({ key: "Tab", shiftKey: false, preventDefault() {} });
@@ -53,7 +53,7 @@ test("1087 folder move focuses its dialog, traps Tab, cancels with Escape and re
     assert.equal(state.workspaceMove, null);
     visible = false;
     opener.value = "/original";
-    bindWorkspaceLocationEvents(app);
+    bindWorkspaceLocationDialog(app);
     assert.equal(globalThis.document.activeElement, opener);
     assert.equal(opener.value, "/original", "restoring focus must not restore a cancelled path edit");
   } finally {

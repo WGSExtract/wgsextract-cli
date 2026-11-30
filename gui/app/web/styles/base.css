@@ -1,0 +1,38 @@
+:root {
+  color-scheme: light dark;
+  --background: #f5f5f7;
+  --sidebar: #edf0f5;
+  --panel: #ffffff;
+  --panel-subtle: #f2f4f8;
+  --panel-raised: #f8f9fb;
+  --text: #1d1d1f;
+  --muted: #6e6e73;
+  --border: rgb(29 29 31 / 17%);
+  --separator: rgb(29 29 31 / 24%);
+  --accent: #0a84ff;
+  --accent-soft: rgb(10 132 255 / 18%);
+  --danger: #d92d20;
+  --success: #079455;
+  --warning: #dc6803;
+  --terminal-bg: #f1f2f5;
+  --button-bg: #d9d9df;
+  --button-bg-hover: #d0d0d7;
+  --button-border: #c4c4cc;
+  --button-text: #111113;
+  --button-danger-bg: #efc1bd;
+  --button-danger-bg-hover: #e7aca7;
+  --button-danger-border: #d18f89;
+  --button-danger-text: #111113;
+  --control-height: 30px;
+  /* Spacing scale: inside a card rows sit --space-3 apart; cards sit --space-4 apart. */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  /* Descriptive text fills its container and wraps only past a comfortable line length on very wide windows. */
+  --prose-max: 120ch;
+  --label-column: clamp(200px, 24%, 280px);
+  --focus-ring-color: color-mix(in srgb, var(--accent) 80%, transparent);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+}

@@ -56,6 +56,7 @@ class ExecutionContext:
     remote_hts_input: str | None = None
     result_card: bool | None = None  # None: config.toml's result_card
     compression_threads: int | str | None = None  # None inherits config
+    server_job: bool = False
 
 
 _EMPTY = ExecutionContext()  # frozen, so a safe shared default

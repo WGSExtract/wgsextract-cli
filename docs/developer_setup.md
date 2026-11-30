@@ -452,6 +452,16 @@ helper import paths. Its `deepvariant_pipeline/` package separates model/image
 selection (`models.py`), host/postprocess resource planning (`resources.py`) and
 resumable stage execution (`stages.py`).
 
+### Command resource estimates
+
+`core/resource_estimates.py` exposes the resource estimate API.
+`core/_resource_pipeline.py` resolves shared inputs and groups disk needs by
+volume. Alignment and sorting estimates live in `_resource_alignment.py`,
+variant caller estimates in `_resource_callers.py`, and conversion estimates
+in `conversion_resources.py`. Operation planners return ungrouped disk needs;
+staged alignment lists the files that coexist in each phase so the pipeline
+can report the peak rather than summing all phases.
+
 ### Python import layers
 
 API modules import command implementations inside operation functions, not at

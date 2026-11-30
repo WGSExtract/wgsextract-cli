@@ -715,6 +715,7 @@ def _display_config_value(key: str, value: object) -> str:
 
 
 def bootstrap_default_config(config_path: Path) -> None:
+    from wgsextract_cli.core._interruptible_pipe import prompt
     from wgsextract_cli.core.users_workspace import write_initial_config
 
     print("\nConfig file does not exist yet.")
@@ -728,12 +729,8 @@ def bootstrap_default_config(config_path: Path) -> None:
         )
         return
     try:
-        choice = (
-            input("Would you like to bootstrap a default config.toml? [y/N]: ")
-            .strip()
-            .lower()
-        )
-        if choice != "y":
+        answer = prompt("Would you like to bootstrap a default config.toml? [y/N]: ")
+        if answer.strip().lower() != "y":
             print("\nSkipping bootstrap.")
         elif write_initial_config(config_path, DEFAULT_CONFIG):
             print(f"\n✅ Created default config at {config_path}")

@@ -229,7 +229,7 @@ test("WGSExtract BAM Information puts Viewer after Detailed Info, and Coverage h
   globalThis.localStorage = { getItem() { return null; }, setItem() {} };
   globalThis.window = { innerHeight: 900 };
   const { createInitialState, state } = await import("../dist/web/src/client/state.js");
-  const { renderSection } = await import("../dist/web/src/client/view.js");
+  const { renderSection } = await import("../dist/web/src/client/view/page.js");
   const page = wgsPages.find((item) => item.id === "info-bam");
   const section = page.sections.find((item) => item.id === "info-commands");
   const coverage = page.sections.find((item) => item.id === "coverage");

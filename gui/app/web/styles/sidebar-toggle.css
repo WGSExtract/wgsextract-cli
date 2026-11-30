@@ -1,0 +1,31 @@
+.sidebar-toggle {
+  min-height: 26px;
+  inline-size: 32px;
+  padding: 0;
+  z-index: 6;
+}
+
+:root[dir="rtl"] .sidebar-toggle {
+  transform: scaleX(-1);
+}
+
+.sidebar-toggle-inside {
+  position: absolute;
+  inset-block-start: 10px;
+  inset-inline-end: 10px;
+}
+
+.sidebar-toggle-floating {
+  position: fixed;
+  inset-block-start: 12px;
+  inset-inline-start: 12px;
+}
+
+/* Leave room for the floating toggles, so they never cover a button or the end of the page. */
+.app-shell.sidebar-hidden :is(.bundle-action-bar, .setup-global-banner) {
+  padding-inline-start: 56px;
+}
+
+.app-shell.sidebar-hidden:not(.bundle-action-visible, .setup-needed) .page-header {
+  padding-inline-start: 36px;
+}

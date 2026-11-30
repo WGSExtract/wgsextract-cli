@@ -19,7 +19,16 @@ test("#1112/#1149: current selection and originating controls survive asynchrono
     const result = new Element();
     result.dataset.resultViewer = "/genomes/region.bam";
     result.dataset.viewerLocus = "chr1:200-400";
-    app.querySelectorAll = (selector) => selector === "[data-view-reads]" ? [button] : selector === "[data-result-viewer]" ? [result] : [];
+    app.contains = (element) => element === button || element === result;
+    for (const [element, attribute] of [[button, "[data-view-reads]"], [result, "[data-result-viewer]"]]) {
+        element.matches = (selector) => selector === attribute;
+        element.closest = (selectors) => selectors.split(", ").includes(attribute) ? element : null;
+    }
+    const clickInApp = (target) => {
+        const event = new Event("click", { bubbles: true });
+        Object.defineProperty(event, "target", { value: target });
+        app.dispatchEvent(event);
+    };
     let currentInput = button;
     let currentResult = result;
     const sidebar = new Element();
@@ -30,6 +39,7 @@ test("#1112/#1149: current selection and originating controls survive asynchrono
     globalThis.location = { origin: "http://localhost" };
     globalThis.CSS = { escape: (value) => value.replaceAll("\\", "\\\\").replaceAll('"', '\\"') };
     globalThis.HTMLElement = Element;
+    globalThis.Element = Element;
     const created = [];
     globalThis.document = {
         querySelector: () => app,
@@ -44,11 +54,11 @@ test("#1112/#1149: current selection and originating controls survive asynchrono
     const { state } = await import("../dist/web/src/client/state.js");
     const { bindGenomeViewerEvents } = await import("../dist/web/src/client/genome-viewer-entry.js");
     state.fieldValues.bam_path = "/genomes/old.bam";
-    bindGenomeViewerEvents();
+    bindGenomeViewerEvents(app);
     // Saving is asynchronous; the already-rendered button must not capture old.bam.
     state.fieldValues.bam_path = "{{usersWorkspace}}/mygenomes/new.bam";
     document.activeElement = button;
-    button.dispatchEvent(new Event("click"));
+    clickInApp(button);
     window.dispatchEvent(Object.assign(new Event("message"), {
         origin: location.origin, source: frameWindow, data: { type: "genomeViewerReady" },
     }));
@@ -58,7 +68,7 @@ test("#1112/#1149: current selection and originating controls survive asynchrono
     created.find((item) => item.tag === "button").element.dispatchEvent(new Event("click"));
     assert.equal(document.activeElement, currentInput, "Returning focuses the re-rendered input opener.");
     document.activeElement = document.body;
-    result.dispatchEvent(new Event("click"));
+    clickInApp(result);
     window.dispatchEvent(Object.assign(new Event("message"), {
         origin: location.origin, source: frameWindow, data: { type: "genomeViewerReady" },
     }));

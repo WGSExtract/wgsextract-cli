@@ -11,7 +11,7 @@ from contextlib import contextmanager, suppress
 from functools import partial
 from typing import cast
 
-from .process_registry import proc_registry, process_group_kwargs
+from .process_registry import close_pipes, proc_registry, terminate_trees
 
 
 def _windows_execution_state() -> Callable[[int], int]:
@@ -58,14 +58,13 @@ def keep_awake(enabled: bool = False) -> Iterator[None]:
                         "import sys; sys.stdin.buffer.read()",
                     ]
                 if command:
-                    process = subprocess.Popen(
+                    process = proc_registry.spawn(
+                        key,
                         command,
                         stdin=subprocess.PIPE,
                         stdout=subprocess.DEVNULL,
                         stderr=subprocess.DEVNULL,
-                        **process_group_kwargs(),
                     )
-                    proc_registry.register_process(key, process)
                 else:
                     logging.debug("No supported keep-awake helper is available.")
         except Exception:
@@ -80,15 +79,10 @@ def keep_awake(enabled: bool = False) -> Iterator[None]:
                 if process.stdin:
                     with suppress(OSError):
                         process.stdin.close()
-                if process.poll() is None:
-                    process.terminate()
-                    try:
-                        process.wait(timeout=5)
-                    except subprocess.TimeoutExpired:
-                        process.kill()
-                        process.wait()
+                terminate_trees([process])
         except Exception:
             logging.debug("Keep-awake cleanup failed.", exc_info=True)
         finally:
             if process:
+                close_pipes(process)
                 proc_registry.unregister_process(key, process)

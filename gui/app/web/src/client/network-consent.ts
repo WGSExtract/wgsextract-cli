@@ -117,42 +117,46 @@ function refreshVisibleSettings() {
 }
 
 type NetworkInput = HTMLSelectElement | HTMLInputElement;
+const networkInputSelector = "[data-network-setting]";
 
 /** Allow check for updates is greyed out while Network mode is Off, which blocks every check. */
 function inputLocked(input: NetworkInput) {
     return savingSettings || (input.dataset.networkSetting === "allowUpdateChecks" && effectiveNetworkMode(state.networkSettings) === "off");
 }
 
-export function bindNetworkSettings(root: HTMLElement) {
-    const inputs = [...root.querySelectorAll<NetworkInput>("[data-network-setting]")];
+export function syncNetworkSettingsControls(root: HTMLElement) {
+    const inputs = root.querySelectorAll<NetworkInput>(networkInputSelector);
     if (inputs.length > 0 && !settingsVisible) void refreshConnectionCost();
     settingsVisible = inputs.length > 0;
+    inputs.forEach((input) => { input.disabled = inputLocked(input); });
+}
+
+export function bindNetworkSettings(root: HTMLElement) {
     window.addEventListener("focus", refreshVisibleSettings);
     window.addEventListener("online", refreshVisibleSettings);
     window.addEventListener("offline", refreshVisibleSettings);
-    for (const input of inputs) {
-        input.disabled = inputLocked(input);
-        input.addEventListener("change", async () => {
-            const key = input.dataset.networkSetting;
-            if (savingSettings || (key !== "mode" && key !== "allowUpdateChecks")) return;
-            savingSettings = true;
-            inputs.forEach((item) => { item.disabled = true; });
-            const value = input instanceof HTMLInputElement ? input.checked : input.value;
-            try {
-                state.networkSettings = await api<NetworkSettings>("/api/network-settings", { body: { [key]: value } });
-                scheduleRender();
-            } catch {
-                if (input instanceof HTMLInputElement) input.checked = state.networkSettings.allowUpdateChecks;
-                else input.value = state.networkSettings.mode;
-                const error = root.querySelector<HTMLElement>("[data-network-settings-error]");
-                if (error) {
-                    error.textContent = state.labels.networkSaveError ?? "";
-                    error.hidden = false;
-                }
-            } finally {
-                savingSettings = false;
-                root.querySelectorAll<NetworkInput>("[data-network-setting]").forEach((item) => { item.disabled = inputLocked(item); });
+    root.addEventListener("change", async (event) => {
+        const input = event.target;
+        if (!(input instanceof HTMLInputElement || input instanceof HTMLSelectElement) || !input.matches(networkInputSelector) || inputLocked(input)) return;
+        const key = input.dataset.networkSetting;
+        if (key !== "mode" && key !== "allowUpdateChecks") return;
+        savingSettings = true;
+        syncNetworkSettingsControls(root);
+        const value = input instanceof HTMLInputElement ? input.checked : input.value;
+        try {
+            state.networkSettings = await api<NetworkSettings>("/api/network-settings", { body: { [key]: value } });
+            scheduleRender();
+        } catch {
+            if (input instanceof HTMLInputElement) input.checked = state.networkSettings.allowUpdateChecks;
+            else input.value = state.networkSettings.mode;
+            const error = root.querySelector<HTMLElement>("[data-network-settings-error]");
+            if (error) {
+                error.textContent = state.labels.networkSaveError ?? "";
+                error.hidden = false;
             }
-        });
-    }
+        } finally {
+            savingSettings = false;
+            syncNetworkSettingsControls(root);
+        }
+    });
 }

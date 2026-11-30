@@ -28,16 +28,19 @@ from __future__ import annotations
 
 import argparse
 import gzip
-import hashlib
 import json
 import re
 import urllib.parse
-import urllib.request
 from bisect import bisect_left, bisect_right
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TypedDict
+from typing import TYPE_CHECKING, TypedDict
+
+if TYPE_CHECKING or __package__:
+    from scripts.maintainer_files import fetch_pinned
+else:
+    from maintainer_files import fetch_pinned
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "src" / "wgsextract_cli" / "assets" / "report"
@@ -102,20 +105,7 @@ Interval = tuple[int, int]
 
 
 def fetch(url: str, sha256: str, cache: Path, *, download: bool = True) -> Path:
-    path = cache / url.rsplit("/", 1)[1]
-    if not path.exists():
-        if not download:
-            raise SystemExit(
-                f"{path} is missing; rerun with --download to fetch {url}."
-            )
-        print(f"downloading {url}")
-        partial = path.with_suffix(path.suffix + ".part")
-        urllib.request.urlretrieve(url, partial)
-        partial.rename(path)
-    digest = hashlib.sha256(path.read_bytes()).hexdigest()
-    if digest != sha256:
-        raise SystemExit(f"{path}: sha256 {digest}, expected {sha256}")
-    return path
+    return fetch_pinned(url, sha256, cache, download=download)
 
 
 def _chromosome(accession: str) -> str | None:

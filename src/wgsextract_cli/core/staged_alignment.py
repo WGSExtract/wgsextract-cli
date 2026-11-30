@@ -7,7 +7,6 @@ import hashlib
 import json
 import os
 import shutil
-import signal
 import stat
 import subprocess
 import sys
@@ -16,10 +15,11 @@ import threading
 import unicodedata
 import uuid
 from collections.abc import Callable, Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import Any
 
+from wgsextract_cli.core import stop
 from wgsextract_cli.core.alignment.fastq import (
     discarded_read_count,
     warn_discarded_reads,
@@ -40,7 +40,12 @@ from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.execution_context import context_thread
 from wgsextract_cli.core.file_lock import exclusive_lock
 from wgsextract_cli.core.paths import expand_path
-from wgsextract_cli.core.ref_library.lookup import restricted_hts_env
+from wgsextract_cli.core.process_registry import (
+    managed_process,
+    proc_registry,
+    wait_for_pipeline,
+    wait_for_process,
+)
 from wgsextract_cli.core.results import current_result, fingerprint, warn
 from wgsextract_cli.core.step_identity import file_identity
 from wgsextract_cli.core.temp_directory import configured_temp_directory
@@ -514,7 +519,6 @@ def _mark(options: argparse.Namespace) -> None:
     threads, memory = samtools_sort_resources(
         options.threads, options.memory, input_bytes=None
     )
-    env = restricted_hts_env(samtools, None)
     workspace: Path = options.workspace
     parts_dir = workspace / "parts"
     if parts_dir.is_symlink():
@@ -537,9 +541,9 @@ def _mark(options: argparse.Namespace) -> None:
     def seal() -> None:
         assert writer is not None and writer.stdin is not None
         writer.stdin.close()
-        if writer.wait():
+        if wait_for_process(writer):
             raise WGSExtractError("Staged chunk sorter failed")
-        subprocess.run([*samtools, "quickcheck", "-v", path], check=True, env=env)
+        _run_staged_tool([*samtools, "quickcheck", "-v", str(path)])
         _sync_file(path)
         _sync_directory(parts_dir)
         manifest["parts"].append(
@@ -558,33 +562,40 @@ def _mark(options: argparse.Namespace) -> None:
             flush=True,
         )
 
-    try:
-        for line in sys.stdin.buffer:
+    with (
+        os.fdopen(os.dup(sys.stdin.fileno()), "rb") as input_stream,
+        ExitStack() as chunk,
+    ):
+        for line in input_stream:
+            if stop.requested():
+                raise KeyboardInterrupt
             if in_header and line.startswith(b"@"):
                 header.append(line)
                 continue
             in_header = False
             if writer is None:
                 path = parts_dir / f"{len(manifest['parts']):06d}.bam"
-                writer = subprocess.Popen(
-                    [
-                        *samtools,
-                        "sort",
-                        "-@",
-                        threads,
-                        "-m",
-                        memory,
-                        "-l",
-                        "3",
-                        "--no-PG",
-                        "-T",
-                        workspace / "chunk",
-                        "-o",
-                        path,
-                        "-",
-                    ],
-                    stdin=subprocess.PIPE,
-                    env=env,
+                writer = chunk.enter_context(
+                    managed_process(
+                        [
+                            *samtools,
+                            "sort",
+                            "-@",
+                            threads,
+                            "-m",
+                            memory,
+                            "-l",
+                            "3",
+                            "--no-PG",
+                            "-T",
+                            str(workspace / "chunk"),
+                            "-o",
+                            str(path),
+                            "-",
+                        ],
+                        stdin=subprocess.PIPE,
+                        new_group=False,
+                    )
                 )
                 assert writer.stdin is not None
                 writer.stdin.writelines(header)
@@ -594,20 +605,23 @@ def _mark(options: argparse.Namespace) -> None:
             count += 1
             if count == options.chunk_records:
                 seal()
+                chunk.close()
                 writer = None
         if writer is not None:
             seal()
         if not manifest["parts"]:
             raise WGSExtractError("No records reached staged postprocessing")
-    finally:
-        if writer and writer.poll() is None:
-            writer.terminate()
-            writer.wait()
+
+
+def _run_staged_tool(command: list[str]) -> None:
+    with managed_process(command, new_group=False, stdin=subprocess.DEVNULL) as proc:
+        code = wait_for_process(proc)
+        if code:
+            raise subprocess.CalledProcessError(code, command)
 
 
 def _merge(options: argparse.Namespace) -> None:
     samtools = _tool_command_parts(options.samtools)
-    env = restricted_hts_env(samtools, None)
     workspace: Path = options.workspace
     manifest_path = workspace / "parts.json"
     manifest = json.loads(manifest_path.read_text())
@@ -633,7 +647,7 @@ def _merge(options: argparse.Namespace) -> None:
                 encoding="utf-8",
                 newline="\n",
             )
-            subprocess.run(
+            _run_staged_tool(
                 [
                     *samtools,
                     "merge",
@@ -645,12 +659,10 @@ def _merge(options: argparse.Namespace) -> None:
                     "-l",
                     "3",
                     "-o",
-                    target,
+                    str(target),
                     "-b",
-                    listing,
+                    str(listing),
                 ],
-                check=True,
-                env=env,
             )
             _sync_file(target)
             part = {
@@ -671,25 +683,6 @@ def _merge(options: argparse.Namespace) -> None:
         encoding="utf-8",
         newline="\n",
     )
-    merger = subprocess.Popen(
-        [
-            *samtools,
-            "merge",
-            "-c",
-            "-p",
-            "--no-PG",
-            "-@",
-            options.threads,
-            "-O",
-            "SAM",
-            "-o",
-            "-",
-            "-b",
-            listing,
-        ],
-        stdout=subprocess.PIPE,
-        env=env,
-    )
     encoding = (
         ["-O", "BAM,level=3"]
         if options.format == "BAM"
@@ -701,25 +694,48 @@ def _merge(options: argparse.Namespace) -> None:
             *output_profile_options(options.output_profile),
         ]
     )
-    encoder = subprocess.Popen(
-        [
-            *samtools,
-            "view",
-            "--no-PG",
-            "-@",
-            options.compression_threads,
-            *encoding,
-            "--write-index",
-            "-o",
-            indexed_output(options.output),
-            "-",
-        ],
-        stdin=subprocess.PIPE,
-        env=env,
-    )
-    assert merger.stdout is not None and encoder.stdin is not None
-    in_header = True
-    try:
+    # Keep POSIX tools in this worker's group so the outer pipeline can
+    # still kill the entire stage if the worker itself does not respond.
+    with (
+        managed_process(
+            [
+                *samtools,
+                "merge",
+                "-c",
+                "-p",
+                "--no-PG",
+                "-@",
+                options.threads,
+                "-O",
+                "SAM",
+                "-o",
+                "-",
+                "-b",
+                str(listing),
+            ],
+            new_group=False,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+        ) as merger,
+        managed_process(
+            [
+                *samtools,
+                "view",
+                "--no-PG",
+                "-@",
+                options.compression_threads,
+                *encoding,
+                "--write-index",
+                "-o",
+                indexed_output(options.output),
+                "-",
+            ],
+            new_group=False,
+            stdin=subprocess.PIPE,
+        ) as encoder,
+    ):
+        assert merger.stdout is not None and encoder.stdin is not None
+        in_header = True
         for line in merger.stdout:
             if in_header and line.startswith(b"@"):
                 encoder.stdin.write(line)
@@ -727,13 +743,12 @@ def _merge(options: argparse.Namespace) -> None:
             in_header = False
             encoder.stdin.write(_restore_rg(line))
         encoder.stdin.close()
-        if encoder.wait() or merger.wait():
+        merger.stdout.close()
+        statuses = wait_for_pipeline(
+            [merger, encoder], None, "Staged merge/encoding", fail_fast=True
+        )
+        if any(code != 0 for code in statuses):
             raise WGSExtractError("Staged merge/encoding failed")
-    finally:
-        for process in (encoder, merger):
-            if process.poll() is None:
-                process.terminate()
-                process.wait()
 
 
 def main() -> None:
@@ -753,23 +768,32 @@ def main() -> None:
     options = parser.parse_args()
     options.compression_threads = options.compression_threads or options.threads
 
-    def interrupted(signum: int, frame: Any) -> None:
-        raise KeyboardInterrupt
+    from wgsextract_cli.cli.bootstrap import signal_handlers
 
-    signal.signal(signal.SIGTERM, interrupted)
-    signal.signal(signal.SIGINT, interrupted)
-    with exclusive_lock(_worker_lock(options.workspace), timeout=0):
-        if options.worker_ticket and (
-            not (ticket := _worker_ticket_path(options.workspace)).is_file()
-            or ticket.read_text(encoding="ascii") != options.worker_ticket
-        ):
-            raise WGSExtractError(
-                "Staged checkpoint ownership changed; the worker cannot resume."
-            )
-        if options.action == "mark":
-            _mark(options)
-        else:
-            _merge(options)
+    action = _mark if options.action == "mark" else _merge
+
+    def run_owned_action() -> None:
+        # A stopped worker may still be unwinding I/O after the main
+        # thread's bounded join. Keep ownership with the writer.
+        with exclusive_lock(_worker_lock(options.workspace), timeout=0):
+            if options.worker_ticket and (
+                not (ticket := _worker_ticket_path(options.workspace)).is_file()
+                or ticket.read_text(encoding="ascii") != options.worker_ticket
+            ):
+                raise WGSExtractError(
+                    "Staged checkpoint ownership changed; the worker cannot resume."
+                )
+            action(options)
+
+    with signal_handlers():
+        try:
+            stop.wait_for_io(run_owned_action, unblock=proc_registry.cancel)
+        except KeyboardInterrupt:
+            if stop.signum is not None:
+                raise SystemExit(128 + stop.signum) from None
+            raise
+        finally:
+            proc_registry.accept_new()
 
 
 if __name__ == "__main__":

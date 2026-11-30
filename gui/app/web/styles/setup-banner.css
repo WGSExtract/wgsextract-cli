@@ -1,0 +1,42 @@
+.setup-global-banner {
+  width: 100%;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+  border: 0;
+  border-bottom: 1px solid var(--separator);
+  background: color-mix(in srgb, var(--warning) 12%, var(--panel));
+  color: var(--text);
+  text-align: start;
+}
+
+.setup-global-banner:hover,
+.setup-global-banner:focus-visible {
+  background: color-mix(in srgb, var(--warning) 18%, var(--panel));
+}
+
+/* Full-width bar: draw the focus ring inside it, where it can't be clipped. */
+.setup-global-banner:focus-visible {
+  outline-offset: -3px;
+}
+
+.setup-global-icon {
+  color: var(--warning);
+}
+
+.setup-global-copy {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.setup-global-copy span {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.setup-global-action {
+  font-weight: 650;
+}

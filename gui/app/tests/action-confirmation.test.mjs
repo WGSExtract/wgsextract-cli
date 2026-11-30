@@ -12,7 +12,7 @@ const { exampleBundleCopy } = await import("./example-bundle.mjs");
 const { isActionVisible } = await import("../dist/shared/rendering.js");
 const { createInitialState, state } = await import("../dist/web/src/client/state.js");
 const { runAction } = await import("../dist/web/src/client/operations.js");
-const { renderConfirmationDialog } = await import("../dist/web/src/client/view.js");
+const { renderConfirmationDialog } = await import("../dist/web/src/client/view/confirmation.js");
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 

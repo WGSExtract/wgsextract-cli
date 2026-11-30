@@ -28,6 +28,7 @@ from wgsextract_cli.core.containers import (
 )
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.native_support import require_native_tool
+from wgsextract_cli.core.process_registry import run_captured
 from wgsextract_cli.core.region_selection import is_region_file, region_items
 from wgsextract_cli.core.resource_estimates import (
     GIB,
@@ -79,11 +80,8 @@ def verify_gpu_docker(setup: str) -> None:
             f"No NVIDIA GPU driver found (nvidia-smi). {setup}"
         )
     try:
-        listed = subprocess.run(
+        listed = run_captured(
             [smi, "--query-gpu=index", "--format=csv,noheader"],
-            capture_output=True,
-            text=True,
-            errors="replace",
             check=True,
             timeout=60,
         ).stdout.split()
@@ -111,11 +109,8 @@ def gpu_memory() -> tuple[GpuMemory, ...]:
     smi = get_tool_path("nvidia-smi")
     query = "--query-gpu=index,name,memory.total,memory.free"
     try:
-        out = subprocess.run(
+        out = run_captured(
             [smi or "nvidia-smi", query, "--format=csv,noheader,nounits"],
-            capture_output=True,
-            text=True,
-            errors="replace",
             check=True,
             timeout=60,
         ).stdout
@@ -143,11 +138,8 @@ def gpu_driver_version() -> str | None:
     if not smi:
         return None
     try:
-        out = subprocess.run(
+        out = run_captured(
             [smi, "--query-gpu=driver_version", "--format=csv,noheader"],
-            capture_output=True,
-            text=True,
-            errors="replace",
             check=True,
             timeout=60,
         ).stdout

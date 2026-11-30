@@ -11,7 +11,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable
-from concurrent.futures import FIRST_COMPLETED, wait
+from concurrent.futures import FIRST_COMPLETED
 from contextlib import suppress
 from dataclasses import dataclass
 from http.client import HTTPException
@@ -38,6 +38,7 @@ from wgsextract_cli.core.process_registry import terminate_trees
 from wgsextract_cli.core.ref_library.layout import download_path
 from wgsextract_cli.core.resource_mirrors import mirror_chunks, mirror_for
 from wgsextract_cli.core.results import warn
+from wgsextract_cli.core.stop import wait_for_futures
 from wgsextract_cli.core.utils import (
     WGSExtractError,
     popen,
@@ -428,7 +429,9 @@ def build_gnomad_af(
     with ContextThreadPoolExecutor(max_workers=max(1, workers)) as pool:
         pending = {pool.submit(stream, c): c for c in todo}
         while pending:
-            finished, _ = wait(pending, timeout=60, return_when=FIRST_COMPLETED)
+            finished, _ = wait_for_futures(
+                pending, timeout=60, return_when=FIRST_COMPLETED
+            )
             if not finished:
                 report("")
             for future in finished:

@@ -26,6 +26,7 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from wgsextract_cli.core import stop
 from wgsextract_cli.core.alignment.metadata import (
     vcf_detection_header,
     vcf_metadata_build_hint,
@@ -38,12 +39,12 @@ from wgsextract_cli.core.builds import (
 )
 from wgsextract_cli.core.constants import MODEL_TAGS_BY_CODE, REFERENCE_MODELS
 from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.process_registry import managed_process
 from wgsextract_cli.core.ref_library.assets import (
     fasta_signature,
     read_fai_lengths,
     reference_genomes_dir,
 )
-from wgsextract_cli.core.ref_library.lookup import restricted_hts_env
 from wgsextract_cli.core.ref_library.models import (
     ReferenceModel,
     identify_reference,
@@ -179,25 +180,18 @@ def _stream_vcf_snps(
     if path.suffix.lower() == ".bcf":
         bcftools = get_tool_path("bcftools")
         if bcftools:
-            command = [*_tool_command_parts(bcftools), "view", "-H", vcf_path]
-            proc = subprocess.Popen(
-                command,
+            with managed_process(
+                [*_tool_command_parts(bcftools), "view", "-H", "--", vcf_path],
+                stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
                 text=True,
                 encoding="utf-8",
                 errors="replace",
-                env=restricted_hts_env(command, None),
-            )
-            try:
+            ) as proc:
                 assert proc.stdout is not None
-                _consume(iter(proc.stdout))
-            finally:
-                proc.terminate()
-                try:
-                    proc.wait(timeout=2)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
+                lines = iter(proc.stdout)
+                stop.wait_for_io(lambda: _consume(lines))
     else:
         try:
             opener = gzip.open if path.suffix.lower() in (".gz", ".bgz") else open

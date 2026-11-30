@@ -27,7 +27,9 @@ from wgsextract_cli.core import containers
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.execution_context import bound
 from wgsextract_cli.core.network_policy import network_options
+from wgsextract_cli.core.process_registry import run_captured
 from wgsextract_cli.core.ref_library.lookup import local_ref_path
+from wgsextract_cli.core.tool_commands import _tool_command_parts
 from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.main import main
 
@@ -167,6 +169,24 @@ def test_api_cram_without_its_reference_fails_without_asking_a_server(
 
     assert result.exit_code == 1
     assert reference_server.requests == []
+
+
+@needs_htslib
+def test_1741_managed_samtools_cannot_read_an_unapproved_url() -> None:
+    if not _samtools_fetches_http_references():
+        pytest.skip("samtools here does not fetch http reference paths")
+    samtools = get_tool_path("samtools")
+    assert samtools
+    with serving(b"@HD\tVN:1.6\n@SQ\tSN:chr1\tLN:30\n") as server:
+        url = server.url_for("reads.sam")
+        command = [*_tool_command_parts(samtools), "view", "-H", url]
+        result = run_captured(command, timeout=10)
+        assert result.returncode != 0
+        assert not server.requests
+        with network_options("full", False), bound(remote_hts_input=url):
+            result = run_captured(command, timeout=10, check=True)
+        assert "@SQ" in result.stdout
+        assert "reads.sam" in server.get_paths
 
 
 @needs_htslib

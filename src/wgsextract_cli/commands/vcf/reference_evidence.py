@@ -20,7 +20,6 @@ import re
 import subprocess
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
-from concurrent.futures import as_completed
 from contextlib import ExitStack, suppress
 from functools import partial
 from pathlib import Path
@@ -36,6 +35,7 @@ from wgsextract_cli.core.ref_library.assets import read_fai_lengths
 from wgsextract_cli.core.region_selection import selected_intervals
 from wgsextract_cli.core.results import current_result
 from wgsextract_cli.core.sample_ploidy import sex_dependent_ploidy
+from wgsextract_cli.core.stop import completed
 from wgsextract_cli.core.temp_directory import scratch_parent
 from wgsextract_cli.core.utils import WGSExtractError, popen, run_command, run_pipeline
 from wgsextract_cli.core.variant_confidence import SYMBOLIC_REFERENCE_ALTS
@@ -185,7 +185,7 @@ def write_gvcf(
         ) as pool:
             futures = [pool.submit(partial(call, index)) for index in order]
             try:
-                for future in as_completed(futures):
+                for future in completed(futures):
                     future.result()
             except BaseException:
                 cancelled.set()

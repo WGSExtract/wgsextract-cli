@@ -85,10 +85,10 @@ class CancelToken:
 
     def is_set(self) -> bool:
         """Alias of ``cancelled``, so a token works where a ``threading.Event`` does."""
-        return self._event.is_set()
+        return self.cancelled
 
     def raise_if_cancelled(self) -> None:
-        if self._event.is_set():
+        if self.cancelled:
             raise Cancelled("Cancelled.")
 
     def on_cancel(self, callback: Callable[[], None]) -> Callable[[], None]:
@@ -173,6 +173,9 @@ def report(stage: str, message: str = "", fraction: float | None = None) -> None
 
 def checkpoint() -> None:
     """Raise ``Cancelled`` if the running operation was cancelled."""
+    from wgsextract_cli.core import stop
+
+    stop.checkpoint()
     token = execution_context.current().cancel
     if token is not None:
         token.raise_if_cancelled()
