@@ -180,8 +180,9 @@ test("WGS Extract starts Basic with the common pages and keeps the expert ones f
 
 test("the CLI features added for Advanced mode stay out of Basic", () => {
   const manifest = wgsExtractManifest();
-  // Analyze: RAW's chip identification was promoted to Basic by the owner's reorganization.
-  const promoted = new Set(["raw/chip_file", "raw/info-chip", "raw/info-chip-list"]);
+  // Analyze: RAW's chip identification was promoted to Basic by the owner's reorganization, and To Unaligned BAM
+  // joined Realign/Unalign BAM/CRAM in Basic.
+  const promoted = new Set(["raw/chip_file", "raw/info-chip", "raw/info-chip-list", "extract/bam-to-ubam"]);
   const leaks = [];
   for (const page of visiblePages(manifest, "basic")) {
     for (const section of visibleSections(page, "basic")) {
@@ -235,4 +236,24 @@ test("WGS Extract asks before an Example Datasets download over 25 GB", async ()
     assert.deepEqual(visible.map((action) => action.id), [id], `${all} ${tag}`);
     assert.equal(Boolean(visible[0].confirm), confirms, `${all} ${tag}`);
   }
+});
+
+test("Extract: FASTQ's FASTQ Management offers Merge and Split in Basic, merging lanes by default", () => {
+  const page = wgsExtractManifest().pages.find((candidate) => candidate.id === "extract-fastq");
+  const sections = visibleSections(page, "basic");
+  assert.deepEqual(sections.slice(0, 2).map((section) => section.id), ["fastq-inputs", "fastq-management"]);
+  const management = sections[1];
+  assert.deepEqual(visibleActions(management.actions, "basic").map((action) => action.command.arguments.slice(0, 2)), [
+    ["fastq", "merge"],
+    ["fastq", "split"],
+  ]);
+  const flags = Object.fromEntries(visibleControls(management, "basic").map((control) => [control.options[0].id, Boolean(control.options[0].selected)]));
+  assert.deepEqual(flags, {
+    "--merge-lanes": true,
+    "--interleave": false,
+    "--merge-runs": false,
+    "--split-pairs": false,
+    "--split-lanes": false,
+    "--split-runs": false,
+  });
 });

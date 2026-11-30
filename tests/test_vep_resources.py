@@ -1,9 +1,11 @@
 import gzip
 import logging
 import os
+import pickle
 import shutil
 import sys
 import tarfile
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -17,6 +19,13 @@ from wgsextract_cli.commands._vep_resources import (
     preprocess_vcf_chr_prefix,
 )
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
+
+
+def test_1718_vep_engine_pickled_before_module_move_still_loads() -> None:
+    fixture = Path(__file__).with_name("fixtures") / "vep_engine_pre_split.pickle"
+    legacy = pickle.loads(fixture.read_text(encoding="ascii").encode("ascii"))
+    current = VepDownloadParams(engine="ensembl").resolved_engine()
+    assert legacy == replace(current, cache_tools=("curl", "tar"))
 
 
 def test_preprocess_vcf_chr_prefix_keeps_mito_header_and_records_consistent(tmp_path):

@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from tests.fake_tools import require_bare_name_fakes
+from tests.fake_tool_launchers import require_bare_name_fakes
 from tests.fat_volume import exfat_volume as exfat_volume
 from tests.htslib_helpers import (
     needs_htslib,

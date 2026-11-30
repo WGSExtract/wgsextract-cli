@@ -1,4 +1,4 @@
-"""Messages for the info commands."""
+"""Shared messages for the info commands."""
 
 CLI_HELP = {
     "cmd_info": "Perform a rapid analysis of your BAM/CRAM file to identify the reference genome build, file integrity, and sequencing metrics.",

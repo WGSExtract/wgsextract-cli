@@ -22,6 +22,9 @@ _BASE_REQUESTS: dict[str, dict[str, Any]] = {
     # The library defaults to one outside the allowed folders.
     "example-genome/download": {"target_root": _DATA},
     "bam/to-ubam": {"input": _FILE},
+    # Each needs one thing to do.
+    "fastq/merge": {"input": _FILE, "merge_lanes": True},
+    "fastq/split": {"input": _FILE, "split_pairs": True},
     "extract/custom": {"region": "chrM"},
     "extract/region": {"formats": "bam"},
     "info/chip": {"input": _FILE},

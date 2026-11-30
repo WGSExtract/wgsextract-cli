@@ -30,8 +30,12 @@ if ($markerText.TrimEnd([char[]]"`r`n") -cne $sentinel) {
 }
 
 $config = Join-Path $Workspace "config.toml"
-if (Test-Path -LiteralPath $config) {
-    if (Test-Path -LiteralPath $config -PathType Container) {
+$configItem = Get-Item -LiteralPath $config -Force -ErrorAction SilentlyContinue
+if ($configItem) {
+    if ($configItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+        throw "Refusing to remove a linked users workspace config: $config"
+    }
+    if ($configItem.PSIsContainer) {
         throw "Refusing to remove a directory named config.toml: $config"
     }
     Remove-Item -LiteralPath $config -Force

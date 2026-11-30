@@ -10,7 +10,7 @@ from wgsextract_cli.commands._command_needs import (
     MINUTES,
     _n,
 )
-from wgsextract_cli.commands._messages.microarray import CLI_HELP
+from wgsextract_cli.core.command_messages.microarray import CLI_HELP
 
 CERTIFICATION = {
     "microarray": validated(

@@ -9,7 +9,9 @@ from unittest.mock import Mock
 
 import pytest
 
-from tests.fake_tools import FakePixi, python_tool
+from tests.fake_tool_launchers import python_tool
+from tests.fakes.pixi import FakePixi
+from tests.fakes.pixi import fake_pixi as fake_pixi
 from wgsextract_cli.cli.platform_support import verify_platform_support
 from wgsextract_cli.core import dependency_checks, pixi_tools, utils, windows_arm64
 from wgsextract_cli.core.utils import ToolLaunchError, WGSExtractError

@@ -220,26 +220,110 @@ try {
   ]);
   assert.equal(setupRan, true);
   assert.equal(await page.evaluate(() => window.updateChecks), 2, "Setup checks the current update preference after confirmation");
+  await startSetup.waitFor({ state: "detached" });
 
+  // #1719: actions with the same manifest ID on different rows still target
+  // the correct row, including a click before the next animation frame.
+  const actionRequests = [];
+  await page.route("**/api/run/stream", (route) => {
+    actionRequests.push(route.request().postDataJSON());
+    return route.fulfill({
+      contentType: "application/x-ndjson",
+      body: '{"type":"complete","result":{"exitCode":0,"command":"fixture"}}\n',
+    });
+  });
   await page.evaluate(async () => {
     const { state } = await import("/client/state.js");
     delete state.manifest.prerequisites;
+    delete state.manifest.resultDocument;
+    state.activePageID = "action-fixture";
+    state.manifest.pages.push({
+      id: state.activePageID, title: "Action fixture",
+      sections: [{ id: "fixture", controls: [{
+        id: "fixture-rows", kind: "libraryList", label: "Fixture rows",
+        columns: [{ id: "name", title: "Name" }],
+        rows: [
+          { id: "z", title: "Zulu", values: { path: '/two "x".bam' } },
+          { id: "a", title: "Alpha", values: { path: "/one.bam" } },
+          { id: "disabled", title: "Disabled" },
+        ],
+        rowActions: [{ id: "run", title: "Run", command: { executable: "fixture", arguments: ["{{row.path}}"] } }],
+      }] }],
+    });
+  });
+  await redraw();
+  // File-state responses change the action's context. Finish those redraws
+  // before testing focus restoration across a sort with unchanged context.
+  const pendingFileStates = await page.evaluateHandle(async () => (await import("/client/state.js")).state.loadingFileStates);
+  await page.waitForFunction((pending) => pending.size === 0, pendingFileStates, { timeout: 30_000 });
+  await pendingFileStates.dispose();
+  await redraw();
+  await Promise.all([
+    page.waitForResponse("**/api/run/stream"),
+    page.evaluate(() => new Promise((resolve) => {
+      window.addEventListener("wgsextract-gui-rendered", () => {
+        const focused = document.activeElement;
+        resolve(focused?.closest("tr")?.cells[0]?.textContent.trim());
+        document.querySelector("tr[data-filter-text^='disabled'] .action-icon").dispatchEvent(new MouseEvent("click", { bubbles: true }));
+        focused?.querySelector(".action-icon")?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      }, { once: true });
+      // Focus and sort in one browser task so a pending redraw cannot separate them.
+      document.querySelector('tr[data-filter-text^="zulu"] button[data-action-id="run"]').focus();
+      document.querySelector('[data-library-sort="control:fixture-rows"]').click();
+    })).then((row) => assert.equal(row, "Zulu", "Sorting must preserve focus on the original row")),
+  ]);
+  await redraw();
+  assert.deepEqual(actionRequests.map(({ action, context }) => [action.controlID, context.rowValues.path]), [
+    ["fixture-rows", '/two "x".bam'],
+  ]);
+  const filter = page.getByRole("searchbox");
+  await filter.fill("alpha");
+  await page.getByRole("row", { name: /Alpha/ }).waitFor();
+  assert.equal(await page.getByRole("row", { name: /Zulu/ }).count(), 0);
+
+  // A result card's opener must survive a redraw that reuses its key for another row.
+  await filter.clear();
+  await page.route("**/api/existing-output", (route) => route.fulfill({ json: { kind: "display", cardPath: "/card.html" } }));
+  await page.route("**/api/result/card", (route) => route.fulfill({
+    json: { path: "/card.html", name: "Fixture", html: "<p>Existing result</p>" },
+  }));
+  await page.evaluate(async () => {
+    const { state } = await import("/client/state.js");
+    state.manifest.resultDocument = { schema: "wgsextract.result/1" };
+  });
+  const opener = page.getByRole("row", { name: /Zulu/ }).getByRole("button", { name: "Run" });
+  await opener.click();
+  const card = page.getByRole("dialog", { name: "Result card" });
+  await card.waitFor();
+  await page.evaluate(async () => {
+    const { state } = await import("/client/state.js");
+    state.librarySorts.set("control:fixture-rows", { column: "name", descending: true });
+  });
+  await redraw();
+  await card.getByRole("button", { name: "Close" }).press("Escape");
+  assert.equal(await opener.evaluate((button) => document.activeElement === button), true);
+
+  await page.evaluate(async () => {
+    const { state } = await import("/client/state.js");
     state.activePageID = "extract-vcf";
     state.fieldValues.vcf_path = "/primary.vcf.gz\n/secondary.vcf.gz";
   });
   await redraw();
   await page.route("**/api/viewer/open", (route) => route.fulfill({ json: { problem: "libraryUnavailable" } }));
-  const opening = page.waitForRequest("**/api/viewer/open");
-  await page.locator("[data-view-reads=vcf_path]").click();
-  assert.equal((await opening).postDataJSON().path, "/primary.vcf.gz");
+  const [opening] = await Promise.all([
+    page.waitForRequest("**/api/viewer/open"),
+    page.locator("[data-view-reads=vcf_path]").click(),
+  ]);
+  assert.equal(opening.postDataJSON().path, "/primary.vcf.gz");
 
-  const rejection = page.waitForEvent("console", { predicate: (message) => message.type() === "error" && message.text().includes("Unhandled desktop UI rejection:") });
-  const error = page.waitForEvent("console", { predicate: (message) => message.type() === "error" && message.text().includes("Unhandled desktop UI error:") });
-  await page.evaluate(() => {
-    void Promise.reject(new Error("Async handler fixture"));
-    setTimeout(() => { throw new Error("Sync handler fixture"); }, 0);
-  });
-  await Promise.all([rejection, error]);
+  await Promise.all([
+    page.waitForEvent("console", { predicate: (message) => message.type() === "error" && message.text().includes("Unhandled desktop UI rejection:") }),
+    page.waitForEvent("console", { predicate: (message) => message.type() === "error" && message.text().includes("Unhandled desktop UI error:") }),
+    page.evaluate(() => {
+      void Promise.reject(new Error("Async handler fixture"));
+      setTimeout(() => { throw new Error("Sync handler fixture"); }, 0);
+    }),
+  ]);
   assert.deepEqual(externalRequests, []);
 } finally {
   await browser.close();

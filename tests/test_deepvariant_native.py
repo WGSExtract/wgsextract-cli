@@ -11,11 +11,9 @@ from types import SimpleNamespace
 import pytest
 
 from tests.disk_volumes import GIB
-from tests.fake_tools import (
-    FakeParabricks,
-    FakePixi,
-    set_gpus,
-)
+from tests.fakes.gpu import set_gpus
+from tests.fakes.parabricks import FakeParabricks
+from tests.fakes.pixi import FakePixi
 from tests.htslib_helpers import (
     run_wgsextract,
     sam_to_bam,

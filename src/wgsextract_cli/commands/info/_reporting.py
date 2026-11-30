@@ -4,7 +4,6 @@ import csv
 import io
 from typing import Any
 
-from wgsextract_cli.commands._messages.info import SYSTEM_MESSAGES
 from wgsextract_cli.core import sample_workspace
 from wgsextract_cli.core.alignment.sequencing import (
     mixed_platforms_message,
@@ -12,6 +11,7 @@ from wgsextract_cli.core.alignment.sequencing import (
     read_group_platforms,
 )
 from wgsextract_cli.core.builds import build_from_chr1_length, canonical_build
+from wgsextract_cli.core.command_messages.info import SYSTEM_MESSAGES
 from wgsextract_cli.core.ref_library.models import sequence_lengths
 from wgsextract_cli.core.results import current_result, human_output, warn
 from wgsextract_cli.core.sample_types import is_platform
@@ -152,6 +152,8 @@ def _record_info(data: dict[str, Any], input_file: str) -> None:
         avg_insert_size=data.get("avg_insert_size"),
         size_gb=stats.get("size_gb"),
         sorted=stats.get("sorted"),
+        sort_order=stats.get("sort_order"),
+        unaligned=stats.get("unaligned"),
         indexed=stats.get("indexed"),
         duplicates_marked=health.get("duplicates_marked"),
         duplicate_pct=health.get("duplicate_pct"),

@@ -6,7 +6,7 @@ import os
 
 import pytest
 
-from tests.fake_tools import python_tool, require_bare_name_fakes
+from tests.fake_tool_launchers import python_tool, require_bare_name_fakes
 from tests.http_server import serving
 from wgsextract_cli.core.dependencies import clear_tool_caches
 from wgsextract_cli.core.remote_input import (

@@ -7,7 +7,7 @@ import sys
 
 import pytest
 
-from tests.fake_tools import python_tool
+from tests.fake_tool_launchers import python_tool
 from tests.htslib_helpers import needs_tools, run_wgsextract, sam_to_bam, write_fasta
 from wgsextract_cli.cli.parser import build_parser, parse_args
 from wgsextract_cli.core.config import settings

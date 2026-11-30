@@ -42,6 +42,8 @@ jobs:
       create_tag: ${{ steps.plan.outputs.create_tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Work out what to release
         id: plan
         env:
@@ -112,6 +114,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.resolve.outputs.sha }}
+          persist-credentials: false
       - name: Tag matches the package version
         env:
           TAG: ${{ needs.resolve.outputs.tag }}
@@ -165,10 +168,12 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Checkout for release tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.resolve.outputs.sha }}
           ssh-key: ${{ secrets.RELEASE_TAG_DEPLOY_KEY }}
+          persist-credentials: true # allow-persist-credentials: push the protected tag with its environment deploy key.
       - name: Push the tag
         env:
           TAG: ${{ needs.resolve.outputs.tag }}

@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from wgsextract_cli.api.vcf import VcfSvFreqParams
+from wgsextract_cli.api.vcf_specs.annotations import VcfSvFreqParams
 from wgsextract_cli.core import gnomad_sv
 from wgsextract_cli.core import sv_frequency as svf
 from wgsextract_cli.core.atomic_output import safe_output

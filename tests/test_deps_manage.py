@@ -9,7 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from tests.fake_tools import python_tool
+from tests.fake_tool_launchers import python_tool
+from tests.fakes.pixi import fake_pixi as fake_pixi
 from wgsextract_cli.core import runtime, windows_arm64
 from wgsextract_cli.core.dependencies import clear_tool_caches
 from wgsextract_cli.core.managed_binaries import MANAGED_BINARIES, managed_binary

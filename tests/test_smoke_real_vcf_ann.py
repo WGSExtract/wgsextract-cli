@@ -6,6 +6,8 @@ import pytest
 
 from tests.smoke_utils import check_tool, ensure_fake_data, run_cli, verify_vcf
 
+pytestmark = pytest.mark.shared_fake_data
+
 # Base directory for the CLI project
 CLI_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 FAKE_DIR = os.path.join(CLI_ROOT, "out/fake_30x")

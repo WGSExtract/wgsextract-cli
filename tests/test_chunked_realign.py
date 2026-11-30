@@ -842,7 +842,7 @@ def test_a_resumed_chunked_realign_keeps_chunks_when_the_gpu_comes_back(
     """#752 review: wgse-minimap2 --backend auto writes the CPU's records, so
     a GPU that was busy when the run was killed and is free when it resumes
     (or the reverse) must not discard the finished chunks."""
-    from tests.fake_tools import python_tool
+    from tests.fake_tool_launchers import python_tool
     from wgsextract_cli.commands.alignment import backends
     from wgsextract_cli.core import native_aligners
 

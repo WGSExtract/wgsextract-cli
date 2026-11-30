@@ -4,7 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from tests.fake_tools import only_tools, python_tool
+from tests.fake_tool_launchers import only_tools, python_tool
+from tests.fakes.pixi import fake_pixi as fake_pixi
 from tests.htslib_helpers import needs_tools, write_fasta, write_read_pairs
 from wgsextract_cli import api
 from wgsextract_cli.core.utils import run_command

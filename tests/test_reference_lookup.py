@@ -18,7 +18,8 @@ from pathlib import Path
 
 import pytest
 
-from tests.fake_tools import FakeDocker, python_tool, require_bare_name_fakes
+from tests.fake_tool_launchers import python_tool, require_bare_name_fakes
+from tests.fakes.docker import FakeDocker
 from tests.htslib_helpers import needs_htslib, write_fasta
 from tests.http_server import serving
 from wgsextract_cli import api

@@ -39,6 +39,10 @@ permissions:
   actions: read
   contents: read
 
+concurrency:
+  group: install-lab-${{ github.ref }}
+  queue: max
+
 env:
   APP_RUN: ${{ inputs.app_run }}
 

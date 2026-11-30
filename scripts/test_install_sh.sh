@@ -48,6 +48,10 @@ case "${1:-}" in
         printf 'pixi FAKE_PIXI_VERSION\n'
         ;;
     install)
+        # Reproduce the empty global skeleton seen in the hosted Install Lab.
+        if [ -f "$HOME/.create-pixi-scaffold" ]; then
+            mkdir -p "$HOME/.pixi/bin" "$HOME/.pixi/envs"
+        fi
         mkdir -p .pixi/envs/default/conda-meta
         printf '{}\n' > .pixi/envs/default/conda-meta/pixi
         exit 0
@@ -224,6 +228,13 @@ test "$(cat "$install_dir/app/reference/genomes/keep.fa")" = "genome"
 grep -Fx "$created_cache_record" "$install_dir/install-layout.txt" >/dev/null
 
 # Uninstall without repeating the custom directories: install-layout.txt has them.
+if HOME="$home_dir" PATH="$fake_bin:$PATH" "$install_dir/uninstall.sh" --yes >"$work_dir/uninstall-data.log" 2>&1; then
+    printf 'uninstall should refuse to delete user data\n' >&2
+    exit 1
+fi
+test "$(cat "$install_dir/app/reference/genomes/keep.fa")" = "genome"
+rm "$install_dir/app/reference/genomes/keep.fa"
+rmdir "$install_dir/app/reference/genomes"
 HOME="$home_dir" PATH="$fake_bin:$PATH" "$install_dir/uninstall.sh" --yes >/dev/null
 test ! -e "$install_dir"
 test ! -e "$pixi_cache_dir"
@@ -238,6 +249,7 @@ embedded_install_dir="$work_dir/embedded-install"
 embedded_home_dir="$work_dir/embedded-home"
 rm -f "$curl_log"
 mkdir -p "$embedded_home_dir"
+touch "$embedded_home_dir/.create-pixi-scaffold"
 
 HOME="$embedded_home_dir" \
 PATH="$fake_bin:/usr/bin:/bin" \
@@ -259,6 +271,9 @@ test -x "$embedded_install_dir/wgsextract"
 grep -F "/pixi-" "$curl_log" >/dev/null
 grep -F "\"path\":\"$embedded_install_dir/.pixi\"" "$embedded_install_dir/install-manifest.json" >/dev/null
 grep -F "\"type\":\"userPathEntry\"" "$embedded_install_dir/install-manifest.json" >/dev/null
+test -d "$embedded_home_dir/.pixi/envs"
+HOME="$embedded_home_dir" "$embedded_install_dir/uninstall.sh" --yes --remove-pixi >/dev/null
+test ! -e "$embedded_home_dir/.pixi"
 
 # A corrupted payload must fail before an executable reaches the install prefix.
 cp "$fake_pixi_archive" "$work_dir/trusted-pixi.tar.gz"

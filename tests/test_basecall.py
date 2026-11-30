@@ -13,7 +13,8 @@ from pathlib import Path
 
 import pytest
 
-from tests.fake_tools import python_tool, require_bare_name_fakes
+from tests.fake_tool_launchers import python_tool, require_bare_name_fakes
+from tests.fakes.pixi import fake_pixi as fake_pixi
 from tests.htslib_helpers import needs_tools, run_wgsextract, sam_to_bam, write_fasta
 from wgsextract_cli import api
 from wgsextract_cli.core.dependencies import clear_tool_caches
@@ -394,7 +395,7 @@ def test_missing_modification_tags_warn(tmp_path, genome, monkeypatch):
 
 
 def test_a_missing_dorado_says_how_to_install_it(tmp_path, genome, request):
-    from tests.fake_tools import only_tools
+    from tests.fake_tool_launchers import only_tools
 
     only_tools(request, "samtools")
     clear_tool_caches()

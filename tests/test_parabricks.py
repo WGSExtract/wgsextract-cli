@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from tests.fake_tools import FakeParabricks
+from tests.fakes.parabricks import FakeParabricks
 from tests.htslib_helpers import (
     needs_tools,
     run_wgsextract,
