@@ -31,8 +31,6 @@ export function renderUpdatePopover() {
     if (!isUpdateButtonVisible() || !state.update.popoverVisible) {
         return "";
     }
-    const percent = normalizedPercent(state.update.percent);
-    const percentLabel = percent == null ? "" : `${Math.round(percent)}%`;
     const update = state.update;
     const heading = updatePopoverHeading();
     const summary = updateStatusSummary();
@@ -51,23 +49,24 @@ export function renderUpdatePopover() {
           <strong>${escapeHTML(heading)}</strong>
           ${summary ? `<span>${escapeHTML(summary)}</span>` : ""}
         </header>${versionList}
-        ${renderUpdateProgress(percentLabel)}
+        ${renderUpdateProgress()}
         ${message ? `<p class="update-message">${escapeHTML(message)}</p>` : ""}
         ${renderUpdateAction()}
       </section>
     `;
 }
 
-function renderUpdateProgress(percentLabel: string) {
+function renderUpdateProgress() {
     const update = state.update;
     if (!["downloading", "downloaded", "installing"].includes(update.status)) {
         return "";
     }
-    const percent = normalizedPercent(update.percent) ?? 0;
+    const percent = normalizedPercent(update.percent);
+    const valueAttribute = percent == null ? "" : ` aria-valuenow="${percent}"`;
     return `
-      <div class="update-progress-row" role="progressbar" aria-label="${escapeAttribute(desktopText("update.progress"))}" aria-valuenow="${percent}">
-        <div class="update-progress-track"><span style="width: ${percent}%"></span></div>
-        <span>${escapeHTML(percentLabel || `${Math.round(percent)}%`)}</span>
+      <div class="update-progress-row" role="progressbar" aria-label="${escapeAttribute(desktopText("update.progress"))}"${valueAttribute}>
+        <div class="update-progress-track"><span style="width: ${percent ?? 0}%"></span></div>
+        ${percent == null ? "" : `<span>${Math.round(percent)}%</span>`}
       </div>
     `;
 }

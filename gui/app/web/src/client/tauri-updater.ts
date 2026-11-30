@@ -247,7 +247,9 @@ export async function downloadUpdate(acceptedBy = "user") {
     }
     state.update.status = "downloading";
     state.update.errorDetail = "";
-    state.update.percent = state.update.percent ?? 0;
+    state.update.downloadedBytes = 0;
+    state.update.contentLength = null;
+    state.update.percent = null;
     state.update.popoverVisible = true;
     scheduleRender();
     try {

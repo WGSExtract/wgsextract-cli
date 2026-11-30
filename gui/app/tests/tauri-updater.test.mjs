@@ -268,6 +268,42 @@ async function freshUpdater(tag) {
   return import(`../dist/web/src/client/tauri-updater.js?${tag}`);
 }
 
+for (const contentLength of [null, 1024]) {
+  const total = contentLength === null ? "unknown" : "known";
+  test(`#1793 update progress reports an accessible value only when measurable (${total} total)`, async () => {
+    resetState();
+    let progressHandler;
+    let duringDownload;
+    setTauriMock(async (command) => {
+      if (command === "gfc_update_check") return { currentVersion: "1.0", availableVersion: "1.1", updateRid: 7 };
+      progressHandler({ payload: {
+        event: "progress", version: "1.1", downloadedBytes: 512, contentLength,
+        percent: contentLength === null ? null : 50,
+      } });
+      duringDownload = renderUpdatePopover();
+      return { bytesRid: 8 };
+    });
+    window.__TAURI__.event.listen = async (event, handler) => {
+      if (event === "gfc-update-progress") progressHandler = handler;
+      return () => {};
+    };
+    const updater = await freshUpdater(`download-progress-${total}`);
+    updater.initializeTauriUpdater(false);
+    await new Promise((resolve) => setImmediate(resolve));
+    await updater.checkForUpdates();
+    await updater.downloadUpdate();
+
+    assert.match(duringDownload, /role="progressbar"/);
+    if (contentLength === null) {
+      assert.doesNotMatch(duringDownload, /aria-valuenow=/);
+      assert.doesNotMatch(duringDownload, />0%</);
+    } else {
+      assert.match(duringDownload, /aria-valuenow="50"/);
+    }
+    assert.match(renderUpdatePopover(), /aria-valuenow="100"/);
+  });
+}
+
 test("#1715 browser mode does not start polling for the updater bridge", async (t) => {
   resetState();
   const timeout = t.mock.method(window, "setTimeout", () => 0);
