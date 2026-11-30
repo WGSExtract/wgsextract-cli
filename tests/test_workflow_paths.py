@@ -39,6 +39,13 @@ def test_826_package_moves_preserve_real_chip_concordance_trigger(
     assert ("remote_resources.yml" in selected) is expected
 
 
+def test_1718_benchmark_catalog_move_keeps_url_audit() -> None:
+    selected = triggered_workflows(
+        ["src/wgsextract_cli/core/benchmark_models.py"], "pull_request"
+    )
+    assert "remote_resources.yml" in selected
+
+
 def test_910_docs_readiness_preserves_path_filters_and_runner_free_cancellation() -> (
     None
 ):

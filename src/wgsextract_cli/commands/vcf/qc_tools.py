@@ -12,7 +12,7 @@ from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
-from wgsextract_cli.api.vcf import VcfGraniteQcParams, VcfVariantQcParams
+from wgsextract_cli.api.vcf_specs.files import VcfGraniteQcParams, VcfVariantQcParams
 from wgsextract_cli.core import sample_workspace
 from wgsextract_cli.core.dependencies import find_discvrseq_jar, get_tool_path
 from wgsextract_cli.core.dependency_checks import (

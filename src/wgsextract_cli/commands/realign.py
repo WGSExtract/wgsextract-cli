@@ -142,6 +142,7 @@ from wgsextract_cli.core.utils import WGSExtractError as WGSExtractError
 from wgsextract_cli.core.utils import get_resource_defaults as get_resource_defaults
 from wgsextract_cli.core.utils import run_pipeline as run_pipeline
 from wgsextract_cli.core.variant_files import calculate_bam_md5 as calculate_bam_md5
+from wgsextract_cli.core.variant_files import is_unaligned
 from wgsextract_cli.core.variant_files import resolve_reference as resolve_reference
 from wgsextract_cli.core.variant_files import verify_paths_exist as verify_paths_exist
 from wgsextract_cli.core.warnings import get_free_space_needed as get_free_space_needed
@@ -261,6 +262,13 @@ def run(params: RealignParams) -> None:
         remote_file(job.input)  # Reachable, or an error naming it.
     else:
         verify_paths_exist({"--input": job.input})
+        # A uBAM has no sequence dictionary to find the target reference by:
+        # without --ref, a library default would be chosen (and indexed).
+        if not job.r1 and not job.ref and is_unaligned(job.input, job.input_ref):
+            raise UsageError(
+                f"{Path(job.input).name} is an unaligned BAM (uBAM), so it names no "
+                "reference to align to: pass --ref."
+            )
     # The FASTA that decodes the CRAM, found to detect the platform.
     input_ref = job.input_ref
     input_cram_opt = None

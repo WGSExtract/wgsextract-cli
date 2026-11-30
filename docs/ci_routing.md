@@ -878,10 +878,10 @@ Pixi and reference setup run on each allocated runner; installer validation
 and dedicated integration checks run once per OS. The tier definitions remain
 available for local diagnosis:
 
-Modules that use shared `out/fake_30x` data must import `ensure_fake_data`
-directly from `tests.smoke_utils`, even when they use it through a fixture
-from `tests/server_data.py`. The scheduler uses that import to keep all
-shared-data modules on one worker.
+Modules that use shared `out/fake_30x` data must declare
+`pytestmark = pytest.mark.shared_fake_data`, including when they use it
+through a fixture from `tests/server_data.py`. The planner and scheduler
+use that marker to keep all shared-data modules in one shard and on one worker.
 
 - **Core:** every test not explicitly listed in `INTEGRATION_MODULES` in
   `scripts/ci_test_tiers.py`. New tests automatically join this tier.

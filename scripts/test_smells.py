@@ -32,21 +32,32 @@ else:
 
 ROOT = Path(__file__).resolve().parents[1]
 HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+TEST_PYTHON = ":(glob)tests/**/*.py"
 TOOLS = {
     "bcftools",
     "bgzip",
     "bwa",
     "bwa-mem2",
+    "bwa-mem3",
+    "clair3",
     "docker",
+    "fastvep",
     "gatk",
+    "glimpse2",
     "java",
     "minimap2",
     "pbrun",
+    "pharmcat",
     "pixi",
+    "plink2",
     "podman",
+    "run_clair3.sh",
     "run_deepvariant",
+    "sambamba",
+    "samblaster",
     "samtools",
     "tabix",
+    "vep-rs",
 }
 ARGV_ASSERTS = {
     "assertEqual",
@@ -83,7 +94,7 @@ def changed_lines(base: str, root: Path) -> dict[Path, ChangedLines | None]:
     diff = _git(
         *("diff", "--no-color", "--no-ext-diff"),
         *("--src-prefix=a/", "--dst-prefix=b/", "-U0", "--diff-filter=AMR"),
-        *(merge_base, "--", "tests/*.py"),
+        *(merge_base, "--", TEST_PYTHON),
         cwd=root,
     )
     changed: dict[Path, ChangedLines | None] = {}
@@ -104,7 +115,7 @@ def changed_lines(base: str, root: Path) -> dict[Path, ChangedLines | None]:
             else:
                 current.after_removed_contract.discard(after_hunk)
     untracked = _git(
-        "ls-files", "--others", "--exclude-standard", "--", "tests/*.py", cwd=root
+        "ls-files", "--others", "--exclude-standard", "--", TEST_PYTHON, cwd=root
     )
     changed.update((root / name, None) for name in untracked.splitlines())
     return changed

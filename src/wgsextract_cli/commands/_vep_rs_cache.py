@@ -36,8 +36,7 @@ from wgsextract_cli.core.resource_estimates import (
 )
 from wgsextract_cli.core.results import current_result, warn
 from wgsextract_cli.core.utils import WGSExtractError, run_command
-
-from ._vep_engines import CHM13
+from wgsextract_cli.core.vep_engines import CHM13
 
 if TYPE_CHECKING:
     from wgsextract_cli.api.vep import VepDownloadParams, VepVerifyParams

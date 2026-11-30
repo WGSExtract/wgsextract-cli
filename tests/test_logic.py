@@ -7,6 +7,8 @@ from argparse import Namespace
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 # Ensure src is in sys.path
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../src")))
 
@@ -1076,14 +1078,11 @@ class TestReferenceSupportAssets(unittest.TestCase):
             encoding="utf-8",
         )
 
-        old_cwd = os.getcwd()
-        try:
-            os.chdir(input_dir)
+        with pytest.MonkeyPatch.context() as monkeypatch:
+            monkeypatch.chdir(input_dir)
             lib = ReferenceLibrary(self.test_dir, None, input_path="sample.hg38.bam")
             resolved_fasta = os.path.realpath(lib.fasta)
             resolved_target = os.path.realpath(lib.ref_vcf_tab)
-        finally:
-            os.chdir(old_cwd)
 
         self.assertEqual(resolved_fasta, os.path.realpath(fasta))
         self.assertEqual(resolved_target, os.path.realpath(target))
