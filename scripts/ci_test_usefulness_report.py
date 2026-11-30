@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from scripts.ci_efficiency_report import ReportGitHub
-from scripts.ci_github import ArtifactApi, GitHub, gh_api_bytes
+from scripts.ci_github import ArtifactApi, GitHub
 from scripts.ci_test_budget import TOTAL, Cost, load_baseline, totals
 from scripts.ci_test_dependencies import is_test_filename
 from scripts.ci_test_usefulness import (
@@ -108,7 +108,7 @@ def measure(
     run_id: int,
     output: Path,
     *,
-    download: ArtifactApi = gh_api_bytes,
+    download: ArtifactApi | None = None,
 ) -> str:
     midnight = now.astimezone(timezone.utc).replace(
         hour=0, minute=0, second=0, microsecond=0
@@ -144,6 +144,10 @@ def measure(
         "expired_artifacts": evidence.expired,
         "sampled_out_artifacts": evidence.sampled_out,
         "artifacts_without_junit": evidence.without_junit,
+        "artifact_warnings": [
+            asdict(warning) for warning in evidence.artifact_warnings
+        ],
+        "coverage_lookup_timed_out": evidence.coverage_lookup_timed_out,
         "unmapped_junit_records": evidence.unmapped,
         "tests": data_rows(rows),
         "move_to_nightly": sorted(moves),

@@ -304,6 +304,23 @@ def render(
         "Other platforms and unobserved code may differ.",
         "",
     ]
+    if evidence.artifact_warnings:
+        lines.extend(
+            [
+                f"**Warning:** {len(evidence.artifact_warnings):,} artifact(s) could not "
+                "be read. The report uses only available evidence; see "
+                "`artifact_warnings` in the attached JSON for details.",
+                "",
+            ]
+        )
+
+    if evidence.coverage_lookup_timed_out:
+        lines.extend(
+            [
+                "**Warning:** Coverage artifact discovery reached the report deadline.",
+                "",
+            ]
+        )
 
     def last_change(node: str) -> str:
         files = coverage.get(node.split("::", 1)[0], set())

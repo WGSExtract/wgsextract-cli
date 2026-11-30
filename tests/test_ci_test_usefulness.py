@@ -4,17 +4,21 @@ import gzip
 import hashlib
 import io
 import json
+import os
+import shlex
 import subprocess
+import sys
 import zipfile
 from datetime import datetime
 from pathlib import Path
+from time import monotonic
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
 from scripts.ci_efficiency_report import stamp
-from scripts.ci_github import GitHub
+from scripts.ci_github import GhApiError, GitHub, gh_api_bytes
 from scripts.ci_test_usefulness import summarize
 from scripts.ci_test_usefulness_inputs import Case, Report, artifact_rows, junit
 from scripts.ci_test_usefulness_report import measure, publish
@@ -195,6 +199,270 @@ def pytest_xml(names: dict[str, str]) -> str:
     return f"<testsuites><testsuite>{tests}</testsuite></testsuites>"
 
 
+def observation_map(run: int) -> bytes:
+    return gzip.compress(
+        json.dumps(
+            {
+                "manifest": {
+                    "schema": 2,
+                    "source_sha": SHA,
+                    "run_id": run,
+                    "attempt": 1,
+                    "profile": "ubuntu-x64/all/skip-independent=false",
+                },
+                "modules": {SOURCE: [TEST_FILE]},
+            }
+        ).encode()
+    )
+
+
+@pytest.fixture
+def fake_gh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    if os.name == "nt":
+        pytest.skip("Fake gh executable uses a POSIX launcher")
+    gh = tmp_path / "gh"
+    script = tmp_path / "fake_gh.py"
+    script.write_text(
+        """\
+import sys
+from pathlib import Path
+
+root = Path(__file__).parent
+artifact = sys.argv[2].split("/")[-2]
+attempts = root / (artifact + ".attempts")
+attempt = (int(attempts.read_text()) if attempts.exists() else 0) + 1
+attempts.write_text(str(attempt))
+diagnostics = root / (artifact + ".errors")
+errors = diagnostics.read_text().splitlines() if diagnostics.exists() else []
+if attempt <= len(errors):
+    sys.exit(errors[attempt - 1])
+sys.stdout.buffer.write((root / (artifact + ".zip")).read_bytes())
+""",
+        encoding="utf-8",
+    )
+    gh.write_text(
+        f'#!/bin/sh\nexec {shlex.quote(sys.executable)} {shlex.quote(str(script))} "$@"\n',
+        encoding="utf-8",
+    )
+    gh.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    return tmp_path
+
+
+@pytest.mark.parametrize(
+    ("errors", "attempts", "succeeds"),
+    [
+        (["gh: unavailable (HTTP 503)"], 2, True),
+        (["gh: API rate limit exceeded (HTTP 403)"] * 4, 3, False),
+        (["gh: expired (HTTP 410)"], 1, False),
+    ],
+)
+def test_gh_artifact_download_retries_only_transient_errors(
+    fake_gh: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    errors: list[str],
+    attempts: int,
+    succeeds: bool,
+) -> None:
+    delays: list[float] = []
+    monkeypatch.setattr("scripts.ci_github.sleep", delays.append)
+    (fake_gh / "17.errors").write_text("\n".join(errors), encoding="utf-8")
+    archive = b"PK\x03\x04\0\xff"
+    (fake_gh / "17.zip").write_bytes(archive)
+    endpoint = f"repos/{REPOSITORY}/actions/artifacts/17/zip"
+    if succeeds:
+        assert gh_api_bytes(endpoint, retry=True) == archive
+    else:
+        with pytest.raises(GhApiError) as error:
+            gh_api_bytes(endpoint, retry=True)
+        assert errors[attempts - 1] in str(error.value)
+    assert int((fake_gh / "17.attempts").read_text(encoding="utf-8")) == attempts
+    assert len(delays) == attempts - 1
+    assert delays == sorted(set(delays)) and all(delay > 0 for delay in delays)
+
+
+def test_gh_artifact_download_does_not_retry_past_the_shared_deadline(
+    fake_gh: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("scripts.ci_github.monotonic", lambda: 10.0)
+    (fake_gh / "17.errors").write_text("gh: unavailable (HTTP 503)", encoding="utf-8")
+    endpoint = f"repos/{REPOSITORY}/actions/artifacts/17/zip"
+    with pytest.raises(GhApiError, match="HTTP 503"):
+        gh_api_bytes(endpoint, retry=True, deadline=10.5)
+    with pytest.raises(GhApiError, match="deadline reached"):
+        gh_api_bytes(endpoint, retry=True, deadline=10)
+    assert (fake_gh / "17.attempts").read_text(encoding="utf-8") == "1"
+
+
+@pytest.mark.parametrize(
+    "kind", ["junit", "coverage", "coverage-deadline", "all-junit", "all-coverage"]
+)
+def test_weekly_review_records_artifact_download_failures_without_counting_a_pass(
+    tmp_path: Path, fake_gh: Path, kind: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git(tmp_path, "init", "-q")
+    (tmp_path / TEST_FILE).parent.mkdir()
+    (tmp_path / TEST_FILE).write_text("def test_case():\n    pass\n", encoding="utf-8")
+    git(tmp_path, "add", TEST_FILE)
+    git(tmp_path, "commit", "-qm", "Initial tests")
+    api = FixtureGitHub()
+    created = "2026-11-18T10:00:00Z"
+    api.run(10, created, pytest_xml({"test_case": ""}), nightly=True)
+    if kind in {"coverage", "coverage-deadline", "all-coverage"}:
+        if kind == "coverage":
+            api.artifact(
+                10,
+                created,
+                "linux-test-observations-1",
+                "linux.json.gz",
+                observation_map(10),
+            )
+        elif kind == "all-coverage":
+            api.artifacts.clear()
+        api.artifact(
+            10,
+            "2026-11-18T10:01:00Z",
+            "linux-test-observations-1",
+            "linux.json.gz",
+            b"unavailable",
+        )
+    else:
+        if kind == "all-junit":
+            api.artifacts[0]["size_in_bytes"] = 17_018_953
+        api.run(20, created, pytest_xml({"test_case": "<failure/>"}))
+    failed = api.artifacts[-1]
+    aid = failed["id"]
+    for artifact, archive in api.downloads.items():
+        if artifact != aid:
+            (fake_gh / f"{artifact}.zip").write_bytes(archive)
+    transport_status = "HTTP 410"
+    if kind == "coverage-deadline":
+        transport_status = "HTTP 503"
+        attempted_coverage = fake_gh / f"{aid}.attempts"
+        monkeypatch.setattr(
+            "scripts.ci_github.monotonic",
+            lambda: monotonic() + (20 * 60 if attempted_coverage.exists() else 0),
+        )
+    (fake_gh / f"{aid}.errors").write_text(
+        f'Get "https://example.invalid/archive?sig=private": gh: error ({transport_status})',
+        encoding="utf-8",
+    )
+    output = tmp_path / "report.json"
+    now = stamp("2026-11-23T06:43:00Z")
+    if kind.startswith("all-"):
+        with pytest.raises(RuntimeError, match="No readable JUnit") as error:
+            measure(api, tmp_path, now, 90, output)
+        assert transport_status in str(error.value)
+        if kind == "all-junit":
+            assert "ZIP size exceeds the limit" in str(error.value)
+        assert not output.exists()
+        return
+    body = measure(api, tmp_path, now, 90, output)
+    payload = output.read_text(encoding="utf-8")
+    report = json.loads(payload)
+    assert report["junit_artifacts"] == 1
+    assert report["tests"][0]["passes"] == 1
+    assert report["artifacts_without_junit"] == 0
+    (warning,) = report["artifact_warnings"]
+    assert warning["artifact"] == aid
+    assert warning["name"] == failed["name"]
+    assert warning["run"] == failed["workflow_run"]["id"]
+    assert warning["code"] == "download_failed"
+    assert transport_status in warning["reason"]
+    assert "sig=private" not in payload and "sig=private" not in body
+    assert "**Warning:**" in body
+    if kind == "coverage":
+        assert report["coverage_map_sha"] == SHA
+        assert SOURCE in report["coverage_by_test_file"][TEST_FILE]
+
+
+@pytest.mark.parametrize("lookup", ["junit", "coverage"])
+def test_weekly_review_bounds_evidence_discovery(
+    tmp_path: Path, fake_gh: Path, monkeypatch: pytest.MonkeyPatch, lookup: str
+) -> None:
+    endpoint = (
+        "actions/artifacts?"
+        if lookup == "junit"
+        else "actions/workflows/ubuntu_ci.yml/runs?"
+    )
+
+    class SlowDiscovery(FixtureGitHub):
+        def api(
+            self, method: str, path: str, data: dict[str, Any] | None = None
+        ) -> Any:
+            if path.startswith(endpoint):
+                monkeypatch.setattr(
+                    "scripts.ci_github.monotonic", lambda: monotonic() + 20 * 60
+                )
+                return GitHub.api(self, method, path, data)
+            return super().api(method, path, data)
+
+    git(tmp_path, "init", "-q")
+    (tmp_path / TEST_FILE).parent.mkdir()
+    (tmp_path / TEST_FILE).write_text("def test_case():\n    pass\n", encoding="utf-8")
+    git(tmp_path, "add", TEST_FILE)
+    api = SlowDiscovery()
+    api.run(10, "2026-11-18T10:00:00Z", pytest_xml({"test_case": ""}))
+    (fake_gh / "1.zip").write_bytes(api.downloads[1])
+    output = tmp_path / "report.json"
+    if lookup == "junit":
+        with pytest.raises(subprocess.TimeoutExpired):
+            measure(api, tmp_path, stamp("2026-11-23T06:43:00Z"), 90, output)
+        assert not output.exists()
+        return
+    body = measure(api, tmp_path, stamp("2026-11-23T06:43:00Z"), 90, output)
+    report = json.loads(output.read_text(encoding="utf-8"))
+    assert report["tests"][0]["passes"] == 1
+    assert report["coverage_map_sha"] is None
+    assert report["coverage_lookup_timed_out"]
+    assert "**Warning:** Coverage artifact discovery" in body
+
+
+@pytest.mark.parametrize("invalid", ["oversized", "duplicate"])
+def test_weekly_review_excludes_unsafe_windows_junit_artifact(
+    tmp_path: Path, invalid: str
+) -> None:
+    git(tmp_path, "init", "-q")
+    (tmp_path / TEST_FILE).parent.mkdir()
+    (tmp_path / TEST_FILE).write_text("def test_case():\n    pass\n", encoding="utf-8")
+    git(tmp_path, "add", TEST_FILE)
+    api = FixtureGitHub()
+    created = "2026-11-18T10:00:00Z"
+    xml = pytest_xml({"test_case": ""})
+    api.run(10, created, xml)
+    member = "pytest.xml"
+    if invalid == "oversized":
+        api.artifact(
+            10, created, "tests-windows-all", member, xml.encode().ljust(17_018_953)
+        )
+    else:
+        with pytest.warns(UserWarning, match="Duplicate name"):
+            api.artifact(
+                10,
+                created,
+                "tests-windows-all",
+                member,
+                b"not JUnit",
+                extra_members={member: b"also not JUnit"},
+            )
+    output = tmp_path / "report.json"
+    body = measure(
+        api, tmp_path, stamp("2026-11-23T06:43:00Z"), 90, output, download=api.download
+    )
+    report = json.loads(output.read_text(encoding="utf-8"))
+    assert report["junit_artifacts"] == 1
+    assert report["tests"][0]["passes"] == 1
+    (warning,) = report["artifact_warnings"]
+    assert warning["name"] == "tests-windows-all"
+    if invalid == "oversized":
+        assert warning["code"] == "size_limit"
+        assert "Expanded" in warning["reason"]
+    else:
+        assert warning["code"] == "duplicate_member"
+        assert "Duplicate member" in warning["reason"]
+    assert "**Warning:**" in body
+
+
 def test_weekly_review_links_cost_and_candidates_to_observed_code_changes(
     tmp_path: Path,
 ) -> None:
@@ -242,20 +510,7 @@ def test_weekly_review_links_cost_and_candidates_to_observed_code_changes(
         "2026-11-22T10:10:00Z",
         "linux-test-observations-1",
         "linux.json.gz",
-        gzip.compress(
-            json.dumps(
-                {
-                    "manifest": {
-                        "schema": 2,
-                        "source_sha": SHA,
-                        "run_id": 16,
-                        "attempt": 1,
-                        "profile": "ubuntu-x64/all/skip-independent=false",
-                    },
-                    "modules": {SOURCE: [TEST_FILE]},
-                }
-            ).encode()
-        ),
+        observation_map(16),
     )
     api.run(17, "2026-11-23T00:00:00Z", pytest_xml({"test_flake": "<error/>"}))
     historical_junit = pytest_xml({"test_other": ""}).replace(
@@ -450,8 +705,10 @@ def test_duplicate_candidates_need_distinct_runs_not_several_platforms(
     for run in (1, 2):
         created = f"2026-11-18T0{run}:00:00Z"
         api.run(run, created, xml)
-        for os in ("windows", "macos"):
-            api.artifact(run, created, f"tests-{os}-all", "pytest.xml", xml.encode())
+        for platform in ("windows", "macos"):
+            api.artifact(
+                run, created, f"tests-{platform}-all", "pytest.xml", xml.encode()
+            )
     output = tmp_path / "report.json"
     measure(
         api, tmp_path, stamp("2026-11-23T06:43:00Z"), 90, output, download=api.download
