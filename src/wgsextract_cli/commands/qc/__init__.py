@@ -4,7 +4,10 @@ from os import fspath
 from pathlib import Path
 
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api.qc import FakeDataParams, RelateParams
+from wgsextract_cli.api._specs.qc import (
+    FakeDataParams,
+    RelateParams,
+)
 from wgsextract_cli.cli.registration.qc import register as register
 from wgsextract_cli.core.builds import fake_data_library_code
 from wgsextract_cli.core.config import settings

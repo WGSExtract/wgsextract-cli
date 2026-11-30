@@ -4,7 +4,7 @@ import json
 from collections.abc import Sequence
 from pathlib import Path
 
-from wgsextract_cli.api.methylation import MethylationRegionsParams
+from wgsextract_cli.api._specs.methylation import MethylationRegionsParams
 from wgsextract_cli.core.alignment.samtools_commands import alignment_index
 from wgsextract_cli.core.bgzf import is_bgzf
 from wgsextract_cli.core.dependency_checks import (

@@ -5,7 +5,7 @@ from typing import Any
 
 from wgsextract_cli.api._cli import add_arguments
 from wgsextract_cli.api._params import Params
-from wgsextract_cli.api.qc import (
+from wgsextract_cli.api._specs.qc import (
     FakeDataParams,
     FastpParams,
     FastqcParams,

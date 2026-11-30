@@ -2,7 +2,7 @@
 
 import shlex
 
-from wgsextract_cli.api.ref import RefRecheckParams
+from wgsextract_cli.api._ref_recheck import RefRecheckParams
 from wgsextract_cli.core import release_recheck
 from wgsextract_cli.core.atomic_output import safe_output
 from wgsextract_cli.core.config import config_args

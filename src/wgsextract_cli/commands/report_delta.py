@@ -1,6 +1,6 @@
 """``report-delta``: what changed scientifically between two runs."""
 
-from wgsextract_cli.api.report import ReportDeltaParams
+from wgsextract_cli.api._specs.report import ReportDeltaParams
 from wgsextract_cli.core import run_delta as semantic_delta
 from wgsextract_cli.core.results import current_result, human_output
 

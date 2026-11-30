@@ -39,7 +39,7 @@ if TYPE_CHECKING:
 
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._runtime import cancel_event
-from wgsextract_cli.api.qc import QcAncestryParams
+from wgsextract_cli.api._specs.qc import QcAncestryParams
 from wgsextract_cli.core import (
     ancestry,
     ancestry_reference,

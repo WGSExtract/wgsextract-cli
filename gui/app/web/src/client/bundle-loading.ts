@@ -1,6 +1,7 @@
 import { api } from "./api.js";
 import { networkAllowed } from "../../../shared/network-settings.js";
 import { bundlePickerDefaultPath, rememberBundlePickerPath } from "./bundle-picker-memory.js";
+import { desktopText } from "./desktop-text.js";
 import { errorMessage } from "./model.js";
 import { clearActionPrecheckCache, clearDataSourceCache, clearFileStateCache } from "./operations-data.js";
 import { blockSetupDuringContextChange } from "./operations-setup.js";
@@ -36,7 +37,7 @@ export async function loadBundleFromPicker(bootstrap: Bootstrap) {
         const selectedPath = await chooseLocalPath(
             {
                 id: "bundle_root",
-                label: "Bundle",
+                label: desktopText("desktop.picker.bundle"),
                 pathKind: "bundle",
                 defaultDirectory: bundlePickerDefaultPath(state.sourceRootPath || state.bundleRootPath || ""),
             },
@@ -53,11 +54,13 @@ export async function loadBundleFromPicker(bootstrap: Bootstrap) {
         rememberBundlePickerPath(selectedPath);
         resetBundleClientState();
         await bootstrap();
-        appendTerminal("config", `[bundle] Loaded ${state.manifest?.displayName ?? "bundle"}`, state.sourceRootPath);
+        appendTerminal("config", desktopText("desktop.bundleLoaded", {
+            name: state.manifest?.displayName ?? desktopText("desktop.picker.bundle"),
+        }), state.sourceRootPath);
         scheduleRender();
     }
     catch (error) {
-        appendTerminal("error", "Could not load bundle", errorMessage(error));
+        appendTerminal("error", desktopText("desktop.bundleLoadFailed"), errorMessage(error));
         scheduleRender();
     }
     finally {

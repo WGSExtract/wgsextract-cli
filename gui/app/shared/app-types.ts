@@ -74,7 +74,7 @@ export interface UpdateState {
     downloadedBytes: number;
     contentLength: number | null;
     percent: number | null;
-    message: string;
+    errorDetail: string;
     body: string;
 }
 

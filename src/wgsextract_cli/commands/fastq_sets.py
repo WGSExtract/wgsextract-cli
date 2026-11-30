@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import IO
 
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api.fastq import FastqMergeParams, FastqSplitParams
+from wgsextract_cli.api._specs.fastq import FastqMergeParams, FastqSplitParams
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.fastq_reads import (
     FastqFile,

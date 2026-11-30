@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Literal
 
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api.genotyping import TypingParaphaseParams
+from wgsextract_cli.api._specs.genotyping import TypingParaphaseParams
 from wgsextract_cli.core.alignment.samtools_commands import alignment_index
 from wgsextract_cli.core.alignment.sequencing import read_group_platforms
 from wgsextract_cli.core.atomic_output import publication_lock, publish_output_set
