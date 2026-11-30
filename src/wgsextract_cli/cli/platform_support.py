@@ -75,7 +75,7 @@ def verify_platform_support(args: argparse.Namespace) -> None:
 
             require_supported_platform()
         elif subcommand == "acmg":
-            from wgsextract_cli.commands.vcf.acmg import require_opt_in
+            from wgsextract_cli.core.acmg import require_opt_in
 
             require_opt_in(bool(getattr(args, "research_acmg", False)))
         elif subcommand == "impute":
@@ -130,8 +130,8 @@ def verify_platform_support(args: argparse.Namespace) -> None:
     # The tool is unsupported only because an option chose it.
     chosen_by_option = False
     if command == "vep":
-        from wgsextract_cli.commands._vep_engines import vep_engine
         from wgsextract_cli.core.config import settings
+        from wgsextract_cli.core.vep_engines import vep_engine
 
         engine = vep_engine(getattr(args, "engine", None) or settings.get("vep_engine"))
         if not engine.supported_here():

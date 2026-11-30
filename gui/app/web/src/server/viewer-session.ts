@@ -9,7 +9,7 @@ import { errnoCode, HttpError } from "./errors.js";
 import { findConfigEditorControl } from "./manifest-lookup.js";
 import { bundleEnvironment, configPath, expandWorkspaceToken, resolveUserPath } from "./paths.js";
 import { resolvePlatformScriptPath } from "./platform-scripts.js";
-import type { RequestHandlerContext } from "./routes.js";
+import type { RequestHandlerContext } from "./routes/context.js";
 import { usersWorkspaceFor } from "./users-workspace.js";
 import { guardedViewerPath, isMissingViewerPath, localViewerPath, type ViewerFiles } from "./viewer-files.js";
 import { referenceLocus, viewerReferenceMetadata } from "./viewer-reference-metadata.js";

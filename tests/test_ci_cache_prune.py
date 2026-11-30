@@ -14,7 +14,7 @@ LOCK = b"lock-file\n"
 MAIN = "refs/heads/main"
 
 
-def inventory() -> list[CacheEntry]:
+def inventory(*, linux_scope: str = "cli") -> list[CacheEntry]:
     def fingerprint(contents: bytes) -> str:
         return hashlib.sha256(hashlib.sha256(contents).digest()).hexdigest()
 
@@ -23,7 +23,7 @@ def inventory() -> list[CacheEntry]:
     old = "a" * 64
     workspace = "b" * 64
     other_workspace = "c" * 64
-    linux = "pixi-v2-Linux-X64-v0.82.0-cli-"
+    linux = f"pixi-v2-Linux-X64-v0.82.0-{linux_scope}-"
     windows = "pixi-v2-Windows-X64-v0.82.0-cli-"
     overlay = "codeql-overlay-base-database-1-a84155eaf49db831-python-2.27.5-"
     test = "test-pass-v1-ubuntu-all-main-"
@@ -67,8 +67,11 @@ def inventory() -> list[CacheEntry]:
 
 
 @pytest.mark.parametrize("lock", [LOCK, LOCK.replace(b"\n", b"\r\n")])
-def test_1502_only_superseded_main_cache_generations_are_eligible(lock: bytes) -> None:
-    entries = inventory()
+@pytest.mark.parametrize("linux_scope", ["cli", "ci-policy"])
+def test_1502_1708_only_superseded_main_cache_generations_are_eligible(
+    lock: bytes, linux_scope: str
+) -> None:
+    entries = inventory(linux_scope=linux_scope)
     assert [
         row.id for row in superseded([*entries, entries[12]], lock=lock, tip=TIP)
     ] == [

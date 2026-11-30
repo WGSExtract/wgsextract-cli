@@ -29,7 +29,6 @@ from __future__ import annotations
 
 import argparse
 import csv
-import hashlib
 import io
 import json
 import logging
@@ -37,7 +36,12 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING or __package__:
+    from scripts.maintainer_files import sha256_file as _sha256
+else:
+    from maintainer_files import sha256_file as _sha256
 
 GITHUB = "GitHub"
 REPO = "WGSExtract/wgsextract-cli"
@@ -107,14 +111,6 @@ def plan(only: list[str], uploaded: set[str]) -> list[dict[str, str]]:
     if unknown:
         raise SystemExit(f"Not in the catalog: {', '.join(sorted(unknown))}")
     return todo
-
-
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def build(final: str, out: Path) -> dict[str, Any]:

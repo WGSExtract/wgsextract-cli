@@ -35,6 +35,12 @@ import re
 import urllib.request
 from collections.abc import Iterator
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING or __package__:
+    from scripts.maintainer_files import sha256_file as _sha256
+else:
+    from maintainer_files import sha256_file as _sha256
 
 ROOT = Path(__file__).resolve().parent.parent
 CURATED = ROOT / "scripts" / "report_gene_lists"
@@ -78,14 +84,6 @@ LISTS = {
     },
 }
 Span = tuple[str, int, int]
-
-
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for block in iter(lambda: stream.read(1 << 20), b""):
-            digest.update(block)
-    return digest.hexdigest()
 
 
 def _fetch(url: str, dest: Path) -> Path:

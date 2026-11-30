@@ -11,6 +11,7 @@ The generator (`scripts/build_site.py`) writes one HTML file per page into `site
 Common acronyms are defined once in `site_src/abbr.toml`. The generator adds matching abbreviation markup and fast site tooltips to generated HTML automatically, so Markdown pages should use plain acronym text rather than embedding abbreviation tags by hand.
 
 The site Markdown files use YAML-compatible front matter. Run `pixi run lint` before committing; it validates Python, site front matter, and `site_src/abbr.toml`, and the same site-source check runs from pre-commit and CI.
+The [desktop site check](../gui/devdocs/site_generation.md) uses the same front-matter validator.
 
 Detailed guides live in `docs/` (CLI back-end), `gui/docs/` (desktop app user
 docs), and `gui/devdocs/` (desktop app developer docs). `scripts/build_docs_html.py`

@@ -11,8 +11,7 @@ from functools import partial
 from pathlib import Path
 
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api.vcf import VcfClair3Params
-from wgsextract_cli.commands._messages.vcf import LOG_MESSAGES
+from wgsextract_cli.api.vcf_specs.calling import VcfClair3Params
 from wgsextract_cli.core.alignment.cram_staging import (
     needs_cram30,
     stage_cram30,
@@ -20,6 +19,7 @@ from wgsextract_cli.core.alignment.cram_staging import (
 )
 from wgsextract_cli.core.alignment.metadata import get_bam_header
 from wgsextract_cli.core.alignment.samtools_commands import alignment_index
+from wgsextract_cli.core.command_messages.vcf import LOG_MESSAGES
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.containers import (
     image_record,

@@ -9,6 +9,7 @@ import sys
 
 import pytest
 
+from tests.fakes.pixi import fake_pixi as fake_pixi
 from wgsextract_cli.core import native_support, windows_arm64
 from wgsextract_cli.core.tool_catalog import (
     HOST_ONLY_TOOLS,
@@ -147,8 +148,8 @@ def test_host_label_names_the_computer_as_people_do(
     )
     # macOS asks sysctl for the CPU: x86-64 Python under Rosetta reports x86_64.
     monkeypatch.setattr(
-        native_support.subprocess,
-        "run",
+        native_support,
+        "run_captured",
         lambda args, **_: subprocess.CompletedProcess(args, 0, "1\n" if arm else "0\n"),
     )
     if system == "linux":

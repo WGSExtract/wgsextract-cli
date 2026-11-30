@@ -19,7 +19,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable
-from concurrent.futures import FIRST_EXCEPTION, Future, wait
+from concurrent.futures import FIRST_EXCEPTION, Future
 from dataclasses import dataclass, field
 from email.message import Message
 from email.utils import parsedate_to_datetime
@@ -42,6 +42,7 @@ from wgsextract_cli.core.download_progress import (
     retryable_http_status,
 )
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
+from wgsextract_cli.core.stop import wait_for_futures
 
 CONNECTIONS = 8
 SEGMENTED_MIN_SIZE = 1024**3
@@ -420,7 +421,9 @@ def download_segmented(
         try:
             pending = futures
             while pending:
-                done, pending = wait(pending, timeout=2, return_when=FIRST_EXCEPTION)
+                done, pending = wait_for_futures(
+                    pending, timeout=2, return_when=FIRST_EXCEPTION
+                )
                 for future in done:
                     future.result()  # raises the piece's error
                 if cancel_event and cancel_event.is_set():
@@ -433,13 +436,15 @@ def download_segmented(
                     save_state()
         except BaseException:
             stop.set()
-            pool.shutdown(wait=True, cancel_futures=True)
             try:
-                save_state()
-            except OSError as error:
-                logging.warning(
-                    "Could not save download progress for %s: %s", label, error
-                )
+                pool.shutdown(wait=True, cancel_futures=True)
+            finally:
+                try:
+                    save_state()
+                except OSError as error:
+                    logging.warning(
+                        "Could not save download progress for %s: %s", label, error
+                    )
             raise
     save_state()
 

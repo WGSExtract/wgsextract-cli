@@ -129,10 +129,12 @@ jobs:
               --comment "The weekly refresh found no lockfile change against $BASE ($RUN_URL)."
           fi
           echo "No lockfile change; no refresh PR is needed." >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Checkout for lockfile update
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: needs.refresh.outputs.changed == 'true'
         with:
           ref: ${{ github.sha }}
+          persist-credentials: true # allow-persist-credentials: fetch and update the dedicated refresh branch.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: needs.refresh.outputs.changed == 'true'
         with:

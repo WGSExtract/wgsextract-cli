@@ -1,0 +1,167 @@
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  place-items: center;
+  background: rgb(0 0 0 / 24%);
+}
+
+.confirmation-modal {
+  width: min(420px, calc(100vw - 32px));
+  display: grid;
+  gap: 16px;
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--panel);
+  box-shadow: 0 24px 80px rgb(0 0 0 / 30%);
+}
+
+.confirmation-modal h2 {
+  margin: 0;
+  font-size: 1.15rem;
+}
+
+.confirmation-modal p {
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.about-modal {
+  width: min(460px, calc(100vw - 32px));
+}
+
+.result-card-backdrop {
+  /* Above the genome viewer (z-index 100), which a run's card can interrupt. */
+  z-index: 110;
+}
+
+.result-card-modal {
+  width: min(920px, calc(100vw - 32px));
+  height: min(86vh, 900px);
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 12px;
+}
+
+.result-card-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.result-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.result-card-modal .result-card-source {
+  margin-top: 2px;
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+
+.result-card-frame {
+  width: 100%;
+  height: 100%;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+}
+
+.prerequisites-modal {
+  width: min(480px, calc(100vw - 32px));
+}
+
+.prerequisites-list {
+  margin: 0;
+  padding-inline-start: 20px;
+  font-weight: 650;
+}
+
+.confirmation-modal .prerequisites-still-missing {
+  color: var(--warning);
+}
+
+.prerequisites-checking {
+  position: fixed;
+  inset-block-end: 16px;
+  inset-inline-end: 16px;
+  z-index: 40;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 20%);
+}
+
+.about-license {
+  font-weight: 650;
+}
+
+.about-version-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+
+.about-version-list div {
+  display: grid;
+  grid-template-columns: minmax(140px, max-content) 1fr;
+  gap: 12px;
+}
+
+.about-version-list dt {
+  color: var(--muted);
+}
+
+.about-version-list dd {
+  margin: 0;
+}
+
+.about-github a,
+.doc-link {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.doc-link[type=button],
+.doc-link[type=button]:hover:not(:disabled) {
+  border: 0;
+  background: none;
+  min-height: 0;
+  padding: 0;
+  cursor: pointer;
+  text-align: inherit;
+}
+
+.terminal-log .doc-link {
+  color: inherit;
+}
+
+.setup-prompt-modal p {
+  line-height: 1.45;
+}
+
+.setup-prompt-tool {
+  font-weight: 650;
+}
+
+.setup-prompt-size {
+  font-weight: 650;
+}
+
+.setup-prompt-disk.warning {
+  color: var(--warning);
+}
+
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}

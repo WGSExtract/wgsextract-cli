@@ -1,7 +1,7 @@
 """CPU DeepVariant: Google's image through Docker, or run_deepvariant on PATH.
 
 The image is too big for CI, so a fake Docker runs fake DeepVariant tools
-(tests/fake_tools.py) that plan, stage and call like the real ones, on real
+(tests/fakes/deepvariant.py) that plan, stage and call like the real ones, on real
 reads with real samtools and bcftools.
 
 Shared fixtures and helpers remain here; focused staging, native, execution,
@@ -21,14 +21,11 @@ from types import SimpleNamespace
 import pytest
 
 from tests.disk_volumes import GIB, Volumes
-from tests.fake_tools import (
-    FakeDeepVariant,
-    FakeDocker,
-    fake_nvidia_smi,
-    python_tool,
-    require_bare_name_fakes,
-    set_gpus,
-)
+from tests.fake_tool_launchers import python_tool, require_bare_name_fakes
+from tests.fakes.deepvariant import FakeDeepVariant
+from tests.fakes.docker import FakeDocker
+from tests.fakes.gpu import fake_nvidia_smi, set_gpus
+from tests.fakes.pixi import fake_pixi as fake_pixi
 from tests.htslib_helpers import (
     require_runnable,
     run_wgsextract,

@@ -39,6 +39,13 @@ def test_826_package_moves_preserve_real_chip_concordance_trigger(
     assert ("remote_resources.yml" in selected) is expected
 
 
+def test_1718_benchmark_catalog_move_keeps_url_audit() -> None:
+    selected = triggered_workflows(
+        ["src/wgsextract_cli/core/benchmark_models.py"], "pull_request"
+    )
+    assert "remote_resources.yml" in selected
+
+
 def test_910_docs_readiness_preserves_path_filters_and_runner_free_cancellation() -> (
     None
 ):
@@ -217,6 +224,14 @@ def test_docs_fast_path_909_pr_generated_docs_keep_freshness_checks(
 )
 def test_1531_generated_reference_inputs_trigger_pages_deployment(path: str) -> None:
     assert "pages.yml" in triggered_workflows([path])
+
+
+def test_1778_mockup_git_helper_edits_trigger_pages_deployment() -> None:
+    assert "pages.yml" in triggered_workflows(["scripts/maintainer_git.py"])
+
+
+def test_1781_shared_site_validator_changes_trigger_pages() -> None:
+    assert "pages.yml" in triggered_workflows(["scripts/site_source_validation.py"])
 
 
 def test_docs_fast_path_909_pr_code_still_runs_external_workflows() -> None:

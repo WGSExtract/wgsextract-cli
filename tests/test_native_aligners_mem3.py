@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.fakes.pixi import fake_pixi as fake_pixi
 from tests.htslib_helpers import write_fasta
 from tests.test_alignment_commands import _samtools, _short_reads
 from tests.test_native_aligners import (

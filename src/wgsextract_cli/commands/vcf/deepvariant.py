@@ -12,14 +12,14 @@ from functools import partial
 from pathlib import Path
 
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api.vcf import VcfDeepvariantParams
-from wgsextract_cli.commands._messages.vcf import LOG_MESSAGES
+from wgsextract_cli.api.vcf_specs.calling import VcfDeepvariantParams
 from wgsextract_cli.core import native_deepvariant
 from wgsextract_cli.core.alignment.cram_staging import (
     cram_version,
     needs_cram30,
     stage_cram30,
 )
+from wgsextract_cli.core.command_messages.vcf import LOG_MESSAGES
 from wgsextract_cli.core.config import settings as settings
 from wgsextract_cli.core.containers import (
     docker_info,

@@ -2,17 +2,18 @@
 
 import ctypes
 import logging
-import sys
 import threading
 import weakref
 from ctypes import wintypes
+from typing import cast
 
 _JOB_OBJECT_BASIC_ACCOUNTING_INFORMATION = 1
 _JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9
 _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000
 
-if sys.platform == "win32":
-    _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+_WinDLL = getattr(ctypes, "WinDLL", None)
+if _WinDLL is not None:
+    _kernel32 = _WinDLL("kernel32", use_last_error=True)
     _create = _kernel32.CreateJobObjectW
     _create.argtypes = [wintypes.LPVOID, wintypes.LPCWSTR]
     _create.restype = wintypes.HANDLE
@@ -53,6 +54,13 @@ class _BasicLimits(ctypes.Structure):
     LimitFlags: int
 
 
+def _windows_error() -> OSError:
+    win_error = getattr(ctypes, "WinError", None)
+    last_error = getattr(ctypes, "get_last_error", None)
+    assert win_error is not None and last_error is not None
+    return cast(OSError, win_error(last_error()))
+
+
 class _ExtendedLimits(ctypes.Structure):
     _fields_ = [
         ("BasicLimitInformation", _BasicLimits),
@@ -81,12 +89,12 @@ class _BasicAccounting(ctypes.Structure):
 
 class WindowsJob:
     def __init__(self, process_handle: int) -> None:
-        if sys.platform == "win32":
+        if _WinDLL is not None:
             self._lock = threading.RLock()
             self._terminating = False
             handle = _create(None, None)
             if not handle:
-                raise ctypes.WinError(ctypes.get_last_error())
+                raise _windows_error()
             self._handle = handle
             self._close = weakref.finalize(self, _close, handle)
             self._close.atexit = False  # The registry terminates live jobs at exit.
@@ -101,9 +109,9 @@ class WindowsJob:
                     ctypes.byref(limits),
                     ctypes.sizeof(limits),
                 ):
-                    raise ctypes.WinError(ctypes.get_last_error())
+                    raise _windows_error()
                 if not _assign(handle, process_handle):
-                    raise ctypes.WinError(ctypes.get_last_error())
+                    raise _windows_error()
             except BaseException:
                 self.close()
                 raise
@@ -111,7 +119,7 @@ class WindowsJob:
             raise OSError("Windows Job Objects are unavailable on this platform")
 
     def has_processes(self) -> bool:
-        if sys.platform == "win32":
+        if _WinDLL is not None:
             with self._lock:
                 if self._close.alive:
                     info = _BasicAccounting()
@@ -126,18 +134,18 @@ class WindowsJob:
                     if self._close.alive:
                         logging.warning(
                             "Could not query the Windows job: %s",
-                            ctypes.WinError(ctypes.get_last_error()),
+                            _windows_error(),
                         )
         return False
 
     def close(self) -> None:
         """Close the only handle, terminating all remaining members."""
-        if sys.platform == "win32":
+        if _WinDLL is not None:
             with self._lock:
                 self._close()
 
     def terminate(self) -> None:
-        if sys.platform == "win32":
+        if _WinDLL is not None:
             with self._lock:
                 # On success, the caller keeps the handle to wait for descendants.
                 if not self._close.alive or self._terminating:
@@ -147,6 +155,6 @@ class WindowsJob:
                     if self._close.alive:
                         logging.warning(
                             "Could not terminate the Windows job: %s",
-                            ctypes.WinError(ctypes.get_last_error()),
+                            _windows_error(),
                         )
                     self._close()

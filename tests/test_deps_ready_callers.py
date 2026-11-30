@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from tests.fake_tools import fake_image_torch, set_gpus
+from tests.fakes.gpu import fake_image_torch, set_gpus
 from tests.htslib_helpers import needs_tools, snp_sample
 from tests.test_clair3 import (
     DORADO_RG,

@@ -1,0 +1,209 @@
+@media (max-width: 900px) {
+  body {
+    min-width: 0;
+  }
+
+  .app-shell {
+    grid-template-columns: 1fr;
+  }
+
+  .sidebar-resizer,
+  .terminal-resizer {
+    display: none;
+  }
+
+  /* The sidebar becomes a top bar: bundle name, mode switch and hide button on one row, then the pages. */
+  .sidebar {
+    position: relative;
+    z-index: auto;
+    height: auto;
+    max-height: none;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      "header mode toggle"
+      "nav nav nav";
+    align-items: center;
+    column-gap: var(--space-3);
+    border-inline-end: 0;
+    border-bottom: 1px solid var(--separator);
+  }
+
+  .sidebar .bundle-header {
+    grid-area: header;
+  }
+
+  .sidebar .ui-mode-switch {
+    grid-area: mode;
+    justify-self: start;
+  }
+
+  .sidebar .sidebar-toggle-inside {
+    grid-area: toggle;
+    position: static;
+    margin-inline-end: 10px;
+  }
+
+  .sidebar .page-nav {
+    grid-area: nav;
+  }
+
+  .bundle-header {
+    display: flex;
+    justify-content: flex-start;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 0 6px 12px;
+  }
+
+  .bundle-icon,
+  .bundle-emoji {
+    width: 28px;
+    height: 28px;
+    border-radius: 7px;
+    font-size: 17px;
+  }
+
+  .bundle-header h1 {
+    justify-content: flex-start;
+    font-size: 0.9rem;
+    text-align: start;
+  }
+
+  .page-nav {
+    min-height: auto;
+    flex: none;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 2px;
+    overflow: visible;
+    padding: 0 8px 6px;
+  }
+
+  .nav-primary,
+  .nav-bottom {
+    display: contents;
+  }
+
+  .nav-bottom {
+    margin-inline-start: 0;
+    padding-inline-start: 0;
+    border-top: 0;
+    border-inline-start: 0;
+  }
+
+  .page-nav h2 {
+    display: none;
+  }
+
+  .nav-item {
+    width: auto;
+    min-width: 0;
+    max-width: 100%;
+    grid-template-columns: auto minmax(0, auto);
+    gap: 6px;
+    min-height: 28px;
+    margin: 0;
+    padding: 3px 8px;
+    white-space: normal;
+  }
+
+  .nav-icon {
+    width: auto;
+    min-width: 16px;
+  }
+
+  .nav-item span:last-child {
+    overflow-wrap: anywhere;
+  }
+
+  .update-popover {
+    inset-inline-start: 16px;
+    inset-inline-end: 16px;
+    bottom: 16px;
+    width: auto;
+    max-height: calc(100vh - 32px);
+  }
+
+  .update-popover::before {
+    display: none;
+  }
+
+  .detail-shell {
+    height: auto;
+    min-height: 100vh;
+    grid-template-rows: auto minmax(320px, auto) minmax(220px, 32vh);
+  }
+
+  .app-shell.setup-needed .detail-shell {
+    grid-template-rows: auto auto minmax(320px, auto) minmax(220px, 32vh);
+  }
+
+  .app-shell.terminal-hidden .detail-shell {
+    grid-template-rows: auto minmax(320px, auto) auto;
+  }
+
+  .app-shell.setup-needed.terminal-hidden .detail-shell {
+    grid-template-rows: auto auto minmax(320px, auto) auto;
+  }
+
+  /* The desktop app has no bundle action bar, so the page is the first row (or the second, under the setup banner). */
+  .app-shell:not(.bundle-action-visible) .detail-shell {
+    grid-template-rows: minmax(320px, auto) minmax(220px, 32vh);
+  }
+
+  .app-shell.setup-needed:not(.bundle-action-visible) .detail-shell {
+    grid-template-rows: auto minmax(320px, auto) minmax(220px, 32vh);
+  }
+
+  .app-shell.terminal-hidden:not(.bundle-action-visible) .detail-shell {
+    grid-template-rows: minmax(320px, auto) auto;
+  }
+
+  .app-shell.setup-needed.terminal-hidden:not(.bundle-action-visible) .detail-shell {
+    grid-template-rows: auto minmax(320px, auto) auto;
+  }
+
+  .page-panel {
+    min-height: 320px;
+    container-type: normal;
+  }
+
+  .table-wrap {
+    max-height: max(240px, 70vh);
+  }
+
+  .terminal-panel {
+    min-height: 220px;
+    grid-template-rows: auto minmax(160px, 1fr);
+  }
+
+  .terminal-panel.collapsed {
+    min-height: 0;
+    grid-template-rows: auto;
+  }
+
+  .terminal-log {
+    min-height: 160px;
+  }
+
+  .form-row {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+
+  .toggle-row {
+    grid-template-columns: minmax(0, max-content) auto;
+    justify-content: start;
+    gap: 10px;
+  }
+
+  .ui-mode-switch {
+    width: 200px;
+    margin: 0;
+  }
+
+  .option-row {
+    grid-template-columns: 9rem minmax(0, 1fr);
+  }
+}

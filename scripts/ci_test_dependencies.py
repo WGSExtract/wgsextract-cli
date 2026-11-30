@@ -11,6 +11,7 @@ import ast
 import fnmatch
 import os
 from collections import defaultdict
+from collections.abc import Iterator
 from functools import cache
 from pathlib import Path
 from typing import TypeAlias
@@ -51,6 +52,13 @@ GENERATED_DOCS = frozenset(
         "site_src/reference.md",
     }
 )
+SITE_SOURCE_VALIDATORS = frozenset(
+    {
+        "scripts/site_source_validation.py",
+        "scripts/validate_site_sources.py",
+        "gui/scripts/validate_site_sources.py",
+    }
+)
 DOCS_TARGET_INPUTS = {
     "tests/test_site_references.py": (
         "src/wgsextract_cli/**",
@@ -59,7 +67,6 @@ DOCS_TARGET_INPUTS = {
         "scripts/gen_config_docs.py",
         "scripts/site_certification.py",
         "scripts/site_references.py",
-        "scripts/validate_site_sources.py",
         "docs/data/configuration-guide.md",
         "site_src/api.md",
         "site_src/certification.md",
@@ -88,15 +95,20 @@ DOCS_TARGET_INPUTS = {
         "gui/scripts/bump-wgsextract-cli.py",
         "justfile",
     ),
-    "tests/test_release_notes.py": ("scripts/release_notes.py",),
+    "tests/test_release_notes.py": (
+        "scripts/release_notes.py",
+        "scripts/maintainer_git.py",
+    ),
     "tests/test_build_mockup_previews.py": (
         "gui/mockups/**",
         "scripts/build_mockup_previews.py",
+        "scripts/maintainer_git.py",
     ),
     "tests/test_ci_changes.py": (
         "scripts/ci_*.py",
         "scripts/pr_checks_ready.py",
         ".github/**",
+        # fnmatchcase's * also matches /, including nested Python paths.
         "tests/*.py",
     ),
     "tests/test_github_actions_policy.py": (
@@ -129,14 +141,40 @@ DOCS_ONLY_SCRIPTS = frozenset(
         "scripts/build_mockup_previews.py",
         "scripts/pr_checks_ready.py",
         "scripts/validate_github_actions.py",
-        "scripts/validate_site_sources.py",
+        *SITE_SOURCE_VALIDATORS,
         "scripts/ci_optional_tools.py",
     }
 )
-SUBPROCESS_TEST_INPUTS = {
+EXPLICIT_TEST_INPUTS = {
     # The driver is imported inside Python source passed to a separate process.
     "scripts/longrun.py": ("tests/test_longrun.py",),
+    # Keep subprocess builders and indirect parametrized fetch calls visible.
+    "scripts/maintainer_files.py": (
+        "tests/test_build_reference_bootstrap.py",
+        "tests/test_build_yfull_tree.py",
+        "tests/test_maintainer_downloads.py",
+        "tests/test_ystr.py",
+    ),
+    "scripts/maintainer_git.py": (
+        "tests/test_build_yfull_tree.py",
+        "tests/test_ci_changes.py",
+        "tests/test_test_smells.py",
+    ),
 }
+
+
+def is_test_filename(name: str) -> bool:
+    return name.endswith(".py") and (
+        name.startswith("test_") or name.endswith("_test.py")
+    )
+
+
+def test_module_paths(root: Path) -> Iterator[Path]:
+    return (
+        path
+        for path in (root / "tests").rglob("*.py")
+        if is_test_filename(path.name) and path.is_file()
+    )
 
 
 def docs_test_targets(
@@ -297,7 +335,7 @@ def test_inputs(root: Path = ROOT) -> dict[str, frozenset[str]]:
     """Map repository paths/globs to the test modules that reference them."""
     root = root.resolve()
     references: defaultdict[str, set[str]] = defaultdict(set)
-    for relative, readers in SUBPROCESS_TEST_INPUTS.items():
+    for relative, readers in EXPLICIT_TEST_INPUTS.items():
         references[relative].update(
             reader for reader in readers if (root / reader).is_file()
         )

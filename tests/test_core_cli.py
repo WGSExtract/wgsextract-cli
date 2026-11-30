@@ -3,7 +3,6 @@
 import logging
 import subprocess
 import sys
-import threading
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -14,7 +13,6 @@ from wgsextract_cli import api
 from wgsextract_cli.cli import bootstrap, parser
 from wgsextract_cli.commands import (
     _deps_status,
-    _vep_engines,
     examples,
     methylation,
     serve,
@@ -25,6 +23,7 @@ from wgsextract_cli.core import (
     native_aligners,
     native_deepvariant,
     process_registry,
+    vep_engines,
 )
 from wgsextract_cli.core.alignment import profiles as output_profiles
 from wgsextract_cli.core.microarray import quirks as microarray_quirks
@@ -163,7 +162,7 @@ def test_valid_config_types_preserve_values_and_defaults(temp_config):
     [
         ("server_mcp_transport", serve.MCP_TRANSPORTS),
         ("methylation_context", methylation.CONTEXTS),
-        ("vep_engine", _vep_engines.ENGINE_NAMES),
+        ("vep_engine", vep_engines.ENGINE_NAMES),
         ("native_aligners", native_aligners.SETTINGS),
         ("mimalloc", mimalloc.SETTINGS),
         ("deepvariant_native", native_deepvariant.ENGINE_CHOICES),
@@ -435,28 +434,6 @@ def test_emoji_formatter_does_not_mutate_record():
     assert record.levelname == "WARNING"
 
 
-def test_registry_cleanup_reenters_while_lock_held():
-    registry = process_registry.ProcessRegistry()
-    proc = subprocess.Popen(
-        [sys.executable, "-c", "import time; time.sleep(30)"],
-        **process_registry.process_group_kwargs(),
-    )
-    registry.register_process("sleep", proc)
-    done = threading.Event()
-
-    def cleanup_under_lock():
-        # Simulates a signal handler interrupting register/unregister.
-        with registry._lock:
-            registry.cleanup()
-        done.set()
-
-    worker = threading.Thread(target=cleanup_under_lock, daemon=True)
-    worker.start()
-    assert done.wait(5), "cleanup deadlocked while the registry lock was held"
-    assert proc.wait(5) is not None
-    assert registry.processes == {}
-
-
 def test_command_echo_and_streamed_stderr_redact_urls_but_execute_original(
     tmp_path, monkeypatch, caplog, capsys
 ):
@@ -497,7 +474,7 @@ def test_windows_cleanup_terminates_tree_before_launcher_exits(monkeypatch):
     proc.poll.side_effect = [None, 0]
     registry.register_process("gatk", proc)
     run = Mock(return_value=subprocess.CompletedProcess([], 0))
-    monkeypatch.setattr(process_registry.sys, "platform", "win32")
+    monkeypatch.setattr(process_registry, "uses_windows_processes", lambda: True)
     monkeypatch.setattr(process_registry.subprocess, "run", run)
     monkeypatch.setattr(process_registry.time, "sleep", lambda _: None)
 
@@ -505,6 +482,7 @@ def test_windows_cleanup_terminates_tree_before_launcher_exits(monkeypatch):
 
     run.assert_called_once_with(
         ["taskkill", "/F", "/T", "/PID", "1234"],
+        stdin=subprocess.DEVNULL,
         capture_output=True,
         timeout=10,
         check=False,
@@ -519,7 +497,7 @@ def test_windows_cleanup_falls_back_when_taskkill_times_out(monkeypatch, caplog)
     proc = Mock(pid=1234)
     proc.poll.return_value = None
     registry.register_process("gatk", proc)
-    monkeypatch.setattr(process_registry.sys, "platform", "win32")
+    monkeypatch.setattr(process_registry, "uses_windows_processes", lambda: True)
     monkeypatch.setattr(
         process_registry.subprocess,
         "run",

@@ -4,13 +4,17 @@ import os
 import random
 import re
 import shutil
+import signal
+import subprocess
+import sys
 import time
+from contextlib import suppress
 from pathlib import Path
 
 import psutil
 import pytest
 
-from tests.fake_tools import python_tool, require_bare_name_fakes
+from tests.fake_tool_launchers import python_tool, require_bare_name_fakes
 from tests.htslib_helpers import needs_htslib, run_wgsextract, sam_to_bam, write_fasta
 from wgsextract_cli import api
 from wgsextract_cli.commands.vcf import contig_calling
@@ -645,6 +649,58 @@ def _gone(pid: int) -> bool:
         return psutil.Process(pid).status() == psutil.STATUS_ZOMBIE
     except psutil.NoSuchProcess:
         return True
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process signalling")
+def test_1746_interrupt_stops_replay_pipelines_while_waiting_for_pipe_bytes(tmp_path):
+    pids = [tmp_path / f"{stage}.pid" for stage in ("source", "sink")]
+    script = """
+import argparse, sys
+from pathlib import Path
+from wgsextract_cli.cli.bootstrap import signal_handlers
+from wgsextract_cli.cli.dispatch import dispatch_command
+from wgsextract_cli.commands.vcf.contig_calling import _pump, _tee
+
+def command(args):
+    child = (
+        "import os,sys,time; from pathlib import Path; "
+        "p=Path(sys.argv[1]); q=p.with_suffix('.new'); "
+        "q.write_text(str(os.getpid())); q.replace(p); time.sleep(60)"
+    )
+    source, sink = ([sys.executable, "-c", child, pid] for pid in sys.argv[1:])
+    _pump(source, [[sink]], _tee, description="Deep-site replay", cancel_event=None)
+
+with signal_handlers():
+    dispatch_command(argparse.Namespace(
+        func=command, command="test", outdir=str(Path(sys.argv[1]).parent)
+    ), set())
+"""
+    stderr = tmp_path / "replay.stderr"
+    with (
+        stderr.open("wb") as errors,
+        subprocess.Popen(
+            [sys.executable, "-c", script, *pids],
+            stdout=subprocess.DEVNULL,
+            stderr=errors,
+        ) as cli,
+    ):
+        try:
+            deadline = time.monotonic() + 10
+            while not all(p.is_file() for p in pids):
+                assert time.monotonic() < deadline and cli.poll() is None, (
+                    stderr.read_text()
+                )
+                time.sleep(0.01)
+            cli.send_signal(signal.SIGINT)
+            assert cli.wait(timeout=6) == 130, stderr.read_text()
+            assert all(_gone(int(p.read_text())) for p in pids)
+        finally:
+            if cli.poll() is None:
+                cli.kill()
+            for path in pids:
+                if path.exists() and not _gone(pid := int(path.read_text())):
+                    with suppress(ProcessLookupError):
+                        os.kill(pid, signal.SIGKILL)
 
 
 @needs_htslib

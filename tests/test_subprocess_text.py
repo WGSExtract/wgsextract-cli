@@ -16,7 +16,6 @@ import sys
 import threading
 from contextlib import ExitStack, suppress
 from pathlib import Path
-from unittest.mock import Mock
 
 import pytest
 
@@ -189,70 +188,10 @@ def test_wrappers_replace_undecodable_bytes() -> None:
     assert out == "K�ln\n"
 
 
-@pytest.mark.parametrize("returncode", [0, 2])
-def test_windows_timed_wait_preserves_complete_output(monkeypatch, returncode):
-    process = Mock(returncode=returncode)
-    process.communicate.side_effect = [
-        subprocess.TimeoutExpired("tool", 0.5, output=b"partial", stderr=b"partial"),
-        ("complete stdout", "complete stderr"),
-    ]
-    monkeypatch.setattr(utils.sys, "platform", "win32")
-    monkeypatch.setattr(utils, "process_group_kwargs", lambda: {})
-    monkeypatch.setattr(utils.subprocess, "Popen", lambda *args, **kwargs: process)
-    if returncode:
-        with pytest.raises(utils.ToolExecutionError) as error:
-            run_command([Path(sys.executable)], capture_output=True)
-        result = error.value
-        assert result.output == "complete stdout"
-    else:
-        result = run_command([Path(sys.executable)], capture_output=True)
-        assert result.stdout == "complete stdout"
-    assert result.stderr == "complete stderr"
-    assert process.communicate.call_count == 2
-    assert all(
-        call.kwargs == {"timeout": 0.5} for call in process.communicate.call_args_list
-    )
-
-
-@pytest.mark.parametrize("platform", ["win32", "linux"])
-def test_interrupt_keeps_tree_cleanup_platform_specific(monkeypatch, platform):
-    process = Mock(returncode=None)
-    process.communicate.side_effect = (
-        [subprocess.TimeoutExpired("tool", 0.5), KeyboardInterrupt]
-        if platform == "win32"
-        else KeyboardInterrupt
-    )
-    cleaned = []
-
-    def cleanup():
-        assert any(process in group for group in utils.proc_registry.processes.values())
-        cleaned.append(process)
-
-    monkeypatch.setattr(utils.sys, "platform", platform)
-    monkeypatch.setattr(utils, "process_group_kwargs", lambda: {})
-    monkeypatch.setattr(utils.subprocess, "Popen", lambda *args, **kwargs: process)
-    monkeypatch.setattr(utils.proc_registry, "cleanup", lambda scope=None: cleanup())
-    with pytest.raises(KeyboardInterrupt):
-        run_command([Path(sys.executable)], capture_output=True)
-    assert cleaned == ([process] if platform == "win32" else [])
-    assert not any(process in group for group in utils.proc_registry.processes.values())
-
-
-def test_unix_communicate_keeps_original_call(monkeypatch):
-    process = Mock(returncode=0)
-    process.communicate.return_value = ("stdout", "stderr")
-    monkeypatch.setattr(utils.sys, "platform", "linux")
-    monkeypatch.setattr(utils, "process_group_kwargs", lambda: {})
-    monkeypatch.setattr(utils.subprocess, "Popen", lambda *args, **kwargs: process)
-    result = run_command([Path(sys.executable)], capture_output=True)
-    assert (result.stdout, result.stderr) == ("stdout", "stderr")
-    process.communicate.assert_called_once_with()
-
-
-def test_windows_timeout_retries_drain_both_real_pipes(monkeypatch, tmp_path):
+@pytest.mark.parametrize("exit_code", [0, 2])
+def test_1746_timed_wait_preserves_complete_output(monkeypatch, tmp_path, exit_code):
     original = subprocess.Popen
     children = []
-    waits = []
     release = tmp_path / "release"
 
     def launch(*args, **kwargs):
@@ -261,7 +200,6 @@ def test_windows_timeout_retries_drain_both_real_pipes(monkeypatch, tmp_path):
         communicate = child.communicate
 
         def bounded(*args, **kwargs):
-            waits.append(kwargs.get("timeout"))
             try:
                 return communicate(*args, **kwargs)
             except subprocess.TimeoutExpired:
@@ -271,8 +209,6 @@ def test_windows_timeout_retries_drain_both_real_pipes(monkeypatch, tmp_path):
         child.communicate = bounded
         return child
 
-    monkeypatch.setattr(utils.sys, "platform", "win32")
-    monkeypatch.setattr(utils, "process_group_kwargs", lambda: {})
     monkeypatch.setattr(utils.subprocess, "Popen", launch)
     command = [
         Path(sys.executable),
@@ -282,14 +218,21 @@ def test_windows_timeout_retries_drain_both_real_pipes(monkeypatch, tmp_path):
         "sys.stderr.buffer.write(('e'*200000+'☃').encode());sys.stderr.flush();"
         "release=pathlib.Path(sys.argv[1]);deadline=time.monotonic()+10;"
         "\nwhile not release.exists() and time.monotonic()<deadline:time.sleep(0.01)"
-        "\nassert release.exists(),'communicate timeout did not release child'",
+        "\nassert release.exists(),'communicate timeout did not release child'; "
+        "sys.exit(int(sys.argv[2]))",
         str(release),
+        str(exit_code),
     ]
     try:
-        result = run_command(command, capture_output=True)
+        if exit_code:
+            with pytest.raises(utils.ToolExecutionError) as error:
+                run_command(command, capture_output=True)
+            result = error.value
+        else:
+            result = run_command(command, capture_output=True)
         assert result.stdout == "o" * 200000 + "☃"
         assert result.stderr == "e" * 200000 + "☃"
-        assert len(waits) >= 2 and all(timeout == 0.5 for timeout in waits)
+        assert result.returncode == exit_code
     finally:
         for child in children:
             if child.poll() is None:

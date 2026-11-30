@@ -6,11 +6,11 @@ from pathlib import Path
 
 import pytest
 
-from tests.htslib_helpers import needs_tools
+from tests.htslib_helpers import needs_tools, run_wgsextract
 from wgsextract_cli.commands._bam_ubam import cmd_to_ubam, read_group_from_name
 from wgsextract_cli.commands.bam import cmd_merge
 from wgsextract_cli.core.dependencies import get_tool_path
-from wgsextract_cli.core.utils import WGSExtractError
+from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
 needs_samtools = needs_tools("samtools")
 
@@ -125,6 +125,29 @@ def test_to_ubam_adds_read_group_to_fastq(tmp_path):
     records = _samtools("view", out).splitlines()
     assert [r.split("\t")[1] for r in records] == ["77", "141"]
     assert all("BC:Z:ACGT" in r and "RG:Z:HABCDEFXX.2" in r for r in records)
+
+
+@needs_samtools
+@pytest.mark.parametrize(
+    ("command", "why"),
+    [
+        ("sort", "no coordinates to sort by"),
+        ("index", "no coordinates to index"),
+        ("unsort", "read-name order already"),
+        ("to-ubam", "already"),
+    ],
+)
+def test_unaligned_bam_is_refused_where_only_an_aligned_one_makes_sense(
+    tmp_path, command, why
+):
+    bam = _bam(tmp_path / "s.bam", _pair("r1", "chr1", 100))
+    cmd_to_ubam(_ubam_args(tmp_path, input=bam))
+    ubam = tmp_path / "out" / "s_unaligned.bam"
+    out = tmp_path / "o"
+    with pytest.raises(UsageError, match=rf"unaligned BAM \(uBAM\).*{why}"):
+        run_wgsextract("bam", command, "--input", str(ubam), "--outdir", str(out))
+    assert not out.exists() or not any(out.iterdir())
+    assert not Path(f"{ubam}.bai").exists()
 
 
 def _merge_args(tmp_path: Path, inputs: list[str], **kw) -> argparse.Namespace:

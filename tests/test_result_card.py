@@ -18,6 +18,8 @@ from wgsextract_cli.cli.dispatch import dispatch_command
 from wgsextract_cli.core import read_scope, result_card, results
 from wgsextract_cli.core.utils import WGSExtractError
 
+pytestmark = pytest.mark.shared_fake_data
+
 CLI_ROOT = Path(__file__).resolve().parents[1]
 FAKE_DIR = CLI_ROOT / "out" / "fake_30x"
 VALIDATOR = Draft202012Validator(results.load_schema())

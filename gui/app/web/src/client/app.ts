@@ -19,7 +19,10 @@ import { applyUIModeTerminalVisibilityIfChanged } from "./terminal-visibility.js
 import { renderUpdatePopover } from "./view/update.js";
 import { renderAlreadyRunDialog } from "./view/already-run.js";
 import { renderPrerequisitesDialog } from "./view/prerequisites.js";
-import { renderBundleHeader, renderConfirmationDialog, renderNavigation, renderUIModeSwitch, renderPage, renderSetupGlobalStatusBar, renderSetupPromptDialog, setupHasNeverRun, setupNeedsAttention, setupPageID } from "./view.js";
+import { renderConfirmationDialog } from "./view/confirmation.js";
+import { renderPage } from "./view/page.js";
+import { renderSetupGlobalStatusBar, renderSetupPromptDialog, setupHasNeverRun, setupNeedsAttention, setupPageID } from "./view/setup.js";
+import { renderBundleHeader, renderNavigation, renderUIModeSwitch } from "./view/shell.js";
 import { renderAboutDialog } from "./view/about.js";
 import { revealPathInputEnds } from "./view/path-input.js";
 import type { BundleManifest, ManifestResponse } from "../../../shared/types.js";

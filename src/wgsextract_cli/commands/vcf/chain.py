@@ -13,7 +13,8 @@ from typing import Literal
 
 from wgsextract_cli import __version__
 from wgsextract_cli.api._runtime import cancel_event
-from wgsextract_cli.api.vcf import VcfChainAnnotateParams, VcfTableParams
+from wgsextract_cli.api.vcf_specs.annotations import VcfChainAnnotateParams
+from wgsextract_cli.api.vcf_specs.files import VcfTableParams
 from wgsextract_cli.core import gtex_data, regulatory_data, regulatory_overlap
 from wgsextract_cli.core._confidence_rules import thresholds_from
 from wgsextract_cli.core.artifacts import ChildRun, ended_as, lineage_args
@@ -41,9 +42,9 @@ from wgsextract_cli.core.utils import (
 )
 from wgsextract_cli.core.variant_files import calculate_bam_md5, ensure_vcf_indexed
 from wgsextract_cli.core.vcf_build import require_grch38
+from wgsextract_cli.core.vep_engines import VepEngine, configured_engine
 from wgsextract_cli.core.workspace_activity import forward_workspace_admission
 
-from .._vep_engines import VepEngine, configured_engine
 from .._vep_run import vep_output_paths
 from .basic import record_variants, require_vcf_input, vcf_input_handler
 from .chain_scope import ChainScope, resolve_scope, select_records, vcf_indexes

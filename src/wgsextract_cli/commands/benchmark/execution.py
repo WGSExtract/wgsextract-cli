@@ -9,18 +9,17 @@ from pathlib import Path
 from typing import IO, Any, TextIO
 
 from wgsextract_cli.api._runtime import Cancelled, checkpoint
+from wgsextract_cli.core.benchmark_models import (
+    BenchmarkJob,
+    BenchmarkResult,
+    _name_with_command_label,
+)
 from wgsextract_cli.core.config import config_args
 from wgsextract_cli.core.process_registry import (
     proc_registry,
     terminate_trees,
 )
 from wgsextract_cli.core.workspace_activity import forward_workspace_admission
-
-from .models import (
-    BenchmarkJob,
-    BenchmarkResult,
-    _name_with_command_label,
-)
 
 
 def _cli_command(job: BenchmarkJob, command_args: list[str]) -> list[str]:
@@ -177,18 +176,17 @@ def _run_cli_subprocess(
             env=_subprocess_env(),
         )
         try:
-            # A timed wait: infinite Windows waits defer Ctrl-C handling.
             while True:
+                checkpoint()
                 try:
-                    returncode = process.wait(timeout=0.5)
+                    returncode = process.wait(timeout=0.1)
                     break
                 except subprocess.TimeoutExpired:
-                    if sys.platform == "win32":
-                        checkpoint()
+                    pass
             if sys.platform == "win32":
                 proc_registry.wait_for_descendants(process, checkpoint)
                 checkpoint()
-        except (Cancelled, KeyboardInterrupt) as error:
+        except BaseException as error:
             terminate_trees([process])
             if isinstance(error, Cancelled) and proc_registry.has_live_windows_job(
                 process

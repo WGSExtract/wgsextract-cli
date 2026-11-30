@@ -71,7 +71,9 @@ def _confirmed() -> bool:
     if json_mode() or not (sys.stdin.isatty() and sys.stdout.isatty()):
         return False
     try:
-        answer = input("Open this report on GitHub in your browser? [y/N] ")
+        from wgsextract_cli.core._interruptible_pipe import prompt
+
+        answer = prompt("Open this report on GitHub in your browser? [y/N] ")
     except EOFError:
         return False
     return answer.strip().lower() in ("y", "yes")

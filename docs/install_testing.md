@@ -100,7 +100,10 @@ of failed tests only (`tmp_path_retention_policy = "failed"`).
    and the CLI must still work. With `--update-from <tag>` the run instead
    installs that published release with its own installer (and the
    prerequisites it had, e.g. git before 0.4.1), updates it to the tree under
-   test, and runs the workload on the result. `--install-dir` installs into
+   test, and runs the workload on the result. On a fresh guest, the scenario
+   removes empty global Pixi directories left by that old installer before
+   upgrading; the new installer cannot establish ownership of those paths.
+   `--install-dir` installs into
    another folder under `$HOME`, such as one whose path has a space. CI runs
    both on Linux, updating from the latest release.
 5. `uninstall.sh --yes --remove-config --remove-pixi`, then the final snapshot.

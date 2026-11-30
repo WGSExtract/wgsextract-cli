@@ -1,6 +1,7 @@
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { HttpError } from "./errors.js";
+import { tokenMatches } from "./token-comparison.js";
 
 export const apiTokenHeader = "x-gfc-token";
 const apiTokenEnvironmentKey = "GFC_API_TOKEN";
@@ -77,15 +78,6 @@ export function guardRequest(request: IncomingMessage, pathname: string, options
 function allowedHosts(request: IncomingMessage, hostnames: string[]) {
     const port = request.socket.localPort;
     return new Set([...loopbackHostnames, ...hostnames].map((hostname) => `${hostname.toLowerCase()}:${port}`));
-}
-
-function tokenMatches(value: string | string[] | undefined, expected: string) {
-    if (typeof value !== "string") {
-        return false;
-    }
-    const actual = Buffer.from(value);
-    const wanted = Buffer.from(expected);
-    return actual.length === wanted.length && timingSafeEqual(actual, wanted);
 }
 
 function mediaType(value: string | undefined) {

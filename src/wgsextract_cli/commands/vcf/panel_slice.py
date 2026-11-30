@@ -9,7 +9,7 @@ from bisect import bisect_right
 from dataclasses import dataclass
 from pathlib import Path
 
-from wgsextract_cli.api.vcf import VcfFilterParams, VcfTableParams
+from wgsextract_cli.api.vcf_specs.files import VcfFilterParams, VcfTableParams
 from wgsextract_cli.core import panel, read_scope
 from wgsextract_cli.core.builds import build_from_chr1_length, canonical_build
 from wgsextract_cli.core.paths import append_suffix

@@ -38,6 +38,154 @@
       ]
     },
     {
+      "id": "fastq-management",
+      "title": "sections.fastq.fastq-management.title",
+      "subtitle": "sections.fastq.fastq-management.subtitle",
+      "iconName": "convert",
+      "textIcon": "🔁",
+      "controls": [
+        {
+          "id": "fastq_merge_lanes",
+          "label": "controls.fastq.fastq-management.fastq_merge_lanes.label",
+          "kind": "checkboxGroup",
+          "layout": "inline",
+          "options": [
+            {
+              "id": "--merge-lanes",
+              "title": "controls.fastq.fastq-management.fastq_merge_lanes.label",
+              "selected": true
+            }
+          ],
+          "tooltip": "controls.fastq.fastq-management.fastq_merge_lanes.tooltip"
+        },
+        {
+          "id": "fastq_merge_interleave",
+          "label": "controls.fastq.fastq-management.fastq_merge_interleave.label",
+          "kind": "checkboxGroup",
+          "layout": "inline",
+          "options": [
+            {
+              "id": "--interleave",
+              "title": "controls.fastq.fastq-management.fastq_merge_interleave.label"
+            }
+          ],
+          "tooltip": "controls.fastq.fastq-management.fastq_merge_interleave.tooltip"
+        },
+        {
+          "id": "fastq_merge_runs",
+          "label": "controls.fastq.fastq-management.fastq_merge_runs.label",
+          "kind": "checkboxGroup",
+          "layout": "inline",
+          "options": [
+            {
+              "id": "--merge-runs",
+              "title": "controls.fastq.fastq-management.fastq_merge_runs.label"
+            }
+          ],
+          "tooltip": "controls.fastq.fastq-management.fastq_merge_runs.tooltip"
+        },
+        {
+          "id": "fastq_split_pairs",
+          "label": "controls.fastq.fastq-management.fastq_split_pairs.label",
+          "kind": "checkboxGroup",
+          "layout": "inline",
+          "options": [
+            {
+              "id": "--split-pairs",
+              "title": "controls.fastq.fastq-management.fastq_split_pairs.label"
+            }
+          ],
+          "tooltip": "controls.fastq.fastq-management.fastq_split_pairs.tooltip"
+        },
+        {
+          "id": "fastq_split_lanes",
+          "label": "controls.fastq.fastq-management.fastq_split_lanes.label",
+          "kind": "checkboxGroup",
+          "layout": "inline",
+          "options": [
+            {
+              "id": "--split-lanes",
+              "title": "controls.fastq.fastq-management.fastq_split_lanes.label"
+            }
+          ],
+          "tooltip": "controls.fastq.fastq-management.fastq_split_lanes.tooltip"
+        },
+        {
+          "id": "fastq_split_runs",
+          "label": "controls.fastq.fastq-management.fastq_split_runs.label",
+          "kind": "checkboxGroup",
+          "layout": "inline",
+          "options": [
+            {
+              "id": "--split-runs",
+              "title": "controls.fastq.fastq-management.fastq_split_runs.label"
+            }
+          ],
+          "tooltip": "controls.fastq.fastq-management.fastq_split_runs.tooltip"
+        }
+      ],
+      "actions": [
+        {
+          "id": "fastq-merge",
+          "title": "actions.fastq.fastq-management.fastq-merge.title",
+          "tooltip": "actions.fastq.fastq-management.fastq-merge.tooltip",
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "fastq",
+              "merge",
+              "--input",
+              "{{fastq_r1}}"
+            ],
+            "optionalArguments": [
+              [
+                "{{fastq_merge_lanes}}"
+              ],
+              [
+                "{{fastq_merge_interleave}}"
+              ],
+              [
+                "{{fastq_merge_runs}}"
+              ],
+              [
+                "--outdir",
+                "{{out_dir}}"
+              ]
+            ]
+          }
+        },
+        {
+          "id": "fastq-split",
+          "title": "actions.fastq.fastq-management.fastq-split.title",
+          "tooltip": "actions.fastq.fastq-management.fastq-split.tooltip",
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "fastq",
+              "split",
+              "--input",
+              "{{fastq_r1}}"
+            ],
+            "optionalArguments": [
+              [
+                "{{fastq_split_pairs}}"
+              ],
+              [
+                "{{fastq_split_lanes}}"
+              ],
+              [
+                "{{fastq_split_runs}}"
+              ],
+              [
+                "--outdir",
+                "{{out_dir}}"
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
       "id": "fastq-align",
       "title": "sections.fastq.fastq-align.title",
       "iconName": "sequence-reads",

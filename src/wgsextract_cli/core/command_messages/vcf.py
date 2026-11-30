@@ -1,4 +1,4 @@
-"""Messages for the vcf commands."""
+"""Shared messages for the vcf commands."""
 
 CLI_HELP = {
     "arg_mother": "The mother's VCF, or BAM/CRAM, for trio analysis.",

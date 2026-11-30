@@ -10,11 +10,16 @@ from __future__ import annotations
 import argparse
 import csv
 import gzip
-import hashlib
 import io
 import math
 import re
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING or __package__:
+    from scripts.maintainer_files import sha256_file
+else:
+    from maintainer_files import sha256_file
 
 SOURCE = (
     "https://storage.googleapis.com/gcp-public-data--gnomad/release/4.1/constraint/"
@@ -25,11 +30,7 @@ _REFSEQ = re.compile(r"NM_[0-9]+\.[0-9]+")
 
 
 def build(source: Path, output: Path) -> int:
-    digest = hashlib.sha256()
-    with source.open("rb") as raw:
-        for data in iter(lambda: raw.read(1 << 20), b""):
-            digest.update(data)
-    if digest.hexdigest() != SOURCE_SHA256:
+    if sha256_file(source) != SOURCE_SHA256:
         raise SystemExit(f"{source}: does not match the gnomAD v4.1 SHA-256.")
     rows: dict[str, str] = {}
     with source.open(encoding="utf-8", newline="") as stream:

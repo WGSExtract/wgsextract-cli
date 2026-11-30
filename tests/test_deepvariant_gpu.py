@@ -8,10 +8,8 @@ import pytest
 
 from tests.disk_volumes import GIB
 from tests.fake_tool_launchers import expose_tool_fakes
-from tests.fake_tools import (
-    FakeDocker,
-    set_gpus,
-)
+from tests.fakes.docker import FakeDocker
+from tests.fakes.gpu import set_gpus
 from tests.htslib_helpers import (
     require_runnable,
     snp_sample,

@@ -206,15 +206,31 @@ def _made(folder: Path) -> Path:
 
 
 def _serve_mcp(manager: JobManager, guard: PathGuard, *, allow_jobs: bool) -> None:
+    from wgsextract_cli.core import stop
     from wgsextract_cli.server.mcp_server import McpServer
 
     logging.info(
         "WGS Extract MCP server on stdio"
         + (" (jobs allowed)" if allow_jobs else " (read-only queries)")
     )
-    server = McpServer(manager, guard, allow_jobs=allow_jobs, stdout=sys.stdout)
+
+    def serve() -> None:
+        # The client may stop sending or reading. Don't let a blocked
+        # transport thread hold a global stdio buffer during interpreter exit.
+        with (
+            os.fdopen(os.dup(sys.stdin.fileno()), "rb") as stdin,
+            os.fdopen(
+                os.dup(sys.stdout.fileno()),
+                "w",
+                encoding=sys.stdout.encoding,
+                errors=sys.stdout.errors,
+                newline="\n",
+            ) as stdout,
+        ):
+            McpServer(manager, guard, allow_jobs=allow_jobs, stdout=stdout).serve(stdin)
+
     try:
-        server.serve(sys.stdin.buffer)
+        stop.wait_for_io(serve)
     except (KeyboardInterrupt, SystemExit):
         logging.info("Stopping the MCP server.")
 
@@ -228,6 +244,7 @@ def _serve_mcp_http(
     allow_jobs: bool,
     ready_json: bool,
 ) -> None:
+    from wgsextract_cli.core import stop
     from wgsextract_cli.server.mcp_http import PATH, listen, serve
     from wgsextract_cli.server.mcp_server import McpTools
 
@@ -249,6 +266,7 @@ def _serve_mcp_http(
             f"Clients send it as 'Authorization: Bearer {token}'.",
             ready_json=ready_json,
         )
+        stop.checkpoint()
         serve(McpTools(manager, guard, allow_jobs=allow_jobs), token, sock)
     except (KeyboardInterrupt, SystemExit):
         logging.info("Stopping the MCP server.")
@@ -269,8 +287,13 @@ def _serve_http(
     public_url: str | None = None,
     ignore_saved_public_url: bool = False,
 ) -> None:
+    from wgsextract_cli.core import stop
     from wgsextract_cli.server.http_api import Server
     from wgsextract_cli.server.listener import exact_headers, parse_listener
+
+    class SignalAwareServer(Server):
+        def service_actions(self) -> None:
+            stop.checkpoint()
 
     token = secrets.token_urlsafe(32)
     try:
@@ -282,7 +305,7 @@ def _serve_http(
             from wgsextract_cli.server.listener import Listener
 
             listener = Listener(listener.address, port)
-        server = Server(
+        server = SignalAwareServer(
             listener.port,
             token,
             manager,

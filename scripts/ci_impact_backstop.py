@@ -19,9 +19,13 @@ from typing import Any
 from scripts.ci_github import GitHub
 from scripts.ci_impact_results import file_results
 from scripts.ci_issues import IssueReports
+from scripts.ci_test_dependencies import test_module_paths
+from scripts.maintainer_git import git_text
 
 SHA = re.compile(r"[0-9a-f]{40}")
-TEST = re.compile(r"tests/(?:[A-Za-z0-9_]+/)*test_[A-Za-z0-9_]+\.py")
+TEST = re.compile(
+    r"tests/(?:[A-Za-z0-9_]+/)*(?:test_[A-Za-z0-9_]+|[A-Za-z0-9_]+_test)\.py"
+)
 
 
 def failing_targets(junit: Path, files: set[str]) -> dict[str, dict[str, str]]:
@@ -129,7 +133,7 @@ def line_detection(
 
 
 def git(root: Path, *args: str) -> str:
-    return subprocess.check_output(["git", *args], cwd=root, text=True).strip()
+    return git_text(*args, cwd=root).strip()
 
 
 def green_nightly(gh: GitHub, root: Path, run: int, head: str) -> str | None:
@@ -375,7 +379,7 @@ def investigate(
     if not junit.is_file():
         print("No regular Linux JUnit; selector attribution unavailable.")
         return
-    tests = {p.as_posix() for p in Path("tests").rglob("test_*.py")}
+    tests = {p.as_posix() for p in test_module_paths(Path())}
     failed = failing_targets(junit, {test for test in tests if TEST.fullmatch(test)})
     head = git(root, "rev-parse", "HEAD")
     baseline = green_nightly(gh, root, run, head)

@@ -21,13 +21,12 @@ from urllib.parse import urlsplit
 import psutil
 import pytest
 
-from tests.fake_tools import python_tool
+from tests.fake_tool_launchers import python_tool
 from tests.server_data import fake_data as fake_data
 from tests.server_helpers import FAKE_DIR, interrupt_serve_announcement
 from tests.server_helpers import work as work
 
 # The loadgroup scheduler recognizes this import for shared fake_30x fixtures.
-from tests.smoke_utils import ensure_fake_data as ensure_fake_data
 from tests.smoke_utils import get_cli_command
 from wgsextract_cli.core.last_run import state_directory
 
@@ -37,6 +36,8 @@ import anyio  # noqa: E402
 import httpx2  # noqa: E402
 from mcp.client.session import ClientSession  # noqa: E402
 from mcp.client.streamable_http import streamable_http_client  # noqa: E402
+
+pytestmark = pytest.mark.shared_fake_data
 
 INITIALIZE = {
     "jsonrpc": "2.0",
@@ -280,10 +281,15 @@ def test_mcp_http_listens_on_loopback_only_and_cleans_up(work):
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signal delivery")
 @pytest.mark.parametrize("stop_signal", [signal.SIGINT, signal.SIGTERM])
+@pytest.mark.parametrize(
+    "during_mcp_setup", [False, True], ids=["announcement", "app-setup"]
+)
 def test_799_interrupting_discovery_announcement_exits_cleanly(
-    work: Path, stop_signal: int
+    work: Path, stop_signal: int, during_mcp_setup: bool
 ) -> None:
-    proc = interrupt_serve_announcement(work, stop_signal, "--mcp-transport", "http")
+    proc = interrupt_serve_announcement(
+        work, stop_signal, "--mcp-transport", "http", during_mcp_setup=during_mcp_setup
+    )
     assert json.loads(proc.stdout)["url"].startswith("http://127.0.0.1:")
     assert proc.returncode == 0
     assert not (state_directory() / "server" / "mcp.json").exists()

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.fake_tools import python_tool
+from tests.fake_tool_launchers import python_tool
 from tests.server_helpers import FAKE_DIR
 from tests.smoke_utils import ensure_fake_data
 

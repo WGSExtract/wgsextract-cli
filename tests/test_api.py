@@ -22,6 +22,7 @@ from wgsextract_cli.core.config import get_config_path, settings
 from wgsextract_cli.core.process_registry import proc_registry
 from wgsextract_cli.core.utils import child_stdout_to_stderr, popen, run_command
 
+pytestmark = pytest.mark.shared_fake_data
 CLI_ROOT = Path(__file__).resolve().parents[1]
 FAKE_DIR = CLI_ROOT / "out" / "fake_30x"
 VALIDATOR = Draft202012Validator(results.load_schema())
@@ -499,10 +500,8 @@ def test_read_only_calls_asked_to_save_files_run_one_at_a_time(
     assert second_started.is_set()
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="simulates Windows on POSIX")
-def test_interrupted_tool_on_windows_leaves_other_calls_tools(monkeypatch):
-    """#824 review: on Windows, Ctrl-C in one library call's tool stopped the
-    tools of every other call in the process."""
+def test_824_interrupted_tool_leaves_other_calls_tools(monkeypatch):
+    """Interrupting one library call must not stop tools of other calls."""
     other = popen([sys.executable, "-c", "import time; time.sleep(60)"])
     started: list[subprocess.Popen[str]] = []
 
@@ -512,7 +511,6 @@ def test_interrupted_tool_on_windows_leaves_other_calls_tools(monkeypatch):
 
     try:
         monkeypatch.setattr(subprocess.Popen, "communicate", interrupted)
-        monkeypatch.setattr(sys, "platform", "win32")
         with (
             execution_context.bound(process_scope=object()),
             pytest.raises(KeyboardInterrupt),
