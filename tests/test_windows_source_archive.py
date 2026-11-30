@@ -49,7 +49,9 @@ def _bootstrap_env(app: Path, archive: Path, temp_dir: Path) -> dict[str, str]:
 def test_1211_windows_bootstrap_rejects_bad_archives_without_touching_user_files(
     tmp_path: Path, malformed: str, reason: str
 ) -> None:
-    app = tmp_path / "installed app"
+    # #1829: a long install path must reach archive validation, not fail at the mutex.
+    install_root = tmp_path / ("deep-install-" * 14) if os.name != "nt" else tmp_path
+    app = install_root / "installed app"
     previous_stage = app / "tmp/bootstrap"
     previous_stage.mkdir(parents=True)
     sentinel = previous_stage / "keep.txt"
@@ -99,7 +101,7 @@ def test_1211_windows_bootstrap_rejects_bad_archives_without_touching_user_files
         timeout=128 if os.name == "nt" else 30,
     )
     assert result.returncode != 0, result.stdout
-    assert reason in result.stderr
+    assert reason in result.stderr, result.stderr
     assert sentinel.read_text() == "user data"
     assert existing_file.read_text() == "previous file"
     assert not (app / "should-not-copy.txt").exists()
