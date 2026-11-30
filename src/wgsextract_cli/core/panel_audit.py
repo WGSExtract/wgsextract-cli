@@ -136,15 +136,18 @@ def weighted(filters: Mapping[str, Any], dosage: Mapping[str, float]) -> bool:
     return bool(dosage) or any("weight" in clause for clause in filters["qualify"])
 
 
+def _valid_score(allele: Allele, column: str) -> float | None:
+    value = _number(allele.get(column))
+    if value is not None and 0 <= value <= (100 if column == "cadd_phred" else 1):
+        return value
+    return None
+
+
 def _preferred_score(
-    allele: Allele, order: list[str]
+    allele: Allele, ordered_keys: tuple[str, ...]
 ) -> tuple[str | None, float | None]:
-    for predictor in order:
-        key = PREDICTOR_THRESHOLDS[predictor]
-        value = _number(allele.get(_SCORES[key]))
-        if value is not None and 0 <= value <= (
-            100 if predictor == "cadd_phred" else 1
-        ):
+    for key in ordered_keys:
+        if (value := _valid_score(allele, _SCORES[key])) is not None:
             return key, value
     return None, None
 
@@ -181,8 +184,10 @@ def assess(
         ):
             return Assessment(Decision.REJECTED)
 
-    order = filters.get("score_order")
-    preferred, score = _preferred_score(allele, order) if order else (None, None)
+    ordered_keys = tuple(
+        PREDICTOR_THRESHOLDS[name] for name in filters.get("score_order", ())
+    )
+    preferred, score = _preferred_score(allele, ordered_keys)
     unknown = set()
     best: float | None = None
     for clause in filters["qualify"]:
@@ -197,9 +202,14 @@ def assess(
         for key, column in _SCORES.items():
             if key not in clause:
                 continue
-            if preferred is not None and preferred != key:
-                break
-            value = score if order else _number(allele.get(column))
+            if key in ordered_keys:
+                if preferred is not None and preferred != key:
+                    break
+                value = score
+            elif ordered_keys:
+                value = _valid_score(allele, column)
+            else:
+                value = _number(allele.get(column))
             if value is None:
                 clause_missing.add(column)
             elif value < clause[key]:

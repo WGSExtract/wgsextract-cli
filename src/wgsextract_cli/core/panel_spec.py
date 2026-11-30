@@ -640,17 +640,11 @@ def _qualify_problems(filters: Mapping[str, Any], path: str) -> list[Problem]:
     problems = []
     thresholds = set(PREDICTOR_THRESHOLDS.values())
     order = filters.get("score_order")
-    listed = {PREDICTOR_THRESHOLDS[name] for name in order} if order else set()
     for index, clause in enumerate(filters.get("qualify", ())):
-        predictors = thresholds & clause.keys()
         if clause.keys() <= {"weight"}:
             message = "a weight needs a qualifying condition"
-        elif (
-            order and predictors and (len(predictors) != 1 or not predictors <= listed)
-        ):
-            message = (
-                "with score_order a score clause must test exactly one listed predictor"
-            )
+        elif order and len(thresholds & clause.keys()) > 1:
+            message = "with score_order a score clause must test exactly one predictor"
         else:
             continue
         problems.append(Problem("bad_qualify_rule", _join(path, index), message))

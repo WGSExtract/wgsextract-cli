@@ -127,7 +127,7 @@ Every group needs `qualify` clauses, from the defaults or its overrides.
 | `missing_filter` | With `pass_only`, `drop` (default) or `keep` records with FILTER `.` (not applied). `keep` still rejects named filters such as `LowQual`. |
 | `missing_confidence` | With `min_confidence`, `drop` (default) or `keep` records with no confidence label. `keep` still rejects labels below the minimum. |
 | `missing_scores` | What to do when a clause needs a score the variant lacks: `unscored` (list it, never count it; the default) or `drop`. |
-| `score_order` | Optional fallback order from `revel`, `alphamissense`, `cadd_phred`, `spliceai`. An allele uses the first present, valid score, even if it fails that predictor's thresholds. |
+| `score_order` | Optional fallback order over the listed predictors (`revel`, `alphamissense`, `cadd_phred`, `spliceai`). Unlisted predictors are evaluated independently. |
 | `exclude_clinvar_benign` | When `true`, veto an otherwise qualifying allele with an unambiguous allele-matched ClinVar germline benign or likely benign aggregate. Default `false`. |
 | `qualify` | Clauses; a variant qualifies when it passes any clause. |
 
@@ -147,13 +147,38 @@ variant regardless of what other clauses say. If no clause passes and one is
 undecided, the variant is `unscored`, listed but never counted by default.
 
 With `score_order`, every score-bearing clause must test exactly one
-predictor from the list. A valid score is finite and in its documented
-range; the presence of a higher-priority score disables clauses for
-lower-priority predictors even when the higher-priority score fails.
-If none is valid, applicable score clauses still use the missing-score logic
-above. Clauses without a score test are independent. Predictor values are
-not interchangeable probabilities. See the [score annotation notes](variant-table.md#in-silico-scores)
-for local inputs and track-specific terms.
+predictor. For predictors in the list, the first finite, in-range score
+on the ALT wins, even if it is zero, fails its threshold, or has no
+applicable clause for that ALT. Other listed predictors' clauses are
+disabled. If no listed score is valid, applicable listed clauses use
+the missing-score logic above.
+
+Omission from `score_order` is meaningful: a clause for an unlisted
+predictor uses its own score, regardless of which listed score wins.
+A missing, non-finite, or out-of-range value is missing, not zero.
+An independent clause still has to meet its own conditions and the
+group-wide filters. For example, these clauses let a splice prediction
+qualify an ALT separately from the missense fallback:
+
+```toml
+[defaults]
+score_order = ["revel", "alphamissense", "cadd_phred"]
+qualify = [
+  { consequences = ["missense_variant"], min_revel = 0.5 },
+  { consequences = ["missense_variant"], min_alphamissense = 0.5 },
+  { consequences = ["missense_variant"], min_cadd_phred = 25 },
+  { min_spliceai = 0.8 }
+]
+```
+
+Listing `spliceai` instead keeps it in the fallback order. Older CLI
+versions reject panels that combine an order with an unlisted score
+clause. The example thresholds are not defaults. `min_spliceai` tests the
+ALT's `spliceai_max`; if its row gene was not scored, that value may come
+from another gene. A hit does not establish a splice effect in the counted
+gene or transcript. Predictor values are not interchangeable probabilities.
+See the [score annotation notes](variant-table.md#in-silico-scores) for
+local inputs and track-specific terms.
 
 The ClinVar veto uses the direct germline `CLNSIG`, ClinVar Variation ID and
 review annotation written by local `vcf clinvar` matching. The evidence
@@ -423,7 +448,7 @@ line and column for a syntax error.
 | `missing_key` | A required key is absent. |
 | `wrong_type` | A value of the wrong type (a string where a number belongs). |
 | `bad_value` | A value out of range, not allowed, empty or in the wrong form. |
-| `bad_qualify_rule` | A weighted clause lacks a condition, or a score clause does not test exactly one predictor from the effective `score_order`. |
+| `bad_qualify_rule` | A weighted clause lacks a condition, or a clause tests multiple predictors when `score_order` is set. |
 | `duplicate` | A repeated id, gene, site, list item or allele combination. |
 | `empty_panel` | No groups, sites or haplotypes. |
 | `no_qualify_rule` | A group without `qualify` clauses. |
