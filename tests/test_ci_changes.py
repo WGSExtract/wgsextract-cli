@@ -79,6 +79,7 @@ def empty_routing_checkout(tmp_path: Path) -> Path:
         (["uninstall.sh"], {"cli"}),
         (["uninstall_windows.bat"], {"cli"}),
         (["scripts/bootstrap_windows_prereqs.ps1"], {"cli"}),
+        (["scripts/windows_install_layout.ps1"], {"cli"}),
         (["src/wgsextract_cli/main.py"], {"cli"}),
         (["gui/app/web/packagers/tauri/Cargo.lock"], set()),
         (
@@ -619,11 +620,6 @@ def test_1551_ci_policy_runs_selected_tests_on_workers_in_a_fresh_checkout(
         " assert tmp_path.is_dir()\n"
     )
     script = workflow_shell("Run affected CI policy and routing tests")
-    # The Python environment is already installed; exercise local bootstrap,
-    # not the package-install network boundary.
-    script = "\n".join(
-        line for line in script.splitlines() if "pip install" not in line
-    )
     result = subprocess.run(
         ["bash", "-c", script],
         cwd=tmp_path,

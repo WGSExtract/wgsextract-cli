@@ -4,7 +4,7 @@ unaligned BAM (uBAM), which has no alignment to report on."""
 from collections.abc import Mapping
 from typing import Any
 
-from wgsextract_cli.commands._messages.info import LOG_MESSAGES
+from wgsextract_cli.core.command_messages.info import LOG_MESSAGES
 
 
 def read_length_lines(lengths: Mapping[str, Any] | None, detailed: bool) -> list[str]:

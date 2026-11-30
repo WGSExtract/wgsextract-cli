@@ -1,6 +1,7 @@
 from collections.abc import Callable
 from pathlib import Path
 
+from wgsextract_cli.core.benchmark_models import BenchmarkJob, BenchmarkResult
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.region_selection import region_output_suffix
 
@@ -12,7 +13,6 @@ from .execution import (
     _skipped_result,
     _tool_active_for_benchmark,
 )
-from .models import BenchmarkJob, BenchmarkResult
 
 
 def _benchmark_tool_available(tool: str) -> bool:

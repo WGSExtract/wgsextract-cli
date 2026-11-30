@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from wgsextract_cli.api.vcf import (
+from wgsextract_cli.api.vcf_specs.files import (
     VcfBgzfParams,
     VcfGvcfToVcfParams,
     VcfIndexParams,

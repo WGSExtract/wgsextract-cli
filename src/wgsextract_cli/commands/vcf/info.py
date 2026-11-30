@@ -8,7 +8,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from wgsextract_cli.api.vcf import VcfInfoParams
+from wgsextract_cli.api.vcf_specs.files import VcfInfoParams
 from wgsextract_cli.commands.qc._relate_vcf import is_gvcf
 from wgsextract_cli.core import sample_workspace
 from wgsextract_cli.core.dependencies import get_tool_path

@@ -38,11 +38,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from wgsextract_cli.commands._vep_engines import ASSEMBLIES
 from wgsextract_cli.core.messages import LOG_MESSAGES
+from wgsextract_cli.core.vep_engines import ASSEMBLIES
 
 if TYPE_CHECKING:
-    from wgsextract_cli.commands._vep_engines import VepEngine
+    from wgsextract_cli.core.vep_engines import VepEngine
 from wgsextract_cli.core.results import CommandResult
 
 from ._params import Params, param
@@ -233,7 +233,7 @@ class _VepCacheParams(Params):
         """The engine whose cache this command uses. ``download`` builds the
         default's; ``verify`` and ``delete`` follow ``vep run``, so a setup
         with only an Ensembl VEP cache works on that one."""
-        from wgsextract_cli.commands._vep_engines import resolve_engine, vep_engine
+        from wgsextract_cli.core.vep_engines import resolve_engine, vep_engine
 
         from ._params import with_config_defaults
 

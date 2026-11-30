@@ -12,7 +12,8 @@ from pathlib import Path
 import pytest
 
 from tests.test_deps_manage import _runnable_dorado
-from wgsextract_cli.core.dependencies import clear_tool_caches
+from wgsextract_cli.core.config import scoped_config
+from wgsextract_cli.core.dependencies import clear_tool_caches, get_tool_path
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.managed_binaries import managed_binary
 from wgsextract_cli.main import main
@@ -50,6 +51,31 @@ def _run(capsys, cfg: Path, *argv: str) -> tuple[int, dict]:
     except SystemExit as exit_:
         code = int(exit_.code or 0)
     return code, json.loads(capsys.readouterr().out)
+
+
+def test_1723_managed_executables_follow_their_config_scope(tmp_path, monkeypatch):
+    release = managed_binary("dorado")
+    if release is None:
+        pytest.skip("no Dorado release for this host")
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    explicit = tmp_path / "managed"
+    reference = tmp_path / "reference"
+    first, second = tmp_path / "first.toml", tmp_path / "second.toml"
+    first.write_text(f"jar_directory = {json.dumps(str(explicit))}\n", encoding="utf-8")
+    second.write_text(
+        f"reference_library = {json.dumps(str(reference))}\n", encoding="utf-8"
+    )
+    one = explicit / "dorado" / release.executable
+    two = reference / "jartools" / "dorado" / release.executable
+    for executable in (one, two):
+        executable.parent.mkdir(parents=True)
+        executable.touch()
+
+    with scoped_config(first):
+        assert get_tool_path("dorado") == str(one)
+        with scoped_config(second):
+            assert get_tool_path("dorado") == str(two)
+        assert get_tool_path("dorado") == str(one)
 
 
 def _pin(folder: Path) -> None:

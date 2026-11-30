@@ -18,7 +18,7 @@ from wgsextract_cli.api._shared import (
     ref_param,
     threads_param,
 )
-from wgsextract_cli.commands._messages.vcf import CLI_HELP
+from wgsextract_cli.core.command_messages.vcf import CLI_HELP
 from wgsextract_cli.core.messages import CLI_HELP as SHARED_CLI_HELP
 from wgsextract_cli.core.panel_presets import PRESETS
 from wgsextract_cli.core.paths import append_suffix

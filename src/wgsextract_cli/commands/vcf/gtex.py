@@ -2,7 +2,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from wgsextract_cli.api._runtime import cancel_event
-from wgsextract_cli.api.vcf import VcfGtexParams
+from wgsextract_cli.api.vcf_specs.annotations import VcfGtexParams
 from wgsextract_cli.core import gtex_data, gtex_matches, resource_releases
 from wgsextract_cli.core.atomic_output import atomic_output
 from wgsextract_cli.core.dependency_checks import verify_dependencies

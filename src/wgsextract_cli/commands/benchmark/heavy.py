@@ -1,6 +1,13 @@
 from collections.abc import Callable
 from pathlib import Path
 
+from wgsextract_cli.core.benchmark_models import (
+    BenchmarkJob,
+    BenchmarkResult,
+    _chrom_only_region,
+    _command_region,
+    _default_heavy_region,
+)
 from wgsextract_cli.core.ref_library.assets import input_stem
 
 from .bam_helpers import (
@@ -20,13 +27,6 @@ from .fixtures import (
     _prepare_trio_vcf_inputs,
     _run_cli_pipe_step,
     _trio_benchmark_region,
-)
-from .models import (
-    BenchmarkJob,
-    BenchmarkResult,
-    _chrom_only_region,
-    _command_region,
-    _default_heavy_region,
 )
 from .qc import (
     _benchmark_tool_available,

@@ -1,4 +1,4 @@
-"""Messages for the analyze commands."""
+"""Shared messages for the analyze commands."""
 
 CLI_HELP = {
     "cmd_analyze": "Comprehensive genomic analysis combining multiple tools into a single workflow.",

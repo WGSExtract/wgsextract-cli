@@ -6,7 +6,7 @@ from itertools import islice
 from pathlib import Path
 
 from wgsextract_cli.api._runtime import checkpoint
-from wgsextract_cli.api.vcf import VcfToFastaParams
+from wgsextract_cli.api.vcf_specs.files import VcfToFastaParams
 from wgsextract_cli.core.atomic_output import publish_output_set
 from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,

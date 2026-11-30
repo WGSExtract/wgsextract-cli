@@ -1,16 +1,16 @@
 from pathlib import Path
 
+from wgsextract_cli.core.benchmark_models import (
+    BenchmarkJob,
+    BenchmarkResult,
+    _default_heavy_region,
+    _read_fai,
+)
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 from wgsextract_cli.core.variant_files import chromosome_aliases
 
 from .execution import (
     _run_cli_step_with_io,
-)
-from .models import (
-    BenchmarkJob,
-    BenchmarkResult,
-    _default_heavy_region,
-    _read_fai,
 )
 
 
