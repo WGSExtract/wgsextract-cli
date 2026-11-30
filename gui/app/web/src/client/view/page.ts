@@ -1,5 +1,5 @@
 import { applyDataSourcePayload, isSectionVisible, withoutDisabledOptions } from "../../../../shared/rendering.js";
-import type { BundlePage, ManifestLocation, PageSection, ValueMap } from "../../../../shared/types.js";
+import type { BundlePage, ControlSpec, ManifestLocation, PageSection, ValueMap } from "../../../../shared/types.js";
 import { visibleActions, visibleControls, visibleSections } from "../../../../shared/ui-mode.js";
 import type { ActionInvocations } from "../action-invocations.js";
 import { escapeAttribute, escapeHTML } from "../dom.js";
@@ -48,12 +48,17 @@ function renderSections(page: BundlePage, invocations: ActionInvocations): strin
     let parentCollapsed = false;
     const sections = visibleSections(page, state.uiMode);
     const rendered = sections
-        .map((section) => {
+        .map((section, index) => {
             if (section.subsection === true) {
                 return parentCollapsed ? "" : renderSection(section, page, invocations);
             }
             parentCollapsed = !isSectionExpanded(page, section);
-            return renderSection(section, page, invocations);
+            const subsectionControls: ControlSpec[] = [];
+            for (const child of sections.slice(index + 1)) {
+                if (child.subsection !== true) break;
+                subsectionControls.push(...visibleControls(child, state.uiMode));
+            }
+            return renderSection(section, page, invocations, subsectionControls);
         });
     return rendered.join("");
 }
@@ -66,7 +71,7 @@ function renderSectionToggle(page: BundlePage, section: PageSection, expanded: b
 }
 /** Each section data source's last values, shown while it reloads. */
 const lastSectionValues = new Map<string, ValueMap>();
-export function renderSection(section: PageSection, page: BundlePage, invocations: ActionInvocations = new Map()) {
+export function renderSection(section: PageSection, page: BundlePage, invocations: ActionInvocations = new Map(), subsectionControls: ControlSpec[] = []) {
     const key = `section:${section.id}`;
     const location: ManifestLocation = { pageID: page.id, sectionID: String(section.id ?? "") };
     if (section.dataSource) {
@@ -85,7 +90,8 @@ export function renderSection(section: PageSection, page: BundlePage, invocation
         const payload = control.dataSource ? state.dataSourcePayloads.get(`control:${control.id}`) : undefined;
         return payload ? applyDataSourcePayload(control, payload) : control;
     });
-    const context = withoutDisabledOptions(commandContext({}, sectionValues), shownControls);
+    // Actions can also consume the options shown in the section's continuing subsections.
+    const context = withoutDisabledOptions(commandContext({}, sectionValues), [...shownControls, ...subsectionControls]);
     // Checked after the section's own data source starts, so visibleWhen can read the values it returns.
     if (!isSectionVisible(section, context)) {
         return "";

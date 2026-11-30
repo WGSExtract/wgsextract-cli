@@ -119,6 +119,43 @@ test("fresh result-card and HTML-report outputs return kind=display and distingu
   assert.equal((await findExistingOutput(baseManifest, reportAction, ctx, root, new ResultPaths())).kind, "none");
 });
 
+test("#1721: primary and associated extractions do not reuse each other's BAMs", async (t) => {
+  const { root, wgseDir, manifestsDir, bam } = await makeWorkspace(t);
+  const output = path.join(wgseDir, "sample_Y_associated.bam");
+  await writeFile(output, "y-reads");
+  await utimes(output, new Date("2026-01-02T00:00:00Z"), new Date("2026-01-02T00:00:00Z"));
+  const argv = ["extract", "region", "--input", bam, "--target", "y", "--formats", "bam"];
+  const action = {
+    id: "region-y",
+    title: "Extract Y",
+    command: { executable: "tool", arguments: argv, optionalArguments: [["{{extract_y_scope}}"]] },
+  };
+  const lookup = (scope) => findExistingOutput(baseManifest, action, {
+    checkedOptions: { extract_y_scope: scope ? `--y-scope=${scope}` : "" },
+  }, root, new ResultPaths());
+  const manifest = {
+    schema: "wgsextract.result/1", command: "extract region", status: "ok", exit_code: 0,
+    inputs: [{ path: bam, kind: "bam", role: "input", exists: true, size_bytes: 9 }],
+    outputs: [{ path: output, kind: "bam", role: "y_bam", exists: true, size_bytes: 7 }],
+    metrics: {}, warnings: [],
+  };
+
+  await writeManifest(manifestsDir, "y.manifest.json", {
+    ...manifest, provenance: { params: { input: bam, target: "y", formats: "bam", y_scope: "associated" } },
+  });
+  assert.equal((await lookup()).kind, "none");
+  assert.equal((await lookup("associated")).kind, "already-run");
+
+  const primary = path.join(wgseDir, "sample_Y.bam");
+  await writeFile(primary, "primary-reads");
+  await writeManifest(manifestsDir, "y.manifest.json", {
+    ...manifest, outputs: [{ ...manifest.outputs[0], path: primary, size_bytes: 13 }],
+    provenance: { argv: [...argv, "--y-scope", "primary"] },
+  });
+  assert.equal((await lookup()).kind, "already-run");
+  assert.equal((await lookup("associated")).kind, "none");
+});
+
 test("output-only commands return kind=already-run when fresh, and kind=none when stale, deleted, or forced", async (t) => {
   const { root, wgseDir, manifestsDir, bam } = await makeWorkspace(t);
   const mtBam = path.join(wgseDir, "sample_MT.bam");

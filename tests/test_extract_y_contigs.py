@@ -2,12 +2,14 @@
 contigs (GRCh38 chrY_KI270740v1_random), as WGS Extract v4's Y and Y+MT BAMs
 did; the default primary scope keeps chrY (and chrM) only."""
 
+import json
 from collections import Counter
 from pathlib import Path
 
 import pytest
 
 from tests.htslib_helpers import needs_htslib, sam_to_bam, vcf_calls
+from tests.smoke_utils import run_cli
 from wgsextract_cli import api
 from wgsextract_cli.core.utils import run_command
 
@@ -253,7 +255,7 @@ def chromosome_scale_ref(tmp_path_factory):
     }
 
 
-def _snp_bam(tmp_path):
+def _snp_bam(tmp_path: Path, sample: str | None = None) -> str:
     """Twelve reads carrying C over position 300 of chrY and of the Y random
     contig, against an all-A reference."""
     header = [
@@ -262,9 +264,12 @@ def _snp_bam(tmp_path):
         "@SQ\tSN:chrM\tLN:16569",
         f"@SQ\tSN:chrY_KI270740v1_random\tLN:{GRCH38['KI']}",
     ]
+    if sample is not None:
+        header.append(f"@RG\tID:reads\tSM:{sample}")
+    read_group = "\tRG:Z:reads" if sample is not None else ""
     reads = [
         f"{c}_{s}\t0\t{c}\t{s}\t60\t100M\t*\t0\t0\t"
-        f"{'A' * (300 - s)}C{'A' * (s - 201)}\t{'I' * 100}"
+        f"{'A' * (300 - s)}C{'A' * (s - 201)}\t{'I' * 100}{read_group}"
         for c in ("chrY", "chrY_KI270740v1_random")
         for s in range(251, 300, 4)
     ]
@@ -296,19 +301,136 @@ def test_1184_associated_region_calls_on_the_y_random_contig(
     ]
 
 
-def test_1184_reference_without_the_associated_contig_is_a_local_error(
-    tmp_path, chromosome_scale_ref
+@pytest.mark.parametrize("scope", ["primary", "associated"])
+def test_1721_ydna_vcf_calls_and_reports_only_selected_contigs(
+    tmp_path: Path, chromosome_scale_ref: dict[str, str], scope: str
+) -> None:
+    bam = _snp_bam(tmp_path)
+    out = tmp_path / "output"
+    code, stdout, stderr = run_cli(
+        [
+            "extract",
+            "ydna-vcf",
+            "--input",
+            str(bam),
+            "--outdir",
+            str(out),
+            "--ref",
+            chromosome_scale_ref["full"],
+            "--threads",
+            "2",
+            "--json",
+            *([] if scope == "primary" else ["--y-scope", scope]),
+        ]
+    )
+    assert code == 0, stderr
+    result = json.loads(stdout)
+    (manifest,) = (out / "manifests").glob("*.manifest.json")
+    assert (
+        json.loads(manifest.read_text(encoding="utf-8"))["details"] == result["details"]
+    )
+    expected_contigs = ["chrY"]
+    if scope == "associated":
+        expected_contigs.append(UCSC["KI"])
+    suffix = "_associated" if scope == "associated" else ""
+    vcf = out / f"snp_Y{suffix}.vcf.gz"
+    assert [c[:4] for c in vcf_calls(vcf)] == [
+        (contig, "300", "A", "C") for contig in expected_contigs
+    ]
+    assert Path(f"{vcf}.tbi").is_file()
+    (output,) = [row for row in result["outputs"] if row["role"] == "y_vcf"]
+    assert output["metrics"]["y_scope"] == scope
+    assert output["metrics"]["contigs"] == ",".join(expected_contigs)
+    assert result["details"]["y_scope"] == scope
+    included = [c["name"] for c in result["details"]["contigs"] if c["included"]]
+    assert included == expected_contigs
+
+
+def test_1721_ydna_vcf_rejects_associated_scope_with_ybrowse(tmp_path: Path) -> None:
+    with pytest.raises(api.UsageError, match="--ybrowse"):
+        api.YdnaVcfParams(input=tmp_path / "x.bam", y_scope="associated", ybrowse=True)
+
+
+@pytest.mark.parametrize(("sample", "expected"), [(None, "snp"), ("donor", "donor")])
+def test_1721_ydna_vcf_keeps_the_sample_name_on_reruns(
+    tmp_path: Path,
+    chromosome_scale_ref: dict[str, str],
+    sample: str | None,
+    expected: str,
+) -> None:
+    bam = _snp_bam(tmp_path, sample)
+    out = tmp_path / "output"
+    argv = [
+        "extract",
+        "ydna-vcf",
+        "--input",
+        bam,
+        "--outdir",
+        str(out),
+        "--ref",
+        chromosome_scale_ref["full"],
+        "--threads",
+        "2",
+        "--y-scope",
+        "associated",
+    ]
+    names = []
+    for _ in range(2):
+        code, _, stderr = run_cli(argv)
+        assert code == 0, stderr
+        result = run_command(
+            ["bcftools", "query", "-l", out / "snp_Y_associated.vcf.gz"],
+            capture_output=True,
+        )
+        names.append(result.stdout.splitlines())
+    assert names == [[expected], [expected]]
+
+
+def test_1721_failed_rerun_keeps_the_existing_y_vcf_and_index(
+    tmp_path: Path, chromosome_scale_ref: dict[str, str]
+) -> None:
+    bam = _snp_bam(tmp_path)
+    out = tmp_path / "output"
+    params = api.YdnaVcfParams(
+        input=Path(bam),
+        ref=Path(chromosome_scale_ref["full"]),
+        outdir=out,
+        y_scope="associated",
+    )
+    api.extract.ydna_vcf(params)
+    vcf = out / "snp_Y_associated.vcf.gz"
+    index = Path(f"{vcf}.tbi")
+    previous = vcf.read_bytes(), index.read_bytes()
+
+    Path(f"{bam}.bai").unlink()
+    with pytest.raises(api.CommandFailed, match="Y VCF extraction failed"):
+        api.extract.ydna_vcf(params)
+    assert (vcf.read_bytes(), index.read_bytes()) == previous
+
+
+@pytest.mark.parametrize(
+    ("extract", "params", "fields"),
+    [
+        (
+            api.extract.region,
+            api.ExtractRegionParams,
+            {"target": "y", "formats": "vcf"},
+        ),
+        (api.extract.ydna_vcf, api.YdnaVcfParams, {}),
+    ],
+)
+def test_1721_reference_without_the_associated_contig_is_a_local_error(
+    tmp_path, chromosome_scale_ref, extract, params, fields
 ):
     bam = _snp_bam(tmp_path)
     with pytest.raises(api.CommandFailed, match="has no chrY_KI270740v1_random"):
-        api.extract.region(
-            api.ExtractRegionParams(
+        extract(
+            params(
                 input=bam,
                 outdir=tmp_path / "o",
                 ref=chromosome_scale_ref["no_ki"],
-                target="y",
-                formats="vcf",
                 y_scope="associated",
+                **fields,
             )
         )
     assert not list((tmp_path / "o").glob("*.vcf.gz"))

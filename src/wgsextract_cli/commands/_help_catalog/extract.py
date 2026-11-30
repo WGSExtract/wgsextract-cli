@@ -24,8 +24,10 @@ ENTRIES: dict[str, CommandHelp] = {
         "wgsextract extract ydna-bam --input sample.cram",
     ),
     "extract ydna-vcf": _h(
-        "<input stem>_Y.vcf.gz (+ .tbi).",
+        "<input stem>_Y.vcf.gz (+ .tbi), or _Y_associated.vcf.gz with "
+        "--y-scope associated, or _Y_ybrowse.vcf.gz with --ybrowse (primary Y only).",
         "wgsextract extract ydna-vcf --input sample.cram",
+        "wgsextract extract ydna-vcf --input sample.cram --y-scope associated",
     ),
     "extract y-mt-extract": _h(
         "<input stem>_Y_MT.bam (+ .bai).",
