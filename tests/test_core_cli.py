@@ -13,7 +13,6 @@ from wgsextract_cli import api
 from wgsextract_cli.cli import bootstrap, parser
 from wgsextract_cli.commands import (
     _deps_status,
-    _vep_engines,
     examples,
     methylation,
     serve,
@@ -24,6 +23,7 @@ from wgsextract_cli.core import (
     native_aligners,
     native_deepvariant,
     process_registry,
+    vep_engines,
 )
 from wgsextract_cli.core.alignment import profiles as output_profiles
 from wgsextract_cli.core.microarray import quirks as microarray_quirks
@@ -162,7 +162,7 @@ def test_valid_config_types_preserve_values_and_defaults(temp_config):
     [
         ("server_mcp_transport", serve.MCP_TRANSPORTS),
         ("methylation_context", methylation.CONTEXTS),
-        ("vep_engine", _vep_engines.ENGINE_NAMES),
+        ("vep_engine", vep_engines.ENGINE_NAMES),
         ("native_aligners", native_aligners.SETTINGS),
         ("mimalloc", mimalloc.SETTINGS),
         ("deepvariant_native", native_deepvariant.ENGINE_CHOICES),

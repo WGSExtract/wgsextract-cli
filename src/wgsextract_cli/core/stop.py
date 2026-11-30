@@ -60,6 +60,15 @@ def completed(futures: Iterable[Future[_T]]) -> Iterator[Future[_T]]:
         yield from done
 
 
+def interruptible_result(future: Future[_T]) -> _T:
+    """Wait for a future even when a library caller uses stock SIGINT handling."""
+    while not future.done():
+        checkpoint()
+        wait((future,), timeout=0.1)
+    checkpoint()
+    return future.result()
+
+
 def wait_for_futures(
     futures: Iterable[Future[_T]], *, return_when: str, timeout: float | None = None
 ) -> tuple[set[Future[_T]], set[Future[_T]]]:

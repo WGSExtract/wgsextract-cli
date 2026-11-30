@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from wgsextract_cli import __version__
-from wgsextract_cli.api.vcf import VcfCallabilityParams
+from wgsextract_cli.api.vcf_specs.files import VcfCallabilityParams
 from wgsextract_cli.commands.qc._relate_vcf import is_gvcf
 from wgsextract_cli.core import exon_callability as ec
 from wgsextract_cli.core import gene_lists

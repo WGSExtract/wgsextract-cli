@@ -5,6 +5,8 @@ from typing import Any
 
 import psutil
 
+from wgsextract_cli.core.benchmark_models import _say
+
 from .environment import (
     _command_output,
     _cpu_frequency,
@@ -16,7 +18,6 @@ from .environment import (
     _ram_speed,
     _windows_cim_values,
 )
-from .models import _say
 
 MACHINE_STAT_FIELDS = (
     ("OS", "os"),

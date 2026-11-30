@@ -13,15 +13,11 @@ from types import SimpleNamespace
 import pytest
 
 from tests.disk_volumes import GIB, Volumes
-from tests.fake_tool_launchers import expose_tool_fakes
-from tests.fake_tools import (
-    FakeClair3,
-    FakeDocker,
-    fake_image_torch,
-    fake_nvidia_smi,
-    require_bare_name_fakes,
-    set_gpus,
-)
+from tests.fake_tool_launchers import expose_tool_fakes, require_bare_name_fakes
+from tests.fakes.clair3 import FakeClair3
+from tests.fakes.docker import FakeDocker
+from tests.fakes.gpu import fake_image_torch, fake_nvidia_smi, set_gpus
+from tests.fakes.pixi import fake_pixi as fake_pixi
 from tests.htslib_helpers import (
     caller_output_names,
     needs_tools,

@@ -278,6 +278,105 @@ def test_1492_duration_matrix_leaves_queue_and_arm64_single_job() -> None:
     assert 'cache-job "os=$OS tier=all shard=all"' in suite
 
 
+@pytest.mark.parametrize(
+    ("source", "error"),
+    [
+        ("jobs:\n  test:\n    timeout-minutes: 10\n", "top-level permissions"),
+        (
+            "permissions: {}\njobs:\n  test:\n    steps:\n"
+            "      - run: |\n          timeout-minutes: 10\n",
+            "test needs timeout-minutes",
+        ),
+        (
+            "permissions: {}\njobs:\n  test:\n    timeout-minutes: 10\n    steps:\n"
+            "      - {uses: 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'} # v7.0.1\n",
+            "checkout requires persist-credentials: false",
+        ),
+    ],
+)
+def test_1708_workflow_policy_checks_yaml_fields(source: str, error: str) -> None:
+    errors = policy.validate_workflow(Path(".github/workflows/test.yml"), source)
+    assert any(error in item for item in errors)
+
+
+def test_1708_only_named_git_publishers_can_keep_checkout_credentials() -> None:
+    source = (
+        "permissions: {contents: read}\njobs:\n  tag:\n    timeout-minutes: 10\n"
+        "    steps:\n      - name: Checkout for release tag\n"
+        "        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n"
+        "        with:\n          persist-credentials: true"
+    )
+    reason = " # allow-persist-credentials: Push the release tag.\n"
+    release = Path(".github/workflows/release.yml")
+    assert policy.validate_workflow(release, source + reason) == []
+    assert any(
+        "persist-credentials: false" in e
+        for e in policy.validate_workflow(release, source)
+    )
+    assert any(
+        "persist-credentials: false" in e
+        for e in policy.validate_workflow(
+            release.with_name("test.yml"), source + reason
+        )
+    )
+
+
+@pytest.mark.parametrize("pinned", [False, True])
+def test_1708_composite_docker_actions_require_image_digest(pinned: bool) -> None:
+    ref = "alpine:3.22"
+    if pinned:
+        ref += "@sha256:" + "a" * 64
+    errors = policy.validate_workflow(
+        Path(".github/actions/container/action.yaml"),
+        f"runs:\n  using: composite\n  steps:\n    - uses: 'docker://{ref}'\n",
+    )
+    if pinned:
+        assert errors == []
+    else:
+        assert any("sha256 digest" in error for error in errors)
+
+
+@pytest.mark.parametrize(
+    ("image", "valid"),
+    [
+        ("Dockerfile", True),
+        ("docker://alpine:3.22", False),
+        ("docker://alpine@sha256:" + "a" * 64, True),
+    ],
+)
+def test_1708_local_docker_action_uses_immutable_registry_image(
+    image: str, valid: bool
+) -> None:
+    errors = policy.validate_workflow(
+        Path(".github/actions/container/action.yml"),
+        f"runs:\n  using: docker\n  image: '{image}'\n",
+    )
+    assert (not errors) == valid
+
+
+@pytest.mark.parametrize(
+    ("queue", "cancel", "error"),
+    [
+        ("max", "false", None),
+        ("max", "true", "conflicts with cancel-in-progress"),
+        ("all", "false", "queue must be max"),
+    ],
+)
+def test_new_github_queue_schema_is_validated_despite_actionlint_lag(
+    queue: str, cancel: str, error: str | None
+) -> None:
+    source = (
+        "permissions: {}\n"
+        f"concurrency: {{group: ci-observer, queue: {queue}, cancel-in-progress: {cancel}}}\n"
+        "jobs:\n  test:\n    runs-on: ubuntu-latest\n    timeout-minutes: 10\n"
+    )
+    errors = policy.validate_workflow(Path(".github/workflows/test.yml"), source)
+    if error is None:
+        assert errors == []
+    else:
+        assert any(error in item for item in errors)
+
+
 def test_1038_smoke_shares_setup_and_preserves_first_failure_evidence() -> None:
     source = (WORKFLOWS / "cli_smoke.yml").read_text()
     assert "matrix.check" not in source

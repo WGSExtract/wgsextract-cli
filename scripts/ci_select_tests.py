@@ -13,10 +13,13 @@ from pathlib import Path
 from scripts.ci_test_dependencies import (
     GENERATED_DOCS,
     ROOT,
+    SITE_SOURCE_VALIDATORS,
     docs_test_targets,
+    is_test_filename,
     test_inputs,
 )
 
+SITE_SOURCE_TEST = "tests/test_ci_site_sources.py"
 CI_TESTS = (
     "tests/test_ci_changes.py",
     "tests/test_ci_landing.py",
@@ -28,6 +31,7 @@ CI_TESTS = (
     "tests/test_ci_main_dedupe_policy.py",
     "tests/test_workflow_readiness.py",
     "tests/test_workflow_paths.py",
+    SITE_SOURCE_TEST,
     "tests/test_python_size.py",
     "tests/test_test_smells.py",
     "tests/test_mypy_policy.py",
@@ -159,7 +163,10 @@ class ImportGraph:
         return files
 
     def module(self, name: str) -> set[str]:
-        if name.split(".")[0].startswith("test_") and f"tests.{name}" in self.files:
+        if (
+            is_test_filename(f"{name.split('.', 1)[0]}.py")
+            and f"tests.{name}" in self.files
+        ):
             name = f"tests.{name}"
         parts = name.split(".")
         return {
@@ -413,7 +420,7 @@ def selection_context(root: Path) -> SelectionContext:
     tests = {
         file.relative_to(root).as_posix(): name
         for name, file in graph.files.items()
-        if name.startswith("tests.") and file.name.startswith("test_")
+        if name.startswith("tests.") and is_test_filename(file.name)
     }
     direct_closures = {test: graph.reaches(name) for test, name in tests.items()}
     return SelectionContext(
@@ -461,6 +468,7 @@ def select_tests(
             or (
                 path.startswith("tests/")
                 and path not in SERVER_TEST_HELPERS
+                and not (path.startswith("tests/fakes/") and path in by_path)
                 and (
                     Path(path).name == "conftest.py"
                     or "helper" in path
@@ -551,4 +559,11 @@ def ci_test_targets(paths: list[str], *, repository: Path = ROOT) -> list[str]:
     selected = select_tests(
         [path for path in paths if ci_path(path)], repository=repository
     )
-    return list(CI_TESTS) if selected == "all" else list(selected)
+    if isinstance(selected, str):
+        return list(CI_TESTS)
+    if (
+        SITE_SOURCE_VALIDATORS.intersection(paths)
+        and (repository / SITE_SOURCE_TEST).is_file()
+    ):
+        return sorted({*selected, SITE_SOURCE_TEST})
+    return selected

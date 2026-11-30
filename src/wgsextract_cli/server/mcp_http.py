@@ -231,7 +231,8 @@ def serve(tools: McpTools, token: str, sock: socket.socket) -> None:
     is raised again."""
     import uvicorn
 
-    class SignalAwareServer(uvicorn.Server):
+    # Uvicorn is an optional dependency and is absent from the lint environment.
+    class SignalAwareServer(uvicorn.Server):  # type: ignore[misc, unused-ignore]
         async def startup(self, sockets: list[socket.socket] | None = None) -> None:
             # Uvicorn now owns signal handling. Honor requests recorded
             # before that handoff, e.g. while constructing the MCP app.

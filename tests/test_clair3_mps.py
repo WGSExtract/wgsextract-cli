@@ -7,7 +7,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from tests.fake_tools import python_tool
+from tests.fake_tool_launchers import python_tool
+from tests.fakes.pixi import fake_pixi as fake_pixi
 from tests.htslib_helpers import needs_tools, run_wgsextract, snp_sample, vcf_calls
 from tests.test_caller_ploidy import sex_par as sex_par
 from tests.test_caller_ploidy_review import _sample

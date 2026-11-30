@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.fakes.pixi import fake_pixi as fake_pixi
 from tests.htslib_helpers import needs_tools, snp_sample, write_fasta
 from wgsextract_cli.api import deps
 from wgsextract_cli.main import main
@@ -257,7 +258,7 @@ def test_1183_a_samtools_older_than_the_minimum_is_incompatible(
     offline, sample, tmp_path, monkeypatch, capsys
 ):
     """samtools 1.9 runs, but `vcf snp` refuses anything before 1.10."""
-    from tests.fake_tools import python_tool
+    from tests.fake_tool_launchers import python_tool
     from wgsextract_cli.core.dependencies import clear_tool_caches
 
     bindir = tmp_path / "old"

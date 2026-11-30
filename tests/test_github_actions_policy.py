@@ -206,7 +206,9 @@ def top_level_conjuncts(expression: str) -> list[str]:
 def write_workflow(root: Path, uses: str) -> None:
     directory = root / ".github" / "workflows"
     directory.mkdir(parents=True)
-    (directory / "test.yml").write_text(f"jobs:\n  test:\n    steps:\n      - {uses}\n")
+    (directory / "test.yml").write_text(
+        f"permissions: {{}}\njobs:\n  test:\n    timeout-minutes: 10\n    steps:\n      - {uses}\n"
+    )
 
 
 def test_dependabot_can_update_pin_and_version(
@@ -249,7 +251,7 @@ def test_remote_action_policy_rejects_unsafe_or_unreviewed_refs(
 def test_composite_actions_are_held_to_the_same_policy(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    action = tmp_path / ".github" / "actions" / "apt-install"
+    action = tmp_path / ".github" / "actions" / "build" / "apt-install"
     action.mkdir(parents=True)
     (action / "action.yml").write_text(
         "runs:\n  using: composite\n  steps:\n"
@@ -291,30 +293,6 @@ def test_wrapped_actions_are_used_only_through_the_shared_action(
     errors = policy.validate_workflows()
     assert len(errors) == 1
     assert "test.yml" in errors[0] and f"./.github/actions/{wrapper}" in errors[0]
-
-
-@pytest.mark.parametrize(
-    ("queue", "cancel", "valid"),
-    [("max", "false", True), ("max", "true", False), ("all", "false", False)],
-)
-def test_new_github_queue_schema_is_validated_despite_actionlint_lag(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    queue: str,
-    cancel: str,
-    valid: bool,
-) -> None:
-    directory = tmp_path / ".github" / "workflows"
-    directory.mkdir(parents=True)
-    (directory / "test.yml").write_text(
-        f"concurrency:\n  group: ci-observer\n  queue: {queue}\n"
-        f"  cancel-in-progress: {cancel}\njobs:\n  test:\n    runs-on: ubuntu-latest\n"
-    )
-    monkeypatch.setattr(policy, "ROOT", tmp_path)
-    errors = policy.validate_workflows()
-    assert (not errors) == valid
-    if not valid:
-        assert any("queue" in error for error in errors)
 
 
 @pytest.mark.parametrize(

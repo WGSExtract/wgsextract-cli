@@ -36,6 +36,7 @@ from wgsextract_cli.core.download_progress import CancelEvent, format_bytes
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
 from wgsextract_cli.core.network_policy import NetworkRestricted
 from wgsextract_cli.core.ref_library import download_file
+from wgsextract_cli.core.stop import interruptible_result
 from wgsextract_cli.core.utils import (
     WGSExtractError,
     popen,
@@ -758,10 +759,10 @@ def build(
             if steps
         ]
         for future in prepared:
-            future.result()
+            interruptible_result(future)
         # Every build is submitted once the preparations are done.
         for future in list(futures):
-            future.result()
+            interruptible_result(future)
         succeeded = not failed
     except BaseException:
         run.cancel.set()

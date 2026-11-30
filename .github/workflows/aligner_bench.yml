@@ -49,6 +49,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: aligner-bench-${{ github.ref }}
+  queue: max
+
 jobs:
   plan:
     runs-on: ubuntu-latest

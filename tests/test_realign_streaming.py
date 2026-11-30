@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.fake_tools import FakeParabricks
+from tests.fakes.parabricks import FakeParabricks
 from tests.htslib_helpers import needs_tools, sam_to_bam, write_fasta
 from tests.test_realign import (
     _args as _args,

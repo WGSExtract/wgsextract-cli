@@ -16,7 +16,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from wgsextract_cli.commands.benchmark.models import (
+from wgsextract_cli.core.benchmark_models import (
     DEFAULT_REAL_DATASET_SHA256,
     DEFAULT_REAL_DATASET_URL,
     PROFILE_DEFAULTS,

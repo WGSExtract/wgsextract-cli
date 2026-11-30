@@ -21,7 +21,7 @@ from typing import Any
 import psutil
 import pytest
 
-from tests.fake_tools import python_tool
+from tests.fake_tool_launchers import python_tool
 from tests.home_isolation import state_directory_setting
 from tests.htslib_helpers import bgzip_index, needs_tools, run_wgsextract, sam_to_bam
 from wgsextract_cli.commands import _analyze_workflows as wf
@@ -608,7 +608,6 @@ def test_a_rerun_waits_for_a_killed_runs_tools_and_never_keeps_their_output(
     fake.run("--input", bam, "--outdir", str(clean))
     out = tmp_path / "out"
     indels = out / "indels.vcf.gz"
-    # Windows Job cleanup may reap the writer before the rerun.
     fake.die, fake.writer = "vcf indel", True
     fake.skip_existing = {"vcf indel"}
     writer = None
@@ -620,8 +619,7 @@ def test_a_rerun_waits_for_a_killed_runs_tools_and_never_keeps_their_output(
         fake.die = None
         run = fake.run("--input", bam, "--outdir", str(out))
         if run.code:
-            assert re.search(f"still writing.*pid {pid}", run.error)
-            assert fake.calls == []
+            assert re.search(f"still writing.*pid {pid}", run.error) and not fake.calls
     finally:
         if writer:
             with suppress(psutil.NoSuchProcess, psutil.ZombieProcess):

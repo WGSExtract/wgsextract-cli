@@ -267,61 +267,55 @@ jobs:
     needs: changes
     if: github.event.pull_request.draft != true && needs.changes.outputs.fast == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-pixi
         with:
-          environments: lint
-          scope: lint
+          environments: lint ci-policy
+          scope: ci-policy
       - name: Lint, workflow policy and type checks
         run: |
-          pixi run -e lint -x ruff check .
-          pixi run -e lint -x python scripts/check_python_size.py
-          pixi run -e lint -x python scripts/validate_site_sources.py
-          pixi run -e lint -x actionlint
-          pixi run -e lint -x python scripts/validate_github_actions.py
-          pixi run -e lint typecheck-platforms
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.13"
+          pixi run --no-install -e ci-policy -x ruff check .
+          pixi run --no-install -e ci-policy -x python scripts/check_python_size.py
+          pixi run --no-install -e ci-policy -x python scripts/validate_site_sources.py
+          pixi run --no-install -e ci-policy -x actionlint
+          pixi run --no-install -e ci-policy -x python scripts/validate_github_actions.py
+          pixi run --no-install -e lint typecheck-platforms
       - name: Fast routing and workflow regressions
         run: |
-          python -m pip install --quiet -e . pytest pytest-xdist jsonschema
           mkdir -p out
-          python -m pytest -q tests/test_ci_changes.py tests/test_github_actions_policy.py --basetemp=out/draft-tests
+          pixi run --no-install -e ci-policy -x pytest -q tests/test_ci_changes.py tests/test_github_actions_policy.py --basetemp=out/draft-tests
 
       - name: Fast product unit tests for CLI changes
         if: needs.changes.outputs.draft_cli == 'true'
         run: |
-          python -m pytest -q tests/test_microarray_vendor_formats.py tests/test_table_writer.py --basetemp=out/draft-unit-tests
+          pixi run --no-install -e ci-policy -x pytest -q tests/test_microarray_vendor_formats.py tests/test_table_writer.py --basetemp=out/draft-unit-tests
 
   docs:
     name: Documentation freshness
     needs: changes
     if: github.event.pull_request.draft != true && needs.changes.outputs.docs == 'true' && ((needs.changes.outputs.test_certified != 'true' && needs.changes.outputs.docs_tests != '[]') || needs.changes.outputs.site_validation == 'true')
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      - uses: ./.github/actions/setup-pixi
         if: needs.changes.outputs.test_certified != 'true' && needs.changes.outputs.docs_tests != '[]'
         with:
-          python-version: "3.13"
-      - name: Install only Python documentation test dependencies
-        if: needs.changes.outputs.test_certified != 'true' && needs.changes.outputs.docs_tests != '[]'
-        run: python -m pip install --quiet -e . pytest jsonschema 'markdown-it-py>=3,<5'
+          environments: ci-policy
+          scope: ci-policy
       - name: Run input-selected documentation tests
         if: needs.changes.outputs.test_certified != 'true' && needs.changes.outputs.docs_tests != '[]'
         env:
           DOCS_TESTS: ${{ needs.changes.outputs.docs_tests }}
         run: |
           mkdir -p out
-          python -c 'import json, os, subprocess, sys; subprocess.run([sys.executable, "-m", "pytest", "-q", *json.loads(os.environ["DOCS_TESTS"]), "--basetemp=out/docs-tmp"], check=True)'
+          pixi run --no-install -e ci-policy -x python -c 'import json, os, subprocess, sys; subprocess.run([sys.executable, "-m", "pytest", "-q", *json.loads(os.environ["DOCS_TESTS"]), "--basetemp=out/docs-tmp"], check=True)'
       - name: Validate changed site sources without package installation
         if: needs.changes.outputs.site_validation == 'true'
         run: |
@@ -429,31 +423,30 @@ jobs:
     needs: changes
     if: github.event.pull_request.draft != true && needs.changes.outputs.ci == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-pixi
         with:
-          environments: lint
-          scope: lint
+          environments: ci-policy
+          scope: ci-policy
       - run: |
-          pixi run -e lint -x actionlint
-          pixi run -e lint -x python scripts/validate_github_actions.py
-          pixi run -e lint -x python scripts/check_python_size.py
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+          pixi run --no-install -e ci-policy -x actionlint
+          pixi run --no-install -e ci-policy -x python scripts/validate_github_actions.py
+          pixi run --no-install -e ci-policy -x python scripts/check_python_size.py
+      - name: Use the locked Python environment for policy tests
         if: needs.changes.outputs.test_certified != 'true'
-        with:
-          python-version: "3.13"
+        run: echo "$GITHUB_WORKSPACE/.pixi/envs/ci-policy/bin" >> "$GITHUB_PATH"
       - name: Run affected CI policy and routing tests
         if: needs.changes.outputs.test_certified != 'true'
         env:
           CI_TESTS: ${{ needs.changes.outputs.ci_tests }}
         run: |
-          python -m pip install --quiet -e . pytest pytest-xdist jsonschema coverage 'markdown-it-py>=3,<5'
           mkdir -p out
           python -c 'import json, os, subprocess, sys; subprocess.run([sys.executable, "-m", "pytest", "-q", "-n", "4", "--durations=15", *json.loads(os.environ["CI_TESTS"]), "--basetemp=out/ci-policy"], check=True)'
+
   queue-smoke:
     name: Merge queue smoke (${{ matrix.runner }})
     needs: changes
@@ -500,39 +493,39 @@ jobs:
     needs: changes
     if: github.event.pull_request.draft != true && needs.changes.outputs.native == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      - uses: ./.github/actions/setup-pixi
         with:
-          python-version: "3.13"
-      - run: python -m pip install --quiet -e .
+          environments: ci-policy
+          scope: ci-policy
       - run: |
-          wgsextract --help
-          wgsextract realign --help
-          wgsextract deps check --help
+          pixi run --no-install -e ci-policy -x wgsextract --help
+          pixi run --no-install -e ci-policy -x wgsextract realign --help
+          pixi run --no-install -e ci-policy -x wgsextract deps check --help
 
   pages:
     name: Pages source checks
     needs: changes
     if: github.event.pull_request.draft != true && needs.changes.outputs.site == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      - uses: ./.github/actions/setup-pixi
         with:
-          python-version: "3.13"
-      - run: python -m pip install --quiet -e . 'markdown-it-py>=3,<5'
+          environments: ci-policy
+          scope: ci-policy
       - run: |
-          python3 scripts/validate_site_sources.py
-          python3 scripts/build_site.py
-          python3 gui/scripts/validate_site_sources.py
-          python3 gui/scripts/build_site.py
+          pixi run --no-install -e ci-policy -x python scripts/validate_site_sources.py
+          pixi run --no-install -e ci-policy -x python scripts/build_site.py
+          pixi run --no-install -e ci-policy -x python gui/scripts/validate_site_sources.py
+          pixi run --no-install -e ci-policy -x python gui/scripts/build_site.py
           test -d gui/mockups
 
   ready-gate:

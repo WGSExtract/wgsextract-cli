@@ -354,3 +354,22 @@ def test_candidate_vcf_holds_only_the_reported_alleles(tmp_path, library):
         capture_output=True,
     ).stdout.splitlines()
     assert records == [f"{YFULL_KNOWN}\tT\t1,19"]
+
+
+def test_1709_only_known_markers_still_produce_an_indexed_empty_vcf(
+    tmp_path: Path, library: Path
+) -> None:
+    row = f"chrY\t{YFULL_KNOWN}\t.\tA\tG\t60\tPASS\t.\tGT:AD\t1:0,25"
+    vcf = _vcf(tmp_path / "kit.vcf", T2T_Y, [row])
+
+    result = _private(input=Path(vcf), outdir=tmp_path / "out")
+
+    assert result.details["counts"]["known"] == 1
+    assert result.details["candidates"] == []
+    outputs = {output.role: Path(output.path) for output in result.outputs}
+    assert _table(outputs["y_private_candidates"]) == []
+    region = f"chrY:{YFULL_KNOWN}-{YFULL_KNOWN}"
+    assert not run_command(
+        ["bcftools", "view", "-H", "-r", region, str(outputs["y_private_vcf"])],
+        capture_output=True,
+    ).stdout

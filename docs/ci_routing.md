@@ -74,6 +74,20 @@ Their non-PR invocations use a unique run ID and never cancel each other.
 No live-state lookup runner is needed: drafts still allocate zero validation
 runners, and readiness always retains its own full run.
 
+Run `pixi run validate-actions` for the workflow and composite action policy.
+Workflows declare top-level `permissions` and a `timeout-minutes` on every
+job that runs directly. Checkout must set `persist-credentials: false`;
+the few checkouts that need to push are named in the policy and document
+why they retain credentials on the input line. Pin Docker actions by image
+digest and repository actions by commit SHA with a version comment.
+Use non-cancelling queues for expensive manual builds and mirrors; a second
+dispatch with the same concurrency key should not interrupt work already running.
+PR policy, docs tests, and source checks use the lightweight `ci-policy`
+environment from `pixi.lock`, not ad hoc pip installs.
+Ubuntu CI on `main` seeds the `ci-policy` cache with both `lint` and
+`ci-policy` for fast PR checks and keeps the separate `lint` cache for its
+other readers. PR jobs only restore these caches.
+
 Test dependencies take precedence over area exclusions. The router scans the
 root test suite's imports, path literals, composed pathlib paths and directory
 globs without executing tests. Inputs read only by the lightweight docs modules
@@ -850,10 +864,10 @@ Pixi and reference setup run on each allocated runner; installer validation
 and dedicated integration checks run once per OS. The tier definitions remain
 available for local diagnosis:
 
-Modules that use shared `out/fake_30x` data must import `ensure_fake_data`
-directly from `tests.smoke_utils`, even when they use it through a fixture
-from `tests/server_data.py`. The scheduler uses that import to keep all
-shared-data modules on one worker.
+Modules that use shared `out/fake_30x` data must declare
+`pytestmark = pytest.mark.shared_fake_data`, including when they use it
+through a fixture from `tests/server_data.py`. The planner and scheduler
+use that marker to keep all shared-data modules in one shard and on one worker.
 
 - **Core:** every test not explicitly listed in `INTEGRATION_MODULES` in
   `scripts/ci_test_tiers.py`. New tests automatically join this tier.
