@@ -47,7 +47,7 @@ const primaryKindSuffixes: readonly (readonly string[])[] = [
     [".txt", ".csv", ".tsv"],
 ];
 const differentiatingServerParams = new Set([
-    "detailed", "input2", "with_bins", "bins", "by", "region", "gene", "genes", "preset", "formats",
+    "detailed", "input2", "conflict", "output", "with_bins", "bins", "by", "region", "gene", "genes", "preset", "formats",
     "poz", "ybrowse", "export", "filter", "expr", "sample", "build", "table_format", "fraction", "mode", "caller", "model", "panel",
 ]);
 

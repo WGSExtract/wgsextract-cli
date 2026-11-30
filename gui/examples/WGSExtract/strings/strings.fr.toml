@@ -1341,3 +1341,19 @@
 "sidebar.groups.extract" = "Extraire & transformer"  # i18n-source-hash:6201136f
 "sidebar.groups.explore" = "Explorer"  # i18n-source-hash:b965ae66
 "sections.vcf.vcf-inputs.title" = "Entrées"  # i18n-source-hash:bbcf64a3
+
+"sections.cli.raw-merge.title" = "Fusionner des fichiers RAW Microarray"  # i18n-source-hash:02abed88
+"sections.cli.raw-merge.subtitle" = "Combinez 2 à 10 fichiers RAW microarray grand public (texte brut, .gz ou .zip) du même génome de référence en un superkit de style 23andMe et des formats fournisseur optionnels."  # i18n-source-hash:e383e584
+"controls.cli.raw_merge_files.label" = "Fichiers RAW à fusionner (2–10)"  # i18n-source-hash:ab0a2306
+"controls.cli.raw_merge_files.tooltip" = "Sélectionnez 2 à 10 fichiers de génotypes RAW du même génome de référence (23andMe, AncestryDNA, MyHeritage, FTDNA, LivingDNA, texte brut, .gz ou .zip). L'ordre définit la priorité."  # i18n-source-hash:6806bee9
+"controls.cli.raw_merge_conflict.label" = "Résolution des conflits"  # i18n-source-hash:5810e150
+"controls.cli.raw_merge_conflict.tooltip" = "Résolution lorsque plusieurs fichiers diffèrent à une position : émettre un no-call (--), conserver le premier fichier ou appliquer un vote majoritaire strict (>50 %)."  # i18n-source-hash:fbc7ce2e
+"options.cli.raw_merge_conflict.nocall.title" = "No-call (--) en cas de conflit (Recommandé)"  # i18n-source-hash:371b1132
+"options.cli.raw_merge_conflict.priority.title" = "Priorité au premier fichier"  # i18n-source-hash:bc7809fa
+"options.cli.raw_merge_conflict.majority.title" = "Vote majoritaire (>50 %, sinon --)"  # i18n-source-hash:37762612
+"controls.cli.raw_merge_formats.label" = "Exports de formats fournisseur optionnels"  # i18n-source-hash:e61a3db2
+"controls.cli.raw_merge_formats.tooltip" = "Laissez tout décoché pour générer uniquement le superkit union de style 23andMe, ou cochez des formats fournisseur à exporter en plus."  # i18n-source-hash:f5011557
+"controls.cli.raw_merge_output.label" = "Nom de sortie (optionnel)"  # i18n-source-hash:15db8890
+"controls.cli.raw_merge_output.tooltip" = "Nom ou préfixe de fichier de sortie optionnel (par défaut : <premier_nom>_merged.txt dans le dossier de sortie)."  # i18n-source-hash:b6ec7666
+"actions.cli.microarray-merge.title" = "Fusionner les fichiers RAW"  # i18n-source-hash:d02edbd6
+"actions.cli.microarray-merge.tooltip" = "Fusionner 2 à 10 fichiers RAW microarray en un superkit combiné, en réconciliant la région PAR XY diploïde et les chromosomes X/Y/MT haploïdes masculins, avec carte de résumé, rapport HTML et TSV des conflits."  # i18n-source-hash:39a222bd

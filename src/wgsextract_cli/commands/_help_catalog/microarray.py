@@ -21,4 +21,14 @@ ENTRIES: dict[str, CommandHelp] = {
         "wgsextract microarray compare --input file1.csv --input2 file2.zip",
         "wgsextract microarray compare --input ancestry.txt --input2 23andme.txt --outdir ./out",
     ),
+    "microarray merge": _h(
+        "Merges 2 to 10 consumer microarray RAW files (plain, .gz or .zip) on "
+        "the same reference build into a 23andMe-style 4-column superkit "
+        "(<first_stem>_merged.txt), reconciling XY PAR (diploid) vs male "
+        "non-PAR X / Y / MT (haploid). Writes <stem>_conflicts.tsv and (unless "
+        "--no-html) <stem>_merge.html, and with --formats also exports selected "
+        "vendor template files.",
+        "wgsextract microarray merge ancestry.txt 23andme.zip ftdna.csv",
+        "wgsextract microarray merge --conflict priority --formats 23andme_v3,ancestry_v2 file1.txt file2.txt",
+    ),
 }

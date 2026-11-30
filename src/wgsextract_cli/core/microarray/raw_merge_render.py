@@ -1,0 +1,415 @@
+"""Text, TSV, and HTML renderers for multi-file microarray RAW merge reports."""
+
+from __future__ import annotations
+
+import html
+from pathlib import Path
+
+from wgsextract_cli.core.microarray.raw_merge import RawMergeSummary
+
+_POLICY_LABELS = {
+    "nocall": "No-call (--) on conflict",
+    "priority": "First-file priority",
+    "majority": "Majority vote (>50%, else --)",
+}
+
+
+def _fmt_pct(count: int, total: int) -> str:
+    if total <= 0:
+        return "-"
+    value = 100.0 * count / total
+    if 0 < count < total:
+        if value >= 99.995:
+            return ">99.99%"
+        if value < 0.005:
+            return "<0.01%"
+    return f"{value:.2f}%"
+
+
+def _par_note(summary: RawMergeSummary) -> str | None:
+    if not any(item.par_probes > 0 for item in summary.inputs):
+        return None
+    enc = {
+        "explicit": "explicit XY/25",
+        "lumped_in_x": "lumped in X",
+        "mixed": "explicit XY/25 + X",
+        "none": "none",
+    }
+    parts = [
+        f"F{item.index}: {item.par_probes:,} [{enc.get(item.par_encoding, item.par_encoding)}]"
+        for item in summary.inputs
+        if item.par_probes > 0
+    ]
+    return (
+        "XY PAR merged separately as diploid XY and written on chr X "
+        f"({', '.join(parts)})"
+    )
+
+
+def render_raw_merge_text(summary: RawMergeSummary) -> str:
+    """Render a monospaced merge summary report for terminal output."""
+    policy_label = _POLICY_LABELS.get(summary.conflict_policy, summary.conflict_policy)
+    lines = [
+        "MICROARRAY RAW MERGE REPORT",
+        "===========================",
+        "",
+        f"Merged on:        {summary.merged_on}",
+        f"Reference build:  {summary.build}",
+        f"Conflict policy:  {policy_label}",
+    ]
+    if summary.inferred_sex:
+        lines.append(f"Inferred sex:     {summary.inferred_sex}")
+    elif summary.sex_mismatch:
+        lines.append("Inferred sex:     Mixed (files disagree — see warning)")
+    if summary.output_file:
+        lines.append(f"Superkit output:  {summary.output_file}")
+    if par := _par_note(summary):
+        lines.append(f"XY PAR handling:  {par}")
+    if summary.strand_normalized > 0:
+        lines.append(f"Strand quirks normalized: {summary.strand_normalized:,}")
+
+    lines += [
+        "",
+        "MERGE SUMMARY",
+        "-------------",
+        f"{'Merged SNPs (union):':<28} {summary.total_snps:>12,}",
+        f"{'Called SNPs:':<28} {summary.called_snps:>12,} ({_fmt_pct(summary.called_snps, summary.total_snps)})",
+        f"{'No-calls (--):':<28} {summary.nocall_snps:>12,} ({_fmt_pct(summary.nocall_snps, summary.total_snps)})",
+        f"{'Single-file calls:':<28} {summary.single_file_called:>12,}",
+        f"{'Multi-file agreed calls:':<28} {summary.multi_file_agreed:>12,}",
+        f"{'Conflicting sites:':<28} {summary.conflicts:>12,}",
+    ]
+    if summary.conflicts_resolved_called > 0:
+        lines.append(
+            f"{'Conflicts resolved to call:':<28} {summary.conflicts_resolved_called:>12,}"
+        )
+
+    lines += [
+        "",
+        f"INPUT FILES ({len(summary.inputs)})",
+        "---------------",
+        f"{'#':<4} {'File':<32} {'SNPs':>10} {'No-calls':>10} {'Unique':>10} {'Conflicts':>10}  Vendor / Revision",
+    ]
+    for item in summary.inputs:
+        lines.append(
+            f"F{item.index:<3} {item.filename:<32} {item.total_snps:>10,} "
+            f"{item.nocalls:>10,} {item.unique_calls:>10,} "
+            f"{item.conflicts_involved:>10,}  {item.vendor_version}"
+        )
+
+    lines += [
+        "",
+        "CHROMOSOME SUMMARY",
+        "------------------",
+        f"{'Chr':<6} {'Total':>10} {'Called':>10} {'Single':>10} {'Agreed':>10} {'Conflicts':>10}  {'Ploidy'}",
+    ]
+    for row in summary.chromosomes:
+        lines.append(
+            f"{row.chrom:<6} {row.total:>10,} {row.called:>10,} "
+            f"{row.single_file:>10,} {row.agreed:>10,} "
+            f"{row.conflicts:>10,}  {row.ploidy_mode}"
+        )
+
+    if summary.vendor_exports:
+        lines += [
+            "",
+            "VENDOR TEMPLATE EXPORTS",
+            "-----------------------",
+            f"{'Format':<20} {'Output':<38} {'Autosomal Called':>18}",
+        ]
+        for exp in summary.vendor_exports:
+            lines.append(
+                f"{exp.format_name:<20} {exp.filename:<38} "
+                f"{exp.autosomal_called:>8,} / {exp.autosomal_sites:<8,}"
+            )
+
+    total_conflicts = len(summary.conflict_records)
+    lines += [
+        "",
+        "CONFLICTING SNPs",
+        "----------------",
+    ]
+    if total_conflicts == 0:
+        lines.append("None (0 conflicting SNPs).")
+    elif total_conflicts < summary.inline_conflict_limit:
+        lines.append(
+            f"{'SNP ID':<18} {'Chr':<5} {'Position':<12} {'Calls':<26} {'Resolved':<10} Notes"
+        )
+        for rec in summary.conflict_records:
+            lines.append(
+                f"{rec.rsid:<18} {rec.chrom:<5} {rec.pos:<12} "
+                f"{rec.calls_text():<26} {rec.resolved_gt:<10} {rec.notes}"
+            )
+        if summary.conflicts_file:
+            lines.append("")
+            lines.append(f"Full conflicts table saved to: {summary.conflicts_file}")
+    else:
+        target = summary.conflicts_file or "conflicts TSV"
+        lines.append(
+            f"{total_conflicts:,} conflicting SNPs (>= {summary.inline_conflict_limit}); "
+            f"omitted from inline report and written to {target}."
+        )
+    return "\n".join(lines)
+
+
+def write_conflicts_tsv(path: Path, summary: RawMergeSummary) -> None:
+    """Write all conflicting SNPs to a tab-separated file."""
+    lines = ["rsid\tchrom\tposition\tcalls\tresolved\tnotes\n"]
+    for rec in summary.conflict_records:
+        lines.append(
+            f"{rec.rsid}\t{rec.chrom}\t{rec.pos}\t{rec.calls_text()}\t"
+            f"{rec.resolved_gt}\t{rec.notes}\n"
+        )
+    path.write_text("".join(lines), encoding="utf-8", newline="\n")
+
+
+def render_raw_merge_body_html(summary: RawMergeSummary) -> str:
+    """Render styled HTML sections shared by the GUI Result Card and standalone report."""
+    esc = html.escape
+    policy_label = _POLICY_LABELS.get(summary.conflict_policy, summary.conflict_policy)
+    sex_label = summary.inferred_sex or (
+        "Mixed (files disagree — see warning)" if summary.sex_mismatch else "Unknown"
+    )
+    meta_rows = [
+        ("Merged on", summary.merged_on),
+        ("Reference Build", summary.build),
+        ("Conflict Policy", policy_label),
+        ("Inferred Sex", sex_label),
+        (
+            "Merged SNPs",
+            f"{summary.total_snps:,} total ({summary.called_snps:,} called / "
+            f"{_fmt_pct(summary.called_snps, summary.total_snps)}, "
+            f"{summary.nocall_snps:,} no-calls)",
+        ),
+        (
+            "Agreement & Conflicts",
+            f"{summary.multi_file_agreed:,} multi-file agreed, "
+            f"{summary.single_file_called:,} single-file filled, "
+            f"{summary.conflicts:,} conflicts",
+        ),
+    ]
+    if summary.output_file:
+        meta_rows.insert(1, ("Superkit Output", summary.output_file))
+    if par := _par_note(summary):
+        meta_rows.append(("XY PAR Handling", par))
+    if summary.strand_normalized > 0:
+        meta_rows.append(("Strand Quirks Normalized", f"{summary.strand_normalized:,}"))
+    meta_html = "".join(
+        f"<tr><th>{esc(label)}</th><td>{esc(value)}</td></tr>"
+        for label, value in meta_rows
+    )
+
+    input_rows = "".join(
+        "<tr>"
+        f"<td><code>F{item.index}</code></td>"
+        f"<td><code>{esc(item.filename)}</code></td>"
+        f"<td>{esc(item.vendor_version)}</td>"
+        f"<td>{esc(item.inferred_sex or 'Unknown')}</td>"
+        f'<td class="num">{item.total_snps:,}</td>'
+        f'<td class="num">{item.nocalls:,}</td>'
+        f'<td class="num">{item.unique_calls:,}</td>'
+        f'<td class="num">{item.conflicts_involved:,}</td>'
+        "</tr>"
+        for item in summary.inputs
+    )
+
+    chrom_rows = [
+        (
+            '<tr class="total-row">'
+            "<td>all</td>"
+            f'<td class="num">{summary.total_snps:,}</td>'
+            f'<td class="num">{summary.called_snps:,}</td>'
+            f'<td class="num">{summary.single_file_called:,}</td>'
+            f'<td class="num">{summary.multi_file_agreed:,}</td>'
+            f'<td class="num">{summary.conflicts:,}</td>'
+            "<td>-</td>"
+            "</tr>"
+        )
+    ]
+    for row in summary.chromosomes:
+        chrom_rows.append(
+            "<tr>"
+            f"<td>{esc(row.chrom)}</td>"
+            f'<td class="num">{row.total:,}</td>'
+            f'<td class="num">{row.called:,}</td>'
+            f'<td class="num">{row.single_file:,}</td>'
+            f'<td class="num">{row.agreed:,}</td>'
+            f'<td class="num">{row.conflicts:,}</td>'
+            f"<td>{esc(row.ploidy_mode)}</td>"
+            "</tr>"
+        )
+
+    vendor_section = ""
+    if summary.vendor_exports:
+        v_rows = "".join(
+            "<tr>"
+            f"<td><code>{esc(exp.format_name)}</code></td>"
+            f"<td><code>{esc(exp.filename)}</code></td>"
+            f'<td class="num">{exp.autosomal_called:,} / {exp.autosomal_sites:,} '
+            f"({_fmt_pct(exp.autosomal_called, exp.autosomal_sites)})</td>"
+            "</tr>"
+            for exp in summary.vendor_exports
+        )
+        vendor_section = (
+            '<section class="raw-info-section">'
+            f"<h2>Vendor Template Exports ({len(summary.vendor_exports)})</h2>"
+            '<div class="table-wrap"><table class="data-table">'
+            '<thead><tr><th>Format</th><th>Output File</th><th class="num">Autosomal Called</th></tr></thead>'
+            f"<tbody>{v_rows}</tbody></table></div>"
+            "</section>"
+        )
+
+    total_conflicts = len(summary.conflict_records)
+    if total_conflicts == 0:
+        conflict_body = (
+            '<p class="muted-note">No conflicting SNPs across input files.</p>'
+        )
+    elif total_conflicts < summary.inline_conflict_limit:
+        c_rows = "".join(
+            "<tr>"
+            f"<td><code>{esc(rec.rsid)}</code></td>"
+            f"<td>{esc(rec.chrom)}</td>"
+            f'<td class="num">{rec.pos:,}</td>'
+            f"<td><code>{esc(rec.calls_text())}</code></td>"
+            f'<td class="allele-code"><code>{esc(rec.resolved_gt)}</code></td>'
+            f"<td>{esc(rec.notes)}</td>"
+            "</tr>"
+            for rec in summary.conflict_records
+        )
+        file_note = (
+            f'<p class="muted-note">Full table also written to <code>{esc(summary.conflicts_file)}</code>.</p>'
+            if summary.conflicts_file
+            else ""
+        )
+        conflict_body = (
+            file_note + '<div class="table-wrap"><table class="data-table">'
+            "<thead><tr>"
+            '<th>SNP ID</th><th>Chr</th><th class="num">Position</th>'
+            "<th>Input Calls</th><th>Resolved</th><th>Notes</th>"
+            "</tr></thead>"
+            f"<tbody>{c_rows}</tbody></table></div>"
+        )
+    else:
+        target = summary.conflicts_file or "conflicts TSV"
+        conflict_body = (
+            f'<p class="muted-note">{total_conflicts:,} conflicting SNPs '
+            f"(&ge; {summary.inline_conflict_limit}); omitted from inline report and "
+            f"written to <code>{esc(target)}</code>.</p>"
+        )
+
+    return (
+        '<section class="raw-info-section">'
+        "<h2>Microarray RAW Merge Summary</h2>"
+        f'<table class="facts raw-summary-facts">{meta_html}</table>'
+        "</section>"
+        '<section class="raw-info-section">'
+        f"<h2>Input Files ({len(summary.inputs)})</h2>"
+        '<div class="table-wrap"><table class="data-table">'
+        "<thead><tr>"
+        "<th>#</th><th>File</th><th>Vendor / Revision</th><th>Sex</th>"
+        '<th class="num">SNPs</th><th class="num">No-calls</th>'
+        '<th class="num">Unique</th><th class="num">Conflicts</th>'
+        "</tr></thead>"
+        f"<tbody>{input_rows}</tbody></table></div>"
+        "</section>"
+        '<section class="raw-info-section">'
+        f"<h2>Chromosome Summary ({len(summary.chromosomes)})</h2>"
+        '<div class="table-wrap"><table class="data-table">'
+        "<thead><tr>"
+        '<th>Chr</th><th class="num">Total</th><th class="num">Called</th>'
+        '<th class="num">Single-File</th><th class="num">Agreed</th>'
+        '<th class="num">Conflicts</th><th>Ploidy</th>'
+        "</tr></thead>"
+        f"<tbody>{''.join(chrom_rows)}</tbody></table></div>"
+        "</section>"
+        f"{vendor_section}"
+        '<section class="raw-info-section">'
+        f"<h2>Conflicting SNPs ({total_conflicts:,})</h2>"
+        f"{conflict_body}"
+        "</section>"
+    )
+
+
+def render_raw_merge_html(summary: RawMergeSummary, *, version: str) -> str:
+    """Render a standalone self-contained HTML merge report."""
+    esc = html.escape
+    body = render_raw_merge_body_html(summary)
+    title = summary.output_file or f"{len(summary.inputs)} RAW files merged"
+    return f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<meta name="color-scheme" content="light dark">
+<meta name="generator" content="wgsextract {esc(version)}">
+<title>{esc(title)} · Microarray RAW Merge · WGS Extract</title>
+<style>
+:root {{
+  --bg: #f4f5f7; --card: #ffffff; --ink: #1d2330; --muted: #5d6677;
+  --line: #dde1e8; --accent: #2457a6; --code-bg: #f6f7f9; --row-alt: #f8f9fb;
+  --total-bg: #eef3fb;
+}}
+@media (prefers-color-scheme: dark) {{
+  :root {{
+    --bg: #14171c; --card: #1d2128; --ink: #e6e9ef; --muted: #9aa3b2;
+    --line: #333a45; --accent: #7aa7f0; --code-bg: #171a20; --row-alt: #222730;
+    --total-bg: #222d40;
+  }}
+}}
+* {{ box-sizing: border-box; }}
+body {{
+  margin: 0; padding: 24px 16px; background: var(--bg); color: var(--ink);
+  font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}}
+main {{
+  max-width: 1080px; margin: 0 auto; background: var(--card);
+  border: 1px solid var(--line); border-radius: 10px; overflow: hidden;
+}}
+header {{
+  display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
+  padding: 16px 20px; border-bottom: 3px solid var(--accent);
+}}
+.brand {{ font-weight: 600; color: var(--accent); letter-spacing: .02em; }}
+h1 {{ margin: 2px 0 0; font-size: 20px; font-weight: 600; }}
+.content {{ padding: 4px 20px 20px; }}
+h2 {{ font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 20px 0 8px; }}
+.muted-note {{ margin: 0 0 8px; font-size: 12px; color: var(--muted); }}
+table {{ border-collapse: collapse; width: 100%; }}
+.facts th, .facts td {{ text-align: left; vertical-align: top; padding: 4px 0; border-bottom: 1px solid var(--line); }}
+.facts th {{ font-weight: 500; color: var(--muted); width: 20em; padding-right: 12px; }}
+.table-wrap {{ overflow-x: auto; }}
+.data-table {{ font-size: 13px; }}
+.data-table th, .data-table td {{
+  padding: 5px 8px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap;
+}}
+.data-table th {{
+  font-weight: 600; color: var(--muted); background: var(--code-bg); position: sticky; top: 0;
+}}
+.data-table tbody tr:nth-child(even) {{ background: var(--row-alt); }}
+.data-table tbody tr.total-row {{ background: var(--total-bg); font-weight: 600; }}
+.num {{ text-align: right !important; font-variant-numeric: tabular-nums; }}
+.allele-code code, td code {{
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-weight: 600; background: var(--code-bg); padding: 1px 5px; border-radius: 4px;
+}}
+footer {{ padding: 10px 20px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }}
+@media print {{
+  body {{ background: #fff; padding: 0; }}
+  main {{ border: none; }}
+}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<div><div class="brand">WGS Extract</div><h1>Microarray RAW Merge · {esc(title)}</h1></div>
+</header>
+<div class="content">
+{body}
+</div>
+<footer>Generated by WGS Extract {esc(version)}.</footer>
+</main>
+</body>
+</html>
+"""

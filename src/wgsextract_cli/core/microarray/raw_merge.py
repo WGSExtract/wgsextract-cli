@@ -1,0 +1,761 @@
+"""Multi-file merge engine for consumer microarray RAW genotype files.
+
+Merges 2 to 10 consumer RAW exports (plain text, gzip, or ZIP; 4-column TSV/CSV
+or 5-column AncestryDNA) into a single 23andMe-style 4-column superkit TSV,
+reconciling XY PAR (always diploid) vs male non-PAR X / Y / MT (haploid),
+normalizing known ``strand.tsv`` vendor reverse-strand quirks when resolving
+disagreements, and applying a configurable conflict resolution policy
+(``nocall``, ``priority``, or ``majority``).
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from wgsextract_cli.core.builds import display_build
+from wgsextract_cli.core.microarray.raw_parse import (
+    COMPLEMENT,
+    INDEL_BASES,
+    ParsedRawFile,
+    build_key,
+    is_par_raw_chrom,
+    is_x_par,
+    normalize_genotype,
+    normalize_strand_for_ref,
+    parse_raw_file,
+)
+from wgsextract_cli.core.microarray.templates import chr_to_int, sort_alleles
+from wgsextract_cli.core.utils import UsageError, WGSExtractError
+
+MIN_MERGE_FILES = 2
+MAX_MERGE_FILES = 10
+CONFLICT_POLICIES = ("nocall", "priority", "majority")
+INLINE_CONFLICT_LIMIT = 100
+
+_PRIMARY_MERGE_CHROMS = (
+    *(str(i) for i in range(1, 23)),
+    "X",
+    "XY",
+    "Y",
+    "MT",
+)
+_PRIMARY_RANK = {c: idx for idx, c in enumerate(_PRIMARY_MERGE_CHROMS)}
+_OUTPUT_CHROM_RANK = {
+    **{str(i): i for i in range(1, 23)},
+    "X": 23,
+    "Y": 24,
+    "MT": 25,
+}
+
+
+@dataclass(frozen=True)
+class MergeInputStats:
+    """Per-file summary statistics and merge contribution counts."""
+
+    index: int
+    filename: str
+    md5: str
+    vendor_version: str
+    build: str | None
+    build_source: str
+    inferred_sex: str | None
+    x_haploid: bool
+    total_snps: int
+    nocalls: int
+    skipped_lines: int
+    par_probes: int
+    par_encoding: str
+    unique_calls: int = 0
+    contributed_calls: int = 0
+    conflicts_involved: int = 0
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "index": self.index,
+            "filename": self.filename,
+            "md5": self.md5,
+            "vendor_version": self.vendor_version,
+            "build": self.build,
+            "build_source": self.build_source,
+            "inferred_sex": self.inferred_sex,
+            "total_snps": self.total_snps,
+            "nocalls": self.nocalls,
+            "skipped_lines": self.skipped_lines,
+            "par_probes": self.par_probes,
+            "par_encoding": self.par_encoding,
+            "unique_calls": self.unique_calls,
+            "contributed_calls": self.contributed_calls,
+            "conflicts_involved": self.conflicts_involved,
+        }
+
+
+@dataclass(frozen=True)
+class ChromMergeStats:
+    """Per-chromosome merge breakdown (with XY PAR tracked separately from X)."""
+
+    chrom: str
+    total: int
+    called: int
+    nocall: int
+    single_file: int
+    agreed: int
+    conflicts: int
+    ploidy_mode: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "chrom": self.chrom,
+            "total": self.total,
+            "called": self.called,
+            "nocall": self.nocall,
+            "single_file": self.single_file,
+            "agreed": self.agreed,
+            "conflicts": self.conflicts,
+            "ploidy_mode": self.ploidy_mode,
+        }
+
+
+@dataclass(frozen=True)
+class ConflictRecord:
+    """One site where two or more input files reported disagreeing genotypes."""
+
+    rsid: str
+    chrom: str
+    pos: int
+    file_calls: tuple[tuple[int, str], ...]
+    resolved_gt: str
+    notes: str
+
+    def calls_text(self) -> str:
+        return ", ".join(f"F{idx}:{gt}" for idx, gt in self.file_calls)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "rsid": self.rsid,
+            "chrom": self.chrom,
+            "pos": self.pos,
+            "file_calls": {f"F{idx}": gt for idx, gt in self.file_calls},
+            "resolved": self.resolved_gt,
+            "notes": self.notes,
+        }
+
+
+@dataclass(frozen=True)
+class VendorExportSummary:
+    """Summary for an optional vendor-template export produced from the superkit."""
+
+    format_name: str
+    filename: str
+    autosomal_sites: int
+    autosomal_called: int
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "format_name": self.format_name,
+            "filename": self.filename,
+            "autosomal_sites": self.autosomal_sites,
+            "autosomal_called": self.autosomal_called,
+        }
+
+
+@dataclass(frozen=True)
+class MergedRow:
+    """One resolved marker row to emit into the merged 23andMe-style superkit."""
+
+    rsid: str
+    chrom: str
+    pos: int
+    genotype: str
+    is_indel: bool
+
+
+@dataclass(frozen=True)
+class RawMergeSummary:
+    """Complete result of merging 2-10 consumer microarray RAW files."""
+
+    merged_on: str
+    build: str
+    conflict_policy: str
+    inferred_sex: str | None
+    sex_mismatch: bool
+    par_reconciled: bool
+    inputs: tuple[MergeInputStats, ...]
+    total_snps: int
+    called_snps: int
+    nocall_snps: int
+    single_file_called: int
+    multi_file_agreed: int
+    conflicts: int
+    conflicts_resolved_called: int
+    strand_normalized: int
+    chromosomes: tuple[ChromMergeStats, ...]
+    conflict_records: tuple[ConflictRecord, ...]
+    inline_conflict_limit: int = INLINE_CONFLICT_LIMIT
+    output_file: str | None = None
+    conflicts_file: str | None = None
+    vendor_exports: tuple[VendorExportSummary, ...] = ()
+
+    def with_output_files(
+        self,
+        *,
+        output_file: str,
+        conflicts_file: str,
+        vendor_exports: Sequence[VendorExportSummary] = (),
+    ) -> RawMergeSummary:
+        return replace(
+            self,
+            output_file=output_file,
+            conflicts_file=conflicts_file,
+            vendor_exports=tuple(vendor_exports),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        inline = len(self.conflict_records) < self.inline_conflict_limit
+        return {
+            "merged_on": self.merged_on,
+            "build": self.build,
+            "conflict_policy": self.conflict_policy,
+            "inferred_sex": self.inferred_sex,
+            "sex_mismatch": self.sex_mismatch,
+            "par_reconciled": self.par_reconciled,
+            "inputs": [item.to_dict() for item in self.inputs],
+            "total_snps": self.total_snps,
+            "called_snps": self.called_snps,
+            "nocall_snps": self.nocall_snps,
+            "single_file_called": self.single_file_called,
+            "multi_file_agreed": self.multi_file_agreed,
+            "conflicts": self.conflicts,
+            "conflicts_resolved_called": self.conflicts_resolved_called,
+            "strand_normalized": self.strand_normalized,
+            "chromosomes": [c.to_dict() for c in self.chromosomes],
+            "inline_conflict_limit": self.inline_conflict_limit,
+            "conflicts_inline": inline,
+            "output_file": self.output_file,
+            "conflicts_file": self.conflicts_file,
+            "vendor_exports": [v.to_dict() for v in self.vendor_exports],
+            "conflicting_snps": [c.to_dict() for c in self.conflict_records]
+            if inline
+            else [],
+        }
+
+
+@dataclass(slots=True)
+class _FileObs:
+    file_index: int
+    rsid: str
+    allele: str
+    quirk_allele: str | None
+    intra_conflict: bool = False
+
+
+@dataclass(slots=True)
+class _ChromAccum:
+    total: int = 0
+    called: int = 0
+    nocall: int = 0
+    single_file: int = 0
+    agreed: int = 0
+    conflicts: int = 0
+
+
+def _chrom_sort_key(chrom: str) -> tuple[int, int, str]:
+    return (_PRIMARY_RANK.get(chrom, 100), chr_to_int(chrom), chrom)
+
+
+def _output_chrom_sort_key(row: MergedRow) -> tuple[int, int, int, str]:
+    return (
+        _OUTPUT_CHROM_RANK.get(row.chrom, 100),
+        row.pos,
+        1 if row.is_indel else 0,
+        row.rsid,
+    )
+
+
+def _canonical_gt(allele: str, *, is_haploid: bool) -> str:
+    """Canonical genotype for merge comparison and 2-letter superkit output."""
+    if is_haploid:
+        if len(allele) == 1:
+            return allele + allele
+        if len(allele) == 2 and allele[0] == allele[1]:
+            return allele
+        return sort_alleles(allele)
+    return sort_alleles(allele) if len(allele) == 2 else allele
+
+
+def _pick_rsid(candidates: Sequence[str], chrom: str, pos: int) -> str:
+    """Prefer the first standard ``rs*`` ID, else first non-placeholder ID."""
+    fallback: str | None = None
+    for cid in candidates:
+        cleaned = cid.strip()
+        if not cleaned or cleaned == ".":
+            continue
+        if cleaned.lower().startswith("rs"):
+            return cleaned
+        if fallback is None:
+            fallback = cleaned
+    return fallback or f"chr{chrom}_{pos}"
+
+
+def _is_pair_strand_flip(gt1: str, gt2: str) -> bool:
+    if len(gt1) != len(gt2) or len(gt1) not in (1, 2):
+        return False
+    comp = gt1.translate(COMPLEMENT)
+    if len(comp) == 2:
+        comp = sort_alleles(comp)
+    return comp == gt2
+
+
+def _inspect_file_meta(
+    file_index: int, parsed: ParsedRawFile
+) -> tuple[MergeInputStats, list[tuple[str, str, int, str, bool, bool, str | None]]]:
+    """Classify rows for one input file and collect per-file sex/PAR metadata."""
+    build = parsed.build
+    strand_quirks = parsed.strand_quirks
+    nocalls = 0
+    par_explicit = 0
+    par_lumped_x = 0
+    x_non_par_called = 0
+    x_non_par_het = 0
+    x_non_par_hap = 0
+    x_non_par_dip = 0
+    y_total = 0
+    y_called = 0
+
+    classified: list[tuple[str, str, int, str, bool, bool, str | None]] = []
+    for rsid, raw_chrom, norm_chrom, pos, raw_gt in parsed.rows:
+        explicit_par = is_par_raw_chrom(raw_chrom)
+        if explicit_par:
+            compare_chrom = "XY"
+            par_explicit += 1
+        elif norm_chrom == "X" and is_x_par(raw_chrom, pos, build):
+            compare_chrom = "XY"
+            par_lumped_x += 1
+        else:
+            compare_chrom = norm_chrom
+
+        allele, is_nocall = normalize_genotype(raw_gt)
+        if is_nocall:
+            nocalls += 1
+        quirk_allele: str | None = None
+        is_indel = False
+        if not is_nocall:
+            is_indel = allele[0] in INDEL_BASES
+            if not is_indel and pos >= 1:
+                quirk = strand_quirks.get((rsid, norm_chrom, pos))
+                if quirk is not None:
+                    normalized = normalize_strand_for_ref(allele, quirk)
+                    if normalized != allele:
+                        quirk_allele = normalized
+            if compare_chrom == "X":
+                x_non_par_called += 1
+                if len(allele) == 1:
+                    x_non_par_hap += 1
+                else:
+                    x_non_par_dip += 1
+                    if allele[0] != allele[1]:
+                        x_non_par_het += 1
+        if compare_chrom == "Y":
+            y_total += 1
+            if not is_nocall:
+                y_called += 1
+
+        if pos > 0:
+            classified.append(
+                (rsid, compare_chrom, pos, allele, is_nocall, is_indel, quirk_allele)
+            )
+
+    x_haploid = x_non_par_called > 0 and (
+        x_non_par_hap > x_non_par_dip
+        or (x_non_par_called >= 50 and (x_non_par_het / x_non_par_called) < 0.05)
+    )
+    inferred_sex: str | None = None
+    if x_non_par_called >= 50:
+        y_call_rate = (y_called / y_total) if y_total else 0.0
+        if x_haploid and (y_total == 0 or y_call_rate >= 0.15):
+            inferred_sex = "Male (XY)"
+        elif not x_haploid and (y_total == 0 or y_call_rate < 0.25):
+            inferred_sex = "Female (XX)"
+
+    if par_explicit and par_lumped_x:
+        par_encoding = "mixed"
+    elif par_explicit:
+        par_encoding = "explicit"
+    elif par_lumped_x:
+        par_encoding = "lumped_in_x"
+    else:
+        par_encoding = "none"
+
+    stats = MergeInputStats(
+        index=file_index,
+        filename=parsed.filename,
+        md5=parsed.md5,
+        vendor_version=parsed.vendor_version,
+        build=build,
+        build_source=parsed.build_source,
+        inferred_sex=inferred_sex,
+        x_haploid=x_haploid,
+        total_snps=len(parsed.rows),
+        nocalls=nocalls,
+        skipped_lines=parsed.skipped_lines,
+        par_probes=par_explicit + par_lumped_x,
+        par_encoding=par_encoding,
+    )
+    return stats, classified
+
+
+def _resolve_site(
+    observations: list[_FileObs],
+    *,
+    is_indel: bool,
+    is_haploid: bool,
+    conflict_policy: str,
+) -> tuple[str, bool, bool, str, tuple[tuple[int, str], ...]]:
+    """Resolve one bucket of per-file observations.
+
+    Returns ``(resolved_gt, is_conflict, used_strand_quirk, note, file_calls)``.
+    """
+    raw_calls = [
+        (obs.file_index, _canonical_gt(obs.allele, is_haploid=is_haploid))
+        for obs in observations
+    ]
+    unique_raw = {gt for _, gt in raw_calls}
+    any_intra_conflict = any(obs.intra_conflict for obs in observations)
+
+    used_quirk = False
+    calls = raw_calls
+    if len(unique_raw) > 1 and not is_indel:
+        has_quirk = any(obs.quirk_allele is not None for obs in observations)
+        if has_quirk:
+            alt_calls = [
+                (
+                    obs.file_index,
+                    _canonical_gt(
+                        obs.quirk_allele or obs.allele, is_haploid=is_haploid
+                    ),
+                )
+                for obs in observations
+            ]
+            if len({gt for _, gt in alt_calls}) < len(unique_raw):
+                calls = alt_calls
+                used_quirk = True
+
+    distinct = {gt for _, gt in calls}
+    if len(distinct) == 1 and not any_intra_conflict:
+        return calls[0][1], False, used_quirk, "", tuple(calls)
+
+    # Conflict across files (or within one file at duplicate coordinates).
+    if conflict_policy == "priority":
+        resolved = calls[0][1]
+    elif conflict_policy == "majority":
+        counts = Counter(gt for _, gt in calls)
+        top_gt, top_n = counts.most_common(1)[0]
+        resolved = (
+            top_gt if (top_n * 2 > len(calls) and not any_intra_conflict) else "--"
+        )
+    else:
+        resolved = "--"
+
+    if any_intra_conflict and len(distinct) == 1:
+        note = "Conflicting duplicate probes within an input file"
+    elif not is_indel and len(distinct) == 2:
+        g1, g2 = sorted(distinct)
+        note = (
+            "Disagreement across input files (possible strand flip)"
+            if _is_pair_strand_flip(g1, g2)
+            else "Disagreement across input files"
+        )
+    else:
+        note = "Disagreement across input files"
+
+    return resolved, True, used_quirk, note, tuple(calls)
+
+
+def merge_raw_files(
+    paths: Sequence[str | Path],
+    *,
+    conflict: str = "nocall",
+    template_roots: Sequence[str] = (),
+    merged_on: str | None = None,
+) -> tuple[RawMergeSummary, list[MergedRow]]:
+    """Merge 2-10 consumer microarray RAW files and return ``(summary, rows)``."""
+    if len(paths) < MIN_MERGE_FILES:
+        raise UsageError(
+            f"microarray merge needs at least {MIN_MERGE_FILES} input files "
+            f"(got {len(paths)})."
+        )
+    if len(paths) > MAX_MERGE_FILES:
+        raise UsageError(
+            f"microarray merge supports at most {MAX_MERGE_FILES} input files "
+            f"(got {len(paths)})."
+        )
+    if conflict not in CONFLICT_POLICIES:
+        raise UsageError(
+            f"Unknown --conflict policy {conflict!r}; choose from: "
+            f"{', '.join(CONFLICT_POLICIES)}."
+        )
+
+    parsed_files = [parse_raw_file(p, template_roots=template_roots) for p in paths]
+
+    # Reject mixed genome builds before merging coordinates.
+    build_keys: dict[str, str] = {}
+    for pf in parsed_files:
+        bk = build_key(pf.build) or "hg19"
+        build_keys.setdefault(bk, display_build(pf.build) or pf.build or "GRCh37")
+    if len(build_keys) > 1:
+        listing = ", ".join(
+            f"{pf.filename} ({display_build(pf.build) or pf.build or 'Unknown'})"
+            for pf in parsed_files
+        )
+        raise WGSExtractError(
+            "Cannot merge microarray RAW files from different reference genome "
+            f"builds: {listing}. Convert or select files on the same build first."
+        )
+    merged_build = next(iter(build_keys.values()))
+
+    file_stats: list[MergeInputStats] = []
+    classified_per_file: list[
+        list[tuple[str, str, int, str, bool, bool, str | None]]
+    ] = []
+    for idx, pf in enumerate(parsed_files, 1):
+        st, rows = _inspect_file_meta(idx, pf)
+        file_stats.append(st)
+        classified_per_file.append(rows)
+
+    inferred_sexes = {st.inferred_sex for st in file_stats if st.inferred_sex}
+    sex_mismatch = len(inferred_sexes) > 1
+    inferred_sex = next(iter(inferred_sexes)) if len(inferred_sexes) == 1 else None
+    x_haploid_merge = (
+        not sex_mismatch
+        and any(st.x_haploid for st in file_stats)
+        and inferred_sex != "Female (XX)"
+    )
+
+    par_encodings = {st.par_encoding for st in file_stats}
+    par_reconciled = any(st.par_probes > 0 for st in file_stats) and (
+        len(par_encodings) > 1
+        or "lumped_in_x" in par_encodings
+        or "mixed" in par_encodings
+    )
+
+    # Collect per-site observations keyed by (compare_chrom, pos, is_indel)
+    # for called rows, plus a fallback table for positions that are no-call in
+    # every input file so no-call-only markers are preserved cleanly.
+    called_sites: dict[tuple[str, int, bool], dict[int, _FileObs]] = {}
+    nocall_sites: dict[tuple[str, int], list[str]] = {}
+
+    for idx, rows in enumerate(classified_per_file, 1):
+        for rsid, compare_chrom, pos, allele, is_nocall, is_indel, quirk_allele in rows:
+            if is_nocall:
+                nocall_sites.setdefault((compare_chrom, pos), []).append(rsid)
+                continue
+            bucket_key = (compare_chrom, pos, is_indel)
+            by_file = called_sites.setdefault(bucket_key, {})
+            existing = by_file.get(idx)
+            if existing is None:
+                by_file[idx] = _FileObs(
+                    file_index=idx,
+                    rsid=rsid,
+                    allele=allele,
+                    quirk_allele=quirk_allele,
+                )
+            else:
+                is_hap = compare_chrom in ("Y", "MT") or (
+                    compare_chrom == "X" and x_haploid_merge
+                )
+                if _canonical_gt(existing.allele, is_haploid=is_hap) != _canonical_gt(
+                    allele, is_haploid=is_hap
+                ):
+                    existing.intra_conflict = True
+
+    per_chrom: dict[str, _ChromAccum] = {}
+    unique_calls_by_file: Counter[int] = Counter()
+    contributed_by_file: Counter[int] = Counter()
+    conflicts_by_file: Counter[int] = Counter()
+
+    merged_rows: list[MergedRow] = []
+    conflict_records: list[ConflictRecord] = []
+    called_coords: set[tuple[str, int]] = set()
+
+    total_called = 0
+    total_nocall = 0
+    single_file_called = 0
+    multi_file_agreed = 0
+    total_conflicts = 0
+    conflicts_resolved_called = 0
+    strand_normalized = 0
+
+    for (compare_chrom, pos, is_indel), by_file in called_sites.items():
+        called_coords.add((compare_chrom, pos))
+        obs_list = [by_file[i] for i in sorted(by_file)]
+        out_chrom = "X" if compare_chrom == "XY" else compare_chrom
+        rsid = _pick_rsid([o.rsid for o in obs_list], out_chrom, pos)
+        is_hap = compare_chrom in ("Y", "MT") or (
+            compare_chrom == "X" and x_haploid_merge
+        )
+
+        resolved_gt, is_conflict, used_quirk, note, file_calls = _resolve_site(
+            obs_list,
+            is_indel=is_indel,
+            is_haploid=is_hap,
+            conflict_policy=conflict,
+        )
+        if used_quirk:
+            strand_normalized += 1
+
+        acc = per_chrom.setdefault(compare_chrom, _ChromAccum())
+        acc.total += 1
+        if is_conflict:
+            total_conflicts += 1
+            acc.conflicts += 1
+            for f_idx, _ in file_calls:
+                conflicts_by_file[f_idx] += 1
+            conflict_records.append(
+                ConflictRecord(
+                    rsid=rsid,
+                    chrom=compare_chrom,
+                    pos=pos,
+                    file_calls=file_calls,
+                    resolved_gt=resolved_gt,
+                    notes=note,
+                )
+            )
+            if resolved_gt != "--":
+                total_called += 1
+                acc.called += 1
+                conflicts_resolved_called += 1
+                for f_idx, f_gt in file_calls:
+                    if f_gt == resolved_gt:
+                        contributed_by_file[f_idx] += 1
+            else:
+                total_nocall += 1
+                acc.nocall += 1
+        else:
+            total_called += 1
+            acc.called += 1
+            if len(obs_list) == 1:
+                single_file_called += 1
+                acc.single_file += 1
+                unique_calls_by_file[obs_list[0].file_index] += 1
+                contributed_by_file[obs_list[0].file_index] += 1
+            else:
+                multi_file_agreed += 1
+                acc.agreed += 1
+                for obs in obs_list:
+                    contributed_by_file[obs.file_index] += 1
+
+        merged_rows.append(
+            MergedRow(
+                rsid=rsid,
+                chrom=out_chrom,
+                pos=pos,
+                genotype=resolved_gt,
+                is_indel=is_indel,
+            )
+        )
+
+    # Preserve positions that were no-calls across every file that contained them.
+    for (compare_chrom, pos), rsids in nocall_sites.items():
+        if (compare_chrom, pos) in called_coords:
+            continue
+        out_chrom = "X" if compare_chrom == "XY" else compare_chrom
+        rsid = _pick_rsid(rsids, out_chrom, pos)
+        acc = per_chrom.setdefault(compare_chrom, _ChromAccum())
+        acc.total += 1
+        acc.nocall += 1
+        total_nocall += 1
+        merged_rows.append(
+            MergedRow(
+                rsid=rsid,
+                chrom=out_chrom,
+                pos=pos,
+                genotype="--",
+                is_indel=False,
+            )
+        )
+
+    merged_rows.sort(key=_output_chrom_sort_key)
+    conflict_records.sort(key=lambda r: (_chrom_sort_key(r.chrom), r.pos, r.rsid))
+
+    chrom_rows: list[ChromMergeStats] = []
+    for chrom in sorted(per_chrom, key=_chrom_sort_key):
+        acc = per_chrom[chrom]
+        if chrom == "XY":
+            ploidy_mode = "diploid"
+        elif chrom in ("Y", "MT") or (chrom == "X" and x_haploid_merge):
+            ploidy_mode = "haploid"
+        else:
+            ploidy_mode = "diploid"
+        chrom_rows.append(
+            ChromMergeStats(
+                chrom=chrom,
+                total=acc.total,
+                called=acc.called,
+                nocall=acc.nocall,
+                single_file=acc.single_file,
+                agreed=acc.agreed,
+                conflicts=acc.conflicts,
+                ploidy_mode=ploidy_mode,
+            )
+        )
+
+    final_inputs = tuple(
+        replace(
+            st,
+            unique_calls=unique_calls_by_file[st.index],
+            contributed_calls=contributed_by_file[st.index],
+            conflicts_involved=conflicts_by_file[st.index],
+        )
+        for st in file_stats
+    )
+
+    summary = RawMergeSummary(
+        merged_on=merged_on or datetime.now().strftime("%Y-%m-%d %H:%M"),
+        build=merged_build,
+        conflict_policy=conflict,
+        inferred_sex=inferred_sex,
+        sex_mismatch=sex_mismatch,
+        par_reconciled=par_reconciled,
+        inputs=final_inputs,
+        total_snps=total_called + total_nocall,
+        called_snps=total_called,
+        nocall_snps=total_nocall,
+        single_file_called=single_file_called,
+        multi_file_agreed=multi_file_agreed,
+        conflicts=total_conflicts,
+        conflicts_resolved_called=conflicts_resolved_called,
+        strand_normalized=strand_normalized,
+        chromosomes=tuple(chrom_rows),
+        conflict_records=tuple(conflict_records),
+    )
+    return summary, merged_rows
+
+
+def write_merged_superkit(
+    path: Path,
+    summary: RawMergeSummary,
+    rows: Sequence[MergedRow],
+    *,
+    version: str,
+) -> None:
+    """Write the merged 23andMe-style 4-column TSV superkit."""
+    header_lines = [
+        f"# Merged microarray RAW superkit generated by WGS Extract {version}",
+        f"# Merged on: {summary.merged_on}",
+        f"# Reference human assembly: {summary.build}",
+        f"# Conflict policy: {summary.conflict_policy} | Inputs: {len(summary.inputs)} files",
+    ]
+    for item in summary.inputs:
+        header_lines.append(
+            f"# Input {item.index}: {item.filename} ({item.vendor_version}; MD5: {item.md5})"
+        )
+    header_lines.append("# rsid\tchromosome\tposition\tgenotype")
+
+    with path.open("w", encoding="utf-8", newline="\n") as handle:
+        handle.write("\n".join(header_lines) + "\n")
+        for row in rows:
+            handle.write(f"{row.rsid}\t{row.chrom}\t{row.pos}\t{row.genotype}\n")

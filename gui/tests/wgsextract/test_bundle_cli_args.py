@@ -353,6 +353,7 @@ class BundleSandbox:
             "unalign_se": str(data / "output" / "single.fastq.gz"),
             "merge_output": str(data / "output" / "merged.bam"),
             "merge_sample": "sample",
+            "raw_merge_output": "merged_kit.txt",
             "vep_version": "116",
             "microarray_region": "chrM",
             "report_log_lines": "40",
@@ -392,7 +393,12 @@ class BundleSandbox:
                     folder.mkdir(parents=True, exist_ok=True)
                     values.setdefault(name, str(folder))
                 elif kind == "path":
-                    values.setdefault(name, self._file(f"files/{name}.txt"))
+                    first = self._file(f"files/{name}.txt")
+                    values.setdefault(name, first)
+                    if control.get("multiple") is True:
+                        second = self._file(f"files/{name}_2.txt")
+                        values.setdefault(f"{name}.extra", second)
+                        values.setdefault(f"{name}.all", f"{first}\n{second}")
         return values
 
     def render(self, value: str) -> str:
@@ -520,7 +526,11 @@ def bundle_commands() -> Iterator[tuple[str, str, list[str]]]:
                 omit: list[tuple[str, ...]] = [
                     (pair[i],) for pair in pairs for i in (0, 1)
                 ] or [()]
-                if {"{{extract_y_scope}}", "{{extract_poz}}", "{{extract_ybrowse}}"} <= flags:
+                if {
+                    "{{extract_y_scope}}",
+                    "{{extract_poz}}",
+                    "{{extract_ybrowse}}",
+                } <= flags:
                     omit = [
                         ("{{extract_y_scope}}",),
                         ("{{extract_poz}}", "{{extract_ybrowse}}"),
@@ -555,7 +565,13 @@ class BundleCommandTests(unittest.TestCase):
                     CLI_SCRIPTS | NON_CLI_SCRIPTS,
                     f"classify {script} in CLI_SCRIPTS or NON_CLI_SCRIPTS",
                 )
-                rendered = [self.sandbox.render(argument) for argument in arguments]
+                rendered: list[str] = []
+                for argument in arguments:
+                    stripped = argument.strip()
+                    if stripped.startswith("{{") and stripped.endswith(".all}}"):
+                        rendered.extend(self.sandbox.render(argument).splitlines())
+                    else:
+                        rendered.append(self.sandbox.render(argument))
                 if script in CLI_SCRIPTS:
                     invocations.append(
                         (label, self.sandbox.run_cli_script(script, rendered))

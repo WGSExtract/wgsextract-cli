@@ -1341,3 +1341,19 @@
 "sidebar.groups.extract" = "Extrair & transformar"  # i18n-source-hash:6201136f
 "sidebar.groups.explore" = "Explorar"  # i18n-source-hash:b965ae66
 "sections.vcf.vcf-inputs.title" = "Entradas"  # i18n-source-hash:bbcf64a3
+
+"sections.cli.raw-merge.title" = "Mesclar arquivos RAW de Microarray"  # i18n-source-hash:02abed88
+"sections.cli.raw-merge.subtitle" = "Combine de 2 a 10 arquivos RAW de microarray (texto simples, .gz ou .zip) na mesma montagem de referência em um superkit no estilo 23andMe e formatos de fornecedor opcionais."  # i18n-source-hash:e383e584
+"controls.cli.raw_merge_files.label" = "Arquivos RAW para mesclar (2–10)"  # i18n-source-hash:ab0a2306
+"controls.cli.raw_merge_files.tooltip" = "Selecione de 2 a 10 arquivos RAW de genótipos na mesma montagem de referência (23andMe, AncestryDNA, MyHeritage, FTDNA, LivingDNA, texto, .gz ou .zip). A ordem define a prioridade."  # i18n-source-hash:6806bee9
+"controls.cli.raw_merge_conflict.label" = "Política de conflitos"  # i18n-source-hash:5810e150
+"controls.cli.raw_merge_conflict.tooltip" = "Como resolver posições com desacordo entre arquivos: emitir no-call (--), manter o primeiro arquivo ou usar voto majoritário estrito (>50%)."  # i18n-source-hash:fbc7ce2e
+"options.cli.raw_merge_conflict.nocall.title" = "No-call (--) em conflito (Recomendado)"  # i18n-source-hash:371b1132
+"options.cli.raw_merge_conflict.priority.title" = "Prioridade do primeiro arquivo"  # i18n-source-hash:bc7809fa
+"options.cli.raw_merge_conflict.majority.title" = "Voto majoritário (>50%, senão --)"  # i18n-source-hash:37762612
+"controls.cli.raw_merge_formats.label" = "Exportações opcionais de formato de fornecedor"  # i18n-source-hash:e61a3db2
+"controls.cli.raw_merge_formats.tooltip" = "Deixe tudo desmarcado para gerar apenas o superkit união no estilo 23andMe, ou marque formatos de fornecedor para exportar também."  # i18n-source-hash:f5011557
+"controls.cli.raw_merge_output.label" = "Nome de saída (opcional)"  # i18n-source-hash:15db8890
+"controls.cli.raw_merge_output.tooltip" = "Nome ou prefixo opcional do arquivo de saída (padrão: <primeiro_nome>_merged.txt na pasta de saída)."  # i18n-source-hash:b6ec7666
+"actions.cli.microarray-merge.title" = "Mesclar arquivos RAW"  # i18n-source-hash:d02edbd6
+"actions.cli.microarray-merge.tooltip" = "Mesclar de 2 a 10 arquivos RAW de microarray em um superkit combinado, reconciliando XY PAR diploide e X/Y/MT haploides masculinos, com cartão de resumo, relatório HTML e TSV de conflitos."  # i18n-source-hash:39a222bd

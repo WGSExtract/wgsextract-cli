@@ -227,3 +227,30 @@ and discordant SNPs.
 - **Differing builds:** Same-build files are matched by normalized coordinate so
   vendor-specific marker IDs align; files on different builds emit a
   `raw_compare_build_mismatch` warning and fall back to marker-ID matching.
+
+## Merging microarray RAW files
+
+`wgsextract microarray merge FILE1 FILE2 [FILE3 ... FILE10]` merges 2 to 10
+consumer microarray RAW exports (plain text, `.gz`, or `.zip`; 4-column TSV/CSV
+or 5-column AncestryDNA) on the same reference build into a single 23andMe-style
+4-column superkit (`<first_stem>_merged.txt` by default, or `--output NAME`).
+
+- **Build & ploidy handling:** All input files must share the same reference
+  genome build; mixed-build inputs are rejected so coordinates are never mixed.
+  Explicit XY PAR probes (`25`/`XY`) and PAR probes lumped into `X` are merged
+  together as **diploid** `XY` and written on chromosome `X` in the superkit.
+  Male non-PAR `X`, `Y`, and `MT` are evaluated as **haploid** (`A` and `AA`
+  agree) and canonicalized to 2-letter calls in the superkit so downstream
+  vendor exports work uniformly. Known `strand.tsv` vendor reverse-strand
+  quirks are normalized when they resolve a cross-file disagreement.
+- **Conflict resolution (`--conflict`):**
+  - `nocall` (default): conflicting genotypes across files are written as `--`.
+  - `priority`: the earliest input file's call wins (input order sets priority).
+  - `majority`: with 3+ called files at a site, a strict >50% majority wins;
+    ties fall back to `--`.
+- **Optional vendor exports (`--formats`):** Pass comma-separated vendor
+  template IDs (for example `--formats 23andme_v3,ancestry_v2,ftdna_v2`) to
+  also project the merged superkit into standard vendor format files.
+- **Outputs:** Writes `<stem>.txt` (superkit), `<stem>_conflicts.tsv`, optional
+  `<stem>_merge.html` (disable with `--no-html`), optional vendor exports, and
+  the GUI Result Card. Conflicting SNPs appear inline only when fewer than 100.

@@ -23,6 +23,7 @@ from ._shared import table_format_param as table_format_param
 from ._shared import threads_param as threads_param
 from ._specs.microarray import SHARED_CLI_HELP as SHARED_CLI_HELP
 from ._specs.microarray import MicroarrayCompareParams as MicroarrayCompareParams
+from ._specs.microarray import MicroarrayMergeParams as MicroarrayMergeParams
 from ._specs.microarray import MicroarrayParams as MicroarrayParams
 from ._specs.microarray import _check_formats as _check_formats
 from ._specs.microarray import _formats_type as _formats_type
@@ -55,4 +56,19 @@ def compare(
 
     return execute(
         params, run_microarray_compare, progress=progress, cancel=cancel, check=check
+    )
+
+
+def merge(
+    params: MicroarrayMergeParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Merge 2-10 consumer microarray RAW files into a superkit and optional vendor formats."""
+    from wgsextract_cli.commands.microarray_merge import run_microarray_merge
+
+    return execute(
+        params, run_microarray_merge, progress=progress, cancel=cancel, check=check
     )
