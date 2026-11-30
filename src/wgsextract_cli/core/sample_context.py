@@ -219,16 +219,14 @@ def record(
     recorded = workspace._record(
         name, file, value, method=method, confidence=confidence, statistics=statistics
     )
-    check_override(name, file, value, method)
+    check_override(name, file, value)
     return recorded
 
 
 _checked: set[tuple[str, str]] = set()
 
 
-def check_override(
-    name: str, file: PathInput | None, detected: object, method: str | None
-) -> None:
+def check_override(name: str, file: PathInput | None, detected: object) -> None:
     """Warn, into the result manifest, when the reads contradict the override
     in effect for ``file``: it changes the algorithm, so a wrong one must not
     go unnoticed. Once per fact and file per run."""
@@ -245,11 +243,10 @@ def check_override(
     _checked.add(key)
     from wgsextract_cli.core.results import warn
 
-    how = f" ({method})" if method else ""
     warn(
         f"{name}_override_differs",
-        f"Using your {name} override {override} for {Path(file).name}, but its "
-        f"reads look {detected}{how}. If the override is wrong, remove it with "
+        f"The reads disagree with a {name} override. See the warning details "
+        f"in the result. If the override is wrong, remove it with "
         f"'wgsextract sample unset --{name}'.",
         file=workspace.key(file),
         detected=str(detected),
@@ -269,8 +266,8 @@ def resolve(
         return fact.value
     workspace = workspace_for(file) if fact is not None else None
     recorded = workspace.detected(name, file) if workspace and file else None
-    value, method = (recorded.value, recorded.method) if recorded else detect()
+    value = recorded.value if recorded else detect()[0]
     if fact is None:
         return value
-    check_override(name, file, value, method)
+    check_override(name, file, value)
     return fact.value
