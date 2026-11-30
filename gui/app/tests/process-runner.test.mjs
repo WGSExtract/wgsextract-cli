@@ -179,45 +179,64 @@ for (const childExits of [false, true]) {
   const outcome = childExits ? "stays failed after the child exits" : "can be retried while the child is alive";
   test(`#1459: a stalled Windows tree kill ${outcome}`, {
     skip: process.platform !== "win32" ? "Windows taskkill" : false,
+    timeout: 15000,
   }, async (t) => {
+    const spawn = childProcess.spawn;
+    let child;
+    let helper;
+    const { promise: helperStarted, resolve: recordHelperStarted } = Promise.withResolvers();
+    const replaceTaskkill = t.mock.method(childProcess, "spawn", (program, args, options) => {
+      if (program !== "taskkill.exe") {
+        child = spawn(program, args, options);
+        return child;
+      }
+      if (helper) return spawn(program, args, options);
+      helper = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000);"], options);
+      recordHelperStarted(options.signal);
+      return helper;
+    });
+    syncBuiltinESMExports();
+    const hasExited = (handle) => handle.exitCode !== null || handle.signalCode !== null;
+    t.after(() => {
+      replaceTaskkill.mock.restore();
+      syncBuiltinESMExports();
+      // Do not probe an exited child's PID or re-enter the manager's failed stop.
+      for (const handle of [child, helper]) {
+        if (handle && !hasExited(handle)) handle.kill();
+      }
+    });
+
     const manager = createProcessManager({ maxOutputBytes: 1_048_576, maxErrorBytes: 65_536 });
     const collector = firstLineCollector();
     const run = manager.runProcess(process.execPath, ["-e", "console.log(process.pid); setInterval(() => {}, 1000);"], {
       env: process.env,
       onStdout: collector.onStdout,
     });
-    const pid = Number(await collector.line);
-    const spawn = childProcess.spawn;
-    let helperExit;
-    const replaceTaskkill = t.mock.method(childProcess, "spawn", (program, args, options) => {
-      if (program !== "taskkill.exe" || helperExit) return spawn(program, args, options);
-      const helper = spawn(process.execPath, ["-e", "setTimeout(() => {}, 7000);"], options);
-      helperExit = new Promise((resolve) => helper.once("exit", resolve));
-      return helper;
-    });
-    syncBuiltinESMExports();
-    t.after(async () => {
-      replaceTaskkill.mock.restore();
-      syncBuiltinESMExports();
-      if (processExists(pid)) await manager.terminateAllProcesses();
-    });
+    await collector.line;
 
+    t.mock.timers.enable({ apis: ["setTimeout"] });
     const timedOut = /waiting for process .* to terminate/;
     const stopped = assert.rejects(manager.terminateAllProcesses(), timedOut);
+    const helperSignal = await helperStarted;
+    const helperExit = new Promise((resolve) => helper.once("exit", resolve));
     if (childExits) {
-      process.kill(pid);
+      child.kill();
       await run;
     }
+    // The backend must report failure within the desktop's five-second shutdown budget.
+    t.mock.timers.tick(5000);
+    assert.ok(helperSignal.aborted, "the stalled helper was aborted within the desktop shutdown budget");
     await stopped;
     assert.equal(await helperExit, null, "the stalled helper was killed, not allowed to exit normally");
+    t.mock.timers.reset();
 
     if (childExits) {
       await assert.rejects(manager.terminateAllProcesses(), timedOut);
     } else {
-      assert.ok(processExists(pid), "the timed-out stop did not kill the original process");
+      assert.ok(!hasExited(child), "the timed-out stop did not kill the original process");
       await manager.terminateAllProcesses();
       assert.notEqual((await run).exitCode, 0);
-      assert.ok(!processExists(pid), "retry stopped the original process");
+      assert.ok(hasExited(child), "retry stopped the original process");
     }
   });
 }
