@@ -508,7 +508,7 @@ def test_cli_non_executable_haplogrep_exits_3(tmp_path):
 
 
 def test_aadr_outputs_are_matched_literally(tmp_path):
-    from wgsextract_cli.commands._microarray_combined import record_aadr
+    from wgsextract_cli.commands._microarray.combined import record_aadr
 
     for name in ("sample[1]_AADR_1240k.geno", "sample1_AADR_1240k.geno"):
         (tmp_path / name).write_text("9\n")

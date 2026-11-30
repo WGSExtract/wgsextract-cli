@@ -18,7 +18,7 @@ on:
       - src/wgsextract_cli/assets/microarray/chm13/**
       - src/wgsextract_cli/commands/benchmark/chip.py
       - src/wgsextract_cli/commands/microarray.py
-      - src/wgsextract_cli/commands/_microarray_*.py
+      - src/wgsextract_cli/commands/_microarray/**
       - src/wgsextract_cli/core/annotation_resources.py
       - src/wgsextract_cli/core/benchmark_models.py
       - src/wgsextract_cli/core/bigwig_resources.py

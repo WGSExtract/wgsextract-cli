@@ -15,7 +15,7 @@ from wgsextract_cli.core.results import current_result, human_output, warn
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.variant_files import calculate_bam_md5, verify_paths_exist
 
-from ._lineage_ydna import _yleaf_build
+from .ydna import _yleaf_build
 
 # A male sample at even 5x calls most markers.
 NO_Y_FRACTION = 0.1
