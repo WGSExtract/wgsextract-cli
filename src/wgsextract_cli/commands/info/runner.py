@@ -276,17 +276,7 @@ def _detailed_metrics(
 
     si = io.StringIO()
     cw = csv.writer(si)
-    cw.writerow(
-        [
-            "Seq Name",
-            "Model Len",
-            "Model N Len",
-            "# Segs Map",
-            "Map Gbases",
-            "Map ARD",
-            "Breadth Coverage",
-        ]
-    )
+    cw.writerow(CHROMOSOME_CSV_COLUMNS)
     for row in chrom_table:
         cw.writerow(
             [row[1], row[2], row[3], row[4], f"{row[5]:.2f}", f"{row[6]:.0f}", row[7]]
@@ -367,6 +357,18 @@ def _mapped_reads(
     }
 
 
+# The detailed chromosome table's CSV columns (`info --detailed --csv`).
+CHROMOSOME_CSV_COLUMNS = [
+    "Seq Name",
+    "Model Len",
+    "Model N Len",
+    "# Segs Map",
+    "Map Gbases",
+    "Map ARD",
+    "Breadth Coverage",
+]
+
+
 def _unaligned_info(
     data: dict[str, Any],
     input_file: str,
@@ -376,12 +378,13 @@ def _unaligned_info(
     ref_model: tuple[str, str],
     *,
     detailed: bool,
+    as_csv: bool,
     ignored_tables: bool,
 ) -> None:
     """Report an unaligned BAM (uBAM): its reads, sequencer and file state.
     With no alignments there is no chromosome table, depth, sex or coverage;
-    detailed info adds the read count, from the whole file. ``data`` is the
-    cache, updated in place."""
+    detailed info adds the read count, from the whole file, and its CSV is
+    the table's header with no rows. ``data`` is the cache, updated in place."""
     if not data.get("avg_read_len") or not data["file_stats"].get("unaligned"):
         data.clear()
         data.update(
@@ -395,7 +398,7 @@ def _unaligned_info(
     if ignored_tables:
         logging.warning(
             f"{Path(input_file).name} is an unaligned BAM (uBAM), which has no "
-            "chromosome table to write; showing its summary instead."
+            "chromosome table to write."
         )
     if detailed and data.get("unaligned_reads") is None:
         cram_opt = (
@@ -407,8 +410,13 @@ def _unaligned_info(
             ["samtools", "view", "-c", *cram_opt, input_file], capture_output=True
         )
         data["unaligned_reads"] = int(str(count.stdout).strip() or 0)
+    if detailed and as_csv:
+        # The same columns as an aligned file's, and no reference sequences.
+        stream = io.StringIO()
+        csv.writer(stream).writerow(CHROMOSOME_CSV_COLUMNS)
+        data["chrom_table_csv"] = stream.getvalue()
     if detailed:
-        _print_detailed(data, False, (input_file, header))
+        _print_detailed(data, as_csv, (input_file, header))
     else:
         _print_fast(data, (input_file, header))
 
@@ -685,8 +693,10 @@ def run_info(params: InfoLikeParams, *, as_csv: bool = False) -> None:
         data["sequencer"] = determine_sequencer(data.get("first_qname"), header)
     # Single-end caches written before insert size fell back to read length
     # stored 0 bp (SD=0 bp); refresh them from the cached read-length stats.
+    # Neither applies to a uBAM: its reads have no insert size or alignment.
     if (
-        data.get("avg_read_len")
+        not unaligned
+        and data.get("avg_read_len")
         and data.get("is_paired") is False
         and not data.get("avg_insert_size")
     ):
@@ -695,7 +705,7 @@ def run_info(params: InfoLikeParams, *, as_csv: bool = False) -> None:
         if cache:
             _save_cache(json_cache, data)
 
-    if data.get("avg_read_len") and "alignment_health" not in data:
+    if not unaligned and data.get("avg_read_len") and "alignment_health" not in data:
         # A cache from before these checks existed.
         cram_ref = (
             resolved_ref if resolved_ref and Path(resolved_ref).is_file() else None
@@ -710,6 +720,7 @@ def run_info(params: InfoLikeParams, *, as_csv: bool = False) -> None:
         data["file_stats"]["unaligned"] = unaligned
 
     if unaligned:
+        cached = json.dumps(data, sort_keys=True, default=str)
         _unaligned_info(
             data,
             input_file,
@@ -718,10 +729,12 @@ def run_info(params: InfoLikeParams, *, as_csv: bool = False) -> None:
             resolved_ref,
             ref_model,
             detailed=detailed,
-            ignored_tables=as_csv or bool(table_format),
+            as_csv=as_csv,
+            ignored_tables=bool(table_format),
         )
         data["input_signature"] = signature
-        if cache:
+        # Rewritten only when something changed, so a rerun reuses it (#440).
+        if cache and json.dumps(data, sort_keys=True, default=str) != cached:
             _save_cache(json_cache, data)
         logging.debug(f"Total info time: {time.time() - start_time:.3f}s")
         return
