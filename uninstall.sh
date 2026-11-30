@@ -138,11 +138,11 @@ remove_launcher_file() {
 
 remove_dir() {
     remove_dir_target="$1"
+    validate_removal_path "$remove_dir_target"
     if [ ! -e "$remove_dir_target" ]; then
         log "Not found: $remove_dir_target"
         return
     fi
-    validate_removal_path "$remove_dir_target"
     if [ ! -d "$remove_dir_target" ]; then
         fail "Expected a directory but found something else: $remove_dir_target"
     fi
@@ -251,17 +251,39 @@ physical_path() {
     printf '%s\n' "$physical_input"
 }
 
+lexical_absolute_path() {
+    lexical_rest="${1#/}"
+    lexical_result=""
+    while [ -n "$lexical_rest" ]; do
+        lexical_component="${lexical_rest%%/*}"
+        case "$lexical_component" in
+            ""|.) ;;
+            ..) lexical_result="${lexical_result%/*}" ;;
+            *) lexical_result="$lexical_result/$lexical_component" ;;
+        esac
+        [ "$lexical_rest" != "$lexical_component" ] || break
+        lexical_rest="${lexical_rest#*/}"
+    done
+    printf '%s\n' "${lexical_result:-/}"
+}
+
+refuse_unsafe_removal_path() {
+    case "$1" in
+        ""|"."|".."|"/"|"$PHYSICAL_HOME"|"$PHYSICAL_HOME/.pixi"|"/Applications"|"/Library"|"/System"|"/Users"|"/bin"|"/boot"|"/dev"|"/etc"|"/home"|"/lib"|"/lib64"|"/mnt"|"/opt"|"/opt/homebrew"|"/private"|"/private/tmp"|"/private/var"|"/private/var/tmp"|"/proc"|"/root"|"/run"|"/sbin"|"/srv"|"/sys"|"/tmp"|"/usr"|"/usr/bin"|"/usr/local"|"/var"|"/var/tmp")
+            fail "Refusing to remove unsafe path: $2"
+            ;;
+    esac
+}
+
 validate_removal_path() {
     validation_target="$(trim_trailing_slashes "$1")"
+    # Reject protected names even if they are missing or symlinked on this host.
+    refuse_unsafe_removal_path "$(lexical_absolute_path "$validation_target")" "$1"
     if has_symlink_component "$validation_target"; then
         fail "Refusing to remove path through a symlink: $1"
     fi
     validation_physical_target="$(physical_path "$validation_target")"
-    case "$validation_physical_target" in
-        ""|"."|".."|"/"|"$PHYSICAL_HOME"|"$PHYSICAL_HOME/.pixi"|"/Applications"|"/Library"|"/System"|"/Users"|"/bin"|"/boot"|"/dev"|"/etc"|"/home"|"/lib"|"/lib64"|"/mnt"|"/opt"|"/opt/homebrew"|"/private"|"/private/tmp"|"/private/var"|"/private/var/tmp"|"/proc"|"/root"|"/run"|"/sbin"|"/srv"|"/sys"|"/tmp"|"/usr"|"/usr/bin"|"/usr/local"|"/var"|"/var/tmp")
-            fail "Refusing to remove unsafe path: $1"
-            ;;
-    esac
+    refuse_unsafe_removal_path "$validation_physical_target" "$1"
     workspace_path="$(physical_path "$HOME/wgs-extract")"
     if is_within_or_same "$workspace_path" "$validation_physical_target" ||
         is_within_or_same "$validation_physical_target" "$workspace_path"; then

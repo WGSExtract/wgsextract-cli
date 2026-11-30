@@ -73,7 +73,6 @@ function Assert-PlainPath([string]$Target) {
 }
 
 function Assert-RemovalPath([string]$Target) {
-    Assert-PlainPath $Target
     $trim = $Target.TrimEnd('\', '/')
     $blocked = @([IO.Path]::GetPathRoot($Target), $Root, $env:USERPROFILE,
         $env:LOCALAPPDATA, $env:APPDATA, $env:SystemRoot, $env:ProgramFiles,
@@ -94,6 +93,7 @@ function Assert-RemovalPath([string]$Target) {
             throw "Refusing to remove a path inside the users workspace: $Target"
         }
     }
+    Assert-PlainPath $Target
 }
 
 function Remove-PlainTree([string]$Target, [switch]$PixiCache) {

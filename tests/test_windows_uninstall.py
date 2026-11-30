@@ -336,7 +336,10 @@ def test_1717_windows_uninstall_uses_recorded_custom_pixi_paths(
     assert (envs / "other-456/envs/default/conda-meta/pixi").is_file()
 
 
-def test_1717_windows_uninstall_refuses_a_replaced_cache_link(tmp_path: Path) -> None:
+@pytest.mark.parametrize("protected", [False, True])
+def test_1717_windows_uninstall_refuses_a_replaced_cache_link(
+    tmp_path: Path, protected: bool
+) -> None:
     helper = ROOT / "scripts/windows_install_layout.ps1"
     root = tmp_path / "source"
     root.mkdir()
@@ -365,11 +368,17 @@ def test_1717_windows_uninstall_refuses_a_replaced_cache_link(tmp_path: Path) ->
         pytest.skip("directory links unavailable")
 
     result = powershell(
-        helper, "-Action", "RemoveProject", "-Root", str(root), home=home
+        helper,
+        "-Action",
+        "RemoveProject",
+        "-Root",
+        str(root),
+        home=home,
+        env={"LOCALAPPDATA": str(cache)} if protected else None,
     )
 
     assert result.returncode != 0
-    assert "reparse point" in result.stderr
+    assert ("protected path" if protected else "reparse point") in result.stderr
     assert sample.read_bytes() == b"keep"
 
 

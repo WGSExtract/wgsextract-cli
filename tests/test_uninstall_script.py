@@ -753,7 +753,7 @@ def test_uninstall_refuses_external_launcher_that_is_not_generated(
     assert install_dir.exists()
 
 
-@pytest.mark.parametrize("cache_dir", ["/", "/usr/../usr", "/home", "/mnt"])
+@pytest.mark.parametrize("cache_dir", ["/", "/usr/../usr", "/home", "/mnt", "/mnt/."])
 def test_uninstall_refuses_unsafe_external_directory(
     tmp_path: Path, cache_dir: str
 ) -> None:
