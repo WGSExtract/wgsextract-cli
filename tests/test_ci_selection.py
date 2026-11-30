@@ -81,7 +81,11 @@ def test_989_transport_changes_select_committed_contract_freshness(path: str) ->
         ),
         (
             "tests/server_data.py",
-            {"tests/test_server_jobs.py", "tests/test_server_mcp_http.py"},
+            {
+                "tests/test_server_jobs.py",
+                "tests/test_server_jobs_output_locks.py",
+                "tests/test_server_mcp_http.py",
+            },
             "tests/test_server_queries.py",
         ),
         (

@@ -25,6 +25,7 @@ def test_worker(request):
 """
     module_paths = (
         "tests/test_server_jobs.py",
+        "tests/test_server_jobs_output_locks.py",
         "tests/test_server_lifecycle.py",
         "tests/test_server_mcp.py",
         "tests/test_server_mcp_http.py",
