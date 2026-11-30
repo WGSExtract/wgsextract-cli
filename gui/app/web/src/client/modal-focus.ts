@@ -21,7 +21,7 @@ export function createModalFocusBinder(selector: string, primarySelector: string
         if (!dialog.contains(globalThis.document?.activeElement ?? null)) {
             const captured = captureFocus(app);
             if (!opener && captured) {
-                opener = restoreEdit ? captured : { selector: captured.selector };
+                opener = !restoreEdit && "selector" in captured ? { selector: captured.selector } : captured;
             }
             const primary = dialog.querySelector<HTMLElement>(primarySelector) ?? dialog;
             primary.focus({ preventScroll: true });
