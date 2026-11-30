@@ -9,7 +9,7 @@ import subprocess
 import threading
 from collections import defaultdict
 from collections.abc import Callable
-from concurrent.futures import Future, wait
+from concurrent.futures import Future
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from http.client import HTTPException
@@ -36,6 +36,7 @@ from wgsextract_cli.core.download_progress import CancelEvent, format_bytes
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
 from wgsextract_cli.core.network_policy import NetworkRestricted
 from wgsextract_cli.core.ref_library import download_file
+from wgsextract_cli.core.stop import interruptible_result
 from wgsextract_cli.core.utils import (
     WGSExtractError,
     popen,
@@ -743,13 +744,6 @@ def build(
             lambda step, part: submit(attempt, step.name, run.build_revel, step, part),
         )
 
-    def finish(future: Future[Any]) -> None:
-        # An unbounded Future.result() cannot deliver pending Python signals
-        # while its lock is waiting on Windows.
-        while not future.done():
-            wait((future,), timeout=0.1)
-        future.result()
-
     try:
         for step in by_source.pop("", []):
             attempt(step.name, run.run, step)
@@ -765,18 +759,22 @@ def build(
             if steps
         ]
         for future in prepared:
-            finish(future)
+            interruptible_result(future)
         # Every build is submitted once the preparations are done.
         for future in list(futures):
-            finish(future)
+            interruptible_result(future)
         succeeded = not failed
     except BaseException:
         run.cancel.set()
         raise
     finally:
-        preparing.shutdown(cancel_futures=True)
-        pool.shutdown(cancel_futures=True)
-        _tidy_staging(run.staging, keep_downloads=not succeeded)
+        try:
+            preparing.shutdown(cancel_futures=True)
+        finally:
+            try:
+                pool.shutdown(cancel_futures=True)
+            finally:
+                _tidy_staging(run.staging, keep_downloads=not succeeded)
     if failed:
         raise WGSExtractError(
             "ref acmg-data didn't finish: "

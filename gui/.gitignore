@@ -34,6 +34,7 @@ tests/conformance/*/settings/
 /app/shared/generated/server-transport.ts
 /app/shared/generated/command-certifications.ts
 app/dist/
+app/web/styles.css
 app/web/vendor/igv/igv.min.js
 app/.cache/
 app/node_modules/

@@ -226,6 +226,10 @@ def test_1531_generated_reference_inputs_trigger_pages_deployment(path: str) -> 
     assert "pages.yml" in triggered_workflows([path])
 
 
+def test_1778_mockup_git_helper_edits_trigger_pages_deployment() -> None:
+    assert "pages.yml" in triggered_workflows(["scripts/maintainer_git.py"])
+
+
 def test_1781_shared_site_validator_changes_trigger_pages() -> None:
     assert "pages.yml" in triggered_workflows(["scripts/site_source_validation.py"])
 

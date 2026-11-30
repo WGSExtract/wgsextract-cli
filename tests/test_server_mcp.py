@@ -3,6 +3,7 @@
 import io
 import json
 import shutil
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -122,7 +123,22 @@ def test_1735_stdio_keeps_session_storage_for_pending_reads(
     assert json.loads(stdout.getvalue())["result"]["structuredContent"] == {"jobs": []}
 
 
-def test_1735_stdio_exits_cleanly_with_an_unread_reply(work: Path) -> None:
+@pytest.mark.parametrize(
+    "interrupt",
+    [
+        False,
+        pytest.param(
+            True,
+            marks=pytest.mark.skipif(
+                sys.platform == "win32", reason="POSIX signal delivery"
+            ),
+        ),
+    ],
+    ids=["eof", "sigint"],
+)
+def test_1735_stdio_exits_cleanly_with_an_unread_reply(
+    work: Path, interrupt: bool
+) -> None:
     manifest = work / "big.manifest.json"
     manifest.write_text(
         json.dumps({"schema": SCHEMA_ID, "metrics": {"x": "a" * 2_000_000}})
@@ -154,7 +170,10 @@ main()
             proc.stdin.write((json.dumps(request) + "\n").encode())
             proc.stdin.flush()
             assert threads.submit(proc.stdout.read, 1).result(timeout=10) == b"{"
-            proc.stdin.close()
+            if interrupt:
+                proc.send_signal(signal.SIGINT)
+            else:
+                proc.stdin.close()
             assert proc.wait(timeout=5) == 0
             assert proc.stderr is not None
             assert b"shutdown timed out" in proc.stderr.read()

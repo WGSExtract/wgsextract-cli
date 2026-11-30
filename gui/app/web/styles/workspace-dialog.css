@@ -1,0 +1,10 @@
+.workspace-location-confirm {
+  display: grid;
+  gap: 8px;
+}
+
+/* Its buttons sit side by side at their own widths, not in the input row's grid. */
+.workspace-location-confirm .input-button-row {
+  display: flex;
+  flex-wrap: wrap;
+}

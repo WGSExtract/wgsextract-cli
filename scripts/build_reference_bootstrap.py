@@ -16,13 +16,18 @@ written beside it; pin the printed checksum as ``BOOTSTRAP_SHA256``.
 
 import argparse
 import gzip
-import hashlib
 import io
 import re
 import sys
 import tarfile
 from collections.abc import Sequence
 from pathlib import Path, PurePosixPath
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING or __package__:
+    from scripts.maintainer_files import sha256_file as sha256
+else:
+    from maintainer_files import sha256_file as sha256
 
 SOURCE_SHA256 = "03d7f58ba813c12e1efed048466f62959dc51f996d95aace76105c49fefca8e9"
 VERSION = "0.4.0"
@@ -76,14 +81,6 @@ def dropped(name: str) -> bool:
         or path.name == ".DS_Store"
         or "__MACOSX" in path.parts
     )
-
-
-def sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1 << 20), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def _collect_template_files(templates_dir: Path | None) -> list[tuple[str, Path]]:

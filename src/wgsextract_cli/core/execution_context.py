@@ -55,6 +55,7 @@ class ExecutionContext:
     allow_large_download: bool = False
     result_card: bool | None = None  # None: config.toml's result_card
     compression_threads: int | str | None = None  # None inherits config
+    server_job: bool = False
 
 
 _EMPTY = ExecutionContext()  # frozen, so a safe shared default

@@ -1,0 +1,337 @@
+.section-header {
+  margin-bottom: var(--space-3);
+}
+
+/* Advanced mode: the title row with its expand / collapse button on the right. */
+.section-header.collapsible {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.section-heading {
+  min-width: 0;
+}
+
+.card.collapsed .section-header {
+  margin-bottom: 0;
+}
+
+.section-toggle {
+  min-height: 26px;
+  inline-size: 30px;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+}
+
+.section-toggle:hover,
+.section-toggle:focus-visible {
+  background: color-mix(in srgb, var(--text) 14%, transparent);
+  color: var(--text);
+}
+
+.section-header h3 {
+  margin: 0;
+  font-size: 0.96rem;
+  font-weight: 650;
+}
+
+.section-header p {
+  margin: var(--space-1) 0 0;
+  line-height: 1.4;
+}
+
+.controls {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.control {
+  min-width: 0;
+}
+
+.form-row,
+.toggle-row {
+  display: grid;
+  grid-template-columns: var(--label-column) minmax(220px, 1fr);
+  align-items: first baseline;
+  gap: var(--space-4);
+  width: 100%;
+}
+
+.form-row.stacked {
+  grid-template-columns: 1fr;
+  gap: 6px;
+}
+
+.language-picker span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 650;
+  line-height: 1.25;
+}
+
+/* Labels flow as text, so a label that wraps keeps its info button right after its last word. */
+.row-label,
+.control-label,
+.checkbox-group legend {
+  display: block;
+  padding: 0;
+  font-weight: 650;
+  line-height: 1.25;
+}
+
+:is(.row-label, .control-label, .checkbox-group legend, .option-group h4, .option-category h4, .option-row-title) > .tooltip {
+  margin-inline-start: 6px;
+  vertical-align: text-bottom;
+}
+
+input[type="text"],
+select {
+  width: 100%;
+  min-height: var(--control-height);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--text);
+  padding: 4px 8px;
+}
+
+.path-input {
+  direction: ltr;
+  text-align: left;
+}
+
+input[type="checkbox"] {
+  inline-size: 16px;
+  block-size: 16px;
+  margin: 0;
+}
+
+.input-button-row {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.input-button-row-multi {
+  grid-template-columns: minmax(180px, 1fr) auto auto;
+}
+
+.path-control-stack {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.multi-path-list {
+  list-style: none;
+  margin: 0;
+  padding: 6px 8px;
+  display: grid;
+  gap: 4px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 0.84rem;
+}
+
+.multi-path-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.multi-path-index {
+  opacity: 0.65;
+  flex: 0 0 auto;
+}
+
+.multi-path-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1 1 auto;
+}
+
+.multi-path-badge {
+  font-size: 0.72rem;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(88, 166, 255, 0.16);
+  color: #8cc4ff;
+  flex: 0 0 auto;
+}
+
+.multi-path-remove {
+  border: none;
+  background: transparent;
+  color: inherit;
+  opacity: 0.65;
+  cursor: pointer;
+  padding: 0 4px;
+  font-size: 0.95rem;
+  line-height: 1;
+  flex: 0 0 auto;
+}
+
+.multi-path-remove:hover {
+  opacity: 1;
+}
+
+[data-workspace-location-current] {
+  font-size: 0.86rem;
+  overflow-wrap: anywhere;
+}
+
+.workspace-location-row {
+  grid-template-columns: minmax(180px, 1fr) auto auto auto;
+}
+
+.secondary-button {
+  white-space: nowrap;
+}
+
+.checkbox-group {
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+
+.option-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 8px;
+}
+
+.option-group {
+  margin-top: 12px;
+}
+
+.checkbox-group > .option-group:first-child {
+  margin-top: 0;
+}
+
+.option-group h4 + .option-grid {
+  margin-top: 8px;
+}
+
+.option-group h4 {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+
+.option-category {
+  margin-top: 12px;
+}
+
+.option-category h4 {
+  margin: 0 0 4px;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+
+.option-row {
+  display: grid;
+  /* Same label column as the form rows, so checkboxes line up with the fields above them. */
+  grid-template-columns: var(--label-column) minmax(0, 1fr);
+  gap: var(--space-2) var(--space-4);
+  align-items: start;
+  padding: 4px 0;
+}
+
+.option-row.untitled {
+  grid-template-columns: 1fr;
+}
+
+.option-row-title {
+  font-weight: 600;
+  padding-top: 1px;
+}
+
+.option-row-options {
+  display: grid;
+  gap: 4px;
+}
+
+/* Fixed-width columns, so the versions of every row line up. */
+.option-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, 5.5rem);
+  gap: 4px 8px;
+}
+
+/* Inline layout: a group's options side by side, and consecutive inline groups on one row. */
+.control-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-2) var(--space-5);
+}
+
+.option-inline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px var(--space-4);
+}
+
+.option-inline label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.option-columns.wide {
+  grid-template-columns: repeat(auto-fill, 14rem);
+}
+
+.option-columns label,
+.option-grid label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* An option waiting on something (a download) reads as unavailable; its label carries the tooltip. */
+.checkbox-group label.disabled {
+  color: var(--muted);
+  cursor: help;
+}
+
+.option-grid label > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.info-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.info-grid div,
+.empty,
+.loading-box {
+  border-radius: 8px;
+  background: var(--panel-subtle);
+  padding: 12px;
+}

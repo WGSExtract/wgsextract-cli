@@ -5,7 +5,6 @@ from __future__ import annotations
 import ast
 import re
 import statistics
-import subprocess
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -15,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from scripts.ci_test_usefulness_inputs import PREMERGE_PER_LANE, Evidence, Report
+from scripts.maintainer_git import git_text
 
 MIN_PREMERGE_PASSES = 15
 MIN_PREMERGE_RUNS = 5
@@ -96,7 +96,7 @@ def summarize(reports: list[Report]) -> dict[str, TestStats]:
 
 
 def git(root: Path, *args: str) -> str:
-    return subprocess.check_output(["git", "-C", str(root), *args], text=True)
+    return git_text("-C", str(root), *args)
 
 
 def source_changes(root: Path, sources: set[str]) -> dict[str, Change]:

@@ -21,6 +21,7 @@ from concurrent.futures import Future
 from typing import TYPE_CHECKING, Any, cast
 
 from wgsextract_cli import __version__
+from wgsextract_cli.core import stop
 from wgsextract_cli.core.execution_context import context_thread
 from wgsextract_cli.core.utils import MissingDependencyError
 
@@ -304,7 +305,15 @@ def serve(tools: McpTools, token: str, sock: socket.socket) -> None:
         calls.wait()
 
     # Uvicorn is an optional dependency and is absent from the lint environment.
-    class Server(uvicorn.Server):  # type: ignore[misc, unused-ignore]
+    class SignalAwareServer(uvicorn.Server):  # type: ignore[misc, unused-ignore]
+        async def startup(self, sockets: list[socket.socket] | None = None) -> None:
+            # Uvicorn now owns signal handling. Honor requests recorded
+            # before that handoff, e.g. while constructing the MCP app.
+            if stop.requested():
+                self.should_exit = True
+                return
+            await super().startup(sockets)
+
         async def shutdown(self, sockets: list[socket.socket] | None = None) -> None:
             deadline = tools.manager.begin_shutdown(wait_for_transport)
             self.config.timeout_graceful_shutdown = min(
@@ -326,6 +335,6 @@ def serve(tools: McpTools, token: str, sock: socket.socket) -> None:
         timeout_graceful_shutdown=transport_grace,
     )
     try:
-        Server(config).run(sockets=[sock])
+        SignalAwareServer(config).run(sockets=[sock])
     finally:
         transport_closed.set()

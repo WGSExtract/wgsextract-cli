@@ -1,0 +1,107 @@
+import { optionDisabledReason } from "../../../../shared/rendering.js";
+import type { CommandContext, ControlOption, ControlSpec } from "../../../../shared/types.js";
+import { visibleOptions } from "../../../../shared/ui-mode.js";
+import { escapeAttribute, escapeHTML } from "../dom.js";
+import { commandContext, displayOption, renderIconTitle, renderTooltip } from "../model.js";
+import { state } from "../state.js";
+
+export function renderCheckboxGroup(control: ControlSpec, context: CommandContext = commandContext()) {
+    const selected = state.checkedOptions[control.id] ?? new Set((control.options ?? []).filter((option) => option.selected).map((option) => option.id));
+    const options = visibleOptions(control.options, state.uiMode);
+    // A lone checkbox named like its group needs no heading: its own name says it, with the tooltip beside it.
+    const onlyOption = control.options?.length === 1 ? control.options[0] : undefined;
+    const optionNamesGroup = onlyOption != null && sameLabel(displayOption(onlyOption), control.label);
+    const optionSuffix = optionNamesGroup ? renderTooltip(control.tooltip) : "";
+    const checkbox = (option: ControlOption) => {
+        // A disabled option shows unchecked and says on hover what makes it available.
+        const disabled = optionDisabledReason(option, context, state.labels.actionUnavailableTitle);
+        return `
+              <label${disabled ? ` class="disabled" data-tooltip="${escapeAttribute(disabled)}" tabindex="0"` : ""}>
+                <input type="checkbox" data-check-group="${escapeAttribute(control.id)}" value="${escapeAttribute(option.id)}" ${selected.has(option.id) && !disabled ? "checked" : ""}${disabled ? " disabled" : ""}>
+                <span>${option.iconName || option.textIcon ? renderIconTitle(displayOption(option), option.iconName, option.textIcon) : escapeHTML(displayOption(option))}${optionSuffix}</span>
+              </label>`;
+    };
+    const body = control.layout === "rows"
+        ? renderOptionRows(options, checkbox)
+        : control.layout === "inline"
+        ? `<div class="option-inline">${options.map(checkbox).join("")}</div>`
+        : groupedOptions(options)
+            .map((group) => `
+        <div class="option-group">
+          ${group.title ? `<h4>${escapeHTML(group.title)}${renderTooltip(optionTooltip(group.options, "groupTooltip"))}</h4>` : ""}
+          <div class="option-grid">${group.options.map(checkbox).join("")}</div>
+        </div>`)
+            .join("");
+    return `
+    <fieldset class="checkbox-group">
+      ${optionNamesGroup ? "" : `<legend>${escapeHTML(control.label)}${renderTooltip(control.tooltip)}</legend>`}
+      ${body}
+    </fieldset>
+  `;
+}
+/**
+ * Rows layout: options sorted under category headings, one row per group with its name on the left and its checkboxes
+ * in shared columns. Advanced-only options, whose names run longer, wrap onto a second line of the row.
+ */
+function renderOptionRows(options: ControlOption[], checkbox: (option: ControlOption) => string) {
+    const categories: { title: string; groups: OptionGroup[] }[] = [];
+    for (const option of options) {
+        const title = String(option.category ?? "");
+        let category = categories.find((candidate) => candidate.title === title);
+        if (!category) {
+            category = { title, groups: [] };
+            categories.push(category);
+        }
+        const groupTitle = String(option.group ?? "");
+        const group = category.groups.find((candidate) => candidate.title === groupTitle);
+        if (group) {
+            group.options.push(option);
+        }
+        else {
+            category.groups.push({ title: groupTitle, options: [option] });
+        }
+    }
+    return categories
+        .map((category) => `
+      <div class="option-category">
+        ${category.title ? `<h4>${escapeHTML(category.title)}${renderTooltip(optionTooltip(category.groups.flatMap((group) => group.options), "categoryTooltip"))}</h4>` : ""}
+        ${category.groups
+        .map((group) => {
+        const common = group.options.filter((option) => option.advancedOnly !== true);
+        const advanced = group.options.filter((option) => option.advancedOnly === true);
+        return `
+          <div class="option-row${group.title ? "" : " untitled"}">
+            ${group.title ? `<span class="option-row-title">${escapeHTML(group.title)}${renderTooltip(optionTooltip(group.options, "groupTooltip"))}</span>` : ""}
+            <div class="option-row-options">
+              ${common.length ? `<div class="option-columns">${common.map(checkbox).join("")}</div>` : ""}
+              ${advanced.length ? `<div class="option-columns wide">${advanced.map(checkbox).join("")}</div>` : ""}
+            </div>
+          </div>`;
+    })
+        .join("")}
+      </div>`)
+        .join("");
+}
+/** A group's or category's tooltip: the first one its options give. */
+function optionTooltip(options: ControlOption[], key: "groupTooltip" | "categoryTooltip") {
+    return options.map((option) => option[key]).find((tooltip) => typeof tooltip === "string" && tooltip !== "");
+}
+function sameLabel(left: string | undefined, right: string | undefined) {
+    const normalize = (value: string | undefined) => (value ?? "").trim().replace(/\s+/g, " ").toLocaleLowerCase();
+    return normalize(left) !== "" && normalize(left) === normalize(right);
+}
+type OptionGroup = { title: string; options: ControlOption[] };
+function groupedOptions(options: ControlOption[]) {
+    const groups: OptionGroup[] = [];
+    for (const option of options) {
+        const title = String(option.group ?? "");
+        const group = groups.find((candidate) => candidate.title === title);
+        if (group) {
+            group.options.push(option);
+        }
+        else {
+            groups.push({ title, options: [option] });
+        }
+    }
+    return groups;
+}

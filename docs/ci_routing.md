@@ -778,6 +778,20 @@ for that job and, for each cache skip, where it passed. To estimate savings, run
 `pixi run python scripts/ci_cache_replay.py --limit 60 --junit <main pytest.xml...>`;
 it replays consecutive ready runs of merged PRs.
 
+Maintainer scripts share checked Git reads through `scripts/maintainer_git.py` and
+streaming file digests through `scripts/maintainer_files.py`. Keep decoding,
+trimming, and Git error handling at the caller when they affect output.
+The pinned panel and exon source caches also share their downloader: it
+checks the digest on every read, and only fetches a missing file when the
+caller permits it. Downloaders that replace a bad cache or verify before
+publishing a file keep those policies separate.
+
+Keep the certification verifier independent of these helpers. The cache and
+selector replay scripts remain available to reproduce historical CI estimates.
+The panel expected-count builder and help-index timer are manual tools, not
+workflow entry points; retain them for regenerating the pinned panel data and
+rechecking cold and warm help timings.
+
 There is no existing general Markdown link/anchor checker. Pages source checks
 also run both site builders and the app's site-source validator, without
 deployment permissions. The secret scan remains on **all ready PRs and queue groups**,
