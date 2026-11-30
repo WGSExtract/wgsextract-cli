@@ -19,6 +19,8 @@ SHELLS = [
     for name in ("powershell", "pwsh")
     if (shell := shutil.which(name)) is not None
 ]
+# #1769, #1836: allow headroom over the 63.61 s observed on hosted Windows.
+ARCHIVE_INSTALL_TIMEOUT = 128 if os.name == "nt" else 30
 
 
 def _bootstrap_command() -> str:
@@ -37,6 +39,25 @@ def _bootstrap_env(app: Path, archive: Path, temp_dir: Path) -> dict[str, str]:
         "WGSE_REPO_URL": "https://github.com/WGSExtract/wgsextract-cli",
         "WGSE_REQUESTED_REF": "unused",
     }
+
+
+def _run_archive_installer(
+    command: list[str], env: dict[str, str], *, cwd: Path | None = None
+) -> subprocess.CompletedProcess[str]:
+    try:
+        return subprocess.run(
+            command,
+            cwd=cwd,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=ARCHIVE_INSTALL_TIMEOUT,
+        )
+    except subprocess.TimeoutExpired as error:
+        pytest.fail(
+            f"{error}\nstdout: {error.stdout!r}\nstderr: {error.stderr!r}",
+            pytrace=False,
+        )
 
 
 @pytest.mark.parametrize(
@@ -90,17 +111,13 @@ def test_1211_windows_bootstrap_rejects_bad_archives_without_touching_user_files
         command = [SHELLS[0], "-NoProfile", "-File", str(script)]
     else:
         pytest.skip("No Windows command interpreter or PowerShell available")
-    result = subprocess.run(
+    result = _run_archive_installer(
         command,
         cwd=app,
         env={
             **_bootstrap_env(app, archive, temp_dir),
             "WGSE_ALLOW_NONEMPTY_BOOTSTRAP_DIR": "1",
         },
-        capture_output=True,
-        text=True,
-        # #1769: about twice the 63.61 s hosted Windows tail observation.
-        timeout=128 if os.name == "nt" else 30,
     )
     diagnostic = (
         f"Exit status: {result.returncode}\n"
@@ -168,12 +185,9 @@ def test_windows_archive_module_mismatch_does_not_break_install(
         + command
         + "\n"
     )
-    result = subprocess.run(
+    result = _run_archive_installer(
         [shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
         env=env,
-        capture_output=True,
-        text=True,
-        timeout=30,
     )
     assert result.returncode == 0, result.stderr
     assert (app / "pixi.toml").read_text() == "manifest"
