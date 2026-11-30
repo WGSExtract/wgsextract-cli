@@ -346,11 +346,13 @@ coordinator on shared hosts.
 
 For a new worktree on an already prepared host, `just certify-setup
 --link-reference` links the library offline without preparing wheels. Existing
-libraries are not overwritten. To reuse the shared library, move a local
-`reference/` aside; an explicit `reference_library` must either be the
-worktree's `reference` or point to the pinned library. Legacy libraries
-with a retained per-checkout bootstrap still work, but must be checked from
-scratch on each certification. `just certify-setup --link-hs38 /absolute/path/to/hs38.fa.gz`
+libraries are not overwritten. Setup and certification use the worktree's
+`reference/` by default, ignoring the CLI user's personal configuration.
+To reuse the shared library, move an existing worktree `reference/` aside
+before linking or run setup from another worktree. Legacy worktree libraries
+with a retained per-checkout bootstrap still work, but are checked from
+scratch on each certification.
+`just certify-setup --link-hs38 /absolute/path/to/hs38.fa.gz`
 is an offline way to replace an individual ignored FASTA in a linked checkout:
 it checks the full SHA-256, leaves nonmatching files and sidecars alone, and
 should be run only while nothing is writing to that path.
