@@ -289,25 +289,7 @@ def run(params: RealignParams) -> None:
                 f"{Path(job.input).name} is an unaligned BAM (uBAM), so it names no "
                 "reference to align to: pass --ref."
             )
-    # The FASTA that decodes the CRAM, found to detect the platform.
-    input_ref = job.input_ref
-    input_cram_opt = None
-    if not job.platform and not job.r1 and job.input.lower().endswith(".cram"):
-        header = get_bam_header(job.input, job.input_ref)
-        if not any(group.get("PL") for group in ultima.read_groups(header)):
-            input_cram_opt = _input_cram_reference(job)
-            input_ref = input_cram_opt[1]
-    detected = None
-    if not job.platform and not job.r1:
-        if input_platform(job.input, input_ref, strict=True) == "pacbio":
-            detected = _single_end_pacbio(
-                job.input, input_cram_opt or _input_cram_reference(job)
-            )
-    job.platform = detected or align_cmd.resolve_platform(
-        job.platform, job.r1 or job.input, input_ref, job.r2
-    )
-    if detected:
-        record_platform_choice(job.input, detected)
+    input_cram_opt = _resolve_input_platform(job)
     if is_url(job.input) and not (align_cmd.is_long_read(job) and not job.r1):
         raise UsageError(
             "realign streams an http(s) --input for ONT and PacBio reads only. "
@@ -317,48 +299,7 @@ def run(params: RealignParams) -> None:
         _check_long_read_options(job)
     # Reject bad aligner/platform/preset combinations before hours of extraction.
     selected_aligner = align_cmd.select_aligner(job)
-    if selected_aligner == "bonefish":
-        from .alignment.bonefish import record_bonefish_certification
-
-        record_bonefish_certification()
-    if selected_aligner == "pbmm2" and configured_temp_directory() and not job.gpu:
-        raise UsageError(
-            "Native pbmm2's internal sorter does not support --tmp-dir. Use --aligner minimap2 or omit the temporary-directory setting."
-        )
-    signature = None
-    if selected_aligner in align_cmd.BWA_ALIGNERS and not (
-        job.ref and Path(job.ref).is_file()
-    ):
-        signature = calculate_bam_md5(job.input, None)
-    target = resolve_reference(job.ref, signature) if job.ref or signature else None
-    if selected_aligner == "bonefish":
-        # A supplied FASTQ can be the same while --input selects another build.
-        # Fingerprint the actual target before accepting a journal hit.
-        if not (params.dry_run and is_url(job.input)):
-            target = _long_read_reference(job, target)
-        if not target or not Path(target).is_file():
-            raise UsageError("bonefish realignment needs a target FASTA: pass --ref.")
-        job.ref = target
-    if (
-        not params.dry_run
-        and job.aligner == "bwa-mem2"
-        and target
-        and Path(target).is_file()
-    ):
-        align_cmd.ensure_fasta_index(target)
-        # wgse-bwa-mem3 standing in, and wgse-bwa-mem2 0.5.0 and later, map
-        # without bwa-mem2's .0123 file.
-        if align_cmd.bwa_mem3_build(
-            job, "bwa-mem2", target
-        ) is None and not align_cmd.bwa_mem2_index_ready(
-            align_cmd.bwa_mem2_memory_model(job.native_aligners), target
-        ):
-            bwa_mem2.check_index(target)
-    if not params.dry_run and selected_aligner == "bwa-mem3" and not job.gpu:
-        # Before hours of extraction: the aligner and its index.
-        align_cmd.bwa_mem3_command(job)
-        if target and Path(target).is_file():
-            align_cmd.require_bwa_mem3_index(target)
+    target = _prepare_alignment_target(job, selected_aligner, dry_run=params.dry_run)
 
     threads, memory = get_resource_defaults(job.threads, job.memory)
     # A URL's output goes to the current directory unless --outdir says.
@@ -397,3 +338,69 @@ def run(params: RealignParams) -> None:
             memory=memory,
             input_cram_opt=input_cram_opt,
         )
+
+
+def _resolve_input_platform(job: RealignJob) -> list[str] | None:
+    # The FASTA that decodes the CRAM, found to detect the platform.
+    input_ref = job.input_ref
+    input_cram_opt = None
+    if not job.platform and not job.r1 and job.input.lower().endswith(".cram"):
+        header = get_bam_header(job.input, job.input_ref)
+        if not any(group.get("PL") for group in ultima.read_groups(header)):
+            input_cram_opt = _input_cram_reference(job)
+            input_ref = input_cram_opt[1]
+    detected = None
+    if not job.platform and not job.r1:
+        if input_platform(job.input, input_ref, strict=True) == "pacbio":
+            detected = _single_end_pacbio(
+                job.input, input_cram_opt or _input_cram_reference(job)
+            )
+    job.platform = detected or align_cmd.resolve_platform(
+        job.platform, job.r1 or job.input, input_ref, job.r2
+    )
+    if detected:
+        record_platform_choice(job.input, detected)
+    return input_cram_opt
+
+
+def _prepare_alignment_target(
+    job: RealignJob, selected_aligner: str, *, dry_run: bool
+) -> str | None:
+    if selected_aligner == "bonefish":
+        from .alignment.bonefish import record_bonefish_certification
+
+        record_bonefish_certification()
+    if selected_aligner == "pbmm2" and configured_temp_directory() and not job.gpu:
+        raise UsageError(
+            "Native pbmm2's internal sorter does not support --tmp-dir. Use --aligner minimap2 or omit the temporary-directory setting."
+        )
+    signature = None
+    if selected_aligner in align_cmd.BWA_ALIGNERS and not (
+        job.ref and Path(job.ref).is_file()
+    ):
+        signature = calculate_bam_md5(job.input, None)
+    target = resolve_reference(job.ref, signature) if job.ref or signature else None
+    if selected_aligner == "bonefish":
+        # A supplied FASTQ can be the same while --input selects another build.
+        # Fingerprint the actual target before accepting a journal hit.
+        if not (dry_run and is_url(job.input)):
+            target = _long_read_reference(job, target)
+        if not target or not Path(target).is_file():
+            raise UsageError("bonefish realignment needs a target FASTA: pass --ref.")
+        job.ref = target
+    if not dry_run and job.aligner == "bwa-mem2" and target and Path(target).is_file():
+        align_cmd.ensure_fasta_index(target)
+        # wgse-bwa-mem3 standing in, and wgse-bwa-mem2 0.5.0 and later, map
+        # without bwa-mem2's .0123 file.
+        if align_cmd.bwa_mem3_build(
+            job, "bwa-mem2", target
+        ) is None and not align_cmd.bwa_mem2_index_ready(
+            align_cmd.bwa_mem2_memory_model(job.native_aligners), target
+        ):
+            bwa_mem2.check_index(target)
+    if not dry_run and selected_aligner == "bwa-mem3" and not job.gpu:
+        # Before hours of extraction: the aligner and its index.
+        align_cmd.bwa_mem3_command(job)
+        if target and Path(target).is_file():
+            align_cmd.require_bwa_mem3_index(target)
+    return target

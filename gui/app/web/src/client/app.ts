@@ -4,7 +4,7 @@ import { escapeAttribute, escapeHTML } from "./dom.js";
 import { normalizeColorTheme, normalizeIconSet } from "./icons.js";
 import { errorMessage, renderIcon } from "./model.js";
 import { effectiveWebUIFont, shouldRenderInPageBundleLoader } from "./platform.js";
-import { setRender } from "./rerender.js";
+import { scheduleRender, setRender } from "./rerender.js";
 import { captureFocus, restoreFocus } from "./focus-state.js";
 import { captureKeyedScrollStates, captureScrollState, restoreKeyedScrollStates, restoreScrollState, type ScrollSnapshot } from "./scroll-state.js";
 import { runSetup } from "./operations-setup.js";
@@ -28,10 +28,16 @@ import { revealPathInputEnds } from "./view/path-input.js";
 import type { BundleManifest, ManifestResponse } from "../../../shared/types.js";
 import { normalizeUIMode, visiblePages } from "../../../shared/ui-mode.js";
 import { networkAllowed } from "../../../shared/network-settings.js";
-import { showNetworkConsent } from "./network-consent.js";
+import { bindNetworkSettings, showNetworkConsent, syncNetworkSettingsControls } from "./network-consent.js";
 import { hideFloatingTooltip } from "./tooltips.js";
 import { bindActionEvents, setActionInvocations, type ActionInvocations } from "./action-invocations.js";
 import { bindLibraryEvents } from "./library-events.js";
+import { bindFieldEvents } from "./field-events.js";
+import { bindNavigationEvents } from "./navigation-events.js";
+import { bindTerminalEvents } from "./terminal-events.js";
+import { bindUpdateEvents } from "./update-events.js";
+import { bindWorkspaceLocationControls } from "./workspace-location.js";
+import { bindResultEvents } from "./result-events.js";
 const app: HTMLElement = (() => {
     const el = document.querySelector<HTMLElement>("#app");
     if (!el) {
@@ -49,6 +55,18 @@ bindActionEvents(app, ({ action, context, reference }, opener) => {
     void runAction(action, context, reference, { opener });
 });
 bindLibraryEvents(app);
+bindFieldEvents(app);
+bindNavigationEvents(app, bootstrap);
+bindTerminalEvents(app);
+bindUpdateEvents(app);
+bindNetworkSettings(app);
+bindWorkspaceLocationControls(app);
+bindResultEvents(app);
+window.addEventListener("wgsextract-gui-show-about", () => {
+    state.aboutDialogVisible = true;
+    scheduleRender();
+    requestAnimationFrame(() => app.querySelector<HTMLElement>("[data-about-dialog]")?.focus());
+});
 window.addEventListener("resize", () => {
     refreshSplitterSizes(app);
     revealPathInputEnds(app);
@@ -222,6 +240,7 @@ function render() {
     restoreRenderScrollSnapshot(scrollSnapshot, activePage?.id, activeTerminalID);
     restoreFocus(app, focus);
     revealPathInputEnds(app);
+    syncNetworkSettingsControls(app);
     app.dataset.state = "ready";
     window.dispatchEvent(new Event("wgsextract-gui-rendered"));
     bindEventsAfterFirstPaint(serial);
@@ -311,6 +330,7 @@ function renderError(error: unknown) {
     const message = errorMessage(error);
     app.dataset.state = "error";
     app.innerHTML = `<main class="loading-screen"><h1>${escapeHTML(state.labels.loadWebUITitle ?? "Could not load Web UI")}</h1><p class="inline-error">${escapeHTML(message)}</p></main>`;
+    syncNetworkSettingsControls(app);
 }
 function installDevReload() {
     if (devReloadInstalled || typeof EventSource === "undefined") {
@@ -336,8 +356,8 @@ function bindEventsAfterFirstPaint(serial: number) {
         }
         bindEventsModulePromise ??= import("./events.js");
         bindEventsModulePromise
-            .then(({ bindEvents }) => {
-                if (serial === renderSerial) bindEvents(bootstrap);
+            .then(({ bindRenderedEvents }) => {
+                if (serial === renderSerial) bindRenderedEvents(app);
             })
             .catch((error) => {
                 if (serial === renderSerial) renderError(error);
