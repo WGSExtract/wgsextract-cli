@@ -75,6 +75,21 @@ try {
     await resumeImport.promise;
     await route.continue();
   }, { times: 1 });
+  const fieldSelector = '[data-field-id="fastq_r1"]';
+  await page.addInitScript((selector) => {
+    window.addEventListener("wgsextract-gui-rendered", () => {
+      const input = document.querySelector(selector);
+      input.value = "/first-frame.fastq.gz";
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    }, { once: true });
+  }, fieldSelector);
+  const fieldSaves = [];
+  const recordFieldSave = (request) => {
+    if (new URL(request.url()).pathname === "/api/state/save") {
+      fieldSaves.push(request.postDataJSON().state.fieldValues.fastq_r1);
+    }
+  };
+  page.on("request", recordFieldSave);
   const redraw = () => page.evaluate(async () => {
     const { scheduleRender } = await import("/client/rerender.js");
     const rendered = new Promise((resolve) => window.addEventListener("wgsextract-gui-rendered", resolve, { once: true }));
@@ -82,10 +97,26 @@ try {
     await rendered;
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   });
-  await Promise.all([page.waitForRequest("**/client/events.js"), page.goto(base)]);
+  // #1792: input on the very first render must work without the deferred bindings.
+  await Promise.all([
+    page.waitForRequest("**/client/events.js"),
+    page.waitForResponse("**/api/state/save", { timeout: 5000 }),
+    page.goto(base),
+  ]);
+  const field = page.locator(fieldSelector);
   await redraw();
+  assert.equal(await field.inputValue(), "/first-frame.fastq.gz");
+  await page.locator("[data-sidebar-toggle]").click();
+  await page.locator(".sidebar").waitFor();
   resumeImport.resolve();
   await page.evaluate(async () => { await import("/client/events.js"); });
+  await redraw();
+  await redraw();
+  await field.fill("");
+  await Promise.all([page.waitForResponse("**/api/state/save"), field.press("Tab")]);
+  await redraw();
+  assert.deepEqual(fieldSaves, ["/first-frame.fastq.gz", ""], "One field save per change, including after repeated redraws");
+  page.off("request", recordFieldSave);
 
   const headers = { "x-gfc-token": await page.locator('meta[name="gfc-api-token"]').getAttribute("content") };
   const { setupRevision } = await (await page.request.get(`${base}/api/manifest`, { headers })).json();
@@ -97,9 +128,7 @@ try {
   const setupAfterMove = await page.request.post(`${base}/api/setup/stream`, { headers, data: { setupRevision, automatic: true } });
   assert.equal(setupAfterMove.status(), 403, "The rejected move must not stale the Setup context; offline automatic Setup is still denied");
 
-  // Two renders waiting for the same import must bind the live sidebar button only once.
-  await page.locator("[data-sidebar-toggle]").click();
-  await page.locator(".sidebar").waitFor();
+  // The sidebar was opened while several renders were waiting for the deferred import.
   const sidebar = page.getByRole("separator", { name: "Resize sidebar" });
   const originalWidth = Number(await sidebar.getAttribute("aria-valuenow"));
   await sidebar.press("ArrowRight");
@@ -161,6 +190,16 @@ try {
   await retry.click();
   await page.locator("[data-update-download]").waitFor();
   assert.equal(await page.evaluate(() => window.updateChecks), 2);
+  const updateToggle = page.locator("[data-update-toggle]");
+  const updatePopover = page.locator("[data-update-popover]");
+  await updatePopover.press("Escape");
+  await page.waitForFunction(() => document.activeElement?.matches("[data-update-toggle]"));
+  await updateToggle.click();
+  await page.waitForFunction(() => document.activeElement?.matches("[data-update-popover]"));
+  await updatePopover.locator("header").click();
+  assert.equal(await updatePopover.count(), 1);
+  await page.locator(".page-panel").click({ position: { x: 8, y: 8 } });
+  await updatePopover.waitFor({ state: "detached" });
 
   lowNetwork = true;
   let setupRan = false;
