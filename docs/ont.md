@@ -418,23 +418,23 @@ or FILTER. In an awake paired repeat (2026-11-19, `caffeinate`, shared bench
 lock), CPU took **20.36 min** and MPS **15.19 min**: about **1.34x** end to
 end, with the same results. See the [sizing table and caveats](resource_estimates.md#clair3-on-the-gpu).
 
-On the same M1 Pro, a [whole primary genome run](https://github.com/WGSExtract/wgsextract-cli/issues/1101#issuecomment-7214587498)
-used MPS and native Clair3's opt-in LongPhase intermediate phasing. It ran
-chr1–22, chrX, chrY and chrM separately, taking **8 h 21 min** for calling
-with gVCF, excluding staging. There was no paired whole-genome CPU timing.
-RTG `vcfeval` scored autosomal PASS calls against HG002 GRCh38 GIAB v4.2.1
-with no QUAL tuning:
+On the same M1 Pro, [paired whole-primary-genome runs](https://github.com/WGSExtract/wgsextract-cli/issues/1101#issuecomment-7264733347)
+used native Clair3's opt-in LongPhase intermediate phasing and gVCF. They
+called chr1–22, chrX, chrY and chrM separately. CPU took **11 h 27 min** and
+MPS **8 h 21 min** for calling, excluding staging. See the
+[resource measurements](resource_estimates.md#clair3-on-the-gpu).
+RTG `vcfeval` gave identical scores for CPU and MPS autosomal PASS calls
+against HG002 GRCh38 GIAB v4.2.1 with no QUAL tuning:
 
 | GIAB evaluation region | SNV precision / recall / F1 | Indel precision / recall / F1 |
 | --- | --- | --- |
 | Confident | 0.9978 / 0.9951 / 0.9964 | 0.9043 / 0.8345 / 0.8680 |
 | Confident ∩ v3.5 all-difficult | 0.9887 / 0.9886 / 0.9886 | 0.8591 / 0.7656 / 0.8097 |
 
-Matched CPU/MPS chr20–22 runs had identical variant keys and gVCF reference
-records with either phaser. Comparing the separately called whole-genome
-contigs to the grouped CPU run is not a device parity test:
-[reference casing and contig grouping changed](https://github.com/WGSExtract/wgsextract-cli/issues/1101#issuecomment-7215004003),
-including Clair3's candidate cutoffs.
+The paired whole-genome outputs were not identical: two VCF variant keys
+(CHROM/POS/REF/ALT/FILTER/GT) appeared only in CPU and one only in MPS.
+MPS emitted one extra gVCF reference record; the other reference records
+matched in every column.
 
 On **x86-64 Linux**, `vcf clair3 --gpu` runs its neural networks on an NVIDIA
 GPU from HKU's CUDA image of the same Clair3
