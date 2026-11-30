@@ -152,6 +152,16 @@
               "type": "null"
             }
           ]
+        },
+        "doc_url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -550,6 +560,16 @@
         },
         "details": {
           "$ref": "#/$defs/scalars"
+        },
+        "doc_url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [

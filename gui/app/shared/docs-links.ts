@@ -7,6 +7,39 @@ export const SITE_BASE_URL = "https://wgse.bio/wgsextract-cli";
 export const CLI_DOCS_BASE_URL = `${SITE_BASE_URL}/docs`;
 export const APP_DOCS_BASE_URL = `${SITE_BASE_URL}/app/docs`;
 export const APP_DEVDOCS_BASE_URL = `${SITE_BASE_URL}/app/devdocs`;
+const diagnosticDocPrefix = `${CLI_DOCS_BASE_URL}/error-codes.html#`;
+
+/** Accept only the fixed public diagnostic page, with a code as its fragment. */
+export function diagnosticDocUrl(value: unknown): URL | undefined {
+    if (typeof value !== "string" || !value.startsWith(diagnosticDocPrefix)) return undefined;
+    const fragment = value.slice(diagnosticDocPrefix.length);
+    if (!/^[a-z]/.test(fragment) || /[^a-z0-9_]/.test(fragment) || fragment.length > 100) return undefined;
+    return new URL(`${diagnosticDocPrefix}${fragment}`);
+}
+
+function docAnchor(href: string, label: string): string {
+    const url = diagnosticDocUrl(href);
+    if (url) return diagnosticAction(url, label);
+    return `<a class="doc-link" href="${escapeHTML(href)}" target="_blank" rel="noopener noreferrer">${escapeHTML(label)}</a>`;
+}
+
+function diagnosticAction(url: URL, label: string): string {
+    return `<button type="button" class="doc-link" data-diagnostic-doc="${escapeHTML(url.href)}">${escapeHTML(label)}</button>`;
+}
+
+/** Replace the CLI card writer's standalone anchors before inserting a card in the app. */
+export function renderCardDocActions(html: string, label: string): string {
+    return html.replaceAll(/<a data-diagnostic-doc href="([^"]*)" target="_blank" rel="noopener noreferrer">[^<]*<\/a>/g, (anchor, href) => {
+        const url = diagnosticDocUrl(href);
+        return url ? diagnosticAction(url, label) : anchor;
+    });
+}
+
+export function renderDiagnosticMessage(message: string, docUrl: string | undefined, label: string): string {
+    const text = renderTextWithDocLinks(message);
+    const url = diagnosticDocUrl(docUrl);
+    return url && !text.includes(`data-diagnostic-doc="${url.href}"`) ? `${text} ${diagnosticAction(url, label)}` : text;
+}
 
 const htmlEscapes: Record<string, string> = {
     "&": "&amp;",
@@ -79,7 +112,7 @@ export function renderTextWithDocLinks(value: unknown): string {
         const { core, trailing } = trimTrailingPunctuation(match[0]);
         out += escapeHTML(text.slice(lastIndex, start));
         const href = core.startsWith("https://") ? core : docUrl(core);
-        out += `<a class="doc-link" href="${escapeHTML(href)}" target="_blank" rel="noopener noreferrer">${escapeHTML(core)}</a>`;
+        out += docAnchor(href, core);
         if (trailing) {
             out += escapeHTML(trailing);
         }

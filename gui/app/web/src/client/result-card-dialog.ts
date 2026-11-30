@@ -1,6 +1,8 @@
 import type { Labels } from "../../../shared/types.js";
+import { renderCardDocActions } from "../../../shared/docs-links.js";
 import { api } from "./api.js";
 import { captureFocus, restoreFocus } from "./focus-state.js";
+import { bindDiagnosticDocLinks } from "./diagnostic-doc-links.js";
 import { errorMessage, formatLabel } from "./model.js";
 import { scheduleRender } from "./rerender.js";
 import { state } from "./state.js";
@@ -87,7 +89,7 @@ function showCard(card: ResultCard, labels: Labels, onRerun?: () => void) {
     // frame in the page's renderer: an opaque-origin card frame showed blank in testing.
     frame.setAttribute("sandbox", "allow-same-origin");
     frame.setAttribute("referrerpolicy", "no-referrer");
-    frame.srcdoc = card.html;
+    frame.srcdoc = renderCardDocActions(card.html, labels.resultTroubleshootingTitle ?? "Troubleshooting guide");
 
     dialog.append(header, frame);
     backdrop.append(dialog);
@@ -142,7 +144,12 @@ function showCard(card: ResultCard, labels: Labels, onRerun?: () => void) {
             (event.shiftKey ? headerButtons.at(-1) : headerButtons[0])?.focus();
         }
     };
-    frame.addEventListener("load", () => frameDocument()?.addEventListener("keydown", onCardKey));
+    frame.addEventListener("load", () => {
+        const doc = frameDocument();
+        if (!doc) return;
+        doc.addEventListener("keydown", onCardKey);
+        bindDiagnosticDocLinks(doc);
+    });
     // Everything behind the card, the app and an open genome viewer alike, is inert until it closes.
     const behind = [...document.body.children].filter((node): node is HTMLElement => node instanceof HTMLElement && !node.inert);
     const finish = () => {

@@ -181,6 +181,37 @@ def test_fastq_archive_1432_failure_card_cannot_overwrite_a_mate(tmp_path):
     assert r2.read_bytes() == original
 
 
+def test_1726_fastq_error_links_to_help_in_stderr_manifest_and_card(tmp_path, capsys):
+    with pytest.raises(SystemExit) as error:
+        main(
+            [
+                "fastq",
+                "restore",
+                "--input",
+                str(tmp_path / "missing.wgfq"),
+                "--output",
+                str(tmp_path / "reads.fq"),
+                "--outdir",
+                str(tmp_path),
+                "--card",
+                "--json",
+            ]
+        )
+    captured = capsys.readouterr()
+    result = json.loads(captured.out)
+    url = "https://wgse.bio/wgsextract-cli/docs/error-codes.html#fastq_input_missing"
+    assert error.value.code == 1
+    assert result["error"]["code"] == "fastq_input_missing"
+    assert result["error"]["doc_url"] == url
+    assert url in captured.err
+    (card,) = (
+        Path(item["path"])
+        for item in result["outputs"]
+        if item["role"] == "result_card"
+    )
+    assert f'href="{url}"' in card.read_text(encoding="utf-8")
+
+
 def test_fastq_archive_1432_refuses_missing_newline_between_blocks(tmp_path):
     first, second = b"@a\nA\n+\n!", b"@b\nT\n+\n#\n"
     archives = []

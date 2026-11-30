@@ -124,13 +124,23 @@
 }
 
 .about-github a,
-a.doc-link {
+.doc-link {
   color: var(--accent);
   text-decoration: underline;
   text-underline-offset: 2px;
 }
 
-.terminal-log a.doc-link {
+.doc-link[type=button],
+.doc-link[type=button]:hover:not(:disabled) {
+  border: 0;
+  background: none;
+  min-height: 0;
+  padding: 0;
+  cursor: pointer;
+  text-align: inherit;
+}
+
+.terminal-log .doc-link {
   color: inherit;
 }
 

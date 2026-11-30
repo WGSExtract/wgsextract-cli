@@ -163,6 +163,8 @@ export type LabelTextKey =
     | "resultManifestLabel"
     | "resultDocumentTitle"
     | "resultUsageTitle"
+    | "resultTroubleshootingTitle"
+    | "resultTroubleshootingOpenError"
     | "resultMissingDependencyTitle"
     | "resultOpenSetupTitle"
     | "resultCardTitle"

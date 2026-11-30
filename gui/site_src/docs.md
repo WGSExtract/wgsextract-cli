@@ -16,9 +16,10 @@ footer_text: 'End-user guides live in gui/docs/; developer and bundle docs live 
 ::: card
 {{ kicker: End users }}
 ### User Documentation
-Guides for Basic and Advanced mode, Reference Data, Reference Genomes, Tools, Settings, Privacy, the built-in Genome Viewer, and the Gene Page.
+Guides for choosing and troubleshooting analyses, setting up local references and tools, and exploring results in the built-in Genome Viewer and Gene Page.
 
 {{ link: Open User Docs|docs/index.html|inline-link }}
+{{ link: Advanced analyses and troubleshooting|docs/advanced-analysis.html|inline-link }}
 {{ link: Privacy & network access|docs/privacy.html|inline-link }}
 :::
 

@@ -445,6 +445,7 @@ def test_a_sex_override_outside_a_genome_folder_needs_the_file(tmp_path):
 
 @needs_htslib
 def test_an_override_the_reads_contradict_is_warned_about(seqs, folder):
+    """#1726: the override and detected sex stay out of the warning log."""
     bam = _bam(seqs, folder / "s.bam", FEMALE)
     api.sample.set_overrides(
         api.SampleSetParams(input=Path(bam), sex="male", platform="ont")
@@ -490,6 +491,8 @@ print(json.dumps([sex, platform, [w.code for w in result.warnings]]))
     )
     sex, platform, warnings = json.loads(later.stdout)
     assert (sex, platform) == ("Male", "ont")
+    assert "reads disagree with a sex override" in later.stderr
+    assert all(value not in later.stderr for value in ("Female", "Male", "s.bam"))
     assert set(warnings) == {
         "sex_override_differs",
         "platform_override_differs",

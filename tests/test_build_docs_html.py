@@ -4,12 +4,18 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from scripts.build_docs_html import build_docs_html, github_slug
-from wgsextract_cli.core.docs_links import doc_url, linkify_doc_refs
+from wgsextract_cli.core.docs_links import (
+    DOCUMENTED_WARNINGS,
+    doc_url,
+    linkify_doc_refs,
+)
+from wgsextract_cli.core.errors import ERROR_CODES
 from wgsextract_cli.core.execution_context import bound
 from wgsextract_cli.core.network_policy import DownloadRequired, require_download
-from wgsextract_cli.core.results import CommandResult
+from wgsextract_cli.core.results import CommandResult, ResultError, ResultWarning
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -87,6 +93,7 @@ def test_build_docs_html_renders_cli_and_gui_docs_with_rewritten_links(
     cli_index_html = cli_index.read_text(encoding="utf-8")
     assert 'href="privacy.html"' in cli_index_html
     assert 'href="../app/docs/index.html"' in cli_index_html
+    assert 'href="advanced-analysis.html"' in cli_index_html
     assert 'href="../readme.html#quick-start"' in cli_index_html
     assert (
         'rel="canonical" href="https://wgse.bio/wgsextract-cli/docs/index.html"'
@@ -94,6 +101,7 @@ def test_build_docs_html_renders_cli_and_gui_docs_with_rewritten_links(
     )
 
     app_index_html = app_index.read_text(encoding="utf-8")
+    assert 'href="../../docs/advanced-analysis.html"' in app_index_html
     assert 'href="modes.html"' in app_index_html
     assert 'href="reference-data.html"' in app_index_html
     assert 'href="reference-genomes.html"' in app_index_html
@@ -146,3 +154,19 @@ def test_build_docs_html_renders_cli_and_gui_docs_with_rewritten_links(
             if not resolved.is_file():
                 missing_targets.append(f"{html_file.relative_to(tmp_path)} -> {attr}")
     assert missing_targets == []
+
+
+def test_1726_every_emitted_coded_error_has_a_published_anchor(tmp_path: Path) -> None:
+    errors = [ResultError("usage", ""), ResultError("missing_dependency", "")]
+    errors.extend(ResultError("failure", "", code) for code in ERROR_CODES)
+    urls = {error.doc_url for error in errors}
+    urls.update(ResultWarning(code, "").doc_url for code in DOCUMENTED_WARNINGS)
+    build_docs_html(ROOT, tmp_path)
+    for url in urls:
+        assert url is not None
+        parts = urlsplit(url)
+        assert parts.path.startswith("/wgsextract-cli/")
+        page = tmp_path / parts.path.removeprefix("/wgsextract-cli/")
+        html = page.read_text(encoding="utf-8")
+        assert f'id="{parts.fragment}"' in html, url
+        assert f'rel="canonical" href="{url.partition("#")[0]}"' in html, url

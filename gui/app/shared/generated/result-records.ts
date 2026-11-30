@@ -22,6 +22,7 @@ export interface ResultErrorRecord {
     kind: "failure" | "usage" | "missing_dependency" | "cancelled";
     message: string;
     code?: string | null;
+    doc_url?: string | null;
 }
 
 export interface ResultFileRecord {
@@ -76,6 +77,7 @@ export interface ResultWarningRecord {
     code: string;
     message: string;
     details: Record<string, string | number | boolean | null>;
+    doc_url?: string | null;
 }
 
 export interface ResourceRecord {

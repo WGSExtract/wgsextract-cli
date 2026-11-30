@@ -303,7 +303,9 @@ def test_1182_caller_refuses_an_unusable_bam_index_before_calling(
     ])  # fmt: skip
     assert code == 1
     expected = {"stale": "index_stale", "mismatched": "index_mismatch"}
-    assert _error_code(stdout) == expected.get(problem, "index_missing")
+    error = json.loads(stdout)["error"]
+    assert error["code"] == expected.get(problem, "index_missing")
+    assert error["doc_url"].endswith(f"/error-codes.html#{error['code']}")
     assert not (tmp_path / "out" / "snps.vcf.gz").exists()
 
 

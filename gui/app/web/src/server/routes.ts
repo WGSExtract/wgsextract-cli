@@ -8,6 +8,7 @@ import { actionRoutes } from "./routes/actions.js";
 import { assetRoutes } from "./routes/assets.js";
 import { bundleRoutes, serveBundleInfo } from "./routes/bundle.js";
 import type { PostRoutes, RequestHandlerContext } from "./routes/context.js";
+import { docsRoutes } from "./routes/docs.js";
 import { geneRoutes } from "./routes/gene.js";
 import { settingsRoutes } from "./routes/settings.js";
 import { setupRoutes } from "./routes/setup.js";
@@ -19,11 +20,11 @@ const networkChoiceRoutes = new Set([
     "/api/gene/prerequisites/install/stream", "/api/prerequisites/install/stream",
     "/api/run/stream", "/api/datasource", "/api/precheck",
 ]);
-const externalNetworkRoutes = new Set(["/api/viewer/remote/open", "/api/gene/iobio/open", "/api/certification/open"]);
+const externalNetworkRoutes = new Set(["/api/viewer/remote/open", "/api/gene/iobio/open", "/api/certification/open", "/api/docs/open"]);
 
 const independentlyGuardedRoutes = new Set([
     "/api/workspace-location/move", "/api/setup/stream", "/api/uninstall/stream",
-    "/api/path/pick", "/api/shutdown", "/api/gene/iobio/open", "/api/certification/open",
+    "/api/path/pick", "/api/shutdown", "/api/gene/iobio/open", "/api/certification/open", "/api/docs/open",
 ]);
 
 export function createRequestHandler(context: RequestHandlerContext) {
@@ -33,6 +34,7 @@ export function createRequestHandler(context: RequestHandlerContext) {
     const postRoutes: PostRoutes = {
         ...viewer.post,
         ...geneRoutes(context, resultPaths),
+        ...docsRoutes(context),
         ...actionRoutes(context, resultPaths),
         ...setupRoutes(context),
         ...bundleRoutes(context),

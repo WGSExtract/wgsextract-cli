@@ -31,6 +31,7 @@ import { normalizeUIMode, visiblePages } from "../../../shared/ui-mode.js";
 import { networkAllowed } from "../../../shared/network-settings.js";
 import { bindNetworkSettings, showNetworkConsent, syncNetworkSettingsControls } from "./network-consent.js";
 import { hideFloatingTooltip } from "./tooltips.js";
+import { bindDiagnosticDocLinks } from "./diagnostic-doc-links.js";
 import { bindActionEvents, setActionInvocations, type ActionInvocations } from "./action-invocations.js";
 import { bindLibraryEvents } from "./library-events.js";
 import { bindFieldEvents } from "./field-events.js";
@@ -52,6 +53,7 @@ let initialLaunch = true;
 // Declared before the top-level await below: bootstrap() reaches installDevReload().
 let devReloadInstalled = false;
 setRender(render);
+bindDiagnosticDocLinks(app);
 bindActionEvents(app, ({ action, context, reference }, opener) => {
     void runAction(action, context, reference, { opener });
 });
