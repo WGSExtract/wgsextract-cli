@@ -228,9 +228,37 @@ has the same data: `line`, `disk` (`paths`, `needed_bytes`, `free_bytes` per
 filesystem), `memory_bytes`, `memory_floor_bytes`, `memory_capacity_bytes`,
 `threads`, `approximate_hours`, `shortfalls` and `enforced`. A DeepVariant
 rerun that keeps finished stages needs less than a fresh one, so it only warns.
-`--dry-run` and Parabricks
-(`--gpu` for short reads, which has [its own check](#nvidia-gpus-parabricks))
-print no requirement.
+Parabricks (`--gpu` for short reads) has [its own
+check](#nvidia-gpus-parabricks). `realign --dry-run` shows a separate advisory
+stage plan without running or enforcing those checks.
+
+### Realign on two filesystems
+
+Put `--tmp-dir` on a fast SSD and the source and `--outdir` on another
+filesystem. A second directory on the same filesystem does not add
+capacity. The source and journal stay where they are; realign does not
+automatically move them or relocate a checkpoint. Use stable mounts.
+`--keep-fastq` keeps FASTQs in `--outdir`; otherwise file extraction stages
+them in scratch. Use the [split-volume recipe](step-resume.md#plan-a-realignment-across-two-volumes)
+to check placement and remaining space before running.
+
+The [30× storage comparison](https://github.com/WGSExtract/wgsextract-cli/issues/1728#issuecomment-7263756855)
+reports the following run peaks and planning allowances. These are GiB
+**in addition to** the source, reference, existing results and filesystem
+headroom. If those files are already on a volume, its current free space
+already excludes them. Do not sum peaks from non-overlapping stages.
+
+| Path | Measured peak or modeled allowance |
+| --- | --- |
+| HG00096 30× paired reads, streamed vs. FASTQ files | **83.1 vs. 138.5 GiB** measured on one volume (15.21 vs. 15.54 hours). Both runs used markdup and bypassed the streaming RAM gate; the comparison does not guarantee streaming on a 16 GiB laptop. |
+| HG002 30× paired reads, FASTQ reuse after interruption | **55.56 GiB** extraction peak and **47.55 GiB** FASTQs; **119.25 GiB** simultaneous resume peak, **53.14 GiB** peak scratch at a different instant, and **31.43 GiB** final BAM (17 minutes to interruption; 2.15 hours to resume and validate). For split volumes, allow about **56 GiB** SSD scratch if the FASTQs are kept in `--outdir`, or **104 GiB** if staged on the SSD. The **31.25 GiB** source was separate. |
+| ONT, ~61 GB input CRAM, chunked to CRAM | **~125–140 GiB** one-volume planning allowance, not a measured 30× peak. Full ~51× HG002 runs measured **~211–212 GiB** peak and **~172 GiB** final CRAM (15–21 hours across builds and hosts). Chunk and group sizes determine SSD scratch; the output volume holds groups and assembly. |
+| Same ONT input, unchunked | Modeled **~170–177 GiB** scratch and **~102 GiB** CRAM or **~156 GiB** BAM on the output volume; allow **~57 GiB** more if copying the source there. A kept tagged FASTQ adds **~82 GiB**. |
+
+Prefer direct CRAM output when downstream tools can use the exact reference.
+Comparable 30× HG002 results measured **14.17 GiB CRAM vs. 40.67 GiB BAM**.
+Direct CRAM reduces the result, not the sort spills, and avoids a separate
+BAM-to-CRAM pass with both files on disk.
 
 ## Other pipelines
 

@@ -1,7 +1,8 @@
 """Internal, ungrouped estimates shared by operation-specific planners."""
 
-import math
 from dataclasses import dataclass, field
+
+from ._resource_inputs import alignment_index_bytes
 
 DiskDemand = tuple[str, str, int | None]
 
@@ -17,8 +18,4 @@ class OperationEstimate:
 
     @property
     def indexes(self) -> int | None:
-        return (
-            None
-            if self.output is None
-            else max(64 * 1024, math.ceil(self.output / 100))
-        )
+        return alignment_index_bytes(self.output)

@@ -17,7 +17,7 @@ from ._resource_inputs import (
     _input_size,
     long_read_disk,
 )
-from ._resource_operation import OperationEstimate
+from ._resource_operation import DiskDemand, OperationEstimate
 from .alignment import memory as alignment_memory
 from .alignment.samtools_commands import parse_memory
 
@@ -211,6 +211,7 @@ def estimate_resources(
             size=size,
             notes=notes,
         )
+    disks, phases = _disk_estimates(estimate, output_dir, temp_dir)
     resources = [
         ResourceEstimate(
             "memory",
@@ -218,16 +219,16 @@ def estimate_resources(
             available_memory,
             estimate.memory,
         ),
-        *_disk_estimates(estimate, output_dir, temp_dir),
+        *disks,
     ]
     if operation in {"align", "realign"} and not reference:
         resources.append(ResourceEstimate("disk", None, None, {}))
-    return PreflightEstimate(operation, tuple(resources), tuple(notes))
+    return PreflightEstimate(operation, tuple(resources), tuple(notes), phases)
 
 
 def _disk_estimates(
     estimate: OperationEstimate, output_dir: str, temp_dir: str | None
-) -> list[ResourceEstimate]:
+) -> tuple[list[ResourceEstimate], tuple[tuple[DiskDemand, ...], ...]]:
     output, temporary, indexes = estimate.output, estimate.temporary, estimate.indexes
     demands, staged_phases = estimate.demands, estimate.staged_phases
     final_demands = [
@@ -288,7 +289,7 @@ def _disk_estimates(
                     grouped[device][1]["staged_peak"] = max(
                         grouped[device][1].get("staged_peak", 0), total
                     )
-    return [
+    resources = [
         ResourceEstimate(
             "disk",
             None if unknown else sum(components.values()),
@@ -298,3 +299,9 @@ def _disk_estimates(
         )
         for available, components, paths, unknown in grouped.values()
     ]
+    phases = (
+        tuple((*demands, *phase) for phase in staged_phases)
+        if staged_phases is not None
+        else ()
+    )
+    return resources, phases
