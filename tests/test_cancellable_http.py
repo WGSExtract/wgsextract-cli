@@ -74,6 +74,20 @@ def _read(url: str, cancel: threading.Event) -> bytes:
         return response.read()
 
 
+@pytest.mark.parametrize("cancellable", [False, True])
+def test_1741_http_resolves_and_reads_a_loopback_hostname(cancellable, monkeypatch):
+    monkeypatch.setenv("no_proxy", "localhost")
+    with serving(b"fixture") as server:
+        url = server.url_for("file.bin").replace("127.0.0.1", "localhost")
+        if cancellable:
+            data = _read(url, threading.Event())
+        else:
+            with open_http(url, timeout=5) as response:
+                data = response.read()
+        assert data == b"fixture"
+        assert server.get_paths == ["file.bin"]
+
+
 def test_1741_cancel_during_dns_reaps_resolver(monkeypatch):
     resolve_started = threading.Event()
     real_popen = subprocess.Popen
