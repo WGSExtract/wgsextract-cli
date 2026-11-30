@@ -17,7 +17,7 @@ from wgsextract_cli.core.alignment.samtools_commands import (
 )
 from wgsextract_cli.core.chunked_alignment import (
     ChunkPlan,
-    chunked_disk,
+    chunked_disk_phases,
     contigs,
 )
 from wgsextract_cli.core.native_aligners import AlignerCommand
@@ -45,16 +45,20 @@ from .preparation import (
 )
 
 
-def _disk_requirements(
+class _ShortReadDisk(NamedTuple):
+    collate: int
+    fastq: int
+    spill: int
+    output: int
+
+
+def _short_read_disk(
     input_path: str,
-    outdir: str,
     need_extract: bool,
     reads: int | None,
-    keep_fastq: bool = False,
     *,
     streaming: bool = False,
-) -> list[tuple[str, int]]:
-    """The peak disk use (bytes) in each directory a short-read realign writes."""
+) -> _ShortReadDisk:
     file_size = Path(input_path).stat().st_size
     is_cram = input_path.lower().endswith(".cram")
 
@@ -76,19 +80,75 @@ def _disk_requirements(
         align_temp_gb,
         align_final_gb,
     )
+    return _ShortReadDisk(
+        extract_temp_gb * GIB,
+        extract_final_gb * GIB,
+        align_temp_gb * GIB,
+        align_final_gb * GIB,
+    )
+
+
+def _disk_requirements(
+    input_path: str,
+    outdir: str,
+    need_extract: bool,
+    reads: int | None,
+    keep_fastq: bool = False,
+    *,
+    streaming: bool = False,
+) -> list[tuple[str, int]]:
+    """The peak disk use (bytes) in each directory a short-read realign writes."""
+    collate, fastq, spill, output = _short_read_disk(
+        input_path, need_extract, reads, streaming=streaming
+    )
     scratch = configured_temp_directory()
     if scratch and Path(scratch).stat().st_dev != Path(outdir).stat().st_dev:
-        retained_fastq = extract_final_gb if keep_fastq else 0
-        staged_fastq = 0 if keep_fastq else extract_final_gb
+        retained_fastq = fastq if keep_fastq else 0
+        staged_fastq = 0 if keep_fastq else fastq
         return [
-            (outdir, (retained_fastq + align_final_gb) * GIB),
-            (scratch, (staged_fastq + max(extract_temp_gb, align_temp_gb)) * GIB),
+            (outdir, retained_fastq + output),
+            (scratch, staged_fastq + max(collate, spill)),
         ]
     # Collate writes every bucket before it emits a read, then deletes each one as
     # it drains while the sorter's spills grow. Streaming therefore peaks like
     # file extraction without the FASTQs between the two stages.
-    total_gb = max(extract_temp_gb, extract_final_gb + align_temp_gb + align_final_gb)
-    return [(outdir, total_gb * GIB)]
+    return [(outdir, max(collate, fastq + spill + output))]
+
+
+class _LongReadDisk(NamedTuple):
+    spill: int
+    output: int
+    fastq: int
+    chunk_workspace: int
+    chunk_phases: tuple[tuple[int, int], ...] = ()
+
+
+def _long_read_disk(
+    input_path: str,
+    *,
+    output_format: str,
+    threads: str,
+    memory: str,
+    plan: ChunkPlan | None = None,
+    sequences: list[tuple[str, int]] | None = None,
+) -> _LongReadDisk:
+    amount, unit = parse_memory(memory)
+    sort_buffer = int(threads) * amount * (GIB if unit == "G" else 1024**2)
+    disk = long_read_disk(
+        input_path, input_size(input_path), output_format, sort_buffer
+    )
+    spill, output_peak = disk.spill, disk.output
+    phases: tuple[tuple[int, int], ...] = ()
+    if plan:
+        chunk = long_read_disk(input_path, max(plan.sizes), output_format, sort_buffer)
+        phases = chunked_disk_phases(
+            disk.output, disk.spill, chunk.spill, plan, sequences or []
+        )
+        output_peak = max(phase[0] for phase in phases)
+        spill = max(phase[1] for phase in phases)
+    return _LongReadDisk(
+        spill, disk.output, disk.fastq, output_peak - disk.output, phases
+    )
 
 
 def _long_read_disk_requirements(
@@ -109,20 +169,18 @@ def _long_read_disk_requirements(
     aligner's index of ``reference`` and, while it assembles the output, one
     group beside it; ``done_bytes`` of that are already in its work
     directory."""
-    amount, unit = parse_memory(memory)
-    sort_buffer = int(threads) * amount * (GIB if unit == "G" else 1024**2)
-    size = input_size(input_path)
-    disk = long_read_disk(input_path, size, output_format, sort_buffer)
+    disk = _long_read_disk(
+        input_path,
+        output_format=output_format,
+        threads=threads,
+        memory=memory,
+        plan=plan,
+        sequences=contigs(reference) if plan and reference else None,
+    )
     fastq = disk.fastq if extract else 0
     spill, output = disk.spill, disk.output
     if plan:
-        largest = max(plan.sizes)
-        chunk = long_read_disk(input_path, largest, output_format, sort_buffer)
-        sequences = contigs(reference) if reference else []
-        output, spill = chunked_disk(
-            disk.output, disk.spill, chunk.spill, plan, sequences
-        )
-        output = max(0, output - done_bytes)
+        output = max(0, output + disk.chunk_workspace - done_bytes)
     scratch = configured_temp_directory()
     if scratch and Path(scratch).stat().st_dev != Path(outdir).stat().st_dev:
         return [(outdir, output + fastq), (scratch, spill)]
@@ -420,4 +478,38 @@ def _report_resource_estimates(
         hours,
         () if staged_disk else indexes,
         staged_disk,
+    )
+
+
+def _extracted_alignment_needs(
+    job: RealignJob,
+    target: str | None,
+    outdir: str,
+    threads: str,
+    memory: str,
+    reads: int | None,
+    read_length: float | None,
+    minimap2: bool,
+) -> _Needs:
+    if minimap2:
+        return _minimap2_needs(
+            job,
+            [job.input],
+            target,
+            threads,
+            memory,
+            reads=reads,
+            samblaster=align_cmd.duplicate_marker(paired=True) == "samblaster",
+        )
+    return _report_resource_estimates(
+        job,
+        target,
+        outdir,
+        threads,
+        memory,
+        reads,
+        input_paths=[job.input],
+        need_extract=True,
+        paired=True,
+        read_length=read_length,
     )
