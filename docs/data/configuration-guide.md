@@ -94,6 +94,18 @@ in the output directory. Unset defaults/tool arguments are unchanged.
 Native pbmm2's sorter cannot honor this option: omit it or use minimap2.
 This controls placement/capacity, not promised speed.
 
+For large runs, put `temp_directory`, `reference_library` and
+`reference_genome_library` on a fast local SSD with plenty of space. Source
+BAM/CRAM files and final `--outdir` may live on a slower external or network
+drive. If no temporary directory is set, alignment, realignment and sorting
+can spill into `--outdir`, so set one explicitly when the output is on a share.
+
+Keep scratch, references and active outputs out of cloud-synced folders.
+Alignment, sorting and variant callers warn about known cloud-sync paths or
+network-mounted scratch and references using local system information only.
+The warning codes are `cloud_synced_storage` and `network_storage`. Warnings
+do not block the run or guarantee that an unflagged path is local.
+
 BWA/bwa-mem2 indexes require all nonempty index files, build under an exclusive
 lock with a staged prefix, and rebuild after interruption rather than trusting
 partial files. See [hardware-specific index requirements](../hardware.md#cpu-aligners)

@@ -24,7 +24,7 @@ from wgsextract_cli.core.results import SCHEMA_ID
 from wgsextract_cli.server import jobs
 from wgsextract_cli.server.jobs import JobManager
 from wgsextract_cli.server.mcp_server import McpServer
-from wgsextract_cli.server.operations import PathGuard
+from wgsextract_cli.server.operations import PathGuard, find
 
 
 def _indexed_bam(work: Path, bam: Path) -> Path:
@@ -79,7 +79,7 @@ def test_1209_stdio_cancel_before_started_stops_worker_without_reply(tmp_path):
         assert job is not None and job.status == "cancelled"
     finally:
         release.set()
-        server.serve(io.StringIO())
+        server.serve(io.BytesIO())
     assert stdout.getvalue() == ""
 
 
@@ -176,6 +176,75 @@ def test_1209_mcp_job_status_rejects_boolean_wait(work):
             assert result["structuredContent"]["error"]["code"] == "usage"
     finally:
         mcp.close()
+
+
+def test_1711_mcp_rejects_falsy_non_object_arguments(work):
+    mcp = Mcp("--allow", str(work))
+    try:
+        for value in (False, [], 0, ""):
+            reply = mcp.request("tools/call", {"name": "list_jobs", "arguments": value})
+            assert reply["error"]["code"] == -32602
+        reply = mcp.request("tools/call", {"name": "list_jobs", "arguments": None})
+        assert reply["result"]["structuredContent"] == {"jobs": []}
+    finally:
+        mcp.close()
+
+
+def test_1711_oversized_stdio_line_closes_session(work):
+    from tests.smoke_utils import get_cli_command
+
+    line = json.dumps(
+        {"method": "ping", "id": 1, "params": {"text": "é" * 530_000}},
+        ensure_ascii=False,
+    )
+    completed = subprocess.run(
+        [*get_cli_command(), "serve", "--mcp", "--allow", str(work)],
+        input=(line + '\n{"method":"ping","id":2}\n').encode("utf-8"),
+        capture_output=True,
+        timeout=30,
+    )
+    (reply,) = map(json.loads, completed.stdout.splitlines())
+    assert reply["id"] is None and reply["error"]["code"] == -32600
+
+
+def test_1711_stdio_tool_slots_do_not_block_ping(tmp_path):
+    manager = JobManager(
+        tmp_path / "jobs",
+        config_path=None,
+        worker_command=[
+            sys.executable,
+            "-c",
+            "import sys; sys.stdin.readline(); sys.stdin.readline()",
+        ],
+    )
+    stdout = io.StringIO()
+    server = McpServer(manager, PathGuard([tmp_path]), allow_jobs=True, stdout=stdout)
+    try:
+        job = manager.submit(
+            find("example-genome/list"), {"target_root": str(tmp_path)}
+        )
+        for request_id in range(17):
+            server.handle_line(
+                json.dumps(
+                    {
+                        "id": request_id,
+                        "method": "tools/call",
+                        "params": {
+                            "name": "job_status",
+                            "arguments": {"job_id": job.id, "wait_seconds": 30},
+                        },
+                    }
+                )
+            )
+        server.handle_line('{"id":"ping","method":"ping"}')
+        replies = {
+            reply["id"]: reply
+            for reply in map(json.loads, stdout.getvalue().splitlines())
+        }
+        assert replies[16]["error"]["code"] == -32000
+        assert replies["ping"]["result"] == {}
+    finally:
+        server.serve(io.BytesIO())
 
 
 def test_read_only_mcp_info_saves_nothing(tmp_path, fake_data):

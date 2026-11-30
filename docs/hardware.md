@@ -9,6 +9,20 @@ page says which hardware speeds it up and by how much. Each figure is labelled:
 
 For memory and disk planning, see [resource estimates](resource_estimates.md).
 
+## Where to put large files
+
+| What | Drive to use |
+|---|---|
+| Temporary work (sort spills, realignment, variant calling) | Your fastest local SSD with ample free space. Set `temp_directory` or pass `--tmp-dir`. |
+| Reference genomes and indexes | A fast local SSD; these files are read repeatedly during a run. |
+| Source BAM/CRAM and finished results | A larger, slower external or network drive is fine once temporary work is on a local SSD. |
+
+Keep active work out of OneDrive, iCloud Drive (including Desktop and Documents
+if synced), Dropbox and Google Drive. Sync can slow a run or make a file
+unavailable partway through. Copy finished results there after the run instead.
+See [temporary files and atomic outputs](data/configuration-guide.md#temporary-files-and-atomic-outputs)
+for how to set the paths and what happens if you leave scratch unset.
+
 ## Genotype imputation
 
 GLIMPSE2 in the optional `imputation` environment runs natively on Apple

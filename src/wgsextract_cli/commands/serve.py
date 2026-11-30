@@ -217,7 +217,7 @@ def _serve_mcp(manager: JobManager, guard: PathGuard, *, allow_jobs: bool) -> No
     )
     server = McpServer(manager, guard, allow_jobs=allow_jobs)
     try:
-        server.serve(sys.stdin)
+        server.serve(sys.stdin.buffer)
     except (KeyboardInterrupt, SystemExit):
         logging.info("Stopping the MCP server.")
 

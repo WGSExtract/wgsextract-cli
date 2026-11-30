@@ -1,12 +1,13 @@
-use std::{thread, time::Duration};
-
 use tauri::Emitter;
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_updater::UpdaterExt;
 
 use crate::update_e2e_overlay;
 
-use super::{env_flag, update_before_exit_hook, write_update_status, AUTO_ACCEPT_UPDATE_ENV};
+use super::{
+    blocking, env_flag, install_and_stop_backend, update_before_exit_hook, write_update_status,
+    AUTO_ACCEPT_UPDATE_ENV,
+};
 
 /// Tells the web UI what File > Check for Updates found, so the app version turns red (or back) without a second check.
 fn emit_menu_check_result<R: tauri::Runtime>(
@@ -157,8 +158,12 @@ pub(crate) fn gfc_update_check_from_menu<R: tauri::Runtime>(app: tauri::AppHandl
             return;
         }
 
-        update_e2e_overlay::pause_for_review();
-        write_update_status("downloading");
+        let _ = blocking(|| {
+            update_e2e_overlay::pause_for_review();
+            write_update_status("downloading");
+            Ok(())
+        })
+        .await;
         update_e2e_overlay::update(
             &app,
             "Downloading update",
@@ -166,20 +171,16 @@ pub(crate) fn gfc_update_check_from_menu<R: tauri::Runtime>(app: tauri::AppHandl
         );
         let progress_app = app.clone();
         let progress_version = update.version.clone();
-        let download_complete_app = app.clone();
-        let download_complete_version = update.version.clone();
-        let mut visible_progress_steps = 0_u8;
         let mut downloaded_bytes = 0_usize;
-        match update
-            .download_and_install(
+        let downloaded = update
+            .download(
                 move |chunk_length, content_length| {
                     downloaded_bytes = downloaded_bytes.saturating_add(chunk_length);
                     let total = content_length
                         .map(|length| format!(" of {}", human_bytes(length)))
                         .unwrap_or_default();
-                    let progress_percent = content_length
-                        .filter(|length| *length > 0)
-                        .map(|length| {
+                    let progress_percent =
+                        content_length.filter(|length| *length > 0).map(|length| {
                             ((downloaded_bytes as f64 / length as f64) * 100.0).clamp(0.0, 100.0)
                         });
                     update_e2e_overlay::update_with_progress(
@@ -191,27 +192,32 @@ pub(crate) fn gfc_update_check_from_menu<R: tauri::Runtime>(app: tauri::AppHandl
                         ),
                         progress_percent,
                     );
-                    if update_e2e_overlay::enabled() && visible_progress_steps < 12 {
-                        visible_progress_steps += 1;
-                        thread::sleep(Duration::from_millis(500));
-                    }
                 },
-                move || {
+                || {},
+            )
+            .await;
+        let install_app = app.clone();
+        let outcome = match downloaded {
+            Ok(bytes) => {
+                blocking(move || {
                     write_update_status("downloaded");
                     update_e2e_overlay::update(
-                        &download_complete_app,
+                        &install_app,
                         "Download complete",
                         &format!(
-                            "Starting installer for version {download_complete_version}; the old app will quit."
+                            "Starting installer for version {}; the old app will quit.",
+                            update.version
                         ),
                     );
                     update_e2e_overlay::pause_for_review();
-                },
-            )
-            .await
-        {
+                    install_and_stop_backend(&install_app, &update, &bytes)
+                })
+                .await
+            }
+            Err(error) => Err(format!("Could not download the update: {error}")),
+        };
+        match outcome {
             Ok(()) => {
-                write_update_status("installed:requesting-restart");
                 app.request_restart();
             }
             Err(error) => {

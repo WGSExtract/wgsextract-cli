@@ -53,6 +53,12 @@ def same_path(first: PathInput, second: PathInput) -> bool:
         return absolute_path(first) == absolute_path(second)
 
 
+def file_generation(path: PathInput) -> tuple[int, int, int, int, int]:
+    """A stat-based fingerprint that detects ordinary writes and replacements."""
+    info = os.stat(path)
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
 def windows_local_app_dir(app: str, author: str) -> Path | None:
     """%LOCALAPPDATA%\\<author>\\<app> on Windows, where platformdirs puts per-user
     config and data. platformdirs asks the shell for the folder and ignores the

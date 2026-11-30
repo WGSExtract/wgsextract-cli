@@ -307,6 +307,10 @@ def test_long_read_cram_realign_budgets_its_spills_and_cram_output(
         psutil, "virtual_memory", lambda: real_memory()._replace(available=64 * GIB)
     )
     ref, cram = _ont_cram(tmp_path)
+    decoding = tmp_path / "OneDrive" / "decode.fa"
+    decoding.parent.mkdir()
+    shutil.copyfile(ref, decoding)
+    shutil.copyfile(ref + ".fai", str(decoding) + ".fai")
     output, scratch = folders
     volumes.sizes[cram] = 100 * 10**9
     # (output GB, --tmp-dir GB): 1.8e11 B of CRAM; 3e11 B of spills plus the
@@ -317,13 +321,20 @@ def test_long_read_cram_realign_budgets_its_spills_and_cram_output(
     volumes.free[output] = budgets[0] - (short == "output")
     volumes.free[scratch] = budgets[1] - (short == "scratch")
     result = _wgsextract(
-        capsys, "realign", "--input", str(cram), "--ref", ref,
+        capsys, "realign", "--input", str(cram), "--ref", ref, "--input-ref", str(decoding),
         "--outdir", str(output), "--format", "CRAM", "--tmp-dir", str(scratch),
         "--threads", "1", "--memory", "256M",
     )  # fmt: skip
     if short is None:
         assert result["status"] == "ok", result["error"]
         assert (output / "ont_aligned.cram").is_file()
+        # #1727: decoding the CRAM can use a different reference than alignment.
+        assert any(
+            warning["code"] == "cloud_synced_storage"
+            and Path(warning["details"]["path"]) == decoding.parent
+            and warning["details"]["role"] == "reference"
+            for warning in result["warnings"]
+        )
     else:
         message = _failure(result)
         directory, needed = (scratch, budgets[1]) if short == "scratch" else (
@@ -430,6 +441,27 @@ def test_gatk_workspace_uses_the_selected_volume(tmp_path):
         assert Path(directory).resolve().is_relative_to(tmp_path.resolve())
         shutil.rmtree(directory)
     assert list(tmp_path.iterdir()) == []
+
+
+def test_1727_gatk_warns_on_a_synced_system_temp_directory(tmp_path, monkeypatch):
+    import tempfile
+
+    from wgsextract_cli.commands.vcf.callers import _gatk_tmp_dir
+    from wgsextract_cli.core.results import CommandResult, collecting
+
+    system_temp = tmp_path / "Dropbox"
+    system_temp.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(system_temp))
+    result = CommandResult(command="vcf gatk")
+    with collecting(result):
+        created = Path(_gatk_tmp_dir())
+    assert created.parent == system_temp
+    assert any(
+        warning.code == "cloud_synced_storage"
+        and warning.details["role"] == "scratch"
+        and Path(str(warning.details["path"])) == system_temp
+        for warning in result.warnings
+    )
 
 
 def test_native_pbmm2_rejects_an_unsupported_internal_sort_override(tmp_path):

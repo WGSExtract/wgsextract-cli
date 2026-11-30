@@ -9,8 +9,9 @@ from pathlib import Path
 
 import pytest
 
-from tests.htslib_helpers import needs_tools
+from tests.htslib_helpers import needs_tools, run_wgsextract, sam_to_bam
 from tests.yleaf_helpers import native_tables as native_tables
+from wgsextract_cli.core.results import CommandResult, collecting
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.ydna.yleaf_native import analysis, data, trees
 from wgsextract_cli.ydna.yleaf_native.markers import (
@@ -132,8 +133,11 @@ def test_missing_intermediate_ancestors_are_neutral_except_for_ftdna(
     )
 
 
-def _y_vcf(path: Path, positions: tuple[int, ...], contig: str = "Y") -> Path:
+def _y_vcf(
+    path: Path, positions: tuple[int, ...], contig: str = "Y", *, depth: int | None = 20
+) -> Path:
     """A single-sample VCF calling G (hemizygous alt) at each A>G marker."""
+    fmt, sample = ("GT:DP", f"1:{depth}") if depth is not None else ("GT", "1")
     path.write_text(
         "##fileformat=VCFv4.2\n"
         f"##contig=<ID={contig},length=1000>\n"
@@ -141,10 +145,66 @@ def _y_vcf(path: Path, positions: tuple[int, ...], contig: str = "Y") -> Path:
         '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Depth">\n'
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
         + "".join(
-            f"{contig}\t{p}\t.\tA\tG\t50\tPASS\t.\tGT:DP\t1:20\n" for p in positions
+            f"{contig}\t{p}\t.\tA\tG\t50\tPASS\t.\t{fmt}\t{sample}\n" for p in positions
         )
     )
     return path
+
+
+@needs_tools("samtools")
+@pytest.mark.parametrize(("depth", "ancient"), [(2, False), (2, True), (4, False)])
+def test_1729_y_low_pass_hint_for_bam(tmp_path, native_tables, depth, ancient):
+    bases = "".join("G" if i in (0, 10, 20, 30) else "A" for i in range(50))
+    reads = [
+        f"y{i}\t0\tchrY\t100\t60\t50M\t*\t0\t0\t{bases}\t{'I' * 50}"
+        for i in range(depth)
+    ]
+    bam = sam_to_bam(["@SQ\tSN:chrY\tLN:400", *reads], tmp_path / "kit.bam")
+    result = CommandResult(command="lineage y-haplogroup")
+    with collecting(result):
+        run_wgsextract(
+            "lineage", "y-haplogroup", "--input", bam, "--build", "hg38",
+            "--outdir", str(tmp_path / "output"), "--min-reads", "2",
+            *(["--ancient"] if ancient else []),
+        )  # fmt: skip
+    hints = [warning for warning in result.warnings if warning.code == "y_low_pass"]
+    if depth == 2 and not ancient:
+        (hint,) = hints
+        assert hint.details["median_marker_reads"] == 2
+        assert "--ancient" in hint.message and "new branches" in hint.message
+    else:
+        assert not hints
+    assert result.metrics["haplogroup"] == "R1b1"
+
+
+@needs_tools("samtools", "bcftools")
+@pytest.mark.parametrize("evidence", ["dp", "low_gq_ad", "no_depth"])
+def test_1729_y_vcf_hint_requires_observed_depth(tmp_path, native_tables, evidence):
+    vcf = _y_vcf(
+        tmp_path / "kit.vcf",
+        (100, 110, 120, 130),
+        depth=None if evidence == "no_depth" else 2,
+    )
+    if evidence == "low_gq_ad":
+        vcf.write_text(
+            vcf.read_text()
+            .replace(
+                "#CHROM",
+                '##FORMAT=<ID=AD,Number=R,Type=Integer,Description="Allelic depth">\n'
+                '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="Genotype quality">\n'
+                "#CHROM",
+            )
+            .replace("\tGT:DP\t1:2\n", "\tGT:AD:GQ\t1:0,2:10\n")
+        )
+    result = CommandResult(command="lineage y-haplogroup")
+    with collecting(result), pytest.raises(WGSExtractError, match="passed QC"):
+        run_wgsextract(
+            "lineage", "y-haplogroup", "--input", str(vcf), "--build", "hg38",
+            "--no-ref-inference", "--outdir", str(tmp_path / "output"),
+        )  # fmt: skip
+    assert any(warning.code == "y_low_pass" for warning in result.warnings) is (
+        evidence != "no_depth"
+    )
 
 
 def _archive(name: str, payload: bytes) -> bytes:

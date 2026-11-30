@@ -1,10 +1,10 @@
-//! macOS: after Uninstall removes what setup installed, the running app moves itself to the Trash,
-//! as dragging it there would, so nothing of the app is left behind.
+//! macOS: Uninstall moves the running app to the Trash before removing what setup installed.
 // Built on other Unix platforms only for its tests.
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
+#[cfg(target_os = "macos")]
+use std::fs;
 use std::{
-    fs,
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
@@ -61,7 +61,8 @@ pub(crate) fn remove_after_exit(dirs: &[PathBuf]) -> Result<(), String> {
 
 /// Moves the running `.app` into ~/.Trash and returns where it went. Fails when the app is not on
 /// the home folder's volume (a mounted DMG, a translocated or external copy): the user drags it.
-pub(crate) fn move_running_app_to_trash() -> Result<PathBuf, String> {
+#[cfg(target_os = "macos")]
+pub(crate) fn move_running_app_to_trash() -> Result<TrashedApp, String> {
     let executable = std::env::current_exe()
         .map_err(|error| format!("could not find the running app: {error}"))?;
     let app = app_bundle(&executable)
@@ -71,14 +72,31 @@ pub(crate) fn move_running_app_to_trash() -> Result<PathBuf, String> {
         .ok_or("could not find the home folder")?;
     fs::create_dir_all(&trash)
         .map_err(|error| format!("could not open {}: {error}", trash.display()))?;
-    let destination = free_trash_path(&trash, &app);
-    fs::rename(&app, &destination).map_err(|error| {
+    let destination = move_app_to_trash(&app, &trash).map_err(|error| {
         format!(
             "could not move {} to the Trash ({error}); drag it to the Trash instead",
             app.display()
         )
     })?;
-    Ok(destination)
+    eprintln!("[uninstall] Moved the app to {}", destination.display());
+    Ok(TrashedApp {
+        original: app,
+        destination,
+    })
+}
+
+pub(crate) struct TrashedApp {
+    original: PathBuf,
+    destination: PathBuf,
+}
+
+impl TrashedApp {
+    pub(crate) fn relocate(&self, path: &Path) -> PathBuf {
+        match path.strip_prefix(&self.original) {
+            Ok(relative) => self.destination.join(relative),
+            Err(_) => path.to_path_buf(),
+        }
+    }
 }
 
 /// `.../Name.app/Contents/MacOS/binary` -> `.../Name.app`.
@@ -87,19 +105,32 @@ fn app_bundle(executable: &Path) -> Option<PathBuf> {
     (app.extension()? == "app").then(|| app.to_path_buf())
 }
 
-/// `Name.app`, or `Name 2.app`, `Name 3.app`, ... when the Trash already holds one.
-fn free_trash_path(trash: &Path, app: &Path) -> PathBuf {
+#[cfg(target_os = "macos")]
+fn move_app_to_trash(app: &Path, trash: &Path) -> std::io::Result<PathBuf> {
+    use std::{ffi::CString, io, os::unix::ffi::OsStrExt};
+
     let stem = app
         .file_stem()
         .map(|stem| stem.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let mut candidate = trash.join(format!("{stem}.app"));
-    let mut copy = 2;
-    while candidate.exists() {
-        candidate = trash.join(format!("{stem} {copy}.app"));
-        copy += 1;
+    let from = CString::new(app.as_os_str().as_bytes())?;
+    for copy in 1.. {
+        let candidate = trash.join(if copy == 1 {
+            format!("{stem}.app")
+        } else {
+            format!("{stem} {copy}.app")
+        });
+        let to = CString::new(candidate.as_os_str().as_bytes())?;
+        // SAFETY: both paths are NUL-terminated and live through the call.
+        if unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) } == 0 {
+            return Ok(candidate);
+        }
+        let error = io::Error::last_os_error();
+        if error.kind() != io::ErrorKind::AlreadyExists {
+            return Err(error);
+        }
     }
-    candidate
+    unreachable!()
 }
 
 fn home_dir() -> Option<PathBuf> {
@@ -110,7 +141,7 @@ fn home_dir() -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use super::{app_bundle, free_trash_path, library_data_dirs, remove_after_exit};
+    use super::{app_bundle, library_data_dirs, remove_after_exit, TrashedApp};
     use std::path::Path;
 
     #[test]
@@ -153,11 +184,33 @@ mod tests {
     }
 
     #[test]
-    fn picks_a_free_name_in_the_trash() {
-        let trash = std::env::temp_dir().join(format!("gfc-trash-test-{}", std::process::id()));
+    fn uninstall_can_run_bundled_tools_after_trashing_without_rewriting_external_paths() {
+        let app = TrashedApp {
+            original: "/Applications/Tool.app".into(),
+            destination: "/Users/example/.Trash/Tool 2.app".into(),
+        };
+        assert_eq!(
+            app.relocate(Path::new("/Applications/Tool.app/Contents/Resources/node")),
+            Path::new("/Users/example/.Trash/Tool 2.app/Contents/Resources/node"),
+        );
+        let external = Path::new("/Applications/Tool.app-copy/node");
+        assert_eq!(app.relocate(external), external);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn trashing_app_does_not_replace_an_existing_copy() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../out");
+        std::fs::create_dir_all(&root).unwrap();
+        let base = tempfile::tempdir_in(root).unwrap();
+        let app = base.path().join("Tool.app");
+        let trash = base.path().join("Trash");
+        std::fs::create_dir(&app).unwrap();
         std::fs::create_dir_all(trash.join("Tool.app")).unwrap();
-        let app = Path::new("/Applications/Tool.app");
-        assert_eq!(free_trash_path(&trash, app), trash.join("Tool 2.app"));
-        std::fs::remove_dir_all(&trash).unwrap();
+        let moved = super::move_app_to_trash(&app, &trash).unwrap();
+        assert_eq!(moved, trash.join("Tool 2.app"));
+        assert!(moved.is_dir());
+        assert!(trash.join("Tool.app").is_dir());
+        assert!(!app.exists());
     }
 }

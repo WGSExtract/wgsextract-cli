@@ -1,4 +1,5 @@
 import { pathInputAttributes } from "./view/path-input.js";
+import { renderStorageAdvisory } from "./view/storage-advisory.js";
 import { applyDataSourcePayload, configValueKey, rowMatchesFilter, firstPathValue, hydrateRows, isSectionVisible, optionDisabledReason, rowContext, splitPathList, withoutDisabledOptions, } from "../../../shared/rendering.js";
 import { escapeAttribute, escapeHTML } from "./dom.js";
 import { buildTagStyle, commandContext, configDataSourceContext, displayOption, localizedStatus, localizedTag, renderIcon, renderIconTitle, renderInlineError, renderLoadingBox, renderLoadingInline, renderTooltip, resolveText, tagStyle, } from "./model.js";
@@ -656,12 +657,14 @@ export function renderConfigSetting(control: ControlSpec, setting: ConfigSetting
     `;
     }
     const inputID = `setting-${control.id}-${setting.id}`;
+    const advisoryID = `${inputID}-storage-advisory`;
+    const advisory = setting.kind === "path" ? renderStorageAdvisory(setting.key ?? setting.id, value, advisoryID) : "";
     return `
     <div class="form-row">
       <label class="row-label" for="${escapeAttribute(inputID)}">${escapeHTML(setting.label)}${renderTooltip(setting.tooltip)}</label>
       ${setting.kind === "path"
-        ? `<span class="input-button-row"><input id="${escapeAttribute(inputID)}" type="text" ${pathInputAttributes(value)} placeholder="${escapeAttribute(setting.placeholder ?? "")}" ${common}>
-              <button type="button" class="secondary-button" data-config-path-prompt="${escapeAttribute(control.id)}:${escapeAttribute(setting.id)}">${escapeHTML(state.labels.chooseButtonTitle)}</button></span>`
+        ? `<div><span class="input-button-row"><input id="${escapeAttribute(inputID)}" type="text" ${pathInputAttributes(value)} placeholder="${escapeAttribute(setting.placeholder ?? "")}" ${common}${advisory ? ` aria-describedby="${escapeAttribute(advisoryID)}"` : ""}>
+              <button type="button" class="secondary-button" data-config-path-prompt="${escapeAttribute(control.id)}:${escapeAttribute(setting.id)}">${escapeHTML(state.labels.chooseButtonTitle)}</button></span>${advisory}</div>`
         : `<input id="${escapeAttribute(inputID)}" type="text" value="${escapeAttribute(value)}" placeholder="${escapeAttribute(setting.placeholder ?? "")}" ${common}>`}
     </div>
   `;

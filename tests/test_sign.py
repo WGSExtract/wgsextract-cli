@@ -100,6 +100,19 @@ def test_1247_verify_reports_truncated_public_key_as_usage_error(
     assert "--public-key" in stderr and "key data" in stderr
 
 
+def test_1711_verify_rejects_oversized_ssh_public_key(tmp_path, outputs):
+    key = _key(tmp_path / "id")
+    _create(outputs, key=key)
+    public_key = Path(f"{key}.pub")
+    with public_key.open("ab") as stream:
+        stream.write(b" " * (64 * 1024))
+    rc, _, stderr = run_cli(
+        ["sign", "verify", str(outputs / "SHA256SUMS"), "--public-key", str(public_key)]
+    )
+    assert rc == 2
+    assert "--public-key" in stderr and "64 KiB" in stderr
+
+
 def test_verify_fails_when_ssh_keygen_never_exits(tmp_path, outputs, monkeypatch):
     key = _key(tmp_path / "id")
     _create(outputs, key=key)

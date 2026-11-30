@@ -14,7 +14,6 @@ import json
 import re
 import shutil
 import threading
-import time
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -522,27 +521,35 @@ def test_the_library_drive_is_checked_when_the_databases_go_elsewhere(
 
 
 @needs_fastvep
-def test_ctrl_c_stops_the_queued_builds_and_the_preparation(publishers, library):
-    """#1010 review: on Ctrl-C or SIGTERM the executors waited for every
-    queued chromosome, so builds kept starting after the user stopped."""
-    publishers.delays["gnomad/chr1.vcf.bgz"] = 2.0
+def test_ctrl_c_stops_the_queued_builds_and_the_preparation(
+    publishers: RangeServer, library: tuple[Path, Path]
+) -> None:
+    """#1760: interrupt only once the build and preparation are both in flight."""
+    started = {path: threading.Event() for path in ("gnomad/chr1.vcf.bgz", "revel.zip")}
+    disconnected = {path: threading.Event() for path in started}
+    release = threading.Event()
+    for path, event in started.items():
+        publishers.body_pauses[path] = (1, event, release)
+        publishers.body_disconnects[path] = disconnected[path]
 
     def interrupt_once_streaming() -> None:
-        # The signal arrives as gnomAD's stream starts (after the plan's and
-        # the step's HEAD), the other builds queued behind it.
-        while publishers.paths.count("gnomad/chr1.vcf.bgz") < 2:
-            time.sleep(0.05)
-        _thread.interrupt_main()
+        if all(event.wait(10) for event in started.values()):
+            _thread.interrupt_main()
 
-    watcher = threading.Thread(target=interrupt_once_streaming, daemon=True)
+    watcher = threading.Thread(target=interrupt_once_streaming)
     watcher.start()
-    with pytest.raises(KeyboardInterrupt):
-        api.ref.acmg_data(_params(library, threads=1))
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            api.ref.acmg_data(_params(library, threads=1))
+        for path, event in disconnected.items():
+            assert event.wait(2), f"Ctrl-C left {path} open"
+    finally:
+        release.set()
+        watcher.join()
 
-    built = _manifest(library)["databases"]
-    assert not [name for name in built if name.endswith("_chr1")]
-    time.sleep(1)
-    assert _manifest(library)["databases"] == built
+    manifest = _manifest(library)
+    assert not any(name.endswith("_chr1") for name in manifest["databases"])
+    assert "phylop/md5sum.txt" not in publishers.get_paths
 
 
 def _link(link: Path, target: Path) -> None:

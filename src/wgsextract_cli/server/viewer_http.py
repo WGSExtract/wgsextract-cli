@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 from typing import TYPE_CHECKING
-from urllib.parse import urlsplit
 
 from .operations import RequestError
 from .viewer_files import CHUNK_BYTES, byte_range, open_viewer_file
@@ -14,22 +14,12 @@ if TYPE_CHECKING:
 
 
 def preflight(handler: Handler) -> None:
-    from .http_api import check_headers
-
     handler.close_connection = True
     try:
-        if (
-            urlsplit(handler.path).path != "/v1/viewer-file"
-            or not handler.server.viewer_files
-        ):
+        path = handler._request_url().path
+        handler._check_request(path, preflight=True)
+        if path != "/v1/viewer-file" or not handler.server.viewer_files:
             raise RequestError(404, "not_found", "Viewer files are disabled.")
-        check_headers(
-            handler.headers.get,
-            handler.server.hosts,
-            None,
-            "server.json",
-            handler.server.allowed_origins,
-        )
         origin = handler.headers.get("Origin")
         if not origin or handler.headers.get("Access-Control-Request-Method") not in (
             "GET",
@@ -69,6 +59,10 @@ def serve_file(handler: Handler, query: dict[str, list[str]]) -> None:
         handler.abort_response()
 
 
+def _file_version(info: os.stat_result) -> tuple[int, int, int, int, int]:
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
 def _serve_file(handler: Handler, query: dict[str, list[str]]) -> None:
     if not handler.server.viewer_files:
         raise RequestError(404, "not_found", "Viewer files are disabled.")
@@ -76,7 +70,11 @@ def _serve_file(handler: Handler, query: dict[str, list[str]]) -> None:
     if len(values) != 1:
         raise RequestError(400, "usage", "Supply exactly one absolute file path.")
     with open_viewer_file(values[0], handler.server.guard) as file:
-        size = os.fstat(file.fileno()).st_size
+        descriptor = file.fileno()
+        info = os.fstat(descriptor)
+        size = info.st_size
+        version = _file_version(info)
+        etag = hashlib.sha256(repr(version).encode("ascii")).hexdigest()
         selected = byte_range(
             handler.headers.get("Range"), size, bodyless=handler.command == "HEAD"
         )
@@ -87,12 +85,13 @@ def _serve_file(handler: Handler, query: dict[str, list[str]]) -> None:
         handler.send_header("Cache-Control", "no-store")
         handler.send_header("X-Content-Type-Options", "nosniff")
         handler.send_header("Accept-Ranges", "bytes")
+        handler.send_header("ETag", f'"{etag}"')
         origin = handler.headers.get("Origin")
         if origin:
             handler.send_header("Access-Control-Allow-Origin", origin)
             handler.send_header(
                 "Access-Control-Expose-Headers",
-                "Content-Length, Content-Range, Accept-Ranges",
+                "Content-Length, Content-Range, Accept-Ranges, ETag",
             )
             handler.send_header("Vary", "Origin")
         if selected is None:
@@ -111,7 +110,7 @@ def _serve_file(handler: Handler, query: dict[str, list[str]]) -> None:
         file.seek(start)
         while remaining:
             chunk = file.read(min(CHUNK_BYTES, remaining))
-            if not chunk:
+            if not chunk or _file_version(os.fstat(descriptor)) != version:
                 handler.abort_response()
                 return
             handler.wfile.write(chunk)
@@ -124,9 +123,9 @@ def openapi_path() -> dict[str, object]:
             "operationId": f"{method}_viewer_file",
             "summary": "Read guarded viewer file bytes (default off)",
             "description": "Requires server.viewer_files and bearer authentication. "
-            "Closed byte ranges stream without a size limit; whole files, suffix "
-            "and open-ended ranges have a 32 MiB fallback limit; a HEAD without "
-            "Range reports the full size of a file of any size.",
+            "GET is limited to 64 MiB per closed byte range, or 32 MiB for whole "
+            "files, suffix and open-ended ranges. HEAD reports the length with "
+            "no size limit.",
             "parameters": [
                 {
                     "name": "path",

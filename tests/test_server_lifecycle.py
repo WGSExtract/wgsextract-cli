@@ -20,7 +20,13 @@ import pytest
 from tests.home_isolation import state_directory_setting
 from tests.server_data import fake_data as fake_data
 from tests.server_data import slow_coverage as slow_coverage
-from tests.server_helpers import FAKE_DIR, Client, _serve, interrupt_serve_announcement
+from tests.server_helpers import (
+    FAKE_DIR,
+    TOKEN,
+    Client,
+    _serve,
+    interrupt_serve_announcement,
+)
 from tests.server_helpers import client as client
 from tests.server_helpers import work as work
 
@@ -100,10 +106,63 @@ def test_jobs_outlive_the_server_and_can_be_rerun(
         _, job = client.request("GET", f"/jobs/{done['id']}")
         assert job["result"]["metrics"]["sorted"] is True
 
+        path = f"/jobs/{running['id']}/rerun"
+        url = urlsplit(client.url)
+        with contextlib.closing(
+            http.client.HTTPConnection(url.hostname, url.port, timeout=5)
+        ) as connection:
+            connection.request(
+                "POST",
+                "/v1" + path,
+                headers={"Authorization": f"Bearer {TOKEN}", "Content-Length": "2"},
+            )
+            # #1711: rerun has no body; it must refuse without waiting for one.
+            with connection.getresponse() as refused:
+                assert refused.status == 400
+                assert refused.headers["Connection"] == "close"
+                assert json.load(refused)["error"]["code"] == "bad_length"
+        _, listed = client.request("GET", "/jobs")
+        assert len(listed["jobs"]) == 2
         status, rerun = client.request("POST", f"/jobs/{running['id']}/rerun")
         assert status == 202 and rerun["id"] != running["id"]
         _, rerun = client.request("GET", f"/jobs/{rerun['id']}?wait=1")
         assert rerun["status"] == "running"
+
+
+def test_1711_event_stream_and_wait_share_budget_leave_cancel_and_health(
+    tmp_path, work, fake_data, slow_coverage
+):
+    bam, ref = fake_data
+    params = {"input": str(bam), "ref": str(ref), "outdir": str(work)}
+    with _serve(tmp_path, [work, FAKE_DIR], max_connections=3) as client:
+        _, job = client.request("POST", "/ops/info/calculate-coverage", params)
+        _wait_for(lambda: any(slow_coverage.iterdir()), tmp_path)
+        path = f"/jobs/{job['id']}"
+        url = urlsplit(client.url)
+        connection = http.client.HTTPConnection(url.hostname, url.port, timeout=5)
+        try:
+            connection.request(
+                "GET",
+                "/v1" + path + "/events",
+                headers={"Authorization": f"Bearer {TOKEN}"},
+            )
+            with connection.getresponse() as stream:
+                assert stream.status == 200
+                status, body = client.request("GET", path + "?wait=1")
+                assert (status, body["error"]["code"]) == (503, "busy")
+                assert client.request("GET", "/health", token=None)[0] == 200
+                assert client.request("DELETE", path)[0] in (200, 202)
+                assert b'"status":"cancelled"' in stream.read()
+        finally:
+            connection.close()
+
+
+def test_1711_single_connection_server_supports_job_wait(tmp_path, work):
+    with _serve(tmp_path, [work], max_connections=1) as client:
+        status, job = client.request(
+            "POST", "/ops/example-genome/list?wait=30", {"target_root": str(work)}
+        )
+        assert status == 200 and job.get("status") == "succeeded", job
 
 
 def test_serve_command_publishes_its_address_and_cleans_up(tmp_path, work):

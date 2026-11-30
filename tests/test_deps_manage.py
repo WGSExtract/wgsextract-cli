@@ -305,6 +305,25 @@ def test_an_unanswered_lockfile_query_does_not_make_a_tool_unavailable(
     assert row["status"] == "missing" and row["can_install"]
 
 
+def test_windows_java17_and_discvrseq_stay_installable_with_a_stale_lock_1725(
+    host: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Pixi on win-64 returns [] in frozen mode with a pre-Java lockfile.
+    pixi = python_tool(
+        host.parent / "stale-pixi",
+        "pixi",
+        "import sys\n"
+        "if sys.argv[1] != 'list' or 'java17' not in sys.argv: sys.exit(1)\n"
+        "if '--locked' in sys.argv: sys.exit('Error: lock file not up-to-date with the workspace')\n"
+        "print('[]')",
+    )
+    monkeypatch.setenv("PIXI_EXE", str(pixi))
+    _, document = _json(capsys, "deps", "list")
+    for tool in ("java17", "discvrseq"):
+        row = _row(document, tool)
+        assert row["status"] == "missing" and row["can_install"]
+
+
 # Tools with a Pixi environment and a native release the user installs.
 MANUAL_ELSEWHERE = [tool for tool in INSTALL_HINTS if tool in PIXI_TOOL_ENVS]
 

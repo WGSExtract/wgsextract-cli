@@ -65,6 +65,14 @@ class YleafTree:
     """Separately licensed corrections for an exact upstream marker table."""
     terms: str = ""
     """Where the licence was checked, and what the source's terms say."""
+    alternate_ancient_builds: frozenset[str] = frozenset()
+    """Builds with a distinct configured ancient panel that need not be fetched."""
+
+    def has_distinct_ancient_panel(self, build: str) -> bool:
+        ancient = self.ancient_files.get(build)
+        return build in self.alternate_ancient_builds or (
+            ancient is not None and ancient != self.positions_files.get(build)
+        )
 
     def positions(self, build: str, ancient: bool = False) -> Path:
         if ancient:
