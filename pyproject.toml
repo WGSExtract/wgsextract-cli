@@ -119,4 +119,5 @@ addopts = "-m 'not remote'"
 markers = [
     "real_config: reads the developer's real config.toml instead of an isolated empty one",
     "remote: reads live third-party data over the network",
+    "shared_fake_data: module uses the shared synthetic genome in out/fake_30x",
 ]

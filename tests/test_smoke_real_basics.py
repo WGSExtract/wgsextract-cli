@@ -15,6 +15,8 @@ from tests.smoke_utils import (
     yleaf_tables_cached,
 )
 
+pytestmark = pytest.mark.shared_fake_data
+
 # --- DEPENDENCY CHECKS ---
 SAMTOOLS_MISSING = not check_tool("samtools")
 BCFTOOLS_MISSING = not check_tool("bcftools")

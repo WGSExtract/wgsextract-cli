@@ -22,6 +22,7 @@ from wgsextract_cli.core.config import get_config_path, settings
 from wgsextract_cli.core.process_registry import proc_registry
 from wgsextract_cli.core.utils import child_stdout_to_stderr, popen, run_command
 
+pytestmark = pytest.mark.shared_fake_data
 CLI_ROOT = Path(__file__).resolve().parents[1]
 FAKE_DIR = CLI_ROOT / "out" / "fake_30x"
 VALIDATOR = Draft202012Validator(results.load_schema())

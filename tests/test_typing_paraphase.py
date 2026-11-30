@@ -11,7 +11,9 @@ from pathlib import Path
 import pytest
 from jsonschema import Draft202012Validator
 
-from tests.fake_tools import FakePixi, python_tool
+from tests.fake_tool_launchers import python_tool
+from tests.fakes.pixi import FakePixi
+from tests.fakes.pixi import fake_pixi as fake_pixi
 from tests.htslib_helpers import needs_tools, sam_to_bam
 from wgsextract_cli.api import TypingParaphaseParams, genotyping
 from wgsextract_cli.core.results import CommandResult

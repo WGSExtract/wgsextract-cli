@@ -1,6 +1,6 @@
 """Version probes, dependency verification and the `deps check` report, run
 against small fake tools on the host's PATH and the fake pixi from
-tests/fake_tools.py."""
+tests/fakes/pixi.py."""
 
 import io
 import json
@@ -13,7 +13,9 @@ from pathlib import Path
 
 import pytest
 
-from tests.fake_tools import FakePixi, python_tool
+from tests.fake_tool_launchers import python_tool
+from tests.fakes.pixi import FakePixi
+from tests.fakes.pixi import fake_pixi as fake_pixi
 from wgsextract_cli import api
 from wgsextract_cli.cli.parser import build_parser
 from wgsextract_cli.core import dependency_checks, pixi_tools, windows_arm64

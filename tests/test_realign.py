@@ -15,7 +15,7 @@ import pytest as pytest
 
 from tests.disk_volumes import GIB as GIB
 from tests.disk_volumes import Volumes as Volumes
-from tests.fake_tools import FakeParabricks as FakeParabricks
+from tests.fakes.parabricks import FakeParabricks as FakeParabricks
 from tests.htslib_helpers import needs_tools as needs_tools
 from tests.htslib_helpers import sam_to_bam as sam_to_bam
 from tests.htslib_helpers import write_fasta as write_fasta

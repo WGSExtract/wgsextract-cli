@@ -15,7 +15,8 @@ from pathlib import Path
 
 import pytest
 
-from tests.fake_tools import FakeGatk, require_bare_name_fakes
+from tests.fake_tool_launchers import require_bare_name_fakes
+from tests.fakes.gatk import FakeGatk
 from tests.htslib_helpers import (
     caller_output_names,
     needs_tools,

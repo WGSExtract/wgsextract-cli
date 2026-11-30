@@ -10,7 +10,7 @@ from typing import Any
 import psutil
 import pytest
 
-from tests.fake_tools import python_tool, require_bare_name_fakes
+from tests.fake_tool_launchers import python_tool, require_bare_name_fakes
 from tests.htslib_helpers import needs_tools
 from wgsextract_cli.commands import benchmark as _benchmark_entry
 from wgsextract_cli.commands.benchmark import core as _benchmark_core

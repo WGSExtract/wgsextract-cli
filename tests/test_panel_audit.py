@@ -108,6 +108,28 @@ def test_1287_audit_distinguishes_mixed_scores_reference_and_phase(
 
 
 @needs_htslib
+def test_1709_panel_audit_rejects_reference_evidence_from_another_sample(
+    tmp_path: Path,
+) -> None:
+    panel, vcf, gvcf = _audit_inputs(tmp_path, phase_set="1")
+    gvcf.write_text(
+        gvcf.read_text(encoding="utf-8").replace("\tTEST\n", "\tOTHER\n"),
+        encoding="utf-8",
+    )
+
+    result = api.panel.audit(
+        api.PanelAuditParams(
+            panel=panel, vcf_input=vcf, gvcf=gvcf, research_panel=True
+        ),
+        check=False,
+    )
+
+    assert result.exit_code == 2
+    assert result.error and "different sample" in result.error.message
+    assert not result.outputs
+
+
+@needs_htslib
 def test_1630_lowercase_vcf_alleles_keep_watched_diplotype(tmp_path: Path) -> None:
     panel, vcf, _ = _audit_inputs(tmp_path, phase_set="1")
     with gzip.open(vcf, "rt", encoding="utf-8") as stream:

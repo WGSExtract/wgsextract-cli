@@ -10,7 +10,8 @@ from typing import Any
 
 import pytest
 
-from tests.fake_tools import FakePixi, python_tool
+from tests.fake_tool_launchers import python_tool
+from tests.fakes.pixi import FakePixi
 from tests.htslib_helpers import needs_htslib
 from tests.test_bam_commands import genome as genome
 from tests.test_bam_commands import no_remote_refs as no_remote_refs

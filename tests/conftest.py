@@ -10,14 +10,13 @@ from typing import Any
 
 import pytest
 
-from tests.fake_tools import FakePixi
 from tests.home_isolation import isolate_home, state_directory_setting
 from tests.macos_openmp import sweep_unwritten_openmp_registrations
 from tests.path_budget import utf16_len
 from wgsextract_cli.core import config as config_module
 from wgsextract_cli.core.config import get_config_path, reload_settings, settings
 from wgsextract_cli.core.dependencies import clear_tool_caches
-from wgsextract_cli.core.runtime import repo_root, source_checkout_root
+from wgsextract_cli.core.runtime import repo_root
 
 
 def _parse_ci_shard(value: str) -> tuple[int, int] | None:
@@ -33,7 +32,7 @@ def _parse_ci_shard(value: str) -> tuple[int, int] | None:
 
 @pytest.hookimpl(optionalhook=True, tryfirst=True)
 def pytest_xdist_make_scheduler(config: pytest.Config, log: Any) -> Any:
-    """Under loadgroup, serialize each module, and all ensure_fake_data users together.
+    """Under loadgroup, serialize each module, and all shared_fake_data modules together.
 
     Those modules share out/fake_30x. The xdist controller sees only node IDs,
     so the group is derived from the module path. xdist's own loadgroup stopped working with pytest 9.2 (#515,
@@ -308,19 +307,6 @@ def short_tmp_path() -> Iterator[Path]:
         f"{tempfile.gettempdir()} is too long to build 175-character paths "
         "under; point TMPDIR (TEMP on Windows) at a shorter folder."
     )
-
-
-@pytest.fixture
-def fake_pixi(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakePixi:
-    """The pixi running the CLI (as `pixi run` exports PIXI_EXE), outside any
-    of its environments, for this checkout's workspace. PATH holds only
-    ``host_bin``: the host's own programs."""
-    root = source_checkout_root()
-    pixi = FakePixi(tmp_path / "pixi", root / "pixi.toml" if root else None)
-    monkeypatch.setenv("PIXI_EXE", str(pixi.exe))
-    monkeypatch.setenv("PATH", str(pixi.host_bin))
-    monkeypatch.delenv("PIXI_ENVIRONMENT_NAME", raising=False)
-    return pixi
 
 
 @pytest.fixture
