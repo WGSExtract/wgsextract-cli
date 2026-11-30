@@ -249,6 +249,8 @@ def test_microarray_compare_build_mismatch_sex_mismatch_and_duplicates(tmp_path)
 
     details = payload["details"]
     assert details["match_mode"] == "rsid"
+    assert details["file1"]["duplicate_positions"] == 1
+    assert details["file2"]["duplicate_positions"] == 1
     assert details["mixed_indels"] == 0
     assert details["mismatches"] == 0
     by_chr = {row["chrom"]: row for row in details["chromosomes"]}
@@ -514,6 +516,41 @@ def test_microarray_compare_duplicate_coords_hg18_par2_self_and_retire_html(tmp_
     by_chr = {row["chrom"]: row for row in par_details["chromosomes"]}
     assert by_chr["XY"]["exact"] == 1
     assert by_chr["XY"]["ploidy_mode"] == "diploid"
+
+    # PR #1840 regression: [II, --] vs [AA] at one coordinate with differing IDs
+    # must pair the two called probes (II vs AA -> mixed_indel), not -- vs AA,
+    # and verdict must report concordance without claiming individual identity.
+    mix1 = tmp_path / "mix1.txt"
+    mix2 = tmp_path / "mix2.txt"
+    mix1.write_text(
+        "# build 37\ni_indel\t1\t30000\tII\ni_nc\t1\t30000\t--\n", encoding="utf-8"
+    )
+    mix2.write_text("# build 37\ni_snv\t1\t30000\tAA\n", encoding="utf-8")
+    outdir_mix = tmp_path / "out_mix"
+    rc, stdout, stderr = run_cli(
+        [
+            "microarray",
+            "compare",
+            "--input",
+            str(mix1),
+            "--input2",
+            str(mix2),
+            "--outdir",
+            str(outdir_mix),
+            "--no-html",
+            "--json",
+        ]
+    )
+    assert rc == 0, stderr
+    mix_details = json.loads(stdout)["details"]
+    assert mix_details["comparable_snps"] == 1
+    assert mix_details["mixed_indels"] == 1
+    assert "individual" not in mix_details["verdict"].lower()
+
+    # Cross-build duplicate_positions counts coordinate duplicates independently
+    # of rsID collisions (rs1 + rs1_indel share pos 10000 on f37 -> 1 duplicate).
+    assert dup_details["file1"]["duplicate_positions"] == 2
+    assert "individual" not in dup_details["verdict"].lower()
 
     # 3. Self-comparison completes cleanly at 100% match.
     outdir_self = tmp_path / "out_self"

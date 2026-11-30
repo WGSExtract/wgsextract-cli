@@ -282,6 +282,7 @@ def _index_file(
     nocalls = 0
     unindexed = 0
     duplicate_positions = 0
+    seen_coords: set[tuple[str, int]] = set()
     par_explicit = 0
     par_lumped_x = 0
 
@@ -340,6 +341,13 @@ def _index_file(
             is_indel=is_indel,
         )
 
+        if by_rsid and pos > 0:
+            coord = (compare_chrom, pos)
+            if coord in seen_coords:
+                duplicate_positions += 1
+            else:
+                seen_coords.add(coord)
+
         key: tuple[str, int] | tuple[str, str] | None
         if by_rsid:
             key = (rsid, compare_chrom) if rsid and rsid != "." else None
@@ -355,10 +363,12 @@ def _index_file(
             index[key] = marker
         elif isinstance(existing, list):
             existing.append(marker)
-            duplicate_positions += 1
+            if not by_rsid:
+                duplicate_positions += 1
         else:
             index[key] = [existing, marker]
-            duplicate_positions += 1
+            if not by_rsid:
+                duplicate_positions += 1
 
     x_haploid = x_non_par_called > 0 and (
         x_non_par_hap > x_non_par_dip
@@ -425,12 +435,18 @@ def _pair_bucket(
                 used2[j] = True
                 break
 
-    # 2. Same variant class (SNV with SNV, InDel with InDel) among remaining markers.
+    # 2. Same variant class (SNV with SNV, InDel with InDel) among remaining
+    #    called markers; exclude no-calls so a no-call never consumes a called
+    #    SNV ahead of an unpaired called InDel.
     for i in order1:
-        if used1[i]:
+        if used1[i] or list1[i].is_nocall:
             continue
         for j in order2:
-            if not used2[j] and list1[i].is_indel == list2[j].is_indel:
+            if (
+                not used2[j]
+                and not list2[j].is_nocall
+                and list1[i].is_indel == list2[j].is_indel
+            ):
                 pairs.append((list1[i], list2[j]))
                 used1[i] = True
                 used2[j] = True
@@ -558,15 +574,15 @@ def _verdict_text(
         return "No comparable overlapping SNPs"
     pct = 100.0 * exact / comparable
     if pct >= 99.5:
-        base = "Strong match on overlapping SNPs (likely same individual)"
+        base = "Very high genotype concordance on overlapping SNPs"
     elif pct >= 98.0:
-        base = "High match on overlapping SNPs (likely same individual)"
+        base = "High genotype concordance on overlapping SNPs"
     elif pct >= 90.0:
-        base = "Moderate match on overlapping SNPs"
+        base = "Moderate genotype concordance on overlapping SNPs"
     elif pct >= 70.0:
-        base = "Partial match on overlapping SNPs"
+        base = "Partial genotype concordance on overlapping SNPs"
     else:
-        base = "Low match on overlapping SNPs (likely different individuals)"
+        base = "Low genotype concordance on overlapping SNPs"
     notes: list[str] = []
     if sex_mismatch:
         notes.append("inferred sex differs")
