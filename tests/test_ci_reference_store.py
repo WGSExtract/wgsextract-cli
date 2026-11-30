@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import io
-import json
 import os
 import shutil
 import subprocess
@@ -19,7 +18,7 @@ from scripts.ci_certify_inputs import check_reference_bytes, validate_reference
 from scripts.ci_certify_setup import prepare_reference
 from scripts.ci_reference_store import ReferenceStore
 from wgsextract_cli.core import constants
-from wgsextract_cli.core.config import get_config_path, settings
+from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.microarray import targets
 from wgsextract_cli.core.ref_library import catalog
 
@@ -88,7 +87,6 @@ def shared_reference(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Referen
         check_reference_bytes(store.library, store.version, shared=True)
     )
     monkeypatch.chdir(tmp_path / "first")
-    settings["reference_library"] = str(Path.cwd() / "reference")
     prepare_reference(download=False)
     return store
 
@@ -99,7 +97,6 @@ def test_1637_second_worktree_reuses_verified_inputs_and_rejects_a_changed_file(
     first = Path.cwd() / "reference"
     monkeypatch.chdir(first.parent.parent / "second")
     second = Path.cwd() / "reference"
-    settings["reference_library"] = str(second)
     prepare_reference(download=False)
     assert second.is_symlink()
     assert (first / "genomes/hs38.fa.gz").samefile(second / "genomes/hs38.fa.gz")
@@ -127,23 +124,35 @@ def test_1637_setup_does_not_reapprove_a_modified_fasta_index(
         validate_reference()
 
 
-def test_1637_setup_loads_reference_settings_in_a_fresh_process(
+def test_1817_certification_ignores_personal_reference_settings(
+    shared_reference: ReferenceStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    personal = Path.cwd().parent / "personal-reference"
+    personal.mkdir()
+    support = personal / "support.txt"
+    support.write_text("Personal data")
+    settings["reference_library"] = str(personal)
+    settings["reference_genome_library"] = str(personal / "other-genomes")
+
+    validate_reference()
+    monkeypatch.chdir(Path.cwd().parent / "second")
+    prepare_reference(download=False)
+    assert (Path.cwd() / "reference").resolve() == shared_reference.library
+    validate_reference()
+    assert support.read_text() == "Personal data"
+
+
+def test_1637_setup_preserves_a_worktree_reference_directory(
     shared_reference: ReferenceStore,
 ) -> None:
-    tools = Path(__file__).resolve().parents[1] / "scripts"
-    configured = Path.cwd().parent / "personal-reference"
-    with get_config_path().open("a", encoding="utf-8") as config:
-        config.write(f"\nreference_library = {json.dumps(str(configured))}\n")
-    run = subprocess.run(
-        [sys.executable, str(tools / "ci_certify_setup.py"), "--link-reference"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert run.returncode != 0
-    assert "Refusing to change configured reference library" in run.stderr
-    assert str(configured) in run.stderr
-    assert (Path.cwd() / "reference").resolve() == shared_reference.library
+    root = Path.cwd() / "reference"
+    root.unlink()
+    root.mkdir()
+    support = root / "support.txt"
+    support.write_text("Existing local reference data")
+    with pytest.raises(ValueError, match="Existing reference library left unchanged"):
+        prepare_reference(download=False)
+    assert support.read_text() == "Existing local reference data"
 
 
 def test_1637_migration_only_links_ignored_byte_identical_fastas(
@@ -183,17 +192,16 @@ def test_1637_migration_leaves_existing_hardlink_and_certification_intact(
     validate_reference()
 
 
-def test_1637_legacy_certification_validates_the_configured_genome_directory(
+def test_1637_legacy_certification_validates_the_worktree_reference(
     shared_reference: ReferenceStore,
 ) -> None:
-    legacy = Path.cwd() / "legacy"
+    legacy = Path.cwd() / "reference"
+    legacy.unlink()
     shutil.copytree(shared_reference.library, legacy)
     retained = Path.cwd() / "out/certify/inputs"
     retained.mkdir(parents=True)
     shutil.copy(shared_reference.version / constants.BOOTSTRAP_FILENAME, retained)
-    settings["reference_library"] = str(legacy)
     validate_reference()
-
-    settings["reference_genome_library"] = str(Path.cwd() / "other-genomes")
-    with pytest.raises(ValueError, match="missing or corrupt.*other-genomes"):
+    (legacy / "genomes" / "hs38.fa.gz").unlink()
+    with pytest.raises(ValueError, match="missing or corrupt"):
         validate_reference()
