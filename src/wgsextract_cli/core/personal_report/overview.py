@@ -172,7 +172,7 @@ def _lineage(ctx: _Context) -> ReportSectionDocument:
     y = ctx.latest(_command("lineage y-haplogroup"))
     mt = ctx.latest(_command("lineage mt-haplogroup"))
     section = _section("lineage", [y, mt], ctx)
-    from wgsextract_cli.commands._lineage_links import tree_links
+    from wgsextract_cli.core.lineage_links import tree_links
 
     sex = ctx.fact("sex")
     female = bool(sex and str(sex.get("value")) == "Female")

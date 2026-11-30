@@ -26,7 +26,7 @@ _WINDOWS_TYPING_TOOLS = {
 
 
 def _phylop_needs_bigwig(args: argparse.Namespace) -> bool:
-    from wgsextract_cli.commands.vcf.basic import _select_vcf_input
+    from wgsextract_cli.core.vcf_input import select_vcf_input
 
     resource = getattr(args, "phylop_file", None)
     if not resource:
@@ -34,7 +34,7 @@ def _phylop_needs_bigwig(args: argparse.Namespace) -> bool:
         # or creating outputs. Keep table-backed annotation available.
         lib = ReferenceLibrary(
             getattr(args, "ref", None),
-            input_path=_select_vcf_input(args),
+            input_path=select_vcf_input(args),
         )
         resource = lib.phylop_file
     return not resource or str(resource).lower().endswith((".bw", ".bigwig"))

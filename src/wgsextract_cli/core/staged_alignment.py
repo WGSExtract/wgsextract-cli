@@ -768,8 +768,6 @@ def main() -> None:
     options = parser.parse_args()
     options.compression_threads = options.compression_threads or options.threads
 
-    from wgsextract_cli.cli.bootstrap import signal_handlers
-
     action = _mark if options.action == "mark" else _merge
 
     def run_owned_action() -> None:
@@ -785,7 +783,7 @@ def main() -> None:
                 )
             action(options)
 
-    with signal_handlers():
+    with stop.signal_handlers():
         try:
             stop.wait_for_io(run_owned_action, unblock=proc_registry.cancel)
         except KeyboardInterrupt:

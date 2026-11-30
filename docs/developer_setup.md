@@ -417,6 +417,12 @@ apart. Reach it through `current_result()`, `report()`, `checkpoint()` and
 future's done-callbacks in the context they were added in); ruff rejects a
 bare `threading.Thread` or `ThreadPoolExecutor` in command code.
 
+`core/` must not import `api/`, `cli/`, `commands/`, `server/`, or the CLI
+entrypoints, even lazily or for type checking. Put shared cancellation and
+progress in `core/operation_signals.py`, and keep reusable metrics and evidence
+parsing in core. Upper layers own command registration, typed dispatch, and
+request errors; pass only the data or policies a core check needs.
+
 ### Issue-report package
 
 Issue-report internals live in `core/issue_report/`: `redaction.py` sanitizes
