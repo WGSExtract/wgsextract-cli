@@ -78,12 +78,16 @@ See [pharmacogenomics and repeat typing](variants.md#pharmacogenomics-and-repeat
 
 **Question:** How can I apply the same set of genes, sites or rules to my sample?
 
-Use `panel check` to validate the panel definition, `panel bed` to list its
-target intervals, and `panel audit` to apply the panel to a sample. Check
-the reference build, units and any required annotations before interpreting
-a result. Use [reference evidence](reference-evidence.md) if the distinction
-between a reference call and no evidence matters. See the
-[panel guide](panel.md) for a worked example and interpretation limits.
+Use `panel check --panel my_panel.toml` to validate the panel and resolve its
+genes. Add `--json` to see the resolved gene spans. Use `panel audit` to apply
+the panel to a sample. Check the reference build, units and any required
+annotations before interpreting a result. Use
+[reference evidence](reference-evidence.md) if the distinction between a
+reference call and no evidence matters. See the [panel guide](panel.md)
+for a worked example and interpretation limits.
+
+For adaptive sampling, `panel bed` makes padded intervals from a gene list or
+preset. It does not read research panel definitions.
 
 ## Glossary
 
