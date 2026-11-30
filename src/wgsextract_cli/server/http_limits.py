@@ -1,4 +1,4 @@
-"""Bound accepted connections and input deadlines, not authenticated responses."""
+"""Bound accepted connections, input deadlines and stalled writes."""
 
 from __future__ import annotations
 
@@ -8,6 +8,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from socketserver import TCPServer
 from threading import BoundedSemaphore, Lock, Timer
 from typing import Any
+
+WRITE_TIMEOUT_SECONDS = 10.0
 
 
 class LimitedHTTPServer(ThreadingHTTPServer):
@@ -44,9 +46,8 @@ class LimitedHTTPServer(ThreadingHTTPServer):
         try:
             super().process_request(request, client_address)
         except Exception:
-            # SIGINT can unwind dispatch after the worker already released its
-            # slot. Don't release it twice and mask the shutdown with ValueError.
             self._connections.release()
+            self.shutdown_request(request)
             raise
 
     def process_request_thread(
@@ -72,6 +73,7 @@ class LimitedHandler(BaseHTTPRequestHandler):
 
     def handle_one_request(self) -> None:
         self.response_started = False
+        self.connection.settimeout(None)
         self._start_input(self.server.header_timeout_seconds)
         try:
             super().handle_one_request()
@@ -79,6 +81,7 @@ class LimitedHandler(BaseHTTPRequestHandler):
             self._finish_input()
 
     def read_body(self, length: int, *, timeout: float) -> bytes:
+        self.connection.settimeout(None)
         self._start_input(timeout)
         try:
             raw = self.rfile.read(length)
@@ -87,6 +90,10 @@ class LimitedHandler(BaseHTTPRequestHandler):
         if expired:
             raise ConnectionAbortedError("Request body deadline expired.")
         return raw
+
+    def end_headers(self) -> None:
+        self.connection.settimeout(WRITE_TIMEOUT_SECONDS)
+        super().end_headers()
 
     def _start_input(self, timeout: float) -> None:
         with self._input_lock:

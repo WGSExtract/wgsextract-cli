@@ -98,12 +98,16 @@ if sys.platform == "win32":
         options = _FILE_SYNCHRONOUS_IO_NONALERT | (
             _FILE_DIRECTORY_FILE if directory else _FILE_NON_DIRECTORY_FILE
         )
+        # Windows can defer the write timestamp until the writer closes.
+        sharing = (
+            _FILE_SHARE_READ | _FILE_SHARE_WRITE if directory else _FILE_SHARE_READ
+        )
         status = _open_file(
             ctypes.byref(handle),
             access,
             ctypes.byref(attributes),
             ctypes.byref(_IoStatusBlock()),
-            _FILE_SHARE_READ | _FILE_SHARE_WRITE,
+            sharing,
             options,
         )
         if status < 0:

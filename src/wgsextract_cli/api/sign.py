@@ -17,7 +17,8 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from wgsextract_cli.core.results import CommandResult
+from wgsextract_cli.core.paths import append_suffix
+from wgsextract_cli.core.results import CommandResult, manifest_path_for
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
 from ._params import Params, param, with_config_defaults
@@ -76,6 +77,17 @@ class SignCreateParams(Params):
                 yield manifest_path(self).parent
             except WGSExtractError:
                 pass  # inputs on different drives; the job fails before writing
+
+    def implied_paths(self) -> Iterator[tuple[str, Path]]:
+        from wgsextract_cli.commands.sign import manifest_path
+
+        try:
+            manifest = manifest_path(self)
+        except WGSExtractError:
+            return  # the command fails before writing
+        yield "manifest", manifest
+        yield "signature", append_suffix(manifest, ".sig")
+        yield "result manifest", manifest_path_for(manifest)
 
 
 @dataclass(frozen=True, kw_only=True)

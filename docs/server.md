@@ -140,7 +140,7 @@ A failed analysis is not an HTTP error. Its job finishes with status
 | `GET /v1/jobs/{id}/events` | Server-sent events: status changes and progress; ends when the job does |
 | `GET /v1/jobs/{id}/log?tail=N` | The last N lines of the job's log (default 200; 0 for all) |
 | `DELETE /v1/jobs/{id}` | Cancel a queued or running job |
-| `POST /v1/jobs/{id}/rerun` | Start a new job with the same parameters |
+| `POST /v1/jobs/{id}/rerun` | Start a new job with the same parameters; no request body |
 | `GET /v1/manifest?path=&full=1` | A result manifest (`*.manifest.json`); `provenance` only with `full=1` |
 | `GET /v1/variants?path=&gene=&rsid=&region=&clinvar=&min_confidence=&columns=&limit=&cursor=` | Rows of a `vcf table` output; see [Lookups](#lookups) |
 | `GET /v1/report?path=&section=` | A sample's personal report; see [Lookups](#lookups) |
@@ -177,6 +177,10 @@ only with `full=1`, to keep responses short.
 Operation submissions require `Content-Length` (use `0` for an empty body).
 Requests using `Transfer-Encoding` are rejected with 400. The server closes
 the connection if it cannot read the complete request body within 10 seconds.
+It rejects duplicate security-sensitive headers (including `Host`, `Origin`
+and `Authorization`), even on viewer CORS preflight. With `Expect: 100-continue`,
+it checks the route, headers, authentication and body framing before inviting
+the client to send the body.
 
 The event stream keeps the latest 1,024 events per job for active jobs and
 the 128 most recently finished jobs. Reconnecting with an older event ID
@@ -184,6 +188,12 @@ returns only the events still in memory. Older job records and logs remain
 available on disk. For those jobs, and after a server restart, the stream
 sends just the job's final status, not its original events.
 Job listings use a compact on-disk index rebuilt from the records on startup.
+Event streams and requests waiting for unfinished jobs share at most half the
+configured connection slots (rounded down, minimum one). With two or more
+connections this leaves room for requests such as health and cancellation.
+If the wait slots are busy, the server returns 503
+`busy`; retry later or poll without `wait`. Stalled writes time out after
+10 seconds.
 
 ### Lookups
 
@@ -192,6 +202,7 @@ The server answers three read-only lookups itself, without a job, over HTTP
 `read_manifest`, `query_variants`, `report_section`). Their paths must be in
 an allowed folder.
 
+Manifest and report JSON files are limited to 16 MiB.
 Manifest and report readers check the document identifier and the object
 containers they use, not the complete writer schema. Returned field values remain
 opaque rather than being coerced or cast to canonical writer models.
@@ -219,7 +230,11 @@ collisions).
   `cursor` for the next page. The SQLite database is fastest: it uses its
   gene and position indexes, and starts a page at its cursor. A TSV or
   Parquet table is read from the start for every page, so use SQLite for
-  paging through large tables. A page whose rows have automated ACMG classes
+  paging through large tables. Each query has a scan budget of one million
+  visited rows and a 10-second processing deadline, checked between reads.
+  SQLite also interrupts long internal scans. If a query returns `query_limit`,
+  try an indexed gene or region filter on the SQLite table.
+  A page whose rows have automated ACMG classes
   (`acmg_*` columns, from [`vcf acmg`](acmg.md)) also has `disclaimer`: they
   are research only, not a diagnosis. Boolean query parameters take
   `true`/`false`, `yes`/`no` or `1`/`0`.
@@ -341,23 +356,30 @@ On Windows, use an absolute path under a canonical allowed root on a local
 drive. UNC paths and mapped network drives are not supported. The server opens
 each component relative to a pinned directory handle and refuses symlinks,
 junctions and other reparse points along the path, even if they point inside
-an allowed root. Use the file's direct local path instead.
+an allowed root. Use the file's direct local path instead. The viewer also
+refuses files with an open writer on Windows, where writes can become visible
+before the file timestamp changes.
 
 On Unix, the server pins the canonical path with directory-relative, no-follow
 opens. On platforms without a safe open method, file serving fails closed with
 503 `viewer_unavailable`; the job API remains available.
 The path guard is not a sandbox against other programs running as you.
 
-Send `Range: bytes=START-END` for a closed byte range. The endpoint supports
-suffix and open-ended ranges too; those and whole-file reads have a 32 MiB
-fallback limit. Closed ranges can exceed that limit and stream in 64 KiB chunks.
-An invalid, multipart, unsatisfiable or oversized fallback range returns 416
-with `Content-Range: bytes */SIZE`. `HEAD` returns the same metadata without
-bytes, except that a `HEAD` with no `Range` returns 200 and the full
-`Content-Length` for a file of any size. Read/seek failures after response headers abort the connection instead
-of inserting an error response into the genomic bytes. Clients must reject an
-incomplete body. For browser requests, only an exact configured app origin receives CORS
-access, including preflight for `Authorization` and `Range`. The endpoint sends
+Send `Range: bytes=START-END` for a closed byte range. Each closed-range GET
+can return up to 64 MiB. Whole-file, suffix and open-ended GETs can return up to
+32 MiB. An invalid, multipart, unsatisfiable or oversized range returns 416
+with `Content-Range: bytes */SIZE`. `HEAD` returns metadata without the GET
+size caps; without a range, it reports the full file size.
+Range responses include an `ETag` so clients can reject a multi-request read
+if the file changes between requests.
+Update the desktop app along with the server if you need larger ranges. The
+current app requests those in smaller pieces; older apps may show a read
+error for a range larger than 64 MiB.
+Read/seek failures and detected in-place file changes after response headers
+abort the connection rather than adding an error to the genomic bytes.
+Clients must reject an incomplete body. For browser requests, only an exact
+configured app origin receives CORS access, including preflight for
+`Authorization` and `Range`. The endpoint sends
 no wildcard CORS or credential/cookie permission. Keep the general API token in
 your trusted client backend; do not give it to a genome viewer page.
 
@@ -394,6 +416,9 @@ With `--allow-jobs`, `cancel_job` is offered too. Each MCP session has its
 own jobs, so several agents can run servers at once. When the client
 disconnects, its running jobs are cancelled and the session's job records
 are removed; outputs and their manifests stay where the jobs saved them.
+A line over 1 MiB closes the stdio session after an error. Stdio accepts up
+to 16 concurrent tool calls; if all slots are in use, excess calls receive
+JSON-RPC error `-32000` while control messages remain available.
 
 - **Query tools** wait for the result. They send `notifications/progress`
   when the client gives a `progressToken`, and are cancelled by
@@ -441,8 +466,11 @@ The token and port are new each launch unless you fix the port with
 `--port` or `server_mcp_port`; a client can read both from `mcp.json`. The
 server is guarded like the HTTP API: it listens on 127.0.0.1 only, refuses
 requests without the token (401 `unauthorized`) or with a foreign `Host`
-or `Origin` (403 `bad_host`, `bad_origin`), and limits request bodies to
-1 MB. The tools, `--allow-jobs`, `--allow-destructive` and the path guard
+or `Origin` (403 `bad_host`, `bad_origin`). Duplicate `Host`, `Origin` or
+`Authorization` headers are refused. Requests have a 1 MiB body limit;
+the transport limits concurrency to 32, closes idle keep-alives after
+five seconds and closes incomplete requests after ten seconds. The tools,
+`--allow-jobs`, `--allow-destructive` and the path guard
 are the same as on stdio.
 
 Unlike stdio, every client of one server shares its job list: anyone with

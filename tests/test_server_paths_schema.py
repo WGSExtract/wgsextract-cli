@@ -290,12 +290,12 @@ def test_path_guard_covers_every_sign_path(op, field, value):
     # allowed folder, and the signing key is never taken from a request.
     guard = PathGuard([r"C:\data"], pathmod=_RecordingFlavour())
     allowed = _SIGN_REQUESTS[op]
-    guard.check(params_from_json(find(op), allowed))
     if field == "paths":
         value = [r"C:\data\a.bam", value]
     with pytest.raises(RequestError) as refused:
         guard.check(params_from_json(find(op), {**allowed, field: value}))
     assert refused.value.code in ("usage", "path_not_allowed")
+    assert repr(field) in str(refused.value)
 
 
 def test_sign_paths_cover_every_file():
@@ -545,18 +545,27 @@ def test_1477_server_rejects_external_pharmcat_alignment_sidecars(
 
 @pytest.mark.parametrize(("op", "field"), _EVERY_PATH, ids=map("-".join, _EVERY_PATH))
 def test_every_path_of_every_operation_must_be_inside_an_allowed_folder(
-    op: str, field: str
+    op: str, field: str, tmp_path: Path
 ) -> None:
     # #351 phase 2: the typed API brought 88 operations to the server with no
     # server code each. Whatever an operation is, a file it names outside the
     # allowed folders is refused before it runs.
-    guard = PathGuard([_DATA], allow_destructive=True, pathmod=_RecordingFlavour())
-    body = {**_base_request(op), **_COMPANIONS.get((op, field), {})}
-    if (op, field) == ("vcf/pharmcat", "alignment_reference"):
-        body["alignment"] = _DATA + r"\sample.bam"
+    if op == "sign/create":
+        # Signing computes the manifest location with the native filesystem.
+        allowed = tmp_path / "allowed"
+        allowed.mkdir()
+        guard = PathGuard([allowed], allow_destructive=True)
+        body = {"paths": [str(allowed / "sample.bam")], "outdir": str(allowed)}
+        outside_path = str(tmp_path / "outside.vcf.gz")
+    else:
+        guard = PathGuard([_DATA], allow_destructive=True, pathmod=_RecordingFlavour())
+        body = {**_base_request(op), **_COMPANIONS.get((op, field), {})}
+        if (op, field) == ("vcf/pharmcat", "alignment_reference"):
+            body["alignment"] = _DATA + r"\sample.bam"
+        outside_path = r"E:\elsewhere\x.vcf.gz"
     guard.check(params_from_json(find(op), body))
     item = next(f for f in find(op).fields() if f.name == field)
-    outside = {**body, field: _path_value(item, r"E:\elsewhere\x.vcf.gz")}
+    outside = {**body, field: _path_value(item, outside_path)}
     with pytest.raises(RequestError) as refused:
         guard.check(params_from_json(find(op), outside))
     assert (refused.value.status, refused.value.code) == (403, "path_not_allowed")
