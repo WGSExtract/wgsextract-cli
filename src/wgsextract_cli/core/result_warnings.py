@@ -8,6 +8,8 @@ from wgsextract_cli.core.output_schema import Constraints
 
 Scalar = str | int | float | bool | None
 RESOURCE_REF_MISMATCH_EXCLUDED = "annotation_ref_mismatch_excluded"
+CLOUD_SYNCED_STORAGE = "cloud_synced_storage"
+NETWORK_STORAGE = "network_storage"
 
 
 @dataclass
@@ -30,7 +32,9 @@ def _same_resource(a: dict[str, Scalar], b: dict[str, Scalar]) -> bool:
 
 
 def add_warning(warnings: list[ResultWarning], warning: ResultWarning) -> bool:
-    """Record a warning unless that resource's REF check was already reported."""
+    """Record a warning unless an advisory for that same condition is present."""
+    if warning.code in {CLOUD_SYNCED_STORAGE, NETWORK_STORAGE} and warning in warnings:
+        return False
     if warning.code == RESOURCE_REF_MISMATCH_EXCLUDED and any(
         existing.code == warning.code
         and _same_resource(existing.details, warning.details)

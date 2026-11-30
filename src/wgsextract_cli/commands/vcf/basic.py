@@ -47,7 +47,7 @@ from wgsextract_cli.core.resource_estimates import (
 )
 from wgsextract_cli.core.results import current_result
 from wgsextract_cli.core.sample_ploidy import ploidy_args, sex_samples_args
-from wgsextract_cli.core.temp_directory import scratch_parent
+from wgsextract_cli.core.temp_directory import scratch_parent, warn_workload_storage
 from wgsextract_cli.core.utils import (
     MissingDependencyError,
     UsageError,
@@ -184,6 +184,7 @@ def caller_setup(
         raise WGSExtractError(
             SHARED_LOG_MESSAGES["ref_required_for"].format(task="variant calling")
         )
+    warn_workload_storage(outdir, resolved_ref, library=lib.root)
     from wgsextract_cli.core.artifact_checks import require_consumable
     from wgsextract_cli.core.calling_reference import validate_calling_reference
 
