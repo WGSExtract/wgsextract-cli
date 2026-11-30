@@ -41,14 +41,16 @@ async function isolatedRoot(t) {
     return root;
 }
 
-async function browserFixture(t, { cost = "unconstrained", cli = false } = {}) {
+async function browserFixture(t, { cost = "unconstrained", cli = false, deferRenderedBindings = false } = {}) {
     t.mock.method(systemNetworkCost, "detect", async () => cost);
     const bundleRoot = await mkdtemp(path.join(tmpdir(), "net-consent-"));
+    const renderedBindings = deferRenderedBindings ? Promise.withResolvers() : undefined;
     const pendingRequests = new Set();
     const manager = createProcessManager({ maxOutputBytes: 1048576, maxErrorBytes: 65536 });
     const server = createServer();
     let browserContext;
     t.after(async () => {
+        renderedBindings?.resolve();
         try {
             if (browserContext) await within(browserContext.close(), "Closing Chromium");
         } finally {
@@ -128,13 +130,23 @@ async function browserFixture(t, { cost = "unconstrained", cli = false } = {}) {
             } },
         };
     });
+    if (renderedBindings) {
+        await page.route("**/client/events.js", async (route) => {
+            await renderedBindings.promise;
+            await route.continue();
+        }, { times: 1 });
+    }
     // Keep Playwright's page timeout: loading local modules can take longer than fixture cleanup under CPU contention.
-    await page.goto(origin, { waitUntil: "domcontentloaded" });
+    await Promise.all([
+        renderedBindings && page.waitForRequest("**/client/events.js"),
+        page.goto(origin, { waitUntil: "domcontentloaded" }),
+    ]);
     await page.locator("html[data-test-updater-ready]").waitFor({ state: "attached" });
     return {
         page, external, setupCalls,
         updates: () => page.evaluate(() => window.updateRequests),
         startupUpdate: () => page.locator("html[data-test-startup-update]").waitFor({ state: "attached" }),
+        resumeRenderedBindings: () => renderedBindings?.resolve(),
     };
 }
 
@@ -218,7 +230,9 @@ test("#1591 first launch makes no outbound requests until OK, then starts setup 
 });
 
 test("#1591 Not now opens Settings offline, turns off update checks, and the checkbox turns them back on", browserTestOptions, async (t) => {
-    const { page, external, setupCalls, updates, startupUpdate } = await browserFixture(t);
+    // #1815: Home must work even when startup's deferred bindings have not loaded.
+    const { page, external, setupCalls, updates, startupUpdate, resumeRenderedBindings } =
+        await browserFixture(t, { deferRenderedBindings: true });
     await page.getByRole("button", { name: "Not now" }).click();
     const mode = page.getByRole("combobox", { name: /^Network mode/ });
     await mode.waitFor();
@@ -228,6 +242,7 @@ test("#1591 Not now opens Settings offline, turns off update checks, and the che
     assert.equal(await allow.isChecked(), false);
     await page.getByRole("button", { name: "Home" }).click();
     await page.getByText("Available offline.").waitFor();
+    resumeRenderedBindings();
     assert.deepEqual({ external, setupCalls, updates: await updates() }, { external: [], setupCalls: [], updates: [] });
     await page.evaluate(() => window.dispatchEvent(new Event("wgsextract-gui-check-for-updates")));
     await page.waitForFunction(() => window.updateRequests.includes("gfc_update_check_from_menu"));
