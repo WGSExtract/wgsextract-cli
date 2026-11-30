@@ -262,7 +262,8 @@ test("Tauri hands the API token to Node and its own page without argv", async ()
   assert.match(backend, /\.env\("GFC_API_TOKEN", launch\.api_token\)/);
   assert.match(backend, /\.args\(\["--port", "0", "--host", "127\.0\.0\.1", "--bundle"\]\)/);
   assert.doesNotMatch(backend, /\.arg\([^)]*token/i);
-  assert.match(main, /if \(location\.origin !== \{origin:\?\}\)/);
+  assert.match(main, /if \(location\.origin !== \{js_origin\}\) \{\{\s*return;/);
+  assert.match(main, /js_origin = serde_json::to_string\(&origin\)/);
 });
 
 test("Tauri hands test harnesses the token only next to the port file they asked for", async () => {
@@ -285,10 +286,10 @@ test("Tauri updater menu follows platform menu conventions", async () => {
   assert.match(menuRs, /#\[cfg\(target_os = "macos"\)\]\s+add_check_for_updates_to_app_menu/);
   assert.match(menuRs, /let app_menu_title = app_menu_title\(app\);/);
   assert.match(menuRs, /find_submenu_by_text\(menu, &app_menu_title\)/);
-  assert.match(menuRs, /#\[cfg\(not\(target_os = "macos"\)\)\]\s+add_items_to_file_menu\(app, menu, &\[load_bundle, check_for_updates\]\)/);
+  assert.match(menuRs, /#\[cfg\(not\(target_os = "macos"\)\)\]\s+leading_items\.push\(check_for_updates\)/);
   // Neither the Trash nor a Linux package manager removes what setup put in the home folder; the File
   // menu has the app's Uninstall everywhere but Windows, whose NSIS uninstaller does it.
-  assert.match(menuRs, /#\[cfg\(not\(windows\)\)\]\s+add_uninstall_to_file_menu\(app, menu\)/);
+  assert.match(menuRs, /#\[cfg\(not\(windows\)\)\]\s+leading_items\.push\(&uninstall\)/);
   assert.match(mainRs, /cfg!\(not\(windows\)\) && env_flag\(app_uninstall::AUTO_RUN_UNINSTALL_ENV\)/);
   assert.match(mainRs, /mod menu;/);
   assert.match(mainRs, /app_uninstall::UNINSTALL_MENU_ID => app_uninstall::request_uninstall\(app\)/);
