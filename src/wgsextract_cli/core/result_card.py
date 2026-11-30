@@ -84,6 +84,8 @@ def card_path(
         if not folder:
             return None
         name = f"{_input_name(local[0])}_{'_'.join(result.command.split()) or 'wgsextract'}"
+        if result.provenance.params.get("detailed") is True:
+            name += "_detailed"
         base = Path(folder).expanduser().absolute()
         manifest = manifest_dir_for(base) / (name + MANIFEST_SUFFIX)
     else:

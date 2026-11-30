@@ -459,10 +459,10 @@ def test_info_chip_detailed_writes_card_and_html_with_reference_rates(tmp_path):
     payload = json.loads(stdout)
     details = payload["details"]
     assert details["skipped_lines"] == 1
-    assert details["duplicated_coords_adjacent"] >= 1
+    assert details["duplicated_coords_adjacent"] == 94
     assert details["duplicated_labels_adjacent"] == 1
     assert details["out_of_order_transitions"] == 2
-    assert details["out_of_order_total"] >= 2
+    assert details["out_of_order_total"] == 73
     assert details["totals"]["num_probes"] == 120
     assert details["totals"]["nocalls"] == 18
 
@@ -536,3 +536,102 @@ def test_info_chip_detailed_fasta_fallback_and_ancestry_format(tmp_path):
     assert details["totals"]["half_variant"] == 1
     assert details["totals"]["variant"] == 1
     assert "FASTA mini_hg19.fa" in (details["ref_source"] or "")
+
+
+def test_decode_ref_bases_rejects_malformed_payloads():
+    from wgsextract_cli.core.microarray.ref_bases import (
+        decode_ref_bases,
+        encode_ref_bases,
+    )
+
+    valid = encode_ref_bases({"1": {100: "A", 200: "C"}})
+    # Truncated base array, trailing junk, runaway varint, zero delta, bad contig.
+    malformed = [
+        valid[:-1],
+        valid + b"\x00",
+        b"WGSREF\x01\x00\x01\x011\x01\x00\x00\x00" + b"\x80" * 10 + b"\x00",
+        b"WGSREF\x01\x00\x01\x011\x01\x00\x00\x00\x00\x00",
+        b"WGSREF\x01\x00\x01\x02ZZ\x00\x00\x00\x00",
+    ]
+    for bad in malformed:
+        with pytest.raises(WGSExtractError):
+            decode_ref_bases(bad, "hg19")
+
+
+def test_info_chip_detailed_par_ordering_sex_ploidy_and_no_html(tmp_path):
+    # Male sample with AncestryDNA PAR block (chrom 25) after chrom 23 (X):
+    # PAR probes must not trigger false out-of-order counts or mask male non-PAR X.
+    male_lines = [
+        "#AncestryDNA raw data download",
+        "# build 37",
+        "rsid\tchromosome\tposition\tallele1\tallele2",
+        *(f"rsx{i}\t23\t{10_000_000 + i * 1000}\tA\tA" for i in range(60)),
+        *(f"rsp{i}\t25\t{100_000 + i * 1000}\tA\tG" for i in range(15)),
+        *(f"rsy{i}\t24\t{3_000_000 + i * 1000}\tC\tC" for i in range(25)),
+    ]
+    male_file = tmp_path / "male_ancestry.txt"
+    male_file.write_text("\n".join(male_lines) + "\n", encoding="utf-8")
+    rc, stdout, stderr = run_cli(
+        [
+            "info",
+            "chip",
+            "--input",
+            str(male_file),
+            "--detailed",
+            "--no-html",
+            "--json",
+        ]
+    )
+    assert rc == 0, stderr
+    details = json.loads(stdout)["details"]
+    assert details["out_of_order_transitions"] == 0
+    assert details["out_of_order_total"] == 0
+    assert details["inferred_sex"] == "Male (XY)"
+    x_row = next(s for s in details["sequences"] if s["name"] == "X")
+    assert x_row["ploidy"] == 1.0
+    # --no-html without --card writes neither HTML nor manifest/WGSEv6 beside the input.
+    assert not (tmp_path / "WGSEv6").exists()
+
+    # Female sample with 1 stray Y call out of 25 Y probes reports Female (XX) and Y ploidy 0.
+    female_lines = [
+        "# reference human assembly build 38",
+        "# rsid\tchromosome\tposition\tgenotype",
+        *(
+            f"rsx{i}\tX\t{10_000_000 + i * 1000}\t{'AG' if i % 3 == 0 else 'AA'}"
+            for i in range(60)
+        ),
+        "rsy0\tY\t3000000\tAA",
+        *(f"rsy{i}\tY\t{3_000_000 + i * 1000}\t--" for i in range(1, 25)),
+    ]
+    female_file = tmp_path / "female_hg38.txt"
+    female_file.write_text("\n".join(female_lines) + "\n", encoding="utf-8")
+    card_dir = tmp_path / "card_only_out"
+    rc, stdout, stderr = run_cli(
+        [
+            "info",
+            "chip",
+            "--input",
+            str(female_file),
+            "--detailed",
+            "--no-html",
+            "--card",
+            "--outdir",
+            str(card_dir),
+            "--json",
+        ]
+    )
+    assert rc == 0, stderr
+    f_details = json.loads(stdout)["details"]
+    assert f_details["build"] == "GRCh38"
+    assert f_details["inferred_sex"] == "Female (XX)"
+    y_row = next(s for s in f_details["sequences"] if s["name"] == "Y")
+    assert y_row["ploidy"] == 0.0
+    # --no-html --card writes a distinct _detailed card without the standalone HTML.
+    assert not (card_dir / "female_hg38_raw_info.html").exists()
+    assert (card_dir / "female_hg38.txt_info_chip_detailed.card.html").is_file()
+
+    # Corrupt gzip returns a clean CLI failure (exit 1), not an unhandled crash.
+    bad_gz = tmp_path / "corrupt.txt.gz"
+    bad_gz.write_bytes(b"\x1f\x8b\x08\x00not_valid_gzip_payload")
+    bad_rc, _, _ = run_cli(["info", "chip", "--input", str(bad_gz), "--detailed"])
+    assert bad_rc == 1

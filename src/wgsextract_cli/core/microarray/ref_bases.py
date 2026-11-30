@@ -3,7 +3,7 @@
 Each packaged table (``assets/microarray/ref_bases/<build>.bin.gz``) holds the
 uppercase forward-strand reference nucleotide (A/C/G/T, 2 bits per site) at the
 union of consumer microarray template coordinates for that build. Positions are
-delta-varint encoded per primary contig so ~2M sites fit in ~2–3 MiB gzipped
+delta-varint encoded per primary contig so ~2.3M sites fit in ~4.1 MiB gzipped
 and load offline without an 800 MB reference FASTA.
 
 When a matching local reference FASTA is installed (or supplied via ``--ref``),
@@ -25,7 +25,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from wgsextract_cli.core.builds import canonical_build
+from wgsextract_cli.core.builds import CHR1_LENGTH_BUILDS, canonical_build
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.ref_library.assets import (
     FASTA_EXTENSIONS,
@@ -39,9 +39,14 @@ from wgsextract_cli.core.utils import WGSExtractError, run_command
 _MAGIC = b"WGSREF\x01\x00"
 _MAX_COMPRESSED = 8 * 1024 * 1024
 _MAX_UNCOMPRESSED = 16 * 1024 * 1024
+_UINT32_MAX = 0xFFFFFFFF
+_RCRS_LENGTH = 16569
+_TARGETED_SITE_LIMIT = 2000
+_REGION_BATCH_SIZE = 500
 _BASES = "ACGT"
 _BASE_TO_CODE = {"A": 0, "C": 1, "G": 2, "T": 3}
 PRIMARY_CHROMS: tuple[str, ...] = (*(str(i) for i in range(1, 23)), "X", "Y", "MT")
+_PRIMARY_SET = frozenset(PRIMARY_CHROMS)
 
 ASSETS_DIR = Path(__file__).resolve().parents[2] / "assets/microarray/ref_bases"
 _BUILD_FILENAMES = {
@@ -70,7 +75,7 @@ def encode_ref_bases(sites_by_chrom: Mapping[str, Mapping[int, str]]) -> bytes:
         positions = sorted(
             (pos, _BASE_TO_CODE[base])
             for pos, base in site_map.items()
-            if pos >= 1 and base in _BASE_TO_CODE
+            if 1 <= pos <= _UINT32_MAX and base in _BASE_TO_CODE
         )
         name_bytes = chrom.encode("ascii")
         out.append(len(name_bytes))
@@ -102,7 +107,7 @@ def write_ref_bases(path: Path, sites_by_chrom: Mapping[str, Mapping[int, str]])
         1
         for chrom in PRIMARY_CHROMS
         for pos, base in sites_by_chrom.get(chrom, {}).items()
-        if pos >= 1 and base in _BASE_TO_CODE
+        if 1 <= pos <= _UINT32_MAX and base in _BASE_TO_CODE
     )
 
 
@@ -129,38 +134,76 @@ class RefBaseTable:
 
 
 def decode_ref_bases(data: bytes, build: str) -> RefBaseTable:
-    if len(data) < len(_MAGIC) + 1 or data[: len(_MAGIC)] != _MAGIC:
+    """Decode and strictly validate a binary reference-base table."""
+    total_len = len(data)
+    if total_len < len(_MAGIC) + 1 or data[: len(_MAGIC)] != _MAGIC:
         raise WGSExtractError("Invalid microarray reference-base asset header.")
     offset = len(_MAGIC)
     contig_count = data[offset]
     offset += 1
+    if contig_count > len(PRIMARY_CHROMS):
+        raise WGSExtractError(
+            "Invalid contig count in microarray reference-base asset."
+        )
     contigs: dict[str, tuple[array[int], bytes]] = {}
     view = memoryview(data)
     for _ in range(contig_count):
+        if offset >= total_len:
+            raise WGSExtractError("Truncated contig header in reference-base asset.")
         name_len = data[offset]
         offset += 1
-        name = data[offset : offset + name_len].decode("ascii")
+        if name_len == 0 or offset + name_len + 4 > total_len:
+            raise WGSExtractError("Truncated contig metadata in reference-base asset.")
+        try:
+            name = data[offset : offset + name_len].decode("ascii")
+        except UnicodeDecodeError as error:
+            raise WGSExtractError(
+                "Invalid contig name in reference-base asset."
+            ) from error
         offset += name_len
+        if name not in _PRIMARY_SET or name in contigs:
+            raise WGSExtractError(
+                f"Invalid or duplicate contig {name!r} in reference-base asset."
+            )
         (count,) = struct.unpack_from("<I", view, offset)
         offset += 4
+        packed_len = (count + 3) // 4
+        # Each site needs at least 1 varint byte plus its packed 2-bit base.
+        if count + packed_len > total_len - offset:
+            raise WGSExtractError(
+                f"Truncated site payload for contig {name!r} in reference-base asset."
+            )
         positions = array("I")
         pos = 0
         for _ in range(count):
             shift = 0
             delta = 0
             while True:
+                if offset >= total_len or shift > 28:
+                    raise WGSExtractError(
+                        f"Malformed varint for contig {name!r} in reference-base asset."
+                    )
                 byte = data[offset]
                 offset += 1
                 delta |= (byte & 0x7F) << shift
                 if not (byte & 0x80):
                     break
                 shift += 7
+            if delta <= 0 or pos + delta > _UINT32_MAX:
+                raise WGSExtractError(
+                    f"Out-of-range position for contig {name!r} in reference-base asset."
+                )
             pos += delta
             positions.append(pos)
-        packed_len = (count + 3) // 4
+        if offset + packed_len > total_len:
+            raise WGSExtractError(
+                f"Truncated base array for contig {name!r} in reference-base asset."
+            )
         packed = data[offset : offset + packed_len]
         offset += packed_len
         contigs[name] = (positions, packed)
+    if offset != total_len:
+        raise WGSExtractError("Unexpected trailing bytes in reference-base asset.")
     return RefBaseTable(build=build, _contigs=contigs)
 
 
@@ -188,7 +231,16 @@ def load_ref_bases(build: str | None) -> RefBaseTable | None:
         if len(data) > _MAX_UNCOMPRESSED:
             raise ValueError("uncompressed ref-base asset exceeds size limit")
         return decode_ref_bases(data, canon)
-    except (OSError, EOFError, ValueError, struct.error, IndexError) as error:
+    except WGSExtractError:
+        raise
+    except (
+        OSError,
+        EOFError,
+        ValueError,
+        OverflowError,
+        struct.error,
+        IndexError,
+    ) as error:
         raise WGSExtractError(
             f"Cannot read microarray reference-base asset {path.name}: {error}"
         ) from error
@@ -210,22 +262,50 @@ def _parse_fai_contigs(fai_path: Path) -> dict[str, tuple[str, int]]:
             norm = raw_name.removeprefix("chr")
             if norm == "M":
                 norm = "MT"
-            if norm in PRIMARY_CHROMS and norm not in mapping:
+            if norm in _PRIMARY_SET and norm not in mapping:
                 mapping[norm] = (raw_name, length)
     except OSError:
         return {}
     return mapping
 
 
+def _fasta_detected_build(fasta_path: Path) -> str:
+    """Identify a FASTA's canonical build from its ``.fai`` chr1 length, else filename."""
+    fai_path = Path(f"{fasta_path}.fai")
+    if fai_path.is_file():
+        contigs = _parse_fai_contigs(fai_path)
+        chr1 = contigs.get("1")
+        if chr1 is not None:
+            by_len = CHR1_LENGTH_BUILDS.get(chr1[1])
+            if by_len:
+                return by_len
+    return build_hint(fasta_path)
+
+
 def find_local_fasta_for_build(
     build: str | None, ref_hint: str | Path | None = None
 ) -> Path | None:
     """Locate an indexed local reference FASTA matching ``build``, if present."""
+    canon = (canonical_build(build) or "") if build else ""
     if ref_hint is not None:
         hint_path = Path(ref_hint).expanduser()
         if hint_path.is_file() and is_fasta_path(hint_path):
+            if not Path(f"{hint_path}.fai").is_file():
+                logging.warning(
+                    "Ignoring unindexed reference FASTA %s for microarray reference lookup.",
+                    hint_path.name,
+                )
+                return None
+            detected = _fasta_detected_build(hint_path)
+            if canon and detected and detected != canon:
+                logging.warning(
+                    "Ignoring reference FASTA %s (%s): does not match raw file build %s.",
+                    hint_path.name,
+                    detected,
+                    canon,
+                )
+                return None
             return hint_path
-    canon = canonical_build(build) if build else ""
     if not canon:
         return None
     search_dirs: list[Path] = []
@@ -248,16 +328,49 @@ def find_local_fasta_for_build(
         candidates = sorted(
             p
             for p in directory.iterdir()
-            if p.is_file() and p.name.lower().endswith(FASTA_EXTENSIONS)
+            if p.is_file()
+            and p.name.lower().endswith(FASTA_EXTENSIONS)
+            and Path(f"{p}.fai").is_file()
         )
-        # Prefer an indexed FASTA matching the canonical build.
-        matching = [p for p in candidates if build_hint(p) == canon]
-        for candidate in matching:
-            if Path(f"{candidate}.fai").is_file():
+        for candidate in candidates:
+            if _fasta_detected_build(candidate) == canon:
                 return candidate
-        if matching:
-            return matching[0]
     return None
+
+
+def _fetch_contig_targeted(
+    samtools: str,
+    fasta_path: Path,
+    fasta_contig: str,
+    norm_chrom: str,
+    positions: list[int],
+    results: dict[tuple[str, int], str],
+) -> None:
+    """Query small numbers of positions via batched ``samtools faidx`` regions."""
+    for start in range(0, len(positions), _REGION_BATCH_SIZE):
+        batch = positions[start : start + _REGION_BATCH_SIZE]
+        regions = [f"{fasta_contig}:{pos}-{pos}" for pos in batch]
+        try:
+            proc = run_command(
+                [samtools, "faidx", str(fasta_path), *regions],
+                capture_output=True,
+                check=True,
+            )
+        except (OSError, subprocess.SubprocessError) as error:
+            logging.debug("samtools faidx batch failed for %s: %s", fasta_contig, error)
+            continue
+        current_pos: int | None = None
+        for line in proc.stdout.splitlines():
+            if line.startswith(">"):
+                # Header looks like >chr1:12345-12345
+                _, _, coord = line[1:].rpartition(":")
+                pos_str = coord.split("-", 1)[0]
+                current_pos = int(pos_str) if pos_str.isdigit() else None
+            elif current_pos is not None:
+                base = line.strip().upper()
+                if len(base) == 1 and base in _BASE_TO_CODE:
+                    results[(norm_chrom, current_pos)] = base
+                current_pos = None
 
 
 def fetch_fasta_bases(
@@ -279,10 +392,19 @@ def fetch_fasta_bases(
         if contig_info is None:
             continue
         fasta_contig, contig_len = contig_info
+        # Classic UCSC hg19 chrM is Yoruba (16,571 bp), not rCRS (16,569 bp); skip to
+        # avoid offset bases when comparing consumer rCRS MT positions.
+        if norm_chrom == "MT" and contig_len != _RCRS_LENGTH:
+            continue
         valid_positions = sorted(
             {pos for pos in raw_positions if 1 <= pos <= contig_len}
         )
         if not valid_positions:
+            continue
+        if len(valid_positions) <= _TARGETED_SITE_LIMIT:
+            _fetch_contig_targeted(
+                samtools, fasta_path, fasta_contig, norm_chrom, valid_positions, results
+            )
             continue
         try:
             proc = run_command(

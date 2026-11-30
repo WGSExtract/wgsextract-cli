@@ -300,7 +300,11 @@ class CommandResult:
                 self.inputs.append(record)
 
     def set_card_html(self, html_fragment: str) -> None:
-        """Store rich static HTML body for the run's result card (not serialized to JSON)."""
+        """Store rich static HTML body for the run's result card (not serialized to JSON).
+
+        Callers must HTML-escape all dynamic values, omit scripts/external loads
+        (matching the card CSP), and use basenames rather than local directory paths.
+        """
         with self._lock:
             self._card_html = html_fragment
 

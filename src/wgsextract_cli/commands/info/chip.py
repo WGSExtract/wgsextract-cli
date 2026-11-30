@@ -329,18 +329,6 @@ def _run_detailed(params: ChipParams) -> None:
         )
         result.set_manifest_stem(page.with_suffix(""))
         result.add_output(page, "raw_info_html", kind="html")
-    else:
-        from wgsextract_cli.core.config import output_directory
-
-        fallback_dir = (
-            Path(params.outdir)
-            if params.outdir is not None
-            else Path(
-                output_directory([input_file])
-                or Path(input_file).expanduser().absolute().parent
-            )
-        )
-        result.set_manifest_stem(fallback_dir.expanduser().absolute() / stem_name)
     human_output(render_raw_info_text(summary))
 
 

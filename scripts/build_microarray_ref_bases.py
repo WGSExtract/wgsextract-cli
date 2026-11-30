@@ -30,7 +30,7 @@ from wgsextract_cli.core.microarray.ref_bases import (  # noqa: E402
     ASSETS_DIR,
     PRIMARY_CHROMS,
     _parse_fai_contigs,
-    load_ref_bases,
+    decode_ref_bases,
     write_ref_bases,
 )
 from wgsextract_cli.core.microarray.templates import (  # noqa: E402
@@ -245,11 +245,11 @@ def main(argv: list[str] | None = None) -> int:
         size = out_path.stat().st_size
         digest = _sha256(out_path)
         with gzip.open(out_path, "rb") as gz:
-            raw_size = len(gz.read())
-        # Verify round-trip decoding.
-        load_ref_bases.cache_clear()
-        table = load_ref_bases(build) if args.output_dir == ASSETS_DIR else None
-        if table is not None and table.site_count != count:
+            raw_bytes = gz.read()
+        raw_size = len(raw_bytes)
+        # Always verify round-trip decoding against the written file.
+        table = decode_ref_bases(raw_bytes, build)
+        if table.site_count != count:
             raise RuntimeError(
                 f"Round-trip mismatch for {filename}: {table.site_count} != {count}"
             )

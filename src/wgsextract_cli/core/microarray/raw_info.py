@@ -11,13 +11,15 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import zipfile
+import zlib
 from collections import Counter, defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from wgsextract_cli.core.builds import display_build
+from wgsextract_cli.core.builds import canonical_build, display_build
 from wgsextract_cli.core.microarray.ref_bases import (
     PRIMARY_CHROMS,
     fetch_fasta_bases,
@@ -48,6 +50,11 @@ from wgsextract_cli.core.utils import WGSExtractError
 
 _NOCALL_CHARS = frozenset("-0?N.")
 _SNV_BASES = frozenset("ACGT")
+_PAR_RAW_CHROMS = frozenset({"25", "XY", "PAR", "PAR1", "PAR2"})
+_X_PAR_RANGES: dict[str, tuple[tuple[int, int], ...]] = {
+    "hg19": ((60001, 2699520), (154931044, 155260560)),
+    "hg38": ((10001, 2781479), (155701383, 156030895)),
+}
 
 
 @dataclass(frozen=True)
@@ -202,6 +209,10 @@ class _SeqAccum:
         "hom",
         "haploid_calls",
         "diploid_calls",
+        "non_par_called",
+        "non_par_het",
+        "non_par_haploid",
+        "non_par_diploid",
         "ref_evaluated",
         "ref_full",
         "ref_half",
@@ -215,6 +226,10 @@ class _SeqAccum:
         self.hom = 0
         self.haploid_calls = 0
         self.diploid_calls = 0
+        self.non_par_called = 0
+        self.non_par_het = 0
+        self.non_par_haploid = 0
+        self.non_par_diploid = 0
         self.ref_evaluated = 0
         self.ref_full = 0
         self.ref_half = 0
@@ -235,6 +250,23 @@ def _normalize_chrom(raw: str) -> str:
     return "MT" if mapped == "M" else mapped
 
 
+def _order_block_key(raw: str) -> str:
+    """Contig key for coordinate-order checks; keeps PAR blocks (25/XY) distinct from X."""
+    cleaned = raw.strip().upper().removeprefix("CHR")
+    if cleaned in _PAR_RAW_CHROMS:
+        return "PAR"
+    mapped = vendor_chrom(cleaned)
+    return "MT" if mapped == "M" else mapped
+
+
+def _is_x_par(raw_chrom: str, pos: int, build: str | None) -> bool:
+    if raw_chrom.strip().upper().removeprefix("CHR") in _PAR_RAW_CHROMS:
+        return True
+    canon = (canonical_build(build) or "") if build else ""
+    ranges = _X_PAR_RANGES.get(canon, _X_PAR_RANGES["hg19"])
+    return any(start <= pos <= end for start, end in ranges)
+
+
 def _normalize_genotype(raw: str) -> tuple[str, bool]:
     """Return ``(canonical_allele, is_nocall)`` for a raw genotype string."""
     cleaned = raw.strip().upper()
@@ -245,17 +277,32 @@ def _normalize_genotype(raw: str) -> tuple[str, bool]:
     return cleaned, False
 
 
-def _infer_ploidy(chrom: str, acc: _SeqAccum) -> float | None:
+def _x_is_haploid(acc: _SeqAccum) -> bool:
+    called = acc.non_par_called or (acc.num_probes - acc.nocalls)
+    if called <= 0:
+        return False
+    het = acc.non_par_het if acc.non_par_called else acc.het
+    hap = acc.non_par_haploid if acc.non_par_called else acc.haploid_calls
+    dip = acc.non_par_diploid if acc.non_par_called else acc.diploid_calls
+    return hap > dip or (het / called) < 0.05
+
+
+def _infer_ploidy(
+    chrom: str, acc: _SeqAccum, *, inferred_sex: str | None = None
+) -> float | None:
     called = acc.num_probes - acc.nocalls
     if called <= 0:
         return None
-    if chrom in {"Y", "MT"}:
+    if chrom == "MT":
+        return 1.0
+    if chrom == "Y":
+        if inferred_sex == "Female (XX)" or (
+            acc.num_probes >= 20 and (called / acc.num_probes) < 0.05
+        ):
+            return 0.0
         return 1.0
     if chrom == "X":
-        het_rate = acc.het / called
-        if acc.haploid_calls > acc.diploid_calls or het_rate < 0.05:
-            return 1.0
-        return 2.0
+        return 1.0 if _x_is_haploid(acc) else 2.0
     if acc.haploid_calls > acc.diploid_calls:
         return 1.0
     return 2.0
@@ -264,13 +311,14 @@ def _infer_ploidy(chrom: str, acc: _SeqAccum) -> float | None:
 def _infer_sex(per_seq: dict[str, _SeqAccum]) -> str | None:
     x_acc = per_seq.get("X")
     y_acc = per_seq.get("Y")
-    x_called = (x_acc.num_probes - x_acc.nocalls) if x_acc else 0
+    x_called = (
+        (x_acc.non_par_called or (x_acc.num_probes - x_acc.nocalls)) if x_acc else 0
+    )
     y_called = (y_acc.num_probes - y_acc.nocalls) if y_acc else 0
     if x_called < 50:
         return None
     assert x_acc is not None
-    x_het_rate = x_acc.het / x_called
-    x_haploid = x_acc.haploid_calls > x_acc.diploid_calls or x_het_rate < 0.05
+    x_haploid = _x_is_haploid(x_acc)
     y_call_rate = (y_called / y_acc.num_probes) if (y_acc and y_acc.num_probes) else 0.0
     if x_haploid and (y_acc is None or y_acc.num_probes == 0 or y_call_rate >= 0.15):
         return "Male (XY)"
@@ -292,10 +340,12 @@ def _vendor_version_text(detection: Detection) -> str:
 
 def _select_build(detection: Detection) -> tuple[str | None, str]:
     best = detection.best
-    if best is not None and (best.match == "exact" or best.score >= 0.5):
+    if best is not None and best.match == "exact":
         return best.revision.build, "detected revision"
     if detection.export.declared_build:
         return detection.export.declared_build, "file header"
+    if best is not None and best.score >= 0.5:
+        return best.revision.build, "closest detected revision"
     return "GRCh37", "assumed default (no build detected or declared)"
 
 
@@ -390,15 +440,21 @@ def analyze_raw_file(
     try:
         md5_hex = _file_md5(file_path)
         text = decode_text(read_raw_bytes(file_path))
-    except OSError as error:
+        lines = text.splitlines()
+        del text
+        header, layout, skipped_lines, rows = _parse_rows(lines, file_path.name)
+        del lines
+    except (
+        OSError,
+        EOFError,
+        UnicodeDecodeError,
+        csv.Error,
+        zlib.error,
+        zipfile.BadZipFile,
+    ) as error:
         raise WGSExtractError(
             f"Cannot read microarray file {file_path}: {error}"
         ) from error
-    lines = text.splitlines()
-    del text
-
-    header, layout, skipped_lines, rows = _parse_rows(lines, file_path.name)
-    del lines
 
     header_text = "\n".join(header)
     declared_chip = next(
@@ -432,26 +488,27 @@ def analyze_raw_file(
     snv_called = 0
 
     prev_rsid: str | None = None
-    prev_chrom: str | None = None
+    prev_block: str | None = None
     prev_pos = -1
-    max_pos_by_chrom: dict[str, int] = {}
+    max_pos_by_block: dict[str, int] = {}
 
-    for rsid, _raw_chrom, norm_chrom, pos, raw_gt in rows:
+    for rsid, raw_chrom, norm_chrom, pos, raw_gt in rows:
+        block_key = _order_block_key(raw_chrom)
         if prev_rsid is not None and rsid == prev_rsid:
             dup_labels += 1
-        if prev_chrom == norm_chrom and pos > 0:
+        if prev_block == block_key and pos > 0:
             if pos == prev_pos:
                 dup_coords += 1
             elif prev_pos > 0 and pos < prev_pos:
                 ooo_transitions += 1
         if pos > 0:
-            prev_max = max_pos_by_chrom.get(norm_chrom, 0)
+            prev_max = max_pos_by_block.get(block_key, 0)
             if pos < prev_max:
                 ooo_total += 1
             else:
-                max_pos_by_chrom[norm_chrom] = pos
+                max_pos_by_block[block_key] = pos
         prev_rsid = rsid
-        prev_chrom = norm_chrom
+        prev_block = block_key
         prev_pos = pos
 
         acc = per_seq.get(norm_chrom)
@@ -466,15 +523,26 @@ def analyze_raw_file(
             acc.nocalls += 1
             continue
 
-        if len(allele) == 1:
+        is_het = len(allele) == 2 and allele[0] != allele[1]
+        is_hap = len(allele) == 1
+        if is_hap:
             acc.hom += 1
             acc.haploid_calls += 1
-        elif allele[0] == allele[1]:
-            acc.hom += 1
-            acc.diploid_calls += 1
-        else:
+        elif is_het:
             acc.het += 1
             acc.diploid_calls += 1
+        else:
+            acc.hom += 1
+            acc.diploid_calls += 1
+
+        if norm_chrom == "X" and not _is_x_par(raw_chrom, pos, build):
+            acc.non_par_called += 1
+            if is_hap:
+                acc.non_par_haploid += 1
+            else:
+                acc.non_par_diploid += 1
+                if is_het:
+                    acc.non_par_het += 1
 
         # Only single-base nucleotide alleles (A/C/G/T) can be compared to 1-bp REF.
         if pos >= 1 and all(ch in _SNV_BASES for ch in allele):
@@ -510,6 +578,7 @@ def analyze_raw_file(
         key=lambda c: (primary_rank.get(c, 100), chr_to_int(c), c),
     )
 
+    inferred_sex = _infer_sex(per_seq)
     seq_stats: list[SequenceStats] = []
     tot_probes = tot_nocalls = tot_het = tot_hom = 0
     tot_ref_eval = tot_ref_full = tot_ref_half = tot_ref_var = 0
@@ -518,7 +587,7 @@ def analyze_raw_file(
 
     for chrom in ordered_chroms:
         acc = per_seq[chrom]
-        ploidy = _infer_ploidy(chrom, acc)
+        ploidy = _infer_ploidy(chrom, acc, inferred_sex=inferred_sex)
         stats = SequenceStats(
             name=chrom,
             num_seq=1,
@@ -595,7 +664,7 @@ def analyze_raw_file(
         build=build,
         build_source=build_source,
         ref_source=ref_source_label,
-        inferred_sex=_infer_sex(per_seq),
+        inferred_sex=inferred_sex,
         detection=detection,
         skipped_lines=skipped_lines,
         duplicated_coords_adjacent=dup_coords,
