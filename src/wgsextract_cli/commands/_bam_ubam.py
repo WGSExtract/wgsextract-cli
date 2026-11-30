@@ -10,7 +10,7 @@ from os import fspath
 from pathlib import Path
 
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api.bam import BamToUbamParams
+from wgsextract_cli.api._specs.bam import BamToUbamParams
 from wgsextract_cli.core import ultima
 from wgsextract_cli.core.alignment.samtools_commands import (
     regular_files_bytes,

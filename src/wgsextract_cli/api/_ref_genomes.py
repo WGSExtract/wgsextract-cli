@@ -17,6 +17,18 @@ from ._shared import optional_input_param, ref_param, threads_param
 ALIGNER_INDEXES = ("bwa", "bwa-mem2")
 
 
+def resolve_mygenomes_library(library: Path | None) -> str:
+    from wgsextract_cli.core.config import mygenomes_library
+    from wgsextract_cli.core.paths import absolute_path
+
+    return str(absolute_path(str(library or mygenomes_library())))
+
+
+def mygenomes_library_for(library: Path | None) -> Path:
+    """``library``, else config mygenomes_library, else its default."""
+    return Path(resolve_mygenomes_library(library))
+
+
 def _fasta_param() -> Any:
     return param(
         None,
@@ -325,8 +337,6 @@ class RefTestGenomeParams(Params):
             yield "mygenomes_library", self._datasets()
 
     def _datasets(self) -> Path:
-        from wgsextract_cli.commands.ref.status import mygenomes_library_for
-
         return mygenomes_library_for(self.mygenomes_library)
 
     def write_folders(self) -> Iterator[Path]:

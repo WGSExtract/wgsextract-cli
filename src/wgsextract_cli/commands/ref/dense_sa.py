@@ -7,7 +7,7 @@ from os import fspath
 from pathlib import Path
 
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api.ref import RefDenseSaParams
+from wgsextract_cli.api._ref_genomes import RefDenseSaParams
 from wgsextract_cli.core import dense_suffix_array
 from wgsextract_cli.core.alignment.bwa_index import INDEX_SUFFIXES, has_index
 from wgsextract_cli.core.file_lock import build_lock

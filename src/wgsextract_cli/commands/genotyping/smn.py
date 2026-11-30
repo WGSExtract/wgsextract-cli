@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api.genotyping import TypingSmnParams
+from wgsextract_cli.api._specs.genotyping import TypingSmnParams
 from wgsextract_cli.commands.info.metrics import is_long_read_library
 from wgsextract_cli.core.alignment.sequencing import (
     mixed_platforms,

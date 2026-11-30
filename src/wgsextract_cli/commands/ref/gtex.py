@@ -1,8 +1,8 @@
 import logging
 
 from wgsextract_cli.api._cli import cli_handler
+from wgsextract_cli.api._ref_resources import RefGtexParams
 from wgsextract_cli.api._runtime import cancel_event
-from wgsextract_cli.api.ref import RefGtexParams
 from wgsextract_cli.core import gtex_data, resource_releases
 from wgsextract_cli.core.results import current_result
 from wgsextract_cli.core.utils import WGSExtractError

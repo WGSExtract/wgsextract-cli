@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api.lineage import MtHaplogroupParams
+from wgsextract_cli.api._specs.lineage import MtHaplogroupParams
 from wgsextract_cli.cli.registration.lineage import register as register
 from wgsextract_cli.core.command_messages.lineage import LOG_MESSAGES, SYSTEM_MESSAGES
 from wgsextract_cli.core.dependencies import get_tool_path

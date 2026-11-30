@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from wgsextract_cli.api._runtime import checkpoint
-from wgsextract_cli.api.qc import RelateParams
+from wgsextract_cli.api._specs.qc import RelateParams
 from wgsextract_cli.commands.qc import _relate_vcf
 from wgsextract_cli.commands.vcf.basic import plain_reference
 from wgsextract_cli.core import sample_workspace, somalier_resources

@@ -3,7 +3,7 @@
 import json
 from pathlib import Path
 
-from wgsextract_cli.api.report import ReportParams
+from wgsextract_cli.api._specs.report import ReportParams
 from wgsextract_cli.cli.registration.report import register as register
 from wgsextract_cli.core import cpic_data, pgx_context, resource_releases
 from wgsextract_cli.core import personal_report as pr

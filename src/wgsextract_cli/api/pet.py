@@ -7,52 +7,22 @@ The outputs, ``<reads stem>_<species>.bam`` (or ``.cram``) and
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from pathlib import Path
+from dataclasses import dataclass as dataclass
+from pathlib import Path as Path
 
-from wgsextract_cli.core.messages import CLI_HELP
+from wgsextract_cli.core.messages import CLI_HELP as CLI_HELP
 from wgsextract_cli.core.results import CommandResult
-from wgsextract_cli.core.utils import UsageError
+from wgsextract_cli.core.utils import UsageError as UsageError
 
-from ._params import Params, param
+from ._params import Params as Params
+from ._params import param as param
 from ._runtime import CancelToken, ProgressCallback, execute
-from ._shared import memory_param, outdir_param, ref_param, threads_param
-
-SPECIES = ("dog", "cat")
-
-
-@dataclass(frozen=True, kw_only=True)
-class PetAlignParams(Params):
-    """Align a dog's or cat's FASTQ reads to ``ref`` and call its variants.
-    ``ref`` is the species' FASTA, or a reference library whose ``genomes``
-    folder holds the NCBI reference (``ref library --install``). ``r1`` is
-    required; the CLI's ``--genome`` may fill it in from a sample workspace."""
-
-    COMMAND = "pet-align"
-
-    r1: Path | None = param(
-        None, help=CLI_HELP["arg_r1"], doc="Read 1 FASTQ.", path="file"
-    )
-    r2: Path | None = param(
-        None, help=CLI_HELP["arg_r2"], doc="Read 2 FASTQ, for pairs.", path="file"
-    )
-    species: str = param(help="Species for analysis", choices=SPECIES)
-    format: str = param(
-        "BAM",
-        help="Output format",
-        doc="Output format of the alignment: BAM or CRAM.",
-        choices=("BAM", "CRAM"),
-    )
-    ref: Path | None = ref_param()
-    outdir: Path | None = outdir_param("the reads' folder")
-    threads: int | None = threads_param()
-    memory: str | None = memory_param()
-
-    def __post_init__(self) -> None:
-        super().__post_init__()
-        if self.r1 is None:
-            # Optional on the command line, where --genome may find the reads.
-            raise UsageError("--r1 is required unless --genome resolves FASTQ inputs.")
+from ._shared import memory_param as memory_param
+from ._shared import outdir_param as outdir_param
+from ._shared import ref_param as ref_param
+from ._shared import threads_param as threads_param
+from ._specs.pet import SPECIES as SPECIES
+from ._specs.pet import PetAlignParams as PetAlignParams
 
 
 def align(

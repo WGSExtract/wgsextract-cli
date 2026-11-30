@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.api._runtime import cancel_event, report
-from wgsextract_cli.api.score import ScorePgsParams
+from wgsextract_cli.api._specs.score import ScorePgsParams
 from wgsextract_cli.cli.registration.score import register as register
 from wgsextract_cli.core import (
     ancestry_reference,

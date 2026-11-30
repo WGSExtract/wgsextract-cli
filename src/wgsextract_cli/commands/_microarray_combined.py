@@ -33,7 +33,7 @@ from wgsextract_cli.core.variant_files import (
 from ._microarray_reuse import SIDECAR_SUFFIX
 
 if TYPE_CHECKING:
-    from wgsextract_cli.api.microarray import MicroarrayParams
+    from wgsextract_cli.api._specs.microarray import MicroarrayParams
 
 _command_lines = command_lines
 

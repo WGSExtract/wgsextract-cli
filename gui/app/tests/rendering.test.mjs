@@ -487,7 +487,7 @@ test("disabled action tooltips use localized missing input labels and keep actio
   assert.doesNotMatch(html, /Missing: realign_bam/);
 });
 
-test("icon-only action buttons omit empty title spans so icons stay centered", async () => {
+test("#1791: an icon-only action exposes its localized title without adding visible text", async () => {
   globalThis.localStorage = {
     getItem() {
       return null;
@@ -511,7 +511,7 @@ test("icon-only action buttons omit empty title spans so icons stay centered", a
     [
       {
         id: "delete",
-        title: "Delete",
+        title: 'Supprimer "ce fichier"',
         iconOnly: true,
         textIcon: "X",
         command: {
@@ -527,12 +527,14 @@ test("icon-only action buttons omit empty title spans so icons stay centered", a
   );
 
   assert.match(html, /action-button primary compact icon-only/);
+  assert.match(html, /aria-label="Supprimer &quot;ce fichier&quot;"/);
   const key = html.match(/data-action-key="([^"]+)"/)?.[1];
   assert.deepEqual(invocations.get(key)?.reference, {
     pageID: "library", sectionID: "genomes", controlID: "genome_table", actionID: "delete",
   });
   assert.doesNotMatch(html, /\bdata-action(?:-ref|-context)?=/);
   assert.match(html, /<span class="action-icon" aria-hidden="true">/);
+  assert.doesNotMatch(html, />Supprimer/);
   assert.doesNotMatch(html, /<span><\/span>/);
 });
 
