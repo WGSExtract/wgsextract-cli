@@ -41,7 +41,7 @@ async function isolatedRoot(t) {
     return root;
 }
 
-async function browserFixture(t, { cost = "unconstrained", cli = false, openBrowser } = {}) {
+async function browserFixture(t, { cost = "unconstrained", cli = false, openBrowser, settingsActions = [] } = {}) {
     t.mock.method(systemNetworkCost, "detect", async () => cost);
     const bundleRoot = await mkdtemp(path.join(tmpdir(), "net-consent-"));
     const pendingRequests = new Set();
@@ -78,7 +78,7 @@ async function browserFixture(t, { cost = "unconstrained", cli = false, openBrow
             { id: "home", title: "Home", summary: "Available offline.", sections: [{ id: "main", actions: cli ? [{
                 id: "inspect", title: "Inspect fixture", command: { executable: "{{bundleRoot}}/scripts/run-wgsextract.sh", arguments: ["inspect"] },
             }] : [] }] },
-            { id: "settings", title: "Settings", summary: "App preferences.", sections: [{ id: "settings" }] },
+            { id: "settings", title: "Settings", summary: "App preferences.", sections: [{ id: "settings", actions: settingsActions }] },
         ],
     }));
     const repoRoot = path.dirname(app);
@@ -142,7 +142,13 @@ const browserTestOptions = { skip: !existsSync(executablePath) && "Requires inst
 
 test("#1726 the app and sandboxed result card launch help only on a trusted click", browserTestOptions, async (t) => {
     const opened = [];
-    const { page, external } = await browserFixture(t, { openBrowser: async (url) => { opened.push(url.href); } });
+    const { page, external } = await browserFixture(t, {
+        openBrowser: async (url) => { opened.push(url.href); },
+        settingsActions: [{
+            id: "diagnostics", title: "Run fixture", tooltip: "Run diagnostics fixture",
+            command: { executable: process.execPath, arguments: ["--version"] },
+        }],
+    });
     await page.getByRole("button", { name: "Not now" }).click();
     await page.getByRole("combobox", { name: /^Network mode/ }).waitFor();
     const pageUrl = "https://wgse.bio/wgsextract-cli/docs/error-codes.html";
@@ -151,17 +157,12 @@ test("#1726 the app and sandboxed result card launch help only on a trusted clic
     await page.evaluate(async (docUrl) => {
         const { actionNoticeKey } = await import("/client/result-view.js");
         const { state } = await import("/client/state.js");
-        const { bindTooltipEvents } = await import("/client/tooltips.js");
-        const { renderActions } = await import("/client/view/actions.js");
-        const owner = { pageID: "settings", sectionID: "settings" };
-        const context = { fieldValues: {}, checkedOptions: {}, configValues: {}, rowValues: {} };
-        const action = { id: "diagnostics", title: "Run fixture", tooltip: "Run diagnostics fixture" };
-        state.actionResultNotices.set(actionNoticeKey({ ...owner, actionID: action.id }, context), {
+        const { scheduleRender } = await import("/client/rerender.js");
+        const reference = { pageID: "settings", sectionID: "settings", actionID: "diagnostics" };
+        state.actionResultNotices.set(actionNoticeKey(reference, {}), {
             kind: "failure", message: "Input does not exist.", docUrl,
         });
-        const app = document.querySelector("#app");
-        app.insertAdjacentHTML("beforeend", renderActions([action], context, owner));
-        bindTooltipEvents();
+        scheduleRender();
     }, errorUrl);
     const bannerLink = page.getByRole("button", { name: "Troubleshooting guide" });
     assert.equal(await bannerLink.getAttribute("href"), null);
