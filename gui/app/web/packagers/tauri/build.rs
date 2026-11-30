@@ -2,6 +2,7 @@ fn main() {
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
         tauri_build::AppManifest::new().commands(&[
             "gfc_report_rendered",
+            "gfc_set_native_strings",
             "gfc_update_check",
             "gfc_update_check_from_menu",
             "gfc_update_download",

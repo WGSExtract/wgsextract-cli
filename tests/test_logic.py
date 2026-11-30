@@ -69,7 +69,7 @@ class TestExamplesDownload(unittest.TestCase):
         shutil.rmtree(self.test_dir)
 
     def test_target_root_uses_configured_genome_library(self):
-        from wgsextract_cli.commands import _examples_catalog as examples
+        from wgsextract_cli.api._specs import _examples_catalog as examples
         from wgsextract_cli.core.config import settings
 
         old_value = settings.get("genome_library")
@@ -83,7 +83,7 @@ class TestExamplesDownload(unittest.TestCase):
                 settings["genome_library"] = old_value
 
     def test_default_target_root_is_the_users_workspace_mygenomes(self):
-        from wgsextract_cli.commands import _examples_catalog as examples
+        from wgsextract_cli.api._specs import _examples_catalog as examples
         from wgsextract_cli.core.config import settings
 
         saved = {
@@ -188,7 +188,7 @@ class TestExamplesDownload(unittest.TestCase):
         self.assertTrue(cancel_event is not None and cancel_event.is_set())
 
     def test_unknown_example_raises_clear_error(self):
-        from wgsextract_cli.commands import _examples_catalog as examples
+        from wgsextract_cli.api._specs import _examples_catalog as examples
 
         with self.assertRaises(WGSExtractError) as ctx:
             examples._select_examples(["not-real"], include_all=False)
@@ -217,7 +217,7 @@ class TestExamplesDownload(unittest.TestCase):
         )
 
     def test_resolve_aspera_key_prefers_explicit_key(self):
-        from wgsextract_cli.commands import _examples_catalog as examples
+        from wgsextract_cli.api._specs import _examples_catalog as examples
 
         explicit_key = os.path.join(self.test_dir, "explicit.openssh")
         home_dir = os.path.join(self.test_dir, "home")
@@ -234,7 +234,7 @@ class TestExamplesDownload(unittest.TestCase):
         self.assertEqual(resolved, Path(explicit_key))
 
     def test_write_genome_config_for_fastq_pair(self):
-        from wgsextract_cli.commands import _examples_catalog as catalog
+        from wgsextract_cli.api._specs import _examples_catalog as catalog
         from wgsextract_cli.commands import examples
 
         example = catalog.EXAMPLES_BY_ID["na12878-lowcov-fastq"]
@@ -248,7 +248,7 @@ class TestExamplesDownload(unittest.TestCase):
         self.assertIn('fastq_r2 = "ERR001268_2.filt.fastq.gz"', config)
 
     def test_pacbio_examples_are_in_catalog(self):
-        from wgsextract_cli.commands import _examples_catalog as examples
+        from wgsextract_cli.api._specs import _examples_catalog as examples
 
         example = examples.EXAMPLES_BY_ID["hgsvc2-hg00733-pacbio-hifi-bam"]
 
@@ -258,7 +258,7 @@ class TestExamplesDownload(unittest.TestCase):
         self.assertIn("pacbio", example.tags)
 
     def test_select_examples_by_tag(self):
-        from wgsextract_cli.commands import _examples_catalog as examples
+        from wgsextract_cli.api._specs import _examples_catalog as examples
 
         selected = examples._select_examples([], include_all=False, tags=["pacbio"])
 
@@ -273,7 +273,7 @@ class TestExamplesDownload(unittest.TestCase):
         self.assertEqual(examples._source_for(url, "https"), url)
 
     def test_absolute_example_uses_declared_transfer_method(self):
-        from wgsextract_cli.commands import _examples_catalog as catalog
+        from wgsextract_cli.api._specs import _examples_catalog as catalog
         from wgsextract_cli.commands import examples
 
         example = catalog.EXAMPLES_BY_ID["hgsvc2-hg00732-pacbio-hifi-bam-smallest"]
@@ -285,7 +285,7 @@ class TestExamplesDownload(unittest.TestCase):
         self.assertEqual(planned[0][0], example.files[0].url_path)
 
     def test_tag_selection_rejects_mixed_explicit_ids(self):
-        from wgsextract_cli.commands import _examples_catalog as examples
+        from wgsextract_cli.api._specs import _examples_catalog as examples
 
         with self.assertRaises(WGSExtractError):
             examples._select_examples(

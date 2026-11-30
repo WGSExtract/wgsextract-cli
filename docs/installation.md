@@ -39,16 +39,24 @@ from PowerShell. It installs Pixi if missing, then the CLI and WGS Extract's
 native builds of samtools, bcftools, BWA, bwa-mem2, minimap2, fastp and
 samblaster into Pixi. The standalone installer checks the downloaded source
 archive in a private staging directory before publishing it into the install
-directory, without overwriting existing files. No WSL or MSYS2 is needed. See
+directory, without overwriting existing files. Rerun it in the same folder
+if source publication is interrupted. No WSL or MSYS2 is needed. See
 [Windows](windows.md).
 
 ## Installer options
 
-To verify a source archive before extracting it, pass a trusted 64-digit
-SHA-256 digest: `sh install.sh --archive-sha256 HASH` (or `sh -s --
---archive-sha256 HASH` when piping the script to `sh`). The standalone Windows
-installer accepts the same option for its ZIP. Use a digest from an
-independently trusted source; the installer does not fetch one.
+The standalone installers verify the source archive before extracting it when
+installing the latest release or a versioned release tag. The new release
+archives and their `.sha256` files come from the same GitHub release. The
+installers carry digests for existing releases through v0.9.0, whose archives
+come from GitHub's source archive service. A missing or mismatched digest
+stops installation.
+
+An explicit development ref (such as `WGSEXTRACT_REF=main`) or a custom
+`WGSEXTRACT_ARCHIVE_URL` does not use a release digest. For those inputs,
+pass a trusted 64-digit digest with `sh install.sh --archive-sha256 HASH`
+(or `sh -s -- --archive-sha256 HASH` when piping to `sh`). The standalone
+Windows installer accepts the same option for ZIPs.
 
 These are installer inputs, not runtime CLI configuration. Set them before
 running `install.sh`:
@@ -58,7 +66,7 @@ running `install.sh`:
 | `WGSEXTRACT_INSTALL_DIR` | `wgsextract-cli` next to `install.sh`, or `./wgsextract-cli` for `curl \| sh` | Install location |
 | `WGSEXTRACT_RELEASE_TAG` | latest GitHub release | Release tag, or `latest` |
 | `WGSEXTRACT_REF` | `WGSEXTRACT_RELEASE_TAG` | Git ref, or `latest` |
-| `WGSEXTRACT_ARCHIVE_URL` | GitHub source archive for `WGSEXTRACT_REF` | Exact source archive URL |
+| `WGSEXTRACT_ARCHIVE_URL` | Verified release archive for `WGSEXTRACT_REF` | Exact source archive URL or local path |
 | `WGSEXTRACT_BIN_DIR` | `$WGSEXTRACT_INSTALL_DIR` | CLI launcher directory |
 | `WGSEXTRACT_PIXI_HOME` | `$WGSEXTRACT_INSTALL_DIR/.pixi` when Pixi is missing | Install SHA-256-verified pinned Pixi here; an existing Pixi on `PATH` or in `~/.pixi` is reused |
 | `WGSEXTRACT_PIXI_CACHE_DIR` | `$WGSEXTRACT_INSTALL_DIR/.pixi/cache` | Pixi package cache |

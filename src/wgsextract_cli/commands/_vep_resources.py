@@ -13,13 +13,11 @@ from wgsextract_cli.api._runtime import cancel_event, checkpoint
 from wgsextract_cli.commands._messages.vep import LOG_MESSAGES
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.cancellable_http import http_response
-from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.download_progress import redact_url
 from wgsextract_cli.core.network_policy import require_download, require_network
-from wgsextract_cli.core.paths import PathInput, expand_path
+from wgsextract_cli.core.paths import PathInput
 from wgsextract_cli.core.ref_library import download_file
-from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 from wgsextract_cli.core.results import current_result, human_output, warn
 from wgsextract_cli.core.utils import (
     WGSExtractError,
@@ -30,7 +28,7 @@ from wgsextract_cli.core.vep_engines import require_assembly
 from ._vep_rs_cache import build_vep_rs_cache, verify_vep_rs_cache
 
 if TYPE_CHECKING:
-    from wgsextract_cli.api.vep import (
+    from wgsextract_cli.api._specs.vep import (
         VepDeleteParams,
         VepDownloadParams,
         VepVerifyParams,
@@ -98,18 +96,6 @@ def _expected_bsd_sum(listing: str, filename: str) -> tuple[int, int] | None:
                 raise ValueError("Invalid BSD checksum or block count.")
             return checksum, blocks
     return None
-
-
-def vep_cache_root(vep_cache: PathInput | None, ref: PathInput | None) -> str:
-    """The cache folder, ``~`` expanded: an explicit one, the configured one,
-    the reference library's, then VEP's default (the same order as vep run)."""
-    cache_root = vep_cache or settings.get("vep_cache_directory")
-    if cache_root:
-        return expand_path(cache_root)
-    lib = ReferenceLibrary(ref, skip_full_search=True)
-    if lib.root and Path(lib.root).is_dir():
-        return str(Path(lib.root, "vep"))
-    return expand_path("~/.vep")
 
 
 def _read_vep_tarball_checksum(base_url: str, filename: str) -> tuple[int, int]:

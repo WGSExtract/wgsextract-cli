@@ -11,7 +11,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, NoReturn
 
-from wgsextract_cli.api.panel import PanelCheckParams
+from wgsextract_cli.api._specs.panel import PanelCheckParams
 from wgsextract_cli.core import panel, panel_spec
 from wgsextract_cli.core.errors import CodedError
 from wgsextract_cli.core.panel_presets import PRESETS

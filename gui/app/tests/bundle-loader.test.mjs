@@ -453,7 +453,7 @@ test("bundle loader rejects non-boolean setup admin flags", async () => {
   }
 });
 
-test("bundle loader localizes language options and marks AI-translated bundle strings", async () => {
+test("bundle loader localizes language options without letting bundle strings override #1793 desktop prompts", async () => {
   const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
   const directory = await mkdtemp(path.join(tmpdir(), "wgsextract-gui-locales-"));
   try {
@@ -472,6 +472,7 @@ test("bundle loader localizes language options and marks AI-translated bundle st
       path.join(directory, "strings", "strings.fr.toml"),
       `"language.aiTranslated" = "true"
 "language.name" = "Français"
+"app.desktop.uninstall.action" = "Not an uninstall"
 `
     );
 
@@ -483,6 +484,9 @@ test("bundle loader localizes language options and marks AI-translated bundle st
     assert.equal(english.displayName, "English (Anglais)");
     assert.equal(french.displayName, "Français (Français)");
     assert.equal(french.isAITranslated, true);
+    const { parseTomlStrings } = await import("../dist/shared/localization.js");
+    const builtins = parseTomlStrings(await readFile(path.join(repoRoot, "resources/BuiltinStrings/strings.fr.toml"), "utf8"));
+    assert.equal(bundle.labels.desktopStrings["app.desktop.uninstall.action"], builtins["app.desktop.uninstall.action"]);
   } finally {
     await rm(directory, { force: true, recursive: true });
   }

@@ -9,7 +9,8 @@ from typing import Any
 
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._params import with_config_defaults
-from wgsextract_cli.api.ref import RefGtexParams, RefStatusParams
+from wgsextract_cli.api._ref_genomes import RefStatusParams, resolve_mygenomes_library
+from wgsextract_cli.api._ref_resources import RefGtexParams
 from wgsextract_cli.core import (
     acmg_data,
     ancestry_reference,
@@ -24,7 +25,7 @@ from wgsextract_cli.core import (
 )
 from wgsextract_cli.core.aadr_resources import aadr_2m_path
 from wgsextract_cli.core.builds import display_build
-from wgsextract_cli.core.config import mygenomes_library, settings
+from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.constants import BOOTSTRAP_URL, BOOTSTRAP_VERSION
 from wgsextract_cli.core.gene_map import are_gene_maps_installed
 from wgsextract_cli.core.mini_genome import status as test_genome_status
@@ -85,14 +86,9 @@ def build_ref_status(params: RefStatusParams) -> dict[str, Any]:
         return _build_ref_status(params)
 
 
-def mygenomes_library_for(library: Path | None) -> Path:
-    """``library``, else config mygenomes_library, else its default."""
-    return Path(_resolve_mygenomes_library(library))
-
-
 def _build_ref_status(params: RefStatusParams) -> dict[str, Any]:
     reflib = _resolve_reference_library(params.ref)
-    datasets = _resolve_mygenomes_library(params.mygenomes_library)
+    datasets = resolve_mygenomes_library(params.mygenomes_library)
     input_path = fspath(params.input) if params.input else None
     annotation_vcf = fspath(params.annotation_vcf) if params.annotation_vcf else ""
     lib = ReferenceLibrary(reflib, input_path=input_path)
@@ -509,10 +505,6 @@ def _library_of(ref: str | os.PathLike[str]) -> str | None:
     if Path(ref_path).is_file():
         return reference_library_of(ref_path)
     return None
-
-
-def _resolve_mygenomes_library(library: Path | None) -> str:
-    return str(absolute_path(str(library or mygenomes_library())))
 
 
 def _ploidy_status(reflib: str) -> dict[str, Any]:

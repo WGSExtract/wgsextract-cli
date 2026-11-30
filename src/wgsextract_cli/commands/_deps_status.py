@@ -3,7 +3,7 @@ import platform
 import sys
 from typing import Any
 
-from wgsextract_cli.api.deps import (
+from wgsextract_cli.api._specs.deps import (
     DepsCheckParams,
     DepsInstallParams,
     DepsListParams,

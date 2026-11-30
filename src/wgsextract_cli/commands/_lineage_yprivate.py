@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api.lineage import YPrivateParams
+from wgsextract_cli.api._specs.lineage import YPrivateParams
 from wgsextract_cli.core.alignment.metadata import get_bam_header
 from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,

@@ -12,7 +12,12 @@ from collections.abc import Sequence
 from pathlib import Path, PurePath
 
 from wgsextract_cli.api._runtime import checkpoint
-from wgsextract_cli.api.sign import MANIFEST_NAME, SignCreateParams, SignVerifyParams
+from wgsextract_cli.api._specs.sign import (
+    MANIFEST_NAME,
+    SignCreateParams,
+    SignVerifyParams,
+    manifest_path,
+)
 from wgsextract_cli.cli.registration.sign import register as register
 from wgsextract_cli.commands._sign_keygen import (
     WINDOWS_VERIFIER_HINT,
@@ -99,26 +104,6 @@ def _collect_files(paths: Sequence[PathInput], exclude: set[Path]) -> list[Path]
             raise WGSExtractError(f"Not a file or directory: {path}")
     unique = dict.fromkeys(absolute_path(f) for f in files)
     return [f for f in unique if f not in exclude]
-
-
-def manifest_path(params: SignCreateParams) -> Path:
-    """Where ``sign create`` writes its manifest."""
-    if params.output:
-        return absolute_path(params.output)
-    if params.outdir:
-        return absolute_path(Path(params.outdir) / MANIFEST_NAME)
-    parents = [
-        absolute_path(p if p.is_dir() else p.parent) for p in map(Path, params.paths)
-    ]
-    common = parents[0]
-    for parent in parents[1:]:
-        if not parent.is_relative_to(common.anchor):
-            raise WGSExtractError(
-                "Inputs on different drives need --output or --outdir."
-            )
-        while not parent.is_relative_to(common):
-            common = common.parent
-    return common / MANIFEST_NAME
 
 
 def _manifest_name(path: PurePath, base: PurePath) -> str:

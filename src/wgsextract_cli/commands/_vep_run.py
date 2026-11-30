@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.api._runtime import checkpoint
-from wgsextract_cli.api.vep import VepRunParams
+from wgsextract_cli.api._specs.vep import VepRunParams
 from wgsextract_cli.cli.hints import quote
 from wgsextract_cli.commands._messages.vep import LOG_MESSAGES
 from wgsextract_cli.core import read_scope
@@ -551,7 +551,7 @@ def _expanded(params: VepRunParams) -> VepRunParams:
 def _cache_roots(params: VepRunParams) -> list[Path]:
     """VEP cache folders a run may use: --vep-cache (or the configured one),
     the reference library's, then ~/.vep."""
-    from ._vep_resources import vep_cache_root
+    from wgsextract_cli.api._specs.vep import vep_cache_root
 
     roots = [params.vep_cache, vep_cache_root(None, params.ref), "~/.vep"]
     return [Path(expand_path(r)) for r in roots if r]

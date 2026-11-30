@@ -10,129 +10,20 @@ hold the plan."""
 
 from __future__ import annotations
 
-from collections.abc import Iterator
-from dataclasses import dataclass
-from pathlib import Path
-from typing import Any
+from collections.abc import Iterator as Iterator
+from dataclasses import dataclass as dataclass
+from pathlib import Path as Path
+from typing import Any as Any
 
 from wgsextract_cli.core.results import CommandResult
 
-from ._params import Params, param
+from ._params import Params as Params
+from ._params import param as param
 from ._runtime import CancelToken, ProgressCallback, execute
-
-METHODS = ("auto", "https", "aspera")
-
-
-def _target_root_param() -> Any:
-    return param(
-        None,
-        help=(
-            "My Genomes library root. Defaults to config mygenomes_library, "
-            "else mygenomes/ in the users workspace (~/wgs-extract)."
-        ),
-        doc="My Genomes library folder holding the test-1000genomes collection "
-        "(default: config mygenomes_library, else mygenomes/ in the users "
-        "workspace).",
-        path="directory",
-    )
-
-
-@dataclass(frozen=True, kw_only=True)
-class ExampleGenomeListParams(Params):
-    """List the curated examples: each one's id, label, data type, size,
-    tags and file count."""
-
-    COMMAND = "example-genome list"
-
-    target_root: Path | None = _target_root_param()
-    tag: tuple[str, ...] | None = param(
-        None,
-        help="Only list examples with this tag. May be repeated (e.g. --tag pacbio).",
-        doc="Only examples carrying every one of these tags.",
-        action="append",
-    )
-
-
-@dataclass(frozen=True, kw_only=True)
-class ExampleGenomeDownloadParams(Params):
-    """Download curated examples into the dataset library and write their
-    genome configs. With no ``example_ids``, ``tag`` or ``all``, the small
-    starter set (a chrMT VCF and a chr20 BAM) is downloaded."""
-
-    COMMAND = "example-genome download"
-
-    example_ids: tuple[str, ...] = param(
-        (),
-        help="Example IDs to download. Defaults to a small starter set.",
-        doc="Example ids, as list_examples gives them; not with tag or all.",
-        metavar="EXAMPLE_ID",
-        positional=True,
-    )
-    tag: tuple[str, ...] | None = param(
-        None,
-        help="Download every example with this tag. May be repeated "
-        "(e.g. --tag pacbio).",
-        doc="Download every example carrying all of these tags.",
-        action="append",
-    )
-    all: bool = param(
-        False,
-        help="Download every curated example, including large full-genome data.",
-        action="store_true",
-    )
-    method: str = param(
-        "auto",
-        help=(
-            "Transfer method. Auto is an alias for HTTPS and does not probe "
-            "Aspera; use --method aspera explicitly for Aspera."
-        ),
-        choices=METHODS,
-    )
-    aspera_key: Path | None = param(
-        None,
-        help="Private key for Aspera ascp downloads. Required with --method aspera.",
-        doc="Private key for Aspera downloads (default: the Aspera Connect key, "
-        "if installed).",
-        path="file",
-    )
-    target_root: Path | None = _target_root_param()
-    force: bool = param(
-        False,
-        help="Discard existing and partially downloaded files and download again. "
-        "Without it, completed files are kept and interrupted downloads resume.",
-        action="store_true",
-    )
-    dry_run: bool = param(
-        False,
-        help="Print the planned downloads without creating files.",
-        doc="Plan the downloads (the result's details) without creating files.",
-        action="store_true",
-    )
-
-    def implied_paths(self) -> Iterator[tuple[str, Path]]:
-        # The library may come from config, and a folder or file in it may be
-        # a symlink out of the allowed folders (the guard resolves those).
-        from wgsextract_cli.commands._examples_catalog import COLLECTION_DIR
-        from wgsextract_cli.commands.examples import written_paths
-        from wgsextract_cli.core.config import mygenomes_library
-
-        root = self.target_root or mygenomes_library()
-        collection = Path(root).expanduser() / COLLECTION_DIR
-        yield "target_root", collection
-        for folder, files in written_paths(self, collection).items():
-            yield "target_root", folder
-            yield from (("target_root", file) for file in files)
-
-    def write_folders(self) -> Iterator[Path]:
-        from wgsextract_cli.commands._examples_catalog import (
-            COLLECTION_DIR,
-            _target_root,
-        )
-        from wgsextract_cli.commands.examples import written_paths
-
-        collection = _target_root(self.target_root) / COLLECTION_DIR
-        yield collection
-        yield from written_paths(self, collection)
+from ._specs.examples import METHODS as METHODS
+from ._specs.examples import ExampleGenomeDownloadParams as ExampleGenomeDownloadParams
+from ._specs.examples import ExampleGenomeListParams as ExampleGenomeListParams
+from ._specs.examples import _target_root_param as _target_root_param
 
 
 def list_examples(

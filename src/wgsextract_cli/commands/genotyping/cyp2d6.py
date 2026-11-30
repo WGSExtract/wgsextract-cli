@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api.genotyping import TypingCyp2d6Params
+from wgsextract_cli.api._specs.genotyping import TypingCyp2d6Params
 from wgsextract_cli.core.alignment.samtools_commands import (
     SAMTOOLS_SORT_DEFAULT_MEMORY,
     check_samtools_merge_fds,
