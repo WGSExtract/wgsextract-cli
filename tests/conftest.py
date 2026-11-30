@@ -1,5 +1,6 @@
 import itertools
 import os
+import platform
 import shutil
 import signal
 import sys
@@ -18,6 +19,17 @@ from wgsextract_cli.core.config import get_config_path, reload_settings, setting
 from wgsextract_cli.core.dependencies import clear_tool_caches
 from wgsextract_cli.core.runtime import repo_root
 
+_POWERSHELL_TEST_MODULES = frozenset(
+    {
+        "test_dev_setup.py",
+        "test_lab_gui_collection.py",
+        "test_qualify_30x.py",
+        "test_windows_native_optional_deps.py",
+        "test_windows_source_archive.py",
+        "test_windows_uninstall.py",
+    }
+)
+
 
 def _parse_ci_shard(value: str) -> tuple[int, int] | None:
     if value == "all":
@@ -32,10 +44,10 @@ def _parse_ci_shard(value: str) -> tuple[int, int] | None:
 
 @pytest.hookimpl(optionalhook=True, tryfirst=True)
 def pytest_xdist_make_scheduler(config: pytest.Config, log: Any) -> Any:
-    """Under loadgroup, serialize each module, and all shared_fake_data modules together.
+    """Keep modules with shared resources on the same xdist worker.
 
-    Those modules share out/fake_30x. The xdist controller sees only node IDs,
-    so the group is derived from the module path. xdist's own loadgroup stopped working with pytest 9.2 (#515,
+    The xdist controller sees only node IDs, so groups are derived from the
+    module path. xdist's own loadgroup stopped working with pytest 9.2 (#515,
     pytest-dev/pytest-xdist#1386), which this does not depend on.
     """
     if config.getvalue("dist") != "loadgroup":
@@ -44,9 +56,17 @@ def pytest_xdist_make_scheduler(config: pytest.Config, log: Any) -> Any:
 
     from scripts.ci_test_tiers import shared_fake_data
 
+    linux_arm64 = sys.platform == "linux" and platform.machine().lower() in {
+        "aarch64",
+        "arm64",
+    }
+
     class ModuleGroupScheduling(LoadScopeScheduling):  # type: ignore[misc]
         def _split_scope(self, nodeid: str) -> str:
             path = nodeid.split("::", 1)[0]
+            # #1831: avoid concurrent pwsh startups on hosted Linux ARM64.
+            if linux_arm64 and Path(path).name in _POWERSHELL_TEST_MODULES:
+                return "powershell"
             if shared_fake_data(config.rootpath / path):
                 return "shared-smoke"
             return path
