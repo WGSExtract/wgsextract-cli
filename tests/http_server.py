@@ -51,6 +51,7 @@ class RangeServer:
     delays[path]: seconds to wait before answering a GET for path.
     body_pauses[path]: (prefix bytes, started, release) to stall a GET;
     None as the prefix size stalls before headers instead.
+    body_pause_timeout: maximum pause duration, or None to wait for release.
     body_disconnects[path]: signal if a client disconnects during the pause.
     headers[path]: extra headers sent with path (as x-goog-hash on GCS).
     transform_get: alter a response body without changing its reported revision.
@@ -79,6 +80,7 @@ class RangeServer:
         self.body_pauses: dict[
             str, tuple[int | None, threading.Event, threading.Event]
         ] = {}
+        self.body_pause_timeout: float | None = 10
         self.body_disconnects: dict[str, threading.Event] = {}
         self.headers: dict[str, dict[str, str]] = {}
         self.transform_get: Callable[[int, bytes], bytes] | None = None
@@ -145,9 +147,12 @@ class RangeServer:
                 self, path: str, started: threading.Event, release: threading.Event
             ) -> None:
                 started.set()
+                timeout = server.body_pause_timeout
                 if disconnected := server.body_disconnects.get(path):
-                    deadline = time.monotonic() + 10
-                    while not release.is_set() and time.monotonic() < deadline:
+                    deadline = None if timeout is None else time.monotonic() + timeout
+                    while not release.is_set() and (
+                        deadline is None or time.monotonic() < deadline
+                    ):
                         readable, _, _ = select.select([self.connection], [], [], 0.05)
                         if readable:
                             try:
@@ -158,7 +163,7 @@ class RangeServer:
                             disconnected.set()
                             break
                 else:
-                    release.wait(10)
+                    release.wait(timeout)
 
             def do_HEAD(self):
                 path = self._own_path()

@@ -35,6 +35,7 @@ from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.download_progress import CancelEvent, format_bytes
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
 from wgsextract_cli.core.network_policy import NetworkRestricted
+from wgsextract_cli.core.operation_signals import Cancelled
 from wgsextract_cli.core.ref_library import download_file
 from wgsextract_cli.core.stop import interruptible_result
 from wgsextract_cli.core.utils import (
@@ -50,7 +51,6 @@ from ._acmg_data_plan import (
     BY_KEY,
     CHROMOSOMES,
     GFF3_TERMS,
-    PHYLOP_FILE,
     Plan,
     Step,
     _head,
@@ -65,7 +65,7 @@ from ._acmg_data_sources import (
     split_revel,
     tabix_contigs,
 )
-from ._acmg_data_tools import add_region_flags, run_tool, stream_reduced
+from ._acmg_data_tools import add_region_flags, run_tool, stream_reduced, tidy_staging
 
 
 def _gcs_md5(headers: Any) -> str | None:
@@ -699,13 +699,19 @@ def build(
     run = _Build(plan, cancel, on_output, workers)
     failed: dict[str, str] = {}
 
+    def check_cancelled() -> None:
+        if run.cancel.is_set():
+            raise Cancelled("Cancelled.")
+
     def attempt(name: str, func: Callable[..., None], *args: Any) -> bool:
+        check_cancelled()
         try:
             func(*args)
             return True
         except NetworkRestricted:
             raise
         except (OSError, HTTPException, WGSExtractError) as e:
+            check_cancelled()
             logging.error("%s failed: %s", name, e)
             failed[name] = str(e)
             return False
@@ -763,6 +769,7 @@ def build(
         # Every build is submitted once the preparations are done.
         for future in list(futures):
             interruptible_result(future)
+        check_cancelled()
         succeeded = not failed
     except BaseException:
         run.cancel.set()
@@ -774,25 +781,10 @@ def build(
             try:
                 pool.shutdown(cancel_futures=True)
             finally:
-                _tidy_staging(run.staging, keep_downloads=not succeeded)
+                tidy_staging(run.staging, keep_downloads=not succeeded)
     if failed:
         raise WGSExtractError(
             "ref acmg-data didn't finish: "
             + "; ".join(f"{name}: {why.rstrip('.')}" for name, why in failed.items())
             + ". Rerun the command to resume; what was built and downloaded is kept."
         )
-
-
-def _tidy_staging(staging: Path, *, keep_downloads: bool) -> None:
-    """Remove the staging folder, or after a failure all of it but the phyloP
-    downloads (and their resumable ``.partial`` files) a rerun picks up."""
-    if not keep_downloads:
-        shutil.rmtree(staging, ignore_errors=True)
-        return
-    for path in staging.iterdir() if staging.is_dir() else ():
-        if PHYLOP_FILE.format(chrom="") in path.name:
-            continue
-        if path.is_dir() and not path.is_symlink():
-            shutil.rmtree(path, ignore_errors=True)
-        else:
-            path.unlink(missing_ok=True)

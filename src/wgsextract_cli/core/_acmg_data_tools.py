@@ -1,8 +1,9 @@
-"""Cancellable HTSlib and fastVEP tool execution for ACMG data preparation."""
+"""Cancellable tool execution and staging for ACMG data preparation."""
 
 import gzip
 import hashlib
 import logging
+import shutil
 import subprocess
 import tempfile
 import time
@@ -25,7 +26,21 @@ from wgsextract_cli.core.network_policy import require_network
 from wgsextract_cli.core.ref_library.segmented import user_agent
 from wgsextract_cli.core.utils import WGSExtractError, popen, wait_with_cancel
 
-from ._acmg_data_plan import GNOMAD_KEEP
+from ._acmg_data_plan import GNOMAD_KEEP, PHYLOP_FILE
+
+
+def tidy_staging(staging: Path, *, keep_downloads: bool) -> None:
+    """Remove staging except for the resumable phyloP downloads after failure."""
+    if not keep_downloads:
+        shutil.rmtree(staging, ignore_errors=True)
+        return
+    for path in staging.iterdir() if staging.is_dir() else ():
+        if PHYLOP_FILE.format(chrom="") in path.name:
+            continue
+        if path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path, ignore_errors=True)
+        else:
+            path.unlink(missing_ok=True)
 
 
 def run_tool(command: list[str], cancel: CancelEvent | None) -> str:
