@@ -9,7 +9,7 @@ from pathlib import Path
 
 from pyliftover import LiftOver
 
-from wgsextract_cli.api.microarray import MicroarrayParams
+from wgsextract_cli.api._specs.microarray import MicroarrayParams
 from wgsextract_cli.core.builds import is_hg38_build, is_t2t_build
 from wgsextract_cli.core.command_messages.microarray import LOG_MESSAGES
 from wgsextract_cli.core.config import settings
