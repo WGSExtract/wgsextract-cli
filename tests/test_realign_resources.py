@@ -7,9 +7,7 @@ import platform
 import random
 import re
 from pathlib import Path
-from types import SimpleNamespace
 
-import psutil
 import pytest
 
 from tests.disk_volumes import GIB, Volumes
@@ -84,10 +82,10 @@ def test_1728_realign_dry_run_assigns_remaining_space_to_each_volume(
     volumes.sizes.update({Path(source): 10 * GIB, previous: 12 * GIB})
     monkeypatch.setitem(settings, "temp_directory", str(scratch))
     monkeypatch.setitem(settings, "atomic_outputs", True)
-    if mode == "low-ram":
-        monkeypatch.setattr(
-            psutil, "virtual_memory", lambda: SimpleNamespace(available=1)
-        )
+    # #1846: The disk plan scenarios should not depend on free RAM on the host.
+    available_ram = 1 if mode == "low-ram" else 8 * GIB
+    monkeypatch.setattr(realign_steps, "available_memory", lambda: available_ram)
+    monkeypatch.setattr(short_reads, "available_memory", lambda: available_ram)
     result = realign_api(
         _args(
             source,
