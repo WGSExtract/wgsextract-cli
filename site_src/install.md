@@ -255,7 +255,7 @@ wgsextract ref status
 
 `ref verify` checks gzip integrity, the FASTA index, and, for catalog genomes, the sequence-dictionary signature; it fails on a mismatch.
 
-Since v0.6.6, the catalog also recognizes and resolves hs38d1c (GRCh38 with additional viral decoys) and hs38d1t (hs38d1s plus MT169739.1). Install the exact model matching the alignment header, not just another hg38 FASTA.
+Since v0.6.6, the catalog also recognizes and resolves hs38d1c (GRCh38 with additional viral decoys) and hs38d1t (hs38d1s plus the synthetic bacterial decoy Un_MT169739v1_decoy, NCBI MT169739.1). Install the exact model matching the alignment header, not just another hg38 FASTA.
 :::
 :::
 
