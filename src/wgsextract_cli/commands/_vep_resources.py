@@ -103,7 +103,7 @@ def _read_vep_tarball_checksum(base_url: str, filename: str) -> tuple[int, int]:
     location = redact_url(checksum_url)
     try:
         limit = 4 << 20
-        with http_response(checksum_url, timeout=60) as response:
+        with http_response(checksum_url, timeout=60, total_timeout=60) as response:
             listing = response.read(limit + 1)
             if len(listing) > limit or response.length:
                 raise ValueError("VEP checksum listing too large or truncated.")

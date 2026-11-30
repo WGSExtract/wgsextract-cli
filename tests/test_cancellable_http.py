@@ -18,6 +18,7 @@ import pytest
 from tests.http_server import serving
 from wgsextract_cli.core.cancellable_http import (
     cancellable_http,
+    http_response,
     http_session,
     open_http,
 )
@@ -93,6 +94,38 @@ def test_1741_slow_response_survives_socket_polling(cancellable_socket_mode):
     with serving(b"fixture") as server:
         server.delays["file.bin"] = 0.3
         assert _read(server.url_for("file.bin"), threading.Event()) == b"fixture"
+
+
+def test_1741_checksum_request_deadline_stops_a_trickling_body():
+    stop = threading.Event()
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        listener.settimeout(4)
+        url = f"http://127.0.0.1:{listener.getsockname()[1]}/CHECKSUMS"
+
+        def serve() -> None:
+            peer, _ = listener.accept()
+            with peer, suppress(BrokenPipeError, ConnectionResetError):
+                peer.settimeout(4)
+                peer.recv(4096)
+                peer.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 20\r\n\r\n")
+                for _ in range(20):
+                    if stop.wait(0.05):
+                        break
+                    peer.sendall(b"x")
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            server = pool.submit(serve)
+            try:
+                with (
+                    pytest.raises(TimeoutError),
+                    http_response(url, timeout=4, total_timeout=0.3) as response,
+                ):
+                    response.read()
+            finally:
+                stop.set()
+                server.result(timeout=5)
 
 
 def test_1741_cancel_during_dns_reaps_resolver(monkeypatch):

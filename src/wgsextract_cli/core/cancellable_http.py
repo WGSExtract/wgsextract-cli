@@ -258,13 +258,20 @@ def http_response(
     *,
     cancel: CancelEvent | None = None,
     allow_cross_origin: bool = True,
+    total_timeout: float | None = None,
 ) -> Iterator[HTTPResponse]:
-    """Open and close a response, using the operation's token when present."""
+    """Open a response with optional cancellation and a whole-request timeout."""
     token = current().cancel
     event = token if cancel is None else cancel
     opened = (
-        cancellable_http(request, timeout, event, allow_cross_origin=allow_cross_origin)
-        if event is not None
+        cancellable_http(
+            request,
+            timeout,
+            event,
+            allow_cross_origin=allow_cross_origin,
+            total_timeout=total_timeout,
+        )
+        if event is not None or total_timeout is not None
         else open_http(request, timeout, allow_cross_origin=allow_cross_origin)
     )
     try:
@@ -278,7 +285,7 @@ def http_response(
 
 @contextmanager
 def _watched_socket(
-    cancel: CancelEvent | None,
+    cancel: CancelEvent | None, deadline: float | None = None
 ) -> Iterator[tuple[Callable[[], None], Callable[[socket.socket], None]]]:
     stopped = threading.Event()
     transport_lock = threading.Lock()
@@ -298,6 +305,8 @@ def _watched_socket(
     def check() -> None:
         if cancel is not None and cancel.is_set():
             raise DownloadCancelled("Download cancelled by user.")
+        if deadline is not None:
+            _remaining(deadline)
 
     def watch(sock: socket.socket) -> None:
         nonlocal transport
@@ -319,7 +328,7 @@ def _watched_socket(
 
 
 class _PollingReader(io.RawIOBase):
-    """Keep urllib's buffered reader usable while polling Winsock for cancellation."""
+    """Keep urllib's buffered reader usable while polling a socket for interrupts."""
 
     def __init__(self, sock: socket.socket, check: Callable[[], None]) -> None:
         self.sock = sock
@@ -370,15 +379,25 @@ def _bounded_connections(
     watch: Callable[[socket.socket], None],
     *,
     cancellable: bool = False,
+    total_deadline: float | None = None,
 ) -> tuple[type[HTTPConnection], type[HTTPSConnection]]:
-    poll_reads = cancellable and is_windows_host()
+    poll_reads = total_deadline is not None or (cancellable and is_windows_host())
+
+    def socket_timeout() -> float:
+        return (
+            timeout
+            if total_deadline is None
+            else min(timeout, _remaining(total_deadline))
+        )
 
     def response_socket(sock: socket.socket) -> socket.socket:
         return cast(socket.socket, _PollingSocket(sock, check)) if poll_reads else sock
 
     def connect(connection: HTTPConnection) -> tuple[socket.socket, float]:
-        deadline = time.monotonic() + timeout
         check()
+        deadline = time.monotonic() + timeout
+        if total_deadline is not None:
+            deadline = min(deadline, total_deadline)
         sock = _connect(connection.host, connection.port, deadline, check)
         connection.sock = sock
         sock.settimeout(_remaining(deadline))
@@ -394,7 +413,7 @@ def _bounded_connections(
     class HttpConnection(HTTPConnection):
         def connect(self) -> None:
             sock, _ = connect(self)
-            sock.settimeout(timeout)
+            sock.settimeout(socket_timeout())
             self.sock = response_socket(sock)
 
     class HttpsConnection(HTTPSConnection):
@@ -420,7 +439,7 @@ def _bounded_connections(
                 except TimeoutError:
                     if not poll_reads:
                         raise
-            tls.settimeout(timeout)
+            tls.settimeout(socket_timeout())
             self.sock = response_socket(tls)
 
     return HttpConnection, HttpsConnection
@@ -527,13 +546,21 @@ def _response(
 def cancellable_http(
     request: Request | str,
     timeout: float,
-    cancel: CancelEvent,
+    cancel: CancelEvent | None,
     *,
     allow_cross_origin: bool = True,
+    total_timeout: float | None = None,
 ) -> Iterator[HTTPResponse]:
     """Keep the live transport visible before urllib reads headers or the body."""
-    with _watched_socket(cancel) as (check, watch):
-        http, https = _bounded_connections(timeout, check, watch, cancellable=True)
+    deadline = None if total_timeout is None else time.monotonic() + total_timeout
+    with _watched_socket(cancel, deadline) as (check, watch):
+        http, https = _bounded_connections(
+            timeout,
+            check,
+            watch,
+            cancellable=cancel is not None,
+            total_deadline=deadline,
+        )
         opener = _transport_opener(http, https, allow_cross_origin=allow_cross_origin)
         with _response(opener, request, timeout, check) as response:
             yield response
