@@ -52,6 +52,7 @@ INSTALL_FILES = {
     "uninstall.sh",
     "uninstall_windows.bat",
     "scripts/bootstrap_windows_prereqs.ps1",
+    "scripts/windows_install_layout.ps1",
     "scripts/build_package_artifacts.py",
     "scripts/gen_server_openapi.py",
     "scripts/package_smoke.py",
