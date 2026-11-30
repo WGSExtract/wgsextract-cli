@@ -356,6 +356,15 @@ def plan_short_reads(
     workspace = (
         str(align_cmd.workspace_path(out_path)) if staged and align.partial else None
     )
+    retire_fastqs = (
+        fastqs
+        if staged
+        and extract
+        and not extract.run
+        and not job.keep_fastq
+        and extract.metrics.get("temporary") is True
+        else ()
+    )
     estimate = estimate_resources(
         "realign",
         input_paths=inputs,
@@ -380,6 +389,7 @@ def plan_short_reads(
         extract_fastq=need_extract,
         keep_fastq=job.keep_fastq,
         fastq_dir=dest_fastq,
+        retire_fastqs=retire_fastqs,
     )
     components = {
         key: amount
@@ -466,12 +476,15 @@ def plan_short_reads(
             )
             if stage is None:
                 continue
-            entries = list(base)
+            retired = {path for path, key, _ in phase if key == "retired_fastqs"}
+            entries = [entry for entry in base if entry.path not in retired]
             for path, key, amount in phase:
                 if key == "existing_checkpoint" and amount is not None:
                     entries.append(
                         Space(path, "retained", -amount, False, credit=-amount)
                     )
+                elif key == "retired_fastqs" and amount is not None:
+                    entries.append(Space(path, "retained", 0, False, credit=-amount))
                 else:
                     entries.append(
                         Space(
@@ -499,6 +512,10 @@ def plan_short_reads(
         if workspace and Path(workspace).is_dir():
             plan.notes.append(
                 "Staged checkpoints are provisional until validated by the backend."
+            )
+        if retire_fastqs:
+            plan.notes.append(
+                "Journal-owned temporary FASTQs free space after mapping; retained or supplied FASTQs do not."
             )
     else:
         alignment = [
