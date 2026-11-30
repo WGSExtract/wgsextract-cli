@@ -8,6 +8,7 @@ import threading
 import time
 import weakref
 from collections.abc import Callable, Sequence
+from subprocess import Popen as _NativePopen
 from typing import Any
 
 from wgsextract_cli.core._windows_job import WindowsJob
@@ -284,7 +285,7 @@ def _terminate_windows_trees(processes: list[subprocess.Popen[Any]]) -> None:
     for proc, job in owned:
         try:
             # Wait for the launcher itself, not any pipe relays in _RelayedPopen.
-            subprocess.Popen.wait(proc, timeout=max(0.0, deadline - time.monotonic()))
+            _NativePopen.wait(proc, timeout=max(0.0, deadline - time.monotonic()))
             while job.has_processes():
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:

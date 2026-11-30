@@ -9,6 +9,7 @@ import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from urllib.error import URLError
 from urllib.request import Request
 
@@ -88,6 +89,12 @@ def test_1741_http_resolves_and_reads_a_loopback_hostname(cancellable, monkeypat
         assert server.get_paths == ["file.bin"]
 
 
+def test_1741_slow_response_survives_socket_polling(cancellable_socket_mode):
+    with serving(b"fixture") as server:
+        server.delays["file.bin"] = 0.3
+        assert _read(server.url_for("file.bin"), threading.Event()) == b"fixture"
+
+
 def test_1741_cancel_during_dns_reaps_resolver(monkeypatch):
     resolve_started = threading.Event()
     real_popen = subprocess.Popen
@@ -117,7 +124,7 @@ def test_1741_cancel_during_dns_reaps_resolver(monkeypatch):
         assert not server.requests
 
 
-def test_1741_cancel_during_tls_handshake_closes_socket():
+def test_1741_cancel_during_tls_handshake_closes_socket(cancellable_socket_mode):
     cancel = threading.Event()
     with serving() as server, socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
@@ -134,8 +141,9 @@ def test_1741_cancel_during_tls_handshake_closes_socket():
                 cancel.set()
                 with pytest.raises(DownloadCancelled):
                     read.result(timeout=2)
-                while peer.recv(4096):
-                    pass
+                with suppress(ConnectionResetError):
+                    while peer.recv(4096):
+                        pass
 
 
 def test_1741_cancel_immediately_before_tls_handshake(monkeypatch):

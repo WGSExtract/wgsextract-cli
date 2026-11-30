@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import errno
+import io
 import json
 import selectors
 import socket
@@ -30,6 +31,7 @@ from urllib.request import (
 
 from wgsextract_cli.core.download_progress import CancelEvent, DownloadCancelled
 from wgsextract_cli.core.execution_context import context_thread, current
+from wgsextract_cli.core.runtime import is_windows_host
 
 _POLL = 0.1
 _ADDRESS_FALLBACK_DELAY = 0.25
@@ -316,10 +318,65 @@ def _watched_socket(
         thread.join()
 
 
+class _PollingReader(io.RawIOBase):
+    """Keep urllib's buffered reader usable while polling Winsock for cancellation."""
+
+    def __init__(self, sock: socket.socket, check: Callable[[], None]) -> None:
+        self.sock = sock
+        self.check = check
+        self.handle = sock.makefile("rb", buffering=0)
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, buffer: Any) -> int:
+        timeout = self.sock.gettimeout()
+        assert timeout is not None
+        deadline = time.monotonic() + timeout
+        try:
+            while True:
+                self.check()
+                self.sock.settimeout(min(_POLL, _remaining(deadline)))
+                try:
+                    return self.sock.recv_into(buffer)
+                except TimeoutError:
+                    continue
+        finally:
+            self.sock.settimeout(timeout)
+
+    def close(self) -> None:
+        try:
+            super().close()
+        finally:
+            self.handle.close()
+
+
+class _PollingSocket:
+    def __init__(self, sock: socket.socket, check: Callable[[], None]) -> None:
+        self.sock = sock
+        self.check = check
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.sock, name)
+
+    def makefile(self, mode: str) -> io.BufferedReader:
+        assert mode == "rb"
+        return io.BufferedReader(_PollingReader(self.sock, self.check))
+
+
 def _bounded_connections(
-    timeout: float, check: Callable[[], None], watch: Callable[[socket.socket], None]
+    timeout: float,
+    check: Callable[[], None],
+    watch: Callable[[socket.socket], None],
+    *,
+    cancellable: bool = False,
 ) -> tuple[type[HTTPConnection], type[HTTPSConnection]]:
-    def connect(connection: HTTPConnection) -> float:
+    poll_reads = cancellable and is_windows_host()
+
+    def response_socket(sock: socket.socket) -> socket.socket:
+        return cast(socket.socket, _PollingSocket(sock, check)) if poll_reads else sock
+
+    def connect(connection: HTTPConnection) -> tuple[socket.socket, float]:
         deadline = time.monotonic() + timeout
         check()
         sock = _connect(connection.host, connection.port, deadline, check)
@@ -330,32 +387,41 @@ def _bounded_connections(
         with suppress(OSError):
             sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         if connection._tunnel_host:  # type: ignore[attr-defined]
+            connection.sock = response_socket(sock)
             connection._tunnel()  # type: ignore[attr-defined]
-        return deadline
+        return sock, deadline
 
     class HttpConnection(HTTPConnection):
         def connect(self) -> None:
-            connect(self)
-            assert self.sock is not None
-            self.sock.settimeout(timeout)
+            sock, _ = connect(self)
+            sock.settimeout(timeout)
+            self.sock = response_socket(sock)
 
     class HttpsConnection(HTTPSConnection):
         _context: ssl.SSLContext
         _tunnel_host: str | None
 
         def connect(self) -> None:
-            deadline = connect(self)
-            assert self.sock is not None
+            sock, deadline = connect(self)
             tls = self._context.wrap_socket(
-                self.sock,
+                sock,
                 server_hostname=self._tunnel_host or self.host,
                 do_handshake_on_connect=False,
             )
             self.sock = tls
             watch(tls)
-            tls.settimeout(_remaining(deadline))
-            tls.do_handshake()
+            while True:
+                check()
+                remaining = _remaining(deadline)
+                tls.settimeout(min(_POLL, remaining) if poll_reads else remaining)
+                try:
+                    tls.do_handshake()
+                    break
+                except TimeoutError:
+                    if not poll_reads:
+                        raise
             tls.settimeout(timeout)
+            self.sock = response_socket(tls)
 
     return HttpConnection, HttpsConnection
 
@@ -467,7 +533,7 @@ def cancellable_http(
 ) -> Iterator[HTTPResponse]:
     """Keep the live transport visible before urllib reads headers or the body."""
     with _watched_socket(cancel) as (check, watch):
-        http, https = _bounded_connections(timeout, check, watch)
+        http, https = _bounded_connections(timeout, check, watch, cancellable=True)
         opener = _transport_opener(http, https, allow_cross_origin=allow_cross_origin)
         with _response(opener, request, timeout, check) as response:
             yield response
@@ -485,7 +551,9 @@ def http_session(
     event = token if cancel is None else cancel
     pool = _DirectConnection()
     with _watched_socket(event) as (check, watch):
-        http, https = _bounded_connections(timeout, check, watch)
+        http, https = _bounded_connections(
+            timeout, check, watch, cancellable=event is not None
+        )
         opener = _transport_opener(http, https, pool)
 
         @contextmanager

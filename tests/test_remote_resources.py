@@ -14,6 +14,8 @@ import pytest
 from tests.htslib_helpers import needs_tools
 from wgsextract_cli.core.annotation_resources import SPLICEAI_URLS
 from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.execution_context import bound
+from wgsextract_cli.core.network_policy import network_options
 from wgsextract_cli.core.utils import run_command
 
 pytestmark = [
@@ -54,7 +56,8 @@ def test_spliceai_hg38_annotates_known_brca1_scores(tmp_path: Path) -> None:
     tabix, bgzip, bcftools = (get_tool_path(t) for t in ("tabix", "bgzip", "bcftools"))
     assert tabix and bgzip and bcftools and SPLICEAI_HG38
     # tabix fetches the remote index into its working directory.
-    sliced = _run([tabix, "-h", SPLICEAI_HG38, BRCA1_REGION], tmp_path)
+    with network_options("full", False), bound(remote_hts_input=SPLICEAI_HG38):
+        sliced = _run([tabix, "-h", SPLICEAI_HG38, BRCA1_REGION], tmp_path)
     assert "##INFO=<ID=SpliceAI," in sliced
     scores = tmp_path / "spliceai_slice.vcf"
     scores.write_text(sliced)

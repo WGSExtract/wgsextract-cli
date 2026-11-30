@@ -2,6 +2,7 @@ import itertools
 import os
 import shutil
 import signal
+import socket
 import sys
 import tempfile
 from collections.abc import Callable, Iterator
@@ -17,6 +18,22 @@ from wgsextract_cli.core import config as config_module
 from wgsextract_cli.core.config import get_config_path, reload_settings, settings
 from wgsextract_cli.core.dependencies import clear_tool_caches
 from wgsextract_cli.core.runtime import repo_root
+
+
+@pytest.fixture(params=["native", "windows-polling"])
+def cancellable_socket_mode(monkeypatch, request) -> None:
+    if request.param == "windows-polling":
+        from wgsextract_cli.core import cancellable_http
+
+        shutdown = socket.socket.shutdown
+
+        def delayed_shutdown(sock, how):
+            if how != socket.SHUT_RDWR:
+                shutdown(sock, how)
+
+        monkeypatch.setattr(cancellable_http, "is_windows_host", lambda: True)
+        # Winsock need not wake a thread blocked in a socket read on shutdown.
+        monkeypatch.setattr(socket.socket, "shutdown", delayed_shutdown)
 
 
 def _parse_ci_shard(value: str) -> tuple[int, int] | None:

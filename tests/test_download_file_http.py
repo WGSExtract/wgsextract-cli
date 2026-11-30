@@ -42,7 +42,7 @@ def server(monkeypatch):
 
 @pytest.mark.parametrize("entrypoint", ["benchmark", "examples"])
 def test_user_download_entrypoints_resume_without_exposing_partial_files(
-    server, tmp_path, entrypoint
+    server, tmp_path, entrypoint, monkeypatch
 ):
     from wgsextract_cli.commands import examples
     from wgsextract_cli.commands.benchmark import datasets
@@ -52,14 +52,20 @@ def test_user_download_entrypoints_resume_without_exposing_partial_files(
     if entrypoint == "benchmark":
         datasets._download_file(server.url, dest)
     else:
-        examples._download_file(server.url, dest, "https")
+        which = examples.shutil.which
+        monkeypatch.setattr(
+            examples.shutil,
+            "which",
+            lambda tool: None if tool == "curl" else which(tool),
+        )
+        examples._download_file(server.url, dest, examples._resolve_method("https"))
     assert dest.read_bytes() == DATA
     assert server.gets() == [None, f"bytes={len(DATA) // 2}-"]
     assert not Path(str(dest) + ".partial").exists()
 
 
 def test_1741_download_uses_operation_cancel_token_without_explicit_event(
-    server, tmp_path
+    server, tmp_path, cancellable_socket_mode
 ):
     dest = tmp_path / "hs38.fa.gz"
     started, release = threading.Event(), threading.Event()
