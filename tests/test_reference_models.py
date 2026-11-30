@@ -39,7 +39,7 @@ def test_hs38d1s_signature_is_hg38():
 @pytest.mark.parametrize(
     ("signature", "name", "contigs"),
     [
-        ("fae44dd244ce77ff30499b64b8e008a8", "hs38d1t", 2582),
+        ("b3a75eae437d9b130b2a491148a4e608", "hs38d1t", 2582),
         ("7bdc7b6c9928b422cacc4244f7d448cb", "hs38d1c", 2779),
     ],
 )
