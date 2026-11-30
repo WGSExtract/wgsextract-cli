@@ -31,6 +31,7 @@ from wgsextract_cli.core.native_aligners import (
     NativeAlignerUnusable,
     installed_build,
 )
+from wgsextract_cli.core.process_registry import run_captured
 from wgsextract_cli.core.results import current_result, warn
 from wgsextract_cli.core.utils import UsageError
 
@@ -131,12 +132,8 @@ def _readable_interval(
 ) -> int | None:
     del files
     try:
-        completed = subprocess.run(
-            [path, "capabilities", "--json", ref],
-            capture_output=True,
-            text=True,
-            errors="replace",
-            check=False,
+        completed = run_captured(
+            [path, "capabilities", "--json", index_argument(ref)],
             timeout=_CAPABILITIES_TIMEOUT_SECONDS,
         )
         document = json.loads(completed.stdout)
@@ -145,6 +142,11 @@ def _readable_interval(
     dense = document.get("dense_sa") if isinstance(document, dict) else None
     interval = dense.get("interval") if isinstance(dense, dict) else None
     return interval if isinstance(interval, int) else None
+
+
+def index_argument(ref: str) -> str:
+    # Released wgse-bwa parses options itself and does not accept a bare --.
+    return str(Path(ref).absolute()) if ref.startswith("-") else ref
 
 
 def _warn_once(

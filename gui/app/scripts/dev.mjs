@@ -2,6 +2,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { utimesSync, watch } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { watchStyles } from "./web-styles.mjs";
 
 /** The folder `--bundle PATH` (or `--bundle=PATH`) names, resolved against `cwd`; null without one. */
 export function bundleArgument(argv, cwd = process.cwd()) {
@@ -76,6 +77,7 @@ export function supervise(children) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  const styles = watchStyles();
   const compiler = spawn(process.execPath, [
     "node_modules/typescript/bin/tsc", "-p", "tsconfig.json",
     "--watch", "--preserveWatchOutput",
@@ -101,6 +103,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       }
     })
     : null;
-  process.exitCode = await supervise([compiler, server]).done;
-  bundleWatcher?.close();
+  try {
+    process.exitCode = await supervise([compiler, server]).done;
+  } finally {
+    bundleWatcher?.close();
+    styles.close();
+  }
 }

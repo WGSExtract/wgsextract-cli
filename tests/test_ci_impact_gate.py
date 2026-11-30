@@ -114,6 +114,10 @@ def test_1464_replay_uses_only_comparable_full_main_passes(
         ),
         ("tests/conftest.py", set()),
         ("src/wgsextract_cli/core/__init__.py", set()),
+        (
+            "scripts/maintainer_files.py",
+            {"tests/test_maintainer_downloads.py"},
+        ),
     ],
     ids=[
         "891-writer",
@@ -122,6 +126,7 @@ def test_1464_replay_uses_only_comparable_full_main_passes(
         "1261-somalier",
         "root-fixture",
         "package-initializer",
+        "1778-pinned-download",
     ],
 )
 def test_symbol_gate_preserves_historical_contracts_and_fallback(
@@ -169,6 +174,7 @@ def test_symbol_gate_preserves_historical_contracts_and_fallback(
     recorded = datetime.now(timezone.utc)
 
     def set_age(hours: int) -> None:
+        observed_calls = expected - {"tests/test_maintainer_downloads.py"}
         with gzip.open(map_path, "wt", encoding="utf-8") as stream:
             json.dump(
                 {
@@ -185,8 +191,8 @@ def test_symbol_gate_preserves_historical_contracts_and_fallback(
                         "recorded_at": (recorded - timedelta(hours=hours)).isoformat(),
                     },
                     "observed_tests": sorted(expected or test_files),
-                    "modules": {path: sorted(expected)},
-                    "functions": {path: {"write": sorted(expected)}},
+                    "modules": {path: sorted(observed_calls)},
+                    "functions": {path: {"write": sorted(observed_calls)}},
                     "symbol_reads": {},
                     "seconds": {},
                 },

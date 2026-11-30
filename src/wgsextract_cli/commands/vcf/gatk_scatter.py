@@ -4,7 +4,6 @@ import logging
 import math
 import subprocess
 from collections import deque
-from concurrent.futures import as_completed
 from pathlib import Path
 from threading import Event
 
@@ -17,6 +16,7 @@ from wgsextract_cli.core.progress import Heartbeat
 from wgsextract_cli.core.ref_library.assets import read_fai_lengths
 from wgsextract_cli.core.resource_estimates import GATK_WORKER_BYTES
 from wgsextract_cli.core.run_log import active_run_log
+from wgsextract_cli.core.stop import completed
 from wgsextract_cli.core.utils import WGSExtractError, popen
 from wgsextract_cli.core.vcf_output import publish_called_vcf
 
@@ -203,7 +203,7 @@ def call_scattered(
             for index, cmd in enumerate(commands)
         ]
         try:
-            for future in as_completed(futures):
+            for future in completed(futures):
                 future.result()
                 progress.advance()
                 progress.report()

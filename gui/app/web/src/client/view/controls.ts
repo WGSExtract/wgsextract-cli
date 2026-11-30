@@ -1,0 +1,153 @@
+import { applyDataSourcePayload, firstPathValue, splitPathList } from "../../../../shared/rendering.js";
+import type { CommandContext, ControlSpec, ManifestLocation } from "../../../../shared/types.js";
+import { visibleOptions } from "../../../../shared/ui-mode.js";
+import type { ActionInvocations } from "../action-invocations.js";
+import { escapeAttribute, escapeHTML } from "../dom.js";
+import { commandContext, displayOption, renderInlineError, renderLoadingInline, renderTooltip } from "../model.js";
+import { ensureDataSource } from "../operations.js";
+import { state } from "../state.js";
+import { renderCheckboxGroup } from "./checkbox-group.js";
+import { renderConfigEditor } from "./config-editor.js";
+import { renderLibraryList } from "./library-list.js";
+import { pathInputAttributes } from "./path-input.js";
+
+/** Consecutive `"layout": "inline"` checkbox groups share one row, each with its options side by side. */
+export function renderControls(controls: ControlSpec[], context: CommandContext, location: ManifestLocation, invocations: ActionInvocations): string {
+    const isInline = (control: ControlSpec) => control.kind === "checkboxGroup" && control.layout === "inline";
+    let html = "";
+    let row: string[] = [];
+    const flush = () => {
+        if (row.length) {
+            html += `<div class="control-row">${row.join("")}</div>`;
+            row = [];
+        }
+    };
+    for (const control of controls) {
+        if (isInline(control)) {
+            row.push(renderControl(control, context, location, invocations));
+            continue;
+        }
+        flush();
+        html += renderControl(control, context, location, invocations);
+    }
+    flush();
+    return html;
+}
+export function renderControl(control: ControlSpec, sectionContext: CommandContext, sectionLocation: ManifestLocation, invocations: ActionInvocations = new Map()) {
+    const key = `control:${control.id}`;
+    const location: ManifestLocation = { ...sectionLocation, controlID: control.id };
+    let renderedControl = control;
+    if (control.dataSource) {
+        ensureDataSource(key, location, commandContext());
+        const payload = state.dataSourcePayloads.get(key);
+        if (payload) {
+            renderedControl = applyDataSourcePayload(control, payload);
+        }
+    }
+    const error = state.dataSourceErrors.get(key);
+    const loading = state.loadingDataSources.has(key);
+    let body = "";
+    switch (renderedControl.kind) {
+        case "text":
+        case "path":
+            body = renderTextControl(renderedControl);
+            break;
+        case "dropdown":
+            body = renderDropdownControl(renderedControl);
+            break;
+        case "toggle":
+            body = renderToggleControl(renderedControl);
+            break;
+        case "checkboxGroup":
+            body = renderCheckboxGroup(renderedControl, sectionContext);
+            break;
+        case "infoGrid":
+            body = renderInfoGrid(renderedControl);
+            break;
+        case "libraryList":
+            body = renderLibraryList(renderedControl, sectionContext, location, invocations);
+            break;
+        case "configEditor":
+            body = renderConfigEditor(renderedControl, location);
+            break;
+        default:
+            body = renderInlineError(`Unsupported control kind: ${renderedControl.kind}`);
+    }
+    return `
+    <div class="control">
+      ${body}
+      ${loading && renderedControl.kind !== "libraryList" ? renderLoadingInline(state.labels.loadingTitle) : ""}
+      ${error
+        ? renderInlineError(error, `<button type="button" data-retry-source="${escapeAttribute(key)}">${escapeHTML(state.labels.retryButtonTitle)}</button>`)
+        : ""}
+    </div>
+  `;
+}
+export function renderTextControl(control: ControlSpec) {
+    const inputID = `control-${control.id}`;
+    const rawValue = state.fieldValues[control.id] ?? control.value ?? "";
+    const isMultiPath = control.kind === "path" && control.multiple === true;
+    const paths = isMultiPath ? splitPathList(rawValue) : [];
+    const primaryValue = isMultiPath ? (paths[0] ?? "") : rawValue;
+    const pathDisplay = control.pathDisplay === "absolute" ? {
+        resolvedPath: state.dataSourcePayloads.get(`control:${control.pathDisplaySource}`)?.displayPaths?.[control.id],
+    } : undefined;
+    const valueAttributes = control.kind === "path" ? pathInputAttributes(primaryValue, "", pathDisplay) : `value="${escapeAttribute(rawValue)}"`;
+    const input = `<input id="${escapeAttribute(inputID)}" type="text" ${valueAttributes}
+        placeholder="${escapeAttribute(control.placeholder ?? "")}" data-field-id="${escapeAttribute(control.id)}">`;
+    const showInlineViewer = state.manifest?.id === "wgs-extract"
+        && control.id === "vcf_path"
+        && state.activePageID !== "vcf"
+        && /\.(g\.?vcf|vcf)\.(gz|bgz)$/i.test(String(firstPathValue(rawValue)));
+    const multiList = isMultiPath && paths.length > 1
+        ? `<ol class="multi-path-list" data-multi-path-list="${escapeAttribute(control.id)}">${paths.map((entry, index) => {
+            const name = entry.split(/[\\/]/).pop() ?? entry;
+            return `<li class="multi-path-item" title="${escapeAttribute(entry)}"><span class="multi-path-index">${index + 1}.</span><span class="multi-path-name">${escapeHTML(name)}</span>${index === 0 ? `<span class="multi-path-badge">primary</span>` : ""}<button type="button" class="multi-path-remove" data-path-remove="${escapeAttribute(control.id)}:${index}" aria-label="Remove ${escapeAttribute(name)}" title="Remove ${escapeAttribute(name)}">×</button></li>`;
+        }).join("")}</ol>`
+        : "";
+    return `
+    <div class="form-row${multiList ? " form-row-stacked" : ""}">
+      <label class="row-label" for="${escapeAttribute(inputID)}">${escapeHTML(control.label)}${renderTooltip(control.tooltip)}</label>
+      ${control.kind === "path"
+        ? `<div class="path-control-stack"><span class="input-button-row${isMultiPath ? " input-button-row-multi" : ""}">${input}<button type="button" class="secondary-button" data-path-prompt="${escapeAttribute(control.id)}">${escapeHTML(state.labels.chooseButtonTitle)}</button>${isMultiPath ? `<button type="button" class="secondary-button" data-path-add="${escapeAttribute(control.id)}" title="Add additional files">+</button>` : ""}${showInlineViewer ? `<button type="button" class="secondary-button" data-view-reads="${escapeAttribute(control.id)}">${escapeHTML(state.labels.viewerStrings?.viewReads ?? "")}</button>` : ""}</span>${multiList}</div>`
+        : input}
+    </div>
+  `;
+}
+export function renderDropdownControl(control: ControlSpec) {
+    const value = state.fieldValues[control.id] ?? control.value ?? control.options?.find((option) => option.selected)?.id ?? "";
+    const options = visibleOptions(control.options, state.uiMode);
+    // A list with nothing in it (no reference genome installed yet) says what to do instead of showing a blank menu.
+    const emptyText = options.length === 0 && typeof control.emptyText === "string" ? control.emptyText : "";
+    return `
+    <label class="form-row">
+      <span class="row-label">${escapeHTML(control.label)}${renderTooltip(control.tooltip)}</span>
+      <select data-field-id="${escapeAttribute(control.id)}">
+        ${emptyText
+        ? `<option value="" selected disabled>${escapeHTML(emptyText)}</option>`
+        : options
+            .map((option) => `<option value="${escapeAttribute(option.id)}" ${option.id === String(value) ? "selected" : ""}>${escapeHTML(displayOption(option))}</option>`)
+            .join("")}
+      </select>
+    </label>
+  `;
+}
+export function renderToggleControl(control: ControlSpec) {
+    const checked = (state.fieldValues[control.id] ?? control.value ?? "") === "true";
+    return `
+    <label class="toggle-row">
+      <span class="row-label">${escapeHTML(control.label)}${renderTooltip(control.tooltip)}</span>
+      <input type="checkbox" ${checked ? "checked" : ""} data-field-id="${escapeAttribute(control.id)}" data-toggle>
+    </label>
+  `;
+}
+export function renderInfoGrid(control: ControlSpec) {
+    return `
+    <div>
+      <div class="control-label">${escapeHTML(control.label)}${renderTooltip(control.tooltip)}</div>
+      <div class="info-grid">
+        ${(control.options ?? []).map((option) => `<div>${escapeHTML(displayOption(option))}</div>`).join("")}
+      </div>
+    </div>
+  `;
+}

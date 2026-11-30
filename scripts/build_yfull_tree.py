@@ -61,9 +61,16 @@ from collections import Counter
 from collections.abc import Iterator
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from wgsextract_cli.core.y_liftover import YLiftOver, YPlacement, complement
+
+if TYPE_CHECKING or __package__:
+    from scripts.maintainer_files import sha256_file as sha256_file
+    from scripts.maintainer_git import git_bytes, git_text
+else:
+    from maintainer_files import sha256_file as sha256_file
+    from maintainer_git import git_bytes, git_text
 
 ROOT = Path(__file__).resolve().parents[1]
 TREES_JSON = ROOT / "src/wgsextract_cli/ydna/yleaf_native/trees.json"
@@ -84,18 +91,8 @@ DEAMINATION = frozenset({"C->T", "G->A"})
 Marker = tuple[str, str, int, str, str]  # name, haplogroup, pos, anc, der
 
 
-def sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
 def git(checkout: Path, *args: str) -> str:
-    return subprocess.check_output(
-        ["git", "-C", str(checkout), *args], text=True
-    ).strip()
+    return git_text("-C", str(checkout), *args).strip()
 
 
 def read_ytree(checkout: Path, version: str) -> tuple[dict[str, Any], dict[str, str]]:
@@ -107,9 +104,7 @@ def read_ytree(checkout: Path, version: str) -> tuple[dict[str, Any], dict[str, 
         )
     commit = git(checkout, "log", "-1", "--format=%H", "HEAD", "--", member)
     date = git(checkout, "log", "-1", "--format=%cs", "HEAD", "--", member)
-    data = subprocess.check_output(
-        ["git", "-C", str(checkout), "show", f"{commit}:{member}"]
-    )
+    data = git_bytes("-C", str(checkout), "show", f"{commit}:{member}")
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         names = [n for n in archive.namelist() if n.endswith(".json")]
         if len(names) != 1:

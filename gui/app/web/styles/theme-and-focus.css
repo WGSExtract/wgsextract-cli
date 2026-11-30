@@ -1,0 +1,113 @@
+:root[data-font="sf-pro"] {
+  font-family: "SF Pro Text", "SF Pro Display", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --background: #1f2024;
+    --sidebar: #25262b;
+    --panel: #1b1c20;
+    --panel-subtle: #282930;
+    --panel-raised: #23242a;
+    --text: #f5f5f7;
+    --muted: #a1a1aa;
+    --border: rgb(245 245 247 / 16%);
+    --separator: rgb(245 245 247 / 24%);
+    --accent-soft: rgb(10 132 255 / 22%);
+    --danger: #f97066;
+    --success: #32d583;
+    --warning: #fdb022;
+    --terminal-bg: #15161a;
+    --button-bg: #3a3b42;
+    --button-bg-hover: #45464e;
+    --button-border: #565861;
+    --button-text: #ffffff;
+    --button-danger-bg: #7b2e2b;
+    --button-danger-bg-hover: #8d3632;
+    --button-danger-border: #a54640;
+    --button-danger-text: #ffffff;
+  }
+}
+
+:root[data-theme="dark"] {
+  --background: #1f2024;
+  --sidebar: #25262b;
+  --panel: #1b1c20;
+  --panel-subtle: #282930;
+  --panel-raised: #23242a;
+  --text: #f5f5f7;
+  --muted: #a1a1aa;
+  --border: rgb(245 245 247 / 16%);
+  --separator: rgb(245 245 247 / 24%);
+  --accent-soft: rgb(10 132 255 / 22%);
+  --danger: #f97066;
+  --success: #32d583;
+  --warning: #fdb022;
+  --terminal-bg: #15161a;
+  --button-bg: #3a3b42;
+  --button-bg-hover: #45464e;
+  --button-border: #565861;
+  --button-text: #ffffff;
+  --button-danger-bg: #7b2e2b;
+  --button-danger-bg-hover: #8d3632;
+  --button-danger-border: #a54640;
+  --button-danger-text: #ffffff;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-width: 760px;
+  background: var(--background);
+  color: var(--text);
+}
+
+button,
+input,
+select {
+  font: inherit;
+}
+
+button {
+  border: 1px solid var(--button-border);
+  border-radius: 7px;
+  background: var(--button-bg);
+  color: var(--button-text);
+  min-height: var(--control-height);
+  padding: 4px 10px;
+  cursor: default;
+}
+
+button:hover:not(:disabled) {
+  background: var(--button-bg-hover);
+}
+
+button:active:not(:disabled) {
+  filter: brightness(0.94);
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.48;
+}
+
+/* One keyboard focus ring for every control. An outline, not a box-shadow: WebKit draws no shadow on native checkboxes. */
+:is(button, select, input, summary, a, [tabindex="0"]):focus-visible {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 2px;
+}
+
+:is(input[type="text"], select):focus {
+  border-color: var(--accent);
+}

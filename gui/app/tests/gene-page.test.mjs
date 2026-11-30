@@ -14,7 +14,7 @@ globalThis.document ??= { querySelector: () => null };
 
 const { createInitialState, state } = await import("../dist/web/src/client/state.js");
 const { createGenePrerequisitesController } = await import("../dist/web/src/client/gene-page-prerequisites.js");
-const { renderNavigation } = await import("../dist/web/src/client/view.js");
+const { renderNavigation } = await import("../dist/web/src/client/view/shell.js");
 
 /** What `wgsextract info gene --json` prints: a result document whose details are the gene page. */
 function cliResult(details, outputs = []) {
@@ -272,6 +272,6 @@ test("the sidebar groups pages under Analyze, Extract and Explore, with the view
     assert.deepEqual(items("basic"), ["# Analyze", "FASTQ", "# Extract", "FASTQ", "RAW", "# Explore", "Genome viewer", "Gene page"]);
     assert.deepEqual(items("advanced"), ["# Analyze", "FASTQ", "# Extract", "FASTQ", "RAW", "# Explore", "Genome viewer", "Gene page", "Gene Region BED", "Workflows"]);
 
-    const { renderPage } = await import("../dist/web/src/client/view.js");
+    const { renderPage } = await import("../dist/web/src/client/view/page.js");
     assert.match(renderPage(pages[1]), /<h2>[\s\S]*Extract: FASTQ[\s\S]*?<\/h2>/, "the page heading names its group");
 });

@@ -8,12 +8,13 @@ from wgsextract_cli.api._runtime import CancelToken
 from wgsextract_cli.commands._certification import record_certification
 from wgsextract_cli.commands._command_needs import COMMAND_NEEDS, HOURS, MINUTES
 from wgsextract_cli.commands.registry import DEPRECATED
-from wgsextract_cli.core import execution_context, live_status, read_scope
+from wgsextract_cli.core import execution_context, live_status, read_scope, stop
 from wgsextract_cli.core.genome_library import apply_genome_selection
 from wgsextract_cli.core.keep_awake import keep_awake
 from wgsextract_cli.core.last_run import LogTail, record_last_run
 from wgsextract_cli.core.network_policy import network_options
 from wgsextract_cli.core.output_location import remove_if_empty
+from wgsextract_cli.core.process_registry import cleanup_processes
 from wgsextract_cli.core.ref_library.lookup import local_reference_lookup
 from wgsextract_cli.core.remote_input import check_public, is_url
 from wgsextract_cli.core.results import (
@@ -28,7 +29,7 @@ from wgsextract_cli.core.results import (
 from wgsextract_cli.core.run_log import active_log_path
 from wgsextract_cli.core.sample_workspace import SampleWorkspace, active_workspace
 
-from .bootstrap import received_stop_signal
+from .bootstrap import describe_signal, received_stop_signal
 from .help import deprecation_message
 from .hints import print_next_steps
 from .platform_support import verify_platform_support
@@ -39,6 +40,14 @@ from .platform_support import verify_platform_support
 READ_ONLY_COMMANDS = frozenset(
     {"help", "config", "deps", "report-issue", "sample", "serve"}
 )
+
+
+class _SignalCancelToken(CancelToken):
+    @property
+    def cancelled(self) -> bool:
+        return stop.requested() or super().cancelled
+
+
 _NO_ALIGNMENT_PREFLIGHT = {
     *READ_ONLY_COMMANDS,
     "ref",
@@ -116,15 +125,14 @@ def dispatch_command(args: argparse.Namespace, explicit_dests: set[str]) -> None
     root.addHandler(tail)
     from wgsextract_cli.core.atomic_output import output_publication_scope
 
-    cancel = (
-        CancelToken()
-        if result.command in {"ref bootstrap", "ref gnomad"}
-        else execution_context.current().cancel
-    )
+    cancel = execution_context.current().cancel or _SignalCancelToken()
     with (
         reserved as stdout,
         collecting(result, as_json=as_json),
-        execution_context.bound(cancel=cancel),
+        execution_context.bound(
+            cancel=cancel,
+            process_scope=execution_context.current().process_scope or object(),
+        ),
         network_options(
             getattr(args, "network", None), getattr(args, "allow_large_download", False)
         ),
@@ -240,6 +248,7 @@ def _run(
     args: argparse.Namespace, explicit_dests: set[str], result: CommandResult
 ) -> None:
     try:
+        stop.checkpoint()
         if deprecation := DEPRECATED.get(result.command):
             warn(
                 "deprecated_command",
@@ -265,14 +274,16 @@ def _run(
             )
         ):
             _run_command(args, explicit_dests, result)
+        if getattr(args, "command", None) != "serve" and stop.requested():
+            raise KeyboardInterrupt
     except (Exception, KeyboardInterrupt, SystemExit) as e:
-        # An exception during cleanup can replace the handler's SystemExit.
-        # The run's stop request takes precedence over that failure.
         signum = received_stop_signal()
         error: BaseException = e
         if signum is not None:
+            logging.info("Received %s, cleaning up...", describe_signal(signum))
+            cleanup_processes()
             error = SystemExit(128 + signum)
-            if not (isinstance(e, SystemExit) and e.code == error.code):
+            if not isinstance(e, KeyboardInterrupt):
                 logging.debug(
                     "Run was stopped by signal %d; replacing error raised during the stop",
                     signum,

@@ -84,7 +84,7 @@ def _run(request: dict[str, Any], control_in: TextIO, out: TextIO) -> int:
     with (
         scope,
         keep_awake(bool(settings.get("keep_awake"))),
-        execution_context.bound(result_card=request.get("card")),
+        execution_context.bound(result_card=request.get("card"), server_job=True),
     ):
         result = op.run(params, progress=progress, cancel=token, check=False)
     emit({"event": "result", "result": result.to_dict()})

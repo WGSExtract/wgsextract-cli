@@ -19,6 +19,7 @@ def stage_router(root: Path) -> Path:
         "ci_select_tests",
         "ci_test_dependencies",
         "ci_test_tiers",
+        "maintainer_git",
     ):
         path = f"{name}.py"
         shutil.copyfile(ROOT / "scripts" / path, scripts / path)

@@ -25,6 +25,12 @@ import sys
 import tarfile
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING or __package__:
+    from scripts.maintainer_git import git_bytes
+else:
+    from maintainer_git import git_bytes
 
 PREFIX = "mockups/"
 NAMESPACE = "refs/mockup-previews/"
@@ -59,12 +65,8 @@ class Preview:
 
 
 def git(*args: str, repo: Path | None = None) -> bytes:
-    command = ["git"]
-    if repo is not None:
-        command.extend(["--git-dir", str(repo.resolve())])
-    return subprocess.run(
-        [*command, *args], check=True, capture_output=True, timeout=120
-    ).stdout
+    git_dir = [] if repo is None else ["--git-dir", str(repo.resolve())]
+    return git_bytes(*git_dir, *args, stderr=subprocess.PIPE, timeout=120)
 
 
 def slug(branch: str) -> str:

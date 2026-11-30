@@ -1,8 +1,11 @@
 import csv
+import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
+import textwrap
 import threading
 import time
 import unittest
@@ -27,6 +30,205 @@ from wgsextract_cli.core.process_registry import proc_registry
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 from wgsextract_cli.core.utils import popen
 from wgsextract_cli.core.variant_files import verify_paths_exist
+
+
+def _process_live(pid: int) -> bool:
+    with suppress(psutil.NoSuchProcess):
+        return psutil.Process(pid).status() != psutil.STATUS_ZOMBIE
+    return False
+
+
+@pytest.mark.parametrize(
+    ("detached", "stream", "pool_wait"),
+    [
+        (False, False, "none"),
+        pytest.param(
+            True,
+            False,
+            "none",
+            marks=pytest.mark.skipif(sys.platform == "win32", reason="POSIX sessions"),
+        ),
+        (False, True, "none"),
+        (False, True, "future"),
+        (False, True, "shutdown"),
+    ],
+    ids=[
+        "exited-launcher",
+        "nested-session",
+        "blocked-stream",
+        "worker-future",
+        "pool-exit",
+    ],
+)
+def test_1746_interrupt_reaps_step_with_a_surviving_descendant(
+    tmp_path, detached, stream, pool_wait
+):
+    pids = tmp_path / "pids"
+    interrupt = tmp_path / "interrupt"
+    closing_pool = tmp_path / "closing-pool"
+    child = (
+        "import os, signal, sys, time; from pathlib import Path; "
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+        f"p = Path({str(pids)!r}); "
+        "p.with_suffix('.new').write_text(sys.argv[1] + ' ' + str(os.getpid())); "
+        "p.with_suffix('.new').replace(p); time.sleep(60)"
+    )
+    launcher = (
+        "import os, subprocess, sys, time; "
+        f"subprocess.Popen([sys.executable, '-c', {child!r}, str(os.getpid())], "
+        f"start_new_session={detached}); "
+        f"time.sleep({60 if detached else 0})"
+    )
+    script = textwrap.dedent(
+        f"""
+        import argparse, signal, subprocess, sys, threading, time
+        from contextlib import contextmanager
+        from pathlib import Path
+        from wgsextract_cli.cli.bootstrap import install_signal_handlers
+        from wgsextract_cli.cli.dispatch import dispatch_command
+        from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
+        from wgsextract_cli.core.utils import popen, run_command
+
+        def run_tool():
+            command = [sys.executable, "-c", {launcher!r}]
+            if {stream}:
+                tool = popen(command, stdout=subprocess.PIPE)
+                try:
+                    for line in tool.stdout:
+                        pass
+                finally:
+                    tool.stdout.close()
+            else:
+                run_command(command)
+
+        def step(args):
+            if {pool_wait!r} == "none":
+                run_tool()
+                return
+
+            @contextmanager
+            def body():
+                yield
+                Path({str(closing_pool)!r}).touch()
+
+            with ContextThreadPoolExecutor(1) as pool, body():
+                future = pool.submit(run_tool)
+                if {pool_wait!r} == "future":
+                    future.result()
+
+        def console_interrupt():
+            path = Path({str(interrupt)!r})
+            while not path.exists():
+                time.sleep(0.01)
+            signal.raise_signal(signal.SIGINT)
+
+        install_signal_handlers()
+        if sys.platform == "win32":
+            threading.Thread(target=console_interrupt, daemon=True).start()
+        dispatch_command(argparse.Namespace(func=step, command="test", json=True,
+            outdir={str(tmp_path)!r}), set())
+        """
+    )
+    with subprocess.Popen(
+        [sys.executable, "-c", script],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    ) as cli:
+        try:
+            deadline = time.monotonic() + 15
+            while (
+                not pids.exists()
+                or (pool_wait == "shutdown" and not closing_pool.exists())
+            ) and time.monotonic() < deadline:
+                time.sleep(0.01)
+            launcher_pid, child_pid = map(int, pids.read_text().split())
+            if pool_wait == "shutdown":
+                assert closing_pool.exists()
+            while (
+                not detached
+                and _process_live(launcher_pid)
+                and time.monotonic() < deadline
+            ):
+                time.sleep(0.01)
+            assert _process_live(launcher_pid) == detached
+            assert _process_live(child_pid)
+            assert cli.poll() is None
+
+            if sys.platform == "win32":
+                interrupt.touch()
+            else:
+                cli.send_signal(signal.SIGINT)
+            stdout, stderr = cli.communicate(timeout=6)
+            assert cli.returncode == 130, stderr
+            assert json.loads(stdout)["status"] == "cancelled"
+            deadline = time.monotonic() + 2
+            while _process_live(child_pid) and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert not _process_live(child_pid)
+            assert not _process_live(launcher_pid)
+        finally:
+            if cli.poll() is None:
+                cli.kill()
+            if pids.exists():
+                for pid in map(int, pids.read_text().split()):
+                    if _process_live(pid):
+                        with suppress(psutil.NoSuchProcess):
+                            psutil.Process(pid).kill()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signal delivery")
+def test_1746_acmg_site_build_stops_worker_during_first_exception_wait(tmp_path):
+    ready = tmp_path / "source.pid"
+    script = """
+import argparse, sys
+from pathlib import Path
+from wgsextract_cli.cli.bootstrap import signal_handlers
+from wgsextract_cli.cli.dispatch import dispatch_command
+from wgsextract_cli.core import acmg_sites
+from wgsextract_cli.core.utils import run_command
+
+root = Path(sys.argv[1])
+
+def source(*args):
+    if args[0] == "gnomad":
+        run_command([sys.executable, "-c",
+            "import os,sys,time; from pathlib import Path; "
+            "p=Path(sys.argv[1]); q=p.with_suffix('.new'); "
+            "q.write_text(str(os.getpid())); q.replace(p); time.sleep(60)",
+            str(root / "source.pid")])
+    return []
+
+def command(args):
+    # Stand in for a source with a hung bgzip process; exercise the real
+    # database build's concurrent wait and process-scope cleanup.
+    acmg_sites.acmg_data.fastvep_version = lambda: "test"
+    acmg_sites._source_databases = source
+    acmg_sites.build_databases({}, {}, None, root / "cache", 1)
+
+with signal_handlers():
+    dispatch_command(argparse.Namespace(func=command, command="test", outdir=str(root)), set())
+"""
+    with subprocess.Popen(
+        [sys.executable, "-c", script, str(tmp_path)],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    ) as cli:
+        try:
+            deadline = time.monotonic() + 10
+            while not ready.exists():
+                assert time.monotonic() < deadline and cli.poll() is None
+                time.sleep(0.01)
+            pid = int(ready.read_text())
+            cli.send_signal(signal.SIGINT)
+            assert cli.wait(timeout=6) == 130
+            assert not _process_live(pid)
+        finally:
+            if cli.poll() is None:
+                cli.kill()
+            if ready.exists() and _process_live(pid := int(ready.read_text())):
+                with suppress(psutil.NoSuchProcess):
+                    psutil.Process(pid).kill()
 
 
 class TestPathNormalizationAndProcessRegistry(unittest.TestCase):

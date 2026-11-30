@@ -31,7 +31,7 @@ import time
 from array import array
 from collections import defaultdict
 from collections.abc import Iterable
-from concurrent.futures import FIRST_EXCEPTION, wait
+from concurrent.futures import FIRST_EXCEPTION
 from contextlib import nullcontext, suppress
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -47,6 +47,7 @@ from wgsextract_cli.core.download_progress import CancelEvent, format_bytes
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
 from wgsextract_cli.core.reference_resolver import ReferenceLibrary
 from wgsextract_cli.core.results import warn
+from wgsextract_cli.core.stop import wait_for_futures
 from wgsextract_cli.core.tabix_sites import TabixFile
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, popen
 
@@ -522,7 +523,7 @@ def build_databases(
             for source in SOURCES
         ]
         # A source that fails stops the other, rather than reading on for hours.
-        done, _ = wait(futures, return_when=FIRST_EXCEPTION)
+        done, _ = wait_for_futures(futures, return_when=FIRST_EXCEPTION)
         for future in done:
             if future.exception() is not None:
                 future.result()
