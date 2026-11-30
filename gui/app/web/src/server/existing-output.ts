@@ -196,7 +196,8 @@ function inputsMatch(currentInputs: string[], recordedInputs: RecordedInput[], b
         }
     }
     for (const item of recordedInputs) {
-        if (primaryInputRoles.has(item.role) && !currentSet.has(normalizePath(item.path, bundleRoot))) {
+        const required = primaryInputRoles.has(item.role) || item.role.startsWith("raw_file_");
+        if (required && !currentSet.has(normalizePath(item.path, bundleRoot))) {
             return false;
         }
     }

@@ -245,10 +245,14 @@ def test_microarray_merge_bounds_and_mixed_build_rejection(tmp_path):
 
 def test_microarray_merge_vendor_exports_retire_html_and_build_guard(tmp_path):
     # Real GRCh37 marker present in packaged 23andMe_V4 and Ancestry_V2ab templates:
-    # rs3131972 at chr1:752721.
+    # rs3131972 at chr1:752721, PLUS a colliding InDel at the same position to
+    # verify vendor template export keeps the SNV call (AG) instead of II.
     k1 = tmp_path / "k1.txt"
     k2 = tmp_path / "k2.txt"
-    k1.write_text("# build 37\nrs3131972\t1\t752721\tAG\n", encoding="utf-8")
+    k1.write_text(
+        "# build 37\nrs3131972\t1\t752721\tAG\ni_indel_col\t1\t752721\tII\n",
+        encoding="utf-8",
+    )
     k2.write_text(
         "# build 37\nrs3131972\t1\t752721\tGA\nrs9999999\t2\t50000\tTT\n",
         encoding="utf-8",
@@ -274,11 +278,16 @@ def test_microarray_merge_vendor_exports_retire_html_and_build_guard(tmp_path):
     assert set(exports) == {"23andMe_V4", "Ancestry_V2ab"}
     assert exports["23andMe_V4"]["autosomal_called"] >= 1
     assert exports["Ancestry_V2ab"]["autosomal_called"] >= 1
-    assert (outdir / "k1_merged_23andMe_V4.txt").is_file()
-    assert (outdir / "k1_merged_Ancestry_V2ab.txt").is_file()
-    assert (outdir / "k1_merged_merge.html").is_file()
+    v4_path = outdir / "k1_merged_23andMe_V4.txt"
+    anc_path = outdir / "k1_merged_Ancestry_V2ab.txt"
+    assert v4_path.is_file()
+    assert anc_path.is_file()
+    assert "rs3131972\t1\t752721\tAG" in v4_path.read_text(encoding="utf-8")
+    assert "rs3131972\t1\t752721\tA\tG" in anc_path.read_text(encoding="utf-8")
+    html_text = (outdir / "k1_merged_merge.html").read_text(encoding="utf-8")
+    assert "(<0.01%)" not in html_text  # escaped as (&lt;0.01%)
 
-    # Re-running with --no-html retires the stale HTML report.
+    # Re-running with --no-html and no --formats retires stale HTML AND stale vendor files.
     rc, _, stderr = run_cli(
         [
             "microarray",
@@ -292,6 +301,15 @@ def test_microarray_merge_vendor_exports_retire_html_and_build_guard(tmp_path):
     )
     assert rc == 0, stderr
     assert not (outdir / "k1_merged_merge.html").exists()
+    assert not v4_path.exists()
+    assert not anc_path.exists()
+
+    # Overwriting an input file via --output is refused cleanly (exit 2).
+    rc, _, stderr = run_cli(
+        ["microarray", "merge", str(k1), str(k2), "--output", str(k1)]
+    )
+    assert rc == 2
+    assert "overwrite an input file" in stderr
 
     # Exporting GRCh37 vendor template from GRCh38 inputs is rejected cleanly.
     g1 = tmp_path / "g38_1.txt"
@@ -461,3 +479,81 @@ def test_microarray_merge_strand_quirk_conditional_normalization(tmp_path, monke
     assert by_id["rs_q2"] == "AA"
     assert by_id["rs_q3"] == "--"
     assert by_id["rs_extra"] == "GG"
+
+
+def test_microarray_merge_out_of_par_25_and_intra_file_duplicates(tmp_path):
+    # 1. Explicit chr 25 outside GRCh37 PAR1/PAR2 (e.g. X:2852900) overlapping
+    #    chr X in another vendor must merge into ONE row (no duplicate X rows).
+    # 2. Intra-file conflicting duplicates in F1 (AA + GG) vs clean GG in F2/F3:
+    #    majority resolves to GG (2/3), priority picks earliest unambiguous (F2:GG),
+    #    and conflicts record exposes F1:AA/GG.
+    f1 = tmp_path / "f1.txt"
+    f2 = tmp_path / "f2.txt"
+    f3 = tmp_path / "f3.txt"
+    f1.write_text(
+        "# build 37\n"
+        "rs_xtr\t25\t2852900\tAG\n"
+        "rs_dup_a\t1\t50000\tAA\n"
+        "rs_dup_b\t1\t50000\tGG\n",
+        encoding="utf-8",
+    )
+    f2.write_text(
+        "# build 37\nrs_xtr\tX\t2852900\tGA\nrs_dup_a\t1\t50000\tGG\n",
+        encoding="utf-8",
+    )
+    f3.write_text("# build 37\nrs_dup_a\t1\t50000\tGG\n", encoding="utf-8")
+
+    out_maj = tmp_path / "out_maj"
+    rc, stdout, stderr = run_cli(
+        [
+            "microarray",
+            "merge",
+            str(f1),
+            str(f2),
+            str(f3),
+            "--conflict",
+            "majority",
+            "--no-html",
+            "--outdir",
+            str(out_maj),
+            "--json",
+        ]
+    )
+    assert rc == 0, stderr
+    details = json.loads(stdout)["details"]
+    assert details["total_snps"] == 2
+    assert details["conflicts"] == 1
+    conflict = details["conflicting_snps"][0]
+    assert conflict["file_calls"]["F1"] == "AA/GG"
+    assert conflict["resolved"] == "GG"
+
+    superkit_lines = [
+        line
+        for line in (out_maj / "f1_merged.txt").read_text(encoding="utf-8").splitlines()
+        if line and not line.startswith("#")
+    ]
+    assert len(superkit_lines) == 2
+    rows = _parse_superkit(out_maj / "f1_merged.txt")
+    assert rows[("X", 2852900, "snv")] == ("rs_xtr", "AG")
+    assert rows[("1", 50000, "snv")] == ("rs_dup_a", "GG")
+
+    # Under priority, F1 self-conflicts so earliest unambiguous F2 (GG) wins.
+    out_pr = tmp_path / "out_pr"
+    rc, _, stderr = run_cli(
+        [
+            "microarray",
+            "merge",
+            str(f1),
+            str(f2),
+            "--conflict",
+            "priority",
+            "--no-html",
+            "--outdir",
+            str(out_pr),
+        ]
+    )
+    assert rc == 0, stderr
+    assert _parse_superkit(out_pr / "f1_merged.txt")[("1", 50000, "snv")] == (
+        "rs_dup_a",
+        "GG",
+    )

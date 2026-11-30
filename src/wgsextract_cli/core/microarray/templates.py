@@ -645,6 +645,7 @@ def convert_to_vendor_format(
     identity: MicroarrayIdentity | None = None,
     indel_calls: Mapping[tuple[str, str, str], str] | None = None,
     quirks: str = "corrected",
+    source_build: str | None = None,
 ) -> GenotypeTally:
     """
     Converts a CombinedKit.txt (GRCh37) to a vendor-specific format using
@@ -667,8 +668,15 @@ def convert_to_vendor_format(
         raise WGSExtractError(f"Unknown microarray format: {format_name}")
 
     build = fmt_info.get("build")
-    match_rsid = bool(build) and not lift_chain
-    lifter = LiftOver(lift_chain) if build and lift_chain else None
+    same_non_grch37_build = bool(
+        build and source_build and build.strip().lower() == source_build.strip().lower()
+    )
+    match_rsid = bool(build) and not lift_chain and not same_non_grch37_build
+    lifter = (
+        LiftOver(lift_chain)
+        if build and lift_chain and not same_non_grch37_build
+        else None
+    )
     if match_rsid:
         logging.warning(
             f"No chain to place {format_name}'s {build} markers on GRCh37; "

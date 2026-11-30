@@ -194,6 +194,11 @@ function paramsMatch(current: ParsedInvocation, params: LooseRecord, bundleRoot:
             return false;
         }
     }
+    if (current.positionals.length > 0 && Array.isArray(params.inputs)) {
+        if (!valuesEqual(current.positionals, params.inputs, bundleRoot)) {
+            return false;
+        }
+    }
     return current.flags.has("y_scope") || (params.y_scope ?? "primary") === "primary";
 }
 

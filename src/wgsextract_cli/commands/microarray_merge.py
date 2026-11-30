@@ -10,19 +10,20 @@ from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._specs.microarray import MicroarrayMergeParams
 from wgsextract_cli.core.atomic_output import publish_output_set
 from wgsextract_cli.core.microarray.formats import (
+    _TEMPLATE_FORMATS,
     get_template_format,
     resolve_format_key,
 )
 from wgsextract_cli.core.microarray.raw_merge import (
     VendorExportSummary,
     merge_raw_files,
-    write_merged_superkit,
 )
 from wgsextract_cli.core.microarray.raw_merge_render import (
     render_raw_merge_body_html,
     render_raw_merge_html,
     render_raw_merge_text,
     write_conflicts_tsv,
+    write_merged_superkit,
 )
 from wgsextract_cli.core.microarray.raw_parse import build_key, raw_stem
 from wgsextract_cli.core.microarray.templates import (
@@ -79,25 +80,50 @@ def _resolve_output_targets(
 ) -> tuple[Path, str, Path]:
     """Return ``(folder, stem, superkit_path)`` honoring ``--output`` and ``--outdir``."""
     default_folder = params.output_folder().expanduser().absolute()
-    if params.output:
-        candidate = Path(params.output).expanduser()
+    if params.output is not None:
+        raw_out = params.output.strip()
+        if not raw_out or raw_out.endswith(("/", "\\")):
+            raise UsageError(
+                f"--output must name a file, not a directory: {params.output!r}"
+            )
+        candidate = Path(raw_out).expanduser()
+        if candidate.exists() and candidate.is_dir():
+            raise UsageError(
+                f"--output must name a file, not an existing directory: {params.output!r}"
+            )
         if candidate.is_absolute() or candidate.parent != Path("."):
             folder = candidate.parent.absolute()
             name = candidate.name
         else:
             folder = default_folder
             name = candidate.name
+        if name in {"", ".", ".."}:
+            raise UsageError(f"Invalid --output file name: {params.output!r}")
         if not name.lower().endswith((".txt", ".tsv")):
-            superkit_name = f"{name}.txt"
             stem = name
+            superkit_name = f"{name}.txt"
         else:
-            superkit_name = name
             stem = Path(name).stem
+            superkit_name = name
+        if not stem or stem in {".", ".."} or stem.startswith("."):
+            raise UsageError(f"Invalid --output file stem: {params.output!r}")
     else:
         folder = default_folder
         stem = f"{raw_stem(first_input)}_merged"
         superkit_name = f"{stem}.txt"
     return folder, stem, folder / superkit_name
+
+
+def _ensure_no_input_overwrite(
+    input_paths: list[Path], output_paths: list[Path]
+) -> None:
+    resolved_inputs = {p.resolve() for p in input_paths}
+    for out_path in output_paths:
+        if out_path.resolve() in resolved_inputs:
+            raise UsageError(
+                f"Output path {out_path} would overwrite an input file; "
+                "choose a different --output name or --outdir."
+            )
 
 
 def run_microarray_merge(params: MicroarrayMergeParams) -> None:
@@ -109,6 +135,26 @@ def run_microarray_merge(params: MicroarrayMergeParams) -> None:
 
     vendor_formats = _resolve_requested_formats(params.formats)
     roots = _template_roots(str(params.ref) if params.ref else None)
+
+    folder, stem, superkit_path = _resolve_output_targets(params, input_paths[0])
+    conflicts_path = folder / f"{stem}_conflicts.tsv"
+    html_path = folder / f"{stem}_merge.html"
+    planned_vendor_paths: list[tuple[str, Path]] = []
+    for fmt_name in vendor_formats:
+        fmt_info = get_template_format(fmt_name)
+        assert fmt_info is not None
+        planned_vendor_paths.append(
+            (fmt_name, folder / f"{stem}_{fmt_name}{fmt_info['suffix']}")
+        )
+    _ensure_no_input_overwrite(
+        input_paths,
+        [
+            superkit_path,
+            conflicts_path,
+            *([] if not params.html else [html_path]),
+            *(p for _, p in planned_vendor_paths),
+        ],
+    )
 
     summary, merged_rows = merge_raw_files(
         input_paths,
@@ -129,13 +175,19 @@ def run_microarray_merge(params: MicroarrayMergeParams) -> None:
                 f"{summary.build}."
             )
 
-    folder, stem, superkit_path = _resolve_output_targets(params, input_paths[0])
     folder.mkdir(parents=True, exist_ok=True)
-    conflicts_path = folder / f"{stem}_conflicts.tsv"
-    html_path = folder / f"{stem}_merge.html"
-
     vendor_exports: list[VendorExportSummary] = []
-    vendor_paths: list[tuple[str, Path]] = []
+
+    retire_paths: list[Path] = []
+    if not params.html:
+        retire_paths.append(html_path)
+    selected_set = set(vendor_formats)
+    for known_fmt, fmt_info in _TEMPLATE_FORMATS.items():
+        if known_fmt in selected_set:
+            continue
+        stale_vendor = folder / f"{stem}_{known_fmt}{fmt_info['suffix']}"
+        if stale_vendor.is_file():
+            retire_paths.append(stale_vendor)
 
     with tempfile.TemporaryDirectory(dir=folder, prefix=".wgse_raw_merge_") as work:
         work_dir = Path(work)
@@ -145,29 +197,36 @@ def run_microarray_merge(params: MicroarrayMergeParams) -> None:
         )
 
         staged_map: dict[Path, Path] = {}
-        for fmt_name in vendor_formats:
-            fmt_info = get_template_format(fmt_name)
-            assert fmt_info is not None
-            vendor_name = f"{stem}_{fmt_name}{fmt_info['suffix']}"
-            staged_vendor = work_dir / vendor_name
-            final_vendor = folder / vendor_name
-            tally = convert_to_vendor_format(
-                fmt_name,
-                str(staged_superkit),
-                str(staged_vendor),
-                roots,
-                quirks="corrected",
+        if planned_vendor_paths:
+            # Stage an SNV-preferred copy so InDel rows at shared coordinates
+            # never overwrite SNV calls during coordinate-keyed template export.
+            vendor_source = work_dir / f".{stem}_vendor_src.txt"
+            write_merged_superkit(
+                vendor_source,
+                summary,
+                merged_rows,
+                version=__version__,
+                prefer_snv_on_collision=True,
             )
-            staged_map[staged_vendor] = final_vendor
-            vendor_paths.append((fmt_name, final_vendor))
-            vendor_exports.append(
-                VendorExportSummary(
-                    format_name=fmt_name,
-                    filename=vendor_name,
-                    autosomal_sites=tally.sites,
-                    autosomal_called=tally.called,
+            for fmt_name, final_vendor in planned_vendor_paths:
+                staged_vendor = work_dir / final_vendor.name
+                tally = convert_to_vendor_format(
+                    fmt_name,
+                    str(vendor_source),
+                    str(staged_vendor),
+                    roots,
+                    quirks="corrected",
+                    source_build=summary.build,
                 )
-            )
+                staged_map[staged_vendor] = final_vendor
+                vendor_exports.append(
+                    VendorExportSummary(
+                        format_name=fmt_name,
+                        filename=final_vendor.name,
+                        autosomal_sites=tally.sites,
+                        autosomal_called=tally.called,
+                    )
+                )
 
         summary = summary.with_output_files(
             output_file=superkit_path.name,
@@ -191,29 +250,26 @@ def run_microarray_merge(params: MicroarrayMergeParams) -> None:
         # List the always-written merged superkit last so publish_output_set
         # always acquires the same primary lock under both --html and --no-html.
         staged_map[staged_superkit] = superkit_path
-        publish_output_set(
-            staged_map,
-            retire=() if params.html else (html_path,),
-        )
+        publish_output_set(staged_map, retire=tuple(retire_paths))
 
     result.set_manifest_stem(folder / f"{stem}_merge")
     result.add_output(superkit_path, "raw_merge_superkit", kind="tsv")
     result.add_output(conflicts_path, "raw_merge_conflicts", kind="tsv")
     if params.html:
         result.add_output(html_path, "raw_merge_html", kind="html")
-    for fmt_name, vpath in vendor_paths:
+    for fmt_name, vpath in planned_vendor_paths:
         kind = "csv" if vpath.suffix.lower() == ".csv" else "tsv"
         result.add_output(vpath, f"raw_merge_{fmt_name.lower()}", kind=kind)
 
-    if summary.sex_mismatch:
-        sex_list = ", ".join(
-            f"{item.filename}: {item.inferred_sex}"
+    if summary.karyotype_mismatch:
+        karyotype_list = ", ".join(
+            f"{item.filename}: {item.karyotype}"
             for item in summary.inputs
-            if item.inferred_sex
+            if item.karyotype
         )
         result.warn(
             "raw_merge_sex_mismatch",
-            f"Inferred biological sex differs across input files ({sex_list}); "
+            f"Inferred biological sex differs across input files ({karyotype_list}); "
             "non-PAR X markers were merged as diploid.",
         )
 
