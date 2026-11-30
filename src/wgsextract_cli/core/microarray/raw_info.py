@@ -57,6 +57,7 @@ _PAR_RAW_CHROMS = frozenset({"25", "XY", "PAR", "PAR1", "PAR2"})
 _X_PAR_RANGES: dict[str, tuple[tuple[int, int], ...]] = {
     "hg19": ((60001, 2699520), (154931044, 155260560)),
     "hg38": ((10001, 2781479), (155701383, 156030895)),
+    "t2t": ((1, 2394410), (153925835, 154259566)),
 }
 
 
@@ -281,13 +282,12 @@ def _normalize_genotype(raw: str) -> tuple[str, bool]:
 
 
 def _x_is_haploid(acc: _SeqAccum) -> bool:
-    called = acc.non_par_called or (acc.num_probes - acc.nocalls)
-    if called <= 0:
+    if acc.non_par_called <= 0:
         return False
-    het = acc.non_par_het if acc.non_par_called else acc.het
-    hap = acc.non_par_haploid if acc.non_par_called else acc.haploid_calls
-    dip = acc.non_par_diploid if acc.non_par_called else acc.diploid_calls
-    return hap > dip or (het / called) < 0.05
+    return (
+        acc.non_par_haploid > acc.non_par_diploid
+        or (acc.non_par_het / acc.non_par_called) < 0.05
+    )
 
 
 def _infer_ploidy(
@@ -314,9 +314,7 @@ def _infer_ploidy(
 def _infer_sex(per_seq: dict[str, _SeqAccum]) -> str | None:
     x_acc = per_seq.get("X")
     y_acc = per_seq.get("Y")
-    x_called = (
-        (x_acc.non_par_called or (x_acc.num_probes - x_acc.nocalls)) if x_acc else 0
-    )
+    x_called = x_acc.non_par_called if x_acc else 0
     y_called = (y_acc.num_probes - y_acc.nocalls) if y_acc else 0
     if x_called < 50:
         return None

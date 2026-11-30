@@ -680,3 +680,70 @@ def test_info_chip_detailed_delimiter_genotype_validation_and_ncbi36_fasta(tmp_p
     assert details["totals"]["reference"] == 1
     assert details["totals"]["half_variant"] == 1
     assert "FASTA ncbi36.fa" in (details["ref_source"] or "")
+
+
+def test_info_chip_detailed_par_only_sex_unknown_and_chm13_fasta(tmp_path):
+    from wgsextract_cli.core.utils import run_command
+
+    # PR #1822 regression: PAR-only chr25 heterozygous calls must not infer Female (XX).
+    par_only = tmp_path / "par_only.txt"
+    par_only.write_text(
+        "# build 37\n"
+        + "".join(f"rs_par_{i}\t25\t{100_000 + i * 10}\tAG\n" for i in range(60)),
+        encoding="utf-8",
+    )
+    outdir = tmp_path / "out_par"
+    rc, stdout, stderr = run_cli(
+        [
+            "info",
+            "chip",
+            "--input",
+            str(par_only),
+            "--detailed",
+            "--no-html",
+            "--outdir",
+            str(outdir),
+            "--json",
+        ]
+    )
+    assert rc == 0, stderr
+    par_details = json.loads(stdout)["details"]
+    assert par_details["inferred_sex"] is None
+    x_row = next(s for s in par_details["sequences"] if s["name"] == "X")
+    assert x_row["ploidy"] == 2.0
+
+    # PR #1822 regression: T2T-CHM13v2.0 header must not fall back to GRCh37 packaged bases.
+    chm13_fa = tmp_path / "chm13v2.0.fa"
+    chm13_fa.write_text(">chr1\n" + "C" * 100 + "\n", encoding="utf-8")
+    run_command(["samtools", "faidx", str(chm13_fa)])
+
+    chm13_raw = tmp_path / "chm13_sample.txt"
+    chm13_raw.write_text(
+        "# reference human assembly T2T-CHM13v2.0\n"
+        "rs1\t1\t10\tCC\n"
+        "rs2\t1\t20\tCT\n"
+        "rs3\t1\t30\tTT\n",
+        encoding="utf-8",
+    )
+    chm13_out = tmp_path / "out_chm13"
+    rc2, stdout2, stderr2 = run_cli(
+        [
+            "info",
+            "chip",
+            "--input",
+            str(chm13_raw),
+            "--detailed",
+            "--ref",
+            str(chm13_fa),
+            "--outdir",
+            str(chm13_out),
+            "--json",
+        ]
+    )
+    assert rc2 == 0, stderr2
+    chm13_details = json.loads(stdout2)["details"]
+    assert chm13_details["build"] == "CHM13"
+    assert "FASTA chm13v2.0.fa" in (chm13_details["ref_source"] or "")
+    assert chm13_details["totals"]["reference"] == 1
+    assert chm13_details["totals"]["half_variant"] == 1
+    assert chm13_details["totals"]["variant"] == 1

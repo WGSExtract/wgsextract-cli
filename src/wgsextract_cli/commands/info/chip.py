@@ -1,13 +1,14 @@
 """`info chip`: identify the vendor, chip and revision of a microarray raw-data file."""
 
 import html
+import tempfile
 from pathlib import Path
 from typing import Any
 
 from wgsextract_cli import __version__
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._specs.info import ChipParams
-from wgsextract_cli.core.atomic_output import atomic_write
+from wgsextract_cli.core.atomic_output import atomic_write, publish_output_set
 from wgsextract_cli.core.builds import display_build
 from wgsextract_cli.core.microarray.raw_info import analyze_raw_file
 from wgsextract_cli.core.microarray.raw_info_render import (
@@ -323,11 +324,13 @@ def _run_detailed(params: ChipParams) -> None:
     if (folder := params.detailed_page_folder()) is not None:
         page = folder.expanduser().absolute() / f"{stem_name}.html"
         page.parent.mkdir(parents=True, exist_ok=True)
-        atomic_write(
-            page,
-            render_raw_info_html(summary, version=__version__).encode("utf-8"),
-            new_mode=0o666,
-        )
+        html_doc = render_raw_info_html(summary, version=__version__)
+        with tempfile.TemporaryDirectory(
+            dir=page.parent, prefix=".wgse_raw_info_"
+        ) as work:
+            staged_page = Path(work) / page.name
+            staged_page.write_text(html_doc, encoding="utf-8", newline="\n")
+            publish_output_set({staged_page: page})
         result.set_manifest_stem(page.with_suffix(""))
         result.add_output(page, "raw_info_html", kind="html")
     human_output(render_raw_info_text(summary))
