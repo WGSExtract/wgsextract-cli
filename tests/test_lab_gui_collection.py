@@ -93,6 +93,8 @@ def test_1677_1688_gui_actions_use_the_installed_runtime_and_stage_ploidy_in_bot
             '. "$APP_LIFECYCLE"\n' + helpers + "\n" + launch + "}\napp_actions",
         ]
 
+    # Each Windows case starts PowerShell afresh, which can be slow on loaded CI runners.
+    timeout = 60 if windows else 15
     split_marker = app_data / "BundleWorkspaces/wgs-extract/.bundle-workspace"
     split_marker.parent.mkdir(parents=True)
     for lane, layout in (("pinned", "legacy"), ("pinned", "split"), ("tree", "split")):
@@ -114,7 +116,7 @@ def test_1677_1688_gui_actions_use_the_installed_runtime_and_stage_ploidy_in_bot
             )
             lane_env[archive_var] = "https://example.invalid/tree-archive"
         result = subprocess.run(
-            command, env=lane_env, capture_output=True, text=True, timeout=15
+            command, env=lane_env, capture_output=True, text=True, timeout=timeout
         )
         assert result.returncode == 0, f"{lane} {layout}: {result.stderr}"
         assert json.loads(result.stdout) == [
