@@ -258,7 +258,8 @@ def serve(tools: McpTools, token: str, sock: socket.socket) -> None:
         transport_closed.wait()
         calls.wait()
 
-    class Server(uvicorn.Server):
+    # Uvicorn is an optional dependency and is absent from the lint environment.
+    class Server(uvicorn.Server):  # type: ignore[misc, unused-ignore]
         async def shutdown(self, sockets: list[socket.socket] | None = None) -> None:
             deadline = tools.manager.begin_shutdown(wait_for_transport)
             self.config.timeout_graceful_shutdown = min(
