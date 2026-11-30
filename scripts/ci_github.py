@@ -1,16 +1,36 @@
-"""GitHub API boundary for the CI failure observer (stdlib + installed gh only)."""
+"""GitHub CLI helpers for CI scripts (stdlib + installed gh only)."""
 
 from __future__ import annotations
 
 import json
 import re
 import subprocess
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 from urllib.parse import urlencode
 
 TRUSTED = {"github-actions[bot]", "theontho"}
+ArtifactApi = Callable[[str], bytes]
+
+
+def gh_api_bytes(path: str, *, timeout: float = 120) -> bytes:
+    """Fetch an API response without decoding it, including redirected ZIPs."""
+    return subprocess.run(
+        ["gh", "api", path], check=True, capture_output=True, timeout=timeout
+    ).stdout
+
+
+def gh_api_object(api: ArtifactApi, path: str) -> dict[str, Any]:
+    data = json.loads(api(path))
+    if not isinstance(data, dict):
+        raise ValueError(f"Unexpected response from {path}")
+    return data
+
+
+def gh_json(*args: str) -> Any:
+    return json.loads(subprocess.check_output(["gh", *args], text=True))
 
 
 @dataclass(frozen=True)
