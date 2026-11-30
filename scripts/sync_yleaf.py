@@ -7,19 +7,23 @@ import gzip
 import hashlib
 import io
 import json
-import subprocess
 import tarfile
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from wgsextract_cli.ydna.yleaf_native.data import UCSC_README, ucsc_chain_terms
+
+if TYPE_CHECKING or __package__:
+    from scripts.maintainer_git import git_bytes
+else:
+    from maintainer_git import git_bytes
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = ROOT / "src/wgsextract_cli/ydna/yleaf_native"
 
 
 def git(checkout: Path, *args: str) -> bytes:
-    return subprocess.check_output(["git", "-C", str(checkout), *args])
+    return git_bytes("-C", str(checkout), *args)
 
 
 def sha256(data: bytes) -> str:

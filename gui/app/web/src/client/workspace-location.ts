@@ -7,6 +7,7 @@ import { state } from "./state.js";
 import { appendTerminal } from "./terminal.js";
 import type { PathPickResponse } from "../../../shared/types.js";
 import { createModalFocusBinder } from "./modal-focus.js";
+import { delegateControls } from "./delegated-controls.js";
 
 const bindSettingMoveFocus = createModalFocusBinder("[data-setting-move-dialog]", "[data-workspace-location-confirm]", false);
 
@@ -27,20 +28,21 @@ type WorkspaceMoveEvent =
 /** What the setting-only button does: save the new folder without moving what is in the old one. */
 let saveSettingOnly: (() => Promise<void>) | null = null;
 
-export function bindWorkspaceLocationEvents(app: HTMLElement) {
-    app.querySelector<HTMLInputElement>("[data-workspace-location-input]")?.addEventListener("change", (event) => {
-        state.workspaceLocationDraft = (event.currentTarget as HTMLInputElement).value.trim();
-        scheduleRender();
+export function bindWorkspaceLocationControls(app: HTMLElement) {
+    delegateControls<"change", HTMLInputElement>(app, "change", {
+        "input[data-workspace-location-input]": (input) => {
+            state.workspaceLocationDraft = input.value.trim();
+            scheduleRender();
+        },
     });
-    app.querySelector("[data-workspace-location-choose]")?.addEventListener("click", async () => {
-        await chooseWorkspaceLocation();
+    delegateControls(app, "click", {
+        "[data-workspace-location-choose]": () => chooseWorkspaceLocation(),
+        "[data-workspace-location-move]": () => askToMoveWorkspace(state.workspaceLocationDraft ?? ""),
+        "[data-workspace-location-reset]": () => askToMoveWorkspace(null),
     });
-    app.querySelector("[data-workspace-location-move]")?.addEventListener("click", () => {
-        askToMoveWorkspace(state.workspaceLocationDraft ?? "");
-    });
-    app.querySelector("[data-workspace-location-reset]")?.addEventListener("click", () => {
-        askToMoveWorkspace(null);
-    });
+}
+
+export function bindWorkspaceLocationDialog(app: HTMLElement) {
     app.querySelectorAll("[data-workspace-location-cancel]").forEach((button) => button.addEventListener("click", () => {
         cancelSettingMove();
     }));

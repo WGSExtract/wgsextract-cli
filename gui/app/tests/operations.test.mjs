@@ -25,7 +25,7 @@ const { renderConfigSetting } = await import("../dist/web/src/client/view/config
 const { renderDropdownControl, renderTextControl } = await import("../dist/web/src/client/view/controls.js");
 const { renderPage } = await import("../dist/web/src/client/view/page.js");
 const { renderSettingFolderMoveDialog, renderWorkspaceLocationRows } = await import("../dist/web/src/client/view/workspace-location.js");
-const { bindWorkspaceLocationEvents } = await import("../dist/web/src/client/workspace-location.js");
+const { bindWorkspaceLocationDialog } = await import("../dist/web/src/client/workspace-location.js");
 
 function setupNetworkSettings() {
   return Promise.resolve(Response.json({ ...state.networkSettings, consent: "accepted", detectedCost: "unconstrained" }));
@@ -483,7 +483,7 @@ for (const previousResult of ["cached", "in flight"]) {
     }
     await configSettingChanged(newSetting, setting, { id: "settings" });
     let confirmSettingOnly;
-    bindWorkspaceLocationEvents({
+    bindWorkspaceLocationDialog({
       querySelector: (selector) => selector === "[data-workspace-location-setting-only]"
         ? { addEventListener: (_type, callback) => { confirmSettingOnly = callback; } }
         : null,

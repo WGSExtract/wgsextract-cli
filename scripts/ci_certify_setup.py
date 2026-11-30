@@ -121,20 +121,11 @@ def download_reference(store: ReferenceStore) -> None:
 
 
 def prepare_reference(*, download: bool) -> None:
-    from wgsextract_cli.core.config import ensure_settings_loaded
     from wgsextract_cli.core.file_lock import exclusive_lock
-    from wgsextract_cli.core.ref_library.assets import (
-        reference_genomes_dir,
-        resolve_reference_library,
-    )
 
-    ensure_settings_loaded()
-    root = Path(resolve_reference_library())
-    if Path(reference_genomes_dir(root)).resolve() != (root / "genomes").resolve():
-        raise ValueError(
-            "A separate reference_genome_library cannot use certification's pinned library"
-        )
-    store = ReferenceStore.for_checkout(Path.cwd())
+    checkout = Path.cwd()
+    root = checkout / "reference"
+    store = ReferenceStore.for_checkout(checkout)
     store.check_location()
     store.check_destination(root)
     if download:

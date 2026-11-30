@@ -297,6 +297,40 @@ def test_1692_remote_audit_edits_run_the_loopback_tests_in_the_policy_lane() -> 
     assert "tests/test_check_remote_resources.py" in ci_test_targets(paths)
 
 
+def test_1778_maintainer_download_regressions_stay_in_policy_lane() -> None:
+    paths = ["tests/test_maintainer_downloads.py"]
+    assert not routes(paths)["cli"]
+    assert paths[0] in ci_test_targets(paths)
+
+
+@pytest.mark.parametrize(
+    ("helper", "tests"),
+    [
+        (
+            "scripts/maintainer_files.py",
+            {
+                "tests/test_build_reference_bootstrap.py",
+                "tests/test_build_yfull_tree.py",
+                "tests/test_maintainer_downloads.py",
+                "tests/test_ystr.py",
+            },
+        ),
+        (
+            "scripts/maintainer_git.py",
+            {"tests/test_build_yfull_tree.py", "tests/test_test_smells.py"},
+        ),
+    ],
+)
+def test_1778_shared_helper_edits_run_subprocess_test_consumers(
+    helper: str, tests: set[str]
+) -> None:
+    paths = [helper]
+    lanes = os_selection(paths, select_tests(paths), cli=routes(paths)["cli"])
+    assert all(
+        selected != "all" and tests <= set(selected) for selected in lanes.values()
+    )
+
+
 def test_1339_shadow_regressions_only_run_in_the_ci_policy_lane() -> None:
     paths = sorted(
         path.relative_to(ROOT).as_posix()

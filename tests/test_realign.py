@@ -125,6 +125,13 @@ def test_realign_bam_to_new_reference(tmp_path, genome_and_ref):
         "x_aligned.bam.steps.json",
     ]
 
+    # Platform auto-detection must select the same path as an explicit platform.
+    auto_outdir = tmp_path / "auto"
+    realign.run(
+        _args(source, ref=ref, outdir=str(auto_outdir), sample="Ann", platform=None)
+    )
+    assert _view("view", str(auto_outdir / out.name)) == _view("view", str(out))
+
 
 @needs_tools("bwa", "samtools")
 def test_realign_aligns_an_unaligned_bam(tmp_path, genome_and_ref):
