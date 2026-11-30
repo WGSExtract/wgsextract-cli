@@ -202,7 +202,8 @@ node app/scripts/verify-desktop-interactions.mjs --out out/desktop-interactions
 
 The script uses Playwright Chromium, or a local browser specified with
 `--chromium PATH`. It runs against an isolated local workspace and saves
-screenshots of the resized output pane, update retry, and setup confirmation.
+screenshots of the resized output pane, update retry, setup confirmation,
+and keyboard focus in the initial Setup and action confirmation dialogs.
 
 Edit the desktop styles in `app/web/styles/`. The build joins these files in
 the cascade order listed in `app/scripts/web-styles.mjs`. `make dev` and

@@ -8,16 +8,14 @@ import { bindSplitters } from "./splitters.js";
 import { state } from "./state.js";
 import { bindTooltipEvents } from "./tooltips.js";
 import { bindAlreadyRunFocus } from "./view/already-run.js";
+import { cancelConfirmation } from "./view/confirmation.js";
 import { bindWorkspaceLocationDialog } from "./workspace-location.js";
 
 export function bindRenderedEvents(app: HTMLElement) {
     bindTooltipEvents();
     bindSplitters(app);
     bindWorkspaceLocationDialog(app);
-    app.querySelector("[data-confirm-cancel]")?.addEventListener("click", () => {
-        state.pendingConfirmation = null;
-        scheduleRender();
-    });
+    app.querySelector("[data-confirm-cancel]")?.addEventListener("click", cancelConfirmation);
     app.querySelector<HTMLInputElement>("[data-confirm-input]")?.addEventListener("input", (event) => {
         const target = event.currentTarget as HTMLInputElement;
         const pending = state.pendingConfirmation;
@@ -36,7 +34,7 @@ export function bindRenderedEvents(app: HTMLElement) {
         if (!pending) {
             return;
         }
-        state.pendingConfirmation = null;
+        cancelConfirmation();
         const { confirm: _confirm, ...action } = pending.action;
         await runAction(action, pending.context, pending.reference);
     });
