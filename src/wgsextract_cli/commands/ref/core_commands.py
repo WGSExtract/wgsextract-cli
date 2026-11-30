@@ -10,7 +10,7 @@ from os import fspath
 from pathlib import Path
 
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api.ref import (
+from wgsextract_cli.api._ref_genomes import (
     RefCountNsParams,
     RefDownloadParams,
     RefIndexParams,

@@ -5,7 +5,7 @@ from os import fspath
 from pathlib import Path
 
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api.bam import (
+from wgsextract_cli.api._specs.bam import (
     BamIdentifyParams,
     BamIndexParams,
     BamMergeParams,

@@ -3,7 +3,7 @@ import shlex
 
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._runtime import cancel_event
-from wgsextract_cli.api.ref import RefCytobandsParams
+from wgsextract_cli.api._specs.ref import RefCytobandsParams
 from wgsextract_cli.core.config import config_args
 from wgsextract_cli.core.cytobands import install_cytobands
 from wgsextract_cli.core.results import current_result, human_output

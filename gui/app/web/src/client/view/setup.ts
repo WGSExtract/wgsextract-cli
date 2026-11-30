@@ -1,9 +1,25 @@
 import { escapeHTML } from "../dom.js";
+import type { FocusSnapshot } from "../focus-state.js";
+import { createModalFocusBinder } from "../modal-focus.js";
 import { formatLabel, renderIcon } from "../model.js";
 import { ensureSetupPreflight, setupInstallSizeGB } from "../operations.js";
+import { scheduleRender } from "../rerender.js";
 import { state } from "../state.js";
 import { setupToolSummary } from "./setup-tool-summary.js";
 import { setupStepsForPlatform } from "../../../../shared/setup-platforms.js";
+
+const bindFocus = createModalFocusBinder("[data-setup-prompt-dialog]", "[data-setup-prompt-dismiss]");
+
+export function dismissSetupPrompt() {
+    state.setupPromptVisible = false;
+    state.setupPromptDismissed = true;
+    scheduleRender();
+}
+
+export function bindSetupPromptFocus(app: HTMLElement, opener: FocusSnapshot | null) {
+    // At startup there is no initiating control; the banner offers Setup again.
+    bindFocus(app, dismissSetupPrompt, opener ?? { selector: "[data-setup-global-start]" });
+}
 
 export function setupNeedsAttention() {
     const status = state.setupRun?.status;
@@ -105,14 +121,14 @@ export function renderSetupPromptDialog() {
     const disabled = setupRunDisabled() ? " disabled" : "";
     return `
       <div class="modal-backdrop" role="presentation">
-        <section class="confirmation-modal setup-prompt-modal" role="alertdialog" aria-modal="true" aria-labelledby="setup-prompt-title">
+        <section class="confirmation-modal setup-prompt-modal" role="alertdialog" aria-modal="true" aria-labelledby="setup-prompt-title" tabindex="-1" data-setup-prompt-dialog>
           <h2 id="setup-prompt-title">${escapeHTML(state.labels.setupTitle ?? "Setup")}</h2>
           <p>${escapeHTML(body)}</p>
           ${sizeMessage ? `<p class="setup-prompt-size">${escapeHTML(sizeMessage)}</p>` : ""}
           ${diskSpaceMessage ? `<p class="setup-prompt-disk${setupDiskSpaceClass()}">${escapeHTML(diskSpaceMessage)}</p>` : ""}
           ${toolSummary ? `<p class="setup-prompt-tool">${escapeHTML(toolSummary)}</p>` : ""}
           <div class="modal-actions">
-            <button type="button" class="secondary-button" data-setup-prompt-dismiss autofocus>${escapeHTML(state.labels.terminalCancelButtonTitle ?? "Cancel")}</button>
+            <button type="button" class="secondary-button" data-setup-prompt-dismiss>${escapeHTML(state.labels.terminalCancelButtonTitle ?? "Cancel")}</button>
             <button type="button" class="action-button primary" data-setup-prompt-run${disabled}>${renderIcon("play.fill", undefined, "▶")}${escapeHTML(state.labels.setupRunButtonTitle ?? "Run Setup")}</button>
           </div>
         </section>

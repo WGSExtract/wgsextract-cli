@@ -58,6 +58,7 @@ export function renderActions(actions: ActionSpec[], context: CommandContext, ow
             ? renderInlineError(state.actionPrecheckErrors.get(precheckKey), `<button type="button" data-retry-precheck="${escapeAttribute(precheckKey)}">${escapeHTML(state.labels.retryButtonTitle)}</button>`)
             : ""}
           <button type="button" class="action-button ${roleClass} ${compact ? "compact" : ""} ${action.iconOnly ? "icon-only" : ""}" data-action-id="${escapeAttribute(action.id)}"
+            ${action.iconOnly ? `aria-label="${escapeAttribute(action.title)}"` : ""}
             ${action.viewerInput ? `data-viewer-input="${escapeAttribute(action.viewerInput)}"` : ""}
             data-action-key="${key}"
             ${disabledText || isLoadingPrecheck ? "disabled" : ""}>

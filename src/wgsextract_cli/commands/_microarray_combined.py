@@ -32,7 +32,7 @@ from wgsextract_cli.core.variant_files import (
 from ._microarray_reuse import SIDECAR_SUFFIX
 
 if TYPE_CHECKING:
-    from wgsextract_cli.api.microarray import MicroarrayParams
+    from wgsextract_cli.api._specs.microarray import MicroarrayParams
 
 _BASES = {"A", "C", "G", "T", "N"}
 _REFERENCE_ONLY_ALTS = {".", "<NON_REF>", "<*>", "<X>"}

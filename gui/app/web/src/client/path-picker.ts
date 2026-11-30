@@ -1,5 +1,6 @@
 import type { PathPickResponse } from "../../../shared/types.js";
 import { api } from "./api.js";
+import { desktopText } from "./desktop-text.js";
 import { errorMessage } from "./model.js";
 import { pathPickerDefaultPath, type PathPickerSpec } from "./path-picker-defaults.js";
 import { scheduleRender } from "./rerender.js";
@@ -33,7 +34,9 @@ export async function chooseLocalPath(spec: PathPickerSpec, currentValue: unknow
 }
 
 function pathPickerTitle(spec: PathPickerSpec) {
-    return spec?.label ? `${state.labels.chooseButtonTitle} ${spec.label}` : state.labels.chooseButtonTitle;
+    return spec?.label ? desktopText("desktop.picker.named", { label: spec.label })
+        : desktopText(pathPickerKind(spec) === "directory" ? "desktop.picker.directory"
+            : spec?.multiple ? "desktop.picker.files" : "desktop.picker.file");
 }
 function pathPickerKind(spec: PathPickerSpec) {
     const explicitKind = String(spec?.pathType ?? spec?.pathKind ?? spec?.pathMode ?? "").toLowerCase();

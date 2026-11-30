@@ -7,7 +7,7 @@ import { currentSetupContextRevision } from "./operations-setup.js";
 import { scheduleRender } from "./rerender.js";
 import { state } from "./state.js";
 import { applyUIModeTerminalVisibility } from "./terminal-visibility.js";
-import { setupPageID } from "./view/setup.js";
+import { dismissSetupPrompt, setupPageID } from "./view/setup.js";
 
 export function bindNavigationEvents(root: HTMLElement, bootstrap: Bootstrap) {
     installGlobalBundleLoadHandler(bootstrap);
@@ -28,11 +28,7 @@ export function bindNavigationEvents(root: HTMLElement, bootstrap: Bootstrap) {
             await persistAndRender();
             if (setupContext === currentSetupContextRevision()) await runSetup();
         },
-        "[data-setup-prompt-dismiss]": () => {
-            state.setupPromptVisible = false;
-            state.setupPromptDismissed = true;
-            scheduleRender();
-        },
+        "[data-setup-prompt-dismiss]": dismissSetupPrompt,
         "[data-open-bundle-workspace]": () => openBundleWorkspace(),
         "[data-load-bundle]": () => loadBundleFromPicker(bootstrap),
         "[data-result-open-setup]": async () => {

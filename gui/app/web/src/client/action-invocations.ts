@@ -38,19 +38,20 @@ export function actionInvocationFor(root: HTMLElement, key: string | undefined) 
     return key === undefined ? undefined : renderedInvocations.get(root)?.get(key);
 }
 
-export function restoreActionFocus(root: HTMLElement, previous: ActionInvocation) {
+export function restoreActionFocus(root: HTMLElement, previous: ActionInvocation, match: "invocation" | "control" = "invocation") {
     const invocations = renderedInvocations.get(root);
     if (!invocations) return;
     // The short keys are positional and may now belong to other rows.
-    // Compare the original focus attributes' values only for matching candidates.
     for (const [key, { action, reference, context }] of invocations) {
         if (reference.pageID === previous.reference.pageID
             && reference.sectionID === previous.reference.sectionID
             && reference.controlID === previous.reference.controlID
             && reference.actionID === previous.reference.actionID
             && context.rowValues?.id === previous.context.rowValues?.id
-            && JSON.stringify(context) === JSON.stringify(previous.context)
-            && JSON.stringify(action) === JSON.stringify(previous.action)) {
+            && (match === "control"
+                ? context.bundleRootPath === previous.context.bundleRootPath
+                : JSON.stringify(context) === JSON.stringify(previous.context)
+                    && JSON.stringify(action) === JSON.stringify(previous.action))) {
             root.querySelector<HTMLButtonElement>(`${actionSelector}[data-action-key="${key}"]`)?.focus({ preventScroll: true });
             return;
         }
