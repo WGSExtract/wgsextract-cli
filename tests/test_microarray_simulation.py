@@ -360,11 +360,11 @@ def test_vcf_reason_only_preserves_unsupported_records_and_existing_calls(
 def test_reason_depth_uses_indexed_normalized_regions(
     tmp_path, quality_library, monkeypatch, region, expected
 ):
-    from wgsextract_cli.commands import _microarray_combined
+    from wgsextract_cli.core.microarray import command_output
 
     fasta, seqs = quality_library
     bam = _bam(tmp_path / "male.bam", seqs, MALE)
-    original = _microarray_combined.run_command
+    original = command_output.run_command
     commands = []
 
     def tracked(command, *args, **kwargs):
@@ -372,7 +372,7 @@ def test_reason_depth_uses_indexed_normalized_regions(
             commands.append(command)
         return original(command, *args, **kwargs)
 
-    monkeypatch.setattr(_microarray_combined, "run_command", tracked)
+    monkeypatch.setattr(command_output, "run_command", tracked)
     _microarray(bam, fasta, tmp_path / "out", "--region", region, "--call-reasons")
     assert [
         (command[command.index("-Q") + 1], command[command.index("-r") + 1])
@@ -509,10 +509,10 @@ def test_vcf_legacy_opt_in_fills_absent_targets_with_the_reference(tmp_path, lib
 def test_vcf_with_no_variant_at_any_target_warns(
     tmp_path, library, monkeypatch, caplog
 ):
-    from wgsextract_cli.commands import _microarray_combined
+    from wgsextract_cli.commands._microarray import combined
 
     # A kit this small can be all reference; the warning is for a whole chip's.
-    monkeypatch.setattr(_microarray_combined, "MIN_TARGETS_TO_EXPECT_A_VARIANT", 1)
+    monkeypatch.setattr(combined, "MIN_TARGETS_TO_EXPECT_A_VARIANT", 1)
     fasta, _ = library
     vcf = _vcf(tmp_path / "elsewhere.vcf", ("1",), ["1 1500 . C G 50 PASS . GT 0/1"])
 

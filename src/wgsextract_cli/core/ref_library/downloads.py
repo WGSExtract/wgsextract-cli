@@ -1,14 +1,12 @@
 from __future__ import annotations
 
 import dataclasses
-import email.parser
 import hashlib
 import json
 import logging
 import os
 import re
 import shutil
-import subprocess
 import time
 from collections.abc import Callable
 from contextlib import ExitStack
@@ -20,7 +18,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote, unquote, urlparse
 from urllib.request import Request
 
-from wgsextract_cli.core.cancellable_http import cancellable_http
+from wgsextract_cli.core.cancellable_http import cancellable_http, http_response
 from wgsextract_cli.core.cancellable_http import open_http as urlopen
 from wgsextract_cli.core.dev_download_cache import (
     restore_cached_download,
@@ -30,14 +28,13 @@ from wgsextract_cli.core.download_progress import (
     DownloadCancelled,
     DownloadIncomplete,
     copy_response_to_file,
-    curl_download_args,
-    curl_progress_args,
     redact_urls,
     require_http_url,
     retryable_http_status,
 )
+from wgsextract_cli.core.execution_context import current
 from wgsextract_cli.core.network_policy import require_download, require_network
-from wgsextract_cli.core.utils import WGSExtractError, run_command
+from wgsextract_cli.core.utils import WGSExtractError
 
 from . import segmented
 from .bgzf_repair import repair_bgzf
@@ -59,7 +56,9 @@ _RESUMABLE = (DownloadIncomplete, IncompleteRead, TimeoutError, ConnectionError)
 _MAX_RELEASE_METADATA = 4 * 1024 * 1024
 
 
-def resolve_github_release_asset_sha256(url: str) -> str | None:
+def resolve_github_release_asset_sha256(
+    url: str, *, cancel_event: CancelEvent | None = None
+) -> str | None:
     """Return GitHub's sha256 digest for a release asset URL, if applicable."""
     parsed = urlparse(url)
     if (parsed.hostname or "").rstrip(".") != "github.com":
@@ -102,7 +101,12 @@ def resolve_github_release_asset_sha256(url: str) -> str | None:
 
     require_network("GitHub release checksum lookup", large=False)
     req = Request(api_url, headers=headers)
-    with urlopen(req, timeout=30, allow_cross_origin=False) as response:
+    opened = (
+        http_response(req, timeout=30, allow_cross_origin=False, cancel=cancel_event)
+        if cancel_event is not None
+        else urlopen(req, timeout=30, allow_cross_origin=False)
+    )
+    with opened as response:
         payload = response.read(_MAX_RELEASE_METADATA + 1)
     if len(payload) > _MAX_RELEASE_METADATA:
         raise ValueError("GitHub release metadata exceeded the response size limit.")
@@ -183,6 +187,8 @@ def download_file(
 ) -> bool:
     """Prefer audited, pinned mirrors; retain the original source as fallback."""
     require_download(Path(dest).name)
+    if cancel_event is None:
+        cancel_event = current().cancel
     from wgsextract_cli.core.resource_mirrors import (
         download_mirror,
         mirror_for,
@@ -308,7 +314,10 @@ def _download_file(
         if expected_sha256 is not None:
             expected_sha256 = expected_sha256.lower()
         elif resolve_release_digest:
-            expected_sha256 = resolve_github_release_asset_sha256(url)
+            options = {} if cancel_event is None else {"cancel_event": cancel_event}
+            expected_sha256 = resolve_github_release_asset_sha256(url, **options)
+    except DownloadCancelled:
+        return False
     except (OSError, HTTPException, ValueError) as e:
         if isinstance(e, HTTPError):
             e.close()
@@ -404,37 +413,6 @@ def _download_file(
                 return verified
 
     _bind_single_partial(url, partial_path)
-    # Use curl only when it can surface its native progress bar directly.
-    # Non-TTY runs should take the urllib path so progress is emitted as logs.
-    curl_args = curl_progress_args()
-    # A resume goes through urllib, which ties the bytes it appends to the
-    # partial's version (If-Range); curl's -C - would append any version.
-    if (
-        progress_callback is None
-        and cancel_event is None
-        and "--progress-bar" in curl_args
-        and not partial_path.exists()
-    ):
-        try:
-            # Into dest.partial, so an interrupted curl never leaves a short
-            # file at dest. -L follows redirects, --fail keeps HTTP error pages
-            # out of the file. -D writes the reply's headers as they arrive,
-            # so even an interrupted download records its version.
-            cmd = [*curl_download_args(), *curl_args]
-            cmd.extend(["-D", f"{partial_dest}.source", "-o", partial_dest, "--", url])
-            try:
-                run_command(cmd, capture_output=False, redact_output_urls=True)
-            finally:
-                _record_curl_revision(url, partial_path)
-            return _finish_download(
-                url, dest, partial_dest, expected_sha256, checksum_hint, use_cache
-            )
-        except (OSError, subprocess.SubprocessError) as e:
-            logging.warning(
-                "curl download failed, falling back to urllib: %s",
-                redact_urls(str(e), sources=(url,)),
-            )
-
     for attempt in range(1, DOWNLOAD_ATTEMPTS + 1):
         if cancel_event and cancel_event.is_set():
             return False
@@ -508,27 +486,6 @@ def _bind_single_partial(url: str, partial: Path) -> None:
             partial.unlink()
         source = (digest, segmented.Revision())
     _write_source(url, partial, source[1])
-
-
-def _record_curl_revision(url: str, partial: Path) -> None:
-    """Turn the headers curl wrote to partial.source (-D) into its record.
-
-    A process killed before this leaves the raw headers, which _read_source
-    can't read: the partial restarts, never mixing versions."""
-    source = Path(f"{partial}.source")
-    try:
-        text = source.read_text(encoding="latin-1")
-    except OSError:
-        text = ""
-    # The last reply after any redirects: its status line, then its headers.
-    blocks = re.split(r"(?m)^(?=HTTP/)", text)
-    status, _, headers = blocks[-1].partition("\n")
-    revision = segmented.Revision()
-    if status.split()[1:2] == ["200"]:
-        revision = segmented.Revision.from_headers(
-            email.parser.HeaderParser().parsestr(headers)
-        )
-    _write_source(url, partial, revision)
 
 
 def _urllib_download(
@@ -667,7 +624,6 @@ def _urllib_download(
     except (
         OSError,
         HTTPException,
-        subprocess.SubprocessError,
         WGSExtractError,
     ) as e:
         logging.error("Download error: %s", redact_urls(str(e), sources=(url,)))

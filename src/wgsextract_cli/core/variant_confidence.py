@@ -315,8 +315,8 @@ def label_records(
             if len(columns) > 10:
                 warn(
                     "confidence_first_sample_only",
-                    f"Confidence labels judge only the first sample "
-                    f"({columns[9]}) of this {len(columns) - 9}-sample VCF.",
+                    "Confidence labels assess only the first sample in a "
+                    "multi-sample VCF.",
                     sample=columns[9],
                 )
             yield from header

@@ -9,7 +9,12 @@ import pytest
 from tests.fake_tool_launchers import python_tool, require_bare_name_fakes
 from tests.http_server import serving
 from wgsextract_cli.core.dependencies import clear_tool_caches
-from wgsextract_cli.core.remote_input import check_url, copy_range, remote_file
+from wgsextract_cli.core.remote_input import (
+    check_url,
+    copy_range,
+    fetch_index,
+    remote_file,
+)
 from wgsextract_cli.core.utils import WGSExtractError
 
 
@@ -17,13 +22,36 @@ from wgsextract_cli.core.utils import WGSExtractError
 def test_1210_malformed_content_length_reports_remote_file_error(length):
     with serving(b"bytes") as srv:
         srv.headers["sample.bam"] = {"Content-Length": length}
-        url = srv.url_for("sample.bam") + "?sig=fixture-signature"
+        url = srv.url_for("sample.bam")
 
         with pytest.raises(WGSExtractError, match="Content-Length") as failure:
             remote_file(url)
 
     assert srv.url_for("sample.bam") in str(failure.value)
-    assert "fixture-signature" not in str(failure.value)
+
+
+def test_1741_index_fetch_refuses_signed_input_before_contact(tmp_path):
+    with serving() as srv:
+        url = srv.url_for("sample.bam") + "?sig=fixture-signature"
+        with pytest.raises(WGSExtractError, match="public") as failure:
+            fetch_index(url, tmp_path)
+        assert "fixture-signature" not in str(failure.value)
+        assert not srv.requests
+
+
+def test_1741_head_and_index_fetch_follow_public_redirects(tmp_path):
+    with serving() as entry, serving(b"fixture") as target:
+        entry.redirects["sample.bam"] = target.url_for("sample.bam")
+        entry.redirects["sample.bam.bai"] = target.url_for("sample.bam.bai")
+        target.files.update({"sample.bam": b"alignment", "sample.bam.bai": b"index"})
+        url = entry.url_for("sample.bam")
+        assert remote_file(url).size == len(b"alignment")
+        fetch_index(url, tmp_path)
+        assert (tmp_path / ".sample.bam.bai").read_bytes() == b"index"
+        assert [(method, path) for method, path, _ in target.raw_requests] == [
+            ("HEAD", target.prefix + "sample.bam"),
+            ("GET", target.prefix + "sample.bam.bai"),
+        ]
 
 
 def test_1210_clearing_tool_caches_rechecks_samtools_url_support(tmp_path, monkeypatch):

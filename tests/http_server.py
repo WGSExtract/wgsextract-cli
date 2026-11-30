@@ -72,6 +72,7 @@ class RangeServer:
         self.etags = False
         self.dates = False
         self.ignore_if_range = False
+        self.keep_alive = False
         self.weak_etags = False
         self.fixed_date: str | None = None
         self.delays: dict[str, float] = {}
@@ -84,6 +85,7 @@ class RangeServer:
         self.requests: list[tuple[str, str | None]] = []
         # (method, request target with any query, headers) of each request.
         self.raw_requests: list[tuple[str, str, dict[str, str]]] = []
+        self.client_ports: list[int] = []
         self.get_paths: list[str] = []
         # Other software on the host may probe any new listening port (one
         # sent `GET /` with `Range: bytes=0-16383`, #987); only requests under
@@ -94,6 +96,10 @@ class RangeServer:
         server = self
 
         class Handler(BaseHTTPRequestHandler):
+            @property
+            def protocol_version(self) -> str:
+                return "HTTP/1.1" if server.keep_alive else "HTTP/1.0"
+
             def log_message(self, *args):
                 pass
 
@@ -107,6 +113,7 @@ class RangeServer:
                 server.raw_requests.append(
                     (self.command, self.path, dict(self.headers.items()))
                 )
+                server.client_ports.append(self.client_address[1])
                 return path.removeprefix(server.prefix)
 
             def _body(self, path: str) -> bytes | None:

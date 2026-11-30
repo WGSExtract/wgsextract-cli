@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 
 from wgsextract_cli.api._cli import add_arguments
-from wgsextract_cli.api.vep import (
+from wgsextract_cli.api._specs.vep import (
     VepDeleteParams,
     VepDownloadParams,
     VepRunParams,
@@ -44,7 +44,7 @@ CERTIFICATION = {
 NEEDS = {
     # Minutes with vep-rs, the default; hours with Ensembl VEP.
     "vep run": _n(MINUTES, "bcftools", "tabix", "vep-rs", optional="samtools vep"),
-    "vep download": _n(DOWNLOAD, "samtools", "vep-cache-builder", optional="curl tar"),
+    "vep download": _n(DOWNLOAD, "samtools", "vep-cache-builder", optional="tar"),
     "vep verify": _n(SECONDS, scale=""),
     "vep delete": _n(SECONDS, scale=""),
 }

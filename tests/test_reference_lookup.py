@@ -8,6 +8,7 @@ server. A local HTTP server stands in for EBI's.
 import hashlib
 import os
 import secrets
+import shutil
 import subprocess
 import sys
 import threading
@@ -17,13 +18,17 @@ from pathlib import Path
 
 import pytest
 
-from tests.fake_tool_launchers import require_bare_name_fakes
+from tests.fake_tool_launchers import python_tool, require_bare_name_fakes
 from tests.fakes.docker import FakeDocker
 from tests.htslib_helpers import needs_htslib, write_fasta
+from tests.http_server import serving
 from wgsextract_cli import api
 from wgsextract_cli.core import containers
 from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.network_policy import network_options
+from wgsextract_cli.core.process_registry import run_captured
 from wgsextract_cli.core.ref_library.lookup import local_ref_path
+from wgsextract_cli.core.tool_commands import _tool_command_parts
 from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.main import main
 
@@ -163,6 +168,80 @@ def test_api_cram_without_its_reference_fails_without_asking_a_server(
 
     assert result.exit_code == 1
     assert reference_server.requests == []
+
+
+@needs_htslib
+@pytest.mark.parametrize(
+    ("mode", "bulk", "allowed"),
+    [
+        ("off", False, False),
+        ("low", False, False),
+        ("low", True, True),
+        ("full", False, True),
+    ],
+)
+def test_1741_managed_samtools_remote_url_obeys_network_mode(
+    mode: str, bulk: bool, allowed: bool
+) -> None:
+    if not _samtools_fetches_http_references():
+        pytest.skip("samtools here does not fetch http reference paths")
+    samtools = get_tool_path("samtools")
+    assert samtools
+    with serving(b"@HD\tVN:1.6\n@SQ\tSN:chr1\tLN:30\n") as server:
+        url = server.url_for("reads.sam")
+        command = [*_tool_command_parts(samtools), "view", "-H", url]
+        with network_options(mode, bulk):
+            result = run_captured(command, timeout=10)
+        if allowed:
+            assert result.returncode == 0
+            assert "@SQ" in result.stdout
+            assert "reads.sam" in server.get_paths
+        else:
+            assert result.returncode != 0
+            assert not server.requests
+
+
+@needs_htslib
+@pytest.mark.parametrize("launcher", ["SAMTOOLS-MIMALLOC.EXE", "PIXI.CMD", "Pixi.bat"])
+def test_1741_samtools_wrapper_blocks_implicit_but_allows_explicit_remote_reads(
+    tmp_path, orphan_cram, reference_server, monkeypatch, launcher
+):
+    if not _samtools_fetches_http_references():
+        pytest.skip("samtools here does not fetch http reference paths")
+    require_bare_name_fakes()
+    samtools = shutil.which("samtools")
+    if not samtools:
+        pytest.skip("requires a native samtools executable on PATH")
+    if launcher.endswith(".EXE"):
+        renamed = tmp_path / launcher
+        renamed.symlink_to(Path(samtools).resolve())
+        prefix = [str(renamed)]
+    else:
+        shim = python_tool(
+            tmp_path,
+            launcher,
+            f"import os, sys\nos.execv({samtools!r}, [{samtools!r}, *sys.argv[4:]])",
+        )
+        prefix = [str(shim), "run", "--", "samtools"]
+    monkeypatch.setenv("REF_PATH", _server_url(reference_server))
+    with pytest.raises(subprocess.CalledProcessError):
+        run_command([*prefix, "view", str(orphan_cram)], capture_output=True)
+    assert not reference_server.requests
+
+    with serving(orphan_cram.read_bytes()) as server:
+        url = server.url_for("reads.cram")
+        command = [*prefix, "view", "-H", url]
+        with (
+            network_options("off", False),
+            pytest.raises(subprocess.CalledProcessError),
+        ):
+            run_command(command, capture_output=True)
+        assert not server.requests
+        with network_options("full", False):
+            result = run_command(command, capture_output=True)
+        assert "@SQ" in result.stdout
+        assert "reads.cram" in server.get_paths
+        assert not reference_server.requests
 
 
 @needs_htslib

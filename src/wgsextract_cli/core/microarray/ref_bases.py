@@ -17,6 +17,7 @@ from __future__ import annotations
 import functools
 import gzip
 import logging
+import re
 import struct
 import subprocess
 from array import array
@@ -41,8 +42,14 @@ _MAX_COMPRESSED = 8 * 1024 * 1024
 _MAX_UNCOMPRESSED = 16 * 1024 * 1024
 _UINT32_MAX = 0xFFFFFFFF
 _RCRS_LENGTH = 16569
-_TARGETED_SITE_LIMIT = 2000
-_REGION_BATCH_SIZE = 500
+_NCBI36_CHR1_LENGTH = 247249719
+_NCBI36_NAME_RE = re.compile(
+    r"(?<![a-z0-9])(?:hg18|ncbi36|build36|b36)(?![a-z0-9])", re.I
+)
+_NCBI36_ALIASES = frozenset({"hg18", "ncbi36", "build36", "build 36", "b36", "36"})
+_INTERVAL_MERGE_GAP = 65_536
+_INTERVAL_MAX_SPAN = 1_048_576
+_REGION_BATCH_SIZE = 200
 _BASES = "ACGT"
 _BASE_TO_CODE = {"A": 0, "C": 1, "G": 2, "T": 3}
 PRIMARY_CHROMS: tuple[str, ...] = (*(str(i) for i in range(1, 23)), "X", "Y", "MT")
@@ -269,6 +276,16 @@ def _parse_fai_contigs(fai_path: Path) -> dict[str, tuple[str, int]]:
     return mapping
 
 
+def _normalize_ref_build(build: str | None) -> str:
+    """Normalize a build name to canonical build tokens, including NCBI36 (hg18)."""
+    if not build:
+        return ""
+    cleaned = build.strip().lower()
+    if cleaned in _NCBI36_ALIASES:
+        return "hg18"
+    return canonical_build(build) or ""
+
+
 def _fasta_detected_build(fasta_path: Path) -> str:
     """Identify a FASTA's canonical build from its ``.fai`` chr1 length, else filename."""
     fai_path = Path(f"{fasta_path}.fai")
@@ -276,9 +293,13 @@ def _fasta_detected_build(fasta_path: Path) -> str:
         contigs = _parse_fai_contigs(fai_path)
         chr1 = contigs.get("1")
         if chr1 is not None:
+            if chr1[1] == _NCBI36_CHR1_LENGTH:
+                return "hg18"
             by_len = CHR1_LENGTH_BUILDS.get(chr1[1])
             if by_len:
                 return by_len
+    if _NCBI36_NAME_RE.search(fasta_path.name):
+        return "hg18"
     return build_hint(fasta_path)
 
 
@@ -286,7 +307,7 @@ def find_local_fasta_for_build(
     build: str | None, ref_hint: str | Path | None = None
 ) -> Path | None:
     """Locate an indexed local reference FASTA matching ``build``, if present."""
-    canon = (canonical_build(build) or "") if build else ""
+    canon = _normalize_ref_build(build)
     if ref_hint is not None:
         hint_path = Path(ref_hint).expanduser()
         if hint_path.is_file() and is_fasta_path(hint_path):
@@ -338,7 +359,46 @@ def find_local_fasta_for_build(
     return None
 
 
-def _fetch_contig_targeted(
+def _merge_bounded_intervals(
+    positions: list[int],
+) -> list[tuple[int, int, list[int]]]:
+    """Group sorted 1-based positions into bounded ``(start, end, sites)`` intervals."""
+    intervals: list[tuple[int, int, list[int]]] = []
+    start = end = positions[0]
+    bucket = [positions[0]]
+    for pos in positions[1:]:
+        if pos - end <= _INTERVAL_MERGE_GAP and pos - start < _INTERVAL_MAX_SPAN:
+            end = pos
+            bucket.append(pos)
+        else:
+            intervals.append((start, end, bucket))
+            start = end = pos
+            bucket = [pos]
+    intervals.append((start, end, bucket))
+    return intervals
+
+
+def _flush_interval_bases(
+    current_key: str | None,
+    by_region: Mapping[str, tuple[int, list[int]]],
+    seq_chunks: list[str],
+    norm_chrom: str,
+    results: dict[tuple[str, int], str],
+) -> None:
+    if current_key is None or current_key not in by_region:
+        return
+    interval_start, sites = by_region[current_key]
+    sequence = "".join(seq_chunks).upper()
+    seq_len = len(sequence)
+    for pos in sites:
+        idx = pos - interval_start
+        if 0 <= idx < seq_len:
+            base = sequence[idx]
+            if base in _BASE_TO_CODE:
+                results[(norm_chrom, pos)] = base
+
+
+def _fetch_contig_intervals(
     samtools: str,
     fasta_path: Path,
     fasta_contig: str,
@@ -346,10 +406,15 @@ def _fetch_contig_targeted(
     positions: list[int],
     results: dict[tuple[str, int], str],
 ) -> None:
-    """Query small numbers of positions via batched ``samtools faidx`` regions."""
-    for start in range(0, len(positions), _REGION_BATCH_SIZE):
-        batch = positions[start : start + _REGION_BATCH_SIZE]
-        regions = [f"{fasta_contig}:{pos}-{pos}" for pos in batch]
+    """Query positions using bounded merged intervals in batches via ``samtools faidx``."""
+    intervals = _merge_bounded_intervals(positions)
+    for batch_start in range(0, len(intervals), _REGION_BATCH_SIZE):
+        batch = intervals[batch_start : batch_start + _REGION_BATCH_SIZE]
+        regions = [f"{fasta_contig}:{start}-{end}" for start, end, _ in batch]
+        by_region = {
+            f"{fasta_contig}:{start}-{end}": (start, sites)
+            for start, end, sites in batch
+        }
         try:
             proc = run_command(
                 [samtools, "faidx", str(fasta_path), *regions],
@@ -359,18 +424,18 @@ def _fetch_contig_targeted(
         except (OSError, subprocess.SubprocessError) as error:
             logging.debug("samtools faidx batch failed for %s: %s", fasta_contig, error)
             continue
-        current_pos: int | None = None
+        current_key: str | None = None
+        seq_chunks: list[str] = []
         for line in proc.stdout.splitlines():
             if line.startswith(">"):
-                # Header looks like >chr1:12345-12345
-                _, _, coord = line[1:].rpartition(":")
-                pos_str = coord.split("-", 1)[0]
-                current_pos = int(pos_str) if pos_str.isdigit() else None
-            elif current_pos is not None:
-                base = line.strip().upper()
-                if len(base) == 1 and base in _BASE_TO_CODE:
-                    results[(norm_chrom, current_pos)] = base
-                current_pos = None
+                _flush_interval_bases(
+                    current_key, by_region, seq_chunks, norm_chrom, results
+                )
+                current_key = line[1:].strip().split(None, 1)[0]
+                seq_chunks = []
+            elif current_key is not None:
+                seq_chunks.append(line.strip())
+        _flush_interval_bases(current_key, by_region, seq_chunks, norm_chrom, results)
 
 
 def fetch_fasta_bases(
@@ -401,30 +466,7 @@ def fetch_fasta_bases(
         )
         if not valid_positions:
             continue
-        if len(valid_positions) <= _TARGETED_SITE_LIMIT:
-            _fetch_contig_targeted(
-                samtools, fasta_path, fasta_contig, norm_chrom, valid_positions, results
-            )
-            continue
-        try:
-            proc = run_command(
-                [samtools, "faidx", str(fasta_path), fasta_contig],
-                capture_output=True,
-                check=True,
-            )
-        except (OSError, subprocess.SubprocessError) as error:
-            logging.debug("samtools faidx failed for %s: %s", fasta_contig, error)
-            continue
-        seq_parts = [
-            line.strip()
-            for line in proc.stdout.splitlines()
-            if line and not line.startswith(">")
-        ]
-        sequence = "".join(seq_parts).upper()
-        seq_len = len(sequence)
-        for pos in valid_positions:
-            if pos <= seq_len:
-                base = sequence[pos - 1]
-                if base in _BASE_TO_CODE:
-                    results[(norm_chrom, pos)] = base
+        _fetch_contig_intervals(
+            samtools, fasta_path, fasta_contig, norm_chrom, valid_positions, results
+        )
     return results

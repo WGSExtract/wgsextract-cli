@@ -448,7 +448,6 @@ def chain_servers(monkeypatch):
     name = mt.HG19_TO_HG38_CHAIN.name
     primary = RangeServer(None, {name: data})
     mirror = RangeServer(None, {name: data})
-    monkeypatch.setattr(downloads, "curl_progress_args", lambda: ["--silent"])
     monkeypatch.setattr(downloads.time, "sleep", lambda s: None)
     monkeypatch.setattr(
         mt,

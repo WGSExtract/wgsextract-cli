@@ -79,8 +79,8 @@ def test_invalid_download_fails_without_replacing_installed_pointer(
     tmp_path, monkeypatch
 ):
     monkeypatch.setattr(
-        ybrowse.urllib.request,
-        "urlopen",
+        ybrowse,
+        "http_response",
         lambda *a, **kw: io.BytesIO(b"not a valid vcf"),
     )
     root = tmp_path / "ybrowse" / "hg38"
@@ -102,8 +102,8 @@ def test_truncated_download_fails_without_replacing_installed_pointer(
         headers = {"Content-Length": str(len(payload) + 128)}
 
     monkeypatch.setattr(
-        ybrowse.urllib.request,
-        "urlopen",
+        ybrowse,
+        "http_response",
         lambda *a, **kw: _TruncatedResponse(payload),
     )
     root = tmp_path / "ybrowse" / "hg38"
@@ -124,8 +124,8 @@ def test_daily_upstream_download_with_new_hash_installs_cleanly(tmp_path, monkey
         headers = {"Content-Length": str(len(payload))}
 
     monkeypatch.setattr(
-        ybrowse.urllib.request,
-        "urlopen",
+        ybrowse,
+        "http_response",
         lambda *a, **kw: _DailyResponse(payload),
     )
     library = tmp_path / "library"

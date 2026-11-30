@@ -5,19 +5,19 @@ import os
 import shutil
 import subprocess
 import tempfile
+from http.client import HTTPException
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from wgsextract_cli.api._runtime import cancel_event, checkpoint
 from wgsextract_cli.commands._messages.vep import LOG_MESSAGES
 from wgsextract_cli.core import read_scope
-from wgsextract_cli.core.config import settings
+from wgsextract_cli.core.cancellable_http import http_response
 from wgsextract_cli.core.dependency_checks import verify_dependencies
-from wgsextract_cli.core.download_progress import curl_download_args
+from wgsextract_cli.core.download_progress import redact_url
 from wgsextract_cli.core.network_policy import require_download, require_network
-from wgsextract_cli.core.paths import PathInput, expand_path
+from wgsextract_cli.core.paths import PathInput
 from wgsextract_cli.core.ref_library import download_file
-from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 from wgsextract_cli.core.results import current_result, human_output, warn
 from wgsextract_cli.core.utils import (
     WGSExtractError,
@@ -28,7 +28,7 @@ from wgsextract_cli.core.vep_engines import require_assembly
 from ._vep_rs_cache import build_vep_rs_cache, verify_vep_rs_cache
 
 if TYPE_CHECKING:
-    from wgsextract_cli.api.vep import (
+    from wgsextract_cli.api._specs.vep import (
         VepDeleteParams,
         VepDownloadParams,
         VepVerifyParams,
@@ -86,63 +86,37 @@ def calculate_bsd_sum(file_path: str) -> tuple[int, int]:
     return _python_bsd_sum(file_path), -(-size // 1024)
 
 
-def _expected_bsd_sum(checksums_path: str, filename: str) -> tuple[int, int] | None:
+def _expected_bsd_sum(listing: str, filename: str) -> tuple[int, int] | None:
     """Find `<sum> <blocks> <filename>` in an Ensembl CHECKSUMS file."""
-    with open(checksums_path) as f:
-        for line in f:
-            parts = line.split()
-            if len(parts) >= 3 and parts[-1] == filename:
-                checksum, blocks = int(parts[0]), int(parts[1])
-                if not 0 <= checksum <= 0xFFFF or blocks < 0:
-                    raise ValueError("Invalid BSD checksum or block count.")
-                return checksum, blocks
+    for line in listing.splitlines():
+        parts = line.split()
+        if len(parts) >= 3 and parts[-1] == filename:
+            checksum, blocks = int(parts[0]), int(parts[1])
+            if not 0 <= checksum <= 0xFFFF or blocks < 0:
+                raise ValueError("Invalid BSD checksum or block count.")
+            return checksum, blocks
     return None
 
 
-def vep_cache_root(vep_cache: PathInput | None, ref: PathInput | None) -> str:
-    """The cache folder, ``~`` expanded: an explicit one, the configured one,
-    the reference library's, then VEP's default (the same order as vep run)."""
-    cache_root = vep_cache or settings.get("vep_cache_directory")
-    if cache_root:
-        return expand_path(cache_root)
-    lib = ReferenceLibrary(ref, skip_full_search=True)
-    if lib.root and Path(lib.root).is_dir():
-        return str(Path(lib.root, "vep"))
-    return expand_path("~/.vep")
-
-
-def _read_vep_tarball_checksum(
-    base_url: str, target_path: str, filename: str
-) -> tuple[int, int]:
+def _read_vep_tarball_checksum(base_url: str, filename: str) -> tuple[int, int]:
     checksum_url = f"{base_url}/CHECKSUMS"
-    checksum_path = target_path + ".CHECKSUMS"
+    location = redact_url(checksum_url)
     try:
-        run_command(
-            [
-                *curl_download_args(),
-                "--silent",
-                "--show-error",
-                "--max-time",
-                "60",
-                "-o",
-                checksum_path,
-                "--",
-                checksum_url,
-            ],
-            capture_output=True,
-        )
-        expected = _expected_bsd_sum(checksum_path, filename)
-    except (OSError, subprocess.SubprocessError, ValueError) as e:
+        limit = 4 << 20
+        with http_response(checksum_url, timeout=60, total_timeout=60) as response:
+            listing = response.read(limit + 1)
+            if len(listing) > limit or response.length:
+                raise ValueError("VEP checksum listing too large or truncated.")
+        expected = _expected_bsd_sum(listing.decode(), filename)
+    except (OSError, HTTPException, ValueError) as e:
         raise WGSExtractError(
-            f"VEP checksum verification could not be completed at {checksum_url}. "
+            f"VEP checksum verification could not be completed at {location}. "
             "Retry the download or select another Ensembl mirror."
         ) from e
-    finally:
-        Path(checksum_path).unlink(missing_ok=True)
 
     if expected is None:
         raise WGSExtractError(
-            f"VEP checksum missing: {filename} is not listed in {checksum_url}. "
+            f"VEP checksum missing: {filename} is not listed in {location}. "
             "Check the release and assembly or select another Ensembl mirror."
         )
     return expected
@@ -171,7 +145,7 @@ def run_vep_download(params: VepDownloadParams) -> None:
     if engine.name == "vep-rs":
         build_vep_rs_cache(params, VEP_MIRRORS[params.mirror])
         return
-    verify_dependencies(["curl", "tar"])
+    verify_dependencies(["tar"])
 
     species, vep_version = params.species, params.vep_version
     base_url = (
@@ -185,12 +159,12 @@ def run_vep_download(params: VepDownloadParams) -> None:
     target_path = str(cache_root / filename)
     cancel = cancel_event()
 
-    for path in (target_path, target_path + ".partial", target_path + ".CHECKSUMS"):
+    for path in (target_path, target_path + ".partial"):
         _require_in_scope(path)
 
     require_download(filename)
     require_network(filename)
-    expected = _read_vep_tarball_checksum(base_url, target_path, filename)
+    expected = _read_vep_tarball_checksum(base_url, filename)
     checkpoint()
     logging.info(LOG_MESSAGES["vep_downloading"].format(host=base_url))
     try:

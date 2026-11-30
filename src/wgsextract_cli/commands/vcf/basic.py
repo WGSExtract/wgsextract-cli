@@ -58,36 +58,14 @@ from wgsextract_cli.core.variant_files import (
     ensure_vcf_prepared,
     verify_paths_exist,
 )
+from wgsextract_cli.core.vcf_input import select_vcf_input, vcf_input_option
 from wgsextract_cli.core.warnings import indexed_read_count, print_warning
 
 from .contig_calling import call_small_variants, calling_contigs, calling_jobs
 
 P = TypeVar("P", bound=Params)
 
-
-def _vcf_input_option(args: argparse.Namespace) -> Literal["vcf_input", "input"] | None:
-    """
-    Pick the VCF a command should read.
-
-    An explicit --vcf-input wins, then an explicit --input; otherwise the
-    genome-selected or configured VCF, then the configured input.
-    """
-    input_path = getattr(args, "input", None)
-    vcf_input = getattr(args, "vcf_input", None)
-    explicit_dests: set[str] = getattr(args, "_explicit_dests", set())
-
-    if vcf_input and "vcf_input" in explicit_dests:
-        return "vcf_input"
-    if "input" in explicit_dests and input_path:
-        return "input"
-    if vcf_input:
-        return "vcf_input"
-    return "input" if input_path else None
-
-
-def _select_vcf_input(args: argparse.Namespace) -> str | None:
-    option = _vcf_input_option(args)
-    return str(getattr(args, option)) if option else None
+_select_vcf_input = select_vcf_input
 
 
 def require_vcf_input(params: _VcfFileParams) -> str:
@@ -101,7 +79,7 @@ def require_vcf_input(params: _VcfFileParams) -> str:
 def resolve_vcf_input(args: argparse.Namespace) -> None:
     """Leave set only the option naming the VCF the command reads, so that
     only it is checked and recorded as an input: ``vcf_input`` (config
-    default_input_vcf when not given) or ``input``, as ``_select_vcf_input``
+    default_input_vcf when not given) or ``input``, as ``select_vcf_input``
     picks; neither when ``vcf trio --proband`` names it. Idempotent."""
     explicit: set[str] = getattr(args, "_explicit_dests", set())
     if getattr(args, "vcf_input", None) is None and "vcf_input" not in explicit:
@@ -109,7 +87,7 @@ def resolve_vcf_input(args: argparse.Namespace) -> None:
     if getattr(args, "proband", None):
         args.input = args.vcf_input = None
         return
-    option = _vcf_input_option(args)
+    option = vcf_input_option(args)
     if option != "vcf_input":
         args.vcf_input = None
     if option != "input":

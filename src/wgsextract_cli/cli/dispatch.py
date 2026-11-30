@@ -331,6 +331,7 @@ def _run_command(
             "output_directory"
         )
     private = getattr(args, "_private_provenance", False)
+    offline_preview = result.command == "realign" and getattr(args, "dry_run", False)
     if not private:
         result.provenance.params = params_from_args(args)
     for dest in () if private else INPUT_ARGS:
@@ -340,7 +341,7 @@ def _run_command(
             result.add_input(value, role)
         elif dest == "input" and is_url(value) and command_reads_urls(args):
             check_public(str(value))  # Before a secret in it is recorded.
-            result.add_input(value, role)
+            result.add_input(value, role, probe_remote=not offline_preview)
     if not private:
         from wgsextract_cli.core.config import output_directory as configured_outdir
 
@@ -355,13 +356,17 @@ def _run_command(
     if (
         input_path
         and not status
+        and not (offline_preview and is_url(input_path))
         and "input" in explicit_dests
         and checks_alignment_input(f"{command} {getattr(args, 'qc_cmd', '') or ''}")
         and Path(input_path).suffix.lower() in {".bam", ".cram"}
     ):
         from wgsextract_cli.core.alignment.input import validate_alignment_input
 
-        validate_alignment_input(input_path)
+        if command_reads_urls(args) and is_url(input_path):
+            validate_alignment_input(input_path, allow_remote=True)
+        else:
+            validate_alignment_input(input_path)
     from wgsextract_cli.core.output_location import make_output_folder
 
     if (

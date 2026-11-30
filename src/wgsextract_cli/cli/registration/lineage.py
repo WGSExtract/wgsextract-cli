@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 
 from wgsextract_cli.api._cli import add_arguments
-from wgsextract_cli.api.lineage import (
+from wgsextract_cli.api._specs.lineage import (
     MtHaplogroupParams,
     YHaplogroupParams,
     YPrivateParams,
@@ -16,7 +16,7 @@ from wgsextract_cli.commands._command_needs import (
     MINUTES,
     _n,
 )
-from wgsextract_cli.commands._messages.lineage import CLI_HELP
+from wgsextract_cli.core.command_messages.lineage import CLI_HELP
 
 _REVIEWED = "2026-11-25"
 CERTIFICATION = {
@@ -50,13 +50,13 @@ NEEDS = {
         "haplogrep3",
         "java",
         "samtools",
-        optional="curl haplocheck tabix",
+        optional="haplocheck tabix",
     ),
 }
 
 
 cmd_mtdna = command_handler("wgsextract_cli.commands.lineage", "cmd_mtdna")
-cmd_ydna = command_handler("wgsextract_cli.commands._lineage_ydna", "cmd_ydna")
+cmd_ydna = command_handler("wgsextract_cli.commands._lineage.ydna", "cmd_ydna")
 
 
 def add_ystr_parser(
@@ -67,7 +67,7 @@ def add_ystr_parser(
     parser = subparsers.add_parser("y-str", parents=[base_parser], help=help_text)
     add_arguments(parser, YStrParams)
     parser.set_defaults(
-        func=command_handler("wgsextract_cli.commands._lineage_ystr", "cmd_ystr")
+        func=command_handler("wgsextract_cli.commands._lineage.ystr", "cmd_ystr")
     )
 
 
@@ -94,7 +94,7 @@ def register(
     add_arguments(private_parser, YPrivateParams)
     private_parser.set_defaults(
         func=command_handler(
-            "wgsextract_cli.commands._lineage_yprivate", "cmd_y_private"
+            "wgsextract_cli.commands._lineage.yprivate", "cmd_y_private"
         )
     )
     mtdna_parser = lin_subs.add_parser(

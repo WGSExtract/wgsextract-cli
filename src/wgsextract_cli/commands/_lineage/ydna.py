@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api.lineage import YHaplogroupParams
+from wgsextract_cli.api._specs.lineage import YHaplogroupParams
 from wgsextract_cli.commands.info.metrics import sample_sex
 from wgsextract_cli.core.alignment.metadata import get_vcf_build
 from wgsextract_cli.core.builds import (
@@ -272,7 +272,7 @@ def run_y_haplogroup(params: YHaplogroupParams, *, tree_links: bool = False) -> 
     human_output("-" * 30)
     human_output(content)
     if tree_links:
-        from ._lineage_links import print_tree_links
+        from .links import print_tree_links
 
         for row in rows:
             # The terminal SNP, rather than the long-form lineage, identifies

@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 
 from wgsextract_cli.api._cli import add_arguments
-from wgsextract_cli.api.align import AlignParams
+from wgsextract_cli.api._specs.align import AlignParams
 from wgsextract_cli.cli._lazy import command_handler
 from wgsextract_cli.commands._certification import REPO, validated
 from wgsextract_cli.commands._command_needs import (
@@ -27,7 +27,7 @@ NEEDS = {
     "align": _n(
         HOURS,
         *_SAM,
-        optional="bcftools bonefish bwa bwa-mem2 bwa-mem3 curl gatk minimap2 pbmm2 sambamba samblaster",
+        optional="bcftools bonefish bwa bwa-mem2 bwa-mem3 gatk minimap2 pbmm2 sambamba samblaster",
     ),
 }
 

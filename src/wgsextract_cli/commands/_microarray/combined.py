@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, TextIO
 
 from wgsextract_cli.core.imputed_vcf import imputation_info
+from wgsextract_cli.core.microarray.command_output import command_lines
 from wgsextract_cli.core.microarray.identity import identity_policy
 from wgsextract_cli.core.microarray.quality import MicroarrayQuality, quality_policy
 from wgsextract_cli.core.microarray.templates import GenotypeTally, sort_alleles
@@ -29,10 +30,12 @@ from wgsextract_cli.core.variant_files import (
     match_chromosome_name,
 )
 
-from ._microarray_reuse import SIDECAR_SUFFIX
+from .reuse import SIDECAR_SUFFIX
 
 if TYPE_CHECKING:
-    from wgsextract_cli.api.microarray import MicroarrayParams
+    from wgsextract_cli.api._specs.microarray import MicroarrayParams
+
+_command_lines = command_lines
 
 _BASES = {"A", "C", "G", "T", "N"}
 _REFERENCE_ONLY_ALTS = {".", "<NON_REF>", "<*>", "<X>"}
@@ -60,14 +63,6 @@ def _normalize_microarray_genotype(value: str) -> str | None:
 
 def _combined_kit_chrom(chrom: str) -> str:
     return "MT" if chrom in ("chrM", "M", "chrMT") else chrom.removeprefix("chr")
-
-
-def _command_lines(cmd: list[str], workdir: str) -> Iterator[str]:
-    """Run ``cmd`` to completion (raising on failure), then yield its stdout lines."""
-    with tempfile.TemporaryFile("w+", dir=workdir) as out:
-        run_command(cmd, stdout=out)
-        out.seek(0)
-        yield from out
 
 
 def _open_text(path: str) -> TextIO:

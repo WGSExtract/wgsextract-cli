@@ -2,15 +2,13 @@
 
 import gzip
 import hashlib
-import http.client
 import logging
 import os
 import random
-import shutil
+import ssl
 import subprocess
 from collections.abc import Iterator
 from pathlib import Path
-from urllib.request import HTTPSHandler
 
 import pytest
 
@@ -90,7 +88,7 @@ def _flip_bytes(start: int, body: bytes, *positions: int) -> bytes:
     return bytes(damaged)
 
 
-@pytest.mark.parametrize("kind", ["urllib", "curl", "segmented"])
+@pytest.mark.parametrize("kind", ["urllib", "segmented"])
 def test_1619_repairs_only_damaged_bgzf_blocks(
     server: RangeServer,
     bgzf_panel: Panel,
@@ -99,11 +97,7 @@ def test_1619_repairs_only_damaged_bgzf_blocks(
     kind: str,
 ) -> None:
     segment = 100_000
-    if kind == "curl":
-        if shutil.which("curl") is None:
-            pytest.skip("needs curl")
-        monkeypatch.setattr(downloads, "curl_progress_args", lambda: ["--progress-bar"])
-    elif kind == "segmented":
+    if kind == "segmented":
         monkeypatch.setattr(segmented, "ranged_revision", ranged_revision)
         monkeypatch.setattr(segmented, "SEGMENTED_MIN_SIZE", 1)
         monkeypatch.setattr(segmented, "SEGMENT_SIZE", segment)
@@ -149,10 +143,21 @@ def test_1712_pinned_bgzf_repair_rejects_https_downgrade(
 ):
     # Keep the HTTPS URL for redirect evaluation but use a loopback socket
     # without TLS so the test needs no certificates or installed trust roots.
-    def open_test_https(handler, request):
-        return handler.do_open(http.client.HTTPConnection, request)
+    class PlainLoopbackSocket:
+        def __init__(self, sock):
+            self.sock = sock
 
-    monkeypatch.setattr(HTTPSHandler, "https_open", open_test_https)
+        def do_handshake(self):
+            pass
+
+        def __getattr__(self, name):
+            return getattr(self.sock, name)
+
+    monkeypatch.setattr(
+        ssl.SSLContext,
+        "wrap_socket",
+        lambda _context, sock, **_kwargs: PlainLoopbackSocket(sock),
+    )
     caplog.set_level(logging.DEBUG)
     data, blocks = bgzf_panel
 

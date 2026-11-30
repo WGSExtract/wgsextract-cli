@@ -4,7 +4,7 @@ import hashlib
 import logging
 from pathlib import Path
 
-from wgsextract_cli.api.panel import PanelBedParams
+from wgsextract_cli.api._specs.panel import PanelBedParams
 from wgsextract_cli.cli.registration.panel import register as register
 from wgsextract_cli.core import panel
 from wgsextract_cli.core.atomic_output import safe_output

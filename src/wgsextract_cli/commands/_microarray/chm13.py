@@ -15,12 +15,6 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from wgsextract_cli.commands._microarray_combined import (
-    _read_evidence,
-    record_aadr,
-    record_kit,
-    record_microarray_run,
-)
 from wgsextract_cli.core.alignment.metadata import get_bam_header
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.genotype_qc import warn_about_genotypes
@@ -75,11 +69,18 @@ from wgsextract_cli.core.sample_ploidy import sex_samples_args
 from wgsextract_cli.core.utils import WGSExtractError, run_command, run_pipeline
 from wgsextract_cli.core.variant_files import chromosome_aliases, is_vcf_path
 
-from ._microarray_combined import _command_lines, _reference_alleles
-from ._microarray_vcf import _expand_gvcf_targets, _prepare_microarray_vcf
+from .combined import (
+    _command_lines,
+    _read_evidence,
+    _reference_alleles,
+    record_aadr,
+    record_kit,
+    record_microarray_run,
+)
+from .vcf import _expand_gvcf_targets, _prepare_microarray_vcf
 
 if TYPE_CHECKING:
-    from wgsextract_cli.api.microarray import MicroarrayParams
+    from wgsextract_cli.api._specs.microarray import MicroarrayParams
 
 
 def _regions(region: str | None) -> list[tuple[str, int, int]]:
@@ -264,7 +265,7 @@ def run_chm13(
 ) -> Path:
     """Genotype a CHM13 input and project it onto GRCh37 kits; returns the
     combined kit (GRCh37 coordinates)."""
-    from .microarray import _template_search_roots
+    from ..microarray import _template_search_roots
 
     if params.ref_vcf_tab or params.ploidy_file:
         raise WGSExtractError(

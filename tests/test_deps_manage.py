@@ -369,7 +369,7 @@ def test_needs_matches_a_caller_whatever_its_case(host, fake_pixi, capsys):
 
 
 def test_needs_follows_the_vep_engine_chosen(host, fake_pixi, capsys):
-    """Ensembl VEP's cache is a download (curl, tar); vep-rs builds its own."""
+    """Ensembl VEP's cache is a download; vep-rs builds its own."""
     fake_pixi.env("vep-rs", locked=("vep-rs",), installed=False)
 
     ensembl = _needs(capsys, "vep", "download", "--engine", "ensembl")

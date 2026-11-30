@@ -107,7 +107,7 @@ def test_windows_installer_only_needs_pixi() -> None:
     assert "pixi run wgsextract deps check" in installer
 
 
-def test_pixi_bootstrap_sha256_fails_closed(tmp_path) -> None:
+def test_pixi_bootstrap_sha256_fails_closed(tmp_path: Path) -> None:
     pwsh = shutil.which("pwsh") or shutil.which("powershell")
     if not pwsh:
         pytest.skip("PowerShell is not installed")
@@ -118,7 +118,11 @@ def test_pixi_bootstrap_sha256_fails_closed(tmp_path) -> None:
     script = tmp_path / "verify.ps1"
     quoted = str(payload).replace("'", "''")
     digest = hashlib.sha256(payload.read_bytes()).hexdigest()
-    for expected, succeeds in [(digest, True), ("0" * 64, False), ("", False)]:
+    for expected, error in [
+        (digest, ""),
+        ("0" * 64, "SHA-256 mismatch"),
+        ("", "requires a trusted SHA-256 digest"),
+    ]:
         # Windows PowerShell started from PowerShell 7 (the GUI installer) can't
         # load Get-FileHash; the check mustn't depend on it.
         script.write_text(
@@ -138,7 +142,9 @@ def test_pixi_bootstrap_sha256_fails_closed(tmp_path) -> None:
             capture_output=True,
             text=True,
         )
-        assert (result.returncode == 0) is succeeds, result.stderr
+        assert result.returncode == (1 if error else 0), result
+        if error:
+            assert error in result.stderr, result
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows registry")

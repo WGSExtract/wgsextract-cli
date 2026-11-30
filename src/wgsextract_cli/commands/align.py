@@ -15,32 +15,18 @@ from dataclasses import replace as replace
 from pathlib import Path as Path
 from typing import TYPE_CHECKING as TYPE_CHECKING
 from typing import NamedTuple as NamedTuple
-from typing import TypeVar as TypeVar
 
 import psutil as psutil
 
-from wgsextract_cli.api._params import job_values as job_values
-from wgsextract_cli.api.align import ALIGNERS as ALIGNERS
-from wgsextract_cli.api.align import PLATFORMS as PLATFORMS
-from wgsextract_cli.api.align import AlignParams as AlignParams
+from wgsextract_cli.api._specs.align import ALIGNERS as ALIGNERS
+from wgsextract_cli.api._specs.align import PLATFORMS as PLATFORMS
+from wgsextract_cli.api._specs.align import AlignParams as AlignParams
 from wgsextract_cli.cli.registration.align import register as register
 from wgsextract_cli.core import bwa_mem2 as bwa_mem2
 from wgsextract_cli.core import dense_suffix_array as dense_suffix_array
 from wgsextract_cli.core import ultima as ultima
 from wgsextract_cli.core.alignment.fastq import (
     check_primary_reads as check_primary_reads,
-)
-from wgsextract_cli.core.alignment.fastq import fastq_input as fastq_input
-from wgsextract_cli.core.alignment.fastq import stage_read_input as stage_read_input
-from wgsextract_cli.core.alignment.fastq import validate_fastq as validate_fastq
-from wgsextract_cli.core.alignment.memory import (
-    BWA_MEM3_CUDA_BYTES as BWA_MEM3_CUDA_BYTES,
-)
-from wgsextract_cli.core.alignment.memory import (
-    BWA_MEM3_METAL_BYTES as BWA_MEM3_METAL_BYTES,
-)
-from wgsextract_cli.core.alignment.memory import (
-    MINIMAP2_CUDA_BYTES as MINIMAP2_CUDA_BYTES,
 )
 from wgsextract_cli.core.alignment.memory import available_memory as available_memory
 from wgsextract_cli.core.alignment.memory import bwa_gpu_memory as bwa_gpu_memory
@@ -74,7 +60,6 @@ from wgsextract_cli.core.chunked_alignment import Chunk as Chunk
 from wgsextract_cli.core.chunked_alignment import ChunkedAlignment as ChunkedAlignment
 from wgsextract_cli.core.command_messages.align import LOG_MESSAGES as LOG_MESSAGES
 from wgsextract_cli.core.config import settings as settings
-from wgsextract_cli.core.config import typed_settings as typed_settings
 from wgsextract_cli.core.dependencies import get_tool_path as get_tool_path
 from wgsextract_cli.core.dependency_checks import (
     log_dependency_info as log_dependency_info,
@@ -83,30 +68,23 @@ from wgsextract_cli.core.dependency_checks import (
     verify_dependencies as verify_dependencies,
 )
 from wgsextract_cli.core.genome_library import pair_stem as pair_stem
-from wgsextract_cli.core.native_aligners import BWA_MEM3_COMPAT as BWA_MEM3_COMPAT
-from wgsextract_cli.core.native_aligners import BWA_MEM3_FAST as BWA_MEM3_FAST
 from wgsextract_cli.core.native_aligners import INSTALL_HINT as INSTALL_HINT
 from wgsextract_cli.core.native_aligners import AlignerCommand as AlignerCommand
 from wgsextract_cli.core.native_aligners import NativeAligner as NativeAligner
 from wgsextract_cli.core.native_aligners import (
     NativeMemoryDecision as NativeMemoryDecision,
 )
-from wgsextract_cli.core.native_aligners import bwa_mem3_failure as bwa_mem3_failure
-from wgsextract_cli.core.native_aligners import find_bwa_mem3 as find_bwa_mem3
 from wgsextract_cli.core.native_aligners import (
     find_native_aligner as find_native_aligner,
 )
 from wgsextract_cli.core.native_aligners import (
     native_gpu_preference as native_gpu_preference,
 )
-from wgsextract_cli.core.native_aligners import native_setting as native_setting
-from wgsextract_cli.core.native_aligners import platform_binaries as platform_binaries
 from wgsextract_cli.core.native_support import (
     require_native_tool as require_native_tool,
 )
 from wgsextract_cli.core.paths import absolute_path as absolute_path
 from wgsextract_cli.core.paths import java_local_path as java_local_path
-from wgsextract_cli.core.pixi_tools import pixi_install_command as pixi_install_command
 from wgsextract_cli.core.ref_library.assets import is_fasta_path as is_fasta_path
 from wgsextract_cli.core.ref_library.assets import (
     reference_genomes_dir as reference_genomes_dir,
@@ -138,7 +116,6 @@ from wgsextract_cli.core.variant_files import calculate_bam_md5 as calculate_bam
 from wgsextract_cli.core.variant_files import resolve_reference as resolve_reference
 from wgsextract_cli.core.variant_files import verify_paths_exist as verify_paths_exist
 from wgsextract_cli.core.warnings import indexed_read_count as indexed_read_count
-from wgsextract_cli.core.warnings import print_warning as print_warning
 from wgsextract_cli.core.warnings import (
     warn_alignment_sort_space as warn_alignment_sort_space,
 )

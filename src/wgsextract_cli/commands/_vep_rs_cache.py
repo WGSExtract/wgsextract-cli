@@ -12,7 +12,6 @@ import shutil
 import tempfile
 import threading
 import time
-import urllib.request
 from dataclasses import dataclass
 from http.client import IncompleteRead
 from pathlib import Path
@@ -20,6 +19,7 @@ from typing import TYPE_CHECKING
 from urllib.error import HTTPError, URLError
 
 from wgsextract_cli.api._runtime import cancel_event, checkpoint
+from wgsextract_cli.core.cancellable_http import http_response
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.download_progress import (
@@ -39,7 +39,10 @@ from wgsextract_cli.core.utils import WGSExtractError, run_command
 from wgsextract_cli.core.vep_engines import CHM13
 
 if TYPE_CHECKING:
-    from wgsextract_cli.api.vep import VepDownloadParams, VepVerifyParams
+    from wgsextract_cli.api._specs.vep import (
+        VepDownloadParams,
+        VepVerifyParams,
+    )
 
 _CHROMOSOMES = [str(c) for c in range(1, 23)] + ["X", "Y", "MT"]
 
@@ -305,7 +308,7 @@ def _read_checksum_listing(url: str) -> str:
     for attempt in range(1, attempts + 1):
         checkpoint()
         try:
-            with urllib.request.urlopen(url, timeout=60) as response:
+            with http_response(url, timeout=60) as response:
                 data: bytes = response.read()
             return data.decode()
         except (URLError, ConnectionError, TimeoutError, IncompleteRead) as error:

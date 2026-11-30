@@ -6,41 +6,45 @@ from functools import wraps
 
 from wgsextract_cli.api._cli import add_arguments
 from wgsextract_cli.api._params import Params
-from wgsextract_cli.api.ref import (
-    RefAadrParams,
-    RefAcmgDataParams,
-    RefAlphamissenseParams,
-    RefAncestryParams,
-    RefBootstrapParams,
-    RefCaddParams,
-    RefClinvarParams,
+from wgsextract_cli.api._ref_acmg import RefAcmgDataParams
+from wgsextract_cli.api._ref_genomes import (
     RefCountNsParams,
-    RefCytobandsParams,
-    RefDbsnpParams,
     RefDenseSaParams,
     RefDownloadParams,
-    RefGeneMapParams,
-    RefGerpParams,
-    RefGnomadParams,
-    RefGnomadSvParams,
-    RefGtexParams,
-    RefImputationParams,
     RefIndexParams,
     RefLibraryDeleteParams,
     RefLibraryListParams,
     RefLibraryParams,
-    RefMicroarrayTargetsParams,
-    RefPharmgkbParams,
-    RefPhylopParams,
-    RefRecheckParams,
-    RefRegulatoryParams,
-    RefRevelParams,
-    RefSomalierParams,
-    RefSpliceaiParams,
     RefStatusParams,
     RefTestGenomeParams,
     RefVerifyParams,
-    RefYbrowseParams,
+)
+from wgsextract_cli.api._ref_recheck import RefRecheckParams
+from wgsextract_cli.api._ref_resources import (
+    RefAlphamissenseParams,
+    RefCaddParams,
+    RefClinvarParams,
+    RefDbsnpParams,
+    RefGerpParams,
+    RefGnomadParams,
+    RefGtexParams,
+    RefPharmgkbParams,
+    RefPhylopParams,
+    RefRevelParams,
+    RefSpliceaiParams,
+)
+from wgsextract_cli.api._ref_ybrowse import RefYbrowseParams
+from wgsextract_cli.api._specs.ref import (
+    RefAadrParams,
+    RefAncestryParams,
+    RefBootstrapParams,
+    RefCytobandsParams,
+    RefGeneMapParams,
+    RefGnomadSvParams,
+    RefImputationParams,
+    RefMicroarrayTargetsParams,
+    RefRegulatoryParams,
+    RefSomalierParams,
 )
 from wgsextract_cli.cli._lazy import command_handler
 from wgsextract_cli.commands._certification import REPO, experimental, tested, validated
@@ -224,24 +228,22 @@ CERTIFICATION = {
 }
 
 NEEDS = {
-    "ref download": _n(DOWNLOAD, optional="curl"),
-    "ref index": _n(HOURS, *_SAM, optional="bwa bwa-mem2 curl", scale=REFERENCE),
+    "ref download": _n(DOWNLOAD),
+    "ref index": _n(HOURS, *_SAM, optional="bwa bwa-mem2", scale=REFERENCE),
     "ref count-ns": _n(MINUTES, scale=REFERENCE),
     "ref dense-sa": _n(MINUTES, scale=REFERENCE),
     "ref verify": _n(MINUTES, *_SAM, scale=REFERENCE),
-    "ref library": _n(
-        DOWNLOAD, "bcftools", "bgzip", "curl", "htsfile", "samtools", "tabix"
-    ),
+    "ref library": _n(DOWNLOAD, "bcftools", "bgzip", "htsfile", "samtools", "tabix"),
     "ref status": _n(SECONDS, scale=""),
     "ref needs": _n(SECONDS, optional="bcftools tabix", scale=""),
     "ref recheck": _n(SECONDS, scale=""),
-    "ref test-genome": _n(DOWNLOAD, optional="curl"),
-    "ref bootstrap": _n(DOWNLOAD, optional="curl"),
-    "ref aadr": _n(DOWNLOAD, optional="curl"),
+    "ref test-genome": _n(DOWNLOAD),
+    "ref bootstrap": _n(DOWNLOAD),
+    "ref aadr": _n(DOWNLOAD),
     "ref acmg-data": _n(DOWNLOAD, "bcftools", "bgzip", "fastvep", "tabix"),
-    "ref somalier": _n(DOWNLOAD, optional="curl"),
-    "ref ancestry": _n(DOWNLOAD, optional="curl"),
-    "ref gnomad-sv": _n(DOWNLOAD, "bcftools", "bgzip", "tabix", optional="curl"),
+    "ref somalier": _n(DOWNLOAD),
+    "ref ancestry": _n(DOWNLOAD),
+    "ref gnomad-sv": _n(DOWNLOAD, "bcftools", "bgzip", "tabix"),
     "ref imputation": _n(
         DOWNLOAD,
         "bcftools",
@@ -252,20 +254,20 @@ NEEDS = {
     ),  # fmt: skip
     "ref ybrowse": _n(DOWNLOAD, "bgzip", "tabix", optional="bcftools samtools"),
     "ref microarray-targets": _n(MINUTES),
-    "ref gene-map": _n(DOWNLOAD, optional="bgzip curl tabix"),
-    "ref cytobands": _n(DOWNLOAD, optional="curl"),
-    "ref regulatory": _n(DOWNLOAD, optional="bgzip tabix curl"),
-    "ref gtex": _n(DOWNLOAD, optional="curl"),
-    "ref clinvar": _n(DOWNLOAD, optional="bgzip curl tabix"),
-    "ref dbsnp": _n(DOWNLOAD, optional="bgzip curl tabix"),
-    "ref revel": _n(DOWNLOAD, optional="bgzip curl tabix"),
-    "ref phylop": _n(DOWNLOAD, optional="curl"),
-    "ref gnomad": _n(DOWNLOAD, optional="bcftools bgzip curl tabix"),
-    "ref spliceai": _n(DOWNLOAD, optional="bgzip curl tabix"),
-    "ref alphamissense": _n(DOWNLOAD, optional="bgzip curl tabix"),
-    "ref pharmgkb": _n(DOWNLOAD, optional="bgzip curl tabix"),
-    "ref cadd": _n(DOWNLOAD, optional="curl"),
-    "ref gerp": _n(DOWNLOAD, optional="curl"),
+    "ref gene-map": _n(DOWNLOAD, optional="bgzip tabix"),
+    "ref cytobands": _n(DOWNLOAD),
+    "ref regulatory": _n(DOWNLOAD, optional="bgzip tabix"),
+    "ref gtex": _n(DOWNLOAD),
+    "ref clinvar": _n(DOWNLOAD, optional="bgzip tabix"),
+    "ref dbsnp": _n(DOWNLOAD, optional="bgzip tabix"),
+    "ref revel": _n(DOWNLOAD, optional="bgzip tabix"),
+    "ref phylop": _n(DOWNLOAD),
+    "ref gnomad": _n(DOWNLOAD, optional="bcftools bgzip tabix"),
+    "ref spliceai": _n(DOWNLOAD, optional="bgzip tabix"),
+    "ref alphamissense": _n(DOWNLOAD, optional="bgzip tabix"),
+    "ref pharmgkb": _n(DOWNLOAD, optional="bgzip tabix"),
+    "ref cadd": _n(DOWNLOAD),
+    "ref gerp": _n(DOWNLOAD),
 }
 
 

@@ -9,7 +9,10 @@ from pathlib import Path
 from typing import TypedDict
 
 from wgsextract_cli.api._params import job_values
-from wgsextract_cli.api.analyze import AnalyzeBatchGenParams, AnalyzeComprehensiveParams
+from wgsextract_cli.api._specs.analyze import (
+    AnalyzeBatchGenParams,
+    AnalyzeComprehensiveParams,
+)
 from wgsextract_cli.cli.registration.analyze import register as register
 from wgsextract_cli.core.artifact_checks import require_consumable
 from wgsextract_cli.core.config import typed_settings

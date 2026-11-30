@@ -20,9 +20,11 @@ from collections.abc import Iterable
 from http.client import HTTPException
 from pathlib import Path
 from urllib.parse import urlparse
-from urllib.request import Request, urlopen
+from urllib.request import Request
 
 from wgsextract_cli.core.atomic_output import atomic_write
+from wgsextract_cli.core.cancellable_http import http_response
+from wgsextract_cli.core.download_progress import redact_url, redact_urls
 from wgsextract_cli.core.execution_context import context_thread
 from wgsextract_cli.core.network_policy import NetworkRestricted, require_network
 
@@ -79,10 +81,12 @@ def probe_size(url: str) -> int | None:
         if scheme not in ("http", "https"):
             return None
         request = Request(url, method="HEAD", headers={"User-Agent": user_agent(url)})
-        with urlopen(request, timeout=PROBE_TIMEOUT) as response:
+        with http_response(request, timeout=PROBE_TIMEOUT) as response:
             length = response.headers.get("Content-Length")
     except (ftplib.Error, OSError, EOFError, HTTPException, ValueError) as e:
-        logging.debug("No size for %s: %s", url, e)
+        logging.debug(
+            "No size for %s: %s", redact_url(url), redact_urls(str(e), sources=(url,))
+        )
         return None
     return int(length) if length and length.isdigit() else None
 

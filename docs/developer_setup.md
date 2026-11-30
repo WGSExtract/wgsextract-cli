@@ -293,13 +293,12 @@ For any typed command, re-export its `Params` from the API group's module
 under `src/wgsextract_cli/api/_exports/`. This keeps `api.SomeParams`
 available to both Python callers and type checkers.
 
-`api/vcf.py` remains the public import and dispatch facade. Its parameter
-declarations live in `api/vcf_specs/`: shared field helpers, calling, file
-operations and annotations. Update the responsible specification module when
-adding fields, and retain its explicit facade export. Parameter types keep
-their physical source modules for introspection; facade aliases keep pre-split
-pickle lookups working. Facade declaration order keeps the generated API
-reference stable without duplicating parameter descriptions beside their handlers.
+Public API group modules are import and dispatch facades. Parameter
+declarations live in `api/_specs/`, `api/vcf_specs/` or the existing
+`api/_ref_*` modules. Update the responsible specification module when adding
+fields, and retain its explicit facade export. Parameter types keep their
+physical source modules for introspection; facade aliases keep pre-split
+pickle lookups working.
 
 ### Generated references and parallel PRs
 
@@ -418,6 +417,12 @@ apart. Reach it through `current_result()`, `report()`, `checkpoint()` and
 future's done-callbacks in the context they were added in); ruff rejects a
 bare `threading.Thread` or `ThreadPoolExecutor` in command code.
 
+`core/` must not import `api/`, `cli/`, `commands/`, `server/`, or the CLI
+entrypoints, even lazily or for type checking. Put shared cancellation and
+progress in `core/operation_signals.py`, and keep reusable metrics and evidence
+parsing in core. Upper layers own command registration, typed dispatch, and
+request errors; pass only the data or policies a core check needs.
+
 ### Issue-report package
 
 Issue-report internals live in `core/issue_report/`: `redaction.py` sanitizes
@@ -452,14 +457,23 @@ helper import paths. Its `deepvariant_pipeline/` package separates model/image
 selection (`models.py`), host/postprocess resource planning (`resources.py`) and
 resumable stage execution (`stages.py`).
 
+### Command resource estimates
+
+`core/resource_estimates.py` exposes the resource estimate API.
+`core/_resource_pipeline.py` resolves shared inputs and groups disk needs by
+volume. Alignment and sorting estimates live in `_resource_alignment.py`,
+variant caller estimates in `_resource_callers.py`, and conversion estimates
+in `conversion_resources.py`. Operation planners return ungrouped disk needs;
+staged alignment lists the files that coexist in each phase so the pipeline
+can report the peak rather than summing all phases.
+
 ### Python import layers
 
-API modules import command implementations inside operation functions, not at
-module level. Put help text and other data needed on both sides in a shared
-module so importing parameter definitions doesn't load command runners.
-For VCF, runners and the public `api.vcf` facade both use the declarations
-under `api/vcf_specs/`. Keep these declarations independent of runners so
-implementations don't have to import the API dispatch facade.
+API facades import command implementations inside operation functions, not at
+module level. Runners, CLI registration and API facades import parameter types
+from the shared specification modules. Keep specifications independent of
+runners, including path helpers used by parameter methods. Put help text and
+other runner-consumed declarations in a shared module, not a dispatch facade.
 
 ### Python module size ratchet
 
@@ -509,6 +523,14 @@ origin. The GitHub release checksum lookup also rejects cross-origin redirects;
 asset downloads can still follow GitHub's HTTPS CDN redirects. If an expected
 checksum cannot be obtained, fail before using the download rather than
 retrying without verification.
+
+Use `http_response` as a context manager for HTTP metadata and byte ranges.
+It closes the response and uses the running operation's cancellation token.
+Keep the caller's network permission checks ahead of any request. Use the
+common subprocess helpers (or `restricted_hts_env` for direct HTSlib calls)
+so local inputs cannot cause implicit reference lookups over the network.
+An HTTP(S) URL passed directly to an HTSlib tool can be opened when network
+mode permits bulk reads. Check any separate download consent before launch.
 
 The desktop app handles the prompts and passes the appropriate CLI flags.
 Keep startup requests behind the first-launch choice and the **Network

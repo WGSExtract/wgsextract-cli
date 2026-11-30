@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from wgsextract_cli.api._runtime import checkpoint
-from wgsextract_cli.api.qc import RelateParams
+from wgsextract_cli.api._specs.qc import RelateParams
 from wgsextract_cli.commands.qc import _relate_vcf
 from wgsextract_cli.commands.vcf.basic import plain_reference
 from wgsextract_cli.core import sample_workspace, somalier_resources
@@ -612,9 +612,9 @@ def _check_sample(sample: Sample, ped_sex: str | None) -> None:
     if sample.recorded_sex and sample.recorded_sex != sample.sex:
         warn(
             "sex_mismatch",
-            f"somalier finds {sample.name} {sample.sex}, but its recorded sex is "
-            f"{sample.recorded_sex}: check that {Path(sample.input.path).name} is "
-            "the right person's, or correct it with 'wgsextract sample set --sex'.",
+            "Somalier's inferred sex disagrees with a sample's recorded sex. "
+            "See the warning details in the result. Check that the input belongs "
+            "to the right person, or correct it with 'wgsextract sample set --sex'.",
             sample=sample.name,
             file=sample.input.path,
             inferred=sample.sex,
@@ -623,8 +623,8 @@ def _check_sample(sample: Sample, ped_sex: str | None) -> None:
     if ped_sex and ped_sex != sample.sex:
         warn(
             "ped_sex_mismatch",
-            f"{sample.name} is {ped_sex} in the pedigree, but its reads look "
-            f"{sample.sex}: the file may be someone else's.",
+            "Somalier's inferred sex disagrees with a sample's pedigree entry. "
+            "See the warning details; the file may belong to someone else.",
             sample=sample.name,
             expected=ped_sex,
             inferred=sample.sex,

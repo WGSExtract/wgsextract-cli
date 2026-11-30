@@ -635,3 +635,48 @@ def test_info_chip_detailed_par_ordering_sex_ploidy_and_no_html(tmp_path):
     bad_gz.write_bytes(b"\x1f\x8b\x08\x00not_valid_gzip_payload")
     bad_rc, _, _ = run_cli(["info", "chip", "--input", str(bad_gz), "--detailed"])
     assert bad_rc == 1
+
+
+def test_info_chip_detailed_delimiter_genotype_validation_and_ncbi36_fasta(tmp_path):
+    from wgsextract_cli.core.utils import run_command
+
+    # Malformed first non-comment line without tabs + invalid genotype symbols (ZZ, AI)
+    # must not break TSV delimiter inference or inflate valid call counts.
+    ref_dir = tmp_path / "refs"
+    ref_dir.mkdir()
+    hg18_fa = ref_dir / "ncbi36.fa"
+    hg18_fa.write_text(">chr1\n" + "G" * 100 + "\n", encoding="utf-8")
+    run_command(["samtools", "faidx", str(hg18_fa)])
+
+    raw = tmp_path / "ncbi36_sample.txt"
+    raw.write_text(
+        "# build 36\n"
+        "bad_first_line_without_tabs\n"
+        "rs1\t1\t10\tGG\n"
+        "rs2\t1\t20\tZZ\n"
+        "rs3\t1\t30\tAI\n"
+        "rs4\t1\t40\tGA\n",
+        encoding="utf-8",
+    )
+    outdir = tmp_path / "out"
+    rc, stdout, stderr = run_cli(
+        [
+            "info",
+            "chip",
+            "--input",
+            str(raw),
+            "--detailed",
+            "--ref",
+            str(ref_dir),
+            "--outdir",
+            str(outdir),
+            "--json",
+        ]
+    )
+    assert rc == 0, stderr
+    details = json.loads(stdout)["details"]
+    assert details["skipped_lines"] == 3
+    assert details["totals"]["num_probes"] == 2
+    assert details["totals"]["reference"] == 1
+    assert details["totals"]["half_variant"] == 1
+    assert "FASTA ncbi36.fa" in (details["ref_source"] or "")

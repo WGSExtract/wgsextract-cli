@@ -18,10 +18,24 @@ import { appSettingsPath } from "../dist/web/src/server/workspace-location.js";
 import { isolateWorkspaceEnvironment } from "./workspace-fixture.mjs";
 
 const app = path.resolve(import.meta.dirname, "..");
-const executablePath = process.platform === "linux" && existsSync("/usr/bin/chromium")
-    ? "/usr/bin/chromium" : chromium.executablePath();
+const bundledChromium = chromium.executablePath();
+const fallbackChromium = existsSync(bundledChromium) ? bundledChromium
+    : process.platform === "linux" && existsSync("/usr/bin/chromium") ? "/usr/bin/chromium" : undefined;
 const browserStartupTimeout = 30_000;
 const fixtureTimeout = 6_000;
+
+async function launchConsentBrowser() {
+    const options = { timeout: browserStartupTimeout, viewport: { width: 1060, height: 780 } };
+    try {
+        // #1775: Playwright's headless shell starts faster than full Chromium under contention.
+        return await chromium.launchPersistentContext("", options);
+    } catch (error) {
+        // Local installs may have only a full browser. Do not retry launch timeouts.
+        if (!(error instanceof Error) || !error.message.includes("Executable doesn't exist at ")) throw error;
+        if (fallbackChromium) return chromium.launchPersistentContext("", { ...options, executablePath: fallbackChromium });
+        return undefined;
+    }
+}
 
 async function within(promise, description) {
     let timer;
@@ -41,14 +55,16 @@ async function isolatedRoot(t) {
     return root;
 }
 
-async function browserFixture(t, { cost = "unconstrained", cli = false } = {}) {
+async function browserFixture(t, { cost = "unconstrained", cli = false, deferRenderedBindings = false, openBrowser, settingsActions = [] } = {}) {
     t.mock.method(systemNetworkCost, "detect", async () => cost);
     const bundleRoot = await mkdtemp(path.join(tmpdir(), "net-consent-"));
+    const renderedBindings = deferRenderedBindings ? Promise.withResolvers() : undefined;
     const pendingRequests = new Set();
     const manager = createProcessManager({ maxOutputBytes: 1048576, maxErrorBytes: 65536 });
     const server = createServer();
     let browserContext;
     t.after(async () => {
+        renderedBindings?.resolve();
         try {
             if (browserContext) await within(browserContext.close(), "Closing Chromium");
         } finally {
@@ -78,7 +94,7 @@ async function browserFixture(t, { cost = "unconstrained", cli = false } = {}) {
             { id: "home", title: "Home", summary: "Available offline.", sections: [{ id: "main", actions: cli ? [{
                 id: "inspect", title: "Inspect fixture", command: { executable: "{{bundleRoot}}/scripts/run-wgsextract.sh", arguments: ["inspect"] },
             }] : [] }] },
-            { id: "settings", title: "Settings", summary: "App preferences.", sections: [{ id: "settings" }] },
+            { id: "settings", title: "Settings", summary: "App preferences.", sections: [{ id: "settings", actions: settingsActions }] },
         ],
     }));
     const repoRoot = path.dirname(app);
@@ -87,7 +103,7 @@ async function browserFixture(t, { cost = "unconstrained", cli = false } = {}) {
     const handle = createRequestHandler({
         ...loaded, apiToken: "browser-consent-test", repoRoot, maxBodyBytes: 1048576,
         distRoot: path.join(app, "dist"), webRoot: path.join(app, "web"), bundleRoot,
-        dynamicActions: new Map(), localizedBundleLoader: { load }, runProcess: withCliNetworkPolicy(manager.runProcess),
+        dynamicActions: new Map(), localizedBundleLoader: { load }, runProcess: withCliNetworkPolicy(manager.runProcess), openBrowser,
     });
     server.on("request", (request, response) => {
         const pending = handle(request, response);
@@ -99,9 +115,11 @@ async function browserFixture(t, { cost = "unconstrained", cli = false } = {}) {
         server.listen(0, "127.0.0.1", resolve);
     }), "Starting the fixture HTTP server");
     // Use Chromium's first tab; don't create another renderer through a remote connection during startup.
-    browserContext = await chromium.launchPersistentContext("", {
-        executablePath, timeout: browserStartupTimeout, viewport: { width: 1060, height: 780 },
-    });
+    browserContext = await launchConsentBrowser();
+    if (!browserContext) {
+        t.skip("Requires installed Chromium.");
+        return;
+    }
     const [page] = browserContext.pages();
     assert.ok(page, "Chromium started without an initial page");
     const origin = `http://127.0.0.1:${server.address().port}`;
@@ -128,6 +146,12 @@ async function browserFixture(t, { cost = "unconstrained", cli = false } = {}) {
             } },
         };
     });
+    if (renderedBindings) {
+        await page.route("**/client/events.js", async (route) => {
+            await renderedBindings.promise;
+            await route.continue();
+        }, { times: 1 });
+    }
     // Keep Playwright's page timeout: loading local modules can take longer than fixture cleanup under CPU contention.
     await page.goto(origin, { waitUntil: "domcontentloaded" });
     await page.locator("html[data-test-updater-ready]").waitFor({ state: "attached" });
@@ -135,10 +159,66 @@ async function browserFixture(t, { cost = "unconstrained", cli = false } = {}) {
         page, external, setupCalls,
         updates: () => page.evaluate(() => window.updateRequests),
         startupUpdate: () => page.locator("html[data-test-startup-update]").waitFor({ state: "attached" }),
+        resumeRenderedBindings: () => renderedBindings?.resolve(),
     };
 }
 
-const browserTestOptions = { skip: !existsSync(executablePath) && "Requires installed Chromium.", timeout: 120_000 };
+const browserTestOptions = { timeout: 120_000 };
+
+test("#1726 the app and sandboxed result card launch help only on a trusted click", browserTestOptions, async (t) => {
+    const opened = [];
+    const fixture = await browserFixture(t, {
+        openBrowser: async (url) => { opened.push(url.href); },
+        settingsActions: [{
+            id: "diagnostics", title: "Run fixture", tooltip: "Run diagnostics fixture",
+            command: { executable: process.execPath, arguments: ["--version"] },
+        }],
+    });
+    if (!fixture) return;
+    const { page, external } = fixture;
+    await page.getByRole("button", { name: "Not now" }).click();
+    await page.getByRole("combobox", { name: /^Network mode/ }).waitFor();
+    const pageUrl = "https://wgse.bio/wgsextract-cli/docs/error-codes.html";
+    const errorUrl = `${pageUrl}#fastq_input_missing`;
+    const warningUrl = `${pageUrl}#low_coverage`;
+    await page.evaluate(async (docUrl) => {
+        const { actionNoticeKey } = await import("/client/result-view.js");
+        const { state } = await import("/client/state.js");
+        const { scheduleRender } = await import("/client/rerender.js");
+        const reference = { pageID: "settings", sectionID: "settings", actionID: "diagnostics" };
+        state.actionResultNotices.set(actionNoticeKey(reference, {}), {
+            kind: "failure", message: "Input does not exist.", docUrl,
+        });
+        scheduleRender();
+    }, errorUrl);
+    const bannerLink = page.getByRole("button", { name: "Troubleshooting guide" });
+    assert.equal(await bannerLink.getAttribute("href"), null);
+    // A programmatic click on a rendered link is not a request from the user.
+    await bannerLink.evaluate((link) => link.click());
+    assert.deepEqual(opened, []);
+    const bannerLaunch = page.waitForResponse((response) => response.url().endsWith("/api/docs/open"));
+    await bannerLink.press("Enter");
+    assert.equal((await bannerLaunch).status(), 200);
+
+    await page.route("**/api/result/card", (route) => route.fulfill({ json: {
+        name: "example.card.html", path: "example.card.html",
+        html: `<p>Low coverage. <a data-diagnostic-doc href="${warningUrl}" target="_blank" rel="noopener noreferrer">Troubleshooting guide</a></p>`,
+    } }));
+    await page.evaluate(async () => {
+        const { openResultCard } = await import("/client/result-card-dialog.js");
+        await openResultCard("example.card.html", {});
+    });
+    const frame = page.frameLocator(".result-card-frame");
+    const cardLink = frame.getByRole("button", { name: "Troubleshooting guide" });
+    await cardLink.waitFor();
+    assert.equal(await frame.locator("a[href]").count(), 0, "The browser's link menu must not bypass Network mode");
+    assert.deepEqual(opened, [errorUrl]);
+    const launched = page.waitForResponse((response) => response.url().endsWith("/api/docs/open"));
+    await cardLink.click();
+    assert.equal((await launched).status(), 200);
+    assert.deepEqual(opened, [errorUrl, warningUrl]);
+    assert.deepEqual(external, [], "Only the system browser launcher may see the external URL");
+});
 
 test("#1674 bootstrap accepts both the pinned CLI and the network-aware tree", async (t) => {
     const root = await isolatedRoot(t);
@@ -197,7 +277,9 @@ test("#1674 bootstrap accepts both the pinned CLI and the network-aware tree", a
 });
 
 test("#1591 first launch makes no outbound requests until OK, then starts setup and checks for updates", browserTestOptions, async (t) => {
-    const { page, external, setupCalls, updates, startupUpdate } = await browserFixture(t);
+    const fixture = await browserFixture(t);
+    if (!fixture) return;
+    const { page, external, setupCalls, updates, startupUpdate } = fixture;
     const dialog = page.getByRole("dialog", { name: "Network & Privacy" });
     const ok = dialog.getByRole("button", { name: "OK", exact: true });
     await ok.waitFor();
@@ -218,7 +300,10 @@ test("#1591 first launch makes no outbound requests until OK, then starts setup 
 });
 
 test("#1591 Not now opens Settings offline, turns off update checks, and the checkbox turns them back on", browserTestOptions, async (t) => {
-    const { page, external, setupCalls, updates, startupUpdate } = await browserFixture(t);
+    // #1815: Home must work even when startup's deferred bindings have not loaded.
+    const fixture = await browserFixture(t, { deferRenderedBindings: true });
+    if (!fixture) return;
+    const { page, external, setupCalls, updates, startupUpdate, resumeRenderedBindings } = fixture;
     await page.getByRole("button", { name: "Not now" }).click();
     const mode = page.getByRole("combobox", { name: /^Network mode/ });
     await mode.waitFor();
@@ -228,6 +313,7 @@ test("#1591 Not now opens Settings offline, turns off update checks, and the che
     assert.equal(await allow.isChecked(), false);
     await page.getByRole("button", { name: "Home" }).click();
     await page.getByText("Available offline.").waitFor();
+    resumeRenderedBindings();
     assert.deepEqual({ external, setupCalls, updates: await updates() }, { external: [], setupCalls: [], updates: [] });
     await page.evaluate(() => window.dispatchEvent(new Event("wgsextract-gui-check-for-updates")));
     await page.waitForFunction(() => window.updateRequests.includes("gfc_update_check_from_menu"));
@@ -258,7 +344,9 @@ test("#1591 Not now does not start networking when another window already saved 
         if (previous === undefined) delete process.env.WGSEXTRACT_GUI_AUTO_RUN_SETUP;
         else process.env.WGSEXTRACT_GUI_AUTO_RUN_SETUP = previous;
     });
-    const { page, external, setupCalls, updates } = await browserFixture(t);
+    const fixture = await browserFixture(t);
+    if (!fixture) return;
+    const { page, external, setupCalls, updates } = fixture;
     const saved = await page.request.post(new URL("/api/network-settings", page.url()).href, {
         headers: { "x-gfc-token": "browser-consent-test" },
         data: { consent: "accepted" },
@@ -322,7 +410,9 @@ test("v0.9.0's launch-check setting carries over as Allow check for updates, and
 });
 
 test("#1591 metered first launch defers setup, reports Low in Settings, and runs the CLI in Low", browserTestOptions, async (t) => {
-    const { page, external, setupCalls, startupUpdate } = await browserFixture(t, { cost: "constrained", cli: true });
+    const fixture = await browserFixture(t, { cost: "constrained", cli: true });
+    if (!fixture) return;
+    const { page, external, setupCalls, startupUpdate } = fixture;
     await page.getByRole("button", { name: "OK", exact: true }).click();
     await startupUpdate();
     await page.locator("[data-network-settings][data-effective-network-mode='low']").waitFor();
@@ -382,7 +472,9 @@ test("#1591 an unmetered interface cannot hide another active interface's unknow
 });
 
 test("#1591 the lifecycle walkthrough confirms manual setup on an unknown-cost connection", browserTestOptions, async (t) => {
-    const { page, setupCalls } = await browserFixture(t, { cost: "unknown" });
+    const fixture = await browserFixture(t, { cost: "unknown" });
+    if (!fixture) return;
+    const { page, setupCalls } = fixture;
     const prompt = page.getByRole("button", { name: "OK", exact: true });
 
     await completeLifecycleSetup(page, prompt);

@@ -5,7 +5,7 @@ from typing import Any
 
 from wgsextract_cli.api._cli import add_arguments
 from wgsextract_cli.api._params import Params
-from wgsextract_cli.api.qc import (
+from wgsextract_cli.api._specs.qc import (
     FakeDataParams,
     FastpParams,
     FastqcParams,
@@ -87,7 +87,7 @@ NEEDS = {
     "qc relate": _n(
         MINUTES, "bcftools", "samtools", "somalier", optional="bgzip tabix"
     ),
-    "qc ancestry": _n(MINUTES, "samtools", optional="bcftools curl"),
+    "qc ancestry": _n(MINUTES, "samtools", optional="bcftools"),
     "qc contamination": _n(MINUTES, "samtools", "verifybamid2", optional="bcftools"),
     "qc roh": _n(MINUTES, "bcftools", "bgzip", "tabix"),
     "qc fake-data": _n(

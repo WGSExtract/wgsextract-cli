@@ -7,8 +7,8 @@
 # snapshot
 #
 # Inputs: a JSON file with the same LAB_* settings as guest/scenario.sh, with
-# LAB_INSTALLER_URL pointing at install_windows.bat and LAB_ARCHIVE_URL at a
-# .zip source archive. Nothing here decides pass/fail; the host's oracle does.
+# LAB_INSTALLER_URL pointing at install_windows.bat and LAB_SOURCE_REPO at
+# the fixture release server. The host's oracle judges the resulting evidence.
 param([Parameter(Mandatory = $true)][string]$EnvFile)
 
 $ErrorActionPreference = "Stop"
@@ -41,6 +41,53 @@ function Save-InstallLayout([string]$Phase) {
     }
 }
 
+function Interrupt-SourcePublication {
+    $start = [Diagnostics.ProcessStartInfo]::new($env:ComSpec, '/d /s /c "install_windows.bat"')
+    $start.WorkingDirectory = $InstallDir
+    $start.UseShellExecute = $false
+    $start.RedirectStandardOutput = $true
+    $process = [Diagnostics.Process]::Start($start)
+    $publisher = $null
+    $log = [IO.File]::CreateText((Join-Path $Evidence "bootstrap-interrupted.log"))
+    $deadline = [DateTime]::UtcNow.AddSeconds(300)
+    try {
+        while ($true) {
+            $remaining = [int]($deadline - [DateTime]::UtcNow).TotalMilliseconds
+            $pending = $process.StandardOutput.ReadLineAsync()
+            if ($remaining -le 0 -or -not $pending.Wait($remaining) -or $null -eq $pending.Result) {
+                throw "Could not interrupt the installer during source publication."
+            }
+            $log.WriteLine($pending.Result)
+            if ($pending.Result -match '^Bootstrap PowerShell process ([0-9]+)$') {
+                $publisher = [Diagnostics.Process]::GetProcessById([int]$Matches[1])
+            }
+            if ($pending.Result -eq "Published source: 00-installlab-publication.txt") { break }
+        }
+        # Stop draining the pipe. Fixture entries fill it before pixi.toml can
+        # be published, so the kill does not have to beat a filesystem race.
+    } finally {
+        try {
+            if ($publisher) {
+                if (-not $publisher.HasExited) { $publisher.Kill() }
+                if (-not $publisher.WaitForExit(15000)) { throw "Could not stop the source publisher." }
+            }
+        } finally {
+            try {
+                if (-not $process.WaitForExit(15000)) { $process.Kill() }
+                if (-not $process.WaitForExit(15000)) { throw "Could not stop the installer." }
+            } finally {
+                if ($publisher) { $publisher.Dispose() }
+                $log.Dispose()
+                $process.Dispose()
+            }
+        }
+    }
+    if (-not $publisher) { throw "Could not identify the source publisher." }
+    if ([IO.File]::Exists((Join-Path $InstallDir "pixi.toml"))) {
+        throw "The installer finished publishing before the interruption."
+    }
+}
+
 Save-Snapshot "baseline"
 # Tools the installer must provide must not be reachable before it runs.
 $survey = foreach ($tool in "pixi", "samtools", "bcftools", "java", "python", "conda", "mamba", "bash", "gcc", "perl") {
@@ -67,13 +114,17 @@ if ($Mode -eq "control") {
 }
 
 # The documented path: put install_windows.bat in an empty folder and run it.
-$env:WGSEXTRACT_ARCHIVE_URL = $lab.LAB_ARCHIVE_URL
+$env:WGSEXTRACT_REPO_URL = $lab.LAB_SOURCE_REPO
+$env:WGSEXTRACT_RELEASE_TAG = $lab.LAB_SOURCE_TAG
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
 $installer = Join-Path $InstallDir "install_windows.bat"
 if ($Sabotage -eq "noop-installer") {
     Step "install" @("cmd.exe", "/c", "exit 0")
 } else {
     Step "installer_download" @("curl.exe", "-fsSL", "--remove-on-error", "--retry", "3", "--retry-all-errors", "--connect-timeout", "15", "--max-time", "120", "--retry-max-time", "150", "-o", $installer, $lab.LAB_INSTALLER_URL) $InstallDir
+    if ($lab.LAB_INTERRUPT_SOURCE_PUBLICATION -eq "1") {
+        Interrupt-SourcePublication
+    }
     Step "install" @($installer) $InstallDir
 }
 Update-SessionEnvironment

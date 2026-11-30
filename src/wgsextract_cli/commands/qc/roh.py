@@ -30,7 +30,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api.qc import QcRohParams
+from wgsextract_cli.api._specs.qc import QcRohParams
 from wgsextract_cli.core import roh_af, roh_document, roh_regions
 from wgsextract_cli.core.atomic_output import atomic_output
 from wgsextract_cli.core.builds import canonical_build

@@ -1,6 +1,6 @@
-from urllib.parse import quote
+"""Public haplogroup tree links."""
 
-from wgsextract_cli.core.results import human_output
+from urllib.parse import quote
 
 
 def tree_links(
@@ -21,8 +21,3 @@ def tree_links(
         ("YFull", f"https://www.yfull.com/tree/{value}/"),
         ("FTDNA", f"https://discover.familytreedna.com/y-dna/{value}/tree"),
     ]
-
-
-def print_tree_links(haplogroup: str, *, mitochondrial: bool = False) -> None:
-    for label, url in tree_links(haplogroup, mitochondrial=mitochondrial):
-        human_output(f"{label}: {url}")

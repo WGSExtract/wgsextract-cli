@@ -20,6 +20,7 @@ from wgsextract_cli.core.pixi_lock import (
     cached_locked_packages,
     coalesced_package_query,
     file_stamp,
+    hold_metadata_lock,
 )
 from wgsextract_cli.core.process_registry import run_captured
 from wgsextract_cli.core.tool_catalog import (
@@ -140,12 +141,15 @@ def _pixi_query(
     command: list[str], cwd: str | None = None
 ) -> subprocess.CompletedProcess[str]:
     """Run a quick pixi query, retrying once on a timeout."""
+    from wgsextract_cli.core.operation_signals import checkpoint
+
     for timeout in PIXI_QUERY_TIMEOUTS[:-1]:
         try:
             return run_captured(
                 command,
                 timeout=timeout,
                 cwd=cwd,
+                checkpoint=checkpoint,
             )
         except subprocess.TimeoutExpired:
             pass
@@ -153,6 +157,7 @@ def _pixi_query(
         command,
         timeout=PIXI_QUERY_TIMEOUTS[-1],
         cwd=cwd,
+        checkpoint=checkpoint,
     )
 
 
@@ -291,7 +296,7 @@ def _read_pixi_environments(workspace: _Workspace) -> dict[str, _Environment]:
 def _pixi_environments(workspace: _Workspace) -> dict[str, _Environment]:
     # lru_cache alone doesn't prevent duplicate misses from probe workers.
     try:
-        with _metadata_lock:
+        with hold_metadata_lock(_metadata_lock):
             return _read_pixi_environments(workspace)
     except _PixiQueryUnavailable:
         return {}
@@ -355,7 +360,7 @@ def _locked_packages(pixi_cmd: str, env: str) -> frozenset[str] | None:
         if stamp is not None:
             info = _pixi_environments(workspace).get(env)
             if info is not None and info.platform is not None:
-                with _metadata_lock:
+                with hold_metadata_lock(_metadata_lock):
                     packages = cached_locked_packages(lockfile, stamp).get(
                         (env, info.platform)
                     )

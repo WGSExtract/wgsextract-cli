@@ -7,13 +7,37 @@ import logging
 import os
 import threading
 from collections.abc import Callable, Collection, Iterator, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from pathlib import Path
-from typing import Any, Protocol, TypeVar
+from typing import Any, TypeVar
 
 from wgsextract_cli.core import execution_context
 from wgsextract_cli.core._context_state import ConfigState
 from wgsextract_cli.core.network_policy import network_options
+from wgsextract_cli.core.operation_signals import (
+    EXIT_CANCELLED as EXIT_CANCELLED,
+)
+from wgsextract_cli.core.operation_signals import (
+    Cancelled as Cancelled,
+)
+from wgsextract_cli.core.operation_signals import (
+    CancelToken as CancelToken,
+)
+from wgsextract_cli.core.operation_signals import (
+    ProgressCallback as ProgressCallback,
+)
+from wgsextract_cli.core.operation_signals import (
+    ProgressEvent as ProgressEvent,
+)
+from wgsextract_cli.core.operation_signals import (
+    cancel_event as cancel_event,
+)
+from wgsextract_cli.core.operation_signals import (
+    checkpoint as checkpoint,
+)
+from wgsextract_cli.core.operation_signals import (
+    report as report,
+)
 from wgsextract_cli.core.remote_input import check_public, is_url
 from wgsextract_cli.core.results import (
     CommandResult,
@@ -24,90 +48,6 @@ from wgsextract_cli.core.results import (
 from ._params import Params, param_fields, with_config_defaults
 
 P = TypeVar("P", bound=Params)
-
-# Exit code of a cancelled operation, as for a CLI run stopped with Ctrl-C.
-EXIT_CANCELLED = 130
-
-
-@dataclass(frozen=True)
-class ProgressEvent:
-    """One progress report: a stage name, a message and, when known, how far
-    through the operation is (0.0 to 1.0).
-
-    Stages so far: ``start`` and ``finish`` (the command name, 0.0 and
-    1.0), ``tool`` (an external tool is starting), ``step`` (a resumable
-    workflow runs or skips one of its steps, and why), ``heartbeat`` (a
-    periodic count from a long tool run, such as ``"1,200/5,000 reads"``, with
-    the fraction of that run done when the total is known) and ``contig`` (a
-    per-contig worker finished, such as ``"chr2 (3/25 contigs)"``, with the
-    fraction of the contigs' bases done so far, or of the contigs when their
-    lengths are not known, as in ``microarray``). More stages may be added."""
-
-    stage: str
-    message: str = ""
-    fraction: float | None = None
-
-
-class ProgressCallback(Protocol):
-    """Receives progress events, from the calling thread or a worker thread."""
-
-    def __call__(self, event: ProgressEvent, /) -> None: ...
-
-
-class CancelToken:
-    """Cooperative cancellation of a running operation.
-
-    ``cancel()`` may be called from any thread. It stops the operation's
-    external tools at once and makes the operation fail as cancelled at its
-    next checkpoint. A token belongs to one operation.
-    """
-
-    def __init__(self) -> None:
-        self._event = threading.Event()
-        self._lock = threading.Lock()
-        self._callbacks: list[Callable[[], None]] = []
-
-    def cancel(self) -> None:
-        with self._lock:
-            if self._event.is_set():
-                return
-            self._event.set()
-            callbacks = list(self._callbacks)
-        for callback in callbacks:
-            try:
-                callback()
-            except Exception:
-                logging.debug("Cancel callback failed.", exc_info=True)
-
-    @property
-    def cancelled(self) -> bool:
-        return self._event.is_set()
-
-    def is_set(self) -> bool:
-        """Alias of ``cancelled``, so a token works where a ``threading.Event`` does."""
-        return self.cancelled
-
-    def raise_if_cancelled(self) -> None:
-        if self.cancelled:
-            raise Cancelled("Cancelled.")
-
-    def on_cancel(self, callback: Callable[[], None]) -> Callable[[], None]:
-        """Call ``callback`` on cancellation (at once if already cancelled);
-        returns a function that unregisters it."""
-        with self._lock:
-            if not self._event.is_set():
-                self._callbacks.append(callback)
-                return lambda: self._remove(callback)
-        callback()
-        return lambda: None
-
-    def _remove(self, callback: Callable[[], None]) -> None:
-        with self._lock, contextlib.suppress(ValueError):
-            self._callbacks.remove(callback)
-
-
-class Cancelled(Exception):
-    """Raised inside an operation when its ``CancelToken`` was cancelled."""
 
 
 class CommandFailed(Exception):
@@ -160,37 +100,11 @@ def _runs_concurrently(params: Params) -> bool:
     )
 
 
-def report(stage: str, message: str = "", fraction: float | None = None) -> None:
-    """Send a progress event to the running operation's callback, if any."""
-    callback = execution_context.current().progress
-    if callback is None:
-        return
-    try:
-        callback(ProgressEvent(stage, message, fraction))
-    except Exception:
-        logging.debug("Progress callback failed.", exc_info=True)
-
-
-def checkpoint() -> None:
-    """Raise ``Cancelled`` if the running operation was cancelled."""
-    from wgsextract_cli.core import stop
-
-    stop.checkpoint()
-    token = execution_context.current().cancel
-    if token is not None:
-        token.raise_if_cancelled()
-
-
 def _before_tool(command: Sequence[str]) -> None:
     checkpoint()
     if command:
         report("tool", f"Running {Path(command[0]).name}.")
         checkpoint()  # the callback may have cancelled
-
-
-def cancel_event() -> CancelToken | None:
-    """The running operation's token, for ``run_pipeline(cancel_event=...)``."""
-    return execution_context.current().cancel
 
 
 def run_inline(
@@ -488,7 +402,13 @@ def _prepare(params: Params, result: CommandResult) -> Path | None:
     input_path = getattr(params, "input", None)
     if isinstance(input_path, str) and is_url(input_path):
         check_public(input_path)  # Before a secret in it is recorded.
-        result.add_input(input_path, "input")
+        result.add_input(
+            input_path,
+            "input",
+            probe_remote=not (
+                params.COMMAND == "realign" and getattr(params, "dry_run", False)
+            ),
+        )
     for name in () if params.PRIVATE_PROVENANCE else INPUT_ARGS:
         path = getattr(params, name, None)
         if isinstance(path, Path) and path.expanduser().exists():

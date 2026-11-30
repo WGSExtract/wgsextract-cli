@@ -240,12 +240,24 @@ def chunked_disk(
     plan: ChunkPlan,
     reference: Sequence[tuple[str, int]],
 ) -> tuple[int, int]:
-    """Bytes a chunked alignment needs at its peak at its output's directory
-    and for its spills (``spill_bytes``: a single pass's; ``chunk_spill_bytes``:
-    its largest chunk's). Beside the output's groups (all of it, eventually)
-    are the aligner's index (minimap2's is about 2.4 bytes per reference
-    base) while aligning, and its largest group, sorted beside the output,
-    after. The spills are one chunk's, or one group's while it is sorted.
+    """Peak bytes on the output and scratch volumes, respectively."""
+    aligning, assembling = chunked_disk_phases(
+        output_bytes, spill_bytes, chunk_spill_bytes, plan, reference
+    )
+    return max(aligning[0], assembling[0]), max(aligning[1], assembling[1])
+
+
+def chunked_disk_phases(
+    output_bytes: int,
+    spill_bytes: int,
+    chunk_spill_bytes: int,
+    plan: ChunkPlan,
+    reference: Sequence[tuple[str, int]],
+) -> tuple[tuple[int, int], tuple[int, int]]:
+    """Output and scratch bytes while mapping chunks and while assembling.
+
+    Mapping keeps the groups and minimap2 index; assembly keeps the output
+    and largest group. The scratch is one chunk's or one group's sort.
 
     A group's share of the output is its contigs' share of the input when
     the input names the reference's contigs. Otherwise (``1`` realigned to
@@ -271,8 +283,8 @@ def chunked_disk(
         )
     bases = sum(length for _, length in reference)
     return (
-        math.ceil(max(output_bytes + 2.4 * bases, output_bytes * (1 + share))),
-        math.ceil(max(chunk_spill_bytes, spill_bytes * share)),
+        (math.ceil(output_bytes + 2.4 * bases), chunk_spill_bytes),
+        (math.ceil(output_bytes * (1 + share)), math.ceil(spill_bytes * share)),
     )
 
 

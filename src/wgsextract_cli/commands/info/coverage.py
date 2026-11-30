@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from wgsextract_cli.api.info import CalculateCoverageParams
+from wgsextract_cli.api._specs.info import CalculateCoverageParams
 from wgsextract_cli.core.results import current_result, human_output
 
 from .render import (

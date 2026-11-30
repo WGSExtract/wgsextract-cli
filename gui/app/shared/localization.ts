@@ -108,8 +108,12 @@ export function parseTomlStringValue(text: string, requestedKey: string): string
 export function mergeTables(...tables: Array<StringMap | undefined | null>): StringMap {
     return Object.assign({}, ...tables.filter(Boolean));
 }
+export function isDesktopStringKey(key: string) {
+    return key.startsWith("app.desktop.") || key.startsWith("app.update.");
+}
 export function localizationLabels(table: StringMap = {}) {
     return {
+        desktopStrings: Object.fromEntries(Object.entries(table).filter(([key]) => isDesktopStringKey(key))),
         standardOptionsSectionTitle: table["app.standardOptions.title"] ?? "Standard UI Options",
         languageSectionTitle: table["language.setting.title"] ?? "Interface Language",
         languagePickerLabel: table["language.setting.label"] ?? "Language",
@@ -247,8 +251,6 @@ export function localizationLabels(table: StringMap = {}) {
         loadingTitle: table["app.loading.title"] ?? "Loading...",
         refreshingTitle: table["app.refreshing.title"] ?? "Refreshing...",
         retryButtonTitle: table["app.retryButton.title"] ?? "Retry",
-        updateDownloadFailedTitle: table["app.update.downloadFailed.title"] ?? "Update download failed",
-        updateRetryCheckTitle: table["app.update.retryCheck.title"] ?? "Retry check",
         sectionExpandLabel: table["app.section.expand.label"] ?? "Expand Section",
         sectionCollapseLabel: table["app.section.collapse.label"] ?? "Collapse Section",
         loadWebUITitle: table["app.error.loadWebUI.title"] ?? "Could not load Web UI",
@@ -290,6 +292,8 @@ export function localizationLabels(table: StringMap = {}) {
         resultManifestLabel: table["app.result.manifest.label"] ?? "Result manifest",
         resultDocumentTitle: table["app.result.document.title"] ?? "Full result (JSON)",
         resultUsageTitle: table["app.result.usage.title"] ?? "Check the selected options",
+        resultTroubleshootingTitle: table["app.result.troubleshooting.title"] ?? "Troubleshooting guide",
+        resultTroubleshootingOpenError: table["app.result.troubleshooting.openError"] ?? "Could not open the troubleshooting guide",
         resultMissingDependencyTitle: table["app.result.missingDependency.title"] ?? "A required tool is not installed",
         resultOpenSetupTitle: table["app.result.openSetup.title"] ?? "Open Setup",
         resultCardTitle: table["app.result.card.title"] ?? "Result card",

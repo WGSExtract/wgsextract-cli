@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api.genotyping import TypingSmnParams
+from wgsextract_cli.api._specs.genotyping import TypingSmnParams
 from wgsextract_cli.commands.info.metrics import is_long_read_library
 from wgsextract_cli.core.alignment.sequencing import (
     mixed_platforms,
@@ -31,21 +31,13 @@ from wgsextract_cli.core.alignment.sequencing import (
 from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.pixi_tools import pixi_env_prefix
 from wgsextract_cli.core.results import current_result, warn
+from wgsextract_cli.core.smn_evidence import MAX_COVERAGE_MAD, MIN_DEPTH, NOT_DIAGNOSIS
 from wgsextract_cli.core.temp_directory import move_file, scratch_parent
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
 from wgsextract_cli.core.variant_files import get_bam_header
 
 from .common import Alignment, env_tool, illumina_genome, open_alignment
 
-NOT_DIAGNOSIS = (
-    "SMN copy number from sequencing is a screening estimate, not a diagnosis; "
-    "confirm with a clinical test (MLPA or qPCR) and genetic counselling."
-)
-# SMNCopyNumberCaller's GMMs and depth normalization are calibrated on, and
-# documented for, WGS of at least 30x (#619): below it no calls are reported.
-MIN_DEPTH = 30.0
-# SMNCopyNumberCaller warns about uneven coverage above this MAD.
-MAX_COVERAGE_MAD = 0.11
 # SMN1 exons 7-8 (its "SMN1_Exon_7-8" region), to sample the read length.
 # SMN1 and SMN2 exons 7-8 (its "Exon_7-8" regions), where the read length is
 # sampled; reads of a sample without SMN1 map to SMN2.

@@ -5,6 +5,7 @@ import logging
 import os
 import signal
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -532,6 +533,11 @@ def managed_process(
     **kwargs: Any,
 ) -> Iterator[subprocess.Popen[Any]]:
     """Own a direct tool and its streams even if its caller stops early."""
+    from wgsextract_cli.core.ref_library.lookup import restricted_hts_env
+
+    env = restricted_hts_env(command, kwargs.pop("env", None))
+    if env is not None:
+        kwargs["env"] = env
     registry = registry or proc_registry
     key = str(command[0])
     process = registry.spawn(key, command, new_group=new_group, **kwargs)
@@ -618,6 +624,105 @@ def run_captured(
     if check:
         result.check_returncode()
     return result
+
+
+def run_captured_pipes(
+    command: Sequence[str],
+    *,
+    timeout: float,
+    checkpoint: Callable[[], None],
+    cwd: str | None = None,
+) -> subprocess.CompletedProcess[str]:
+    """Capture a bounded probe whose wrapper may exit before closing its pipes."""
+    checkpoint()
+    try:
+        with managed_process(
+            command,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            errors="replace",
+            cwd=cwd,
+        ) as process:
+            deadline = time.monotonic() + timeout
+            if sys.platform == "win32":
+                stdout, stderr = _read_windows_probe_pipes(
+                    process, deadline, checkpoint
+                )
+                code = wait_for_process(
+                    process,
+                    max(0.0, deadline - time.monotonic()),
+                    checkpoint=checkpoint,
+                )
+            else:
+                while True:
+                    checkpoint()
+                    remaining = max(0.0, deadline - time.monotonic())
+                    try:
+                        stdout, stderr = process.communicate(
+                            timeout=min(remaining, 0.1)
+                        )
+                        break
+                    except subprocess.TimeoutExpired:
+                        if time.monotonic() >= deadline:
+                            raise
+                code = process.returncode
+    except subprocess.TimeoutExpired as error:
+        checkpoint()
+        error.timeout = timeout
+        raise
+    except (OSError, subprocess.SubprocessError):
+        checkpoint()
+        raise
+    checkpoint()
+    assert code is not None
+    return subprocess.CompletedProcess(command, code, stdout, stderr)
+
+
+if sys.platform == "win32":
+
+    def _read_windows_probe_pipes(
+        process: subprocess.Popen[str], deadline: float, checkpoint: Callable[[], None]
+    ) -> tuple[str, str]:
+        import _winapi
+        import io
+        import msvcrt
+
+        # communicate() would leave blocked reader threads on Windows if an
+        # untracked child still owns a writer. Read only bytes already available.
+        assert isinstance(process.stdout, io.TextIOWrapper)
+        assert isinstance(process.stderr, io.TextIOWrapper)
+        streams = (process.stdout, process.stderr)
+        buffers = [bytearray(), bytearray()]
+        pending = {stream.fileno(): i for i, stream in enumerate(streams)}
+        while pending:
+            checkpoint()
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(process.args, 0)
+            read = False
+            for fd, index in tuple(pending.items()):
+                try:
+                    available = _winapi.PeekNamedPipe(msvcrt.get_osfhandle(fd))[0]
+                except OSError as error:
+                    if error.winerror != _winapi.ERROR_BROKEN_PIPE:
+                        raise
+                    del pending[fd]
+                    continue
+                assert isinstance(available, int)
+                if available:
+                    buffers[index].extend(os.read(fd, min(available, 65536)))
+                    read = True
+            if pending and not read:
+                time.sleep(min(remaining, 0.05))
+        out, err = (
+            buf.decode(stream.encoding, errors="replace")
+            .replace("\r\n", "\n")
+            .replace("\r", "\n")
+            for buf, stream in zip(buffers, streams, strict=True)
+        )
+        return out, err
 
 
 proc_registry = ProcessRegistry()

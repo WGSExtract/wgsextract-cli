@@ -21,7 +21,7 @@ from tests.home_isolation import state_directory_setting
 from tests.htslib_helpers import needs_htslib, write_fasta
 from tests.test_microarray_library import MARKERS, _library, _sample_bam
 from wgsextract_cli.api.microarray import MicroarrayParams
-from wgsextract_cli.commands import _microarray_reuse as reuse
+from wgsextract_cli.commands._microarray import reuse
 from wgsextract_cli.core.microarray.targets import build_genome_wide_target
 from wgsextract_cli.core.results import CommandResult, collecting
 
@@ -301,6 +301,8 @@ def test_a_new_format_generates_only_that_format(run: Any) -> None:
     # Converted from the kept combined kit: no genotypes were called again.
     assert _stamps(outdir, V3, KIT, CALLS) == before
     assert _genotypes(outdir / V5) == {rsid: gt for rsid, _, gt in MARKERS}
+    # This fixture installs the same markers for both vendor formats.
+    assert _genotypes(outdir / V5) == _genotypes(outdir / V3)
     reused = _reused(outdir)
     assert reused[V3] and reused[KIT] and not reused[V5]
     assert (outdir / f"{V5}.inputs.json").is_file()

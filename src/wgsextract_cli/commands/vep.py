@@ -1,5 +1,5 @@
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api.vep import (
+from wgsextract_cli.api._specs.vep import (
     VepDeleteParams,
     VepDownloadParams,
     VepRunParams,

@@ -237,6 +237,33 @@ in the same way, ahead of Bioconda's, when it's on `PATH`. It runs
 otherwise on the CPU, with the same records either way. The manifest records
 `native_aligner` `wgse-bwa-mem3` and `native_aligner_backend` `cuda` or `cpu`.
 
+### Linux x86-64 CPU-specific builds
+
+The [CPU build study (#1128)](https://github.com/WGSExtract/wgsextract-cli/issues/1128)
+compared stock Bioconda packages with tuned builds on a Ryzen 9 9900X3D
+(Zen 5, Ubuntu 24.04 in WSL2). The measured medians are from three runs per
+build on HG002 slices, with pinned CPUs.
+
+| Tool and workload | Stock median wall time | Comparison builds (median wall time) |
+| :--- | ---: | :--- |
+| bwa-mem3 0.16.0, chr21 Illumina pairs against a chr21+22 index | 194.65 s | Forced AVX2: 223.05 s; Zen 5 ThinLTO: 190.74 s |
+| samtools 1.24, chr21 BAM to CRAM | 28.40 s | Best rebuild (x86-64-v4 with LTO): 27.82 s |
+| bcftools 1.24, chr21 pileup and diploid calling | 118.63 s | Best rebuild (x86-64-v4 with LTO): 121.37 s |
+| minimap2 2.31, 91,257 ONT reads against a prebuilt chr20 index | 812.43 s | x86-64-v3: 980.70 s; x86-64-v4: 970.68 s; mm2-fast AVX-512: 501.11 s |
+
+Keep the stock builds. bwa-mem3's existing AVX-512BW dispatch used 12.7%
+less wall time than forced AVX2 with identical ordered SAM records. Its
+best rebuild and the best samtools rebuild saved about 2%, within run
+variation. Stock bcftools was fastest; all samtools and bcftools rebuilds
+matched stock output bytes.
+
+The minimap2 v3 and v4 rebuilds were slower than stock 2.31 and differed in
+ordered SAM records. mm2-fast used 38.3% less wall time on the ONT slice,
+but its ordered SAM records also differed from stock (excluding headers).
+It is the only candidate worth revisiting, and only if it can match
+stock's ordered output exactly. No CPU-specific builds shipped, so no
+whole-genome confirmation was needed.
+
 ### Threads and memory
 
 - `--threads` (or `threads` in `config.toml`) defaults to `auto`: all cores

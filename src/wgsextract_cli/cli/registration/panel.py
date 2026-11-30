@@ -3,7 +3,11 @@ from __future__ import annotations
 import argparse
 
 from wgsextract_cli.api._cli import add_arguments
-from wgsextract_cli.api.panel import PanelAuditParams, PanelBedParams, PanelCheckParams
+from wgsextract_cli.api._specs.panel import (
+    PanelAuditParams,
+    PanelBedParams,
+    PanelCheckParams,
+)
 from wgsextract_cli.cli._lazy import command_handler
 from wgsextract_cli.commands._certification import REPO, experimental, tested
 from wgsextract_cli.commands._command_needs import (
@@ -35,7 +39,7 @@ CERTIFICATION = {
 NEEDS = {
     "panel bed": _n(INSTANT),
     "panel check": _n(INSTANT),
-    "panel audit": _n(SECONDS, "bcftools", optional="curl"),
+    "panel audit": _n(SECONDS, "bcftools"),
 }
 
 

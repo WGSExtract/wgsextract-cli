@@ -101,7 +101,7 @@ def server(monkeypatch):
     monkeypatch.setattr(segmented, "SEGMENT_SIZE", 1000)
     monkeypatch.setattr(segmented, "_backoff", lambda attempt: 0)
     monkeypatch.setattr(
-        downloads, "resolve_github_release_asset_sha256", lambda u: None
+        downloads, "resolve_github_release_asset_sha256", lambda u, **kwargs: None
     )
     monkeypatch.setattr(downloads, "restore_cached_download", lambda *a, **k: False)
     monkeypatch.setattr(downloads, "store_download_in_dev_cache", lambda *a, **k: None)

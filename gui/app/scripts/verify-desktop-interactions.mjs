@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { chromium } from "playwright";
+import { parseTomlStrings } from "../dist/shared/localization.js";
 import { configureOfflineVerification } from "./offline-verification-settings.mjs";
 
 const { values } = parseArgs({ options: { out: { type: "string" }, chromium: { type: "string" } } });
@@ -36,7 +37,7 @@ try {
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
   assert.ok(base, "The local verification server must report its port");
-  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, locale: "en-US" });
   const externalRequests = [];
   await page.route("**/*", (route) => {
     if (new URL(route.request().url()).origin === base) return route.continue();
@@ -47,7 +48,12 @@ try {
     localStorage.setItem("wgsextractGui.sidebarVisible", "false");
     window.__WGSEXTRACT_GUI_TAURI__ = true;
     window.__TAURI__ = {
-      core: { invoke: async () => {
+      core: { invoke: async (command, args) => {
+        if (command === "gfc_set_native_strings") {
+          window.nativeStrings = args.strings;
+          return;
+        }
+        if (command !== "gfc_update_check") throw new Error(`Unexpected Tauri command: ${command}`);
         window.updateChecks = (window.updateChecks ?? 0) + 1;
         if (window.updateChecks === 1) throw new Error("Offline update fixture");
         return { currentVersion: "1.0", availableVersion: "1.1", updateRid: 7 };
@@ -64,10 +70,17 @@ try {
       consent: "accepted", allowUpdateChecks, mode: lowNetwork ? "low" : "automatic", detectedCost: "unconstrained",
     } });
   });
+  let firstManifest = true;
   await page.route("**/api/manifest", async (route) => {
     const response = await route.fetch();
     const bundle = await response.json();
     bundle.bundleState = { ...bundle.bundleState, uiMode: "advanced", selectedPageID: "fastq" };
+    if (firstManifest) {
+      firstManifest = false;
+      bundle.autoRunSetup = false;
+      bundle.bundleState.setupRun = null;
+      bundle.networkSettings = { consent: "accepted", allowUpdateChecks: false, mode: "full", detectedCost: "unconstrained" };
+    }
     await route.fulfill({ response, json: bundle });
   });
   const resumeImport = Promise.withResolvers();
@@ -75,6 +88,21 @@ try {
     await resumeImport.promise;
     await route.continue();
   }, { times: 1 });
+  const fieldSelector = '[data-field-id="fastq_r1"]';
+  await page.addInitScript((selector) => {
+    window.addEventListener("wgsextract-gui-rendered", () => {
+      const input = document.querySelector(selector);
+      input.value = "/first-frame.fastq.gz";
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    }, { once: true });
+  }, fieldSelector);
+  const fieldSaves = [];
+  const recordFieldSave = (request) => {
+    if (new URL(request.url()).pathname === "/api/state/save") {
+      fieldSaves.push(request.postDataJSON().state.fieldValues.fastq_r1);
+    }
+  };
+  page.on("request", recordFieldSave);
   const redraw = () => page.evaluate(async () => {
     const { scheduleRender } = await import("/client/rerender.js");
     const rendered = new Promise((resolve) => window.addEventListener("wgsextract-gui-rendered", resolve, { once: true }));
@@ -82,10 +110,49 @@ try {
     await rendered;
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   });
-  await Promise.all([page.waitForRequest("**/client/events.js"), page.goto(base)]);
+  const expectFocus = (control) => control.and(page.locator(":focus")).waitFor({ timeout: 5000 });
+  // #1792: input on the very first render must work without the deferred bindings.
+  await Promise.all([
+    page.waitForRequest("**/client/events.js"),
+    page.waitForResponse("**/api/state/save", { timeout: 5000 }),
+    page.goto(base),
+  ]);
+  const field = page.locator(fieldSelector);
   await redraw();
+  assert.equal(await field.inputValue(), "/first-frame.fastq.gz");
+
+  // #1791: the startup prompt has no opener; Escape should focus the Setup banner.
+  const setupPrompt = page.getByRole("alertdialog", { name: "Setup" });
+  const dismissSetup = setupPrompt.getByRole("button", { name: "Cancel" });
+  const runSetupPrompt = setupPrompt.getByRole("button", { name: /Run Setup/ });
+  const startSetup = page.locator("[data-setup-global-start]");
+  await expectFocus(dismissSetup);
+  await page.waitForFunction(() => !document.querySelector("[data-setup-prompt-run]")?.disabled);
+  await page.keyboard.press("Shift+Tab");
+  await expectFocus(runSetupPrompt);
+  await redraw();
+  await expectFocus(runSetupPrompt);
+  await page.keyboard.press("Tab");
+  await expectFocus(dismissSetup);
+  await page.screenshot({ path: path.join(output, "initial-setup-focus.png") });
+  await page.mouse.click(10, 100); // Clicking the backdrop must not let Tab escape.
+  await page.keyboard.press("Tab");
+  await expectFocus(runSetupPrompt);
+  await page.keyboard.press("Escape");
+  await setupPrompt.waitFor({ state: "detached" });
+  await expectFocus(startSetup);
+
+  await page.locator("[data-sidebar-toggle]").click();
+  await page.locator(".sidebar").waitFor();
   resumeImport.resolve();
   await page.evaluate(async () => { await import("/client/events.js"); });
+  await redraw();
+  await redraw();
+  await field.fill("");
+  await Promise.all([page.waitForResponse("**/api/state/save"), field.press("Tab")]);
+  await redraw();
+  assert.deepEqual(fieldSaves, ["/first-frame.fastq.gz", ""], "One field save per change, including after repeated redraws");
+  page.off("request", recordFieldSave);
 
   const headers = { "x-gfc-token": await page.locator('meta[name="gfc-api-token"]').getAttribute("content") };
   const { setupRevision } = await (await page.request.get(`${base}/api/manifest`, { headers })).json();
@@ -97,9 +164,7 @@ try {
   const setupAfterMove = await page.request.post(`${base}/api/setup/stream`, { headers, data: { setupRevision, automatic: true } });
   assert.equal(setupAfterMove.status(), 403, "The rejected move must not stale the Setup context; offline automatic Setup is still denied");
 
-  // Two renders waiting for the same import must bind the live sidebar button only once.
-  await page.locator("[data-sidebar-toggle]").click();
-  await page.locator(".sidebar").waitFor();
+  // The sidebar was opened while several renders were waiting for the deferred import.
   const sidebar = page.getByRole("separator", { name: "Resize sidebar" });
   const originalWidth = Number(await sidebar.getAttribute("aria-valuenow"));
   await sidebar.press("ArrowRight");
@@ -161,6 +226,16 @@ try {
   await retry.click();
   await page.locator("[data-update-download]").waitFor();
   assert.equal(await page.evaluate(() => window.updateChecks), 2);
+  const updateToggle = page.locator("[data-update-toggle]");
+  const updatePopover = page.locator("[data-update-popover]");
+  await updatePopover.press("Escape");
+  await page.waitForFunction(() => document.activeElement?.matches("[data-update-toggle]"));
+  await updateToggle.click();
+  await page.waitForFunction(() => document.activeElement?.matches("[data-update-popover]"));
+  await updatePopover.locator("header").click();
+  assert.equal(await updatePopover.count(), 1);
+  await page.locator(".page-panel").click({ position: { x: 8, y: 8 } });
+  await updatePopover.waitFor({ state: "detached" });
 
   lowNetwork = true;
   let setupRan = false;
@@ -169,7 +244,6 @@ try {
     assert.equal(route.request().postDataJSON().allowLargeDownload, true);
     return route.fulfill({ contentType: "application/x-ndjson", body: '{"type":"complete","result":{"status":"ok","results":[]}}\n' });
   });
-  const startSetup = page.locator("[data-setup-global-start]");
   await startSetup.click();
   const confirmation = page.locator("[data-setup-download-confirmation]");
   await confirmation.waitFor();
@@ -247,16 +321,26 @@ try {
           { id: "a", title: "Alpha", values: { path: "/one.bam" } },
           { id: "disabled", title: "Disabled" },
         ],
-        rowActions: [{ id: "run", title: "Run", command: { executable: "fixture", arguments: ["{{row.path}}"] } }],
+        rowActions: [
+          { id: "run", title: "Run", command: { executable: "fixture", arguments: ["{{row.path}}"] } },
+          {
+            id: "delete", title: "Delete file", iconOnly: true, role: "destructive",
+            command: { executable: "fixture", arguments: ["{{row.path}}"] },
+            confirm: { title: "Delete the file?", requiredText: "DELETE", confirmButtonTitle: "Delete" },
+          },
+        ],
       }] }],
     });
   });
   await redraw();
   // File-state responses change the action's context. Finish those redraws
   // before testing focus restoration across a sort with unchanged context.
-  const pendingFileStates = await page.evaluateHandle(async () => (await import("/client/state.js")).state.loadingFileStates);
-  await page.waitForFunction((pending) => pending.size === 0, pendingFileStates, { timeout: 30_000 });
-  await pendingFileStates.dispose();
+  const settleFileStates = async () => {
+    const pending = await page.evaluateHandle(async () => (await import("/client/state.js")).state.loadingFileStates);
+    await page.waitForFunction((requests) => requests.size === 0, pending, { timeout: 30_000 });
+    await pending.dispose();
+  };
+  await settleFileStates();
   await redraw();
   await Promise.all([
     page.waitForResponse("**/api/run/stream"),
@@ -281,8 +365,59 @@ try {
   await page.getByRole("row", { name: /Alpha/ }).waitFor();
   assert.equal(await page.getByRole("row", { name: /Zulu/ }).count(), 0);
 
-  // A result card's opener must survive a redraw that reuses its key for another row.
   await filter.clear();
+  await redraw();
+
+  // #1791: restore the correct icon action after file metadata and row order change.
+  const zulu = page.getByRole("row", { name: /Zulu/ });
+  const deleteZulu = zulu.getByRole("button", { name: "Delete file", exact: true });
+  const deleteDialog = page.getByRole("dialog", { name: "Delete the file?" });
+  const confirmationInput = deleteDialog.getByRole("textbox");
+  const cancelDelete = deleteDialog.getByRole("button", { name: "Cancel" });
+  const confirmDelete = deleteDialog.getByRole("button", { name: "Delete", exact: true });
+  const releaseFileStates = Promise.withResolvers();
+  const fileStateRoute = async (route) => {
+    await releaseFileStates.promise;
+    await route.fulfill({ json: { values: {} } });
+  };
+  await page.route("**/api/file-state", fileStateRoute);
+  try {
+    await page.evaluate(async () => (await import("/client/operations-data.js")).clearFileStateCache());
+    await redraw();
+    // A pointer click need not focus buttons (e.g. on WebKit).
+    await deleteZulu.dispatchEvent("click");
+    await expectFocus(confirmationInput);
+  } finally {
+    releaseFileStates.resolve();
+  }
+  await settleFileStates();
+  await page.unroute("**/api/file-state", fileStateRoute);
+  await redraw();
+  await page.keyboard.press("Shift+Tab");
+  await expectFocus(cancelDelete);
+  await confirmationInput.click();
+  await expectFocus(confirmationInput);
+  await page.keyboard.press("Shift+Tab");
+  await expectFocus(cancelDelete);
+  await page.keyboard.press("Tab");
+  await expectFocus(confirmationInput);
+  await page.keyboard.type("DELETE");
+  await page.waitForFunction(() => !document.querySelector("[data-confirm-run]")?.disabled);
+  await page.keyboard.press("Shift+Tab");
+  await expectFocus(confirmDelete);
+  await page.evaluate(async () => {
+    const { state } = await import("/client/state.js");
+    state.librarySorts.set("control:fixture-rows", { column: "name", descending: true });
+  });
+  await redraw();
+  await expectFocus(confirmDelete);
+  await page.screenshot({ path: path.join(output, "action-confirmation-focus.png") });
+  await page.keyboard.press("Escape");
+  await deleteDialog.waitFor({ state: "detached" });
+  await expectFocus(deleteZulu);
+  assert.equal(actionRequests.length, 1, "Escaping confirmation must not run the delete action");
+
+  // A result card's opener must survive a redraw that reuses its key for another row.
   await page.route("**/api/existing-output", (route) => route.fulfill({ json: { kind: "display", cardPath: "/card.html" } }));
   await page.route("**/api/result/card", (route) => route.fulfill({
     json: { path: "/card.html", name: "Fixture", html: "<p>Existing result</p>" },
@@ -291,13 +426,13 @@ try {
     const { state } = await import("/client/state.js");
     state.manifest.resultDocument = { schema: "wgsextract.result/1" };
   });
-  const opener = page.getByRole("row", { name: /Zulu/ }).getByRole("button", { name: "Run" });
+  const opener = zulu.getByRole("button", { name: "Run" });
   await opener.click();
   const card = page.getByRole("dialog", { name: "Result card" });
   await card.waitFor();
   await page.evaluate(async () => {
     const { state } = await import("/client/state.js");
-    state.librarySorts.set("control:fixture-rows", { column: "name", descending: true });
+    state.librarySorts.set("control:fixture-rows", { column: "name", descending: false });
   });
   await redraw();
   await card.getByRole("button", { name: "Close" }).press("Escape");
@@ -315,6 +450,27 @@ try {
     page.locator("[data-view-reads=vcf_path]").click(),
   ]);
   assert.equal(opening.postDataJSON().path, "/primary.vcf.gz");
+  await page.locator(".genome-viewer-close").click();
+
+  const french = parseTomlStrings(await readFile(new URL("../../resources/BuiltinStrings/strings.fr.toml", import.meta.url), "utf8"));
+  await page.locator('[data-page-id="settings"]').click();
+  await page.locator('[data-section-toggle="settings/standard-ui-options"]').click();
+  await page.locator("[data-locale-picker]").selectOption("fr");
+  await page.waitForFunction(() => document.documentElement.lang === "fr");
+  await page.waitForFunction((label) => window.nativeStrings?.["app.desktop.menu.loadBundle"] === label,
+    french["app.desktop.menu.loadBundle"]);
+  await page.getByRole("separator", { name: french["app.desktop.resizeSidebar"] }).waitFor();
+  await updateToggle.click();
+  const localizedUpdate = page.getByRole("dialog", { name: french["app.update.availableTitle"] });
+  await localizedUpdate.getByRole("button", { name: french["app.update.download"] }).waitFor();
+  await localizedUpdate.getByText(french["app.update.availableMessage"].replace("%{version}", "1.1")).waitFor();
+  await page.screenshot({ path: path.join(output, "update-fr.png") });
+  await localizedUpdate.press("Escape");
+  await page.evaluate(() => window.dispatchEvent(new Event("wgsextract-gui-show-about")));
+  const about = page.getByRole("dialog", { name: french["app.desktop.menu.about"].replace("%{name}", "WGS Extract GUI") });
+  await about.waitFor();
+  await page.screenshot({ path: path.join(output, "about-fr.png") });
+  await about.getByRole("button", { name: "OK", exact: true }).click();
 
   await Promise.all([
     page.waitForEvent("console", { predicate: (message) => message.type() === "error" && message.text().includes("Unhandled desktop UI rejection:") }),

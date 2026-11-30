@@ -33,7 +33,7 @@ from typing import IO, TYPE_CHECKING, Any
 from wgsextract_cli.core.execution_context import context_thread
 
 if TYPE_CHECKING:
-    from wgsextract_cli.api._runtime import ProgressEvent
+    from wgsextract_cli.core.operation_signals import ProgressEvent
 
 _SPINNER = "-\\|/"
 _active: "LiveStatus | None" = None

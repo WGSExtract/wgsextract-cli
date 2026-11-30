@@ -90,17 +90,11 @@ def test_ref_library_download_file_uses_dev_cache(tmp_path, monkeypatch):
         ref_library.downloads, "resolve_github_release_asset_sha256", lambda url: None
     )
 
-    def fail_run_command(*_args, **_kwargs):
-        raise AssertionError(
-            "curl should not run when the dev cache satisfies download"
-        )
-
     def fail_urlopen(*_args, **_kwargs):
         raise AssertionError(
             "urlopen should not run when the dev cache satisfies download"
         )
 
-    monkeypatch.setattr(ref_library.downloads, "run_command", fail_run_command)
     monkeypatch.setattr(ref_library.downloads, "urlopen", fail_urlopen)
 
     source = tmp_path / "source.fa.gz"

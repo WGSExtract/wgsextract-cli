@@ -17,6 +17,8 @@ import hashlib
 import logging
 import os
 import re
+import threading
+import weakref
 from collections.abc import Iterable
 from datetime import datetime
 from html import escape
@@ -52,6 +54,32 @@ _PATH_START = re.compile(r"(?<![\w:/.~])(?:[A-Za-z]:)?[\\/](?=[^\s/\\])")
 _PATH_ENDS = frozenset(" \t'\"<>|,;:)")
 _URL = re.compile(r"[A-Za-z][\w+.-]*://[^\s'\"<>]+")
 _STATUS_LABEL = {"ok": "Completed", "failed": "Failed", "cancelled": "Cancelled"}
+_CARD_HTML_LOCK = threading.Lock()
+_CARD_HTML: dict[int, str] = {}
+
+
+def _drop_card_html(key: int) -> None:
+    with _CARD_HTML_LOCK:
+        _CARD_HTML.pop(key, None)
+
+
+def set_card_html(result: CommandResult, html_fragment: str) -> None:
+    """Attach rich static HTML body for ``result``'s card (not serialized to JSON).
+
+    Callers must HTML-escape all dynamic values, omit scripts/external loads
+    (matching the card CSP), and use basenames rather than local directory paths.
+    """
+    key = id(result)
+    with _CARD_HTML_LOCK:
+        is_new = key not in _CARD_HTML
+        _CARD_HTML[key] = html_fragment
+    if is_new:
+        weakref.finalize(result, _drop_card_html, key)
+
+
+def get_card_html(result: CommandResult) -> str:
+    with _CARD_HTML_LOCK:
+        return _CARD_HTML.get(id(result), "")
 
 
 def card_path(
@@ -204,18 +232,21 @@ def render_card(result: CommandResult, *, manifest_name: str | None = None) -> s
 
     body: list[str] = []
     if result.error is not None:
+        code = f"<code>{escape(result.error.code)}</code> " if result.error.code else ""
         body.append(
-            f'<section class="error"><h2>Error</h2><p>{escape(_private(result.error.message, result))}</p></section>'
+            f'<section class="error"><h2>Error</h2><p>{code}{escape(_private(result.error.message, result))}'
+            f"{_doc_link(result.error.doc_url)}</p></section>"
         )
     if result.warnings:
         items = "".join(
-            f"<li><code>{escape(w.code)}</code> {escape(_private(w.message, result))}</li>"
+            f"<li><code>{escape(w.code)}</code> {escape(_private(w.message, result))}"
+            f"{_doc_link(w.doc_url)}</li>"
             for w in result.warnings
         )
         body.append(
             f'<section class="warnings"><h2>Warnings</h2><ul>{items}</ul></section>'
         )
-    card_html = result.card_html()
+    card_html = get_card_html(result)
     text = _private(_ANSI.sub("", result.text), result).strip("\n")
     if card_html:
         body.append(card_html)
@@ -259,6 +290,13 @@ def render_card(result: CommandResult, *, manifest_name: str | None = None) -> s
         body="\n".join(body),
         footer=footer,
     )
+
+
+def _doc_link(url: str | None) -> str:
+    if not url:
+        return ""
+    safe = escape(url)
+    return f' <a data-diagnostic-doc href="{safe}" target="_blank" rel="noopener noreferrer">Troubleshooting guide</a>'
 
 
 def _reference_badge(filename: str, build: str | None) -> str | None:
@@ -496,6 +534,12 @@ th {{ font-weight: 500; color: var(--muted); width: 9.5em; padding-right: 12px; 
 .allele-grid td:nth-child(2n):not(:last-child),
 .allele-grid th:nth-child(2n):not(:last-child) {{
   border-right: 1px solid var(--line); padding-right: 14px;
+}}
+a[data-diagnostic-doc], button.doc-link {{
+  color: var(--accent); text-decoration: underline; text-underline-offset: 2px;
+}}
+button.doc-link {{
+  border: 0; background: none; font: inherit; padding: 0; cursor: pointer; text-align: inherit;
 }}
 code, pre {{ font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; }}
 pre {{

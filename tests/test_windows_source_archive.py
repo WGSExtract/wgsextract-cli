@@ -3,6 +3,7 @@
 import os
 import shutil
 import subprocess
+import sys
 import zipfile
 from pathlib import Path
 
@@ -21,11 +22,7 @@ SHELLS = [
 
 
 def _bootstrap_command() -> str:
-    section = WINDOWS_INSTALLER.read_text().split("\n:bootstrap_source\n", 1)[1]
-    script = section.split(" -Command ^\n", 1)[1].split("\nif errorlevel", 1)[0]
-    return "\n".join(
-        line.strip().removesuffix(" ^")[1:-1] for line in script.splitlines()
-    )
+    return WINDOWS_INSTALLER.read_text().split("\n:bootstrap_powershell\n", 1)[1]
 
 
 def _bootstrap_env(app: Path, archive: Path, temp_dir: Path) -> dict[str, str]:
@@ -37,7 +34,6 @@ def _bootstrap_env(app: Path, archive: Path, temp_dir: Path) -> dict[str, str]:
         "WGSEXTRACT_ARCHIVE_URL": str(archive),
         "WGSE_BOOTSTRAP_ARCHIVE_URL": str(archive),
         "WGSE_BOOTSTRAP_DIR": str(app),
-        "WGSE_BOOTSTRAP_TMP": str(app / "tmp/bootstrap"),
         "WGSE_REPO_URL": "https://github.com/WGSExtract/wgsextract-cli",
         "WGSE_REQUESTED_REF": "unused",
     }
@@ -55,6 +51,9 @@ def test_1211_windows_bootstrap_rejects_bad_archives_without_touching_user_files
     tmp_path: Path, malformed: str, reason: str
 ) -> None:
     app = tmp_path / "installed app"
+    if sys.platform == "darwin":
+        # #1829: exceed the old macOS mutex name limit even with shallow basetemp.
+        app = tmp_path / ("deep-install-" * 14) / app.name
     previous_stage = app / "tmp/bootstrap"
     previous_stage.mkdir(parents=True)
     sentinel = previous_stage / "keep.txt"
@@ -103,47 +102,16 @@ def test_1211_windows_bootstrap_rejects_bad_archives_without_touching_user_files
         # #1769: about twice the 63.61 s hosted Windows tail observation.
         timeout=128 if os.name == "nt" else 30,
     )
-    assert result.returncode != 0, result.stdout
-    assert reason in result.stderr
+    diagnostic = (
+        f"Exit status: {result.returncode}\n"
+        f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
+    )
+    assert result.returncode > 0, diagnostic
+    assert reason in result.stderr, diagnostic
     assert sentinel.read_text() == "user data"
     assert existing_file.read_text() == "previous file"
     assert not (app / "should-not-copy.txt").exists()
-    assert not list(app.glob(".wgse-bootstrap-*"))
-
-
-@pytest.mark.parametrize("shell", SHELLS or [None])
-def test_1211_windows_cleanup_retries_locked_staging_after_an_archive_failure(
-    tmp_path: Path, shell: str | None
-) -> None:
-    if shell is None:
-        pytest.skip("PowerShell is not installed")
-    app = tmp_path / "installed app"
-    app.mkdir()
-    temp_dir = tmp_path / "system temp"
-    temp_dir.mkdir()
-    archive = tmp_path / "source.zip"
-    with zipfile.ZipFile(archive, "w") as bundle:
-        bundle.writestr("source/keep.txt", "must not install")
-    script = tmp_path / "bootstrap.ps1"
-    script.write_text(
-        "$locked = $true\n"
-        "function Remove-Item {\n"
-        "    param([string]$LiteralPath, [switch]$Recurse, [switch]$Force)\n"
-        "    if ($script:locked) { $script:locked = $false; throw 'Simulated file lock' }\n"
-        "    Microsoft.PowerShell.Management\\Remove-Item @PSBoundParameters\n"
-        "}\n" + _bootstrap_command() + "\n"
-    )
-    result = subprocess.run(
-        [shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
-        env=_bootstrap_env(app, archive, temp_dir),
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-    assert result.returncode != 0
-    assert "pixi.toml" in result.stderr
-    assert not list(app.iterdir())
-    assert not list(temp_dir.glob("wgse-bootstrap-*"))
+    assert not (app / ".wgse-bootstrap").exists()
 
 
 @pytest.mark.parametrize("shell", SHELLS or [None])
@@ -153,6 +121,8 @@ def test_windows_archive_module_mismatch_does_not_break_install(
 ) -> None:
     if shell is None:
         pytest.skip("PowerShell is not installed")
+    if installer == "standalone" and os.name != "nt":
+        pytest.skip("standalone publication uses Windows file identities")
     archive = tmp_path / "source.zip"
     with zipfile.ZipFile(archive, "w") as bundle:
         bundle.writestr("source/install_windows.bat", "installer")
@@ -211,5 +181,5 @@ def test_windows_archive_module_mismatch_does_not_break_install(
     assert (app / "install_windows.bat").read_text() == (
         "installer" if installer == "gui" else "original bootstrap"
     )
-    assert not list(app.glob(".wgse-bootstrap-*"))
+    assert not (app / ".wgse-bootstrap").exists()
     assert not list(temp_dir.glob("wgse-bootstrap-*"))

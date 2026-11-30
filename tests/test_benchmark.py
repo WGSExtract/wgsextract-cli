@@ -3,6 +3,8 @@ import hashlib
 import json
 import subprocess
 import sys
+import threading
+import time
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -12,6 +14,9 @@ import pytest
 
 from tests.fake_tool_launchers import python_tool, require_bare_name_fakes
 from tests.htslib_helpers import needs_tools
+from wgsextract_cli.api import CancelToken
+from wgsextract_cli.api.benchmark import BenchmarkParams
+from wgsextract_cli.api.benchmark import benchmark as run_benchmark
 from wgsextract_cli.commands import benchmark as _benchmark_entry
 from wgsextract_cli.commands.benchmark import core as _benchmark_core
 from wgsextract_cli.commands.benchmark import datasets as _benchmark_datasets
@@ -178,6 +183,54 @@ def test_cpu_frequency_handles_psutil_exception(monkeypatch) -> None:
 
 
 needs_benchmark_tools = needs_tools("samtools", "bcftools", "bgzip", "tabix", "bwa")
+
+
+@needs_benchmark_tools
+def test_cancelling_a_running_step_stops_its_child_and_removes_the_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#478, #1834: a cancel mid-step kills the CLI child and deletes the run."""
+    marker = tmp_path / "child.pid"
+    pending_marker = marker.with_suffix(".pending")
+    launcher = python_tool(tmp_path / "bin", "python", f"""
+import os, sys, time
+from pathlib import Path
+
+if sys.argv[1:3] != ["-m", "wgsextract_cli.main"]:
+    os.execv({sys.executable!r}, [{sys.executable!r}, *sys.argv[1:]])
+Path({str(pending_marker)!r}).write_text(str(os.getpid()))
+os.replace({str(pending_marker)!r}, {str(marker)!r})
+time.sleep(60)
+""")  # fmt: skip
+    monkeypatch.setattr(sys, "executable", str(launcher))
+    token = CancelToken()
+
+    def cancel_once_the_child_runs() -> None:
+        deadline = time.monotonic() + 30
+        while not marker.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        token.cancel()
+
+    watcher = threading.Thread(target=cancel_once_the_child_runs)
+    watcher.start()
+    started = time.monotonic()
+    result = run_benchmark(
+        BenchmarkParams(outdir=tmp_path / "o", profile="smoke", suite="core"),
+        cancel=token,
+        check=False,
+    )
+    watcher.join()
+
+    assert marker.exists(), "the step's child never started"
+    assert (result.status, result.exit_code) == ("cancelled", 130)
+    assert time.monotonic() - started < 30
+    assert list((tmp_path / "o" / "runs").iterdir()) == []
+    pid = int(marker.read_text())
+    # Windows can still report a PID after the process has terminated.
+    deadline = time.monotonic() + 5
+    while psutil.pid_exists(pid) and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert not psutil.pid_exists(pid), f"benchmark child PID {pid} did not disappear"
 
 
 @dataclass

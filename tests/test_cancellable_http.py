@@ -1,13 +1,28 @@
 """Verify the download redirect policy against loopback servers."""
 
+import errno
+import selectors
+import socket
+import ssl
+import subprocess
+import sys
 import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from urllib.error import URLError
 from urllib.request import Request
 
 import pytest
 
 from tests.http_server import serving
-from wgsextract_cli.core.cancellable_http import cancellable_http, open_http
+from wgsextract_cli.core.cancellable_http import (
+    cancellable_http,
+    http_response,
+    http_session,
+    open_http,
+)
+from wgsextract_cli.core.download_progress import DownloadCancelled
 from wgsextract_cli.core.ref_library.downloads import download_file
 
 
@@ -54,3 +69,226 @@ def test_1712_download_rejects_non_http_redirect(tmp_path):
         dest = tmp_path / "asset"
         assert not download_file(source.url_for("file.bin"), str(dest), use_cache=False)
         assert not dest.exists()
+
+
+def _read(url: str, cancel: threading.Event) -> bytes:
+    with cancellable_http(url, timeout=5, cancel=cancel) as response:
+        return response.read()
+
+
+@pytest.mark.parametrize("cancellable", [False, True])
+def test_1741_http_resolves_and_reads_a_loopback_hostname(cancellable, monkeypatch):
+    monkeypatch.setenv("no_proxy", "localhost")
+    with serving(b"fixture") as server:
+        url = server.url_for("file.bin").replace("127.0.0.1", "localhost")
+        if cancellable:
+            data = _read(url, threading.Event())
+        else:
+            with open_http(url, timeout=5) as response:
+                data = response.read()
+        assert data == b"fixture"
+        assert server.get_paths == ["file.bin"]
+
+
+def test_1741_slow_response_survives_socket_polling(cancellable_socket_mode):
+    with serving(b"fixture") as server:
+        server.delays["file.bin"] = 0.3
+        assert _read(server.url_for("file.bin"), threading.Event()) == b"fixture"
+
+
+def test_1741_checksum_request_deadline_stops_a_trickling_body():
+    stop = threading.Event()
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        listener.settimeout(4)
+        url = f"http://127.0.0.1:{listener.getsockname()[1]}/CHECKSUMS"
+
+        def serve() -> None:
+            peer, _ = listener.accept()
+            with peer, suppress(BrokenPipeError, ConnectionResetError):
+                peer.settimeout(4)
+                peer.recv(4096)
+                peer.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 20\r\n\r\n")
+                for _ in range(20):
+                    if stop.wait(0.05):
+                        break
+                    peer.sendall(b"x")
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            server = pool.submit(serve)
+            try:
+                with (
+                    pytest.raises(TimeoutError),
+                    http_response(url, timeout=4, total_timeout=0.3) as response,
+                ):
+                    response.read()
+            finally:
+                stop.set()
+                server.result(timeout=5)
+
+
+def test_1741_cancel_during_dns_reaps_resolver(monkeypatch):
+    resolve_started = threading.Event()
+    real_popen = subprocess.Popen
+    resolvers = []
+
+    def blocked_resolver(*args, **kwargs):
+        process = real_popen(
+            [sys.executable, "-c", "import time; time.sleep(10)"], **kwargs
+        )
+        resolvers.append(process)
+        resolve_started.set()
+        return process
+
+    monkeypatch.setattr(
+        "wgsextract_cli.core.cancellable_http.subprocess.Popen", blocked_resolver
+    )
+    cancel = threading.Event()
+    with serving(b"fixture") as server, ThreadPoolExecutor(max_workers=1) as threads:
+        read = threads.submit(
+            _read, server.url.replace("127.0.0.1", "localhost"), cancel
+        )
+        assert resolve_started.wait(3)
+        cancel.set()
+        with pytest.raises(DownloadCancelled):
+            read.result(timeout=2)
+        assert resolvers[0].poll() is not None
+        assert not server.requests
+
+
+def test_1741_cancel_during_tls_handshake_closes_socket(cancellable_socket_mode):
+    cancel = threading.Event()
+    with serving() as server, socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        listener.settimeout(4)
+        port = listener.getsockname()[1]
+        # A raw TLS peer accepts the ClientHello but stalls before its reply.
+        url = f"https://127.0.0.1:{port}{server.prefix}file.bin"
+        with ThreadPoolExecutor(max_workers=1) as threads:
+            read = threads.submit(_read, url, cancel)
+            with listener.accept()[0] as peer:
+                peer.settimeout(2)
+                assert peer.recv(4096).startswith(b"\x16")
+                cancel.set()
+                with pytest.raises(DownloadCancelled):
+                    read.result(timeout=2)
+                with suppress(ConnectionResetError):
+                    while peer.recv(4096):
+                        pass
+
+
+def test_1741_cancel_immediately_before_tls_handshake(monkeypatch):
+    cancel, started, release = threading.Event(), threading.Event(), threading.Event()
+    handshake = ssl.SSLSocket.do_handshake
+
+    def paused_handshake(sock, *args, **kwargs):
+        started.set()
+        assert release.wait(5)
+        return handshake(sock, *args, **kwargs)
+
+    monkeypatch.setattr(ssl.SSLSocket, "do_handshake", paused_handshake)
+    with serving() as server, socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        listener.settimeout(4)
+        port = listener.getsockname()[1]
+        url = f"https://127.0.0.1:{port}{server.prefix}file.bin"
+        with ThreadPoolExecutor(max_workers=1) as threads:
+            read = threads.submit(_read, url, cancel)
+            try:
+                with listener.accept()[0] as peer:
+                    peer.settimeout(3)
+                    assert started.wait(3)
+                    cancel.set()
+                    assert peer.recv(1) == b""
+                    release.set()
+                    with pytest.raises(DownloadCancelled):
+                        read.result(timeout=2)
+            finally:
+                release.set()
+
+
+def test_1741_cancel_during_tcp_connect_closes_socket(monkeypatch):
+    waiting = threading.Event()
+    sockets = []
+
+    def pending(sock, address):
+        sockets.append(sock)
+        return errno.EINPROGRESS
+
+    class StalledSelector(selectors.DefaultSelector):
+        def select(self, timeout=None):
+            waiting.set()
+            time.sleep(timeout)
+            return []
+
+    monkeypatch.setattr(socket.socket, "connect_ex", pending)
+    monkeypatch.setattr(selectors, "DefaultSelector", StalledSelector)
+    cancel = threading.Event()
+    with serving() as server, ThreadPoolExecutor(max_workers=1) as threads:
+        read = threads.submit(_read, server.url, cancel)
+        assert waiting.wait(3)
+        cancel.set()
+        with pytest.raises(DownloadCancelled):
+            read.result(timeout=2)
+        assert sockets[0].fileno() == -1
+        assert not server.requests
+
+
+@pytest.mark.parametrize("ipv6", ["unavailable", "stalled"])
+def test_1741_dual_stack_input_falls_back_to_reachable_ipv4(monkeypatch, ipv6):
+    resolve = socket.getaddrinfo
+
+    def dual_stack(host, port, *args, **kwargs):
+        return [
+            (socket.AF_INET6, socket.SOCK_STREAM, 0, "", ("::1", port, 0, 0)),
+            *resolve(host, port, *args, **kwargs),
+        ]
+
+    class DualStackSocket(socket.socket):
+        def __init__(self, family=socket.AF_INET, *args, **kwargs):
+            if family == socket.AF_INET6 and ipv6 == "unavailable":
+                raise OSError(errno.EAFNOSUPPORT, "IPv6 unavailable")
+            super().__init__(family, *args, **kwargs)
+
+        def connect_ex(self, address):
+            if self.family == socket.AF_INET6:
+                return errno.EINPROGRESS
+            return super().connect_ex(address)
+
+    class IPv4ReadySelector(selectors.DefaultSelector):
+        def register(self, fileobj, events, data=None):
+            if fileobj.family == socket.AF_INET:
+                return super().register(fileobj, events, data)
+            return None
+
+        def select(self, timeout=None):
+            if not self.get_map():
+                time.sleep(timeout)
+                return []
+            return super().select(timeout)
+
+    with serving(b"fixture") as server:
+        monkeypatch.setattr(socket, "getaddrinfo", dual_stack)
+        monkeypatch.setattr(socket, "socket", DualStackSocket)
+        monkeypatch.setattr(selectors, "DefaultSelector", IPv4ReadySelector)
+        assert _read(server.url, threading.Event()) == b"fixture"
+
+
+def test_1741_range_session_reuses_consumed_response_but_discards_unread_body():
+    with serving(b"0123456789") as server:
+        server.keep_alive = True
+        with http_session(timeout=5, cancel=threading.Event()) as read:
+            for expected, span in [(b"01", "0-1"), (b"23", "2-3")]:
+                with read(
+                    Request(server.url, headers={"Range": f"bytes={span}"})
+                ) as response:
+                    assert response.read() == expected
+            with read(Request(server.url, headers={"Range": "bytes=4-5"})) as response:
+                assert response.read(1) == b"4"
+            with read(Request(server.url, headers={"Range": "bytes=6-7"})) as response:
+                assert response.read() == b"67"
+        assert server.client_ports[:3] == [server.client_ports[0]] * 3
+        assert server.client_ports[3] != server.client_ports[0]

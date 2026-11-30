@@ -16,6 +16,7 @@ fake_bin="$work_dir/fake-bin"
 curl_log="$work_dir/curl.log"
 open_log="$work_dir/open.log"
 release_tag="v0.0.0-installer-test"
+source_asset="releases/download/$release_tag/wgsextract-cli-source.tar.gz"
 pixi_path="$(command -v pixi)"
 fake_pixi_source="$work_dir/fake-pixi-src"
 fake_pixi_archive="$work_dir/fake-pixi.tar.gz"
@@ -132,7 +133,14 @@ case "$last_arg" in
         fi
         printf 'https://github.com/WGSExtract/wgsextract-cli/releases/tag/%s' "$tag"
         ;;
-    */archive/"$tag".tar.gz)
+    */releases/download/"$tag"/wgsextract-cli-source.tar.gz.sha256)
+        if command -v sha256sum >/dev/null 2>&1; then
+            sha256sum "$archive" | awk '{print $1}' > "$output_path"
+        else
+            shasum -a 256 "$archive" | awk '{print $1}' > "$output_path"
+        fi
+        ;;
+    */releases/download/"$tag"/wgsextract-cli-source.tar.gz)
         if [ -z "$output_path" ]; then
             printf 'expected curl -o destination for archive download\n' >&2
             exit 2
@@ -176,7 +184,8 @@ WGSEXTRACT_NO_OPEN=1 \
 sh "$test_installer"
 
 grep -F "/releases/latest" "$curl_log" >/dev/null
-grep -F "/archive/$release_tag.tar.gz" "$curl_log" >/dev/null
+grep -Fx "https://github.com/WGSExtract/wgsextract-cli/$source_asset.sha256" "$curl_log" >/dev/null
+grep -Fx "https://github.com/WGSExtract/wgsextract-cli/$source_asset" "$curl_log" >/dev/null
 test -x "$install_dir/wgsextract"
 test -x "$install_dir/uninstall.sh"
 test -f "$install_dir/install-manifest.json"

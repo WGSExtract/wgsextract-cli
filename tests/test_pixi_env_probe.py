@@ -8,6 +8,7 @@ import shlex
 import subprocess
 import sys
 import threading
+import time
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -18,8 +19,10 @@ import pytest
 from tests.fake_tool_launchers import python_tool
 from tests.fakes.pixi import FakePixi
 from tests.fakes.pixi import fake_pixi as fake_pixi
+from wgsextract_cli import api
 from wgsextract_cli.core import (
     dependency_checks,
+    execution_context,
     native_support,
     pixi_tools,
     runtime,
@@ -65,6 +68,17 @@ def _in_environment(monkeypatch, name: str, prefix: Path, *, windows: bool) -> N
 
 
 # Through pixi, in another environment.
+
+
+def test_1766_cancelled_pixi_metadata_query_propagates_cancellation(fake_pixi):
+    prefix = fake_pixi.env("default")
+    cancel = api.CancelToken()
+    cancel.cancel()
+
+    with execution_context.bound(cancel=cancel), pytest.raises(api.Cancelled):
+        pixi_tools.pixi_env_prefix("default")
+
+    assert pixi_tools.pixi_env_prefix("default") == prefix
 
 
 @posix_pixi
@@ -551,6 +565,63 @@ elif sys.argv[1] == "list":
             True,
         ]
     assert starts.read_text(encoding="utf-8").splitlines() == ["started"]
+
+
+@pytest.mark.parametrize("blocked_command", ["info", "list"])
+def test_1766_cancelling_pixi_queries_is_local_to_each_caller(
+    tmp_path, monkeypatch, blocked_command
+):
+    started = tmp_path / "pixi-started"
+    pixi = python_tool(
+        tmp_path / "bin",
+        "pixi",
+        f"""\
+from pathlib import Path
+import sys, time
+
+started = Path({str(started)!r})
+if sys.argv[1] == {blocked_command!r} and not started.exists():
+    started.touch()
+    time.sleep(30)
+if sys.argv[1] == "info":
+    print('{{"environments_info": []}}')
+elif sys.argv[1] == "list":
+    print('[{{"name": "t1k"}}]')
+""",
+    )
+    monkeypatch.setenv("PIXI_EXE", str(pixi))
+    owner, waiter, active = (api.CancelToken() for _ in range(3))
+    entering = threading.Event()
+
+    def available(cancel: api.CancelToken) -> bool | None:
+        with execution_context.bound(cancel=cancel):
+            if cancel is waiter:
+                entering.set()
+            return pixi_tools.locked_for_platform("run-t1k")
+
+    with ThreadPoolExecutor(max_workers=3) as executor:
+        first = executor.submit(available, owner)
+        try:
+            deadline = time.monotonic() + 20
+            while not started.exists():
+                assert time.monotonic() < deadline, "Pixi query did not start"
+                time.sleep(0.05)
+            waiting = executor.submit(available, waiter)
+            remaining = executor.submit(available, active)
+            assert entering.wait(timeout=10)
+            with pytest.raises(TimeoutError):
+                waiting.result(timeout=0.3)
+            waiter.cancel()
+            with pytest.raises(api.Cancelled):
+                waiting.result(timeout=10)
+            owner.cancel()
+            with pytest.raises(api.Cancelled):
+                first.result(timeout=10)
+            assert remaining.result(timeout=20) is True
+        finally:
+            owner.cancel()
+            waiter.cancel()
+            active.cancel()
 
 
 # GATK on Windows: java with the native GKL sidecar on its classpath.

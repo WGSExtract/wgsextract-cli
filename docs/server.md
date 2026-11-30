@@ -195,6 +195,19 @@ If the wait slots are busy, the server returns 503
 `busy`; retry later or poll without `wait`. Stalled writes time out after
 10 seconds.
 
+On shutdown the server gives workers up to 30 seconds to stop, then allows
+five more seconds for job records and cleanup. MCP drains connections and
+tool calls within the same overall deadline. If storage is still blocked,
+it stops waiting and logs a warning. A blocked workspace-marker deletion may
+leave a stale marker that is ignored once the server exits. Keep stderr and any
+configured run log writable; the shutdown deadline does not cover CLI logging.
+A previous server keeps the job directory locked until its outstanding
+writes finish or the process exits, so late
+writes cannot replace records recovered by a new server. An HTTP/JSON server
+restart preserves saved final records and marks saved queued or running jobs
+`interrupted`. If cleanup also stalls, the discovery file can be left behind;
+the next server replaces it on startup.
+
 ### Lookups
 
 The server answers three read-only lookups itself, without a job, over HTTP

@@ -6,8 +6,9 @@ the full CLI matrix; mixed PRs run the union of their areas.
 
 When moving modules, audit workflow `paths` filters as well as the import graph
 and ownership/review path lists. The remote-resource/real-chip concordance
-workflow covers both remaining flat `core/microarray_*.py` modules and the
-`core/microarray/**` package; Markdown exclusions still apply.
+workflow covers `commands/microarray.py`, `commands/_microarray/**`, the
+remaining flat `core/microarray_*.py` modules, and `core/microarray/**`;
+Markdown exclusions still apply.
 
 Remote-resource URL probes compare the resolved inventories at the PR's base
 and head (including composed URLs and version changes), checking only added
@@ -346,11 +347,13 @@ coordinator on shared hosts.
 
 For a new worktree on an already prepared host, `just certify-setup
 --link-reference` links the library offline without preparing wheels. Existing
-libraries are not overwritten. To reuse the shared library, move a local
-`reference/` aside; an explicit `reference_library` must either be the
-worktree's `reference` or point to the pinned library. Legacy libraries
-with a retained per-checkout bootstrap still work, but must be checked from
-scratch on each certification. `just certify-setup --link-hs38 /absolute/path/to/hs38.fa.gz`
+libraries are not overwritten. Setup and certification use the worktree's
+`reference/` by default, ignoring the CLI user's personal configuration.
+To reuse the shared library, move an existing worktree `reference/` aside
+before linking or run setup from another worktree. Legacy worktree libraries
+with a retained per-checkout bootstrap still work, but are checked from
+scratch on each certification.
+`just certify-setup --link-hs38 /absolute/path/to/hs38.fa.gz`
 is an offline way to replace an individual ignored FASTA in a linked checkout:
 it checks the full SHA-256, leaves nonmatching files and sidecars alone, and
 should be run only while nothing is writing to that path.
@@ -882,6 +885,11 @@ Modules that use shared `out/fake_30x` data must declare
 `pytestmark = pytest.mark.shared_fake_data`, including when they use it
 through a fixture from `tests/server_data.py`. The planner and scheduler
 use that marker to keep all shared-data modules in one shard and on one worker.
+
+On Linux ARM64, the xdist scheduler keeps modules that launch PowerShell
+on one worker to avoid overlapping `pwsh` startups (#1831). Other modules
+still run in parallel. The lane uses PowerShell from the hosted runner image;
+PowerShell crashes still fail tests and are not retried.
 
 - **Core:** every test not explicitly listed in `INTEGRATION_MODULES` in
   `scripts/ci_test_tiers.py`. New tests automatically join this tier.

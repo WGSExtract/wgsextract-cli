@@ -82,16 +82,7 @@ from .clair3_models import (
     basecaller_chemistries as basecaller_chemistries,
 )
 from .clair3_models import (
-    bundled_models_dir as bundled_models_dir,
-)
-from .clair3_models import (
     check_model_matches as check_model_matches,
-)
-from .clair3_models import (
-    choose_model as choose_model,
-)
-from .clair3_models import (
-    model_chemistry as model_chemistry,
 )
 from .clair3_models import (
     model_evidence as model_evidence,

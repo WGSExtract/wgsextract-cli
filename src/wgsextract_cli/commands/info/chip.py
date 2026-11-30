@@ -6,7 +6,7 @@ from typing import Any
 
 from wgsextract_cli import __version__
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api.info import ChipParams
+from wgsextract_cli.api._specs.info import ChipParams
 from wgsextract_cli.core.atomic_output import atomic_write
 from wgsextract_cli.core.builds import display_build
 from wgsextract_cli.core.microarray.raw_info import analyze_raw_file
@@ -27,6 +27,7 @@ from wgsextract_cli.core.microarray.templates import (
     _resolve_templates_roots,
 )
 from wgsextract_cli.core.ref_library.assets import resolve_reference_library
+from wgsextract_cli.core.result_card import set_card_html
 from wgsextract_cli.core.results import current_result, human_output
 from wgsextract_cli.core.variant_files import verify_paths_exist
 
@@ -316,7 +317,7 @@ def _run_detailed(params: ChipParams) -> None:
             "chip_ambiguous",
             "The next candidate revision matches this file as closely as the best one.",
         )
-    result.set_card_html(render_raw_info_body_html(summary))
+    set_card_html(result, render_raw_info_body_html(summary))
 
     stem_name = f"{_raw_stem(Path(input_file))}_raw_info"
     if (folder := params.detailed_page_folder()) is not None:

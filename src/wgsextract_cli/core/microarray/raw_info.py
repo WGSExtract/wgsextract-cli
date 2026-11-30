@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.core.builds import canonical_build, display_build
+from wgsextract_cli.core.microarray.quirks import load_strand_quirks
 from wgsextract_cli.core.microarray.ref_bases import (
     PRIMARY_CHROMS,
     fetch_fasta_bases,
@@ -50,6 +51,8 @@ from wgsextract_cli.core.utils import WGSExtractError
 
 _NOCALL_CHARS = frozenset("-0?N.")
 _SNV_BASES = frozenset("ACGT")
+_INDEL_BASES = frozenset("ID")
+_COMPLEMENT = str.maketrans("ACGT", "TGCA")
 _PAR_RAW_CHROMS = frozenset({"25", "XY", "PAR", "PAR1", "PAR2"})
 _X_PAR_RANGES: dict[str, tuple[tuple[int, int], ...]] = {
     "hg19": ((60001, 2699520), (154931044, 155260560)),
@@ -366,6 +369,93 @@ def _classify_ref(allele: str, ref_base: str, acc: _SeqAccum) -> None:
             acc.ref_var += 1
 
 
+def _is_valid_genotype(raw_gt: str) -> bool:
+    """Validate that a genotype field uses only supported SNP, indel, or no-call symbols."""
+    cleaned = raw_gt.strip().upper()
+    if not cleaned:
+        return True
+    if len(cleaned) > 2:
+        return False
+    chars = set(cleaned)
+    if chars <= _SNV_BASES or chars <= _INDEL_BASES or chars <= _NOCALL_CHARS:
+        return True
+    # Allow partial no-calls such as "A-" or "-I", normalized to no-call.
+    valid_alleles = _SNV_BASES | _INDEL_BASES
+    return (
+        len(cleaned) == 2
+        and bool(chars & _NOCALL_CHARS)
+        and chars <= (valid_alleles | _NOCALL_CHARS)
+    )
+
+
+def _infer_delimiter(body: Sequence[str]) -> str:
+    """Infer TSV vs CSV from column headers or structurally valid data rows."""
+    sample = body[:50]
+    for line in sample:
+        for delim in ("\t", ","):
+            if delim not in line:
+                continue
+            parts = (
+                next(csv.reader([line], delimiter=delim))
+                if '"' in line
+                else line.split(delim)
+            )
+            if len(parts) >= 4 and parts[0].strip().lower() in _COLUMN_LABELS:
+                return delim
+    for line in sample:
+        for delim in ("\t", ","):
+            if delim not in line:
+                continue
+            parts = (
+                next(csv.reader([line], delimiter=delim))
+                if '"' in line
+                else line.split(delim)
+            )
+            if (
+                len(parts) >= 4
+                and parts[0].strip()
+                and parts[1].strip()
+                and parts[2].strip().isdigit()
+            ):
+                return delim
+    return "\t" if any("\t" in line for line in sample) else ","
+
+
+def _strand_quirk_map(
+    detection: Detection,
+) -> dict[tuple[str, str, int], tuple[frozenset[str], frozenset[str]]]:
+    """Map ``(rsid, norm_chrom, pos) -> (reported_bases, forward_bases)`` for known
+    reverse-strand markers of the detected chip revision."""
+    best = detection.best
+    if best is None or (best.match not in {"exact", "markers"} and best.score < 0.5):
+        return {}
+    rev_id = best.revision.id
+    template = best.revision.template
+    mapping: dict[tuple[str, str, int], tuple[frozenset[str], frozenset[str]]] = {}
+    for quirk in load_strand_quirks():
+        if quirk.revision == rev_id or (template and template in quirk.templates):
+            key = (quirk.marker, _normalize_chrom(quirk.chrom), int(quirk.position))
+            mapping[key] = (frozenset(quirk.reported), frozenset(quirk.forward))
+    return mapping
+
+
+def _normalize_strand_for_ref(
+    allele: str,
+    quirk_alleles: tuple[frozenset[str], frozenset[str]] | None,
+) -> str:
+    """Complement a reverse-strand vendor call to forward strand before REF comparison.
+
+    Leaves already-forward calls (e.g. WGS Extract corrected exports) untouched.
+    """
+    if quirk_alleles is None:
+        return allele
+    reported_set, forward_set = quirk_alleles
+    allele_chars = set(allele)
+    if allele_chars <= reported_set and not (allele_chars <= forward_set):
+        return allele.translate(_COMPLEMENT)
+    return allele
+
+
 def _parse_rows(
     lines: list[str], name: str
 ) -> tuple[list[str], str, int, list[tuple[str, str, str, int, str]]]:
@@ -378,7 +468,7 @@ def _parse_rows(
     body = [line for line in lines if line[:1] != "#" and line.strip()]
     if not body:
         raise WGSExtractError(f"{name} contains no markers.")
-    delimiter = "\t" if "\t" in body[0] else ","
+    delimiter = _infer_delimiter(body)
     has_quotes = any('"' in line for line in body)
     parsed_fields = (
         list(csv.reader(body, delimiter=delimiter))
@@ -416,7 +506,7 @@ def _parse_rows(
         else:
             raw_gt = fields[3].strip()
             cols = 4
-        if len(raw_gt) > 2:
+        if not _is_valid_genotype(raw_gt):
             skipped += 1
             continue
         if first_col_count == 0:
@@ -477,6 +567,7 @@ def analyze_raw_file(
     # Pass 1: ordering/duplicate counters, per-sequence call stats, allele counts,
     # and reference-base comparison via packaged table (collecting misses for FASTA fallback).
     ref_table = load_ref_bases(build)
+    strand_quirks = _strand_quirk_map(detection)
     per_seq: dict[str, _SeqAccum] = {}
     allele_counts: Counter[str] = Counter()
     pending_ref: list[tuple[str, int, str]] = []
@@ -547,11 +638,14 @@ def analyze_raw_file(
         # Only single-base nucleotide alleles (A/C/G/T) can be compared to 1-bp REF.
         if pos >= 1 and all(ch in _SNV_BASES for ch in allele):
             snv_called += 1
+            ref_allele = _normalize_strand_for_ref(
+                allele, strand_quirks.get((rsid, norm_chrom, pos))
+            )
             ref_base = ref_table.get(norm_chrom, pos) if ref_table is not None else None
             if ref_base is not None:
-                _classify_ref(allele, ref_base, acc)
+                _classify_ref(ref_allele, ref_base, acc)
             else:
-                pending_ref.append((norm_chrom, pos, allele))
+                pending_ref.append((norm_chrom, pos, ref_allele))
 
     # Optional FASTA fallback for sites absent from the packaged table (or other builds).
     ref_sources: list[str] = []

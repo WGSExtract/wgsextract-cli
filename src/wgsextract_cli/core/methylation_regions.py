@@ -12,9 +12,9 @@ from pathlib import Path
 from statistics import median
 from typing import NamedTuple
 
-from wgsextract_cli.api._runtime import checkpoint
 from wgsextract_cli.core.builds import canonical_build
 from wgsextract_cli.core.methylation_annotations import Chromosome, Region
+from wgsextract_cli.core.operation_signals import checkpoint
 from wgsextract_cli.core.table_writer import Column, Value, require_pyarrow
 from wgsextract_cli.core.utils import UsageError, run_command
 

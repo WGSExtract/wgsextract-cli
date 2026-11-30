@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 
 from wgsextract_cli.api._cli import add_arguments
-from wgsextract_cli.api.score import ScorePgsParams
+from wgsextract_cli.api._specs.score import ScorePgsParams
 from wgsextract_cli.cli._lazy import command_handler
 from wgsextract_cli.commands._certification import REPO, experimental
 from wgsextract_cli.commands._command_needs import (
@@ -20,7 +20,7 @@ CERTIFICATION = {
 }
 
 NEEDS = {
-    "score pgs": _n(MINUTES, "bcftools", optional="plink2 curl"),
+    "score pgs": _n(MINUTES, "bcftools", optional="plink2"),
 }
 
 

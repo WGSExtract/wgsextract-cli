@@ -62,7 +62,7 @@ def _complete_reference(root: Path) -> bool:
 
 def ensure_reference(directory: str) -> str:
     """Keep installed references offline; publish the FASTA only after its indexes."""
-    from wgsextract_cli.api._runtime import cancel_event, checkpoint
+    from wgsextract_cli.core.operation_signals import cancel_event, checkpoint
 
     root = Path(directory)
     checkpoint()

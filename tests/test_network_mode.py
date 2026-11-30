@@ -137,6 +137,23 @@ def test_1591_realign_checks_mode_before_remote_input_preflight(
         assert not http.requests
 
 
+def test_1741_local_alignment_command_does_not_read_an_http_input(tmp_path):
+    with serving(data=b"not a BAM") as http:
+        with pytest.raises(SystemExit) as error:
+            main(
+                [
+                    "bam",
+                    "to-bam",
+                    "-i",
+                    http.url_for("reads.bam"),
+                    "-o",
+                    str(tmp_path),
+                ]  # fmt: skip
+            )
+        assert error.value.code != 0
+        assert not http.requests
+
+
 def test_1591_server_worker_cannot_relax_operator_mode(tmp_path: Path) -> None:
     with serving(data=b"reference") as http:
         catalog = [

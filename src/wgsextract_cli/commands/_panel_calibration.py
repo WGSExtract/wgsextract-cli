@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 from typing import Any
 
-from wgsextract_cli.api.panel import PanelAuditParams
+from wgsextract_cli.api._specs.panel import PanelAuditParams
 from wgsextract_cli.core import exon_callability as ec
 from wgsextract_cli.core import panel_audit as audit
 from wgsextract_cli.core import panel_calibration as calibration
@@ -175,53 +175,16 @@ class Calibrator:
                     reason=stats.get("reason"),
                 )
             if self.expected_counts is not None:
-                covered = [gene for gene in target if gene in common]
-                baseline = calibration.matched_null(
-                    covered,
+                self._compare_expected_counts(
+                    group,
+                    target,
                     all_symbols,
                     common,
-                    counts,
-                    expected_syn=self.expected_counts,
-                    match_expected=False,
-                    weighted_scores=scores.get(key),
-                    clinvar_vetoes=self.vetoes.get(key),
-                    **kwargs,
+                    key,
+                    scores.get(key),
+                    kwargs,
+                    self.expected_counts,
                 )
-                joint = calibration.matched_null(
-                    covered,
-                    all_symbols,
-                    common,
-                    counts,
-                    expected_syn=self.expected_counts,
-                    weighted_scores=scores.get(key),
-                    clinvar_vetoes=self.vetoes.get(key),
-                    **kwargs,
-                )
-                base_low = baseline.get(
-                    "underpowered", baseline["state"] != "calibrated"
-                )
-                joint_low = joint.get("underpowered", joint["state"] != "calibrated")
-                group["calibration"]["expected_count_comparison"] = {
-                    "missing_target_expected_count": sorted(
-                        set(target) - common.keys()
-                    ),
-                    "cds_only_on_common_genes": baseline,
-                    "cds_and_expected_syn": joint,
-                    "underpowered": {
-                        "cds_only": base_low,
-                        "cds_and_expected_syn": joint_low,
-                    },
-                }
-                if joint_low:
-                    warn(
-                        "panel_expected_count_underpowered",
-                        f"Group {group['id']} has too little matched evidence for "
-                        "the joint CDS and gnomAD expected-count comparison.",
-                        group=group["id"],
-                        target_genes=len(covered),
-                        cds_only_underpowered=base_low,
-                        reason=joint.get("reason"),
-                    )
         return {
             "basis": self.basis,
             "thresholds": self.thresholds,
@@ -249,6 +212,62 @@ class Calibrator:
                 else {}
             ),
         }
+
+    def _compare_expected_counts(
+        self,
+        group: dict[str, Any],
+        target: list[str],
+        all_symbols: set[str],
+        common: Mapping[str, calibration.Opportunity],
+        key: str,
+        weighted_scores: Mapping[str, Fraction] | None,
+        kwargs: Mapping[str, Any],
+        expected_counts: Mapping[str, float],
+    ) -> None:
+        counts = self.counts[key]
+        covered = [gene for gene in target if gene in common]
+        baseline = calibration.matched_null(
+            covered,
+            all_symbols,
+            common,
+            counts,
+            expected_syn=expected_counts,
+            match_expected=False,
+            weighted_scores=weighted_scores,
+            clinvar_vetoes=self.vetoes.get(key),
+            **kwargs,
+        )
+        joint = calibration.matched_null(
+            covered,
+            all_symbols,
+            common,
+            counts,
+            expected_syn=expected_counts,
+            weighted_scores=weighted_scores,
+            clinvar_vetoes=self.vetoes.get(key),
+            **kwargs,
+        )
+        base_low = baseline.get("underpowered", baseline["state"] != "calibrated")
+        joint_low = joint.get("underpowered", joint["state"] != "calibrated")
+        group["calibration"]["expected_count_comparison"] = {
+            "missing_target_expected_count": sorted(set(target) - common.keys()),
+            "cds_only_on_common_genes": baseline,
+            "cds_and_expected_syn": joint,
+            "underpowered": {
+                "cds_only": base_low,
+                "cds_and_expected_syn": joint_low,
+            },
+        }
+        if joint_low:
+            warn(
+                "panel_expected_count_underpowered",
+                f"Group {group['id']} has too little matched evidence for "
+                "the joint CDS and gnomAD expected-count comparison.",
+                group=group["id"],
+                target_genes=len(covered),
+                cds_only_underpowered=base_low,
+                reason=joint.get("reason"),
+            )
 
     def _combined(
         self,

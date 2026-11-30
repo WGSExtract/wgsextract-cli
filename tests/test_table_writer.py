@@ -166,7 +166,8 @@ def test_chm13_microarray_exports_its_grch37_genotype_table(tmp_path, monkeypatc
     import argparse
     from types import SimpleNamespace
 
-    from wgsextract_cli.commands import _microarray_chm13, microarray
+    from wgsextract_cli.commands import microarray
+    from wgsextract_cli.commands._microarray import chm13
 
     bam = tmp_path / "s.bam"
     bam.touch()
@@ -186,7 +187,7 @@ def test_chm13_microarray_exports_its_grch37_genotype_table(tmp_path, monkeypatc
             ploidy_file=None, liftover_chain=None,
         ),
     )  # fmt: skip
-    monkeypatch.setattr(_microarray_chm13, "run_chm13", lambda *_a, **_k: kit)
+    monkeypatch.setattr(chm13, "run_chm13", lambda *_a, **_k: kit)
     microarray.run(
         argparse.Namespace(
             input=str(bam), ref=str(tmp_path), formats="23andme_v5", threads="1",

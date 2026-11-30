@@ -17,11 +17,15 @@ import re
 import uuid
 from dataclasses import dataclass
 from functools import lru_cache
+from http.client import HTTPException
 from os import fspath
 from pathlib import Path
 from typing import BinaryIO
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit, urlunsplit
 
+from wgsextract_cli.core.atomic_output import atomic_write
+from wgsextract_cli.core.download_progress import redact_urls
 from wgsextract_cli.core.network_policy import require_network
 from wgsextract_cli.core.paths import PathInput
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
@@ -100,17 +104,19 @@ class RemoteFile:
 
 def remote_file(url: str) -> RemoteFile:
     """The remote file's size and fingerprint, from an HTTP HEAD request."""
+    check_public(url)
     require_network("Remote BAM/CRAM input")
     import hashlib
-    from http.client import HTTPException
-    from urllib.error import URLError
-    from urllib.request import Request, urlopen
+    from urllib.request import Request
+
+    from wgsextract_cli.core.cancellable_http import http_response
 
     try:
-        with urlopen(Request(url, method="HEAD"), timeout=_TIMEOUT) as response:
+        with http_response(Request(url, method="HEAD"), timeout=_TIMEOUT) as response:
             headers = response.headers
     except (URLError, OSError, ValueError, HTTPException) as error:
-        raise WGSExtractError(f"Can't reach {shown(url)}: {error}") from error
+        detail = redact_urls(str(error), sources=(url,))
+        raise WGSExtractError(f"Can't reach {shown(url)}: {detail}") from error
     try:
         length = headers.get("Content-Length", "0").strip()
         if not length.isascii() or not length.isdecimal():
@@ -148,27 +154,30 @@ def fetch_index(url: str, directory: PathInput) -> str | None:
     """Download the remote alignment's index (``URL.crai``, ``.bai`` or
     ``.csi``) into ``directory``; None when the server has none (404, or
     S3's 403). Other failures raise: a rerun can still use the index."""
+    check_public(url)
     require_network("Remote BAM/CRAM index")
-    from http.client import HTTPException
-    from urllib.error import HTTPError, URLError
-    from urllib.request import urlopen
-
-    from wgsextract_cli.core.atomic_output import atomic_write
+    from wgsextract_cli.core.cancellable_http import http_response
 
     for local in index_files(url, directory):
         address = url + local.name.removeprefix("." + Path(urlsplit(url).path).name)
         try:
-            with urlopen(address, timeout=_TIMEOUT) as response:
+            with http_response(address, timeout=_TIMEOUT) as response:
                 data = response.read(_MAX_INDEX_BYTES + 1)
         except HTTPError as error:
             if error.code in (403, 404):
-                logging.debug("No index at %s: %s", address, error)
+                logging.debug("No index at %s (HTTP %s)", shown(address), error.code)
                 continue
-            raise WGSExtractError(f"Can't download {address}: {error}") from error
-        except (URLError, OSError, ValueError, HTTPException) as error:
-            raise WGSExtractError(f"Can't download {address}: {error}") from error
+            detail = redact_urls(str(error), sources=(address,))
+            raise WGSExtractError(
+                f"Can't download {shown(address)}: {detail}"
+            ) from error
+        except (OSError, ValueError, HTTPException) as error:
+            detail = redact_urls(str(error), sources=(address,))
+            raise WGSExtractError(
+                f"Can't download {shown(address)}: {detail}"
+            ) from error
         if len(data) > _MAX_INDEX_BYTES:
-            raise WGSExtractError(f"{address} is too large to be an index.")
+            raise WGSExtractError(f"{shown(address)} is too large to be an index.")
         atomic_write(local, data)
         return str(local)
     return None
@@ -186,14 +195,15 @@ def copy_range(path: str, start: int, end: int | None, output: BinaryIO) -> None
         if end is not None and copied != end - start:
             raise WGSExtractError(f"{path} ended {end - start - copied} bytes early.")
         return
+    check_public(path)
     require_network("Remote BAM/CRAM byte ranges")
-    from http.client import HTTPException
-    from urllib.error import URLError
-    from urllib.request import Request, urlopen
+    from urllib.request import Request
+
+    from wgsextract_cli.core.cancellable_http import http_response
 
     span = f"bytes={start}-{'' if end is None else end - 1}"
     try:
-        with urlopen(
+        with http_response(
             Request(path, headers={"Range": span}), timeout=_TIMEOUT
         ) as response:
             sent = _content_range(response.headers.get("Content-Range"))
@@ -210,7 +220,8 @@ def copy_range(path: str, start: int, end: int | None, output: BinaryIO) -> None
                 )
             copied = _copy(response, output, last - first + 1)
     except (URLError, OSError, ValueError, HTTPException) as error:
-        raise WGSExtractError(f"Can't read {shown(path)}: {error}") from error
+        detail = redact_urls(str(error), sources=(path,))
+        raise WGSExtractError(f"Can't read {shown(path)}: {detail}") from error
     if copied != last - first + 1:
         raise WGSExtractError(
             f"{shown(path)} sent {copied} of the {last - first + 1} bytes asked for."

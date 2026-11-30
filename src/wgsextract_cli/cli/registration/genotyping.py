@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 
 from wgsextract_cli.api._cli import add_arguments
-from wgsextract_cli.api.genotyping import (
+from wgsextract_cli.api._specs.genotyping import (
     TypingCyp2d6Params,
     TypingHlaParams,
     TypingParaphaseParams,
@@ -60,7 +60,7 @@ NEEDS = {
     "typing cyp2d6": _n(MINUTES, "cyrius", "minimap2", "samtools", optional="bcftools"),
     "typing paraphase": _n(MINUTES, "samtools", optional="paraphase minimap2 bcftools"),
     "typing smn": _n(MINUTES, "smn_caller.py", "samtools", optional="bcftools"),
-    "typing target-cnv": _n(SECONDS, "samtools", optional="bcftools curl"),
+    "typing target-cnv": _n(SECONDS, "samtools", optional="bcftools"),
     "typing hla": _n(
         MINUTES, "run-t1k", "samtools", "t1k-build.pl", optional="bcftools"
     ),

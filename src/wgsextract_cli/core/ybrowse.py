@@ -7,13 +7,15 @@ import json
 import logging
 import re
 import tempfile
-import urllib.request
 from collections.abc import Callable, Iterable, Iterator
+from http.client import HTTPException
 from pathlib import Path
 from typing import TextIO, cast
 
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.bgzf import bgzip_command
+from wgsextract_cli.core.cancellable_http import http_response
+from wgsextract_cli.core.download_progress import redact_urls
 from wgsextract_cli.core.network_policy import require_network
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
 
@@ -254,7 +256,7 @@ def _download(path: Path) -> None:
     expected_length: int | None = None
     try:
         with (
-            urllib.request.urlopen(SOURCE_URL, timeout=60) as response,
+            http_response(SOURCE_URL, timeout=60) as response,
             path.open("wb") as out,
         ):
             headers = getattr(response, "headers", None)
@@ -269,8 +271,9 @@ def _download(path: Path) -> None:
                         "yBrowse download exceeds the 256 MiB snapshot limit."
                     )
                 out.write(chunk)
-    except OSError as exc:
-        raise WGSExtractError(f"yBrowse download failed: {exc}") from exc
+    except (OSError, HTTPException) as exc:
+        detail = redact_urls(str(exc), sources=(SOURCE_URL,))
+        raise WGSExtractError(f"yBrowse download failed: {detail}") from exc
     if total == 0:
         raise WGSExtractError("yBrowse download was empty.")
     if expected_length is not None and total != expected_length:
