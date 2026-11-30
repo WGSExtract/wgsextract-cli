@@ -31,7 +31,7 @@ file(GLOB FASTP_SOURCES CONFIGURE_DEPENDS "${WGSE_FASTP_SOURCE}/src/*.cpp")
 set(WGSE_WINDOWS "${CMAKE_CURRENT_LIST_DIR}/../../../windows")
 add_executable(fastp ${FASTP_SOURCES}
     "${WGSE_WINDOWS}/compat/wgse_compat.c"
-    "${CMAKE_CURRENT_LIST_DIR}/../bwa/msvc_time.c")
+    "${WGSE_WINDOWS}/compat/msvc-arm64/msvc_time.c")
 target_compile_definitions(fastp PRIVATE
     HWY_STATIC_DEFINE WIN32_LEAN_AND_MEAN NOMINMAX __PTW32_STATIC_LIB
     _USE_MATH_DEFINES _CRT_SECURE_NO_WARNINGS _CRT_NONSTDC_NO_WARNINGS)
@@ -40,7 +40,8 @@ target_compile_options(fastp PRIVATE /UNDEBUG /clang:-O3 /clang:-fsigned-char
 target_include_directories(fastp PRIVATE
     "${CMAKE_CURRENT_BINARY_DIR}/include"
     "${WGSE_FASTP_SOURCE}" "${WGSE_FASTP_SOURCE}/inc"
-    "${CMAKE_CURRENT_LIST_DIR}/../bwa/include"
+    "${WGSE_WINDOWS}/compat/msvc-arm64/include"
+    "${WGSE_WINDOWS}/compat/msvc-arm64"
     "${WGSE_WINDOWS}/compat/include")
 target_link_libraries(fastp PRIVATE
     isal_native hwy::hwy libdeflate::libdeflate_static

@@ -64,8 +64,7 @@ def imported(tmp_path: Path) -> Path:
 def test_1722_screen_bgzip_honours_cli_override_and_config(tmp_path: Path) -> None:
     config = tmp_path / "config.toml"
     config.write_text(
-        "cpu_threads = 2\n" + state_directory_setting(tmp_path),
-        encoding="utf-8",
+        state_directory_setting(tmp_path) + "cpu_threads = 2\n", encoding="utf-8"
     )
     bed = tmp_path / "screen.bed"
     bed.write_bytes(BED)

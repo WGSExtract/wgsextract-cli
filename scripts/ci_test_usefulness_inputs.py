@@ -18,8 +18,7 @@ from datetime import datetime, timedelta
 from urllib.parse import urlencode
 
 from scripts.ci_efficiency_report import Row, stamp
-from scripts.ci_github import GitHub
-from scripts.ci_merge_group_passes import gh_api
+from scripts.ci_github import ArtifactApi, GitHub, gh_api_bytes
 from scripts.ci_test_budget import Cost, nightly_costs, require_unsharded
 from scripts.ci_test_shards import LANES
 
@@ -347,7 +346,7 @@ def collect(
     end: datetime,
     as_of: datetime,
     tests: set[str],
-    download: Callable[[str], bytes] = gh_api,
+    download: ArtifactApi = gh_api_bytes,
 ) -> Evidence:
     evidence = Evidence()
     evidence.map_sha, evidence.coverage = load_coverage(

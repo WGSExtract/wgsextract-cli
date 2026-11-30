@@ -7,6 +7,7 @@ New-Item -ItemType Directory -Force -Path $evidence | Out-Null
 & cmake -S $env:RECIPE_DIR -B $build -G "Visual Studio 18 2026" -A ARM64 -T ClangCL `
     "-DCMAKE_TOOLCHAIN_FILE=$vcpkg\scripts\buildsystems\vcpkg.cmake" `
     "-DVCPKG_TARGET_TRIPLET=arm64-windows-static" `
+    "-DWGSE_HTS_VERSION=$env:PKG_VERSION" `
     "-DWGSE_HTSLIB_SOURCE=$env:SRC_DIR" "-DCMAKE_INSTALL_PREFIX=$env:PREFIX"
 if ($LASTEXITCODE) { throw "HTS ARM64 configure failed" }
 & cmake --build $build --config Release --parallel 4 2>&1 |

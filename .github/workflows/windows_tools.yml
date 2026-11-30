@@ -81,7 +81,7 @@ jobs:
           $recipes = Get-ChildItem packaging/windows/recipes -Directory |
             Where-Object { $_.Name -notin 'wgse-bwa', 'wgse-minimap2' } |
             ForEach-Object { '--recipe'; $_.FullName }
-          pixi exec --spec rattler-build==0.77.0 rattler-build build --no-build-id @recipes `
+          pixi exec --spec rattler-build==0.77.0 rattler-build build --experimental --no-build-id @recipes `
             --output-dir out/conda --target-platform win-64
           Move-Item out/msys2-packages-used.txt out/conda/win-64/
 
@@ -122,7 +122,7 @@ jobs:
         env:
           PACKAGE: ${{ matrix.package }}
         run: |
-          pixi exec --spec rattler-build==0.77.0 rattler-build build --no-build-id `
+          pixi exec --spec rattler-build==0.77.0 rattler-build build --experimental --no-build-id `
             --recipe "packaging/windows/recipes/$env:PACKAGE" --channel conda-forge `
             --output-dir out/conda --target-platform win-64
 
