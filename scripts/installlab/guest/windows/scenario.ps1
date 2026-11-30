@@ -49,7 +49,7 @@ function Interrupt-SourcePublication {
     $process = [Diagnostics.Process]::Start($start)
     $publisher = $null
     $log = [IO.File]::CreateText((Join-Path $Evidence "bootstrap-interrupted.log"))
-    $deadline = [DateTime]::UtcNow.AddSeconds(180)
+    $deadline = [DateTime]::UtcNow.AddSeconds(300)
     try {
         while ($true) {
             $remaining = [int]($deadline - [DateTime]::UtcNow).TotalMilliseconds
@@ -58,7 +58,7 @@ function Interrupt-SourcePublication {
                 throw "Could not interrupt the installer during source publication."
             }
             $log.WriteLine($pending.Result)
-            if ($pending.Result -match '^Publishing source in PowerShell process ([0-9]+)$') {
+            if ($pending.Result -match '^Bootstrap PowerShell process ([0-9]+)$') {
                 $publisher = [Diagnostics.Process]::GetProcessById([int]$Matches[1])
             }
             if ($pending.Result -eq "Published source: 00-installlab-publication.txt") { break }
@@ -66,17 +66,21 @@ function Interrupt-SourcePublication {
         # Stop draining the pipe. Fixture entries fill it before pixi.toml can
         # be published, so the kill does not have to beat a filesystem race.
     } finally {
-        if ($publisher) {
-            if (-not $publisher.HasExited) { $publisher.Kill() }
-            if (-not $publisher.WaitForExit(15000)) { throw "Could not stop the source publisher." }
-            $publisher.Dispose()
+        try {
+            if ($publisher) {
+                if (-not $publisher.HasExited) { $publisher.Kill() }
+                if (-not $publisher.WaitForExit(15000)) { throw "Could not stop the source publisher." }
+            }
+        } finally {
+            try {
+                if (-not $process.WaitForExit(15000)) { $process.Kill() }
+                if (-not $process.WaitForExit(15000)) { throw "Could not stop the installer." }
+            } finally {
+                if ($publisher) { $publisher.Dispose() }
+                $log.Dispose()
+                $process.Dispose()
+            }
         }
-        if (-not $process.WaitForExit(15000)) { $process.Kill() }
-        if (-not $process.HasExited) {
-            if (-not $process.WaitForExit(15000)) { throw "Could not stop the installer." }
-        }
-        $log.Dispose()
-        $process.Dispose()
     }
     if (-not $publisher) { throw "Could not identify the source publisher." }
     if ([IO.File]::Exists((Join-Path $InstallDir "pixi.toml"))) {

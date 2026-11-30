@@ -261,6 +261,7 @@ exit /b 2
 
 :bootstrap_powershell
 $ErrorActionPreference = 'Stop'
+Write-Host "Bootstrap PowerShell process $PID"
 
 # Published tags before source assets were attached to releases (codeload ZIPs).
 $LegacyDigests = @{
@@ -632,7 +633,6 @@ function Complete-Publication {
         }
         if ($staged) { @{ from = $from; to = $to } }
     })
-    Write-Host "Publishing source in PowerShell process $PID"
     foreach ($move in $moves) {
         [Wgse.SourcePublication]::Move($move.from, $move.to)
         Write-Host "Published source: $([IO.Path]::GetFileName($move.to))"

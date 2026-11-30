@@ -218,7 +218,7 @@ def test_1753_windows_retry_rejects_replaced_files_after_a_kill(tmp_path: Path) 
                 for line in process.stdout:
                     output.write(line)
                     if match := re.fullmatch(
-                        r"Publishing source in PowerShell process ([0-9]+)",
+                        r"Bootstrap PowerShell process ([0-9]+)",
                         line.rstrip(),
                     ):
                         publisher = int(match[1])
