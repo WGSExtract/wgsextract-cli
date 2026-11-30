@@ -8,24 +8,7 @@ from urllib.parse import urlparse
 import tomli_w
 
 from wgsextract_cli.api._runtime import cancel_event, checkpoint
-from wgsextract_cli.api.examples import (
-    ExampleGenomeDownloadParams,
-    ExampleGenomeListParams,
-)
-from wgsextract_cli.cli.registration.examples import register as register
-from wgsextract_cli.core.config import configured_mygenomes_library
-from wgsextract_cli.core.download_progress import redact_urls
-from wgsextract_cli.core.genome_library import GENOME_CONFIG_NAME
-from wgsextract_cli.core.ref_library.downloads import download_file
-from wgsextract_cli.core.results import current_result, human_output
-from wgsextract_cli.core.utils import (
-    MissingDependencyError,
-    UsageError,
-    WGSExtractError,
-    run_command,
-)
-
-from ._examples_catalog import (
+from wgsextract_cli.api._specs._examples_catalog import (
     ASPERA_MAX_BANDWIDTH,
     ASPERA_PORT,
     ASPERA_RESUME_PARTIAL,
@@ -39,6 +22,25 @@ from ._examples_catalog import (
     _resolve_aspera_key,
     _select_examples,
     _target_root,
+)
+from wgsextract_cli.api._specs.examples import (
+    ExampleGenomeDownloadParams,
+    ExampleGenomeListParams,
+    _download_paths,
+    _filename,
+    _partial_path,
+)
+from wgsextract_cli.cli.registration.examples import register as register
+from wgsextract_cli.core.config import configured_mygenomes_library
+from wgsextract_cli.core.download_progress import redact_urls
+from wgsextract_cli.core.genome_library import GENOME_CONFIG_NAME
+from wgsextract_cli.core.ref_library.downloads import download_file
+from wgsextract_cli.core.results import current_result, human_output
+from wgsextract_cli.core.utils import (
+    MissingDependencyError,
+    UsageError,
+    WGSExtractError,
+    run_command,
 )
 
 
@@ -72,16 +74,6 @@ def _source_for(url_path: str, method: str) -> str:
     return f"{HTTPS_ROOT}/{url_path}"
 
 
-def _filename(url_path: str) -> str:
-    parsed = urlparse(url_path)
-    name = Path(parsed.path if parsed.scheme else url_path).name
-    if not name:
-        raise WGSExtractError(
-            f"URL path must end with a filename: {redact_urls(url_path)}"
-        )
-    return name
-
-
 def _planned_downloads(
     example: GenomeExample, example_dir: Path, method: str
 ) -> list[tuple[str, Path, str, str]]:
@@ -94,45 +86,6 @@ def _planned_downloads(
         )
         for file in example.files
     ]
-
-
-def _partial_path(destination: Path) -> Path:
-    return destination.with_name(destination.name + ".partial")
-
-
-def _download_paths(destination: Path) -> list[Path]:
-    """A download's file and the sidecars resuming it."""
-    partial = _partial_path(destination)
-    return [
-        destination,
-        partial,
-        Path(str(partial) + ".segments"),
-        Path(str(partial) + ".source"),
-    ]
-
-
-def written_paths(
-    params: ExampleGenomeDownloadParams, collection: Path
-) -> dict[Path, list[Path]]:
-    """Each selected example's folder in ``collection`` and the files a
-    download writes in it; empty when the selection is invalid (the download
-    fails before writing)."""
-    try:
-        selected = _select_examples(params.example_ids, params.all, params.tag)
-    except WGSExtractError:
-        return {}
-    written = {}
-    for example in selected:
-        folder = collection / example.example_id
-        written[folder] = [
-            *(
-                path
-                for file in example.files
-                for path in _download_paths(folder / _filename(file.url_path))
-            ),
-            folder / GENOME_CONFIG_NAME,
-        ]
-    return written
 
 
 def _download_file(

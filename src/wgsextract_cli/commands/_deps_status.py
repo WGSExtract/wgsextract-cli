@@ -3,7 +3,7 @@ import platform
 import sys
 from typing import Any
 
-from wgsextract_cli.api.deps import (
+from wgsextract_cli.api._specs.deps import (
     DepsCheckParams,
     DepsInstallParams,
     DepsListParams,
@@ -114,7 +114,7 @@ def run_ready(params: DepsReadyParams) -> None:
     can run here offline; fails (exit 3) when it can't."""
     import shlex
 
-    from wgsextract_cli.core.readiness import inspect_command
+    from wgsextract_cli.commands._readiness import inspect_command
 
     argv = list(params.command_line)
     if argv[:1] == ["--"]:

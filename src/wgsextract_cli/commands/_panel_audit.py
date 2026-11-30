@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from wgsextract_cli import __version__
-from wgsextract_cli.api.panel import PanelAuditParams
+from wgsextract_cli.api._specs.panel import PanelAuditParams
 from wgsextract_cli.commands import _panel_calibration
 from wgsextract_cli.commands._panel_check import inspect_panel
 from wgsextract_cli.commands.vcf.table import VcfStream, table_stem

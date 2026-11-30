@@ -210,7 +210,7 @@ def _java17_path(*, fresh: bool) -> str | None:
 
 
 def _is_java17(java_path: str) -> bool:
-    from wgsextract_cli.api._runtime import checkpoint
+    from wgsextract_cli.core.operation_signals import checkpoint
     from wgsextract_cli.core.process_registry import run_captured_pipes
 
     try:

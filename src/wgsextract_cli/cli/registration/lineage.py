@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 
 from wgsextract_cli.api._cli import add_arguments
-from wgsextract_cli.api.lineage import (
+from wgsextract_cli.api._specs.lineage import (
     MtHaplogroupParams,
     YHaplogroupParams,
     YPrivateParams,
@@ -16,7 +16,7 @@ from wgsextract_cli.commands._command_needs import (
     MINUTES,
     _n,
 )
-from wgsextract_cli.commands._messages.lineage import CLI_HELP
+from wgsextract_cli.core.command_messages.lineage import CLI_HELP
 
 _REVIEWED = "2026-11-25"
 CERTIFICATION = {

@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api.info import InfoGeneParams
+from wgsextract_cli.api._specs.info import InfoGeneParams
 from wgsextract_cli.core import acmg
 from wgsextract_cli.core.config import typed_settings
 from wgsextract_cli.core.gene_summary import (

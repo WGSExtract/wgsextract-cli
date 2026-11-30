@@ -12,10 +12,10 @@ from pathlib import Path
 import pytest
 
 from tests.home_isolation import state_directory_setting
+from wgsextract_cli.api._specs._examples_catalog import EXAMPLES
 from wgsextract_cli.cli import help as cli_help
 from wgsextract_cli.cli import hints, parser
 from wgsextract_cli.commands._advanced_options import ADVANCED_OPTIONS, COMMON_ADVANCED
-from wgsextract_cli.commands._examples_catalog import EXAMPLES
 from wgsextract_cli.commands._help_catalog import COMMAND_HELP
 from wgsextract_cli.commands._help_topics import HELP_TOPICS
 from wgsextract_cli.commands._next_steps import NEXT_STEPS

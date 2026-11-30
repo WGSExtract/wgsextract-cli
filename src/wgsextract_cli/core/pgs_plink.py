@@ -7,7 +7,7 @@ import math
 import subprocess
 from pathlib import Path
 
-from wgsextract_cli.api._runtime import checkpoint
+from wgsextract_cli.core.operation_signals import checkpoint
 from wgsextract_cli.core.utils import WGSExtractError, popen
 
 

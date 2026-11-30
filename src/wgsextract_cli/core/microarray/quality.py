@@ -4,13 +4,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from math import isfinite
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from wgsextract_cli.core.config import settings
+from wgsextract_cli.core.microarray.options import QualityOptions
 from wgsextract_cli.core.utils import WGSExtractError
-
-if TYPE_CHECKING:
-    from wgsextract_cli.api.microarray import MicroarrayParams
 
 
 @dataclass(frozen=True)
@@ -47,7 +45,7 @@ class MicroarrayQuality:
         return None
 
 
-def quality_policy(params: MicroarrayParams) -> MicroarrayQuality:
+def quality_policy(params: QualityOptions) -> MicroarrayQuality:
     values: dict[str, Any] = {}
     for key, default in (
         ("min_gq", 20),

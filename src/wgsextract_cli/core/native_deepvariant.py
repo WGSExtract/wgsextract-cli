@@ -221,7 +221,7 @@ def qualified(path: str, model_type: str) -> bool:
 
 def _probe(path: str) -> tuple[tuple[int, ...], list[str]]:
     """The build's version and its --version lines."""
-    from wgsextract_cli.api._runtime import checkpoint
+    from wgsextract_cli.core.operation_signals import checkpoint
     from wgsextract_cli.core.process_registry import run_captured_pipes
 
     try:

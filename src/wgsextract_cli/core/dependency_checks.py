@@ -125,7 +125,7 @@ def _run_probe(
     tool: str, cmd: list[str], cwd: str | None = None
 ) -> subprocess.CompletedProcess[str]:
     """Run a probe command, retrying once with a longer limit on a timeout."""
-    from wgsextract_cli.api._runtime import checkpoint
+    from wgsextract_cli.core.operation_signals import checkpoint
     from wgsextract_cli.core.process_registry import run_captured_pipes
 
     for timeout in (VERSION_PROBE_TIMEOUT, VERSION_PROBE_RETRY_TIMEOUT):

@@ -1,4 +1,5 @@
 import { escapeAttribute, escapeHTML } from "../dom.js";
+import { desktopText } from "../desktop-text.js";
 import { state } from "../state.js";
 import type { BundleManifest, SetupStep as BundleSetupStep } from "../../../../shared/types.js";
 
@@ -18,8 +19,8 @@ export function renderAboutDialog() {
     return `
       <div class="modal-backdrop" data-about-backdrop role="presentation">
         <section class="confirmation-modal about-modal" data-about-dialog role="dialog" aria-modal="true" aria-labelledby="about-title" tabindex="-1">
-          <h2 id="about-title">About ${escapeHTML(appName)}</h2>
-          <p class="about-license">MIT License</p>
+          <h2 id="about-title">${escapeHTML(desktopText("desktop.menu.about", { name: appName }))}</h2>
+          <p class="about-license">${escapeHTML(desktopText("desktop.about.license"))}</p>
           <dl class="about-version-list">
             ${versions
                 .map(
@@ -31,9 +32,9 @@ export function renderAboutDialog() {
                 )
                 .join("")}
           </dl>
-          <p class="about-github">GitHub: <a href="${escapeAttribute(githubURL)}" target="_blank" rel="noreferrer" data-about-github>${escapeHTML(githubURL)}</a></p>
+          <p class="about-github">${escapeHTML(desktopText("desktop.about.github"))} <a href="${escapeAttribute(githubURL)}" target="_blank" rel="noreferrer" data-about-github>${escapeHTML(githubURL)}</a></p>
           <div class="modal-actions">
-            <button type="button" class="action-button primary" data-about-close>OK</button>
+            <button type="button" class="action-button primary" data-about-close>${escapeHTML(desktopText("desktop.ok"))}</button>
           </div>
         </section>
       </div>
@@ -48,9 +49,9 @@ export function aboutVersionRows({
     manifest?: BundleManifest | null;
 }) {
     const rows: Array<[string, string]> = [
-        ["WGS Extract GUI version", stringValue(wgsextractGuiVersion)],
-        ["Bundle version", stringValue(manifest?.version)],
-        ["Tool version", manifestToolVersion(manifest)],
+        [desktopText("desktop.about.appVersion"), stringValue(wgsextractGuiVersion)],
+        [desktopText("desktop.about.bundleVersion"), stringValue(manifest?.version)],
+        [desktopText("desktop.about.toolVersion"), manifestToolVersion(manifest)],
     ];
     return rows.map(([label, value]) => ({
         label,
@@ -76,7 +77,7 @@ function firstToolVersionStep(steps: AboutSetupStep[]) {
 }
 
 function displayAboutValue(value: string) {
-    return value || "Not specified";
+    return value || desktopText("desktop.about.notSpecified");
 }
 
 function stringValue(value: unknown) {

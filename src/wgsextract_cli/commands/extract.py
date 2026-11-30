@@ -4,7 +4,7 @@ import subprocess
 from pathlib import Path
 
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api.extract import (
+from wgsextract_cli.api._specs.extract import (
     BamSubsetParams,
     CustomParams,
     ExtractRegionParams,

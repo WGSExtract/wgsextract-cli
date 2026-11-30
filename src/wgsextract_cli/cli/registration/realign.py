@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 
 from wgsextract_cli.api._cli import add_arguments
-from wgsextract_cli.api.align import RealignParams
+from wgsextract_cli.api._specs.align import RealignParams
 from wgsextract_cli.cli._lazy import command_handler
 from wgsextract_cli.commands._certification import REPO, validated
 from wgsextract_cli.commands._command_needs import (
@@ -11,7 +11,7 @@ from wgsextract_cli.commands._command_needs import (
     HOURS,
     _n,
 )
-from wgsextract_cli.commands._messages.realign import CLI_HELP
+from wgsextract_cli.core.command_messages.realign import CLI_HELP
 
 CERTIFICATION = {
     "realign": validated(

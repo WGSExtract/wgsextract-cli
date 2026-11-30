@@ -6,7 +6,7 @@ type ElementFocus = {
     selectionStart?: number | null;
     selectionEnd?: number | null;
 };
-export type FocusSnapshot = ElementFocus | { invocation: ActionInvocation };
+export type FocusSnapshot = ElementFocus | { invocation: ActionInvocation; match?: "control" };
 
 /**
  * Records which control has focus so a full re-render (which replaces the DOM) can put focus, an
@@ -46,7 +46,7 @@ export function restoreFocus(root: HTMLElement, snapshot: FocusSnapshot | null) 
         return;
     }
     if ("invocation" in snapshot) {
-        restoreActionFocus(root, snapshot.invocation);
+        restoreActionFocus(root, snapshot.invocation, snapshot.match);
         return;
     }
     const element = root.querySelector<HTMLElement>(snapshot.selector);

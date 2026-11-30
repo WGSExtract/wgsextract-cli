@@ -141,7 +141,7 @@ def _pixi_query(
     command: list[str], cwd: str | None = None
 ) -> subprocess.CompletedProcess[str]:
     """Run a quick pixi query, retrying once on a timeout."""
-    from wgsextract_cli.api._runtime import checkpoint
+    from wgsextract_cli.core.operation_signals import checkpoint
 
     for timeout in PIXI_QUERY_TIMEOUTS[:-1]:
         try:

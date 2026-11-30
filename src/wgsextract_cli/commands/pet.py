@@ -5,7 +5,7 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from wgsextract_cli.api.pet import PetAlignParams
+from wgsextract_cli.api._specs.pet import PetAlignParams
 from wgsextract_cli.cli.registration.pet import register as register
 from wgsextract_cli.commands._messages.pet import LOG_MESSAGES
 from wgsextract_cli.core.alignment.memory import check_mapping_memory

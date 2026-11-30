@@ -43,12 +43,18 @@ struct UpdateProgressEvent {
     percent: Option<f64>,
 }
 
+#[derive(Serialize)]
+pub(crate) struct UpdateCheckError {
+    code: &'static str,
+    detail: String,
+}
+
 #[tauri::command]
 pub(crate) async fn gfc_update_check<R: tauri::Runtime>(
     webview: Webview<R>,
     prior_update_rid: Option<ResourceId>,
     prior_bytes_rid: Option<ResourceId>,
-) -> Result<UpdateCheckResponse, String> {
+) -> Result<UpdateCheckResponse, UpdateCheckError> {
     let app = webview.app_handle().clone();
     let current_version = app.package_info().version.to_string();
     write_update_status("checking");
@@ -64,11 +70,17 @@ pub(crate) async fn gfc_update_check<R: tauri::Runtime>(
         .build()
         .map_err(|error| {
             write_update_status(&format!("not-configured:{error}"));
-            format!("This build is not configured for updates: {error}")
+            UpdateCheckError {
+                code: "not-configured",
+                detail: error.to_string(),
+            }
         })?;
     let update = updater.check().await.map_err(|error| {
         write_update_status(&format!("check-failed:{error}"));
-        format!("Could not check for updates: {error}")
+        UpdateCheckError {
+            code: "check-failed",
+            detail: error.to_string(),
+        }
     })?;
 
     close_prior_update_resources(&webview, prior_update_rid, prior_bytes_rid);
@@ -133,7 +145,7 @@ pub(crate) async fn gfc_update_download<R: tauri::Runtime>(
     let update = webview
         .resources_table()
         .get::<tauri_plugin_updater::Update>(update_rid)
-        .map_err(|error| format!("Could not find the pending update: {error}"))?;
+        .map_err(|error| error.to_string())?;
     let update = (*update).clone();
     let version = update.version.clone();
     let accepted_by = accepted_by.unwrap_or_else(|| "user".to_string());
@@ -182,7 +194,7 @@ pub(crate) async fn gfc_update_download<R: tauri::Runtime>(
         .await
         .map_err(|error| {
             write_update_status(&format!("download-failed:{error}"));
-            format!("Could not download the update: {error}")
+            error.to_string()
         })?;
 
     let downloaded_update = blocking(move || {
@@ -191,8 +203,7 @@ pub(crate) async fn gfc_update_download<R: tauri::Runtime>(
             .app_cache_dir()
             .map_err(|error| error.to_string())
             .and_then(|directory| {
-                DownloadedUpdate::write(&directory, &bytes)
-                    .map_err(|error| format!("Could not cache the downloaded update: {error}"))
+                DownloadedUpdate::write(&directory, &bytes).map_err(|error| error.to_string())
             })
             .inspect_err(|error| write_update_status(&format!("download-failed:{error}")))?;
         write_update_status("downloaded");
@@ -231,16 +242,16 @@ pub(crate) async fn gfc_update_install<R: tauri::Runtime>(
     let update = webview
         .resources_table()
         .get::<tauri_plugin_updater::Update>(update_rid)
-        .map_err(|error| format!("Could not find the pending update: {error}"))?;
+        .map_err(|error| error.to_string())?;
     let downloaded_update = webview
         .resources_table()
         .get::<DownloadedUpdate>(bytes_rid)
-        .map_err(|error| format!("Could not find the downloaded update: {error}"))?;
+        .map_err(|error| error.to_string())?;
     let install_app = app.clone();
     blocking(move || {
         let bytes = downloaded_update
             .read_verified()
-            .map_err(|error| format!("Could not read the downloaded update: {error}"))
+            .map_err(|error| error.to_string())
             .inspect_err(|error| write_update_status(&format!("install-failed:{error}")))?;
         write_update_status("installing");
         update_e2e_overlay::update(
@@ -274,9 +285,7 @@ fn install_and_stop_backend<R: tauri::Runtime>(
 ) -> Result<(), String> {
     // The pinned updater verifies the release signature against these exact
     // bytes before touching the installation. Windows exits via the hook.
-    update
-        .install(bytes)
-        .map_err(|error| format!("Could not install the update: {error}"))?;
+    update.install(bytes).map_err(|error| error.to_string())?;
     app.state::<BackendProcess>().terminate();
     write_update_status("installed:requesting-restart");
     Ok(())

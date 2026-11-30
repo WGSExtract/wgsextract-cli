@@ -293,13 +293,12 @@ For any typed command, re-export its `Params` from the API group's module
 under `src/wgsextract_cli/api/_exports/`. This keeps `api.SomeParams`
 available to both Python callers and type checkers.
 
-`api/vcf.py` remains the public import and dispatch facade. Its parameter
-declarations live in `api/vcf_specs/`: shared field helpers, calling, file
-operations and annotations. Update the responsible specification module when
-adding fields, and retain its explicit facade export. Parameter types keep
-their physical source modules for introspection; facade aliases keep pre-split
-pickle lookups working. Facade declaration order keeps the generated API
-reference stable without duplicating parameter descriptions beside their handlers.
+Public API group modules are import and dispatch facades. Parameter
+declarations live in `api/_specs/`, `api/vcf_specs/` or the existing
+`api/_ref_*` modules. Update the responsible specification module when adding
+fields, and retain its explicit facade export. Parameter types keep their
+physical source modules for introspection; facade aliases keep pre-split
+pickle lookups working.
 
 ### Generated references and parallel PRs
 
@@ -418,6 +417,12 @@ apart. Reach it through `current_result()`, `report()`, `checkpoint()` and
 future's done-callbacks in the context they were added in); ruff rejects a
 bare `threading.Thread` or `ThreadPoolExecutor` in command code.
 
+`core/` must not import `api/`, `cli/`, `commands/`, `server/`, or the CLI
+entrypoints, even lazily or for type checking. Put shared cancellation and
+progress in `core/operation_signals.py`, and keep reusable metrics and evidence
+parsing in core. Upper layers own command registration, typed dispatch, and
+request errors; pass only the data or policies a core check needs.
+
 ### Issue-report package
 
 Issue-report internals live in `core/issue_report/`: `redaction.py` sanitizes
@@ -464,12 +469,11 @@ can report the peak rather than summing all phases.
 
 ### Python import layers
 
-API modules import command implementations inside operation functions, not at
-module level. Put help text and other data needed on both sides in a shared
-module so importing parameter definitions doesn't load command runners.
-For VCF, runners and the public `api.vcf` facade both use the declarations
-under `api/vcf_specs/`. Keep these declarations independent of runners so
-implementations don't have to import the API dispatch facade.
+API facades import command implementations inside operation functions, not at
+module level. Runners, CLI registration and API facades import parameter types
+from the shared specification modules. Keep specifications independent of
+runners, including path helpers used by parameter methods. Put help text and
+other runner-consumed declarations in a shared module, not a dispatch facade.
 
 ### Python module size ratchet
 

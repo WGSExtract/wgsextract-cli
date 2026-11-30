@@ -50,10 +50,10 @@ def limited_to_folders(
     folders: Iterable[str | os.PathLike[str]],
 ) -> contextlib.AbstractContextManager[None]:
     """Follow only paths in ``folders``, as a server checks request paths."""
-    from wgsextract_cli.server.operations import PathGuard
+    from wgsextract_cli.core.folder_scope import FolderScope
 
     folders = [os.fspath(f) for f in folders]
-    return limited_to(PathGuard(folders).allows, folders)
+    return limited_to(FolderScope(folders).allows, folders)
 
 
 def may_follow(path: str | os.PathLike[str]) -> bool:

@@ -17,7 +17,7 @@ _queries: dict[tuple[Hashable, str], Future[frozenset[str]]] = {}
 
 @contextmanager
 def hold_metadata_lock(lock: LockType) -> Iterator[None]:
-    from wgsextract_cli.api._runtime import checkpoint
+    from wgsextract_cli.core.operation_signals import checkpoint
 
     while not lock.acquire(timeout=0.1):
         checkpoint()
@@ -40,7 +40,7 @@ def coalesced_package_query(
     key: tuple[Hashable, str], query: Callable[[], frozenset[str]]
 ) -> frozenset[str]:
     """Share in-flight fallback answers (including errors), not future retries."""
-    from wgsextract_cli.api._runtime import Cancelled, checkpoint
+    from wgsextract_cli.core.operation_signals import Cancelled, checkpoint
 
     while True:
         checkpoint()

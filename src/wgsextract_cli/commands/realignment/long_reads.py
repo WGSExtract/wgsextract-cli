@@ -6,7 +6,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from wgsextract_cli.core.alignment.metadata import get_bam_header
-from wgsextract_cli.core.atomic_output import atomic_output
+from wgsextract_cli.core.atomic_output import atomic_output, atomic_outputs_enabled
 from wgsextract_cli.core.chunked_alignment import (
     ChunkPlan,
     parse_size,
@@ -16,6 +16,7 @@ from wgsextract_cli.core.dependency_checks import (
     verify_dependencies,
 )
 from wgsextract_cli.core.paths import absolute_path
+from wgsextract_cli.core.ref_library.assets import read_fai_lengths
 from wgsextract_cli.core.remote_input import (
     fetch_index,
     index_files,
@@ -25,7 +26,8 @@ from wgsextract_cli.core.remote_input import (
 )
 from wgsextract_cli.core.resource_policy import stage_thread_plan
 from wgsextract_cli.core.results import current_result
-from wgsextract_cli.core.steps import Step, StepJournal
+from wgsextract_cli.core.steps import Decision, Step, StepJournal
+from wgsextract_cli.core.temp_directory import configured_temp_directory
 from wgsextract_cli.core.utils import (
     run_pipeline,
 )
@@ -44,11 +46,13 @@ from .preparation import (
     _long_read_reference,
 )
 from .resources import (
+    _long_read_disk,
     _long_read_disk_requirements,
     _minimap2_needs,
     _Needs,
     _require,
 )
+from .stage_plan import Space, StagePlan, existing, new_alignment
 
 
 def _tree_bytes(path: Path) -> int:
@@ -102,6 +106,156 @@ def _long_read_chunks(
         job.chunk_size,
     )
     return plan, source
+
+
+def _plan_long_reads(
+    job: RealignJob,
+    decision: Decision,
+    index: Decision,
+    extract: Decision | None,
+    *,
+    selected_aligner: str,
+    target: str | None,
+    outdir: str,
+    threads: str,
+    memory: str,
+    fastq: str,
+) -> None:
+    out_path = str(decision.step.outputs[0])
+    scratch = configured_temp_directory() or outdir
+    plan = StagePlan(selected_aligner)
+    source = existing(job.input)
+    remote = is_url(job.input)
+    if remote:
+        plan.notes.append(
+            "Remote input size, chunking and reuse are not checked offline."
+        )
+    reference = target if remote else _long_read_reference(job, target)
+    refs = [
+        existing(path)
+        for path in dict.fromkeys((reference, job.input_ref))
+        if path and Path(path).is_file()
+    ]
+    chunking = (
+        None
+        if remote
+        else _long_read_chunks(
+            job,
+            selected_aligner,
+            parse_size(job.chunk_size),
+            outdir,
+        )
+    )
+    chunks = chunking[0] if chunking else None
+    sequences = (
+        list(read_fai_lengths(reference).items()) if chunks and reference else []
+    )
+    disk = (
+        None
+        if remote
+        else _long_read_disk(
+            job.input,
+            output_format=job.format,
+            threads=threads,
+            memory=memory,
+            plan=chunks,
+            sequences=sequences,
+        )
+    )
+    output = disk.output if disk else None
+    atomic = chunks is not None or atomic_outputs_enabled()
+    previous = existing(out_path, "retained", replacement=atomic)
+    if extract and extract.run:
+        reads = Space(outdir, "retained", disk.fastq if disk else None)
+        plan.add(
+            "extract",
+            "run",
+            [
+                source,
+                *refs,
+                previous,
+                existing(fastq, "retained", replacement=True),
+                reads,
+            ],
+        )
+    elif extract:
+        reads = existing(fastq)
+        plan.add(
+            "extract", "reuse", [existing(fastq, "retained")], reason=extract.reason
+        )
+    else:
+        reads = source
+
+    if chunks:
+        workdir = Path(out_path + ".chunks")
+        # The existing guard credits the occupied workspace. The backend
+        # still validates its own state and may have to rebuild it.
+        done = (
+            _tree_bytes(workdir)
+            if decision.partial and (workdir / "state.json").is_file()
+            else 0
+        )
+        if done:
+            plan.notes.append(
+                "Interrupted chunk workspace credited provisionally; the backend validates it on restart."
+            )
+        if not sequences:
+            plan.notes.append(
+                "Chunk group space needs the target FASTA's .fai; not estimated without it."
+            )
+        aligning, assembling = (
+            disk.chunk_phases if disk and sequences else ((None, None), (None, None))
+        )
+        checkpoint = Space(str(workdir), "retained", done, False, credit=done)
+        plan.add(
+            "align_chunks",
+            "run",
+            [
+                reads,
+                *refs,
+                previous,
+                checkpoint,
+                Space(str(workdir), "temporary", aligning[0]),
+                Space(scratch, "temporary", aligning[1]),
+            ],
+            fused=("extract", "map", "sort"),
+            reason=f"{len(chunks.chunks)} chunks; no standalone extract boundary",
+        )
+        plan.add(
+            "assemble",
+            "run",
+            [
+                *refs,
+                previous,
+                checkpoint,
+                Space(
+                    str(workdir),
+                    "temporary",
+                    None
+                    if assembling[0] is None or output is None
+                    else assembling[0] - output,
+                ),
+                Space(scratch, "temporary", assembling[1]),
+                *new_alignment(out_path, output, atomic=atomic),
+            ],
+            reason="groups retire as the final alignment grows",
+        )
+    else:
+        plan.add(
+            "align",
+            "run",
+            [
+                reads,
+                *refs,
+                previous,
+                Space(scratch, "temporary", disk.spill if disk else None),
+                *new_alignment(out_path, output, atomic=atomic),
+            ],
+            fused=("extract", "map", "sort") if not extract else ("map", "sort"),
+            reason="no standalone extract boundary" if not extract else None,
+        )
+    plan.index(index, out_path, output, new=True, alignment_atomic=atomic)
+    plan.emit()
 
 
 def _realign_long_reads(
@@ -164,7 +318,18 @@ def _realign_long_reads(
         align_step, after=[extract_decision] if extract_decision else []
     )
     if journal.dry_run:
-        journal.decide(_index_step(out_path))
+        _plan_long_reads(
+            job,
+            decision,
+            journal.decide(_index_step(out_path)),
+            extract_decision,
+            selected_aligner=selected_aligner,
+            target=target,
+            outdir=outdir,
+            threads=threads,
+            memory=memory,
+            fastq=fastq,
+        )
         return
     if selected_aligner == "bonefish":
         verify_bonefish()

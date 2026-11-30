@@ -21,7 +21,12 @@ from wgsextract_cli.core.microarray.indel_probes import (
     match_indel_reference,
     read_indel_manifest,
 )
-from wgsextract_cli.core.microarray.quality import quality_policy
+from wgsextract_cli.core.microarray.options import (
+    CallOptions,
+    IndelOptions,
+    ManifestOptions,
+)
+from wgsextract_cli.core.microarray.quality import MicroarrayQuality, quality_policy
 from wgsextract_cli.core.microarray.templates import (
     _haploid_letter,
     _resolve_templates_for_format,
@@ -42,7 +47,6 @@ from wgsextract_cli.core.variant_sample import indexed_vcf_copy
 if TYPE_CHECKING:
     from pyliftover import LiftOver
 
-    from wgsextract_cli.api.microarray import MicroarrayParams
 
 IndelCalls = dict[str, dict[tuple[str, str, str], str]]
 
@@ -54,7 +58,7 @@ def prepare_indel_vcf(source: str, outdir: str) -> str:
     return indexed_vcf_copy(source, tempfile.mkdtemp(prefix="IndelInput_", dir=outdir))
 
 
-def indel_manifest_bindings(params: MicroarrayParams) -> dict[str, str]:
+def indel_manifest_bindings(params: ManifestOptions) -> dict[str, str]:
     bindings = {}
     selected = {
         resolve_format_key(value)
@@ -216,16 +220,17 @@ def _normalize_sites(
 def _calls_from_vcf(
     vcf: str,
     sites: dict[str, IndelSite],
-    params: MicroarrayParams,
+    params: CallOptions,
     workdir: str,
     marker_ids: dict[str, str] | None = None,
     *,
+    quality: MicroarrayQuality | None = None,
     reference_qual: bool = False,
 ) -> dict[str, str]:
     samples = _query_lines(["bcftools", "query", "-l", vcf], workdir)
     if len(samples) != 1:
         raise WGSExtractError("Indel calling requires a single-sample VCF.")
-    policy = quality_policy(params)
+    policy = quality if quality is not None else quality_policy(params)
     identity = identity_policy(params)
     by_position: dict[tuple[str, int], list[str]] = defaultdict(list)
     for key, site in sites.items():
@@ -280,7 +285,7 @@ def call_manifest_indels(
     bindings: dict[str, str],
     template_roots: list[str],
     *,
-    params: MicroarrayParams,
+    params: IndelOptions,
     lib: ReferenceLibrary,
     outdir: str,
     ploidy_args: list[str],

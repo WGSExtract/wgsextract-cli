@@ -289,11 +289,15 @@ class CommandResult:
     # --- recording -------------------------------------------------------
 
     def add_input(
-        self, path: str | os.PathLike[str] | None, role: str = "input"
+        self,
+        path: str | os.PathLike[str] | None,
+        role: str = "input",
+        *,
+        probe_remote: bool = True,
     ) -> None:
         if not path:
             return
-        record = FileRecord.describe(path, role)
+        record = FileRecord.describe(path, role, probe_remote=probe_remote)
         with self._lock:
             if not any(r.path == record.path and r.role == role for r in self.inputs):
                 self.inputs.append(record)
