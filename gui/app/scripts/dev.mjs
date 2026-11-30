@@ -1,6 +1,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { watchStyles } from "./web-styles.mjs";
 
 export function supervise(children) {
   let stopping = false;
@@ -47,6 +48,7 @@ export function supervise(children) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  const styles = watchStyles();
   const compiler = spawn(process.execPath, [
     "node_modules/typescript/bin/tsc", "-p", "tsconfig.json",
     "--watch", "--preserveWatchOutput",
@@ -55,5 +57,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     "--watch", ...(process.platform === "linux" ? [] : ["--watch-path=dist/web/src/server"]),
     "dist/web/src/server/main.js", ...process.argv.slice(2),
   ], { cwd: appRoot, stdio: "inherit", env: { ...process.env, WEBUI_DEV_RELOAD: "1" } });
-  process.exitCode = await supervise([compiler, server]).done;
+  try {
+    process.exitCode = await supervise([compiler, server]).done;
+  } finally {
+    styles.close();
+  }
 }

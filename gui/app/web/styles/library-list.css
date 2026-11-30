@@ -1,0 +1,69 @@
+/* A table's keyword filter, above the table it narrows. */
+.library-list-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5em 1em;
+}
+
+.library-list-header .control-label {
+  margin-bottom: 0;
+}
+
+.library-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25em 1.5em;
+  margin: 0;
+}
+
+.library-facts div {
+  display: flex;
+  gap: 0.4em;
+}
+
+.library-facts dt {
+  font-weight: 650;
+}
+
+.library-facts dt::after {
+  content: ":";
+}
+
+.library-facts dd {
+  margin: 0;
+}
+
+.library-hide-rows {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+}
+
+.library-filter {
+  width: min(100%, 24em);
+}
+
+/* A sortable column heading: the whole heading is the button, with an arrow while it sorts the table. */
+.column-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3em;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: inherit;
+  cursor: pointer;
+}
+
+.column-sort:hover,
+.column-sort.active {
+  color: var(--accent);
+}
+
+.column-sort-arrow {
+  min-width: 0.8em;
+  font-size: 0.75em;
+}

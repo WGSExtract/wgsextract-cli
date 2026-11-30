@@ -9,7 +9,17 @@ async function clientView() {
   globalThis.window = { innerHeight: 900 };
   const { createInitialState, state } = await import("../dist/web/src/client/state.js");
   Object.assign(state, createInitialState(), { labels: { chooseButtonTitle: "Choose..." } });
-  return { state, ...(await import("../dist/web/src/client/view.js")), ...(await import("../dist/web/src/client/terminal.js")) };
+  return {
+    state,
+    ...(await import("../dist/web/src/client/view/actions.js")),
+    ...(await import("../dist/web/src/client/view/checkbox-group.js")),
+    ...(await import("../dist/web/src/client/view/controls.js")),
+    ...(await import("../dist/web/src/client/view/library-list.js")),
+    ...(await import("../dist/web/src/client/view/page.js")),
+    ...(await import("../dist/web/src/client/view/settings.js")),
+    ...(await import("../dist/web/src/client/view/shell.js")),
+    ...(await import("../dist/web/src/client/terminal.js")),
+  };
 }
 
 test("every WGSExtract page and titled section has a platform-mode icon", () => {

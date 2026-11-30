@@ -1,10 +1,11 @@
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { constants } from "node:fs";
 import { open, realpath, stat } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { HttpError, isErrnoCode } from "./errors.js";
+import { tokenMatches } from "./token-comparison.js";
 import type { ViewerRsidIndex } from "./viewer-rsids.js";
 
 const maximumReadBytes = 32 * 1024 * 1024;
@@ -160,7 +161,7 @@ export class ViewerFiles {
         const grant = match?.[1] ? this.sessions.get(match[1]) : undefined;
         const file = match?.[2] ? grant?.files.get(match[2]) : undefined;
         const supplied = request.headers[viewerTokenHeader];
-        if (!grant || !file || typeof supplied !== "string" || !sameToken(supplied, grant.token) || grant.rootKey !== rootKey) {
+        if (!grant || !file || !tokenMatches(supplied, grant.token) || grant.rootKey !== rootKey) {
             throw new HttpError(401, "Missing or expired viewer file grant.");
         }
         if (request.method !== "GET" && request.method !== "HEAD") {
@@ -216,12 +217,6 @@ export class ViewerFiles {
             }
         }
     }
-}
-
-function sameToken(actual: string, expected: string) {
-    const a = Buffer.from(actual);
-    const b = Buffer.from(expected);
-    return a.length === b.length && timingSafeEqual(a, b);
 }
 
 /** The whole-file fallback limit bounds response bodies, so a bodyless HEAD can report any size. */

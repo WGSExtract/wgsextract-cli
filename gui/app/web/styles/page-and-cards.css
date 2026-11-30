@@ -1,0 +1,81 @@
+.page-panel {
+  min-height: 0;
+  overflow: auto;
+  background: var(--panel);
+  /* Lets a long table size itself to the visible page (cqh), so it scrolls inside the page instead of stretching it. */
+  container-type: size;
+}
+
+.page-panel article {
+  padding: 24px;
+}
+
+.page-header {
+  margin-bottom: var(--space-4);
+}
+
+.page-header h2 {
+  margin: 0 0 8px;
+  font-size: 2rem;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+}
+
+.page-header p,
+.section-header p,
+.muted,
+.field-note {
+  color: var(--muted);
+}
+
+.page-header p {
+  margin: 0;
+  line-height: 1.45;
+}
+
+.page-header p,
+.section-header p,
+.field-note,
+.inline-error,
+.empty,
+.precheck-banner,
+.setup-status-header p,
+.result-summary .result-error,
+.confirmation-modal p {
+  max-width: var(--prose-max);
+}
+
+.field-note {
+  display: block;
+  margin-top: 4px;
+  font-size: 0.82rem;
+}
+
+.sections {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.card {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  padding: var(--space-3) var(--space-4) var(--space-4);
+}
+
+/* A subsection continues the card above it: no gap, joined borders, a smaller heading. */
+.card.subsection {
+  margin-top: calc(-1 * var(--space-4) - 1px);
+  border-top-style: dashed;
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+
+.card.subsection .section-header h3 {
+  font-size: 0.95rem;
+}
+
+/* Cards a page renders above its manifest sections (Setup, Standard Options) keep the sections' spacing. */
+.page-panel article > .card {
+  margin-bottom: var(--space-4);
+}

@@ -187,7 +187,8 @@ test("renders setup status for settings bundles with and without setup steps", a
   globalThis.window = { innerHeight: 900 };
 
   const { createInitialState, state } = await import("../dist/web/src/client/state.js");
-  const { renderSetupGlobalStatusBar, renderSetupPromptDialog, renderSetupStatusSection, setupNeedsAttention } = await import("../dist/web/src/client/view.js");
+  const { renderSetupStatusSection } = await import("../dist/web/src/client/view/settings.js");
+  const { renderSetupGlobalStatusBar, renderSetupPromptDialog, setupNeedsAttention } = await import("../dist/web/src/client/view/setup.js");
   Object.assign(state, createInitialState(), {
     manifest: {
       displayName: "WGSExtract",
@@ -431,7 +432,7 @@ test("disabled action tooltips use localized missing input labels and keep actio
   globalThis.window = { innerHeight: 900 };
 
   const { createInitialState, state } = await import("../dist/web/src/client/state.js");
-  const { renderActions } = await import("../dist/web/src/client/view.js");
+  const { renderActions } = await import("../dist/web/src/client/view/actions.js");
   Object.assign(state, createInitialState(), {
     manifest: {
       pages: [
@@ -496,7 +497,7 @@ test("icon-only action buttons omit empty title spans so icons stay centered", a
   globalThis.window = { innerHeight: 900 };
 
   const { createInitialState, state } = await import("../dist/web/src/client/state.js");
-  const { renderActions } = await import("../dist/web/src/client/view.js");
+  const { renderActions } = await import("../dist/web/src/client/view/actions.js");
   Object.assign(state, createInitialState(), {
     manifest: { pages: [] },
     labels: {
@@ -538,7 +539,7 @@ test("icon-only action buttons omit empty title spans so icons stay centered", a
 test("a library list hides rows only Advanced uses in Basic, and tagged rows while its hide box is checked", async () => {
   globalThis.localStorage = { getItem() { return null; }, setItem() {} };
   globalThis.window = { innerHeight: 900 };
-  const { hiddenRowTags, modeRows } = await import("../dist/web/src/client/view.js");
+  const { hiddenRowTags, modeRows } = await import("../dist/web/src/client/view/library-list.js");
   const control = {
     id: "tools",
     kind: "libraryList",
@@ -625,7 +626,7 @@ test("renders genome build values as colorful library table pills", async () => 
   globalThis.window = { innerHeight: 900 };
 
   const { createInitialState, state } = await import("../dist/web/src/client/state.js");
-  const { renderRowCell } = await import("../dist/web/src/client/view.js");
+  const { renderRowCell } = await import("../dist/web/src/client/view/library-list.js");
   Object.assign(state, createInitialState(), { labels: {} });
 
   assert.match(
@@ -691,7 +692,8 @@ test("path text fields stay left-to-right in RTL locales", async () => {
   globalThis.window = { innerHeight: 900 };
 
   const { createInitialState, state } = await import("../dist/web/src/client/state.js");
-  const { renderConfigEditor, renderTextControl } = await import("../dist/web/src/client/view.js");
+  const { renderConfigEditor } = await import("../dist/web/src/client/view/config-editor.js");
+  const { renderTextControl } = await import("../dist/web/src/client/view/controls.js");
   Object.assign(state, createInitialState(), {
     labels: {
       layoutDirection: "rtl",
@@ -730,7 +732,7 @@ test("config editor names its settings file once, with the control's label", asy
   globalThis.window = { innerHeight: 900 };
 
   const { createInitialState, state } = await import("../dist/web/src/client/state.js");
-  const { renderConfigEditor } = await import("../dist/web/src/client/view.js");
+  const { renderConfigEditor } = await import("../dist/web/src/client/view/config-editor.js");
   Object.assign(state, createInitialState(), {
     labels: { loadButtonTitle: "Load", saveButtonTitle: "Save", settingsFileLabel: "Settings File" },
   });
@@ -755,7 +757,7 @@ test("a lone checkbox named like its group shows its name once", async () => {
   globalThis.window = { innerHeight: 900 };
 
   const { createInitialState, state } = await import("../dist/web/src/client/state.js");
-  const { renderCheckboxGroup } = await import("../dist/web/src/client/view.js");
+  const { renderCheckboxGroup } = await import("../dist/web/src/client/view/checkbox-group.js");
   Object.assign(state, createInitialState());
   const visibleText = (html) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
 
@@ -786,7 +788,7 @@ test("a checkbox option disabled by its section's status keeps its choice while 
   globalThis.window = { innerHeight: 900 };
 
   const { createInitialState, state } = await import("../dist/web/src/client/state.js");
-  const { renderSection } = await import("../dist/web/src/client/view.js");
+  const { renderSection } = await import("../dist/web/src/client/view/page.js");
   const option = (id) => ({
     id, title: id, disabledWhen: [{ placeholder: "library.aadrInstalled", notEquals: "true" }], disabledTooltip: "Install it first.",
   });
@@ -835,7 +837,8 @@ test("a control's help shows only in its info tooltip, not also as a native titl
   globalThis.window = { innerHeight: 900 };
 
   const { createInitialState, state } = await import("../dist/web/src/client/state.js");
-  const { renderBundleHeader, renderControl } = await import("../dist/web/src/client/view.js");
+  const { renderControl } = await import("../dist/web/src/client/view/controls.js");
+  const { renderBundleHeader } = await import("../dist/web/src/client/view/shell.js");
   Object.assign(state, createInitialState(), {
     labels: { chooseButtonTitle: "Choose..." },
     manifest: { id: "demo", displayName: "Demo", summary: "Demo bundle summary.", pages: [] },
@@ -860,7 +863,8 @@ test("path fields show workspace paths as {{bundleWorkspace}}", async () => {
 
   const workspace = "/home/me/wgsextract-gui/BundleWorkspaces/wgs-extract";
   const { createInitialState, state } = await import("../dist/web/src/client/state.js");
-  const { renderConfigEditor, renderTextControl } = await import("../dist/web/src/client/view.js");
+  const { renderConfigEditor } = await import("../dist/web/src/client/view/config-editor.js");
+  const { renderTextControl } = await import("../dist/web/src/client/view/controls.js");
   Object.assign(state, createInitialState(), {
     bundleRootPath: workspace,
     labels: { chooseButtonTitle: "Choose...", loadButtonTitle: "Load", saveButtonTitle: "Save" },
@@ -892,7 +896,7 @@ test("renders the Basic / Advanced switch as a radio group with only the current
   globalThis.localStorage = { getItem() { return null; }, setItem() {} };
   globalThis.window = { innerHeight: 900 };
   const { createInitialState, state } = await import("../dist/web/src/client/state.js");
-  const { renderUIModeSwitch } = await import("../dist/web/src/client/view.js");
+  const { renderUIModeSwitch } = await import("../dist/web/src/client/view/shell.js");
   Object.assign(state, createInitialState(), { labels: { uiModeBasicLabel: "Basic", uiModeAdvancedLabel: "Advanced" } });
 
   assert.equal(state.uiMode, "basic");
@@ -912,7 +916,8 @@ test("renders a rows-layout checkbox group under category headings, with advance
   globalThis.localStorage = { getItem() { return null; }, setItem() {} };
   globalThis.window = { innerHeight: 900 };
   const { createInitialState, state } = await import("../dist/web/src/client/state.js");
-  const { renderCheckboxGroup, renderDropdownControl } = await import("../dist/web/src/client/view.js");
+  const { renderCheckboxGroup } = await import("../dist/web/src/client/view/checkbox-group.js");
+  const { renderDropdownControl } = await import("../dist/web/src/client/view/controls.js");
   Object.assign(state, createInitialState(), { labels: {} });
   const control = {
     id: "formats",
@@ -945,7 +950,7 @@ test("rows-layout category and group headings show the tooltips their options gi
   globalThis.localStorage = { getItem() { return null; }, setItem() {} };
   globalThis.window = { innerHeight: 900 };
   const { createInitialState, state } = await import("../dist/web/src/client/state.js");
-  const { renderCheckboxGroup } = await import("../dist/web/src/client/view.js");
+  const { renderCheckboxGroup } = await import("../dist/web/src/client/view/checkbox-group.js");
   Object.assign(state, createInitialState(), { labels: {} });
   const options = [
     { id: "23andme_v3", title: "v3", group: "23andMe", category: "Consumer Tests", categoryTooltip: "Generate RAW files." },
@@ -968,7 +973,7 @@ test("unmarked sections collapse only in Advanced, \"open\" ones starting open; 
   globalThis.localStorage = { getItem() { return null; }, setItem() {} };
   globalThis.window = { innerHeight: 900 };
   const { createInitialState, state } = await import("../dist/web/src/client/state.js");
-  const { isSectionCollapsible, isSectionExpanded } = await import("../dist/web/src/client/view.js");
+  const { isSectionCollapsible, isSectionExpanded } = await import("../dist/web/src/client/view/page.js");
   Object.assign(state, createInitialState());
   const page = { id: "p", title: "P" };
   const plain = { id: "plain", title: "Plain" };
@@ -995,7 +1000,7 @@ test("workspace split's collapsed settings sections reopen with the shared secti
   globalThis.localStorage = { getItem() { return null; }, setItem() {} };
   globalThis.window = { innerHeight: 900 };
   const { createInitialState, state } = await import("../dist/web/src/client/state.js");
-  const { renderSection } = await import("../dist/web/src/client/view.js");
+  const { renderSection } = await import("../dist/web/src/client/view/page.js");
   const section = {
     id: "dependency-checks", title: "Dependency Checks", collapsed: true,
     controls: [{ id: "probe", kind: "text", label: "Probe setting" }],

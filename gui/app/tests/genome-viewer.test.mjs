@@ -71,7 +71,7 @@ test("#1090: the shipped genome bundle has a localized built-in viewer entry poi
   globalThis.localStorage = { getItem() { return null; }, setItem() {} };
   globalThis.window = { innerHeight: 900 };
   const { state, createInitialState } = await import("../dist/web/src/client/state.js");
-  const { renderNavigation } = await import("../dist/web/src/client/view.js");
+  const { renderNavigation } = await import("../dist/web/src/client/view/shell.js");
   Object.assign(state, createInitialState(), {
     manifest: { id: "wgs-extract", pages: [] },
     labels: { viewerTitle: "Visualiseur de génome" },
@@ -85,7 +85,7 @@ test("#1090: the shipped genome bundle has a localized built-in viewer entry poi
 
 test("#1090: BAM/CRAM inputs omit inline View reads across pages while non-VCF pages keep it for indexed VCFs", async () => {
   const { state, createInitialState } = await import("../dist/web/src/client/state.js");
-  const { renderTextControl } = await import("../dist/web/src/client/view.js");
+  const { renderTextControl } = await import("../dist/web/src/client/view/controls.js");
   Object.assign(state, createInitialState(), {
     manifest: { id: "wgs-extract", pages: [] },
     labels: { viewerStrings: { viewReads: "Voir les lectures" } },

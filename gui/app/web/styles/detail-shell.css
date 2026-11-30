@@ -1,0 +1,42 @@
+.detail-shell {
+  position: relative;
+  min-width: 0;
+  height: 100vh;
+  display: grid;
+  grid-template-rows: minmax(260px, 1fr) 8px var(--terminal-height, 20vh);
+  overflow: hidden;
+  background: var(--panel);
+}
+
+.app-shell.bundle-action-visible .detail-shell,
+.app-shell.setup-needed .detail-shell {
+  grid-template-rows: auto minmax(260px, 1fr) 8px var(--terminal-height, 20vh);
+}
+
+.app-shell.bundle-action-visible.setup-needed .detail-shell {
+  grid-template-rows: auto auto minmax(260px, 1fr) 8px var(--terminal-height, 20vh);
+}
+
+/* Collapsed, the Jobs pane keeps only its row of tabs. */
+.app-shell.terminal-hidden .detail-shell {
+  grid-template-rows: 1fr auto;
+}
+
+.app-shell.bundle-action-visible.terminal-hidden .detail-shell,
+.app-shell.setup-needed.terminal-hidden .detail-shell {
+  grid-template-rows: auto 1fr auto;
+}
+
+.app-shell.bundle-action-visible.setup-needed.terminal-hidden .detail-shell {
+  grid-template-rows: auto auto 1fr auto;
+}
+
+.bundle-action-bar {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--separator);
+  background: var(--panel-raised);
+}
