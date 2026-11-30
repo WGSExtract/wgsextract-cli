@@ -830,6 +830,11 @@
 "sections.cli.chip.title" = "Analyser un fichier de données brutes de puce"  # i18n-source-hash:147de3e8
 "controls.cli.chip_file.label" = "Fichier de données brutes"  # i18n-source-hash:dd10c57f
 "controls.cli.chip_file.tooltip" = "Un fichier de données brutes de puce grand public (23andMe, AncestryDNA, MyHeritage, FTDNA, ...)."  # i18n-source-hash:4d9e3798
+"sections.cli.chip-compare.title" = "Comparer deux fichiers de données brutes"  # i18n-source-hash:3ceaacf5
+"controls.cli.chip_compare_file1.label" = "Premier fichier de données brutes"  # i18n-source-hash:a2db8ce9
+"controls.cli.chip_compare_file1.tooltip" = "Premier fichier de données brutes de puce (texte, .gz ou .zip) à comparer."  # i18n-source-hash:568f68fc
+"controls.cli.chip_compare_file2.label" = "Deuxième fichier de données brutes"  # i18n-source-hash:721f422e
+"controls.cli.chip_compare_file2.tooltip" = "Deuxième fichier de données brutes de puce (texte, .gz ou .zip) à comparer au premier."  # i18n-source-hash:c9188c9c
 "sections.cli.annotation-downloads.title" = "Téléchargements d’annotations"  # i18n-source-hash:790aa6cf
 "controls.cli.annotation_build.label" = "Version à télécharger"  # i18n-source-hash:0a9112eb
 "controls.cli.annotation_build.tooltip" = "Version du génome pour CADD, GERP et PhyloP. Vide : GRCh38."  # i18n-source-hash:dff31cd1
@@ -981,6 +986,8 @@
 "actions.cli.info-chip-detailed.tooltip" = "Analyser en détail un fichier de données brutes de puce : contrôles d’intégrité, sondes par chromosome, appels manquants, zygosité, taux de référence/semi-variant/variant, ploïdie et répartition des allèles. Affiche une carte de résultat et enregistre un rapport HTML."  # i18n-source-hash:b2a44bb6
 "actions.cli.info-chip-list.title" = "Lister les puces connues"  # i18n-source-hash:3baba3ab
 "actions.cli.info-chip-list.tooltip" = "Lister les révisions de puces cataloguées et leurs formats."  # i18n-source-hash:4e463cd9
+"actions.cli.microarray-compare.title" = "Comparer les fichiers bruts"  # i18n-source-hash:14537344
+"actions.cli.microarray-compare.tooltip" = "Comparer deux fichiers de données brutes entre fournisseurs en réconciliant la région PAR XY (diploïde) et le X hors PAR, afficher une carte de résultat, enregistrer un rapport HTML et exporter les divergences en TSV."  # i18n-source-hash:9b8f7c5c
 "actions.cli.ref-clinvar.title" = "Télécharger ClinVar"  # i18n-source-hash:1451f064
 "actions.cli.ref-clinvar.tooltip" = "Télécharger les données ClinVar dans les données de référence."  # i18n-source-hash:c5509940
 "actions.cli.ref-dbsnp.title" = "Télécharger les rsID courants dbSNP (~1,5 Go/assemblage)"  # i18n-source-hash:ebdb1419

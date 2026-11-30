@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -12,7 +13,7 @@ from wgsextract_cli.core.microarray.quirks import MODES
 from wgsextract_cli.core.utils import UsageError
 
 from .._network import DownloadParams
-from .._params import param
+from .._params import Params, param
 from .._shared import (
     depth_param,
     input_param,
@@ -172,3 +173,47 @@ class MicroarrayParams(DownloadParams):
     def __post_init__(self) -> None:
         super().__post_init__()
         _check_formats(self.formats)
+
+
+@dataclass(frozen=True, kw_only=True)
+class MicroarrayCompareParams(Params):
+    """Compare two consumer microarray RAW files (23andMe, AncestryDNA,
+    MyHeritage, FTDNA, LivingDNA, ...), reconciling XY PAR (always diploid)
+    vs non-PAR X (haploid in males), writing a mismatches TSV and optional
+    standalone HTML report alongside the Result Card."""
+
+    COMMAND = "microarray compare"
+
+    input: Path = input_param(
+        "First consumer microarray RAW file (plain text, .gz, or .zip)."
+    )
+    input2: Path = param(
+        flags=("--input2",),
+        help="Second consumer microarray RAW file (plain text, .gz, or .zip).",
+        path="file",
+        required_message="--input2 is required (a second microarray raw-data file).",
+    )
+    ref: Path | None = ref_param()
+    outdir: Path | None = outdir_param("WGSEv6/ beside --input")
+    html: bool = param(
+        True,
+        help="Save the standalone HTML report (<stem1>_vs_<stem2>_compare.html) "
+        "alongside the mismatches TSV (default: on).",
+        action="boolean_optional",
+    )
+
+    def output_folder(self) -> Path:
+        """Destination folder: outdir, else output_directory([input]) or WGSEv6/ beside input."""
+        if self.outdir is not None:
+            return Path(self.outdir)
+        from wgsextract_cli.core.config import output_directory
+
+        folder = output_directory([str(self.input)])
+        if folder:
+            return Path(folder)
+        return self.input.expanduser().absolute().parent / "WGSEv6"
+
+    def implied_paths(self) -> Iterator[tuple[str, Path]]:
+        yield from super().implied_paths()
+        if self.outdir is None:
+            yield "outdir", self.output_folder()

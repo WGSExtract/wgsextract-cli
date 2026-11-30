@@ -9,56 +9,29 @@ and styled HTML (for the standalone HTML report and GUI Result Card).
 
 from __future__ import annotations
 
-import csv
-import hashlib
-import zipfile
-import zlib
 from collections import Counter, defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from wgsextract_cli.core.builds import canonical_build, display_build
-from wgsextract_cli.core.microarray.quirks import load_strand_quirks
+from wgsextract_cli.core.builds import display_build
+from wgsextract_cli.core.microarray.raw_parse import (
+    PAR_RAW_CHROMS,
+    SNV_BASES,
+    is_x_par,
+    normalize_genotype,
+    normalize_strand_for_ref,
+    parse_raw_file,
+)
 from wgsextract_cli.core.microarray.ref_bases import (
     PRIMARY_CHROMS,
     fetch_fasta_bases,
     find_local_fasta_for_build,
     load_ref_bases,
 )
-from wgsextract_cli.core.microarray.revisions import (
-    _BUILD_CUES,
-    _CHIP_CUES,
-    _COLUMN_LABELS,
-    _HEADER_LIMIT,
-    _VENDOR_CUES,
-    Detection,
-    RawExport,
-    _first,
-    _header_month,
-    decode_text,
-    detect,
-    fingerprint,
-    read_raw_bytes,
-)
-from wgsextract_cli.core.microarray.templates import (
-    chr_to_int,
-    sort_alleles,
-    vendor_chrom,
-)
-from wgsextract_cli.core.utils import WGSExtractError
-
-_NOCALL_CHARS = frozenset("-0?N.")
-_SNV_BASES = frozenset("ACGT")
-_INDEL_BASES = frozenset("ID")
-_COMPLEMENT = str.maketrans("ACGT", "TGCA")
-_PAR_RAW_CHROMS = frozenset({"25", "XY", "PAR", "PAR1", "PAR2"})
-_X_PAR_RANGES: dict[str, tuple[tuple[int, int], ...]] = {
-    "hg19": ((60001, 2699520), (154931044, 155260560)),
-    "hg38": ((10001, 2781479), (155701383, 156030895)),
-    "t2t": ((1, 2394410), (153925835, 154259566)),
-}
+from wgsextract_cli.core.microarray.revisions import Detection
+from wgsextract_cli.core.microarray.templates import chr_to_int, vendor_chrom
 
 
 @dataclass(frozen=True)
@@ -240,45 +213,13 @@ class _SeqAccum:
         self.ref_var = 0
 
 
-def _file_md5(path: Path) -> str:
-    digest = hashlib.md5(usedforsecurity=False)
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1 << 20), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
-def _normalize_chrom(raw: str) -> str:
-    cleaned = raw.strip().upper().removeprefix("CHR")
-    mapped = vendor_chrom(cleaned)
-    return "MT" if mapped == "M" else mapped
-
-
 def _order_block_key(raw: str) -> str:
     """Contig key for coordinate-order checks; keeps PAR blocks (25/XY) distinct from X."""
     cleaned = raw.strip().upper().removeprefix("CHR")
-    if cleaned in _PAR_RAW_CHROMS:
+    if cleaned in PAR_RAW_CHROMS:
         return "PAR"
     mapped = vendor_chrom(cleaned)
     return "MT" if mapped == "M" else mapped
-
-
-def _is_x_par(raw_chrom: str, pos: int, build: str | None) -> bool:
-    if raw_chrom.strip().upper().removeprefix("CHR") in _PAR_RAW_CHROMS:
-        return True
-    canon = (canonical_build(build) or "") if build else ""
-    ranges = _X_PAR_RANGES.get(canon, _X_PAR_RANGES["hg19"])
-    return any(start <= pos <= end for start, end in ranges)
-
-
-def _normalize_genotype(raw: str) -> tuple[str, bool]:
-    """Return ``(canonical_allele, is_nocall)`` for a raw genotype string."""
-    cleaned = raw.strip().upper()
-    if not cleaned or any(ch in _NOCALL_CHARS for ch in cleaned):
-        return "--", True
-    if len(cleaned) == 2:
-        return sort_alleles(cleaned), False
-    return cleaned, False
 
 
 def _x_is_haploid(acc: _SeqAccum) -> bool:
@@ -328,28 +269,6 @@ def _infer_sex(per_seq: dict[str, _SeqAccum]) -> str | None:
     return None
 
 
-def _vendor_version_text(detection: Detection) -> str:
-    export = detection.export
-    best = detection.best
-    if best is not None and (best.match in {"exact", "markers"} or best.score >= 0.5):
-        rev = best.revision
-        variant = f" ({rev.variant})" if rev.variant else ""
-        return f"{rev.vendor} {rev.chip}{variant} — {rev.revision} [{rev.id}]"
-    parts = [p for p in (export.vendor, export.declared_chip) if p]
-    return ", ".join(parts) if parts else "Unknown"
-
-
-def _select_build(detection: Detection) -> tuple[str | None, str]:
-    best = detection.best
-    if best is not None and best.match == "exact":
-        return best.revision.build, "detected revision"
-    if detection.export.declared_build:
-        return detection.export.declared_build, "file header"
-    if best is not None and best.score >= 0.5:
-        return best.revision.build, "closest detected revision"
-    return "GRCh37", "assumed default (no build detected or declared)"
-
-
 def _classify_ref(allele: str, ref_base: str, acc: _SeqAccum) -> None:
     acc.ref_evaluated += 1
     if len(allele) == 1:
@@ -367,156 +286,6 @@ def _classify_ref(allele: str, ref_base: str, acc: _SeqAccum) -> None:
             acc.ref_var += 1
 
 
-def _is_valid_genotype(raw_gt: str) -> bool:
-    """Validate that a genotype field uses only supported SNP, indel, or no-call symbols."""
-    cleaned = raw_gt.strip().upper()
-    if not cleaned:
-        return True
-    if len(cleaned) > 2:
-        return False
-    chars = set(cleaned)
-    if chars <= _SNV_BASES or chars <= _INDEL_BASES or chars <= _NOCALL_CHARS:
-        return True
-    # Allow partial no-calls such as "A-" or "-I", normalized to no-call.
-    valid_alleles = _SNV_BASES | _INDEL_BASES
-    return (
-        len(cleaned) == 2
-        and bool(chars & _NOCALL_CHARS)
-        and chars <= (valid_alleles | _NOCALL_CHARS)
-    )
-
-
-def _infer_delimiter(body: Sequence[str]) -> str:
-    """Infer TSV vs CSV from column headers or structurally valid data rows."""
-    sample = body[:50]
-    for line in sample:
-        for delim in ("\t", ","):
-            if delim not in line:
-                continue
-            parts = (
-                next(csv.reader([line], delimiter=delim))
-                if '"' in line
-                else line.split(delim)
-            )
-            if len(parts) >= 4 and parts[0].strip().lower() in _COLUMN_LABELS:
-                return delim
-    for line in sample:
-        for delim in ("\t", ","):
-            if delim not in line:
-                continue
-            parts = (
-                next(csv.reader([line], delimiter=delim))
-                if '"' in line
-                else line.split(delim)
-            )
-            if (
-                len(parts) >= 4
-                and parts[0].strip()
-                and parts[1].strip()
-                and parts[2].strip().isdigit()
-            ):
-                return delim
-    return "\t" if any("\t" in line for line in sample) else ","
-
-
-def _strand_quirk_map(
-    detection: Detection,
-) -> dict[tuple[str, str, int], tuple[frozenset[str], frozenset[str]]]:
-    """Map ``(rsid, norm_chrom, pos) -> (reported_bases, forward_bases)`` for known
-    reverse-strand markers of the detected chip revision."""
-    best = detection.best
-    if best is None or (best.match not in {"exact", "markers"} and best.score < 0.5):
-        return {}
-    rev_id = best.revision.id
-    template = best.revision.template
-    mapping: dict[tuple[str, str, int], tuple[frozenset[str], frozenset[str]]] = {}
-    for quirk in load_strand_quirks():
-        if quirk.revision == rev_id or (template and template in quirk.templates):
-            key = (quirk.marker, _normalize_chrom(quirk.chrom), int(quirk.position))
-            mapping[key] = (frozenset(quirk.reported), frozenset(quirk.forward))
-    return mapping
-
-
-def _normalize_strand_for_ref(
-    allele: str,
-    quirk_alleles: tuple[frozenset[str], frozenset[str]] | None,
-) -> str:
-    """Complement a reverse-strand vendor call to forward strand before REF comparison.
-
-    Leaves already-forward calls (e.g. WGS Extract corrected exports) untouched.
-    """
-    if quirk_alleles is None:
-        return allele
-    reported_set, forward_set = quirk_alleles
-    allele_chars = set(allele)
-    if allele_chars <= reported_set and not (allele_chars <= forward_set):
-        return allele.translate(_COMPLEMENT)
-    return allele
-
-
-def _parse_rows(
-    lines: list[str], name: str
-) -> tuple[list[str], str, int, list[tuple[str, str, str, int, str]]]:
-    """Parse raw microarray lines into ``(header, layout, skipped, rows)``.
-
-    Each parsed row is ``(rsid, raw_chrom, norm_chrom, pos, raw_genotype)``.
-    Badly formatted data lines are counted in ``skipped`` rather than aborting.
-    """
-    header = [line.strip() for line in lines[:_HEADER_LIMIT] if line[:1] == "#"]
-    body = [line for line in lines if line[:1] != "#" and line.strip()]
-    if not body:
-        raise WGSExtractError(f"{name} contains no markers.")
-    delimiter = _infer_delimiter(body)
-    has_quotes = any('"' in line for line in body)
-    parsed_fields = (
-        list(csv.reader(body, delimiter=delimiter))
-        if has_quotes
-        else [line.split(delimiter) for line in body]
-    )
-    if parsed_fields[0] and parsed_fields[0][0].strip().lower() in _COLUMN_LABELS:
-        header.append(delimiter.join(parsed_fields[0]))
-
-    skipped = 0
-    rows: list[tuple[str, str, str, int, str]] = []
-    first_col_count = 0
-
-    for fields in parsed_fields:
-        if not fields:
-            continue
-        first_cell = fields[0].strip().lower()
-        if first_cell in _COLUMN_LABELS:
-            continue
-        if len(fields) < 4:
-            skipped += 1
-            continue
-        rsid = fields[0].strip()
-        raw_chrom = fields[1].strip()
-        pos_text = fields[2].strip()
-        if not rsid or not raw_chrom or not pos_text.isdigit():
-            skipped += 1
-            continue
-        pos = int(pos_text)
-        if len(fields) >= 5:
-            a1 = fields[3].strip()
-            a2 = fields[4].strip()
-            raw_gt = f"{a1}{a2}" if (a1 or a2) else "--"
-            cols = 5
-        else:
-            raw_gt = fields[3].strip()
-            cols = 4
-        if not _is_valid_genotype(raw_gt):
-            skipped += 1
-            continue
-        if first_col_count == 0:
-            first_col_count = cols
-        rows.append((rsid, raw_chrom, _normalize_chrom(raw_chrom), pos, raw_gt))
-
-    if not rows:
-        raise WGSExtractError(f"{name} contains no valid markers.")
-    layout = ("tsv" if delimiter == "\t" else "csv") + str(first_col_count or 4)
-    return header, layout, skipped, rows
-
-
 def analyze_raw_file(
     path: str | Path,
     *,
@@ -524,48 +293,10 @@ def analyze_raw_file(
     ref_hint: str | Path | None = None,
 ) -> RawInfoSummary:
     """Analyze a consumer microarray raw-data file in detail."""
-    file_path = Path(path)
-    try:
-        md5_hex = _file_md5(file_path)
-        text = decode_text(read_raw_bytes(file_path))
-        lines = text.splitlines()
-        del text
-        header, layout, skipped_lines, rows = _parse_rows(lines, file_path.name)
-        del lines
-    except (
-        OSError,
-        EOFError,
-        UnicodeDecodeError,
-        csv.Error,
-        zlib.error,
-        zipfile.BadZipFile,
-    ) as error:
-        raise WGSExtractError(
-            f"Cannot read microarray file {file_path}: {error}"
-        ) from error
-
-    header_text = "\n".join(header)
-    declared_chip = next(
-        (m.group(1) for pattern in _CHIP_CUES if (m := pattern.search(header_text))),
-        None,
-    )
-    export = RawExport(
-        vendor=_first(_VENDOR_CUES, header_text),
-        declared_chip=declared_chip,
-        declared_build=_first(_BUILD_CUES, header_text),
-        export_month=_header_month(header_text),
-        layout=layout,
-        fingerprint=fingerprint(
-            (rsid, raw_chrom, str(pos)) for rsid, raw_chrom, _, pos, _ in rows
-        ),
-    )
-    detection = detect(export, template_roots=template_roots)
-    build, build_source = _select_build(detection)
-
-    # Pass 1: ordering/duplicate counters, per-sequence call stats, allele counts,
-    # and reference-base comparison via packaged table (collecting misses for FASTA fallback).
+    parsed = parse_raw_file(path, template_roots=template_roots)
+    build = parsed.build
     ref_table = load_ref_bases(build)
-    strand_quirks = _strand_quirk_map(detection)
+    strand_quirks = parsed.strand_quirks
     per_seq: dict[str, _SeqAccum] = {}
     allele_counts: Counter[str] = Counter()
     pending_ref: list[tuple[str, int, str]] = []
@@ -581,7 +312,7 @@ def analyze_raw_file(
     prev_pos = -1
     max_pos_by_block: dict[str, int] = {}
 
-    for rsid, raw_chrom, norm_chrom, pos, raw_gt in rows:
+    for rsid, raw_chrom, norm_chrom, pos, raw_gt in parsed.rows:
         block_key = _order_block_key(raw_chrom)
         if prev_rsid is not None and rsid == prev_rsid:
             dup_labels += 1
@@ -606,7 +337,7 @@ def analyze_raw_file(
             per_seq[norm_chrom] = acc
         acc.num_probes += 1
 
-        allele, is_nocall = _normalize_genotype(raw_gt)
+        allele, is_nocall = normalize_genotype(raw_gt)
         allele_counts[allele] += 1
         if is_nocall:
             acc.nocalls += 1
@@ -624,7 +355,7 @@ def analyze_raw_file(
             acc.hom += 1
             acc.diploid_calls += 1
 
-        if norm_chrom == "X" and not _is_x_par(raw_chrom, pos, build):
+        if norm_chrom == "X" and not is_x_par(raw_chrom, pos, build):
             acc.non_par_called += 1
             if is_hap:
                 acc.non_par_haploid += 1
@@ -634,9 +365,9 @@ def analyze_raw_file(
                     acc.non_par_het += 1
 
         # Only single-base nucleotide alleles (A/C/G/T) can be compared to 1-bp REF.
-        if pos >= 1 and all(ch in _SNV_BASES for ch in allele):
+        if pos >= 1 and all(ch in SNV_BASES for ch in allele):
             snv_called += 1
-            ref_allele = _normalize_strand_for_ref(
+            ref_allele = normalize_strand_for_ref(
                 allele, strand_quirks.get((rsid, norm_chrom, pos))
             )
             ref_base = ref_table.get(norm_chrom, pos) if ref_table is not None else None
@@ -750,15 +481,15 @@ def analyze_raw_file(
         ref_source_label = f"{' + '.join(ref_sources)} (0 matching SNP sites)"
 
     return RawInfoSummary(
-        filename=file_path.name,
-        md5=md5_hex,
-        vendor_version=_vendor_version_text(detection),
+        filename=parsed.filename,
+        md5=parsed.md5,
+        vendor_version=parsed.vendor_version,
         build=build,
-        build_source=build_source,
+        build_source=parsed.build_source,
         ref_source=ref_source_label,
         inferred_sex=inferred_sex,
-        detection=detection,
-        skipped_lines=skipped_lines,
+        detection=parsed.detection,
+        skipped_lines=parsed.skipped_lines,
         duplicated_coords_adjacent=dup_coords,
         duplicated_labels_adjacent=dup_labels,
         out_of_order_transitions=ooo_transitions,

@@ -2,6 +2,7 @@
 
 CLI_HELP = {
     "cmd_microarray": "Simulate a consumer microarray (like 23andMe or AncestryDNA) from your WGS data.",
+    "cmd_microarray-compare": "Compare two consumer microarray RAW files, reconciling XY PAR (diploid) vs non-PAR X.",
     "micro_formats_help": """Comma-separated list of formats to generate (default: all).
 Variants are named by letter (h600.org's Microarray File Formats); similar
 minor variants are merged into one file, e.g. ancestry_v2ab.

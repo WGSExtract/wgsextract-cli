@@ -182,7 +182,16 @@ test("the CLI features added for Advanced mode stay out of Basic", () => {
   const manifest = wgsExtractManifest();
   // Analyze: RAW's chip identification and detailed info were promoted to Basic by the owner's reorganization, and To Unaligned BAM
   // joined Realign/Unalign BAM/CRAM in Basic.
-  const promoted = new Set(["raw/chip_file", "raw/info-chip", "raw/info-chip-detailed", "raw/info-chip-list", "extract/bam-to-ubam"]);
+  const promoted = new Set([
+    "raw/chip_file",
+    "raw/info-chip",
+    "raw/info-chip-detailed",
+    "raw/info-chip-list",
+    "raw/chip_compare_file1",
+    "raw/chip_compare_file2",
+    "raw/microarray-compare",
+    "extract/bam-to-ubam",
+  ]);
   const leaks = [];
   for (const page of visiblePages(manifest, "basic")) {
     for (const section of visibleSections(page, "basic")) {

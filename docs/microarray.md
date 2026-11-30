@@ -204,3 +204,26 @@ These are opt-in identity checks, not probe-orientation validation:
   and names later fixing revisions. It infers neither A/T or C/G markers,
   swapped probe alleles nor unconfirmed reports. `corrections.tsv` position
   fixes apply in both modes.
+
+## Comparing two microarray RAW files
+
+`wgsextract microarray compare --input FILE1 --input2 FILE2` compares two
+consumer microarray RAW exports (plain text, `.gz`, or `.zip`; 4-column TSV/CSV
+or 5-column AncestryDNA) and reports file statistics, overlap, exact/partial/
+mismatch concordance, per-chromosome breakdown, identical genotype distribution,
+and discordant SNPs.
+
+- **XY PAR vs non-PAR X:** Vendors report pseudoautosomal (PAR1/PAR2) markers
+  either under a separate chromosome (`25` in AncestryDNA, `XY` in FTDNA) or
+  lumped into `X` (23andMe, MyHeritage, LivingDNA). Both representations are
+  normalized into a dedicated `XY` (PAR) sequence evaluated strictly as
+  **diploid**, while non-PAR `X` is evaluated as **haploid** when either file is
+  male/haploid (treating single-letter `A` and doubled `AA` as equivalent) and
+  diploid for female-vs-female comparisons. `Y` and `MT` are always haploid.
+- **Outputs:** Always writes `<stem1>_vs_<stem2>_mismatches.tsv` and (unless
+  `--no-html`) `<stem1>_vs_<stem2>_compare.html` alongside the Result Card.
+  Mismatched SNPs are shown inline only when fewer than 100; with 100 or more
+  mismatches, the report points to the TSV file.
+- **Differing builds:** Same-build files are matched by normalized coordinate so
+  vendor-specific marker IDs align; files on different builds emit a
+  `raw_compare_build_mismatch` warning and fall back to marker-ID matching.

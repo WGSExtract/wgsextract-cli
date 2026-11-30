@@ -38,7 +38,7 @@ const globalBoolFlags = new Set(["--json", "--card", "--no-card", "--quiet", "--
 
 /** Primary input file flags in rank order (matching src/wgsextract_cli/core/output_location.py). */
 const primaryInputFlags = new Set(["input", "vcf_input", "proband", "r1", "r2", "se"]);
-const secondaryInputFileFlags = new Set(["by", "bed", "gene_file", "extra_vcf", "pedigree", "mother", "father", "panel", "targets"]);
+const secondaryInputFileFlags = new Set(["by", "bed", "gene_file", "extra_vcf", "pedigree", "mother", "father", "panel", "targets", "input2"]);
 const compressedSuffixes = [".gz", ".bgz", ".zip", ".bz2", ".xz", ".zst"];
 const primaryKindSuffixes: readonly (readonly string[])[] = [
     [".bam", ".cram", ".sam"],
@@ -47,7 +47,7 @@ const primaryKindSuffixes: readonly (readonly string[])[] = [
     [".txt", ".csv", ".tsv"],
 ];
 const differentiatingServerParams = new Set([
-    "detailed", "with_bins", "bins", "by", "region", "gene", "genes", "preset", "formats",
+    "detailed", "input2", "with_bins", "bins", "by", "region", "gene", "genes", "preset", "formats",
     "poz", "ybrowse", "export", "filter", "expr", "sample", "build", "table_format", "fraction", "mode", "caller", "model", "panel",
 ]);
 
