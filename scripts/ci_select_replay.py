@@ -16,7 +16,7 @@ if __package__ in {None, ""}:
 
 from scripts.ci_github import gh_json  # noqa: E402
 from scripts.ci_select_tests import select_tests  # noqa: E402
-from scripts.ci_test_dependencies import ROOT  # noqa: E402
+from scripts.ci_test_dependencies import ROOT, test_module_paths  # noqa: E402
 
 FAILED_TEST = re.compile(r"\b(?:FAILED|ERROR)\s+(tests/[^\s:]+\.py)(?=::|\s|$)")
 
@@ -42,10 +42,7 @@ def replay(
         "number,mergedAt,headRefOid,mergeCommit",
     )
     prs = sorted(prs, key=lambda pr: pr["mergedAt"], reverse=True)[:limit]
-    all_tests = {
-        file.relative_to(ROOT).as_posix()
-        for file in (ROOT / "tests").rglob("test_*.py")
-    }
+    all_tests = {file.relative_to(ROOT).as_posix() for file in test_module_paths(ROOT)}
     records = []
     for pr in prs:
         number = pr["number"]
@@ -168,10 +165,7 @@ def summarize(
 def replay_cached(output: Path, baseline_minutes: float) -> dict[str, Any]:
     """Re-evaluate saved PR files/failures without repeating GitHub downloads."""
     records = json.loads((output / "replay.json").read_text(encoding="utf-8"))
-    all_tests = {
-        file.relative_to(ROOT).as_posix()
-        for file in (ROOT / "tests").rglob("test_*.py")
-    }
+    all_tests = {file.relative_to(ROOT).as_posix() for file in test_module_paths(ROOT)}
     for record in records:
         selection = select_tests(record["paths"])
         selected = all_tests if selection == "all" else set(selection)

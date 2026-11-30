@@ -26,8 +26,8 @@ from wgsextract_cli.core.utils import (
     WGSExtractError,
 )
 
-CLI_ROOT = Path(__file__).resolve().parents[1]
-FAKE_DIR = CLI_ROOT / "out" / "fake_30x"
+pytestmark = pytest.mark.shared_fake_data
+FAKE_DIR = Path(__file__).resolve().parents[1] / "out" / "fake_30x"
 SCHEMA = results.load_schema()
 VALIDATOR = Draft202012Validator(SCHEMA)
 

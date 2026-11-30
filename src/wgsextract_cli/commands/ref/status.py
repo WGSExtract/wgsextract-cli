@@ -432,7 +432,7 @@ def _ybrowse_status(reflib: str, build: str = "hg38") -> dict[str, Any]:
 
 
 def _vep_cache_status(lib: ReferenceLibrary, reflib: str) -> dict[str, Any]:
-    from wgsextract_cli.commands._vep_engines import configured_engine
+    from wgsextract_cli.core.vep_engines import configured_engine
 
     path = lib.vep_cache or str(Path(reflib, "vep"))
     # The cache of the engine `vep run`, `verify` and `delete` would use.

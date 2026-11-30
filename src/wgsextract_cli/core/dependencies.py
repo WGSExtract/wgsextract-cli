@@ -10,9 +10,9 @@ from wgsextract_cli.core.paths import expand_path
 from wgsextract_cli.core.pixi_tools import (
     _host_pixi_tool_command,
     _join_command,
+    clear_pixi_caches,
     is_pixi_tool_command,
     is_pixi_tool_path,
-    locked_packages,
     pixi_env_prefix,
     pixi_env_tool,
 )
@@ -75,7 +75,7 @@ def _cached_path_tool(tool: str) -> str | None:
     return _which_tool(tool)
 
 
-def get_tool_path(tool: str) -> str | None:
+def get_tool_path(tool: str, *, fresh: bool = False) -> str | None:
     """Return how to invoke a tool (path or wrapper command), or None if missing.
 
     A tool on PATH (inside `pixi run`, the default environment's bin, or
@@ -83,35 +83,40 @@ def get_tool_path(tool: str) -> str | None:
     Host lookups (which may spawn ``pixi run`` probes) are cached per
     process. Configured and managed paths are resolved in the caller's
     settings. ``clear_tool_caches`` drops host lookups on config reload.
+    Reports pass ``fresh=True`` to pick up external environment changes.
     """
     if tool == "java17":
-        return _java17_path()
+        return _java17_path(fresh=fresh)
     if tool == "granite":
         configured = _configured_file("granite_executable")
         if configured:
             return configured
     if tool == "discvrseq":
-        return _cached_path_tool(tool) or _discvrseq_command()
-    return _host_or_managed_tool(tool)
+        return _path_tool(tool, fresh=fresh) or _discvrseq_command(fresh=fresh)
+    return _host_or_managed_tool(tool, fresh=fresh)
 
 
-def _host_or_managed_tool(tool: str) -> str | None:
+def _path_tool(tool: str, *, fresh: bool) -> str | None:
+    return _which_tool(tool) if fresh else _cached_path_tool(tool)
+
+
+def _host_or_managed_tool(tool: str, *, fresh: bool) -> str | None:
     if tool not in ENV_ONLY_TOOLS and tool != "multiqc":
-        local = _cached_path_tool(tool) or managed_executable(tool)
+        local = _path_tool(tool, fresh=fresh) or managed_executable(tool)
         if local:
             return local
-    return _resolve_host_fallback(tool)
+    return _resolve_host_fallback(tool, fresh=fresh)
 
 
-# Successful version probes, by the command probed (see get_tool_version).
-tool_versions: dict[tuple[str, ...], str] = {}
+# Successful version probes, by command, with the files probed (get_tool_version).
+tool_versions: dict[tuple[str, ...], tuple[tuple[object, ...], str]] = {}
 
 
 def clear_tool_caches() -> None:
     _cached_path_tool.cache_clear()
-    _resolve_host_fallback.cache_clear()
+    _cached_host_fallback.cache_clear()
     tool_versions.clear()
-    locked_packages.clear()
+    clear_pixi_caches()
     if "wgsextract_cli.core.mimalloc" in sys.modules:
         from wgsextract_cli.core.mimalloc import clear_allocator_caches
 
@@ -185,11 +190,11 @@ def find_discvrseq_jar(explicit: str | None = None) -> str | None:
     return None
 
 
-def _discvrseq_command() -> str | None:
+def _discvrseq_command(*, fresh: bool) -> str | None:
     jar = find_discvrseq_jar()
     if not jar:
         return None
-    java = _java17_path() or _host_or_managed_tool("java")
+    java = _java17_path(fresh=fresh) or _host_or_managed_tool("java", fresh=fresh)
     if not java:
         return None
     return _join_command([*_tool_command_parts(java), "-jar", jar])
@@ -198,8 +203,10 @@ def _discvrseq_command() -> str | None:
 _JAVA17_RE = re.compile(r'(?:version\s+"|openjdk\s+)17(?:\.|\b)', re.IGNORECASE)
 
 
-def _java17_path() -> str | None:
-    return _configured_file("java17_executable") or _resolve_host_fallback("java17")
+def _java17_path(*, fresh: bool) -> str | None:
+    return _configured_file("java17_executable") or _resolve_host_fallback(
+        "java17", fresh=fresh
+    )
 
 
 def _is_java17(java_path: str) -> bool:
@@ -219,8 +226,16 @@ def _is_java17(java_path: str) -> bool:
     return bool(_JAVA17_RE.search(combined))
 
 
+def _resolve_host_fallback(tool: str, *, fresh: bool) -> str | None:
+    return _host_fallback(tool) if fresh else _cached_host_fallback(tool)
+
+
 @lru_cache(maxsize=256)
-def _resolve_host_fallback(tool: str) -> str | None:
+def _cached_host_fallback(tool: str) -> str | None:
+    return _host_fallback(tool)
+
+
+def _host_fallback(tool: str) -> str | None:
     if tool == "java17":
         pixi_java17 = _host_pixi_tool_command("java17")
         if pixi_java17:

@@ -15,7 +15,7 @@ import pytest as pytest
 
 from tests.disk_volumes import GIB as GIB
 from tests.disk_volumes import Volumes as Volumes
-from tests.fake_tools import FakeParabricks as FakeParabricks
+from tests.fakes.parabricks import FakeParabricks as FakeParabricks
 from tests.htslib_helpers import needs_tools as needs_tools
 from tests.htslib_helpers import sam_to_bam as sam_to_bam
 from tests.htslib_helpers import write_fasta as write_fasta
@@ -124,6 +124,32 @@ def test_realign_bam_to_new_reference(tmp_path, genome_and_ref):
         "x_aligned.bam.bai",
         "x_aligned.bam.steps.json",
     ]
+
+
+@needs_tools("bwa", "samtools")
+def test_realign_aligns_an_unaligned_bam(tmp_path, genome_and_ref):
+    """A uBAM has no alignment to undo: realign extracts its reads and maps
+    them, given the reference it can't read from the uBAM's header."""
+    from tests.htslib_helpers import run_wgsextract
+
+    genome, ref = genome_and_ref
+    source, pairs = _old_alignment(tmp_path, genome)
+    ubam_dir = tmp_path / "ubam"
+    run_wgsextract("bam", "to-ubam", "--input", source, "--outdir", str(ubam_dir))
+    ubam = ubam_dir / "x_unaligned.bam"
+    assert "@SQ" not in _view("view", "-H", str(ubam))
+    outdir = tmp_path / "out"
+    # Nothing in it names a reference; a library default would be a guess.
+    with pytest.raises(WGSExtractError, match="pass --ref"):
+        realign.run(_args(str(ubam), outdir=str(outdir)))
+
+    realign.run(_args(str(ubam), ref=ref, outdir=str(outdir)))
+
+    out = outdir / "x_unaligned_aligned.bam"
+    assert f"@SQ\tSN:chr1\tLN:{len(genome)}" in _view("view", "-H", str(out))
+    reads = [r.split("\t") for r in _view("view", str(out)).splitlines()]
+    assert len(reads) == 2 * pairs
+    assert {r[2] for r in reads} == {"chr1"}
 
 
 @needs_tools("bwa", "samtools")

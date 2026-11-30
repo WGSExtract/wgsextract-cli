@@ -26,6 +26,8 @@ from tests.test_analyze_workflows import ids, write_vcf
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import run_command
 
+pytestmark = pytest.mark.shared_fake_data
+
 
 @needs_htslib
 def test_1223_same_named_vcfs_keep_their_own_results_on_resume(tmp_path: Path) -> None:

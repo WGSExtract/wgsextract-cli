@@ -19,7 +19,8 @@ from pathlib import Path
 
 import pytest
 
-from tests.fake_tools import only_tools, python_tool
+from tests.fake_tool_launchers import only_tools, python_tool
+from tests.fakes.pixi import fake_pixi as fake_pixi
 from tests.htslib_helpers import run_wgsextract, write_fasta
 from tests.prepared_data import sparse_truncate
 from tests.test_alignment_commands import _programs, _samtools, _short_reads

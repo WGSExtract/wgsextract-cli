@@ -14,7 +14,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from wgsextract_cli.api.vcf import DEEPVARIANT_STEPS
+from wgsextract_cli.api.vcf_specs.calling import DEEPVARIANT_STEPS
 from wgsextract_cli.core import native_deepvariant
 from wgsextract_cli.core.alignment.cram_reference import (
     clear_cram_reference_caches,

@@ -107,7 +107,7 @@ def test_benchmark_md5_failure_drops_unchecked_shared_cache(
     server, tmp_path, monkeypatch
 ):
     from wgsextract_cli.commands.benchmark import datasets
-    from wgsextract_cli.commands.benchmark.models import BenchmarkRemoteFile
+    from wgsextract_cli.core.benchmark_models import BenchmarkRemoteFile
     from wgsextract_cli.core.utils import WGSExtractError
 
     monkeypatch.setitem(settings, "dev", {"download_cache": True})
@@ -242,7 +242,7 @@ def test_md5_download_is_not_published_unchecked_during_verification(
     server, tmp_path, monkeypatch, interrupted
 ):
     from wgsextract_cli.commands.benchmark import datasets
-    from wgsextract_cli.commands.benchmark.models import BenchmarkRemoteFile
+    from wgsextract_cli.core.benchmark_models import BenchmarkRemoteFile
 
     monkeypatch.setitem(settings, "dev", {"download_cache": True})
     monkeypatch.setattr(

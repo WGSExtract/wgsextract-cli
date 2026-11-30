@@ -25,7 +25,7 @@ from pathlib import Path
 from threading import Event
 
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api.vcf import VcfPhaseParams
+from wgsextract_cli.api.vcf_specs.calling import VcfPhaseParams
 from wgsextract_cli.core.alignment.metadata import get_bam_header
 from wgsextract_cli.core.alignment.samtools_commands import alignment_index
 from wgsextract_cli.core.atomic_output import safe_output

@@ -18,9 +18,9 @@ from wgsextract_cli.api.extract import (
     _ExtractParams,
 )
 from wgsextract_cli.cli.registration.extract import register as register
-from wgsextract_cli.commands._messages.extract import LOG_MESSAGES
 from wgsextract_cli.core.alignment.metadata import get_bam_header
 from wgsextract_cli.core.atomic_output import atomic_outputs_enabled
+from wgsextract_cli.core.command_messages.extract import LOG_MESSAGES
 from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,
     verify_dependencies,
