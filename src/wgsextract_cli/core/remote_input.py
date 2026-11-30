@@ -23,10 +23,8 @@ from pathlib import Path
 from typing import BinaryIO
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit, urlunsplit
-from urllib.request import Request
 
 from wgsextract_cli.core.atomic_output import atomic_write
-from wgsextract_cli.core.cancellable_http import http_response
 from wgsextract_cli.core.download_progress import redact_urls
 from wgsextract_cli.core.network_policy import require_network
 from wgsextract_cli.core.paths import PathInput
@@ -109,6 +107,9 @@ def remote_file(url: str) -> RemoteFile:
     check_public(url)
     require_network("Remote BAM/CRAM input")
     import hashlib
+    from urllib.request import Request
+
+    from wgsextract_cli.core.cancellable_http import http_response
 
     try:
         with http_response(Request(url, method="HEAD"), timeout=_TIMEOUT) as response:
@@ -155,6 +156,7 @@ def fetch_index(url: str, directory: PathInput) -> str | None:
     S3's 403). Other failures raise: a rerun can still use the index."""
     check_public(url)
     require_network("Remote BAM/CRAM index")
+    from wgsextract_cli.core.cancellable_http import http_response
 
     for local in index_files(url, directory):
         address = url + local.name.removeprefix("." + Path(urlsplit(url).path).name)
@@ -195,6 +197,9 @@ def copy_range(path: str, start: int, end: int | None, output: BinaryIO) -> None
         return
     check_public(path)
     require_network("Remote BAM/CRAM byte ranges")
+    from urllib.request import Request
+
+    from wgsextract_cli.core.cancellable_http import http_response
 
     span = f"bytes={start}-{'' if end is None else end - 1}"
     try:
