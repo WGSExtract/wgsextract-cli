@@ -8,6 +8,7 @@ import io
 import json
 import math
 import re
+import subprocess
 import xml.etree.ElementTree as ET
 import zipfile
 from collections import defaultdict
@@ -15,16 +16,20 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from functools import partial
+from time import monotonic
 from urllib.parse import urlencode
 
 from scripts.ci_efficiency_report import Row, stamp
-from scripts.ci_github import ArtifactApi, GitHub, gh_api_bytes
+from scripts.ci_github import ArtifactApi, GhApiError, GitHub, gh_api_bytes
 from scripts.ci_test_budget import Cost, nightly_costs, require_unsharded
 from scripts.ci_test_shards import LANES
 
 MAX_BYTES = 16 * 1024 * 1024
 MAX_OBSERVATION_BYTES = 64 * 1024 * 1024
 PREMERGE_PER_LANE = 40
+# Leave the 20-minute job time to process evidence and upload the report.
+ARTIFACT_DEADLINE_SECONDS = 15 * 60
 ARTIFACT_OS = {
     **{
         f"tests-{os}-{label}": os
@@ -76,6 +81,22 @@ class NightlyBudget:
     modules: dict[str, Cost]
 
 
+@dataclass(frozen=True)
+class ArtifactWarning:
+    artifact: int
+    name: str
+    run: int
+    code: str
+    reason: str
+
+
+class ArtifactSizeLimit(ValueError):
+    """A listed artifact is too large to read within the review's bounds."""
+
+
+ArtifactUnavailable = GhApiError | ArtifactSizeLimit
+
+
 @dataclass
 class Evidence:
     reports: list[Report] = field(default_factory=list)
@@ -86,6 +107,20 @@ class Evidence:
     sampled_out: int = 0
     without_junit: int = 0
     unmapped: int = 0
+    artifact_warnings: list[ArtifactWarning] = field(default_factory=list)
+    coverage_lookup_timed_out: bool = False
+
+    def warn_artifact(
+        self, artifact: Row, run: int, error: ArtifactUnavailable
+    ) -> None:
+        code = (
+            "size_limit" if isinstance(error, ArtifactSizeLimit) else "download_failed"
+        )
+        self.artifact_warnings.append(
+            ArtifactWarning(
+                int(artifact["id"]), artifact["name"], run, code, str(error)
+            )
+        )
 
 
 def duration(case: ET.Element) -> float:
@@ -198,26 +233,26 @@ def members(
 ) -> dict[str, bytes]:
     aid = int(artifact["id"])
     size = int(artifact["size_in_bytes"])
-    if not 0 < size <= MAX_BYTES:
-        raise ValueError(f"Oversized Actions artifact {aid}")
+    if size <= 0:
+        raise ValueError(f"Invalid size for Actions artifact {aid}")
+    if size > MAX_BYTES:
+        raise ArtifactSizeLimit(
+            f"ZIP size exceeds the limit for Actions artifact {aid}"
+        )
     raw = download(f"repos/{repository}/actions/artifacts/{aid}/zip")
     if len(raw) > MAX_BYTES or artifact.get("digest") != (
         f"sha256:{hashlib.sha256(raw).hexdigest()}"
     ):
         raise ValueError(f"Size or digest mismatch for Actions artifact {aid}")
-    result = {}
     with zipfile.ZipFile(io.BytesIO(raw)) as archive:
-        size = 0
-        for entry in archive.infolist():
-            if entry.filename not in names:
-                continue
-            size += entry.file_size
-            if entry.filename in result or size > MAX_BYTES:
-                raise ValueError(
-                    f"Duplicate or oversized member in Actions artifact {aid}"
-                )
-            result[entry.filename] = archive.read(entry)
-    return result
+        entries = [entry for entry in archive.infolist() if entry.filename in names]
+        if len({entry.filename for entry in entries}) != len(entries):
+            raise ValueError(f"Duplicate member in Actions artifact {aid}")
+        if sum(entry.file_size for entry in entries) > MAX_BYTES:
+            raise ArtifactSizeLimit(
+                f"Expanded member sizes exceed the limit for Actions artifact {aid}"
+            )
+        return {entry.filename: archive.read(entry) for entry in entries}
 
 
 def coverage_map(data: bytes, sha: str, run: int, attempt: int) -> dict[str, set[str]]:
@@ -247,7 +282,8 @@ def load_coverage(
     start: datetime,
     end: datetime,
     download: Callable[[str], bytes],
-) -> tuple[str | None, dict[str, set[str]]]:
+    evidence: Evidence,
+) -> None:
     query = urlencode(
         {
             "event": "schedule",
@@ -273,13 +309,21 @@ def load_coverage(
             and not row["expired"]
             and start <= stamp(row["created_at"]) < end
         )
-    if not candidates:
-        return None, {}
-    artifact, run_id, attempt, sha = max(
-        candidates, key=lambda item: (stamp(item[0]["created_at"]), int(item[0]["id"]))
-    )
-    contents = members(api.repository, artifact, {"linux.json.gz"}, download)
-    return sha, coverage_map(contents["linux.json.gz"], sha, run_id, attempt)
+    for artifact, run_id, attempt, sha in sorted(
+        candidates,
+        key=lambda item: (stamp(item[0]["created_at"]), int(item[0]["id"])),
+        reverse=True,
+    ):
+        try:
+            contents = members(api.repository, artifact, {"linux.json.gz"}, download)
+        except (GhApiError, ArtifactSizeLimit) as error:
+            evidence.warn_artifact(artifact, run_id, error)
+            continue
+        evidence.coverage = coverage_map(
+            contents["linux.json.gz"], sha, run_id, attempt
+        )
+        evidence.map_sha = sha
+        return
 
 
 @dataclass(frozen=True)
@@ -346,15 +390,47 @@ def collect(
     end: datetime,
     as_of: datetime,
     tests: set[str],
-    download: ArtifactApi = gh_api_bytes,
+    download: ArtifactApi | None = None,
 ) -> Evidence:
-    evidence = Evidence()
-    evidence.map_sha, evidence.coverage = load_coverage(
-        api, as_of - timedelta(days=7), as_of, download
+    deadline = monotonic() + ARTIFACT_DEADLINE_SECONDS if download is None else None
+    fetch = (
+        download
+        if download is not None
+        else partial(gh_api_bytes, retry=True, deadline=deadline)
     )
+    evidence = Evidence()
+    collect_junit(api, start, end, tests, fetch, evidence)
+    try:
+        if deadline is not None and monotonic() >= deadline:
+            evidence.coverage_lookup_timed_out = True
+        else:
+            with api.request_deadline(deadline):
+                load_coverage(api, as_of - timedelta(days=7), as_of, fetch, evidence)
+    except subprocess.TimeoutExpired:
+        evidence.coverage_lookup_timed_out = True
+    if not evidence.reports and (
+        evidence.artifact_warnings or evidence.coverage_lookup_timed_out
+    ):
+        details = [warning.reason for warning in evidence.artifact_warnings]
+        if evidence.coverage_lookup_timed_out:
+            details.append("Coverage artifact discovery reached the report deadline.")
+        raise RuntimeError(
+            "No readable JUnit artifacts after exclusions:\n" + "\n".join(details)
+        )
+    return evidence
+
+
+def collect_junit(
+    api: GitHub,
+    start: datetime,
+    end: datetime,
+    tests: set[str],
+    fetch: ArtifactApi,
+    evidence: Evidence,
+) -> None:
     artifacts = artifact_rows(api, start, end)
     if not artifacts:
-        return evidence
+        return
     lower = start - timedelta(days=1)
     runs: dict[int, Row] = {}
     with ThreadPoolExecutor(max_workers=5) as pool:
@@ -397,13 +473,18 @@ def collect(
             )
         )
 
-    def read(item: Selected) -> tuple[list[Report], int, NightlyBudget | None]:
+    def read(
+        item: Selected,
+    ) -> tuple[list[Report], int, NightlyBudget | None] | ArtifactUnavailable:
         artifact = item.artifact
         at = stamp(artifact["created_at"])
         names = (
             JUNIT | {"shard-count", "test-scope.json"} if item.full_ubuntu else JUNIT
         )
-        contents = members(api.repository, artifact, names, download)
+        try:
+            contents = members(api.repository, artifact, names, fetch)
+        except (GhApiError, ArtifactSizeLimit) as error:
+            return error
         budget = None
         if item.full_ubuntu:
             try:
@@ -440,10 +521,13 @@ def collect(
     chosen = sample(work)
     evidence.sampled_out = len(work) - len(chosen)
     with ThreadPoolExecutor(max_workers=6) as pool:
-        for reports, missing, budget in pool.map(read, chosen):
+        for item, result in zip(chosen, pool.map(read, chosen), strict=True):
+            if isinstance(result, ArtifactUnavailable):
+                evidence.warn_artifact(item.artifact, item.run, result)
+                continue
+            reports, missing, budget = result
             evidence.reports.extend(reports)
             if budget is not None:
                 evidence.budgets.append(budget)
             evidence.without_junit += not reports
             evidence.unmapped += missing
-    return evidence

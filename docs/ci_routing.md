@@ -113,6 +113,12 @@ pre-merge artifacts per OS and stage,
 prioritizing failed runs and comparisons at the same SHA, and reports what
 it left out. It includes all available scheduled nightly JUnit artifacts.
 Times are summed JUnit durations, not saved runner wall time.
+The review retries transient download errors within a shared time limit and
+reads JUnit before optional coverage maps. It warns in the issue and records
+artifacts it could not download or read within its ZIP size limits in the JSON.
+If artifacts were skipped for either reason and no JUnit reports remain, it
+fails rather than publishing an empty sample. Integrity errors, such as digest
+mismatches or duplicate members, still fail the review.
 
 - **Move to nightly** needs a test function still present in the checkout,
   no recorded failures, at least 15 pre-merge
