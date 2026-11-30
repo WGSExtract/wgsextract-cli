@@ -97,7 +97,7 @@ function createInitialUpdateState(): UpdateState {
         downloadedBytes: 0,
         contentLength: null,
         percent: null,
-        message: "",
+        errorDetail: "",
         body: "",
     };
 }

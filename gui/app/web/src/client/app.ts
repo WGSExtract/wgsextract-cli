@@ -13,7 +13,8 @@ import { beginActionPrecheckRender, clearActionPrecheckCache, endActionPrecheckR
 import { finishSplitterDrag, refreshSplitterSizes } from "./splitters.js";
 import { state } from "./state.js";
 import { displayedAppVersion } from "./view/app-version.js";
-import { initializeTauriUpdater } from "./tauri-updater.js";
+import { initializeTauriUpdater, syncNativeStrings } from "./tauri-updater.js";
+import { desktopText } from "./desktop-text.js";
 import { appendTerminal, discardPendingTerminalOutput, ensureMainTerminal, renderTerminalPane, terminalTabs } from "./terminal.js";
 import { applyUIModeTerminalVisibilityIfChanged } from "./terminal-visibility.js";
 import { renderUpdatePopover } from "./view/update.js";
@@ -89,6 +90,7 @@ async function bootstrap(locale?: string) {
         state.manifest = bundle.manifest;
         state.iconMap = bundle.iconMap ?? {};
         state.labels = bundle.labels;
+        void syncNativeStrings().catch((error: unknown) => console.error("Could not localize native menus:", error));
         state.localizationCode = bundle.localizationCode;
         state.localizationOptions = bundle.localizationOptions;
         state.usingSystemDefaultLocale = Boolean(bundle.usingSystemDefaultLocale);
@@ -111,7 +113,7 @@ async function bootstrap(locale?: string) {
         state.lastResultDocumentPaths = bundle.lastResultDocumentPaths ?? {};
         ensureMainTerminal();
         if (bundle.stateWarning) {
-            appendTerminal("error", "Saved state was reset", bundle.stateWarning);
+            appendTerminal("error", desktopText("desktop.savedStateReset"), bundle.stateWarning);
         }
         if (bundle.configWarnings?.length) {
             appendTerminal("config", state.labels.settingsFileLabel, bundle.configWarnings.join("\n"));
@@ -191,7 +193,7 @@ function render() {
     applyDocumentPreferences();
     const manifest = state.manifest;
     if (!manifest) {
-        renderError(new Error("Bundle manifest is not loaded."));
+        renderError(new Error(desktopText("desktop.manifestMissing")));
         return;
     }
     // A page Basic hides opens the first page Basic shows instead.
@@ -213,15 +215,15 @@ function render() {
       <button type="button" class="sidebar-toggle sidebar-toggle-inside" data-sidebar-toggle title="${escapeAttribute(sidebarToggleTitle())}" aria-label="${escapeAttribute(sidebarToggleTitle())}">${renderIcon("sidebar.left", undefined, "◀")}</button>
       ${renderBundleHeader()}
       ${renderUIModeSwitch()}
-      <nav class="page-nav" aria-label="Pages">${renderNavigation()}</nav>
+      <nav class="page-nav" aria-label="${escapeAttribute(desktopText("desktop.pages"))}">${renderNavigation()}</nav>
     </aside>
-    <div class="sidebar-resizer" data-sidebar-resizer role="separator" aria-orientation="vertical" aria-label="Resize sidebar" tabindex="0"></div>`
+    <div class="sidebar-resizer" data-sidebar-resizer role="separator" aria-orientation="vertical" aria-label="${escapeAttribute(desktopText("desktop.resizeSidebar"))}" tabindex="0"></div>`
         : ""}
     <div class="detail-shell">
       ${renderBundleActionBar()}
       ${renderSetupGlobalStatusBar()}
       <main class="page-panel" data-page-panel-id="${escapeAttribute(activePage?.id ?? "")}">${activePage && networkAllowed(state.networkSettings, "explicit") ? renderPage(activePage, invocations) : ""}</main>
-      ${state.isTerminalVisible ? `<div class="terminal-resizer" data-terminal-resizer role="separator" aria-orientation="horizontal" aria-label="Resize command output" tabindex="0"></div>` : ""}
+      ${state.isTerminalVisible ? `<div class="terminal-resizer" data-terminal-resizer role="separator" aria-orientation="horizontal" aria-label="${escapeAttribute(desktopText("desktop.resizeTerminal"))}" tabindex="0"></div>` : ""}
       ${renderTerminalPane()}
     </div>
     ${state.isSidebarVisible ? "" : `<button type="button" class="sidebar-toggle sidebar-toggle-floating" data-sidebar-toggle title="${escapeAttribute(sidebarToggleTitle())}" aria-label="${escapeAttribute(sidebarToggleTitle())}">${renderIcon("sidebar.left", undefined, "▶")}</button>`}
@@ -253,7 +255,7 @@ function renderBundleActionBar() {
     }
     return `
       <div class="bundle-action-bar">
-        <button type="button" data-load-bundle>Load Bundle...</button>
+        <button type="button" data-load-bundle>${escapeHTML(desktopText("desktop.menu.loadBundle"))}</button>
       </div>
     `;
 }

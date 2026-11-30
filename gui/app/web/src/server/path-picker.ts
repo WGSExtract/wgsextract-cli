@@ -89,7 +89,7 @@ end run
 export async function pickPath(options: PathPickerOptions = {}): Promise<PathPickResult> {
     const kind = normalizePathPickerKind(options.kind);
     const multiple = kind === "file" && options.multiple === true;
-    const title = String(options.title || (kind === "directory" ? "Choose directory" : multiple ? "Choose files" : "Choose file"));
+    const title = String(options.title || "");
     const defaultLocation = defaultLocationForPath(options.defaultPath, options.bundleRoot);
     if (options.nativePicker) {
         const result = await runTauriNativePicker(options.nativePicker, kind, title, defaultLocation, multiple);
@@ -101,7 +101,7 @@ export async function pickPath(options: PathPickerOptions = {}): Promise<PathPic
     if (platform() !== "darwin") {
         throw new Error("Native file and directory picking requires the Tauri desktop app on this platform.");
     }
-    const result = await runMacOSPicker(kind, title, defaultLocation, multiple);
+    const result = await runMacOSPicker(kind, title || (kind === "directory" ? "Choose directory" : multiple ? "Choose files" : "Choose file"), defaultLocation, multiple);
     if (!result) {
         return { kind, cancelled: true };
     }
