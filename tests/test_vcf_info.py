@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import shlex
+import shutil
 import sqlite3
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -127,6 +130,50 @@ def test_vcf_body_diagnostic_rsids_detect_major_build_without_fastas(
     assert detection.major_build == expected_major
     assert detection.build == target_build
     assert detection.evidence.startswith(f"body rsID match (6/6 vs {expected_major})")
+
+
+@needs_tools("bcftools")
+def test_1746_wrapped_bcftools_samples_bcf_with_dash_prefixed_name(
+    tmp_path, monkeypatch
+):
+    records = [
+        f"chr{chrom}\t{positions['hg19']}\t{rsid}\tA\tG\t50\tPASS\t."
+        for rsid, (chrom, positions) in list(DIAGNOSTIC_RSIDS.items())[:6]
+    ]
+    contigs = dict.fromkeys(record.split("\t")[0] for record in records)
+    header = [
+        "##fileformat=VCFv4.2",
+        *(f"##contig=<ID={chrom}>" for chrom in contigs),
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO",
+    ]
+    vcf = _write_vcf(tmp_path / "sample.vcf", header, records)
+    bcftools = shutil.which("bcftools")
+    assert bcftools is not None
+    subprocess.run(
+        [bcftools, "view", "-Ob", "-o", str(tmp_path / "-sample.bcf"), str(vcf)],
+        check=True,
+        timeout=10,
+    )
+    command = [
+        sys.executable,
+        "-c",
+        "import subprocess, sys; sys.exit(subprocess.call(sys.argv[1:]))",
+        bcftools,
+    ]
+    wrapper = (
+        subprocess.list2cmdline(command)
+        if sys.platform == "win32"
+        else shlex.join(command)
+    )
+    from wgsextract_cli.core import vcf_reference
+
+    monkeypatch.setattr(vcf_reference, "get_tool_path", lambda name: wrapper)
+    monkeypatch.chdir(tmp_path)
+    detection = identify_vcf_reference(
+        "-sample.bcf", header="\n".join(header), ref_lib_dir=str(tmp_path / "empty")
+    )
+    assert detection.build == "hg19"
+    assert detection.evidence.startswith("body rsID match")
 
 
 def test_vcf_body_dbsnp_sqlite_detects_major_build(tmp_path):

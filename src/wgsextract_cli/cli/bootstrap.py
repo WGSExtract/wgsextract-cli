@@ -1,8 +1,12 @@
 import logging
 import os
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from types import FrameType
 from typing import TYPE_CHECKING, TextIO
+
+from wgsextract_cli.core import stop
 
 SIGNAL_EXPLANATIONS = {
     "SIGHUP": "terminal or parent session closed",
@@ -12,12 +16,10 @@ SIGNAL_EXPLANATIONS = {
     "SIGTERM": "normal termination request from kill or a process manager",
 }
 
-_stop_signal: int | None = None
-
 
 def received_stop_signal() -> int | None:
-    """The CLI's stop request, retained if cleanup replaces the handler's exit."""
-    return _stop_signal
+    """The CLI's stop request, retained through command cleanup."""
+    return stop.signum
 
 
 def describe_signal(signum: int) -> str:
@@ -93,23 +95,28 @@ def configure_logging(*, debug: bool = False, quiet: bool = False) -> None:
 def install_signal_handlers() -> None:
     import signal
 
-    from wgsextract_cli.core.execution_context import current
-    from wgsextract_cli.core.process_registry import cleanup_processes
-
-    global _stop_signal
-    _stop_signal = None
+    stop.reset(installed=True)
 
     def signal_handler(signum: int, frame: FrameType | None) -> None:
-        global _stop_signal
-        _stop_signal = signum
-        logging.info(f"Received {describe_signal(signum)}, cleaning up...")
-        if token := current().cancel:
-            token.cancel()
-        cleanup_processes()
-        sys.exit(128 + signum)
+        if stop.signum is None:
+            stop.signum = signum
 
     signal.signal(signal.SIGTERM, signal_handler)
     signal.signal(signal.SIGINT, signal_handler)
+
+
+@contextmanager
+def signal_handlers() -> Iterator[None]:
+    import signal
+
+    previous = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
+    install_signal_handlers()
+    try:
+        yield
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+        stop.reset()
 
 
 def start_parent_monitor(parent_pid: int | None) -> None:

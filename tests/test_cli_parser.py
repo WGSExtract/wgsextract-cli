@@ -2,6 +2,9 @@
 the help and config commands."""
 
 import argparse
+import os
+import signal
+import subprocess
 import sys
 from argparse import Namespace
 from collections.abc import Iterator
@@ -170,6 +173,43 @@ def test_config_bootstrap_survives_a_closed_stdin(monkeypatch, capsys, tmp_path)
 
     assert "Bootstrap cancelled." in capsys.readouterr().out
     assert not (tmp_path / "cfg").exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX terminal and signal")
+def test_1746_interrupt_config_prompt_without_enter(tmp_path):
+    import pty
+    import select
+
+    config_path = tmp_path / "missing.toml"
+    master, terminal = pty.openpty()
+    try:
+        with subprocess.Popen(
+            [
+                sys.executable,
+                "-m",
+                "wgsextract_cli.main",
+                "--config",
+                str(config_path),
+                "config",
+            ],
+            stdin=terminal,
+            stdout=terminal,
+            stderr=subprocess.DEVNULL,
+        ) as process:
+            try:
+                output = b""
+                while b"Would you like to bootstrap" not in output:
+                    assert select.select([master], [], [], 5)[0]
+                    output += os.read(master, 8192)
+                process.send_signal(signal.SIGINT)
+                assert process.wait(timeout=5) == 130
+                assert not config_path.exists()
+            finally:
+                if process.poll() is None:
+                    process.kill()
+    finally:
+        os.close(terminal)
+        os.close(master)
 
 
 def test_1230_config_bootstrap_keeps_a_config_saved_while_it_prompted(

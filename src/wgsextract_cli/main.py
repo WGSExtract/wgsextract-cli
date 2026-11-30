@@ -18,16 +18,16 @@ __all__ = ["main"]
 def main(argv: Sequence[str] | None = None, *, admitted_by: str | None = None) -> None:
     raise_nofile_limit()
     configure_stdio_encoding()
-    with ExitStack() as workspace:
+    with ExitStack() as shutdown, ExitStack() as workspace:
         try:
             workspace.enter_context(workspace_use(admitted_by))
         except (OSError, WGSExtractError) as exc:
             print(f"Cannot use the workspace: {exc}", file=sys.stderr)
             raise SystemExit(1) from None
-        _run(argv, workspace)
+        _run(argv, workspace, shutdown)
 
 
-def _run(argv: Sequence[str] | None, workspace: ExitStack) -> None:
+def _run(argv: Sequence[str] | None, workspace: ExitStack, shutdown: ExitStack) -> None:
     tokens = list(sys.argv[1:] if argv is None else argv)
     try:
         set_config_path(config_path_from_argv(tokens))
@@ -66,13 +66,15 @@ def _run(argv: Sequence[str] | None, workspace: ExitStack) -> None:
 
     from .cli.bootstrap import (
         configure_logging,
-        install_signal_handlers,
+        signal_handlers,
         start_parent_monitor,
     )
+    from .core import stop
+    from .core.process_registry import cleanup_processes
     from .core.run_log import RunLogError, run_logging
 
     configure_logging(debug=args.debug, quiet=args.quiet)
-    install_signal_handlers()
+    shutdown.enter_context(signal_handlers())
     start_parent_monitor(args.parent_pid)
 
     # The desktop starts its server before submitting a job and keeps it idle
@@ -92,6 +94,11 @@ def _run(argv: Sequence[str] | None, workspace: ExitStack) -> None:
                 dispatch_command(args, explicit_dests)
             else:
                 parser.print_help()
+    except KeyboardInterrupt:
+        if stop.signum is None:
+            raise
+        cleanup_processes()
+        raise SystemExit(128 + stop.signum) from None
     except RunLogError as exc:
         import logging
 
