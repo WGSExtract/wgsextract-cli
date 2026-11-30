@@ -30,6 +30,7 @@ mod app_update;
 mod backend;
 mod menu;
 mod native_picker;
+mod native_strings;
 #[cfg(target_os = "macos")]
 mod network_cost;
 mod update_e2e_overlay;
@@ -39,6 +40,7 @@ use menu::{
     ABOUT_MENU_ID, CHECK_FOR_UPDATES_MENU_ID, LOAD_BUNDLE_MENU_ID,
 };
 use native_picker::start_native_picker_listener;
+use native_strings::{gfc_set_native_strings, NativeLocale, NativeStrings};
 
 const PORT_FILE_ENV: &str = "GFC_PORT_FILE";
 
@@ -77,12 +79,13 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             gfc_report_rendered,
+            gfc_set_native_strings,
             gfc_update_check,
             gfc_update_download,
             gfc_update_install,
             gfc_update_check_from_menu
         ])
-        .menu(app_menu)
+        .menu(|app| app_menu(app, &NativeStrings::default()))
         .on_menu_event(|app, event| {
             match event.id().as_ref() {
                 ABOUT_MENU_ID => request_about(app),
@@ -95,6 +98,7 @@ fn main() {
             }
         })
         .manage(BackendProcess::new())
+        .manage(NativeLocale::default())
         .manage(StartupClock {
             started_at,
             rendered: AtomicBool::new(false),
@@ -130,6 +134,7 @@ fn main() {
                     .permission("core:event:allow-listen")
                     .permission("core:event:allow-unlisten")
                     .permission("allow-gfc-report-rendered")
+                    .permission("allow-gfc-set-native-strings")
                     .permission("allow-gfc-update-check")
                     .permission("allow-gfc-update-check-from-menu")
                     .permission("allow-gfc-update-download")

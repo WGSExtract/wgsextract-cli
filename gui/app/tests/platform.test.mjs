@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import nodePath from "node:path";
 import test from "node:test";
+import { localizationLabels, mergeTables, parseTomlStrings } from "../dist/shared/localization.js";
 
 const { effectiveWebUIFont, isAppleOperatingSystem, isTauriRuntime, shouldRenderInPageBundleLoader } = await import("../dist/web/src/client/platform.js");
 const { createDevReload } = await import("../dist/web/src/server/dev-reload.js");
@@ -179,6 +180,10 @@ test("About dialog renders bundle and tool versions with clickable GitHub link",
   try {
     const { state } = await import("../dist/web/src/client/state.js");
     const { aboutVersionRows, githubURL, renderAboutDialog } = await import(`../dist/web/src/client/view/about.js?about=${Date.now()}`);
+    const [english, french] = await Promise.all(["en", "fr"].map(async (locale) =>
+      parseTomlStrings(await readFile(new URL(`../../resources/BuiltinStrings/strings.${locale}.toml`, import.meta.url), "utf8"))));
+    const catalog = mergeTables(english, french);
+    state.labels = localizationLabels(catalog);
     state.manifest = {
       version: "0.3.5",
       setup: { steps: [{ toolName: "WGS Extract CLI", toolVersion: "v0.3.5" }] },
@@ -186,15 +191,14 @@ test("About dialog renders bundle and tool versions with clickable GitHub link",
     };
 
     assert.deepEqual(aboutVersionRows({ wgsextractGuiVersion: state.applicationVersion, manifest: state.manifest }), [
-      { label: "WGS Extract GUI version", value: "9.8.7" },
-      { label: "Bundle version", value: "0.3.5" },
-      { label: "Tool version", value: "WGS Extract CLI v0.3.5" },
+      { label: catalog["app.desktop.about.appVersion"], value: "9.8.7" },
+      { label: catalog["app.desktop.about.bundleVersion"], value: "0.3.5" },
+      { label: catalog["app.desktop.about.toolVersion"], value: "WGS Extract CLI v0.3.5" },
     ]);
     const html = renderAboutDialog();
-    assert.match(html, /MIT License/);
-    assert.match(html, /WGS Extract GUI version/);
-    assert.match(html, /Bundle version/);
-    assert.match(html, /Tool version/);
+    assert.ok(html.includes(catalog["app.desktop.about.license"]));
+    assert.ok(html.includes(catalog["app.desktop.menu.about"].replace("%{name}", "WGS Extract GUI")));
+    assert.doesNotMatch(html, /MIT License/);
     assert.match(html, /WGS Extract CLI v0\.3\.5/);
     assert.match(html, new RegExp(`href="${githubURL}"[^>]+data-about-github`));
   } finally {
@@ -242,6 +246,7 @@ test("Tauri grants IPC only to the exact backend origin and only the commands th
     "core:event:allow-listen",
     "core:event:allow-unlisten",
     "allow-gfc-report-rendered",
+    "allow-gfc-set-native-strings",
     "allow-gfc-update-check",
     "allow-gfc-update-check-from-menu",
     "allow-gfc-update-download",
@@ -250,7 +255,7 @@ test("Tauri grants IPC only to the exact backend origin and only the commands th
   assert.doesNotMatch(main, /updater:default/);
   await assert.rejects(readFile(new URL("../web/packagers/tauri/capabilities/main.json", import.meta.url)), { code: "ENOENT" });
   assert.equal(config.app.security.capabilities, undefined);
-  for (const command of ["gfc_report_rendered", "gfc_update_check", "gfc_update_check_from_menu", "gfc_update_download", "gfc_update_install"]) {
+  for (const command of ["gfc_report_rendered", "gfc_set_native_strings", "gfc_update_check", "gfc_update_check_from_menu", "gfc_update_download", "gfc_update_install"]) {
     assert.match(buildScript, new RegExp(`"${command}"`));
   }
 });
@@ -283,13 +288,12 @@ test("Tauri updater menu follows platform menu conventions", async () => {
   const mainRs = await readFile(new URL("../web/packagers/tauri/src/main.rs", import.meta.url), "utf8");
 
   assert.doesNotMatch(menuRs, /Submenu::with_items\(app, "Updates"/);
-  assert.match(menuRs, /#\[cfg\(target_os = "macos"\)\]\s+add_check_for_updates_to_app_menu/);
-  assert.match(menuRs, /let app_menu_title = app_menu_title\(app\);/);
-  assert.match(menuRs, /find_submenu_by_text\(menu, &app_menu_title\)/);
-  assert.match(menuRs, /#\[cfg\(not\(target_os = "macos"\)\)\]\s+leading_items\.push\(check_for_updates\)/);
+  assert.match(menuRs, /#\[cfg\(target_os = "macos"\)\]\s+let application =\s*mac_application_menu/);
+  assert.match(menuRs, /Submenu::with_items\(\s*app,\s*name,\s*true,\s*&\[\s*&about,\s*check_for_updates/);
+  assert.match(menuRs, /#\[cfg\(not\(target_os = "macos"\)\)\]\s+file_items\.push\(&check_for_updates\)/);
   // Neither the Trash nor a Linux package manager removes what setup put in the home folder; the File
   // menu has the app's Uninstall everywhere but Windows, whose NSIS uninstaller does it.
-  assert.match(menuRs, /#\[cfg\(not\(windows\)\)\]\s+leading_items\.push\(&uninstall\)/);
+  assert.match(menuRs, /#\[cfg\(not\(windows\)\)\]\s+file_items\.push\(&uninstall\)/);
   assert.match(mainRs, /cfg!\(not\(windows\)\) && env_flag\(app_uninstall::AUTO_RUN_UNINSTALL_ENV\)/);
   assert.match(mainRs, /mod menu;/);
   assert.match(mainRs, /app_uninstall::UNINSTALL_MENU_ID => app_uninstall::request_uninstall\(app\)/);

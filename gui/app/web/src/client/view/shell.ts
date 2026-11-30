@@ -1,6 +1,7 @@
 import { visiblePages, type UIMode } from "../../../../shared/ui-mode.js";
 import type { BundleManifest, BundlePage, LocalizedOption } from "../../../../shared/types.js";
 import { escapeAttribute, escapeHTML } from "../dom.js";
+import { desktopText } from "../desktop-text.js";
 import { renderIcon, renderTooltip } from "../model.js";
 import { state } from "../state.js";
 import { renderAppVersion } from "./app-version.js";
@@ -8,7 +9,7 @@ import { renderUpdateNavigationItem } from "./update.js";
 
 function requiredManifest(): BundleManifest {
     if (!state.manifest) {
-        throw new Error("Bundle manifest is not loaded.");
+        throw new Error(desktopText("desktop.manifestMissing"));
     }
     return state.manifest;
 }

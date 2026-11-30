@@ -1,5 +1,6 @@
 import type { PendingConfirmation } from "../../../../shared/types.js";
 import { escapeAttribute, escapeHTML } from "../dom.js";
+import { desktopText } from "../desktop-text.js";
 import { createModalFocusBinder } from "../modal-focus.js";
 import { renderIconTitle, resolveText } from "../model.js";
 import { scheduleRender } from "../rerender.js";
@@ -36,12 +37,12 @@ export function renderConfirmationDialog() {
         ${confirmation.message ? `<p>${escapeHTML(resolveText(confirmation.message, context))}</p>` : ""}
         ${requiredText
         ? `<label class="form-row stacked">
-                <span>${escapeHTML(resolveText(confirmation.prompt ?? `Type "${requiredText}" to confirm.`, context))}</span>
+                <span>${escapeHTML(confirmation.prompt != null ? resolveText(confirmation.prompt, context) : desktopText("desktop.confirmPrompt", { text: requiredText }))}</span>
                 <input type="text" data-confirm-input value="${escapeAttribute(input)}" placeholder="${escapeAttribute(resolveText(requiredText, context))}">
               </label>`
         : ""}
         <div class="modal-actions">
-          <button type="button" class="secondary-button" data-confirm-cancel>${escapeHTML(confirmation.cancelButtonTitle ?? "Cancel")}</button>
+          <button type="button" class="secondary-button" data-confirm-cancel>${escapeHTML(confirmation.cancelButtonTitle ?? desktopText("desktop.cancel"))}</button>
           <button type="button" class="action-button ${action.role === "destructive" ? "danger" : "primary"}" data-confirm-run ${canConfirm ? "" : "disabled"}>${escapeHTML(confirmation.confirmButtonTitle ?? action.title)}</button>
         </div>
       </section>

@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { localizationLabels, mergeTables, parseTomlStrings } from "../dist/shared/localization.js";
 
 globalThis.localStorage = {
   getItem() {
@@ -17,10 +19,13 @@ const { createInitialState, state } = await import("../dist/web/src/client/state
 const { applyMenuCheckResult, checkForUpdates, downloadUpdate, initializeTauriUpdater, installUpdate, updateInProgressOrCached } = await import("../dist/web/src/client/tauri-updater.js");
 const { renderUpdatePopover } = await import("../dist/web/src/client/view/update.js");
 globalThis.fetch = async () => Response.json(state.networkSettings);
+const english = parseTomlStrings(await readFile(new URL("../../resources/BuiltinStrings/strings.en.toml", import.meta.url), "utf8"));
+const french = parseTomlStrings(await readFile(new URL("../../resources/BuiltinStrings/strings.fr.toml", import.meta.url), "utf8"));
 
 function resetState() {
   Object.assign(state, createInitialState(), {
     applicationVersion: "1.0.0",
+    labels: localizationLabels(english),
     networkSettings: { consent: "accepted", allowUpdateChecks: true, mode: "automatic", detectedCost: "unconstrained" },
   });
   delete globalThis.window.__TAURI__;
@@ -253,7 +258,6 @@ test("#1052 Network mode Off keeps startup offline while subscribing to local up
     });
 
     assert.equal(state.update.percent, 100);
-    assert.equal(state.update.message, "Download complete. Ready to install.");
   } finally {
     globalThis.window.setTimeout = originalSetTimeout;
   }
@@ -338,7 +342,37 @@ test("a check the user asked for still reports its failure", async () => {
   await checkForUpdates({ revealOnAvailable: true });
 
   assert.equal(state.update.status, "error");
-  assert.equal(state.update.message, "error sending request for url");
+  assert.ok(renderUpdatePopover().includes(english["app.update.checkError"].replace("%{error}", "error sending request for url")));
+});
+
+test("#1793 an open updater uses the active catalog, including recovery actions and version arguments", async () => {
+  resetState();
+  setTauriMock(async (command) => {
+    if (command === "gfc_update_check") return { currentVersion: "1.0", availableVersion: "1.2", updateRid: 7 };
+    if (command === "gfc_update_download") return { bytesRid: 8 };
+    throw "permission denied";
+  });
+  await checkForUpdates({ revealOnAvailable: true });
+  assert.ok(renderUpdatePopover().includes(english["app.update.download"]));
+
+  state.labels = localizationLabels(mergeTables(english, french));
+  assert.ok(renderUpdatePopover().includes(french["app.update.availableMessage"].replace("%{version}", "1.2")));
+  assert.ok(renderUpdatePopover().includes(french["app.update.download"]));
+  await downloadUpdate();
+  assert.ok(renderUpdatePopover().includes(french["app.update.downloadedMessage"]));
+  assert.ok(renderUpdatePopover().includes(french["app.update.progress"]));
+  await installUpdate();
+  assert.ok(renderUpdatePopover().includes(french["app.update.installError"].replace("%{error}", "permission denied")));
+  assert.ok(renderUpdatePopover().includes(french["app.update.retryInstall"]));
+  assert.doesNotMatch(renderUpdatePopover(), /data-update-download/);
+});
+
+test("#1793 updater availability uses the native code, not English error text", async () => {
+  resetState();
+  setTauriMock(async () => { throw { code: "not-configured", detail: "Updater unavailable" }; });
+  await checkForUpdates({ revealOnAvailable: true });
+  assert.equal(renderUpdatePopover(), "");
+  assert.equal(state.update.supported, false);
 });
 
 test("unchecking Allow check for updates stops the startup check but not File > Check for Updates", async () => {

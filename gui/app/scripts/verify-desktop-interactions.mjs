@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { chromium } from "playwright";
+import { parseTomlStrings } from "../dist/shared/localization.js";
 import { configureOfflineVerification } from "./offline-verification-settings.mjs";
 
 const { values } = parseArgs({ options: { out: { type: "string" }, chromium: { type: "string" } } });
@@ -36,7 +37,7 @@ try {
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
   assert.ok(base, "The local verification server must report its port");
-  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, locale: "en-US" });
   const externalRequests = [];
   await page.route("**/*", (route) => {
     if (new URL(route.request().url()).origin === base) return route.continue();
@@ -47,7 +48,12 @@ try {
     localStorage.setItem("wgsextractGui.sidebarVisible", "false");
     window.__WGSEXTRACT_GUI_TAURI__ = true;
     window.__TAURI__ = {
-      core: { invoke: async () => {
+      core: { invoke: async (command, args) => {
+        if (command === "gfc_set_native_strings") {
+          window.nativeStrings = args.strings;
+          return;
+        }
+        if (command !== "gfc_update_check") throw new Error(`Unexpected Tauri command: ${command}`);
         window.updateChecks = (window.updateChecks ?? 0) + 1;
         if (window.updateChecks === 1) throw new Error("Offline update fixture");
         return { currentVersion: "1.0", availableVersion: "1.1", updateRid: 7 };
@@ -444,6 +450,27 @@ try {
     page.locator("[data-view-reads=vcf_path]").click(),
   ]);
   assert.equal(opening.postDataJSON().path, "/primary.vcf.gz");
+  await page.locator(".genome-viewer-close").click();
+
+  const french = parseTomlStrings(await readFile(new URL("../../resources/BuiltinStrings/strings.fr.toml", import.meta.url), "utf8"));
+  await page.locator('[data-page-id="settings"]').click();
+  await page.locator('[data-section-toggle="settings/standard-ui-options"]').click();
+  await page.locator("[data-locale-picker]").selectOption("fr");
+  await page.waitForFunction(() => document.documentElement.lang === "fr");
+  await page.waitForFunction((label) => window.nativeStrings?.["app.desktop.menu.loadBundle"] === label,
+    french["app.desktop.menu.loadBundle"]);
+  await page.getByRole("separator", { name: french["app.desktop.resizeSidebar"] }).waitFor();
+  await updateToggle.click();
+  const localizedUpdate = page.getByRole("dialog", { name: french["app.update.availableTitle"] });
+  await localizedUpdate.getByRole("button", { name: french["app.update.download"] }).waitFor();
+  await localizedUpdate.getByText(french["app.update.availableMessage"].replace("%{version}", "1.1")).waitFor();
+  await page.screenshot({ path: path.join(output, "update-fr.png") });
+  await localizedUpdate.press("Escape");
+  await page.evaluate(() => window.dispatchEvent(new Event("wgsextract-gui-show-about")));
+  const about = page.getByRole("dialog", { name: french["app.desktop.menu.about"].replace("%{name}", "WGS Extract GUI") });
+  await about.waitFor();
+  await page.screenshot({ path: path.join(output, "about-fr.png") });
+  await about.getByRole("button", { name: "OK", exact: true }).click();
 
   await Promise.all([
     page.waitForEvent("console", { predicate: (message) => message.type() === "error" && message.text().includes("Unhandled desktop UI rejection:") }),

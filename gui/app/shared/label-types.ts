@@ -93,8 +93,6 @@ export type LabelTextKey =
     | "setupDiskSpaceCheckFailedFormat"
     | "setupRunningTitle"
     | "setupNoStepsTitle"
-    | "updateDownloadFailedTitle"
-    | "updateRetryCheckTitle"
     | "setupStatusReadyTitle"
     | "setupStatusOkTitle"
     | "setupStatusFailedTitle"
@@ -188,6 +186,7 @@ export type LabelTextKey =
     | "prerequisitesCheckingTitle"
     | "prerequisitesInstallTitleFormat";
 export interface Labels extends Partial<Record<LabelTextKey, string>> {
+    desktopStrings?: StringMap;
     viewerTitle?: string;
     viewerStrings?: StringMap;
     geneTitle?: string;

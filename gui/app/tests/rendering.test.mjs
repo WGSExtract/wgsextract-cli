@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 import { mergeIconMaps, parseIconMapToml } from "../dist/shared/icon-map.js";
 import { wgseIcons } from "../dist/web/src/client/wgse-icons.js";
-import { parseTomlStrings, parseTomlStringValue } from "../dist/shared/localization.js";
+import { localizationLabels, parseTomlStrings, parseTomlStringValue } from "../dist/shared/localization.js";
 import {
   conditionMatches,
   displayCommand,
@@ -14,6 +14,8 @@ import {
   parseFlatToml,
   serializeFlatToml,
 } from "../dist/shared/rendering.js";
+
+const englishCatalog = parseTomlStrings(readFileSync(new URL("../../resources/BuiltinStrings/strings.en.toml", import.meta.url), "utf8"));
 
 test("parses flat localization TOML with comments and multiline values", () => {
   const table = parseTomlStrings(`
@@ -332,6 +334,7 @@ test("renders sidebar update button with persistent download progress", async ()
   Object.assign(state, nextState, {
     applicationName: "WGSExtract",
     applicationVersion: "0.1.9",
+    labels: localizationLabels(englishCatalog),
     update: {
       ...nextState.update,
       supported: true,
@@ -340,14 +343,13 @@ test("renders sidebar update button with persistent download progress", async ()
       currentVersion: "0.1.9",
       availableVersion: "0.1.10",
       percent: 42,
-      message: "Downloading update...",
     },
   });
 
   const html = renderUpdateNavigationItem();
   assert.match(html, /data-update-toggle/);
   assert.match(html, /aria-controls="update-popover"/);
-  assert.match(html, /Downloading update/);
+  assert.ok(html.includes(englishCatalog["app.update.downloadingTitle"]));
   assert.match(html, /42%/);
   assert.doesNotMatch(html, /data-update-popover/);
 
@@ -361,7 +363,7 @@ test("renders sidebar update button with persistent download progress", async ()
   assert.match(popoverHTML, /width: 42%/);
 });
 
-test("keeps update navigation visible while checking", async () => {
+test("#1793 renders a catalog English fallback even before a localized manifest loads", async () => {
   globalThis.localStorage = {
     getItem() {
       return null;
@@ -378,13 +380,12 @@ test("keeps update navigation visible while checking", async () => {
       ...nextState.update,
       supported: true,
       status: "checking",
-      message: "Checking for updates...",
     },
   });
 
   const html = renderUpdateNavigationItem();
   assert.match(html, /data-update-toggle/);
-  assert.match(html, /Checking for updates/);
+  assert.ok(html.includes(englishCatalog["app.update.checkingTitle"]));
 });
 
 test("labels update check failures distinctly from available updates", async () => {
@@ -400,22 +401,23 @@ test("labels update check failures distinctly from available updates", async () 
   const { renderUpdateNavigationItem, renderUpdatePopover } = await import("../dist/web/src/client/view/update.js");
   const nextState = createInitialState();
   Object.assign(state, nextState, {
+    labels: localizationLabels(englishCatalog),
     update: {
       ...nextState.update,
       supported: true,
       status: "error",
       popoverVisible: true,
       currentVersion: "0.3.5",
-      message: "Command gfc_update_check not allowed by ACL",
+      errorDetail: "Command gfc_update_check not allowed by ACL",
     },
   });
 
   const html = renderUpdateNavigationItem();
-  assert.match(html, /Update check failed/);
+  assert.ok(html.includes(englishCatalog["app.update.checkFailed"]));
   assert.doesNotMatch(html, /Update available/);
 
   const popoverHTML = renderUpdatePopover();
-  assert.match(popoverHTML, /Update check failed/);
+  assert.ok(popoverHTML.includes(englishCatalog["app.update.checkFailed"]));
   assert.doesNotMatch(popoverHTML, /Update available/);
   // Version list should be suppressed when no available version is known.
   assert.doesNotMatch(popoverHTML, /update-version-list/);
