@@ -886,6 +886,11 @@ Modules that use shared `out/fake_30x` data must declare
 through a fixture from `tests/server_data.py`. The planner and scheduler
 use that marker to keep all shared-data modules in one shard and on one worker.
 
+On Linux ARM64, the xdist scheduler keeps modules that launch PowerShell
+on one worker to avoid overlapping `pwsh` startups (#1831). Other modules
+still run in parallel. The lane uses PowerShell from the hosted runner image;
+PowerShell crashes still fail tests and are not retried.
+
 - **Core:** every test not explicitly listed in `INTEGRATION_MODULES` in
   `scripts/ci_test_tiers.py`. New tests automatically join this tier.
 - **Integration:** the realignment, analyze-workflow, benchmark,
