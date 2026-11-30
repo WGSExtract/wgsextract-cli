@@ -191,6 +191,9 @@ def _resume_alignment(
     step is complete, then report the alignment as this run's output."""
     indexing = journal.decide(_index_step(out_path))
     if journal.dry_run:
+        from .stage_plan import reused_alignment
+
+        reused_alignment(decision, indexing, out_path)
         return
     if indexing.run:
         with journal.running(indexing):
