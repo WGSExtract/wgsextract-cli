@@ -137,6 +137,7 @@ class PreflightEstimate:
     operation: Operation
     resources: tuple[ResourceEstimate, ...]
     notes: tuple[str, ...]
+    disk_phases: tuple[tuple[tuple[str, str, int | None], ...], ...] = ()
 
     def to_dict(self) -> dict[str, object]:
         """Versioned JSON-compatible data, without executing any external tool."""
@@ -146,6 +147,11 @@ class PreflightEstimate:
             "resources": [resource.to_dict() for resource in self.resources],
             "notes": list(self.notes),
         }
+
+
+def alignment_index_bytes(output: int | None) -> int | None:
+    """Planning allowance for a new index beside its alignment."""
+    return None if output is None else max(64 * 1024, math.ceil(output / 100))
 
 
 @dataclass(frozen=True)

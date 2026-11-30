@@ -101,6 +101,7 @@ from wgsextract_cli.core.ref_library.assets import (
 from wgsextract_cli.core.ref_library.assets import (
     resolve_reference_library as resolve_reference_library,
 )
+from wgsextract_cli.core.remote_input import check_public
 from wgsextract_cli.core.remote_input import check_url as check_url
 from wgsextract_cli.core.remote_input import fetch_index as fetch_index
 from wgsextract_cli.core.remote_input import index_files as index_files
@@ -130,6 +131,7 @@ from wgsextract_cli.core.resource_estimates import (
 from wgsextract_cli.core.resource_policy import stage_thread_plan as stage_thread_plan
 from wgsextract_cli.core.results import current_result as current_result
 from wgsextract_cli.core.steps import Decision as Decision
+from wgsextract_cli.core.steps import ResumePolicy
 from wgsextract_cli.core.steps import Step as Step
 from wgsextract_cli.core.steps import StepJournal as StepJournal
 from wgsextract_cli.core.steps import resume_policy as resume_policy
@@ -248,6 +250,15 @@ from .realignment.steps import (
 )
 
 
+class _OfflineRemotePolicy(ResumePolicy):
+    def forced(self, step: str) -> str | None:
+        return super().forced(step) or (
+            "remote input identity is not checked offline"
+            if step in {"extract", "align"}
+            else None
+        )
+
+
 def run_realign(params: RealignParams) -> None:
     """The ``realign`` operation (``api.align.realign``)."""
     align_cmd.add_read_inputs(params.r1, params.r2)
@@ -258,8 +269,17 @@ def run(params: RealignParams) -> None:
     job = RealignJob.of(params)
     validate_output_profile(job.output_profile or "default")
     if is_url(job.input):
-        check_url(job.input)
-        remote_file(job.input)  # Reachable, or an error naming it.
+        if params.dry_run:
+            check_public(job.input)
+            if not job.input.lower().endswith((".bam", ".cram")):
+                raise UsageError("Remote --input must name a .bam or .cram file.")
+            if not job.platform:
+                raise UsageError(
+                    "Pass --platform for an offline dry run of a remote input."
+                )
+        else:
+            check_url(job.input)
+            remote_file(job.input)  # Reachable, or an error naming it.
     else:
         verify_paths_exist({"--input": job.input})
         # A uBAM has no sequence dictionary to find the target reference by:
@@ -314,11 +334,17 @@ def run(params: RealignParams) -> None:
     if selected_aligner == "bonefish":
         # A supplied FASTQ can be the same while --input selects another build.
         # Fingerprint the actual target before accepting a journal hit.
-        target = _long_read_reference(job, target)
-        if target is None:
+        if not (params.dry_run and is_url(job.input)):
+            target = _long_read_reference(job, target)
+        if not target or not Path(target).is_file():
             raise UsageError("bonefish realignment needs a target FASTA: pass --ref.")
         job.ref = target
-    if job.aligner == "bwa-mem2" and target and Path(target).is_file():
+    if (
+        not params.dry_run
+        and job.aligner == "bwa-mem2"
+        and target
+        and Path(target).is_file()
+    ):
         align_cmd.ensure_fasta_index(target)
         # wgse-bwa-mem3 standing in, and wgse-bwa-mem2 0.5.0 and later, map
         # without bwa-mem2's .0123 file.
@@ -328,7 +354,7 @@ def run(params: RealignParams) -> None:
             align_cmd.bwa_mem2_memory_model(job.native_aligners), target
         ):
             bwa_mem2.check_index(target)
-    if selected_aligner == "bwa-mem3" and not job.gpu:
+    if not params.dry_run and selected_aligner == "bwa-mem3" and not job.gpu:
         # Before hours of extraction: the aligner and its index.
         align_cmd.bwa_mem3_command(job)
         if target and Path(target).is_file():
@@ -345,6 +371,10 @@ def run(params: RealignParams) -> None:
     job.outdir = outdir
 
     policy = resume_policy(params)
+    if policy.dry_run and is_url(job.input):
+        policy = _OfflineRemotePolicy(
+            restart=policy.restart, force_steps=policy.force_steps, dry_run=True
+        )
     if job.r1:
         logical_r1, logical_r2 = job.r1, job.r2
     elif job.platform == "ultima" or align_cmd.is_long_read(job):

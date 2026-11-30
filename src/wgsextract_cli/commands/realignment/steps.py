@@ -60,6 +60,7 @@ from .preparation import (
 from .resources import (
     _disk_fits,
     _disk_requirements,
+    _extracted_alignment_needs,
     _long_read_disk_requirements,
     _minimap2_needs,
     _Needs,
@@ -67,6 +68,7 @@ from .resources import (
     _require,
     _short_read_plan,
 )
+from .stage_plan import plan_short_reads, planning_read_count
 
 
 def _single_part_minimap2_reference(target: str | None) -> bool:
@@ -79,6 +81,83 @@ def _single_part_minimap2_reference(target: str | None) -> bool:
         return False
     with path.open("rb") as fasta:
         return fasta.read(1) == b">"
+
+
+def _streaming_memory_fits(
+    job: RealignJob,
+    target: str | None,
+    threads: str,
+    memory: str,
+    reads: int | None,
+    read_length: float | None,
+    additional_ram_bytes: int,
+    *,
+    bwa: bool,
+    minimap2: bool,
+    paired: bool,
+    dry_run: bool = False,
+) -> bool:
+    if additional_ram_bytes > available_memory():
+        return False
+    if bwa and (dry_run or (target and Path(target).is_file())):
+        samblaster = align_cmd.duplicate_marker(paired=paired) == "samblaster"
+        if dry_run and (not target or not Path(target + ".fai").is_file()):
+            # A BWA index's .ann supplies its size even without a FASTA index.
+            # Use the read-only memory model rather than preparing an index.
+            tool = align_cmd.short_read_tool(job)
+            return align_cmd.streaming_mapping_fits(
+                target or "",
+                tool,
+                threads=threads,
+                alignment_threads=str(stage_thread_plan(job.threads).alignment),
+                memory=align_cmd.short_read_sort_memory(tool, memory, log=False),
+                samblaster=samblaster,
+                reads=reads,
+                platform=job.platform,
+                read_length=read_length,
+                additional_ram_bytes=additional_ram_bytes,
+            )
+        assert target is not None
+        aligner, aligner_memory = _short_read_plan(
+            job,
+            target,
+            threads=threads,
+            memory=memory,
+            samblaster=samblaster,
+            reads=reads,
+            read_length=read_length,
+            additional_ram_bytes=additional_ram_bytes,
+        )
+        return align_cmd.streaming_mapping_fits(
+            target,
+            aligner.memory_model,
+            threads=threads,
+            alignment_threads=str(
+                stage_thread_plan(job.threads, metal=aligner.gpu).alignment
+            ),
+            memory=aligner_memory,
+            samblaster=samblaster,
+            reads=reads,
+            platform=job.platform,
+            read_length=read_length,
+            additional_ram_bytes=additional_ram_bytes,
+            gpu_bytes=align_cmd.aligner_gpu_bytes(aligner, target, reads),
+            dense_sa_bytes=aligner.dense_sa_bytes,
+        )
+    if minimap2:
+        needs = _minimap2_needs(
+            job,
+            [job.input],
+            target,
+            threads,
+            memory,
+            reads=reads,
+            samblaster=align_cmd.duplicate_marker(paired=True) == "samblaster",
+            streaming=True,
+            additional_ram_bytes=additional_ram_bytes,
+        )
+        return needs.memory is not None and needs.memory <= available_memory()
+    return True
 
 
 def _run_steps(
@@ -119,7 +198,20 @@ def _run_steps(
             _resume_alignment(journal, decision, out_path, target, threads)
             return
         if journal.dry_run:
-            journal.decide(_index_step(out_path))
+            plan_short_reads(
+                job,
+                decision,
+                journal.decide(_index_step(out_path)),
+                None,
+                reference=target,
+                outdir=outdir,
+                threads=threads,
+                memory=memory,
+                fastqs=(),
+                streaming=False,
+                fused=True,
+                reads=planning_read_count(job.input, threads),
+            )
             return
         # Single-end reads with flow tags: streamed into the aligner, no FASTQs.
         reads = indexed_read_count(job.input, threads)
@@ -259,6 +351,57 @@ def _run_steps(
         )
     )
     align_decision: Decision | None = None
+    fallback = None
+    planned_reads = None
+    planned_read_length = None
+    collate_ram = 0
+    if journal.dry_run and need_extract:
+        planned_reads = planning_read_count(job.input, threads)
+        if streaming:
+            sample = (
+                alignment_sample(job.input)
+                if job.input.lower().endswith(".bam")
+                else None
+            )
+            planned_read_length = sample.read_length if sample else None
+            collate_ram = collate_working_memory(
+                job.input,
+                threads,
+                memory,
+                records=planned_reads,
+                max_record_bytes=sample.max_record_bytes if sample else None,
+            )
+            if not _streaming_memory_fits(
+                job,
+                target,
+                threads,
+                memory,
+                planned_reads,
+                planned_read_length,
+                collate_ram,
+                bwa=bwa,
+                minimap2=minimap2,
+                paired=bool(r2_path),
+                dry_run=True,
+            ):
+                streaming = False
+                fallback = "Available RAM is estimated to require file extraction; the aligner does not change."
+            elif not job.no_preflight and not _disk_fits(
+                _disk_requirements(
+                    job.input,
+                    outdir,
+                    need_extract=False,
+                    reads=planned_reads,
+                    keep_fastq=job.keep_fastq,
+                    streaming=True,
+                )
+            ):
+                streaming = False
+                fallback = (
+                    "The streaming disk guard predicts a fallback to file extraction."
+                )
+            else:
+                fallback = "Streaming is estimated; realign can fall back to file extraction if RAM is insufficient."
     if journal.dry_run or not need_extract:
         if need_extract and not streaming:
             extract_decision = journal.decide(extract_step)
@@ -269,7 +412,23 @@ def _run_steps(
             _resume_alignment(journal, align_decision, out_path, target, threads)
             return
         if journal.dry_run:
-            journal.decide(_index_step(out_path))
+            plan_short_reads(
+                job,
+                align_decision,
+                journal.decide(_index_step(out_path)),
+                extract_decision,
+                reference=target,
+                outdir=outdir,
+                threads=threads,
+                memory=memory,
+                fastqs=tuple(p for p in (r1_path, r2_path) if p),
+                streaming=streaming,
+                fused=streaming,
+                reads=planned_reads,
+                read_length=planned_read_length,
+                collate_ram=collate_ram if streaming else 0,
+                fallback=fallback,
+            )
             return
     if job.gpu:
         # Only once the alignment will run: a dry run or a finished one needs no GPU.
@@ -302,50 +461,18 @@ def _run_steps(
             records=reads,
             max_record_bytes=sample.max_record_bytes,
         )
-        fits = additional_ram_bytes <= available_memory()
-        if fits and target and Path(target).is_file() and bwa:
-            samblaster = (
-                align_cmd.duplicate_marker(paired=bool(r2_path)) == "samblaster"
-            )
-            aligner, aligner_memory = _short_read_plan(
-                job,
-                target,
-                threads=threads,
-                memory=memory,
-                samblaster=samblaster,
-                reads=reads,
-                read_length=read_length,
-                additional_ram_bytes=additional_ram_bytes,
-            )
-            fits = align_cmd.streaming_mapping_fits(
-                target,
-                aligner.memory_model,
-                threads=threads,
-                alignment_threads=str(
-                    stage_thread_plan(job.threads, metal=aligner.gpu).alignment
-                ),
-                memory=aligner_memory,
-                samblaster=samblaster,
-                reads=reads,
-                platform=job.platform,
-                read_length=read_length,
-                additional_ram_bytes=additional_ram_bytes,
-                gpu_bytes=align_cmd.aligner_gpu_bytes(aligner, target, reads),
-                dense_sa_bytes=aligner.dense_sa_bytes,
-            )
-        elif fits and minimap2:
-            needs = _minimap2_needs(
-                job,
-                [job.input],
-                target,
-                threads,
-                memory,
-                reads=reads,
-                samblaster=align_cmd.duplicate_marker(paired=True) == "samblaster",
-                streaming=True,
-                additional_ram_bytes=additional_ram_bytes,
-            )
-            fits = needs.memory is not None and needs.memory <= available_memory()
+        fits = _streaming_memory_fits(
+            job,
+            target,
+            threads,
+            memory,
+            reads,
+            read_length,
+            additional_ram_bytes,
+            bwa=bwa,
+            minimap2=minimap2,
+            paired=bool(r2_path),
+        )
         if not fits:
             logging.info(
                 "Holding a collate bucket (~%.1f GiB) beside alignment does not "
@@ -609,40 +736,6 @@ def _run_steps(
     else:  # kept by the --keep-fastq run that extracted them
         current_result().add_input(r1_path, "fastq_r1")
         current_result().add_input(r2_path, "fastq_r2")
-
-
-def _extracted_alignment_needs(
-    job: RealignJob,
-    target: str | None,
-    outdir: str,
-    threads: str,
-    memory: str,
-    reads: int | None,
-    read_length: float | None,
-    minimap2: bool,
-) -> _Needs:
-    if minimap2:
-        return _minimap2_needs(
-            job,
-            [job.input],
-            target,
-            threads,
-            memory,
-            reads=reads,
-            samblaster=align_cmd.duplicate_marker(paired=True) == "samblaster",
-        )
-    return _report_resource_estimates(
-        job,
-        target,
-        outdir,
-        threads,
-        memory,
-        reads,
-        input_paths=[job.input],
-        need_extract=True,
-        paired=True,
-        read_length=read_length,
-    )
 
 
 def _recover_retained_fastqs(

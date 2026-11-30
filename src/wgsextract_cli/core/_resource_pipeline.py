@@ -36,6 +36,7 @@ from ._resource_inputs import (
     ResourceEstimate,
     _disk_space,
     _input_size,
+    alignment_index_bytes,
     bcftools_batches,
     dv_calling_regions,
     long_read_disk,
@@ -637,7 +638,7 @@ def estimate_resources(
         demands += reference_evidence_demands(
             output_dir, gatk_staging_dir, gvcf_bytes, GVCF_COPIES
         )
-    indexes = None if output is None else max(64 * 1024, math.ceil(output / 100))
+    indexes = alignment_index_bytes(output)
     if operation == "gatk" and gatk_workers > 1:
         # Shards coexist with the gathered output.
         demands += [
@@ -722,4 +723,11 @@ def estimate_resources(
     ]
     if operation in {"align", "realign"} and not reference:
         resources.append(ResourceEstimate("disk", None, None, {}))
-    return PreflightEstimate(operation, tuple(resources), tuple(notes))
+    return PreflightEstimate(
+        operation,
+        tuple(resources),
+        tuple(notes),
+        tuple((*demands, *phase) for phase in staged_phases)
+        if staged_phases is not None
+        else (),
+    )

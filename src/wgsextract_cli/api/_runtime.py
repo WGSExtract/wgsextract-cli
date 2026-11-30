@@ -488,7 +488,13 @@ def _prepare(params: Params, result: CommandResult) -> Path | None:
     input_path = getattr(params, "input", None)
     if isinstance(input_path, str) and is_url(input_path):
         check_public(input_path)  # Before a secret in it is recorded.
-        result.add_input(input_path, "input")
+        result.add_input(
+            input_path,
+            "input",
+            probe_remote=not (
+                params.COMMAND == "realign" and getattr(params, "dry_run", False)
+            ),
+        )
     for name in () if params.PRIVATE_PROVENANCE else INPUT_ARGS:
         path = getattr(params, name, None)
         if isinstance(path, Path) and path.expanduser().exists():
