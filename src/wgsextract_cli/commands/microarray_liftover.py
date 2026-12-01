@@ -29,7 +29,12 @@ from wgsextract_cli.core.microarray.raw_liftover_chains import (
     target_status,
     unavailable_message,
 )
-from wgsextract_cli.core.microarray.raw_parse import build_key, parse_raw_file, raw_stem
+from wgsextract_cli.core.microarray.raw_parse import (
+    ParsedRawFile,
+    build_key,
+    parse_raw_file,
+    raw_stem,
+)
 from wgsextract_cli.core.microarray.targets import download_chain, installed_chain_copy
 from wgsextract_cli.core.ref_library.assets import resolve_reference_library
 from wgsextract_cli.core.results import current_result, human_output
@@ -52,22 +57,29 @@ def _library(params: MicroarrayLiftoverParams) -> tuple[str, list[str]]:
     return reflib, list(dict.fromkeys(chain_directories(configured, search)))
 
 
-def _source_build(
-    params: MicroarrayLiftoverParams, input_path: Path
-) -> tuple[str, str]:
-    if params.source_build:
-        return parse_build(params.source_build, "--source-build"), "--source-build"
-    parsed = parse_raw_file(
+def _parse(params: MicroarrayLiftoverParams, input_path: Path) -> ParsedRawFile:
+    return parse_raw_file(
         input_path,
         template_roots=_template_roots(str(params.ref) if params.ref else None),
     )
+
+
+def _source_build(
+    params: MicroarrayLiftoverParams, input_path: Path
+) -> tuple[str, str, ParsedRawFile | None]:
+    """The source build key, where it came from, and the parsed file when this
+    had to parse it."""
+    if params.source_build:
+        given = parse_build(params.source_build, "--source-build")
+        return given, "--source-build", None
+    parsed = _parse(params, input_path)
     key = build_key(parsed.build)
     if key not in BUILDS:
         raise UsageError(
             f"{input_path.name} is on {parsed.build} ({parsed.build_source}), which "
             "no liftOver chain covers; pass --source-build if that is wrong."
         )
-    return key, parsed.build_source
+    return key, parsed.build_source, parsed
 
 
 def _target_values(statuses: list[TargetStatus], download: bool) -> dict[str, str]:
@@ -88,7 +100,7 @@ def _list_targets(params: MicroarrayLiftoverParams) -> None:
     if params.input is not None:
         input_path = Path(params.input).expanduser().absolute()
         verify_paths_exist({"--input": str(input_path)})
-        source, source_from = _source_build(params, input_path)
+        source, source_from, _ = _source_build(params, input_path)
     _reflib, directories = _library(params)
     statuses = all_target_statuses(source, directories)
     download = params.download is True
@@ -155,7 +167,9 @@ def run_microarray_liftover(params: MicroarrayLiftoverParams) -> None:
     verify_paths_exist({"--input": str(input_path)})
     result.add_input(input_path, "raw_file")
     target = parse_build(params.target, "--target")
-    source, source_from = _source_build(params, input_path)
+    source, source_from, parsed = _source_build(params, input_path)
+    # Known reverse-strand calls of the detected chip are put right first.
+    strand_quirks = (parsed or _parse(params, input_path)).strand_quirks
     if source == target:
         raise UsageError(
             f"{input_path.name} is already on {BUILD_NAMES[target]} ({source_from}); "
@@ -185,6 +199,7 @@ def run_microarray_liftover(params: MicroarrayLiftoverParams) -> None:
             status.steps,
             target=target,
             provenance=provenance_line(target, __version__),
+            strand_quirks=strand_quirks,
         )
         publish_output_set({staged: output})
 
@@ -206,6 +221,7 @@ def run_microarray_liftover(params: MicroarrayLiftoverParams) -> None:
         lifted_markers=tally.lifted,
         dropped_markers=tally.dropped_total,
         complemented_markers=tally.inverted,
+        strand_corrected_markers=tally.strand_corrected,
         **{
             f"dropped_{reason}": tally.dropped.get(reason, 0) for reason in DROP_REASONS
         },
@@ -227,7 +243,8 @@ def run_microarray_liftover(params: MicroarrayLiftoverParams) -> None:
         f"Lifted {input_path.name} from {BUILD_NAMES[source]} ({source_from}) to "
         f"{BUILD_NAMES[target]} with {', '.join(chains)}.\n"
         f"  Markers kept: {tally.lifted:,} of {tally.total:,} "
-        f"({tally.inverted:,} complemented in inverted regions)\n"
+        f"({tally.inverted:,} complemented in inverted regions, "
+        f"{tally.strand_corrected:,} known reverse-strand calls corrected)\n"
         f"  Markers dropped: {tally.dropped_total:,}\n"
         f"  Output: {output}"
     )

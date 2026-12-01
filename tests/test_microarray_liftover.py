@@ -12,6 +12,8 @@ from tests.smoke_utils import run_cli
 from wgsextract_cli.api import microarray
 from wgsextract_cli.api.microarray import MicroarrayLiftoverParams
 from wgsextract_cli.core.microarray import targets
+from wgsextract_cli.core.microarray.raw_liftover import lift_raw_file
+from wgsextract_cli.core.microarray.raw_liftover_chains import LiftStep
 
 _SIZE = 1_000_000
 
@@ -188,6 +190,49 @@ def test_liftover_two_chain_route_and_source_override(tmp_path):
     assert out.read_text(encoding="utf-8").startswith("# build 38\n")
     listed = _lift(input=out, targets=True, ref=lib)
     assert listed.details["source_build"] == "GRCh38"
+
+
+def test_liftover_puts_known_reverse_strand_calls_on_the_plus_strand(tmp_path):
+    # Review of #1866: a marker the chip reported on the reverse strand (as
+    # 23andMe V2 did rs1799883: AG reported, CT forward) is corrected before
+    # the chain's own inversion, as raw merge and raw compare correct it.
+    lib = tmp_path / "lib"
+    _write_chain(lib, "hg19ToHg38.over.chain.gz", _HG19_TO_HG38)
+    raw = tmp_path / "genome.txt"
+    raw.write_text(
+        "rsA\t1\t1501\tAA\n"  # reported reverse, region kept: AA -> TT
+        "rsB\t1\t3501\tAG\n"  # reported reverse, region inverted: stays AG
+        "rsC\t1\t3601\tCT\n"  # already forward, region inverted: CT -> GA
+        "rsD\t1\t3701\t--\n",  # a no-call stays one
+        encoding="utf-8",
+    )
+    quirk = (frozenset("AG"), frozenset("CT"))
+    quirks = {
+        (rsid, "1", pos): quirk
+        for rsid, pos in [("rsA", 1501), ("rsB", 3501), ("rsC", 3601), ("rsD", 3701)]
+    }
+    steps = [
+        LiftStep(
+            "hg19",
+            "hg38",
+            targets.HG19_TO_HG38_CHAIN,
+            str(lib / "hg19ToHg38.over.chain.gz"),
+        )
+    ]
+    out = tmp_path / "out.txt"
+
+    tally = lift_raw_file(
+        raw, out, steps, target="hg38", provenance="test", strand_quirks=quirks
+    )
+
+    assert _markers(out) == [
+        ["rsA", "1", "11501", "TT"],
+        ["rsD", "1", "899300", "--"],
+        ["rsC", "1", "899400", "GA"],
+        ["rsB", "1", "899500", "AG"],
+    ]
+    assert tally.strand_corrected == 2
+    assert tally.inverted == 3
 
 
 @pytest.mark.parametrize(

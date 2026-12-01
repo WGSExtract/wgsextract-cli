@@ -28,9 +28,11 @@ from wgsextract_cli.core.microarray.raw_liftover_chains import (
     LiftStep,
 )
 from wgsextract_cli.core.microarray.raw_parse import (
+    StrandQuirkMap,
     infer_delimiter,
     is_valid_genotype,
     normalize_chrom,
+    normalize_strand_for_ref,
 )
 from wgsextract_cli.core.microarray.revisions import (
     _COLUMN_LABELS,
@@ -80,11 +82,14 @@ _HEADER_PATTERNS = {
 
 @dataclass
 class LiftoverTally:
-    """Markers by outcome; ``inverted`` counts kept calls that were complemented."""
+    """Markers by outcome; ``inverted`` counts kept markers in regions the chains
+    invert, ``strand_corrected`` kept calls of known reverse-strand markers put
+    on the plus strand."""
 
     total: int = 0
     lifted: int = 0
     inverted: int = 0
+    strand_corrected: int = 0
     skipped_lines: int = 0
     dropped: Counter[str] = field(default_factory=Counter)
     header_lines_updated: int = 0
@@ -100,6 +105,7 @@ class LiftoverTally:
             "dropped_markers": self.dropped_total,
             "dropped_by_reason": {r: self.dropped.get(r, 0) for r in DROP_REASONS},
             "complemented_markers": self.inverted,
+            "strand_corrected_markers": self.strand_corrected,
             "skipped_lines": self.skipped_lines,
             "header_lines_updated": self.header_lines_updated,
         }
@@ -250,8 +256,14 @@ def lift_raw_file(
     *,
     target: str,
     provenance: str,
+    strand_quirks: StrandQuirkMap | None = None,
 ) -> LiftoverTally:
-    """Write source_path lifted along steps to output_path; return the tally."""
+    """Write source_path lifted along steps to output_path; return the tally.
+
+    ``strand_quirks`` (from ``raw_parse``) names markers the detected chip
+    reported on the reverse strand. Their calls are put on the plus strand, as
+    ``raw merge`` and ``raw compare`` normalize them, before the chains' own
+    inversion is applied."""
     try:
         text = decode_text(read_raw_bytes(source_path))
     except (OSError, EOFError, UnicodeDecodeError) as error:
@@ -345,12 +357,29 @@ def lift_raw_file(
         for marker in kept:
             fields = list(marker.fields)
             fields[2] = str(marker.target_pos)
-            if marker.inverted:
+            reverse_strand = _reverse_strand_call(fields, marker, strand_quirks)
+            tally.strand_corrected += reverse_strand
+            tally.inverted += marker.inverted
+            # A reverse-strand call in an inverted region is already right.
+            if reverse_strand != marker.inverted:
                 for column in range(3, min(len(fields), 5)):
                     fields[column] = fields[column].translate(_COMPLEMENT)
-                tally.inverted += 1
             out.write(_join(fields, delimiter, marker.quoted) + newline)
     return tally
+
+
+def _reverse_strand_call(
+    fields: Sequence[str], marker: _Marker, strand_quirks: StrandQuirkMap | None
+) -> bool:
+    """True when the call is a known reverse-strand report of its marker."""
+    if not strand_quirks:
+        return False
+    key = (fields[0].strip(), marker.norm_chrom, marker.source_pos)
+    quirk = strand_quirks.get(key)
+    if quirk is None:
+        return False
+    call = "".join(field.strip().upper() for field in fields[3:5])
+    return normalize_strand_for_ref(call, quirk) != call
 
 
 def provenance_line(target: str, version: str) -> str:
