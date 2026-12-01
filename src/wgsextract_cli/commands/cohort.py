@@ -6,12 +6,16 @@ import json
 import re
 from collections import Counter
 from collections.abc import Iterable, Iterator
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from wgsextract_cli.api._runtime import checkpoint
-from wgsextract_cli.api._specs.cohort import CohortSummarizeParams
+from wgsextract_cli.api._specs.cohort import (
+    CohortAnalysisParams,
+    CohortDisclosureParams,
+    CohortSummarizeParams,
+)
 from wgsextract_cli.commands.cohort_counts import CohortRow, chromosome_rows
 from wgsextract_cli.commands.cohort_inputs import (
     Cohort,
@@ -20,7 +24,7 @@ from wgsextract_cli.commands.cohort_inputs import (
     verify_artifact,
 )
 from wgsextract_cli.commands.cohort_qc import join
-from wgsextract_cli.commands.cohort_vcf import prepare_participant
+from wgsextract_cli.commands.cohort_vcf import Prepared, prepare_participant
 from wgsextract_cli.core.atomic_output import atomic_write
 from wgsextract_cli.core.builds import build_from_chr1_length
 from wgsextract_cli.core.config import typed_settings
@@ -97,25 +101,38 @@ class Disclosure:
     flagged_rows: int = 0
     below: Counter[str] = field(default_factory=Counter)
 
+    @classmethod
+    def from_params(cls, params: CohortDisclosureParams, cohort: Cohort) -> Disclosure:
+        defaults = typed_settings()
+        return cls(
+            len(cohort.participants),
+            params.min_samples or defaults.cohort_min_samples,
+            params.min_allele_count or defaults.cohort_min_allele_count,
+            params.min_carriers or defaults.cohort_min_carriers,
+        )
+
+    def allows(self, row: CohortRow) -> bool:
+        carriers = row.carriers
+        checks = (
+            ("callable_samples", row.callable_samples < self.min_samples),
+            ("allele_count", row.ac < self.min_allele_count),
+            ("carriers", carriers < self.min_carriers),
+            ("non_carriers", row.callable_samples - carriers < self.min_carriers),
+        )
+        reasons = [reason for reason, failed in checks if failed]
+        flagged = bool(reasons) or self.samples < self.min_samples
+        self.below.update(reasons)
+        self.flagged_rows += flagged
+        return not flagged
+
     def rows(
         self, rows: Iterable[CohortRow], export: TableWriter | None
     ) -> Iterator[Row]:
         for row in rows:
-            carriers = row.carriers
-            non_carriers = row.callable_samples - carriers
-            checks = (
-                ("callable_samples", row.callable_samples < self.min_samples),
-                ("allele_count", row.ac < self.min_allele_count),
-                ("carriers", carriers < self.min_carriers),
-                ("non_carriers", non_carriers < self.min_carriers),
-            )
-            reasons = [reason for reason, failed in checks if failed]
-            flagged = bool(reasons) or self.samples < self.min_samples
-            self.below.update(reasons)
-            self.flagged_rows += flagged
-            if export is not None and not flagged:
-                export.write([(row.chrom, row.pos, row.ref, row.alt, carriers)])
-            yield (*row, flagged)
+            allowed = self.allows(row)
+            if export is not None and allowed:
+                export.write([(row.chrom, row.pos, row.ref, row.alt, row.carriers)])
+            yield (*row, not allowed)
 
     def warn(self) -> None:
         if self.samples < self.min_samples:
@@ -140,7 +157,7 @@ class Disclosure:
                 )
 
 
-def _scope(params: CohortSummarizeParams, lengths: dict[str, int]) -> Intervals:
+def _scope(params: CohortAnalysisParams, lengths: dict[str, int]) -> Intervals:
     autosomes = {chrom: n for chrom, n in lengths.items() if _AUTOSOME.fullmatch(chrom)}
     aliases: dict[str, str] = {}
     for chrom in autosomes:
@@ -223,28 +240,107 @@ def _refuse_collisions(targets: Iterable[Path], inputs: set[Path]) -> None:
             raise UsageError("Cohort outputs must not overwrite an input file.")
 
 
+@dataclass(frozen=True)
+class CohortAnalysis:
+    params: CohortAnalysisParams
+    cohort: Cohort
+    outdir: Path
+    min_relatedness: float
+    thresholds: Thresholds
+
+    @classmethod
+    def load(cls, params: CohortAnalysisParams) -> CohortAnalysis:
+        return cls(
+            params,
+            read_cohort(params.cohort_manifest),
+            local_path(Path.cwd(), str(params.outdir or Path.cwd())),
+            typed_settings().cohort_min_relatedness
+            if params.min_relatedness is None
+            else params.min_relatedness,
+            Thresholds(
+                params.min_depth, params.min_depth, params.min_gq, params.min_gq
+            ),
+        )
+
+    def check_targets(
+        self, stem: Path, targets: Iterable[Path], *, extra_inputs: Iterable[Path] = ()
+    ) -> None:
+        cohort = self.cohort
+        inputs = {
+            cohort.reference.path,
+            cohort.reference_index.path,
+            local_path(Path.cwd(), str(self.params.cohort_manifest)),
+            *(
+                artifact.path
+                for person in cohort.participants
+                for artifact in person.artifacts
+            ),
+            *extra_inputs,
+        }
+        if self.params.bed is not None:
+            inputs.add(local_path(Path.cwd(), str(self.params.bed)))
+        if cohort.relatedness:
+            inputs.update(artifact.path for artifact in cohort.relatedness.artifacts)
+        _refuse_collisions(
+            (
+                *targets,
+                *(
+                    manifest_dir_for(self.outdir) / (stem.name + suffix)
+                    for suffix in (MANIFEST_SUFFIX, FAILED_MANIFEST)
+                ),
+                *(
+                    stem.with_name(stem.name + suffix)
+                    for suffix in (CARD_SUFFIX, ".failed" + CARD_SUFFIX)
+                ),
+            ),
+            inputs,
+        )
+
+    @contextmanager
+    def prepare(self) -> Iterator[CohortScan]:
+        lengths = _load_reference(self.cohort)
+        scope = _scope(self.params, lengths)
+        self.outdir.mkdir(parents=True, exist_ok=True)
+        with scratch_directory(self.outdir, ".wgse_cohort_") as work:
+            prepared = []
+            for number, person in enumerate(self.cohort.participants, 1):
+                checkpoint()
+                prepared.append(
+                    prepare_participant(
+                        self.cohort, person, number, lengths, Path(work, str(number))
+                    )
+                )
+            joined = join(
+                self.cohort,
+                (item.primary_samples for item in prepared),
+                self.min_relatedness,
+            )
+            yield CohortScan(prepared, lengths, scope, self.thresholds, joined)
+
+
+@dataclass(frozen=True)
+class CohortScan:
+    prepared: list[Prepared]
+    lengths: dict[str, int]
+    scope: Intervals
+    thresholds: Thresholds
+    joined: list[dict[str, object]]
+
+    def rows(self) -> Iterator[CohortRow]:
+        for chrom, length in self.lengths.items():
+            if chrom in self.scope:
+                checkpoint()
+                yield from chromosome_rows(
+                    self.prepared, chrom, length, self.scope[chrom], self.thresholds
+                )
+
+
 def run_summary(params: CohortSummarizeParams) -> None:
     verify_dependencies(["bcftools"])
     check_format(params.table_format)
-    cohort = read_cohort(params.cohort_manifest)
-    defaults = typed_settings()
-    min_relatedness = (
-        defaults.cohort_min_relatedness
-        if params.min_relatedness is None
-        else params.min_relatedness
-    )
-    disclosure = Disclosure(
-        len(cohort.participants),
-        params.min_samples or defaults.cohort_min_samples,
-        params.min_allele_count or defaults.cohort_min_allele_count,
-        params.min_carriers or defaults.cohort_min_carriers,
-    )
-    lengths = _load_reference(cohort)
-    scope = _scope(params, lengths)
-    thresholds = Thresholds(
-        params.min_depth, params.min_depth, params.min_gq, params.min_gq
-    )
-    outdir = local_path(Path.cwd(), str(params.outdir or Path.cwd()))
+    analysis = CohortAnalysis.load(params)
+    cohort, outdir = analysis.cohort, analysis.outdir
+    disclosure = Disclosure.from_params(params, cohort)
     stem = outdir / "cohort.variants"
     output = table_path(stem, params.table_format)
     export_path = (
@@ -254,30 +350,8 @@ def run_summary(params: CohortSummarizeParams) -> None:
     )
     tables = [output, export_path] if export_path is not None else [output]
     private = outdir / "cohort.participants.private.json"
-    inputs = {
-        cohort.reference.path,
-        cohort.reference_index.path,
-        local_path(Path.cwd(), str(params.cohort_manifest)),
-        *(
-            artifact.path
-            for person in cohort.participants
-            for artifact in person.artifacts
-        ),
-    }
-    if params.bed is not None:
-        inputs.add(local_path(Path.cwd(), str(params.bed)))
-    if cohort.relatedness:
-        inputs.update(artifact.path for artifact in cohort.relatedness.artifacts)
     targets = [
         *(Path(path) for path in tables),
-        *(
-            manifest_dir_for(outdir) / (stem.name + suffix)
-            for suffix in (MANIFEST_SUFFIX, FAILED_MANIFEST)
-        ),
-        *(
-            stem.with_name(stem.name + suffix)
-            for suffix in (CARD_SUFFIX, ".failed" + CARD_SUFFIX)
-        ),
         *(
             index
             for path in tables
@@ -287,8 +361,7 @@ def run_summary(params: CohortSummarizeParams) -> None:
     ]
     if params.include_identifiers:
         targets.append(private)
-    _refuse_collisions(targets, inputs)
-    outdir.mkdir(parents=True, exist_ok=True)
+    analysis.check_targets(stem, targets)
     result = current_result()
     # Only allowlisted metadata: never inherit a sample table's footer.
     metadata = provenance(
@@ -300,18 +373,8 @@ def run_summary(params: CohortSummarizeParams) -> None:
         min_depth=str(params.min_depth),
         min_gq=str(params.min_gq),
     )
-    with scratch_directory(outdir, ".wgse_cohort_") as work:
-        prepared = []
-        for number, person in enumerate(cohort.participants, 1):
-            checkpoint()
-            prepared.append(
-                prepare_participant(
-                    cohort, person, number, lengths, Path(work, str(number))
-                )
-            )
-        joined = join(
-            cohort, (item.primary_samples for item in prepared), min_relatedness
-        )
+    with analysis.prepare() as scan:
+        joined = scan.joined
         with ExitStack() as stack:
             export = (
                 stack.enter_context(
@@ -338,17 +401,7 @@ def run_summary(params: CohortSummarizeParams) -> None:
                     private=True,
                 )
             )
-            for chrom, length in lengths.items():
-                if chrom in scope:
-                    checkpoint()
-                    table.write(
-                        disclosure.rows(
-                            chromosome_rows(
-                                prepared, chrom, length, scope[chrom], thresholds
-                            ),
-                            export,
-                        )
-                    )
+            table.write(disclosure.rows(scan.rows(), export))
         rows = table.rows
     result.set_manifest_stem(stem)
     result.add_output(output, "cohort_variant_table", metrics={"rows": rows})
@@ -384,7 +437,7 @@ def run_summary(params: CohortSummarizeParams) -> None:
         min_samples=disclosure.min_samples,
         min_allele_count=disclosure.min_allele_count,
         min_carriers=disclosure.min_carriers,
-        min_relatedness=min_relatedness,
+        min_relatedness=analysis.min_relatedness,
         disclosure_flagged_rows=disclosure.flagged_rows,
     )
     disclosure.warn()
