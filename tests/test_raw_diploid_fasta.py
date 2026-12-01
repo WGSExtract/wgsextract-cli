@@ -348,34 +348,19 @@ def test_bidirectional_roundtrip_gvcf_dfna_gvcf_dfna(tmp_path: Path) -> None:
     assert res1.metrics["insertion_contigs"] == 8
 
     # Step 2: .dfna.gz -> gVCF via Python API (with haploid chrM)
-    res2 = api.raw.from_fasta(
-        api.RawFromFastaParams(
-            input=dfna1, ref=ref, outdir=out2, haploid_contigs="chrM"
-        )
-    )
+    res2 = _from(dfna1, ref, out2, haploid_contigs="chrM")
     gvcf2 = out2 / "sample.g.vcf.gz"
-    assert res2.outputs[0].path == str(gvcf2)
-    assert Path(f"{gvcf2}.tbi").is_file()
+    assert res2.outputs[0].path == str(gvcf2) and Path(f"{gvcf2}.tbi").is_file()
     assert is_gvcf(str(gvcf2))
-
-    # Verify chrM emitted haploid GTs in the reconstructed gVCF.
     chrm_gts = _query(gvcf2, "[%GT]\n", "-r", "chrM")
     assert chrm_gts and all("/" not in gt and "|" not in gt for gt in chrm_gts)
-
-    # #1850: compound het insertion T->TGG,TC (1/2) must preserve allele linkage on
-    # reconstruction instead of scrambling to TCG,TG.
     assert _query(gvcf2, "%REF\t%ALT\t[%GT]\n", "-r", "chr1:25-25") == [
         "T\tTC,TGG,<NON_REF>\t1/2"
     ]
-
-    # Step 3: reconstructed gVCF -> .dfna.gz again
-    api.raw.to_fasta(api.RawToFastaParams(input=gvcf2, ref=ref, outdir=out3))
-    dfna2 = out3 / "sample.dfna.gz"
-
+    _to(gvcf2, ref, out3)
     h1, s1 = _read_dfna(dfna1)
-    h2, s2 = _read_dfna(dfna2)
-    assert [n for n, _ in h1] == [n for n, _ in h2]
-    assert s1 == s2
+    h2, s2 = _read_dfna(out3 / "sample.dfna.gz")
+    assert [n for n, _ in h1] == [n for n, _ in h2] and s1 == s2
 
 
 def test_quality_filters_bed_mask_and_region_slice(tmp_path: Path) -> None:
@@ -399,25 +384,7 @@ def test_quality_filters_bed_mask_and_region_slice(tmp_path: Path) -> None:
     mask_bed.write_text("chr1\t10\t11\n", encoding="ascii")  # 0-based [10, 11) = pos 11
     outdir = tmp_path / "out"
 
-    run_wgsextract(
-        "raw",
-        "to-fasta",
-        "--input",
-        str(gvcf),
-        "--ref",
-        str(ref),
-        "--outdir",
-        str(outdir),
-        "--min-dp",
-        "10",
-        "--min-gq",
-        "20",
-        "--mask",
-        str(mask_bed),
-        "--region",
-        "chr1:5-15",
-    )
-
+    _to(gvcf, ref, outdir, min_dp=10, min_gq=20, mask=mask_bed, region="chr1:5-15")
     dfna = outdir / "qc.dfna.gz"
     headers, seqs = _read_dfna(dfna)
     # Masked insertion at pos 11 was dropped -> no insertion contigs.
@@ -427,17 +394,7 @@ def test_quality_filters_bed_mask_and_region_slice(tmp_path: Path) -> None:
 
     # Regional round-trip back to gVCF preserves pos 5, 12, 13-15.
     out_gvcf = tmp_path / "out_gvcf"
-    run_wgsextract(
-        "raw",
-        "from-fasta",
-        "--input",
-        str(dfna),
-        "--ref",
-        str(ref),
-        "--outdir",
-        str(out_gvcf),
-        "--emit-nocall-blocks",
-    )
+    _from(dfna, ref, out_gvcf, emit_nocall_blocks=True)
     gvcf_back = out_gvcf / "qc.g.vcf.gz"
     assert _query(gvcf_back, "%POS\t%END\t%REF\t%ALT\t[%GT]\n") == [
         "5\t5\tA\t<NON_REF>\t0/0",
@@ -453,22 +410,23 @@ def test_from_fasta_rejects_md5_mismatch_length_mismatch_and_microarray_codes(
     """Validation refuses wrong reference builds, shifted lengths, and I/E/L codes."""
     ref1 = _write_ref(tmp_path / "ref1.fa", {"chr1": "ACGTACGTAC"})
     ref2 = _write_ref(tmp_path / "ref2.fa", {"chr1": "TTTTTTTTTT"})
-
-    bad_m5 = tmp_path / "bad_m5.dfna"
-    m5_ref1 = hashlib.md5(b"ACGTACGTAC").hexdigest()
-    bad_m5.write_text(f">chr1 [LN=10] [M5={m5_ref1}]\nACGTACGTAC\n", encoding="ascii")
-    with pytest.raises(api.CommandFailed, match="MD5 mismatch"):
-        _from(bad_m5, ref2, tmp_path / "o1")
-
-    bad_len = tmp_path / "bad_len.dfna"
-    bad_len.write_text(">chr1\nACGTACGTACG\n", encoding="ascii")
-    with pytest.raises(api.CommandFailed, match="Length mismatch"):
-        _from(bad_len, ref1, tmp_path / "o2")
-
-    micro_code = tmp_path / "micro.dfna"
-    micro_code.write_text(">chr1\nACGTICGTAC\n", encoding="ascii")
-    with pytest.raises(api.CommandFailed, match="Microarray shorthand"):
-        _from(micro_code, ref1, tmp_path / "o3")
+    m5 = hashlib.md5(b"ACGTACGTAC").hexdigest()
+    for idx, (fname, text, r, match) in enumerate(
+        [
+            (
+                "bad_m5.dfna",
+                f">chr1 [LN=10] [M5={m5}]\nACGTACGTAC\n",
+                ref2,
+                "MD5 mismatch",
+            ),
+            ("bad_len.dfna", ">chr1\nACGTACGTACG\n", ref1, "Length mismatch"),
+            ("micro.dfna", ">chr1\nACGTICGTAC\n", ref1, "Microarray shorthand"),
+        ]
+    ):
+        p = tmp_path / fname
+        p.write_text(text, encoding="ascii")
+        with pytest.raises(api.CommandFailed, match=match):
+            _from(p, r, tmp_path / f"o{idx}")
 
 
 def test_variant_only_vcf_and_contig_renaming(tmp_path: Path) -> None:
@@ -761,6 +719,31 @@ def test_1850_anchor_linkage_decomposed_ins_del_and_del_star(tmp_path: Path) -> 
     )
     assert _read_dfna(tmp_path / "st" / "star.dfna.gz")[1] == {"chr1": "AD--B"}
 
+    # #1850: complex deletion split by hom-ref (GAGDD--DHC) + adjacent deletions (-C-).
+    ref_g = _write_ref(tmp_path / "rg.fa", {"chr1": "GTGCCCCCGC"})
+    g_body = (
+        _blk(1, "G", 1)
+        + _rec(2, "TGCCCCCG", "AGCG,AGCC,<NON_REF>", "1/2")
+        + _blk(10, "C", 10)
+    )
+    gs1, gs2, _ = _roundtrip(
+        tmp_path,
+        ref_g,
+        _write_gvcf(tmp_path / "gag.g.vcf.gz", g_body, {"chr1": 10}),
+        "g",
+    )
+    assert gs1 == {"chr1": "GAGDD--DHC"} and gs2 == gs1
+
+    ref_a = _write_ref(tmp_path / "ra.fa", {"chr1": "ACA"})
+    a_body = _rec(1, "AC", "C,<NON_REF>", "1/1") + _rec(2, "CA", "C,<NON_REF>", "1/1")
+    as1, as2, _ = _roundtrip(
+        tmp_path,
+        ref_a,
+        _write_gvcf(tmp_path / "aca.g.vcf.gz", a_body, {"chr1": 3}),
+        "a",
+    )
+    assert as1 == {"chr1": "-C-"} and as2 == as1
+
 
 def test_1850_ref_block_mismatch_undetermined_ins_haploid_het_and_csi_retire(
     tmp_path: Path,
@@ -793,3 +776,21 @@ def test_1850_ref_block_mismatch_undetermined_ins_haploid_het_and_csi_retire(
     het_dfna.write_text(">chr1 [LN=5]\nRCGTA\n", encoding="ascii")
     with pytest.raises(api.CommandFailed, match="Heterozygous call"):
         _from(het_dfna, ref, tmp_path / "h1", haploid_contigs="chr1", verify_md5=False)
+
+    # #1850: dotted filename preserves stem as sample ID, and implied_paths guards .fai/.gzi.
+    dotted = tmp_path / "patient.v2.dfna"
+    dotted.write_text(">chr1 [LN=5] [reference=r]\nACGTA\n", encoding="ascii")
+    _from(dotted, ref, tmp_path / "dot", verify_md5=False)
+    samples = run_command(
+        ["bcftools", "query", "-l", str(tmp_path / "dot" / "patient.v2.g.vcf.gz")],
+        capture_output=True,
+    ).stdout.splitlines()
+    assert samples == ["patient.v2"]
+    implied_to = {
+        p for _, p in api.RawToFastaParams(input=n_ins, ref=ref).implied_paths()
+    }
+    implied_from = {
+        p for _, p in api.RawFromFastaParams(input=dotted, ref=tmp_path).implied_paths()
+    }
+    assert {Path(f"{ref}.fai"), Path(f"{ref}.gzi")} <= implied_to
+    assert {ref, Path(f"{ref}.fai"), Path(f"{ref}.gzi")} <= implied_from

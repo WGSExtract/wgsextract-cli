@@ -5,9 +5,9 @@ from __future__ import annotations
 import hashlib
 import logging
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import IO
 
+from wgsextract_cli.core.ref_library.assets import input_stem
 from wgsextract_cli.core.results import warn
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.variant_files import match_chromosome_name
@@ -19,14 +19,13 @@ from ._io import (
     parse_declared_ln,
     parse_region_spec,
     reference_contig_lengths,
-    sanitize_vcf_header_value,
     sanitize_vcf_sample,
     scan_insertions_and_metadata,
+    write_gvcf_header,
 )
 from .diploid_codes import (
     CANONICAL_BASES,
     DELETION_CHARS,
-    DIPLOID_FASTA_FORMAT_VERSION,
     INSERTION_FLAG_LOWER,
     INSERTION_FLAG_UPPER,
     MICROARRAY_INDEL_CODES,
@@ -294,6 +293,43 @@ def _reconstruct_span(
     )
 
 
+def _decompose_deletion_span(
+    ref_seq: str,
+    cons_seq: str,
+    span_start: int,
+    span_end: int,
+    region_start1: int,
+) -> list[tuple[int, str, str, str]]:
+    """Decompose a deletion span into a spanning het deletion plus '*' overrides."""
+    ref_slice = ref_seq[span_start : span_end + 1]
+    start_u = cons_seq[span_start].upper()
+    if start_u in DELETION_CHARS:
+        raise _UnrepresentableSpanError(
+            f"Deletion span '{cons_seq[span_start : span_end + 1]}' cannot be decomposed."
+        )
+    records: list[tuple[int, str, str, str]] = [
+        (region_start1 + span_start, ref_slice, ref_slice[0], ref_slice)
+    ]
+    if start_u != ref_slice[0]:
+        a1, a2 = decode_diploid_base(start_u)
+        records.append((region_start1 + span_start, ref_slice[0], a1, a2))
+    for idx in range(span_start + 1, span_end + 1):
+        ch_u = cons_seq[idx].upper()
+        ref_b = ref_seq[idx]
+        if ch_u == encode_diploid_pair(ref_b, "-", ref_base=ref_b):
+            continue
+        b1, b2 = decode_diploid_base(ch_u)
+        records.append(
+            (
+                region_start1 + idx,
+                ref_b,
+                "*" if b1 == "-" else b1,
+                "*" if b2 == "-" else b2,
+            )
+        )
+    return records
+
+
 def _reconstruct_span_records(
     chrom: str,
     ref_seq: str,
@@ -304,19 +340,25 @@ def _reconstruct_span_records(
     insertions: dict[tuple[str, int], InsertionContig],
     consumed: set[tuple[str, int]],
     stats: FastaToGvcfStats,
+    *,
+    skip_trailing_ins: bool = False,
 ) -> list[tuple[int, str, str, str]]:
     """Reconstruct one or more VCF records for ``[span_start, span_end]``.
 
-    Tries a single compound record first; when a span combines both a deletion
-    and a lowercase insertion flag (e.g. decomposed ``AC>A`` + ``A>ATT`` ->
-    ``aD`` + ``chr1_1=TT``) that cannot fit in one VCF record, falls back to
-    emitting the deletion span followed by pure insertion record(s).
+    Tries a single compound record first; falls back to insertion-stripped
+    reconstruction and/or spanning-``*`` deletion decomposition plus pure
+    insertion records in non-decreasing genomic order.
     """
+    eff_cons = cons_seq
+    if skip_trailing_ins and cons_seq[span_end] in INSERTION_FLAG_LOWER:
+        eff_cons = (
+            cons_seq[:span_end] + cons_seq[span_end].upper() + cons_seq[span_end + 1 :]
+        )
     try:
         hap1, hap2 = _reconstruct_span(
             chrom,
             ref_seq,
-            cons_seq,
+            eff_cons,
             span_start,
             span_end,
             region_start1,
@@ -328,30 +370,43 @@ def _reconstruct_span_records(
             (region_start1 + span_start, ref_seq[span_start : span_end + 1], hap1, hap2)
         ]
     except _UnrepresentableSpanError:
-        has_ins = any(
-            cons_seq[idx] in INSERTION_FLAG_LOWER
-            for idx in range(span_start, span_end + 1)
-        )
-        if span_end <= span_start or not has_ins:
+        if span_end <= span_start:
             raise
 
-    del_h1, del_h2 = _reconstruct_span(
-        chrom,
-        ref_seq,
-        cons_seq,
-        span_start,
-        span_end,
-        region_start1,
-        insertions,
-        consumed,
-        stats,
-        ignore_insertions=True,
+    has_ins = any(
+        eff_cons[idx] in INSERTION_FLAG_LOWER for idx in range(span_start, span_end + 1)
     )
-    records: list[tuple[int, str, str, str]] = [
-        (region_start1 + span_start, ref_seq[span_start : span_end + 1], del_h1, del_h2)
-    ]
+    records: list[tuple[int, str, str, str]] | None = None
+    if has_ins:
+        try:
+            del_h1, del_h2 = _reconstruct_span(
+                chrom,
+                ref_seq,
+                eff_cons,
+                span_start,
+                span_end,
+                region_start1,
+                insertions,
+                consumed,
+                stats,
+                ignore_insertions=True,
+            )
+            records = [
+                (
+                    region_start1 + span_start,
+                    ref_seq[span_start : span_end + 1],
+                    del_h1,
+                    del_h2,
+                )
+            ]
+        except _UnrepresentableSpanError:
+            records = None
+    if records is None:
+        records = _decompose_deletion_span(
+            ref_seq, eff_cons, span_start, span_end, region_start1
+        )
     for idx in range(span_start, span_end + 1):
-        if cons_seq[idx] not in INSERTION_FLAG_LOWER:
+        if eff_cons[idx] not in INSERTION_FLAG_LOWER:
             continue
         pos1 = region_start1 + idx
         key = (chrom, pos1)
@@ -376,6 +431,7 @@ def _reconstruct_span_records(
             ins1, ins2 = decode_insertion_seq(ins_entry.seq)
         ref_b = ref_seq[idx]
         records.append((pos1, ref_b, ref_b + ins1, ref_b + ins2))
+    records.sort(key=lambda rec: rec[0])
     return records
 
 
@@ -465,6 +521,33 @@ def _emit_contig_gvcf(
             k += 1
         return (k - 1) if has_del else None
 
+    def emit_span(
+        span_start: int, span_end: int, *, skip_trailing_ins: bool = False
+    ) -> None:
+        for rec_pos1, rec_ref, hap1, hap2 in _reconstruct_span_records(
+            chrom,
+            ref_seq,
+            cons_seq,
+            span_start,
+            span_end,
+            region_start1,
+            insertions,
+            consumed,
+            stats,
+            skip_trailing_ins=skip_trailing_ins,
+        ):
+            rec = _format_variant_record(
+                chrom,
+                rec_pos1,
+                rec_ref,
+                hap1,
+                hap2,
+                haploid=haploid,
+                stats=stats,
+            )
+            if rec:
+                out_stream.write(rec)
+
     i = 0
     while i < length:
         ch = cons_seq[i]
@@ -507,59 +590,17 @@ def _emit_contig_gvcf(
                     "called anchor base and cannot be represented in gVCF without "
                     "fabricating an unread call."
                 )
-            for rec_pos1, rec_ref, hap1, hap2 in _reconstruct_span_records(
-                chrom,
-                ref_seq,
-                cons_seq,
-                span_start,
-                span_end,
-                region_start1,
-                insertions,
-                consumed,
-                stats,
-            ):
-                rec = _format_variant_record(
-                    chrom,
-                    rec_pos1,
-                    rec_ref,
-                    hap1,
-                    hap2,
-                    haploid=haploid,
-                    stats=stats,
-                )
-                if rec:
-                    out_stream.write(rec)
-            i = span_end + 1
+            # Reuse the right anchor as the left anchor if another deletion follows immediately.
+            reuse_right_anchor = span_end + 1 < length and is_deletion_at(span_end + 1)
+            emit_span(span_start, span_end, skip_trailing_ins=reuse_right_anchor)
+            i = span_end if reuse_right_anchor else span_end + 1
             continue
 
         # Called base at i preceding a deletion (directly or via an adjacent variant run)
         if (span_end_del := compound_deletion_end(i)) is not None:
             flush_ref_block(i - 1)
-            span_start = i
-            span_end = span_end_del
-            for rec_pos1, rec_ref, hap1, hap2 in _reconstruct_span_records(
-                chrom,
-                ref_seq,
-                cons_seq,
-                span_start,
-                span_end,
-                region_start1,
-                insertions,
-                consumed,
-                stats,
-            ):
-                rec = _format_variant_record(
-                    chrom,
-                    rec_pos1,
-                    rec_ref,
-                    hap1,
-                    hap2,
-                    haploid=haploid,
-                    stats=stats,
-                )
-                if rec:
-                    out_stream.write(rec)
-            i = span_end + 1
+            emit_span(i, span_end_del)
+            i = span_end_del + 1
             continue
 
         # Insertion anchored at i (lowercase base, no deletion immediately following)
@@ -640,7 +681,7 @@ def diploid_fasta_to_gvcf(
         raise WGSExtractError(f"No reference sequences found in {fasta_path}.")
 
     sample_name = sanitize_vcf_sample(
-        sample or first_meta.get("name") or Path(fasta_path).name.split(".")[0]
+        sample or first_meta.get("name") or input_stem(fasta_path)
     )
     assembly_is_haploid = first_meta.get("assembly_type", "").lower() == "haploid"
     haploid_set: set[str] = set()
@@ -661,28 +702,7 @@ def diploid_fasta_to_gvcf(
         if not filter_chrom:
             raise WGSExtractError(f"Region contig '{raw_c}' is not in the reference.")
 
-    # Write VCFv4.2 gVCF header.
-    safe_source = sanitize_vcf_header_value(Path(fasta_path).name)
-    out_stream.write("##fileformat=VCFv4.2\n")
-    out_stream.write("##source=wgsextract-raw-from-fasta\n")
-    out_stream.write(
-        f"##wgseDiploidConsensusFasta=<version={DIPLOID_FASTA_FORMAT_VERSION},"
-        f"source={safe_source}>\n"
-    )
-    out_stream.write("##GVCFBlock0-99=minGQ=0(inclusive),maxGQ=99(exclusive)\n")
-    out_stream.write(
-        '##ALT=<ID=NON_REF,Description="Represents any possible alternative allele at this location">\n'
-    )
-    out_stream.write('##FILTER=<ID=PASS,Description="All filters passed">\n')
-    out_stream.write(
-        '##INFO=<ID=END,Number=1,Type=Integer,Description="Stop position of the interval">\n'
-    )
-    out_stream.write('##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n')
-    for contig_name, contig_len in ref_lengths.items():
-        out_stream.write(f"##contig=<ID={contig_name},length={contig_len}>\n")
-    out_stream.write(
-        f"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t{sample_name}\n"
-    )
+    write_gvcf_header(out_stream, fasta_path, ref_lengths, sample_name)
 
     # Normalize insertion contig keys to reference contig names.
     norm_insertions: dict[tuple[str, int], InsertionContig] = {}

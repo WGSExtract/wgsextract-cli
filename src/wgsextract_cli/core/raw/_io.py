@@ -313,6 +313,67 @@ def peek_dfna_header_metadata(fasta_path: str | Path) -> dict[str, str]:
     return {}
 
 
+def resolve_ref_for_dfna(ref_arg: Path | None, input_fasta: str) -> str | None:
+    """Resolve ``--ref`` for ``raw from-fasta`` using header ``[reference=...]`` when needed."""
+    from wgsextract_cli.core.ref_library.assets import input_stem, reference_genomes_dir
+    from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
+
+    if ref_arg is not None and ref_arg.is_file():
+        return str(ref_arg)
+    meta = peek_dfna_header_metadata(input_fasta) if Path(input_fasta).is_file() else {}
+    ref_code = meta.get("reference", "").strip()
+    lib = ReferenceLibrary(ref_arg, None)
+    if ref_code and lib.root and Path(lib.root).is_dir():
+        ref_dir = Path(lib.root)
+        genomes_dir = Path(reference_genomes_dir(ref_dir))
+        search_dirs = list(dict.fromkeys([ref_dir, genomes_dir, ref_dir / "genomes"]))
+        code_l = ref_code.lower()
+        for folder in search_dirs:
+            if not folder.is_dir():
+                continue
+            for candidate in sorted(folder.iterdir()):
+                if not candidate.is_file():
+                    continue
+                low = candidate.name.lower()
+                if not low.endswith(
+                    (".fa", ".fa.gz", ".fna", ".fna.gz", ".fasta", ".fasta.gz")
+                ):
+                    continue
+                if input_stem(candidate).lower() == code_l:
+                    return str(candidate)
+    return lib.fasta
+
+
+def write_gvcf_header(
+    out_stream: IO[str],
+    fasta_path: str,
+    ref_lengths: Mapping[str, int],
+    sample_name: str,
+) -> None:
+    """Write a standard VCFv4.2 gVCF header for ``raw from-fasta``."""
+    safe_source = sanitize_vcf_header_value(Path(fasta_path).name)
+    out_stream.write("##fileformat=VCFv4.2\n")
+    out_stream.write("##source=wgsextract-raw-from-fasta\n")
+    out_stream.write(
+        f"##wgseDiploidConsensusFasta=<version={DIPLOID_FASTA_FORMAT_VERSION},"
+        f"source={safe_source}>\n"
+    )
+    out_stream.write("##GVCFBlock0-99=minGQ=0(inclusive),maxGQ=99(exclusive)\n")
+    out_stream.write(
+        '##ALT=<ID=NON_REF,Description="Represents any possible alternative allele at this location">\n'
+    )
+    out_stream.write('##FILTER=<ID=PASS,Description="All filters passed">\n')
+    out_stream.write(
+        '##INFO=<ID=END,Number=1,Type=Integer,Description="Stop position of the interval">\n'
+    )
+    out_stream.write('##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n')
+    for contig_name, contig_len in ref_lengths.items():
+        out_stream.write(f"##contig=<ID={contig_name},length={contig_len}>\n")
+    out_stream.write(
+        f"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t{sample_name}\n"
+    )
+
+
 def reference_contig_lengths(ref_path: str) -> dict[str, int]:
     fai = Path(ref_path + ".fai")
     if not fai.is_file():

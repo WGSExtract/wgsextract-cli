@@ -31,11 +31,11 @@ from wgsextract_cli.core.output_location import single_output_path
 from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.raw._io import (
     parse_region_spec,
-    peek_dfna_header_metadata,
+    resolve_ref_for_dfna,
 )
 from wgsextract_cli.core.raw.fasta_to_gvcf import diploid_fasta_to_gvcf
 from wgsextract_cli.core.raw.gvcf_to_fasta import gvcf_to_diploid_fasta
-from wgsextract_cli.core.ref_library.assets import input_stem, reference_genomes_dir
+from wgsextract_cli.core.ref_library.assets import input_stem
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 from wgsextract_cli.core.results import current_result, human_output
 from wgsextract_cli.core.utils import (
@@ -166,34 +166,6 @@ def _resolve_raw_region(region: str, lengths: dict[str, int]) -> str:
     if start1 > 1:
         return f"{matched}:{start1}-{contig_len}"
     return matched
-
-
-def _resolve_ref_for_dfna(ref_arg: Path | None, input_fasta: str) -> str | None:
-    """Resolve ``--ref`` for ``raw from-fasta`` using header ``[reference=...]`` when needed."""
-    if ref_arg is not None and ref_arg.is_file():
-        return os.fspath(ref_arg)
-    meta = peek_dfna_header_metadata(input_fasta)
-    ref_code = meta.get("reference", "").strip()
-    lib = ReferenceLibrary(ref_arg, None)
-    if ref_code and lib.root and Path(lib.root).is_dir():
-        ref_dir = Path(lib.root)
-        genomes_dir = Path(reference_genomes_dir(ref_dir))
-        search_dirs = list(dict.fromkeys([ref_dir, genomes_dir, ref_dir / "genomes"]))
-        code_l = ref_code.lower()
-        for folder in search_dirs:
-            if not folder.is_dir():
-                continue
-            for candidate in sorted(folder.iterdir()):
-                if not candidate.is_file():
-                    continue
-                low = candidate.name.lower()
-                if not low.endswith(
-                    (".fa", ".fa.gz", ".fna", ".fna.gz", ".fasta", ".fasta.gz")
-                ):
-                    continue
-                if input_stem(candidate).lower() == code_l:
-                    return str(candidate)
-    return lib.fasta
 
 
 def run_to_fasta(params: RawToFastaParams) -> None:
@@ -357,7 +329,7 @@ def run_from_fasta(params: RawFromFastaParams) -> None:
     outdir = os.fspath(params.outdir or absolute_path(input_fasta).parent)
     Path(outdir).mkdir(parents=True, exist_ok=True)
 
-    ref = _resolve_ref_for_dfna(params.ref, input_fasta)
+    ref = resolve_ref_for_dfna(params.ref, input_fasta)
     if not ref or not Path(ref).is_file():
         raise WGSExtractError(
             LOG_MESSAGES["ref_required_for"].format(

@@ -2,16 +2,48 @@
 
 from __future__ import annotations
 
+import os
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
 from wgsextract_cli.core import messages
+from wgsextract_cli.core.paths import absolute_path, append_suffix
 from wgsextract_cli.core.utils import UsageError
 
 from .._params import Params, param
 from .._shared import input_param, outdir_param, ref_param, threads_param
 
 SHARED_CLI_HELP = messages.CLI_HELP
+
+
+def _yield_ref_companions(
+    ref: Path | None, input_path: Path, *, dfna_header: bool
+) -> Iterator[tuple[str, Path]]:
+    """Yield the resolved reference FASTA and its ``.fai``/``.gzi`` companions."""
+    resolved: Path | None = None
+    if ref is not None and not ref.is_dir():
+        resolved = ref
+    else:
+        try:
+            if dfna_header:
+                from wgsextract_cli.core.raw._io import resolve_ref_for_dfna
+
+                found = resolve_ref_for_dfna(ref, os.fspath(input_path))
+            else:
+                from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
+
+                in_arg = os.fspath(input_path) if input_path.is_file() else None
+                found = ReferenceLibrary(ref, None, input_path=in_arg).fasta
+            if found:
+                resolved = Path(found)
+        except OSError:
+            resolved = None
+    if resolved is not None:
+        ref_p = absolute_path(resolved) if ".." in resolved.parts else resolved
+        yield "ref", ref_p
+        yield "ref", append_suffix(ref_p, ".fai")
+        yield "ref", append_suffix(ref_p, ".gzi")
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -106,6 +138,18 @@ class RawToFastaParams(Params):
         if self.min_gq < 0:
             raise UsageError("--min-gq must be >= 0.")
 
+    def implied_paths(self) -> Iterator[tuple[str, Path]]:
+        for name, path in (
+            ("input", self.input),
+            ("ref", self.ref),
+            ("outdir", self.outdir),
+            ("output", self.output),
+            ("mask", self.mask),
+        ):
+            if path is not None and ".." in path.parts:
+                yield name, absolute_path(path)
+        yield from _yield_ref_companions(self.ref, self.input, dfna_header=False)
+
 
 @dataclass(frozen=True, kw_only=True)
 class RawFromFastaParams(Params):
@@ -155,3 +199,14 @@ class RawFromFastaParams(Params):
         help="Verify each contig's [M5=...] header tag against --ref (default: on).",
         action="boolean_optional",
     )
+
+    def implied_paths(self) -> Iterator[tuple[str, Path]]:
+        for name, path in (
+            ("input", self.input),
+            ("ref", self.ref),
+            ("outdir", self.outdir),
+            ("output", self.output),
+        ):
+            if path is not None and ".." in path.parts:
+                yield name, absolute_path(path)
+        yield from _yield_ref_companions(self.ref, self.input, dfna_header=True)
