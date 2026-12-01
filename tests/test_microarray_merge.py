@@ -297,19 +297,25 @@ def test_microarray_merge_vendor_exports_retire_html_and_build_guard(tmp_path):
     #    -- and the colliding InDel never fills the SNV template probe.
     # 2. All contributing InDel alias IDs (not just the surviving display rsID)
     #    are carried into template export (i_alias_a + i6019299 at chr1:871267).
+    # 3. Reverse direction: a colliding no-call InDel probe sharing a coordinate
+    #    with a called SNV in the same file (rs147226614 + i6052728 at chr1:878697)
+    #    stays -- in 23andMe_V4 export instead of inheriting the SNV's AG call.
     nc1 = tmp_path / "nc1.txt"
     nc2 = tmp_path / "nc2.txt"
     nc1.write_text(
         "# build 37\n"
         "rs3131972\t1\t752721\t--\n"
         "i_indel_col\t1\t752721\tII\n"
-        "i_alias_a\t1\t871267\tII\n",
+        "i_alias_a\t1\t871267\tII\n"
+        "rs147226614\t1\t878697\tAG\n"
+        "i6052728\t1\t878697\t--\n",
         encoding="utf-8",
     )
     nc2.write_text(
         "# build 37\n"
         "rs3131972\t1\t752721\t--\n"
         "i6019299\t1\t871267\tII\n"
+        "rs147226614\t1\t878697\tGA\n"
         "rs9999999\t2\t50000\tTT\n",
         encoding="utf-8",
     )
@@ -327,6 +333,9 @@ def test_microarray_merge_vendor_exports_retire_html_and_build_guard(tmp_path):
     assert "rs3131972\t1\t752721\t--" in v4_nc_text
     assert "rs3131972\t1\t752721\tII" not in v4_nc_text
     assert "i6019299\t1\t871267\tII" in v4_nc_text
+    assert "rs147226614\t1\t878697\tAG" in v4_nc_text
+    assert "i6052728\t1\t878697\t--" in v4_nc_text
+    assert "i6052728\t1\t878697\tAG" not in v4_nc_text
 
     # Exporting GRCh37 vendor template from GRCh38 inputs is rejected cleanly.
     g1 = tmp_path / "g38_1.txt"

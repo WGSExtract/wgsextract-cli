@@ -186,32 +186,19 @@ class RawMergeSummary:
 
     def to_dict(self) -> dict[str, Any]:
         inline = len(self.conflict_records) < self.inline_conflict_limit
-        return {
-            "merged_on": self.merged_on,
-            "build": self.build,
-            "conflict_policy": self.conflict_policy,
-            "inferred_sex": self.karyotype,
-            "sex_mismatch": self.karyotype_mismatch,
-            "par_reconciled": self.par_reconciled,
-            "inputs": [item.to_dict() for item in self.inputs],
-            "total_snps": self.total_snps,
-            "called_snps": self.called_snps,
-            "nocall_snps": self.nocall_snps,
-            "single_file_called": self.single_file_called,
-            "multi_file_agreed": self.multi_file_agreed,
-            "conflicts": self.conflicts,
-            "conflicts_resolved_called": self.conflicts_resolved_called,
-            "strand_normalized": self.strand_normalized,
-            "chromosomes": [c.to_dict() for c in self.chromosomes],
-            "inline_conflict_limit": self.inline_conflict_limit,
-            "conflicts_inline": inline,
-            "output_file": self.output_file,
-            "conflicts_file": self.conflicts_file,
-            "vendor_exports": [v.to_dict() for v in self.vendor_exports],
-            "conflicting_snps": [c.to_dict() for c in self.conflict_records]
-            if inline
-            else [],
-        }
+        data = asdict(self)
+        data["inferred_sex"] = data.pop("karyotype")
+        data["sex_mismatch"] = data.pop("karyotype_mismatch")
+        data.pop("x_haploid_merge")
+        data.pop("conflict_records")
+        data["inputs"] = [item.to_dict() for item in self.inputs]
+        data["chromosomes"] = [c.to_dict() for c in self.chromosomes]
+        data["vendor_exports"] = [v.to_dict() for v in self.vendor_exports]
+        data["conflicts_inline"] = inline
+        data["conflicting_snps"] = (
+            [c.to_dict() for c in self.conflict_records] if inline else []
+        )
+        return data
 
 
 @dataclass(slots=True)
@@ -416,33 +403,29 @@ def _resolve_site(
 
     Returns ``(resolved_gt, is_conflict, used_strand_quirk, note, file_calls)``.
     """
-    raw_per_file = [
-        (
-            obs.file_index,
-            _obs_distinct_calls(obs, is_haploid=is_haploid, use_quirk=False),
-        )
-        for obs in observations
-    ]
-    raw_all_gts = {gt for _, gts in raw_per_file for gt in gts}
+
+    def _collect(use_quirk: bool) -> list[tuple[int, list[str]]]:
+        return [
+            (
+                obs.file_index,
+                _obs_distinct_calls(obs, is_haploid=is_haploid, use_quirk=use_quirk),
+            )
+            for obs in observations
+        ]
+
+    per_file = _collect(False)
+    raw_all_gts = {gt for _, gts in per_file for gt in gts}
 
     used_quirk = False
-    per_file = raw_per_file
-    if len(raw_all_gts) > 1 and not is_indel:
-        has_quirk = any(
-            q is not None for obs in observations for q in obs.quirk_alleles
-        )
-        if has_quirk:
-            alt_per_file = [
-                (
-                    obs.file_index,
-                    _obs_distinct_calls(obs, is_haploid=is_haploid, use_quirk=True),
-                )
-                for obs in observations
-            ]
-            alt_all_gts = {gt for _, gts in alt_per_file for gt in gts}
-            if len(alt_all_gts) < len(raw_all_gts):
-                per_file = alt_per_file
-                used_quirk = True
+    if (
+        len(raw_all_gts) > 1
+        and not is_indel
+        and any(q is not None for obs in observations for q in obs.quirk_alleles)
+    ):
+        alt_per_file = _collect(True)
+        if len({gt for _, gts in alt_per_file for gt in gts}) < len(raw_all_gts):
+            per_file = alt_per_file
+            used_quirk = True
 
     all_gts = {gt for _, gts in per_file for gt in gts}
     file_calls = tuple((idx, "/".join(gts)) for idx, gts in per_file)
@@ -576,9 +559,11 @@ def merge_raw_files(
     # with chr X probes at the same coordinate rather than emitting duplicates.
     called_sites: dict[tuple[str, int, bool], dict[int, _FileObs]] = {}
     nocall_sites: dict[tuple[str, int], list[str]] = {}
+    multi_probe_groups: dict[tuple[str, int], list[set[str]]] = {}
     explicit_par_positions: set[int] = set()
 
     for idx, rows in enumerate(classified_per_file, 1):
+        file_pos_rsids: dict[tuple[str, int], set[str]] = {}
         for (
             rsid,
             out_chrom,
@@ -589,6 +574,7 @@ def merge_raw_files(
             explicit_par,
             quirk_allele,
         ) in rows:
+            file_pos_rsids.setdefault((out_chrom, pos), set()).add(rsid)
             if explicit_par and out_chrom == "X":
                 explicit_par_positions.add(pos)
             if is_nocall:
@@ -598,16 +584,14 @@ def merge_raw_files(
             by_file = called_sites.setdefault(bucket_key, {})
             existing = by_file.get(idx)
             if existing is None:
-                by_file[idx] = _FileObs(
-                    file_index=idx,
-                    rsids=[rsid],
-                    alleles=[allele],
-                    quirk_alleles=[quirk_allele],
-                )
+                by_file[idx] = _FileObs(idx, [rsid], [allele], [quirk_allele])
             else:
                 existing.rsids.append(rsid)
                 existing.alleles.append(allele)
                 existing.quirk_alleles.append(quirk_allele)
+        for coord, rset in file_pos_rsids.items():
+            if len(rset) > 1:
+                multi_probe_groups.setdefault(coord, []).append(rset)
 
     def _site_compare_chrom(out_chrom: str, pos: int) -> str:
         if out_chrom == "X" and (
@@ -623,7 +607,7 @@ def merge_raw_files(
 
     merged_rows: list[MergedRow] = []
     conflict_records: list[ConflictRecord] = []
-    called_snv_coords: set[tuple[str, int]] = set()
+    called_snv_rsids: dict[tuple[str, int], set[str]] = {}
     called_indel_rsids: dict[tuple[str, int], set[str]] = {}
 
     total_called = 0
@@ -636,14 +620,10 @@ def merge_raw_files(
 
     for (out_chrom, pos, is_indel), by_file in called_sites.items():
         obs_list = [by_file[i] for i in sorted(by_file)]
-        if is_indel:
-            called_indel_rsids.setdefault((out_chrom, pos), set()).update(
-                rid for o in obs_list for rid in o.rsids
-            )
-        else:
-            called_snv_coords.add((out_chrom, pos))
-        compare_chrom = _site_compare_chrom(out_chrom, pos)
         all_rsids = [rid for o in obs_list for rid in o.rsids]
+        target_rsids = called_indel_rsids if is_indel else called_snv_rsids
+        target_rsids.setdefault((out_chrom, pos), set()).update(all_rsids)
+        compare_chrom = _site_compare_chrom(out_chrom, pos)
         rsid = _pick_rsid(all_rsids, out_chrom, pos)
         source_rsids = tuple(
             dict.fromkeys(
@@ -671,14 +651,7 @@ def merge_raw_files(
             for f_idx, _ in file_calls:
                 conflicts_by_file[f_idx] += 1
             conflict_records.append(
-                ConflictRecord(
-                    rsid=rsid,
-                    chrom=compare_chrom,
-                    pos=pos,
-                    file_calls=file_calls,
-                    resolved_gt=resolved_gt,
-                    notes=note,
-                )
+                ConflictRecord(rsid, compare_chrom, pos, file_calls, resolved_gt, note)
             )
             if resolved_gt != "--":
                 total_called += 1
@@ -706,65 +679,82 @@ def merge_raw_files(
 
         merged_rows.append(
             MergedRow(
-                rsid=rsid,
-                chrom=out_chrom,
-                pos=pos,
-                genotype=resolved_gt,
-                is_indel=is_indel,
-                is_par=(compare_chrom == "XY"),
-                source_rsids=source_rsids,
+                rsid,
+                out_chrom,
+                pos,
+                resolved_gt,
+                is_indel,
+                compare_chrom == "XY",
+                source_rsids,
             )
         )
 
-    # Preserve positions that were no-calls across every file that contained them.
+    # Preserve positions that were no-calls across every file that contained them,
+    # as well as distinct secondary/InDel no-call probes that co-occurred with a
+    # called SNV at the same coordinate within the same input file.
     for (out_chrom, pos), rsids in nocall_sites.items():
-        if (out_chrom, pos) in called_snv_coords:
-            continue
-        indel_rsids = called_indel_rsids.get((out_chrom, pos))
-        if indel_rsids is not None:
+        coord = (out_chrom, pos)
+        snv_rsids = called_snv_rsids.get(coord)
+        indel_rsids = called_indel_rsids.get(coord)
+        is_distinct_secondary = False
+        if snv_rsids is not None:
+            groups = multi_probe_groups.get(coord)
+            if not groups:
+                continue
+            rsids = [
+                rid
+                for rid in rsids
+                if rid not in snv_rsids
+                and (indel_rsids is None or rid not in indel_rsids)
+                and any(rid in g and bool(g & snv_rsids) for g in groups)
+            ]
+            if not rsids:
+                continue
+            is_distinct_secondary = True
+        elif indel_rsids is not None:
             rsids = [rid for rid in rsids if rid not in indel_rsids]
             if not rsids:
                 continue
         compare_chrom = _site_compare_chrom(out_chrom, pos)
         rsid = _pick_rsid(rsids, out_chrom, pos)
+        nc_source_rsids = tuple(
+            dict.fromkeys(r.strip() for r in rsids if r.strip() and r.strip() != ".")
+        )
         acc = per_chrom.setdefault(compare_chrom, _ChromAccum())
         acc.total += 1
         acc.nocall += 1
         total_nocall += 1
         merged_rows.append(
             MergedRow(
-                rsid=rsid,
-                chrom=out_chrom,
-                pos=pos,
-                genotype="--",
-                is_indel=False,
-                is_par=(compare_chrom == "XY"),
+                rsid,
+                out_chrom,
+                pos,
+                "--",
+                is_distinct_secondary,
+                compare_chrom == "XY",
+                nc_source_rsids,
             )
         )
 
     merged_rows.sort(key=_output_chrom_sort_key)
     conflict_records.sort(key=lambda r: (_chrom_sort_key(r.chrom), r.pos, r.rsid))
 
-    chrom_rows: list[ChromMergeStats] = []
-    for chrom in sorted(per_chrom, key=_chrom_sort_key):
-        acc = per_chrom[chrom]
-        ploidy_mode = (
+    chrom_rows = [
+        ChromMergeStats(
+            chrom,
+            acc.total,
+            acc.called,
+            acc.nocall,
+            acc.single_file,
+            acc.agreed,
+            acc.conflicts,
             "haploid"
             if chrom in ("Y", "MT") or (chrom == "X" and x_haploid_merge)
-            else "diploid"
+            else "diploid",
         )
-        chrom_rows.append(
-            ChromMergeStats(
-                chrom=chrom,
-                total=acc.total,
-                called=acc.called,
-                nocall=acc.nocall,
-                single_file=acc.single_file,
-                agreed=acc.agreed,
-                conflicts=acc.conflicts,
-                ploidy_mode=ploidy_mode,
-            )
-        )
+        for chrom in sorted(per_chrom, key=_chrom_sort_key)
+        for acc in (per_chrom[chrom],)
+    ]
 
     final_inputs = tuple(
         replace(
