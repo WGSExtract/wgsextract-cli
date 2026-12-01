@@ -38,6 +38,158 @@ def _process_live(pid: int) -> bool:
     return False
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX double fork and setsid")
+@pytest.mark.parametrize(
+    "shutdown", ["interrupt", "normal-exit", "pool-cancel", "parent-loss"]
+)
+def test_1766_cli_stops_detached_tool_after_launcher_exits(
+    tmp_path: Path, shutdown: str
+) -> None:
+    pids = tmp_path / "pids"
+    ready = tmp_path / "ready"
+    release = tmp_path / "release"
+    launcher = textwrap.dedent(
+        """
+        import os, signal, sys, time
+        from pathlib import Path
+
+        launcher_pid = os.getpid()
+        if os.fork():
+            os._exit(0)
+        os.setsid()
+        if os.fork():
+            os._exit(0)
+        if sys.argv[2] != "pool-cancel":
+            with open(os.devnull, "wb") as null:
+                os.dup2(null.fileno(), 1)
+                os.dup2(null.fileno(), 2)
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        pids = Path(sys.argv[1])
+        pending = pids.with_suffix(".new")
+        pending.write_text(f"{launcher_pid} {os.getpid()}")
+        pending.replace(pids)
+        time.sleep(60)
+        """
+    )
+    script = textwrap.dedent(
+        f"""
+        import argparse, logging, subprocess, sys, time
+        from pathlib import Path
+        from wgsextract_cli.cli.bootstrap import signal_handlers, start_parent_monitor
+        from wgsextract_cli.cli.dispatch import dispatch_command
+        from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
+        from wgsextract_cli.core.process_registry import proc_registry
+        from wgsextract_cli.core.stop import checkpoint
+        from wgsextract_cli.core.utils import run_command
+
+        pids = Path({str(pids)!r})
+        ready = Path({str(ready)!r})
+        release = Path({str(release)!r})
+        command = [sys.executable, "-c", {launcher!r}, str(pids), {shutdown!r}]
+
+        def tool():
+            run_command(command, env={{}})
+
+        def delayed_launch(command, **kwargs):
+            ready.touch()
+            while not release.exists():
+                time.sleep(0.01)
+            process = subprocess.Popen(command, **kwargs)
+            while not pids.exists():
+                time.sleep(0.01)
+            return process
+
+        def step(args):
+            if {shutdown == "parent-loss"}:
+                # The monitored parent disappears while a launch is in flight.
+                proc_registry.spawn("tool", command, factory=delayed_launch)
+                while True:
+                    time.sleep(0.01)
+            if {shutdown == "pool-cancel"}:
+                with ContextThreadPoolExecutor(1) as pool:
+                    pool.submit(tool)
+                    ready.touch()
+                return
+            tool()
+            ready.touch()
+            while not release.exists():
+                checkpoint()
+                time.sleep(0.01)
+
+        with signal_handlers():
+            if {shutdown == "parent-loss"}:
+                logging.basicConfig(level=logging.WARNING, force=True)
+                start_parent_monitor(int(sys.argv[1]))
+            dispatch_command(argparse.Namespace(func=step, command="test", json=True,
+                outdir={str(tmp_path)!r}), set())
+        """
+    )
+    orphan = None
+    with (
+        subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(60)"]
+        ) as parent,
+        subprocess.Popen(
+            [sys.executable, "-c", script, str(parent.pid)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        ) as cli,
+    ):
+        try:
+            deadline = time.monotonic() + 15
+            if shutdown == "parent-loss":
+                import select
+
+                while not ready.exists():
+                    assert time.monotonic() < deadline and cli.poll() is None
+                    time.sleep(0.01)
+                parent.terminate()
+                parent.wait(timeout=2)
+                assert cli.stderr is not None
+                assert select.select([cli.stderr], [], [], 4)[0]
+                assert "disappeared" in cli.stderr.readline()
+                release.touch()
+                assert cli.wait(timeout=6) == 1
+                _, pid = map(int, pids.read_text().split())
+                assert not _process_live(pid)
+                return
+            while not (pids.exists() and ready.exists()):
+                assert time.monotonic() < deadline and cli.poll() is None
+                time.sleep(0.01)
+            launcher_pid, child_pid = map(int, pids.read_text().split())
+            orphan = psutil.Process(child_pid)
+            while _process_live(launcher_pid) and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert not _process_live(launcher_pid)
+            assert _process_live(child_pid)
+            assert os.getsid(child_pid) != launcher_pid
+
+            if shutdown == "normal-exit":
+                release.touch()
+            else:
+                cli.send_signal(signal.SIGINT)
+            stdout, stderr = cli.communicate(timeout=6)
+            assert cli.returncode == (0 if shutdown == "normal-exit" else 130), stderr
+            if shutdown != "normal-exit":
+                assert json.loads(stdout)["status"] == "cancelled"
+            assert not (orphan.is_running() and _process_live(child_pid))
+        finally:
+            if parent.poll() is None:
+                parent.terminate()
+            if cli.poll() is None:
+                cli.kill()
+            if orphan is None and pids.exists():
+                _, pid = map(int, pids.read_text().split())
+                with suppress(psutil.NoSuchProcess, psutil.AccessDenied):
+                    candidate = psutil.Process(pid)
+                    if str(pids) in candidate.cmdline():
+                        orphan = candidate
+            if orphan is not None:
+                with suppress(psutil.NoSuchProcess):
+                    orphan.kill()
+
+
 @pytest.mark.parametrize(
     ("detached", "stream", "pool_wait"),
     [
