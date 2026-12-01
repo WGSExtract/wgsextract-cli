@@ -8,6 +8,8 @@ One `vX.Y.Z` release ships both the CLI and the WGS Extract desktop app
 (`gui/`), which bundles that same CLI release. Most of it is automated; this is
 the whole sequence, with what to check at each step.
 
+Release versions match the GitHub milestone they complete (milestone `vX.Y.0` becomes release `vX.Y.0`), starting with `v0.12.0`, which skips `v0.10.x` and `v0.11.x`.
+
 ## 1. The release
 
 Merging the release PR starts the release. The workflow creates the tag and
