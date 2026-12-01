@@ -9,7 +9,12 @@ from fnmatch import fnmatchcase
 from pathlib import Path
 
 from scripts.ci_select_tests import import_graph, selection_context
-from scripts.ci_test_dependencies import ROOT, test_inputs
+from scripts.ci_test_dependencies import (
+    ROOT,
+    STRUCTURAL_TEST_INPUTS,
+    structural_test_targets,
+    test_inputs,
+)
 from scripts.maintainer_git import git_bytes
 
 WHOLE_SOURCE_GLOBS = frozenset(
@@ -50,15 +55,23 @@ def references_removed(
             for old in old_modules
         )
 
-    # A byte-identical rename stays in these scanners' source universe.
-    # Literal paths and narrower directory readers retain the fallback.
-    if any(
-        fnmatchcase(old, pattern)
-        and not (pattern in WHOLE_SOURCE_GLOBS and fnmatchcase(new, pattern))
-        for old, new in renames.items()
-        for pattern in test_inputs(root)
-    ):
-        return True
+    # A byte-identical rename can stay in a declared scanner's source universe.
+    # Other readers of the same narrow glob still require normal selection.
+    inputs = test_inputs(root)
+    for old, new in renames.items():
+        new_guards = structural_test_targets([new], repository=root)
+        if any(
+            fnmatchcase(old, pattern)
+            and not (
+                (pattern in WHOLE_SOURCE_GLOBS and fnmatchcase(new, pattern))
+                or (
+                    readers <= new_guards
+                    and readers.issubset(STRUCTURAL_TEST_INPUTS.get(pattern, ()))
+                )
+            )
+            for pattern, readers in inputs.items()
+        ):
+            return True
     for name, file in files.items():
         tree = ast.parse(file.read_text(encoding="utf-8"))
         package = name if file.name == "__init__.py" else name.rpartition(".")[0]
@@ -162,6 +175,7 @@ def select_moves(
             and any(fnmatchcase(path, pattern) for path in changed)
             for reader in readers
         }
+        readers.update(structural_test_targets(list(changed), repository=root))
         reader_modules = {
             context.by_path[path] for path in readers if path in context.by_path
         }

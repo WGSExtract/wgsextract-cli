@@ -163,6 +163,27 @@ EXPLICIT_TEST_INPUTS = {
     ),
 }
 
+# These tests scan source trees, including modules that nothing imports.
+# fnmatchcase's * also matches /, so these patterns cover nested modules.
+STRUCTURAL_TEST_INPUTS = {
+    "src/wgsextract_cli/api/*.py": ("tests/test_import_layers.py",),
+    "src/wgsextract_cli/cli/*.py": ("tests/test_import_layers.py",),
+    "src/wgsextract_cli/commands/*.py": ("tests/test_import_layers.py",),
+    "src/wgsextract_cli/core/*.py": ("tests/test_import_layers.py",),
+    "src/wgsextract_cli/*.py": ("tests/test_text_newlines.py",),
+}
+
+
+def structural_test_targets(paths: list[str], *, repository: Path = ROOT) -> set[str]:
+    """Find source guards for the bounded merge-group smoke suite."""
+    return {
+        test
+        for pattern, tests in STRUCTURAL_TEST_INPUTS.items()
+        for test in tests
+        if (repository / test).is_file()
+        and (test in paths or any(fnmatch.fnmatchcase(path, pattern) for path in paths))
+    }
+
 
 def is_test_filename(name: str) -> bool:
     return name.endswith(".py") and (
@@ -336,10 +357,11 @@ def test_inputs(root: Path = ROOT) -> dict[str, frozenset[str]]:
     """Map repository paths/globs to the test modules that reference them."""
     root = root.resolve()
     references: defaultdict[str, set[str]] = defaultdict(set)
-    for relative, readers in EXPLICIT_TEST_INPUTS.items():
-        references[relative].update(
-            reader for reader in readers if (root / reader).is_file()
-        )
+    for declarations in (EXPLICIT_TEST_INPUTS, STRUCTURAL_TEST_INPUTS):
+        for relative, readers in declarations.items():
+            for reader in readers:
+                if (root / reader).is_file():
+                    references[relative].add(reader)
 
     def record(
         path: Path, reader: str, *, directory: bool = True, files_only: bool = False

@@ -163,12 +163,11 @@ def compute(
     for path in sorted(paths):
         if path in LOCKS or path in {"conftest.py", "tests/conftest.py"}:
             reasons[path].add("universal-interpreter-or-root-pytest")
-        if path.endswith(".py") and path.startswith(SOURCE):
-            shared.add("tests/test_text_newlines.py")
-            reasons[path].add("source-tree-newlines")
-            if path.startswith((SOURCE + "commands/", SOURCE + "cli/")):
-                shared.add("tests/test_command_needs.py")
-                reasons[path].add("registered-command-tool-contract")
+        if path.endswith(".py") and path.startswith(
+            (SOURCE + "commands/", SOURCE + "cli/")
+        ):
+            shared.add("tests/test_command_needs.py")
+            reasons[path].add("registered-command-tool-contract")
         if path in tests:
             shared.add(path)
             reasons[path].add("changed-test")
