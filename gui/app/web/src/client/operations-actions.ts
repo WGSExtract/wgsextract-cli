@@ -387,7 +387,9 @@ function normalizedInputLabelKey(key: string) {
         return key;
     }
     const suffix = key.slice(separator + 1);
-    return suffix === "fileSize" || suffix === "fileSizeGB" ? key.slice(0, separator) : key;
+    return suffix === "fileSize" || suffix === "fileSizeGB" || suffix === "all" || suffix === "extra"
+        ? key.slice(0, separator)
+        : key;
 }
 function prettifyInputKey(key: string) {
     return key

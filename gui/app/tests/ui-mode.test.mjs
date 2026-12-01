@@ -169,12 +169,14 @@ test("WGS Extract starts Basic with the common pages and keeps the expert ones f
   const manifest = wgsExtractManifest();
   const basicPages = visiblePages(manifest, "basic").map((page) => page.id);
   for (const id of ["workflows", "gene-bed"]) assert.ok(!basicPages.includes(id), id);
-  // Owner's reorganization: Analyze and Extract pages for FASTQ, BAM/CRAM, VCF and RAW all show in Basic. Extract: RAW has
-  // no Basic cards yet but stays listed ("showWhenEmpty") because more are coming.
+  // Owner's reorganization: Analyze and Extract pages for FASTQ, BAM/CRAM, VCF and RAW all show in Basic.
   for (const id of ["datasets", "fastq", "info-bam", "vcf", "raw", "extract-fastq", "extract", "extract-vcf", "extract-raw", "library", "reference-genomes", "settings"]) {
     assert.ok(basicPages.includes(id), id);
   }
-  assert.deepEqual(visibleSections(manifest.pages.find((page) => page.id === "extract-raw"), "basic"), []);
+  assert.deepEqual(
+    visibleSections(manifest.pages.find((page) => page.id === "extract-raw"), "basic").map((s) => s.id),
+    ["raw-merge"],
+  );
   assert.equal(visiblePages(manifest, "advanced").length, manifest.pages.length);
 });
 
@@ -190,6 +192,11 @@ test("the CLI features added for Advanced mode stay out of Basic", () => {
     "raw/chip_compare_file1",
     "raw/chip_compare_file2",
     "raw/microarray-compare",
+    "extract-raw/raw_merge_files",
+    "extract-raw/raw_merge_conflict",
+    "extract-raw/raw_merge_formats",
+    "extract-raw/raw_merge_output",
+    "extract-raw/microarray-merge",
     "extract/bam-to-ubam",
   ]);
   const leaks = [];

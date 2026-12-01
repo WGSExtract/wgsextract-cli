@@ -47,7 +47,7 @@ const primaryKindSuffixes: readonly (readonly string[])[] = [
     [".txt", ".csv", ".tsv"],
 ];
 const differentiatingServerParams = new Set([
-    "detailed", "input2", "with_bins", "bins", "by", "region", "gene", "genes", "preset", "formats",
+    "detailed", "input2", "conflict", "output", "with_bins", "bins", "by", "region", "gene", "genes", "preset", "formats",
     "poz", "ybrowse", "export", "filter", "expr", "sample", "build", "table_format", "fraction", "mode", "caller", "model", "panel",
 ]);
 
@@ -191,6 +191,11 @@ function paramsMatch(current: ParsedInvocation, params: LooseRecord, bundleRoot:
         if (current.flags.has(key)) continue;
         const recorded = params[key];
         if (recorded !== undefined && recorded !== null && recorded !== false && recorded !== "" && !(Array.isArray(recorded) && recorded.length === 0)) {
+            return false;
+        }
+    }
+    if (current.positionals.length > 0 && Array.isArray(params.inputs)) {
+        if (!valuesEqual(current.positionals, params.inputs, bundleRoot)) {
             return false;
         }
     }

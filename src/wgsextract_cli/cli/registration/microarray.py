@@ -5,6 +5,7 @@ import argparse
 from wgsextract_cli.api._cli import add_arguments
 from wgsextract_cli.api._specs.microarray import (
     MicroarrayCompareParams,
+    MicroarrayMergeParams,
     MicroarrayParams,
 )
 from wgsextract_cli.cli._lazy import command_handler
@@ -30,16 +31,23 @@ CERTIFICATION = {
         "test_microarray_compare.py",
         "Pairwise RAW file comparison, XY PAR reconciliation, and haploid/diploid X matching checked on fixture and full-chip exports.",
     ),
+    "microarray merge": tested(
+        "2026-11-30",
+        "test_microarray_merge.py",
+        "Multi-file RAW merge (2-10 files), conflict policies, XY PAR reconciliation, and vendor template projection checked on fixtures and full-chip exports.",
+    ),
 }
 
 NEEDS = {
     "microarray": _n(MINUTES, "bcftools", "bgzip", "samtools", "tabix"),
     "microarray compare": _n(SECONDS, scale=" for two raw-data files"),
+    "microarray merge": _n(SECONDS, scale=" for 2-10 raw-data files"),
 }
 
 
 run = command_handler("wgsextract_cli.commands.microarray", "run")
 compare_handler = command_handler("wgsextract_cli.commands.microarray_compare", "run")
+merge_handler = command_handler("wgsextract_cli.commands.microarray_merge", "run")
 
 
 def register(
@@ -61,4 +69,11 @@ def register(
     )
     add_arguments(compare_parser, MicroarrayCompareParams)
     compare_parser.set_defaults(func=compare_handler)
+    merge_parser = microarray_subs.add_parser(
+        "merge",
+        parents=[base_parser],
+        help=CLI_HELP["cmd_microarray-merge"],
+    )
+    add_arguments(merge_parser, MicroarrayMergeParams)
+    merge_parser.set_defaults(func=merge_handler)
     parser.set_defaults(func=run)

@@ -217,3 +217,109 @@ class MicroarrayCompareParams(Params):
         yield from super().implied_paths()
         if self.outdir is None:
             yield "outdir", self.output_folder()
+
+
+def _check_merge_formats(formats: str) -> None:
+    from wgsextract_cli.core.microarray.formats import (
+        get_template_format,
+        resolve_format_key,
+    )
+    from wgsextract_cli.core.microarray.raw_merge_render import VENDOR_STYLE_ALIASES
+
+    for raw in formats.split(","):
+        token = raw.strip()
+        if not token:
+            continue
+        if token.lower() in VENDOR_STYLE_ALIASES:
+            continue
+        name = resolve_format_key(token)
+        if name is None or get_template_format(name) is None:
+            raise UsageError(
+                f"Format {token!r} is not a supported vendor style "
+                "(23andme, ancestry, ftdna, myheritage) or chip template."
+            )
+
+
+def _merge_formats_type(text: str) -> str:
+    try:
+        _check_merge_formats(text)
+    except UsageError as error:
+        raise argparse.ArgumentTypeError(str(error)) from None
+    return text
+
+
+@dataclass(frozen=True, kw_only=True)
+class MicroarrayMergeParams(Params):
+    """Merge 2 to 10 consumer microarray RAW files (23andMe, AncestryDNA,
+    MyHeritage, FTDNA, LivingDNA, ...) into a 23andMe-style 4-column superkit
+    TSV, reconciling XY PAR (diploid) vs male non-PAR X / Y / MT (haploid),
+    and optionally exporting selected vendor template formats."""
+
+    COMMAND = "microarray merge"
+
+    inputs: tuple[Path, ...] = param(
+        help="Two to ten consumer microarray RAW files (plain text, .gz, or .zip) "
+        "on the same reference build, ordered by priority.",
+        metavar="FILE",
+        path="file",
+        positional=True,
+        required_message="microarray merge needs at least two input files.",
+        doc="Two to ten consumer microarray RAW files on the same reference build.",
+    )
+    conflict: str = param(
+        "nocall",
+        help="How to resolve genotype disagreements across files: nocall emits '--' "
+        "(default), priority keeps the earliest file's call, majority keeps a strict "
+        "majority consensus (over half of called files, falling back to '--').",
+        choices=("nocall", "priority", "majority"),
+    )
+    formats: str | None = param(
+        None,
+        help="Optional comma-separated vendor styles (23andme, ancestry, ftdna, "
+        "myheritage) or specific chip templates to export from the merged superkit.",
+        cli_type=_merge_formats_type,
+    )
+    output: str | None = param(
+        None,
+        help="Output superkit name or path (a bare name goes in --outdir; "
+        "default: <first_stem>_merged.txt).",
+        doc="Output superkit file name or path; a bare name goes in outdir.",
+        may_name_file=True,
+    )
+    ref: Path | None = ref_param()
+    outdir: Path | None = outdir_param("WGSEv6/ beside the first input")
+    html: bool = param(
+        True,
+        help="Save the standalone HTML merge report (<stem>_merge.html) alongside "
+        "the merged superkit and conflicts TSV (default: on).",
+        action="boolean_optional",
+    )
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if len(self.inputs) < 2:
+            raise UsageError(
+                f"microarray merge needs at least 2 input files (got {len(self.inputs)})."
+            )
+        if len(self.inputs) > 10:
+            raise UsageError(
+                f"microarray merge supports at most 10 input files (got {len(self.inputs)})."
+            )
+        if self.formats:
+            _check_merge_formats(self.formats)
+
+    def output_folder(self) -> Path:
+        """Destination folder: outdir, else output_directory([inputs[0]]) or WGSEv6/."""
+        if self.outdir is not None:
+            return Path(self.outdir)
+        from wgsextract_cli.core.config import output_directory
+
+        folder = output_directory([str(self.inputs[0])])
+        if folder:
+            return Path(folder)
+        return self.inputs[0].expanduser().absolute().parent / "WGSEv6"
+
+    def implied_paths(self) -> Iterator[tuple[str, Path]]:
+        yield from super().implied_paths()
+        if self.outdir is None:
+            yield "outdir", self.output_folder()

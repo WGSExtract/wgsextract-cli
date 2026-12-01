@@ -1341,3 +1341,23 @@
 "sidebar.groups.extract" = "Extrahieren & Umwandeln"  # i18n-source-hash:6201136f
 "sidebar.groups.explore" = "Erkunden"  # i18n-source-hash:b965ae66
 "sections.vcf.vcf-inputs.title" = "Eingaben"  # i18n-source-hash:bbcf64a3
+
+"sections.cli.raw-merge.title" = "Microarray-RAW-Dateien zusammenführen"  # i18n-source-hash:02abed88
+"sections.cli.raw-merge.subtitle" = "Kombinieren Sie 2 bis 10 Microarray-RAW-Dateien desselben Referenzbuilds zu einem Superkit im gewählten Anbieterformat (Standard: 23andMe)."  # i18n-source-hash:b1263cbd
+"controls.cli.raw_merge_files.label" = "RAW-Dateien (2–10)"  # i18n-source-hash:7f94c023
+"controls.cli.raw_merge_files.tooltip" = "Wählen Sie 2 bis 10 Microarray-RAW-Genotypdateien desselben Referenzbuilds (23andMe, AncestryDNA, MyHeritage, FTDNA, LivingDNA, Klartext, .gz oder .zip). Die Reihenfolge legt die Priorität fest."  # i18n-source-hash:6806bee9
+"controls.cli.raw_merge_conflict.label" = "Konfliktregelung"  # i18n-source-hash:5810e150
+"controls.cli.raw_merge_conflict.tooltip" = "Lösung bei widersprüchlichen Genotypen zwischen Dateien: No-Call (--), Priorität der zuerst genannten Datei oder strenge >50%-Mehrheitsentscheidung."  # i18n-source-hash:fbc7ce2e
+"options.cli.raw_merge_conflict.nocall.title" = "No-Call (--) bei Konflikt (Empfohlen)"  # i18n-source-hash:371b1132
+"options.cli.raw_merge_conflict.priority.title" = "Priorität der ersten Datei"  # i18n-source-hash:bc7809fa
+"options.cli.raw_merge_conflict.majority.title" = "Mehrheitsentscheidung (>50 %, sonst --)"  # i18n-source-hash:37762612
+"controls.cli.raw_merge_formats.label" = "Ausgabeformat(e)"  # i18n-source-hash:d1c30753
+"controls.cli.raw_merge_formats.tooltip" = "Wählen Sie ein oder mehrere Anbieterformate für das zusammengeführte Superkit (Standard: 23andMe, falls nichts gewählt)."  # i18n-source-hash:5b865409
+"options.cli.raw_merge_formats.23andme.title" = "23andMe (Standard)"  # i18n-source-hash:5e783934
+"options.cli.raw_merge_formats.ancestry.title" = "AncestryDNA"  # i18n-ignore
+"options.cli.raw_merge_formats.ftdna.title" = "FamilyTreeDNA"  # i18n-ignore
+"options.cli.raw_merge_formats.myheritage.title" = "MyHeritage"  # i18n-ignore
+"controls.cli.raw_merge_output.label" = "Ausgabename (optional)"  # i18n-source-hash:15db8890
+"controls.cli.raw_merge_output.tooltip" = "Optionaler Ausgabedateiname oder Stammname (Standard: <erster_stamm>_merged.txt im Ausgabeverzeichnis)."  # i18n-source-hash:b6ec7666
+"actions.cli.microarray-merge.title" = "RAW-Dateien zusammenführen"  # i18n-source-hash:d02edbd6
+"actions.cli.microarray-merge.tooltip" = "2 bis 10 Consumer-Microarray-RAW-Dateien zu einem Superkit zusammenführen (inkl. diploider XY-PAR und haploider männlicher X/Y/MT-Abstimmung) mit Ergebniskarte, HTML-Bericht und Konflikt-TSV."  # i18n-source-hash:39a222bd

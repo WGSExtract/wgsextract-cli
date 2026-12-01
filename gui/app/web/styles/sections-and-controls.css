@@ -214,6 +214,11 @@ input[type="checkbox"] {
   gap: 8px;
 }
 
+.option-grid.option-grid-2 {
+  grid-template-columns: repeat(2, minmax(150px, 220px));
+  gap: 8px 24px;
+}
+
 .option-group {
   margin-top: 12px;
 }
