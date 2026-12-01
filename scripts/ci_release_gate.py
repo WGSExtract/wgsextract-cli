@@ -7,29 +7,32 @@ import json
 import re
 import subprocess
 import time
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+MACOS_OS_GATE = "macos_ci.yml"
+MACOS_BUILD_GATES = ("macos_aligners.yml", "macos_deepvariant.yml", "macos_clair3.yml")
+CLI_SMOKE = "cli_smoke.yml"
 FULL_OS_GATES = (
     "ubuntu_ci.yml",
     "windows_ci.yml",
-    "macos_ci.yml",
+    MACOS_OS_GATE,
     "linux_arm64.yml",
 )
 BUILD_GATES = (
     "linux_aligners.yml",
-    "macos_aligners.yml",
     "linux_deepvariant.yml",
-    "macos_deepvariant.yml",
-    "macos_clair3.yml",
+    *MACOS_BUILD_GATES,
     "gui-tauri-installer.yml",
     "pharmcat_e2e.yml",
     "gkl_windows.yml",
     "gatk_windows.yml",
-    "cli_smoke.yml",
+    CLI_SMOKE,
 )
 GUI = "gui-distribution.yml"
 LAB = "install_lab.yml"
+MACOS_WORKFLOWS = (CLI_SMOKE, GUI, LAB, MACOS_OS_GATE, *MACOS_BUILD_GATES)
 
 
 def api(endpoint: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -101,34 +104,71 @@ def release_artifact(repository: str, gui_id: int) -> int:
     return artifact_id
 
 
+def macos_dispatches(repository: str, tag: str) -> Iterator[tuple[str, int]]:
+    # Advance only after the previous run succeeds, so it has released its runners.
+    yield CLI_SMOKE, dispatch(repository, tag, CLI_SMOKE)
+    gui_id = dispatch(repository, tag, GUI, tag=tag, candidate=True)
+    yield GUI, gui_id
+    yield LAB, dispatch(repository, tag, LAB, app_run=str(gui_id), candidate=True)
+    for workflow in (MACOS_OS_GATE, *MACOS_BUILD_GATES):
+        yield workflow, dispatch(repository, tag, workflow)
+
+
+def has_active_tagged_macos_run(repository: str, tag: str, sha: str) -> bool:
+    page = 1
+    paths = {f".github/workflows/{workflow}" for workflow in MACOS_WORKFLOWS}
+    while True:
+        runs = api(
+            f"repos/{repository}/actions/runs?branch={tag}&head_sha={sha}"
+            f"&event=workflow_dispatch&per_page=100&page={page}"
+        )["workflow_runs"]
+        if any(run["path"] in paths and run["status"] != "completed" for run in runs):
+            return True
+        if len(runs) < 100:
+            return False
+        page += 1
+
+
 def preflight(repository: str, tag: str, sha: str) -> tuple[int, int]:
     if not re.fullmatch(r"v\d+\.\d+\.\d+", tag) or not re.fullmatch(
         "[0-9a-f]{40}", sha
     ):
         raise ValueError("Expected a release tag and its full commit SHA")
-    gui_id = dispatch(repository, tag, GUI, tag=tag, candidate=True)
-    pending = {
-        workflow: dispatch(repository, tag, workflow)
+    if has_active_tagged_macos_run(repository, tag, sha):
+        print(f"Waiting for active macOS gates on {tag} before dispatching", flush=True)
+        while has_active_tagged_macos_run(repository, tag, sha):
+            time.sleep(30)
+    macos = macos_dispatches(repository, tag)
+    macos_workflow, macos_id = next(macos)
+    pending = {macos_workflow: macos_id}
+    pending.update(
+        (workflow, dispatch(repository, tag, workflow))
         for workflow in (*FULL_OS_GATES, *BUILD_GATES)
-    }
-    pending[GUI] = gui_id
+        if workflow not in MACOS_WORKFLOWS
+    )
+    gui_id: int | None = None
     gui_attempt: int | None = None
     artifact: int | None = None
     while pending:
+        macos_finished = False
         for workflow, run_id in list(pending.items()):
             attempt = successful_attempt(repository, sha, workflow, run_id)
             if attempt is not None:
                 del pending[workflow]
                 if workflow == GUI:
+                    gui_id = run_id
                     gui_attempt = attempt
                     artifact = release_artifact(repository, gui_id)
-                    pending[LAB] = dispatch(
-                        repository, tag, LAB, app_run=str(gui_id), candidate=True
-                    )
+                if workflow == macos_workflow:
+                    macos_finished = True
+        if macos_finished and (next_gate := next(macos, None)):
+            macos_workflow, next_id = next_gate
+            pending[macos_workflow] = next_id
         if pending:
             time.sleep(30)
     if (
-        artifact is None
+        gui_id is None
+        or artifact is None
         or successful_attempt(repository, sha, GUI, gui_id) != gui_attempt
         or release_artifact(repository, gui_id) != artifact
     ):

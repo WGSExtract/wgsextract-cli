@@ -91,6 +91,8 @@ class PreflightAPI:
         self, endpoint: str, payload: dict[str, Any] | None = None
     ) -> dict[str, Any]:
         if payload is None:
+            if "/actions/runs?" in endpoint:
+                return {"workflow_runs": []}
             if endpoint.endswith("/artifacts?name=gui-release-assets"):
                 return {
                     "artifacts": [
@@ -143,6 +145,56 @@ def test_candidate_requires_gui_artifacts_and_full_install_lab(
     assert len(api.runs) == len(gate.FULL_OS_GATES) + len(gate.BUILD_GATES) + 2
 
 
+def test_release_smoke_gets_macos_pool_before_other_candidate_workflows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    api = PreflightAPI("", {})
+    needs_macos = {
+        "cli_smoke.yml",
+        "gui-distribution.yml",
+        "install_lab.yml",
+        "macos_ci.yml",
+        "macos_aligners.yml",
+        "macos_deepvariant.yml",
+        "macos_clair3.yml",
+    }
+    active_macos: int | None = None
+    requested_macos: list[str] = []
+    waited: set[int] = set()
+    windows_finished = False
+
+    def request(endpoint: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        nonlocal active_macos, windows_finished
+        response = api.request(endpoint, payload)
+        if payload is not None:
+            workflow = endpoint.split("/")[-2]
+            if workflow in needs_macos:
+                assert active_macos is None
+                active_macos = response["workflow_run_id"]
+                requested_macos.append(workflow)
+        elif response.get("id") == active_macos and active_macos is not None:
+            if active_macos not in waited:
+                waited.add(active_macos)
+                return {**response, "status": "queued", "conclusion": None}
+            assert windows_finished
+            active_macos = None
+        elif response.get("path", "").endswith("/windows_ci.yml"):
+            windows_finished = True
+        return response
+
+    monkeypatch.setattr(gate, "api", request)
+    monkeypatch.setattr(time, "sleep", lambda _: None)
+    gate.preflight(REPO, TAG, SHA)
+
+    assert requested_macos[:3] == [
+        "cli_smoke.yml",
+        "gui-distribution.yml",
+        "install_lab.yml",
+    ]
+    assert set(requested_macos) == needs_macos
+    assert active_macos is None
+
+
 @pytest.mark.parametrize(
     ("workflow", "bad_run", "error"),
     [
@@ -162,6 +214,39 @@ def test_failed_or_foreign_run_refuses_to_complete_preflight(
     with pytest.raises(ValueError, match=error):
         gate.preflight(REPO, TAG, SHA)
     assert api.lab_checked is (workflow == gate.LAB)
+    if workflow == "windows_ci.yml":
+        assert api.app_input is None
+
+
+def test_retry_waits_for_previous_tagged_macos_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    api = PreflightAPI("", {})
+    old_macos_running = True
+
+    def request(endpoint: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        if "/actions/runs?" in endpoint:
+            assert f"branch={TAG}&head_sha={SHA}" in endpoint
+            return {
+                "workflow_runs": [
+                    {
+                        "path": ".github/workflows/macos_ci.yml",
+                        "status": "in_progress" if old_macos_running else "completed",
+                    },
+                    {"path": ".github/workflows/linux_arm64.yml", "status": "queued"},
+                ]
+            }
+        if payload is not None:
+            assert not old_macos_running
+        return api.request(endpoint, payload)
+
+    def release_runner(_: int) -> None:
+        nonlocal old_macos_running
+        old_macos_running = False
+
+    monkeypatch.setattr(gate, "api", request)
+    monkeypatch.setattr(time, "sleep", release_runner)
+    gate.preflight(REPO, TAG, SHA)
 
 
 def test_gui_rerun_during_install_lab_cannot_change_the_validated_assets(
