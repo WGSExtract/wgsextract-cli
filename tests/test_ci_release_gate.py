@@ -95,6 +95,8 @@ class PreflightAPI:
         if payload is None:
             if "/actions/runs?" in endpoint:
                 return {"workflow_runs": []}
+            if "/attempts/" in endpoint:
+                return {"jobs": [], "total_count": 0}
             if endpoint.endswith("/artifacts?name=gui-release-assets"):
                 return {
                     "artifacts": [
@@ -250,6 +252,79 @@ def test_retry_waits_for_previous_tagged_macos_run(
     monkeypatch.setattr(gate, "api", request)
     monkeypatch.setattr(time, "sleep", release_runner)
     gate.preflight(REPO, TAG, SHA)
+
+
+@pytest.mark.parametrize(
+    ("assignment_lost", "retry_succeeds", "retry_attempt"),
+    [(True, True, 2), (True, False, 2), (False, False, 2), (True, True, 3)],
+)
+def test_install_lab_retries_only_verified_runner_loss_once(
+    monkeypatch: pytest.MonkeyPatch,
+    assignment_lost: bool,
+    retry_succeeds: bool,
+    retry_attempt: int,
+) -> None:
+    api = PreflightAPI(gate.LAB, {"conclusion": "failure"})
+    retries = 0
+    old_attempt_seen = False
+
+    def request(endpoint: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        nonlocal old_attempt_seen
+        if "/attempts/1/jobs?" in endpoint:
+            return {
+                "total_count": 1,
+                "jobs": [
+                    {
+                        "id": 100,
+                        "labels": ["macos-latest"],
+                        "runner_name": "",
+                        "steps": [],
+                        "conclusion": "cancelled",
+                    },
+                ],
+            }
+        response = api.request(endpoint, payload)
+        if retries and response.get("path", "").endswith(f"/{gate.LAB}"):
+            if not old_attempt_seen:
+                old_attempt_seen = True
+                return response
+            return {
+                **response,
+                "run_attempt": retry_attempt,
+                "conclusion": "success" if retry_succeeds else "failure",
+            }
+        return response
+
+    def github(endpoint: str, payload: dict[str, Any] | None = None) -> str:
+        nonlocal retries
+        if endpoint.endswith("/actions/jobs/100/rerun"):
+            retries += 1
+            return ""
+        assert endpoint.endswith("/check-runs/100/annotations")
+        if not assignment_lost:
+            return "[]"
+        return (
+            '[{"annotation_level":"failure","message":'
+            '"The job was not acquired by Runner of type hosted even after multiple attempts"}]'
+        )
+
+    monkeypatch.setattr(gate, "api", request)
+    monkeypatch.setattr(gate, "github", github)
+    monkeypatch.setattr(time, "sleep", lambda _: None)
+    if retry_attempt > 2:
+        with pytest.raises(
+            ValueError, match="install_lab.yml run .* changed during retry"
+        ):
+            gate.preflight(REPO, TAG, SHA)
+    elif retry_succeeds:
+        result = gate.preflight(REPO, TAG, SHA)
+        assert (str(result.gui_run), result.gui_artifact) == (api.app_input, 42)
+    else:
+        with pytest.raises(
+            ValueError, match="install_lab.yml run .* concluded failure"
+        ):
+            gate.preflight(REPO, TAG, SHA)
+    assert retries == int(assignment_lost)
 
 
 @pytest.mark.parametrize(

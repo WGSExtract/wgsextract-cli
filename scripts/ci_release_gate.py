@@ -42,7 +42,7 @@ class PreflightResult(NamedTuple):
     smoke_attempt: int
 
 
-def api(endpoint: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+def github(endpoint: str, payload: dict[str, Any] | None = None) -> str:
     args = ["gh", "api", "-H", "X-GitHub-Api-Version: 2026-03-10", endpoint]
     if payload is not None:
         args += ["--method", "POST", "--input", "-"]
@@ -54,7 +54,11 @@ def api(endpoint: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
         text=True,
         timeout=45,
     )
-    result: dict[str, Any] = json.loads(response.stdout)
+    return response.stdout
+
+
+def api(endpoint: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+    result: dict[str, Any] = json.loads(github(endpoint, payload))
     return result
 
 
@@ -72,9 +76,9 @@ def dispatch(repository: str, ref: str, workflow: str, **inputs: str | bool) -> 
     return run_id
 
 
-def successful_attempt(
+def validated_run(
     repository: str, tag: str, sha: str, workflow: str, run_id: int
-) -> int | None:
+) -> dict[str, Any]:
     run = api(f"repos/{repository}/actions/runs/{run_id}")
     if (
         run.get("id") != run_id
@@ -85,14 +89,64 @@ def successful_attempt(
         or run.get("head_sha") != sha
     ):
         raise ValueError(f"{workflow} run {run_id} is not a dispatch of {sha}")
-    if run["status"] != "completed":
-        return None
-    if run.get("conclusion") != "success":
-        raise ValueError(f"{workflow} run {run_id} concluded {run.get('conclusion')}")
+    return run
+
+
+def run_attempt(run: dict[str, Any], workflow: str, run_id: int) -> int:
     attempt = run["run_attempt"]
     if type(attempt) is not int or attempt < 1:
         raise ValueError(f"{workflow} run {run_id} has no valid attempt")
     return attempt
+
+
+def completed_attempt(run: dict[str, Any], workflow: str, run_id: int) -> int | None:
+    if run["status"] != "completed":
+        return None
+    if run.get("conclusion") != "success":
+        raise ValueError(f"{workflow} run {run_id} concluded {run.get('conclusion')}")
+    return run_attempt(run, workflow, run_id)
+
+
+def successful_attempt(
+    repository: str, tag: str, sha: str, workflow: str, run_id: int
+) -> int | None:
+    return completed_attempt(
+        validated_run(repository, tag, sha, workflow, run_id), workflow, run_id
+    )
+
+
+def unassigned_macos_job(repository: str, run_id: int, attempt: int) -> int | None:
+    result = api(
+        f"repos/{repository}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100"
+    )
+    jobs = result["jobs"]
+    if len(jobs) != result["total_count"]:
+        return None
+    cancelled = [job for job in jobs if job["conclusion"] not in ("success", "skipped")]
+    if len(cancelled) != 1:
+        return None
+    job = cancelled[0]
+    if (
+        job["conclusion"] != "cancelled"
+        or job["runner_name"] != ""
+        or job["steps"] != []
+        or not any(label.startswith("macos-") for label in job["labels"])
+    ):
+        return None
+    job_id = job["id"]
+    if type(job_id) is not int or job_id < 1:
+        return None
+    annotations = json.loads(
+        github(f"repos/{repository}/check-runs/{job_id}/annotations")
+    )
+    if not any(
+        annotation["annotation_level"] == "failure"
+        and annotation["message"]
+        == "The job was not acquired by Runner of type hosted even after multiple attempts"
+        for annotation in annotations
+    ):
+        return None
+    return job_id
 
 
 def release_artifact(repository: str, gui_id: int) -> int:
@@ -197,10 +251,42 @@ def preflight(repository: str, tag: str, sha: str) -> PreflightResult:
     gui_id: int | None = None
     gui_attempt: int | None = None
     artifact: int | None = None
+    retried: dict[int, int] = {}
     while pending:
         macos_finished = False
         for workflow, run_id in list(pending.items()):
-            attempt = successful_attempt(repository, tag, sha, workflow, run_id)
+            run = validated_run(repository, tag, sha, workflow, run_id)
+            current_attempt = run_attempt(run, workflow, run_id)
+            if run_id in retried:
+                previous = retried[run_id]
+                if current_attempt == previous:
+                    continue  # The failed-jobs rerun may not be visible yet.
+                if current_attempt != previous + 1:
+                    raise ValueError(f"{workflow} run {run_id} changed during retry")
+            if (
+                workflow in MACOS_WORKFLOWS
+                and run["status"] == "completed"
+                and run.get("conclusion") in ("failure", "cancelled")
+                and run_id not in retried
+                and (
+                    job_id := unassigned_macos_job(repository, run_id, current_attempt)
+                )
+                is not None
+            ):
+                print(
+                    f"{workflow} run {run_id}: retrying unassigned macOS job {job_id}",
+                    flush=True,
+                )
+                latest = validated_run(repository, tag, sha, workflow, run_id)
+                if (
+                    latest["status"] != "completed"
+                    or run_attempt(latest, workflow, run_id) != current_attempt
+                ):
+                    raise ValueError(f"{workflow} run {run_id} changed before retry")
+                github(f"repos/{repository}/actions/jobs/{job_id}/rerun", {})
+                retried[run_id] = current_attempt
+                continue
+            attempt = completed_attempt(run, workflow, run_id)
             if attempt is not None:
                 del pending[workflow]
                 if workflow == GUI:

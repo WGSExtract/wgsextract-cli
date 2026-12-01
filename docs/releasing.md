@@ -83,7 +83,10 @@ publishes only after preflight passes.
    waits for any still-running macOS gates on that tag. It can reuse a
    successful CLI smoke dispatch on the exact tag and commit, and verifies
    that the attempt has not changed before publishing. The other workflows
-   run fresh. The preflight controller has a six-hour limit:
+   run fresh. If GitHub confirms that the only unsuccessful job in a
+   macOS gate was cancelled before a hosted runner was assigned, Release
+   retries that job once in the same run. The preflight controller has a
+   six-hour limit:
 
    - `ubuntu_ci.yml`, `windows_ci.yml`, `macos_ci.yml`, and `linux_arm64.yml`
      (full test suites; these workflows also run nightly on `main`).
