@@ -176,6 +176,7 @@ queries. The separate `vep download` command fetches public data only.
 | `qc ancestry --download` | GitHub WGSExtract releases/CDN | Pinned HGDP+1KG reference filename, not sample ancestry or positions |
 | `microarray --download` | `hgdownload.soe.ucsc.edu`; GitHub WGSExtract releases/CDN as mirror | Whole hg18→hg19 / hg19→hg38 chain filenames; sample coordinates are lifted locally and never sent |
 | `ref microarray-targets --download` | Same UCSC hosts and mirrors as `microarray` | Whole liftOver chains for building public chip targets; the command never reads sample data |
+| `microarray liftover --download` | `hgdownload.soe.ucsc.edu` (GitHub WGSExtract releases as mirror for hg18→hg19 and hg19→hg38); `s3-us-west-2.amazonaws.com/human-pangenomics` for the T2T CHM13 v2.0 chains | Whole pinned liftOver chain filenames; the RAW file's markers are lifted locally and never sent |
 | `vcf pharmcat --download` | `zenodo.org`, via PharmCAT's reference downloader (record 7288118) | Public GRCh38 reference archive/index filenames, not pharmacogenetic variants or sample files |
 | `ref index --aligner bwa-mem2 --download` | Published hs38DH index on Amazon S3 | Reference index filenames, not read/sample information; without permission the index is built locally if RAM permits |
 | `typing hla --download` | IPD-IMGT/HLA's public distribution, via T1K (GitHub ANHIG/IMGTHLA) | Allele-database identifiers, not reads or HLA calls |

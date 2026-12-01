@@ -31,6 +31,7 @@ _BASE_REQUESTS: dict[str, dict[str, Any]] = {
     "info/calculate-coverage": {"input": _FILE},
     "lookup": {"locus": "GRCh38:chr1:1"},
     "microarray/merge": {"inputs": [_FILE, _DATA + r"\in2.vcf.gz"]},
+    "microarray/liftover": {"input": _DATA + r"\genome.txt", "target": "38"},
     "vcf/compare": {"callset": [f"a={_FILE}", f"b={_FILE}"]},
     "vcf/impute": {"input": _FILE, "ref": _DATA},
     "vcf/regulatory": {"ref": _DATA},

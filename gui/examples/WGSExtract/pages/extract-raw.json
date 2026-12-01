@@ -9,6 +9,148 @@
   "textIcon": "▦",
   "sections": [
     {
+      "id": "raw-liftover",
+      "collapsible": "open",
+      "title": "sections.cli.raw-liftover.title",
+      "subtitle": "sections.cli.raw-liftover.subtitle",
+      "iconName": "convert",
+      "textIcon": "🔄",
+      "advancedOnly": true,
+      "dataSource": {
+        "path": "scripts/run-wgsextract.sh",
+        "arguments": [
+          "microarray",
+          "liftover",
+          "--targets",
+          "--values"
+        ],
+        "optionalArguments": [
+          [
+            "--input",
+            "{{raw_liftover_file}}"
+          ],
+          [
+            "{{raw_liftover_download}}"
+          ]
+        ]
+      },
+      "controls": [
+        {
+          "id": "raw_liftover_file",
+          "label": "controls.cli.raw_liftover_file.label",
+          "kind": "path",
+          "pathType": "file",
+          "defaultDirectory": "{{mygenomes_library}}",
+          "tooltip": "controls.cli.raw_liftover_file.tooltip"
+        },
+        {
+          "id": "raw_liftover_target",
+          "label": "controls.cli.raw_liftover_target.label",
+          "kind": "dropdown",
+          "value": "GRCh38",
+          "tooltip": "controls.cli.raw_liftover_target.tooltip",
+          "options": [
+            {
+              "id": "GRCh38",
+              "title": "options.cli.raw_liftover_target.GRCh38.title",
+              "selected": true,
+              "disabledWhen": [
+                {
+                  "placeholder": "liftover.GRCh38Available",
+                  "equals": "false"
+                }
+              ],
+              "disabledTooltip": "options.cli.raw_liftover_target.disabled.tooltip"
+            },
+            {
+              "id": "GRCh37",
+              "title": "options.cli.raw_liftover_target.GRCh37.title",
+              "disabledWhen": [
+                {
+                  "placeholder": "liftover.GRCh37Available",
+                  "equals": "false"
+                }
+              ],
+              "disabledTooltip": "options.cli.raw_liftover_target.disabled.tooltip"
+            },
+            {
+              "id": "CHM13v2",
+              "title": "options.cli.raw_liftover_target.CHM13v2.title",
+              "disabledWhen": [
+                {
+                  "placeholder": "liftover.CHM13v2Available",
+                  "equals": "false"
+                }
+              ],
+              "disabledTooltip": "options.cli.raw_liftover_target.disabled.tooltip"
+            },
+            {
+              "id": "NCBI36",
+              "title": "options.cli.raw_liftover_target.NCBI36.title",
+              "disabledWhen": [
+                {
+                  "placeholder": "liftover.NCBI36Available",
+                  "equals": "false"
+                }
+              ],
+              "disabledTooltip": "options.cli.raw_liftover_target.disabled.tooltip"
+            }
+          ]
+        },
+        {
+          "id": "raw_liftover_download",
+          "label": "controls.settings.privacy.downloads.label",
+          "kind": "checkboxGroup",
+          "tooltip": "controls.cli.raw_liftover_download.tooltip",
+          "options": [
+            {
+              "id": "--download",
+              "title": "controls.settings.privacy.downloads.label"
+            }
+          ]
+        }
+      ],
+      "actions": [
+        {
+          "id": "microarray-liftover",
+          "resultCard": true,
+          "title": "actions.cli.microarray-liftover.title",
+          "tooltip": "actions.cli.microarray-liftover.tooltip",
+          "disabledWhen": [
+            {
+              "placeholder": "raw_liftover_file",
+              "exists": false
+            },
+            {
+              "placeholder": "raw_liftover_target",
+              "exists": false
+            }
+          ],
+          "disabledTooltip": "actions.cli.microarray-liftover.disabledTooltip",
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "microarray",
+              "liftover",
+              "--input",
+              "{{raw_liftover_file}}",
+              "--target",
+              "{{raw_liftover_target}}"
+            ],
+            "optionalArguments": [
+              [
+                "{{raw_liftover_download}}"
+              ],
+              [
+                "--outdir",
+                "{{out_dir}}"
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
       "id": "raw-merge",
       "collapsible": false,
       "title": "sections.cli.raw-merge.title",

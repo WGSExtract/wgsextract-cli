@@ -83,6 +83,12 @@ HG18_TO_HG19_CHAIN = ChainSource(
     ),
     "f1e57673d8f306ea4ed1553ea5fc2001b3cc3d149eef501fc97305b3b3e2a9d6",
 )
+# Only microarray liftover lifts to NCBI36; no mirror carries this chain.
+HG19_TO_HG18_CHAIN = ChainSource(
+    "hg19ToHg18.over.chain.gz",
+    (_UCSC_LIFTOVER.format("hg19", "hg19ToHg18.over.chain.gz"),),
+    "fc312e924e970dee936a69972768c6f84591d3a6daddbe598e49321c5fb1d253",
+)
 HG38_TO_HG19_CHAIN = ChainSource(
     "hg38ToHg19.over.chain.gz",
     (_UCSC_LIFTOVER.format("hg38", "hg38ToHg19.over.chain.gz"),),

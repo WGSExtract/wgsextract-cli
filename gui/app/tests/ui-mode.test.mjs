@@ -182,8 +182,8 @@ test("WGS Extract starts Basic with the common pages and keeps the expert ones f
 
 test("the CLI features added for Advanced mode stay out of Basic", () => {
   const manifest = wgsExtractManifest();
-  // Analyze: RAW's chip identification and detailed info were promoted to Basic by the owner's reorganization, and To Unaligned BAM
-  // joined Realign/Unalign BAM/CRAM in Basic.
+  // Analyze: RAW's chip identification and detailed info were promoted to Basic by the owner's reorganization, To Unaligned BAM
+  // joined Realign/Unalign BAM/CRAM in Basic, and the owner put Change RAW File Build above Merge in Basic's Extract: RAW.
   const promoted = new Set([
     "raw/chip_file",
     "raw/info-chip",
@@ -192,6 +192,9 @@ test("the CLI features added for Advanced mode stay out of Basic", () => {
     "raw/chip_compare_file1",
     "raw/chip_compare_file2",
     "raw/microarray-compare",
+    "extract-raw/raw_liftover_file",
+    "extract-raw/raw_liftover_target",
+    "extract-raw/microarray-liftover",
     "extract-raw/raw_merge_files",
     "extract-raw/raw_merge_conflict",
     "extract-raw/raw_merge_formats",
