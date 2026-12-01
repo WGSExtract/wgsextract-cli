@@ -288,15 +288,21 @@ def format_insertion_header(
     length: int,
     *,
     alleles: tuple[str, str] | None = None,
+    anchor_alleles: tuple[str, str] | None = None,
 ) -> str:
     """Format an insertion-contig header line (without trailing newline).
 
-    When ``alleles`` is given (used only when unphased per-column IUPAC codes
-    cannot uniquely reconstruct multi-base compound-het insertion alleles),
-    adds ``[alleles=<a1>,<a2>]`` in sorted deterministic order.
+    When ``anchor_alleles`` is given (e.g. ``('AG', 'C')`` for a heterozygous
+    anchor paired with a heterozygous insertion), emits ``[anchor_alleles=...]``
+    in sorted order so ``from-fasta`` preserves exact anchor-to-insertion
+    linkage. Otherwise, when ``alleles`` is given for multi-base compound-het
+    insertions, adds ``[alleles=<a1>,<a2>]`` in sorted deterministic order.
     """
     mods: dict[str, str] = {"LN": str(length), "anchor": f"{chrom}:{pos}"}
-    if alleles is not None:
+    if anchor_alleles is not None:
+        p1, p2 = sorted((anchor_alleles[0].upper(), anchor_alleles[1].upper()))
+        mods["anchor_alleles"] = f"{p1},{p2}"
+    elif alleles is not None:
         a1, a2 = sorted((alleles[0].upper(), alleles[1].upper()))
         mods["alleles"] = f"{a1},{a2}"
     return f">{chrom}_{pos}{_format_modifiers(mods)}"

@@ -87,10 +87,12 @@ def _format_variant_record(
         return None
 
     if haploid:
-        alt = h1 if h1 != ref_u else h2
-        if alt == ref_u:
-            return None
-        alts = [alt, "<NON_REF>"]
+        if h1 != h2:
+            raise WGSExtractError(
+                f"Heterozygous call ({h1}/{h2}) at {chrom}:{pos1} on haploid contig "
+                f"'{chrom}'; haploid mode requires homozygous calls."
+            )
+        alts = [h1, "<NON_REF>"]
         gt = "1"
     elif h1 == h2:
         alts = [h1, "<NON_REF>"]
@@ -161,6 +163,8 @@ def _reconstruct_span(
     insertions: dict[tuple[str, int], InsertionContig],
     consumed: set[tuple[str, int]],
     stats: FastaToGvcfStats,
+    *,
+    ignore_insertions: bool = False,
 ) -> tuple[str, str]:
     """Reconstruct ``(hap1, hap2)`` across 0-based inclusive ``[span_start, span_end]``.
 
@@ -171,12 +175,13 @@ def _reconstruct_span(
     """
     ref_slice = ref_seq[span_start : span_end + 1]
     span_start_pos1 = region_start1 + span_start
-    slots: list[tuple[str, str, str, str]] = []
+    slots: list[tuple[str, str, str, str, bool]] = []
     expected_cons: list[str] = []
     expected_ins: dict[int, str] = {}
+    trial_consumed: list[tuple[str, int]] = []
 
     for idx in range(span_start, span_end + 1):
-        ch = cons_seq[idx]
+        ch = cons_seq[idx].upper() if ignore_insertions else cons_seq[idx]
         pos1 = region_start1 + idx
         ref_b = ref_seq[idx]
         if ch in (".", "N", "n"):
@@ -187,6 +192,7 @@ def _reconstruct_span(
         a1, a2 = decode_diploid_base(ch)
         has_ins = ch in INSERTION_FLAG_LOWER
         ins1 = ins2 = ""
+        locked = False
         if has_ins:
             key = (chrom, pos1)
             ins_entry = insertions.get(key)
@@ -198,20 +204,29 @@ def _reconstruct_span(
                 stats.warnings.append(f"missing_insertion_contig:{chrom}:{pos1}")
                 expected_cons.append(ch.upper())
             else:
-                consumed.add(key)
-                stats.insertions_consumed += 1
+                trial_consumed.append(key)
                 expected_cons.append(ch)
                 expected_ins[pos1] = ins_entry.seq
-                if ins_entry.alleles is not None:
+                if ins_entry.anchor_alleles is not None:
+                    p1, p2 = ins_entry.anchor_alleles
+                    if encode_diploid_pair(p1[0], p2[0], ref_base=ref_b) != ch.upper():
+                        raise WGSExtractError(
+                            f"Modifier [anchor_alleles={p1},{p2}] at {chrom}:{pos1} "
+                            f"conflicts with anchor base '{ch}'."
+                        )
+                    a1, ins1 = p1[0], p1[1:]
+                    a2, ins2 = p2[0], p2[1:]
+                    locked = True
+                elif ins_entry.alleles is not None:
                     ins1, ins2 = ins_entry.alleles
                 else:
                     ins1, ins2 = decode_insertion_seq(ins_entry.seq)
         else:
             expected_cons.append(ch)
 
-        if ins1 and not ins2 and a1 != a2 and a1 == ref_b and a2 != "-":
+        if not locked and ins1 and not ins2 and a1 != a2 and a1 == ref_b and a2 != "-":
             a1, a2 = a2, a1
-        slots.append((a1, a2, ins1, ins2))
+        slots.append((a1, a2, ins1, ins2, locked))
 
     def _assemble(flip_mask: int, het_indices: list[int]) -> tuple[str, str]:
         h1_parts: list[str] = []
@@ -221,9 +236,12 @@ def _reconstruct_span(
             for bit in range(len(het_indices))
             if flip_mask & (1 << bit)
         }
-        for pos_idx, (a1, a2, ins1, ins2) in enumerate(slots):
+        for pos_idx, (a1, a2, ins1, ins2, locked) in enumerate(slots):
             if pos_idx in flipped:
-                a1, a2 = a2, a1
+                if locked:
+                    a1, a2, ins1, ins2 = a2, a1, ins2, ins1
+                else:
+                    a1, a2 = a2, a1
             if a1 != "-":
                 h1_parts.append(a1)
             if ins1:
@@ -235,12 +253,19 @@ def _reconstruct_span(
         return "".join(h1_parts), "".join(h2_parts)
 
     target_cons = "".join(expected_cons)
-    het_indices = [idx for idx, (a1, a2, _, _) in enumerate(slots) if a1 != a2]
+    het_indices = [
+        idx
+        for idx, (a1, a2, ins1, ins2, locked) in enumerate(slots)
+        if a1 != a2 or (locked and ins1 != ins2)
+    ]
     hap1, hap2 = _assemble(0, het_indices)
     if _reencode_span(ref_slice, hap1, hap2, span_start_pos1) == (
         target_cons,
         expected_ins,
     ):
+        for key in trial_consumed:
+            consumed.add(key)
+            stats.insertions_consumed += 1
         return hap1, hap2
 
     # Try alternate allele pairings on heterozygous positions so deletions stay
@@ -254,12 +279,100 @@ def _reconstruct_span(
                 target_cons,
                 expected_ins,
             ):
+                for key in trial_consumed:
+                    consumed.add(key)
+                    stats.insertions_consumed += 1
                 return cand1, cand2
 
     raise WGSExtractError(
         f"Compound indel span at {chrom}:{span_start_pos1}-{region_start1 + span_end} "
         f"('{target_cons}') cannot be represented losslessly as an unphased gVCF record."
     )
+
+
+def _reconstruct_span_records(
+    chrom: str,
+    ref_seq: str,
+    cons_seq: str,
+    span_start: int,
+    span_end: int,
+    region_start1: int,
+    insertions: dict[tuple[str, int], InsertionContig],
+    consumed: set[tuple[str, int]],
+    stats: FastaToGvcfStats,
+) -> list[tuple[int, str, str, str]]:
+    """Reconstruct one or more VCF records for ``[span_start, span_end]``.
+
+    Tries a single compound record first; when a span combines both a deletion
+    and a lowercase insertion flag (e.g. decomposed ``AC>A`` + ``A>ATT`` ->
+    ``aD`` + ``chr1_1=TT``) that cannot fit in one VCF record, falls back to
+    emitting the deletion span followed by pure insertion record(s).
+    """
+    try:
+        hap1, hap2 = _reconstruct_span(
+            chrom,
+            ref_seq,
+            cons_seq,
+            span_start,
+            span_end,
+            region_start1,
+            insertions,
+            consumed,
+            stats,
+        )
+        return [
+            (region_start1 + span_start, ref_seq[span_start : span_end + 1], hap1, hap2)
+        ]
+    except WGSExtractError:
+        has_ins = any(
+            cons_seq[idx] in INSERTION_FLAG_LOWER
+            for idx in range(span_start, span_end + 1)
+        )
+        if span_end <= span_start or not has_ins:
+            raise
+
+    del_h1, del_h2 = _reconstruct_span(
+        chrom,
+        ref_seq,
+        cons_seq,
+        span_start,
+        span_end,
+        region_start1,
+        insertions,
+        consumed,
+        stats,
+        ignore_insertions=True,
+    )
+    records: list[tuple[int, str, str, str]] = [
+        (region_start1 + span_start, ref_seq[span_start : span_end + 1], del_h1, del_h2)
+    ]
+    for idx in range(span_start, span_end + 1):
+        if cons_seq[idx] not in INSERTION_FLAG_LOWER:
+            continue
+        pos1 = region_start1 + idx
+        key = (chrom, pos1)
+        ins_entry = insertions.get(key)
+        if ins_entry is None:
+            warn(
+                "missing_insertion_contig",
+                f"Lowercase insertion flag at {chrom}:{pos1} has no matching insertion contig.",
+            )
+            stats.warnings.append(f"missing_insertion_contig:{chrom}:{pos1}")
+            continue
+        consumed.add(key)
+        stats.insertions_consumed += 1
+        if ins_entry.anchor_alleles is not None:
+            ins1, ins2 = (
+                ins_entry.anchor_alleles[0][1:],
+                ins_entry.anchor_alleles[1][1:],
+            )
+        elif ins_entry.alleles is not None:
+            ins1, ins2 = ins_entry.alleles
+        else:
+            ins1, ins2 = decode_insertion_seq(ins_entry.seq)
+        ref_b = ref_seq[idx]
+        records.append((pos1, ref_b, ref_b + ins1, ref_b + ins2))
+    return records
 
 
 def _emit_contig_gvcf(
@@ -390,7 +503,7 @@ def _emit_contig_gvcf(
                     "called anchor base and cannot be represented in gVCF without "
                     "fabricating an unread call."
                 )
-            hap1, hap2 = _reconstruct_span(
+            for rec_pos1, rec_ref, hap1, hap2 in _reconstruct_span_records(
                 chrom,
                 ref_seq,
                 cons_seq,
@@ -400,18 +513,18 @@ def _emit_contig_gvcf(
                 insertions,
                 consumed,
                 stats,
-            )
-            rec = _format_variant_record(
-                chrom,
-                region_start1 + span_start,
-                ref_seq[span_start : span_end + 1],
-                hap1,
-                hap2,
-                haploid=haploid,
-                stats=stats,
-            )
-            if rec:
-                out_stream.write(rec)
+            ):
+                rec = _format_variant_record(
+                    chrom,
+                    rec_pos1,
+                    rec_ref,
+                    hap1,
+                    hap2,
+                    haploid=haploid,
+                    stats=stats,
+                )
+                if rec:
+                    out_stream.write(rec)
             i = span_end + 1
             continue
 
@@ -420,7 +533,7 @@ def _emit_contig_gvcf(
             flush_ref_block(i - 1)
             span_start = i
             span_end = span_end_del
-            hap1, hap2 = _reconstruct_span(
+            for rec_pos1, rec_ref, hap1, hap2 in _reconstruct_span_records(
                 chrom,
                 ref_seq,
                 cons_seq,
@@ -430,18 +543,18 @@ def _emit_contig_gvcf(
                 insertions,
                 consumed,
                 stats,
-            )
-            rec = _format_variant_record(
-                chrom,
-                region_start1 + span_start,
-                ref_seq[span_start : span_end + 1],
-                hap1,
-                hap2,
-                haploid=haploid,
-                stats=stats,
-            )
-            if rec:
-                out_stream.write(rec)
+            ):
+                rec = _format_variant_record(
+                    chrom,
+                    rec_pos1,
+                    rec_ref,
+                    hap1,
+                    hap2,
+                    haploid=haploid,
+                    stats=stats,
+                )
+                if rec:
+                    out_stream.write(rec)
             i = span_end + 1
             continue
 

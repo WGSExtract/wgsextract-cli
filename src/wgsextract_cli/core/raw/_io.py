@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import datetime
 import gzip
 import subprocess
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import IO
@@ -14,19 +15,23 @@ from wgsextract_cli.core.utils import WGSExtractError, popen, run_command
 from wgsextract_cli.core.variant_files import match_chromosome_name
 
 from .diploid_codes import (
+    DIPLOID_FASTA_FORMAT_VERSION,
     FastaHeader,
     encode_insertion_pair,
     parse_fasta_header,
     parse_insertion_anchor,
 )
 
+_WRAP_WIDTH = 80
+
 
 @dataclass(frozen=True)
 class InsertionContig:
-    """Validated insertion contig sequence and optional explicit allele pair."""
+    """Validated insertion contig sequence and optional explicit allele metadata."""
 
     seq: str
     alleles: tuple[str, str] | None = None
+    anchor_alleles: tuple[str, str] | None = None
 
 
 def open_text_maybe_gz(path: str | Path) -> IO[str]:
@@ -37,6 +42,48 @@ def open_text_maybe_gz(path: str | Path) -> IO[str]:
     if magic == b"\x1f\x8b":
         return gzip.open(target, "rt", encoding="utf-8", errors="replace")
     return target.open("r", encoding="utf-8", errors="replace")
+
+
+def write_wrapped_sequence(stream: IO[str], seq_bytes: bytes | bytearray | str) -> None:
+    """Write a FASTA sequence wrapped to 80 characters per line."""
+    text = (
+        seq_bytes.decode("ascii")
+        if isinstance(seq_bytes, (bytes, bytearray))
+        else seq_bytes
+    )
+    for offset in range(0, len(text), _WRAP_WIDTH):
+        stream.write(text[offset : offset + _WRAP_WIDTH] + "\n")
+
+
+def default_fasta_metadata(
+    sample_name: str,
+    reference_code: str | None,
+    extra: Mapping[str, str] | None = None,
+) -> dict[str, str]:
+    """Build standard GenBank-style header modifiers for the first ``.dfna`` contig."""
+    today = datetime.date.today().strftime("%Y-%b-%d").upper()
+    meta: dict[str, str] = {"name": sample_name, "assembly_date": today}
+    if reference_code:
+        meta["reference"] = reference_code
+    meta["assembly_type"] = "diploid"
+    meta["organism"] = "Homo sapiens"
+    meta["format"] = DIPLOID_FASTA_FORMAT_VERSION
+    if extra:
+        for key, value in extra.items():
+            if value:
+                meta[key] = value
+    return meta
+
+
+def merge_intervals(intervals: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """Return sorted, merged disjoint half-open intervals."""
+    merged: list[tuple[int, int]] = []
+    for start0, end0 in sorted(intervals):
+        if merged and start0 <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end0))
+        else:
+            merged.append((start0, end0))
+    return merged
 
 
 def iter_reference_fasta(ref_path: str) -> Iterator[tuple[str, bytes]]:
@@ -309,7 +356,25 @@ def _finalize_insertion(
     seq = "".join(chunks)
     parse_declared_ln(header, len(seq), kind="insertion contig")
     alleles: tuple[str, str] | None = None
-    if raw_alleles := header.modifiers.get("alleles"):
+    anchor_alleles: tuple[str, str] | None = None
+    if raw_anchor := header.modifiers.get("anchor_alleles"):
+        parts = raw_anchor.split(",")
+        if len(parts) != 2:
+            raise WGSExtractError(
+                f"Malformed [anchor_alleles={raw_anchor}] on insertion contig '{header.name}'."
+            )
+        p1, p2 = parts[0].strip().upper(), parts[1].strip().upper()
+        if not p1 or not p2 or p1[0] not in "ACGT-" or p2[0] not in "ACGT-":
+            raise WGSExtractError(
+                f"Malformed [anchor_alleles={raw_anchor}] on insertion contig '{header.name}'."
+            )
+        if encode_insertion_pair(p1[1:], p2[1:]) != seq:
+            raise WGSExtractError(
+                f"Modifier [anchor_alleles={raw_anchor}] on insertion contig '{header.name}' "
+                f"does not match sequence '{seq}'."
+            )
+        anchor_alleles = (p1, p2)
+    elif raw_alleles := header.modifiers.get("alleles"):
         parts = raw_alleles.split(",")
         if len(parts) != 2:
             raise WGSExtractError(
@@ -322,7 +387,9 @@ def _finalize_insertion(
                 f"does not match sequence '{seq}'."
             )
         alleles = (a1, a2) if len(a1) >= len(a2) else (a2, a1)
-    insertions[anchor] = InsertionContig(seq=seq, alleles=alleles)
+    insertions[anchor] = InsertionContig(
+        seq=seq, alleles=alleles, anchor_alleles=anchor_alleles
+    )
 
 
 def scan_insertions_and_metadata(

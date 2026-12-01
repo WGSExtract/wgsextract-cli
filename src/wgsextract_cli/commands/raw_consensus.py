@@ -48,6 +48,7 @@ from wgsextract_cli.core.variant_files import (
     check_vcf_build,
     ensure_vcf_prepared,
     get_vcf_samples,
+    indexed_vcf_publication,
     match_chromosome_name,
     verify_paths_exist,
 )
@@ -395,11 +396,8 @@ def run_from_fasta(params: RawFromFastaParams) -> None:
                     verify_md5=params.verify_md5,
                 )
             run_command(["tabix", "-p", "vcf", str(staged_vcf)], capture_output=True)
-            outputs = {
-                Path(f"{staged_vcf}.tbi"): Path(f"{out_path}.tbi"),
-                staged_vcf: out_path,
-            }
-            publish_output_set(outputs, checkpoint=checkpoint)
+            outputs, obsolete = indexed_vcf_publication(staged_vcf, out_path)
+            publish_output_set(outputs, retire=obsolete, checkpoint=checkpoint)
     except (OSError, subprocess.SubprocessError, WGSExtractError) as exc:
         raise WGSExtractError(
             f"Diploid consensus FASTA to gVCF conversion failed: {exc}"

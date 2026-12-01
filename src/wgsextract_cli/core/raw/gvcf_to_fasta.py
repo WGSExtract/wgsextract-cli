@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import datetime
 import hashlib
 import logging
 from collections.abc import Iterable, Mapping
@@ -18,17 +17,20 @@ from wgsextract_cli.core.variant_files import (
 )
 
 from ._io import (
+    default_fasta_metadata,
     detect_format_tags,
     fetch_reference_region,
     format_bcftools_region,
     iter_reference_fasta,
+    merge_intervals,
     parse_region_spec,
     query_vcf_records,
     read_mask_bed,
     reference_contig_lengths,
+    write_wrapped_sequence,
 )
 from .diploid_codes import (
-    DIPLOID_FASTA_FORMAT_VERSION,
+    DELETION_CHARS,
     INSERTION_FLAG_UPPER,
     align_allele_to_ref,
     encode_diploid_pair,
@@ -39,7 +41,6 @@ from .diploid_codes import (
 )
 
 _GVCF_SYMBOLIC_ALTS = frozenset({".", "<NON_REF>", "<*>"})
-_WRAP_WIDTH = 80
 _DOT_ORD = ord(".")
 _N_ORD = ord("N")
 _LOWER_N_ORD = ord("n")
@@ -195,13 +196,16 @@ def _apply_records_to_contig(
     mask_ref_n: bool,
     mask_intervals: list[tuple[int, int]] | None,
     stats: GvcfToFastaStats,
-) -> tuple[bytearray, dict[int, tuple[str, tuple[str, str] | None]]]:
+) -> tuple[
+    bytearray, dict[int, tuple[str, tuple[str, str] | None, tuple[str, str] | None]]
+]:
     """Apply VCF/gVCF records to one contig (or region slice)."""
     length = len(ref_bytes)
     region_end0 = region_start0 + length
     safe_ref = _sanitize_ref_for_consensus(ref_bytes)
     buf = _init_contig_buffer(ref_bytes, uncalled)
     raw_insertions: dict[int, tuple[str, str]] = {}
+    anchor_pairings: dict[int, tuple[str, str]] = {}
     variant_end0 = (
         region_start0  # Guard against overlapping records clobbering deletions
     )
@@ -254,6 +258,14 @@ def _apply_records_to_contig(
 
         # Fast path: homozygous-reference gVCF block.
         if is_ref_block:
+            _validate_ref_bases(
+                _chrom,
+                rec_start0,
+                ref_allele.upper(),
+                ref_bytes,
+                region_start0,
+                region_end0,
+            )
             lo_abs = max(rec_start0, region_start0, variant_end0)
             hi_abs = min(rec_end0, region_end0)
             if lo_abs < hi_abs:
@@ -340,12 +352,16 @@ def _apply_records_to_contig(
                     b1 = ref_u[0] if offset == 0 else "-"
                 elif slots1_head is not None and offset < ref_len:
                     b1 = slots1_head[offset]
+                elif a1 == "*" and chr(buf[local_i]).upper() in DELETION_CHARS:
+                    b1 = "-"
                 else:
                     b1 = ref_ch
                 if a2 == "<DEL>":
                     b2 = ref_u[0] if offset == 0 else "-"
                 elif slots2_head is not None and offset < ref_len:
                     b2 = slots2_head[offset]
+                elif a2 == "*" and chr(buf[local_i]).upper() in DELETION_CHARS:
+                    b2 = "-"
                 else:
                     b2 = ref_ch
                 code = encode_diploid_pair(b1, b2, ref_base=ref_ch)
@@ -357,11 +373,25 @@ def _apply_records_to_contig(
             if ins1 is not None:
                 anchor_pos1 = pos1 + ins1[0]
                 if region_start0 <= anchor_pos1 - 1 < region_end0:
+                    had = anchor_pos1 in raw_insertions
                     _merge_insertions(raw_insertions, anchor_pos1, ins1[1], "")
+                    b1_a = slots1_head[ins1[0]] if slots1_head else ref_u[0]
+                    b2_a = ref_u[0] if ins1[0] == 0 else "-"
+                    if not had and b1_a != b2_a:
+                        anchor_pairings[anchor_pos1] = (f"{b1_a}{ins1[1]}", b2_a)
+                    else:
+                        anchor_pairings.pop(anchor_pos1, None)
             if ins2 is not None:
                 anchor_pos1 = pos1 + ins2[0]
                 if region_start0 <= anchor_pos1 - 1 < region_end0:
+                    had = anchor_pos1 in raw_insertions
                     _merge_insertions(raw_insertions, anchor_pos1, "", ins2[1])
+                    b1_a = ref_u[0] if ins2[0] == 0 else "-"
+                    b2_a = slots2_head[ins2[0]] if slots2_head else ref_u[0]
+                    if not had and b1_a != b2_a:
+                        anchor_pairings[anchor_pos1] = (b1_a, f"{b2_a}{ins2[1]}")
+                    else:
+                        anchor_pairings.pop(anchor_pos1, None)
             variant_end0 = max(variant_end0, span_end_abs)
             stats.records_applied += 1
             continue
@@ -413,39 +443,68 @@ def _apply_records_to_contig(
 
         # Record any insertion(s) attached to an anchor inside this region.
         if ins1 is not None or ins2 is not None:
+            ins_entries: list[tuple[int, str, str]] = []
             if ins1 is not None and ins2 is not None and ins1[0] == ins2[0]:
-                anchor_pos1 = pos1 + ins1[0]
-                if region_start0 <= anchor_pos1 - 1 < region_end0:
-                    _merge_insertions(raw_insertions, anchor_pos1, ins1[1], ins2[1])
+                ins_entries.append((ins1[0], ins1[1], ins2[1]))
             else:
                 if ins1 is not None:
-                    anchor_pos1 = pos1 + ins1[0]
-                    if region_start0 <= anchor_pos1 - 1 < region_end0:
-                        _merge_insertions(raw_insertions, anchor_pos1, ins1[1], "")
+                    ins_entries.append((ins1[0], ins1[1], ""))
                 if ins2 is not None:
-                    anchor_pos1 = pos1 + ins2[0]
-                    if region_start0 <= anchor_pos1 - 1 < region_end0:
-                        _merge_insertions(raw_insertions, anchor_pos1, "", ins2[1])
+                    ins_entries.append((ins2[0], "", ins2[1]))
+            for off, s1_ins, s2_ins in ins_entries:
+                anchor_pos1 = pos1 + off
+                if not (region_start0 <= anchor_pos1 - 1 < region_end0):
+                    continue
+                had = anchor_pos1 in raw_insertions
+                _merge_insertions(raw_insertions, anchor_pos1, s1_ins, s2_ins)
+                b1_a, b2_a = slots1[off], slots2[off]
+                if not had and b1_a != b2_a and s1_ins != s2_ins:
+                    anchor_pairings[anchor_pos1] = (
+                        f"{b1_a}{s1_ins}",
+                        f"{b2_a}{s2_ins}",
+                    )
+                else:
+                    anchor_pairings.pop(anchor_pos1, None)
 
         variant_end0 = max(variant_end0, rec_start0 + len(ref_u))
         stats.records_applied += 1
 
-    # Apply optional BED mask (overwrites to '.' or ref 'N' and drops masked insertions).
+    # Apply optional BED mask (O(M log M + I log I) sweep for masked insertions).
     if mask_intervals:
         for start0, end0 in mask_intervals:
             _mask_span_unread(buf, safe_ref, start0, end0, region_start0, region_end0)
-            for anchor_pos1 in list(raw_insertions):
-                if start0 <= anchor_pos1 - 1 < end0:
+        if raw_insertions:
+            merged = merge_intervals(mask_intervals)
+            iv_idx = 0
+            for anchor_pos1 in sorted(raw_insertions):
+                pos0 = anchor_pos1 - 1
+                while iv_idx < len(merged) and merged[iv_idx][1] <= pos0:
+                    iv_idx += 1
+                if (
+                    iv_idx < len(merged)
+                    and merged[iv_idx][0] <= pos0 < merged[iv_idx][1]
+                ):
                     del raw_insertions[anchor_pos1]
+                    anchor_pairings.pop(anchor_pos1, None)
 
     # Encode insertion contigs and mark anchor bases lowercase in main sequence.
-    encoded_insertions: dict[int, tuple[str, tuple[str, str] | None]] = {}
+    encoded_insertions: dict[
+        int, tuple[str, tuple[str, str] | None, tuple[str, str] | None]
+    ] = {}
     for anchor_pos1 in sorted(raw_insertions):
         ins1_s, ins2_s = raw_insertions[anchor_pos1]
         ins_code = encode_insertion_pair(ins1_s, ins2_s)
         if not ins_code:
             continue
         local_idx = anchor_pos1 - 1 - region_start0
+        if "." in ins_code or "N" in ins_code:
+            buf[local_idx] = _N_ORD if safe_ref[local_idx] == _N_ORD else _DOT_ORD
+            warn(
+                "undetermined_insertion_dropped",
+                f"Insertion at position {anchor_pos1} contains undetermined bases and was marked unread.",
+            )
+            stats.warnings.append(f"undetermined_insertion_dropped:{anchor_pos1}")
+            continue
         anchor_ch = chr(buf[local_idx])
         if anchor_ch == "n":
             # Spec: lowercase 'n' cannot indicate an insertion; keep ref/called base.
@@ -457,12 +516,22 @@ def _apply_records_to_contig(
             continue
         if anchor_ch.upper() in INSERTION_FLAG_UPPER:
             buf[local_idx] = ord(anchor_ch.lower())
+            pairing = anchor_pairings.get(anchor_pos1)
+            if pairing is not None and (
+                encode_diploid_pair(pairing[0][0], pairing[1][0]) != anchor_ch.upper()
+                or encode_insertion_pair(pairing[0][1:], pairing[1][1:]) != ins_code
+            ):
+                pairing = None
             alleles_meta = (
-                (ins1_s, ins2_s)
-                if insertion_needs_allele_metadata(ins1_s, ins2_s, ins_code)
-                else None
+                None
+                if pairing is not None
+                else (
+                    (ins1_s, ins2_s)
+                    if insertion_needs_allele_metadata(ins1_s, ins2_s, ins_code)
+                    else None
+                )
             )
-            encoded_insertions[anchor_pos1] = (ins_code, alleles_meta)
+            encoded_insertions[anchor_pos1] = (ins_code, alleles_meta, pairing)
         else:
             warn(
                 "unanchored_insertion_dropped",
@@ -532,40 +601,6 @@ def _tally_contig_stats(
     stats.called_ref_bases += acgt_total - hom_alt
 
 
-def _write_wrapped_sequence(
-    stream: IO[str], seq_bytes: bytes | bytearray | str
-) -> None:
-    text = (
-        seq_bytes.decode("ascii")
-        if isinstance(seq_bytes, (bytes, bytearray))
-        else seq_bytes
-    )
-    for offset in range(0, len(text), _WRAP_WIDTH):
-        stream.write(text[offset : offset + _WRAP_WIDTH] + "\n")
-
-
-def _default_metadata(
-    sample_name: str,
-    reference_code: str | None,
-    extra: Mapping[str, str] | None = None,
-) -> dict[str, str]:
-    today = datetime.date.today().strftime("%Y-%b-%d").upper()
-    meta: dict[str, str] = {
-        "name": sample_name,
-        "assembly_date": today,
-    }
-    if reference_code:
-        meta["reference"] = reference_code
-    meta["assembly_type"] = "diploid"
-    meta["organism"] = "Homo sapiens"
-    meta["format"] = DIPLOID_FASTA_FORMAT_VERSION
-    if extra:
-        for key, value in extra.items():
-            if value:
-                meta[key] = value
-    return meta
-
-
 def gvcf_to_diploid_fasta(
     vcf_path: str,
     ref_path: str,
@@ -592,8 +627,10 @@ def gvcf_to_diploid_fasta(
     stats = GvcfToFastaStats()
     format_tags = detect_format_tags(vcf_path)
     vcf_contigs = vcf_index_chromosomes(vcf_path)
-    first_meta = _default_metadata(sample_label, reference_code, metadata)
-    all_insertions: list[tuple[str, int, str, tuple[str, str] | None]] = []
+    first_meta = default_fasta_metadata(sample_label, reference_code, metadata)
+    all_insertions: list[
+        tuple[str, int, str, tuple[str, str] | None, tuple[str, str] | None]
+    ] = []
 
     if region:
         ref_lengths = reference_contig_lengths(ref_path)
@@ -641,9 +678,9 @@ def gvcf_to_diploid_fasta(
             format_ref_header(header_name, len(ref_bytes), md5, metadata=reg_meta)
             + "\n"
         )
-        _write_wrapped_sequence(output_stream, buf)
-        for pos1, (ins_seq, alleles_meta) in ins_map.items():
-            all_insertions.append((contig, pos1, ins_seq, alleles_meta))
+        write_wrapped_sequence(output_stream, buf)
+        for pos1, (ins_seq, alleles_meta, anchor_meta) in ins_map.items():
+            all_insertions.append((contig, pos1, ins_seq, alleles_meta, anchor_meta))
     else:
         # Collect reference contig names to map VCF contigs and BED masks.
         fai_path = Path(ref_path + ".fai")
@@ -711,17 +748,25 @@ def gvcf_to_diploid_fasta(
                 + "\n"
             )
             is_first = False
-            _write_wrapped_sequence(output_stream, buf)
-            for pos1, (ins_seq, alleles_meta) in ins_map.items():
-                all_insertions.append((ref_chrom, pos1, ins_seq, alleles_meta))
+            write_wrapped_sequence(output_stream, buf)
+            for pos1, (ins_seq, alleles_meta, anchor_meta) in ins_map.items():
+                all_insertions.append(
+                    (ref_chrom, pos1, ins_seq, alleles_meta, anchor_meta)
+                )
 
     # Write all insertion contigs after all reference contigs, per specification.
-    for ins_chrom, pos1, ins_seq, alleles_meta in all_insertions:
+    for ins_chrom, pos1, ins_seq, alleles_meta, anchor_meta in all_insertions:
         output_stream.write(
-            format_insertion_header(ins_chrom, pos1, len(ins_seq), alleles=alleles_meta)
+            format_insertion_header(
+                ins_chrom,
+                pos1,
+                len(ins_seq),
+                alleles=alleles_meta,
+                anchor_alleles=anchor_meta,
+            )
             + "\n"
         )
-        _write_wrapped_sequence(output_stream, ins_seq)
+        write_wrapped_sequence(output_stream, ins_seq)
 
     logging.info(
         "Wrote diploid consensus FASTA: %d contig(s), %d insertion contig(s), %d record(s).",
