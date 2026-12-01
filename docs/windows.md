@@ -13,6 +13,13 @@ you downloaded the CLI to (or alone, in an empty folder: it then downloads the
 latest release there first). It installs Pixi for your user if it is missing,
 installs the Pixi environment and checks the tools with `wgsextract deps check`.
 
+The installer retries if Pixi rejects a downloaded Conda package because of a
+ZIP or digest error. Each attempt uses the same lockfile and pinned digests.
+New installations use Pixi 0.84.1 and start a fresh setup cache, which later
+upgrades can reuse. If setup finds an older supported Pixi version, it keeps
+downloads separate by lockfile so it can't mistake an older package with the
+same filename for the newly pinned package.
+
 The standalone download verifies the source ZIP before extracting it. If the
 installer is killed or Windows restarts during source publication, rerun it in
 the same folder with the same archive or release selection. Leave

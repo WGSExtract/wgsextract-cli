@@ -1,14 +1,19 @@
 import hashlib
+import io
 import json
+import os
 import platform
 import shutil
 import subprocess
 import sys
+import tarfile
+import zipfile
 from pathlib import Path
 
 import pytest
 
 from tests.htslib_helpers import needs_tools
+from tests.http_server import serving
 from tests.test_alignment_commands import _programs, _samtools, _short_reads
 from wgsextract_cli import api
 
@@ -95,16 +100,184 @@ def test_windows_installer_only_needs_pixi() -> None:
     ):
         assert retired not in installer
     assert "msys2" not in prereqs.lower()
-    install_commands = [
-        line.strip()
-        for line in installer.splitlines()
-        if line.strip().startswith("pixi install ")
-    ]
-    assert install_commands == [
-        "pixi install --locked",
-        "pixi install --locked -e gatk",
-    ]
     assert "pixi run wgsextract deps check" in installer
+
+
+def _test_conda(message: str) -> bytes:
+    def tar_zst(files: dict[str, str]) -> bytes:
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w") as archive:
+            for name, text in files.items():
+                data = text.encode()
+                member = tarfile.TarInfo(name)
+                member.size = len(data)
+                archive.addfile(member, io.BytesIO(data))
+        data = buf.getvalue()
+        # A single raw Zstandard block keeps the synthetic package dependency-free.
+        return (
+            b"\x28\xb5\x2f\xfd\xa0"
+            + len(data).to_bytes(4, "little")
+            + ((len(data) << 3) | 1).to_bytes(3, "little")
+            + data
+        )
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as archive:
+        archive.writestr("metadata.json", '{"conda_pkg_format_version": 2}')
+        archive.writestr(
+            "info-bcftools-1.0-wgse_0.tar.zst",
+            tar_zst(
+                {
+                    "info/index.json": (
+                        '{"name":"bcftools","version":"1.0","build":"wgse_0",'
+                        '"build_number":0,"subdir":"noarch","depends":[]}'
+                    ),
+                    "info/paths.json": json.dumps(
+                        {
+                            "paths_version": 1,
+                            "paths": [
+                                {
+                                    "_path": "payload.txt",
+                                    "path_type": "hardlink",
+                                    "sha256": hashlib.sha256(
+                                        message.encode()
+                                    ).hexdigest(),
+                                    "size_in_bytes": len(message),
+                                },
+                            ],
+                        }
+                    ),
+                }
+            ),
+        )
+        archive.writestr(
+            "pkg-bcftools-1.0-wgse_0.tar.zst", tar_zst({"payload.txt": message})
+        )
+    return buf.getvalue()
+
+
+@pytest.mark.parametrize(
+    "response", ["corrupt_zip", "wrong_digest", "always_wrong", "upgrade_corrupt_zip"]
+)
+def test_1860_windows_installer_retries_with_the_original_digest(
+    tmp_path: Path, response: str
+) -> None:
+    pwsh = shutil.which("powershell" if sys.platform == "win32" else "pwsh")
+    pixi = shutil.which("pixi")
+    if not pwsh or not pixi:
+        pytest.skip("PowerShell and Pixi are required")
+
+    env = {
+        **os.environ,
+        "PIXI_CACHE_DIR": str(tmp_path / "cache"),
+        "PIXI_NO_CONFIG": "true",
+    }
+    env.pop("PIXI_WORKSPACE_MANIFEST", None)
+    info = subprocess.check_output(
+        [pixi, "info", "--json"], cwd=tmp_path, env=env, text=True, timeout=15
+    )
+    host = json.loads(info)["platform"]
+    filename = "bcftools-1.0-wgse_0.conda"
+    trusted = _test_conda("verified package")
+    corrupt = b"bad!" + trusted[4:]
+    wrong = _test_conda("different package")
+
+    def install(url: str, package: bytes) -> subprocess.CompletedProcess[str]:
+        digest = hashlib.sha256(package).hexdigest()
+        (tmp_path / "pixi.toml").write_text(
+            f"""\
+[workspace]
+channels = []
+platforms = ["{host}"]
+
+[dependencies]
+bcftools = {{url = "{url}", sha256 = "{digest}"}}
+
+[feature.gatk.dependencies]
+bcftools = {{url = "{url}", sha256 = "{digest}"}}
+
+[environments]
+gatk = {{features = ["gatk"], no-default-feature = true}}
+""",
+            encoding="utf-8",
+        )
+        (tmp_path / "pixi.lock").write_text(
+            f"""\
+version: 7
+platforms:
+- name: {host}
+environments:
+  default:
+    channels: []
+    packages:
+      {host}:
+      - conda: {url}
+  gatk:
+    channels: []
+    packages:
+      {host}:
+      - conda: {url}
+packages:
+- conda: {url}
+  subdir: noarch
+  sha256: {digest}
+  channel: null
+""",
+            encoding="utf-8",
+        )
+        return subprocess.run(
+            [
+                pwsh,
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                str(ROOT / "scripts/windows_pixi_install.ps1"),
+            ],
+            cwd=tmp_path,
+            env=env,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=45,
+        )
+
+    envs = tmp_path / ".pixi/envs"
+    old_path, new_path = f"old/{filename}", f"new/{filename}"
+    with serving(files={old_path: wrong, new_path: trusted}) as server:
+
+        def transform(_start: int, data: bytes) -> bytes:
+            if server.get_paths[-1] == old_path:
+                return data
+            if server.get_paths.count(new_path) == 1 or response == "always_wrong":
+                return corrupt if response.endswith("corrupt_zip") else wrong
+            return data
+
+        server.transform_get = transform
+        expected_requests = []
+        if response == "upgrade_corrupt_zip":
+            # A release can re-pin the very same conda filename with a new digest.
+            previous = install(server.url_for(old_path), wrong)
+            assert previous.returncode == 0, previous.stderr
+            assert (envs / "default/payload.txt").read_text(
+                encoding="utf-8"
+            ) == "different package"
+            expected_requests.append(old_path)
+        result = install(server.url_for(new_path), trusted)
+
+    if response == "always_wrong":
+        assert result.returncode != 0
+        assert "hash mismatch" in result.stderr
+        assert server.get_paths == [new_path] * 3
+        assert not (envs / "default/payload.txt").exists()
+    else:
+        assert result.returncode == 0, result.stderr
+        assert server.get_paths == [*expected_requests, new_path, new_path]
+        for environment in ("default", "gatk"):
+            assert (envs / environment / "payload.txt").read_text(
+                encoding="utf-8"
+            ) == "verified package"
 
 
 def test_pixi_bootstrap_sha256_fails_closed(tmp_path: Path) -> None:
