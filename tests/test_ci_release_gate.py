@@ -72,6 +72,8 @@ def test_existing_tag_can_publish_only_after_green_preflight(
     )
     assert "gh release create" not in source.split("\n  publish:\n", 1)[0]
     assert "artifact-ids: ${{ needs.preflight.outputs.gui_artifact }}" in publish
+    before_publication = publish.split("gh release edit", 1)[0]
+    assert '--verify-smoke "$SMOKE_RUN" "$SMOKE_ATTEMPT"' in before_publication
     assert event_path_filters(WORKFLOWS / "release.yml", "push") == {
         "branches": ["main"],
         "paths": ["pyproject.toml"],
@@ -121,6 +123,7 @@ class PreflightAPI:
             "id": run_id,
             "path": f".github/workflows/{workflow}",
             "head_repository": {"full_name": REPO},
+            "head_branch": TAG,
             "head_sha": SHA,
             "event": "workflow_dispatch",
             "status": "completed",
@@ -139,8 +142,8 @@ def test_candidate_requires_gui_artifacts_and_full_install_lab(
     api = PreflightAPI("", {})
     monkeypatch.setattr(gate, "api", api.request)
     monkeypatch.setattr(time, "sleep", lambda _: None)
-    gui_run, artifact = gate.preflight(REPO, TAG, SHA)
-    assert (str(gui_run), artifact) == (api.app_input, 42)
+    result = gate.preflight(REPO, TAG, SHA)
+    assert (str(result.gui_run), result.gui_artifact) == (api.app_input, 42)
     assert api.lab_checked
     assert len(api.runs) == len(gate.FULL_OS_GATES) + len(gate.BUILD_GATES) + 2
 
@@ -247,6 +250,64 @@ def test_retry_waits_for_previous_tagged_macos_run(
     monkeypatch.setattr(gate, "api", request)
     monkeypatch.setattr(time, "sleep", release_runner)
     gate.preflight(REPO, TAG, SHA)
+
+
+@pytest.mark.parametrize(
+    ("prior_change", "late_attempt", "error"),
+    [
+        ({}, 3, ""),
+        ({"head_branch": "main"}, 3, "not a dispatch"),
+        ({"head_sha": "b" * 40}, 3, "not a dispatch"),
+        ({}, 4, "changed since validation"),
+    ],
+)
+def test_retry_reuses_only_stable_successful_smoke_for_the_release_tag(
+    monkeypatch: pytest.MonkeyPatch,
+    prior_change: dict[str, Any],
+    late_attempt: int,
+    error: str,
+) -> None:
+    api = PreflightAPI("", {})
+    prior_run = {
+        "id": 100,
+        "path": ".github/workflows/cli_smoke.yml",
+        "head_repository": {"full_name": REPO},
+        "head_branch": TAG,
+        "head_sha": SHA,
+        "event": "workflow_dispatch",
+        "status": "completed",
+        "conclusion": "success",
+        "run_attempt": 3,
+    }
+
+    publish_started = False
+
+    def request(endpoint: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        if "/actions/runs?" in endpoint:
+            return {"workflow_runs": [prior_run]}
+        if endpoint.endswith("/actions/runs/100"):
+            return {
+                **prior_run,
+                **prior_change,
+                "run_attempt": (
+                    4 if publish_started else late_attempt if api.lab_checked else 3
+                ),
+            }
+        return api.request(endpoint, payload)
+
+    monkeypatch.setattr(gate, "api", request)
+    monkeypatch.setattr(time, "sleep", lambda _: None)
+    if error:
+        with pytest.raises(ValueError, match=error):
+            gate.preflight(REPO, TAG, SHA)
+    else:
+        result = gate.preflight(REPO, TAG, SHA)
+        assert (str(result.gui_run), result.gui_artifact) == (api.app_input, 42)
+        assert api.lab_checked
+        publish_started = True
+        with pytest.raises(ValueError, match="changed since validation"):
+            gate.verify_smoke(REPO, TAG, SHA, result.smoke_run, result.smoke_attempt)
+    assert not any(run["path"] == prior_run["path"] for run in api.runs.values())
 
 
 def test_gui_rerun_during_install_lab_cannot_change_the_validated_assets(
