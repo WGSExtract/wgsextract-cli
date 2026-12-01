@@ -174,3 +174,101 @@ k-anonymity or permission to share. Keep both the export and its separate
 result manifest private. No requests are sent, including for schema
 resolution. The Python equivalent is `api.cohort.export_beacon` with
 `api.CohortExportBeaconParams`; HTTP and MCP do not offer it.
+
+## Prepare a private burden-test handoff for REGENIE
+
+```bash
+wgsextract cohort export-burden cohort.json \
+  --masks masks.json --private-handoff --outdir burden
+```
+
+The handoff contains **participant IDs, genotypes and ancestry covariates**.
+It is for local research on an access-controlled disk. The Beacon disclosure
+minimums do not apply to these private inputs. The command does not test
+association, submit data, download annotations, or run PLINK or REGENIE.
+The Python equivalent is `api.cohort.export_burden` with
+`api.CohortExportBurdenParams`; it is unavailable in HTTP and MCP.
+
+### Specify your analysis sets
+
+Supply a local JSON manifest with normalized, 1-based autosomal SNVs on the
+cohort assembly. Use an annotation release and transcript-selection rule
+chosen for your study; record both in `annotation_version`. Each
+variant/gene pair has one category, but a variant can belong to multiple
+genes. A gene must stay on one chromosome. Names and categories use
+letters, digits, dot, underscore or hyphen without spaces or commas.
+
+```json
+{
+  "schema": "wgsextract.burden_masks/1",
+  "assembly": "GRCh38",
+  "annotation_version": "Example annotation v1; canonical transcripts",
+  "masks": {"LoF": ["LoF"], "Coding": ["LoF", "Missense"]},
+  "variants": [
+    {"chrom": "1", "pos": 1001, "ref": "A", "alt": "C", "gene": "GENE1", "category": "LoF"},
+    {"chrom": "chr1", "pos": 1025, "ref": "G", "alt": "A", "gene": "GENE1", "category": "Missense"}
+  ]
+}
+```
+
+The export uses the cohort callability rules above. It omits unobserved
+variants, sites outside `--region` or `--bed`, and variants without complete
+diploid calls in **every** participant. Missing, low-quality, haploid or
+unsupported calls are never filled with reference to keep a variant. A
+truly absent call is reference only when supported by the matched callability
+evidence. An exported row encodes target-ALT dosage, so a valid original
+`1/2` is `0/1` for either target ALT. Monomorphic rows are omitted. The
+recoded VCF is not suitable for haplotype or phased compound-heterozygote
+analysis. The private manifest reports unmatched/out-of-scope and ineligible variant
+counts. Review exclusions: requiring complete calls can change how well
+a gene is covered and favor variants with better callability. Mask definitions
+omit categories that have no retained variants, and masks left with no
+categories are left out. A result warning records how many were omitted.
+
+Each participant needs a fingerprint-verified `qc ancestry` result with
+PC1–10 from the same reference panel and at least 50% PCA site overlap by
+default (`--min-pca-overlap`). That floor is a quality screen, not proof of
+adequate adjustment. The optional categorical `ANCESTRY` column is the
+matched `qc relate` superpopulation label, or `NA` if unavailable. It is
+not inferred from a haplogroup or from the largest admixture component.
+`PCA_OVERLAP` is included for review; do not treat it or the ancestry label
+as an adjustment covariate by default.
+
+### Use the files locally
+
+| Output | Recipient |
+| --- | --- |
+| `cohort.burden.vcf` | [PLINK 2 VCF import](https://www.cog-genomics.org/plink/2.0/input#vcf); biallelic IDs are `chrom:pos:ref:alt`. |
+| `cohort.burden.sets.tsv` | [REGENIE `--set-list`](https://rgcgithub.github.io/regenie/options/#set-list-file); sets are positioned at their first retained variant. |
+| `cohort.burden.annotations.tsv` | [REGENIE `--anno-file`](https://rgcgithub.github.io/regenie/options/#annotation-input-files); variant, set and category. |
+| `cohort.burden.masks.tsv` | [REGENIE `--mask-def`](https://rgcgithub.github.io/regenie/options/#mask-definitions); mask name and comma-separated categories. |
+| `cohort.burden.covariates.tsv` | [REGENIE `--covarFile`](https://rgcgithub.github.io/regenie/options/#covariate-file-format); `FID IID`, PCs, the optional category, and overlap. |
+
+Use the local cohort `id` for both FID and IID in study files. IDs must
+be PLINK-compatible tokens (letters, digits, dot, underscore or hyphen,
+not `0` or `.`). Convert the VCF before REGENIE step 2:
+
+```bash
+plink2 --vcf burden/cohort.burden.vcf --double-id --make-pgen --out burden/cohort
+```
+
+For example, after preparing private phenotypes and fitting [REGENIE
+step 1](https://rgcgithub.github.io/regenie/options/) on suitable genome-wide
+markers, add these inputs to your local step 2 analysis:
+
+```bash
+regenie --step 2 --pgen burden/cohort \
+  --phenoFile phenotypes.tsv --pred step1_pred.list \
+  --covarFile burden/cohort.burden.covariates.tsv --covarColList PC1,PC2,PC3,PC4 \
+  --set-list burden/cohort.burden.sets.tsv --anno-file burden/cohort.burden.annotations.tsv \
+  --mask-def burden/cohort.burden.masks.tsv --aaf-bins 0.01 --bsize 200 \
+  --out burden/step2
+```
+
+The four-PC and 1% examples are not universally suitable. Use the same
+covariates in both steps, select PCs appropriate to your cohort, and check
+ancestry and batch overlap, relatedness, differential missingness, sparse
+carriers and multiple testing before interpreting results. Use the study's
+own authorized phenotypes; neither allele aggregates nor external
+population frequencies are controls. Keep the converted genotypes,
+phenotypes, predictions, results and all logs private too.

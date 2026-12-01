@@ -5,6 +5,7 @@ import argparse
 from wgsextract_cli.api._cli import add_arguments
 from wgsextract_cli.api._specs.cohort import (
     CohortExportBeaconParams,
+    CohortExportBurdenParams,
     CohortSummarizeParams,
 )
 from wgsextract_cli.cli._lazy import command_handler
@@ -15,6 +16,11 @@ from wgsextract_cli.commands._command_needs import (
 )
 
 CERTIFICATION = {
+    "cohort export-burden": tested(
+        "2026-12-01",
+        "test_cohort_burden.py",
+        "Private burden genotype, set and covariate files checked on fixture VCFs.",
+    ),
     "cohort export-beacon": tested(
         "2026-12-01",
         "test_cohort.py",
@@ -29,6 +35,7 @@ CERTIFICATION = {
 
 NEEDS = {
     "cohort export-beacon": _n(MINUTES, "bcftools"),
+    "cohort export-burden": _n(MINUTES, "bcftools"),
     "cohort summarize": _n(MINUTES, "bcftools"),
 }
 
@@ -61,5 +68,17 @@ def register(
             "wgsextract_cli.commands.cohort_beacon",
             "run_export_beacon",
             CohortExportBeaconParams,
+        ),
+    )
+    burden = subs.add_parser(
+        "export-burden", parents=[base_parser], help=CohortExportBurdenParams.__doc__
+    )
+    add_arguments(burden, CohortExportBurdenParams)
+    burden.set_defaults(
+        _private_provenance=CohortExportBurdenParams.PRIVATE_PROVENANCE,
+        func=command_handler(
+            "wgsextract_cli.commands.cohort_burden",
+            "run_export_burden",
+            CohortExportBurdenParams,
         ),
     )
