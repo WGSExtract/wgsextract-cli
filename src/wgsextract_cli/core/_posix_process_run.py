@@ -65,7 +65,7 @@ class PosixProcessRun:
             if not self._state.wait_for(lambda: not self._launches, timeout=2):
                 logging.warning("Timed out waiting for subprocess launches to finish.")
 
-    def cleanup(self, scope: object | None = None) -> None:
+    def cleanup(self, scope: object | None = None, *, rescan: bool = False) -> None:
         with self._cleanup_lock:
             with self._state:
                 scopes = (
@@ -73,8 +73,12 @@ class PosixProcessRun:
                     if scope is None
                     else self._dirty.intersection({scope})
                 )
+                if rescan:
+                    # A refusing registration can arrive after the initial
+                    # cancellation consumed this scope's dirty entry.
+                    scopes = set(self._tags) if scope is None else {scope}
                 self._dirty.difference_update(scopes)
-                tags = {self._tags[item] for item in scopes}
+                tags = {self._tags[item] for item in scopes if item in self._tags}
             if tags:
                 self._terminate(tags)
 

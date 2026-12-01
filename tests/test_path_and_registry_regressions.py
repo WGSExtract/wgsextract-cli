@@ -40,7 +40,8 @@ def _process_live(pid: int) -> bool:
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX double fork and setsid")
 @pytest.mark.parametrize(
-    "shutdown", ["interrupt", "normal-exit", "pool-cancel", "parent-loss"]
+    "shutdown",
+    ["interrupt", "normal-exit", "pool-cancel", "parent-loss", "late-launch-cancel"],
 )
 def test_1766_cli_stops_detached_tool_after_launcher_exits(
     tmp_path: Path, shutdown: str
@@ -48,6 +49,8 @@ def test_1766_cli_stops_detached_tool_after_launcher_exits(
     pids = tmp_path / "pids"
     ready = tmp_path / "ready"
     release = tmp_path / "release"
+    cancelled = tmp_path / "cancelled"
+    registered = tmp_path / "registered"
     launcher = textwrap.dedent(
         """
         import os, signal, sys, time
@@ -77,7 +80,7 @@ def test_1766_cli_stops_detached_tool_after_launcher_exits(
         from pathlib import Path
         from wgsextract_cli.cli.bootstrap import signal_handlers, start_parent_monitor
         from wgsextract_cli.cli.dispatch import dispatch_command
-        from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
+        from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor, current
         from wgsextract_cli.core.process_registry import proc_registry
         from wgsextract_cli.core.stop import checkpoint
         from wgsextract_cli.core.utils import run_command
@@ -85,6 +88,8 @@ def test_1766_cli_stops_detached_tool_after_launcher_exits(
         pids = Path({str(pids)!r})
         ready = Path({str(ready)!r})
         release = Path({str(release)!r})
+        cancelled = Path({str(cancelled)!r})
+        registered = Path({str(registered)!r})
         command = [sys.executable, "-c", {launcher!r}, str(pids), {shutdown!r}]
 
         def tool():
@@ -100,6 +105,21 @@ def test_1766_cli_stops_detached_tool_after_launcher_exits(
             return process
 
         def step(args):
+            if {shutdown == "late-launch-cancel"}:
+                scope = current().process_scope
+                with ContextThreadPoolExecutor(1) as pool:
+                    launch = pool.submit(
+                        proc_registry.spawn, "tool", command, factory=delayed_launch
+                    )
+                    while not ready.exists():
+                        time.sleep(0.01)
+                    proc_registry.cancel(scope)
+                    cancelled.touch()
+                    launch.result(timeout=5).wait(timeout=2)
+                    registered.touch()
+                while cancelled.exists():
+                    time.sleep(0.01)
+                return
             if {shutdown == "parent-loss"}:
                 # The monitored parent disappears while a launch is in flight.
                 proc_registry.spawn("tool", command, factory=delayed_launch)
@@ -138,6 +158,20 @@ def test_1766_cli_stops_detached_tool_after_launcher_exits(
     ):
         try:
             deadline = time.monotonic() + 15
+            if shutdown == "late-launch-cancel":
+                while not cancelled.exists():
+                    assert time.monotonic() < deadline and cli.poll() is None
+                    time.sleep(0.01)
+                release.touch()
+                while not registered.exists():
+                    assert time.monotonic() < deadline and cli.poll() is None
+                    time.sleep(0.01)
+                _, pid = map(int, pids.read_text().split())
+                # The refusing registration must stop it, not final CLI cleanup.
+                assert not _process_live(pid)
+                cancelled.unlink()
+                assert cli.wait(timeout=6) == 0
+                return
             if shutdown == "parent-loss":
                 import select
 

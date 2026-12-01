@@ -118,7 +118,7 @@ class ProcessRegistry:
             # Started after cancel(): it raced the cleanup, so stop it now.
             terminate_trees([process])
             if (run := self._spawn_owner.get()) is not None:
-                run.cleanup(scope)
+                run.cleanup(scope, rescan=True)
 
     def spawn(
         self,
