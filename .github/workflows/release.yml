@@ -198,6 +198,7 @@ jobs:
     timeout-minutes: 360
     permissions:
       actions: write
+      checks: read
       contents: read
     outputs:
       gui_run: ${{ steps.gates.outputs.gui_run }}
