@@ -2,5 +2,8 @@
 
 from .. import microarray as microarray
 from ..microarray import (
+    MicroarrayCompareParams as MicroarrayCompareParams,
+)
+from ..microarray import (
     MicroarrayParams as MicroarrayParams,
 )

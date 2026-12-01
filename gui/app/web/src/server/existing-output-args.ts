@@ -38,7 +38,7 @@ const globalBoolFlags = new Set(["--json", "--card", "--no-card", "--quiet", "--
 
 /** Primary input file flags in rank order (matching src/wgsextract_cli/core/output_location.py). */
 const primaryInputFlags = new Set(["input", "vcf_input", "proband", "r1", "r2", "se"]);
-const secondaryInputFileFlags = new Set(["by", "bed", "gene_file", "extra_vcf", "pedigree", "mother", "father", "panel", "targets"]);
+const secondaryInputFileFlags = new Set(["by", "bed", "gene_file", "extra_vcf", "pedigree", "mother", "father", "panel", "targets", "input2"]);
 const compressedSuffixes = [".gz", ".bgz", ".zip", ".bz2", ".xz", ".zst"];
 const primaryKindSuffixes: readonly (readonly string[])[] = [
     [".bam", ".cram", ".sam"],
@@ -47,7 +47,7 @@ const primaryKindSuffixes: readonly (readonly string[])[] = [
     [".txt", ".csv", ".tsv"],
 ];
 const differentiatingServerParams = new Set([
-    "detailed", "with_bins", "bins", "by", "region", "gene", "genes", "preset", "formats",
+    "detailed", "input2", "with_bins", "bins", "by", "region", "gene", "genes", "preset", "formats",
     "poz", "ybrowse", "export", "filter", "expr", "sample", "build", "table_format", "fraction", "mode", "caller", "model", "panel",
 ]);
 
@@ -236,6 +236,7 @@ export function parseArgs(args: string[], startIndex: number, bundleRoot: string
     const flags = new Map<string, string[] | boolean>();
     const positionals: string[] = [];
     const inputPaths: string[] = [];
+    const secondaryPaths: string[] = [];
     let explicitOutdir: string | undefined;
 
     for (let i = startIndex; i < args.length; i += 1) {
@@ -273,12 +274,14 @@ export function parseArgs(args: string[], startIndex: number, bundleRoot: string
             flags.set(key, Array.isArray(existing) ? [...existing, value] : [value]);
             if (key === "outdir") {
                 explicitOutdir = normalizePath(value, bundleRoot);
-            } else if (primaryInputFlags.has(key) || secondaryInputFileFlags.has(key)) {
+            } else if (primaryInputFlags.has(key)) {
                 inputPaths.push(normalizePath(value, bundleRoot));
+            } else if (secondaryInputFileFlags.has(key)) {
+                secondaryPaths.push(normalizePath(value, bundleRoot));
             }
         }
     }
-    return { args, flags, positionals, explicitOutdir, inputPaths };
+    return { args, flags, positionals, explicitOutdir, inputPaths: [...inputPaths, ...secondaryPaths] };
 }
 
 function normalizeFlagName(rawFlag: string): string {
@@ -320,7 +323,8 @@ function choosePrimaryInput(paths: string[]): string | undefined {
 }
 
 function primaryRank(filePath: string): number | undefined {
-    let name = path.basename(filePath).toLowerCase();
+    const rawName = path.basename(filePath).toLowerCase();
+    let name = rawName;
     for (const suffix of compressedSuffixes) {
         if (name.endsWith(suffix)) {
             name = name.slice(0, -suffix.length);
@@ -331,6 +335,10 @@ function primaryRank(filePath: string): number | undefined {
         if (primaryKindSuffixes[rank]?.some((suffix) => name.endsWith(suffix))) {
             return rank;
         }
+    }
+    // Single-file zipped consumer raw DNA archives (23andMe, AncestryDNA, MyHeritage, FTDNA).
+    if (rawName.endsWith(".zip")) {
+        return primaryKindSuffixes.length - 1;
     }
     return undefined;
 }

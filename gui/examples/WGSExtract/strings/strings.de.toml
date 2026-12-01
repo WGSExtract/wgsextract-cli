@@ -830,6 +830,11 @@
 "sections.cli.chip.title" = "Mikroarray-Rohdatendatei analysieren"  # i18n-source-hash:147de3e8
 "controls.cli.chip_file.label" = "Rohdatendatei"  # i18n-source-hash:dd10c57f
 "controls.cli.chip_file.tooltip" = "Eine Rohdatendatei eines Verbraucher-Chips (23andMe, AncestryDNA, MyHeritage, FTDNA, ...)."  # i18n-source-hash:4d9e3798
+"sections.cli.chip-compare.title" = "Zwei Mikroarray-Rohdatendateien vergleichen"  # i18n-source-hash:3ceaacf5
+"controls.cli.chip_compare_file1.label" = "Erste Rohdatendatei"  # i18n-source-hash:a2db8ce9
+"controls.cli.chip_compare_file1.tooltip" = "Erste Mikroarray-Rohdatendatei (Klartext, .gz oder .zip) für den Vergleich."  # i18n-source-hash:568f68fc
+"controls.cli.chip_compare_file2.label" = "Zweite Rohdatendatei"  # i18n-source-hash:721f422e
+"controls.cli.chip_compare_file2.tooltip" = "Zweite Mikroarray-Rohdatendatei (Klartext, .gz oder .zip) zum Vergleich mit der ersten."  # i18n-source-hash:c9188c9c
 "sections.cli.annotation-downloads.title" = "Annotations-Downloads"  # i18n-source-hash:790aa6cf
 "controls.cli.annotation_build.label" = "Zu ladender Build"  # i18n-source-hash:0a9112eb
 "controls.cli.annotation_build.tooltip" = "Genom-Build für CADD, GERP und PhyloP. Leer: GRCh38."  # i18n-source-hash:dff31cd1
@@ -981,6 +986,8 @@
 "actions.cli.info-chip-detailed.tooltip" = "Eine Mikroarray-Rohdatendatei im Detail analysieren: Integritätsprüfungen, Sonden pro Chromosom, No-Calls, Zygotie, Referenz-/Halbvarianten-/Variantenanteile, Ploidie und Allelverteilung. Zeigt eine Ergebniskarte und speichert einen HTML-Bericht."  # i18n-source-hash:b2a44bb6
 "actions.cli.info-chip-list.title" = "Bekannte Chips auflisten"  # i18n-source-hash:3baba3ab
 "actions.cli.info-chip-list.tooltip" = "Die katalogisierten Chip-Revisionen und ihre Formate auflisten."  # i18n-source-hash:4e463cd9
+"actions.cli.microarray-compare.title" = "Rohdatendateien vergleichen"  # i18n-source-hash:14537344
+"actions.cli.microarray-compare.tooltip" = "Zwei Mikroarray-Rohdatendateien anbieterübergreifend vergleichen (inkl. diploider XY-PAR vs. Nicht-PAR-X), Ergebniskarte anzeigen, HTML-Bericht speichern und Abweichungen als TSV ausgeben."  # i18n-source-hash:9b8f7c5c
 "actions.cli.ref-clinvar.title" = "ClinVar herunterladen"  # i18n-source-hash:1451f064
 "actions.cli.ref-clinvar.tooltip" = "Die ClinVar-Daten in die Referenzdaten laden."  # i18n-source-hash:c5509940
 "actions.cli.ref-dbsnp.title" = "dbSNP-Häufige-rsIDs laden (~1,5 GB/Build)"  # i18n-source-hash:ebdb1419

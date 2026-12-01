@@ -830,6 +830,11 @@
 "sections.cli.chip.title" = "Analisar um arquivo de dados brutos de microarray"  # i18n-source-hash:147de3e8
 "controls.cli.chip_file.label" = "Arquivo de dados brutos"  # i18n-source-hash:dd10c57f
 "controls.cli.chip_file.tooltip" = "Um arquivo de dados brutos de chip para consumidores (23andMe, AncestryDNA, MyHeritage, FTDNA, ...)."  # i18n-source-hash:4d9e3798
+"sections.cli.chip-compare.title" = "Comparar dois arquivos de dados brutos"  # i18n-source-hash:3ceaacf5
+"controls.cli.chip_compare_file1.label" = "Primeiro arquivo de dados brutos"  # i18n-source-hash:a2db8ce9
+"controls.cli.chip_compare_file1.tooltip" = "Primeiro arquivo de dados brutos de microarranjo (texto, .gz ou .zip) para comparar."  # i18n-source-hash:568f68fc
+"controls.cli.chip_compare_file2.label" = "Segundo arquivo de dados brutos"  # i18n-source-hash:721f422e
+"controls.cli.chip_compare_file2.tooltip" = "Segundo arquivo de dados brutos de microarranjo (texto, .gz ou .zip) para comparar com o primeiro."  # i18n-source-hash:c9188c9c
 "sections.cli.annotation-downloads.title" = "Downloads de anotações"  # i18n-source-hash:790aa6cf
 "controls.cli.annotation_build.label" = "Versão a baixar"  # i18n-source-hash:0a9112eb
 "controls.cli.annotation_build.tooltip" = "Versão do genoma para CADD, GERP e PhyloP. Em branco: GRCh38."  # i18n-source-hash:dff31cd1
@@ -981,6 +986,8 @@
 "actions.cli.info-chip-detailed.tooltip" = "Analisar detalhadamente um arquivo de dados brutos de microarranjo: verificações de integridade, sondas por cromossomo, ausências de chamada, zigosidade, taxas de referência/meia-variante/variante, ploidia e distribuição de alelos. Exibe um cartão de resultado e salva um relatório HTML."  # i18n-source-hash:b2a44bb6
 "actions.cli.info-chip-list.title" = "Listar chips conhecidos"  # i18n-source-hash:3baba3ab
 "actions.cli.info-chip-list.tooltip" = "Listar as revisões de chips catalogadas e seus formatos."  # i18n-source-hash:4e463cd9
+"actions.cli.microarray-compare.title" = "Comparar arquivos brutos"  # i18n-source-hash:14537344
+"actions.cli.microarray-compare.tooltip" = "Comparar dois arquivos de dados brutos de microarranjo entre empresas, reconciliando a região PAR XY (diploide) e o X fora da PAR, exibindo um cartão de resultado, salvando um relatório HTML e exportando divergências para TSV."  # i18n-source-hash:9b8f7c5c
 "actions.cli.ref-clinvar.title" = "Baixar ClinVar"  # i18n-source-hash:1451f064
 "actions.cli.ref-clinvar.tooltip" = "Baixar os dados do ClinVar nos dados de referência."  # i18n-source-hash:c5509940
 "actions.cli.ref-dbsnp.title" = "Baixar rsIDs Comuns do dbSNP (~1,5 GB/montagem)"  # i18n-source-hash:ebdb1419

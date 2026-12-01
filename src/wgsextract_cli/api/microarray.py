@@ -22,6 +22,7 @@ from ._shared import ref_param as ref_param
 from ._shared import table_format_param as table_format_param
 from ._shared import threads_param as threads_param
 from ._specs.microarray import SHARED_CLI_HELP as SHARED_CLI_HELP
+from ._specs.microarray import MicroarrayCompareParams as MicroarrayCompareParams
 from ._specs.microarray import MicroarrayParams as MicroarrayParams
 from ._specs.microarray import _check_formats as _check_formats
 from ._specs.microarray import _formats_type as _formats_type
@@ -39,4 +40,19 @@ def generate(
 
     return execute(
         params, run_microarray, progress=progress, cancel=cancel, check=check
+    )
+
+
+def compare(
+    params: MicroarrayCompareParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Compare two consumer microarray RAW files; writes mismatches TSV and optional HTML."""
+    from wgsextract_cli.commands.microarray_compare import run_microarray_compare
+
+    return execute(
+        params, run_microarray_compare, progress=progress, cancel=cancel, check=check
     )

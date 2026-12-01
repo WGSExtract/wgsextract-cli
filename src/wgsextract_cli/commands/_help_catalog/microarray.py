@@ -12,4 +12,13 @@ ENTRIES: dict[str, CommandHelp] = {
         "wgsextract microarray --input sample.cram --formats 23andme_v5",
         "wgsextract microarray --input sample.cram --formats 23andme_v5,ancestry_v2",
     ),
+    "microarray compare": _h(
+        "Compares two consumer microarray RAW files (plain, .gz or .zip), "
+        "reconciling XY PAR (always diploid) vs non-PAR X (haploid in males). "
+        "Writes <stem1>_vs_<stem2>_mismatches.tsv and (unless --no-html) "
+        "<stem1>_vs_<stem2>_compare.html; mismatches appear inline only when "
+        "fewer than 100.",
+        "wgsextract microarray compare --input file1.csv --input2 file2.zip",
+        "wgsextract microarray compare --input ancestry.txt --input2 23andme.txt --outdir ./out",
+    ),
 }
