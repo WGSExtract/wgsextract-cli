@@ -121,6 +121,7 @@ class PreflightAPI:
             "id": run_id,
             "path": f".github/workflows/{workflow}",
             "head_repository": {"full_name": REPO},
+            "head_branch": TAG,
             "head_sha": SHA,
             "event": "workflow_dispatch",
             "status": "completed",
@@ -247,6 +248,57 @@ def test_retry_waits_for_previous_tagged_macos_run(
     monkeypatch.setattr(gate, "api", request)
     monkeypatch.setattr(time, "sleep", release_runner)
     gate.preflight(REPO, TAG, SHA)
+
+
+@pytest.mark.parametrize(
+    ("prior_change", "late_attempt", "error"),
+    [
+        ({}, 3, ""),
+        ({"head_branch": "main"}, 3, "not a dispatch"),
+        ({"head_sha": "b" * 40}, 3, "not a dispatch"),
+        ({}, 4, "changed during preflight"),
+    ],
+)
+def test_retry_reuses_only_stable_successful_smoke_for_the_release_tag(
+    monkeypatch: pytest.MonkeyPatch,
+    prior_change: dict[str, Any],
+    late_attempt: int,
+    error: str,
+) -> None:
+    api = PreflightAPI("", {})
+    prior_run = {
+        "id": 100,
+        "path": ".github/workflows/cli_smoke.yml",
+        "head_repository": {"full_name": REPO},
+        "head_branch": TAG,
+        "head_sha": SHA,
+        "event": "workflow_dispatch",
+        "status": "completed",
+        "conclusion": "success",
+        "run_attempt": 3,
+    }
+
+    def request(endpoint: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        if "/actions/runs?" in endpoint:
+            return {"workflow_runs": [prior_run]}
+        if endpoint.endswith("/actions/runs/100"):
+            return {
+                **prior_run,
+                **prior_change,
+                "run_attempt": late_attempt if api.lab_checked else 3,
+            }
+        return api.request(endpoint, payload)
+
+    monkeypatch.setattr(gate, "api", request)
+    monkeypatch.setattr(time, "sleep", lambda _: None)
+    if error:
+        with pytest.raises(ValueError, match=error):
+            gate.preflight(REPO, TAG, SHA)
+    else:
+        gui_run, artifact = gate.preflight(REPO, TAG, SHA)
+        assert (str(gui_run), artifact) == (api.app_input, 42)
+        assert api.lab_checked
+    assert not any(run["path"] == prior_run["path"] for run in api.runs.values())
 
 
 def test_gui_rerun_during_install_lab_cannot_change_the_validated_assets(

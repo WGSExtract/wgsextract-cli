@@ -80,8 +80,10 @@ publishes only after preflight passes.
    avoid competing for hosted macOS runners, Release starts with CLI smoke
    and dispatches the other macOS-using workflows one at a time as each
    succeeds. Workflows without macOS jobs run in parallel. On retry it
-   waits for any still-running macOS gates on that tag before starting
-   fresh runs. The preflight controller has a six-hour limit:
+   waits for any still-running macOS gates on that tag. It can reuse a
+   successful CLI smoke dispatch on the exact tag and commit, and verifies
+   that the attempt has not changed before publishing. The other workflows
+   run fresh. The preflight controller has a six-hour limit:
 
    - `ubuntu_ci.yml`, `windows_ci.yml`, `macos_ci.yml`, and `linux_arm64.yml`
      (full test suites; these workflows also run nightly on `main`).
@@ -118,7 +120,7 @@ publishes only after preflight passes.
    failure, rerun the failed jobs on **Release** to start a new preflight, or
    dispatch `release.yml` from `main` to retry the current version's existing
    tag. A fresh dispatch uses the release controller from `main` but
-   still runs every required gate against the unchanged tag. If the tagged
+   still requires every gate to pass on the unchanged tag. If the tagged
    code is wrong, leave that tag unpublished; fix the code and cut a fresh
    version. Do not move a release tag. A release only
    becomes latest if no newer version is already published; if GitHub can't

@@ -66,7 +66,7 @@ def dispatch(repository: str, ref: str, workflow: str, **inputs: str | bool) -> 
 
 
 def successful_attempt(
-    repository: str, sha: str, workflow: str, run_id: int
+    repository: str, tag: str, sha: str, workflow: str, run_id: int
 ) -> int | None:
     run = api(f"repos/{repository}/actions/runs/{run_id}")
     if (
@@ -74,6 +74,7 @@ def successful_attempt(
         or (run.get("head_repository") or {}).get("full_name") != repository
         or run.get("path") != f".github/workflows/{workflow}"
         or run.get("event") != "workflow_dispatch"
+        or run.get("head_branch") != tag
         or run.get("head_sha") != sha
     ):
         raise ValueError(f"{workflow} run {run_id} is not a dispatch of {sha}")
@@ -104,9 +105,12 @@ def release_artifact(repository: str, gui_id: int) -> int:
     return artifact_id
 
 
-def macos_dispatches(repository: str, tag: str) -> Iterator[tuple[str, int]]:
+def macos_dispatches(
+    repository: str, tag: str, *, reuse_smoke: bool
+) -> Iterator[tuple[str, int]]:
     # Advance only after the previous run succeeds, so it has released its runners.
-    yield CLI_SMOKE, dispatch(repository, tag, CLI_SMOKE)
+    if not reuse_smoke:
+        yield CLI_SMOKE, dispatch(repository, tag, CLI_SMOKE)
     gui_id = dispatch(repository, tag, GUI, tag=tag, candidate=True)
     yield GUI, gui_id
     yield LAB, dispatch(repository, tag, LAB, app_run=str(gui_id), candidate=True)
@@ -114,19 +118,48 @@ def macos_dispatches(repository: str, tag: str) -> Iterator[tuple[str, int]]:
         yield workflow, dispatch(repository, tag, workflow)
 
 
-def has_active_tagged_macos_run(repository: str, tag: str, sha: str) -> bool:
+def tagged_dispatches(repository: str, tag: str, sha: str) -> Iterator[dict[str, Any]]:
     page = 1
-    paths = {f".github/workflows/{workflow}" for workflow in MACOS_WORKFLOWS}
     while True:
         runs = api(
             f"repos/{repository}/actions/runs?branch={tag}&head_sha={sha}"
             f"&event=workflow_dispatch&per_page=100&page={page}"
         )["workflow_runs"]
-        if any(run["path"] in paths and run["status"] != "completed" for run in runs):
-            return True
+        yield from runs
         if len(runs) < 100:
-            return False
+            return
         page += 1
+
+
+def has_active_tagged_macos_run(repository: str, tag: str, sha: str) -> bool:
+    paths = {f".github/workflows/{workflow}" for workflow in MACOS_WORKFLOWS}
+    return any(
+        run["path"] in paths and run["status"] != "completed"
+        for run in tagged_dispatches(repository, tag, sha)
+    )
+
+
+def prior_smoke(repository: str, tag: str, sha: str) -> tuple[int, int] | None:
+    # CLI smoke has no dispatch inputs and produces no artifact used for publishing.
+    for run in tagged_dispatches(repository, tag, sha):
+        if (
+            run["path"] == f".github/workflows/{CLI_SMOKE}"
+            and run["status"] == "completed"
+            and run.get("conclusion") == "success"
+        ):
+            run_id = run["id"]
+            if type(run_id) is not int or run_id < 1:
+                raise ValueError(f"{CLI_SMOKE} did not return a run ID")
+            attempt = successful_attempt(repository, tag, sha, CLI_SMOKE, run_id)
+            if attempt is None or attempt != run["run_attempt"]:
+                raise ValueError(f"{CLI_SMOKE} run {run_id} changed during selection")
+            print(
+                f"Using successful {CLI_SMOKE} attempt {attempt}: "
+                f"https://github.com/{repository}/actions/runs/{run_id}/attempts/{attempt}",
+                flush=True,
+            )
+            return run_id, attempt
+    return None
 
 
 def preflight(repository: str, tag: str, sha: str) -> tuple[int, int]:
@@ -138,7 +171,8 @@ def preflight(repository: str, tag: str, sha: str) -> tuple[int, int]:
         print(f"Waiting for active macOS gates on {tag} before dispatching", flush=True)
         while has_active_tagged_macos_run(repository, tag, sha):
             time.sleep(30)
-    macos = macos_dispatches(repository, tag)
+    reused_smoke = prior_smoke(repository, tag, sha)
+    macos = macos_dispatches(repository, tag, reuse_smoke=reused_smoke is not None)
     macos_workflow, macos_id = next(macos)
     pending = {macos_workflow: macos_id}
     pending.update(
@@ -152,7 +186,7 @@ def preflight(repository: str, tag: str, sha: str) -> tuple[int, int]:
     while pending:
         macos_finished = False
         for workflow, run_id in list(pending.items()):
-            attempt = successful_attempt(repository, sha, workflow, run_id)
+            attempt = successful_attempt(repository, tag, sha, workflow, run_id)
             if attempt is not None:
                 del pending[workflow]
                 if workflow == GUI:
@@ -169,10 +203,14 @@ def preflight(repository: str, tag: str, sha: str) -> tuple[int, int]:
     if (
         gui_id is None
         or artifact is None
-        or successful_attempt(repository, sha, GUI, gui_id) != gui_attempt
+        or successful_attempt(repository, tag, sha, GUI, gui_id) != gui_attempt
         or release_artifact(repository, gui_id) != artifact
     ):
         raise ValueError("GUI distribution changed during preflight")
+    if reused_smoke is not None:
+        run_id, attempt = reused_smoke
+        if successful_attempt(repository, tag, sha, CLI_SMOKE, run_id) != attempt:
+            raise ValueError(f"{CLI_SMOKE} run {run_id} changed during preflight")
     return gui_id, artifact
 
 
