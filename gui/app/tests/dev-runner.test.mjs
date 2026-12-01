@@ -40,15 +40,21 @@ test("browser dev mode waits for readiness and keeps logs flowing after server r
   assert.equal(logs.split("WGS Extract GUI Web UI:").length - 1, 2);
 });
 
-test("browser dev mode opens bracketed IPv6 server URLs", { timeout: 5000 }, async () => {
+test("browser dev mode opens bracketed IPv6 and loopback URLs for wildcard bind hosts", { timeout: 5000 }, async () => {
   assert.equal(formatServerUrl("127.0.0.1", 8787), "http://127.0.0.1:8787/");
   assert.equal(formatServerUrl("::1", 8787), "http://[::1]:8787/");
-  const output = new PassThrough();
-  const opened = [];
-  const ready = openWhenReady(output, async (url) => { opened.push(url.href); });
-  output.end(`WGS Extract GUI Web UI: ${formatServerUrl("::1", 8787)}\n`);
-  await ready;
-  assert.deepEqual(opened, ["http://[::1]:8787/"]);
+  for (const [host, expected] of [
+    ["::1", "http://[::1]:8787/"],
+    ["0.0.0.0", "http://127.0.0.1:8787/"],
+    ["::", "http://[::1]:8787/"],
+  ]) {
+    const output = new PassThrough();
+    const opened = [];
+    const ready = openWhenReady(output, async (url) => { opened.push(url.href); });
+    output.end(`WGS Extract GUI Web UI: ${formatServerUrl(host, 8787)}\n`);
+    await ready;
+    assert.deepEqual(opened, [expected]);
+  }
 });
 
 test("browser dev mode reports launcher errors", async () => {

@@ -48,9 +48,16 @@ export async function waitForLine(output, pattern) {
   }
 }
 
+export function browserUrlFor(advertised) {
+  const url = new URL(advertised);
+  if (url.hostname === "0.0.0.0") url.hostname = "127.0.0.1";
+  else if (url.hostname === "[::]") url.hostname = "[::1]";
+  return url;
+}
+
 export async function openWhenReady(output, openBrowser) {
   const match = await waitForLine(output, /^WGS Extract GUI Web UI: (http:\/\/\S+\/)$/);
-  if (match) await openBrowser(new URL(match[1]));
+  if (match) await openBrowser(browserUrlFor(match[1]));
 }
 
 function terminateChild(child) {

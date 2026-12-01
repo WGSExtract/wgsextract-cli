@@ -82,6 +82,10 @@ window.addEventListener("error", (event) => {
     console.error("Unhandled desktop UI error:", event.error ?? event.message);
     event.preventDefault();
 });
+const initialDevReloadId = document.querySelector<HTMLMetaElement>('meta[name="gfc-dev-reload"]')?.content;
+if (initialDevReloadId) {
+    installDevReload(initialDevReloadId);
+}
 await bootstrap();
 async function bootstrap(locale?: string) {
     try {
