@@ -76,7 +76,10 @@ publishes only after preflight passes.
    to pin the exact candidate while main keeps moving.
 
    Release dispatches the following workflows against that tag and checks
-   the returned run IDs and commit SHA. All must finish successfully:
+   the returned run IDs and commit SHA. All must finish successfully. To
+   avoid competing for hosted macOS runners, Release starts with CLI smoke
+   and dispatches the other macOS-using workflows one at a time as each
+   succeeds. Workflows without macOS jobs run in parallel:
 
    - `ubuntu_ci.yml`, `windows_ci.yml`, `macos_ci.yml`, and `linux_arm64.yml`
      (full test suites; these workflows also run nightly on `main`).
@@ -112,8 +115,10 @@ publishes only after preflight passes.
    If a check fails or times out, the candidate stays unpublished. For a transient
    failure, rerun the failed jobs on **Release** to start a new preflight, or
    dispatch `release.yml` from `main` to retry the current version's existing
-   tag. If the tagged code is wrong, leave that tag unpublished; fix the
-   code and cut a fresh version. Do not move a release tag. A release only
+   tag. A fresh dispatch uses the release controller from `main` but
+   still runs every required gate against the unchanged tag. If the tagged
+   code is wrong, leave that tag unpublished; fix the code and cut a fresh
+   version. Do not move a release tag. A release only
    becomes latest if no newer version is already published; if GitHub can't
    confirm that, the run stops without publishing.
 

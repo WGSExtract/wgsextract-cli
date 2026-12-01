@@ -143,6 +143,56 @@ def test_candidate_requires_gui_artifacts_and_full_install_lab(
     assert len(api.runs) == len(gate.FULL_OS_GATES) + len(gate.BUILD_GATES) + 2
 
 
+def test_release_smoke_gets_macos_pool_before_other_candidate_workflows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    api = PreflightAPI("", {})
+    needs_macos = {
+        "cli_smoke.yml",
+        "gui-distribution.yml",
+        "install_lab.yml",
+        "macos_ci.yml",
+        "macos_aligners.yml",
+        "macos_deepvariant.yml",
+        "macos_clair3.yml",
+    }
+    active_macos: int | None = None
+    requested_macos: list[str] = []
+    waited: set[int] = set()
+    windows_finished = False
+
+    def request(endpoint: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        nonlocal active_macos, windows_finished
+        response = api.request(endpoint, payload)
+        if payload is not None:
+            workflow = endpoint.split("/")[-2]
+            if workflow in needs_macos:
+                assert active_macos is None
+                active_macos = response["workflow_run_id"]
+                requested_macos.append(workflow)
+        elif response.get("id") == active_macos and active_macos is not None:
+            if active_macos not in waited:
+                waited.add(active_macos)
+                return {**response, "status": "queued", "conclusion": None}
+            assert windows_finished
+            active_macos = None
+        elif response.get("path", "").endswith("/windows_ci.yml"):
+            windows_finished = True
+        return response
+
+    monkeypatch.setattr(gate, "api", request)
+    monkeypatch.setattr(time, "sleep", lambda _: None)
+    gate.preflight(REPO, TAG, SHA)
+
+    assert requested_macos[:3] == [
+        "cli_smoke.yml",
+        "gui-distribution.yml",
+        "install_lab.yml",
+    ]
+    assert set(requested_macos) == needs_macos
+    assert active_macos is None
+
+
 @pytest.mark.parametrize(
     ("workflow", "bad_run", "error"),
     [
