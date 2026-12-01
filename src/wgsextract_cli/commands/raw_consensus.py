@@ -18,7 +18,6 @@ from wgsextract_cli.api._specs.raw import RawFromFastaParams, RawToFastaParams
 from wgsextract_cli.commands.vcf.consensus import (
     _pick_sample,
     _reference_lengths,
-    _reference_region,
     is_gvcf,
 )
 from wgsextract_cli.core.atomic_output import publish_output_set
@@ -30,10 +29,13 @@ from wgsextract_cli.core.dependency_checks import (
 from wgsextract_cli.core.messages import LOG_MESSAGES
 from wgsextract_cli.core.output_location import single_output_path
 from wgsextract_cli.core.paths import absolute_path
-from wgsextract_cli.core.raw._io import peek_dfna_header_metadata
+from wgsextract_cli.core.raw._io import (
+    parse_region_spec,
+    peek_dfna_header_metadata,
+)
 from wgsextract_cli.core.raw.fasta_to_gvcf import diploid_fasta_to_gvcf
 from wgsextract_cli.core.raw.gvcf_to_fasta import gvcf_to_diploid_fasta
-from wgsextract_cli.core.ref_library.assets import input_stem
+from wgsextract_cli.core.ref_library.assets import input_stem, reference_genomes_dir
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 from wgsextract_cli.core.results import current_result, human_output
 from wgsextract_cli.core.utils import (
@@ -46,6 +48,7 @@ from wgsextract_cli.core.variant_files import (
     check_vcf_build,
     ensure_vcf_prepared,
     get_vcf_samples,
+    match_chromosome_name,
     verify_paths_exist,
 )
 
@@ -129,6 +132,8 @@ def _bgzip_text_writer(dest: Path, threads: str) -> Iterator[IO[str]]:
         finally:
             try:
                 wrapper.close()
+            except BrokenPipeError:
+                pass
             finally:
                 rc = proc.wait()
         if not failed_in_body and rc != 0:
@@ -137,6 +142,29 @@ def _bgzip_text_writer(dest: Path, threads: str) -> Iterator[IO[str]]:
                 "bgzip compression failed: "
                 + bgzip_err.read().decode(errors="replace").strip()[-1000:]
             )
+
+
+def _resolve_raw_region(region: str, lengths: dict[str, int]) -> str:
+    """Validate and normalize ``--region`` against reference contigs (colon-safe)."""
+    raw_chrom, start1, end1 = parse_region_spec(
+        region, single_base_as_point=True, known_contigs=set(lengths)
+    )
+    matched = match_chromosome_name(raw_chrom, list(lengths))
+    if not matched:
+        raise WGSExtractError(
+            f"Region contig '{raw_chrom}' is not in the reference FASTA."
+        )
+    contig_len = lengths[matched]
+    if start1 > contig_len:
+        raise WGSExtractError(
+            f"Region start {start1} exceeds length of '{matched}' ({contig_len} bp)."
+        )
+    if end1 is not None:
+        clamped_end = min(end1, contig_len)
+        return f"{matched}:{start1}-{clamped_end}"
+    if start1 > 1:
+        return f"{matched}:{start1}-{contig_len}"
+    return matched
 
 
 def _resolve_ref_for_dfna(ref_arg: Path | None, input_fasta: str) -> str | None:
@@ -148,7 +176,8 @@ def _resolve_ref_for_dfna(ref_arg: Path | None, input_fasta: str) -> str | None:
     lib = ReferenceLibrary(ref_arg, None)
     if ref_code and lib.root and Path(lib.root).is_dir():
         ref_dir = Path(lib.root)
-        search_dirs = [ref_dir, ref_dir / "genomes"]
+        genomes_dir = Path(reference_genomes_dir(ref_dir))
+        search_dirs = list(dict.fromkeys([ref_dir, genomes_dir, ref_dir / "genomes"]))
         code_l = ref_code.lower()
         for folder in search_dirs:
             if not folder.is_dir():
@@ -226,7 +255,7 @@ def run_to_fasta(params: RawToFastaParams) -> None:
             lengths = _reference_lengths(ref)
             check_vcf_build(prepared_vcf, lengths, "--ref")
             region = (
-                _reference_region(params.region, lengths) if params.region else None
+                _resolve_raw_region(params.region, lengths) if params.region else None
             )
             ref_code = _infer_reference_code(ref, params.reference_code)
 

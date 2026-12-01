@@ -411,43 +411,27 @@ def test_quality_filters_bed_mask_and_region_slice(tmp_path: Path) -> None:
     """--min-dp, --min-gq, FILTER, --mask BED, and --region behave predictably."""
     ref_seq = "ACGTACGTACGTACGTACGT"
     ref = _write_ref(tmp_path / "ref.fa", {"chr1": ref_seq})
+
+    def _blk(pos: int, base: str, end: int, dp: int = 20) -> str:
+        return _rec(
+            pos,
+            base,
+            "<NON_REF>",
+            "0/0",
+            info=f"END={end}",
+            fmt="GT:MIN_DP:GQ",
+            sample_val=f"0/0:{dp}:30",
+        )
+
     body = "".join(
         [
-            _rec(
-                1,
-                "A",
-                "<NON_REF>",
-                "0/0",
-                info="END=5",
-                fmt="GT:MIN_DP:GQ",
-                sample_val="0/0:20:30",
-            ),
-            _rec(
-                6,
-                "C",
-                "<NON_REF>",
-                "0/0",
-                info="END=8",
-                fmt="GT:MIN_DP:GQ",
-                sample_val="0/0:4:30",
-            ),  # low MIN_DP
+            _blk(1, "A", 5),
+            _blk(6, "C", 8, dp=4),  # low MIN_DP
             _rec(9, "A", "G,<NON_REF>", "0/1", sample_val="0/1:25:10"),  # low GQ
-            _rec(
-                10, "C", "T,<NON_REF>", "1/1", flt="FAIL", sample_val="1/1:30:40"
-            ),  # filtered
-            _rec(
-                11, "G", "GAA,<NON_REF>", "1/1", sample_val="1/1:30:40"
-            ),  # masked by BED
-            _rec(12, "T", "A,<NON_REF>", "0/1", sample_val="0/1:30:40"),  # passing W
-            _rec(
-                13,
-                "A",
-                "<NON_REF>",
-                "0/0",
-                info="END=20",
-                fmt="GT:MIN_DP:GQ",
-                sample_val="0/0:20:30",
-            ),
+            _rec(10, "C", "T,<NON_REF>", "1/1", flt="FAIL"),  # filtered
+            _rec(11, "G", "GAA,<NON_REF>", "1/1"),  # masked by BED
+            _rec(12, "T", "A,<NON_REF>", "0/1"),  # passing W
+            _blk(13, "A", 20),
         ]
     )
     gvcf = _write_gvcf(tmp_path / "qc.g.vcf.gz", body, {"chr1": len(ref_seq)})
@@ -783,3 +767,29 @@ def test_1850_overlapping_nocall_ref_ambiguity_utf8_and_manifest_index(
                 input=dfna, ref=ref, outdir=tmp_path / "o3", region="chr1:8-2"
             )
         )
+    # #1850: raw to-fasta --region matches chr1:4 single-base semantics and catches bad specs.
+    api.raw.to_fasta(
+        api.RawToFastaParams(
+            input=gvcf, ref=ref, outdir=tmp_path / "o4", region="chr1:4"
+        )
+    )
+    assert _read_dfna(tmp_path / "o4" / "sample.dfna.gz")[1] == {"chr1:4-4": "T"}
+    with pytest.raises(api.CommandFailed, match="Malformed region specification"):
+        api.raw.to_fasta(
+            api.RawToFastaParams(
+                input=gvcf, ref=ref, outdir=tmp_path / "o5", region="chr1:abc"
+            )
+        )
+
+    # #1850: colon-containing contig names (e.g. hs38DH HLA contigs) round-trip cleanly.
+    hla = "HLA-A*01:01:01:01"
+    hla_ref = _write_ref(tmp_path / "hla.fa", {hla: "ACGTAC"})
+    hla_body = (
+        _rec(1, "A", "<NON_REF>", "0/0", chrom=hla, info="END=2")
+        + _rec(3, "G", "GTT,<NON_REF>", "0/1", chrom=hla)
+        + _rec(4, "T", "<NON_REF>", "0/0", chrom=hla, info="END=6")
+    )
+    hla_gvcf = _write_gvcf(tmp_path / "hla.g.vcf.gz", hla_body, {hla: 6})
+    hs1, hs2, _ = _roundtrip(tmp_path, hla_ref, hla_gvcf, "h")
+    assert hs1 == {hla: "ACgTAC", f"{hla}_3": "VV"}
+    assert hs2 == hs1

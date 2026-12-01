@@ -176,21 +176,44 @@ def query_vcf_records(
             raise WGSExtractError(f"Reading VCF records failed: {msg}")
 
 
+def format_bcftools_region(contig: str, span: str = "") -> str:
+    """Format a ``bcftools -r`` region, bracing contigs containing ``:`` or ``,``."""
+    safe = f"{{{contig}}}" if (":" in contig or "," in contig) else contig
+    return f"{safe}:{span}" if span else safe
+
+
 def parse_region_spec(
-    name: str, *, single_base_as_point: bool = False
+    name: str,
+    *,
+    single_base_as_point: bool = False,
+    known_contigs: set[str] | None = None,
+    strict: bool = True,
 ) -> tuple[str, int, int | None]:
-    """Parse ``chr1``, ``chr1:100-500``, or ``chr1:500`` with strict integer validation."""
-    chrom, sep, span = name.partition(":")
+    """Parse ``chr1``, ``chr1:100-500``, or ``chr1:500`` with colon-contig awareness.
+
+    Contig names containing colons (e.g. ``hs38DH`` HLA contigs like
+    ``HLA-A*01:01:01:01``) are matched whole against ``known_contigs`` first, and
+    interval suffixes are split on the *rightmost* colon.
+    """
+    if known_contigs and name in known_contigs:
+        return name, 1, None
+    chrom, sep, span = name.rpartition(":")
     if not sep:
-        return chrom, 1, None
+        return name, 1, None
     cleaned = span.replace(",", "").strip()
     if not cleaned:
+        if not strict:
+            return name, 1, None
         raise WGSExtractError(f"Malformed region specification '{name}'.")
     if "-" not in cleaned:
         try:
             pos = int(cleaned)
         except ValueError as exc:
+            if not strict:
+                return name, 1, None
             raise WGSExtractError(f"Malformed region specification '{name}'.") from exc
+        if not strict and known_contigs and chrom not in known_contigs:
+            return name, 1, None
         if pos < 1:
             raise WGSExtractError(f"Region start must be >= 1 in '{name}'.")
         return chrom, pos, (pos if single_base_as_point else None)
@@ -199,6 +222,8 @@ def parse_region_spec(
         start = int(start_s) if start_s else 1
         end = int(end_s) if end_s else None
     except ValueError as exc:
+        if not strict:
+            return name, 1, None
         raise WGSExtractError(f"Malformed region specification '{name}'.") from exc
     if start < 1 or (end is not None and end < start):
         raise WGSExtractError(
@@ -227,6 +252,8 @@ def sanitize_vcf_header_value(value: str) -> str:
         .replace(",", "_")
         .replace(">", "_")
         .replace("<", "_")
+        .replace('"', "_")
+        .replace("=", "_")
     )
 
 
@@ -326,7 +353,9 @@ def scan_insertions_and_metadata(
                     active_ins = (anchor, header)
                     chunks = []
                 else:
-                    base_chrom, _, _ = parse_region_spec(header.name)
+                    base_chrom, _, _ = parse_region_spec(
+                        header.name, known_contigs=known_names, strict=False
+                    )
                     known_names.add(base_chrom)
                     known_names.add(header.name)
                     main_headers.append(header)
@@ -357,7 +386,9 @@ def iter_main_sequences(
                     chunks = []
                 header = parse_fasta_header(line)
                 if parse_insertion_anchor(header, known_names) is None:
-                    base_chrom, _, _ = parse_region_spec(header.name)
+                    base_chrom, _, _ = parse_region_spec(
+                        header.name, known_contigs=known_names, strict=False
+                    )
                     known_names.add(base_chrom)
                     known_names.add(header.name)
                     current_header = header

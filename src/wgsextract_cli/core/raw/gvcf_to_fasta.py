@@ -20,9 +20,12 @@ from wgsextract_cli.core.variant_files import (
 from ._io import (
     detect_format_tags,
     fetch_reference_region,
+    format_bcftools_region,
     iter_reference_fasta,
+    parse_region_spec,
     query_vcf_records,
     read_mask_bed,
+    reference_contig_lengths,
 )
 from .diploid_codes import (
     DIPLOID_FASTA_FORMAT_VERSION,
@@ -593,14 +596,25 @@ def gvcf_to_diploid_fasta(
     all_insertions: list[tuple[str, int, str, tuple[str, str] | None]] = []
 
     if region:
-        contig, sep, span = region.partition(":")
-        header_name, ref_bytes = fetch_reference_region(ref_path, region)
-        region_start0 = 0
-        if sep and span:
-            start_str = span.replace(",", "").partition("-")[0]
-            region_start0 = max(0, int(start_str or "1") - 1)
+        ref_lengths = reference_contig_lengths(ref_path)
+        raw_contig, start1, end1 = parse_region_spec(
+            region, single_base_as_point=True, known_contigs=set(ref_lengths)
+        )
+        contig = match_chromosome_name(raw_contig, list(ref_lengths)) or raw_contig
+        if end1 is not None:
+            span = f"{start1}-{end1}"
+            norm_region = f"{contig}:{span}"
+        elif start1 > 1:
+            contig_len = ref_lengths.get(contig)
+            span = f"{start1}-{contig_len}" if contig_len else f"{start1}-"
+            norm_region = f"{contig}:{span}"
+        else:
+            span = ""
+            norm_region = contig
+        header_name, ref_bytes = fetch_reference_region(ref_path, norm_region)
+        region_start0 = start1 - 1
         vcf_contig = match_chromosome_name(contig, vcf_contigs)
-        vcf_region = f"{vcf_contig}{sep}{span}" if vcf_contig else None
+        vcf_region = format_bcftools_region(vcf_contig, span) if vcf_contig else None
         records = (
             query_vcf_records(vcf_path, sample, format_tags, region=vcf_region)
             if vcf_region
@@ -621,7 +635,7 @@ def gvcf_to_diploid_fasta(
         )
         md5 = hashlib.md5(ref_bytes).hexdigest()
         reg_meta = dict(first_meta)
-        if sep:
+        if span:
             reg_meta["region"] = header_name
         output_stream.write(
             format_ref_header(header_name, len(ref_bytes), md5, metadata=reg_meta)
@@ -665,7 +679,12 @@ def gvcf_to_diploid_fasta(
         for ref_chrom, ref_bytes in iter_reference_fasta(ref_path):
             vcf_chrom = ref_to_vcf.get(ref_chrom)
             records = (
-                query_vcf_records(vcf_path, sample, format_tags, region=vcf_chrom)
+                query_vcf_records(
+                    vcf_path,
+                    sample,
+                    format_tags,
+                    region=format_bcftools_region(vcf_chrom),
+                )
                 if vcf_chrom
                 else iter(())
             )
