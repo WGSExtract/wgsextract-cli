@@ -42,9 +42,14 @@ def _private_pipes() -> tuple[TextIO, TextIO]:
 
 
 def main() -> int:
+    from wgsextract_cli.core.process_registry import proc_registry
+
     control_in, out = _private_pipes()
     request = json.loads(control_in.readline())
-    with workspace_use(request.get("workspace_lease")):
+    with (
+        workspace_use(request.get("workspace_lease")),
+        proc_registry.track_detached_tools(),
+    ):
         return _run(request, control_in, out)
 
 

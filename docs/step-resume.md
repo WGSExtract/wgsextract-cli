@@ -293,6 +293,15 @@ A killed analyze comprehensive run's tools are still writing out: bcftools (pid 
 
 Wait for them to exit, or stop them (`kill PID`, `docker stop NAME`), then rerun.
 
+On Linux and macOS, CLI shutdown also looks for tools that started a new
+session and outlived their launcher. This check depends on the tool
+retaining an inherited ownership marker and the OS letting the CLI read
+its environment. It cannot catch tools that re-exec with a clean environment
+or run under another account whose environment is not readable. Interrupt
+the CLI if a detached tool keeps an output pipe open and prevents it from
+reaching normal shutdown. On Windows, the CLI uses job objects, which do not
+depend on the tool's environment.
+
 ## Limits
 
 - Resuming works within a step's boundaries. The rest of an interrupted
