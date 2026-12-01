@@ -232,8 +232,10 @@ packages:
                 "-NonInteractive",
                 "-ExecutionPolicy",
                 "Bypass",
-                "-File",
-                str(ROOT / "scripts/windows_pixi_install.ps1"),
+                "-Command",
+                # GUI setup's inherited PSModulePath can hide Get-FileHash in PS 5.1.
+                "function Get-FileHash { throw 'Get-FileHash unavailable' }; "
+                "& ./windows_pixi_install.ps1; exit $LASTEXITCODE",
             ],
             cwd=tmp_path,
             env=env,
@@ -244,6 +246,10 @@ packages:
         )
 
     envs = tmp_path / ".pixi/envs"
+    shutil.copyfile(
+        ROOT / "scripts/windows_pixi_install.ps1",
+        tmp_path / "windows_pixi_install.ps1",
+    )
     old_path, new_path = f"old/{filename}", f"new/{filename}"
     with serving(files={old_path: wrong, new_path: trusted}) as server:
 

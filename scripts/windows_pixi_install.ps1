@@ -15,7 +15,13 @@ try {
     if (-not $safeCache) {
         # Older Pixi can record the new hash before replacing an older cached
         # package with the same filename. Scope its cache to the lockfile.
-        $lockDigest = (Get-FileHash -InputStream $lock -Algorithm SHA256).Hash.ToLowerInvariant()
+        $sha256 = [Security.Cryptography.SHA256]::Create()
+        try {
+            $lockDigest = [BitConverter]::ToString($sha256.ComputeHash($lock)).Replace("-", "").ToLowerInvariant()
+        }
+        finally {
+            $sha256.Dispose()
+        }
         $installCache = Join-Path $packages $lockDigest
     }
     $env:PIXI_CACHE_DIR = $installCache
