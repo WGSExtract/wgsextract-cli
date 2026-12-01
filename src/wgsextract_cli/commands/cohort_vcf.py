@@ -35,7 +35,7 @@ class Prepared:
     variants: Path
     evidence: Path
     reference_calls: ReferenceEvidence
-    primary_samples: int
+    primary_sample_names: list[str]
     explicit_gq: bool
 
 
@@ -87,7 +87,7 @@ def _prepare(
     lengths: dict[str, int],
     work: Path,
     label: str,
-) -> tuple[Path, str, int]:
+) -> tuple[Path, str, list[str]]:
     verify_artifact(artifact, label)
     try:
         with artifact.path.open("rb") as source:
@@ -171,7 +171,7 @@ def _prepare(
     )
     (work / "normalized.bcf").unlink()
     _bcf(work, "index", "calls.bcf", label=label)
-    return work / "calls.bcf", header, len(samples)
+    return work / "calls.bcf", header, samples
 
 
 def prepare_participant(
@@ -185,7 +185,7 @@ def prepare_participant(
     primary.mkdir(parents=True)
     evidence_dir.mkdir()
     label = f"participant #{number}"
-    variants, vheader, primary_samples = _prepare(
+    variants, vheader, primary_sample_names = _prepare(
         person.variants, person.sample, cohort, lengths, primary, f"{label}'s variants"
     )
     evidence, eheader, _ = _prepare(
@@ -253,7 +253,7 @@ def prepare_participant(
         variants,
         evidence,
         ref,
-        primary_samples,
+        primary_sample_names,
         (ref.quality_model == GQ or "\n##FORMAT=<ID=GQ," in vheader),
     )
 

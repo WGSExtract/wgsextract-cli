@@ -545,6 +545,33 @@ own and 12% larger; the fast profile uses it for the raw BAM in staged
 alignment only. Neither timing includes mapping. See the [paired measurements
 and disk allowance](resource_estimates.md#fast-profile-on-a-linux-hg002-slice).
 
+The [whole-genome follow-up](https://github.com/WGSExtract/wgsextract-cli/issues/1130#issuecomment-7304261643)
+used the same 30× HG002 sample on a Ryzen 3 PRO 5350GE with a six-core,
+9 GiB lease and an SSD. Query collation and duplicate marking ran separately
+to fit RAM. Each CRAM arm sorted the same marked BAM with `samtools sort -@ 3`
+and wrote its index inline. The BAM arms re-encoded the original coordinate-sorted
+BAM with `samtools view -@ 5` and wrote their indexes inline. There was one run
+per arm, using samtools/HTSlib 1.24 with libdeflate. Timing excludes mapping,
+the shared preparation, and verification.
+
+| Output and setting | Wall min | Peak RSS GiB | Peak spill GiB / files | Output GiB |
+|---|---:|---:|---:|---:|
+| CRAM 3.1 stock, 256M/thread | 37.52 | 2.14 | 60.20 / 43 | 14.19 |
+| CRAM 3.1, 512M/thread | 32.13 | 2.82 | 56.36 / 37 | 14.20 |
+| CRAM 3.1, `fast` | 29.45 | 2.02 | 60.20 / 43 | 17.22 |
+| CRAM 3.1, `level=1` | 30.61 | 2.01 | 60.20 / 43 | 15.48 |
+| BAM stock | 14.72 | 0.036 | 0 / 0 | 40.31 |
+| BAM `level=1` | 7.72 | 0.034 | 0 / 0 | 44.97 |
+
+RSS is sampled process memory; output sizes omit the indexes. All outputs had
+723,327,664 records. Ordered decoded-record hashes matched within each format,
+including on indexed reads from two test windows; the BAM hashes also matched
+the original. Doubling sort memory saved 14% wall time and cut spill by 3.83 GiB,
+but added 0.68 GiB RSS. This staged run does not establish that the higher
+memory setting is safe alongside mapping. The opt-in `fast` profile saved 21%
+wall time for 21% more CRAM bytes; CRAM level 1 saved 18% for 9% more bytes.
+Level-1 BAM saved 48% wall time for 12% more bytes. Defaults are unchanged.
+
 Short reads stream from the aligner through samblaster into `samtools sort`
 (or through `samtools fixmate`, `sort` and `markdup` for single-end reads or
 when samblaster is missing). The last samtools stage writes the `.bai` or

@@ -1,14 +1,13 @@
 import logging
 import os
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import TYPE_CHECKING, TextIO
 
 from wgsextract_cli.core import stop
 from wgsextract_cli.core.stop import (
     install_signal_handlers as install_signal_handlers,
-)
-from wgsextract_cli.core.stop import (
-    signal_handlers as signal_handlers,
 )
 
 SIGNAL_EXPLANATIONS = {
@@ -18,6 +17,14 @@ SIGNAL_EXPLANATIONS = {
     "SIGKILL": "force kill; cannot be caught or cleaned up",
     "SIGTERM": "normal termination request from kill or a process manager",
 }
+
+
+@contextmanager
+def signal_handlers() -> Iterator[None]:
+    from wgsextract_cli.core.process_registry import proc_registry
+
+    with stop.signal_handlers(), proc_registry.track_detached_tools():
+        yield
 
 
 def received_stop_signal() -> int | None:

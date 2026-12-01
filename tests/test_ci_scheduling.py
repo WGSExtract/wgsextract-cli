@@ -35,13 +35,13 @@ def test_shared_smoke_modules_run_on_one_xdist_worker(
 ) -> None:
     # #515: pytest 9.2 broke xdist's loadgroup, spreading these over workers.
     pytester.makeconftest("from tests.conftest import pytest_xdist_make_scheduler")
+    # #1857: concurrent appends to one file can overwrite records on Windows.
     test = """
 from pathlib import Path
-from tests.smoke_utils import ensure_fake_data
 
 def test_worker(request):
-    with Path("workers.txt").open("a") as output:
-        output.write(f'{__name__} {request.config.workerinput["workerid"]}\\n')
+    worker = request.config.workerinput["workerid"]
+    Path(__file__).with_suffix(".worker").write_text(worker, encoding="utf-8")
 """
     mark = "import pytest\npytestmark = pytest.mark.shared_fake_data\n"
     pytester.makeini(
@@ -50,6 +50,8 @@ def test_worker(request):
     pytester.makepyfile(
         test_first=mark + test, test_second=mark + test, test_other=test
     )
+    # Without grouping, the first two modules should start on different workers.
+    modules = ("test_first", "test_second", "test_other")
     (pytester.path / "out").mkdir()
     result = pytester.runpytest_subprocess(
         "-p",
@@ -61,13 +63,15 @@ def test_worker(request):
         "-vv",
         "--basetemp",
         str(pytester.path / "out" / "pytest"),
+        *(f"{module}.py" for module in modules),
     )
 
     result.assert_outcomes(passed=3)
-    workers = dict(
-        row.split() for row in (pytester.path / "workers.txt").read_text().splitlines()
+    first, second, other = (
+        (pytester.path / f"{module}.worker").read_text(encoding="utf-8")
+        for module in modules
     )
-    assert workers["test_first"] == workers["test_second"] != workers["test_other"]
+    assert first == second != other
 
 
 def test_1831_linux_arm64_powershell_tests_do_not_overlap(

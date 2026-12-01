@@ -8,6 +8,8 @@ One `vX.Y.Z` release ships both the CLI and the WGS Extract desktop app
 (`gui/`), which bundles that same CLI release. Most of it is automated; this is
 the whole sequence, with what to check at each step.
 
+Release versions match the GitHub milestone they complete (milestone `vX.Y.0` becomes release `vX.Y.0`), starting with `v0.12.0`, which skips `v0.10.x` and `v0.11.x`.
+
 ## 1. The release
 
 Merging the release PR starts the release. The workflow creates the tag and
@@ -74,7 +76,14 @@ publishes only after preflight passes.
    to pin the exact candidate while main keeps moving.
 
    Release dispatches the following workflows against that tag and checks
-   the returned run IDs and commit SHA. All must finish successfully:
+   the returned run IDs and commit SHA. All must finish successfully. To
+   avoid competing for hosted macOS runners, Release starts with CLI smoke
+   and dispatches the other macOS-using workflows one at a time as each
+   succeeds. Workflows without macOS jobs run in parallel. On retry it
+   waits for any still-running macOS gates on that tag. It can reuse a
+   successful CLI smoke dispatch on the exact tag and commit, and verifies
+   that the attempt has not changed before publishing. The other workflows
+   run fresh. The preflight controller has a six-hour limit:
 
    - `ubuntu_ci.yml`, `windows_ci.yml`, `macos_ci.yml`, and `linux_arm64.yml`
      (full test suites; these workflows also run nightly on `main`).
@@ -110,8 +119,10 @@ publishes only after preflight passes.
    If a check fails or times out, the candidate stays unpublished. For a transient
    failure, rerun the failed jobs on **Release** to start a new preflight, or
    dispatch `release.yml` from `main` to retry the current version's existing
-   tag. If the tagged code is wrong, leave that tag unpublished; fix the
-   code and cut a fresh version. Do not move a release tag. A release only
+   tag. A fresh dispatch uses the release controller from `main` but
+   still requires every gate to pass on the unchanged tag. If the tagged
+   code is wrong, leave that tag unpublished; fix the code and cut a fresh
+   version. Do not move a release tag. A release only
    becomes latest if no newer version is already published; if GitHub can't
    confirm that, the run stops without publishing.
 

@@ -14,7 +14,7 @@ from wgsextract_cli.core.keep_awake import keep_awake
 from wgsextract_cli.core.last_run import LogTail, record_last_run
 from wgsextract_cli.core.network_policy import network_options
 from wgsextract_cli.core.output_location import remove_if_empty
-from wgsextract_cli.core.process_registry import cleanup_processes
+from wgsextract_cli.core.process_registry import proc_registry
 from wgsextract_cli.core.ref_library.lookup import local_reference_lookup
 from wgsextract_cli.core.remote_input import check_public, is_url
 from wgsextract_cli.core.results import (
@@ -281,7 +281,7 @@ def _run(
         error: BaseException = e
         if signum is not None:
             logging.info("Received %s, cleaning up...", describe_signal(signum))
-            cleanup_processes()
+            proc_registry.cleanup()
             error = SystemExit(128 + signum)
             if not isinstance(e, KeyboardInterrupt):
                 logging.debug(
