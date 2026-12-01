@@ -3,19 +3,25 @@
 from __future__ import annotations
 
 import gzip
-import json
 from pathlib import Path
 
 import pytest
 
-from tests.smoke_utils import run_cli
 from wgsextract_cli.api import microarray
 from wgsextract_cli.api.microarray import MicroarrayLiftoverParams
+from wgsextract_cli.commands import microarray_liftover
 from wgsextract_cli.core.microarray import targets
 from wgsextract_cli.core.microarray.raw_liftover import lift_raw_file
 from wgsextract_cli.core.microarray.raw_liftover_chains import LiftStep
 
 _SIZE = 1_000_000
+
+
+@pytest.fixture(autouse=True)
+def _no_configured_library(monkeypatch: pytest.MonkeyPatch) -> None:
+    # contract: a machine's configured library may hold UCSC's pinned chains,
+    # which outrank the unpinned fixture chains; only --ref is searched here.
+    monkeypatch.setattr(microarray_liftover, "resolve_reference_library", lambda: None)
 
 
 def _chain(*blocks: tuple[str, int, str, str, int, int]) -> str:
@@ -290,21 +296,10 @@ def test_liftover_targets_values_for_the_gui(tmp_path):
     raw = tmp_path / "genome.txt"
     raw.write_bytes(_23ANDME.encode())
 
-    code, stdout, stderr = run_cli(
-        [
-            "microarray",
-            "liftover",
-            "--targets",
-            "--values",
-            "--input",
-            str(raw),
-            "--ref",
-            str(lib),
-        ]
-    )
+    result = _lift(input=raw, targets=True, values=True, ref=lib)
 
-    assert code == 0, stderr
-    values = json.loads(stdout)["values"]
+    assert result.status == "ok", result.error
+    values = result.details["values"]
     assert values["liftover.sourceBuild"] == "GRCh37"
     assert values["liftover.GRCh38Available"] == "true"
     assert values["liftover.GRCh37State"] == "same"
