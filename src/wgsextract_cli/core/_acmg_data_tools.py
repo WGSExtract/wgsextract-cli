@@ -23,6 +23,7 @@ from wgsextract_cli.core.download_progress import (
     redact_urls,
 )
 from wgsextract_cli.core.network_policy import require_network
+from wgsextract_cli.core.process_registry import close_pipes
 from wgsextract_cli.core.ref_library.segmented import user_agent
 from wgsextract_cli.core.utils import WGSExtractError, popen, wait_with_cancel
 
@@ -149,8 +150,11 @@ def stream_reduced(
                 except (OSError, HTTPException) as e:
                     failures = _retry(url, done, size, e, failures, attempts)
         except BaseException:
-            process.kill()
-            process.wait()
+            try:
+                process.kill()
+                process.wait()
+            finally:
+                close_pipes(process)
             partial.unlink(missing_ok=True)
             raise
         try:

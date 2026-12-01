@@ -1,5 +1,8 @@
 """ACMG data builds distinguish failed sources from a cancelled run."""
 
+import gc
+import threading
+import warnings
 from http.client import HTTPResponse
 from pathlib import Path
 
@@ -50,16 +53,30 @@ def test_1844_cancelled_revel_read_does_not_report_a_failed_build(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     cancel = api.CancelToken()
+    streaming, release = threading.Event(), threading.Event()
+    publishers.body_pause_timeout = None
+    publishers.body_pauses["gnomad/chr1.vcf.bgz"] = (1, streaming, release)
     read = HTTPResponse.read
 
     def reset_on_cancel(response: HTTPResponse, amt: int | None = None) -> bytes:
         if getattr(response, "url", None) == publishers.url_for("revel.zip"):
+            assert streaming.wait(30), "gnomAD never started streaming"
             cancel.cancel()
             raise OSError(10054, "Connection reset", None, 10054)
         return read(response, amt)
 
     monkeypatch.setattr(HTTPResponse, "read", reset_on_cancel)
-    result = api.ref.acmg_data(_params(library, threads=1), cancel=cancel, check=False)
+    gc.collect()
+    try:
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always", ResourceWarning)
+            result = api.ref.acmg_data(
+                _params(library, threads=1), cancel=cancel, check=False
+            )
+            gc.collect()
+    finally:
+        release.set()
 
     assert result.status == "cancelled"
     assert "revel failed" not in caplog.text
+    assert not [w.message for w in caught if issubclass(w.category, ResourceWarning)]
