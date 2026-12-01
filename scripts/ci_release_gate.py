@@ -115,34 +115,38 @@ def successful_attempt(
     )
 
 
-def only_unassigned_macos_jobs(repository: str, run_id: int, attempt: int) -> bool:
+def unassigned_macos_job(repository: str, run_id: int, attempt: int) -> int | None:
     result = api(
         f"repos/{repository}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100"
     )
     jobs = result["jobs"]
     if len(jobs) != result["total_count"]:
-        return False
+        return None
     cancelled = [job for job in jobs if job["conclusion"] not in ("success", "skipped")]
-    for job in cancelled:
-        if (
-            job["conclusion"] != "cancelled"
-            or job["runner_name"] != ""
-            or job["steps"] != []
-            or not any(label.startswith("macos-") for label in job["labels"])
-        ):
-            return False
-        job_id = job["id"]
-        annotations = json.loads(
-            github(f"repos/{repository}/check-runs/{job_id}/annotations")
-        )
-        if not any(
-            annotation["annotation_level"] == "failure"
-            and annotation["message"]
-            == "The job was not acquired by Runner of type hosted even after multiple attempts"
-            for annotation in annotations
-        ):
-            return False
-    return bool(cancelled)
+    if len(cancelled) != 1:
+        return None
+    job = cancelled[0]
+    if (
+        job["conclusion"] != "cancelled"
+        or job["runner_name"] != ""
+        or job["steps"] != []
+        or not any(label.startswith("macos-") for label in job["labels"])
+    ):
+        return None
+    job_id = job["id"]
+    if type(job_id) is not int or job_id < 1:
+        return None
+    annotations = json.loads(
+        github(f"repos/{repository}/check-runs/{job_id}/annotations")
+    )
+    if not any(
+        annotation["annotation_level"] == "failure"
+        and annotation["message"]
+        == "The job was not acquired by Runner of type hosted even after multiple attempts"
+        for annotation in annotations
+    ):
+        return None
+    return job_id
 
 
 def release_artifact(repository: str, gui_id: int) -> int:
@@ -264,10 +268,13 @@ def preflight(repository: str, tag: str, sha: str) -> PreflightResult:
                 and run["status"] == "completed"
                 and run.get("conclusion") in ("failure", "cancelled")
                 and run_id not in retried
-                and only_unassigned_macos_jobs(repository, run_id, current_attempt)
+                and (
+                    job_id := unassigned_macos_job(repository, run_id, current_attempt)
+                )
+                is not None
             ):
                 print(
-                    f"{workflow} run {run_id}: retrying unassigned macOS jobs",
+                    f"{workflow} run {run_id}: retrying unassigned macOS job {job_id}",
                     flush=True,
                 )
                 latest = validated_run(repository, tag, sha, workflow, run_id)
@@ -276,9 +283,7 @@ def preflight(repository: str, tag: str, sha: str) -> PreflightResult:
                     or run_attempt(latest, workflow, run_id) != current_attempt
                 ):
                     raise ValueError(f"{workflow} run {run_id} changed before retry")
-                github(
-                    f"repos/{repository}/actions/runs/{run_id}/rerun-failed-jobs", {}
-                )
+                github(f"repos/{repository}/actions/jobs/{job_id}/rerun", {})
                 retried[run_id] = current_attempt
                 continue
             attempt = completed_attempt(run, workflow, run_id)

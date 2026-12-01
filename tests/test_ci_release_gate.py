@@ -297,10 +297,8 @@ def test_install_lab_retries_only_verified_runner_loss_once(
 
     def github(endpoint: str, payload: dict[str, Any] | None = None) -> str:
         nonlocal retries
-        if endpoint.endswith("/rerun-failed-jobs"):
+        if endpoint.endswith("/actions/jobs/100/rerun"):
             retries += 1
-            run = api.runs[int(endpoint.split("/")[-2])]
-            assert run["path"].endswith(f"/{gate.LAB}")
             return ""
         assert endpoint.endswith("/check-runs/100/annotations")
         if not assignment_lost:
