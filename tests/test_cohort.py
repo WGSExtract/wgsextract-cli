@@ -1,3 +1,4 @@
+import base64
 import csv
 import gzip
 import hashlib
@@ -9,10 +10,17 @@ import sys
 from pathlib import Path
 
 import pytest
+from jsonschema import Draft202012Validator
+from referencing import Registry, Resource
 
 from tests.home_isolation import state_directory_setting
 from tests.htslib_helpers import bgzip_index, needs_htslib
-from wgsextract_cli.api.cohort import CohortSummarizeParams, summarize
+from wgsextract_cli.api.cohort import (
+    CohortExportBeaconParams,
+    CohortSummarizeParams,
+    export_beacon,
+    summarize,
+)
 from wgsextract_cli.core.results import fingerprint
 from wgsextract_cli.core.utils import run_command
 
@@ -115,6 +123,180 @@ def cohort(tmp_path):
     }
     manifest.write_text(json.dumps(document), encoding="utf-8", newline="\n")
     return manifest, document
+
+
+@pytest.fixture()
+def beacon_cohort(tmp_path):
+    fasta = tmp_path / "secret-beacon.fa"
+    fasta.write_text(">chr1\n" + "A" * 50 + "\n", encoding="ascii", newline="\n")
+    run_command(["samtools", "faidx", fasta])
+    samples = [f"secret-sample-{i}" for i in range(5)]
+    variants = _vcf(
+        tmp_path / "secret-joint.vcf",
+        "\t".join(samples),
+        "chr1\t10\tsecret-variant\tA\tC,G\t.\tPASS\t.\tGT:DP:GQ\t"
+        "1/2:20:60\t1/1:20:60\t0/0:20:60\t0/0:20:60\t./.:.:.\n"
+        "chr1\t11\t.\tA\tG\t.\tPASS\t.\tGT:DP:GQ\t"
+        "1/1:20:60\t1/1:20:60\t0/1:20:60\t0/0:20:60\t./.:.:.\n"
+        "chr1\t12\t.\tA\tT\t.\tPASS\t.\tGT:DP:GQ\t"
+        "1/1:20:60\t0/0:20:60\t0/0:20:60\t0/0:20:60\t./.:.:.\n"
+        "chr1\t13\t.\tA\tT\t.\tPASS\t.\tGT:DP:GQ\t"
+        "0/1:20:60\t0/1:20:60\t0/0:20:60\t./.:.:.\t./.:.:.\n"
+        "chr1\t15\t.\tA\tG\t.\tPASS\t.\tGT:DP:GQ\t"
+        "0/1:20:60\t0/1:20:60\t0/0:20:60\t0/0:20:60\t./.:.:.\n",
+    )
+    evidence = _vcf(
+        tmp_path / "secret-evidence.vcf",
+        "\t".join(samples),
+        "chr1\t1\t.\tA\t<NON_REF>\t.\tPASS\tEND=50\tGT:MIN_DP:GQ\t"
+        + "\t".join(["0/0:20:60"] * len(samples))
+        + "\n",
+    )
+    evidence = Path(bgzip_index(evidence))
+    manifest = tmp_path / "secret-beacon.cohort.json"
+    manifest.write_text(
+        json.dumps(
+            {
+                "schema": "wgsextract.cohort/1",
+                "assembly": "GRCh38",
+                "caller": "deepvariant",
+                "reference": _binding(fasta),
+                "reference_index": _binding(fasta.with_suffix(".fa.fai")),
+                "participants": [
+                    {
+                        "id": f"secret-participant-{i}",
+                        "sample": sample,
+                        "variants": _binding(variants),
+                        "evidence": _binding(evidence),
+                    }
+                    for i, sample in enumerate(samples)
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    return manifest
+
+
+def _validate_beacon(document):
+    fixtures = Path(__file__).parent / "fixtures" / "beacon"
+    pinned = (
+        "https://raw.githubusercontent.com/ga4gh/beacon/"
+        "c6558bf2e6494df3905f7b2df66e903dfe509500/"
+    )
+    sources = {
+        pinned + path.relative_to(fixtures).as_posix(): path
+        for path in fixtures.rglob("*.json")
+    }
+    sources["https://w3id.org/ga4gh/schema/vrs/1.3/vrs.json"] = (
+        fixtures / "vrs" / "vrs.json"
+    )
+    registry = Registry().with_resources(
+        (url, Resource.from_contents(json.loads(path.read_text(encoding="utf-8"))))
+        for url, path in sources.items()
+    )
+    envelope = pinned + "framework/json/responses/beaconResultsetsResponse.json"
+    model = pinned + (
+        "models/json/beacon-v2-default-model/genomicVariations/defaultSchema.json"
+    )
+    assert document["meta"]["returnedSchemas"] == [
+        {"entityType": "genomicVariation", "schema": model}
+    ]
+    Draft202012Validator({"$ref": envelope}, registry=registry).validate(document)
+    records = document["response"]["resultSets"][0]["results"]
+    validator = Draft202012Validator({"$ref": model}, registry=registry)
+    for record in records:
+        validator.validate(record)
+    return records
+
+
+def test_1443_beacon_exports_only_eligible_allele_aggregates(beacon_cohort, tmp_path):
+    dest = tmp_path / "beacon"
+    config = tmp_path / "config.toml"
+    config.write_text(
+        state_directory_setting(tmp_path)
+        + 'network_mode = "off"\ncohort_min_samples = 4\n'
+        "cohort_min_allele_count = 2\ncohort_min_carriers = 2\n",
+        encoding="utf-8",
+    )
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "wgsextract_cli",
+            "--config",
+            str(config),
+            "cohort",
+            "export-beacon",
+            str(beacon_cohort),
+            "--outdir",
+            str(dest),
+            "--json",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    result = json.loads(proc.stdout)
+    output = dest / "cohort.beacon.json"
+    raw = output.read_text(encoding="utf-8")
+    records = _validate_beacon(json.loads(raw))
+    assert [
+        (
+            variant["variation"]["location"]["interval"]["start"]["value"],
+            variant["variation"]["alternateBases"],
+            variant["info"],
+            variant["frequencyInPopulations"][0]["frequencies"][0]["alleleFrequency"],
+        )
+        for variant in records
+    ] == [
+        (9, "C", {"referenceName": "chr1", "alleleCount": 3, "alleleNumber": 8}, 3 / 8),
+        (
+            14,
+            "G",
+            {"referenceName": "chr1", "alleleCount": 2, "alleleNumber": 8},
+            2 / 8,
+        ),
+    ]
+    digest = base64.urlsafe_b64encode(hashlib.sha512(b"A" * 50).digest()[:24]).decode()
+    assert records[0]["variation"]["location"]["sequence_id"] == f"ga4gh:SQ.{digest}"
+    assert result["metrics"]["rows"] == len(records)
+    recorded = Path(result["manifest"]).read_text(encoding="utf-8")
+    assert "secret-" not in raw + proc.stdout + proc.stderr + recorded
+    assert "caseLevelData" not in raw and "genotype" not in raw
+    assert list(dest.glob("cohort.*.json")) == [output]
+    if os.name == "posix":
+        assert stat.S_IMODE(output.stat().st_mode) & 0o077 == 0
+
+
+@pytest.mark.parametrize(
+    ("options", "reason"),
+    [
+        ({}, "cohort size"),
+        (
+            {
+                "min_samples": 4,
+                "min_allele_count": 2,
+                "min_carriers": 2,
+                "region": "chr1:11-13",
+            },
+            "no variants",
+        ),
+    ],
+)
+def test_1443_beacon_refuses_when_no_aggregate_can_be_released(
+    beacon_cohort, tmp_path, options, reason
+):
+    dest = tmp_path / "refused"
+    result = export_beacon(
+        CohortExportBeaconParams(cohort_manifest=beacon_cohort, outdir=dest, **options),
+        check=False,
+    )
+    assert result.error is not None
+    assert reason in result.error.message
+    assert not list(dest.glob("*beacon*.json"))
+    assert not list(dest.glob("*.partial*"))
 
 
 def test_1288_cohort_counts_reference_missing_other_alt_and_partial(cohort, tmp_path):

@@ -135,3 +135,42 @@ result manifest, and any per-person join stay private, including when an
 export is requested. Use a fresh output directory when preparing a new
 export: runs without `--export` do not remove prior exports. Keep even the
 reduced file private unless its intended disclosure has been reviewed.
+
+## Export a local Beacon v2 snapshot
+
+```bash
+wgsextract cohort export-beacon cohort.json --outdir beacon
+```
+
+`cohort.beacon.json` is a static
+[GA4GH Beacon v2.2.0 resultsets response](https://github.com/ga4gh/beacon/blob/c6558bf2e6494df3905f7b2df66e903dfe509500/framework/json/responses/beaconResultsetsResponse.json)
+with [genomic variation records](https://github.com/ga4gh/beacon/blob/c6558bf2e6494df3905f7b2df66e903dfe509500/models/json/beacon-v2-default-model/genomicVariations/defaultSchema.json).
+It is for offline JSON tools such as `jq`, not a live Beacon or an import
+format for a Beacon server. For example, inspect the released counts with:
+
+```bash
+jq '.response.resultSets[].results[] | [.variantInternalId, .info.alleleCount, .info.alleleNumber, .frequencyInPopulations[0].frequencies[0].alleleFrequency]' beacon/cohort.beacon.json
+```
+
+Each record represents one autosomal SNV ALT. Its interval is zero-based
+and half-open, and `sequence_id` is the GA4GH digest of the reference
+contig's sequence. `info.referenceName` is the FASTA's autosome name.
+The Beacon `frequencyInPopulations` field reports `AC/AN` for one
+undivided cohort. The `info` extension holds called ALT copies (`alleleCount`)
+and the eligible called chromosomes (`alleleNumber`). Neither an omitted
+variant nor `responseSummary.exists` describes biological absence. Beacon
+result counts count records, not chromosomes.
+
+The command uses the same [configurable disclosure minimums](privacy.md#cohort-disclosure-defaults)
+and optional `--region` or local `--bed` scope as `cohort summarize`. It
+refuses to write a file if the cohort is too small or no rows pass, and
+omits low-count rows entirely in a successful export. A disclosure refusal
+leaves any previous file untouched; use a fresh directory for each snapshot.
+The snapshot contains no participant IDs, per-person genotypes, QC
+covariates, source paths or suppressed allele details. Unlike the reduced
+table from `summarize --export`, it reveals an exact allele denominator.
+Thresholds are k-style minimum cell checks, not a guarantee of
+k-anonymity or permission to share. Keep both the export and its separate
+result manifest private. No requests are sent, including for schema
+resolution. The Python equivalent is `api.cohort.export_beacon` with
+`api.CohortExportBeaconParams`; HTTP and MCP do not offer it.

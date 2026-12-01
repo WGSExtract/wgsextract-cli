@@ -235,6 +235,7 @@ def publish_output_set(
     retire: Sequence[Path] = (),
     checkpoint: Callable[[], None] | None = None,
     finalize: Callable[[], None] | None = None,
+    preserve_permissions: bool = True,
 ) -> None:
     """Publish validated files staged on the destination volume.
 
@@ -242,6 +243,7 @@ def publish_output_set(
     parent. List the primary file last so it is absent while its companions
     are being replaced or removed. If supplied, ``finalize`` runs before
     backups are discarded, so its failure also rolls back the output set.
+    Pass ``preserve_permissions=False`` to keep the staging mode and ACLs.
     """
     files = list(staged_to_final.items())
     if files:
@@ -250,7 +252,14 @@ def publish_output_set(
         with contextlib.ExitStack() as local:
             scope = _publication_locks.get()
             (local if scope is None else scope).enter_context(lock)
-            _publish_output_set(files, retire, primary.parent, checkpoint, finalize)
+            _publish_output_set(
+                files,
+                retire,
+                primary.parent,
+                checkpoint,
+                finalize,
+                preserve_permissions,
+            )
 
 
 def _preserve_output_permissions(
@@ -294,6 +303,7 @@ def _publish_output_set(
     parent: Path,
     checkpoint: Callable[[], None] | None,
     finalize: Callable[[], None] | None,
+    preserve_permissions: bool,
 ) -> None:
     from wgsextract_cli.core.utils import WGSExtractError
 
@@ -319,7 +329,7 @@ def _publish_output_set(
                 info = final.stat()
             except FileNotFoundError:
                 pass
-        if staged is not None and stat.S_ISREG(info.st_mode):
+        if preserve_permissions and staged is not None and stat.S_ISREG(info.st_mode):
             _preserve_output_permissions(final, staged, info)
         existing.append(final)
 

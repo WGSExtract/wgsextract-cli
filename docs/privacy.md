@@ -81,6 +81,13 @@ writes a separate local file, not a transfer. Keep all cohort files and
 temporary work on an access-controlled disk outside synced folders and
 network mounts; the CLI cannot tell whether a directory is synced.
 
+[`cohort export-beacon`](cohort.md#export-a-local-beacon-v2-snapshot) writes a
+local Beacon v2 JSON file of allele counts and frequencies only. It refuses
+to write a file if the cohort is below the minimum or no allele passes all
+the minimums below. It never writes a participant join or uploads the
+snapshot. The allele denominators disclose more than `summarize --export`;
+both files need a separate disclosure review before sharing.
+
 The exact summary keeps all rows and flags those that fall below the
 disclosure minimums. The optional export omits those rows entirely. These
 top-level `config.toml` settings can be overridden for a single run:
@@ -100,8 +107,8 @@ as a starting point. The **10** ALT-copy minimum is a separate, configurable
 check on allele copies, not an independent-person privacy rule. These are
 local screening defaults, not compliance with either policy.
 
-The result manifest records the active thresholds and number of flagged
-rows. `cohort_small_cohort` warns about cohort size; `cohort_low_callable_samples`,
+The summary result manifest records the active thresholds and number of
+flagged rows. `cohort_small_cohort` warns about cohort size; `cohort_low_callable_samples`,
 `cohort_low_allele_count`, `cohort_low_carriers`, and `cohort_low_non_carriers`
 report counts of flagged rows by reason without listing variants. A row can
 trigger more than one warning reason. `cohort_related_participants` reports
