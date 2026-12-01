@@ -30,6 +30,7 @@ _BASE_REQUESTS: dict[str, dict[str, Any]] = {
     "info/chip": {"input": _FILE},
     "info/calculate-coverage": {"input": _FILE},
     "lookup": {"locus": "GRCh38:chr1:1"},
+    "microarray/merge": {"inputs": [_FILE, _DATA + r"\in2.vcf.gz"]},
     "vcf/compare": {"callset": [f"a={_FILE}", f"b={_FILE}"]},
     "vcf/impute": {"input": _FILE, "ref": _DATA},
     "vcf/regulatory": {"ref": _DATA},

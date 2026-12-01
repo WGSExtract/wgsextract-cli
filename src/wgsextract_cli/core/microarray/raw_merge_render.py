@@ -242,10 +242,7 @@ def write_vendor_style_superkit(
             handle.write("\n".join(meta) + "\n")
             handle.write("rsid\tchromosome\tposition\tallele1\tallele2\n")
             for row in rows:
-                if row.chrom.isdigit() and 1 <= int(row.chrom) <= 22:
-                    autosomal_sites += 1
-                    if row.genotype != "--":
-                        autosomal_called += 1
+                is_hap = _row_is_haploid(row, x_haploid=x_hap)
                 if row.is_par:
                     chrom = "25"
                 elif row.chrom == "X":
@@ -260,8 +257,15 @@ def write_vendor_style_superkit(
                     a1, a2 = "0", "0"
                 elif len(row.genotype) == 2:
                     a1, a2 = row.genotype[0], row.genotype[1]
-                else:
+                elif is_hap and row.genotype != "-":
                     a1, a2 = row.genotype[0], row.genotype[0]
+                else:
+                    # Do not fabricate a homozygous diploid call from a singleton.
+                    a1, a2 = "0", "0"
+                if row.chrom.isdigit() and 1 <= int(row.chrom) <= 22:
+                    autosomal_sites += 1
+                    if a1 != "0" and a2 != "0":
+                        autosomal_called += 1
                 handle.write(f"{row.rsid}\t{chrom}\t{row.pos}\t{a1}\t{a2}\n")
         elif style in ("ftdna", "myheritage"):
             if style == "myheritage":
@@ -271,16 +275,16 @@ def write_vendor_style_superkit(
             handle.write("\n".join(meta) + "\n")
             handle.write("RSID,CHROMOSOME,POSITION,RESULT\n")
             for row in rows:
+                is_hap = _row_is_haploid(row, x_haploid=x_hap)
+                chrom = "XY" if (style == "ftdna" and row.is_par) else row.chrom
+                if len(row.genotype) == 1 and row.genotype != "-":
+                    gt = row.genotype * 2 if is_hap else "--"
+                else:
+                    gt = row.genotype
                 if row.chrom.isdigit() and 1 <= int(row.chrom) <= 22:
                     autosomal_sites += 1
-                    if row.genotype != "--":
+                    if gt != "--":
                         autosomal_called += 1
-                chrom = "XY" if (style == "ftdna" and row.is_par) else row.chrom
-                gt = (
-                    row.genotype * 2
-                    if (len(row.genotype) == 1 and row.genotype != "-")
-                    else row.genotype
-                )
                 handle.write(f'"{row.rsid}","{chrom}","{row.pos}","{gt}"\n')
         else:
             # 23andMe common 4-col TSV style (single-letter haploid on male non-PAR X, Y, MT)

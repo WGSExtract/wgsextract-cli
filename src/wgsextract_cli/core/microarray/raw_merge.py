@@ -69,23 +69,10 @@ class MergeInputStats:
     conflicts_involved: int = 0
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "index": self.index,
-            "filename": self.filename,
-            "md5": self.md5,
-            "vendor_version": self.vendor_version,
-            "build": self.build,
-            "build_source": self.build_source,
-            "inferred_sex": self.karyotype,
-            "total_snps": self.total_snps,
-            "nocalls": self.nocalls,
-            "skipped_lines": self.skipped_lines,
-            "par_probes": self.par_probes,
-            "par_encoding": self.par_encoding,
-            "unique_calls": self.unique_calls,
-            "contributed_calls": self.contributed_calls,
-            "conflicts_involved": self.conflicts_involved,
-        }
+        data = asdict(self)
+        data["inferred_sex"] = data.pop("karyotype")
+        data.pop("x_haploid")
+        return data
 
 
 @dataclass(frozen=True)
@@ -153,6 +140,7 @@ class MergedRow:
     genotype: str
     is_indel: bool
     is_par: bool = False
+    source_rsids: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -526,6 +514,22 @@ def merge_raw_files(
 
     parsed_files = [parse_raw_file(p, template_roots=template_roots) for p in paths]
 
+    # Reject inputs whose genome build was neither declared nor detected so a
+    # headerless GRCh38/NCBI36 file is never silently merged as assumed GRCh37.
+    unknown_build_files = [
+        pf.filename
+        for pf in parsed_files
+        if not pf.build or pf.build_source.startswith("assumed default")
+    ]
+    if unknown_build_files:
+        listing = ", ".join(unknown_build_files)
+        raise WGSExtractError(
+            "Cannot determine the reference genome build for: "
+            f"{listing}. Add a build header (for example, '# build 37' or "
+            "'# build 38') or use files from a recognized chip revision so "
+            "coordinates from different assemblies are never mixed."
+        )
+
     # Reject mixed genome builds before merging coordinates.
     build_keys: dict[str, str] = {}
     for pf in parsed_files:
@@ -639,7 +643,13 @@ def merge_raw_files(
         else:
             called_snv_coords.add((out_chrom, pos))
         compare_chrom = _site_compare_chrom(out_chrom, pos)
-        rsid = _pick_rsid([rid for o in obs_list for rid in o.rsids], out_chrom, pos)
+        all_rsids = [rid for o in obs_list for rid in o.rsids]
+        rsid = _pick_rsid(all_rsids, out_chrom, pos)
+        source_rsids = tuple(
+            dict.fromkeys(
+                r.strip() for r in all_rsids if r.strip() and r.strip() != "."
+            )
+        )
         is_hap = compare_chrom in ("Y", "MT") or (
             compare_chrom == "X" and x_haploid_merge
         )
@@ -702,6 +712,7 @@ def merge_raw_files(
                 genotype=resolved_gt,
                 is_indel=is_indel,
                 is_par=(compare_chrom == "XY"),
+                source_rsids=source_rsids,
             )
         )
 

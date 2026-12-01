@@ -576,7 +576,13 @@ def test_every_path_of_every_operation_must_be_inside_an_allowed_folder(
         outside_path = r"E:\elsewhere\x.vcf.gz"
     guard.check(params_from_json(find(op), body))
     item = next(f for f in find(op).fields() if f.name == field)
-    outside = {**body, field: _path_value(item, outside_path)}
+    base_val = body.get(field)
+    outside_val = (
+        [outside_path, *base_val[1:]]
+        if isinstance(base_val, list) and len(base_val) > 1
+        else _path_value(item, outside_path)
+    )
+    outside = {**body, field: outside_val}
     with pytest.raises(RequestError) as refused:
         guard.check(params_from_json(find(op), outside))
     assert (refused.value.status, refused.value.code) == (403, "path_not_allowed")

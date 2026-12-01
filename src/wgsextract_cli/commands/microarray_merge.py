@@ -127,6 +127,22 @@ def _resolve_output_targets(
     return folder, stem, folder / superkit_name
 
 
+def _matches_any_input(
+    candidate: Path,
+    input_paths: Sequence[Path],
+    resolved_inputs: set[Path],
+) -> bool:
+    if candidate.resolve() in resolved_inputs:
+        return True
+    for inp in input_paths:
+        try:
+            if candidate.samefile(inp):
+                return True
+        except OSError:
+            continue
+    return False
+
+
 def _ensure_no_input_overwrite(
     input_paths: list[Path],
     output_paths: list[Path],
@@ -134,13 +150,13 @@ def _ensure_no_input_overwrite(
 ) -> None:
     resolved_inputs = {p.resolve() for p in input_paths}
     for out_path in output_paths:
-        if out_path.resolve() in resolved_inputs:
+        if _matches_any_input(out_path, input_paths, resolved_inputs):
             raise UsageError(
                 f"Output path {out_path} would overwrite an input file; "
                 "choose a different --output name or --outdir."
             )
     for retire_path in retire_paths:
-        if retire_path.resolve() in resolved_inputs:
+        if _matches_any_input(retire_path, input_paths, resolved_inputs):
             raise UsageError(
                 f"Stale output cleanup path {retire_path} matches an input file; "
                 "choose a different --output name or --outdir."
@@ -165,8 +181,10 @@ def _indel_calls_for_templates(
         elif row.chrom == "MT":
             chroms.update({"26", "M"})
         pos_str = str(row.pos)
-        for chrom in chroms:
-            indel_calls[(row.rsid, chrom, pos_str)] = row.genotype
+        probe_ids = row.source_rsids or (row.rsid,)
+        for pid in probe_ids:
+            for chrom in chroms:
+                indel_calls[(pid, chrom, pos_str)] = row.genotype
     return indel_calls
 
 
