@@ -630,9 +630,14 @@ imports therefore participate transitively too, including sibling test
 modules used as helpers; their literal file inputs propagate to importers.
 
 Tests are selected when they reach a changed Python module, directly change,
-or read a changed path/glob recorded by `test_inputs`. Changes to conftest,
-helpers, shared fixtures, the dependency manifests/lockfile, deleted modules and
-unknown paths trigger broad fallback. The server-specific `tests/server_helpers.py`,
+or read a changed path/glob recorded by `test_inputs`. Declare source-tree
+scanners in `STRUCTURAL_TEST_INPUTS` so an unimported Python file still
+selects its import-layer and text-newline checks. Both the current and
+decisive selectors use these declarations. The Python-size check runs
+separately in lint; its pytest module tests the checker on fixture trees.
+
+Changes to conftest, helpers, shared fixtures, the dependency manifests/lockfile,
+deleted modules and unknown paths trigger broad fallback. The server-specific `tests/server_helpers.py`,
 `tests/server_data.py` and `tests/server_path_cases.py` are an exception: their
 callers and fixture users import them explicitly, so a change selects their
 transitive importers and any literal readers. HTTP limits and job-log tests
@@ -919,10 +924,11 @@ before extending it; remove a module if it starts catching regressions.
 
 **Queue smoke tier:** the router selects the areas and rechecks a small fixed
 cross-section on the merged tree, including path authorization, HTTP guards,
-output contracts and native Windows text behavior. It imports the CLI and
-collects the regular suite, then executes the cross-section without a pass
-cache. The smoke job has a 10-minute budget; full suites run nightly and
-before release.
+output contracts and native Windows text behavior. It adds structural checks
+whose declared source trees changed, including the import-layer suite's
+startup import check. It imports the CLI and collects the regular suite,
+then executes the selected tests without a pass cache. The smoke job has a
+10-minute budget; full suites run nightly and before release.
 
 Nightly regular pytest runs are uncached. ARM64 runs its selection in one job.
 Ordinary local pytest collects everything. `--ci-tier` narrows collection;

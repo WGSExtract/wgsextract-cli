@@ -57,6 +57,7 @@ def test_1045_whole_tree_scanners_do_not_disable_real_repository_moves(
     assert "wgsextract_cli.cli.registration.ci_move_relocated" in selected.modules
     assert "tests/test_subprocess_text.py" in selected.tests
     assert "tests/test_text_newlines.py" in selected.tests
+    assert "tests/test_import_layers.py" in selected.tests
     assert len(selected.tests) < len(list((root / "tests").rglob("test_*.py")))
 
 
@@ -90,16 +91,30 @@ def moved_repository(
     return root, base
 
 
-def test_1045_pure_move_selects_consumers_instead_of_deleted_module_fallback(
-    tmp_path: Path,
+@pytest.mark.parametrize("layer", ["core", "api"])
+def test_1872_pure_move_keeps_import_guards_without_deleted_module_fallback(
+    tmp_path: Path, layer: str
 ) -> None:
-    root, base = moved_repository(tmp_path)
+    guard = "tests/test_import_layers.py"
+    root, base = moved_repository(tmp_path, extra={guard: "def test_layers(): pass\n"})
+    package = root / "src" / "wgsextract_cli"
+    if layer != "core":
+        (package / layer).mkdir()
+        git(
+            root,
+            "mv",
+            str(package / "core" / "new.py"),
+            str(package / layer / "new.py"),
+        )
+        (package / "core" / "reader.py").write_text(
+            f"from ..{layer}.new import VALUE\n"
+        )
     git(root, "add", ".")
     git(root, "commit", "-qm", "move")
     selected = select_moves(base, "HEAD", repository=root)
     assert selected is not None
-    assert selected.tests == ["tests/test_reader.py"]
-    assert "wgsextract_cli.core.new" in selected.modules
+    assert selected.tests == [guard, "tests/test_reader.py"]
+    assert f"wgsextract_cli.{layer}.new" in selected.modules
     assert "wgsextract_cli.core.reader" in selected.modules
 
 

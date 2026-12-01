@@ -70,6 +70,7 @@ def test_shadow_reports_source_scans_and_base_only_failures(
     # tmp_path keeps the stand-in tests in the platform lane.
     fixture_files = {
         cmd_path: "def write(path):\n    path.write_text('ok\\n')\n",
+        "tests/test_import_layers.py": "def test_layers(tmp_path): pass\n",
         "tests/test_text_newlines.py": "def test_newline(tmp_path):\n    assert False\n",
         "tests/test_command_needs.py": "def test_needs(tmp_path): pass\n",
         "tests/test_writer.py": "def test_writer(tmp_path): pass\n",
@@ -185,9 +186,11 @@ def test_shadow_reports_source_scans_and_base_only_failures(
     assert line["selected"] == report["effective_selected"]
     assert line["nightly_recall"] is None
     for variant in report["variants"].values():
-        assert {"tests/test_text_newlines.py", "tests/test_command_needs.py"} <= set(
-            variant["selected"]
-        )
+        assert {
+            "tests/test_import_layers.py",
+            "tests/test_text_newlines.py",
+            "tests/test_command_needs.py",
+        } <= set(variant["selected"])
         assert variant["observed_omitted_failures"] == ["tests/test_qualify_30x.py"]
         assert variant["estimated_test_minutes"] == 0.1
     assert "not proof of PR origin" in (output / "summary.md").read_text()
