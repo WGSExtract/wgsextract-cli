@@ -1,0 +1,166 @@
+"""``vcf merge``, and the merge ``vcf call --merge`` makes: one sample's VCFs
+from different callers or variant types joined into one, sorted by position."""
+
+from __future__ import annotations
+
+import logging
+import tempfile
+from pathlib import Path
+
+from wgsextract_cli.api.vcf_specs.files import VcfMergeParams
+from wgsextract_cli.core.atomic_output import safe_output
+from wgsextract_cli.core.dependency_checks import verify_dependencies
+from wgsextract_cli.core.output_location import single_output_path
+from wgsextract_cli.core.paths import absolute_path
+from wgsextract_cli.core.ref_library.assets import input_stem
+from wgsextract_cli.core.results import current_result, human_output, warn
+from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
+from wgsextract_cli.core.variant_files import ensure_vcf_indexed, verify_paths_exist
+
+from .basic import require_vcf_input, vcf_input_handler
+
+_BGZF_SUFFIXES = (".vcf.gz", ".vcf.bgz")
+
+
+def _samples(vcf: str) -> list[str]:
+    result = run_command(["bcftools", "query", "-l", vcf], capture_output=True)
+    return [line for line in result.stdout.splitlines() if line]
+
+
+def merge_vcfs(vcfs: list[str], out_vcf: str) -> list[tuple[str, str]]:
+    """Join single-sample VCFs into one, sorted by position, and index it.
+    A part whose sample is named differently (Sniffles names it after the
+    file) is renamed to the first part's sample; returns each renamed part
+    with the name it had."""
+    verify_dependencies(["bcftools", "tabix"])
+    sample = None
+    renamed: list[tuple[str, str]] = []
+    with tempfile.TemporaryDirectory(dir=Path(out_vcf).parent) as work:
+        parts: list[str] = []
+        for index, vcf in enumerate(vcfs):
+            names = _samples(vcf)
+            if len(names) != 1:
+                raise WGSExtractError(
+                    f"Can't merge {vcf}: it has {len(names)} samples, not one."
+                )
+            if sample is None:
+                sample = names[0]
+            elif names[0] != sample:
+                renamed.append((vcf, names[0]))
+                part = str(Path(work, f"part{index}.vcf.gz"))
+                samples_file = Path(work, f"part{index}.samples")
+                samples_file.write_text(f"{sample}\n", encoding="utf-8", newline="\n")
+                run_command(
+                    ["bcftools", "reheader", "-s", str(samples_file)]
+                    + ["-o", part, vcf]
+                )
+                ensure_vcf_indexed(part)
+                vcf = part
+            parts.append(vcf)
+        with safe_output(out_vcf) as staged:
+            if len(parts) == 1:
+                run_command(["bcftools", "view", "-Oz", "-o", staged, parts[0]])
+            else:
+                # contract: --allow-overlaps interleaves the parts by position,
+                # keeping every record, so the merge is coordinate-sorted.
+                run_command(
+                    ["bcftools", "concat", "--allow-overlaps", "--no-version"]
+                    + ["-Oz", "-o", staged, *parts]
+                )
+    ensure_vcf_indexed(out_vcf)
+    return renamed
+
+
+def _contig_lengths(vcf: str) -> dict[str, int]:
+    """The header's ``##contig`` lengths, by name (contigs without one left out)."""
+    header = run_command(
+        ["bcftools", "view", "-h", "--no-version", vcf], capture_output=True
+    ).stdout
+    lengths: dict[str, int] = {}
+    for line in header.splitlines():
+        if not line.startswith("##contig=<"):
+            continue
+        fields = dict(
+            item.split("=", 1) for item in line[10:-1].split(",") if "=" in item
+        )
+        if "ID" in fields and fields.get("length", "").isdigit():
+            lengths[fields["ID"]] = int(fields["length"])
+    return lengths
+
+
+def _refuse_mixed_builds(vcfs: list[str]) -> None:
+    """Refuse VCFs whose headers give one contig different lengths: they were
+    called on different reference builds, so their positions don't agree."""
+    seen: dict[str, tuple[int, str]] = {}
+    for vcf in vcfs:
+        for contig, length in _contig_lengths(vcf).items():
+            first = seen.setdefault(contig, (length, vcf))
+            if first[0] != length:
+                raise UsageError(
+                    f"{Path(vcf).name} and {Path(first[1]).name} were called on "
+                    f"different reference builds: their {contig} is {length:,} "
+                    f"and {first[0]:,} bp long."
+                )
+
+
+def _index_of(vcf: str) -> str:
+    for suffix in (".tbi", ".csi"):
+        if Path(vcf + suffix).is_file():
+            return vcf + suffix
+    raise WGSExtractError(f"{vcf} has no index.")
+
+
+def run_vcf_merge(params: VcfMergeParams) -> None:
+    first = str(absolute_path(require_vcf_input(params)))
+    vcfs = [first]
+    for extra in params.extra_vcf or ():
+        path = str(absolute_path(extra))
+        if path not in vcfs:
+            vcfs.append(path)
+    if len(vcfs) < 2:
+        raise UsageError("vcf merge needs at least two VCFs: add --extra-vcf.")
+    verify_paths_exist({f"VCF {index + 1}": vcf for index, vcf in enumerate(vcfs)})
+    for vcf in vcfs:
+        if not vcf.lower().endswith(_BGZF_SUFFIXES):
+            raise UsageError(
+                f"{Path(vcf).name} isn't a BGZF .vcf.gz: vcf bgzf recompresses it."
+            )
+    output = single_output_path(
+        first, params.output, params.outdir, f"{input_stem(first)}_merged.vcf.gz"
+    )
+    if not output.lower().endswith(_BGZF_SUFFIXES):
+        raise UsageError(f"--output {output} must end in .vcf.gz: it is BGZF VCF.")
+    if output in vcfs:
+        raise WGSExtractError(f"Output {output} would overwrite an input.")
+    result = current_result()
+    for index, vcf in enumerate(vcfs):
+        result.add_input(vcf, "vcf_input" if index == 0 else "extra_vcf")
+    verify_dependencies(["bcftools", "tabix"])
+    _refuse_mixed_builds(vcfs)
+    for vcf in vcfs:
+        ensure_vcf_indexed(vcf)
+    Path(output).parent.mkdir(parents=True, exist_ok=True)
+    result.expect_output(output)
+    logging.info(f"vcf merge: joining {len(vcfs)} VCFs into {output}")
+    for vcf, name in merge_vcfs(vcfs, output):
+        warn(
+            "merge_sample_renamed",
+            f"{Path(vcf).name} names its sample {name!r}; the merged VCF names "
+            "it as the first VCF does. Merge only VCFs of the same person.",
+            vcf=vcf,
+            sample=name,
+        )
+    records = int(
+        run_command(
+            ["bcftools", "index", "-n", output], capture_output=True
+        ).stdout.strip()
+        or 0
+    )
+    result.add_output(
+        output, "merged_variants", sources=vcfs, metrics={"records": records}
+    )
+    result.add_output(_index_of(output), "merged_variants_index")
+    human_output(f"Wrote {output}: {records:,} records from {len(vcfs)} VCFs.")
+
+
+cmd_vcf_merge = vcf_input_handler(VcfMergeParams, run_vcf_merge)

@@ -174,6 +174,10 @@ ENTRIES: dict[str, CommandHelp] = {
         "gVCF's variant calls only.",
         "wgsextract vcf gvcf-to-vcf --vcf-input sample.g.vcf.gz",
     ),
+    "vcf merge": _h(
+        "<stem>_merged.vcf.gz + .tbi: every record of the VCFs, sorted by position.",
+        "wgsextract vcf merge --vcf-input snps.vcf.gz --extra-vcf sv.vcf.gz",
+    ),
     "vcf variantqc": _h(
         "<stem>.variantqc.html interactive VariantQC report from DISCVRSeq.",
         f"wgsextract vcf variantqc {_VCF_IN}",

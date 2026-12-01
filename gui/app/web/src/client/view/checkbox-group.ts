@@ -12,13 +12,14 @@ export function renderCheckboxGroup(control: ControlSpec, context: CommandContex
     const onlyOption = control.options?.length === 1 ? control.options[0] : undefined;
     const optionNamesGroup = onlyOption != null && sameLabel(displayOption(onlyOption), control.label);
     const optionSuffix = optionNamesGroup ? renderTooltip(control.tooltip) : "";
+    const notes = usedFootnotes(control, options);
     const checkbox = (option: ControlOption) => {
         // A disabled option shows unchecked and says on hover what makes it available.
         const disabled = optionDisabledReason(option, context, state.labels.actionUnavailableTitle);
         return `
               <label${disabled ? ` class="disabled" data-tooltip="${escapeAttribute(disabled)}" tabindex="0"` : ""}>
                 <input type="checkbox" data-check-group="${escapeAttribute(control.id)}" value="${escapeAttribute(option.id)}" ${selected.has(option.id) && !disabled ? "checked" : ""}${disabled ? " disabled" : ""}>
-                <span>${option.iconName || option.textIcon ? renderIconTitle(displayOption(option), option.iconName, option.textIcon) : escapeHTML(displayOption(option))}${optionSuffix}</span>
+                <span>${option.iconName || option.textIcon ? renderIconTitle(displayOption(option), option.iconName, option.textIcon) : escapeHTML(displayOption(option))}${footnoteMark(notes, option)}${optionSuffix}</span>
               </label>`;
     };
     const body = control.layout === "rows"
@@ -38,8 +39,31 @@ export function renderCheckboxGroup(control: ControlSpec, context: CommandContex
     <fieldset class="checkbox-group">
       ${optionNamesGroup ? "" : `<legend>${escapeHTML(control.label)}${renderTooltip(control.tooltip)}</legend>`}
       ${body}
+      ${renderFootnotes(notes)}
     </fieldset>
   `;
+}
+interface Footnote { id: string; text: string; number: number }
+
+/**
+ * The control's footnotes its shown options name, numbered in the order the control lists them, so a note keeps
+ * its number (Build 36 is always 1) whichever options a mode shows.
+ */
+function usedFootnotes(control: ControlSpec, options: ControlOption[]): Footnote[] {
+    const used = new Set(options.map((option) => option.footnote).filter((id): id is string => typeof id === "string"));
+    const declared = Array.isArray(control.footnotes) ? control.footnotes as { id?: unknown; text?: unknown }[] : [];
+    return declared
+        .map((note, index) => ({ id: String(note.id ?? ""), text: String(note.text ?? ""), number: index + 1 }))
+        .filter((note) => used.has(note.id));
+}
+function footnoteMark(notes: Footnote[], option: ControlOption): string {
+    const note = notes.find((candidate) => candidate.id === option.footnote);
+    return note ? `<sup class="footnote-ref" data-tooltip="${escapeAttribute(note.text)}" aria-label="${escapeAttribute(note.text)}">${note.number}</sup>` : "";
+}
+function renderFootnotes(notes: Footnote[]): string {
+    return notes.length
+        ? `<ol class="footnotes">${notes.map((note) => `<li><sup>${note.number}</sup> ${escapeHTML(note.text)}</li>`).join("")}</ol>`
+        : "";
 }
 /**
  * Rows layout: options sorted under category headings, one row per group with its name on the left and its checkboxes

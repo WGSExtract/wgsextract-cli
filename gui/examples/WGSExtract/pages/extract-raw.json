@@ -10,7 +10,6 @@
   "sections": [
     {
       "id": "raw-merge",
-      "collapsible": false,
       "title": "sections.cli.raw-merge.title",
       "subtitle": "sections.cli.raw-merge.subtitle",
       "iconName": "merge",
@@ -117,7 +116,6 @@
     },
     {
       "id": "diploid-fasta",
-      "collapsible": false,
       "title": "sections.cli.diploid-fasta.title",
       "subtitle": "sections.cli.diploid-fasta.subtitle",
       "iconName": "fasta",

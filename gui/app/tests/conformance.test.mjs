@@ -88,17 +88,13 @@ test("WGSExtract v0.9.0 controls start unset and platform-limited sections hide 
   const pages = bundle.manifest.pages;
   const sections = pages.flatMap((page) => page.sections ?? []);
   const controls = sections.flatMap((section) => section.controls ?? []);
-  for (const id of ["deepvariant_model", "sv_read_type", "methylation_context", "methylation_5hmc", "methylation_combine_strands", "y_str_panel", "yleaf_tree"]) {
+  for (const id of ["deepvariant_model", "methylation_context", "methylation_5hmc", "methylation_combine_strands", "y_str_panel", "yleaf_tree"]) {
     const control = controls.find((candidate) => candidate.id === id);
     assert.ok(control, `${id} exists`);
     assert.equal(control.value, undefined, `${id} has no default value`);
     assert.equal(control.options[0].id, "", `${id} starts on its unset choice`);
     assert.equal(control.options.some((option) => option.selected), false, `${id} selects nothing`);
   }
-  assert.deepEqual(
-    controls.find((control) => control.id === "sv_read_type").options.map((option) => option.id),
-    ["", "--ont", "--long-read"],
-  );
   assert.ok(controls.find((control) => control.id === "deepvariant_model").options.some((option) => option.id === "ONT_R104"));
 
   const context = { fieldValues: { bam_path: "/tmp/sample.bam" }, checkedOptions: {}, configValues: {}, rowValues: {}, bundleRootPath: "/bundle" };
@@ -112,11 +108,11 @@ test("WGSExtract v0.9.0 controls start unset and platform-limited sections hide 
   const pileup = displayCommand(methylation.actions[0].command, context);
   assert.ok(!/--context|5hmc|combine-strands/.test(pileup), pileup);
 
-  for (const id of ["clair3", "methylation"]) {
-    const section = sections.find((candidate) => candidate.id === id);
-    assert.deepEqual(section.visibleWhen, [{ placeholder: "hostPlatform", notEquals: "windows" }]);
-    assert.equal(isSectionVisible(section, context), currentSetupPlatform() !== "windows");
-  }
+  assert.deepEqual(methylation.visibleWhen, [{ placeholder: "hostPlatform", notEquals: "windows" }]);
+  assert.equal(isSectionVisible(methylation, context), currentSetupPlatform() !== "windows");
+  // Clair3 is a Variant Calling matrix row, greyed out where it can't run rather than hidden.
+  assert.equal(sections.some((section) => section.id === "clair3"), false);
+  assert.ok(calling.actions.some((action) => action.id === "vcf-clair3"));
   assert.equal(isSectionVisible(calling, context), true);
   assert.equal(conditionMatches({ placeholder: "hostPlatform", equals: currentSetupPlatform() }, context), true);
 });
@@ -599,9 +595,12 @@ test("WGSExtract Microarray page exposes CombinedKit v5 and all #1107 consumer f
   assert.deepEqual(idsInGroup("FamilyTreeDNA"), [
     "ftdna_v1_affy", "ftdna_v2", "ftdna_v3", "ftdna_v4",
   ]);
-  assert.deepEqual(idsInGroup("FTDNA (Y only, Build 38)"), [
+  assert.deepEqual(idsInGroup("FTDNA (Y only)"), [
     "ftdna_v2y", "ftdna_v3y", "ftdna_v4y",
   ]);
+  // Formats not in Build 37 carry their build's footnote.
+  const footnoted = Object.fromEntries(formats.options.filter((option) => option.footnote).map((option) => [option.id, option.footnote]));
+  assert.deepEqual(footnoted, { ftdna_v1_affy: "build36", ftdna_v2y: "build38", ftdna_v3y: "build38", ftdna_v4y: "build38" });
   assert.deepEqual(idsInGroup("MyHeritage"), [
     "myheritage_v1", "myheritage_v2", "myheritage_v3",
   ]);

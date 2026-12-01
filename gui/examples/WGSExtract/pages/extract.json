@@ -1340,10 +1340,62 @@
       "textIcon": "🩺",
       "controls": [
         {
+          "id": "vcf_callers",
+          "label": "controls.vcf.variant-calling.vcf_callers.label",
+          "kind": "checkboxMatrix",
+          "tooltip": "controls.vcf.variant-calling.vcf_callers.tooltip",
+          "rowHeader": "controls.vcf.variant-calling.vcf_callers.rowHeader",
+          "installTooltip": "controls.vcf.variant-calling.vcf_callers.installTooltip",
+          "missingTooltip": "controls.vcf.variant-calling.vcf_callers.missingTooltip",
+          "unavailableTooltip": "controls.vcf.variant-calling.vcf_callers.unavailableTooltip",
+          "columns": [
+            {
+              "id": "snp",
+              "title": "options.vcf.variant-calling.vcf_call_types.snp.title"
+            },
+            {
+              "id": "indel",
+              "title": "options.vcf.variant-calling.vcf_call_types.indel.title"
+            },
+            {
+              "id": "sv",
+              "title": "options.vcf.variant-calling.vcf_call_types.sv.title",
+              "advancedOnly": true
+            },
+            {
+              "id": "cnv",
+              "title": "options.vcf.variant-calling.vcf_call_types.cnv.title",
+              "advancedOnly": true
+            }
+          ],
+          "matrixRows": [
+            "vcf_call_types",
+            "vcf_types_freebayes",
+            "vcf_types_gatk",
+            "vcf_types_deepvariant",
+            "vcf_types_clair3",
+            "vcf_types_delly",
+            "vcf_types_sniffles",
+            "vcf_types_pbsv"
+          ],
+          "dataSource": {
+            "path": "scripts/run-wgsextract.sh",
+            "arguments": [
+              "--json",
+              "deps",
+              "list"
+            ],
+            "timeoutSeconds": 300,
+            "transform": {
+              "module": "transforms/tools.mjs",
+              "export": "toolStatus"
+            }
+          }
+        },
+        {
           "id": "vcf_call_types",
-          "label": "controls.vcf.variant-calling.vcf_call_types.label",
+          "label": "actions.vcf.variant-calling.vcf-call.title",
           "kind": "checkboxGroup",
-          "layout": "inline",
           "options": [
             {
               "id": "snp",
@@ -1354,20 +1406,177 @@
               "id": "indel",
               "title": "options.vcf.variant-calling.vcf_call_types.indel.title",
               "selected": true
+            }
+          ],
+          "tools": [
+            "bcftools"
+          ],
+          "action": "vcf-call"
+        },
+        {
+          "id": "vcf_types_freebayes",
+          "label": "actions.vcf.variant-calling.vcf-freebayes.title",
+          "kind": "checkboxGroup",
+          "options": [
+            {
+              "id": "snp",
+              "title": "options.vcf.variant-calling.vcf_call_types.snp.title",
+              "selected": true,
+              "fixed": true,
+              "disabledTooltip": "controls.vcf.variant-calling.vcf_callers.joint.tooltip"
             },
+            {
+              "id": "indel",
+              "title": "options.vcf.variant-calling.vcf_call_types.indel.title",
+              "selected": true,
+              "fixed": true,
+              "disabledTooltip": "controls.vcf.variant-calling.vcf_callers.joint.tooltip"
+            }
+          ],
+          "tools": [
+            "freebayes"
+          ],
+          "action": "vcf-freebayes",
+          "advancedOnly": true
+        },
+        {
+          "id": "vcf_types_gatk",
+          "label": "actions.vcf.variant-calling.vcf-gatk.title",
+          "kind": "checkboxGroup",
+          "options": [
+            {
+              "id": "snp",
+              "title": "options.vcf.variant-calling.vcf_call_types.snp.title",
+              "selected": true,
+              "fixed": true,
+              "disabledTooltip": "controls.vcf.variant-calling.vcf_callers.joint.tooltip"
+            },
+            {
+              "id": "indel",
+              "title": "options.vcf.variant-calling.vcf_call_types.indel.title",
+              "selected": true,
+              "fixed": true,
+              "disabledTooltip": "controls.vcf.variant-calling.vcf_callers.joint.tooltip"
+            }
+          ],
+          "tools": [
+            "gatk"
+          ],
+          "action": "vcf-gatk",
+          "advancedOnly": true
+        },
+        {
+          "id": "vcf_types_deepvariant",
+          "label": "actions.vcf.variant-calling.vcf-deepvariant.title",
+          "kind": "checkboxGroup",
+          "options": [
+            {
+              "id": "snp",
+              "title": "options.vcf.variant-calling.vcf_call_types.snp.title",
+              "selected": true,
+              "fixed": true,
+              "disabledTooltip": "controls.vcf.variant-calling.vcf_callers.joint.tooltip"
+            },
+            {
+              "id": "indel",
+              "title": "options.vcf.variant-calling.vcf_call_types.indel.title",
+              "selected": true,
+              "fixed": true,
+              "disabledTooltip": "controls.vcf.variant-calling.vcf_callers.joint.tooltip"
+            }
+          ],
+          "tools": [
+            "wgse-deepvariant",
+            "run_deepvariant"
+          ],
+          "action": "vcf-deepvariant",
+          "advancedOnly": true
+        },
+        {
+          "id": "vcf_types_clair3",
+          "label": "actions.vcf.v066.clair3.title",
+          "kind": "checkboxGroup",
+          "options": [
+            {
+              "id": "snp",
+              "title": "options.vcf.variant-calling.vcf_call_types.snp.title",
+              "selected": true,
+              "fixed": true,
+              "disabledTooltip": "controls.vcf.variant-calling.vcf_callers.joint.tooltip"
+            },
+            {
+              "id": "indel",
+              "title": "options.vcf.variant-calling.vcf_call_types.indel.title",
+              "selected": true,
+              "fixed": true,
+              "disabledTooltip": "controls.vcf.variant-calling.vcf_callers.joint.tooltip"
+            }
+          ],
+          "tools": [
+            "run_clair3.sh"
+          ],
+          "action": "vcf-clair3",
+          "advancedOnly": true
+        },
+        {
+          "id": "vcf_types_delly",
+          "label": "actions.vcf.variant-calling.vcf-call-delly.title",
+          "kind": "checkboxGroup",
+          "options": [
             {
               "id": "sv",
               "title": "options.vcf.variant-calling.vcf_call_types.sv.title",
-              "advancedOnly": true
+              "selected": true
             },
             {
               "id": "cnv",
-              "iconName": "cnv",
               "title": "options.vcf.variant-calling.vcf_call_types.cnv.title",
-              "advancedOnly": true
+              "selected": true
             }
           ],
-          "tooltip": "controls.vcf.variant-calling.vcf_call_types.tooltip"
+          "tools": [
+            "delly"
+          ],
+          "action": "vcf-call-delly",
+          "advancedOnly": true
+        },
+        {
+          "id": "vcf_types_sniffles",
+          "label": "actions.vcf.variant-calling.vcf-call-sniffles.title",
+          "kind": "checkboxGroup",
+          "options": [
+            {
+              "id": "sv",
+              "title": "options.vcf.variant-calling.vcf_call_types.sv.title",
+              "selected": true,
+              "fixed": true,
+              "disabledTooltip": "controls.vcf.variant-calling.vcf_callers.single.tooltip"
+            }
+          ],
+          "tools": [
+            "sniffles"
+          ],
+          "action": "vcf-call-sniffles",
+          "advancedOnly": true
+        },
+        {
+          "id": "vcf_types_pbsv",
+          "label": "actions.vcf.variant-calling.vcf-call-pbsv.title",
+          "kind": "checkboxGroup",
+          "options": [
+            {
+              "id": "sv",
+              "title": "options.vcf.variant-calling.vcf_call_types.sv.title",
+              "selected": true,
+              "fixed": true,
+              "disabledTooltip": "controls.vcf.variant-calling.vcf_callers.single.tooltip"
+            }
+          ],
+          "tools": [
+            "pbsv"
+          ],
+          "action": "vcf-call-pbsv",
+          "advancedOnly": true
         },
         {
           "id": "vcf_gvcf",
@@ -1400,7 +1609,6 @@
         {
           "id": "vcf-call",
           "title": "actions.vcf.variant-calling.vcf-call.title",
-          "advancedTitle": "actions.vcf.variant-calling.vcf-call.advancedTitle",
           "tooltip": "actions.vcf.variant-calling.vcf-call.tooltip",
           "estimatedDurationMinutes": 68,
           "command": {
@@ -1431,27 +1639,6 @@
                 "{{vcf_merge}}"
               ],
               [
-                "{{sv_read_type}}"
-              ],
-              [
-                "--tandem-repeats",
-                "{{sv_tandem_repeats}}"
-              ],
-              [
-                "--sv-caller",
-                "{{sv_caller}}"
-              ],
-              [
-                "{{sv_pacbio}}"
-              ],
-              [
-                "{{sv_ccs}}"
-              ],
-              [
-                "--cnv-ploidy",
-                "{{cnv_ploidy}}"
-              ],
-              [
                 "--qc-min-depth",
                 "{{qc_min_depth}}"
               ],
@@ -1459,7 +1646,14 @@
                 "{{vcf_gvcf}}"
               ]
             ]
-          }
+          },
+          "disabledWhen": [
+            {
+              "placeholder": "vcf_call_types",
+              "exists": false
+            }
+          ],
+          "disabledTooltip": "controls.vcf.variant-calling.vcf_callers.none.disabledTooltip"
         },
         {
           "id": "vcf-freebayes",
@@ -1531,7 +1725,7 @@
                 "{{qc_min_depth}}"
               ],
               [
-                "{{gatk_no_gpu_check}}"
+                "{{vcf_no_gpu_check}}"
               ],
               [
                 "{{vcf_gvcf}}"
@@ -1581,7 +1775,7 @@
                 "{{deepvariant_gpu}}"
               ],
               [
-                "{{deepvariant_no_gpu_check}}"
+                "{{vcf_no_gpu_check}}"
               ],
               [
                 "--batch-size",
@@ -1601,6 +1795,183 @@
             ]
           },
           "advancedOnly": true
+        },
+        {
+          "id": "vcf-clair3",
+          "title": "actions.vcf.v066.clair3.title",
+          "tooltip": "actions.vcf.v066.clair3.tooltip",
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "vcf",
+              "clair3",
+              "--input",
+              "{{bam_path}}",
+              "--reference-evidence=none"
+            ],
+            "optionalArguments": [
+              [
+                "--model",
+                "{{clair3_model}}"
+              ],
+              [
+                "--ref",
+                "{{ref_path}}"
+              ],
+              [
+                "--outdir",
+                "{{out_dir}}"
+              ],
+              [
+                "--region",
+                "{{vcf_region}}"
+              ],
+              [
+                "--qc-min-depth",
+                "{{qc_min_depth}}"
+              ],
+              [
+                "{{vcf_gvcf}}"
+              ]
+            ]
+          },
+          "advancedOnly": true
+        },
+        {
+          "id": "vcf-call-delly",
+          "title": "actions.vcf.variant-calling.vcf-call-delly.title",
+          "tooltip": "actions.vcf.variant-calling.vcf-call-delly.tooltip",
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "vcf",
+              "call",
+              "--input",
+              "{{bam_path}}",
+              "--types",
+              "{{vcf_types_delly}}",
+              "--sv-caller",
+              "delly"
+            ],
+            "optionalArguments": [
+              [
+                "--ref",
+                "{{ref_path}}"
+              ],
+              [
+                "--outdir",
+                "{{out_dir}}"
+              ],
+              [
+                "--region",
+                "{{vcf_region}}"
+              ],
+              [
+                "{{vcf_merge}}"
+              ],
+              [
+                "--cnv-ploidy",
+                "{{cnv_ploidy}}"
+              ],
+              [
+                "--qc-min-depth",
+                "{{qc_min_depth}}"
+              ]
+            ]
+          },
+          "advancedOnly": true,
+          "disabledWhen": [
+            {
+              "placeholder": "vcf_types_delly",
+              "exists": false
+            }
+          ],
+          "disabledTooltip": "controls.vcf.variant-calling.vcf_callers.none.disabledTooltip"
+        },
+        {
+          "id": "vcf-call-sniffles",
+          "title": "actions.vcf.variant-calling.vcf-call-sniffles.title",
+          "tooltip": "actions.vcf.variant-calling.vcf-call-sniffles.tooltip",
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "vcf",
+              "call",
+              "--input",
+              "{{bam_path}}",
+              "--types",
+              "sv",
+              "--sv-caller",
+              "sniffles"
+            ],
+            "optionalArguments": [
+              [
+                "--ref",
+                "{{ref_path}}"
+              ],
+              [
+                "--outdir",
+                "{{out_dir}}"
+              ],
+              [
+                "--region",
+                "{{vcf_region}}"
+              ],
+              [
+                "--tandem-repeats",
+                "{{sv_tandem_repeats}}"
+              ],
+              [
+                "--qc-min-depth",
+                "{{qc_min_depth}}"
+              ]
+            ]
+          },
+          "advancedOnly": true
+        },
+        {
+          "id": "vcf-call-pbsv",
+          "title": "actions.vcf.variant-calling.vcf-call-pbsv.title",
+          "tooltip": "actions.vcf.variant-calling.vcf-call-pbsv.tooltip",
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "vcf",
+              "call",
+              "--input",
+              "{{bam_path}}",
+              "--types",
+              "sv",
+              "--sv-caller",
+              "pbsv"
+            ],
+            "optionalArguments": [
+              [
+                "--ref",
+                "{{ref_path}}"
+              ],
+              [
+                "--outdir",
+                "{{out_dir}}"
+              ],
+              [
+                "--region",
+                "{{vcf_region}}"
+              ],
+              [
+                "--tandem-repeats",
+                "{{sv_tandem_repeats}}"
+              ],
+              [
+                "{{sv_ccs}}"
+              ],
+              [
+                "--qc-min-depth",
+                "{{qc_min_depth}}"
+              ]
+            ]
+          },
+          "advancedOnly": true
         }
       ]
     },
@@ -1613,24 +1984,18 @@
       "advancedOnly": true,
       "controls": [
         {
-          "id": "gatk_scatter",
-          "label": "controls.vcf.post-v063.scatter.label",
-          "kind": "checkboxGroup",
-          "options": [
-            {
-              "id": "--scatter",
-              "title": "controls.vcf.post-v063.scatter.label"
-            }
-          ],
-          "tooltip": "controls.vcf.post-v063.scatter.tooltip",
-          "advancedOnly": true
-        },
-        {
           "id": "vcf_region",
           "label": "controls.vcf.variant-calling.vcf_region.label",
           "kind": "text",
           "placeholder": "controls.vcf.variant-calling.vcf_region.placeholder",
           "tooltip": "controls.vcf.variant-calling.vcf_region.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "qc_min_depth",
+          "label": "controls.cli.qc_min_depth.label",
+          "kind": "text",
+          "tooltip": "controls.cli.qc_min_depth.tooltip",
           "advancedOnly": true
         },
         {
@@ -1671,24 +2036,11 @@
           "advancedOnly": true
         },
         {
-          "id": "sv_read_type",
-          "label": "controls.vcf.v066.sv-read-type.label",
-          "kind": "dropdown",
-          "tooltip": "controls.vcf.v066.sv-read-type.tooltip",
-          "options": [
-            {
-              "id": "",
-              "title": "options.vcf.v066.auto.title"
-            },
-            {
-              "id": "--ont",
-              "title": "options.vcf.v066.sv-read-type.ont.title"
-            },
-            {
-              "id": "--long-read",
-              "title": "options.vcf.v066.sv-read-type.long-read.title"
-            }
-          ],
+          "id": "clair3_model",
+          "label": "controls.vcf.v066.clair3-model.label",
+          "kind": "text",
+          "placeholder": "controls.vcf.v066.clair3-model.placeholder",
+          "tooltip": "controls.vcf.v066.clair3-model.tooltip",
           "advancedOnly": true
         },
         {
@@ -1699,133 +2051,10 @@
           "advancedOnly": true
         },
         {
-          "id": "qc_min_depth",
-          "label": "controls.cli.qc_min_depth.label",
-          "kind": "text",
-          "tooltip": "controls.cli.qc_min_depth.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "sv_caller",
-          "label": "controls.cli.sv_caller.label",
-          "kind": "dropdown",
-          "options": [
-            {
-              "id": "",
-              "title": "options.cli.default.title"
-            },
-            {
-              "id": "delly",
-              "title": "options.cli.value.delly.title"
-            },
-            {
-              "id": "pbsv",
-              "title": "options.cli.value.pbsv.title"
-            },
-            {
-              "id": "sniffles",
-              "title": "options.cli.value.sniffles.title"
-            }
-          ],
-          "tooltip": "controls.cli.sv_caller.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "sv_pacbio",
-          "label": "controls.cli.sv_pacbio.label",
-          "kind": "checkboxGroup",
-          "options": [
-            {
-              "id": "--pacbio",
-              "title": "controls.cli.sv_pacbio.label"
-            }
-          ],
-          "tooltip": "controls.cli.sv_pacbio.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "sv_ccs",
-          "label": "controls.cli.sv_ccs.label",
-          "kind": "checkboxGroup",
-          "options": [
-            {
-              "id": "--ccs",
-              "title": "controls.cli.sv_ccs.label"
-            }
-          ],
-          "tooltip": "controls.cli.sv_ccs.tooltip",
-          "advancedOnly": true
-        },
-        {
           "id": "cnv_ploidy",
           "label": "controls.cli.cnv_ploidy.label",
           "kind": "text",
           "tooltip": "controls.cli.cnv_ploidy.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "gatk_gpu",
-          "label": "controls.cli.gatk_gpu.label",
-          "kind": "checkboxGroup",
-          "options": [
-            {
-              "id": "--gpu",
-              "title": "controls.cli.gatk_gpu.label"
-            }
-          ],
-          "tooltip": "controls.cli.gatk_gpu.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "deepvariant_no_resume",
-          "label": "controls.cli.deepvariant_no_resume.label",
-          "kind": "checkboxGroup",
-          "options": [
-            {
-              "id": "--no-resume",
-              "title": "controls.cli.deepvariant_no_resume.label"
-            }
-          ],
-          "tooltip": "controls.cli.deepvariant_no_resume.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "gatk_no_gpu_check",
-          "label": "controls.cli.gatk_no_gpu_check.label",
-          "kind": "checkboxGroup",
-          "options": [
-            {
-              "id": "--no-gpu-memory-check",
-              "title": "controls.cli.gatk_no_gpu_check.label"
-            }
-          ],
-          "tooltip": "controls.cli.gatk_no_gpu_check.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "deepvariant_gpu",
-          "label": "controls.cli.deepvariant_gpu.label",
-          "kind": "checkboxGroup",
-          "options": [
-            {
-              "id": "--gpu",
-              "title": "controls.cli.deepvariant_gpu.label"
-            }
-          ],
-          "tooltip": "controls.cli.deepvariant_gpu.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "deepvariant_no_gpu_check",
-          "label": "controls.cli.deepvariant_no_gpu_check.label",
-          "kind": "checkboxGroup",
-          "options": [
-            {
-              "id": "--no-gpu-memory-check",
-              "title": "controls.cli.deepvariant_no_gpu_check.label"
-            }
-          ],
-          "tooltip": "controls.cli.deepvariant_no_gpu_check.tooltip",
           "advancedOnly": true
         },
         {
@@ -1871,69 +2100,89 @@
           ],
           "tooltip": "controls.cli.deepvariant_force_step.tooltip",
           "advancedOnly": true
+        },
+        {
+          "id": "gatk_scatter",
+          "label": "controls.vcf.post-v063.scatter.label",
+          "kind": "checkboxGroup",
+          "options": [
+            {
+              "id": "--scatter",
+              "title": "controls.vcf.post-v063.scatter.label"
+            }
+          ],
+          "tooltip": "controls.vcf.post-v063.scatter.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "sv_ccs",
+          "label": "controls.cli.sv_ccs.label",
+          "kind": "checkboxGroup",
+          "options": [
+            {
+              "id": "--ccs",
+              "title": "controls.cli.sv_ccs.label"
+            }
+          ],
+          "tooltip": "controls.cli.sv_ccs.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "gatk_gpu",
+          "label": "controls.cli.gatk_gpu.label",
+          "kind": "checkboxGroup",
+          "options": [
+            {
+              "id": "--gpu",
+              "title": "controls.cli.gatk_gpu.label"
+            }
+          ],
+          "tooltip": "controls.cli.gatk_gpu.tooltip",
+          "advancedOnly": true,
+          "layout": "inline"
+        },
+        {
+          "id": "deepvariant_gpu",
+          "label": "controls.cli.deepvariant_gpu.label",
+          "kind": "checkboxGroup",
+          "options": [
+            {
+              "id": "--gpu",
+              "title": "controls.cli.deepvariant_gpu.label"
+            }
+          ],
+          "tooltip": "controls.cli.deepvariant_gpu.tooltip",
+          "advancedOnly": true,
+          "layout": "inline"
+        },
+        {
+          "id": "vcf_no_gpu_check",
+          "label": "controls.cli.vcf_no_gpu_check.label",
+          "kind": "checkboxGroup",
+          "options": [
+            {
+              "id": "--no-gpu-memory-check",
+              "title": "controls.cli.vcf_no_gpu_check.label"
+            }
+          ],
+          "tooltip": "controls.cli.vcf_no_gpu_check.tooltip",
+          "advancedOnly": true,
+          "layout": "inline"
+        },
+        {
+          "id": "deepvariant_no_resume",
+          "label": "controls.cli.deepvariant_no_resume.label",
+          "kind": "checkboxGroup",
+          "options": [
+            {
+              "id": "--no-resume",
+              "title": "controls.cli.deepvariant_no_resume.label"
+            }
+          ],
+          "tooltip": "controls.cli.deepvariant_no_resume.tooltip",
+          "advancedOnly": true
         }
       ]
-    },
-    {
-      "id": "clair3",
-      "title": "sections.vcf.v066.clair3.title",
-      "subtitle": "sections.vcf.v066.clair3.subtitle",
-      "iconName": "variant-calling",
-      "textIcon": "🧬",
-      "visibleWhen": [
-        {
-          "placeholder": "hostPlatform",
-          "notEquals": "windows"
-        }
-      ],
-      "controls": [
-        {
-          "id": "clair3_model",
-          "label": "controls.vcf.v066.clair3-model.label",
-          "kind": "text",
-          "placeholder": "controls.vcf.v066.clair3-model.placeholder",
-          "tooltip": "controls.vcf.v066.clair3-model.tooltip"
-        }
-      ],
-      "actions": [
-        {
-          "id": "vcf-clair3",
-          "title": "actions.vcf.v066.clair3.title",
-          "tooltip": "actions.vcf.v066.clair3.tooltip",
-          "command": {
-            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-            "arguments": [
-              "vcf",
-              "clair3",
-              "--input",
-              "{{bam_path}}"
-            ],
-            "optionalArguments": [
-              [
-                "--model",
-                "{{clair3_model}}"
-              ],
-              [
-                "--ref",
-                "{{ref_path}}"
-              ],
-              [
-                "--outdir",
-                "{{out_dir}}"
-              ],
-              [
-                "--region",
-                "{{vcf_region}}"
-              ],
-              [
-                "--qc-min-depth",
-                "{{qc_min_depth}}"
-              ]
-            ]
-          }
-        }
-      ],
-      "advancedOnly": true
     },
     {
       "id": "methylation",
@@ -2104,18 +2353,6 @@
       },
       "controls": [
         {
-          "id": "microarray_download",
-          "label": "controls.settings.privacy.downloads.label",
-          "kind": "checkboxGroup",
-          "tooltip": "controls.settings.privacy.downloads.tooltip",
-          "options": [
-            {
-              "id": "--download",
-              "title": "controls.settings.privacy.downloads.label"
-            }
-          ]
-        },
-        {
           "id": "microarray_formats",
           "label": "controls.microarray.microarray-formats.microarray_formats.label",
           "kind": "checkboxGroup",
@@ -2200,9 +2437,10 @@
             },
             {
               "id": "ftdna_v1_affy",
-              "title": "options.microarray.formats.v1-affy.title",
+              "title": "options.microarray.formats.v1.title",
               "group": "FamilyTreeDNA",
-              "category": "options.microarray.formats.category.consumer"
+              "category": "options.microarray.formats.category.consumer",
+              "footnote": "build36"
             },
             {
               "id": "ftdna_v2",
@@ -2226,19 +2464,22 @@
               "id": "ftdna_v2y",
               "title": "options.microarray.formats.v2y.title",
               "group": "options.microarray.formats.group.ftdna-y",
-              "category": "options.microarray.formats.category.consumer"
+              "category": "options.microarray.formats.category.consumer",
+              "footnote": "build38"
             },
             {
               "id": "ftdna_v3y",
               "title": "options.microarray.formats.v3y.title",
               "group": "options.microarray.formats.group.ftdna-y",
-              "category": "options.microarray.formats.category.consumer"
+              "category": "options.microarray.formats.category.consumer",
+              "footnote": "build38"
             },
             {
               "id": "ftdna_v4y",
               "title": "options.microarray.formats.v4y.title",
               "group": "options.microarray.formats.group.ftdna-y",
-              "category": "options.microarray.formats.category.consumer"
+              "category": "options.microarray.formats.category.consumer",
+              "footnote": "build38"
             },
             {
               "id": "ldna_v1",
@@ -2309,8 +2550,9 @@
             {
               "id": "nucleus",
               "title": "options.microarray.formats.v1.title",
-              "group": "Nucleus",
-              "category": "options.microarray.formats.category.consumer"
+              "group": "Nucleus Genomics",
+              "category": "options.microarray.formats.category.consumer",
+              "groupTooltip": "options.microarray.formats.group.nucleus.tooltip"
             },
             {
               "id": "aadr_ho",
@@ -2340,7 +2582,29 @@
               "disabledTooltip": "options.microarray.formats.2m.disabledTooltip"
             }
           ],
-          "layout": "rows"
+          "layout": "rows",
+          "footnotes": [
+            {
+              "id": "build36",
+              "text": "options.microarray.formats.footnote.build36"
+            },
+            {
+              "id": "build38",
+              "text": "options.microarray.formats.footnote.build38"
+            }
+          ]
+        },
+        {
+          "id": "microarray_download",
+          "label": "controls.settings.privacy.downloads.label",
+          "kind": "checkboxGroup",
+          "tooltip": "controls.settings.privacy.downloads.tooltip",
+          "options": [
+            {
+              "id": "--download",
+              "title": "controls.settings.privacy.downloads.label"
+            }
+          ]
         }
       ],
       "actions": [
@@ -2439,6 +2703,33 @@
                 "{{qc_min_depth}}"
               ]
             ]
+          }
+        },
+        {
+          "id": "microarray-select-all",
+          "title": "actions.microarray.formats.select.all.title",
+          "tooltip": "actions.microarray.formats.select.all.tooltip",
+          "checkSelection": {
+            "control": "microarray_formats",
+            "kind": "all"
+          }
+        },
+        {
+          "id": "microarray-select-none",
+          "title": "actions.microarray.formats.select.none.title",
+          "tooltip": "actions.microarray.formats.select.none.tooltip",
+          "checkSelection": {
+            "control": "microarray_formats",
+            "kind": "none"
+          }
+        },
+        {
+          "id": "microarray-select-recommended",
+          "title": "actions.microarray.formats.select.recommended.title",
+          "tooltip": "actions.microarray.formats.select.recommended.tooltip",
+          "checkSelection": {
+            "control": "microarray_formats",
+            "kind": "recommended"
           }
         }
       ]

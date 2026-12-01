@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import dataclasses
 import logging
-import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -18,13 +17,12 @@ from wgsextract_cli.api.vcf_specs.calling import (
     VcfSvParams,
     call_types,
 )
-from wgsextract_cli.core.atomic_output import safe_output
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.results import current_result
-from wgsextract_cli.core.utils import WGSExtractError, run_command
-from wgsextract_cli.core.variant_files import ensure_vcf_indexed
+from wgsextract_cli.core.utils import WGSExtractError
 
 from .basic import record_variants, run_small_variants
+from .merge import merge_vcfs
 from .structural import _sv_caller as sv_caller
 from .structural import mixed_call_region, run_cnv, run_sv, validate_pbsv_region
 
@@ -110,51 +108,6 @@ def _output_for(role: str) -> str:
         if record.role == role:
             return record.path
     raise WGSExtractError(f"The {role.replace('_', ' ')} step wrote no VCF.")
-
-
-def _samples(vcf: str) -> list[str]:
-    result = run_command(["bcftools", "query", "-l", vcf], capture_output=True)
-    return [line for line in result.stdout.splitlines() if line]
-
-
-def merge_vcfs(vcfs: list[str], out_vcf: str) -> None:
-    """Join single-sample VCFs from different callers into one, sorted by
-    position. A part whose sample is named differently (Sniffles names it
-    after the file) is renamed to the first part's sample."""
-    verify_dependencies(["bcftools", "tabix"])
-    sample = None
-    with tempfile.TemporaryDirectory(dir=Path(out_vcf).parent) as work:
-        parts: list[str] = []
-        for index, vcf in enumerate(vcfs):
-            names = _samples(vcf)
-            if len(names) != 1:
-                raise WGSExtractError(
-                    f"Can't merge {vcf}: it has {len(names)} samples, not one."
-                )
-            if sample is None:
-                sample = names[0]
-            elif names[0] != sample:
-                renamed = str(Path(work, f"part{index}.vcf.gz"))
-                samples_file = Path(work, f"part{index}.samples")
-                samples_file.write_text(f"{sample}\n", encoding="utf-8", newline="\n")
-                run_command(
-                    ["bcftools", "reheader", "-s", str(samples_file)]
-                    + ["-o", renamed, vcf]
-                )
-                ensure_vcf_indexed(renamed)
-                vcf = renamed
-            parts.append(vcf)
-        with safe_output(out_vcf) as staged:
-            if len(parts) == 1:
-                run_command(["bcftools", "view", "-Oz", "-o", staged, parts[0]])
-            else:
-                # contract: --allow-overlaps interleaves the parts by position,
-                # keeping every record, so the merge is coordinate-sorted.
-                run_command(
-                    ["bcftools", "concat", "--allow-overlaps", "--no-version"]
-                    + ["-Oz", "-o", staged, *parts]
-                )
-    ensure_vcf_indexed(out_vcf)
 
 
 def run_call(params: VcfCallParams) -> None:
