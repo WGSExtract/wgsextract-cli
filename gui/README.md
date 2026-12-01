@@ -57,6 +57,12 @@ make run        # serve the Web UI at http://127.0.0.1:8787 with examples/WGSExt
 make tauri      # run the desktop app in dev mode
 ```
 
+From the repository root, `just gui-web` opens the app in your default browser
+with TypeScript, stylesheet and bundle watching plus live reload. It runs the
+same local Node backend without compiling Rust or downloading the Tauri Node
+runtime. Native desktop integration still needs `just gui-tauri`.
+Like `make dev`, it accepts `BUNDLE=<path>` and `PORT=<port>` before the command.
+
 On Windows, use `powershell -ExecutionPolicy Bypass -File .\make.ps1 <target>`
 with the same target names; no machine execution-policy change is needed.
 

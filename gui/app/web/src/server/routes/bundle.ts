@@ -67,7 +67,7 @@ export async function serveBundleInfo(url: URL, request: IncomingMessage, respon
             setupRevision,
         };
         if (setupRevision !== (context.setupRevision ?? 0)) throw new HttpError(409, "setupBundleChanged");
-        json(response, context.enableDevReload ? { ...body, devReload: true } : body);
+        json(response, context.enableDevReload ? { ...body, devReload: true, ...(context.devReloadId ? { devReloadId: context.devReloadId } : {}) } : body);
         return true;
     }
     return false;

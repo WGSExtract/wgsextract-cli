@@ -241,6 +241,7 @@ The WGS Extract desktop app is in `gui/`. It has its own toolchain (uv, Node and
 ```bash
 just gui-setup        # install uv, Node and Rust if missing, and the app's locked dependencies
 just gui-run          # build and serve the Web UI in a browser
+just gui-web          # open the Web UI with live reload; no Rust build
 just gui-tauri        # run the desktop app in dev mode
 just gui-ci           # the app's lint and tests, as GUI CI runs them
 just gui-package      # build this platform's installers into gui/out/release/tauri

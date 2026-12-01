@@ -129,6 +129,7 @@ export interface BundleStateSnapshot {
 export interface ManifestResponse {
     manifest: BundleManifest;
     devReload?: boolean;
+    devReloadId?: string;
     stateWarning?: string;
     configWarnings?: string[];
     iconMap?: IconMap;
