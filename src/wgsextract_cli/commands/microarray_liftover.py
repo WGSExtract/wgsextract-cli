@@ -39,16 +39,17 @@ from wgsextract_cli.core.variant_files import verify_paths_exist
 
 def _library(params: MicroarrayLiftoverParams) -> tuple[str, list[str]]:
     """The reference library chains are downloaded into (--ref when it names a
-    folder, else the configured library), and the folders searched for them."""
+    folder, else the configured library), and the folders searched for them:
+    --ref (or its FASTA's folder) first, then the configured library."""
+    configured = resolve_reference_library()
+    reflib = configured
     search: list[str] = []
-    reflib = resolve_reference_library()
     if params.ref is not None:
-        ref = Path(params.ref).expanduser()
+        ref = Path(params.ref).expanduser().absolute()
         if ref.is_dir():
-            reflib = str(ref.absolute())
-        else:
-            search.append(str(ref.parent))
-    return reflib, chain_directories(reflib, search)
+            reflib = str(ref)
+        search.append(str(ref if ref.is_dir() else ref.parent))
+    return reflib, list(dict.fromkeys(chain_directories(configured, search)))
 
 
 def _source_build(

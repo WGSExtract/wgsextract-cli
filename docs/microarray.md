@@ -271,11 +271,11 @@ folder beside the input. The input is never overwritten.
   (the chip revision, then the file header, else GRCh37). Pass
   `--source-build` when that is wrong.
 - **Chains:** each step uses one pinned liftOver chain: UCSC's `hg18ToHg19`,
-  `hg19ToHg38` and `hg38ToHg19`, and the T2T consortium's CHM13 v2.0 chains
-  (`hg19-chm13v2`, `chm13v2-hg19`, `grch38-chm13v2`, `chm13v2-grch38`) that
+  `hg19ToHg18`, `hg19ToHg38` and `hg38ToHg19`, and the T2T consortium's CHM13
+  v2.0 chains (`hg19-chm13v2`, `chm13v2-hg19`, `grch38-chm13v2`, `chm13v2-grch38`) that
   `ref bootstrap` installs. A pair without a direct chain goes through GRCh37
-  or GRCh38. Chains are never inverted, so a direction without its own chain
-  is not offered: Build 36 can be a source but not a target. A missing chain
+  or GRCh38 (Build 36 to or from GRCh38 or T2T goes through GRCh37). Chains are
+  never inverted: each direction has its own chain. A missing chain
   is named in the error and downloaded only with `--download`; the genotypes
   never leave the computer. `--targets` lists the builds the installed chains
   reach from the input (`--targets --values` prints them for the desktop app).

@@ -1,9 +1,9 @@
 """Which reference builds a consumer microarray RAW file can be lifted to.
 
 Builds are NCBI36 (hg18), GRCh37 (hg19), GRCh38 (hg38) and T2T CHM13 v2.0.
-Each step is one pinned liftOver chain: UCSC's hg18ToHg19, hg19ToHg38 and
-hg38ToHg19, and the T2T consortium's CHM13 v2.0 chains that ``ref bootstrap``
-installs. A pair without a direct chain goes through GRCh37 (or GRCh38) when
+Each step is one pinned liftOver chain: UCSC's hg18ToHg19, hg19ToHg18,
+hg19ToHg38 and hg38ToHg19, and the T2T consortium's CHM13 v2.0 chains that
+``ref bootstrap`` installs. A pair without a direct chain goes through GRCh37 (or GRCh38) when
 both steps exist. A chain is never inverted: the reverse direction needs its
 own chain, so a target with none is not offered.
 """
@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from wgsextract_cli.core.microarray.raw_parse import build_key
 from wgsextract_cli.core.microarray.targets import (
     HG18_TO_HG19_CHAIN,
+    HG19_TO_HG18_CHAIN,
     HG19_TO_HG38_CHAIN,
     HG38_TO_HG19_CHAIN,
     ChainSource,
@@ -63,6 +64,7 @@ CHM13_TO_GRCH38_CHAIN = _t2t_chain(
 
 CHAINS: dict[tuple[str, str], ChainSource] = {
     ("hg18", "hg19"): HG18_TO_HG19_CHAIN,
+    ("hg19", "hg18"): HG19_TO_HG18_CHAIN,
     ("hg19", "hg38"): HG19_TO_HG38_CHAIN,
     ("hg38", "hg19"): HG38_TO_HG19_CHAIN,
     ("hg19", "t2t"): HG19_TO_CHM13_CHAIN,
@@ -221,6 +223,6 @@ def unavailable_message(source: str, target: str) -> str:
     return (
         f"No liftOver chain leads from {BUILD_NAMES[source]} to "
         f"{BUILD_NAMES[target]}, so this file can't be lifted there. Reachable "
-        "pairs: NCBI36 to GRCh37, GRCh37 and GRCh38 either way, and either of "
-        "them to or from T2T CHM13 v2.0."
+        "pairs: GRCh37 to and from NCBI36, GRCh38 and T2T CHM13 v2.0, GRCh38 to "
+        "and from T2T, and the others through GRCh37."
     )

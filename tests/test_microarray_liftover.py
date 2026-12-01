@@ -179,7 +179,7 @@ def test_liftover_two_chain_route_and_source_override(tmp_path):
     ("target", "source_build", "message"),
     [
         ("37", None, "already on Build 37"),
-        ("36", None, "No liftOver chain leads from Build 37 (GRCh37) to Build 36"),
+        ("36", None, "hg19ToHg18.over.chain.gz"),
         ("t2t", None, "hg19-chm13v2.chain"),
         ("38", "hg002", "not a supported build"),
     ],
@@ -248,6 +248,6 @@ def test_liftover_targets_values_for_the_gui(tmp_path):
     assert values["liftover.sourceBuild"] == "GRCh37"
     assert values["liftover.GRCh38Available"] == "true"
     assert values["liftover.GRCh37State"] == "same"
-    assert values["liftover.NCBI36State"] == "unavailable"
+    assert values["liftover.NCBI36State"] == "download"
     assert values["liftover.CHM13v2State"] == "download"
     assert values["liftover.CHM13v2Available"] == "false"
