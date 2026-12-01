@@ -175,7 +175,7 @@ test("WGS Extract starts Basic with the common pages and keeps the expert ones f
   }
   assert.deepEqual(
     visibleSections(manifest.pages.find((page) => page.id === "extract-raw"), "basic").map((s) => s.id),
-    ["raw-liftover", "raw-merge"],
+    ["raw-merge"],
   );
   assert.equal(visiblePages(manifest, "advanced").length, manifest.pages.length);
 });

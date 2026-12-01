@@ -15,6 +15,7 @@
       "subtitle": "sections.cli.raw-liftover.subtitle",
       "iconName": "convert",
       "textIcon": "🔄",
+      "advancedOnly": true,
       "dataSource": {
         "path": "scripts/run-wgsextract.sh",
         "arguments": [
