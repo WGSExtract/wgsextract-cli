@@ -1356,7 +1356,7 @@
 "controls.cli.raw_liftover_download.tooltip" = "Permite que a conversão baixe uma cadeia liftOver pública ausente (UCSC ou consórcio T2T). Só o arquivo da cadeia é baixado; seus genótipos nunca saem deste computador."  # i18n-source-hash:ec10624d
 "actions.cli.microarray-liftover.title" = "Converter arquivo RAW"  # i18n-source-hash:072d60b8
 "actions.cli.microarray-liftover.tooltip" = "Grava o arquivo RAW no build escolhido ao lado da entrada, no layout do fornecedor, e mostra quantos marcadores foram mantidos, complementados em regiões invertidas ou omitidos."  # i18n-source-hash:785c7d1e
-"actions.cli.microarray-liftover.disabledTooltip" = "Escolha um arquivo RAW primeiro."  # i18n-source-hash:af6750a0
+"actions.cli.microarray-liftover.disabledTooltip" = "Escolha um arquivo RAW e um build de destino que esta biblioteca alcance."  # i18n-source-hash:f4410fd7
 "sections.cli.raw-merge.title" = "Mesclar arquivos RAW de Microarray"  # i18n-source-hash:02abed88
 "sections.cli.raw-merge.subtitle" = "Combine de 2 a 10 arquivos RAW de microarray na mesma montagem de referência em um único superkit no formato de fornecedor selecionado (padrão: 23andMe)."  # i18n-source-hash:b1263cbd
 "controls.cli.raw_merge_files.label" = "Arquivos RAW (2–10)"  # i18n-source-hash:7f94c023

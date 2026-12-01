@@ -280,8 +280,8 @@ folder beside the input. The input is never overwritten.
   never leave the computer. `--targets` lists the builds the installed chains
   reach from the input (`--targets --values` prints them for the desktop app).
 - **Dropped markers:** a marker is kept only when every chain places it
-  exactly once on the same primary chromosome and no other marker lands on the
-  same position. The others are left out and counted by reason (`unmapped`,
+  exactly once on the same primary chromosome and no other marker lands on, or
+  might be at (a marker placed more than once), the same position. The others are left out and counted by reason (`unmapped`,
   `other_contig`, `ambiguous`, `collision`, `mitochondrial`) in the result
   manifest's `details` and metrics, with a `raw_liftover_dropped` warning.
   Mitochondrial markers keep their position between GRCh37 and GRCh38 (both
@@ -292,6 +292,7 @@ folder beside the input. The input is never overwritten.
 - **Layout:** each line keeps the vendor's delimiter, quoting, chromosome names,
   column header and line endings; markers are re-sorted by their new position
   within each chromosome. Header comments naming the source build are rewritten
-  to name the target, and a `# Reference build: ...` line is added after them,
+  to name the target (any other build named there too, so an overridden source
+  build never survives), and a `# Reference build: ...` line is added after them,
   so the output reads back on its new build. A file without header comments
   (FTDNA's CSV) gains none; pass `--source-build` when reading it later.

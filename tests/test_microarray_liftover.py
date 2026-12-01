@@ -40,6 +40,8 @@ _HG19_TO_HG38 = _chain(
     ("chr1", 8000, "chr1", "+", 20000, 100),  # ... as does 8051: a collision
     ("chr1", 9000, "chr1", "+", 30000, 100),  # 9051 -> two places
     ("chr1", 9000, "chr1", "+", 40000, 100),
+    # 10051 -> 30051, where 9051 might also be: blocked (review of #1866).
+    ("chr1", 10000, "chr1", "+", 30000, 100),
 )
 
 
@@ -77,6 +79,7 @@ _23ANDME = (
     "rs7\t1\t9051\tTT\n"
     "rs8\t1\t500001\tCT\n"
     "rs9\t2\t5501\tAC\n"
+    "rs11\t1\t10051\tGT\n"
     "i10\tMT\t73\tG\n"
 )
 
@@ -106,17 +109,17 @@ def test_liftover_keeps_23andme_layout_and_drops_unplaceable_markers(tmp_path):
     assert "build 37" not in text
     assert "# Reference build: Build 38 (GRCh38)" in text
     assert "# rsid\tchromosome\tposition\tgenotype" in text
-    assert result.metrics["dropped_markers"] == 5
+    assert result.metrics["dropped_markers"] == 6
     assert result.details["dropped_by_reason"] == {
         "unmapped": 1,
         "other_contig": 1,
         "ambiguous": 1,
-        "collision": 2,
+        "collision": 3,
         "mitochondrial": 0,
     }
     assert result.metrics["complemented_markers"] == 3
     warning = next(w for w in result.warnings if w.code == "raw_liftover_dropped")
-    assert warning.details == {"dropped": 5, "total": 10}
+    assert warning.details == {"dropped": 6, "total": 11}
     assert raw.read_bytes() == _23ANDME.encode()  # the input is never touched
 
     # The output reads back as GRCh38 from its header.
@@ -148,19 +151,28 @@ def test_liftover_keeps_quoted_csv_layout_and_crlf(tmp_path):
 def test_liftover_two_chain_route_and_source_override(tmp_path):
     lib = tmp_path / "lib"
     # NCBI36 -> GRCh37 inverts the region; GRCh37 -> GRCh38 inverts it back.
+    # A marker the first chain moves to chr2 is dropped even though the second
+    # chain would bring it back to chr1 (review of #1866).
     _write_chain(
         lib,
         "hg18ToHg19.over.chain.gz",
-        _chain(("chr1", 0, "chr1", "-", 996000, 1000)),
+        _chain(
+            ("chr1", 0, "chr1", "-", 996000, 1000),
+            ("chr1", 2000, "chr2", "+", 5000, 100),
+        ),
     )
     _write_chain(
         lib,
         "hg19ToHg38.over.chain.gz",
-        _chain(("chr1", 3000, "chr1", "-", 100000, 1000)),
+        _chain(
+            ("chr1", 3000, "chr1", "-", 100000, 1000),
+            ("chr2", 5000, "chr1", "+", 60000, 100),
+        ),
     )
     raw = tmp_path / "old.txt"
-    # 1-based 501 -> GRCh37 3500 -> GRCh38 899501.
-    raw.write_text("# build 37\nrs1\t1\t501\tAG\n", encoding="utf-8")
+    # 1-based 501 -> GRCh37 3500 -> GRCh38 899501. The header's wrong "build 37"
+    # (the file is NCBI36, as --source-build says) must not survive (review of #1866).
+    raw.write_text("# build 37\nrs1\t1\t501\tAG\nrs2\t1\t2051\tCC\n", encoding="utf-8")
 
     result = _lift(input=raw, target="38", source_build="36", ref=lib)
 
@@ -170,9 +182,12 @@ def test_liftover_two_chain_route_and_source_override(tmp_path):
         "hg19ToHg38.over.chain.gz",
     ]
     assert result.metrics["complemented_markers"] == 0
-    assert _markers(tmp_path / "WGSEv6" / "old_GRCh38.txt") == [
-        ["rs1", "1", "899501", "AG"]
-    ]
+    out = tmp_path / "WGSEv6" / "old_GRCh38.txt"
+    assert _markers(out) == [["rs1", "1", "899501", "AG"]]
+    assert result.details["dropped_by_reason"]["other_contig"] == 1
+    assert out.read_text(encoding="utf-8").startswith("# build 38\n")
+    listed = _lift(input=out, targets=True, ref=lib)
+    assert listed.details["source_build"] == "GRCh38"
 
 
 @pytest.mark.parametrize(

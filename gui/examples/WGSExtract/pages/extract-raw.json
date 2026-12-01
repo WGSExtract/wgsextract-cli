@@ -119,6 +119,10 @@
             {
               "placeholder": "raw_liftover_file",
               "exists": false
+            },
+            {
+              "placeholder": "raw_liftover_target",
+              "exists": false
             }
           ],
           "disabledTooltip": "actions.cli.microarray-liftover.disabledTooltip",

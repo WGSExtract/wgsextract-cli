@@ -117,7 +117,8 @@ export function renderTextControl(control: ControlSpec) {
   `;
 }
 export function renderDropdownControl(control: ControlSpec, context: CommandContext = commandContext()) {
-    const value = state.fieldValues[control.id] ?? control.value ?? control.options?.find((option) => option.selected)?.id ?? "";
+    // The section's context holds the choice its actions run with: a disabled choice is replaced there by an enabled one.
+    const value = context.fieldValues?.[control.id] ?? state.fieldValues[control.id] ?? control.value ?? control.options?.find((option) => option.selected)?.id ?? "";
     const options = visibleOptions(control.options, state.uiMode);
     // A list with nothing in it (no reference genome installed yet) says what to do instead of showing a blank menu.
     const emptyText = options.length === 0 && typeof control.emptyText === "string" ? control.emptyText : "";

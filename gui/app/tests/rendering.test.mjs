@@ -849,6 +849,7 @@ test("a dropdown option its section's values rule out is greyed out with the rea
     id: "liftover-section",
     dataSource: { path: "scripts/targets.sh" },
     controls: [{ id: "target", kind: "dropdown", label: "Target", value: "38", options: [target("36"), target("38")] }],
+    actions: [{ id: "run", title: "Run", command: { executable: "tool", arguments: ["--target", "{{target}}"] } }],
   };
   const page = { id: "page", title: "Page", sections: [section] };
   Object.assign(state, createInitialState(), { labels: {}, manifest: { id: "demo", pages: [page] } });
@@ -862,6 +863,15 @@ test("a dropdown option its section's values rule out is greyed out with the rea
   const html = renderSection(section, page);
   assert.match(html, /<option value="36"\s+disabled title="No chain here\.">Build 36<\/option>/);
   assert.match(html, /<option value="38" selected>Build 38<\/option>/);
+
+  // Review of #1866: a chosen build that becomes disabled (the input is already on it) is replaced, on screen and in
+  // the command, by the first one still enabled.
+  state.dataSourcePayloads.set("section:liftover-section", { values: { "liftover.36Available": "true", "liftover.38Available": "false" } });
+  const invocations = new Map();
+  const replaced = renderSection(section, page, invocations);
+  assert.match(replaced, /<option value="36" selected>Build 36<\/option>/);
+  const key = replaced.match(/data-action-key="([^"]+)"/)?.[1];
+  assert.equal(invocations.get(key).context.fieldValues.target, "36");
   state.dataSourcePayloads.clear();
 });
 

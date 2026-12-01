@@ -1351,7 +1351,7 @@
 "controls.cli.raw_liftover_download.tooltip" = "Lets the conversion download a missing public liftOver chain (UCSC or the T2T consortium). Only the chain file is fetched; your genotypes never leave this computer."
 "actions.cli.microarray-liftover.title" = "Convert RAW File"
 "actions.cli.microarray-liftover.tooltip" = "Write the RAW file on the selected build beside the input, in the vendor's layout, and show how many markers were kept, complemented in inverted regions, or left out."
-"actions.cli.microarray-liftover.disabledTooltip" = "Choose a RAW file first."
+"actions.cli.microarray-liftover.disabledTooltip" = "Choose a RAW file and a target build this library can reach."
 "sections.cli.raw-merge.title" = "Merge Microarray RAW Files"
 "sections.cli.raw-merge.subtitle" = "Combine 2 to 10 microarray RAW files on the same reference build into a single superkit in the selected vendor format (default: 23andMe)."
 "controls.cli.raw_merge_files.label" = "RAW files (2–10)"

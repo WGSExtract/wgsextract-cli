@@ -183,7 +183,6 @@ def run_microarray_liftover(params: MicroarrayLiftoverParams) -> None:
             input_path,
             staged,
             status.steps,
-            source=source,
             target=target,
             provenance=provenance_line(target, __version__),
         )

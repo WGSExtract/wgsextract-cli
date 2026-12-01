@@ -18,10 +18,11 @@ from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import NamedTuple
 
 from pyliftover import LiftOver
 
-from wgsextract_cli.core.microarray.coordinates import sole_placement
+from wgsextract_cli.core.microarray.coordinates import Placement
 from wgsextract_cli.core.microarray.raw_liftover_chains import (
     BUILD_NAMES,
     LiftStep,
@@ -39,7 +40,6 @@ from wgsextract_cli.core.microarray.revisions import (
 from wgsextract_cli.core.utils import WGSExtractError
 
 _COMPLEMENT = str.maketrans("ACGTacgt", "TGCAtgca")
-_PRIMARY = frozenset({*(f"chr{i}" for i in range(1, 23)), "chrX", "chrY", "chrM"})
 # GRCh37, GRCh38 and the vendors' MT are all the rCRS; UCSC's hg19 chrM is not.
 _RCRS_BUILDS = frozenset({"hg19", "hg38"})
 _RCRS_LENGTH = 16569
@@ -105,40 +105,82 @@ class LiftoverTally:
         }
 
 
+class _Lifted(NamedTuple):
+    """Where a marker lands: ``position`` and ``inverted`` when it is kept, else
+    the ``reason`` it is dropped. ``claims`` are the target-build positions on
+    its chromosome that an ambiguous marker might be at; no other marker may
+    take one of them."""
+
+    position: int = 0
+    inverted: bool = False
+    reason: str | None = None
+    claims: frozenset[int] = frozenset()
+
+
 class _Lifter:
-    """Lifts (UCSC chromosome, 1-based position) along a route of chains."""
+    """Lifts (UCSC chromosome, 1-based position) along a route of chains.
+
+    Every chain must keep the marker on its own chromosome; a marker the chain
+    places more than once is dropped, and every place it might be is followed
+    through the remaining chains so no other marker is kept there."""
 
     def __init__(self, steps: Sequence[LiftStep]) -> None:
         self._steps = [
             (step.source, step.target, LiftOver(str(step.path))) for step in steps
         ]
 
-    def lift(self, chrom: str, pos: int) -> tuple[int, bool] | str:
-        """The position on the target build and whether the strand flipped,
-        else the reason it is dropped."""
-        inverted = False
-        here = chrom
-        for source, target, lifter in self._steps:
-            if here == "chrM":
-                if {source, target} <= _RCRS_BUILDS:
-                    if not 1 <= pos <= _RCRS_LENGTH:
-                        return "unmapped"
-                    continue
-                if "t2t" in (source, target):
-                    # CHM13's chrM is not the rCRS and its chains don't map it.
-                    return "mitochondrial"
-            try:
-                hits = lifter.convert_coordinate(here, pos - 1)
-            except (ValueError, TypeError):
-                hits = None
-            placement = sole_placement(hits)
-            if isinstance(placement, str):
-                return placement
-            if placement.chrom not in _PRIMARY:
-                return "other_contig"
-            here, pos = placement.chrom, placement.position + 1
-            inverted ^= placement.strand == "-"
-        return (pos, inverted) if here == chrom else "other_contig"
+    def lift(self, chrom: str, pos: int) -> _Lifted:
+        places, reason, ambiguous = self._follow(0, chrom, chrom, pos, False)
+        if ambiguous or len(places) > 1:
+            return _Lifted(
+                reason="ambiguous", claims=frozenset(p for p, _inv in places)
+            )
+        if not places:
+            return _Lifted(reason=reason or "unmapped")
+        position, inverted = places[0]
+        return _Lifted(position, inverted)
+
+    def _follow(
+        self, index: int, chrom: str, here: str, pos: int, inverted: bool
+    ) -> tuple[list[tuple[int, bool]], str | None, bool]:
+        """(the places on chrom at the end of the route, why there are none,
+        whether some chain placed it more than once)."""
+        if index == len(self._steps):
+            return [(pos, inverted)], None, False
+        source, target, lifter = self._steps[index]
+        if here == "chrM":
+            if {source, target} <= _RCRS_BUILDS:
+                if not 1 <= pos <= _RCRS_LENGTH:
+                    return [], "unmapped", False
+                return self._follow(index + 1, chrom, here, pos, inverted)
+            if "t2t" in (source, target):
+                # CHM13's chrM is not the rCRS and its chains don't map it.
+                return [], "mitochondrial", False
+        try:
+            hits = lifter.convert_coordinate(here, pos - 1)
+        except (ValueError, TypeError):
+            hits = None
+        placements = {Placement(*hit[:3]) for hit in hits or ()}
+        if not placements:
+            return [], "unmapped", False
+        places: list[tuple[int, bool]] = []
+        reason: str | None = None
+        ambiguous = len(placements) > 1
+        for placement in placements:
+            if placement.chrom != chrom:
+                reason = reason or "other_contig"
+                continue
+            found, why, again = self._follow(
+                index + 1,
+                chrom,
+                placement.chrom,
+                placement.position + 1,
+                inverted ^ (placement.strand == "-"),
+            )
+            places.extend(found)
+            reason = reason or why
+            ambiguous = ambiguous or again
+        return places, reason, ambiguous
 
 
 def _ucsc_chrom(norm_chrom: str) -> str:
@@ -157,8 +199,9 @@ def _join(fields: Sequence[str], delimiter: str, quoted: bool) -> str:
     return delimiter.join(fields)
 
 
-def retarget_header_line(line: str, source: str, target: str) -> str:
-    """line with each name of the source build replaced by the target's."""
+def retarget_header_line(line: str, target: str) -> str:
+    """line with every other build's names replaced by the target's, so a
+    header never declares a build the markers are no longer on."""
     for style, patterns in _HEADER_PATTERNS.items():
         replacement = _HEADER_NAMES[style][target]
 
@@ -168,7 +211,9 @@ def retarget_header_line(line: str, source: str, target: str) -> str:
                 return replacement[:1].upper() + replacement[1:]
             return replacement
 
-        line = re.sub(patterns[source], substitute, line, flags=re.I)
+        for build, pattern in patterns.items():
+            if build != target:
+                line = re.sub(pattern, substitute, line, flags=re.I)
     return line
 
 
@@ -203,7 +248,6 @@ def lift_raw_file(
     output_path: Path,
     steps: Sequence[LiftStep],
     *,
-    source: str,
     target: str,
     provenance: str,
 ) -> LiftoverTally:
@@ -232,7 +276,7 @@ def lift_raw_file(
             if markers:
                 tally.skipped_lines += 1  # stray comments among markers
                 continue
-            updated = retarget_header_line(line, source, target)
+            updated = retarget_header_line(line, target)
             tally.header_lines_updated += updated != line
             head.append(updated)
             continue
@@ -256,12 +300,16 @@ def lift_raw_file(
 
     lifter = _Lifter(steps)
     placed: list[_Marker] = []
+    # Positions no marker may be kept at: shared by distinct source sites, or
+    # where an ambiguous marker might be (as coordinates._project() blocks them).
+    clashing: set[tuple[str, int]] = set()
     for marker in markers:
         outcome = lifter.lift(_ucsc_chrom(marker.norm_chrom), marker.source_pos)
-        if isinstance(outcome, str):
-            tally.dropped[outcome] += 1
+        if outcome.reason is not None:
+            tally.dropped[outcome.reason] += 1
+            clashing.update((marker.norm_chrom, claim) for claim in outcome.claims)
             continue
-        pos, inverted = outcome
+        pos, inverted = outcome.position, outcome.inverted
         placed.append(
             _Marker(
                 marker.index,
@@ -277,7 +325,6 @@ def lift_raw_file(
 
     # Distinct source sites may not share a target position; repeats of one may.
     claims: dict[tuple[str, int], int] = {}
-    clashing: set[tuple[str, int]] = set()
     for marker in placed:
         key = (marker.norm_chrom, marker.target_pos)
         if claims.setdefault(key, marker.source_pos) != marker.source_pos:
