@@ -40,6 +40,14 @@ _WRAP_WIDTH = 80
 _DOT_ORD = ord(".")
 _N_ORD = ord("N")
 _LOWER_N_ORD = ord("n")
+# Map any non-ACGTN reference ambiguity code (e.g. R/Y/M/K in GRCh38) to 'N'
+# when copying reference bases into consensus, so reference ambiguities are
+# never misinterpreted as called heterozygous SNVs or deletions.
+_REF_CONSENSUS_TABLE = bytes(ch if ch in b"ACGTN" else _N_ORD for ch in range(256))
+
+
+def _sanitize_ref_for_consensus(ref_bytes: bytes) -> bytes:
+    return ref_bytes.translate(_REF_CONSENSUS_TABLE)
 
 
 @dataclass
@@ -81,17 +89,18 @@ class GvcfToFastaStats:
 
 def _init_contig_buffer(ref_bytes: bytes, uncalled: str) -> bytearray:
     """Initialize output sequence buffer for one contig or region."""
+    safe_ref = _sanitize_ref_for_consensus(ref_bytes)
     if uncalled == "ref":
-        return bytearray(ref_bytes)
-    buf = bytearray(b".") * len(ref_bytes)
-    # Preserve reference assembly N positions as uppercase 'N' (never '.').
-    pos = ref_bytes.find(b"N")
+        return bytearray(safe_ref)
+    buf = bytearray(b".") * len(safe_ref)
+    # Preserve reference assembly N (and non-ACGT ambiguity) positions as 'N'.
+    pos = safe_ref.find(b"N")
     while pos != -1:
         end = pos + 1
-        while end < len(ref_bytes) and ref_bytes[end] == _N_ORD:
+        while end < len(safe_ref) and safe_ref[end] == _N_ORD:
             end += 1
         buf[pos:end] = b"N" * (end - pos)
-        pos = ref_bytes.find(b"N", end)
+        pos = safe_ref.find(b"N", end)
     return buf
 
 
@@ -187,9 +196,12 @@ def _apply_records_to_contig(
     """Apply VCF/gVCF records to one contig (or region slice)."""
     length = len(ref_bytes)
     region_end0 = region_start0 + length
+    safe_ref = _sanitize_ref_for_consensus(ref_bytes)
     buf = _init_contig_buffer(ref_bytes, uncalled)
     raw_insertions: dict[int, tuple[str, str]] = {}
-    variant_end0 = region_start0  # Guard against ref-blocks clobbering deletions
+    variant_end0 = (
+        region_start0  # Guard against overlapping records clobbering deletions
+    )
 
     for _chrom, pos1, end1, ref_allele, alt_str, flt, gt, dp, min_dp_val, gq in records:
         rec_start0 = pos1 - 1
@@ -214,7 +226,7 @@ def _apply_records_to_contig(
             # or low-quality variants are never silently promoted to reference calls.
             _mask_span_unread(
                 buf,
-                ref_bytes,
+                safe_ref,
                 max(rec_start0, variant_end0),
                 rec_end0,
                 region_start0,
@@ -227,7 +239,12 @@ def _apply_records_to_contig(
         if tokens is None or any(tok == "." for tok in tokens):
             # Spec: any '.' or partial missing is always homozygous unread.
             _mask_span_unread(
-                buf, ref_bytes, rec_start0, rec_end0, region_start0, region_end0
+                buf,
+                safe_ref,
+                max(rec_start0, variant_end0),
+                rec_end0,
+                region_start0,
+                region_end0,
             )
             stats.records_applied += 1
             continue
@@ -239,7 +256,7 @@ def _apply_records_to_contig(
             if lo_abs < hi_abs:
                 lo = lo_abs - region_start0
                 hi = hi_abs - region_start0
-                buf[lo:hi] = ref_bytes[lo:hi]
+                buf[lo:hi] = safe_ref[lo:hi]
             stats.records_applied += 1
             continue
 
@@ -251,7 +268,12 @@ def _apply_records_to_contig(
         else:
             # Polyploid calls are outside the diploid consensus model: treat unread.
             _mask_span_unread(
-                buf, ref_bytes, rec_start0, rec_end0, region_start0, region_end0
+                buf,
+                safe_ref,
+                max(rec_start0, variant_end0),
+                rec_end0,
+                region_start0,
+                region_end0,
             )
             stats.records_applied += 1
             continue
@@ -265,7 +287,12 @@ def _apply_records_to_contig(
             or a2 in _GVCF_SYMBOLIC_ALTS
         ):
             _mask_span_unread(
-                buf, ref_bytes, rec_start0, rec_end0, region_start0, region_end0
+                buf,
+                safe_ref,
+                max(rec_start0, variant_end0),
+                rec_end0,
+                region_start0,
+                region_end0,
             )
             stats.records_applied += 1
             continue
@@ -275,14 +302,14 @@ def _apply_records_to_contig(
             _chrom, rec_start0, ref_u, ref_bytes, region_start0, region_end0
         )
 
-        # Symbolic <DEL> SV (e.g. REF=A, ALT=<DEL>,G, END=3 -> delete pos1+1..end1 on
-        # the <DEL> haplotype while preserving the other allele's slots and insertion).
+        # Symbolic <DEL> SV (e.g. REF=A, ALT=<DEL>,G, END=3): iterate only over
+        # in-region positions so large SVs never materialize out-of-region lists.
         if a1 == "<DEL>" or a2 == "<DEL>":
             other = a2 if a1 == "<DEL>" else a1
             if other != "<DEL>" and other.startswith("<") and other.endswith(">"):
                 _mask_span_unread(
                     buf,
-                    ref_bytes,
+                    safe_ref,
                     max(rec_start0, variant_end0),
                     rec_end0,
                     region_start0,
@@ -291,56 +318,48 @@ def _apply_records_to_contig(
                 stats.records_filtered += 1
                 continue
             span_end_abs = max(end1, rec_start0 + len(ref_u))
-            span_len = span_end_abs - rec_start0
-            if span_len > 0:
-                del_slots = [ref_u[0]] + ["-"] * (span_len - 1)
-                ins1: tuple[int, str] | None = None
-                ins2: tuple[int, str] | None = None
+            ref_len = len(ref_u)
+            slots1_head: list[str] | None = None
+            slots2_head: list[str] | None = None
+            ins1: tuple[int, str] | None = None
+            ins2: tuple[int, str] | None = None
+            if a1 != "<DEL>":
+                slots1_head, ins1 = align_allele_to_ref(ref_u, a1)
+            if a2 != "<DEL>":
+                slots2_head, ins2 = align_allele_to_ref(ref_u, a2)
+            lo_abs = max(rec_start0, region_start0)
+            hi_abs = min(span_end_abs, region_end0)
+            for abs_i in range(lo_abs, hi_abs):
+                offset = abs_i - rec_start0
+                local_i = abs_i - region_start0
+                ref_ch = chr(safe_ref[local_i])
                 if a1 == "<DEL>":
-                    slots1 = del_slots
+                    b1 = ref_u[0] if offset == 0 else "-"
+                elif slots1_head is not None and offset < ref_len:
+                    b1 = slots1_head[offset]
                 else:
-                    s_part, ins1 = align_allele_to_ref(ref_u, a1)
-                    tail = [
-                        chr(ref_bytes[abs_i - region_start0])
-                        if region_start0 <= abs_i < region_end0
-                        else "N"
-                        for abs_i in range(rec_start0 + len(ref_u), span_end_abs)
-                    ]
-                    slots1 = s_part + tail
+                    b1 = ref_ch
                 if a2 == "<DEL>":
-                    slots2 = del_slots
+                    b2 = ref_u[0] if offset == 0 else "-"
+                elif slots2_head is not None and offset < ref_len:
+                    b2 = slots2_head[offset]
                 else:
-                    s_part, ins2 = align_allele_to_ref(ref_u, a2)
-                    tail = [
-                        chr(ref_bytes[abs_i - region_start0])
-                        if region_start0 <= abs_i < region_end0
-                        else "N"
-                        for abs_i in range(rec_start0 + len(ref_u), span_end_abs)
-                    ]
-                    slots2 = s_part + tail
-                for offset in range(span_len):
-                    abs_i = rec_start0 + offset
-                    if not (region_start0 <= abs_i < region_end0):
-                        continue
-                    local_i = abs_i - region_start0
-                    ref_ch = chr(ref_bytes[local_i])
-                    code = encode_diploid_pair(
-                        slots1[offset], slots2[offset], ref_base=ref_ch
-                    )
-                    if ref_ch == "N" and mask_ref_n and code not in ("N", "."):
-                        buf[local_i] = _LOWER_N_ORD
-                        stats.masked_ref_n_calls += 1
-                    else:
-                        buf[local_i] = ord(code)
-                if ins1 is not None:
-                    anchor_pos1 = pos1 + ins1[0]
-                    if region_start0 <= anchor_pos1 - 1 < region_end0:
-                        _merge_insertions(raw_insertions, anchor_pos1, ins1[1], "")
-                if ins2 is not None:
-                    anchor_pos1 = pos1 + ins2[0]
-                    if region_start0 <= anchor_pos1 - 1 < region_end0:
-                        _merge_insertions(raw_insertions, anchor_pos1, "", ins2[1])
-                variant_end0 = max(variant_end0, span_end_abs)
+                    b2 = ref_ch
+                code = encode_diploid_pair(b1, b2, ref_base=ref_ch)
+                if ref_ch == "N" and mask_ref_n and code not in ("N", "."):
+                    buf[local_i] = _LOWER_N_ORD
+                    stats.masked_ref_n_calls += 1
+                else:
+                    buf[local_i] = ord(code)
+            if ins1 is not None:
+                anchor_pos1 = pos1 + ins1[0]
+                if region_start0 <= anchor_pos1 - 1 < region_end0:
+                    _merge_insertions(raw_insertions, anchor_pos1, ins1[1], "")
+            if ins2 is not None:
+                anchor_pos1 = pos1 + ins2[0]
+                if region_start0 <= anchor_pos1 - 1 < region_end0:
+                    _merge_insertions(raw_insertions, anchor_pos1, "", ins2[1])
+            variant_end0 = max(variant_end0, span_end_abs)
             stats.records_applied += 1
             continue
 
@@ -350,7 +369,7 @@ def _apply_records_to_contig(
         ):
             _mask_span_unread(
                 buf,
-                ref_bytes,
+                safe_ref,
                 max(rec_start0, variant_end0),
                 rec_end0,
                 region_start0,
@@ -361,14 +380,28 @@ def _apply_records_to_contig(
 
         slots1, ins1 = align_allele_to_ref(ref_u, a1)
         slots2, ins2 = align_allele_to_ref(ref_u, a2)
+        pure_insertion = (
+            (ins1 is not None or ins2 is not None)
+            and slots1 == list(ref_u)
+            and slots2 == list(ref_u)
+        )
 
         for offset in range(len(ref_u)):
             abs_i = rec_start0 + offset
             if not (region_start0 <= abs_i < region_end0):
                 continue
             local_i = abs_i - region_start0
-            ref_ch = chr(ref_bytes[local_i])
+            ref_ch = chr(safe_ref[local_i])
             code = encode_diploid_pair(slots1[offset], slots2[offset], ref_base=ref_ch)
+            # On decomposed same-POS records (e.g. SNV followed by pure insertion),
+            # preserve an already-called variant base at the shared anchor instead
+            # of overwriting it back to REF.
+            if (
+                pure_insertion
+                and abs_i < variant_end0
+                and chr(buf[local_i]).upper() not in (ref_ch, ".", "N")
+            ):
+                continue
             if ref_ch == "N" and mask_ref_n and code not in ("N", "."):
                 buf[local_i] = _LOWER_N_ORD
                 stats.masked_ref_n_calls += 1
@@ -397,7 +430,7 @@ def _apply_records_to_contig(
     # Apply optional BED mask (overwrites to '.' or ref 'N' and drops masked insertions).
     if mask_intervals:
         for start0, end0 in mask_intervals:
-            _mask_span_unread(buf, ref_bytes, start0, end0, region_start0, region_end0)
+            _mask_span_unread(buf, safe_ref, start0, end0, region_start0, region_end0)
             for anchor_pos1 in list(raw_insertions):
                 if start0 <= anchor_pos1 - 1 < end0:
                     del raw_insertions[anchor_pos1]
@@ -427,8 +460,14 @@ def _apply_records_to_contig(
                 else None
             )
             encoded_insertions[anchor_pos1] = (ins_code, alleles_meta)
+        else:
+            warn(
+                "unanchored_insertion_dropped",
+                f"Insertion at position {anchor_pos1} could not be anchored on '{anchor_ch}' and was dropped.",
+            )
+            stats.warnings.append(f"unanchored_insertion_dropped:{anchor_pos1}")
 
-    _tally_contig_stats(buf, ref_bytes, len(encoded_insertions), stats)
+    _tally_contig_stats(buf, safe_ref, len(encoded_insertions), stats)
     return buf, encoded_insertions
 
 

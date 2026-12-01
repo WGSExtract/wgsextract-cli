@@ -250,8 +250,19 @@ def decode_insertion_seq(ins_seq: str) -> tuple[str, str]:
     return "".join(h1), "".join(h2)
 
 
+def _sanitize_modifier_value(value: str) -> str:
+    """Keep GenBank ``[key=value]`` modifier values single-line and bracket-safe."""
+    cleaned = value.replace("\r", " ").replace("\n", " ").replace("\t", " ")
+    cleaned = cleaned.replace("[", "(").replace("]", ")")
+    return cleaned.strip()
+
+
 def _format_modifiers(modifiers: Mapping[str, str]) -> str:
-    parts = [f"[{k}={v}]" for k, v in modifiers.items() if v]
+    parts = [
+        f"[{k}={sanitized}]"
+        for k, v in modifiers.items()
+        if v and (sanitized := _sanitize_modifier_value(str(v)))
+    ]
     return (" " + " ".join(parts)) if parts else ""
 
 

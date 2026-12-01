@@ -4,16 +4,25 @@ from __future__ import annotations
 
 import hashlib
 import logging
-from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO
 
 from wgsextract_cli.core.results import warn
-from wgsextract_cli.core.utils import WGSExtractError, run_command
+from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.variant_files import match_chromosome_name
 
-from ._io import open_text_maybe_gz
+from ._io import (
+    InsertionContig,
+    fetch_ref_seq_str,
+    iter_main_sequences,
+    parse_declared_ln,
+    parse_region_spec,
+    reference_contig_lengths,
+    sanitize_vcf_header_value,
+    sanitize_vcf_sample,
+    scan_insertions_and_metadata,
+)
 from .diploid_codes import (
     CANONICAL_BASES,
     DELETION_CHARS,
@@ -21,25 +30,14 @@ from .diploid_codes import (
     INSERTION_FLAG_LOWER,
     INSERTION_FLAG_UPPER,
     MICROARRAY_INDEL_CODES,
-    FastaHeader,
     align_allele_to_ref,
     decode_diploid_base,
     decode_insertion_seq,
     encode_diploid_pair,
     encode_insertion_pair,
-    parse_fasta_header,
-    parse_insertion_anchor,
 )
 
 _MAX_SPAN_HET_SEARCH = 10
-
-
-@dataclass(frozen=True)
-class _InsertionContig:
-    """Validated insertion contig sequence and optional explicit allele pair."""
-
-    seq: str
-    alleles: tuple[str, str] | None = None
 
 
 @dataclass
@@ -69,150 +67,6 @@ class FastaToGvcfStats:
             "nocall_blocks_written": self.nocall_blocks_written,
             "insertions_consumed": self.insertions_consumed,
         }
-
-
-def _reference_contig_lengths(ref_path: str) -> dict[str, int]:
-    fai = Path(ref_path + ".fai")
-    if not fai.is_file():
-        run_command(["samtools", "faidx", ref_path], capture_output=True)
-    lengths: dict[str, int] = {}
-    for line in fai.read_text(encoding="utf-8").splitlines():
-        if line.strip():
-            parts = line.split("\t")
-            lengths[parts[0]] = int(parts[1])
-    return lengths
-
-
-def _fetch_ref_seq(ref_path: str, target: str) -> str:
-    proc = run_command(["samtools", "faidx", ref_path, target], capture_output=True)
-    lines = proc.stdout.splitlines()
-    if not lines or not lines[0].startswith(">"):
-        raise WGSExtractError(f"Could not fetch '{target}' from reference {ref_path}.")
-    return "".join(line.strip() for line in lines[1:]).upper()
-
-
-def _parse_region_header(name: str) -> tuple[str, int, int | None]:
-    """Split ``chr1:100-500`` -> ``('chr1', 100, 500)``, or ``chr1`` -> ``('chr1', 1, None)``."""
-    chrom, sep, span = name.partition(":")
-    if not sep:
-        return chrom, 1, None
-    start_s, _, end_s = span.replace(",", "").partition("-")
-    return chrom, int(start_s or "1"), int(end_s) if end_s else None
-
-
-def _parse_declared_ln(header: FastaHeader, actual_len: int, *, kind: str) -> None:
-    declared = header.modifiers.get("LN")
-    if declared is None:
-        return
-    try:
-        expected = int(declared)
-    except ValueError as exc:
-        raise WGSExtractError(
-            f"Invalid LN modifier {declared!r} on {kind} '{header.name}'."
-        ) from exc
-    if expected != actual_len:
-        raise WGSExtractError(
-            f"Length mismatch on {kind} '{header.name}': "
-            f"header declares LN={expected}, sequence has {actual_len} bp."
-        )
-
-
-def _finalize_insertion(
-    anchor: tuple[str, int],
-    header: FastaHeader,
-    chunks: list[str],
-    insertions: dict[tuple[str, int], _InsertionContig],
-) -> None:
-    seq = "".join(chunks)
-    _parse_declared_ln(header, len(seq), kind="insertion contig")
-    alleles: tuple[str, str] | None = None
-    if raw_alleles := header.modifiers.get("alleles"):
-        parts = raw_alleles.split(",")
-        if len(parts) != 2:
-            raise WGSExtractError(
-                f"Malformed [alleles={raw_alleles}] on insertion contig '{header.name}'."
-            )
-        a1, a2 = parts[0].strip().upper(), parts[1].strip().upper()
-        if encode_insertion_pair(a1, a2) != seq:
-            raise WGSExtractError(
-                f"Modifier [alleles={raw_alleles}] on insertion contig '{header.name}' "
-                f"does not match sequence '{seq}'."
-            )
-        # Keep the longer allele first so haplotype assembly aligns consistently.
-        alleles = (a1, a2) if len(a1) >= len(a2) else (a2, a1)
-    insertions[anchor] = _InsertionContig(seq=seq, alleles=alleles)
-
-
-def _scan_insertions_and_metadata(
-    fasta_path: str, ref_contig_names: set[str]
-) -> tuple[dict[tuple[str, int], _InsertionContig], dict[str, str], list[FastaHeader]]:
-    """Pass 1: collect insertion contigs and headers without storing chromosome bases."""
-    insertions: dict[tuple[str, int], _InsertionContig] = {}
-    first_metadata: dict[str, str] = {}
-    main_headers: list[FastaHeader] = []
-    known_names = set(ref_contig_names)
-    active_ins: tuple[tuple[str, int], FastaHeader] | None = None
-    chunks: list[str] = []
-
-    with open_text_maybe_gz(fasta_path) as handle:
-        for line in handle:
-            if line.startswith(">"):
-                if active_ins is not None:
-                    _finalize_insertion(
-                        active_ins[0], active_ins[1], chunks, insertions
-                    )
-                    active_ins = None
-                    chunks = []
-                header = parse_fasta_header(line)
-                if not first_metadata and not main_headers:
-                    first_metadata = dict(header.modifiers)
-                anchor = parse_insertion_anchor(header, known_names)
-                if anchor is not None:
-                    active_ins = (anchor, header)
-                    chunks = []
-                else:
-                    base_chrom, _, _ = _parse_region_header(header.name)
-                    known_names.add(base_chrom)
-                    known_names.add(header.name)
-                    main_headers.append(header)
-            elif active_ins is not None:
-                stripped = line.strip()
-                if stripped:
-                    chunks.append(stripped)
-        if active_ins is not None:
-            _finalize_insertion(active_ins[0], active_ins[1], chunks, insertions)
-
-    return insertions, first_metadata, main_headers
-
-
-def _iter_main_sequences(
-    fasta_path: str, ref_contig_names: set[str]
-) -> Iterator[tuple[FastaHeader, str]]:
-    """Pass 2: yield ``(header, sequence)`` for each non-insertion contig."""
-    known_names = set(ref_contig_names)
-    current_header: FastaHeader | None = None
-    chunks: list[str] = []
-
-    with open_text_maybe_gz(fasta_path) as handle:
-        for line in handle:
-            if line.startswith(">"):
-                if current_header is not None:
-                    yield current_header, "".join(chunks)
-                    current_header = None
-                    chunks = []
-                header = parse_fasta_header(line)
-                if parse_insertion_anchor(header, known_names) is None:
-                    base_chrom, _, _ = _parse_region_header(header.name)
-                    known_names.add(base_chrom)
-                    known_names.add(header.name)
-                    current_header = header
-                    chunks = []
-            elif current_header is not None:
-                stripped = line.strip()
-                if stripped:
-                    chunks.append(stripped)
-        if current_header is not None:
-            yield current_header, "".join(chunks)
 
 
 def _format_variant_record(
@@ -304,7 +158,7 @@ def _reconstruct_span(
     span_start: int,
     span_end: int,
     region_start1: int,
-    insertions: dict[tuple[str, int], _InsertionContig],
+    insertions: dict[tuple[str, int], InsertionContig],
     consumed: set[tuple[str, int]],
     stats: FastaToGvcfStats,
 ) -> tuple[str, str]:
@@ -414,7 +268,7 @@ def _emit_contig_gvcf(
     cons_seq: str,
     *,
     region_start1: int,
-    insertions: dict[tuple[str, int], _InsertionContig],
+    insertions: dict[tuple[str, int], InsertionContig],
     consumed: set[tuple[str, int]],
     haploid: bool,
     emit_nocall_blocks: bool,
@@ -469,15 +323,28 @@ def _emit_contig_gvcf(
         )
 
     def compound_deletion_end(anchor_idx: int) -> int | None:
-        """If ``anchor_idx`` precedes a contiguous variant run containing a deletion,
-        return the inclusive end index of that run so the deletion stays left-anchored."""
+        """If ``anchor_idx`` precedes a deletion (directly or across at most 3
+        adjacent non-insertion SNVs), return the inclusive end index of that
+        deletion run so left-anchoring stays lossless without pulling unrelated
+        upstream insertions or long SNV runs into the indel span."""
+        if cons_seq[anchor_idx] in INSERTION_FLAG_LOWER and not is_deletion_at(
+            anchor_idx + 1
+        ):
+            return None
         k = anchor_idx + 1
         has_del = False
+        preceding_snvs = 0
         while k < length and not is_uncalled_at(k) and not is_hom_ref_at(k):
             if is_deletion_at(k):
                 has_del = True
             elif has_del:
                 break
+            else:
+                if cons_seq[k] in INSERTION_FLAG_LOWER:
+                    return None
+                preceding_snvs += 1
+                if preceding_snvs > 3:
+                    return None
             k += 1
         return (k - 1) if has_del else None
 
@@ -645,17 +512,17 @@ def diploid_fasta_to_gvcf(
 ) -> FastaToGvcfStats:
     """Transform a diploid consensus multi-FASTA back into a VCFv4.2 gVCF stream."""
     stats = FastaToGvcfStats()
-    ref_lengths = _reference_contig_lengths(ref_path)
+    ref_lengths = reference_contig_lengths(ref_path)
     ref_contig_list = list(ref_lengths)
     ref_contig_set = set(ref_contig_list)
 
-    insertions, first_meta, main_headers = _scan_insertions_and_metadata(
+    insertions, first_meta, main_headers = scan_insertions_and_metadata(
         fasta_path, ref_contig_set
     )
     if not main_headers:
         raise WGSExtractError(f"No reference sequences found in {fasta_path}.")
 
-    sample_name = (
+    sample_name = sanitize_vcf_sample(
         sample or first_meta.get("name") or Path(fasta_path).name.split(".")[0]
     )
     assembly_is_haploid = first_meta.get("assembly_type", "").lower() == "haploid"
@@ -670,17 +537,20 @@ def diploid_fasta_to_gvcf(
     filter_start1 = 1
     filter_end1: int | None = None
     if region:
-        raw_c, filter_start1, filter_end1 = _parse_region_header(region)
+        raw_c, filter_start1, filter_end1 = parse_region_spec(
+            region, single_base_as_point=True
+        )
         filter_chrom = match_chromosome_name(raw_c, ref_contig_list)
         if not filter_chrom:
             raise WGSExtractError(f"Region contig '{raw_c}' is not in the reference.")
 
     # Write VCFv4.2 gVCF header.
+    safe_source = sanitize_vcf_header_value(Path(fasta_path).name)
     out_stream.write("##fileformat=VCFv4.2\n")
     out_stream.write("##source=wgsextract-raw-from-fasta\n")
     out_stream.write(
         f"##wgseDiploidConsensusFasta=<version={DIPLOID_FASTA_FORMAT_VERSION},"
-        f"source={Path(fasta_path).name}>\n"
+        f"source={safe_source}>\n"
     )
     out_stream.write("##GVCFBlock0-99=minGQ=0(inclusive),maxGQ=99(exclusive)\n")
     out_stream.write(
@@ -698,14 +568,14 @@ def diploid_fasta_to_gvcf(
     )
 
     # Normalize insertion contig keys to reference contig names.
-    norm_insertions: dict[tuple[str, int], _InsertionContig] = {}
+    norm_insertions: dict[tuple[str, int], InsertionContig] = {}
     for (raw_chrom, pos1), ins_entry in insertions.items():
         matched = match_chromosome_name(raw_chrom, ref_contig_list) or raw_chrom
         norm_insertions[(matched, pos1)] = ins_entry
 
     consumed: set[tuple[str, int]] = set()
-    for header, cons_seq in _iter_main_sequences(fasta_path, ref_contig_set):
-        raw_chrom, seq_start1, seq_end1 = _parse_region_header(header.name)
+    for header, cons_seq in iter_main_sequences(fasta_path, ref_contig_set):
+        raw_chrom, seq_start1, seq_end1 = parse_region_spec(header.name)
         ref_chrom = match_chromosome_name(raw_chrom, ref_contig_list)
         if not ref_chrom:
             warn(
@@ -722,9 +592,9 @@ def diploid_fasta_to_gvcf(
             if seq_end1 is not None
             else ref_chrom
         )
-        ref_seq = _fetch_ref_seq(ref_path, target)
+        ref_seq = fetch_ref_seq_str(ref_path, target)
 
-        _parse_declared_ln(header, len(cons_seq), kind="contig")
+        parse_declared_ln(header, len(cons_seq), kind="contig")
         if len(cons_seq) != len(ref_seq):
             raise WGSExtractError(
                 f"Length mismatch on '{header.name}': consensus has {len(cons_seq)} bp, "

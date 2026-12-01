@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import logging
 import os
 import subprocess
 import tempfile
+from collections.abc import Iterator
 from pathlib import Path
+from typing import IO
 
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._runtime import checkpoint
@@ -26,6 +30,7 @@ from wgsextract_cli.core.dependency_checks import (
 from wgsextract_cli.core.messages import LOG_MESSAGES
 from wgsextract_cli.core.output_location import single_output_path
 from wgsextract_cli.core.paths import absolute_path
+from wgsextract_cli.core.raw._io import peek_dfna_header_metadata
 from wgsextract_cli.core.raw.fasta_to_gvcf import diploid_fasta_to_gvcf
 from wgsextract_cli.core.raw.gvcf_to_fasta import gvcf_to_diploid_fasta
 from wgsextract_cli.core.ref_library.assets import input_stem
@@ -75,7 +80,7 @@ def _prepare_variant_input(input_vcf: str, staging_dir: Path, threads: str) -> s
 
     ``ensure_vcf_prepared`` uses ``tabix -p vcf`` which cannot index binary BCF.
     For ``.bcf``, reuse an existing up-to-date ``.csi`` index, or write a
-    CSI-indexed BCF copy inside ``staging_dir`` via ``bcftools view``.
+    CSI-indexed BCF copy inside a dedicated staging subdirectory via ``bcftools view``.
     """
     if not input_vcf.lower().endswith(".bcf"):
         return ensure_vcf_prepared(input_vcf)
@@ -83,7 +88,9 @@ def _prepare_variant_input(input_vcf: str, staging_dir: Path, threads: str) -> s
     csi = Path(f"{input_vcf}.csi")
     if csi.is_file() and csi.stat().st_mtime >= src.stat().st_mtime:
         return input_vcf
-    staged_bcf = staging_dir / src.name
+    bcf_dir = staging_dir / "_input_bcf"
+    bcf_dir.mkdir(exist_ok=True)
+    staged_bcf = bcf_dir / src.name
     run_command(
         [
             "bcftools",
@@ -99,6 +106,64 @@ def _prepare_variant_input(input_vcf: str, staging_dir: Path, threads: str) -> s
         capture_output=True,
     )
     return str(staged_bcf)
+
+
+@contextlib.contextmanager
+def _bgzip_text_writer(dest: Path, threads: str) -> Iterator[IO[str]]:
+    """Stream UTF-8 LF text into ``bgzip`` and always reap the child before closing."""
+    with dest.open("wb") as raw_out, tempfile.TemporaryFile() as bgzip_err:
+        proc = popen(
+            ["bgzip", "--threads", threads, "-c"],
+            stdin=subprocess.PIPE,
+            stdout=raw_out,
+            stderr=bgzip_err,
+        )
+        assert proc.stdin is not None
+        wrapper = io.TextIOWrapper(proc.stdin, encoding="utf-8", newline="\n")
+        failed_in_body = False
+        try:
+            yield wrapper
+        except BaseException:
+            failed_in_body = True
+            raise
+        finally:
+            try:
+                wrapper.close()
+            finally:
+                rc = proc.wait()
+        if not failed_in_body and rc != 0:
+            bgzip_err.seek(0)
+            raise WGSExtractError(
+                "bgzip compression failed: "
+                + bgzip_err.read().decode(errors="replace").strip()[-1000:]
+            )
+
+
+def _resolve_ref_for_dfna(ref_arg: Path | None, input_fasta: str) -> str | None:
+    """Resolve ``--ref`` for ``raw from-fasta`` using header ``[reference=...]`` when needed."""
+    if ref_arg is not None and ref_arg.is_file():
+        return os.fspath(ref_arg)
+    meta = peek_dfna_header_metadata(input_fasta)
+    ref_code = meta.get("reference", "").strip()
+    lib = ReferenceLibrary(ref_arg, None)
+    if ref_code and lib.root and Path(lib.root).is_dir():
+        ref_dir = Path(lib.root)
+        search_dirs = [ref_dir, ref_dir / "genomes"]
+        code_l = ref_code.lower()
+        for folder in search_dirs:
+            if not folder.is_dir():
+                continue
+            for candidate in sorted(folder.iterdir()):
+                if not candidate.is_file():
+                    continue
+                low = candidate.name.lower()
+                if not low.endswith(
+                    (".fa", ".fa.gz", ".fna", ".fna.gz", ".fasta", ".fasta.gz")
+                ):
+                    continue
+                if input_stem(candidate).lower() == code_l:
+                    return str(candidate)
+    return lib.fasta
 
 
 def run_to_fasta(params: RawToFastaParams) -> None:
@@ -171,42 +236,22 @@ def run_to_fasta(params: RawToFastaParams) -> None:
             )
             staged_fasta = staging_dir / out_path.name
             if compress:
-                with (
-                    staged_fasta.open("wb") as raw_out,
-                    tempfile.TemporaryFile() as bgzip_err,
-                ):
-                    proc = popen(
-                        ["bgzip", "--threads", threads, "-c"],
-                        stdin=subprocess.PIPE,
-                        stdout=raw_out,
-                        stderr=bgzip_err,
-                        text=True,
+                with _bgzip_text_writer(staged_fasta, threads) as text_out:
+                    stats = gvcf_to_diploid_fasta(
+                        prepared_vcf,
+                        ref,
+                        text_out,
+                        sample=sample,
+                        sample_label=used_sample,
+                        reference_code=ref_code,
+                        region=region,
+                        uncalled=uncalled,
+                        include_filtered=params.include_filtered,
+                        min_dp=params.min_dp,
+                        min_gq=params.min_gq,
+                        mask_ref_n=params.mask_ref_n,
+                        mask_bed=mask,
                     )
-                    assert proc.stdin is not None
-                    try:
-                        stats = gvcf_to_diploid_fasta(
-                            prepared_vcf,
-                            ref,
-                            proc.stdin,
-                            sample=sample,
-                            sample_label=used_sample,
-                            reference_code=ref_code,
-                            region=region,
-                            uncalled=uncalled,
-                            include_filtered=params.include_filtered,
-                            min_dp=params.min_dp,
-                            min_gq=params.min_gq,
-                            mask_ref_n=params.mask_ref_n,
-                            mask_bed=mask,
-                        )
-                    finally:
-                        proc.stdin.close()
-                    if proc.wait() != 0:
-                        bgzip_err.seek(0)
-                        raise WGSExtractError(
-                            "bgzip compression failed: "
-                            + bgzip_err.read().decode(errors="replace").strip()[-1000:]
-                        )
                 run_command(
                     ["samtools", "faidx", str(staged_fasta)], capture_output=True
                 )
@@ -216,7 +261,7 @@ def run_to_fasta(params: RawToFastaParams) -> None:
                     staged_fasta: out_path,
                 }
             else:
-                with staged_fasta.open("w", encoding="ascii", newline="\n") as text_out:
+                with staged_fasta.open("w", encoding="utf-8", newline="\n") as text_out:
                     stats = gvcf_to_diploid_fasta(
                         prepared_vcf,
                         ref,
@@ -247,7 +292,7 @@ def run_to_fasta(params: RawToFastaParams) -> None:
 
     result = current_result()
     result.set_reference(ref)
-    result.add_output(out_path, "diploid_consensus_fasta", kind="dfna")
+    result.add_output(out_path, "diploid_consensus_fasta")
     result.add_metrics(
         sample=used_sample,
         reference_code=ref_code,
@@ -282,7 +327,7 @@ def run_from_fasta(params: RawFromFastaParams) -> None:
     outdir = os.fspath(params.outdir or absolute_path(input_fasta).parent)
     Path(outdir).mkdir(parents=True, exist_ok=True)
 
-    ref = ReferenceLibrary(params.ref, None).fasta
+    ref = _resolve_ref_for_dfna(params.ref, input_fasta)
     if not ref or not Path(ref).is_file():
         raise WGSExtractError(
             LOG_MESSAGES["ref_required_for"].format(
@@ -309,37 +354,17 @@ def run_from_fasta(params: RawFromFastaParams) -> None:
             dir=out_path.parent, prefix=".wgse_publish_", ignore_cleanup_errors=True
         ) as staging:
             staged_vcf = Path(staging, out_path.name)
-            with (
-                staged_vcf.open("wb") as raw_out,
-                tempfile.TemporaryFile() as bgzip_err,
-            ):
-                proc = popen(
-                    ["bgzip", "--threads", threads, "-c"],
-                    stdin=subprocess.PIPE,
-                    stdout=raw_out,
-                    stderr=bgzip_err,
-                    text=True,
+            with _bgzip_text_writer(staged_vcf, threads) as text_out:
+                stats = diploid_fasta_to_gvcf(
+                    input_fasta,
+                    ref,
+                    text_out,
+                    sample=params.sample,
+                    region=params.region,
+                    haploid_contigs=haploid_set,
+                    emit_nocall_blocks=params.emit_nocall_blocks,
+                    verify_md5=params.verify_md5,
                 )
-                assert proc.stdin is not None
-                try:
-                    stats = diploid_fasta_to_gvcf(
-                        input_fasta,
-                        ref,
-                        proc.stdin,
-                        sample=params.sample,
-                        region=params.region,
-                        haploid_contigs=haploid_set,
-                        emit_nocall_blocks=params.emit_nocall_blocks,
-                        verify_md5=params.verify_md5,
-                    )
-                finally:
-                    proc.stdin.close()
-                if proc.wait() != 0:
-                    bgzip_err.seek(0)
-                    raise WGSExtractError(
-                        "bgzip compression failed: "
-                        + bgzip_err.read().decode(errors="replace").strip()[-1000:]
-                    )
             run_command(["tabix", "-p", "vcf", str(staged_vcf)], capture_output=True)
             outputs = {
                 Path(f"{staged_vcf}.tbi"): Path(f"{out_path}.tbi"),

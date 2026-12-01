@@ -6,21 +6,37 @@ import gzip
 import subprocess
 import tempfile
 from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
 from typing import IO
 
 from wgsextract_cli.core.utils import WGSExtractError, popen, run_command
 from wgsextract_cli.core.variant_files import match_chromosome_name
 
+from .diploid_codes import (
+    FastaHeader,
+    encode_insertion_pair,
+    parse_fasta_header,
+    parse_insertion_anchor,
+)
+
+
+@dataclass(frozen=True)
+class InsertionContig:
+    """Validated insertion contig sequence and optional explicit allele pair."""
+
+    seq: str
+    alleles: tuple[str, str] | None = None
+
 
 def open_text_maybe_gz(path: str | Path) -> IO[str]:
-    """Open plain or gzipped/bgzipped ASCII sequence text."""
+    """Open plain or gzipped/bgzipped UTF-8 sequence text."""
     target = Path(path)
     with target.open("rb") as probe:
         magic = probe.read(2)
     if magic == b"\x1f\x8b":
-        return gzip.open(target, "rt", encoding="ascii", errors="replace")
-    return target.open("r", encoding="ascii", errors="replace")
+        return gzip.open(target, "rt", encoding="utf-8", errors="replace")
+    return target.open("r", encoding="utf-8", errors="replace")
 
 
 def iter_reference_fasta(ref_path: str) -> Iterator[tuple[str, bytes]]:
@@ -158,3 +174,197 @@ def query_vcf_records(
             err.seek(0)
             msg = err.read().decode(errors="replace").strip()[-2000:]
             raise WGSExtractError(f"Reading VCF records failed: {msg}")
+
+
+def parse_region_spec(
+    name: str, *, single_base_as_point: bool = False
+) -> tuple[str, int, int | None]:
+    """Parse ``chr1``, ``chr1:100-500``, or ``chr1:500`` with strict integer validation."""
+    chrom, sep, span = name.partition(":")
+    if not sep:
+        return chrom, 1, None
+    cleaned = span.replace(",", "").strip()
+    if not cleaned:
+        raise WGSExtractError(f"Malformed region specification '{name}'.")
+    if "-" not in cleaned:
+        try:
+            pos = int(cleaned)
+        except ValueError as exc:
+            raise WGSExtractError(f"Malformed region specification '{name}'.") from exc
+        if pos < 1:
+            raise WGSExtractError(f"Region start must be >= 1 in '{name}'.")
+        return chrom, pos, (pos if single_base_as_point else None)
+    start_s, _, end_s = cleaned.partition("-")
+    try:
+        start = int(start_s) if start_s else 1
+        end = int(end_s) if end_s else None
+    except ValueError as exc:
+        raise WGSExtractError(f"Malformed region specification '{name}'.") from exc
+    if start < 1 or (end is not None and end < start):
+        raise WGSExtractError(
+            f"Invalid region interval '{name}': start ({start}) must be >= 1 and <= end ({end})."
+        )
+    return chrom, start, end
+
+
+def sanitize_vcf_sample(name: str) -> str:
+    """Reject or sanitize VCF sample IDs so column headers stay VCFv4.2-valid."""
+    cleaned = name.strip()
+    if not cleaned or any(ch.isspace() for ch in cleaned):
+        raise WGSExtractError(
+            f"Invalid VCF sample name {name!r}: sample names must be non-empty and "
+            "contain no whitespace, tabs, or newlines."
+        )
+    return cleaned
+
+
+def sanitize_vcf_header_value(value: str) -> str:
+    """Keep structured VCF header values single-line and delimiter-safe."""
+    return (
+        value.replace("\r", " ")
+        .replace("\n", " ")
+        .replace("\t", " ")
+        .replace(",", "_")
+        .replace(">", "_")
+        .replace("<", "_")
+    )
+
+
+def peek_dfna_header_metadata(fasta_path: str | Path) -> dict[str, str]:
+    """Read ``[key=value]`` modifiers from the first ``>`` header of a ``.dfna`` file."""
+    with open_text_maybe_gz(fasta_path) as handle:
+        for line in handle:
+            if line.startswith(">"):
+                return parse_fasta_header(line).modifiers
+    return {}
+
+
+def reference_contig_lengths(ref_path: str) -> dict[str, int]:
+    fai = Path(ref_path + ".fai")
+    if not fai.is_file():
+        run_command(["samtools", "faidx", ref_path], capture_output=True)
+    lengths: dict[str, int] = {}
+    for line in fai.read_text(encoding="utf-8").splitlines():
+        if line.strip():
+            parts = line.split("\t")
+            lengths[parts[0]] = int(parts[1])
+    return lengths
+
+
+def fetch_ref_seq_str(ref_path: str, target: str) -> str:
+    _, seq = fetch_reference_region(ref_path, target)
+    return seq.decode("ascii")
+
+
+def parse_declared_ln(header: FastaHeader, actual_len: int, *, kind: str) -> None:
+    declared = header.modifiers.get("LN")
+    if declared is None:
+        return
+    try:
+        expected = int(declared)
+    except ValueError as exc:
+        raise WGSExtractError(
+            f"Invalid LN modifier {declared!r} on {kind} '{header.name}'."
+        ) from exc
+    if expected != actual_len:
+        raise WGSExtractError(
+            f"Length mismatch on {kind} '{header.name}': "
+            f"header declares LN={expected}, sequence has {actual_len} bp."
+        )
+
+
+def _finalize_insertion(
+    anchor: tuple[str, int],
+    header: FastaHeader,
+    chunks: list[str],
+    insertions: dict[tuple[str, int], InsertionContig],
+) -> None:
+    seq = "".join(chunks)
+    parse_declared_ln(header, len(seq), kind="insertion contig")
+    alleles: tuple[str, str] | None = None
+    if raw_alleles := header.modifiers.get("alleles"):
+        parts = raw_alleles.split(",")
+        if len(parts) != 2:
+            raise WGSExtractError(
+                f"Malformed [alleles={raw_alleles}] on insertion contig '{header.name}'."
+            )
+        a1, a2 = parts[0].strip().upper(), parts[1].strip().upper()
+        if encode_insertion_pair(a1, a2) != seq:
+            raise WGSExtractError(
+                f"Modifier [alleles={raw_alleles}] on insertion contig '{header.name}' "
+                f"does not match sequence '{seq}'."
+            )
+        alleles = (a1, a2) if len(a1) >= len(a2) else (a2, a1)
+    insertions[anchor] = InsertionContig(seq=seq, alleles=alleles)
+
+
+def scan_insertions_and_metadata(
+    fasta_path: str, ref_contig_names: set[str]
+) -> tuple[dict[tuple[str, int], InsertionContig], dict[str, str], list[FastaHeader]]:
+    """Pass 1: collect insertion contigs and headers without storing chromosome bases."""
+    insertions: dict[tuple[str, int], InsertionContig] = {}
+    first_metadata: dict[str, str] = {}
+    main_headers: list[FastaHeader] = []
+    known_names = set(ref_contig_names)
+    active_ins: tuple[tuple[str, int], FastaHeader] | None = None
+    chunks: list[str] = []
+
+    with open_text_maybe_gz(fasta_path) as handle:
+        for line in handle:
+            if line.startswith(">"):
+                if active_ins is not None:
+                    _finalize_insertion(
+                        active_ins[0], active_ins[1], chunks, insertions
+                    )
+                    active_ins = None
+                    chunks = []
+                header = parse_fasta_header(line)
+                if not first_metadata and not main_headers:
+                    first_metadata = dict(header.modifiers)
+                anchor = parse_insertion_anchor(header, known_names)
+                if anchor is not None:
+                    active_ins = (anchor, header)
+                    chunks = []
+                else:
+                    base_chrom, _, _ = parse_region_spec(header.name)
+                    known_names.add(base_chrom)
+                    known_names.add(header.name)
+                    main_headers.append(header)
+            elif active_ins is not None:
+                stripped = line.strip()
+                if stripped:
+                    chunks.append(stripped)
+        if active_ins is not None:
+            _finalize_insertion(active_ins[0], active_ins[1], chunks, insertions)
+
+    return insertions, first_metadata, main_headers
+
+
+def iter_main_sequences(
+    fasta_path: str, ref_contig_names: set[str]
+) -> Iterator[tuple[FastaHeader, str]]:
+    """Pass 2: yield ``(header, sequence)`` for each non-insertion contig."""
+    known_names = set(ref_contig_names)
+    current_header: FastaHeader | None = None
+    chunks: list[str] = []
+
+    with open_text_maybe_gz(fasta_path) as handle:
+        for line in handle:
+            if line.startswith(">"):
+                if current_header is not None:
+                    yield current_header, "".join(chunks)
+                    current_header = None
+                    chunks = []
+                header = parse_fasta_header(line)
+                if parse_insertion_anchor(header, known_names) is None:
+                    base_chrom, _, _ = parse_region_spec(header.name)
+                    known_names.add(base_chrom)
+                    known_names.add(header.name)
+                    current_header = header
+                    chunks = []
+            elif current_header is not None:
+                stripped = line.strip()
+                if stripped:
+                    chunks.append(stripped)
+        if current_header is not None:
+            yield current_header, "".join(chunks)
