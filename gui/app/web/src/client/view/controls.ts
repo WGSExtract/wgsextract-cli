@@ -1,4 +1,4 @@
-import { applyDataSourcePayload, firstPathValue, splitPathList } from "../../../../shared/rendering.js";
+import { applyDataSourcePayload, firstPathValue, optionDisabledReason, splitPathList } from "../../../../shared/rendering.js";
 import type { CommandContext, ControlSpec, ManifestLocation } from "../../../../shared/types.js";
 import { visibleOptions } from "../../../../shared/ui-mode.js";
 import type { ActionInvocations } from "../action-invocations.js";
@@ -54,7 +54,7 @@ export function renderControl(control: ControlSpec, sectionContext: CommandConte
             body = renderTextControl(renderedControl);
             break;
         case "dropdown":
-            body = renderDropdownControl(renderedControl);
+            body = renderDropdownControl(renderedControl, sectionContext);
             break;
         case "toggle":
             body = renderToggleControl(renderedControl);
@@ -116,7 +116,7 @@ export function renderTextControl(control: ControlSpec) {
     </div>
   `;
 }
-export function renderDropdownControl(control: ControlSpec) {
+export function renderDropdownControl(control: ControlSpec, context: CommandContext = commandContext()) {
     const value = state.fieldValues[control.id] ?? control.value ?? control.options?.find((option) => option.selected)?.id ?? "";
     const options = visibleOptions(control.options, state.uiMode);
     // A list with nothing in it (no reference genome installed yet) says what to do instead of showing a blank menu.
@@ -128,7 +128,11 @@ export function renderDropdownControl(control: ControlSpec) {
         ${emptyText
         ? `<option value="" selected disabled>${escapeHTML(emptyText)}</option>`
         : options
-            .map((option) => `<option value="${escapeAttribute(option.id)}" ${option.id === String(value) ? "selected" : ""}>${escapeHTML(displayOption(option))}</option>`)
+            .map((option) => {
+            // An option its section's values rule out (no liftOver chain for a build) is greyed out and says why on hover.
+            const disabled = optionDisabledReason(option, context, state.labels.actionUnavailableTitle);
+            return `<option value="${escapeAttribute(option.id)}" ${option.id === String(value) ? "selected" : ""}${disabled ? ` disabled title="${escapeAttribute(disabled)}"` : ""}>${escapeHTML(displayOption(option))}</option>`;
+        })
             .join("")}
       </select>
     </label>

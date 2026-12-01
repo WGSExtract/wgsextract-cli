@@ -258,3 +258,40 @@ or 5-column AncestryDNA) on the same reference build into a single 23andMe-style
 - **Outputs:** Writes `<stem>.txt` (superkit), `<stem>_conflicts.tsv`, optional
   `<stem>_merge.html` (disable with `--no-html`), optional vendor exports, and
   the GUI Result Card. Conflicting SNPs appear inline only when fewer than 100.
+
+## Changing the build of a RAW file
+
+`wgsextract microarray liftover --input FILE --target BUILD` lifts one consumer
+microarray RAW export (plain text, `.gz` or `.zip`) to Build 36 (`36`,
+NCBI36), Build 37 (`37`, GRCh37), Build 38 (`38`, GRCh38) or T2T CHM13 v2.0
+(`t2t`), and writes `<stem>_<build>.txt` (or `.csv`) in the usual output
+folder beside the input. The input is never overwritten.
+
+- **Source build:** detected as `microarray compare` and `merge` detect it
+  (the chip revision, then the file header, else GRCh37). Pass
+  `--source-build` when that is wrong.
+- **Chains:** each step uses one pinned liftOver chain: UCSC's `hg18ToHg19`,
+  `hg19ToHg38` and `hg38ToHg19`, and the T2T consortium's CHM13 v2.0 chains
+  (`hg19-chm13v2`, `chm13v2-hg19`, `grch38-chm13v2`, `chm13v2-grch38`) that
+  `ref bootstrap` installs. A pair without a direct chain goes through GRCh37
+  or GRCh38. Chains are never inverted, so a direction without its own chain
+  is not offered: Build 36 can be a source but not a target. A missing chain
+  is named in the error and downloaded only with `--download`; the genotypes
+  never leave the computer. `--targets` lists the builds the installed chains
+  reach from the input (`--targets --values` prints them for the desktop app).
+- **Dropped markers:** a marker is kept only when every chain places it
+  exactly once on the same primary chromosome and no other marker lands on the
+  same position. The others are left out and counted by reason (`unmapped`,
+  `other_contig`, `ambiguous`, `collision`, `mitochondrial`) in the result
+  manifest's `details` and metrics, with a `raw_liftover_dropped` warning.
+  Mitochondrial markers keep their position between GRCh37 and GRCh38 (both
+  rCRS) and are dropped to or from T2T, whose chrM is not the rCRS.
+- **Strand:** calls in regions the chain inverts between the builds are
+  complemented (`A`/`T`, `C`/`G`) so they stay on the plus strand; no-calls and
+  `I`/`D` calls are unchanged.
+- **Layout:** each line keeps the vendor's delimiter, quoting, chromosome names,
+  column header and line endings; markers are re-sorted by their new position
+  within each chromosome. Header comments naming the source build are rewritten
+  to name the target, and a `# Reference build: ...` line is added after them,
+  so the output reads back on its new build. A file without header comments
+  (FTDNA's CSV) gains none; pass `--source-build` when reading it later.

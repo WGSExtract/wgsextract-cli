@@ -835,6 +835,36 @@ test("a checkbox option disabled by its section's status keeps its choice while 
   state.dataSourcePayloads.clear();
 });
 
+test("a dropdown option its section's values rule out is greyed out with the reason", async () => {
+  // Extract: RAW's target build: a build no installed liftOver chain reaches can't be chosen, and says why.
+  globalThis.localStorage = { getItem() { return null; }, setItem() {} };
+  globalThis.window = { innerHeight: 900 };
+
+  const { createInitialState, state } = await import("../dist/web/src/client/state.js");
+  const { renderSection } = await import("../dist/web/src/client/view/page.js");
+  const target = (id) => ({
+    id, title: `Build ${id}`, disabledWhen: [{ placeholder: `liftover.${id}Available`, equals: "false" }], disabledTooltip: "No chain here.",
+  });
+  const section = {
+    id: "liftover-section",
+    dataSource: { path: "scripts/targets.sh" },
+    controls: [{ id: "target", kind: "dropdown", label: "Target", value: "38", options: [target("36"), target("38")] }],
+  };
+  const page = { id: "page", title: "Page", sections: [section] };
+  Object.assign(state, createInitialState(), { labels: {}, manifest: { id: "demo", pages: [page] } });
+
+  // Before the values load, every option stays available.
+  state.loadingDataSources.add("section:liftover-section");
+  assert.doesNotMatch(renderSection(section, page), /disabled/);
+
+  state.loadingDataSources.delete("section:liftover-section");
+  state.dataSourcePayloads.set("section:liftover-section", { values: { "liftover.36Available": "false", "liftover.38Available": "true" } });
+  const html = renderSection(section, page);
+  assert.match(html, /<option value="36"\s+disabled title="No chain here\.">Build 36<\/option>/);
+  assert.match(html, /<option value="38" selected>Build 38<\/option>/);
+  state.dataSourcePayloads.clear();
+});
+
 test("a control's help shows only in its info tooltip, not also as a native title", async () => {
   // Regression: hovering an info circle on Windows showed the app's tooltip and an unwrapped native one.
   globalThis.localStorage = { getItem() { return null; }, setItem() {} };

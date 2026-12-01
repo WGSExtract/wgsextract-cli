@@ -1342,6 +1342,21 @@
 "sidebar.groups.explore" = "Explorer"  # i18n-source-hash:b965ae66
 "sections.vcf.vcf-inputs.title" = "Entrées"  # i18n-source-hash:bbcf64a3
 
+"sections.cli.raw-liftover.title" = "Changer le build d'un fichier RAW"  # i18n-source-hash:c9c7468c
+"sections.cli.raw-liftover.subtitle" = "Transpose un fichier RAW de puce sur le build 36, 37, 38 ou T2T CHM13 v2.0 en conservant la mise en page du fournisseur. Les marqueurs impossibles à placer sur le nouveau build sont omis et comptés."  # i18n-source-hash:5782b2c4
+"controls.cli.raw_liftover_file.label" = "Fichier RAW"  # i18n-source-hash:796fa440
+"controls.cli.raw_liftover_file.tooltip" = "Un fichier RAW de génotypes de puce grand public (23andMe, AncestryDNA, FTDNA, MyHeritage, LivingDNA, … ; texte, .gz ou .zip). Son build actuel est détecté d'après la puce ou l'en-tête du fichier."  # i18n-source-hash:c609e677
+"controls.cli.raw_liftover_target.label" = "Build cible"  # i18n-source-hash:1599a3fe
+"controls.cli.raw_liftover_target.tooltip" = "Le build de référence sur lequel écrire le fichier. Un build est grisé quand le fichier y est déjà ou qu'aucune chaîne liftOver de la bibliothèque de référence n'y mène."  # i18n-source-hash:5e6bd028
+"options.cli.raw_liftover_target.NCBI36.title" = "Build 36 (NCBI36 / hg18)"  # i18n-ignore
+"options.cli.raw_liftover_target.GRCh37.title" = "Build 37 (GRCh37 / hg19)"  # i18n-ignore
+"options.cli.raw_liftover_target.GRCh38.title" = "Build 38 (GRCh38 / hg38)"  # i18n-ignore
+"options.cli.raw_liftover_target.CHM13v2.title" = "T2T CHM13 v2.0"  # i18n-ignore
+"options.cli.raw_liftover_target.disabled.tooltip" = "Indisponible pour ce fichier : il est déjà sur ce build, ou la chaîne liftOver nécessaire manque dans la bibliothèque de référence. Cochez le téléchargement pour récupérer une chaîne manquante ; aucune chaîne ne mène des builds récents au build 36."  # i18n-source-hash:ab8af7a8
+"controls.cli.raw_liftover_download.tooltip" = "Autorise la conversion à télécharger une chaîne liftOver publique manquante (UCSC ou consortium T2T). Seul le fichier de chaîne est récupéré ; vos génotypes ne quittent jamais cet ordinateur."  # i18n-source-hash:ec10624d
+"actions.cli.microarray-liftover.title" = "Convertir le fichier RAW"  # i18n-source-hash:072d60b8
+"actions.cli.microarray-liftover.tooltip" = "Écrit le fichier RAW sur le build choisi à côté de l'entrée, dans la mise en page du fournisseur, et indique combien de marqueurs ont été conservés, complémentés dans les régions inversées ou omis."  # i18n-source-hash:785c7d1e
+"actions.cli.microarray-liftover.disabledTooltip" = "Choisissez d'abord un fichier RAW."  # i18n-source-hash:af6750a0
 "sections.cli.raw-merge.title" = "Fusionner des fichiers RAW Microarray"  # i18n-source-hash:02abed88
 "sections.cli.raw-merge.subtitle" = "Combinez 2 à 10 fichiers RAW microarray du même génome de référence en un seul superkit dans le format fournisseur sélectionné (par défaut : 23andMe)."  # i18n-source-hash:b1263cbd
 "controls.cli.raw_merge_files.label" = "Fichiers RAW (2–10)"  # i18n-source-hash:7f94c023
