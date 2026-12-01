@@ -28,7 +28,7 @@ import os
 import re
 import uuid
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Literal
 
@@ -487,6 +487,7 @@ def annotate(
     carried: Mapping[str, ArtifactRecord],
     discarded: Sequence[FileRecord],
     producers: Mapping[str, Producer],
+    omit_sample_names: set[str],
 ) -> None:
     """Fill in the artifact records of ``result``'s BAM/CRAM/VCF/BCF files.
 
@@ -512,9 +513,12 @@ def annotate(
     for record in sorted(result.outputs, key=lambda r: r.path not in carried):
         if not _annotatable(record):
             continue
+        private_samples = record.path in omit_sample_names
         if record.path in carried:
             # As the step described it, with its index as it is now.
             record.artifact = carried[record.path]
+            if private_samples:
+                record.artifact = replace(record.artifact, samples=[], called_from=[])
             record.artifact.index = index_state(
                 record.path, record.kind, read_header(record.path, record.kind)
             )
@@ -524,6 +528,7 @@ def annotate(
             by_path.setdefault(record.path, record)
             continue
         facts = file_facts(record.path, record.kind)
+        samples = [] if private_samples else facts.samples
         declared = sources.get(record.path)
         made = producers.get(record.path, producer)
         edges = (
@@ -537,11 +542,11 @@ def annotate(
             digest_kind=_digest_kind(record),
             assembly=facts.assembly,
             reference=reference.fingerprint if reference else None,
-            samples=facts.samples,
+            samples=samples,
             index=facts.index,
             producer=made,
             sources=edges,
-            called_from=_called_from(record, facts.samples, edges, by_path),
+            called_from=_called_from(record, samples, edges, by_path),
         )
 
 
@@ -555,6 +560,7 @@ class Lineage:
         self.carried: dict[str, ArtifactRecord] = {}
         self.producers: dict[str, Producer] = {}
         self.discarded: list[FileRecord] = []
+        self.omit_sample_names: set[str] = set()
 
     def declare(
         self,
@@ -598,6 +604,7 @@ class Lineage:
                 carried=self.carried,
                 discarded=self.discarded,
                 producers=self.producers,
+                omit_sample_names=self.omit_sample_names,
             )
         except Exception:  # lineage must never fail a run
             logging.warning("Could not describe the run's artifacts.", exc_info=True)

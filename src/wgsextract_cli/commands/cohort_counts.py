@@ -191,16 +191,71 @@ def _genotype(records: list[Record], pos: int) -> tuple[str, ...] | None:
     return next(iter(genotypes), None) if None not in calls else None
 
 
-def _site_rows(
+@dataclass(frozen=True, slots=True)
+class CohortSite:
+    chrom: str
+    pos: int
+    keys: set[tuple[str, str]]
+    genotypes: Counter[tuple[str, ...]]
+    missing: Counter[State]
+    calls: list[tuple[str, ...] | None] | None
+
+    def rows(self) -> Iterator[CohortRow]:
+        an = sum(len(gt) * n for gt, n in self.genotypes.items())
+        callable_samples = self.genotypes.total()
+        unassessed = self.missing[State.NOT_ASSESSED]
+        for ref, alt in sorted(self.keys):
+            ac = het = hom_alt = hemi = 0
+            for gt, n in self.genotypes.items():
+                copies = gt.count(alt)
+                ac += copies * n
+                if copies:
+                    if len(gt) == 1:
+                        hemi += n
+                    elif copies == 2:
+                        hom_alt += n
+                    else:
+                        het += n
+            yield CohortRow(
+                self.chrom,
+                self.pos,
+                ref,
+                alt,
+                ac,
+                an,
+                ac / an if an else None,
+                het,
+                hom_alt,
+                hemi,
+                callable_samples,
+                self.genotypes[(ref,)] + self.genotypes[ref, ref],
+                unassessed,
+                self.missing.total() - unassessed,
+            )
+
+    def diploid_dosages(self, alt: str) -> list[int] | None:
+        """Return dosage in cohort order only if every participant is called diploid."""
+        assert self.calls is not None
+        dosages = []
+        for call in self.calls:
+            if call is None or len(call) != 2:
+                return None
+            dosages.append(call.count(alt))
+        return dosages
+
+
+def _site_calls(
     chrom: str,
     pos: int,
     keys: set[tuple[str, str]],
     active: list[list[Record]],
     evidence: list[EvidenceCursor],
-) -> Iterator[CohortRow]:
+    capture_calls: bool,
+) -> CohortSite:
     ref = next(iter(keys))[0]  # The single-base REF has been checked against the FASTA.
     genotypes: Counter[tuple[str, ...]] = Counter()
     missing: Counter[State] = Counter()
+    calls: list[tuple[str, ...] | None] | None = [] if capture_calls else None
     for sample, cursor in enumerate(evidence):
         state = cursor.at(pos)
         active[sample] = [record for record in active[sample] if record.end >= pos]
@@ -210,47 +265,21 @@ def _site_rows(
             if pos in record.calls or not record.transparent_padding
         ]
         if state is State.EXCLUDED_BY_POLICY:
-            missing[state] += 1
+            gt = None
         elif current:
             if (gt := _genotype(current, pos)) is None:
-                missing[State.NO_CALL] += 1
-            else:
-                genotypes[gt] += 1
+                state = State.NO_CALL
         elif state is State.CALLABLE_REFERENCE:
-            genotypes[ref, ref] += 1
+            gt = (ref, ref)
         else:
+            gt = None
+        if gt is None:
             missing[state] += 1
-    an = sum(len(gt) * n for gt, n in genotypes.items())
-    callable_samples = genotypes.total()
-    unassessed = missing[State.NOT_ASSESSED]
-    for ref, alt in sorted(keys):
-        ac = het = hom_alt = hemi = 0
-        for gt, n in genotypes.items():
-            copies = gt.count(alt)
-            ac += copies * n
-            if copies:
-                if len(gt) == 1:
-                    hemi += n
-                elif copies == 2:
-                    hom_alt += n
-                else:
-                    het += n
-        yield CohortRow(
-            chrom,
-            pos,
-            ref,
-            alt,
-            ac,
-            an,
-            ac / an if an else None,
-            het,
-            hom_alt,
-            hemi,
-            callable_samples,
-            genotypes[(ref,)] + genotypes[ref, ref],
-            unassessed,
-            missing.total() - unassessed,
-        )
+        else:
+            genotypes[gt] += 1
+        if calls is not None:
+            calls.append(gt)
+    return CohortSite(chrom, pos, keys, genotypes, missing, calls)
 
 
 def chromosome_rows(
@@ -260,6 +289,20 @@ def chromosome_rows(
     ranges: list[tuple[int, int]],
     thresholds: Thresholds,
 ) -> Iterator[CohortRow]:
+    for site in chromosome_sites(prepared, chrom, length, ranges, thresholds):
+        yield from site.rows()
+
+
+def chromosome_sites(
+    prepared: Iterable[Prepared],
+    chrom: str,
+    length: int,
+    ranges: list[tuple[int, int]],
+    thresholds: Thresholds,
+    *,
+    selected: dict[int, set[tuple[str, str]]] | None = None,
+) -> Iterator[CohortSite]:
+    """Scan all sites for aggregates, or collect individual calls for selected alleles."""
     with ExitStack() as stack:
         sources, cursors = [], []
         active: list[list[Record]] = []
@@ -299,5 +342,9 @@ def chromosome_rows(
                     active[sample].append(record)
                 if (call := record.calls.get(pos)) is not None:
                     keys.update((call.ref, alt) for alt in call.candidates)
+            if selected is not None:
+                keys.intersection_update(selected.get(pos, ()))
             if keys and region[0] < pos:
-                yield from _site_rows(chrom, pos, keys, active, cursors)
+                yield _site_calls(
+                    chrom, pos, keys, active, cursors, selected is not None
+                )

@@ -81,6 +81,33 @@ class CohortExportBeaconParams(CohortDisclosureParams):
 
 
 @dataclass(frozen=True, kw_only=True)
+class CohortExportBurdenParams(CohortAnalysisParams):
+    """Write private, ancestry-adjusted burden test inputs for local REGENIE."""
+
+    COMMAND = "cohort export-burden"
+
+    masks: Path = param(
+        help="Local wgsextract.burden_masks/1 JSON specifying annotated variants and masks.",
+        path="file",
+    )
+    min_pca_overlap: float = param(
+        0.5,
+        minimum=0.0,
+        help="Minimum fraction of PCA reference sites with data per participant.",
+    )
+    private_handoff: bool = param(
+        False,
+        action="store_true",
+        help="Acknowledge that the local outputs include sensitive genotypes and covariates.",
+    )
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if not 0 <= self.min_pca_overlap <= 1:
+            raise UsageError("--min-pca-overlap must be between 0 and 1.")
+
+
+@dataclass(frozen=True, kw_only=True)
 class CohortSummarizeParams(CohortDisclosureParams):
     """Summarize autosomal SNVs from a local cohort manifest and matched gVCFs."""
 

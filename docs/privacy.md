@@ -88,6 +88,11 @@ the minimums below. It never writes a participant join or uploads the
 snapshot. The allele denominators disclose more than `summarize --export`;
 both files need a separate disclosure review before sharing.
 
+[`cohort export-burden`](cohort.md#prepare-a-private-burden-test-handoff-for-regenie)
+is a different, private local-file handoff. It requires `--private-handoff`
+because it writes participant IDs, genotypes, and ancestry covariates.
+It does not apply the aggregate disclosure minimums or authorize any transfer.
+
 The exact summary keeps all rows and flags those that fall below the
 disclosure minimums. The optional export omits those rows entirely. These
 top-level `config.toml` settings can be overridden for a single run:

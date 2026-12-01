@@ -312,7 +312,7 @@ class CohortAnalysis:
                 )
             joined = join(
                 self.cohort,
-                (item.primary_samples for item in prepared),
+                [item.primary_sample_names for item in prepared],
                 self.min_relatedness,
             )
             yield CohortScan(prepared, lengths, scope, self.thresholds, joined)

@@ -5,7 +5,7 @@ from __future__ import annotations
 import csv
 import math
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +20,7 @@ from wgsextract_cli.commands.cohort_inputs import (
 )
 from wgsextract_cli.core.ref_library.assets import input_stem
 from wgsextract_cli.core.results import fingerprint, warn
+from wgsextract_cli.core.sample_types import is_superpopulation
 from wgsextract_cli.core.utils import UsageError
 
 
@@ -75,7 +76,10 @@ def _records(artifact: Artifact, fields: set[str]) -> Iterable[dict[str, str]]:
 
 
 def _read_relatedness(
-    relatedness: Relatedness, participants: tuple[Participant, ...], minimum: float
+    relatedness: Relatedness,
+    participants: tuple[Participant, ...],
+    primary_sample_names: Sequence[list[str]],
+    minimum: float,
 ) -> dict[int, dict[str, object]]:
     qc = _qc_result(relatedness.result, "qc relate", "the relatedness result")
     for table, role in (
@@ -87,12 +91,23 @@ def _read_relatedness(
         if matching != [fingerprint(table.path)]:
             raise ValueError
     inputs: dict[str, set[Path]] = defaultdict(set)
+    input_samples: dict[tuple[str, Path], set[str]] = {}
     for row in qc["inputs"]:
         if row["role"] == "input" and isinstance(row.get("fingerprint"), str):
-            inputs[row["fingerprint"]].add(Path(row["path"]))
-    sources: dict[tuple[Path, str], set[int]] = defaultdict(set)
-    for index, person in enumerate(participants):
-        for artifact in (person.variants, person.alignment):
+            digest = row["fingerprint"]
+            path = Path(row["path"])
+            inputs[digest].add(path)
+            artifact = row.get("artifact")
+            samples = artifact.get("samples") if isinstance(artifact, dict) else None
+            if isinstance(samples, list) and all(isinstance(s, str) for s in samples):
+                input_samples[digest, path] = set(samples)
+    sources: dict[Path, dict[str, set[int]]] = defaultdict(lambda: defaultdict(set))
+    originals: dict[Path, set[str]] = defaultdict(set)
+    complete_origins: set[Path] = set()
+    for index, (person, names) in enumerate(
+        zip(participants, primary_sample_names, strict=True)
+    ):
+        for artifact, vcf_names in ((person.variants, names), (person.alignment, [])):
             if artifact is None or (digest := fingerprint(artifact.path)) is None:
                 continue
             if digest not in inputs:
@@ -100,31 +115,55 @@ def _read_relatedness(
             # The prior manifest may name a symlink or old path. It only
             # supplies aliases for an already verified fingerprint; never open it.
             for source in inputs[digest] | {artifact.path}:
-                sources[source, person.sample].add(index)
-                sources[source, f"{input_stem(source)}_{person.sample}"].add(index)
+                sources[source][person.sample].add(index)
+                raw_names = vcf_names or input_samples.get((digest, source))
+                if raw_names:
+                    complete_origins.add(source)
+                originals[source].update(raw_names or [person.sample])
     by_sample: dict[str, int] = {}
     joined: dict[int, dict[str, object]] = {}
+    observations: dict[Path, list[dict[str, str]]] = defaultdict(list)
     for row in _records(
         relatedness.samples,
         {"input", "sample", "sex", "sex_confidence", "called_sites_only"},
     ):
         # Never follow a path named by an earlier result or by the table.
         source = Path(row["input"])
-        matches = sources.get((source, row["sample"]))
-        if not matches:
-            continue
-        if len(matches) != 1:
+        if source in sources:
+            observations[source].append(row)
+    for source, rows in observations.items():
+        observed_names = {row["sample"] for row in rows}
+        prefix = f"{input_stem(source)}_"
+        # qc relate applies its prefix to all samples from a file, or to none.
+        prefixed = {prefix + name for name in originals[source]}
+        if source not in complete_origins:
+            observed_names.intersection_update(originals[source] | prefixed)
+            if not observed_names:
+                continue
+        is_raw = observed_names <= originals[source]
+        is_prefixed = observed_names <= prefixed
+        if is_raw == is_prefixed:
             raise ValueError
-        number = next(iter(matches))
-        if number in joined or row["sample"] in by_sample:
-            raise ValueError
-        by_sample[row["sample"]] = number
-        joined[number] = {
-            "sex": row["sex"],
-            "sex_confidence": row["sex_confidence"],
-            "called_sites_only": row["called_sites_only"] == "true",
-            "flagged_pairs": 0,
-        }
+        if is_raw:
+            prefix = ""
+        for row in rows:
+            matches = sources[source].get(row["sample"].removeprefix(prefix))
+            if not matches:
+                continue
+            if len(matches) != 1:
+                raise ValueError
+            number = next(iter(matches))
+            if number in joined or row["sample"] in by_sample:
+                raise ValueError
+            by_sample[row["sample"]] = number
+            joined[number] = {
+                "sex": row["sex"],
+                "sex_confidence": row["sex_confidence"],
+                "called_sites_only": row["called_sites_only"] == "true",
+                "flagged_pairs": 0,
+            }
+            if is_superpopulation(population := row.get("superpopulation")):
+                joined[number]["superpopulation"] = population
     if not joined:
         raise ValueError
     related_pairs = 0
@@ -174,11 +213,13 @@ def _read_relatedness(
 
 
 def join(
-    cohort: Cohort, sample_counts: Iterable[int], min_relatedness: float
+    cohort: Cohort, sample_names: Sequence[list[str]], min_relatedness: float
 ) -> list[dict[str, object]]:
     try:
         related = (
-            _read_relatedness(cohort.relatedness, cohort.participants, min_relatedness)
+            _read_relatedness(
+                cohort.relatedness, cohort.participants, sample_names, min_relatedness
+            )
             if cohort.relatedness
             else {}
         )
@@ -189,9 +230,9 @@ def join(
     joined: list[dict[str, object]] = []
     panels = set()
     for index, (person, samples) in enumerate(
-        zip(cohort.participants, sample_counts, strict=True)
+        zip(cohort.participants, sample_names, strict=True)
     ):
-        ancestry = ancestry_join(person, index + 1, cohort.build, samples)
+        ancestry = ancestry_join(person, index + 1, cohort.build, len(samples))
         if ancestry is not None:
             panels.add(ancestry[0])
         joined.append(
