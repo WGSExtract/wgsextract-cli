@@ -40,6 +40,10 @@ from .diploid_codes import (
 _MAX_SPAN_HET_SEARCH = 10
 
 
+class _UnrepresentableSpanError(WGSExtractError):
+    """Raised only when a valid span cannot be represented as one VCF record."""
+
+
 @dataclass
 class FastaToGvcfStats:
     """Summary counters collected during diploid consensus FASTA -> gVCF conversion."""
@@ -284,7 +288,7 @@ def _reconstruct_span(
                     stats.insertions_consumed += 1
                 return cand1, cand2
 
-    raise WGSExtractError(
+    raise _UnrepresentableSpanError(
         f"Compound indel span at {chrom}:{span_start_pos1}-{region_start1 + span_end} "
         f"('{target_cons}') cannot be represented losslessly as an unphased gVCF record."
     )
@@ -323,7 +327,7 @@ def _reconstruct_span_records(
         return [
             (region_start1 + span_start, ref_seq[span_start : span_end + 1], hap1, hap2)
         ]
-    except WGSExtractError:
+    except _UnrepresentableSpanError:
         has_ins = any(
             cons_seq[idx] in INSERTION_FLAG_LOWER
             for idx in range(span_start, span_end + 1)

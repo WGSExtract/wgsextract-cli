@@ -364,7 +364,13 @@ def _finalize_insertion(
                 f"Malformed [anchor_alleles={raw_anchor}] on insertion contig '{header.name}'."
             )
         p1, p2 = parts[0].strip().upper(), parts[1].strip().upper()
-        if not p1 or not p2 or p1[0] not in "ACGT-" or p2[0] not in "ACGT-":
+        if (
+            not p1
+            or not p2
+            or p1[0] not in "ACGT-"
+            or p2[0] not in "ACGT-"
+            or not all(ch in "ACGT" for ch in p1[1:] + p2[1:])
+        ):
             raise WGSExtractError(
                 f"Malformed [anchor_alleles={raw_anchor}] on insertion contig '{header.name}'."
             )
@@ -381,6 +387,10 @@ def _finalize_insertion(
                 f"Malformed [alleles={raw_alleles}] on insertion contig '{header.name}'."
             )
         a1, a2 = parts[0].strip().upper(), parts[1].strip().upper()
+        if not all(ch in "ACGT" for ch in a1 + a2):
+            raise WGSExtractError(
+                f"Malformed [alleles={raw_alleles}] on insertion contig '{header.name}'."
+            )
         if encode_insertion_pair(a1, a2) != seq:
             raise WGSExtractError(
                 f"Modifier [alleles={raw_alleles}] on insertion contig '{header.name}' "
