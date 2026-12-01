@@ -1,9 +1,9 @@
 """Shared CLI help and log messages for the ``raw`` commands."""
 
 CLI_HELP = {
-    "cmd_raw": "Transform diploid consensus FASTA (.dfna) and RAW genotype files.",
-    "cmd_raw-to-fasta": "Convert a gVCF or VCF into a coordinate-preserving diploid consensus FASTA (.dfna.gz).",
-    "cmd_raw-from-fasta": "Convert a diploid consensus FASTA (.dfna / .dfna.gz) back into a standard gVCF.",
+    "cmd_raw": "Diploid consensus FASTA (.dfna) and RAW genotype tools.",
+    "cmd_raw-to-fasta": "Convert gVCF/VCF to diploid consensus FASTA (.dfna.gz).",
+    "cmd_raw-from-fasta": "Convert diploid consensus FASTA (.dfna) to gVCF.",
 }
 
 LOG_MESSAGES = {
