@@ -304,12 +304,89 @@ def test_microarray_merge_vendor_exports_retire_html_and_build_guard(tmp_path):
     assert not v4_path.exists()
     assert not anc_path.exists()
 
-    # Overwriting an input file via --output is refused cleanly (exit 2).
+    # Overwriting or retiring an input file via --output is refused cleanly (exit 2).
     rc, _, stderr = run_cli(
         ["microarray", "merge", str(k1), str(k2), "--output", str(k1)]
     )
     assert rc == 2
     assert "overwrite an input file" in stderr
+    assert k1.is_file()
+
+    # PR #1849 regression: --output matching an input with another vendor format
+    # must NOT delete the input through stale-file retirement.
+    rc, _, stderr = run_cli(
+        [
+            "microarray",
+            "merge",
+            str(k1),
+            str(k2),
+            "--output",
+            str(k1),
+            "--formats",
+            "ancestry",
+        ]
+    )
+    assert rc == 2
+    assert "matches an input file" in stderr
+    assert k1.is_file()
+
+    # Input matching a stale vendor-export filename is also protected from retirement.
+    ftdna_in = tmp_path / "protect_FTDNA.csv"
+    ftdna_in.write_text(
+        '# build 37\nRSID,CHROMOSOME,POSITION,RESULT\n"rs1","1","10000","AA"\n',
+        encoding="utf-8",
+    )
+    rc, _, stderr = run_cli(
+        [
+            "microarray",
+            "merge",
+            str(ftdna_in),
+            str(k2),
+            "--output",
+            str(tmp_path / "protect"),
+            "--formats",
+            "ancestry",
+        ]
+    )
+    assert rc == 2
+    assert "matches an input file" in stderr
+    assert ftdna_in.is_file()
+
+    # PR #1849 regression: an all-no-call SNV sharing a coordinate with a called
+    # InDel is preserved as -- and the colliding InDel never fills the SNV template probe.
+    nc1 = tmp_path / "nc1.txt"
+    nc2 = tmp_path / "nc2.txt"
+    nc1.write_text(
+        "# build 37\nrs3131972\t1\t752721\t--\ni_indel_col\t1\t752721\tII\n",
+        encoding="utf-8",
+    )
+    nc2.write_text(
+        "# build 37\nrs3131972\t1\t752721\t--\nrs9999999\t2\t50000\tTT\n",
+        encoding="utf-8",
+    )
+    out_nc_indel = tmp_path / "out_nc_indel"
+    rc, _, stderr = run_cli(
+        [
+            "microarray",
+            "merge",
+            str(nc1),
+            str(nc2),
+            "--formats",
+            "23andme_v4",
+            "--no-html",
+            "--outdir",
+            str(out_nc_indel),
+        ]
+    )
+    assert rc == 0, stderr
+    nc_rows = _parse_superkit(out_nc_indel / "nc1_merged.txt")
+    assert nc_rows[("1", 752721, "snv")] == ("rs3131972", "--")
+    assert nc_rows[("1", 752721, "indel")] == ("i_indel_col", "II")
+    v4_nc_text = (out_nc_indel / "nc1_merged_23andMe_V4.txt").read_text(
+        encoding="utf-8"
+    )
+    assert "rs3131972\t1\t752721\t--" in v4_nc_text
+    assert "rs3131972\t1\t752721\tII" not in v4_nc_text
 
     # Exporting GRCh37 vendor template from GRCh38 inputs is rejected cleanly.
     g1 = tmp_path / "g38_1.txt"
@@ -625,9 +702,75 @@ def test_microarray_merge_four_common_vendor_styles(tmp_path):
     assert "rs_mt\t26\t73\tA\tA\n" in anc
 
     ftdna = (outdir / "superkit_FTDNA.csv").read_text(encoding="utf-8")
+    assert "# Reference human assembly: GRCh37\n" in ftdna
     assert '"rs_par","XY","150000","CT"\n' in ftdna
     assert '"rs_x_0","X","5000000","GG"\n' in ftdna
 
     mh = (outdir / "superkit_MyHeritage.csv").read_text(encoding="utf-8")
     assert '"rs_par","X","150000","CT"\n' in mh
     assert '"rs_nc","1","20000","--"\n' in mh
+
+    # PR #1849 regression: explicit sole --formats 23andme uses native single-letter
+    # male haploid encoding (matching multi-vendor --formats 23andme,ancestry).
+    out_23_only = tmp_path / "out_23_only"
+    rc, _, stderr = run_cli(
+        [
+            "microarray",
+            "merge",
+            str(a1),
+            str(a2),
+            "--formats",
+            "23andme",
+            "--output",
+            "superkit",
+            "--no-html",
+            "--outdir",
+            str(out_23_only),
+        ]
+    )
+    assert rc == 0, stderr
+    t23_only = (out_23_only / "superkit.txt").read_text(encoding="utf-8")
+    assert "rs_par\tX\t150000\tCT\n" in t23_only
+    assert "rs_x_0\tX\t5000000\tG\n" in t23_only
+    assert "rs_y\tY\t7985781\tG\n" in t23_only
+    assert "rs_mt\tMT\t73\tA\n" in t23_only
+
+    # PR #1849 regression: FTDNA output preserves GRCh38 build metadata so reusing
+    # it against a GRCh37 input is rejected by the mixed-build guard.
+    g38_a = tmp_path / "g38_a.txt"
+    g38_b = tmp_path / "g38_b.txt"
+    g38_a.write_text("# build 38\nrs1\t1\t10000\tAG\n", encoding="utf-8")
+    g38_b.write_text("# build 38\nrs1\t1\t10000\tAG\n", encoding="utf-8")
+    out_ftdna38 = tmp_path / "out_ftdna38"
+    rc, _, stderr = run_cli(
+        [
+            "microarray",
+            "merge",
+            str(g38_a),
+            str(g38_b),
+            "--formats",
+            "ftdna",
+            "--output",
+            "b38",
+            "--no-html",
+            "--outdir",
+            str(out_ftdna38),
+        ]
+    )
+    assert rc == 0, stderr
+    ftdna38_path = out_ftdna38 / "b38_FTDNA.csv"
+    assert "# Reference human assembly: GRCh38\n" in ftdna38_path.read_text(
+        encoding="utf-8"
+    )
+    rc, _, stderr = run_cli(
+        [
+            "microarray",
+            "merge",
+            str(ftdna38_path),
+            str(a1),
+            "--outdir",
+            str(tmp_path / "out_mixed"),
+        ]
+    )
+    assert rc == 1
+    assert "different reference genome builds" in stderr

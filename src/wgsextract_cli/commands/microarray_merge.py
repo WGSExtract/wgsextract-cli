@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import tempfile
+from collections.abc import Sequence
 from pathlib import Path
 
 from wgsextract_cli import __version__
@@ -15,6 +16,7 @@ from wgsextract_cli.core.microarray.formats import (
     resolve_format_key,
 )
 from wgsextract_cli.core.microarray.raw_merge import (
+    MergedRow,
     VendorExportSummary,
     merge_raw_files,
 )
@@ -126,7 +128,9 @@ def _resolve_output_targets(
 
 
 def _ensure_no_input_overwrite(
-    input_paths: list[Path], output_paths: list[Path]
+    input_paths: list[Path],
+    output_paths: list[Path],
+    retire_paths: list[Path] | tuple[Path, ...] = (),
 ) -> None:
     resolved_inputs = {p.resolve() for p in input_paths}
     for out_path in output_paths:
@@ -135,6 +139,35 @@ def _ensure_no_input_overwrite(
                 f"Output path {out_path} would overwrite an input file; "
                 "choose a different --output name or --outdir."
             )
+    for retire_path in retire_paths:
+        if retire_path.resolve() in resolved_inputs:
+            raise UsageError(
+                f"Stale output cleanup path {retire_path} matches an input file; "
+                "choose a different --output name or --outdir."
+            )
+
+
+def _indel_calls_for_templates(
+    merged_rows: Sequence[MergedRow],
+) -> dict[tuple[str, str, str], str]:
+    """Index merged InDel rows by ``(rsid, vendor_chrom, pos)`` for template export."""
+    indel_calls: dict[tuple[str, str, str], str] = {}
+    for row in merged_rows:
+        if not row.is_indel:
+            continue
+        chroms = {row.chrom}
+        if row.is_par:
+            chroms.update({"25", "XY"})
+        elif row.chrom == "X":
+            chroms.add("23")
+        elif row.chrom == "Y":
+            chroms.add("24")
+        elif row.chrom == "MT":
+            chroms.update({"26", "M"})
+        pos_str = str(row.pos)
+        for chrom in chroms:
+            indel_calls[(row.rsid, chrom, pos_str)] = row.genotype
+    return indel_calls
 
 
 def run_microarray_merge(params: MicroarrayMergeParams) -> None:
@@ -151,16 +184,16 @@ def run_microarray_merge(params: MicroarrayMergeParams) -> None:
     conflicts_path = folder / f"{stem}_conflicts.tsv"
     html_path = folder / f"{stem}_merge.html"
 
-    # When only vendor styles are requested (and not the bare default), write
-    # one union file per selected vendor style; otherwise always write the
-    # default 23andMe-style superkit <stem>.txt.
-    write_default_superkit = not vendor_styles or vendor_styles == ["23andme"]
+    # When only vendor styles are requested (and not the bare default or sole
+    # 23andMe), write one union file per selected vendor style; otherwise write
+    # <stem>.txt (using native 23andMe haploid encoding when 23andme is
+    # explicitly selected, or the canonical 4-col writer for the bare default).
+    explicit_23andme_default = vendor_styles == ["23andme"]
+    write_default_superkit = not vendor_styles or explicit_23andme_default
     planned_style_paths: list[tuple[str, str, Path]] = []
-    if not (vendor_styles == ["23andme"] and not template_formats):
+    if not explicit_23andme_default:
         for style in vendor_styles:
             label, suffix = VENDOR_STYLES[style]
-            if style == "23andme" and write_default_superkit:
-                continue
             planned_style_paths.append(
                 (style, label, folder / f"{stem}_{label}{suffix}")
             )
@@ -180,7 +213,22 @@ def run_microarray_merge(params: MicroarrayMergeParams) -> None:
         *(p for _, _, p in planned_style_paths),
         *(p for _, p in planned_template_paths),
     ]
-    _ensure_no_input_overwrite(input_paths, all_targets)
+    kept_targets = {p.resolve() for p in all_targets}
+    retire_paths: list[Path] = []
+    if not params.html and html_path.resolve() not in kept_targets:
+        retire_paths.append(html_path)
+    if not write_default_superkit and superkit_path.resolve() not in kept_targets:
+        retire_paths.append(superkit_path)
+    for label, suffix in VENDOR_STYLES.values():
+        candidate = folder / f"{stem}_{label}{suffix}"
+        if candidate.resolve() not in kept_targets:
+            retire_paths.append(candidate)
+    for known_fmt, fmt_info in _TEMPLATE_FORMATS.items():
+        candidate = folder / f"{stem}_{known_fmt}{fmt_info['suffix']}"
+        if candidate.resolve() not in kept_targets:
+            retire_paths.append(candidate)
+    retire_paths = list(dict.fromkeys(retire_paths))
+    _ensure_no_input_overwrite(input_paths, all_targets, retire_paths)
 
     summary, merged_rows = merge_raw_files(
         input_paths,
@@ -203,30 +251,24 @@ def run_microarray_merge(params: MicroarrayMergeParams) -> None:
     folder.mkdir(parents=True, exist_ok=True)
     vendor_exports: list[VendorExportSummary] = []
 
-    kept_targets = {p.resolve() for p in all_targets}
-    retire_paths: list[Path] = []
-    if not params.html and html_path.is_file():
-        retire_paths.append(html_path)
-    if not write_default_superkit and superkit_path.is_file():
-        retire_paths.append(superkit_path)
-    for label, suffix in VENDOR_STYLES.values():
-        candidate = folder / f"{stem}_{label}{suffix}"
-        if candidate.resolve() not in kept_targets and candidate.is_file():
-            retire_paths.append(candidate)
-    for known_fmt, fmt_info in _TEMPLATE_FORMATS.items():
-        candidate = folder / f"{stem}_{known_fmt}{fmt_info['suffix']}"
-        if candidate.resolve() not in kept_targets and candidate.is_file():
-            retire_paths.append(candidate)
-
     with tempfile.TemporaryDirectory(dir=folder, prefix=".wgse_raw_merge_") as work:
         work_dir = Path(work)
         staged_map: dict[Path, Path] = {}
 
         if write_default_superkit:
             staged_superkit = work_dir / superkit_path.name
-            write_merged_superkit(
-                staged_superkit, summary, merged_rows, version=__version__
-            )
+            if explicit_23andme_default:
+                write_vendor_style_superkit(
+                    staged_superkit,
+                    "23andme",
+                    summary,
+                    merged_rows,
+                    version=__version__,
+                )
+            else:
+                write_merged_superkit(
+                    staged_superkit, summary, merged_rows, version=__version__
+                )
             staged_map[staged_superkit] = superkit_path
 
         for style, label, final_style in planned_style_paths:
@@ -251,8 +293,9 @@ def run_microarray_merge(params: MicroarrayMergeParams) -> None:
                 summary,
                 merged_rows,
                 version=__version__,
-                prefer_snv_on_collision=True,
+                include_indels=False,
             )
+            indel_calls = _indel_calls_for_templates(merged_rows)
             for fmt_name, final_vendor in planned_template_paths:
                 staged_vendor = work_dir / final_vendor.name
                 tally = convert_to_vendor_format(
@@ -260,6 +303,7 @@ def run_microarray_merge(params: MicroarrayMergeParams) -> None:
                     str(vendor_source),
                     str(staged_vendor),
                     roots,
+                    indel_calls=indel_calls,
                     quirks="corrected",
                     source_build=summary.build,
                 )

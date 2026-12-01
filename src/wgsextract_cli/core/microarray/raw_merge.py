@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -37,13 +37,7 @@ MAX_MERGE_FILES = 10
 CONFLICT_POLICIES = ("nocall", "priority", "majority")
 INLINE_CONFLICT_LIMIT = 100
 
-_PRIMARY_MERGE_CHROMS = (
-    *(str(i) for i in range(1, 23)),
-    "X",
-    "XY",
-    "Y",
-    "MT",
-)
+_PRIMARY_MERGE_CHROMS = (*(str(i) for i in range(1, 23)), "X", "XY", "Y", "MT")
 _PRIMARY_RANK = {c: idx for idx, c in enumerate(_PRIMARY_MERGE_CHROMS)}
 _OUTPUT_CHROM_RANK = {
     **{str(i): i for i in range(1, 23)},
@@ -108,16 +102,7 @@ class ChromMergeStats:
     ploidy_mode: str
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "chrom": self.chrom,
-            "total": self.total,
-            "called": self.called,
-            "nocall": self.nocall,
-            "single_file": self.single_file,
-            "agreed": self.agreed,
-            "conflicts": self.conflicts,
-            "ploidy_mode": self.ploidy_mode,
-        }
+        return asdict(self)
 
 
 @dataclass(frozen=True)
@@ -155,12 +140,7 @@ class VendorExportSummary:
     autosomal_called: int
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "format_name": self.format_name,
-            "filename": self.filename,
-            "autosomal_sites": self.autosomal_sites,
-            "autosomal_called": self.autosomal_called,
-        }
+        return asdict(self)
 
 
 @dataclass(frozen=True)
@@ -639,7 +619,8 @@ def merge_raw_files(
 
     merged_rows: list[MergedRow] = []
     conflict_records: list[ConflictRecord] = []
-    called_coords: set[tuple[str, int]] = set()
+    called_snv_coords: set[tuple[str, int]] = set()
+    called_indel_rsids: dict[tuple[str, int], set[str]] = {}
 
     total_called = 0
     total_nocall = 0
@@ -650,8 +631,13 @@ def merge_raw_files(
     strand_normalized = 0
 
     for (out_chrom, pos, is_indel), by_file in called_sites.items():
-        called_coords.add((out_chrom, pos))
         obs_list = [by_file[i] for i in sorted(by_file)]
+        if is_indel:
+            called_indel_rsids.setdefault((out_chrom, pos), set()).update(
+                rid for o in obs_list for rid in o.rsids
+            )
+        else:
+            called_snv_coords.add((out_chrom, pos))
         compare_chrom = _site_compare_chrom(out_chrom, pos)
         rsid = _pick_rsid([rid for o in obs_list for rid in o.rsids], out_chrom, pos)
         is_hap = compare_chrom in ("Y", "MT") or (
@@ -721,8 +707,13 @@ def merge_raw_files(
 
     # Preserve positions that were no-calls across every file that contained them.
     for (out_chrom, pos), rsids in nocall_sites.items():
-        if (out_chrom, pos) in called_coords:
+        if (out_chrom, pos) in called_snv_coords:
             continue
+        indel_rsids = called_indel_rsids.get((out_chrom, pos))
+        if indel_rsids is not None:
+            rsids = [rid for rid in rsids if rid not in indel_rsids]
+            if not rsids:
+                continue
         compare_chrom = _site_compare_chrom(out_chrom, pos)
         rsid = _pick_rsid(rsids, out_chrom, pos)
         acc = per_chrom.setdefault(compare_chrom, _ChromAccum())
@@ -746,12 +737,11 @@ def merge_raw_files(
     chrom_rows: list[ChromMergeStats] = []
     for chrom in sorted(per_chrom, key=_chrom_sort_key):
         acc = per_chrom[chrom]
-        if chrom == "XY":
-            ploidy_mode = "diploid"
-        elif chrom in ("Y", "MT") or (chrom == "X" and x_haploid_merge):
-            ploidy_mode = "haploid"
-        else:
-            ploidy_mode = "diploid"
+        ploidy_mode = (
+            "haploid"
+            if chrom in ("Y", "MT") or (chrom == "X" and x_haploid_merge)
+            else "diploid"
+        )
         chrom_rows.append(
             ChromMergeStats(
                 chrom=chrom,
