@@ -5,6 +5,131 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 Unreleased changes are tracked in [fragments](changelog/unreleased/README.md).
 
+## [0.12.0] - 2026-12-01
+
+### Added
+- Tables on **Reference Data**, **Reference Genomes** and **Tools** sort by
+  any column: click a heading for ascending, again for descending. **Default
+  Sort**, beside the filter, restores the original order.
+- Setup's first step checks for an app update. The desktop app's startup
+  check fills it in, and **Rerun Setup** checks again, so one click shows
+  whether the app itself needs an update.
+- The Y-only and Y and MT extraction buttons can include the GRCh38
+  Y-associated scaffold for YFull BAM uploads. Check **Include Y-associated
+  contigs** to opt in
+  ([#1721, Y-associated contig support](https://github.com/WGSExtract/wgsextract-cli/issues/1721)).
+- Troubleshooting links in error notices, warnings and result cards open in the system browser when clicked. The desktop user guide explains how to choose an analysis and find help ([#1726, diagnostic links and guides](https://github.com/WGSExtract/wgsextract-cli/issues/1726)).
+- Settings warns when a temporary, reference or output folder appears to sync
+  to the cloud. You can still save the setting.
+- **VCF Management** starts with **Index**, which becomes **Unindex** once the
+  VCF has an index, then **BGZF**, which recompresses a vendor's gzip VCF
+  so tools accept it (greyed out once a VCF is BGZF; **Index** waits for it),
+  then **To VCF**, enabled when a gVCF is selected: it
+  writes the gVCF's variant calls as a regular VCF. **Basic Info** says
+  whether a file is a gVCF or a VCF.
+- **Extract: FASTQ** has a new **FASTQ Management** section: **Merge FASTQs**
+  finds a sample's other FASTQs from **FASTQ R1** and merges them as checked
+  (**Merge lanes**, on by default, **Interleave pairs**, **Merge runs**), and
+  **Split FASTQ** splits one by **Split pairs**, **Split lanes** or **Split runs**.
+- Added a **Detailed Info** action under **Analyze: RAW** that runs
+  `info chip --detailed`, displays a styled Result Card with per-chromosome
+  calls, zygosity, reference/half-variant/variant rates, ploidy, and allele
+  breakdown, and writes `<stem>_raw_info.html`
+  ([#1822, microarray RAW Detailed Info](https://github.com/WGSExtract/wgsextract-cli/pull/1822)).
+- **Compare Two Microarray RAW Files** action and Result Card under **Analyze:
+  RAW**, running `wgsextract microarray compare` with XY PAR reconciliation,
+  chromosome concordance breakdown, genotype distribution, and inline
+  mismatches when fewer than 100
+  ([#1840, pairwise microarray RAW file compare](https://github.com/WGSExtract/wgsextract-cli/pull/1840)).
+- **Extract: RAW** now includes **Merge Microarray RAW Files** to combine 2 to
+  10 microarray RAW files into a single superkit in selected vendor formats
+  (23andMe, AncestryDNA, FamilyTreeDNA, or MyHeritage), with conflict policy
+  options and an inline summary result card
+  ([#1849, Extract: RAW microarray merge](https://github.com/WGSExtract/wgsextract-cli/pull/1849)).
+
+### Changed
+- Bump the bundled WGSExtract CLI installer target to `v0.12.0` ([release notes](https://github.com/WGSExtract/wgsextract-cli/releases/tag/v0.12.0)).
+- The sidebar is reorganized by what a page does with each kind of file.
+  **Analyze** has **FASTQ**, **BAM/CRAM**, **VCF** and a new **RAW** page;
+  **Extract** has **FASTQ**, **BAM/CRAM**, **VCF** and **RAW**; **Explore**
+  has **Genome viewer**, **Gene page**, a new **Gene Region BED** page and
+  **Workflows**. The **Microarray**, **Ancestry** and **Annotate** pages are
+  split among them: haplogroups, genotyping and Y-STRs go to Analyze:
+  BAM/CRAM, microarray generation to Extract: BAM/CRAM, chip identification
+  (now in Basic) to Analyze: RAW, and trio and VEP analysis to Analyze: VCF.
+  Each page's heading names its group, such as **Analyze: BAM/CRAM**.
+- Coverage buttons have their own **Breadth of Coverage** section, and **Info
+  Commands** is now **Information**, where **Identify Reference** also lives.
+  **Repair FTDNA VCF** (now in Basic) and **Variant Table** form a new **VCF
+  Management** section, and **Phase VCF** has its own BAM/CRAM input.
+- **Standard UI Options** can be collapsed and starts collapsed. **Users
+  Workspace Settings** is now available in Basic mode too, collapsed by default.
+- The app version under its name turns red when it is out of date. A
+  development run shows the latest release's version followed by **Dev**, and
+  always counts as out of date. A release found with **File > Check for
+  Updates** also turns it red, even when you choose **Not Now**. **Rerun
+  Setup** leaves an update that is downloading, installing or already
+  downloaded as it is.
+- **Network mode** moved to the bottom of **Setup**, with its explanation in
+  a tooltip. **Off** is now the single switch for all network activity,
+  including the update checks at startup and during setup, and the top-left
+  badge reads **NETWORK OFF** while it is on. Below it, **Allow check for
+  updates** (on by default, turned off by **Not now**) stops only the update
+  checks, so **Low** can run without them.
+- The first-launch dialog explains that **Not now** leaves WGS Extract unable
+  to run commands until setup runs, and that only Network mode Off blocks all
+  network activity.
+- The users workspace location now heads **Users Workspace Settings** as
+  **Current {{usersWorkspace}}** and **Change {{usersWorkspace}}**.
+- **Output Directory** shows `{{inputs}}/WGSEv6` while it is empty, as a
+  reminder of the default.
+- **To Unaligned BAM** and **To FASTQ** (formerly **Unalign to FASTQ**) are
+  available in Basic mode under **Realign/Unalign BAM/CRAM**. **More BAM Tools**
+  is now **Merge BAM/CRAMs**.
+- An unaligned BAM (uBAM) is recognised when it is loaded: **Sort** and
+  **Index** stay disabled for it in both modes, with a tooltip saying why, and
+  never turn into **Unsort** or **Unindex**; **To Unaligned BAM** is hidden.
+  The **Basic Info** and **Detailed Info** cards label it an unaligned BAM.
+- **Unsort** writes a copy sorted by read name, each read beside its mate,
+  instead of only marking the header unsorted.
+- **Variant Table** and its options move from **VCF Management** to a section
+  of their own, last on **Extract: VCF**.
+
+### Removed
+- The **Privacy mode** checkbox and the **Network & Privacy** section.
+  **Check for updates at launch** became **Allow check for updates** and keeps
+  its saved choice; Privacy mode on reads as unchecked.
+- The **Reference Genome**, **Input VCF**, **Mother VCF**, **Father VCF** and
+  **Haplogrep JAR Path** settings. Choose inputs on each command's page;
+  Haplogrep is part of the installed CLI.
+
+### Fixed
+- Actions keep showing progress and can still be cancelled when the local
+  job server's event streams are busy
+  ([#1711, local server hardening](https://github.com/WGSExtract/wgsextract-cli/issues/1711)).
+- Closing the desktop app, including with Cmd+Q on macOS, stops its background
+  server without freezing the window.
+- On macOS, **File > Uninstall** sits above the separator and leaves app data
+  untouched if the app cannot be moved to the Trash.
+- Restore readable action icons and keep command output resizable with the sidebar
+  collapsed. Both splitters support the keyboard and stop dragging when interrupted.
+- Remove stale tooltips on redraw, prevent duplicate event handlers, and let users
+  retry a failed update check without accidentally starting the installer twice.
+- Refresh stale action checks and setup results, open the first selected file in
+  the read viewer, and report when a remote file changes during use.
+- Confirm setup downloads without blocking the interface and check the correct
+  app-data folder on case-sensitive systems.
+- Screen readers now announce the names of icon-only actions. The Setup and
+  action confirmation dialogs keep keyboard focus inside, close with Escape,
+  and return focus to the initiating control or Setup banner.
+- The desktop updater, dialogs, native menus, and associated accessibility
+  labels now follow the selected interface language.
+- Update downloads with no reported size no longer announce a misleading 0%.
+
+### Security
+- Desktop updates are cached privately and checked again before installation.
+  The desktop window also blocks navigation away from its local app server.
+
 ## [0.9.0] - 2026-11-28
 
 ### Added
