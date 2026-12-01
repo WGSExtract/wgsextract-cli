@@ -79,7 +79,9 @@ publishes only after preflight passes.
    the returned run IDs and commit SHA. All must finish successfully. To
    avoid competing for hosted macOS runners, Release starts with CLI smoke
    and dispatches the other macOS-using workflows one at a time as each
-   succeeds. Workflows without macOS jobs run in parallel:
+   succeeds. Workflows without macOS jobs run in parallel. On retry it
+   waits for any still-running macOS gates on that tag before starting
+   fresh runs. The preflight controller has a six-hour limit:
 
    - `ubuntu_ci.yml`, `windows_ci.yml`, `macos_ci.yml`, and `linux_arm64.yml`
      (full test suites; these workflows also run nightly on `main`).

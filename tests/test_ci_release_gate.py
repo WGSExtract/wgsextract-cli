@@ -91,6 +91,8 @@ class PreflightAPI:
         self, endpoint: str, payload: dict[str, Any] | None = None
     ) -> dict[str, Any]:
         if payload is None:
+            if "/actions/runs?" in endpoint:
+                return {"workflow_runs": []}
             if endpoint.endswith("/artifacts?name=gui-release-assets"):
                 return {
                     "artifacts": [
@@ -212,6 +214,39 @@ def test_failed_or_foreign_run_refuses_to_complete_preflight(
     with pytest.raises(ValueError, match=error):
         gate.preflight(REPO, TAG, SHA)
     assert api.lab_checked is (workflow == gate.LAB)
+    if workflow == "windows_ci.yml":
+        assert api.app_input is None
+
+
+def test_retry_waits_for_previous_tagged_macos_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    api = PreflightAPI("", {})
+    old_macos_running = True
+
+    def request(endpoint: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        if "/actions/runs?" in endpoint:
+            assert f"branch={TAG}&head_sha={SHA}" in endpoint
+            return {
+                "workflow_runs": [
+                    {
+                        "path": ".github/workflows/macos_ci.yml",
+                        "status": "in_progress" if old_macos_running else "completed",
+                    },
+                    {"path": ".github/workflows/linux_arm64.yml", "status": "queued"},
+                ]
+            }
+        if payload is not None:
+            assert not old_macos_running
+        return api.request(endpoint, payload)
+
+    def release_runner(_: int) -> None:
+        nonlocal old_macos_running
+        old_macos_running = False
+
+    monkeypatch.setattr(gate, "api", request)
+    monkeypatch.setattr(time, "sleep", release_runner)
+    gate.preflight(REPO, TAG, SHA)
 
 
 def test_gui_rerun_during_install_lab_cannot_change_the_validated_assets(

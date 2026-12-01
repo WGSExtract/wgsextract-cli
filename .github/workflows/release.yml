@@ -194,7 +194,8 @@ jobs:
     # The tag job is skipped when the tag already exists.
     if: ${{ !cancelled() && needs.verify.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.tag.result) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    # macOS-using gates run serially; reserve headroom for runner queues.
+    timeout-minutes: 360
     permissions:
       actions: write
       contents: read

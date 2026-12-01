@@ -32,6 +32,7 @@ BUILD_GATES = (
 )
 GUI = "gui-distribution.yml"
 LAB = "install_lab.yml"
+MACOS_WORKFLOWS = (CLI_SMOKE, GUI, LAB, MACOS_OS_GATE, *MACOS_BUILD_GATES)
 
 
 def api(endpoint: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -113,23 +114,43 @@ def macos_dispatches(repository: str, tag: str) -> Iterator[tuple[str, int]]:
         yield workflow, dispatch(repository, tag, workflow)
 
 
+def has_active_tagged_macos_run(repository: str, tag: str, sha: str) -> bool:
+    page = 1
+    paths = {f".github/workflows/{workflow}" for workflow in MACOS_WORKFLOWS}
+    while True:
+        runs = api(
+            f"repos/{repository}/actions/runs?branch={tag}&head_sha={sha}"
+            f"&event=workflow_dispatch&per_page=100&page={page}"
+        )["workflow_runs"]
+        if any(run["path"] in paths and run["status"] != "completed" for run in runs):
+            return True
+        if len(runs) < 100:
+            return False
+        page += 1
+
+
 def preflight(repository: str, tag: str, sha: str) -> tuple[int, int]:
     if not re.fullmatch(r"v\d+\.\d+\.\d+", tag) or not re.fullmatch(
         "[0-9a-f]{40}", sha
     ):
         raise ValueError("Expected a release tag and its full commit SHA")
+    if has_active_tagged_macos_run(repository, tag, sha):
+        print(f"Waiting for active macOS gates on {tag} before dispatching", flush=True)
+        while has_active_tagged_macos_run(repository, tag, sha):
+            time.sleep(30)
     macos = macos_dispatches(repository, tag)
     macos_workflow, macos_id = next(macos)
     pending = {macos_workflow: macos_id}
     pending.update(
         (workflow, dispatch(repository, tag, workflow))
         for workflow in (*FULL_OS_GATES, *BUILD_GATES)
-        if workflow not in (CLI_SMOKE, MACOS_OS_GATE, *MACOS_BUILD_GATES)
+        if workflow not in MACOS_WORKFLOWS
     )
     gui_id: int | None = None
     gui_attempt: int | None = None
     artifact: int | None = None
     while pending:
+        macos_finished = False
         for workflow, run_id in list(pending.items()):
             attempt = successful_attempt(repository, sha, workflow, run_id)
             if attempt is not None:
@@ -138,9 +159,11 @@ def preflight(repository: str, tag: str, sha: str) -> tuple[int, int]:
                     gui_id = run_id
                     gui_attempt = attempt
                     artifact = release_artifact(repository, gui_id)
-                if workflow == macos_workflow and (next_gate := next(macos, None)):
-                    macos_workflow, next_id = next_gate
-                    pending[macos_workflow] = next_id
+                if workflow == macos_workflow:
+                    macos_finished = True
+        if macos_finished and (next_gate := next(macos, None)):
+            macos_workflow, next_id = next_gate
+            pending[macos_workflow] = next_id
         if pending:
             time.sleep(30)
     if (
