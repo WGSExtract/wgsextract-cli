@@ -394,6 +394,22 @@ def test_bidirectional_roundtrip_gvcf_dfna_gvcf_dfna(tmp_path: Path) -> None:
     ).stdout.splitlines()
     assert chrm_gts and all("/" not in gt and "|" not in gt for gt in chrm_gts)
 
+    # #1850: compound het insertion T->TGG,TC (1/2) must preserve allele linkage on
+    # reconstruction instead of scrambling to TCG,TG.
+    ins25 = run_command(
+        [
+            "bcftools",
+            "query",
+            "-r",
+            "chr1:25-25",
+            "-f",
+            "%REF\t%ALT\t[%GT]\n",
+            str(gvcf2),
+        ],
+        capture_output=True,
+    ).stdout.strip()
+    assert ins25 == "T\tTC,TGG,<NON_REF>\t1/2"
+
     # Step 3: reconstructed gVCF -> .dfna.gz again
     api.raw.to_fasta(api.RawToFastaParams(input=gvcf2, ref=ref, outdir=out3))
     dfna2 = out3 / "sample.dfna.gz"
@@ -565,3 +581,141 @@ def test_encode_insertion_pair_handles_compound_unequal_lengths() -> None:
     assert encode_insertion_pair("GG", "GG") == "GG"
     assert encode_insertion_pair("GG", "T") == "KH"
     assert encode_insertion_pair("T", "GG") == "KH"
+
+
+def test_1850_compound_indel_roundtrip_preserves_reference_slot_genotypes(
+    tmp_path: Path,
+) -> None:
+    """#1850: GACGT with POS=2 REF=ACG ALT=AA,AGA (1/2) must round-trip as GARBT."""
+    ref = _write_ref(tmp_path / "ref.fa", {"chr1": "GACGT"})
+    body = "".join(
+        [
+            _rec(1, "G", "<NON_REF>", "0/0", info="END=1"),
+            _rec(2, "ACG", "AA,AGA,<NON_REF>", "1/2"),
+            _rec(5, "T", "<NON_REF>", "0/0", info="END=5"),
+        ]
+    )
+    gvcf = _write_gvcf(tmp_path / "compound.g.vcf.gz", body, {"chr1": 5})
+
+    api.raw.to_fasta(api.RawToFastaParams(input=gvcf, ref=ref, outdir=tmp_path / "s1"))
+    dfna1 = tmp_path / "s1" / "compound.dfna.gz"
+    _, seqs1 = _read_dfna(dfna1)
+    assert seqs1 == {"chr1": "GARBT"}
+
+    api.raw.from_fasta(
+        api.RawFromFastaParams(input=dfna1, ref=ref, outdir=tmp_path / "s2")
+    )
+    gvcf2 = tmp_path / "s2" / "compound.g.vcf.gz"
+    rows = run_command(
+        ["bcftools", "query", "-f", "%POS\t%REF\t%ALT\t[%GT]\n", str(gvcf2)],
+        capture_output=True,
+    ).stdout.splitlines()
+    assert "2\tACG\tAA,AGA,<NON_REF>\t1/2" in rows
+
+    api.raw.to_fasta(api.RawToFastaParams(input=gvcf2, ref=ref, outdir=tmp_path / "s3"))
+    _, seqs2 = _read_dfna(tmp_path / "s3" / "compound.dfna.gz")
+    assert seqs2 == {"chr1": "GARBT"}
+
+
+def test_1850_from_fasta_rejects_unanchored_deletion_and_truncated_insertion(
+    tmp_path: Path,
+) -> None:
+    """#1850: never fabricate an unread deletion anchor or accept truncated insertion LN."""
+    ref = _write_ref(tmp_path / "ref.fa", {"chr1": "ACGTACGT"})
+
+    unanchored = tmp_path / "unanchored.dfna"
+    unanchored.write_text(">chr1 [LN=8]\n.-......\n", encoding="ascii")
+    with pytest.raises(api.CommandFailed, match="no adjacent called anchor"):
+        api.raw.from_fasta(
+            api.RawFromFastaParams(
+                input=unanchored, ref=ref, outdir=tmp_path / "o1", verify_md5=False
+            )
+        )
+
+    truncated_ins = tmp_path / "truncated.dfna"
+    truncated_ins.write_text(
+        ">chr1 [LN=8]\nACGTaCGT\n>chr1_5 [LN=2] [anchor=chr1:5]\nG\n",
+        encoding="ascii",
+    )
+    with pytest.raises(api.CommandFailed, match="Length mismatch on insertion contig"):
+        api.raw.from_fasta(
+            api.RawFromFastaParams(
+                input=truncated_ins, ref=ref, outdir=tmp_path / "o2", verify_md5=False
+            )
+        )
+
+
+def test_1850_variant_only_rejected_calls_become_unread_and_ref_mismatch_checked(
+    tmp_path: Path,
+) -> None:
+    """#1850: filtered/low-DP/low-GQ sites mask to '.', and every REF base is verified."""
+    ref = _write_ref(tmp_path / "ref.fa", {"chr1": "ACGTNACGT"})
+    plain = tmp_path / "vars.vcf"
+    plain.write_text(
+        "##fileformat=VCFv4.2\n"
+        "##contig=<ID=chr1,length=9>\n"
+        '##FILTER=<ID=FAIL,Description="fail">\n'
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="gt">\n'
+        '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="dp">\n'
+        '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="gq">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
+        "chr1\t2\t.\tC\tT\t50\tFAIL\t.\tGT:DP:GQ\t0/1:30:40\n"
+        "chr1\t3\t.\tG\tA\t50\tPASS\t.\tGT:DP:GQ\t0/1:3:40\n"
+        "chr1\t4\t.\tT\tC\t50\tPASS\t.\tGT:DP:GQ\t0/1:30:5\n"
+        "chr1\t5\t.\tN\tA\t50\tFAIL\t.\tGT:DP:GQ\t1/1:30:40\n"
+        "chr1\t7\t.\tC\tG\t50\tPASS\t.\tGT:DP:GQ\t0/1:30:40\n",
+        encoding="ascii",
+    )
+    vcf = Path(bgzip_index(plain, tmp_path / "vars.vcf.gz"))
+    api.raw.to_fasta(
+        api.RawToFastaParams(
+            input=vcf, ref=ref, outdir=tmp_path / "o1", min_dp=10, min_gq=20
+        )
+    )
+    _, seqs = _read_dfna(tmp_path / "o1" / "vars.dfna.gz")
+    # Pos 1,6,8,9 absent -> ref; pos 2,3,4 rejected -> '.'; pos 5 rejected over ref N -> 'N'; pos 7 -> 'S'.
+    assert seqs == {"chr1": "A...NASGT"}
+
+    # Non-first REF base mismatch inside an indel must raise.
+    bad_plain = tmp_path / "bad_ref.vcf"
+    bad_plain.write_text(
+        "##fileformat=VCFv4.2\n"
+        "##contig=<ID=chr1,length=9>\n"
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="gt">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
+        "chr1\t1\t.\tATG\tA\t50\tPASS\t.\tGT\t0/1\n",
+        encoding="ascii",
+    )
+    bad_vcf = Path(bgzip_index(bad_plain, tmp_path / "bad_ref.vcf.gz"))
+    with pytest.raises(api.CommandFailed, match="REF allele mismatch at chr1:2"):
+        api.raw.to_fasta(
+            api.RawToFastaParams(input=bad_vcf, ref=ref, outdir=tmp_path / "o2")
+        )
+
+
+def test_1850_symbolic_del_preserves_other_allele_and_bcf_input_works(
+    tmp_path: Path,
+) -> None:
+    """#1850: <DEL> preserves alternate SNV/insertion allele, and .bcf input succeeds."""
+    ref = _write_ref(tmp_path / "ref.fa", {"chr1": "ACGACG"})
+    body = "".join(
+        [
+            _rec(1, "A", "<DEL>,G", "1/2", info="SVTYPE=DEL;END=3"),
+            _rec(4, "A", "<DEL>,ATT", "1/2", info="SVTYPE=DEL;END=6"),
+        ]
+    )
+    gvcf = _write_gvcf(tmp_path / "del_other.g.vcf.gz", body, {"chr1": 6})
+
+    # Convert to unindexed binary BCF to exercise BCF preparation + CSI indexing.
+    bcf = tmp_path / "del_other.bcf"
+    run_command(
+        ["bcftools", "view", "-Ob", "-o", str(bcf), str(gvcf)], capture_output=True
+    )
+    assert not Path(f"{bcf}.csi").exists()
+
+    api.raw.to_fasta(api.RawToFastaParams(input=bcf, ref=ref, outdir=tmp_path / "out"))
+    # Input directory stays untouched (no .csi written beside lab input).
+    assert not Path(f"{bcf}.csi").exists()
+    _, seqs = _read_dfna(tmp_path / "out" / "del_other.dfna.gz")
+    assert seqs["chr1"] == "RDHaDH"
+    assert seqs["chr1_4"] == "VV"

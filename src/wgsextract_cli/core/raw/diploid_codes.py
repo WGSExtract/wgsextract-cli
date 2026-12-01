@@ -271,10 +271,34 @@ def format_ref_header(
     return f">{chrom}{_format_modifiers(mods)}"
 
 
-def format_insertion_header(chrom: str, pos: int, length: int) -> str:
-    """Format an insertion-contig header line (without trailing newline)."""
-    mods = {"LN": str(length), "anchor": f"{chrom}:{pos}"}
+def format_insertion_header(
+    chrom: str,
+    pos: int,
+    length: int,
+    *,
+    alleles: tuple[str, str] | None = None,
+) -> str:
+    """Format an insertion-contig header line (without trailing newline).
+
+    When ``alleles`` is given (used only when unphased per-column IUPAC codes
+    cannot uniquely reconstruct multi-base compound-het insertion alleles),
+    adds ``[alleles=<a1>,<a2>]`` in sorted deterministic order.
+    """
+    mods: dict[str, str] = {"LN": str(length), "anchor": f"{chrom}:{pos}"}
+    if alleles is not None:
+        a1, a2 = sorted((alleles[0].upper(), alleles[1].upper()))
+        mods["alleles"] = f"{a1},{a2}"
     return f">{chrom}_{pos}{_format_modifiers(mods)}"
+
+
+def insertion_needs_allele_metadata(ins1: str, ins2: str, encoded: str) -> bool:
+    """Return True if column-by-column decoding cannot uniquely recover ``{ins1, ins2}``."""
+    s1 = ins1.upper().replace("U", "T")
+    s2 = ins2.upper().replace("U", "T")
+    if not s1 or not s2 or s1 == s2:
+        return False
+    d1, d2 = decode_insertion_seq(encoded)
+    return sorted((d1, d2)) != sorted((s1, s2))
 
 
 def parse_fasta_header(line: str) -> FastaHeader:

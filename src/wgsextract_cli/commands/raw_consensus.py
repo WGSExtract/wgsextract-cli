@@ -70,6 +70,37 @@ def _infer_reference_code(ref_path: str, explicit: str | None) -> str:
     return input_stem(ref_path)
 
 
+def _prepare_variant_input(input_vcf: str, staging_dir: Path, threads: str) -> str:
+    """Prepare VCF/gVCF/BCF input without mutating the user's input folder.
+
+    ``ensure_vcf_prepared`` uses ``tabix -p vcf`` which cannot index binary BCF.
+    For ``.bcf``, reuse an existing up-to-date ``.csi`` index, or write a
+    CSI-indexed BCF copy inside ``staging_dir`` via ``bcftools view``.
+    """
+    if not input_vcf.lower().endswith(".bcf"):
+        return ensure_vcf_prepared(input_vcf)
+    src = Path(input_vcf)
+    csi = Path(f"{input_vcf}.csi")
+    if csi.is_file() and csi.stat().st_mtime >= src.stat().st_mtime:
+        return input_vcf
+    staged_bcf = staging_dir / src.name
+    run_command(
+        [
+            "bcftools",
+            "view",
+            "--threads",
+            threads,
+            "-Ob",
+            "--write-index",
+            "-o",
+            str(staged_bcf),
+            input_vcf,
+        ],
+        capture_output=True,
+    )
+    return str(staged_bcf)
+
+
 def run_to_fasta(params: RawToFastaParams) -> None:
     tools = ["bcftools", "samtools", "bgzip", "tabix"]
     verify_dependencies(tools)
@@ -106,36 +137,39 @@ def run_to_fasta(params: RawToFastaParams) -> None:
     out_path = Path(single_output_path(input_vcf, params.output, outdir, default_name))
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
-    prepared_vcf = ensure_vcf_prepared(input_vcf)
-    sample = _pick_sample(prepared_vcf, params.sample)
-    used_sample = sample or next(iter(get_vcf_samples(prepared_vcf)), stem)
-
-    gvcf = is_gvcf(prepared_vcf)
-    uncalled = params.uncalled
-    if uncalled == "auto":
-        uncalled = "dot" if gvcf else "ref"
-        logging.info(
-            "Uncalled positions will be %s (%s).",
-            "marked unread ('.', or 'N' over reference N)"
-            if uncalled == "dot"
-            else "left as the reference base",
-            "gVCF input" if uncalled == "dot" else "variant-only VCF input",
-        )
-
-    lengths = _reference_lengths(ref)
-    check_vcf_build(prepared_vcf, lengths, "--ref")
-    region = _reference_region(params.region, lengths) if params.region else None
-    ref_code = _infer_reference_code(ref, params.reference_code)
-
-    logging.info(
-        RAW_LOG["raw_to_fasta_writing"].format(output=out_path)
-        + (f" (region {region})" if region else "")
-    )
     try:
         with tempfile.TemporaryDirectory(
             dir=out_path.parent, prefix=".wgse_publish_", ignore_cleanup_errors=True
         ) as staging:
-            staged_fasta = Path(staging, out_path.name)
+            staging_dir = Path(staging)
+            prepared_vcf = _prepare_variant_input(input_vcf, staging_dir, threads)
+            sample = _pick_sample(prepared_vcf, params.sample)
+            used_sample = sample or next(iter(get_vcf_samples(prepared_vcf)), stem)
+
+            gvcf = is_gvcf(prepared_vcf)
+            uncalled = params.uncalled
+            if uncalled == "auto":
+                uncalled = "dot" if gvcf else "ref"
+                logging.info(
+                    "Uncalled positions will be %s (%s).",
+                    "marked unread ('.', or 'N' over reference N)"
+                    if uncalled == "dot"
+                    else "left as the reference base",
+                    "gVCF input" if uncalled == "dot" else "variant-only VCF input",
+                )
+
+            lengths = _reference_lengths(ref)
+            check_vcf_build(prepared_vcf, lengths, "--ref")
+            region = (
+                _reference_region(params.region, lengths) if params.region else None
+            )
+            ref_code = _infer_reference_code(ref, params.reference_code)
+
+            logging.info(
+                RAW_LOG["raw_to_fasta_writing"].format(output=out_path)
+                + (f" (region {region})" if region else "")
+            )
+            staged_fasta = staging_dir / out_path.name
             if compress:
                 with (
                     staged_fasta.open("wb") as raw_out,

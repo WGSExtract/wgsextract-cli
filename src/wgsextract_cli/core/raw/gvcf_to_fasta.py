@@ -3,23 +3,27 @@
 from __future__ import annotations
 
 import datetime
-import gzip
 import hashlib
 import logging
-import subprocess
-import tempfile
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO
 
 from wgsextract_cli.core.results import warn
-from wgsextract_cli.core.utils import WGSExtractError, popen, run_command
+from wgsextract_cli.core.utils import WGSExtractError, run_command
 from wgsextract_cli.core.variant_files import (
     match_chromosome_name,
     vcf_index_chromosomes,
 )
 
+from ._io import (
+    detect_format_tags,
+    fetch_reference_region,
+    iter_reference_fasta,
+    query_vcf_records,
+    read_mask_bed,
+)
 from .diploid_codes import (
     DIPLOID_FASTA_FORMAT_VERSION,
     INSERTION_FLAG_UPPER,
@@ -28,6 +32,7 @@ from .diploid_codes import (
     encode_insertion_pair,
     format_insertion_header,
     format_ref_header,
+    insertion_needs_allele_metadata,
 )
 
 _GVCF_SYMBOLIC_ALTS = frozenset({".", "<NON_REF>", "<*>"})
@@ -72,143 +77,6 @@ class GvcfToFastaStats:
             "records_applied": self.records_applied,
             "records_filtered": self.records_filtered,
         }
-
-
-def _open_text_maybe_gz(path: str | Path) -> IO[str]:
-    p = Path(path)
-    with p.open("rb") as probe:
-        magic = probe.read(2)
-    if magic == b"\x1f\x8b":
-        return gzip.open(p, "rt", encoding="ascii", errors="replace")
-    return p.open("r", encoding="ascii", errors="replace")
-
-
-def _iter_reference_fasta(ref_path: str) -> Iterator[tuple[str, bytes]]:
-    """Yield ``(contig_name, uppercase_ascii_bytes)`` in reference FASTA order."""
-    name: str | None = None
-    chunks: list[bytes] = []
-    with _open_text_maybe_gz(ref_path) as handle:
-        for line in handle:
-            if line.startswith(">"):
-                if name is not None:
-                    yield name, b"".join(chunks).upper()
-                name = line[1:].strip().split()[0]
-                chunks = []
-            elif name is not None:
-                stripped = line.strip()
-                if stripped:
-                    chunks.append(stripped.encode("ascii"))
-    if name is not None:
-        yield name, b"".join(chunks).upper()
-
-
-def _fetch_reference_region(ref_path: str, region: str) -> tuple[str, bytes]:
-    """Fetch a single region or contig sequence via ``samtools faidx``."""
-    proc = run_command(["samtools", "faidx", ref_path, region], capture_output=True)
-    lines = proc.stdout.splitlines()
-    if not lines or not lines[0].startswith(">"):
-        raise WGSExtractError(f"Could not read region '{region}' from {ref_path}.")
-    header_name = lines[0][1:].strip().split()[0]
-    seq = "".join(line.strip() for line in lines[1:]).upper().encode("ascii")
-    return header_name, seq
-
-
-def _read_mask_bed(
-    mask_path: str, ref_contigs: list[str]
-) -> dict[str, list[tuple[int, int]]]:
-    """Read 0-based half-open BED intervals mapped onto reference contig names."""
-    intervals: dict[str, list[tuple[int, int]]] = {}
-    with open(mask_path, encoding="utf-8") as handle:
-        for line in handle:
-            stripped = line.strip()
-            if not stripped or stripped.startswith(("#", "track", "browser")):
-                continue
-            parts = stripped.split("\t")
-            if len(parts) < 3:
-                parts = stripped.split()
-            if len(parts) < 3:
-                continue
-            chrom = match_chromosome_name(parts[0], ref_contigs) or parts[0]
-            start = max(0, int(parts[1]))
-            end = max(start, int(parts[2]))
-            intervals.setdefault(chrom, []).append((start, end))
-    return intervals
-
-
-def _detect_format_tags(vcf_path: str) -> set[str]:
-    header = run_command(
-        ["bcftools", "view", "-h", vcf_path], capture_output=True
-    ).stdout
-    tags: set[str] = set()
-    for line in header.splitlines():
-        if line.startswith("##FORMAT=<ID="):
-            tag = line.split("ID=", 1)[1].split(",", 1)[0].strip()
-            tags.add(tag)
-    return tags
-
-
-def _parse_int_field(value: str) -> int | None:
-    if not value or value == ".":
-        return None
-    try:
-        return int(value)
-    except ValueError:
-        try:
-            return int(float(value))
-        except ValueError:
-            return None
-
-
-def _query_vcf_records(
-    vcf_path: str,
-    sample: str | None,
-    format_tags: set[str],
-    *,
-    region: str | None = None,
-) -> Iterator[
-    tuple[str, int, int, str, str, str, str, int | None, int | None, int | None]
-]:
-    """Stream parsed VCF records via ``bcftools query``."""
-    has_dp = "DP" in format_tags
-    has_min_dp = "MIN_DP" in format_tags
-    has_gq = "GQ" in format_tags
-    fmt_parts = ["%CHROM", "%POS", "%END", "%REF", "%ALT", "%FILTER", "[%GT]"]
-    fmt_parts.append("[%DP]" if has_dp else ".")
-    fmt_parts.append("[%MIN_DP]" if has_min_dp else ".")
-    fmt_parts.append("[%GQ]" if has_gq else ".")
-    cmd = ["bcftools", "query", "-f", "\t".join(fmt_parts) + "\n"]
-    if sample:
-        cmd += ["-s", sample]
-    if region:
-        cmd += ["-r", region]
-    cmd.append(vcf_path)
-
-    with tempfile.TemporaryFile() as err:
-        proc = popen(cmd, stdout=subprocess.PIPE, stderr=err, text=True)
-        assert proc.stdout is not None
-        try:
-            for line in proc.stdout:
-                parts = line.rstrip("\n").split("\t")
-                if len(parts) < 10:
-                    continue
-                chrom = parts[0]
-                pos1 = int(parts[1])
-                end1 = int(parts[2]) if parts[2] not in ("", ".") else pos1
-                ref_allele = parts[3]
-                alt_str = parts[4]
-                flt = parts[5]
-                gt = parts[6]
-                dp = _parse_int_field(parts[7])
-                min_dp = _parse_int_field(parts[8])
-                gq = _parse_int_field(parts[9])
-                yield chrom, pos1, end1, ref_allele, alt_str, flt, gt, dp, min_dp, gq
-        finally:
-            if proc.stdout:
-                proc.stdout.close()
-        if proc.wait() != 0:
-            err.seek(0)
-            msg = err.read().decode(errors="replace").strip()[-2000:]
-            raise WGSExtractError(f"Reading VCF records failed: {msg}")
 
 
 def _init_contig_buffer(ref_bytes: bytes, uncalled: str) -> bytearray:
@@ -260,6 +128,47 @@ def _resolve_allele(idx: int, ref_allele: str, alts: list[str]) -> str | None:
     return alts[idx - 1]
 
 
+def _mask_span_unread(
+    buf: bytearray,
+    ref_bytes: bytes,
+    start_abs: int,
+    end_abs: int,
+    region_start0: int,
+    region_end0: int,
+) -> None:
+    """Mark ``[start_abs, end_abs)`` unread (``.`` over ACGT, ``N`` over ref ``N``)."""
+    lo = max(start_abs, region_start0) - region_start0
+    hi = min(end_abs, region_end0) - region_start0
+    for idx in range(lo, hi):
+        buf[idx] = _N_ORD if ref_bytes[idx] == _N_ORD else _DOT_ORD
+
+
+def _validate_ref_bases(
+    chrom: str,
+    rec_start0: int,
+    ref_u: str,
+    ref_bytes: bytes,
+    region_start0: int,
+    region_end0: int,
+) -> None:
+    """Verify every overlapping canonical REF base matches the reference FASTA."""
+    for offset, ref_base in enumerate(ref_u):
+        abs_i = rec_start0 + offset
+        if not (region_start0 <= abs_i < region_end0):
+            continue
+        expected = chr(ref_bytes[abs_i - region_start0])
+        if (
+            expected in ("A", "C", "G", "T")
+            and ref_base in ("A", "C", "G", "T")
+            and ref_base != expected
+        ):
+            raise WGSExtractError(
+                f"REF allele mismatch at {chrom}:{abs_i + 1}: "
+                f"VCF has '{ref_base}', reference FASTA has '{expected}'. "
+                "Check that --ref matches the build used to call the gVCF."
+            )
+
+
 def _apply_records_to_contig(
     ref_bytes: bytes,
     records: Iterable[
@@ -274,7 +183,7 @@ def _apply_records_to_contig(
     mask_ref_n: bool,
     mask_intervals: list[tuple[int, int]] | None,
     stats: GvcfToFastaStats,
-) -> tuple[bytearray, dict[int, str]]:
+) -> tuple[bytearray, dict[int, tuple[str, tuple[str, str] | None]]]:
     """Apply VCF/gVCF records to one contig (or region slice)."""
     length = len(ref_bytes)
     region_end0 = region_start0 + length
@@ -283,8 +192,9 @@ def _apply_records_to_contig(
     variant_end0 = region_start0  # Guard against ref-blocks clobbering deletions
 
     for _chrom, pos1, end1, ref_allele, alt_str, flt, gt, dp, min_dp_val, gq in records:
-        if not include_filtered and flt not in ("PASS", "."):
-            stats.records_filtered += 1
+        rec_start0 = pos1 - 1
+        rec_end0 = max(end1, pos1 + len(ref_allele) - 1)
+        if rec_end0 <= region_start0 or rec_start0 >= region_end0:
             continue
 
         alts = alt_str.split(",") if alt_str and alt_str != "." else []
@@ -294,25 +204,31 @@ def _apply_records_to_contig(
             and len(ref_allele) == 1
         )
         eff_dp = min_dp_val if (is_ref_block and min_dp_val is not None) else dp
-        if min_dp > 0 and (eff_dp is None or eff_dp < min_dp):
+        rejected = (
+            (not include_filtered and flt not in ("PASS", "."))
+            or (min_dp > 0 and (eff_dp is None or eff_dp < min_dp))
+            or (min_gq > 0 and (gq is None or gq < min_gq))
+        )
+        if rejected:
+            # Mask rejected records to '.'/'N' even under uncalled='ref' so filtered
+            # or low-quality variants are never silently promoted to reference calls.
+            _mask_span_unread(
+                buf,
+                ref_bytes,
+                max(rec_start0, variant_end0),
+                rec_end0,
+                region_start0,
+                region_end0,
+            )
             stats.records_filtered += 1
-            continue
-        if min_gq > 0 and (gq is None or gq < min_gq):
-            stats.records_filtered += 1
-            continue
-
-        rec_start0 = pos1 - 1
-        rec_end0 = max(end1, pos1 + len(ref_allele) - 1)
-        if rec_end0 <= region_start0 or rec_start0 >= region_end0:
             continue
 
         tokens = _split_gt(gt)
         if tokens is None or any(tok == "." for tok in tokens):
             # Spec: any '.' or partial missing is always homozygous unread.
-            lo = max(rec_start0, region_start0) - region_start0
-            hi = min(rec_end0, region_end0) - region_start0
-            for idx in range(lo, hi):
-                buf[idx] = _N_ORD if ref_bytes[idx] == _N_ORD else _DOT_ORD
+            _mask_span_unread(
+                buf, ref_bytes, rec_start0, rec_end0, region_start0, region_end0
+            )
             stats.records_applied += 1
             continue
 
@@ -334,10 +250,9 @@ def _apply_records_to_contig(
             idx1, idx2 = int(tokens[0]), int(tokens[1])
         else:
             # Polyploid calls are outside the diploid consensus model: treat unread.
-            lo = max(rec_start0, region_start0) - region_start0
-            hi = min(rec_end0, region_end0) - region_start0
-            for idx in range(lo, hi):
-                buf[idx] = _N_ORD if ref_bytes[idx] == _N_ORD else _DOT_ORD
+            _mask_span_unread(
+                buf, ref_bytes, rec_start0, rec_end0, region_start0, region_end0
+            )
             stats.records_applied += 1
             continue
 
@@ -349,35 +264,83 @@ def _apply_records_to_contig(
             or a1 in _GVCF_SYMBOLIC_ALTS
             or a2 in _GVCF_SYMBOLIC_ALTS
         ):
-            lo = max(rec_start0, region_start0) - region_start0
-            hi = min(rec_end0, region_end0) - region_start0
-            for idx in range(lo, hi):
-                buf[idx] = _N_ORD if ref_bytes[idx] == _N_ORD else _DOT_ORD
+            _mask_span_unread(
+                buf, ref_bytes, rec_start0, rec_end0, region_start0, region_end0
+            )
             stats.records_applied += 1
             continue
 
-        # Symbolic <DEL> SV (e.g. REF=T, ALT=<DEL>, END=40 -> delete pos1+1..end1).
+        ref_u = ref_allele.upper()
+        _validate_ref_bases(
+            _chrom, rec_start0, ref_u, ref_bytes, region_start0, region_end0
+        )
+
+        # Symbolic <DEL> SV (e.g. REF=A, ALT=<DEL>,G, END=3 -> delete pos1+1..end1 on
+        # the <DEL> haplotype while preserving the other allele's slots and insertion).
         if a1 == "<DEL>" or a2 == "<DEL>":
-            del_len = max(0, end1 - pos1)
-            if del_len > 0:
-                span_lo = max(rec_start0, region_start0)
-                span_hi = min(end1, region_end0)
-                ref_anchor = ref_allele[0].upper()
-                # Anchor base at pos1
-                if region_start0 <= rec_start0 < region_end0:
-                    local_anchor = rec_start0 - region_start0
-                    anchor_code = encode_diploid_pair(
-                        ref_anchor, ref_anchor, ref_base=chr(ref_bytes[local_anchor])
-                    )
-                    buf[local_anchor] = ord(anchor_code)
-                # Deleted bases pos1+1 .. end1
-                for abs_i in range(max(rec_start0 + 1, span_lo), span_hi):
+            other = a2 if a1 == "<DEL>" else a1
+            if other != "<DEL>" and other.startswith("<") and other.endswith(">"):
+                _mask_span_unread(
+                    buf,
+                    ref_bytes,
+                    max(rec_start0, variant_end0),
+                    rec_end0,
+                    region_start0,
+                    region_end0,
+                )
+                stats.records_filtered += 1
+                continue
+            span_end_abs = max(end1, rec_start0 + len(ref_u))
+            span_len = span_end_abs - rec_start0
+            if span_len > 0:
+                del_slots = [ref_u[0]] + ["-"] * (span_len - 1)
+                ins1: tuple[int, str] | None = None
+                ins2: tuple[int, str] | None = None
+                if a1 == "<DEL>":
+                    slots1 = del_slots
+                else:
+                    s_part, ins1 = align_allele_to_ref(ref_u, a1)
+                    tail = [
+                        chr(ref_bytes[abs_i - region_start0])
+                        if region_start0 <= abs_i < region_end0
+                        else "N"
+                        for abs_i in range(rec_start0 + len(ref_u), span_end_abs)
+                    ]
+                    slots1 = s_part + tail
+                if a2 == "<DEL>":
+                    slots2 = del_slots
+                else:
+                    s_part, ins2 = align_allele_to_ref(ref_u, a2)
+                    tail = [
+                        chr(ref_bytes[abs_i - region_start0])
+                        if region_start0 <= abs_i < region_end0
+                        else "N"
+                        for abs_i in range(rec_start0 + len(ref_u), span_end_abs)
+                    ]
+                    slots2 = s_part + tail
+                for offset in range(span_len):
+                    abs_i = rec_start0 + offset
+                    if not (region_start0 <= abs_i < region_end0):
+                        continue
                     local_i = abs_i - region_start0
-                    rb = chr(ref_bytes[local_i])
-                    b1 = "-" if a1 == "<DEL>" else rb
-                    b2 = "-" if a2 == "<DEL>" else rb
-                    buf[local_i] = ord(encode_diploid_pair(b1, b2, ref_base=rb))
-                variant_end0 = max(variant_end0, end1)
+                    ref_ch = chr(ref_bytes[local_i])
+                    code = encode_diploid_pair(
+                        slots1[offset], slots2[offset], ref_base=ref_ch
+                    )
+                    if ref_ch == "N" and mask_ref_n and code not in ("N", "."):
+                        buf[local_i] = _LOWER_N_ORD
+                        stats.masked_ref_n_calls += 1
+                    else:
+                        buf[local_i] = ord(code)
+                if ins1 is not None:
+                    anchor_pos1 = pos1 + ins1[0]
+                    if region_start0 <= anchor_pos1 - 1 < region_end0:
+                        _merge_insertions(raw_insertions, anchor_pos1, ins1[1], "")
+                if ins2 is not None:
+                    anchor_pos1 = pos1 + ins2[0]
+                    if region_start0 <= anchor_pos1 - 1 < region_end0:
+                        _merge_insertions(raw_insertions, anchor_pos1, "", ins2[1])
+                variant_end0 = max(variant_end0, span_end_abs)
             stats.records_applied += 1
             continue
 
@@ -385,24 +348,16 @@ def _apply_records_to_contig(
         if (a1.startswith("<") and a1.endswith(">")) or (
             a2.startswith("<") and a2.endswith(">")
         ):
+            _mask_span_unread(
+                buf,
+                ref_bytes,
+                max(rec_start0, variant_end0),
+                rec_end0,
+                region_start0,
+                region_end0,
+            )
             stats.records_filtered += 1
             continue
-
-        # Check REF base compatibility on the overlapping window.
-        ref_u = ref_allele.upper()
-        if region_start0 <= rec_start0 < region_end0:
-            local_i = rec_start0 - region_start0
-            expected = chr(ref_bytes[local_i])
-            if (
-                expected in ("A", "C", "G", "T")
-                and ref_u[0] in ("A", "C", "G", "T")
-                and ref_u[0] != expected
-            ):
-                raise WGSExtractError(
-                    f"REF allele mismatch at {_chrom}:{pos1}: "
-                    f"VCF has '{ref_u[0]}', reference FASTA has '{expected}'. "
-                    "Check that --ref matches the build used to call the gVCF."
-                )
 
         slots1, ins1 = align_allele_to_ref(ref_u, a1)
         slots2, ins2 = align_allele_to_ref(ref_u, a2)
@@ -442,16 +397,13 @@ def _apply_records_to_contig(
     # Apply optional BED mask (overwrites to '.' or ref 'N' and drops masked insertions).
     if mask_intervals:
         for start0, end0 in mask_intervals:
-            lo = max(start0, region_start0) - region_start0
-            hi = min(end0, region_end0) - region_start0
-            for idx in range(lo, hi):
-                buf[idx] = _N_ORD if ref_bytes[idx] == _N_ORD else _DOT_ORD
+            _mask_span_unread(buf, ref_bytes, start0, end0, region_start0, region_end0)
             for anchor_pos1 in list(raw_insertions):
                 if start0 <= anchor_pos1 - 1 < end0:
                     del raw_insertions[anchor_pos1]
 
     # Encode insertion contigs and mark anchor bases lowercase in main sequence.
-    encoded_insertions: dict[int, str] = {}
+    encoded_insertions: dict[int, tuple[str, tuple[str, str] | None]] = {}
     for anchor_pos1 in sorted(raw_insertions):
         ins1_s, ins2_s = raw_insertions[anchor_pos1]
         ins_code = encode_insertion_pair(ins1_s, ins2_s)
@@ -469,7 +421,12 @@ def _apply_records_to_contig(
             continue
         if anchor_ch.upper() in INSERTION_FLAG_UPPER:
             buf[local_idx] = ord(anchor_ch.lower())
-            encoded_insertions[anchor_pos1] = ins_code
+            alleles_meta = (
+                (ins1_s, ins2_s)
+                if insertion_needs_allele_metadata(ins1_s, ins2_s, ins_code)
+                else None
+            )
+            encoded_insertions[anchor_pos1] = (ins_code, alleles_meta)
 
     _tally_contig_stats(buf, ref_bytes, len(encoded_insertions), stats)
     return buf, encoded_insertions
@@ -591,14 +548,14 @@ def gvcf_to_diploid_fasta(
     (``><chrom>_<pos> [LN=...] [anchor=<chrom>:<pos>]``) in genomic order.
     """
     stats = GvcfToFastaStats()
-    format_tags = _detect_format_tags(vcf_path)
+    format_tags = detect_format_tags(vcf_path)
     vcf_contigs = vcf_index_chromosomes(vcf_path)
     first_meta = _default_metadata(sample_label, reference_code, metadata)
-    all_insertions: list[tuple[str, int, str]] = []
+    all_insertions: list[tuple[str, int, str, tuple[str, str] | None]] = []
 
     if region:
         contig, sep, span = region.partition(":")
-        header_name, ref_bytes = _fetch_reference_region(ref_path, region)
+        header_name, ref_bytes = fetch_reference_region(ref_path, region)
         region_start0 = 0
         if sep and span:
             start_str = span.replace(",", "").partition("-")[0]
@@ -606,11 +563,11 @@ def gvcf_to_diploid_fasta(
         vcf_contig = match_chromosome_name(contig, vcf_contigs)
         vcf_region = f"{vcf_contig}{sep}{span}" if vcf_contig else None
         records = (
-            _query_vcf_records(vcf_path, sample, format_tags, region=vcf_region)
+            query_vcf_records(vcf_path, sample, format_tags, region=vcf_region)
             if vcf_region
             else iter(())
         )
-        mask_map = _read_mask_bed(mask_bed, [contig]) if mask_bed else {}
+        mask_map = read_mask_bed(mask_bed, [contig]) if mask_bed else {}
         buf, ins_map = _apply_records_to_contig(
             ref_bytes,
             records,
@@ -632,8 +589,8 @@ def gvcf_to_diploid_fasta(
             + "\n"
         )
         _write_wrapped_sequence(output_stream, buf)
-        for pos1, ins_seq in ins_map.items():
-            all_insertions.append((contig, pos1, ins_seq))
+        for pos1, (ins_seq, alleles_meta) in ins_map.items():
+            all_insertions.append((contig, pos1, ins_seq, alleles_meta))
     else:
         # Collect reference contig names to map VCF contigs and BED masks.
         fai_path = Path(ref_path + ".fai")
@@ -662,14 +619,14 @@ def gvcf_to_diploid_fasta(
                 + (" ..." if len(skipped_vcf) > 10 else ""),
                 count=len(skipped_vcf),
             )
-        mask_map = _read_mask_bed(mask_bed, ref_contigs) if mask_bed else {}
+        mask_map = read_mask_bed(mask_bed, ref_contigs) if mask_bed else {}
 
         # Stream the reference FASTA sequentially, querying only contigs present in VCF.
         is_first = True
-        for ref_chrom, ref_bytes in _iter_reference_fasta(ref_path):
+        for ref_chrom, ref_bytes in iter_reference_fasta(ref_path):
             vcf_chrom = ref_to_vcf.get(ref_chrom)
             records = (
-                _query_vcf_records(vcf_path, sample, format_tags, region=vcf_chrom)
+                query_vcf_records(vcf_path, sample, format_tags, region=vcf_chrom)
                 if vcf_chrom
                 else iter(())
             )
@@ -697,13 +654,14 @@ def gvcf_to_diploid_fasta(
             )
             is_first = False
             _write_wrapped_sequence(output_stream, buf)
-            for pos1, ins_seq in ins_map.items():
-                all_insertions.append((ref_chrom, pos1, ins_seq))
+            for pos1, (ins_seq, alleles_meta) in ins_map.items():
+                all_insertions.append((ref_chrom, pos1, ins_seq, alleles_meta))
 
     # Write all insertion contigs after all reference contigs, per specification.
-    for ins_chrom, pos1, ins_seq in all_insertions:
+    for ins_chrom, pos1, ins_seq, alleles_meta in all_insertions:
         output_stream.write(
-            format_insertion_header(ins_chrom, pos1, len(ins_seq)) + "\n"
+            format_insertion_header(ins_chrom, pos1, len(ins_seq), alleles=alleles_meta)
+            + "\n"
         )
         _write_wrapped_sequence(output_stream, ins_seq)
 

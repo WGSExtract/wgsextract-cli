@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import gzip
 import hashlib
 import logging
 from collections.abc import Iterator
@@ -14,18 +13,33 @@ from wgsextract_cli.core.results import warn
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 from wgsextract_cli.core.variant_files import match_chromosome_name
 
+from ._io import open_text_maybe_gz
 from .diploid_codes import (
     CANONICAL_BASES,
     DELETION_CHARS,
     DIPLOID_FASTA_FORMAT_VERSION,
     INSERTION_FLAG_LOWER,
+    INSERTION_FLAG_UPPER,
     MICROARRAY_INDEL_CODES,
     FastaHeader,
+    align_allele_to_ref,
     decode_diploid_base,
     decode_insertion_seq,
+    encode_diploid_pair,
+    encode_insertion_pair,
     parse_fasta_header,
     parse_insertion_anchor,
 )
+
+_MAX_SPAN_HET_SEARCH = 10
+
+
+@dataclass(frozen=True)
+class _InsertionContig:
+    """Validated insertion contig sequence and optional explicit allele pair."""
+
+    seq: str
+    alleles: tuple[str, str] | None = None
 
 
 @dataclass
@@ -57,15 +71,6 @@ class FastaToGvcfStats:
         }
 
 
-def _open_fasta_text(path: str | Path) -> IO[str]:
-    p = Path(path)
-    with p.open("rb") as probe:
-        magic = probe.read(2)
-    if magic == b"\x1f\x8b":
-        return gzip.open(p, "rt", encoding="ascii", errors="replace")
-    return p.open("r", encoding="ascii", errors="replace")
-
-
 def _reference_contig_lengths(ref_path: str) -> dict[str, int]:
     fai = Path(ref_path + ".fai")
     if not fai.is_file():
@@ -95,22 +100,67 @@ def _parse_region_header(name: str) -> tuple[str, int, int | None]:
     return chrom, int(start_s or "1"), int(end_s) if end_s else None
 
 
+def _parse_declared_ln(header: FastaHeader, actual_len: int, *, kind: str) -> None:
+    declared = header.modifiers.get("LN")
+    if declared is None:
+        return
+    try:
+        expected = int(declared)
+    except ValueError as exc:
+        raise WGSExtractError(
+            f"Invalid LN modifier {declared!r} on {kind} '{header.name}'."
+        ) from exc
+    if expected != actual_len:
+        raise WGSExtractError(
+            f"Length mismatch on {kind} '{header.name}': "
+            f"header declares LN={expected}, sequence has {actual_len} bp."
+        )
+
+
+def _finalize_insertion(
+    anchor: tuple[str, int],
+    header: FastaHeader,
+    chunks: list[str],
+    insertions: dict[tuple[str, int], _InsertionContig],
+) -> None:
+    seq = "".join(chunks)
+    _parse_declared_ln(header, len(seq), kind="insertion contig")
+    alleles: tuple[str, str] | None = None
+    if raw_alleles := header.modifiers.get("alleles"):
+        parts = raw_alleles.split(",")
+        if len(parts) != 2:
+            raise WGSExtractError(
+                f"Malformed [alleles={raw_alleles}] on insertion contig '{header.name}'."
+            )
+        a1, a2 = parts[0].strip().upper(), parts[1].strip().upper()
+        if encode_insertion_pair(a1, a2) != seq:
+            raise WGSExtractError(
+                f"Modifier [alleles={raw_alleles}] on insertion contig '{header.name}' "
+                f"does not match sequence '{seq}'."
+            )
+        # Keep the longer allele first so haplotype assembly aligns consistently.
+        alleles = (a1, a2) if len(a1) >= len(a2) else (a2, a1)
+    insertions[anchor] = _InsertionContig(seq=seq, alleles=alleles)
+
+
 def _scan_insertions_and_metadata(
     fasta_path: str, ref_contig_names: set[str]
-) -> tuple[dict[tuple[str, int], str], dict[str, str], list[FastaHeader]]:
+) -> tuple[dict[tuple[str, int], _InsertionContig], dict[str, str], list[FastaHeader]]:
     """Pass 1: collect insertion contigs and headers without storing chromosome bases."""
-    insertions: dict[tuple[str, int], str] = {}
+    insertions: dict[tuple[str, int], _InsertionContig] = {}
     first_metadata: dict[str, str] = {}
     main_headers: list[FastaHeader] = []
     known_names = set(ref_contig_names)
-    active_ins: tuple[str, int] | None = None
+    active_ins: tuple[tuple[str, int], FastaHeader] | None = None
     chunks: list[str] = []
 
-    with _open_fasta_text(fasta_path) as handle:
+    with open_text_maybe_gz(fasta_path) as handle:
         for line in handle:
             if line.startswith(">"):
                 if active_ins is not None:
-                    insertions[active_ins] = "".join(chunks)
+                    _finalize_insertion(
+                        active_ins[0], active_ins[1], chunks, insertions
+                    )
                     active_ins = None
                     chunks = []
                 header = parse_fasta_header(line)
@@ -118,7 +168,7 @@ def _scan_insertions_and_metadata(
                     first_metadata = dict(header.modifiers)
                 anchor = parse_insertion_anchor(header, known_names)
                 if anchor is not None:
-                    active_ins = anchor
+                    active_ins = (anchor, header)
                     chunks = []
                 else:
                     base_chrom, _, _ = _parse_region_header(header.name)
@@ -130,7 +180,7 @@ def _scan_insertions_and_metadata(
                 if stripped:
                     chunks.append(stripped)
         if active_ins is not None:
-            insertions[active_ins] = "".join(chunks)
+            _finalize_insertion(active_ins[0], active_ins[1], chunks, insertions)
 
     return insertions, first_metadata, main_headers
 
@@ -143,7 +193,7 @@ def _iter_main_sequences(
     current_header: FastaHeader | None = None
     chunks: list[str] = []
 
-    with _open_fasta_text(fasta_path) as handle:
+    with open_text_maybe_gz(fasta_path) as handle:
         for line in handle:
             if line.startswith(">"):
                 if current_header is not None:
@@ -217,6 +267,36 @@ def _format_variant_record(
     return f"{chrom}\t{pos1}\t.\t{ref_u}\t{','.join(alts)}\t.\tPASS\t.\tGT\t{gt}\n"
 
 
+def _reencode_span(
+    ref_slice: str,
+    hap1: str,
+    hap2: str,
+    span_start_pos1: int,
+) -> tuple[str, dict[int, str]]:
+    """Simulate ``gvcf_to_fasta`` on one candidate VCF record for exact verification."""
+    slots1, ins1 = align_allele_to_ref(ref_slice, hap1)
+    slots2, ins2 = align_allele_to_ref(ref_slice, hap2)
+    chars = [
+        encode_diploid_pair(slots1[k], slots2[k], ref_base=ref_slice[k])
+        for k in range(len(ref_slice))
+    ]
+    raw_ins: dict[int, tuple[str, str]] = {}
+    if ins1 is not None and ins2 is not None and ins1[0] == ins2[0]:
+        raw_ins[ins1[0]] = (ins1[1], ins2[1])
+    else:
+        if ins1 is not None:
+            raw_ins[ins1[0]] = (ins1[1], "")
+        if ins2 is not None:
+            raw_ins[ins2[0]] = ("", ins2[1])
+    ins_map: dict[int, str] = {}
+    for offset, (s1, s2) in raw_ins.items():
+        code = encode_insertion_pair(s1, s2)
+        if code and chars[offset].upper() in INSERTION_FLAG_UPPER:
+            chars[offset] = chars[offset].lower()
+            ins_map[span_start_pos1 + offset] = code
+    return "".join(chars), ins_map
+
+
 def _reconstruct_span(
     chrom: str,
     ref_seq: str,
@@ -224,53 +304,108 @@ def _reconstruct_span(
     span_start: int,
     span_end: int,
     region_start1: int,
-    insertions: dict[tuple[str, int], str],
+    insertions: dict[tuple[str, int], _InsertionContig],
     consumed: set[tuple[str, int]],
     stats: FastaToGvcfStats,
 ) -> tuple[str, str]:
-    """Reconstruct ``(hap1, hap2)`` across 0-based inclusive ``[span_start, span_end]``."""
-    h1_parts: list[str] = []
-    h2_parts: list[str] = []
+    """Reconstruct ``(hap1, hap2)`` across 0-based inclusive ``[span_start, span_end]``.
+
+    Verifies that the reconstructed alleles re-encode identically to the input
+    consensus slice and insertion contigs; when heterozygous allele ordering
+    affects indel alignment (e.g. ``GARBT`` over ``GACGT``), searches valid
+    pairings so genotypes never shift between reference positions.
+    """
+    ref_slice = ref_seq[span_start : span_end + 1]
+    span_start_pos1 = region_start1 + span_start
+    slots: list[tuple[str, str, str, str]] = []
+    expected_cons: list[str] = []
+    expected_ins: dict[int, str] = {}
+
     for idx in range(span_start, span_end + 1):
         ch = cons_seq[idx]
         pos1 = region_start1 + idx
         ref_b = ref_seq[idx]
         if ch in (".", "N", "n"):
-            # Uncalled anchor fallback (only happens if deletion is surrounded by unread).
-            a1 = a2 = ref_b
-        else:
-            a1, a2 = decode_diploid_base(ch)
+            raise WGSExtractError(
+                f"Cannot anchor deletion across unread position {chrom}:{pos1} "
+                "without fabricating a reference call."
+            )
+        a1, a2 = decode_diploid_base(ch)
         has_ins = ch in INSERTION_FLAG_LOWER
         ins1 = ins2 = ""
         if has_ins:
             key = (chrom, pos1)
-            ins_seq = insertions.get(key)
-            if ins_seq is None:
+            ins_entry = insertions.get(key)
+            if ins_entry is None:
                 warn(
                     "missing_insertion_contig",
                     f"Lowercase insertion flag at {chrom}:{pos1} has no matching insertion contig.",
                 )
                 stats.warnings.append(f"missing_insertion_contig:{chrom}:{pos1}")
+                expected_cons.append(ch.upper())
             else:
                 consumed.add(key)
                 stats.insertions_consumed += 1
-                ins1, ins2 = decode_insertion_seq(ins_seq)
+                expected_cons.append(ch)
+                expected_ins[pos1] = ins_entry.seq
+                if ins_entry.alleles is not None:
+                    ins1, ins2 = ins_entry.alleles
+                else:
+                    ins1, ins2 = decode_insertion_seq(ins_entry.seq)
+        else:
+            expected_cons.append(ch)
 
-        # Pair anchor alleles with insertions cleanly: when het-insertion and het-SNV
-        # occur at the same position, prefer pairing REF with the empty insertion.
         if ins1 and not ins2 and a1 != a2 and a1 == ref_b and a2 != "-":
             a1, a2 = a2, a1
+        slots.append((a1, a2, ins1, ins2))
 
-        if a1 != "-":
-            h1_parts.append(a1)
-        if ins1:
-            h1_parts.append(ins1)
-        if a2 != "-":
-            h2_parts.append(a2)
-        if ins2:
-            h2_parts.append(ins2)
+    def _assemble(flip_mask: int, het_indices: list[int]) -> tuple[str, str]:
+        h1_parts: list[str] = []
+        h2_parts: list[str] = []
+        flipped = {
+            het_indices[bit]
+            for bit in range(len(het_indices))
+            if flip_mask & (1 << bit)
+        }
+        for pos_idx, (a1, a2, ins1, ins2) in enumerate(slots):
+            if pos_idx in flipped:
+                a1, a2 = a2, a1
+            if a1 != "-":
+                h1_parts.append(a1)
+            if ins1:
+                h1_parts.append(ins1)
+            if a2 != "-":
+                h2_parts.append(a2)
+            if ins2:
+                h2_parts.append(ins2)
+        return "".join(h1_parts), "".join(h2_parts)
 
-    return "".join(h1_parts), "".join(h2_parts)
+    target_cons = "".join(expected_cons)
+    het_indices = [idx for idx, (a1, a2, _, _) in enumerate(slots) if a1 != a2]
+    hap1, hap2 = _assemble(0, het_indices)
+    if _reencode_span(ref_slice, hap1, hap2, span_start_pos1) == (
+        target_cons,
+        expected_ins,
+    ):
+        return hap1, hap2
+
+    # Try alternate allele pairings on heterozygous positions so deletions stay
+    # pinned to their exact reference slots without shifting.
+    if len(het_indices) <= _MAX_SPAN_HET_SEARCH:
+        for mask in range(1, 1 << len(het_indices)):
+            cand1, cand2 = _assemble(mask, het_indices)
+            if not cand1 or not cand2:
+                continue
+            if _reencode_span(ref_slice, cand1, cand2, span_start_pos1) == (
+                target_cons,
+                expected_ins,
+            ):
+                return cand1, cand2
+
+    raise WGSExtractError(
+        f"Compound indel span at {chrom}:{span_start_pos1}-{region_start1 + span_end} "
+        f"('{target_cons}') cannot be represented losslessly as an unphased gVCF record."
+    )
 
 
 def _emit_contig_gvcf(
@@ -279,7 +414,7 @@ def _emit_contig_gvcf(
     cons_seq: str,
     *,
     region_start1: int,
-    insertions: dict[tuple[str, int], str],
+    insertions: dict[tuple[str, int], _InsertionContig],
     consumed: set[tuple[str, int]],
     haploid: bool,
     emit_nocall_blocks: bool,
@@ -326,6 +461,26 @@ def _emit_contig_gvcf(
     def is_uncalled_at(index: int) -> bool:
         return index < length and cons_seq[index] in (".", "N", "n")
 
+    def is_hom_ref_at(index: int) -> bool:
+        return (
+            index < length
+            and cons_seq[index] == ref_seq[index]
+            and ref_seq[index] in CANONICAL_BASES
+        )
+
+    def compound_deletion_end(anchor_idx: int) -> int | None:
+        """If ``anchor_idx`` precedes a contiguous variant run containing a deletion,
+        return the inclusive end index of that run so the deletion stays left-anchored."""
+        k = anchor_idx + 1
+        has_del = False
+        while k < length and not is_uncalled_at(k) and not is_hom_ref_at(k):
+            if is_deletion_at(k):
+                has_del = True
+            elif has_del:
+                break
+            k += 1
+        return (k - 1) if has_del else None
+
     i = 0
     while i < length:
         ch = cons_seq[i]
@@ -351,28 +506,23 @@ def _emit_contig_gvcf(
 
         flush_nocall_block(i - 1)
 
-        # Deletion starting directly at i (e.g. pos 1 or immediately after unread '.')
+        # Deletion starting directly at i (pos 1 or immediately after unread '.'/'N')
         if ch_u in DELETION_CHARS:
             flush_ref_block(i - 1)
             span_start = i
             span_end = i
             while span_end + 1 < length and is_deletion_at(span_end + 1):
                 span_end += 1
-            # Right-anchor when a concrete called base follows; else left-anchor on ref.
+            # Right-anchor only when a concrete called base follows; never fabricate
+            # a reference call for an unread anchor.
             if span_end + 1 < length and not is_uncalled_at(span_end + 1):
                 span_end += 1
-            elif span_start > 0:
-                span_start -= 1
-            elif span_end + 1 < length:
-                span_end += 1
             else:
-                warn(
-                    "unanchored_deletion",
-                    f"Skipping unanchored deletion spanning entire contig {chrom}.",
+                raise WGSExtractError(
+                    f"Deletion at {chrom}:{region_start1 + span_start} has no adjacent "
+                    "called anchor base and cannot be represented in gVCF without "
+                    "fabricating an unread call."
                 )
-                stats.warnings.append(f"unanchored_deletion:{chrom}")
-                i = span_end + 1
-                continue
             hap1, hap2 = _reconstruct_span(
                 chrom,
                 ref_seq,
@@ -398,13 +548,11 @@ def _emit_contig_gvcf(
             i = span_end + 1
             continue
 
-        # Called base at i immediately followed by a deletion run -> left-anchored indel!
-        if is_deletion_at(i + 1):
+        # Called base at i preceding a deletion (directly or via an adjacent variant run)
+        if (span_end_del := compound_deletion_end(i)) is not None:
             flush_ref_block(i - 1)
             span_start = i
-            span_end = i + 1
-            while span_end + 1 < length and is_deletion_at(span_end + 1):
-                span_end += 1
+            span_end = span_end_del
             hap1, hap2 = _reconstruct_span(
                 chrom,
                 ref_seq,
@@ -550,10 +698,10 @@ def diploid_fasta_to_gvcf(
     )
 
     # Normalize insertion contig keys to reference contig names.
-    norm_insertions: dict[tuple[str, int], str] = {}
-    for (raw_chrom, pos1), ins_seq in insertions.items():
+    norm_insertions: dict[tuple[str, int], _InsertionContig] = {}
+    for (raw_chrom, pos1), ins_entry in insertions.items():
         matched = match_chromosome_name(raw_chrom, ref_contig_list) or raw_chrom
-        norm_insertions[(matched, pos1)] = ins_seq
+        norm_insertions[(matched, pos1)] = ins_entry
 
     consumed: set[tuple[str, int]] = set()
     for header, cons_seq in _iter_main_sequences(fasta_path, ref_contig_set):
@@ -576,12 +724,7 @@ def diploid_fasta_to_gvcf(
         )
         ref_seq = _fetch_ref_seq(ref_path, target)
 
-        if declared_ln := header.modifiers.get("LN"):
-            if int(declared_ln) != len(cons_seq):
-                raise WGSExtractError(
-                    f"Length mismatch on '{header.name}': header declares LN={declared_ln}, "
-                    f"sequence has {len(cons_seq)} bp."
-                )
+        _parse_declared_ln(header, len(cons_seq), kind="contig")
         if len(cons_seq) != len(ref_seq):
             raise WGSExtractError(
                 f"Length mismatch on '{header.name}': consensus has {len(cons_seq)} bp, "
