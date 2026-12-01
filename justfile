@@ -94,7 +94,7 @@ certify-setup *args:
     pixi run --no-install python scripts/ci_certify_setup.py @args
     exit $LASTEXITCODE
 
-# Attest the clean pushed PR head; reserve shared-host resources around this recipe
+# Attest a clean pushed PR head or macOS release tag; reserve shared-host resources
 [positional-arguments]
 [unix]
 certify *args:

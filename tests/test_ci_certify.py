@@ -634,6 +634,24 @@ def test_951_only_executed_test_failures_post_failure(
     assert states == ["pending", expected]
 
 
+def test_1874_host_pytest_selection_cannot_hide_a_release_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PYTEST_ADDOPTS", "-k passing")
+    (tmp_path / "test_release.py").write_text(
+        "def test_passing(): pass\n\ndef test_failing(): assert False\n"
+    )
+    with pytest.raises(CertificationTestFailure):
+        run_layer(
+            "macos-arm64",
+            [[sys.executable, "-m", "pytest", "test_release.py"]],
+            "release-sha",
+            1,
+            clean_pytest_env=True,
+        )
+
+
 @pytest.mark.parametrize("source", ["assert False", "raise SystemExit(2)"])
 def test_optional_certification_uses_fresh_test_failures(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: str
