@@ -175,7 +175,7 @@ test("WGS Extract starts Basic with the common pages and keeps the expert ones f
   }
   assert.deepEqual(
     visibleSections(manifest.pages.find((page) => page.id === "extract-raw"), "basic").map((s) => s.id),
-    ["raw-merge"],
+    ["raw-merge", "diploid-fasta"],
   );
   assert.equal(visiblePages(manifest, "advanced").length, manifest.pages.length);
 });
@@ -197,6 +197,11 @@ test("the CLI features added for Advanced mode stay out of Basic", () => {
     "extract-raw/raw_merge_formats",
     "extract-raw/raw_merge_output",
     "extract-raw/microarray-merge",
+    "extract-raw/dfna_gvcf_input",
+    "extract-raw/dfna_fasta_input",
+    "extract-raw/dfna_ref",
+    "extract-raw/raw-to-fasta",
+    "extract-raw/raw-from-fasta",
     "extract/bam-to-ubam",
   ]);
   const leaks = [];

@@ -42,6 +42,7 @@ COMMAND_MODULES = tuple(
         "benchmark",
         "extract",
         "microarray",
+        "raw",
         "lineage",
         "vcf",
         "cohort",
@@ -157,6 +158,11 @@ COMMAND_TIERS: tuple[CommandTier, ...] = (
     CommandTier("qc", ADVANCED, "Read and VCF quality reports; fake test data."),
     CommandTier(
         "fastq", ADVANCED, "Archive and restore FASTQ reads without changing bytes."
+    ),
+    CommandTier(
+        "raw",
+        ADVANCED,
+        "Diploid consensus FASTA (.dfna) and RAW transforms.",
     ),
     CommandTier("cohort", ADVANCED, "Summarize variants across a local cohort."),
     CommandTier("repair", ADVANCED, "Fix FTDNA BAM/VCF formatting problems."),
