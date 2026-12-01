@@ -72,6 +72,8 @@ def test_existing_tag_can_publish_only_after_green_preflight(
     )
     assert "gh release create" not in source.split("\n  publish:\n", 1)[0]
     assert "artifact-ids: ${{ needs.preflight.outputs.gui_artifact }}" in publish
+    before_publication = publish.split("gh release edit", 1)[0]
+    assert '--verify-smoke "$SMOKE_RUN" "$SMOKE_ATTEMPT"' in before_publication
     assert event_path_filters(WORKFLOWS / "release.yml", "push") == {
         "branches": ["main"],
         "paths": ["pyproject.toml"],
@@ -140,8 +142,8 @@ def test_candidate_requires_gui_artifacts_and_full_install_lab(
     api = PreflightAPI("", {})
     monkeypatch.setattr(gate, "api", api.request)
     monkeypatch.setattr(time, "sleep", lambda _: None)
-    gui_run, artifact = gate.preflight(REPO, TAG, SHA)
-    assert (str(gui_run), artifact) == (api.app_input, 42)
+    result = gate.preflight(REPO, TAG, SHA)
+    assert (str(result.gui_run), result.gui_artifact) == (api.app_input, 42)
     assert api.lab_checked
     assert len(api.runs) == len(gate.FULL_OS_GATES) + len(gate.BUILD_GATES) + 2
 
@@ -256,7 +258,7 @@ def test_retry_waits_for_previous_tagged_macos_run(
         ({}, 3, ""),
         ({"head_branch": "main"}, 3, "not a dispatch"),
         ({"head_sha": "b" * 40}, 3, "not a dispatch"),
-        ({}, 4, "changed during preflight"),
+        ({}, 4, "changed since validation"),
     ],
 )
 def test_retry_reuses_only_stable_successful_smoke_for_the_release_tag(
@@ -278,6 +280,8 @@ def test_retry_reuses_only_stable_successful_smoke_for_the_release_tag(
         "run_attempt": 3,
     }
 
+    publish_started = False
+
     def request(endpoint: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
         if "/actions/runs?" in endpoint:
             return {"workflow_runs": [prior_run]}
@@ -285,7 +289,9 @@ def test_retry_reuses_only_stable_successful_smoke_for_the_release_tag(
             return {
                 **prior_run,
                 **prior_change,
-                "run_attempt": late_attempt if api.lab_checked else 3,
+                "run_attempt": (
+                    4 if publish_started else late_attempt if api.lab_checked else 3
+                ),
             }
         return api.request(endpoint, payload)
 
@@ -295,9 +301,12 @@ def test_retry_reuses_only_stable_successful_smoke_for_the_release_tag(
         with pytest.raises(ValueError, match=error):
             gate.preflight(REPO, TAG, SHA)
     else:
-        gui_run, artifact = gate.preflight(REPO, TAG, SHA)
-        assert (str(gui_run), artifact) == (api.app_input, 42)
+        result = gate.preflight(REPO, TAG, SHA)
+        assert (str(result.gui_run), result.gui_artifact) == (api.app_input, 42)
         assert api.lab_checked
+        publish_started = True
+        with pytest.raises(ValueError, match="changed since validation"):
+            gate.verify_smoke(REPO, TAG, SHA, result.smoke_run, result.smoke_attempt)
     assert not any(run["path"] == prior_run["path"] for run in api.runs.values())
 
 

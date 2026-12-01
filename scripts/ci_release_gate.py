@@ -9,7 +9,7 @@ import subprocess
 import time
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 MACOS_OS_GATE = "macos_ci.yml"
 MACOS_BUILD_GATES = ("macos_aligners.yml", "macos_deepvariant.yml", "macos_clair3.yml")
@@ -33,6 +33,13 @@ BUILD_GATES = (
 GUI = "gui-distribution.yml"
 LAB = "install_lab.yml"
 MACOS_WORKFLOWS = (CLI_SMOKE, GUI, LAB, MACOS_OS_GATE, *MACOS_BUILD_GATES)
+
+
+class PreflightResult(NamedTuple):
+    gui_run: int
+    gui_artifact: int
+    smoke_run: int
+    smoke_attempt: int
 
 
 def api(endpoint: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -162,7 +169,14 @@ def prior_smoke(repository: str, tag: str, sha: str) -> tuple[int, int] | None:
     return None
 
 
-def preflight(repository: str, tag: str, sha: str) -> tuple[int, int]:
+def verify_smoke(
+    repository: str, tag: str, sha: str, run_id: int, attempt: int
+) -> None:
+    if successful_attempt(repository, tag, sha, CLI_SMOKE, run_id) != attempt:
+        raise ValueError(f"{CLI_SMOKE} run {run_id} changed since validation")
+
+
+def preflight(repository: str, tag: str, sha: str) -> PreflightResult:
     if not re.fullmatch(r"v\d+\.\d+\.\d+", tag) or not re.fullmatch(
         "[0-9a-f]{40}", sha
     ):
@@ -171,8 +185,8 @@ def preflight(repository: str, tag: str, sha: str) -> tuple[int, int]:
         print(f"Waiting for active macOS gates on {tag} before dispatching", flush=True)
         while has_active_tagged_macos_run(repository, tag, sha):
             time.sleep(30)
-    reused_smoke = prior_smoke(repository, tag, sha)
-    macos = macos_dispatches(repository, tag, reuse_smoke=reused_smoke is not None)
+    smoke = prior_smoke(repository, tag, sha)
+    macos = macos_dispatches(repository, tag, reuse_smoke=smoke is not None)
     macos_workflow, macos_id = next(macos)
     pending = {macos_workflow: macos_id}
     pending.update(
@@ -193,6 +207,8 @@ def preflight(repository: str, tag: str, sha: str) -> tuple[int, int]:
                     gui_id = run_id
                     gui_attempt = attempt
                     artifact = release_artifact(repository, gui_id)
+                elif workflow == CLI_SMOKE:
+                    smoke = run_id, attempt
                 if workflow == macos_workflow:
                     macos_finished = True
         if macos_finished and (next_gate := next(macos, None)):
@@ -207,11 +223,10 @@ def preflight(repository: str, tag: str, sha: str) -> tuple[int, int]:
         or release_artifact(repository, gui_id) != artifact
     ):
         raise ValueError("GUI distribution changed during preflight")
-    if reused_smoke is not None:
-        run_id, attempt = reused_smoke
-        if successful_attempt(repository, tag, sha, CLI_SMOKE, run_id) != attempt:
-            raise ValueError(f"{CLI_SMOKE} run {run_id} changed during preflight")
-    return gui_id, artifact
+    if smoke is None:
+        raise ValueError("CLI smoke did not complete during preflight")
+    verify_smoke(repository, tag, sha, *smoke)
+    return PreflightResult(gui_id, artifact, *smoke)
 
 
 def main() -> None:
@@ -219,12 +234,20 @@ def main() -> None:
     parser.add_argument("--repo", required=True)
     parser.add_argument("--tag", required=True)
     parser.add_argument("--sha", required=True)
-    parser.add_argument("--output", type=Path, required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--output", type=Path)
+    mode.add_argument(
+        "--verify-smoke", nargs=2, type=int, metavar=("RUN_ID", "ATTEMPT")
+    )
     args = parser.parse_args()
     try:
-        run_id, artifact_id = preflight(args.repo, args.tag, args.sha)
-        with args.output.open("a", encoding="utf-8") as output:
-            output.write(f"gui_run={run_id}\ngui_artifact={artifact_id}\n")
+        if args.verify_smoke is not None:
+            verify_smoke(args.repo, args.tag, args.sha, *args.verify_smoke)
+        else:
+            result = preflight(args.repo, args.tag, args.sha)
+            with args.output.open("a", encoding="utf-8") as output:
+                for key, value in result._asdict().items():
+                    output.write(f"{key}={value}\n")
     except subprocess.CalledProcessError as error:
         parser.exit(1, f"Release preflight API failed: {error.stderr}")
     except (KeyError, TypeError, ValueError, subprocess.TimeoutExpired) as error:
