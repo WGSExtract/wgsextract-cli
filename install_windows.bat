@@ -177,10 +177,16 @@ if errorlevel 1 exit /b 1
 
 if "%SKIP_PIXI_INSTALL%"=="0" (
     echo Installing the WGS Extract CLI and native GATK Pixi environments...
-    pixi install --locked
-    if errorlevel 1 exit /b 1
-    pixi install --locked -e gatk
-    if errorlevel 1 exit /b 1
+    if exist "!SCRIPT_DIR!scripts\windows_pixi_install.ps1" (
+        powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "!SCRIPT_DIR!scripts\windows_pixi_install.ps1"
+        if errorlevel 1 exit /b 1
+    ) else (
+        rem A standalone launcher can bootstrap an older release without the retry helper.
+        pixi install --locked
+        if errorlevel 1 exit /b 1
+        pixi install --locked -e gatk
+        if errorlevel 1 exit /b 1
+    )
 ) else (
     echo Skipping Pixi install.
 )
