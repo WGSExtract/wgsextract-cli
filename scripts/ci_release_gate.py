@@ -253,8 +253,12 @@ def preflight(repository: str, tag: str, sha: str) -> PreflightResult:
         for workflow, run_id in list(pending.items()):
             run = validated_run(repository, tag, sha, workflow, run_id)
             current_attempt = run_attempt(run, workflow, run_id)
-            if run_id in retried and current_attempt <= retried[run_id]:
-                continue  # The failed-jobs rerun may not be visible yet.
+            if run_id in retried:
+                previous = retried[run_id]
+                if current_attempt == previous:
+                    continue  # The failed-jobs rerun may not be visible yet.
+                if current_attempt != previous + 1:
+                    raise ValueError(f"{workflow} run {run_id} changed during retry")
             if (
                 workflow in MACOS_WORKFLOWS
                 and run["status"] == "completed"
@@ -266,6 +270,12 @@ def preflight(repository: str, tag: str, sha: str) -> PreflightResult:
                     f"{workflow} run {run_id}: retrying unassigned macOS jobs",
                     flush=True,
                 )
+                latest = validated_run(repository, tag, sha, workflow, run_id)
+                if (
+                    latest["status"] != "completed"
+                    or run_attempt(latest, workflow, run_id) != current_attempt
+                ):
+                    raise ValueError(f"{workflow} run {run_id} changed before retry")
                 github(
                     f"repos/{repository}/actions/runs/{run_id}/rerun-failed-jobs", {}
                 )

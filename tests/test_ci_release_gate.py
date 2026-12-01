@@ -255,11 +255,14 @@ def test_retry_waits_for_previous_tagged_macos_run(
 
 
 @pytest.mark.parametrize(
-    ("assignment_lost", "retry_succeeds"),
-    [(True, True), (True, False), (False, False)],
+    ("assignment_lost", "retry_succeeds", "retry_attempt"),
+    [(True, True, 2), (True, False, 2), (False, False, 2), (True, True, 3)],
 )
 def test_install_lab_retries_only_verified_runner_loss_once(
-    monkeypatch: pytest.MonkeyPatch, assignment_lost: bool, retry_succeeds: bool
+    monkeypatch: pytest.MonkeyPatch,
+    assignment_lost: bool,
+    retry_succeeds: bool,
+    retry_attempt: int,
 ) -> None:
     api = PreflightAPI(gate.LAB, {"conclusion": "failure"})
     retries = 0
@@ -287,7 +290,7 @@ def test_install_lab_retries_only_verified_runner_loss_once(
                 return response
             return {
                 **response,
-                "run_attempt": 2,
+                "run_attempt": retry_attempt,
                 "conclusion": "success" if retry_succeeds else "failure",
             }
         return response
@@ -310,7 +313,12 @@ def test_install_lab_retries_only_verified_runner_loss_once(
     monkeypatch.setattr(gate, "api", request)
     monkeypatch.setattr(gate, "github", github)
     monkeypatch.setattr(time, "sleep", lambda _: None)
-    if retry_succeeds:
+    if retry_attempt > 2:
+        with pytest.raises(
+            ValueError, match="install_lab.yml run .* changed during retry"
+        ):
+            gate.preflight(REPO, TAG, SHA)
+    elif retry_succeeds:
         result = gate.preflight(REPO, TAG, SHA)
         assert (str(result.gui_run), result.gui_artifact) == (api.app_input, 42)
     else:
