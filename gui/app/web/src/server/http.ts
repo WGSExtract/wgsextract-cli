@@ -7,6 +7,11 @@ import { errnoCode, HttpError } from "./errors.js";
 
 const apiTokenMetaPlaceholder = '<meta name="gfc-api-token" content="">';
 
+export function formatServerUrl(host: string, port: number): string {
+    const formattedHost = host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
+    return `http://${formattedHost}:${port}/`;
+}
+
 export async function readJSONBody(request: IncomingMessage, maxBodyBytes: number): Promise<unknown> {
     const chunks: Buffer[] = [];
     let size = 0;
