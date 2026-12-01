@@ -103,7 +103,8 @@ are generated from their sources.
 | [Bootstrap compression results](bootstrap_compression_results.md) | Read historical compression measurements |
 
 Release notes: [unreleased](release-notes/unreleased/README.md),
-[v0.9.0](release-notes/v0.9.0.md), [v0.8.10](release-notes/v0.8.10.md),
+[v0.12.0](release-notes/v0.12.0.md), [v0.9.0](release-notes/v0.9.0.md),
+[v0.8.10](release-notes/v0.8.10.md),
 [v0.8.9](release-notes/v0.8.9.md), [v0.8.8](release-notes/v0.8.8.md),
 [v0.8.7](release-notes/v0.8.7.md), [v0.8.6](release-notes/v0.8.6.md).
 Documentation inputs under `data/` include the
