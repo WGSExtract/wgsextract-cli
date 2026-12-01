@@ -60,7 +60,6 @@ Unreleased changes are tracked in [fragments](changelog/unreleased/README.md).
   Each page's heading names its group, such as **Analyze: BAM/CRAM**.
 - Coverage buttons have their own **Breadth of Coverage** section, and **Info
   Commands** is now **Information**, where **Identify Reference** also lives.
-  **Unalign to FASTQ** is now **To FASTQ** under **More BAM Tools**.
   **Repair FTDNA VCF** (now in Basic) and **Variant Table** form a new **VCF
   Management** section, and **Phase VCF** has its own BAM/CRAM input.
 - **Standard UI Options** can be collapsed and starts collapsed. **Users
@@ -84,9 +83,9 @@ Unreleased changes are tracked in [fragments](changelog/unreleased/README.md).
   **Current {{usersWorkspace}}** and **Change {{usersWorkspace}}**.
 - **Output Directory** shows `{{inputs}}/WGSEv6` while it is empty, as a
   reminder of the default.
-- **To Unaligned BAM** and **To FASTQ** are available in Basic mode, under the
-  section renamed **Realign/Unalign BAM/CRAM**. **More BAM Tools** is now
-  **Merge BAM/CRAMs**.
+- **To Unaligned BAM** and **To FASTQ** (formerly **Unalign to FASTQ**) are
+  available in Basic mode under **Realign/Unalign BAM/CRAM**. **More BAM Tools**
+  is now **Merge BAM/CRAMs**.
 - An unaligned BAM (uBAM) is recognised when it is loaded: **Sort** and
   **Index** stay disabled for it in both modes, with a tooltip saying why, and
   never turn into **Unsort** or **Unindex**; **To Unaligned BAM** is hidden.
