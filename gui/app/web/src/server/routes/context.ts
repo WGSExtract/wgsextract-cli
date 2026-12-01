@@ -27,6 +27,7 @@ export interface RequestHandlerContext {
     /** Actions most recently returned by control data sources, which replace the control's declared row actions. */
     dynamicActions: DynamicActions;
     enableDevReload: boolean;
+    devReloadId?: string;
     hostnames?: string[];
     /** The bundle's job server, when its manifest declares one. */
     jobServer: JobServer | undefined;

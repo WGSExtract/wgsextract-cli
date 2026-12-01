@@ -168,6 +168,11 @@ gui-run:
 gui-dev:
     uv run --locked python tools/tasks.py run dev
 
+# Open the app in the system browser with live reload, without building Rust
+[working-directory("gui")]
+gui-web:
+    uv run --locked python tools/tasks.py run browser
+
 # Run the Tauri desktop app in dev mode
 [working-directory("gui")]
 gui-tauri:

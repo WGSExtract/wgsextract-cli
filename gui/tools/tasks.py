@@ -122,6 +122,9 @@ def build(target: str) -> list[Command]:
 
 
 def run(target: str) -> list[Command]:
+    if target == "browser":
+        [command] = run("dev")
+        return [[*command, "--open"]]
     return {
         "web": [
             npm("run", "start", "--", "--bundle", bundle_root(), "--port", web_port())
@@ -177,7 +180,7 @@ ACTIONS: dict[str, tuple[Callable[[str], list[Command]], str, tuple[str, ...]]] 
     "tauri-check": (tauri_check, "", ()),
     "ci": (ci, "", ()),
     "build": (build, "web", ("web", "tauri")),
-    "run": (run, "web", ("web", "dev", "tauri")),
+    "run": (run, "web", ("web", "dev", "browser", "tauri")),
     "package": (package, "tauri", ("tauri", "tauri-windows-cross")),
     "clean": (clean, "", ()),
 }

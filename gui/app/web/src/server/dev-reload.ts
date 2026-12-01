@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { readdirSync, statSync, watch } from "node:fs";
 import type { FSWatcher } from "node:fs";
 import type { ServerResponse } from "node:http";
@@ -12,14 +13,16 @@ interface DevReloadOptions {
 
 export function createDevReload({ enabled, distRoot, webRoot }: DevReloadOptions) {
     const clients = new Set<ServerResponse>();
+    const instanceId = randomUUID();
     return {
+        instanceId,
         addClient(response: ServerResponse) {
             response.writeHead(200, {
                 "content-type": "text/event-stream; charset=utf-8",
                 "cache-control": "no-cache",
                 connection: "keep-alive",
             });
-            response.write("event: ready\ndata: ok\n\n");
+            response.write(`event: ready\ndata: ${instanceId}\n\n`);
             clients.add(response);
             response.on("close", () => clients.delete(response));
         },

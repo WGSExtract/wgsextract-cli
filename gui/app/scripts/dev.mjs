@@ -1,6 +1,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { utimesSync, watch } from "node:fs";
 import path from "node:path";
+import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { watchStyles } from "./web-styles.mjs";
 
@@ -32,6 +33,62 @@ export function watchBundle(bundleDir, onChange, { debounceMs = 300 } = {}) {
   return watcher;
 }
 
+export async function waitForLine(output, pattern) {
+  const lines = createInterface({ input: output });
+  try {
+    for await (const line of lines) {
+      const match = pattern.exec(line);
+      if (match) return match;
+    }
+    return null;
+  } finally {
+    lines.close();
+    // readline.close() pauses its input, which must keep forwarding child logs.
+    output.resume();
+  }
+}
+
+export async function openWhenReady(output, openBrowser) {
+  const match = await waitForLine(output, /^WGS Extract GUI Web UI: (http:\/\/\S+\/)$/);
+  if (match) await openBrowser(new URL(match[1]));
+}
+
+function terminateChild(child) {
+  if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
+  if (process.platform === "win32") {
+    // Node's watch server has its own child; terminate the entire owned tree.
+    spawnSync("taskkill.exe", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+  } else {
+    child.kill("SIGTERM");
+  }
+}
+
+async function waitForCompilerReady(compiler) {
+  let exitCode = null;
+  let spawnError = null;
+  const onInterrupt = () => { exitCode = 130; terminateChild(compiler); };
+  const onTerminate = () => { exitCode = 143; terminateChild(compiler); };
+  const onError = (error) => {
+    spawnError = error;
+    console.error(`Could not start development process: ${error.message}`);
+  };
+  process.on("SIGINT", onInterrupt);
+  process.on("SIGTERM", onTerminate);
+  compiler.on("error", onError);
+  try {
+    const match = await waitForLine(compiler.stdout, /Watching for file changes\./);
+    if (match && exitCode === null && !spawnError) return { ready: true, exitCode: 0 };
+    if (compiler.exitCode === null && compiler.signalCode === null && !spawnError) {
+      await new Promise((resolve) => compiler.once("close", resolve));
+    }
+    return { ready: false, exitCode: exitCode ?? compiler.exitCode ?? 1 };
+  } finally {
+    process.removeListener("SIGINT", onInterrupt);
+    process.removeListener("SIGTERM", onTerminate);
+    compiler.removeListener("error", onError);
+  }
+}
+
 export function supervise(children) {
   let stopping = false;
   let exitCode = 0;
@@ -47,15 +104,7 @@ export function supervise(children) {
     if (stopping) return;
     stopping = true;
     exitCode = code;
-    for (const child of children) {
-      if (!child.pid || child.exitCode !== null || child.signalCode !== null) continue;
-      if (process.platform === "win32") {
-        // Node's watch server has its own child; terminate the entire owned tree.
-        spawnSync("taskkill.exe", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore" });
-      } else {
-        child.kill("SIGTERM");
-      }
-    }
+    for (const child of children) terminateChild(child);
   }
 
   for (const child of children) {
@@ -77,36 +126,58 @@ export function supervise(children) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  const openBrowser = process.argv.slice(2).includes("--open");
+  const serverArgs = process.argv.slice(2).filter((arg) => arg !== "--open");
   const styles = watchStyles();
   const compiler = spawn(process.execPath, [
     "node_modules/typescript/bin/tsc", "-p", "tsconfig.json",
     "--watch", "--preserveWatchOutput",
-  ], { cwd: appRoot, stdio: "inherit" });
-  const server = spawn(process.execPath, [
-    "--watch", ...(process.platform === "linux" ? [] : ["--watch-path=dist/web/src/server"]),
-    "dist/web/src/server/main.js", ...process.argv.slice(2),
-  ], { cwd: appRoot, stdio: "inherit", env: { ...process.env, WEBUI_DEV_RELOAD: "1" } });
-  // A bundle edit restarts the server, as a server edit does: touching its
-  // entry point trips node --watch, and the restart re-copies the bundle and
-  // reloads the browser.
-  // The server runs in appRoot and resolves a relative --bundle there too.
-  const bundleDir = bundleArgument(process.argv.slice(2), appRoot);
-  const entry = path.join(appRoot, "dist", "web", "src", "server", "main.js");
-  const bundleWatcher = bundleDir
-    ? watchBundle(bundleDir, () => {
-      console.log(`Bundle changed in ${bundleDir}; restarting the server.`);
-      const now = new Date();
-      try {
-        utimesSync(entry, now, now);
-      } catch (error) {
-        console.error(`Could not restart the server for the bundle change: ${error.message}`);
-      }
-    })
-    : null;
-  try {
-    process.exitCode = await supervise([compiler, server]).done;
-  } finally {
-    bundleWatcher?.close();
+  ], { cwd: appRoot, stdio: ["inherit", "pipe", "inherit"] });
+  compiler.stdout.pipe(process.stdout);
+  // Wait for tsc --watch's initial emit before starting node --watch so it
+  // does not immediately restart the server with a new API token after launch.
+  const initialCompile = await waitForCompilerReady(compiler);
+  if (!initialCompile.ready) {
     styles.close();
+    process.exitCode = initialCompile.exitCode;
+  } else {
+    const server = spawn(process.execPath, [
+      "--watch", ...(process.platform === "linux" ? [] : ["--watch-path=dist/web/src/server"]),
+      "dist/web/src/server/main.js", ...serverArgs,
+    ], { cwd: appRoot, stdio: ["inherit", openBrowser ? "pipe" : "inherit", "inherit"], env: { ...process.env, WEBUI_DEV_RELOAD: "1" } });
+    const runner = supervise([compiler, server]);
+    if (openBrowser) {
+      server.stdout.pipe(process.stdout);
+      void openWhenReady(server.stdout, async (url) => {
+        const { openSystemBrowser } = await import("../dist/web/src/server/system-browser.js");
+        await openSystemBrowser(url);
+      }).catch((error) => {
+        console.error(`Could not open development browser: ${error.message}`);
+        runner.stop(1);
+      });
+    }
+    // A bundle edit restarts the server, as a server edit does: touching its
+    // entry point trips node --watch, and the restart re-copies the bundle and
+    // reloads the browser.
+    // The server runs in appRoot and resolves a relative --bundle there too.
+    const bundleDir = bundleArgument(serverArgs, appRoot);
+    const entry = path.join(appRoot, "dist", "web", "src", "server", "main.js");
+    const bundleWatcher = bundleDir
+      ? watchBundle(bundleDir, () => {
+        console.log(`Bundle changed in ${bundleDir}; restarting the server.`);
+        const now = new Date();
+        try {
+          utimesSync(entry, now, now);
+        } catch (error) {
+          console.error(`Could not restart the server for the bundle change: ${error.message}`);
+        }
+      })
+      : null;
+    try {
+      process.exitCode = await runner.done;
+    } finally {
+      bundleWatcher?.close();
+      styles.close();
+    }
   }
 }

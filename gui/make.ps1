@@ -18,6 +18,7 @@ Usage: powershell -ExecutionPolicy Bypass -File .\make.ps1 <target> [NAME=value 
   precheck           Verify development tools and repository setup.
   run                Build and serve the Web UI (BUNDLE=path PORT=port).
   dev                Serve the Web UI with watch and reload.
+  browser            Open the Web UI in a browser with watch and reload.
   tauri              Run the Tauri desktop app.
   mockups            Serve the UI redesign mockups (mockups/README.md).
   build              Compile the Web UI.
@@ -52,6 +53,7 @@ function Invoke-PythonTool {
 $targets = @{
     "run" = @("run", "web")
     "dev" = @("run", "dev")
+    "browser" = @("run", "browser")
     "tauri" = @("run", "tauri")
     "build" = @("build", "web")
     "build-tauri" = @("build", "tauri")

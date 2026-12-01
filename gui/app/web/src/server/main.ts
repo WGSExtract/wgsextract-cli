@@ -90,6 +90,7 @@ const requestContext: RequestHandlerContext = {
     ...(defaultLocale != null ? { defaultLocale } : {}),
     distRoot,
     enableDevReload,
+    ...(enableDevReload ? { devReloadId: devReload.instanceId } : {}),
     hostnames: ["0.0.0.0", "::", "127.0.0.1", "localhost"].includes(host) ? [] : [host],
     maxBodyBytes: 1_048_576,
     nativePicker,

@@ -59,7 +59,10 @@ test("dev reload watches nested compiled source directories", async () => {
 
     const response = new MockSseResponse();
     const devReload = createDevReload({ enabled: true, distRoot, webRoot });
+    const readyEvent = response.nextWriteContaining("event: ready");
     devReload.addClient(response);
+    assert.ok(devReload.instanceId);
+    assert.equal(await readyEvent, `event: ready\ndata: ${devReload.instanceId}\n\n`);
     closeWatcher = devReload.installWatcher();
 
     const reloadEvent = response.nextWriteContaining("event: reload");

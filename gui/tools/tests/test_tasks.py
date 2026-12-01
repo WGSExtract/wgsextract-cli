@@ -26,6 +26,14 @@ class TaskResolutionTests(unittest.TestCase):
         )
         self.assertEqual(command[-2:], ["--port", "9000"])
 
+    def test_run_browser_opens_dev_server(self) -> None:
+        with mock.patch.dict(
+            "os.environ", {"BUNDLE": "examples/GitHelper", "PORT": "9000"}
+        ):
+            [command] = tasks.resolve("run", "browser")
+            [dev_command] = tasks.resolve("run", "dev")
+        self.assertEqual(command, [*dev_command, "--open"])
+
     def test_lint_validates_every_example_bundle(self) -> None:
         validate = next(
             command
