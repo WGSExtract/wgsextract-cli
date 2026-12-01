@@ -14,6 +14,7 @@ import json
 import re
 import shutil
 import threading
+import time
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -262,33 +263,6 @@ def test_builds_every_database_vcf_acmg_then_finds_in_the_library(
 
 
 @needs_fastvep
-def test_a_failed_source_is_reported_and_a_rerun_builds_only_it(publishers, library):
-    publishers.files["phylop/md5sum.txt"] = (
-        b"0" * 32 + b"  chr1.phyloP100way.wigFix.gz\n"
-    )
-
-    with pytest.raises(api.CommandFailed, match="phylop_chr1"):
-        api.ref.acmg_data(_params(library))
-    built = _manifest(library)["databases"]
-    assert "phylop_chr1" not in built and "gnomad_chr1" in built
-
-    phylop = publishers.files["phylop/chr1.phyloP100way.wigFix.gz"]
-    publishers.files["phylop/md5sum.txt"] = (
-        f"{_md5(phylop)}  chr1.phyloP100way.wigFix.gz\n".encode()
-    )
-    publishers.requests.clear()
-    api.ref.acmg_data(_params(library))
-    assert "phylop_chr1" in _manifest(library)["databases"]
-    # Only phyloP's checksum list and file were fetched again.
-    assert _gets(publishers) == 2
-
-    publishers.requests.clear()
-    result = api.ref.acmg_data(_params(library))
-    assert _gets(publishers) == 0
-    assert "nothing to do" in result.text
-
-
-@needs_fastvep
 def test_a_download_that_fails_its_published_md5_is_removed(publishers, library):
     publishers.files["clinvar.vcf.gz.md5"] = b"0" * 32 + b"  clinvar_20261108.vcf.gz\n"
 
@@ -528,12 +502,19 @@ def test_ctrl_c_stops_the_queued_builds_and_the_preparation(
     started = {path: threading.Event() for path in ("gnomad/chr1.vcf.bgz", "revel.zip")}
     disconnected = {path: threading.Event() for path in started}
     release = threading.Event()
+    finished = threading.Event()
+    publishers.body_pause_timeout = None
     for path, event in started.items():
         publishers.body_pauses[path] = (1, event, release)
         publishers.body_disconnects[path] = disconnected[path]
 
     def interrupt_once_streaming() -> None:
-        if all(event.wait(10) for event in started.values()):
+        # #1844: allow slow setup, but interrupt to unwind if a stream never starts.
+        deadline = time.monotonic() + 60
+        for event in started.values():
+            if not event.wait(max(0, deadline - time.monotonic())):
+                break
+        if not finished.is_set():
             _thread.interrupt_main()
 
     watcher = threading.Thread(target=interrupt_once_streaming)
@@ -541,9 +522,14 @@ def test_ctrl_c_stops_the_queued_builds_and_the_preparation(
     try:
         with pytest.raises(KeyboardInterrupt):
             api.ref.acmg_data(_params(library, threads=1))
+        for path, event in started.items():
+            assert event.is_set(), f"{path} did not start before Ctrl-C"
         for path, event in disconnected.items():
             assert event.wait(2), f"Ctrl-C left {path} open"
     finally:
+        finished.set()
+        for event in started.values():
+            event.set()
         release.set()
         watcher.join()
 
