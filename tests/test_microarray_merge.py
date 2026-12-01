@@ -557,3 +557,77 @@ def test_microarray_merge_out_of_par_25_and_intra_file_duplicates(tmp_path):
         "rs_dup_a",
         "GG",
     )
+
+
+def test_microarray_merge_four_common_vendor_styles(tmp_path):
+    # Verify all four common vendor superkit styles (23andme, ancestry, ftdna,
+    # myheritage) write the full union in each vendor's native format.
+    a1 = tmp_path / "m1.txt"
+    a2 = tmp_path / "m2.txt"
+    lines1 = [
+        "# build 37",
+        "rs1\t1\t10000\tAG",
+        "rs_nc\t1\t20000\t--",
+        "rs_par\t25\t150000\tCT",
+        "rs_y\t24\t7985781\tG",
+        "rs_mt\t26\t73\tA",
+    ]
+    lines2 = [
+        "# build 37",
+        "rs1\t1\t10000\tGA",
+        "rs_nc\t1\t20000\t--",
+        "rs_par\tX\t150000\tTC",
+        "rs_y\tY\t7985781\tGG",
+        "rs_mt\tMT\t73\tAA",
+    ]
+    for i in range(55):
+        lines1.append(f"rs_x_{i}\t23\t{5_000_000 + i * 100}\tGG")
+        lines2.append(f"rs_x_{i}\tX\t{5_000_000 + i * 100}\tG")
+    a1.write_text("\n".join(lines1) + "\n", encoding="utf-8")
+    a2.write_text("\n".join(lines2) + "\n", encoding="utf-8")
+
+    outdir = tmp_path / "out_styles"
+    rc, stdout, stderr = run_cli(
+        [
+            "microarray",
+            "merge",
+            str(a1),
+            str(a2),
+            "--formats",
+            "23andme,ancestry,ftdna,myheritage",
+            "--output",
+            "superkit",
+            "--no-html",
+            "--outdir",
+            str(outdir),
+            "--json",
+        ]
+    )
+    assert rc == 0, stderr
+    details = json.loads(stdout)["details"]
+    export_names = {e["format_name"] for e in details["vendor_exports"]}
+    assert export_names == {"23andMe", "AncestryDNA", "FTDNA", "MyHeritage"}
+
+    # Default superkit.txt is not written separately when explicit multi-vendor styles are requested.
+    assert not (outdir / "superkit.txt").exists()
+
+    t23 = (outdir / "superkit_23andMe.txt").read_text(encoding="utf-8")
+    assert "rs_par\tX\t150000\tCT\n" in t23
+    assert "rs_x_0\tX\t5000000\tG\n" in t23  # single-letter male haploid X
+    assert "rs_y\tY\t7985781\tG\n" in t23
+
+    anc = (outdir / "superkit_AncestryDNA.txt").read_text(encoding="utf-8")
+    assert "rs1\t1\t10000\tA\tG\n" in anc
+    assert "rs_nc\t1\t20000\t0\t0\n" in anc
+    assert "rs_par\t25\t150000\tC\tT\n" in anc
+    assert "rs_x_0\t23\t5000000\tG\tG\n" in anc
+    assert "rs_y\t24\t7985781\tG\tG\n" in anc
+    assert "rs_mt\t26\t73\tA\tA\n" in anc
+
+    ftdna = (outdir / "superkit_FTDNA.csv").read_text(encoding="utf-8")
+    assert '"rs_par","XY","150000","CT"\n' in ftdna
+    assert '"rs_x_0","X","5000000","GG"\n' in ftdna
+
+    mh = (outdir / "superkit_MyHeritage.csv").read_text(encoding="utf-8")
+    assert '"rs_par","X","150000","CT"\n' in mh
+    assert '"rs_nc","1","20000","--"\n' in mh

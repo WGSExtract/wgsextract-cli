@@ -165,13 +165,14 @@ class VendorExportSummary:
 
 @dataclass(frozen=True)
 class MergedRow:
-    """One resolved marker row to emit into the merged 23andMe-style superkit."""
+    """One resolved marker row to emit into the merged superkit."""
 
     rsid: str
     chrom: str
     pos: int
     genotype: str
     is_indel: bool
+    is_par: bool = False
 
 
 @dataclass(frozen=True)
@@ -195,6 +196,7 @@ class RawMergeSummary:
     strand_normalized: int
     chromosomes: tuple[ChromMergeStats, ...]
     conflict_records: tuple[ConflictRecord, ...]
+    x_haploid_merge: bool = False
     inline_conflict_limit: int = INLINE_CONFLICT_LIMIT
     output_file: str | None = None
     conflicts_file: str | None = None
@@ -713,6 +715,7 @@ def merge_raw_files(
                 pos=pos,
                 genotype=resolved_gt,
                 is_indel=is_indel,
+                is_par=(compare_chrom == "XY"),
             )
         )
 
@@ -733,6 +736,7 @@ def merge_raw_files(
                 pos=pos,
                 genotype="--",
                 is_indel=False,
+                is_par=(compare_chrom == "XY"),
             )
         )
 
@@ -789,5 +793,6 @@ def merge_raw_files(
         strand_normalized=strand_normalized,
         chromosomes=tuple(chrom_rows),
         conflict_records=tuple(conflict_records),
+        x_haploid_merge=x_haploid_merge,
     )
     return summary, merged_rows

@@ -32,7 +32,7 @@
   --space-5: 24px;
   /* Descriptive text fills its container and wraps only past a comfortable line length on very wide windows. */
   --prose-max: 120ch;
-  --label-column: clamp(200px, 24%, 280px);
+  --label-column: clamp(220px, 25%, 280px);
   --focus-ring-color: color-mix(in srgb, var(--accent) 80%, transparent);
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
 }

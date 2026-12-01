@@ -224,15 +224,19 @@ def _check_merge_formats(formats: str) -> None:
         get_template_format,
         resolve_format_key,
     )
+    from wgsextract_cli.core.microarray.raw_merge_render import VENDOR_STYLE_ALIASES
 
     for raw in formats.split(","):
         token = raw.strip()
         if not token:
             continue
+        if token.lower() in VENDOR_STYLE_ALIASES:
+            continue
         name = resolve_format_key(token)
         if name is None or get_template_format(name) is None:
             raise UsageError(
-                f"Format {token!r} is not a single vendor template for microarray merge."
+                f"Format {token!r} is not a supported vendor style "
+                "(23andme, ancestry, ftdna, myheritage) or chip template."
             )
 
 
@@ -271,8 +275,8 @@ class MicroarrayMergeParams(Params):
     )
     formats: str | None = param(
         None,
-        help="Optional comma-separated vendor formats to also export from the merged "
-        "superkit (e.g. 23andme_v3,23andme_v5,ancestry_v2,ftdna_v2,myheritage_v2).",
+        help="Optional comma-separated vendor styles (23andme, ancestry, ftdna, "
+        "myheritage) or specific chip templates to export from the merged superkit.",
         cli_type=_merge_formats_type,
     )
     output: str | None = param(

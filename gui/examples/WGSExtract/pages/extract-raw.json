@@ -51,57 +51,25 @@
           "id": "raw_merge_formats",
           "label": "controls.cli.raw_merge_formats.label",
           "kind": "checkboxGroup",
+          "layout": "grid2",
           "tooltip": "controls.cli.raw_merge_formats.tooltip",
           "options": [
             {
-              "id": "23andme_v3",
-              "title": "options.microarray.formats.v3.title",
-              "group": "23andMe"
+              "id": "23andme",
+              "title": "options.cli.raw_merge_formats.23andme.title",
+              "selected": true
             },
             {
-              "id": "23andme_v4",
-              "title": "options.microarray.formats.v4.title",
-              "group": "23andMe"
+              "id": "ancestry",
+              "title": "options.cli.raw_merge_formats.ancestry.title"
             },
             {
-              "id": "23andme_v5",
-              "title": "options.microarray.formats.v5.title",
-              "group": "23andMe"
+              "id": "ftdna",
+              "title": "options.cli.raw_merge_formats.ftdna.title"
             },
             {
-              "id": "23andme_v35",
-              "title": "options.microarray.formats.v3-v5.title",
-              "group": "23andMe"
-            },
-            {
-              "id": "ancestry_v2ab",
-              "title": "options.microarray.formats.v2ab.title",
-              "group": "AncestryDNA"
-            },
-            {
-              "id": "ftdna_v2",
-              "title": "options.microarray.formats.v2.title",
-              "group": "FamilyTreeDNA"
-            },
-            {
-              "id": "ftdna_v3",
-              "title": "options.microarray.formats.v3.title",
-              "group": "FamilyTreeDNA"
-            },
-            {
-              "id": "myheritage_v2",
-              "title": "options.microarray.formats.v2.title",
-              "group": "MyHeritage"
-            },
-            {
-              "id": "myheritage_v3",
-              "title": "options.microarray.formats.v3.title",
-              "group": "MyHeritage"
-            },
-            {
-              "id": "ldna_v2",
-              "title": "options.microarray.formats.v2.title",
-              "group": "Living DNA"
+              "id": "myheritage",
+              "title": "options.cli.raw_merge_formats.myheritage.title"
             }
           ]
         },

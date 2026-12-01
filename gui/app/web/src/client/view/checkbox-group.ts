@@ -25,6 +25,8 @@ export function renderCheckboxGroup(control: ControlSpec, context: CommandContex
         ? renderOptionRows(options, checkbox)
         : control.layout === "inline"
         ? `<div class="option-inline">${options.map(checkbox).join("")}</div>`
+        : control.layout === "grid2"
+        ? `<div class="option-grid option-grid-2">${options.map(checkbox).join("")}</div>`
         : groupedOptions(options)
             .map((group) => `
         <div class="option-group">

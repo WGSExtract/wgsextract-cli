@@ -19,11 +19,14 @@ from wgsextract_cli.core.microarray.raw_merge import (
     merge_raw_files,
 )
 from wgsextract_cli.core.microarray.raw_merge_render import (
+    VENDOR_STYLE_ALIASES,
+    VENDOR_STYLES,
     render_raw_merge_body_html,
     render_raw_merge_html,
     render_raw_merge_text,
     write_conflicts_tsv,
     write_merged_superkit,
+    write_vendor_style_superkit,
 )
 from wgsextract_cli.core.microarray.raw_parse import build_key, raw_stem
 from wgsextract_cli.core.microarray.templates import (
@@ -55,24 +58,32 @@ def _template_roots(ref: str | None) -> list[str]:
     return roots
 
 
-def _resolve_requested_formats(formats_arg: str | None) -> list[str]:
+def _resolve_requested_formats(
+    formats_arg: str | None,
+) -> tuple[list[str], list[str]]:
+    """Split ``--formats`` into ``(vendor_styles, template_formats)``."""
     if not formats_arg or not formats_arg.strip():
-        return []
-    resolved: list[str] = []
+        return [], []
+    styles: list[str] = []
+    templates: list[str] = []
     for raw in formats_arg.split(","):
         token = raw.strip()
         if not token:
             continue
+        style = VENDOR_STYLE_ALIASES.get(token.lower())
+        if style is not None:
+            if style not in styles:
+                styles.append(style)
+            continue
         name = resolve_format_key(token)
         if name is None or get_template_format(name) is None:
             raise UsageError(
-                f"Format {token!r} is not a single vendor template; omit --formats "
-                "for the superkit union alone, or pass vendor formats such as "
-                "23andme_v3,23andme_v5,ancestry_v2,ftdna_v2,myheritage_v2."
+                f"Format {token!r} is not a supported vendor style "
+                "(23andme, ancestry, ftdna, myheritage) or chip template."
             )
-        if name not in resolved:
-            resolved.append(name)
-    return resolved
+        if name not in templates:
+            templates.append(name)
+    return styles, templates
 
 
 def _resolve_output_targets(
@@ -133,28 +144,43 @@ def run_microarray_merge(params: MicroarrayMergeParams) -> None:
     for i, path in enumerate(input_paths, 1):
         result.add_input(path, f"raw_file_{i}")
 
-    vendor_formats = _resolve_requested_formats(params.formats)
+    vendor_styles, template_formats = _resolve_requested_formats(params.formats)
     roots = _template_roots(str(params.ref) if params.ref else None)
 
     folder, stem, superkit_path = _resolve_output_targets(params, input_paths[0])
     conflicts_path = folder / f"{stem}_conflicts.tsv"
     html_path = folder / f"{stem}_merge.html"
-    planned_vendor_paths: list[tuple[str, Path]] = []
-    for fmt_name in vendor_formats:
+
+    # When only vendor styles are requested (and not the bare default), write
+    # one union file per selected vendor style; otherwise always write the
+    # default 23andMe-style superkit <stem>.txt.
+    write_default_superkit = not vendor_styles or vendor_styles == ["23andme"]
+    planned_style_paths: list[tuple[str, str, Path]] = []
+    if not (vendor_styles == ["23andme"] and not template_formats):
+        for style in vendor_styles:
+            label, suffix = VENDOR_STYLES[style]
+            if style == "23andme" and write_default_superkit:
+                continue
+            planned_style_paths.append(
+                (style, label, folder / f"{stem}_{label}{suffix}")
+            )
+
+    planned_template_paths: list[tuple[str, Path]] = []
+    for fmt_name in template_formats:
         fmt_info = get_template_format(fmt_name)
         assert fmt_info is not None
-        planned_vendor_paths.append(
+        planned_template_paths.append(
             (fmt_name, folder / f"{stem}_{fmt_name}{fmt_info['suffix']}")
         )
-    _ensure_no_input_overwrite(
-        input_paths,
-        [
-            superkit_path,
-            conflicts_path,
-            *([] if not params.html else [html_path]),
-            *(p for _, p in planned_vendor_paths),
-        ],
-    )
+
+    all_targets = [
+        conflicts_path,
+        *([superkit_path] if write_default_superkit else []),
+        *([html_path] if params.html else []),
+        *(p for _, _, p in planned_style_paths),
+        *(p for _, p in planned_template_paths),
+    ]
+    _ensure_no_input_overwrite(input_paths, all_targets)
 
     summary, merged_rows = merge_raw_files(
         input_paths,
@@ -162,9 +188,8 @@ def run_microarray_merge(params: MicroarrayMergeParams) -> None:
         template_roots=roots,
     )
 
-    # Check template build compatibility before writing anything.
     merged_bk = build_key(summary.build) or "hg19"
-    for fmt_name in vendor_formats:
+    for fmt_name in template_formats:
         fmt_info = get_template_format(fmt_name)
         assert fmt_info is not None
         target_build = fmt_info.get("build") or "GRCh37"
@@ -178,28 +203,48 @@ def run_microarray_merge(params: MicroarrayMergeParams) -> None:
     folder.mkdir(parents=True, exist_ok=True)
     vendor_exports: list[VendorExportSummary] = []
 
+    kept_targets = {p.resolve() for p in all_targets}
     retire_paths: list[Path] = []
-    if not params.html:
+    if not params.html and html_path.is_file():
         retire_paths.append(html_path)
-    selected_set = set(vendor_formats)
+    if not write_default_superkit and superkit_path.is_file():
+        retire_paths.append(superkit_path)
+    for label, suffix in VENDOR_STYLES.values():
+        candidate = folder / f"{stem}_{label}{suffix}"
+        if candidate.resolve() not in kept_targets and candidate.is_file():
+            retire_paths.append(candidate)
     for known_fmt, fmt_info in _TEMPLATE_FORMATS.items():
-        if known_fmt in selected_set:
-            continue
-        stale_vendor = folder / f"{stem}_{known_fmt}{fmt_info['suffix']}"
-        if stale_vendor.is_file():
-            retire_paths.append(stale_vendor)
+        candidate = folder / f"{stem}_{known_fmt}{fmt_info['suffix']}"
+        if candidate.resolve() not in kept_targets and candidate.is_file():
+            retire_paths.append(candidate)
 
     with tempfile.TemporaryDirectory(dir=folder, prefix=".wgse_raw_merge_") as work:
         work_dir = Path(work)
-        staged_superkit = work_dir / superkit_path.name
-        write_merged_superkit(
-            staged_superkit, summary, merged_rows, version=__version__
-        )
-
         staged_map: dict[Path, Path] = {}
-        if planned_vendor_paths:
-            # Stage an SNV-preferred copy so InDel rows at shared coordinates
-            # never overwrite SNV calls during coordinate-keyed template export.
+
+        if write_default_superkit:
+            staged_superkit = work_dir / superkit_path.name
+            write_merged_superkit(
+                staged_superkit, summary, merged_rows, version=__version__
+            )
+            staged_map[staged_superkit] = superkit_path
+
+        for style, label, final_style in planned_style_paths:
+            staged_style = work_dir / final_style.name
+            auto_sites, auto_called = write_vendor_style_superkit(
+                staged_style, style, summary, merged_rows, version=__version__
+            )
+            staged_map[staged_style] = final_style
+            vendor_exports.append(
+                VendorExportSummary(
+                    format_name=label,
+                    filename=final_style.name,
+                    autosomal_sites=auto_sites,
+                    autosomal_called=auto_called,
+                )
+            )
+
+        if planned_template_paths:
             vendor_source = work_dir / f".{stem}_vendor_src.txt"
             write_merged_superkit(
                 vendor_source,
@@ -208,7 +253,7 @@ def run_microarray_merge(params: MicroarrayMergeParams) -> None:
                 version=__version__,
                 prefer_snv_on_collision=True,
             )
-            for fmt_name, final_vendor in planned_vendor_paths:
+            for fmt_name, final_vendor in planned_template_paths:
                 staged_vendor = work_dir / final_vendor.name
                 tally = convert_to_vendor_format(
                     fmt_name,
@@ -228,15 +273,16 @@ def run_microarray_merge(params: MicroarrayMergeParams) -> None:
                     )
                 )
 
+        primary_display = (
+            superkit_path.name
+            if write_default_superkit
+            else planned_style_paths[0][2].name
+        )
         summary = summary.with_output_files(
-            output_file=superkit_path.name,
+            output_file=primary_display,
             conflicts_file=conflicts_path.name,
             vendor_exports=vendor_exports,
         )
-
-        staged_conflicts = work_dir / conflicts_path.name
-        write_conflicts_tsv(staged_conflicts, summary)
-        staged_map[staged_conflicts] = conflicts_path
 
         if params.html:
             staged_html = work_dir / html_path.name
@@ -247,19 +293,26 @@ def run_microarray_merge(params: MicroarrayMergeParams) -> None:
             )
             staged_map[staged_html] = html_path
 
-        # List the always-written merged superkit last so publish_output_set
-        # always acquires the same primary lock under both --html and --no-html.
-        staged_map[staged_superkit] = superkit_path
+        # Always list conflicts_path last so publish_output_set acquires the same
+        # lock key regardless of which --formats or --no-html flags are passed.
+        staged_conflicts = work_dir / conflicts_path.name
+        write_conflicts_tsv(staged_conflicts, summary)
+        staged_map[staged_conflicts] = conflicts_path
+
         publish_output_set(staged_map, retire=tuple(retire_paths))
 
     result.set_manifest_stem(folder / f"{stem}_merge")
-    result.add_output(superkit_path, "raw_merge_superkit", kind="tsv")
+    if write_default_superkit:
+        result.add_output(superkit_path, "raw_merge_superkit", kind="tsv")
+    for style, _label, vpath in planned_style_paths:
+        kind = "csv" if vpath.suffix.lower() == ".csv" else "tsv"
+        result.add_output(vpath, f"raw_merge_{style}", kind=kind)
+    for fmt_name, vpath in planned_template_paths:
+        kind = "csv" if vpath.suffix.lower() == ".csv" else "tsv"
+        result.add_output(vpath, f"raw_merge_{fmt_name.lower()}", kind=kind)
     result.add_output(conflicts_path, "raw_merge_conflicts", kind="tsv")
     if params.html:
         result.add_output(html_path, "raw_merge_html", kind="html")
-    for fmt_name, vpath in planned_vendor_paths:
-        kind = "csv" if vpath.suffix.lower() == ".csv" else "tsv"
-        result.add_output(vpath, f"raw_merge_{fmt_name.lower()}", kind=kind)
 
     if summary.karyotype_mismatch:
         karyotype_list = ", ".join(

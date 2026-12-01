@@ -248,9 +248,13 @@ or 5-column AncestryDNA) on the same reference build into a single 23andMe-style
   - `priority`: the earliest input file's call wins (input order sets priority).
   - `majority`: with 3+ called files at a site, a strict >50% majority wins;
     ties fall back to `--`.
-- **Optional vendor exports (`--formats`):** Pass comma-separated vendor
-  template IDs (for example `--formats 23andme_v3,ancestry_v2,ftdna_v2`) to
-  also project the merged superkit into standard vendor format files.
+- **Output vendor formats (`--formats`):** Pass any combination of the four
+  common vendor file styles (`23andme`, `ancestry`, `ftdna`, `myheritage`) to
+  write the complete merged superkit in each vendor's native layout (23andMe
+  4-col TSV with single-letter male haploid calls, AncestryDNA 5-col split-allele
+  TSV with chr `23`/`24`/`25`/`26` and `0\t0`, FamilyTreeDNA quoted CSV with
+  `XY` PAR, or MyHeritage quoted CSV). Specific chip templates (such as
+  `23andme_v4,ancestry_v2`) are also supported on the CLI.
 - **Outputs:** Writes `<stem>.txt` (superkit), `<stem>_conflicts.tsv`, optional
   `<stem>_merge.html` (disable with `--no-html`), optional vendor exports, and
   the GUI Result Card. Conflicting SNPs appear inline only when fewer than 100.
