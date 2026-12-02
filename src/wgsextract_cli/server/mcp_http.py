@@ -109,30 +109,7 @@ class _Guard:
                     e.status,
                     headers={"Cache-Control": "no-store", **extra},
                 )
-                await send(
-                    {
-                        "type": "http.response.start",
-                        "status": response.status_code,
-                        "headers": response.raw_headers,
-                    }
-                )
-                # Send the complete, length-delimited reply promptly, but defer
-                # ASGI response completion: Uvicorn may close the socket then.
-                await send(
-                    {
-                        "type": "http.response.body",
-                        "body": response.body,
-                        "more_body": True,
-                    }
-                )
-                # Discard in-flight chunks under the existing input deadline.
-                while True:
-                    message = await receive()
-                    if message["type"] == "http.disconnect":
-                        return
-                    if not message.get("more_body", False):
-                        break
-                await send({"type": "http.response.body", "body": b""})
+                await response(scope, receive, send)
                 return
         await self.app(scope, receive, send)
 
@@ -284,14 +261,33 @@ def build_app(tools: McpTools, token: str, port: int, calls: _ToolCalls) -> ASGI
 def _http_protocol() -> type[asyncio.Protocol]:
     from uvicorn.protocols.http.h11_impl import H11Protocol
 
+    class HttpTransport:
+        def __init__(
+            self, transport: asyncio.Transport, close_response: Callable[[], None]
+        ) -> None:
+            self.raw = transport
+            self.close_response = close_response
+            self.draining = False
+
+        def __getattr__(self, name: str) -> Any:
+            return getattr(self.raw, name)
+
+        def close(self) -> None:
+            self.close_response()
+
+        def is_closing(self) -> bool:
+            return self.draining or self.raw.is_closing()
+
     # Uvicorn is installed in dev, but its base class is Any in the lint environment.
     class TimedHttp(H11Protocol):  # type: ignore[misc, unused-ignore]
         _input_deadline: asyncio.TimerHandle | None = None
+        _sending_bad_request = False
+        _http_transport: HttpTransport
 
         def _arm_input_deadline(self) -> None:
             self._cancel_input_deadline()
             self._input_deadline = self.loop.call_later(
-                INPUT_TIMEOUT_SECONDS, self.transport.close
+                INPUT_TIMEOUT_SECONDS, self._http_transport.raw.close
             )
 
         def _cancel_input_deadline(self) -> None:
@@ -300,20 +296,79 @@ def _http_protocol() -> type[asyncio.Protocol]:
                 self._input_deadline = None
 
         def connection_made(self, transport: asyncio.BaseTransport) -> None:
-            super().connection_made(cast(asyncio.Transport, transport))
+            self._http_transport = HttpTransport(
+                cast(asyncio.Transport, transport), self._close_response
+            )
+            super().connection_made(cast(asyncio.Transport, self._http_transport))
             self._arm_input_deadline()
+
+        def _close_response(self) -> None:
+            wrapped = self._http_transport
+            if wrapped.is_closing():
+                return
+            transport = wrapped.raw
+            unread_body = self.cycle is not None and (
+                self.cycle.response_complete and self.cycle.more_body
+            )
+            if not (self._sending_bad_request or unread_body) or not (
+                transport.can_write_eof()
+            ):
+                transport.close()
+                return
+            # Flush the response and send FIN without closing the read side.
+            # A full close with an upload in flight can lose the response to RST.
+            try:
+                transport.write_eof()
+            except OSError:
+                transport.close()
+                return
+            wrapped.draining = True
+            transport.resume_reading()
+            if self._input_deadline is None:
+                self._arm_input_deadline()
+
+        def send_400_response(self, msg: str) -> None:
+            # h11 can reject malformed headers before creating an ASGI cycle.
+            self._sending_bad_request = True
+            try:
+                super().send_400_response(msg)
+            finally:
+                self._sending_bad_request = False
+
+        def data_received(self, data: bytes) -> None:
+            if not self._http_transport.draining:
+                super().data_received(data)
 
         def handle_events(self) -> None:
             super().handle_events()
-            if self.cycle is not None and not (
-                self.cycle.more_body or self.cycle.response_complete
+            if (
+                not self._http_transport.draining
+                and self.cycle is not None
+                and not (self.cycle.more_body or self.cycle.response_complete)
             ):
                 self._cancel_input_deadline()
 
         def on_response_complete(self) -> None:
             # Start before the base class processes any buffered next request.
-            self._arm_input_deadline()
+            if not self._http_transport.draining:
+                self._arm_input_deadline()
             super().on_response_complete()
+
+        def shutdown(self) -> None:
+            if not self._http_transport.draining:
+                super().shutdown()
+                return
+            grace = self.config.timeout_graceful_shutdown
+            if grace is not None:
+                close_at = self.loop.time() + grace
+                if (
+                    self._input_deadline is None
+                    or close_at < self._input_deadline.when()
+                ):
+                    self._cancel_input_deadline()
+                    self._input_deadline = self.loop.call_at(
+                        close_at, self._http_transport.raw.close
+                    )
 
         def connection_lost(self, exc: Exception | None) -> None:
             self._cancel_input_deadline()
