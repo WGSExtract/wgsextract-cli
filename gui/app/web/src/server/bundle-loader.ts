@@ -290,7 +290,10 @@ export async function loadLocalizedBundle(locale: string | undefined, repoRoot: 
         cloudStorageAliases: rawManifest.id === "wgs-extract" ? await cloudStorageAliases() : null,
         sourceRootPath: sourceBundleRoot,
         lastResultDocumentPaths: await lastResultDocumentPaths(bundleRoot),
-        bundleState,
+        bundleState: {
+            ...bundleState,
+            jobHistory: bundleState.jobHistory.map((job) => ({ ...job, title: table[job.title] ?? job.title })),
+        },
         configFilePaths,
         configValues,
         fieldValues,

@@ -3,7 +3,7 @@ import { bindCertificationLinks } from "./certification-links.js";
 import { delegateControls } from "./delegated-controls.js";
 import { bindGenomeViewerEvents } from "./genome-viewer-entry.js";
 import { errorMessage } from "./model.js";
-import { openResultCard } from "./result-card-dialog.js";
+import { openHistoryResultCard, openResultCard } from "./result-card-dialog.js";
 import { scheduleRender } from "./rerender.js";
 import { state } from "./state.js";
 import { appendTerminal } from "./terminal.js";
@@ -23,5 +23,6 @@ export function bindResultEvents(root: HTMLElement) {
             }
         },
         "[data-result-card]": (button) => { void openResultCard(button.dataset.resultCard ?? "", state.labels); },
+        "[data-job-result-card]": (button) => { void openHistoryResultCard(button.dataset.jobResultCard ?? "", state.labels); },
     });
 }

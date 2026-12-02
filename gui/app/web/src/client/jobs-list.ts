@@ -1,23 +1,17 @@
 import { escapeAttribute, escapeHTML } from "./dom.js";
+import { formatLabel } from "./model.js";
 import { state } from "./state.js";
 import { renderTerminalTabLabel } from "./terminal-tab-label.js";
+import type { JobSummary } from "../../../shared/job-history.js";
 import type { TerminalEntry } from "../../../shared/types.js";
 
-/** The Jobs tab: one row per job run this session, newest first, followed by the app's own messages. */
+type JobRow = TerminalEntry | JobSummary;
+
 export function renderJobsList(main: TerminalEntry | undefined): string {
-    const jobs = [...state.jobHistory].reverse();
     const labels = state.labels;
-    const list = jobs.length
-        ? `<table class="jobs-table">
-        <thead><tr>
-          <th scope="col">${escapeHTML(labels.jobsColumnJobLabel ?? "Job")}</th>
-          <th scope="col">${escapeHTML(labels.jobsColumnStatusLabel ?? "Status")}</th>
-          <th scope="col">${escapeHTML(labels.jobsColumnStartedLabel ?? "Started")}</th>
-          <th scope="col">${escapeHTML(labels.jobsColumnFileLabel ?? "File")}</th>
-        </tr></thead>
-        <tbody>${jobs.map(renderJobRow).join("")}</tbody>
-      </table>`
-        : `<p class="jobs-empty">${escapeHTML(labels.jobsEmptyLabel ?? "")}</p>`;
+    const live = renderJobsTable(state.jobHistory);
+    const history = renderJobsTable(state.savedJobHistory, labels.jobsHistoryLabel ?? "Run history");
+    const list = live + history || `<p class="jobs-empty">${escapeHTML(labels.jobsEmptyLabel ?? "")}</p>`;
     const messages = main?.body
         ? `<section class="jobs-messages" aria-label="${escapeAttribute(labels.jobsMessagesLabel ?? "Messages")}">
         <h3>${escapeHTML(labels.jobsMessagesLabel ?? "Messages")}</h3>
@@ -29,30 +23,70 @@ export function renderJobsList(main: TerminalEntry | undefined): string {
 
 /** Plain text of the Jobs tab, for its Copy button. */
 export function jobsListText(main: TerminalEntry | undefined): string {
-    const rows = [...state.jobHistory].reverse().map((job) => [job.title, jobStatusLabel(job), formatStartedAt(job.startedAt), job.primaryFile ?? ""].join("\t"));
-    return [...rows, main?.body ?? ""].filter(Boolean).join("\n");
+    const rows = (jobs: JobRow[]) => [...jobs].reverse().map((job) => [job.title, jobStatusLabel(job), formatStartedAt(job.startedAt), job.primaryFile ?? ""].join("\t"));
+    const history = state.savedJobHistory.length ? [state.labels.jobsHistoryLabel ?? "Run history", ...rows(state.savedJobHistory)] : [];
+    return [...rows(state.jobHistory), ...history, main?.body ?? ""].filter(Boolean).join("\n");
 }
 
-function renderJobRow(job: TerminalEntry): string {
+function renderJobsTable(jobs: JobRow[], caption?: string): string {
+    if (!jobs.length) return "";
+    const labels = state.labels;
+    return `<table class="jobs-table">
+      ${caption ? `<caption class="jobs-history-heading">${escapeHTML(caption)}</caption>` : ""}
+      <thead><tr>
+        <th scope="col">${escapeHTML(labels.jobsColumnJobLabel ?? "Job")}</th>
+        <th scope="col">${escapeHTML(labels.jobsColumnStatusLabel ?? "Status")}</th>
+        <th scope="col">${escapeHTML(labels.jobsColumnStartedLabel ?? "Started")}</th>
+        <th scope="col">${escapeHTML(labels.jobsColumnFileLabel ?? "File")}</th>
+      </tr></thead>
+      <tbody>${[...jobs].reverse().map(renderJobRow).join("")}</tbody>
+    </table>`;
+}
+
+function renderJobRow(job: JobRow): string {
     const started = job.startedAt == null ? "" : `<time datetime="${escapeAttribute(new Date(job.startedAt).toISOString())}">${escapeHTML(formatStartedAt(job.startedAt))}</time>`;
     const file = job.primaryFile ?? "";
+    const title = renderTerminalTabLabel(job);
+    const jobTitle = "body" in job
+        ? `<button type="button" class="terminal-tab-wrap jobs-tab ${escapeAttribute(job.kind)}" data-job-open="${escapeAttribute(job.id)}">${title}</button>`
+        : `<span class="jobs-history-job">${title}</span>`;
     return `<tr class="jobs-row ${escapeAttribute(job.kind)}">
-      <td><button type="button" class="terminal-tab-wrap jobs-tab ${escapeAttribute(job.kind)}" data-job-open="${escapeAttribute(job.id)}">${renderTerminalTabLabel(job)}</button></td>
-      <td class="jobs-status">${escapeHTML(jobStatusLabel(job))}</td>
+      <td>${jobTitle}</td>
+      <td class="jobs-status">${renderJobStatus(job)}</td>
       <td class="jobs-started">${started}</td>
       <td class="jobs-file" ${file ? `title="${escapeAttribute(file)}"` : ""}>${escapeHTML(fileName(file))}</td>
     </tr>`;
 }
 
-function jobStatusLabel(job: TerminalEntry): string {
+function renderJobStatus(job: JobRow): string {
+    const label = escapeHTML(jobStatusLabel(job));
+    const linkTitle = escapeAttribute(state.labels.resultCardViewTitle ?? "View Card");
+    const cardID = "body" in job ? (job.kind === "warning" ? job.historyCardID : undefined) : job.resultCard && job.id;
+    if (cardID) {
+        return `<button type="button" class="jobs-status-link" data-job-result-card="${escapeAttribute(cardID)}" title="${linkTitle}">${label}</button>`;
+    }
+    return label;
+}
+
+function jobStatusLabel(job: JobRow): string {
     const labels = state.labels;
     switch (job.kind) {
         case "command":
             return labels.jobsStatusRunningLabel ?? "Running";
         case "success":
             return labels.jobsStatusSucceededLabel ?? "Succeeded";
-        case "warning":
+        case "warning": {
+            const count = "body" in job ? (job.status ? 0 : job.result?.warnings.length ?? 0) : job.warningCount;
+            if (count > 0) {
+                const format = count === 1
+                    ? labels.jobsStatusWarningOneFormat ?? "Completed · %{count} warning"
+                    : labels.jobsStatusWarningManyFormat ?? "Completed · %{count} warnings";
+                return formatLabel(format, { count: new Intl.NumberFormat(dateLocale()).format(count) });
+            }
             return labels.jobsStatusWarningLabel ?? "Finished with warnings";
+        }
+        case "unknown":
+            return labels.jobsStatusUnknownLabel ?? "Outcome unknown";
         case "cancelled":
             return labels.jobsStatusCancelledLabel ?? "Cancelled";
         default:

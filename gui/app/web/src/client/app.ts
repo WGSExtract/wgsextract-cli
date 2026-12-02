@@ -114,11 +114,15 @@ async function bootstrap(locale?: string) {
         state.appVersionDev = bundle.appVersionDev === true;
         state.workspaceLocation = bundle.workspaceLocation ?? null;
         state.exitCodeReference = new Map((bundle.manifest.exitCodeReference ?? []).map((entry) => [Number(entry.code), entry]));
+        const workspaceChanged = state.bundleRootPath !== bundle.bundleRootPath;
         state.bundleRootPath = bundle.bundleRootPath;
         state.usersWorkspacePath = bundle.usersWorkspacePath ?? "";
         state.cloudStorageAliases = bundle.cloudStorageAliases ?? null;
         state.sourceRootPath = bundle.sourceRootPath;
         state.lastResultDocumentPaths = bundle.lastResultDocumentPaths ?? {};
+        const previousJobIDs = new Set(state.savedJobHistory.map((job) => job.id));
+        state.savedJobHistory = (bundle.bundleState?.jobHistory ?? []).filter((job) =>
+            workspaceChanged || !state.activePageID || previousJobIDs.has(job.id));
         ensureMainTerminal();
         if (bundle.stateWarning) {
             appendTerminal("error", desktopText("desktop.savedStateReset"), bundle.stateWarning);
