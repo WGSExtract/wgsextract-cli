@@ -37,16 +37,15 @@ from wgsextract_cli.core.alignment.samtools_commands import (
 from wgsextract_cli.core.download_progress import CancelEvent, redact_urls
 from wgsextract_cli.core.errors import WGSExtractError as WGSExtractError
 from wgsextract_cli.core.paths import PathInput, command_is_path, expand_path
+from wgsextract_cli.core.pipeline_status import check_pipeline, wait_for_pipeline
 from wgsextract_cli.core.process_registry import (
     cleanup_processes as cleanup_processes,
 )
 from wgsextract_cli.core.process_registry import (
     close_pipes,
-    is_sigpipe,
     proc_registry,
     process_group_kwargs,
     terminate_trees,
-    wait_for_pipeline,
 )
 from wgsextract_cli.core.process_registry import (
     wait_with_cancel as wait_with_cancel,
@@ -536,13 +535,6 @@ def popen(
     return process
 
 
-def _stderr_tail(stream: IO[bytes], max_lines: int = 20) -> str:
-    # The last 64 KiB: a kept report can hold a line per record.
-    stream.seek(max(0, stream.seek(0, os.SEEK_END) - 65536))
-    lines = stream.read().decode(errors="replace").strip().splitlines()
-    return "\n".join(lines[-max_lines:])
-
-
 def _running(proc: subprocess.Popen[bytes]) -> bool:
     return proc.poll() is None
 
@@ -716,65 +708,15 @@ def run_pipeline(
                 ),
             )
             monitor.__enter__()
-        returncodes = wait_for_pipeline(
+        status = wait_for_pipeline(
             procs, cancel_event, description, fail_fast=fail_fast
         )
         if monitor:
             monitor.__exit__()
             monitor = None
-        failures: list[tuple[bool, str]] = []
-        for index, (stage, returncode) in enumerate(
-            zip(stages, returncodes, strict=True)
-        ):
-            if returncode is None:
-                continue  # still running; the finally block will reap it
-            # Label from the caller's argv, not the resolved (possibly wrapped) one.
-            args = _caller_args(stage)
-            stage_name = " ".join([Path(args[0]).name, *args[1:2]]) if args else "?"
-            tail = _stderr_tail(stderr_files[index])
-            bcftools = bool(args) and Path(args[0]).stem.casefold() == "bcftools"
-            later = returncodes[index + 1 :]
-            secondary_pipe = (
-                is_sigpipe(returncode)
-                and later
-                and (
-                    all(code == 0 for code in later)
-                    or any(
-                        code not in (0, None) and not is_sigpipe(code) for code in later
-                    )
-                )
-            )
-            # Keep lone stdin errors; suppress this diagnostic only when an
-            # earlier stage already failed and could not supply its output.
-            empty_bcftools_input = (
-                bcftools
-                and tail == "Failed to read from standard input: unknown file type"
-                and any(not pipe_write for pipe_write, _ in failures)
-            )
-            if returncode == 0 or secondary_pipe or empty_bcftools_input:
-                if tail:
-                    logging.debug(f"{stage_name} stderr:\n{tail}")
-                continue
-            detail = f"{stage_name} (exit {returncode})"
-            if block := blocked_child(tail):
-                detail += f": {block}"
-            elif tail:
-                detail += f":\n{tail}"
-            # Where there is no SIGPIPE, bcftools can report a BGZF write
-            # failure instead. Keep it, but lead with the failing consumer.
-            pipe_write = (
-                bool(later)
-                and bcftools
-                and (
-                    "[E::bgzf_close] File write failed" in tail
-                    or "Error: failed to write the record to standard output" in tail
-                    or "[mpileup] Error: close failed .. (null)" in tail
-                )
-            )
-            failures.append((pipe_write, detail))
-        if failures:
-            details = (detail for _, detail in sorted(failures, key=lambda x: x[0]))
-            raise WGSExtractError(f"{description} failed in " + "\n".join(details))
+        check_pipeline(
+            status, [_caller_args(stage) for stage in stages], stderr_files, description
+        )
         failed = False
     finally:
         if failed or any(proc.poll() is None for proc in procs):

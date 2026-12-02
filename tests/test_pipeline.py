@@ -135,6 +135,44 @@ def test_1865_consumer_input_error_leads_when_producer_only_failed_writing(
     assert "unknown file type" in str(error.value)
 
 
+@pytest.mark.parametrize(
+    "producer_failure", ["after_consumer", "first", "before_cleanup"]
+)
+def test_1865_non_signal_pipeline_failures_follow_causal_exit_order(
+    producer_failure: str,
+) -> None:
+    if producer_failure == "after_consumer":
+        # A normal nonzero exit after a failed consumer closes its input,
+        # just like a Windows writer that does not receive SIGPIPE.
+        producer = """
+import os, sys, time
+try:
+    while True:
+        os.write(1, b"x" * 65536)
+except BrokenPipeError:
+    time.sleep(0.3)
+    sys.exit(3)
+"""
+        consumer = "import sys; sys.stderr.write('consumer failed\\n'); sys.exit(5)"
+        expected, exit_code = "consumer failed", 5
+    else:
+        producer = "import os,sys,time; sys.stderr.write('upstream failed\\n'); "
+        consumer = "import sys,time; sys.stdin.read(); "
+        if producer_failure == "before_cleanup":
+            producer += "os.close(1); time.sleep(0.3); "
+        else:
+            consumer += "time.sleep(0.3); "
+        producer += "sys.exit(3)"
+        consumer += "sys.exit(5)"
+        expected, exit_code = "upstream failed", 3
+
+    with pytest.raises(WGSExtractError) as error:
+        run_pipeline([[PY, "-c", producer], [PY, "-c", consumer]])
+
+    assert str(error.value).splitlines()[0].endswith(f"(exit {exit_code}):")
+    assert expected in str(error.value).splitlines()[1]
+
+
 @pytest.mark.parametrize("heartbeat", [False, True])
 def test_run_pipeline_does_not_deadlock_on_chatty_stderr(heartbeat):
     # Far more stderr than a pipe buffer holds, from a stage nobody reads.
