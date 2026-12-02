@@ -11,7 +11,12 @@ export function sectionExpansionKey(page: BundlePage, section: PageSection): str
     return `${page.id}/${String(section.id ?? "")}`;
 }
 
-export function continuingControls(sections: PageSection[], index: number): ControlSpec[] {
+export function explicitSectionExpansion(key: string): boolean | undefined {
+    if (state.uiMode === "basic") return state.toggledSections.has(key) || undefined;
+    return Object.hasOwn(state.sectionExpansion, key) ? state.sectionExpansion[key] : undefined;
+}
+
+function continuingControls(sections: PageSection[], index: number): ControlSpec[] {
     const controls: ControlSpec[] = [];
     for (const child of sections.slice(index + 1)) {
         if (child.subsection !== true) break;
@@ -23,10 +28,9 @@ export function continuingControls(sections: PageSection[], index: number): Cont
 export function isSectionExpanded(page: BundlePage, section: PageSection, subsectionControls?: ControlSpec[]): boolean {
     if (!isSectionCollapsible(section)) return true;
     const key = sectionExpansionKey(page, section);
-    if (state.uiMode === "basic") {
-        return (section.collapsible === "open") !== state.toggledSections.has(key);
-    }
-    if (Object.hasOwn(state.sectionExpansion, key)) return state.sectionExpansion[key] === true;
+    const explicit = explicitSectionExpansion(key);
+    if (state.uiMode === "basic") return (section.collapsible === "open") !== (explicit === true);
+    if (explicit !== undefined) return explicit;
     if (section.collapsible === "open" || state.autoExpandedSections.has(key)) return true;
     if (!subsectionControls) {
         const sections = visibleSections(page, state.uiMode);

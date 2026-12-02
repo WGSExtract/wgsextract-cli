@@ -38,7 +38,17 @@ export async function persistBundleState(options: PersistBundleStateOptions = {}
     });
 }
 
-/** Field edits and section clicks can overlap; save only the expansion choices here. */
-export async function persistSectionExpansion() {
-    await api<void>("/api/state/save", { body: { state: { sectionExpansion: state.sectionExpansion } } });
+/** Keep overlapping section clicks in order without blocking field saves. */
+let sectionSaveQueue = Promise.resolve();
+
+export async function persistSectionExpansion(sectionExpansion: Record<string, boolean>) {
+    Object.assign(state.sectionExpansion, sectionExpansion);
+    const save = sectionSaveQueue.then(() =>
+        api<void>("/api/state/save", { body: { state: { sectionExpansion } } }));
+    sectionSaveQueue = save.catch(() => undefined);
+    await save;
+}
+
+export function waitForSectionSaves() {
+    return sectionSaveQueue;
 }

@@ -8,6 +8,7 @@ import { scheduleRender, setRender } from "./rerender.js";
 import { captureFocus, restoreFocus } from "./focus-state.js";
 import { captureKeyedScrollStates, captureScrollState, restoreKeyedScrollStates, restoreScrollState, type ScrollSnapshot } from "./scroll-state.js";
 import { runSetup } from "./operations-setup.js";
+import { waitForSectionSaves } from "./operations-state.js";
 import { runAction } from "./operations-actions.js";
 import { beginActionPrecheckRender, clearActionPrecheckCache, endActionPrecheckRender } from "./operations-data.js";
 import { finishSplitterDrag, refreshSplitterSizes } from "./splitters.js";
@@ -89,6 +90,7 @@ if (initialDevReloadId) {
 await bootstrap();
 async function bootstrap(locale?: string) {
     try {
+        await waitForSectionSaves();
         const bundle = await api<ManifestResponse>(`/api/manifest${locale ? `?locale=${encodeURIComponent(locale)}` : ""}`);
         clearActionPrecheckCache();
         setWorkspaceMoveRevision(bundle.workspaceMoveRevision);

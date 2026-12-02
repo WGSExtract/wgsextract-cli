@@ -125,7 +125,7 @@ export async function saveBundleState(partialState: BundleStateUpdate, bundleRoo
             autoFilledFieldIDs: partialState.autoFilledFieldIDs ?? current.autoFilledFieldIDs,
             checkedOptions: partialState.checkedOptions ?? current.checkedOptions,
             selectedPageID: Object.hasOwn(partialState, "selectedPageID") ? partialState.selectedPageID ?? null : current.selectedPageID,
-            sectionExpansion: partialState.sectionExpansion ?? current.sectionExpansion,
+            sectionExpansion: { ...current.sectionExpansion, ...partialState.sectionExpansion },
             // Setup runs are validated as objects at the request boundary and stored as reported.
             setupRun: Object.hasOwn(partialState, "setupRun") ? (partialState.setupRun ?? null) as SetupRun | null : current.setupRun,
             iconSet: Object.hasOwn(partialState, "iconSet") ? normalizeIconSet(partialState.iconSet) : current.iconSet,

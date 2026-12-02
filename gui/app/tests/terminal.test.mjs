@@ -45,6 +45,19 @@ test("#1235: closing a tab with a pending submission leaves uncertainty in Jobs"
   assert.match(job.body, /pending-job-id/);
 });
 
+test("#1975 the collapsed Jobs count retains a long-running job after newer jobs fill history", () => {
+  Object.assign(state, createInitialState(), {
+    labels: { terminalMainTabTitle: "Jobs", terminalRunningCountFormat: "%{title} · %{count} running" },
+  });
+  appendTerminal("command", "Coverage");
+  for (let index = 0; index < 205; index++) {
+    appendTerminal("command", `Quick job ${index}`);
+    state.jobHistory.at(-1).kind = "success";
+  }
+  state.isTerminalVisible = false;
+  assert.match(renderTerminalPane(), /Jobs · 1 running/);
+});
+
 test("terminal copy feedback renders only after copying", () => {
   Object.assign(state, createInitialState(), {
     labels: {

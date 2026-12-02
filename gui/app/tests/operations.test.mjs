@@ -61,6 +61,29 @@ test("Settings toggles display native and form-encoded boolean values correctly"
   }
 });
 
+test("#1975 collapsing during an Expand all save leaves the section collapsed after reload", async (t) => {
+  resetState();
+  const { persistSectionExpansion } = await import("../dist/web/src/client/operations-state.js");
+  const firstSave = Promise.withResolvers();
+  const releaseFirstSave = Promise.withResolvers();
+  const persisted = {};
+  t.mock.method(globalThis, "fetch", async (_url, { body }) => {
+    const { sectionExpansion } = JSON.parse(body).state;
+    if (sectionExpansion["bam/formats"]) {
+      firstSave.resolve();
+      await releaseFirstSave.promise;
+    }
+    Object.assign(persisted, sectionExpansion);
+    return Response.json({ sectionExpansion: persisted });
+  });
+  const expanded = persistSectionExpansion({ "bam/formats": true, "bam/output": true });
+  await firstSave.promise;
+  const collapsed = persistSectionExpansion({ "bam/formats": false });
+  releaseFirstSave.resolve();
+  await Promise.all([expanded, collapsed]);
+  assert.deepEqual(persisted, { "bam/formats": false, "bam/output": true });
+});
+
 test("Settings numeric dropdowns select the loaded number without converting stored values", () => {
   resetState();
   const control = { id: "settings" };

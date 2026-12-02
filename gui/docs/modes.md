@@ -69,9 +69,13 @@ workspace settings:
 - **Collapsible sections:** Titled sections start collapsed unless they have
   filled inputs or are configured to open by default, such as **Inputs**. The
   app remembers which sections you manually open or close. Use **Expand all**
-  to open every section on the current page.
+  to open every section on the current page. Click anywhere on a section header,
+  or focus it and press Enter or Space, to expand or collapse it.
 - **Detailed action titles:** Some actions display a more specific technical
   title in Advanced mode when one is defined.
+
+In either mode, expand **Command certification evidence** below the actions to
+open evidence with the keyboard, including evidence for disabled actions.
 
 ## Switching modes
 

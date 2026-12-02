@@ -978,7 +978,7 @@ test("renders a rows-layout checkbox group under category headings, with advance
 
   let html = renderCheckboxGroup(control);
   assert.match(html, /<h4>WGSE<\/h4>[\s\S]*option-row-title">Combined<[\s\S]*<h4>Consumer Tests<\/h4>[\s\S]*option-row-title">23andMe</);
-  assert.match(html, /value="all" checked/);
+  assert.match(html, /value="all"[^>]* checked/);
   assert.match(html, /value="23andme_api"/);
   assert.doesNotMatch(html, /myheritage_gsa|MyHeritage/);
 

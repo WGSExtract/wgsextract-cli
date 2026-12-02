@@ -505,6 +505,6 @@ test("checkbox options marked with a footnote get its number, and the group list
   });
   // Build 38 keeps its number 2 though Build 36 isn't used here.
   assert.match(html, /B<sup class="footnote-ref"[^>]*>2<\/sup>/);
-  assert.match(html, /<ol class="footnotes"><li><sup>2<\/sup> In Build 38\.<\/li><\/ol>/);
+  assert.match(html, /<ol class="footnotes"><li[^>]*><sup[^>]*>2<\/sup> In Build 38\.<\/li><\/ol>/);
   assert.doesNotMatch(html, /In Build 36/);
 });

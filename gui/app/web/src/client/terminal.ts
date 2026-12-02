@@ -11,7 +11,7 @@ export { appendTerminalOutput, discardPendingTerminalOutput } from "./terminal-o
 /** Cancels the run streaming into a terminal tab (actions and setup) when the tab is closed. */
 export const runningActionControllers = new Map<string, AbortController>();
 
-/** Keeps a session's job list bounded; older jobs drop off the Jobs tab. */
+/** Keeps recent history bounded without dropping a job that is still in flight. */
 const maxJobHistory = 200;
 const maxTerminalTabs = 40;
 
@@ -112,7 +112,8 @@ export function appendTerminal(kind: string, title: unknown, body = "", command 
     if (kind === "command") {
         revealFirstBasicJob();
         entry.startedAt = Date.now();
-        state.jobHistory = [...state.jobHistory, entry].slice(-maxJobHistory);
+        state.jobHistory = [...state.jobHistory, entry].filter((job, index, history) =>
+            job.kind === "command" || index >= history.length - maxJobHistory);
     }
     const [main, ...rest] = state.terminalEntries;
     state.terminalEntries = main ? [main, ...capTabs([...rest, entry])] : [entry];

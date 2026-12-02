@@ -4,6 +4,8 @@ import { state } from "../state.js";
 import { setupToolSummary } from "./setup-tool-summary.js";
 import { renderAppUpdateStepStatus } from "./setup-app-update.js";
 import { renderSetupNetworkControls } from "./setup-network.js";
+import { renderDisclosureHeader } from "./section-header.js";
+import { explicitSectionExpansion } from "../section-expansion.js";
 import { formatDurationMs } from "../../../../shared/rendering.js";
 import { setupStepsForPlatform } from "../../../../shared/setup-platforms.js";
 import { isSetupStepKind, setupStepKindLabelKeys } from "../../../../shared/setup-step-kinds.js";
@@ -134,21 +136,13 @@ function setupStatusGlyph(status: string) {
 const standardOptionsToggleKey = "settings/standard-ui-options";
 
 export function renderStandardOptionsAccessory() {
-  const expanded = state.uiMode === "advanced"
-    ? state.sectionExpansion[standardOptionsToggleKey] === true
-    : state.toggledSections.has(standardOptionsToggleKey);
+  const expanded = explicitSectionExpansion(standardOptionsToggleKey) === true;
   const title = state.labels.standardOptionsSectionTitle ?? "";
-  const verb = expanded ? state.labels.sectionCollapseLabel ?? "Collapse Section" : state.labels.sectionExpandLabel ?? "Expand Section";
-  const toggle = `<button type="button" class="section-toggle" data-section-toggle="${standardOptionsToggleKey}" aria-expanded="${expanded}" aria-controls="standard-options-body" title="${escapeAttribute(verb)}" aria-label="${escapeAttribute(`${verb}: ${title}`)}">${expanded ? renderIcon("chevron.up", undefined, "⌃") : renderIcon("chevron.down", undefined, "⌄")}</button>`;
+  const header = renderDisclosureHeader("standard-options-title", renderIconTitle(title, "slider.horizontal.3", undefined, "⚙️"), "standard-options-body", standardOptionsToggleKey, expanded);
   return `
-    <section class="card standard-options-card${expanded ? "" : " collapsed"}" id="standard-options-body" aria-labelledby="standard-options-title">
-      <header class="section-header collapsible">
-        <div class="section-heading">
-          <h3 id="standard-options-title">${renderIconTitle(title, "slider.horizontal.3", undefined, "⚙️")}</h3>
-        </div>
-        ${toggle}
-      </header>
-      ${expanded ? renderStandardOptionsControls() : ""}
+    <section class="card standard-options-card${expanded ? "" : " collapsed"}" aria-labelledby="standard-options-title">
+      ${header}
+      <div id="standard-options-body"${expanded ? "" : " hidden"}>${expanded ? renderStandardOptionsControls() : ""}</div>
     </section>
   `;
 }

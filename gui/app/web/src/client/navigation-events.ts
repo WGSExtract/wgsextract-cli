@@ -43,19 +43,22 @@ export function bindNavigationEvents(root: HTMLElement, bootstrap: Bootstrap) {
         },
         "[data-section-toggle]": async (button) => {
             const key = requiredDataset(button, "sectionToggle");
+            button.focus({ preventScroll: true });
             if (state.uiMode === "advanced") {
-                state.sectionExpansion[key] = button.getAttribute("aria-expanded") !== "true";
-                await persistAndRender(persistSectionExpansion);
+                const save = persistSectionExpansion({ [key]: button.getAttribute("aria-expanded") !== "true" });
+                scheduleRender();
+                await save;
             } else {
                 if (!state.toggledSections.delete(key)) state.toggledSections.add(key);
                 scheduleRender();
             }
         },
         "[data-expand-all-sections]": async () => {
-            for (const button of root.querySelectorAll<HTMLElement>("[data-section-toggle]")) {
-                state.sectionExpansion[requiredDataset(button, "sectionToggle")] = true;
-            }
-            await persistAndRender(persistSectionExpansion);
+            const expanded = Object.fromEntries([...root.querySelectorAll<HTMLElement>("[data-section-toggle]")]
+                .map((button) => [requiredDataset(button, "sectionToggle"), true]));
+            const save = persistSectionExpansion(expanded);
+            scheduleRender();
+            await save;
         },
         "[data-setup-toggle]": (button) => {
             state.setupExpanded = button.getAttribute("aria-expanded") !== "true";
@@ -109,9 +112,9 @@ async function selectUIMode(value: string) {
 }
 
 /** Redraws even when saving fails, so what the user just changed (the page, the mode) always shows. */
-async function persistAndRender(save = persistBundleState) {
+async function persistAndRender() {
     try {
-        await save();
+        await persistBundleState();
     }
     finally {
         scheduleRender();
