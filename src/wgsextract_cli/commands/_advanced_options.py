@@ -65,6 +65,14 @@ ADVANCED_OPTIONS: dict[str, tuple[str, ...]] = {
         "--base-quality",
     ),
     "vep run": _VEP,
+    "vcf call": (
+        "--cnv-ploidy",
+        "--pacbio",
+        "--ont",
+        "--long-read",
+        "--ccs",
+        "--tandem-repeats",
+    ),
     "vcf gatk": ("--no-gpu-memory-check",),
     "vcf deepvariant": (
         "--checkpoint",

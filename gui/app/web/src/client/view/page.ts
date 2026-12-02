@@ -7,6 +7,7 @@ import { commandContext, renderIcon, renderIconTitle, renderInlineError, renderL
 import { ensureDataSource } from "../operations.js";
 import { state } from "../state.js";
 import { renderActionRows } from "./actions.js";
+import { matrixClaims } from "./checkbox-matrix.js";
 import { renderControls } from "./controls.js";
 import { renderSetupStatusSection, renderStandardOptionsAccessory } from "./settings.js";
 import { renderSettingFolderMoveDialog, renderWorkspaceLocationRows } from "./workspace-location.js";
@@ -117,8 +118,10 @@ export function renderSection(section: PageSection, page: BundlePage, invocation
     </section>
   `;
     }
-    const sectionActions = visibleActions(section.actions, state.uiMode);
     const controls = visibleControls(section, state.uiMode);
+    // Actions a checkbox matrix shows in its rows aren't repeated below it.
+    const matrixActions = matrixClaims(section.controls ?? []).actions;
+    const sectionActions = visibleActions(section.actions, state.uiMode).filter((action) => !matrixActions.has(String(action.id ?? "")));
     // The users workspace heads the section that edits its settings file.
     const workspaceRows = page.id === "settings" && controls.some((control) => control.kind === "configEditor")
         ? renderWorkspaceLocationRows() : "";

@@ -23,11 +23,17 @@ export function validateAction(action: ActionSpec, basePath: string): void {
     if (action.viewerInput != null && !hasViewerInput) {
         throw new BundleValidationError(`Invalid ${basePath}.viewerInput: expected a non-empty control id.`);
     }
-    if (hasCommand && hasViewerInput) {
-        throw new BundleValidationError(`Action '${action.id}' cannot define both command and viewerInput.`);
+    const selection = action.checkSelection as { control?: unknown; kind?: unknown } | undefined;
+    const hasSelection = selection != null;
+    if (hasSelection && (typeof selection.control !== "string" || !selection.control.trim()
+        || !["all", "none", "recommended"].includes(String(selection.kind)))) {
+        throw new BundleValidationError(`Invalid ${basePath}.checkSelection: expected a control id and a kind of all, none or recommended.`);
     }
-    if (!hasCommand && !hasViewerInput) {
-        throw new BundleValidationError(`Action '${action.id}' must define a command executable or viewerInput.`);
+    if ([hasCommand, hasViewerInput, hasSelection].filter(Boolean).length > 1) {
+        throw new BundleValidationError(`Action '${action.id}' can define only one of command, viewerInput and checkSelection.`);
+    }
+    if (!hasCommand && !hasViewerInput && !hasSelection) {
+        throw new BundleValidationError(`Action '${action.id}' must define a command executable, viewerInput or checkSelection.`);
     }
     if (action.row != null && (typeof action.row !== "number" || !Number.isInteger(action.row) || action.row < 1)) {
         throw new BundleValidationError(`Invalid ${basePath}.row: expected a positive integer.`);

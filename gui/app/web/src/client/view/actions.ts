@@ -24,24 +24,40 @@ export function renderActionRows(actions: ActionSpec[], context: CommandContext,
     .join("");
 }
 
-export function renderActions(actions: ActionSpec[], context: CommandContext, owner: ManifestLocation, compact = false, invocations: ActionInvocations = new Map()) {
+/** `unavailable`, when given, disables every action with that reason (a checkbox matrix row whose tool isn't installed). */
+export function renderActions(actions: ActionSpec[], context: CommandContext, owner: ManifestLocation, compact = false, invocations: ActionInvocations = new Map(), unavailable?: string) {
   const resolvedContext = contextWithFileState(context);
-  return actions
-    .filter((action) => isActionVisible(action, resolvedContext))
+  // A checkbox-selecting action (Select all, Deselect all, Recommended) sits on the button line of the action before it.
+  const companions = new Map<ActionSpec, string[]>();
+  let previous: ActionSpec | undefined;
+  const shown = actions.filter((action) => isActionVisible(action, resolvedContext)).filter((action) => {
+    const select = checkSelection(action);
+    if (select && previous) {
+      companions.set(previous, [...(companions.get(previous) ?? []), renderCheckSelectButton(action, select)]);
+      return false;
+    }
+    if (!select) previous = action;
+    return true;
+  });
+  return shown
     .map((action) => {
+      const select = checkSelection(action);
+      if (select) {
+        return `<span class="action-button-line">${renderCheckSelectButton(action, select)}</span>`;
+      }
       const reference: ActionReference = { ...owner, actionID: String(action.id ?? "") };
       const missing = action.viewerInput
         ? (String(contextValue(resolvedContext, action.viewerInput) ?? "").trim() ? [] : [action.viewerInput])
         : action.command
           ? missingPlaceholders(action.command, resolvedContext)
           : [];
-      const disabled = disabledReason(action, resolvedContext, state.labels.actionUnavailableTitle);
+      const disabled = unavailable ?? disabledReason(action, resolvedContext, state.labels.actionUnavailableTitle);
       const shouldRunPrecheck = isPrecheckReady(action.precheck, resolvedContext);
       const precheckKey = shouldRunPrecheck ? actionPrecheckKey(action, resolvedContext, reference) : "";
       const precheck = shouldRunPrecheck ? ensureActionPrecheck(precheckKey, reference, resolvedContext) : null;
       const isLoadingPrecheck = precheckKey ? state.loadingActionPrechecks.has(precheckKey) : false;
       const precheckWarning = precheck?.severity === "warning" ? precheck.message : undefined;
-      const disabledText = missing.length
+      const disabledText = missing.length && !unavailable
         ? formatLabel(state.labels.actionMissingInputsFormat, { inputs: missing.map(actionPlaceholderLabel).join(", ") })
         : disabled ?? precheckWarning;
       const command = action.command ? displayCommand(action.command, resolvedContext) : "";
@@ -57,6 +73,7 @@ export function renderActions(actions: ActionSpec[], context: CommandContext, ow
           ${state.actionPrecheckErrors.has(precheckKey)
             ? renderInlineError(state.actionPrecheckErrors.get(precheckKey), `<button type="button" data-retry-precheck="${escapeAttribute(precheckKey)}">${escapeHTML(state.labels.retryButtonTitle)}</button>`)
             : ""}
+          <span class="action-button-line">
           <button type="button" class="action-button ${roleClass} ${compact ? "compact" : ""} ${action.iconOnly ? "icon-only" : ""}" data-action-id="${escapeAttribute(action.id)}"
             ${action.iconOnly ? `aria-label="${escapeAttribute(action.title)}"` : ""}
             ${action.viewerInput ? `data-viewer-input="${escapeAttribute(action.viewerInput)}"` : ""}
@@ -65,6 +82,8 @@ export function renderActions(actions: ActionSpec[], context: CommandContext, ow
             <span class="action-icon" aria-hidden="true">${renderIcon(action.iconName, action.textIcon, "▶")}</span>
             ${action.iconOnly ? "" : `<span>${escapeHTML(action.title)}</span>`}
           </button>
+          ${(companions.get(action) ?? []).join("")}
+          </span>
           ${state.manifest?.id === "wgs-extract" ? renderCertificationBadge(action, JSON.stringify(noticeKey), state.labels.certificationStrings) : ""}
           ${actionEstimate(action)}
           ${renderResultNotice(state.actionResultNotices.get(noticeKey))}
@@ -72,6 +91,17 @@ export function renderActions(actions: ActionSpec[], context: CommandContext, ow
       `;
     })
     .join("");
+}
+
+/** A checkbox-selecting action's group and kind: `"checkSelection": { "control": "formats", "kind": "all" }`. */
+function checkSelection(action: ActionSpec): { control: string; kind: string } | undefined {
+  const select = action.checkSelection as { control?: unknown; kind?: unknown } | undefined;
+  return select && typeof select.control === "string" && typeof select.kind === "string"
+    ? { control: select.control, kind: select.kind }
+    : undefined;
+}
+function renderCheckSelectButton(action: ActionSpec, select: { control: string; kind: string }): string {
+  return `<button type="button" class="secondary-button" data-check-bulk="${escapeAttribute(select.control)}" data-bulk="${escapeAttribute(select.kind)}" data-tooltip="${escapeAttribute(action.tooltip ?? "")}">${escapeHTML(action.title)}</button>`;
 }
 
 function actionEstimate(action: ActionSpec) {
