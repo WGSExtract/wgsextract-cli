@@ -119,7 +119,7 @@ function Assert-SafeAccess($item, $owners, $private) {
     if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
         throw "Bundle cache contains a reparse point: $($item.FullName)"
     }
-    $acl = Get-Acl -LiteralPath $item.FullName
+    $acl = if ($item.PSIsContainer) { [IO.Directory]::GetAccessControl($item.FullName) } else { [IO.File]::GetAccessControl($item.FullName) }
     $descriptor = [Security.AccessControl.RawSecurityDescriptor]::new($acl.GetSecurityDescriptorBinaryForm(), 0)
     if ($null -eq $descriptor.DiscretionaryAcl) {
         throw "Bundle cache directory or file has no access restrictions: $($item.FullName)"
@@ -173,6 +173,11 @@ if ($request.destination) {
 }
 `;
 
+// A PSModulePath inherited from PowerShell 7 makes Windows PowerShell 5.1 load incompatible modules.
+function windowsPowerShellEnvironment(): NodeJS.ProcessEnv {
+    return Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toLowerCase() !== "psmodulepath"));
+}
+
 async function verifyWindowsCacheAccess(cache: string, destination: string | undefined, maxEntries: number): Promise<void> {
     const paths = cacheAncestors(cache).map((folder) => ({ path: folder, private: false, create: false }));
     paths.push({ path: cache, private: true, create: true });
@@ -181,7 +186,7 @@ async function verifyWindowsCacheAccess(cache: string, destination: string | und
     const command = Buffer.from(CHECK_WINDOWS_ACLS, "utf16le").toString("base64");
     const input = Buffer.from(JSON.stringify({ paths, destination, maxEntries })).toString("base64");
     await new Promise<void>((resolve, reject) => {
-        const child = execFile(powerShell, ["-NoProfile", "-NonInteractive", "-EncodedCommand", command], { windowsHide: true },
+        const child = execFile(powerShell, ["-NoProfile", "-NonInteractive", "-EncodedCommand", command], { env: windowsPowerShellEnvironment(), windowsHide: true },
             (error, _stdout, stderr) => {
                 if (error) reject(new Error(`Could not verify bundle cache directory permissions: ${stderr.trim() || error.message}`));
                 else resolve();
