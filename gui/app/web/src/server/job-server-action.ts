@@ -10,6 +10,7 @@ import { TailBuffer } from "./tail-buffer.js";
 
 /** How long a cancelled job may take to finish before the run stops waiting for it. */
 const cancelWaitMs = 60_000;
+const jobRequestTimeoutMs = 15_000;
 
 /** The result keeps the end of a job's output, as it does for a command; all of it is still streamed. */
 const maxOutputBytes = 1_048_576;
@@ -41,12 +42,14 @@ export async function runActionPreferringServer(
     jobServer: JobServer | undefined,
     emit: ActionEmit = () => { },
     resultSpec?: ResultDocumentSpec,
+    registerStop?: (stop: () => Promise<void>) => void,
 ): Promise<ActionRunResult> {
     const operation = action.serverOperation;
     if (operation && jobServer && !signal?.aborted) {
         const parameters = renderedParameters(operation, await contextWithFileState(context, bundleRoot));
         const job = await startServerJob(jobServer, operation.operation, parameters, action.resultCard === true, emit, signal);
         if (job) {
+            registerStop?.(() => cancelJob(job.address, job.id, AbortSignal.timeout(jobRequestTimeoutMs)));
             return runJob(job.address, job.id, `${operation.operation} ${JSON.stringify(parameters)}`, signal, emit, resultSpec);
         }
     }
@@ -111,7 +114,7 @@ async function runJob(
     let cancelTimer: NodeJS.Timeout | undefined;
     const onAbort = () => {
         stopRequested = true;
-        cancelJob(address, id).catch((error: unknown) => {
+        cancelJob(address, id, AbortSignal.timeout(jobRequestTimeoutMs)).catch((error: unknown) => {
             console.warn(`Could not cancel job ${id}: ${errorMessage(error)}`);
             stopFollowing.abort();
         });
@@ -137,12 +140,16 @@ async function runJob(
         clearTimeout(cancelTimer);
     }
     // A disconnected events stream or a stop request doesn't tell us how the job ended.
-    const job = await getJob(address, id, AbortSignal.timeout(cancelWaitMs)).catch(() => {
+    const job = await getJob(address, id, AbortSignal.timeout(jobRequestTimeoutMs)).catch(() => {
         throw new JobStatusUnknown(id);
     });
     if (job.status === "cancelled") throw new JobCancelled();
     if (!["succeeded", "failed", "interrupted"].includes(job.status)) throw new JobStatusUnknown(id);
-    const log = await jobLog(address, id);
+    // The log is useful, but a failed download cannot change the confirmed result.
+    const log = await jobLog(address, id, AbortSignal.timeout(jobRequestTimeoutMs)).catch((error: unknown) => {
+        console.warn(`Could not read log for job ${id}: ${errorMessage(error)}`);
+        return "";
+    });
     if (log) {
         write(log.endsWith("\n") ? log : `${log}\n`);
     }

@@ -17,7 +17,7 @@ import type { PostRoutes, RequestHandlerContext } from "./context.js";
 import { jsonRoute, readBody } from "./json.js";
 
 export function actionRoutes(context: RequestHandlerContext, resultPaths: ResultPaths): PostRoutes {
-    const activeRuns = new Map<string, AbortController>();
+    const activeRuns = new Map<string, { stop?: () => void | Promise<void> }>();
     return {
         "/api/datasource": jsonRoute(context, async (body) => {
             const location = parseManifestLocation(body.source);
@@ -39,19 +39,24 @@ export function actionRoutes(context: RequestHandlerContext, resultPaths: Result
             const runID = optionalString(body, "runID");
             if (runID && activeRuns.has(runID)) throw new HttpError(409, "Run ID is already in use.");
             const stop = new AbortController();
-            if (runID) activeRuns.set(runID, stop);
+            const active: { stop?: () => void | Promise<void> } = {};
+            if (runID) activeRuns.set(runID, active);
             try {
                 await streamNDJSON(
                     response,
                     async (emit, disconnect) => {
-                        if (runID) await emit({ type: "stop-available" });
                         const signal = AbortSignal.any([disconnect, stop.signal]);
                         return runActionPreferringServer(action, actionContext, signal, bundleRoot, context.runProcess, context.jobServer, async (event: ActionEvent) => {
+                            if (runID && event.type === "start") {
+                                active.stop ??= () => stop.abort();
+                                await emit(event);
+                                return emit({ type: "stop-available" });
+                            }
                             if (event.type !== "complete") return emit(event);
                             resultPaths.remember(event.result.resultDocument, bundleRoot);
                             await rememberLastResultDocument(bundleRoot, action, event.result);
                             return emit({ ...event, result: { ...event.result, lastResultDocumentPaths: await lastResultDocumentPaths(bundleRoot) } });
-                        }, resultSpec);
+                        }, resultSpec, (stopJob) => { active.stop = stopJob; });
                     },
                     (error, cause) => actionFailureEvent(error, cause, stop.signal.aborted),
                 );
@@ -61,7 +66,7 @@ export function actionRoutes(context: RequestHandlerContext, resultPaths: Result
             }
         },
         "/api/run/stop": jsonRoute(context, async (body) => {
-            activeRuns.get(requiredString(body, "runID"))?.abort();
+            await activeRuns.get(requiredString(body, "runID"))?.stop?.();
             return { ok: true };
         }),
         "/api/result/open": jsonRoute(context, async (body) => {

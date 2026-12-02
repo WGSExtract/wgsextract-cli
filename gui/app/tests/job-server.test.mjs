@@ -199,13 +199,13 @@ function action(operation, parameters = {}) {
   };
 }
 
-async function run(bundle, spec, jobServer, signal, resultSpec, onEvent) {
+async function run(bundle, spec, jobServer, signal, resultSpec, onEvent, registerStop) {
   const events = [];
   const context = { fieldValues: { bam: "/data/sample.bam", ref: "" } };
   const result = await runActionPreferringServer(spec, context, signal, bundle.bundleRoot, bundle.manager.runProcess, jobServer, (event) => {
     events.push(event);
     onEvent?.(event);
-  }, resultSpec);
+  }, resultSpec, registerStop);
   return { result, events, output: events.filter((event) => event.type === "output").map((event) => event.text).join("") };
 }
 
@@ -323,14 +323,39 @@ test("cancelling a server action cancels its job", async (t) => {
   assert.deepEqual(jobs.map((job) => job.status), ["cancelled"]);
 });
 
-test("#1970: a Stop that reaches the server after completion preserves the successful result", async (t) => {
+test("#1970: a late Stop and missing final log don't override a confirmed success", async (t) => {
   const bundle = await withBundle(t);
-  const controller = new AbortController();
-  const { result, output } = await run(bundle, action("quick"), bundle.startServer(), controller.signal, undefined, (event) => {
-    if (event.type === "output" && event.text.includes("[job] succeeded")) controller.abort();
+  const fetchJob = globalThis.fetch;
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    if (new URL(url).pathname.endsWith("/log")) throw new TypeError("log connection failed");
+    return fetchJob(url, options);
   });
+  let stop, stopResult;
+  const { result, output } = await run(bundle, action("quick"), bundle.startServer(), undefined, undefined, (event) => {
+    if (event.type === "output" && event.text.includes("[job] succeeded")) stopResult = stop();
+  }, (handler) => { stop = handler; });
+  await stopResult;
   assert.equal(result.exitCode, 0);
   assert.match(output, /\[job\] succeeded/);
+});
+
+test("#1970: a rejected Stop does not drop the running job and can be retried", async (t) => {
+  const bundle = await withBundle(t);
+  const fetchJob = globalThis.fetch;
+  let rejectNextStop = true;
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    if (options?.method === "DELETE" && rejectNextStop) {
+      rejectNextStop = false;
+      return new Response(null, { status: 500 });
+    }
+    return fetchJob(url, options);
+  });
+  const ready = Promise.withResolvers();
+  const running = run(bundle, action("slow"), bundle.startServer(), undefined, undefined, undefined, ready.resolve);
+  const stop = await ready.promise;
+  await assert.rejects(stop(), /HTTP 500/);
+  await stop();
+  await assert.rejects(running, /Process cancelled\./);
 });
 
 test("#1711: busy event streams and transient poll failures keep following the original job", async (t) => {

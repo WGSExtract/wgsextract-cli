@@ -824,7 +824,12 @@ test("#1970: closing a job log leaves the submission and its reopenable output r
   assert.match(renderTerminalPane(), /exit 0/);
 });
 
-for (const [scenario, outcome] of [["confirm Stop", "Cancelled"], ["dismiss Stop", "Succeeded"], ["finish before Stop reaches the server", "Succeeded"]]) {
+for (const [scenario, outcome] of [
+  ["confirm Stop", "Cancelled"],
+  ["dismiss Stop", "Succeeded"],
+  ["finish before Stop reaches the server", "Succeeded"],
+  ["reject Stop", "Succeeded"],
+]) {
   test(`#1970: ${scenario} leaves the job ${outcome.toLowerCase()}`, async (t) => {
     resetState();
     const { requestStopJob } = await import("../dist/web/src/client/job-controls.js");
@@ -838,6 +843,7 @@ for (const [scenario, outcome] of [["confirm Stop", "Cancelled"], ["dismiss Stop
     t.mock.method(globalThis, "fetch", async (url, init) => {
       if (url === "/api/run/stop") {
         stopRequests += 1;
+        if (scenario === "reject Stop") return Response.json({ error: "Stop failed" }, { status: 500 });
         if (outcome === "Cancelled") stream.write({ type: "cancelled" });
         else complete();
         stream.close();
@@ -869,6 +875,12 @@ for (const [scenario, outcome] of [["confirm Stop", "Cancelled"], ["dismiss Stop
     } else {
       await confirmPending();
       assert.equal(stopRequests, 1);
+      if (scenario === "reject Stop") {
+        assert.match(renderTerminalPane(), /jobs-status">Running</);
+        assert.match(renderTerminalPane(), /data-job-stop/);
+        complete();
+        stream.close();
+      }
     }
     await run;
     assert.equal(signal.aborted, false);
