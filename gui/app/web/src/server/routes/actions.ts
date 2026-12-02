@@ -4,6 +4,7 @@ import { resultDocumentSpecFor } from "../../../../shared/result-document.js";
 import { evaluatePrecheck, evaluateSetupInstallSizePrecheck, fileStateValues, runDataSource, type ActionEvent } from "../action-runner.js";
 import { actionWithForce, findExistingOutput } from "../existing-output.js";
 import { JobSubmissionUnknown, runActionPreferringServer } from "../job-server-action.js";
+import { newJobSummary, readJobResultCard, rememberJob } from "../job-history.js";
 import { lastResultDocumentPaths, rememberLastResultDocument } from "../last-result-documents.js";
 import { locationKey, resolveActionReference, resolveDataSource } from "../manifest-lookup.js";
 import { streamNDJSON } from "../ndjson.js";
@@ -30,20 +31,30 @@ export function actionRoutes(context: RequestHandlerContext, resultPaths: Result
         "/api/run/stream": async (request, response) => {
             const body = await readBody(request, context);
             const resolvedAction = resolveActionReference(context.manifest, parseActionReference(body.action), context.dynamicActions);
-            const { bundleRoot } = context;
+            const { bundleRoot, manifest } = context;
             const actionContext = { ...commandContext(body, context), lastResultDocumentPaths: await lastResultDocumentPaths(bundleRoot) };
             const action = body.force === true ? await actionWithForce(resolvedAction, actionContext, bundleRoot) : resolvedAction;
-            const resultSpec = resultDocumentSpecFor(context.manifest, action);
+            const resultSpec = resultDocumentSpecFor(manifest, action);
             await streamNDJSON(
                 response,
-                (emit, signal) => runActionPreferringServer(action, actionContext, signal, bundleRoot, context.runProcess, context.jobServer, async (event: ActionEvent) => {
-                    if (event.type !== "complete") {
-                        return emit(event);
+                async (emit, signal) => {
+                    const job = newJobSummary(action, actionContext, manifest);
+                    let completed = false;
+                    try {
+                        await runActionPreferringServer(action, actionContext, signal, bundleRoot, context.runProcess, context.jobServer, async (event: ActionEvent) => {
+                            if (event.type !== "complete") return emit(event);
+                            completed = true;
+                            const historyCardID = await rememberJob(bundleRoot, job, signal.aborted && event.result.exitCode == null ? "unknown" : event.result, manifest);
+                            resultPaths.remember(event.result.resultDocument, bundleRoot);
+                            await rememberLastResultDocument(bundleRoot, action, event.result);
+                            return emit({ ...event, result: { ...event.result, historyCardID, lastResultDocumentPaths: await lastResultDocumentPaths(bundleRoot) } });
+                        }, resultSpec);
                     }
-                    resultPaths.remember(event.result.resultDocument, bundleRoot);
-                    await rememberLastResultDocument(bundleRoot, action, event.result);
-                    return emit({ ...event, result: { ...event.result, lastResultDocumentPaths: await lastResultDocumentPaths(bundleRoot) } });
-                }, resultSpec),
+                    catch (error) {
+                        if (!completed) await rememberJob(bundleRoot, job, signal.aborted || error instanceof JobSubmissionUnknown ? "unknown" : "error", manifest);
+                        throw error;
+                    }
+                },
                 (error, cause) => cause instanceof JobSubmissionUnknown
                     ? { type: "submission-unknown", jobID: cause.jobID }
                     : { type: "error", error },
@@ -54,6 +65,7 @@ export function actionRoutes(context: RequestHandlerContext, resultPaths: Result
             return { ok: true };
         }),
         "/api/result/card": jsonRoute(context, async (body) => readResultCard(requiredString(body, "path"), resultPaths, context.bundleRoot)),
+        "/api/jobs/result-card": jsonRoute(context, async (body) => readJobResultCard(context.bundleRoot, requiredString(body, "id"))),
         "/api/precheck": jsonRoute(context, async (body) => {
             const target = parsePrecheckTarget(body.target);
             const labels = parseLabels(body.labels);

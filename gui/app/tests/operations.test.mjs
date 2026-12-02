@@ -802,6 +802,25 @@ test("#1235: a truncated submission stream leaves the recovery ID in Jobs", asyn
   assert.match(job.body, /original-job-id/);
 });
 
+test("#1971: a completed action with structured warnings shows the count and links to the card", async (t) => {
+  const { renderJobsList } = await import("../dist/web/src/client/jobs-list.js");
+  resetState();
+  const stream = setupStreamResponse();
+  t.mock.method(globalThis, "fetch", async () => stream.response);
+  const run = runAction({ title: "Basic Info", command: { executable: "tool" } }, { fieldValues: {} }, actionReference);
+  stream.write({ type: "complete", result: { exitCode: 0, command: "tool", historyCardID: "saved-card-1", resultDocument: {
+    status: "ok",
+    warnings: [{ code: "reads_unavailable", message: "No reads could be read" }],
+    outputs: [{ path: "sample.card.html", role: "result_card", exists: true }],
+  } } });
+  stream.close();
+  await run;
+
+  const html = renderJobsList(state.terminalEntries[0]);
+  assert.match(html, /data-job-result-card="saved-card-1"[^>]*>Completed · 1 warning<\/button>/);
+  assert.doesNotMatch(html, /Succeeded/);
+});
+
 test("an action's result document reaches its terminal tab, and a usage error its notice until the next run", async () => {
   resetState();
   const originalFetch = globalThis.fetch;

@@ -1,9 +1,12 @@
-import { readFile, rename } from "node:fs/promises";
+import { access, readFile, rename } from "node:fs/promises";
 import path from "node:path";
+import { maxSavedJobs, type JobSummary } from "../../../shared/job-history.js";
 import type { LooseRecord, SetupRun, StringMap, ValueMap } from "../../../shared/types.js";
 import { normalizeUIMode, type UIMode } from "../../../shared/ui-mode.js";
 import { writeFileAtomically } from "./atomic-file.js";
 import { errnoCode, errorMessage } from "./errors.js";
+import { normalizeJobHistory } from "./job-history-records.js";
+import { withSettingsFileLock } from "./settings-lock.js";
 
 /** The per-bundle UI state persisted in the workspace's state.json. */
 export type BundleState = {
@@ -13,6 +16,7 @@ export type BundleState = {
     checkedOptions: Record<string, string[]>;
     selectedPageID: string | null;
     setupRun: SetupRun | null;
+    jobHistory: JobSummary[];
     iconSet: "emoji" | "platform";
     colorTheme: "light" | "dark" | "system";
     webUIFont: "sfPro" | "system";
@@ -21,8 +25,9 @@ export type BundleState = {
 
 /** A partial state update; appearance values are normalized and setup runs are stored as given. */
 export type BundleStateUpdate = {
-    [Key in Exclude<keyof BundleState, "iconSet" | "colorTheme" | "webUIFont" | "uiMode" | "setupRun">]?: BundleState[Key];
+    [Key in Exclude<keyof BundleState, "iconSet" | "colorTheme" | "webUIFont" | "uiMode" | "setupRun" | "jobHistory">]?: BundleState[Key];
 } & {
+    finishedJob?: JobSummary;
     setupRun?: SetupRun | LooseRecord | null;
     iconSet?: unknown;
     colorTheme?: unknown;
@@ -39,8 +44,10 @@ export function normalizeColorTheme(value: unknown): BundleState["colorTheme"] {
 export function normalizeWebUIFont(value: unknown): BundleState["webUIFont"] {
     return value === "sfPro" ? "sfPro" : "system";
 }
+export const bundleStateFileName = "state.json";
+
 export function bundleStatePath(bundleRoot: string) {
-    return path.join(bundleRoot, "state.json");
+    return path.join(bundleRoot, bundleStateFileName);
 }
 export function emptyBundleState(): BundleState {
     return {
@@ -50,6 +57,7 @@ export function emptyBundleState(): BundleState {
         checkedOptions: {},
         selectedPageID: null,
         setupRun: null,
+        jobHistory: [],
         iconSet: "platform",
         colorTheme: "system",
         webUIFont: "system",
@@ -64,7 +72,10 @@ const bundleStateWarnings = new Map<string, string>();
  * is queued for `takeBundleStateWarning`, so the UI can tell the user their saved state was reset.
  */
 export async function loadBundleState(bundleRoot: string): Promise<BundleState> {
-    const statePath = bundleStatePath(bundleRoot);
+    return loadBundleStateFile(bundleStatePath(bundleRoot), bundleRoot);
+}
+
+async function loadBundleStateFile(statePath: string, bundleRoot: string): Promise<BundleState> {
     let text: string;
     try {
         text = await readFile(statePath, "utf8");
@@ -98,6 +109,7 @@ export async function loadBundleState(bundleRoot: string): Promise<BundleState> 
         checkedOptions: state.checkedOptions ?? {},
         selectedPageID: state.selectedPageID ?? null,
         setupRun: state.setupRun ?? null,
+        jobHistory: normalizeJobHistory(state.jobHistory),
         iconSet: normalizeIconSet(state.iconSet),
         colorTheme: normalizeColorTheme(state.colorTheme),
         webUIFont: normalizeWebUIFont(state.webUIFont),
@@ -109,9 +121,36 @@ export function takeBundleStateWarning(bundleRoot: string): string | undefined {
     bundleStateWarnings.delete(bundleRoot);
     return warning;
 }
+/** A bundle may seed user settings, but only runs in the workspace can authorize history cards. */
+export async function seedBundleState(source: string, bundleRoot: string): Promise<void> {
+    await withSettingsFileLock(bundleStatePath(bundleRoot), async (target) => {
+        try {
+            await access(target);
+            return;
+        }
+        catch (error) {
+            if (errnoCode(error) !== "ENOENT") throw error;
+        }
+        const text = await readFile(source, "utf8");
+        let defaults: unknown;
+        try {
+            defaults = JSON.parse(text);
+        }
+        catch {
+            // Keep the original text so first load can report and back up malformed defaults.
+        }
+        if (defaults && typeof defaults === "object" && "jobHistory" in defaults) {
+            delete defaults.jobHistory;
+            await writeFileAtomically(target, `${JSON.stringify(defaults, null, 2)}\n`);
+        } else {
+            await writeFileAtomically(target, text);
+        }
+    });
+}
+
 export async function saveBundleState(partialState: BundleStateUpdate, bundleRoot: string): Promise<BundleState> {
-    const saveOperation = saveBundleStateQueue.then(async () => {
-        const current = await loadBundleState(bundleRoot);
+    const saveOperation = saveBundleStateQueue.then(() => withSettingsFileLock(bundleStatePath(bundleRoot), async (target) => {
+        const current = await loadBundleStateFile(target, bundleRoot);
         const next: BundleState = {
             localizationCode: Object.hasOwn(partialState, "localizationCode") ? partialState.localizationCode ?? null : current.localizationCode,
             configFilePaths: partialState.configFilePaths ?? current.configFilePaths,
@@ -120,6 +159,7 @@ export async function saveBundleState(partialState: BundleStateUpdate, bundleRoo
             selectedPageID: Object.hasOwn(partialState, "selectedPageID") ? partialState.selectedPageID ?? null : current.selectedPageID,
             // Setup runs are validated as objects at the request boundary and stored as reported.
             setupRun: Object.hasOwn(partialState, "setupRun") ? (partialState.setupRun ?? null) as SetupRun | null : current.setupRun,
+            jobHistory: partialState.finishedJob ? [...current.jobHistory, partialState.finishedJob].slice(-maxSavedJobs) : current.jobHistory,
             iconSet: Object.hasOwn(partialState, "iconSet") ? normalizeIconSet(partialState.iconSet) : current.iconSet,
             colorTheme: Object.hasOwn(partialState, "colorTheme")
                 ? normalizeColorTheme(partialState.colorTheme)
@@ -127,9 +167,9 @@ export async function saveBundleState(partialState: BundleStateUpdate, bundleRoo
             webUIFont: Object.hasOwn(partialState, "webUIFont") ? normalizeWebUIFont(partialState.webUIFont) : current.webUIFont,
             uiMode: Object.hasOwn(partialState, "uiMode") ? normalizeUIMode(partialState.uiMode) : current.uiMode,
         };
-        await writeFileAtomically(bundleStatePath(bundleRoot), `${JSON.stringify(next, null, 2)}\n`);
+        await writeFileAtomically(target, `${JSON.stringify(next, null, 2)}\n`);
         return next;
-    });
+    }));
     saveBundleStateQueue = saveOperation.then(() => undefined, () => undefined);
     return saveOperation;
 }
