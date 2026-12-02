@@ -88,4 +88,17 @@ ADVANCED_OPTIONS: dict[str, tuple[str, ...]] = {
         "--flag-terminal-mb",
         "--flag-interstitial-mb",
     ),
+    "raw to-fasta": (
+        "--uncalled",
+        "--min-dp",
+        "--min-gq",
+        "--include-filtered",
+        "--mask-ref-n",
+        "--mask",
+        "--reference-code",
+    ),
+    "raw from-fasta": (
+        "--emit-nocall-blocks",
+        "--no-verify-md5",
+    ),
 }

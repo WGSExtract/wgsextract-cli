@@ -258,6 +258,140 @@
       ]
     },
     {
+      "id": "diploid-fasta",
+      "collapsible": false,
+      "title": "sections.cli.diploid-fasta.title",
+      "subtitle": "sections.cli.diploid-fasta.subtitle",
+      "iconName": "fasta",
+      "textIcon": "🧬",
+      "controls": [
+        {
+          "id": "dfna_gvcf_input",
+          "label": "controls.cli.dfna_gvcf_input.label",
+          "kind": "path",
+          "pathType": "file",
+          "defaultDirectory": "{{mygenomes_library}}",
+          "tooltip": "controls.cli.dfna_gvcf_input.tooltip"
+        },
+        {
+          "id": "dfna_fasta_input",
+          "label": "controls.cli.dfna_fasta_input.label",
+          "kind": "path",
+          "pathType": "file",
+          "defaultDirectory": "{{mygenomes_library}}",
+          "tooltip": "controls.cli.dfna_fasta_input.tooltip"
+        },
+        {
+          "id": "dfna_ref",
+          "label": "controls.cli.dfna_ref.label",
+          "kind": "path",
+          "pathType": "file",
+          "defaultDirectory": "{{reference_genome_library}}",
+          "tooltip": "controls.cli.dfna_ref.tooltip"
+        },
+        {
+          "id": "dfna_region",
+          "label": "controls.cli.dfna_region.label",
+          "kind": "text",
+          "tooltip": "controls.cli.dfna_region.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "dfna_min_dp",
+          "label": "controls.cli.dfna_min_dp.label",
+          "kind": "text",
+          "tooltip": "controls.cli.dfna_min_dp.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "dfna_min_gq",
+          "label": "controls.cli.dfna_min_gq.label",
+          "kind": "text",
+          "tooltip": "controls.cli.dfna_min_gq.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "dfna_haploid_contigs",
+          "label": "controls.cli.dfna_haploid_contigs.label",
+          "kind": "text",
+          "tooltip": "controls.cli.dfna_haploid_contigs.tooltip",
+          "advancedOnly": true
+        }
+      ],
+      "actions": [
+        {
+          "id": "raw-to-fasta",
+          "resultCard": true,
+          "title": "actions.cli.raw-to-fasta.title",
+          "tooltip": "actions.cli.raw-to-fasta.tooltip",
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "raw",
+              "to-fasta",
+              "--input",
+              "{{dfna_gvcf_input}}"
+            ],
+            "optionalArguments": [
+              [
+                "--ref",
+                "{{dfna_ref}}"
+              ],
+              [
+                "--region",
+                "{{dfna_region}}"
+              ],
+              [
+                "--min-dp",
+                "{{dfna_min_dp}}"
+              ],
+              [
+                "--min-gq",
+                "{{dfna_min_gq}}"
+              ],
+              [
+                "--outdir",
+                "{{out_dir}}"
+              ]
+            ]
+          }
+        },
+        {
+          "id": "raw-from-fasta",
+          "resultCard": true,
+          "title": "actions.cli.raw-from-fasta.title",
+          "tooltip": "actions.cli.raw-from-fasta.tooltip",
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "raw",
+              "from-fasta",
+              "--input",
+              "{{dfna_fasta_input}}"
+            ],
+            "optionalArguments": [
+              [
+                "--ref",
+                "{{dfna_ref}}"
+              ],
+              [
+                "--region",
+                "{{dfna_region}}"
+              ],
+              [
+                "--haploid-contigs",
+                "{{dfna_haploid_contigs}}"
+              ],
+              [
+                "--outdir",
+                "{{out_dir}}"
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
       "id": "basecall",
       "title": "sections.cli.basecall.title",
       "subtitle": "sections.cli.basecall.subtitle",

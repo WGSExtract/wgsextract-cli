@@ -1376,3 +1376,24 @@
 "controls.cli.raw_merge_output.tooltip" = "Nom ou préfixe de fichier de sortie optionnel (par défaut : <premier_nom>_merged.txt dans le dossier de sortie)."  # i18n-source-hash:b6ec7666
 "actions.cli.microarray-merge.title" = "Fusionner les fichiers RAW"  # i18n-source-hash:d02edbd6
 "actions.cli.microarray-merge.tooltip" = "Fusionner 2 à 10 fichiers RAW microarray en un superkit combiné, en réconciliant la région PAR XY diploïde et les chromosomes X/Y/MT haploïdes masculins, avec carte de résumé, rapport HTML et TSV des conflits."  # i18n-source-hash:39a222bd
+
+"sections.cli.diploid-fasta.title" = "FASTA consensus diploïde (.dfna)"  # i18n-source-hash:d776828b
+"sections.cli.diploid-fasta.subtitle" = "Convertir un gVCF en FASTA consensus diploïde conservant les coordonnées (.dfna.gz) avec les codes IUPAC diploïdes, les délétions hétérozygotes BDHV et les contigs d'insertion en fin de fichier, ou reconstruire un gVCF standard depuis un fichier .dfna."  # i18n-source-hash:ca7ad584
+"controls.cli.dfna_gvcf_input.label" = "gVCF / VCF d'entrée"  # i18n-source-hash:34a8f166
+"controls.cli.dfna_gvcf_input.tooltip" = "Fichier gVCF ou VCF d'entrée (.g.vcf.gz, .vcf.gz, .bcf ou .vcf) à convertir en fichier consensus diploïde .dfna.gz."  # i18n-source-hash:dfe12155
+"controls.cli.dfna_fasta_input.label" = "FASTA diploïde d'entrée (.dfna)"  # i18n-source-hash:07417fdc
+"controls.cli.dfna_fasta_input.tooltip" = "Fichier FASTA consensus diploïde (.dfna ou .dfna.gz) à reconvertir en gVCF standard."  # i18n-source-hash:55971007
+"controls.cli.dfna_ref.label" = "FASTA du génome de référence"  # i18n-source-hash:e290f1d5
+"controls.cli.dfna_ref.tooltip" = "FASTA du génome de référence correspondant (résolu automatiquement depuis la bibliothèque de référence s'il est vide)."  # i18n-source-hash:2879fc97
+"controls.cli.dfna_region.label" = "Région (optionnelle)"  # i18n-source-hash:aaa401fd
+"controls.cli.dfna_region.tooltip" = "Limiter la conversion à un chromosome ou intervalle, par ex. chr21 ou chr21:30000000-31000000."  # i18n-source-hash:4a51f0ae
+"controls.cli.dfna_min_dp.label" = "Profondeur minimale (DP)"  # i18n-source-hash:421d8ae2
+"controls.cli.dfna_min_dp.tooltip" = "Profondeur minimale optionnelle par échantillon (ou MIN_DP du bloc gVCF) ; les sites en dessous deviennent non lus ('.' ou 'N')."  # i18n-source-hash:fd5aabdf
+"controls.cli.dfna_min_gq.label" = "Qualité génotypique minimale (GQ)"  # i18n-source-hash:7240322a
+"controls.cli.dfna_min_gq.tooltip" = "Qualité génotypique minimale optionnelle ; les sites en dessous deviennent non lus ('.' ou 'N')."  # i18n-source-hash:6892bc5a
+"controls.cli.dfna_haploid_contigs.label" = "Contigs haploïdes (.dfna -> gVCF)"  # i18n-source-hash:ec9349a2
+"controls.cli.dfna_haploid_contigs.tooltip" = "Liste optionnelle de contigs séparés par des virgules à émettre en génotypes haploïdes (0/1/.), par ex. chrY,chrM."  # i18n-source-hash:a47c406e
+"actions.cli.raw-to-fasta.title" = "gVCF -> FASTA diploïde (.dfna.gz)"  # i18n-source-hash:8314eb6c
+"actions.cli.raw-to-fasta.tooltip" = "Convertir le gVCF/VCF sélectionné en FASTA consensus diploïde conservant les coordonnées (.dfna.gz + .fai/.gzi)."  # i18n-source-hash:bb11301d
+"actions.cli.raw-from-fasta.title" = "FASTA diploïde (.dfna) -> gVCF"  # i18n-source-hash:49677d8f
+"actions.cli.raw-from-fasta.tooltip" = "Reconstruire un gVCF standard compressé bgzip et indexé tabix (.g.vcf.gz + .tbi) à partir du fichier consensus diploïde .dfna sélectionné."  # i18n-source-hash:59f10515
