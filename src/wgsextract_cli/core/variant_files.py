@@ -550,8 +550,15 @@ def normalize_vcf_chromosomes(
     if not v_chroms:
         logging.warning(f"Chromosome normalization skipped for {vcf_path}.")
         return vcf_path
+    return rename_vcf_chromosomes(
+        vcf_path, chromosome_rename_mapping(v_chroms, target_chroms), workdir
+    )
 
-    mapping = chromosome_rename_mapping(v_chroms, target_chroms)
+
+def rename_vcf_chromosomes(
+    vcf_path: str, mapping: Sequence[tuple[str, str]], workdir: PathInput | None = None
+) -> str:
+    """Apply a caller-supplied contig mapping to a temporary VCF."""
     if not mapping:
         return vcf_path
 

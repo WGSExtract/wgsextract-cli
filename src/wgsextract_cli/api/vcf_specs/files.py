@@ -461,11 +461,15 @@ class VcfPrepareParams(_VcfFileParams):
 @dataclass(frozen=True, kw_only=True)
 class VcfTrioParams(_VcfFileParams):
     """Calls matching an inheritance mode in a child and both parents, as
-    ``trio_<mode>.vcf.gz``. Three VCFs are merged; three BAM/CRAMs are first
+    ``trio_<mode>.vcf.gz``. The three selected VCF samples are merged;
+    three BAM/CRAMs are first
     genotyped jointly from the reads (``trio_joint.vcf.gz``), which de novo
-    calls need. VCF de novo and comphet classification requires complete
-    parental genotypes with GQ >=20 and no failed FORMAT/FT filter; missing,
-    filtered or weak evidence is written to
+    calls need. VCFs must share a reference assembly. Select each role's
+    sample by name if its VCF has more than one. Sites with a failed FILTER
+    are excluded from each source before merge. De novo classification
+    requires a complete child genotype with GQ >=20 and no failed FORMAT/FT.
+    De novo and comphet also require parental genotypes meeting those rules;
+    candidates with missing, filtered or weak parental evidence are written to
     ``trio_<mode>_inconclusive.vcf.gz``, preserving the parental genotypes.
     Sparse variant-only VCFs do not establish parental reference calls.
     Covering gVCF reference blocks are assessed when a matching --ref is given."""
@@ -483,6 +487,15 @@ class VcfTrioParams(_VcfFileParams):
         "configured defaults. With the parents' BAM/CRAMs, genotyped jointly "
         "from the reads, which de novo calls need.",
         path="file",
+    )
+    proband_sample: str | None = param(
+        None, help="Child's sample name; required for a multi-sample proband VCF."
+    )
+    mother_sample: str | None = param(
+        None, help="Mother's sample name; required for a multi-sample maternal VCF."
+    )
+    father_sample: str | None = param(
+        None, help="Father's sample name; required for a multi-sample paternal VCF."
     )
     mode: str = param(
         "denovo",
