@@ -250,7 +250,7 @@ def test_cancelled_download_removes_the_tarball_and_keeps_the_old_cache(
     )
 
     assert result.status == "cancelled"
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["homo_sapiens"]
+    assert _cache_contents(tmp_path) == ["homo_sapiens"]
     assert sorted(p.name for p in old.iterdir()) == ["1", "2", "info.txt"]
 
 
