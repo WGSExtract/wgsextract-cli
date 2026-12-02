@@ -24,6 +24,7 @@ from wgsextract_cli.core.alignment.metadata import get_bam_header
 from wgsextract_cli.core.alignment.profiles import (
     output_profile_options,
 )
+from wgsextract_cli.core.alignment.publication import retired_alignment_indexes
 from wgsextract_cli.core.alignment.read_counts import fastq_input_statistics
 from wgsextract_cli.core.alignment.read_group_values import validate_read_group_value
 from wgsextract_cli.core.alignment.samtools_commands import regular_files_bytes
@@ -239,6 +240,9 @@ def _sort_and_mark_ultima(
     if before_write is not None:
         before_write()
     partial = [out_path, out_path + ".bai", out_path + ".crai"]
+    if not atomic_outputs_enabled():
+        for index in retired_alignment_indexes(Path(out_path)):
+            index.unlink(missing_ok=True)
     with cleanup_files(on_failure=partial, preserve_outputs=atomic_outputs_enabled()):
         with safe_output(out_path) as staged:
             marked = staged if fmt == "BAM" else str(Path(tmp, "marked.bam"))
@@ -283,8 +287,8 @@ def _sort_and_mark_ultima(
                 )
             if exact_reads is not None:
                 check_primary_reads(staged, exact_reads, setup.ref)
-        logging.info(LOG_MESSAGES["indexing_output"])
-        _index_output(out_path, threads=setup.threads)
+            logging.info(LOG_MESSAGES["indexing_output"])
+            _index_output(staged, threads=setup.threads)
 
 
 def _minimap2_command(
@@ -515,7 +519,6 @@ def align_minimap2(
                 decode=job.input_cram_opt or [],
                 resume=job.resume_chunks,
             ).run(before_write=before_write)
-            _index_output(out_bam, threads=setup.threads)
         except (OSError, subprocess.SubprocessError, WGSExtractError) as e:
             raise WGSExtractError(f"{aligner.binary} alignment failed: {e}") from e
         record_alignment(out_bam, "minimap2", setup.ref)
@@ -592,13 +595,16 @@ def align_pbmm2(job: AlignJob) -> None:
     if setup.r1.lower().endswith((".fastq", ".fastq.gz", ".fq", ".fq.gz")):
         cmd.extend(["--rg", f"@RG\\tID:{setup.stem}\\tSM:{sample}"])
     try:
+        if not atomic_outputs_enabled():
+            for index in retired_alignment_indexes(Path(out_bam)):
+                index.unlink(missing_ok=True)
         with safe_output(out_bam) as staged:
             cmd[4] = staged
             run_command(cmd)
             if job.exact_reads is not None:
                 check_primary_reads(staged, job.exact_reads, setup.ref)
-        logging.info(LOG_MESSAGES["indexing_output"])
-        _index_output(out_bam, threads=setup.threads)
+            logging.info(LOG_MESSAGES["indexing_output"])
+            _index_output(staged, threads=setup.threads)
     except (OSError, subprocess.SubprocessError) as e:
         raise WGSExtractError(f"PacBio alignment failed: {e}") from e
     record_alignment(out_bam, "pbmm2", setup.ref)

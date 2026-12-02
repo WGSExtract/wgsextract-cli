@@ -8,6 +8,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import cast
 
+from wgsextract_cli.core.alignment import publication
 from wgsextract_cli.core.alignment.memory import (
     available_memory,
     check_mapping_memory,
@@ -316,6 +317,10 @@ def _run_steps(
         out_path = align_cmd.aligned_output_path(
             outdir, r1_path, r2_path, job.format, selected_aligner
         )
+        publication.guard_alignment_output(
+            out_path,
+            *(p for p in (job.input, r1_path, r2_path, job.input_ref, target) if p),
+        )
         align_step = _align_step(
             job,
             selected_aligner,
@@ -445,6 +450,9 @@ def _run_steps(
     additional_ram_bytes = 0
     cram_opt: list[str] = []
     if need_extract:
+        publication.refuse_output_aliases(
+            [r1_path, r2_path], [p for p in (job.input, job.input_ref, target) if p]
+        )
         verify_dependencies(["samtools"])
         cram_opt = (
             input_cram_opt if input_cram_opt is not None else _input_cram_reference(job)

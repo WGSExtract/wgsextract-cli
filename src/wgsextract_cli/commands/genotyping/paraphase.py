@@ -12,6 +12,10 @@ from typing import Literal
 
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._specs.genotyping import TypingParaphaseParams
+from wgsextract_cli.core.alignment.publication import (
+    guard_alignment_output,
+    retired_alignment_indexes,
+)
 from wgsextract_cli.core.alignment.samtools_commands import alignment_index
 from wgsextract_cli.core.alignment.sequencing import read_group_platforms
 from wgsextract_cli.core.atomic_output import publication_lock, publish_output_set
@@ -365,14 +369,16 @@ def _publish(prefix: Path, raw_dir: Path, document: ParaphaseDocument) -> None:
         staged[table] = (Path(f"{prefix}.tsv"), "paraphase_calls_tsv")
         staged[summary] = (Path(f"{prefix}.json"), "paraphase_calls_json")
         vcf_prefix = f"{prefix.name}.raw."
-        with publication_lock(prefix):
+        bam = Path(f"{prefix}.bam")
+        with publication_lock(prefix), publication_lock(bam):
             old_vcfs = [
                 path
                 for path in prefix.parent.iterdir()
                 if path.name.startswith(vcf_prefix) and path.suffix == ".vcf"
             ]
             publish_output_set(
-                {src: dst for src, (dst, _) in staged.items()}, retire=old_vcfs
+                {src: dst for src, (dst, _) in staged.items()},
+                retire=[*old_vcfs, *retired_alignment_indexes(bam)],
             )
         for path, role in reversed(staged.values()):
             result.add_output(path, role)
@@ -389,6 +395,7 @@ def run_paraphase(params: TypingParaphaseParams) -> None:
     result.add_input(aln.require_reference(), "reference_fasta")
     result.set_reference(aln.reference, aln.build)
     prefix = Path(aln.outdir, f"{aln.stem}.paraphase")
+    guard_alignment_output(Path(f"{prefix}.bam"), aln.path, aln.require_reference())
     result.expect_output(Path(f"{prefix}.json"))
     with scratch_directory(aln.outdir, ".paraphase-") as directory:
         work = Path(directory)

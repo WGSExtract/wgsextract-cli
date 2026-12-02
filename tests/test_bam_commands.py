@@ -224,8 +224,11 @@ def test_sort_coordinate_sorts_a_name_sorted_bam(
     assert _records(out) == _records(genome["bam"])
     assert "@HD\tVN:1.6\tSO:coordinate" in _header(out)
     assert unsorted.read_bytes() == before
-    # No partial output or sort temp directory is left behind.
-    assert sorted(p.name for p in out.parent.iterdir()) == [
+    # No partial output or sort temp directory is left behind. The persistent
+    # publication guard coordinates later replacements.
+    assert sorted(
+        p.name for p in out.parent.iterdir() if not p.match(".wgse_publish-*.guard")
+    ) == [
         "n_sorted.bam",
         "n_sorted.bam.bai",
     ]
