@@ -69,6 +69,7 @@ export function createInitialState(): WebUIState {
         terminalCopyFeedback: false,
         terminalEntries: [],
         jobHistory: [],
+        savedJobHistory: [],
         activeTerminalIndex: 0,
         aboutDialogVisible: false,
         // Basic starts collapsed; loading the bundle applies the saved Advanced choice (see terminal-visibility.ts).

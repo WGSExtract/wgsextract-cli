@@ -77,6 +77,27 @@ test("bundle workspace sync keeps runtime, state, config and data, and drops wha
   });
 });
 
+test("#1971: a bundle can seed appearance settings but not results from another workspace", async () => {
+  await withTemporaryHome("wgsextract-gui-job-history-", async (tempRoot) => {
+    const { prepareBundleWorkspace } = await import("../dist/web/src/server/workspace.js");
+    const { loadBundleState } = await import("../dist/web/src/server/bundle-state.js");
+    const sourceRoot = path.join(tempRoot, "source");
+    await mkdir(sourceRoot, { recursive: true });
+    await writeFile(path.join(sourceRoot, "State.JSON"), JSON.stringify({
+      colorTheme: "dark",
+      jobHistory: [{
+        id: "another-workspace-run", title: "Another workspace run", kind: "warning",
+        startedAt: 1, finishedAt: 2, warningCount: 1,
+        resultCard: { path: path.join(tempRoot, "private.card.html"), sha256: "a".repeat(64) },
+      }],
+    }));
+    const workspace = await prepareBundleWorkspace({ id: "history-seed.bundle", pages: [] }, sourceRoot);
+    const { colorTheme, jobHistory } = await loadBundleState(workspace);
+    assert.equal(colorTheme, "dark");
+    assert.deepEqual(jobHistory, []);
+  });
+});
+
 test("bundle workspace sync metadata resyncs changed source files", async () => {
   await withTemporaryHome("wgsextract-gui-workspace-sync-", async (tempRoot) => {
     const { prepareBundleWorkspace } = await import("../dist/web/src/server/workspace.js");
