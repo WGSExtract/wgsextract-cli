@@ -299,6 +299,16 @@ def bed_text(targets: Iterable[Target], names: Mapping[str, str]) -> str:
     )
 
 
+def exact_targets(loci: Iterable[Locus], contigs: Mapping[str, int]) -> list[Target]:
+    order = {chrom: i for i, chrom in enumerate(contigs)}
+    return [
+        Target(x.chrom, x.start, x.end, (x.symbol,))
+        for x in sorted(
+            set(loci), key=lambda x: (order[x.chrom], x.start, x.end, x.symbol)
+        )
+    ]
+
+
 def known_presets() -> tuple[str, ...]:
     return tuple(PRESETS)
 

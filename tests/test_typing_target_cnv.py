@@ -22,6 +22,7 @@ from tests.htslib_helpers import (
     sam_to_bam,
 )
 from wgsextract_cli import api
+from wgsextract_cli.commands.genotyping.target_cnv_data import bundled_mask
 from wgsextract_cli.core.panel import load_annotations
 
 pytestmark = needs_tools("samtools", "bgzip")
@@ -418,6 +419,60 @@ def _panel_with_cnv(path: Path, groups: list[dict[str, Any]]) -> Path:
         encoding="utf-8",
     )
     return panel
+
+
+@needs_htslib
+def test_1881_seeded_panel_bed_runs_through_target_cnv_and_audit(
+    cnv_fixture: DepthFixture, panel_cnv_fixture: PanelCnvFixture, tmp_path: Path
+) -> None:
+    _, bam, ref, _ = cnv_fixture
+    _, _, calls, gvcf, model = panel_cnv_fixture
+    panel = _panel_with_cnv(
+        tmp_path, [{"id": "copies", "genes": ["HES4"], "deletion_weight": 1}]
+    )
+    params = api.PanelBedParams(
+        panel=panel, no_merge=True, control_pool=500, seed=1, ref=ref, outdir=tmp_path
+    )
+    with pytest.raises(api.CommandFailed, match="requires the panel's GRCh38 build"):
+        api.panel.bed(replace(params, ref=None, build="hg19"))
+    bed = Path(api.panel.bed(params).outputs[0].path)
+    rerun = api.panel.bed(replace(params, outdir=tmp_path / "rerun"))
+    assert bed.read_bytes() == Path(rerun.outputs[0].path).read_bytes()
+
+    mask = bundled_mask("hg38")
+    rows = [line.split("\t") for line in bed.read_text().splitlines()]
+    assert len({name for _, _, _, name in rows}) == len(rows) == 501
+    assert [r for r in rows if r[3] == "HES4"] == [
+        ["chr1", "998963", "1000097", "HES4"]
+    ]
+    for chrom, start, end, gene in rows:
+        autosome = chrom.removeprefix("chr")
+        assert autosome in {str(n) for n in range(1, 23)}
+        if gene != "HES4":
+            assert not mask.overlaps(autosome, int(start), int(end))
+
+    depth = api.genotyping.target_cnv(
+        api.TypingTargetCnvParams(
+            input=bam, bed=bed, ref=ref, outdir=tmp_path, threads=1
+        )
+    )
+    assert depth.manifest is not None
+    tsv = Path(next(f.path for f in depth.outputs if f.role == "target_cnv"))
+    result = api.panel.audit(
+        api.PanelAuditParams(
+            panel=panel,
+            vcf_input=calls,
+            gvcf=gvcf,
+            exons=model,
+            outdir=tmp_path,
+            research_panel=True,
+            target_cnv=tsv,
+            target_cnv_manifest=Path(depth.manifest),
+            no_calibration=True,
+        )
+    )
+    report = Path(next(f.path for f in result.outputs if f.role == "panel_audit"))
+    assert json.loads(report.read_text())["target_cnv"]["target_count"] == 501
 
 
 @needs_htslib

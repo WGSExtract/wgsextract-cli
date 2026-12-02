@@ -1,11 +1,12 @@
-"""``panel bed``: a gene list or preset as a BED of target regions, for
+"""``panel bed``: a gene list, preset or research panel as a BED of target regions, for
 Nanopore adaptive sampling (MinKNOW) or any targeted analysis::
 
     res = api.panel.bed(api.PanelBedParams(presets=("pharmacogenes",)))
     bed = res.outputs[0].path
 
 Genes are padded (default 100 kb each side), clipped to their contig and
-merged. The bundled NCBI RefSeq annotations give the spans; no network calls.
+merged by default. Set ``no_merge=True`` for exact RefSeq spans, optionally
+with a seeded, unmasked control pool. No network calls.
 
 ``panel check``: validate a research panel file (``wgsextract.panel/1``, TOML
 or JSON) and resolve its genes, without sample data::
