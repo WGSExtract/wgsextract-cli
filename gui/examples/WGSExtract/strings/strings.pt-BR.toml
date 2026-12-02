@@ -1393,6 +1393,7 @@
 "sections.cli.diploid-fasta.title" = "FASTA de consenso diploide (.dfna)"  # i18n-source-hash:d776828b
 "sections.cli.dfna-from-gvcf.subtitle" = "Converter o gVCF em um FASTA de consenso diploide com preservação de coordenadas (.dfna.gz) usando códigos IUPAC diploides, deleções heterozigotas BDHV e contigs de inserção ao final. Um .dfna volta a ser gVCF em RAW: Extrair & transformar."  # i18n-source-hash:56b81bb1
 "sections.cli.dfna-from-bam.subtitle" = "Chamar o gVCF do BAM/CRAM (bcftools.g.vcf.gz, mantido na pasta de saída) e depois convertê-lo em um FASTA de consenso diploide com preservação de coordenadas (.dfna.gz). Um genoma inteiro leva horas; defina uma região para testar um cromossomo."  # i18n-source-hash:f60ed088
+"sections.cli.dfna-to-gvcf.title" = "dFASTA para gVCF"  # i18n-source-hash:a8386f6d
 "sections.cli.dfna-to-gvcf.subtitle" = "Reconstruir um gVCF padrão a partir de um FASTA de consenso diploide com preservação de coordenadas (.dfna). Um .dfna é criado a partir de um gVCF em VCF / gVCF: Extrair & transformar, ou de um BAM/CRAM em BAM / CRAM: Extrair & transformar."  # i18n-source-hash:99017b74
 "actions.cli.bam-to-dfna.title" = "BAM/CRAM -> FASTA diploide (.dfna.gz)"  # i18n-source-hash:5d2b5703
 "actions.cli.bam-to-dfna.tooltip" = "Chamar o gVCF do BAM/CRAM selecionado e convertê-lo em um FASTA de consenso diploide com preservação de coordenadas (.dfna.gz + .fai/.gzi), em uma só execução. O gVCF é mantido ao lado."  # i18n-source-hash:16d43cf6

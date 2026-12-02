@@ -20,6 +20,6 @@
   **BAM / CRAM: Extract & Transform** has a new **BAM/CRAM -> Diploid FASTA**
   button that calls the gVCF and converts it in one run, **VCF / gVCF: Extract
   & Transform** converts a gVCF, and **RAW: Extract & Transform** keeps
-  turning a .dfna back into a gVCF.
+  turning a .dfna back into a gVCF, in its **dFASTA to gVCF** section.
 - In Advanced mode every collapsible section starts collapsed; **Generate
   Microarray** and **Change RAW File Build** no longer start open.

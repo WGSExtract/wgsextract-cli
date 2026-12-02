@@ -1388,6 +1388,7 @@
 "sections.cli.diploid-fasta.title" = "Diploid Consensus FASTA (.dfna)"
 "sections.cli.dfna-from-gvcf.subtitle" = "Convert the gVCF into a coordinate-preserving diploid consensus FASTA (.dfna.gz) using IUPAC diploid and BDHV het-deletion codes with trailing insertion contigs. Turn a .dfna back into a gVCF on RAW: Extract & Transform."
 "sections.cli.dfna-from-bam.subtitle" = "Call the BAM/CRAM's gVCF (bcftools.g.vcf.gz, kept in the output folder), then convert it into a coordinate-preserving diploid consensus FASTA (.dfna.gz). A whole genome takes hours; set a region to try one chromosome."
+"sections.cli.dfna-to-gvcf.title" = "dFASTA to gVCF"
 "sections.cli.dfna-to-gvcf.subtitle" = "Reconstruct a standard gVCF from a coordinate-preserving diploid consensus FASTA (.dfna). Make a .dfna from a gVCF on VCF / gVCF: Extract & Transform, or from a BAM/CRAM on BAM / CRAM: Extract & Transform."
 "actions.cli.bam-to-dfna.title" = "BAM/CRAM -> Diploid FASTA (.dfna.gz)"
 "actions.cli.bam-to-dfna.tooltip" = "Call the selected BAM/CRAM's gVCF, then convert it into a coordinate-preserving diploid consensus FASTA (.dfna.gz + .fai/.gzi), in one run. The gVCF is kept beside it."

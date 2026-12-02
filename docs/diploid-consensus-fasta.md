@@ -33,7 +33,7 @@ wgsextract raw to-fasta --input sample.cram --ref hs38.fa.gz
 In the desktop app, **Diploid Consensus FASTA (.dfna)** is on the page for the
 file it starts from: **BAM / CRAM: Extract & Transform** (BAM/CRAM to .dfna),
 **VCF / gVCF: Extract & Transform** (gVCF to .dfna) and **RAW: Extract &
-Transform** (.dfna back to a gVCF).
+Transform** (.dfna back to a gVCF, under **dFASTA to gVCF**).
 
 ## Encoding table
 

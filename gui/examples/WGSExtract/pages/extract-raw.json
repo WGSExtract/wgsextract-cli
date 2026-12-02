@@ -257,7 +257,7 @@
     },
     {
       "id": "diploid-fasta",
-      "title": "sections.cli.diploid-fasta.title",
+      "title": "sections.cli.dfna-to-gvcf.title",
       "subtitle": "sections.cli.dfna-to-gvcf.subtitle",
       "iconName": "fasta",
       "textIcon": "🧬",
