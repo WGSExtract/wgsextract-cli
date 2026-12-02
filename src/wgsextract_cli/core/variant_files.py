@@ -32,6 +32,7 @@ from .utils import (
     WGSExtractError,
     run_command,
 )
+from .variant_index_paths import short_index_sibling
 
 VCF_SUFFIXES = (".vcf", ".vcf.gz", ".vcf.bgz")
 
@@ -78,49 +79,6 @@ def verify_paths_exist(paths_dict: Mapping[str, PathInput | None]) -> None:
         raise WGSExtractError("\n".join(problems))
 
 
-def _same_index_path(first: Path, second: Path) -> bool:
-    try:
-        return first.samefile(second)
-    except FileNotFoundError:
-        # A dangling symlink can still be the same directory entry under
-        # two spellings. If either entry is absent, compare the path names.
-        try:
-            return os.path.samestat(first.lstat(), second.lstat())
-        except FileNotFoundError:
-            return os.path.normcase(first) == os.path.normcase(second)
-
-
-def _short_index_sibling(vcf: Path, index: Path) -> Path | None:
-    """Another compressed VCF that HTSlib could read using this short index."""
-    aliases = [
-        path
-        for path in vcf.parent.iterdir()
-        if path.suffix.lower() in {".gz", ".bgz"} and path.is_file()
-    ]
-    # An alternate spelling on a case-insensitive filesystem is the same
-    # directory entry, but a hard link with a different name is not.
-    own = next((path for path in aliases if path.name == vcf.name), None)
-    if own is None and vcf.is_file():
-        own = next(
-            (
-                path
-                for path in aliases
-                if path.name.casefold() == vcf.name.casefold() and path.samefile(vcf)
-            ),
-            None,
-        )
-    for path in aliases:
-        if path is not own and any(
-            _same_index_path(index, other)
-            for other in (
-                path.with_suffix(index.suffix),
-                append_suffix(path, index.suffix),
-            )
-        ):
-            return path
-    return None
-
-
 def is_tabix_order_error(stderr: str | None) -> bool:
     """Whether HTSlib reported a position or contig ordering error."""
     return any(
@@ -152,7 +110,7 @@ def ensure_vcf_indexed(vcf_path: PathInput) -> None:
             except FileNotFoundError:
                 continue
             if index == vcf.with_suffix(ext) and (
-                sibling := _short_index_sibling(vcf, index)
+                sibling := short_index_sibling(vcf, index)
             ):
                 raise WGSExtractError(
                     f"{vcf} and {sibling} share the index name {index}. "
@@ -310,7 +268,7 @@ def indexed_vcf_publication(
         if (alias := final.with_suffix(ext)).exists() or alias.is_symlink()
     ]
     for alias in aliases:
-        if sibling := _short_index_sibling(final, alias):
+        if sibling := short_index_sibling(final, alias):
             raise WGSExtractError(
                 f"Cannot replace {final}: {sibling.name} shares {alias}."
             )

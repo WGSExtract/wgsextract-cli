@@ -17,7 +17,6 @@ from wgsextract_cli.core import variant_confidence as vc
 from wgsextract_cli.core.csq_alleles import split_origin
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
 from wgsextract_cli.core.imputed_vcf import IMPUTED_TAG
-from wgsextract_cli.core.ref_library.resolver import header_contig_lengths
 from wgsextract_cli.core.results import ResultWarning, current_result, warn
 from wgsextract_cli.core.utils import WGSExtractError, run_command, run_pipeline
 from wgsextract_cli.core.variant_confidence import SPLIT_TAG
@@ -36,9 +35,11 @@ from wgsextract_cli.core.vcf_output import uppercase_vcf
 
 from .matching_tables import select_snv_rows, write_table
 from .resource_ref_check import (
+    check_contig_lengths,
     check_table_build,
     record_count,
     ref_mismatch_warning,
+    reference_lengths,
     warn_skipped_contigs,
 )
 
@@ -210,50 +211,16 @@ def _left_align(source: str, reference: str, output: str, check_ref: str) -> Non
     )
 
 
-def _reference_lengths(reference: str) -> dict[str, int]:
-    fai = Path(reference + ".fai")
-    if not fai.is_file():
-        raise WGSExtractError(
-            f"Reference FASTA index missing: {fai}; run samtools faidx."
-        )
-    return {
-        f[0]: int(f[1])
-        for line in fai.read_text().splitlines()
-        if (f := line.split("\t"))
-    }
-
-
-def _check_contig_lengths(
-    header: str, lengths: dict[str, int], *, is_resource: bool
-) -> set[str]:
-    incompatible_mito = set()
-    for contig, length in header_contig_lengths(header).items():
-        alias = match_chromosome_name(contig, lengths)
-        expected = lengths.get(alias or "")
-        if expected is not None and expected != length:
-            if (
-                is_resource
-                and alias in {"M", "MT", "chrM", "chrMT"}
-                and {length, expected} == {16569, 16571}
-            ):
-                incompatible_mito.add(contig)
-                continue
-            raise WGSExtractError(
-                f"Reference/build mismatch: {contig} has length {length}, FASTA has {expected}."
-            )
-    return incompatible_mito
-
-
 def _sort_command(source: str, output: str, work: str) -> list[str]:
     sort_dir = str(Path(work, "sort"))
     return ["bcftools", "sort", "-T", sort_dir, "-Oz", "-o", output, source]
 
 
 def _normalize_query(source: str, reference: str, work: str) -> str:
-    lengths = _reference_lengths(reference)
+    lengths = reference_lengths(reference)
     source = vcf_text_path(source, Path(work, "query-input.vcf.gz"))
     header = run_command(["bcftools", "view", "-h", source], capture_output=True).stdout
-    _check_contig_lengths(header, lengths, is_resource=False)
+    check_contig_lengths(header, lengths, is_resource=False)
     staged = Path(work, "query.vcf")
     with staged.open("w", newline="\n") as handle:
         _write_vcf(source, handle.write, header, vcf_chromosomes(source), False)
@@ -351,7 +318,7 @@ def _normalize_resource(
     snv_query: str | None = None,
     sort_table_stream: bool = False,
 ) -> tuple[str, ResultWarning | None]:
-    lengths = _reference_lengths(reference)
+    lengths = reference_lengths(reference)
     stages: list[list[str]] = []
     if columns:
         fields = columns.split(",")
@@ -366,7 +333,7 @@ def _normalize_resource(
             ["bcftools", "view", "-h", source], capture_output=True
         ).stdout
         contigs = vcf_chromosomes(source)
-        incompatible_mito = _check_contig_lengths(header, lengths, is_resource=True)
+        incompatible_mito = check_contig_lengths(header, lengths, is_resource=True)
         allowed = {
             c for c in contigs if match_chromosome_name(c, lengths)
         } - incompatible_mito
