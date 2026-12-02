@@ -20,6 +20,7 @@ from tests.test_vcf_annotations import (
     _tsv,
     _vcf,
 )
+from wgsextract_cli.commands.ref.needs import check_command
 from wgsextract_cli.core.dependencies import get_tool_path
 
 pytestmark = needs_tools("samtools", "bcftools", "bgzip", "tabix")
@@ -456,3 +457,131 @@ def test_1291_chain_resumes_after_failed_child_and_invalidates_downstream(
     subprocess.run([_tool("tabix"), "-f", "-p", "vcf", sample], check=True)
     assert rerun("revel,clinvar") == [("revel:1", "run"), ("clinvar:2", "run")]
     assert "changed:Pathogenic:0.9" in _query(final, "%ID:%CLNSIG:%REVEL\n")
+
+
+@pytest.mark.parametrize("broken", [False, True], ids=["missing", "corrupt"])
+def test_1887_chain_skips_failed_middle_step_and_resumes(
+    tmp_path: Path, chain_case: ChainCase, broken: bool
+) -> None:
+    args, revel, _ = chain_case
+    gnomad = _vcf(
+        tmp_path / "gnomad.vcf.gz",
+        ["100 . C T . . AF=0.01 GT 0/1"],
+        contig="1",
+        length=1000,
+        info=("AF",),
+    )
+    with (tmp_path / "config.toml").open("a", encoding="utf-8") as config:
+        config.write(f"gnomad_vcf_path = {json.dumps(gnomad)}\n")
+    if broken:
+        revel.write_text("not gzip", encoding="utf-8")
+    out = tmp_path / "partial"
+    invocation = [
+        *args, "--annotations", "clinvar,revel,gnomad", "--outdir", str(out),
+        "--region", "chr1:100-100", "--continue-on-error",
+    ]  # fmt: skip
+    code, stdout, errors = run_cli(invocation)
+    assert code == 0, (stdout, errors)
+    report = json.loads(stdout)
+    manifest = json.loads(Path(report["manifest"]).read_text(encoding="utf-8"))
+    assert manifest["status"] == "ok"
+    assert manifest["metrics"]["annotations_applied"] == "clinvar,gnomad"
+    assert manifest["metrics"]["annotations_failed"] == int(broken)
+    assert manifest["metrics"]["annotations_skipped"] == int(not broken)
+    warning_code = "annotation_failed" if broken else "annotation_skipped"
+    (warning,) = [item for item in manifest["warnings"] if item["code"] == warning_code]
+    assert warning["details"]["annotation"] == "revel"
+    assert warning["details"]["step"] == "revel:2"
+    assert warning["details"]["reason"]
+    if broken:
+        assert warning["details"]["stderr"]
+    final = out / "chain_annotated.vcf.gz"
+    assert _query(final, "%ID:%CLNSIG:%GNOMAD_AF\n") == ["snv:Pathogenic:0.01"]
+    assert "REVEL=" not in _query(final)[0]
+
+    _tsv(revel, REVEL_HEADER, ["1 100 100 C T 0.9"])
+    code, stdout, errors = run_cli(invocation)
+    assert code == 0, (stdout, errors)
+    result = json.loads(stdout)
+    steps = {step["step"]: step["action"] for step in result["details"]["steps"]}
+    assert steps["clinvar:1"] == "skip"
+    assert steps["revel:2"] == steps["gnomad:3"] == "run"
+    assert not {warning_code, "annotation_failed"} & {
+        item["code"] for item in result["warnings"]
+    }
+    assert _query(final, "%ID:%CLNSIG:%REVEL:%GNOMAD_AF\n") == [
+        "snv:Pathogenic:0.9:0.01"
+    ]
+
+
+@pytest.mark.parametrize("track", ["regulatory", "gtex"])
+def test_1887_missing_explicit_track_requires_best_effort(
+    tmp_path: Path, revel_chain: list[str], track: str
+) -> None:
+    sample = _sample(tmp_path, ["100 snv A G . PASS . GT 0/1"], length=248956422)
+    out = tmp_path / "explicit"
+    command = [
+        "vcf", "chain-annotate", "--ref", str(tmp_path), "--input", sample,
+        "--annotations", f"{track},revel", "--outdir", str(out),
+    ]  # fmt: skip
+    assert [item.id for item in check_command(command)] == [track]
+    assert not check_command([*command, "--continue-on-error"])
+    invocation = [
+        *revel_chain, "--input", sample, "--annotations", f"{track},revel",
+        "--outdir", str(out),
+    ]  # fmt: skip
+    final = out / "chain_annotated.vcf.gz"
+    code, _, _ = run_cli(invocation)
+    assert code != 0
+    assert not final.exists()
+    code, stdout, errors = run_cli([*invocation, "--continue-on-error"])
+    assert code == 0, (stdout, errors)
+    manifest = json.loads(
+        Path(json.loads(stdout)["manifest"]).read_text(encoding="utf-8")
+    )
+    (warning,) = [
+        item for item in manifest["warnings"] if item["code"] == "annotation_skipped"
+    ]
+    assert warning["details"]["annotation"] == track
+    assert "--download" in warning["details"]["reason"]
+    assert manifest["metrics"]["annotations_applied"] == "revel"
+    assert "snv:0.9" in _query(final, "%ID:%REVEL\n")
+    assert not list(out.glob("chain_gtex*.tsv"))
+
+
+def test_1887_best_effort_without_applied_annotations_fails(
+    tmp_path: Path, chain_case: ChainCase
+) -> None:
+    args, revel, _ = chain_case
+    revel.write_text("not gzip", encoding="utf-8")
+    out = tmp_path / "all-failed"
+    code, stdout, errors = run_cli([
+        *args, "--annotations", "revel", "--outdir", str(out), "--continue-on-error",
+    ])  # fmt: skip
+    assert code != 0, (stdout, errors)
+    result = json.loads(stdout)
+    assert result["status"] == "failed"
+    assert result["metrics"]["annotations_failed"] == 1
+    assert any(item["code"] == "annotation_failed" for item in result["warnings"])
+    assert not (out / "chain_annotated.vcf.gz").exists()
+
+
+def test_1887_partial_publish_cannot_replace_the_failed_track(
+    tmp_path: Path, chain_case: ChainCase
+) -> None:
+    args, revel, _ = chain_case
+    final = tmp_path / "chain_annotated.vcf.gz"
+    final.write_bytes(b"damaged REVEL resource")
+    config = tmp_path / "config.toml"
+    config.write_text(
+        config.read_text(encoding="utf-8").replace(
+            json.dumps(str(revel)), json.dumps(str(final))
+        ),
+        encoding="utf-8",
+    )
+    code, _, errors = run_cli([
+        *args, "--annotations", "clinvar,revel", "--outdir", str(tmp_path),
+        "--continue-on-error",
+    ])  # fmt: skip
+    assert code == 2, errors
+    assert final.read_bytes() == b"damaged REVEL resource"

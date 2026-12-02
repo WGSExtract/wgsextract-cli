@@ -1,24 +1,26 @@
 import json
 import logging
 import shutil
+import signal
 import subprocess
 import sys
 from collections import Counter
-from collections.abc import Callable
-from contextlib import ExitStack
-from dataclasses import asdict
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import Literal
 
 from wgsextract_cli import __version__
-from wgsextract_cli.api._runtime import cancel_event
 from wgsextract_cli.api.vcf_specs.annotations import VcfChainAnnotateParams
 from wgsextract_cli.api.vcf_specs.files import VcfTableParams
-from wgsextract_cli.core import gtex_data, regulatory_data, regulatory_overlap
+from wgsextract_cli.core import (
+    gtex_data,
+    read_scope,
+    regulatory_data,
+    regulatory_overlap,
+)
 from wgsextract_cli.core._confidence_rules import thresholds_from
 from wgsextract_cli.core.artifacts import ChildRun, ended_as, lineage_args
-from wgsextract_cli.core.atomic_output import atomic_output, publish_output_set
+from wgsextract_cli.core.atomic_output import atomic_output
 from wgsextract_cli.core.config import config_args
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.dependency_checks import verify_dependencies
@@ -35,6 +37,7 @@ from wgsextract_cli.core.results import (
 from wgsextract_cli.core.steps import Step, StepJournal, resume_policy
 from wgsextract_cli.core.table_writer import check_format
 from wgsextract_cli.core.utils import (
+    ToolLaunchError,
     UsageError,
     WGSExtractError,
     get_resource_threads,
@@ -47,16 +50,14 @@ from wgsextract_cli.core.workspace_activity import forward_workspace_admission
 
 from .._vep_run import vep_output_paths
 from .basic import record_variants, require_vcf_input, vcf_input_handler
+from .chain_publish import GtexAnnotationError, publish_chain, publish_gtex
 from .chain_scope import ChainScope, resolve_scope, select_records, vcf_indexes
 from .clinvar_revel import CLINVAR_ANNOTATED, REVEL_ANNOTATED
 from .deleteriousness import CADD_ANNOTATED, GERP_ANNOTATED
 from .gtex import (
     GTEX_PAIRS_TSV,
     GTEX_TSV,
-    input_generations,
     protect_output,
-    record_sidecar_source,
-    write_sidecar,
 )
 from .population import GNOMAD_ANNOTATED, PHYLOP_ANNOTATED
 from .regulatory import REGULATORY_ANNOTATED
@@ -65,6 +66,11 @@ from .table import run_table
 
 _JOURNAL = "chain_annotate.steps.json"
 _GTEX_SIDECARS = ("chain_" + GTEX_TSV, "chain_" + GTEX_PAIRS_TSV)
+
+
+class _AnnotationStepError(WGSExtractError):
+    """Track processing failed, rather than chain orchestration."""
+
 
 # annotation -> (ReferenceLibrary attribute holding its data, step output name)
 _VCF_STEPS = {
@@ -212,7 +218,7 @@ def _annotation_step(
     if ann == "regulatory":
         table = regulatory_data.path(lib.root)
         if not (source_data := regulatory_data.provenance(table, verify=True)):
-            raise WGSExtractError(regulatory_data.missing(table))
+            raise _AnnotationStepError(regulatory_data.missing(table))
         inputs.update(
             data=str(table),
             index=str(regulatory_data.index(table)),
@@ -242,11 +248,11 @@ def _invoke_annotation(command: list[str], ann: str, step: str, output: str) -> 
     except subprocess.CalledProcessError as e:
         for line in (e.stderr or "").strip().splitlines():
             logging.error(f"  [{ann} ERROR] {line}")
-        raise WGSExtractError(f"{step} Annotation step '{ann}' failed.") from e
+        raise _AnnotationStepError(f"{step} Annotation step '{ann}' failed.") from e
     if not Path(output).is_file():
         for line in (res.stderr or "").strip().splitlines():
             logging.error(f"  [{ann} STDERR] {line}")
-        raise WGSExtractError(f"{step} '{ann}' did not produce {output}.")
+        raise _AnnotationStepError(f"{step} '{ann}' did not produce {output}.")
 
 
 def _record_step_run(
@@ -284,6 +290,8 @@ def _run_annotation(
     source: str,
     output: str,
     args: list[str],
+    *,
+    best_effort: bool,
 ) -> None:
     decision = journal.decide(step)
     if journal.dry_run:
@@ -305,7 +313,20 @@ def _run_annotation(
                 if ann == "regulatory":
                     _check_regulatory_generation(result_file, step)
             except BaseException as error:
-                _record_step_run(ann, result_file, decision.reason, ended_as(error))
+                outcome = ended_as(error)
+                stopped = _child_stop_code(error) if best_effort else None
+                child = _record_step_run(
+                    ann,
+                    result_file,
+                    decision.reason,
+                    "cancelled" if stopped else outcome,
+                )
+                if (
+                    best_effort
+                    and outcome != "cancelled"
+                    and (stopped or child.status == "cancelled")
+                ):
+                    raise SystemExit(stopped or 128 + signal.SIGINT) from error
                 raise
             child = _record_step_run(ann, result_file, decision.reason, "ok")
             handle.metrics["result_runs"] = [
@@ -320,6 +341,15 @@ def _run_annotation(
     _forward_step_warnings(label, ann, str(Path(output).parent))
 
 
+def _child_stop_code(error: BaseException) -> int | None:
+    cause = error.__cause__
+    if isinstance(cause, subprocess.CalledProcessError):
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            if cause.returncode in {-sig, 128 + sig}:
+                return 128 + sig
+    return None
+
+
 def _check_regulatory_generation(result_file: Path, step: Step) -> None:
     try:
         result = json.loads(result_file.read_text(encoding="utf-8"))
@@ -327,7 +357,7 @@ def _check_regulatory_generation(result_file: Path, step: Step) -> None:
     except (OSError, ValueError, KeyError, TypeError):
         actual = None
     if actual != step.params["regulatory_source"]:
-        raise WGSExtractError(
+        raise _AnnotationStepError(
             "SCREEN track changed during this chain. Rerun the chain."
         )
 
@@ -383,6 +413,51 @@ def _requires_contig_context(ann: str, lib: ReferenceLibrary) -> bool:
     return not (
         ann == "phylop" and resource and resource.lower().endswith((".bw", ".bigwig"))
     )
+
+
+@dataclass
+class _AnnotationProgress:
+    best_effort: bool
+    applied: list[str] = field(default_factory=list)
+    skipped: int = 0
+    failed: int = 0
+
+    def skip(self, ann: str, step: str, label: str, reason: str) -> None:
+        self.skipped += 1
+        warn(
+            "annotation_skipped",
+            f"{label} Skipping '{ann}': {reason}",
+            annotation=ann,
+            step=step,
+            reason=reason,
+        )
+
+    def recover(self, ann: str, step: str, error: BaseException) -> bool:
+        if not self.best_effort or ended_as(error) == "cancelled":
+            return False
+        self.failed += 1
+        cause = error.__cause__
+        stderr = (
+            cause.stderr if isinstance(cause, subprocess.CalledProcessError) else None
+        )
+        warn(
+            "annotation_failed",
+            f"Skipping '{ann}' after an error: {error}",
+            annotation=ann,
+            step=step,
+            reason=str(error),
+            stderr=stderr.strip()[-2000:] if isinstance(stderr, str) else None,
+        )
+        return True
+
+    def record(self) -> None:
+        result = current_result()
+        result.add_metrics(
+            annotations_applied=",".join(self.applied),
+            annotations_skipped=self.skipped,
+        )
+        if self.best_effort:
+            result.add_metrics(annotations_failed=self.failed)
 
 
 def _work_dir(path: Path, protected: list[Path], cleanup: list[Path]) -> Path:
@@ -452,24 +527,28 @@ def _run_steps(
     step_dirs: list[Path],
     scope: ChainScope | None,
     gtex_table: Path | None,
+    progress: _AnnotationProgress,
 ) -> str:
     ready: list[tuple[int, str]] = []
     for position, ann in enumerate(annotations, start=1):
         if reason := skip_reason(ann, lib):
-            if ann == "regulatory":
+            if ann == "regulatory" and not progress.best_effort:
                 raise WGSExtractError(reason)
-            warn(
-                "annotation_skipped",
-                f"[{position}/{len(annotations)}] Skipping '{ann}': {reason}",
-                annotation=ann,
-                reason=reason,
+            progress.skip(
+                ann, f"{ann}:{position}", f"[{position}/{len(annotations)}]", reason
             )
         else:
             ready.append((position, ann))
-    if not ready and gtex_table is None:
+    if (
+        not ready
+        and gtex_table is None
+        and (not progress.best_effort or journal.dry_run)
+    ):
         raise WGSExtractError(
             "No annotation was applied: every requested step was skipped."
         )
+    if not ready and gtex_table is None:
+        return source
 
     protected = [
         absolute_path(path)
@@ -517,140 +596,23 @@ def _run_steps(
             args += ["--ref", str(step_ref)]
         args += _step_resource_args(ann, lib)
         args += lineage_args(current_result().run, ann)
-        _run_annotation(
-            journal, _annotation_step(ann, position, source, output, lib),
-            ann, f"[{position}/{len(annotations)}]", source, output, args,
-        )  # fmt: skip
-        source = output
+        step_name = f"{ann}:{position}"
+        try:
+            _run_annotation(
+                journal, _annotation_step(ann, position, source, output, lib),
+                ann, f"[{position}/{len(annotations)}]", source, output, args,
+                best_effort=progress.best_effort,
+            )  # fmt: skip
+        except (_AnnotationStepError, ToolLaunchError) as error:
+            if not progress.recover(ann, step_name, error):
+                raise
+        else:
+            source = output
+            progress.applied.append(ann)
         if scope is not None and position == last_context_step:
             trim_dir = _work_dir(outdir / "chain_trim", protected, step_dirs)
             source = _scope_step(journal, "trim", source, trim_dir, params, scope)
-    if not journal.dry_run:
-        applied = [ann for _, ann in ready]
-        if gtex_table is not None:
-            applied.append("gtex")
-        current_result().add_metrics(
-            annotations_applied=",".join(applied),
-            annotations_skipped=len(annotations) - len(ready),
-        )
     return source
-
-
-def _publish_chain(
-    source: str,
-    input_file: str,
-    final: Path,
-    table: Path | None,
-    sidecar: Path,
-    *,
-    pairs: str | None = None,
-    checkpoint: Callable[[], None] | None = None,
-) -> dict[str, int]:
-    with (
-        TemporaryDirectory(prefix=".chain-publish-", dir=final.parent) as stage,
-        ExitStack() as outputs,
-    ):
-        vcf = Path(stage, final.name)
-        if source == input_file:
-            # With only GTEx selected there may be no compressed VCF step.
-            run_command(["bcftools", "view", "--no-version", "-Oz", "-o", vcf, source])
-            run_command(["tabix", "-p", "vcf", vcf])
-        else:
-            shutil.copy2(source, vcf)
-            for ext in (".tbi", ".csi"):
-                if Path(source + ext).exists():
-                    shutil.copy2(source + ext, str(vcf) + ext)
-        metrics = {}
-        if table is not None:
-            tsv = outputs.enter_context(atomic_output(sidecar, retire_indexes=False))
-            metrics = write_sidecar(str(vcf), table, Path(tsv), sidecar, pairs)
-        indexes = {
-            Path(str(vcf) + ext): Path(str(final) + ext) for ext in (".tbi", ".csi")
-        }
-        files = {src: dst for src, dst in indexes.items() if src.exists()}
-        files[vcf] = final
-        publish_output_set(
-            files,
-            retire=list(indexes.values()),
-            checkpoint=checkpoint,
-            finalize=outputs.close if table is not None else None,
-        )
-    return metrics
-
-
-def _publish_gtex(
-    journal: StepJournal,
-    source: str,
-    input_file: str,
-    final: Path,
-    table: Path,
-    sidecar: Path,
-    protect_sidecar: Callable[[], None],
-    pairs: str | None,
-) -> None:
-    source_indexes = vcf_indexes(source) if source != input_file else ()
-    inputs: dict[str, str | Path] = {
-        "vcf": source,
-        "track": table,
-        "track_provenance": gtex_data.receipt_path(table),
-        **{f"index:{p.name}": p for p in source_indexes},
-    }
-    generations = input_generations(inputs)
-
-    def unchanged() -> None:
-        protect_sidecar()
-        if input_generations(inputs) != generations:
-            raise WGSExtractError(
-                "A GTEx chain input changed during annotation. Rerun the chain."
-            )
-
-    decision = journal.decide(
-        Step(
-            "gtex",
-            inputs=inputs,
-            # Journal completion re-reads paths; key reuse to the generation we used.
-            params={"input_generations": generations},
-            outputs=[final, sidecar],
-            tools=["bcftools", "tabix"],
-        )
-    )
-    if journal.dry_run:
-        return
-    if decision.run:
-        # A retry must not remove previous outputs before their replacements exist.
-        with journal.running(decision, keep_partial=True) as handle:
-            handle.metrics.update(
-                _publish_chain(
-                    source,
-                    input_file,
-                    final,
-                    table,
-                    sidecar,
-                    pairs=pairs,
-                    checkpoint=unchanged,
-                )
-            )
-            for path in vcf_indexes(str(final)):
-                handle.add_output(path)
-    else:
-        with gtex_data.open_track(
-            table, pairs=pairs, verify=True, cancel=cancel_event()
-        ) as (
-            _,
-            provenance,
-        ):
-            unchanged()
-            record_sidecar_source(
-                table,
-                provenance,
-                {
-                    key: value
-                    for key, value in decision.metrics.items()
-                    if key.startswith("gtex_") and isinstance(value, int)
-                },
-                pairs,
-            )
-    current_result().add_output(sidecar, "gtex_eqtl_associations")
 
 
 def run_chain_annotate(
@@ -674,6 +636,13 @@ def run_chain_annotate(
         else None
     )
     lib = ReferenceLibrary(params.ref, md5_sig, input_path=input_file)
+    if params.continue_on_error and not params.dry_run:
+        protected = _chain_inputs(params, input_file, lib, annotations)
+        for path in (
+            final_out,
+            *(Path(f"{final_out}{ext}") for ext in (".tbi", ".csi")),
+        ):
+            protect_output(path, *protected)
     sidecar = outdir / _GTEX_SIDECARS[params.pairs is not None]
     guarded_sidecars = [
         path for path in (outdir / name for name in _GTEX_SIDECARS)
@@ -691,21 +660,47 @@ def run_chain_annotate(
 
     protect_sidecar()
     result = current_result()
+    progress = _AnnotationProgress(params.continue_on_error)
     if not params.dry_run:
         result.expect_output(final_out)
     if "regulatory" in annotations:
-        regulatory_overlap.require_grch38(input_file)
         table = regulatory_data.path(lib.root)
-        if not regulatory_data.provenance(table, verify=True):
-            raise WGSExtractError(regulatory_data.missing(table))
+        if params.continue_on_error:
+            if any(
+                not read_scope.may_follow(path)
+                for _, path in regulatory_data.resource_paths(table)
+            ):
+                raise UsageError(
+                    f"SCREEN track is outside allowed reference folders: {table}"
+                )
+        else:
+            regulatory_overlap.require_grch38(input_file)
+            if not regulatory_data.provenance(table, verify=True):
+                raise WGSExtractError(regulatory_data.missing(table))
     gtex_table = None
     if "gtex" in annotations:
-        require_grch38(input_file, "GTEx")
         gtex_table = gtex_data.path(lib.root, params.pairs)
         gtex_receipt = gtex_data.receipt_path(gtex_table)
+        if not params.continue_on_error:
+            require_grch38(input_file, "GTEx")
+        else:
+            gtex_data.require_allowed(gtex_table)
+            protect_output(final_out, gtex_table, gtex_receipt)
         if not gtex_data.installed(gtex_table, pairs=params.pairs):
-            raise WGSExtractError(gtex_data.missing(gtex_table, params.pairs))
-        protect_output(final_out, gtex_table, gtex_receipt)
+            reason = gtex_data.missing(gtex_table, params.pairs)
+            if not params.continue_on_error:
+                raise WGSExtractError(reason)
+            progress.skip("gtex", "gtex", "[GTEx]", reason)
+            gtex_table = None
+        elif params.continue_on_error:
+            try:
+                require_grch38(input_file, "GTEx")
+            except UsageError as error:
+                if not progress.recover("gtex", "gtex", error):
+                    raise
+                gtex_table = None
+        if not params.continue_on_error:
+            protect_output(final_out, gtex_table, gtex_receipt)
     if params.dry_run:
         result.set_manifest_stem(
             _plan_manifest_stem(outdir, params, input_file, lib, annotations)
@@ -733,24 +728,33 @@ def run_chain_annotate(
                 step_dirs,
                 scope,
                 gtex_table,
+                progress,
             )
             if gtex_table is not None:
-                _publish_gtex(
-                    journal,
-                    source,
-                    input_file,
-                    final_out,
-                    gtex_table,
-                    sidecar,
-                    protect_sidecar,
-                    params.pairs,
-                )
-            elif journal.dry_run:
+                try:
+                    publish_gtex(
+                        journal, source, input_file, final_out, gtex_table, sidecar,
+                        protect_sidecar, params.pairs, recoverable=params.continue_on_error,
+                    )  # fmt: skip
+                except GtexAnnotationError as error:
+                    if not progress.recover("gtex", "gtex", error):
+                        raise
+                    gtex_table = None
+                else:
+                    progress.applied.append("gtex")
+            if not journal.dry_run:
+                progress.record()
+                if not progress.applied:
+                    raise WGSExtractError("No requested annotation was applied.")
+            if gtex_table is None and journal.dry_run:
                 journal.decide(
                     Step("publish", inputs={"vcf": source}, outputs=[final_out])
                 )
-            else:
-                _publish_chain(source, input_file, final_out, None, sidecar)
+            elif gtex_table is None:
+                publish_chain(
+                    source, input_file, final_out, None, sidecar,
+                    retire_gtex=params.continue_on_error and "gtex" in annotations,
+                )  # fmt: skip
             if journal.dry_run:
                 if params.to_table:
                     journal.decide(Step("table", inputs={"vcf": final_out}))
@@ -774,7 +778,8 @@ def run_chain_annotate(
             if step_dirs and not journal.dry_run:
                 logging.warning("Preserving chain annotation intermediates for resume.")
             raise
-        if not params.keep_intermediates:
+        partial = params.continue_on_error and (progress.skipped or progress.failed)
+        if not params.keep_intermediates and not partial:
             for step_dir in step_dirs:
                 shutil.rmtree(step_dir, ignore_errors=True)
 

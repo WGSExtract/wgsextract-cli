@@ -69,6 +69,19 @@ variant during normalization or compose one from neighboring records. It
 then trims to the requested intervals, so those variants are not lost at
 interval boundaries.
 
+For best-effort offline annotation, add `--continue-on-error`. An unavailable
+or failed track leaves the last good VCF unchanged, and the remaining tracks
+still run. If at least one requested annotation succeeds, the chain publishes
+the result and exits 0. Check the manifest for `annotation_skipped` and
+`annotation_failed` warnings and the `annotations_applied`, `annotations_skipped`,
+and `annotations_failed` metrics. If none succeed, the run fails without
+publishing a replacement VCF. Partial runs keep their intermediates so a rerun
+in the same output folder can reuse completed steps after you fix or install
+the missing track. If requested GTEx processing fails or is skipped, the chain
+removes the previous GTEx sidecar only if its manifest contains a matching
+whole-file fingerprint. It warns if a sidecar remains but is not part of the
+current run. The flag never downloads resources or bypasses path checks.
+
 Use `--dry-run` to see which steps would run or be reused, including
 publication and any requested table export. It writes the plan to
 `chain_annotate.plan.manifest.json` without running the steps or changing

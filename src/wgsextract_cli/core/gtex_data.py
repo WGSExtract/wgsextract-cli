@@ -91,6 +91,15 @@ def _allowed(table: Path) -> bool:
     return all(read_scope.may_follow(item) for item in _paths(table))
 
 
+class GtexPathError(WGSExtractError):
+    """The track is outside the folders this run may read."""
+
+
+def require_allowed(table: Path) -> None:
+    if not _allowed(table):
+        raise GtexPathError(f"GTEx track is outside allowed reference folders: {table}")
+
+
 def _source(pairs: str | None) -> dict[str, str]:
     release = resource_releases.pinned_resource(resource(pairs), BUILD)
     source = {
@@ -133,10 +142,7 @@ def open_track(
     cancel: CancelEvent | None = None,
 ) -> Iterator[tuple[sqlite3.Connection, dict[str, str]]]:
     """Read one immutable generation; the installer replaces, never edits it."""
-    if not _allowed(table):
-        raise WGSExtractError(
-            f"GTEx track is outside allowed reference folders: {table}"
-        )
+    require_allowed(table)
     receipt = receipt_path(table)
     error = missing(table, pairs)
 

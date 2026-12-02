@@ -463,7 +463,8 @@ class VcfPharmcatParams(_VcfFileParams, DownloadParams):
 class VcfChainAnnotateParams(_VcfFileParams):
     """Several annotations applied in turn, as ``chain_annotated.vcf.gz``;
     steps whose tool or data is missing are skipped with a warning, except
-    explicitly requested SCREEN or GTEx tracks. A step journal supports resuming."""
+    explicitly requested SCREEN or GTEx tracks. Set ``continue_on_error``
+    to skip unavailable or failed annotation tracks. A step journal supports resuming."""
 
     COMMAND = "vcf chain-annotate"
 
@@ -475,6 +476,11 @@ class VcfChainAnnotateParams(_VcfFileParams):
         "Include gtex to write a separate TSV for the final variants.",
     )
     pairs: str | None = gtex_pairs_param()
+    continue_on_error: bool = param(
+        False,
+        help="Warn and skip unavailable or failed annotations.",
+        action="store_true",
+    )
     keep_intermediates: bool = param(
         False,
         help="Keep intermediate VCFs after success so later runs can reuse them.",
