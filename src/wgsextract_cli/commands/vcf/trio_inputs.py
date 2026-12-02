@@ -65,7 +65,7 @@ class TrioInput:
         # Use a file so commas and a leading caret in names aren't interpreted
         # by bcftools as sample-list or exclusion syntax.
         names = Path(work, f"{role}.samples")
-        names.write_text(f"{self.sample}\n", encoding="utf-8")
+        names.write_text(f"{self.sample}\n", encoding="utf-8", newline="\n")
         out = str(Path(work, f"{role}.vcf.gz"))
         # Site FILTER belongs to the source, not a particular sample after merge.
         run_command(

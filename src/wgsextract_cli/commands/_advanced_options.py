@@ -66,6 +66,7 @@ ADVANCED_OPTIONS: dict[str, tuple[str, ...]] = {
     ),
     "vep run": _VEP,
     "vcf gatk": ("--no-gpu-memory-check",),
+    "vcf trio": ("--min-depth", "--proband-sex"),
     "vcf deepvariant": (
         "--checkpoint",
         "--batch-size",

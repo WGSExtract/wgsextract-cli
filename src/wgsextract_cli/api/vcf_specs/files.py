@@ -460,19 +460,8 @@ class VcfPrepareParams(_VcfFileParams):
 
 @dataclass(frozen=True, kw_only=True)
 class VcfTrioParams(_VcfFileParams):
-    """Calls matching an inheritance mode in a child and both parents, as
-    ``trio_<mode>.vcf.gz``. The three selected VCF samples are merged;
-    three BAM/CRAMs are first
-    genotyped jointly from the reads (``trio_joint.vcf.gz``), which de novo
-    calls need. VCFs must share a reference assembly. Select each role's
-    sample by name if its VCF has more than one. Sites with a failed FILTER
-    are excluded from each source before merge. De novo classification
-    requires a complete child genotype with GQ >=20 and no failed FORMAT/FT.
-    De novo and comphet also require parental genotypes meeting those rules;
-    candidates with missing, filtered or weak parental evidence are written to
-    ``trio_<mode>_inconclusive.vcf.gz``, preserving the parental genotypes.
-    Sparse variant-only VCFs do not establish parental reference calls.
-    Covering gVCF reference blocks are assessed when a matching --ref is given."""
+    """Find inheritance patterns in selected samples from same-assembly VCFs,
+    or jointly call a family from BAM/CRAMs."""
 
     COMMAND = "vcf trio"
 
@@ -483,19 +472,17 @@ class VcfTrioParams(_VcfFileParams):
     father: Path | None = _resource_param(CLI_HELP["arg_father"], "father_vcf_path")
     proband: Path | None = param(
         None,
-        help="The child's VCF or BAM/CRAM; overrides --vcf-input/--input and "
-        "configured defaults. With the parents' BAM/CRAMs, genotyped jointly "
-        "from the reads, which de novo calls need.",
+        help="Child's VCF or BAM/CRAM; overrides --vcf-input/--input.",
         path="file",
     )
     proband_sample: str | None = param(
-        None, help="Child's sample name; required for a multi-sample proband VCF."
+        None, help="Child's sample in a multi-sample VCF."
     )
     mother_sample: str | None = param(
-        None, help="Mother's sample name; required for a multi-sample maternal VCF."
+        None, help="Mother's sample in a multi-sample VCF."
     )
     father_sample: str | None = param(
-        None, help="Father's sample name; required for a multi-sample paternal VCF."
+        None, help="Father's sample in a multi-sample VCF."
     )
     mode: str = param(
         "denovo",
@@ -504,13 +491,11 @@ class VcfTrioParams(_VcfFileParams):
     )
     min_depth: int | None = param(
         None,
-        help="BAM/CRAM input: minimum read depth in each person at a reported site "
-        "(default 15)",
+        help="BAM/CRAM: minimum read depth per person (default 15).",
     )
     proband_sex: str | None = param(
         None,
-        help="BAM/CRAM input: the child's sex, for chrX ploidy (default: inferred "
-        "from chrX/chrY coverage)",
+        help="BAM/CRAM: child's sex for chrX ploidy (default: inferred).",
         choices=("male", "female"),
     )
     region: str | None = _region_param()
