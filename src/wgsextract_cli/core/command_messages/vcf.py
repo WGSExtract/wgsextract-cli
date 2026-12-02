@@ -18,7 +18,7 @@ CLI_HELP = {
     "cmd_filter": "Filter your results. Use this to focus on specific genes of interest or to remove low-quality 'noisy' variant calls.",
     "cmd_vcf-prepare": "Repair and index a sequencing-service VCF. Fixes BGZF compression, sorting, contig names and headers; optionally splits multiallelics and left-aligns indels. Reports every change.",
     "cmd_vcf-to-fasta": "Apply variants to a reference FASTA to build a consensus. Uses IUPAC codes for heterozygous SNVs by default and N where a gVCF has no call.",
-    "cmd_trio": "Analyze inheritance patterns. Compares a child's VCF with their parents to identify de novo (new) mutations or inherited conditions.",
+    "cmd_trio": "Find de novo and inherited variants in a trio.",
     "cmd_vcf": "Variant calling (bcftools, freebayes, GATK, DeepVariant, Clair3, Delly, pbsv, Sniffles), annotation, filtering, and trio analysis.",
 }
 
