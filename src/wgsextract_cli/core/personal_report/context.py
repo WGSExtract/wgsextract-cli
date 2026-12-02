@@ -415,10 +415,10 @@ class _Context:
 
         for path in source.sample_files():
             names = _vcf_names(path)
+            if names and self.sample is not None and self.sample not in names:
+                return False
             if len(names) <= 1:
                 continue
-            if self.sample is not None and self.sample not in names:
-                return False
             try:
                 index = vcf_sample_index(names, self.sample, path=path)
             except UsageError:

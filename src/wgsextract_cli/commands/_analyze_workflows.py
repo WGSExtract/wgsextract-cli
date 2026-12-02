@@ -46,14 +46,9 @@ from wgsextract_cli.core.variant_files import (
     calculate_bam_md5,
     ensure_vcf_indexed,
 )
-from wgsextract_cli.core.vcf_samples import (
-    header_samples,
-    sample_file_args,
-    vcf_sample_index,
-)
 from wgsextract_cli.core.workspace_activity import forward_workspace_admission
 
-from ._analyze_sample import selected_annotation_input
+from ._analyze_sample import filter_structural_discoveries, selected_annotation_input
 from ._analyze_types import AnalyzeJob as AnalyzeJob
 from ._analyze_types import AnalyzeResult as AnalyzeResult
 
@@ -318,24 +313,8 @@ def run_discovery_filter(
     if v_type != "snp-indel":
         # Structural and copy-number calls carry no per-allele read evidence
         # the confidence rules understand, so they are filtered unlabelled.
-        names = header_samples(header)
-        index = vcf_sample_index(
-            names, sample, path=called or ann_vcf, allow_sites_only=True
-        )
         try:
-            with tempfile.TemporaryDirectory(
-                dir=Path(out_vcf).parent, prefix=".wgse_sample_"
-            ) as work:
-                args = (
-                    sample_file_args(work, names[index])
-                    if index is not None and len(names) > 1
-                    else []
-                )
-                run_command(
-                    ["bcftools", "view", *args, "-i", filter_expr, "-Oz",
-                     "-o", out_vcf, ann_vcf],
-                    capture_output=True,
-                )  # fmt: skip
+            filter_structural_discoveries(ann_vcf, out_vcf, header, filter_expr, sample)
             ensure_vcf_indexed(out_vcf)
             res = run_command(["bcftools", "view", "-H", out_vcf], capture_output=True)
         except (OSError, subprocess.SubprocessError, WGSExtractError) as e:
@@ -641,6 +620,7 @@ def run_vcf_workflow(
             **({"sample": sample} if sample is not None else {}),
         },
         tools=["bcftools"],
+        version=2 if sample is not None and v_type != "snp-indel" else 1,
     )
     if journal.dry_run:
         journal.decide(discovery_step, after=[annotated])

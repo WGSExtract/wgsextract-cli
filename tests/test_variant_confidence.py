@@ -431,6 +431,31 @@ def test_rare_variant_output_is_labelled(tmp_path):
 
 
 @needs_bcftools
+def test_1900_structural_discovery_excludes_other_participants_calls(tmp_path):
+    source = tmp_path / "family.vcf"
+    source.write_text(
+        "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=50>\n"
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        '##FORMAT=<ID=CN,Number=1,Type=Integer,Description="Copy number">\n'
+        '##ALT=<ID=DEL,Description="Deletion">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tMOTHER\tCHILD\n"
+        "chr1\t10\t.\tA\t<DEL>\t50\tPASS\t.\tGT:CN\t0/1:1\t0/0:2\n"
+        "chr1\t20\t.\tA\t<DEL>\t50\tPASS\t.\tGT:CN\t0/0:2\t0/1:1\n"
+        "chr1\t30\t.\tA\t<DEL>\t50\tPASS\t.\tGT:CN\t0/0:2\t./.:1\n"
+        "chr1\t40\t.\tA\t<DEL>\t50\tPASS\t.\tGT:CN\t0/1:1\t./.:.\n"
+        "chr1\t45\t.\tA\t<DEL>\t50\tPASS\t.\tGT:CN\t0/0:2\t./1:.\n"
+        "chr1\t46\t.\tA\t<DEL>\t50\tPASS\t.\tGT:CN\t0/1:1\t0/.:.\n"
+    )
+    out = tmp_path / "selected.vcf.gz"
+    with results.collecting(results.CommandResult(command="analyze comprehensive")):
+        assert run_discovery_filter(str(source), "cnv", str(out), sample="CHILD") == 3
+    records = run_command(
+        ["bcftools", "query", "-f", "%POS[\\t%SAMPLE]\\n", out], capture_output=True
+    ).stdout
+    assert records.splitlines() == ["20\tCHILD", "30\tCHILD", "45\tCHILD"]
+
+
+@needs_bcftools
 def test_discovery_report_labels_likely_pathogenic_findings(tmp_path):
     annotated = _vcf(
         tmp_path / "chain_annotated.vcf.gz",
