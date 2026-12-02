@@ -22,6 +22,7 @@ from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from functools import cache, lru_cache
+from importlib.resources import files
 from pathlib import Path
 
 from pyliftover import LiftOver
@@ -57,6 +58,7 @@ class ChainSource:
     name: str
     urls: tuple[str, ...]
     sha256: str
+    notice: str = ""
 
 
 # UCSC chain files are free only for non-commercial use by independent researchers
@@ -74,6 +76,7 @@ HG19_TO_HG38_CHAIN = ChainSource(
         _MIRROR.format("hg19ToHg38.over.chain.gz"),
     ),
     "5c0598e500ceb5a78c73086929e8ef993aec309bcafb595139b53d440b125a1d",
+    "assets/resource_terms/ucsc-liftover/hg19-README.txt",
 )
 HG18_TO_HG19_CHAIN = ChainSource(
     "hg18ToHg19.over.chain.gz",
@@ -82,17 +85,20 @@ HG18_TO_HG19_CHAIN = ChainSource(
         _MIRROR.format("hg18ToHg19.over.chain.gz"),
     ),
     "f1e57673d8f306ea4ed1553ea5fc2001b3cc3d149eef501fc97305b3b3e2a9d6",
+    "assets/resource_terms/ucsc-liftover/hg18-README.txt",
 )
 # Only microarray liftover lifts to NCBI36; no mirror carries this chain.
 HG19_TO_HG18_CHAIN = ChainSource(
     "hg19ToHg18.over.chain.gz",
     (_UCSC_LIFTOVER.format("hg19", "hg19ToHg18.over.chain.gz"),),
     "fc312e924e970dee936a69972768c6f84591d3a6daddbe598e49321c5fb1d253",
+    "assets/resource_terms/ucsc-liftover/hg19-README.txt",
 )
 HG38_TO_HG19_CHAIN = ChainSource(
     "hg38ToHg19.over.chain.gz",
     (_UCSC_LIFTOVER.format("hg38", "hg38ToHg19.over.chain.gz"),),
     "14a712e8e147d9fc8e9d87d51977b46f6f8ddb93efbe5d0843d86b6205f587b1",
+    "ydna/yleaf_native/UCSC-liftOver-README.txt",
 )
 # The chain lifting a template's build to GRCh37.
 _CHAINS_TO_GRCH37 = {"NCBI36": HG18_TO_HG19_CHAIN, "GRCh38": HG38_TO_HG19_CHAIN}
@@ -485,12 +491,25 @@ def download_chain(source: ChainSource, dest: str) -> bool:
     missing, trying one source never discards another's resumable partial
     download; once dest is in place, every source's staging files are removed."""
     require_download(source.name)
+    notice = (
+        files("wgsextract_cli").joinpath(*source.notice.split("/")).read_bytes()
+        if source.notice
+        else None
+    )
     staged = {
         url: f"{dest}.{hashlib.sha256(url.encode()).hexdigest()[:12]}"
         for url in source.urls
     }
     for url, stage in staged.items():
         if download_file(url, stage, expected_sha256=source.sha256):
+            if notice is not None:
+                # Publish terms before the chain becomes visible to other readers.
+                with tempfile.TemporaryDirectory(
+                    dir=Path(dest).parent, prefix=".chain-notice-"
+                ) as work:
+                    notice_stage = Path(work, "README.txt")
+                    notice_stage.write_bytes(notice)
+                    notice_stage.replace(f"{dest}.UCSC-liftOver-README.txt")
             Path(stage).replace(dest)
             for leftover in staged.values():
                 for suffix in ("", ".partial", ".partial.source", ".partial.segments"):

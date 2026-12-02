@@ -31,14 +31,20 @@ _TABLES = (
 class InfoParams(Params):
     """Identify the reference build, file integrity and sequencing metrics of a
     BAM/CRAM. Metrics are cached in the output folder's ``manifests/`` as
-    ``<input>.wgse_info.json``."""
+    ``<input>.wgse_info.json``. The CLI's ``info`` also takes a FASTQ, VCF or
+    microarray raw-data file and runs ``fastq info``, ``vcf info`` or ``info
+    chip`` for it; here, call that command's function."""
 
     COMMAND = "info"
     # Without detailed or table_format, outdir only places the metrics cache,
     # which is written atomically.
     ATOMIC_WRITES = frozenset({"cache", "outdir"})
 
-    input: Path = input_param(_ALIGNMENT, "--input required.")
+    input: Path = input_param(
+        "BAM or CRAM to describe (on the CLI, also a FASTQ, VCF or microarray "
+        "raw-data file).",
+        "--input required.",
+    )
     ref: Path | None = ref_param()
     outdir: Path | None = outdir_param()
     # Detailed metrics save the samtools coverage table.

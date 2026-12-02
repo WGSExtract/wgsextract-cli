@@ -1,12 +1,18 @@
 """Test stand-ins for pixi."""
 
 import json
+import subprocess
+import threading
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from tests.fake_tool_launchers import python_tool
+from wgsextract_cli.core import execution_context, pixi_tools
+from wgsextract_cli.core.operation_signals import CancelToken
+from wgsextract_cli.core.process_registry import run_captured
 from wgsextract_cli.core.runtime import source_checkout_root
 
 _FAKE_PIXI = """\
@@ -183,6 +189,50 @@ class FakePixi:
 
     def installed(self, name: str) -> bool:
         return (self.root / "envs" / name / "conda-meta" / "pixi").is_file()
+
+
+class ObservedCancelToken(CancelToken):
+    """Signal when a caller checks its token without changing cancellation."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.checking = threading.Event()
+
+    def raise_if_cancelled(self) -> None:
+        self.checking.set()
+        super().raise_if_cancelled()
+
+
+def gate_pixi_query(
+    monkeypatch: pytest.MonkeyPatch,
+    owner: CancelToken,
+    subcommand: str,
+    *,
+    output_ready: bool,
+) -> tuple[threading.Event, threading.Event]:
+    """Pause one caller before launching Pixi or after capturing its output."""
+    reached, release = threading.Event(), threading.Event()
+
+    def gate() -> None:
+        reached.set()
+        assert release.wait(timeout=45), "Pixi query was not released"
+
+    def gated_query(
+        command: Sequence[str], **kwargs: Any
+    ) -> subprocess.CompletedProcess[str]:
+        should_gate = (
+            command[1] == subcommand and execution_context.current().cancel is owner
+        )
+        if should_gate and not output_ready:
+            gate()
+        result = run_captured(command, **kwargs)
+        if should_gate and output_ready:
+            # The subprocess already passed its last cancellation checkpoint.
+            gate()
+        return result
+
+    monkeypatch.setattr(pixi_tools, "run_captured", gated_query)
+    return reached, release
 
 
 @pytest.fixture

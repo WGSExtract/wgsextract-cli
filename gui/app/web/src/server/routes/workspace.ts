@@ -47,9 +47,9 @@ export function workspaceRoutes(context: RequestHandlerContext): PostRoutes {
                 response,
                 (emit, signal) => withWorkspaceMove(async () => {
                     await assertCurrentWorkspace(context, request);
-                    await context.moveWorkspace(target, emit, signal);
+                    const remainingSource = await context.moveWorkspace(target, emit, signal);
                     context.workspaceMoveRevision = await workspaceMoveRevision(context.manifest);
-                    await emit({ type: "complete" });
+                    await emit({ type: "complete", ...(remainingSource ? { remainingSource } : {}) });
                 }),
                 (error, cause) => ({
                     type: "error",

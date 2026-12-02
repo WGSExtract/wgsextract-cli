@@ -7,8 +7,19 @@ sequenced on more than one run (flowcell). Some files are interleaved, and some
 vendors merge runs into one file: DANTE has merged a WGS and an exome run, and
 even two samples. `fastq merge` and `fastq split` handle both directions, and
 neither changes its inputs. In the app they are **Merge FASTQs** and **Split
-FASTQ** under **FASTQ Management** on **Extract: FASTQ**, working from
+FASTQ** under **FASTQ Management** on **FASTQ: Extract & Transform**, working from
 **FASTQ R1**.
+
+## Describe
+
+`fastq info --input <any one file>` (or `info --input <any one file>`) finds
+the sample's FASTQs the same way merge does and prints, without writing
+anything, each file's compression, mate, lane, run and read count, and the
+sample's layout (paired, interleaved or single-end), total reads and bases,
+read length, mean base quality, sequencer and platform. Read counts are exact
+for small files and estimated from the first few megabytes otherwise, so it
+takes seconds on any size of sample. In the app it is **FASTQ Info** on
+**FASTQ: Analyze & Report**.
 
 ## Merge
 
