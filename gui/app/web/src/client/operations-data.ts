@@ -46,6 +46,11 @@ export function invalidateDataSources(drop: (key: string) => boolean) {
 }
 
 export function ensureDataSource(key: string, source: ManifestLocation, context: CommandContext) {
+    const sourceID = JSON.stringify([source.pageID, source.sectionID, source.controlID, source.settingID]);
+    // Two pages can reuse a field ID without sharing its data source or its failure.
+    if (state.dataSourceErrors.get(key)?.sourceID !== sourceID) {
+        state.dataSourceErrors.delete(key);
+    }
     if (state.dataSourcePayloads.has(key) || state.dataSourceErrors.has(key) || state.loadingDataSources.has(key)) {
         return;
     }
@@ -53,7 +58,6 @@ export function ensureDataSource(key: string, source: ManifestLocation, context:
     if (state.setupRun?.status === "running") {
         return;
     }
-    state.dataSourceErrors.delete(key);
     state.loadingDataSources.add(key);
     const generation = dataSourceGeneration;
     const keyGeneration = keyGenerations.get(key) ?? 0;
@@ -70,20 +74,7 @@ export function ensureDataSource(key: string, source: ManifestLocation, context:
     })
         .catch((error) => {
         if (current()) {
-            state.dataSourceErrors.set(key, dataSourceError(error));
-        }
-
-        function dataSourceError(error: unknown): DataSourceError {
-            const body = error instanceof ApiResponseError ? error.body : undefined;
-            if (body && typeof body === "object" && "dataSourceError" in body) {
-                const diagnostic = body.dataSourceError;
-                if (diagnostic && typeof diagnostic === "object" && "code" in diagnostic && "details" in diagnostic
-                    && (diagnostic.code === "setup-required" || diagnostic.code === "command-unavailable" || diagnostic.code === "load-failed")
-                    && typeof diagnostic.details === "string") {
-                    return { code: diagnostic.code, details: diagnostic.details };
-                }
-            }
-            return { code: "load-failed", details: errorMessage(error) };
+            state.dataSourceErrors.set(key, { ...dataSourceError(error), sourceID });
         }
     })
         .finally(() => {
@@ -92,6 +83,19 @@ export function ensureDataSource(key: string, source: ManifestLocation, context:
             scheduleRender();
         }
     });
+}
+
+function dataSourceError(error: unknown): DataSourceError {
+    const body = error instanceof ApiResponseError ? error.body : undefined;
+    if (body && typeof body === "object" && "dataSourceError" in body) {
+        const diagnostic = body.dataSourceError;
+        if (diagnostic && typeof diagnostic === "object" && "code" in diagnostic && "details" in diagnostic
+            && (diagnostic.code === "setup-required" || diagnostic.code === "command-unavailable" || diagnostic.code === "load-failed")
+            && typeof diagnostic.details === "string") {
+            return { code: diagnostic.code, details: diagnostic.details };
+        }
+    }
+    return { code: "load-failed", details: errorMessage(error) };
 }
 const pendingPrechecks = new Map<string, AbortController>();
 let visiblePrechecks: Set<string> | undefined;

@@ -560,7 +560,7 @@ test("setup holds data sources while running and reloads failed ones when it end
     ensureDataSource("control:reference", { command: { executable: "echo" } }, {});
     assert.equal(dataSourceRequests.length, 1);
 
-    state.dataSourceErrors.set("control:reference", { code: "setup-required", details: "failed before setup" });
+    state.dataSourceErrors.set("control:reference", { code: "setup-required", details: "failed before setup", sourceID: "previous-source" });
     stream.write({ type: "complete", result: { status: "ok", results: [] } });
     stream.close();
     await setupPromise;
@@ -1000,7 +1000,6 @@ test("#1973: a page collects setup failures in one card and leaves independent e
     libraryEmptyTitle: "No library items are defined.",
     retryButtonTitle: "Retry",
   });
-  state.setupRun = { status: "failed", results: [] };
   const dataSource = { path: "scripts/run-wgsextract.sh" };
   const list = (id, label) => ({ id, kind: "libraryList", label, dataSource });
   const page = {
@@ -1014,13 +1013,16 @@ test("#1973: a page collects setup failures in one card and leaves independent e
   };
   t.mock.method(globalThis, "fetch", async (_path, request) => {
     const { source } = JSON.parse(request.body);
-    if (source.controlID === "empty") return Response.json({ rows: [] });
+    if (source.pageID === "other" || source.controlID === "empty") return Response.json({ rows: [] });
     const diagnostic = source.controlID === "independent"
       ? { code: "command-unavailable", details: "missing <independent-tool>" }
       : { code: "setup-required", details: "runtime is not installed at /app/runtime" };
     return Response.json({ error: "raw script error", dataSourceError: diagnostic }, { status: 500 });
   });
 
+  state.setupRun = { status: "running", results: [] };
+  assert.doesNotMatch(renderPage(page), /No library items are defined/);
+  state.setupRun = { status: "failed", results: [] };
   renderPage(page);
   await waitUntil(() => state.loadingDataSources.size === 0);
   const html = renderPage(page);
@@ -1033,7 +1035,10 @@ test("#1973: a page collects setup failures in one card and leaves independent e
   assert.equal((html.match(/data-retry-source=/g) ?? []).length, 1);
   assert.equal((html.match(/No library items are defined\./g) ?? []).length, 1);
   assert.match(html, /New library[\s\S]*No library items are defined\./);
-  assert.doesNotMatch(renderPage({ id: "other", title: "Other", sections: [] }), /data-page-setup-required/);
+  const otherPage = { id: "other", title: "Other", sections: [{ id: "library", controls: [list("blocked", "Other library")] }] };
+  assert.doesNotMatch(renderPage(otherPage), /data-page-setup-required|No library items are defined/);
+  await waitUntil(() => state.loadingDataSources.size === 0);
+  assert.match(renderPage(otherPage), /Other library[\s\S]*No library items are defined\./);
 });
 
 test("#1230 changing a setting saves only that setting, never this window's older values of the rest", async () => {

@@ -591,16 +591,19 @@ test("POST /api/run/stream rejects command bodies and unknown actions without ru
 
 test("#1973: data source failures distinguish the missing runtime from an unrelated exit 127", async (t) => {
   const diagnostics = [
-    { code: "setup-required", details: "Error: WGS Extract bundle runtime is not installed at /app/runtime.\nRun setup.\n" },
-    { code: "command-unavailable", details: "scripts/list.sh: a-different-command: command not found\n" },
+    [127, { code: "setup-required", details: "Error: WGS Extract bundle runtime is not installed at /app/runtime.\nRun setup.\n" }],
+    [1, { code: "setup-required", details: "Cannot activate WGS Extract's runtime: invalid activation variable. Run Setup again.\n" }],
+    [127, { code: "command-unavailable", details: "scripts/list.sh: a-different-command: command not found\n" }],
+    [2, { code: "load-failed", details: "Invalid index: /data/WGS Extract runtime is not installed.bai\n" }],
   ];
   const { baseURL } = await withTestServer(t, {
     async runProcess(_script, [sample]) {
-      return { exitCode: 127, stdout: "", stderr: diagnostics[Number(sample)].details };
+      const [exitCode, diagnostic] = diagnostics[Number(sample)];
+      return { exitCode, stdout: "", stderr: diagnostic.details };
     },
   });
   const source = { pageID: "main", sectionID: "run", controlID: "library" };
-  for (const [index, diagnostic] of diagnostics.entries()) {
+  for (const [index, [, diagnostic]] of diagnostics.entries()) {
     const response = await apiFetch(baseURL, "/api/datasource", {
       body: { source, context: { ...runContext, fieldValues: { sample: String(index) } } },
     });

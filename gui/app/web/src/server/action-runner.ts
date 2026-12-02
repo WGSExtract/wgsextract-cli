@@ -175,7 +175,7 @@ export class DataSourceProcessError extends Error {
         super(`Data source ${sourcePath} exited ${exitCode}: ${stderr || "no stderr"}`);
         // The bundle launchers check for an installed runtime before running the requested command.
         // Exit 127 alone can also mean an unrelated command is missing.
-        const missingRuntime = /(?:WGS Extract (?:bundle )?runtime is not installed|WGS Extract CLI setup has not finished|WGS Extract's tools are missing|Pixi was not found\. Run the WGS Extract setup)/i.test(stderr);
+        const missingRuntime = /^(?:Error: )?(?:WGS Extract (?:bundle )?runtime is not installed at |WGS Extract CLI setup has not finished[: (]|WGS Extract's tools are missing from |Pixi was not found\. Run the WGS Extract setup action|Cannot activate WGS Extract's runtime: .*\. Run Setup again\.)/m.test(stderr);
         this.diagnostic = {
             code: missingRuntime ? "setup-required" : exitCode === 127 ? "command-unavailable" : "load-failed",
             details: stderr.trim() ? stderr : this.message,
