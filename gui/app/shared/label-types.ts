@@ -78,6 +78,7 @@ export type LabelTextKey =
     | "workspaceMoveStale"
     | "workspaceMoveProtectedFolder"
     | "workspaceLocationLinkedFolderFormat"
+    | "workspaceLocationRemainingSourceFormat"
     | "workspaceLocationLinkTargetUnavailable"
     | "terminalCopyTextLabel"
     | "terminalCopiedTextLabel"

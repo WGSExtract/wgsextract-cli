@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { copyFile, lstat, mkdir, mkdtemp, readFile, readdir, readlink, realpath, rename, rm, rmdir, statfs, utimes } from "node:fs/promises";
 import path from "node:path";
 import { configEditorControls } from "../../../shared/rendering.js";
@@ -7,7 +6,7 @@ import type { BundleManifest, ControlSpec } from "../../../shared/types.js";
 import { isSameOrInsidePath, relocatePath } from "../../../shared/workspace-paths.js";
 import { writeFileAtomically } from "./atomic-file.js";
 import { bundleStatePath } from "./bundle-state.js";
-import { errnoCode, HttpError } from "./errors.js";
+import { errnoCode, errorMessage, HttpError } from "./errors.js";
 import { configPath, expandWorkspaceToken } from "./paths.js";
 import { withSettingsFileLock } from "./settings-lock.js";
 import { relocateSettingsFile, relocateStrings, restoreRewrittenFile, type RewrittenFile } from "./settings-relocation.js";
@@ -35,17 +34,16 @@ export interface WorkspaceMoveRequest extends WorkspaceMoveTarget {
 /**
  * Moves the users workspace and everything in it, or the folder one path setting names, then points the settings
  * file, and the app's saved state, at the new place. The original stays whole until the new one is complete, so a
- * failure or cancelled copy loses nothing. Folders the user set elsewhere stay where they are.
+ * failure or cancelled copy loses nothing. Returns the recoverable original's path for a cross-volume move.
  */
-export async function moveWorkspace(request: WorkspaceMoveRequest): Promise<void> {
-    await withWorkspaceMove(() => moveWorkspaceNow(request));
+export function moveWorkspace(request: WorkspaceMoveRequest): Promise<string | undefined> {
+    return withWorkspaceMove(() => moveWorkspaceNow(request));
 }
 
 async function moveWorkspaceNow(request: WorkspaceMoveRequest) {
     await assertCurrentUsersWorkspace(request.manifest, request.bundleRoot);
     if (request.setting) {
-        await moveSettingFolder(request, request.setting);
-        return;
+        return moveSettingFolder(request, request.setting);
     }
     const { manifest, bundleRoot, folder } = request;
     if (folder != null && !path.isAbsolute(folder)) {
@@ -61,7 +59,7 @@ async function moveWorkspaceNow(request: WorkspaceMoveRequest) {
         await saveUsersWorkspace(manifest, folder == null ? null : target);
         return;
     }
-    await moveFolderAndPaths(request, from, target, (movedConfigs) =>
+    return moveFolderAndPaths(request, from, target, (movedConfigs) =>
         recordWorkspaceMove(manifest, folder == null ? null : target, movedConfigs));
 }
 
@@ -112,7 +110,7 @@ async function moveSettingFolder(request: WorkspaceMoveRequest, setting: { contr
         await save();
         return;
     }
-    await moveFolderAndPaths(request, current, target, save);
+    return moveFolderAndPaths(request, current, target, save);
 }
 
 /** Moves `from` to `to`, then rewrites saved paths into it and runs `save`; puts everything back if a step fails. */
@@ -134,26 +132,23 @@ async function moveFolderAndPaths(request: WorkspaceMoveRequest, from: string, t
     await assertUsableTarget(to, from, [sourceRoot, bundleRoot, coordination]);
     const move: FolderMove = { from, fromReal: await existingRealPath(from), to };
     const movedConfigs = new Map<string, string>();
-    const copiedConfigs = new Set<string>();
     for (const settingsFile of settingsFiles) {
         const relocated = relocatePath(settingsFile, from, to);
         if (relocated !== settingsFile) {
             const parent = await existingRealPath(path.dirname(settingsFile));
             const canonical = path.join(parent, path.basename(settingsFile));
             movedConfigs.set(settingsFile, relocated);
-            // A directory link may lead out of the workspace. Its target is not
-            // copied, so keep that file and redirect only the moved link's path.
+            // A directory link may lead out of the workspace. Redirect its moved
+            // spelling, but never redirect a config outside the original tree.
             if (isSameOrInsidePath(move.fromReal, canonical)) {
                 movedConfigs.set(canonical, relocated);
-                copiedConfigs.add(canonical);
             }
             // A file symlink also has an independently usable config path.
-            // Retire its real target only if that file was copied with it.
+            // Redirect its real target too if it moved with the link.
             const realFile = await existingRealPath(settingsFile);
             const realDestination = relocatePath(realFile, move.fromReal, to);
             if (realDestination !== realFile) {
                 movedConfigs.set(realFile, realDestination);
-                copiedConfigs.add(realFile);
             }
         }
     }
@@ -162,12 +157,18 @@ async function moveFolderAndPaths(request: WorkspaceMoveRequest, from: string, t
     await mkdir(path.dirname(to), { recursive: true });
     await rmdir(to).catch(ignoreMissing);
     const renamed = await renameIfSameVolume(from, to);
-    if (!renamed) {
-        await copyFolder(move, links, onProgress, signal);
+    const recovery = renamed ? undefined : await reserveRecovery(move.fromReal);
+    if (recovery) {
+        try {
+            await copyFolder(move, links, onProgress, signal);
+        } catch (error) {
+            await removeEmptyRecovery(recovery);
+            throw error;
+        }
     }
     const rewritten: RewrittenFile[] = [];
     const relinked: RelinkedLink[] = [];
-    const retiredConfigs: MovedConfigPath[] = [];
+    let retired = false;
     try {
         // A copy made its links point at the new place already; a renamed folder's still hold what they did.
         if (renamed) {
@@ -183,17 +184,12 @@ async function moveFolderAndPaths(request: WorkspaceMoveRequest, from: string, t
         }
         await relocateBundleState(bundleRoot, from, to, rewritten);
         signal.throwIfAborted();
-        if (!renamed) {
-            // An open Windows handle can prevent removing the old tree. Retire config
-            // names before committing, so it can never stay writable as a second config.
-            for (const previous of copiedConfigs) {
-                const retired = `${previous}.moved-${randomUUID()}`;
-                try {
-                    await rename(previous, retired);
-                    retiredConfigs.push([previous, retired]);
-                } catch (error) {
-                    ignoreMissing(error);
-                }
+        if (recovery) {
+            try {
+                await rename(move.fromReal, recovery.original);
+                retired = true;
+            } catch (error) {
+                throw new HttpError(409, `Could not set aside the original folder at ${from}. It may be a mount point or in use: ${errorMessage(error)}`);
             }
         }
         signal.throwIfAborted();
@@ -204,8 +200,17 @@ async function moveFolderAndPaths(request: WorkspaceMoveRequest, from: string, t
         const attempt = (step: string, undo: () => Promise<unknown>) => undo().catch((rollbackError: unknown) => {
             console.warn(`Could not roll back ${step}: ${String(rollbackError)}`);
         });
-        for (const [previous, retired] of retiredConfigs) {
-            await attempt(`retired config ${previous}`, () => rename(retired, previous));
+        let recoveryPath: string | undefined;
+        if (recovery) {
+            if (retired) {
+                try {
+                    await restoreWorkspace(recovery, move.fromReal);
+                } catch (restoreError) {
+                    recoveryPath = recovery.original;
+                    console.warn(`Could not restore ${move.fromReal} from ${recoveryPath}: ${String(restoreError)}`);
+                }
+            }
+            if (!recoveryPath) await removeEmptyRecovery(recovery);
         }
         for (const file of rewritten) {
             await attempt("a rewritten settings file", () => restoreRewrittenFile(file));
@@ -217,14 +222,43 @@ async function moveFolderAndPaths(request: WorkspaceMoveRequest, from: string, t
         else {
             await attempt(`copied folder ${to}`, () => rm(to, { recursive: true, force: true }));
         }
+        if (recoveryPath) {
+            throw new HttpError(409, `${errorMessage(error)} The original folder is safe at ${recoveryPath}, but could not be restored to ${from}.`);
+        }
         throw error;
     }
-    if (!renamed) {
-        await rm(from, { recursive: true, force: true, maxRetries: 3 }).catch((error: unknown) => {
-            console.warn(`Could not remove the old folder at ${from}: ${String(error)}`);
-        });
-    }
     await onProgress(100);
+    return recovery?.original;
+}
+
+type WorkspaceRecovery = { container: string; original: string };
+
+async function reserveRecovery(from: string): Promise<WorkspaceRecovery> {
+    // Keep the original on its volume: even verifying a copy cannot rule out
+    // a writer that still has the original inode open.
+    const parent = path.dirname(from);
+    const [sourceInfo, parentInfo] = await Promise.all([lstat(from), lstat(parent)]);
+    if (sourceInfo.dev !== parentInfo.dev) {
+        throw new HttpError(409, `Cannot set aside ${from}: it is the root of a mounted volume. Choose a folder within the volume instead.`);
+    }
+    try {
+        const container = await mkdtemp(path.join(parent, "workspace-move-recovery-"));
+        return { container, original: path.join(container, path.basename(from)) };
+    } catch (error) {
+        throw new HttpError(409, `Moving across volumes requires a recovery folder beside the original. Could not create it in ${parent}: ${errorMessage(error)}`);
+    }
+}
+
+async function restoreWorkspace({ original }: WorkspaceRecovery, from: string) {
+    // A writer may have recreated the old folder. Keep both trees in that case.
+    if (await lstat(from).catch(ignoreMissing)) throw new Error("The old location is in use again.");
+    await rename(original, from);
+}
+
+async function removeEmptyRecovery({ container }: WorkspaceRecovery) {
+    await rmdir(container).catch((error: unknown) => {
+        console.warn(`Could not remove the empty recovery folder at ${container}: ${errorMessage(error)}`);
+    });
 }
 
 async function prepareMove(request: WorkspaceMoveRequest, folders: string[]) {

@@ -306,6 +306,7 @@
 "app.workspaceLocation.move.title" = "Déplacer"  # i18n-source-hash:76cdb950
 "app.workspaceLocation.moving.format" = "Déplacement : %{percent} %"  # i18n-source-hash:d381b373
 "app.workspaceLocation.note" = "Contient le fichier de paramètres et l’emplacement par défaut des dossiers que vous gérez. Déplacer cet espace de travail déplace tout ce qu’il contient encore. Les dossiers déjà déplacés hors de l’espace de travail restent où ils sont. Vous permet de choisir où placer les gros dossiers de données sur votre système."  # i18n-source-hash:62f57202
+"app.workspaceLocation.remainingSource.format" = "Le nouvel emplacement est actif. Le dossier d’origine a été conservé à l’emplacement %{path}. Vérifiez s’il contient des fichiers ajoutés ou modifiés pendant le déplacement avant de le supprimer pour libérer de l’espace."  # i18n-source-hash:3c6278b2
 "app.workspaceLocation.settingOnly.title" = "Modifier le paramètre seulement"  # i18n-source-hash:95a44482
 "app.workspaceLocation.title" = "Emplacement de l’espace de travail utilisateur"  # i18n-source-hash:3e182ff1
 "app.workspaceLocation.useDefault.title" = "Utiliser la valeur par défaut"  # i18n-source-hash:e145072a
