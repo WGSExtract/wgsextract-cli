@@ -3,7 +3,7 @@
   "title": "pages.extract-vcf.title",
   "summary": "pages.extract-vcf.summary",
   "headerTitle": "pages.extract-vcf.header",
-  "sidebarGroup": "sidebar.groups.extract",
+  "sidebarGroup": "sidebar.groups.vcf",
   "iconName": "vcf",
   "textIcon": "🩺",
   "sections": [
@@ -367,6 +367,75 @@
               ],
               [
                 "{{fasta_chain}}"
+              ],
+              [
+                "--outdir",
+                "{{out_dir}}"
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "diploid-fasta",
+      "title": "sections.cli.diploid-fasta.title",
+      "subtitle": "sections.cli.dfna-from-gvcf.subtitle",
+      "iconName": "fasta",
+      "textIcon": "🧬",
+      "controls": [
+        {
+          "id": "dfna_region",
+          "label": "controls.cli.dfna_region.label",
+          "kind": "text",
+          "tooltip": "controls.cli.dfna_region.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "dfna_min_dp",
+          "label": "controls.cli.dfna_min_dp.label",
+          "kind": "text",
+          "tooltip": "controls.cli.dfna_min_dp.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "dfna_min_gq",
+          "label": "controls.cli.dfna_min_gq.label",
+          "kind": "text",
+          "tooltip": "controls.cli.dfna_min_gq.tooltip",
+          "advancedOnly": true
+        }
+      ],
+      "actions": [
+        {
+          "id": "raw-to-fasta",
+          "resultCard": true,
+          "title": "actions.cli.raw-to-fasta.title",
+          "tooltip": "actions.cli.raw-to-fasta.tooltip",
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "raw",
+              "to-fasta",
+              "--input",
+              "{{vcf_path}}"
+            ],
+            "optionalArguments": [
+              [
+                "--ref",
+                "{{ref_path}}"
+              ],
+              [
+                "--region",
+                "{{dfna_region}}"
+              ],
+              [
+                "--min-dp",
+                "{{dfna_min_dp}}"
+              ],
+              [
+                "--min-gq",
+                "{{dfna_min_gq}}"
               ],
               [
                 "--outdir",

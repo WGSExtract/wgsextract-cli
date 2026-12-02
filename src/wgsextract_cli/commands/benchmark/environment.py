@@ -109,8 +109,10 @@ def _rename_region_contig(
 ) -> str | None:
     if not region:
         return None
-    chrom, sep, range_part = region.partition(":")
-    return f"{rename(chrom)}{sep}{range_part}"
+    from wgsextract_cli.core.region_selection import format_region, region_coordinates
+
+    chrom, start, end = region_coordinates(region)
+    return format_region(rename(chrom), start, end, brace_contigs=True)
 
 
 def _normalize_region_for_ref(region: str | None, ref_path: Path) -> str | None:

@@ -15,7 +15,8 @@ _PANEL_CNV_PATHS = {
 # Requests each operation accepts with every path inside _DATA, beyond its
 # required fields; a field's companions are what it needs beside it.
 _BASE_REQUESTS: dict[str, dict[str, Any]] = {
-    "align": {"r1": _FILE},
+    "align": {"r1": "C:/data/r1.fq"},
+    "realign": {"input": "C:/data/a.bam"},
     "pet-align": {"r1": _FILE},
     "qc/fastp": {"r1": _FILE},
     "analyze/batch-gen": {"output": _DATA + r"\batch.csv"},
@@ -123,8 +124,10 @@ _IN = r"C:\data\a.bam"
 
 
 _ALIGN_REQUESTS = {
-    "align": {"r1": r"C:\data\r1.fq", "ref": r"C:\data\ref.fa"},
-    "realign": {"input": r"C:\data\a.bam", "ref": r"C:\data\ref.fa"},
+    # Windows accepts slash separators. On POSIX, the native API otherwise
+    # sees the backslashes as part of the read-group file name.
+    "align": {"r1": "C:/data/r1.fq", "ref": r"C:\data\ref.fa"},
+    "realign": {"input": "C:/data/a.bam", "ref": r"C:\data\ref.fa"},
 }
 
 

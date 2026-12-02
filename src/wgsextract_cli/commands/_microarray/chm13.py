@@ -66,7 +66,12 @@ from wgsextract_cli.core.ref_library.assets import input_stem, resolve_reference
 from wgsextract_cli.core.reference_resolver import ReferenceLibrary
 from wgsextract_cli.core.results import current_result
 from wgsextract_cli.core.sample_ploidy import sex_samples_args
-from wgsextract_cli.core.utils import WGSExtractError, run_command, run_pipeline
+from wgsextract_cli.core.utils import (
+    UsageError,
+    WGSExtractError,
+    run_command,
+    run_pipeline,
+)
 from wgsextract_cli.core.variant_files import chromosome_aliases, is_vcf_path
 
 from .combined import (
@@ -84,18 +89,22 @@ if TYPE_CHECKING:
 
 
 def _regions(region: str | None) -> list[tuple[str, int, int]]:
+    from wgsextract_cli.core.region_selection import (
+        comma_region_items,
+        region_coordinates,
+    )
+
+    if region is None:
+        return []
+    items = comma_region_items(region)
+    if not items:
+        raise UsageError("--region must contain at least one interval.")
     result = []
     try:
-        for item in region.split(",") if region else []:
-            chrom, _, span = item.partition(":")
-            bounds = span.replace(",", "").split("-")
-            start = int(bounds[0]) if bounds[0] else 1
-            end = (
-                (int(bounds[-1]) if bounds[-1] else 0xFFFFFFFF)
-                if len(bounds) == 2
-                else (start if span else 0xFFFFFFFF)
-            )
-            if not 1 <= start <= end <= 0xFFFFFFFF or len(bounds) > 2:
+        for item in items:
+            chrom, start, end = region_coordinates(item)
+            end = end if end is not None else 0xFFFFFFFF
+            if not start <= end <= 0xFFFFFFFF:
                 raise ValueError("invalid interval")
             result.append((canonical_chromosome(chrom), start, end))
     except ValueError as error:
@@ -272,13 +281,13 @@ def run_chm13(
             "CHM13 uses its pinned site map and validated PAR ploidy; "
             "--ref-vcf-tab and --ploidy-file overrides are not supported."
         )
+    regions = _regions(params.region)
     library = resolve_reference_library() if settings.get("reference_library") else None
     cache_root = microarray_cache_root(library)
     catalogue = load_chm13_catalogue(
         cache_dir=cache_root / "chm13" if cache_root else None
     )
     names = validate_chm13_reference(Path(ref_fasta), catalogue)
-    regions = _regions(params.region)
     if any(chrom not in names for chrom, _start, _end in regions):
         raise WGSExtractError("CHM13 region names an unsupported chromosome.")
     is_vcf = is_vcf_path(params.input)

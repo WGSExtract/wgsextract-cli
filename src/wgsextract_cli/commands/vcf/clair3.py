@@ -44,7 +44,11 @@ from wgsextract_cli.core.output_checks import warn_if_no_variants
 from wgsextract_cli.core.parabricks import gpu_memory, verify_gpu_docker
 from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.ref_library.assets import read_fai_lengths
-from wgsextract_cli.core.region_selection import Intervals, selected_intervals
+from wgsextract_cli.core.region_selection import (
+    Intervals,
+    selected_intervals,
+    write_bed_intervals,
+)
 from wgsextract_cli.core.resource_estimates import (
     CLAIR3_GVCF_TIME_FACTOR,
     CLAIR3_MEMORY,
@@ -68,7 +72,6 @@ from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
 from wgsextract_cli.core.vcf_output import publish_called_vcf
 
 from .basic import CallerSetup, plain_reference, record_variants, setup_caller
-from .callers import write_region_bed
 from .clair3_models import (
     MODEL_FILES as MODEL_FILES,
 )
@@ -394,14 +397,17 @@ def called_bases(reads: str, ref: str, intervals: Intervals | None) -> int:
     return sum(n for contig, n in lengths.items() if contig in _MAJOR_CONTIGS)
 
 
-def mean_depth(reads: str, ref: str, region: str | None) -> float | None:
+def mean_depth(reads: str, ref: str, intervals: Intervals | None) -> float | None:
     """The reads' sampled mean depth: over ``region`` (its shallowest
     chromosome group, such as a man's chrX), else over the bases they cover,
     autosomes first. None when it can't be sampled."""
     try:
-        if region:
+        if intervals is not None:
             found = covered_depths(
-                reads, region_targets(region), region=region, ref=ref
+                reads,
+                region_targets(None, intervals=intervals),
+                selection=intervals,
+                ref=ref,
             )
             if depth := min((d for d in found.values() if d > 0), default=0.0):
                 return depth
@@ -472,7 +478,6 @@ def temp_space(
     reads: str,
     ref: str,
     intervals: Intervals | None,
-    region: str | None,
     gpu: bool,
     gvcf: bool = False,
 ) -> TempSpace | None:
@@ -483,7 +488,9 @@ def temp_space(
     except (OSError, ValueError) as e:
         logging.warning(f"Clair3's temporary space wasn't estimated: {e}")
         return None
-    return TempSpace(bases, mean_depth(reads, ref, region) if gpu else None, gpu, gvcf)
+    return TempSpace(
+        bases, mean_depth(reads, ref, intervals) if gpu else None, gpu, gvcf
+    )
 
 
 def run_clair3(params: VcfClair3Params) -> None:
@@ -582,15 +589,15 @@ def _run_clair3(
         if region:
             lengths = read_fai_lengths(use_ref)
             bed = str(Path(work, "regions.bed"))
-            write_region_bed(region, lengths, bed)
             try:
                 intervals = selected_intervals(region, lengths, commas=True)
+                write_bed_intervals(Path(bed), intervals)
             except (ValueError, OSError) as error:
                 raise WGSExtractError(
                     f"Invalid Clair3 region selection: {region}: {error}"
                 ) from error
         space = temp_space(
-            input_file, use_ref, intervals, region, gpu is not None, gvcf is not None
+            input_file, use_ref, intervals, gpu is not None, gvcf is not None
         )
         stage = needs_cram30_staging(
             gpu.version if gpu else mps.upstream_version if mps else clair3_version()

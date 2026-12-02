@@ -40,10 +40,10 @@ from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.execution_context import context_thread
 from wgsextract_cli.core.file_lock import exclusive_lock
 from wgsextract_cli.core.paths import expand_path
+from wgsextract_cli.core.pipeline_status import wait_for_pipeline
 from wgsextract_cli.core.process_registry import (
     managed_process,
     proc_registry,
-    wait_for_pipeline,
     wait_for_process,
 )
 from wgsextract_cli.core.results import current_result, fingerprint, warn
@@ -747,7 +747,7 @@ def _merge(options: argparse.Namespace) -> None:
         statuses = wait_for_pipeline(
             [merger, encoder], None, "Staged merge/encoding", fail_fast=True
         )
-        if any(code != 0 for code in statuses):
+        if any(code != 0 for code in statuses.codes):
             raise WGSExtractError("Staged merge/encoding failed")
 
 

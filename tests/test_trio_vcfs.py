@@ -215,7 +215,7 @@ def test_trio_region_limits_the_merge(tmp_path):
         mother=["100 . A . 0/0:99", "5000 . A . 0/0:99"],
         father=["100 . A . 0/0:99", "5000 . A . 0/0:99"],
     )
-    _run_trio(files, tmp_path / "out", "--region", "chr1:4000-6000")
+    _run_trio(files, tmp_path / "out", "--region", "1:5,000")
     assert _ids(tmp_path / "out" / "trio_denovo.vcf.gz") == ["right"]
 
 
@@ -760,7 +760,9 @@ def test_trio_normalizes_parent_contigs_without_proband_records(
         )
         parents.append(bgzip_index(plain, Path(str(plain) + ".gz")))
     out = tmp_path / "out"
-    _run_trio((child, *parents), out, *(["--ref", str(ref)] if gvcf else []))
+    # #1895: a bare proband contig is renamed before the gVCF merge.
+    region = ["--region", "chr1:500"] if not proband_prefix and gvcf else []
+    _run_trio((child, *parents), out, *(["--ref", str(ref)] if gvcf else []), *region)
     output = out / "trio_denovo.vcf.gz"
     assert _ids(output) == ["dn"]
     query = subprocess.run(

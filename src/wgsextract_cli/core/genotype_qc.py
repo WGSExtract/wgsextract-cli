@@ -10,7 +10,6 @@ import csv
 import gzip
 import io
 import logging
-import re
 import tempfile
 import zlib
 from collections.abc import Collection, Iterable, Mapping
@@ -26,7 +25,15 @@ from wgsextract_cli.core.config import typed_settings
 from wgsextract_cli.core.contamination import warn_if_contaminated
 from wgsextract_cli.core.microarray.templates import GenotypeTally, is_autosome
 from wgsextract_cli.core.paths import PathInput
-from wgsextract_cli.core.region_selection import Intervals
+from wgsextract_cli.core.region_selection import (
+    Intervals,
+    UnknownRegionContig,
+    comma_region_items,
+    is_bed_selection,
+    literal_region,
+    merge_intervals,
+    region_coordinates,
+)
 from wgsextract_cli.core.results import warn
 from wgsextract_cli.core.temp_directory import configured_temp_directory
 from wgsextract_cli.core.utils import WGSExtractError, run_command
@@ -79,16 +86,6 @@ def contig_target(contig: str) -> str | None:
     return {"X": CHR_X, "Y": CHR_Y, "M": MTDNA, "MT": MTDNA}.get(key)
 
 
-# Regions are separated by whitespace or a comma, but not by a thousands comma.
-_REGION_SEPARATOR = re.compile(r"\s+|,(?!\d{3}(?:[-,\s]|$))")
-
-
-def region_parts(region: str) -> list[str]:
-    """The regions of a `-r` selection: `chr20:1,500,000-1,600,000 chrX` or
-    `chr20,chrY` (contig[:start[-end]] each)."""
-    return [p for p in _REGION_SEPARATOR.split(region.strip()) if p]
-
-
 def region_targets(
     region: str | None, *, intervals: Intervals | None = None
 ) -> set[str]:
@@ -98,7 +95,16 @@ def region_targets(
         return {target for contig in intervals if (target := contig_target(contig))}
     if not region:
         return {AUTOSOMES}
-    contigs = (part.rpartition(":")[0] or part for part in region_parts(region))
+    if is_bed_selection(region):
+        return set()
+    try:
+        contigs = [
+            region_coordinates(item)[0]
+            for group in region.split()
+            for item in comma_region_items(group)
+        ]
+    except ValueError:
+        return set()
     return {target for contig in contigs if (target := contig_target(contig))}
 
 
@@ -416,27 +422,6 @@ Interval = tuple[str, int, int]  # contig, 1-based start, inclusive end
 COVERED_WINDOWS = 200
 
 
-def _region_intervals(region: str, lengths: Mapping[str, int]) -> list[Interval]:
-    """The intervals of a `-r` selection on the alignment's contigs, matching
-    chr20 to 20 and so on."""
-    from wgsextract_cli.core.variant_files import chromosome_aliases
-
-    intervals = []
-    for part in region_parts(region):
-        name, _, span = part.rpartition(":") if ":" in part else (part, "", "")
-        contig = next(
-            (a for a in (name, *chromosome_aliases(name)) if a in lengths), None
-        )
-        if contig is None:
-            continue
-        start, _, end = span.replace(",", "").replace("_", "").partition("-")
-        first = max(int(start), 1) if start.isdigit() else 1
-        last = min(int(end), lengths[contig]) if end.isdigit() else lengths[contig]
-        if first <= last:
-            intervals.append((contig, first, last))
-    return intervals
-
-
 def contigs_with_reads(alignment: str, ref: str | None) -> dict[str, int]:
     """Length of each contig the index places mapped reads on."""
     from wgsextract_cli.core.alignment.metadata import get_bam_header
@@ -508,15 +493,25 @@ def covered_depths(
     if alignment.lower().endswith(".cram") and not (ref and Path(ref).is_file()):
         return {}
     regional = bool(region) or selection is not None
+    if selection is None and region:
+        lengths = sequence_lengths(get_bam_header(alignment, ref))
+        try:
+            selection = {}
+            for item in comma_region_items(",".join(region.split())):
+                try:
+                    contig, start, end = literal_region(item, lengths)
+                except UnknownRegionContig:
+                    continue
+                selection.setdefault(contig, []).append((start, end))
+            selection = merge_intervals(selection)
+        except ValueError:
+            return {}
     if selection is not None:
         intervals = [
             (contig, start + 1, end)
             for contig, ranges in selection.items()
             for start, end in ranges
         ]
-    elif region:
-        lengths = sequence_lengths(get_bam_header(alignment, ref))
-        intervals = _region_intervals(region, lengths)
     else:
         intervals = [(c, 1, n) for c, n in contigs_with_reads(alignment, ref).items()]
     intervals = [i for i in intervals if contig_target(i[0]) in wanted]

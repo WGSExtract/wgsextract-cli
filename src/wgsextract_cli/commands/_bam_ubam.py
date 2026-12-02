@@ -12,6 +12,7 @@ from pathlib import Path
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._specs.bam import BamToUbamParams
 from wgsextract_cli.core import ultima
+from wgsextract_cli.core.alignment.read_group_values import validate_read_group_value
 from wgsextract_cli.core.alignment.samtools_commands import (
     regular_files_bytes,
     samtools_sort_resources,
@@ -110,6 +111,8 @@ def _new_read_group(params: BamToUbamParams, qname: str | None, stem: str) -> li
     unit, platform = read_group_from_name(qname) if qname else (None, None)
     platform = params.platform or platform
     sample = params.sample or stem
+    validate_read_group_value("Read group sample", sample)
+    validate_read_group_value("Read group platform unit", unit)
     fields = [f"ID:{unit or sample}", f"SM:{sample}", f"LB:{params.library}"]
     if unit:
         fields.append(f"PU:{unit}")

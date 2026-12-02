@@ -981,9 +981,9 @@ def test_analyze_batch_fixture_creates_sample_files(tmp_path):
     ("region", "expected"),
     [
         (None, [("chr1", 1, 1000), ("chrM", 1, 50)]),
-        ("1:1,0-2,000", [("chr1", 10, 1000)]),
-        ("chrM:40", [("chrM", 40, 50)]),
-        ("chrM:0-10", [("chrM", 1, 10)]),
+        ("1:10-2,000", [("chr1", 10, 1000)]),
+        ("chrM:40-", [("chrM", 40, 50)]),
+        ("chrM:-10", [("chrM", 1, 10)]),
         ("chrM:60-70", []),
         ("chr9", []),
     ],

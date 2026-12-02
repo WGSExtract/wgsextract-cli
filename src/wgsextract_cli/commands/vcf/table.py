@@ -321,7 +321,9 @@ def run_table(params: VcfTableParams) -> None:
             work = stack.enter_context(scratch_directory(outdir, ".wgse_table_panel_"))
             command += scope.args(work)
         elif params.region:
-            command += ["-r", params.region]
+            from wgsextract_cli.core.region_selection import bcftools_region_args
+
+            command += bcftools_region_args(params.region, vcf=input_vcf)
         errors = stack.enter_context(tempfile.TemporaryFile(dir=outdir))
         stream = VcfStream([*command, input_vcf], errors)
         stack.callback(stream.close)

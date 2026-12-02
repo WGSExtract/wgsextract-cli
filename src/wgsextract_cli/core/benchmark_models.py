@@ -326,8 +326,9 @@ def _default_heavy_region(ref_path: Path) -> str | None:
 def _chrom_only_region(region: str | None) -> str | None:
     if not region:
         return None
-    chrom, _sep, _range_part = region.partition(":")
-    return chrom or None
+    from .region_selection import region_coordinates
+
+    return region_coordinates(region)[0]
 
 
 def _contig_length(ref_path: Path, chrom: str) -> int | None:
@@ -343,13 +344,12 @@ def _contig_length(ref_path: Path, chrom: str) -> int | None:
 def _command_region(region: str | None, ref_path: Path) -> str | None:
     if not region:
         return None
-    chrom, has_range, _range_part = region.partition(":")
-    if has_range:
-        return region
-    length = _contig_length(ref_path, chrom)
-    if length is None:
-        return region
-    return f"{chrom}:1-{length}"
+    from .region_selection import format_region, region_coordinates
+
+    chrom, start, end = region_coordinates(region)
+    if end is None:
+        end = _contig_length(ref_path, chrom)
+    return format_region(chrom, start, end, brace_contigs=True)
 
 
 def _command_label(command_args: list[str]) -> str | None:

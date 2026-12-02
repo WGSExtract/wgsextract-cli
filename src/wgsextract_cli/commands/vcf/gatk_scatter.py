@@ -14,6 +14,7 @@ from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
 from wgsextract_cli.core.paths import java_local_path
 from wgsextract_cli.core.progress import Heartbeat
 from wgsextract_cli.core.ref_library.assets import read_fai_lengths
+from wgsextract_cli.core.region_selection import selected_intervals
 from wgsextract_cli.core.resource_estimates import GATK_WORKER_BYTES
 from wgsextract_cli.core.run_log import active_run_log
 from wgsextract_cli.core.stop import completed
@@ -30,36 +31,19 @@ def scatter_intervals(
     lengths = read_fai_lengths(reference)
     if not lengths:
         raise WGSExtractError("GATK --scatter requires a reference FASTA index.")
-    requested: dict[str, list[tuple[int, int]]] = {}
-    for text in region.split(",") if region else lengths:
-        text = text.strip()
-        if not text:
-            continue
-        if text in lengths:
-            contig, start, end = text, 1, lengths[text]
-        else:
-            contig, _, span = text.rpartition(":")
-            try:
-                first, separator, last = span.partition("-")
-                start = int(first)
-                end = int(last) if separator else start
-                if contig not in lengths or not 1 <= start <= end <= lengths[contig]:
-                    raise ValueError
-            except ValueError as exc:
-                raise WGSExtractError(f"Invalid GATK scatter region: {text!r}") from exc
-        requested.setdefault(contig, []).append((start, end))
-    intervals: list[Interval] = []
-    for contig in lengths:
-        for start, end in sorted(requested.get(contig, [])):
-            if (
-                intervals
-                and intervals[-1][0] == contig
-                and start <= intervals[-1][2] + 1
-            ):
-                old_contig, old_start, old_end = intervals[-1]
-                intervals[-1] = old_contig, old_start, max(old_end, end)
-            else:
-                intervals.append((contig, start, end))
+    try:
+        requested = (
+            selected_intervals(region, lengths, commas=True, files=False)
+            if region
+            else {chrom: [(0, length)] for chrom, length in lengths.items()}
+        )
+    except ValueError as exc:
+        raise WGSExtractError(f"Invalid GATK scatter region: {exc}") from exc
+    intervals: list[Interval] = [
+        (contig, start + 1, end)
+        for contig in lengths
+        for start, end in requested.get(contig, ())
+    ]
     try:
         memory_workers = max(1, available_memory() // GATK_WORKER_BYTES)
     except (OSError, ValueError):

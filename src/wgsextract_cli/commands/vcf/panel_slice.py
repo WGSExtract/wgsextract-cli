@@ -22,9 +22,8 @@ from wgsextract_cli.core.ref_library.resolver import header_contig_lengths
 from wgsextract_cli.core.region_selection import (
     Intervals,
     bed_intervals,
-    literal_region,
     merge_ranges,
-    region_items,
+    selected_intervals,
 )
 from wgsextract_cli.core.results import current_result, warn
 from wgsextract_cli.core.utils import UsageError, run_command
@@ -198,21 +197,10 @@ def _bed_rows(path: Path) -> tuple[list[tuple[str, int, int]], str]:
 
 
 def _region_ranges(region: str, lengths: dict[str, int]) -> Intervals:
-    ranges: Intervals = {}
-    # Only literals are allowed here. File reads use the typed --bed field.
-    for item in region_items(region, commas=True, files=False):
-        contig = item if item in lengths else item.rsplit(":", 1)[0]
-        named = contig if contig in lengths else match_chromosome_name(contig, lengths)
-        if named is None:
-            raise UsageError(f"--region {item}: unknown VCF contig {contig}.")
-        try:
-            _, start, end = literal_region(named + item[len(contig) :], lengths)
-        except ValueError as exc:
-            raise UsageError(f"--region: {exc}") from exc
-        ranges.setdefault(named, []).append((start, end))
-    if not ranges:
-        raise UsageError("--region must name at least one interval.")
-    return {chrom: merge_ranges(spans) for chrom, spans in ranges.items()}
+    try:
+        return selected_intervals(region, lengths, commas=True, files=False)
+    except ValueError as exc:
+        raise UsageError(f"--region: {exc}") from exc
 
 
 def _intersect(panel_ranges: Intervals, bounds: Intervals) -> Intervals:

@@ -23,9 +23,9 @@ from wgsextract_cli.core.alignment.coverage_sampling import (
 )
 from wgsextract_cli.core.command_messages.info import LOG_MESSAGES
 from wgsextract_cli.core.paths import absolute_path
+from wgsextract_cli.core.region_selection import literal_region, normalized_region
 from wgsextract_cli.core.results import current_result
 from wgsextract_cli.core.utils import WGSExtractError, run_command, run_pipeline
-from wgsextract_cli.core.variant_files import chromosome_aliases
 
 from .breadth import (
     breadth_map,
@@ -310,7 +310,13 @@ def run_full_coverage(
     tmp_p = out_p + ".tmp"
     cmd = ["samtools", "coverage", *cram_reference_opts(input_p, ref_p)]
     if region:
-        cmd += ["-r", region]
+        try:
+            cmd += [
+                "-r",
+                normalized_region(region, contig_lengths or None, brace_contigs=True),
+            ]
+        except ValueError as exc:
+            raise WGSExtractError(f"Invalid region: {exc}") from exc
     try:
         run_command(cmd + ["-o", tmp_p, input_p])
         Path(tmp_p).replace(out_p)
@@ -335,26 +341,11 @@ def _resolve_sample_targets(
             if length > 100_000 and is_primary_contig(name)
         ]
 
-    contig, start, end = region, 1, None
-    if region not in lengths and ":" in region:
-        contig, _sep, span = region.rpartition(":")
-        raw_start, _dash, raw_end = span.replace(",", "").partition("-")
-        try:
-            start = int(raw_start)
-            end = int(raw_end) if raw_end else None
-        except ValueError as exc:
-            raise WGSExtractError(f"Invalid region: {region}") from exc
-    name = (
-        contig
-        if contig in lengths
-        else next((a for a in chromosome_aliases(contig) if a in lengths), None)
-    )
-    if name is None:
-        raise WGSExtractError(f"Region contig {contig!r} is not in the input header.")
-    end = min(end or lengths[name], lengths[name])
-    if start < 1 or start > end:
-        raise WGSExtractError(f"Invalid region: {region}")
-    return [(name, start, end)]
+    try:
+        name, start, end = literal_region(region, lengths, clip=True)
+    except ValueError as exc:
+        raise WGSExtractError(f"Invalid region: {exc}") from exc
+    return [(name, start + 1, end)]
 
 
 # A CRAM need only decode FLAG, RNAME, POS and CIGAR to count records: 4x

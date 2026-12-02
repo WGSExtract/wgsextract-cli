@@ -472,6 +472,22 @@ def test_1442_small_cells_are_flagged_locally_and_omitted_from_exports(
     }
 
 
+@pytest.mark.parametrize("region", ["1:10", "chr1:-10"])
+def test_1895_cohort_scope_uses_common_region_coordinates(cohort, tmp_path, region):
+    manifest, _ = cohort
+    dest = tmp_path / "scoped"
+    summarize(
+        CohortSummarizeParams(cohort_manifest=manifest, outdir=dest, region=region)
+    )
+    with (dest / "cohort.variants.tsv").open(encoding="utf-8", newline="") as stream:
+        rows = list(csv.DictReader(stream, delimiter="\t"))
+    assert {(row["pos"], row["alt"]) for row in rows} == {
+        ("10", "C"),
+        ("10", "G"),
+        ("10", "T"),
+    }
+
+
 def test_1288_cohort_api_bed_parquet_and_opt_in(cohort, tmp_path):
     parquet = pytest.importorskip("pyarrow.parquet")
     manifest, document = cohort

@@ -36,8 +36,9 @@ from wgsextract_cli.core.messages import LOG_MESSAGES as SHARED_LOG_MESSAGES
 from wgsextract_cli.core.mimalloc import bcftools_environment
 from wgsextract_cli.core.output_checks import vcf_record_count, warn_if_no_variants
 from wgsextract_cli.core.paths import absolute_path
+from wgsextract_cli.core.ref_library.assets import read_fai_lengths
 from wgsextract_cli.core.reference_resolver import ReferenceLibrary
-from wgsextract_cli.core.region_selection import Intervals
+from wgsextract_cli.core.region_selection import Intervals, normalized_regions
 from wgsextract_cli.core.resource_estimates import (
     estimate_resources,
     preflight_resources,
@@ -318,8 +319,20 @@ def run_small_variants(
         )
     setup = setup_caller(params)
     threads, outdir, ref = setup.threads, setup.outdir, setup.ref
+    try:
+        region = (
+            ",".join(
+                normalized_regions(
+                    params.region, read_fai_lengths(ref) or None, brace_contigs=True
+                )
+            )
+            if params.region
+            else None
+        )
+    except ValueError as exc:
+        raise UsageError(f"--region: {exc}") from exc
     parallel = int(threads) > 1 if params.parallel is None else params.parallel
-    contigs = calling_contigs(input_file, ref, threads, params.region, parallel)
+    contigs = calling_contigs(input_file, ref, threads, region, parallel)
     preflight_resources(
         lambda: estimate_resources(
             task,
@@ -333,7 +346,7 @@ def run_small_variants(
                 if Path(input_file).suffix.lower() == ".bam"
                 else None
             ),
-            region=params.region,
+            region=region,
             parallel=parallel,
             bcftools_contigs=contigs,
             alignment_header=get_bam_header(input_file),
@@ -365,7 +378,7 @@ def run_small_variants(
     from wgsextract_cli.core.atomic_output import safe_output
 
     with sex_samples_args(
-        input_file, outdir, ploidy, region=params.region, reference=ref
+        input_file, outdir, ploidy, region=region, reference=ref
     ) as sex_args:
         if variants:
             with safe_output(out_vcf) as staged:
@@ -374,7 +387,7 @@ def run_small_variants(
                     ref,
                     staged,
                     threads=threads,
-                    region=params.region,
+                    region=region,
                     profile=profile,
                     call_args=[*ploidy, *sex_args, *prior],
                     indels=indels,
@@ -386,7 +399,7 @@ def run_small_variants(
             record_variants(
                 out_vcf,
                 "indels" if indels else "snps",
-                warn_if_no_variants(out_vcf, ref, params.region),
+                warn_if_no_variants(out_vcf, ref, region),
             )
         if params.reference_evidence == "gvcf":
             from .reference_evidence import write_gvcf
@@ -396,7 +409,7 @@ def run_small_variants(
                 ref,
                 outdir,
                 threads=threads,
-                region=params.region,
+                region=region,
                 profile=profile,
                 ploidy_args=ploidy,
                 sex_args=sex_args,
