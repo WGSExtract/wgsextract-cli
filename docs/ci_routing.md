@@ -551,6 +551,9 @@ integrations, in addition to the normal platform inputs. The fresh Windows
 imputation install stays hosted when affected, even with a passing certificate;
 certification validates tests against the environment already on its host.
 Pure moves still run hosted merged-tree import and collection guards.
+Changes to CLI package Python sources also run the compact help budget test on
+the merged tree. Separate ready PRs can each pass the budget but exceed it
+together; the queue runs just that test, not the full help suite.
 Sparse selected PRs save less.
 
 ### Decisive test selection rollout

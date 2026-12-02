@@ -72,15 +72,13 @@ def register(
         (
             "merge",
             FastqMergeParams,
-            "Merge a sample's per-lane or per-run FASTQs, found from any one of them, "
-            "into one file per mate, or one interleaved file.",
+            "Merge FASTQs across lanes or runs.",
             command_handler("wgsextract_cli.commands.fastq_sets", "cmd_merge"),
         ),
         (
             "split",
             FastqSplitParams,
-            "Split a FASTQ by each read's name: interleaved pairs into R1 and R2, "
-            "or reads by lane or sequencing run.",
+            "Split a FASTQ by mate, lane or run.",
             command_handler("wgsextract_cli.commands.fastq_sets", "cmd_split"),
         ),
     ):

@@ -662,15 +662,13 @@ def register(
         ),
         (
             "bgzf",
-            "Recompress a gzip or uncompressed VCF as BGZF, which most tools need, "
-            "and index it.",
+            "Recompress a VCF as BGZF and index it.",
             VcfBgzfParams,
             cmd_bgzf,
         ),
         (
             "gvcf-to-vcf",
-            "Write a gVCF's variant calls as a regular VCF: reference blocks and "
-            "no-calls dropped, <NON_REF>/<*> alleles trimmed.",
+            "Convert gVCF variant calls to VCF.",
             VcfGvcfToVcfParams,
             cmd_gvcf_to_vcf,
         ),
