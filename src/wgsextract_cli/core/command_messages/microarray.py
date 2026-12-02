@@ -2,9 +2,9 @@
 
 CLI_HELP = {
     "cmd_microarray": "Simulate a consumer microarray (like 23andMe or AncestryDNA) from your WGS data.",
-    "cmd_microarray-compare": "Compare two consumer microarray RAW files, reconciling XY PAR (diploid) vs non-PAR X.",
-    "cmd_microarray-liftover": "Lift one consumer microarray RAW file to another reference build (36, 37, 38 or T2T).",
-    "cmd_microarray-merge": "Merge 2 to 10 consumer microarray RAW files into a combined superkit (and optional vendor formats).",
+    "cmd_microarray-compare": "Compare two microarray RAW files.",
+    "cmd_microarray-liftover": "Change a microarray RAW file's reference build.",
+    "cmd_microarray-merge": "Merge 2 to 10 microarray RAW files into a superkit.",
     "micro_formats_help": """Comma-separated list of formats to generate (default: all).
 Variants are named by letter (h600.org's Microarray File Formats); similar
 minor variants are merged into one file, e.g. ancestry_v2ab.

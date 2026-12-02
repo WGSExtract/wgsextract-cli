@@ -28,6 +28,7 @@ from wgsextract_cli.core.table_writer import FORMATS as FORMATS
 from wgsextract_cli.core.table_writer import table_format_type as table_format_type
 from wgsextract_cli.core.utils import UsageError as UsageError
 
+from ._clair3_onnx import VcfClair3OnnxParams as VcfClair3OnnxParams
 from ._network import DownloadParams as DownloadParams
 from ._params import Params as Params
 from ._params import param as param
@@ -110,6 +111,7 @@ from .vcf_specs.files import VcfGraniteQcParams as VcfGraniteQcParams
 from .vcf_specs.files import VcfGvcfToVcfParams as VcfGvcfToVcfParams
 from .vcf_specs.files import VcfIndexParams as VcfIndexParams
 from .vcf_specs.files import VcfInfoParams as VcfInfoParams
+from .vcf_specs.files import VcfMergeParams as VcfMergeParams
 from .vcf_specs.files import VcfPrepareParams as VcfPrepareParams
 from .vcf_specs.files import VcfTableParams as VcfTableParams
 from .vcf_specs.files import VcfToFastaParams as VcfToFastaParams
@@ -483,6 +485,7 @@ __all__ = [
     "VcfUnindexParams",
     "VcfBgzfParams",
     "VcfGvcfToVcfParams",
+    "VcfMergeParams",
     "VcfTableParams",
     "VcfCompareParams",
     "VcfToFastaParams",
@@ -505,6 +508,7 @@ __all__ = [
     "unindex",
     "bgzf",
     "gvcf_to_vcf",
+    "merge",
     "pharmcat",
     "pharmgkb",
     "phylop",
@@ -636,6 +640,19 @@ def clair3(
     return execute(params, run_clair3, progress=progress, cancel=cancel, check=check)
 
 
+def clair3_onnx(
+    params: VcfClair3OnnxParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Score prepared tensors; output role ``clair3_probabilities``."""
+    from wgsextract_cli.commands.clair3_onnx import run_inference
+
+    return execute(params, run_inference, progress=progress, cancel=cancel, check=check)
+
+
 def phase(
     params: VcfPhaseParams,
     *,
@@ -732,6 +749,22 @@ def gvcf_to_vcf(
     return execute(
         params, run_gvcf_to_vcf, progress=progress, cancel=cancel, check=check
     )
+
+
+def merge(
+    params: VcfMergeParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Join one sample's VCFs into one, sorted by position (role
+    ``merged_variants``, with its ``records``), and its index
+    (``merged_variants_index``); warn ``merge_sample_renamed`` for a part whose
+    sample had another name."""
+    from wgsextract_cli.commands.vcf.merge import run_vcf_merge
+
+    return execute(params, run_vcf_merge, progress=progress, cancel=cancel, check=check)
 
 
 def variantqc(

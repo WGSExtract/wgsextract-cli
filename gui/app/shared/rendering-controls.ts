@@ -44,3 +44,18 @@ export function configValueKey(control: Pick<ControlSpec, "id"> | LooseRecord, s
 export function persistsFieldValue(kind: string): boolean {
     return ["text", "path", "dropdown", "toggle"].includes(kind);
 }
+
+/**
+ * A checkbox group's selection after its Select all ("all"), Deselect all ("none") or Recommended button: every
+ * option the mode shows, none of them, or the ones checked on first entry. Choices the mode hides are kept by "all"
+ * and "none"; Recommended restores every default.
+ */
+export function bulkSelection(control: ControlSpec, kind: string, current: Iterable<string> | undefined, mode: string): Set<string> {
+    const options = control.options ?? [];
+    if (kind === "recommended") {
+        return new Set(options.filter((option) => option.selected).map((option) => option.id));
+    }
+    const shown = new Set(options.filter((option) => mode === "advanced" || option.advancedOnly !== true).map((option) => option.id));
+    const kept = [...(current ?? [])].filter((id) => !shown.has(id));
+    return new Set(kind === "all" ? [...kept, ...shown] : kept);
+}

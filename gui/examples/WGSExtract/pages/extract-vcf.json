@@ -169,6 +169,37 @@
               ]
             ]
           }
+        },
+        {
+          "id": "vcf-merge",
+          "title": "actions.vcf.vcf-management.vcf-merge.title",
+          "tooltip": "actions.vcf.vcf-management.vcf-merge.tooltip",
+          "disabledTooltip": "actions.vcf.vcf-management.vcf-merge.oneVcfTooltip",
+          "disabledWhen": [
+            {
+              "placeholder": "vcf_path.extra",
+              "exists": false
+            }
+          ],
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "vcf",
+              "merge",
+              "--vcf-input",
+              "{{vcf_path}}"
+            ],
+            "optionalArguments": [
+              [
+                "--extra-vcf",
+                "{{vcf_path.extra}}"
+              ],
+              [
+                "--outdir",
+                "{{out_dir}}"
+              ]
+            ]
+          }
         }
       ],
       "controls": [

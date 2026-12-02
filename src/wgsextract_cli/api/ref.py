@@ -19,6 +19,7 @@ from pathlib import Path as Path
 
 from wgsextract_cli.core.results import CommandResult
 
+from ._clair3_onnx import RefClair3OnnxParams as RefClair3OnnxParams
 from ._params import Params as Params
 from ._params import param as param
 from ._params import with_config_defaults as with_config_defaults
@@ -217,6 +218,19 @@ def dense_sa(
     from wgsextract_cli.commands.ref.dense_sa import run_dense_sa
 
     return execute(params, run_dense_sa, progress=progress, cancel=cancel, check=check)
+
+
+def clair3_onnx(
+    params: RefClair3OnnxParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Export a pinned local Clair3 checkpoint; output role ``onnx_model``."""
+    from wgsextract_cli.commands.clair3_onnx import run_export
+
+    return execute(params, run_export, progress=progress, cancel=cancel, check=check)
 
 
 def count_ns(

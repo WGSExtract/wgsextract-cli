@@ -47,25 +47,40 @@ test("WGSExtract new options do not change default argv or selected formats", ()
   }
 });
 
-test("WGSExtract variant calling: type checkboxes, gVCF and Merged drive one vcf call", () => {
-  // Default: SNP and InDel checked, one file per type, and no gVCF even if config.toml asks for one.
+test("WGSExtract variant calling: each matrix row runs its own caller, with gVCF and Merged per run", () => {
+  // bcftools: SNP and InDel checked, one file per type, and no gVCF even if config.toml asks for one.
   assert.deepEqual(wgsCommand("extract", "vcf-call"), [
     "vcf", "call", "--input", "sample.bam", "--types", "indel,snp", "--reference-evidence=none",
   ]);
-  const all = wgsCommand("extract", "vcf-call", {}, {
-    vcf_call_types: ["snp", "indel", "sv", "cnv"], vcf_merge: ["--merge"], vcf_gvcf: ["--reference-evidence=gvcf"],
-  });
-  assert.deepEqual(all.slice(0, 6), ["vcf", "call", "--input", "sample.bam", "--types", "cnv,indel,snp,sv"]);
-  assert.ok(all.includes("--merge") && all.includes("--reference-evidence=gvcf"), all.join(" "));
+  const both = { vcf_merge: ["--merge"], vcf_gvcf: ["--reference-evidence=gvcf"] };
+  const bcftools = wgsCommand("extract", "vcf-call", {}, { vcf_call_types: ["snp"], ...both });
+  assert.deepEqual(bcftools.slice(4, 6), ["--types", "snp"]);
+  assert.ok(bcftools.includes("--merge") && bcftools.includes("--reference-evidence=gvcf"), bcftools.join(" "));
+  // Delly's row calls its checked types with Delly alone; Merged joins its SV and CNV VCFs.
+  // contract: --sv-caller names the row's caller, so vcf call never picks another from the reads.
+  const delly = wgsCommand("extract", "vcf-call-delly", {}, { vcf_types_delly: ["cnv"], ...both });
+  assert.deepEqual(delly.slice(4, 8), ["--types", "cnv", "--sv-caller", "delly"]);
+  assert.ok(delly.includes("--merge") && !delly.includes("--reference-evidence=gvcf"), delly.join(" "));
+  for (const caller of ["sniffles", "pbsv"]) {
+    assert.deepEqual(wgsCommand("extract", `vcf-call-${caller}`, {}, both).slice(4, 8), ["--types", "sv", "--sv-caller", caller]);
+  }
+  // The callers that find SNPs and InDels together write one VCF, so Merged has nothing to join.
+  for (const action of ["vcf-freebayes", "vcf-gatk", "vcf-deepvariant", "vcf-clair3"]) {
+    assert.ok(!wgsCommand("extract", action, {}, both).includes("--merge"), action);
+  }
   // gVCF also reaches the callers that write one; FreeBayes has none.
   const gvcf = { vcf_gvcf: ["--reference-evidence=gvcf"] };
-  for (const action of ["vcf-call", "vcf-gatk", "vcf-deepvariant"]) {
+  for (const action of ["vcf-call", "vcf-gatk", "vcf-deepvariant", "vcf-clair3"]) {
     // The checked box comes after the explicit none, so it wins.
     const argv = wgsCommand("extract", action, {}, gvcf);
     assert.ok(argv.indexOf("--reference-evidence=gvcf") > argv.indexOf("--reference-evidence=none"), action);
     assert.ok(wgsCommand("extract", action).includes("--reference-evidence=none"), action);
   }
   assert.ok(!wgsCommand("extract", "vcf-freebayes", {}, gvcf).includes("--reference-evidence=gvcf"));
+  // One "Skip the GPU memory check" box serves both GPU callers.
+  for (const action of ["vcf-gatk", "vcf-deepvariant"]) {
+    assert.ok(wgsCommand("extract", action, {}, { vcf_no_gpu_check: ["--no-gpu-memory-check"] }).includes("--no-gpu-memory-check"), action);
+  }
 });
 
 test("WGSExtract Run Yleaf sends only native y-haplogroup flags (#538)", () => {

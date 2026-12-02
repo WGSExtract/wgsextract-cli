@@ -320,6 +320,112 @@ input[type="checkbox"] {
   cursor: help;
 }
 
+/* Footnotes: a superscript number beside an option, explained in a list under its group. */
+.footnote-ref {
+  margin-inline-start: 2px;
+  color: var(--muted);
+  font-size: 0.7em;
+  cursor: help;
+}
+
+.checkbox-group .footnotes {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.checkbox-group .footnotes sup {
+  font-size: 0.75em;
+}
+
+/* Checkbox matrix: a row per tool, its button first, then a column per type. A greyed row's button says why on hover. */
+.checkbox-matrix {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.checkbox-matrix legend {
+  display: block;
+  padding: 0;
+  font-weight: 650;
+  line-height: 1.25;
+}
+
+.checkbox-matrix legend > .tooltip,
+.checkbox-matrix-table th > .tooltip {
+  margin-inline-start: 6px;
+  vertical-align: text-bottom;
+}
+
+.checkbox-matrix-table {
+  border-collapse: collapse;
+  margin-top: 8px;
+}
+
+.checkbox-matrix-table th,
+.checkbox-matrix-table td {
+  padding: 4px 12px 4px 0;
+  vertical-align: middle;
+}
+
+.checkbox-matrix-table thead th {
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.checkbox-matrix-table thead th:first-child,
+.checkbox-matrix-table tbody th {
+  text-align: start;
+}
+
+.checkbox-matrix-table tbody th {
+  font-weight: 600;
+  white-space: nowrap;
+  min-width: var(--label-column);
+}
+
+.checkbox-matrix-table tbody td {
+  text-align: center;
+  min-width: 4.5rem;
+}
+
+.checkbox-matrix-table label {
+  display: inline-flex;
+  padding: 4px;
+}
+
+/* A row's button, certification badge and time estimate on one line, so every row keeps the same height. */
+.checkbox-matrix-table .action-stack {
+  grid-auto-flow: column;
+  grid-template-columns: 9rem;
+  justify-content: start;
+  align-items: center;
+  gap: 8px;
+}
+
+.checkbox-matrix-table .action-stack > .action-button {
+  width: 100%;
+}
+
+.checkbox-matrix-table tr.disabled td {
+  color: var(--muted);
+  opacity: 0.5;
+}
+
+.checkbox-matrix-table label.fixed {
+  cursor: help;
+}
+
 .option-grid label > span {
   display: inline-flex;
   align-items: center;
