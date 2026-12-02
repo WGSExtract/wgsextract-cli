@@ -1,5 +1,6 @@
 import { actionCertification } from "../../../../shared/command-certification.js";
 import type { ActionSpec, StringMap } from "../../../../shared/types.js";
+import type { UIMode } from "../../../../shared/ui-mode.js";
 import { escapeAttribute, escapeHTML } from "../dom.js";
 
 const color = { Certified: "success", Validated: "primary", Tested: "", Experimental: "warning" };
@@ -17,9 +18,9 @@ export function evidenceButtonAttributes(path: string, focusKey: string) {
     return `type="button" data-certification-command="${escapeAttribute(path)}" data-certification-focus="${escapeAttribute(focusKey)}"`;
 }
 
-export function renderCertificationBadge(action: ActionSpec, focusKey: string, strings: StringMap = {}) {
+export function renderCertificationBadge(action: ActionSpec, focusKey: string, mode: UIMode, strings: StringMap = {}) {
     const details = certificationDetails(action, strings);
-    if (!details) return undefined;
+    if (!details || (mode === "basic" && details.level !== "Experimental")) return undefined;
     const { path, level, label, tooltip, name } = details;
     return {
         description: [label, tooltip].filter(Boolean).join(" — "),

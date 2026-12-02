@@ -514,6 +514,7 @@ test("#1791: an icon-only action exposes its localized title without adding visi
       {
         id: "delete",
         title: 'Supprimer "ce fichier"',
+        role: "primary",
         iconOnly: true,
         textIcon: "X",
         command: {

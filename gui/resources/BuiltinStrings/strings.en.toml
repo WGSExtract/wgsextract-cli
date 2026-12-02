@@ -1,3 +1,4 @@
+"app.action.estimate.labelFormat" = "Estimated time: about %{duration}"
 "app.action.missingInputs.format" = "Missing: %{inputs}"
 "app.action.precheck.diskSpace.infoFormat" = "Estimated %{required} GB needed at %{path} (%{available} GB free)."
 "app.action.precheck.diskSpace.infoTitle" = "Disk space estimate"

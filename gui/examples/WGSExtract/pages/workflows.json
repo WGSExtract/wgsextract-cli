@@ -151,6 +151,7 @@
       "actions": [
         {
           "id": "analyze-comprehensive",
+          "role": "primary",
           "resultCard": true,
           "title": "actions.cli.analyze-comprehensive.title",
           "tooltip": "actions.cli.analyze-comprehensive.tooltip",
@@ -235,6 +236,7 @@
       "actions": [
         {
           "id": "analyze-batch-gen",
+          "role": "primary",
           "primaryInput": "batch_directory",
           "title": "actions.cli.analyze-batch-gen.title",
           "tooltip": "actions.cli.analyze-batch-gen.tooltip",
@@ -313,6 +315,7 @@
       "actions": [
         {
           "id": "report",
+          "role": "primary",
           "openOutput": ["report_html"],
           "title": "actions.cli.report.title",
           "tooltip": "actions.cli.report.tooltip",
@@ -423,6 +426,7 @@
       "actions": [
         {
           "id": "sample-show",
+          "role": "primary",
           "title": "actions.cli.sample-show.title",
           "tooltip": "actions.cli.sample-show.tooltip",
           "advancedOnly": true,
@@ -570,6 +574,7 @@
       "actions": [
         {
           "id": "sign-create",
+          "role": "primary",
           "title": "actions.cli.sign-create.title",
           "tooltip": "actions.cli.sign-create.tooltip",
           "advancedOnly": true,
@@ -722,6 +727,7 @@
       "actions": [
         {
           "id": "panel-bed",
+          "role": "primary",
           "title": "actions.cli.panel-bed.title",
           "tooltip": "actions.cli.panel-bed.tooltip",
           "advancedOnly": true,

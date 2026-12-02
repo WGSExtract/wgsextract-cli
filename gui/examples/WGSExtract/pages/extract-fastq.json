@@ -127,6 +127,7 @@
       "actions": [
         {
           "id": "fastq-merge",
+          "role": "primary",
           "title": "actions.fastq.fastq-management.fastq-merge.title",
           "tooltip": "actions.fastq.fastq-management.fastq-merge.tooltip",
           "command": {
@@ -416,6 +417,7 @@
       "actions": [
         {
           "id": "align",
+          "role": "primary",
           "title": "actions.fastq.fastq-inputs.align.title",
           "tooltip": "actions.fastq.fastq-inputs.align.tooltip",
           "estimatedDurationMinutes": 540,
@@ -556,6 +558,7 @@
       "actions": [
         {
           "id": "fastq-to-ubam",
+          "role": "primary",
           "title": "actions.cli.fastq-to-ubam.title",
           "tooltip": "actions.cli.fastq-to-ubam.tooltip",
           "advancedOnly": true,
@@ -651,6 +654,7 @@
       "actions": [
         {
           "id": "pet-align",
+          "role": "primary",
           "title": "actions.pet-analysis.pet-inputs.pet-align.title",
           "tooltip": "actions.pet-analysis.pet-inputs.pet-align.tooltip",
           "command": {
@@ -762,6 +766,7 @@
       "actions": [
         {
           "id": "basecall",
+          "role": "primary",
           "title": "actions.cli.basecall.title",
           "tooltip": "actions.cli.basecall.tooltip",
           "advancedOnly": true,

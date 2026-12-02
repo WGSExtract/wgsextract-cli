@@ -59,6 +59,7 @@
       "actions": [
         {
           "id": "fastq-info",
+          "role": "primary",
           "resultCard": true,
           "title": "actions.fastq.fastq-inputs.fastq-info.title",
           "tooltip": "actions.fastq.fastq-inputs.fastq-info.tooltip",
@@ -161,6 +162,7 @@
       "actions": [
         {
           "id": "multiqc",
+          "role": "primary",
           "openOutput": ["multiqc_report"],
           "title": "actions.fastq.post-v063.multiqc.title",
           "tooltip": "actions.fastq.post-v063.multiqc.tooltip",
