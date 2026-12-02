@@ -168,15 +168,16 @@ const browserTestOptions = { timeout: 120_000 };
 
 test("#1972 screen-reader names, disclosure keys, sidebar contrast and action tab order", browserTestOptions, async (t) => {
     const title = "Extract & Transform";
-    const fixture = await browserFixture(t, { extraPages: [
+    const opened = [];
+    const fixture = await browserFixture(t, { openBrowser: async (url) => { opened.push(url.hash); }, extraPages: [
         { id: "fastq", title, sidebarGroup: "FASTQ", summary: "FASTQ tools.", sections: [{ id: "summary" }] },
         { id: "bam", title, sidebarGroup: "BAM / CRAM", summary: "BAM tools.", sections: [{
-            id: "formats", title: "Microarray formats", controls: [{
+            id: "formats", title: "Microarray formats", controls: [{ id: "fixture_input", label: "Input file", kind: "text" }, {
                 id: "formats", kind: "checkboxGroup", label: "Formats", layout: "rows",
                 options: [{ id: "ancestry", group: "AncestryDNA", title: "v1" }, { id: "myheritage", group: "MyHeritage", title: "v1" }],
             }], actions: [
                 { id: "generate", title: "Generate", command: { executable: "run-wgsextract.sh", arguments: ["align"] } },
-                { id: "missing", title: "Missing input", viewerInput: "fixture_input" },
+                { id: "missing", title: "Missing input", command: { executable: "run-wgsextract.sh", arguments: ["bam", "sort", "{{fixture_input}}"] } },
                 { id: "check", title: "Check formats", command: { executable: "run-wgsextract.sh", arguments: ["microarray", "compare"] } },
             ],
         }, { id: "refinements", title: "Refinements", subsection: true }] },
@@ -210,14 +211,36 @@ test("#1972 screen-reader names, disclosure keys, sidebar contrast and action ta
     const check = page.getByRole("button", { name: "Check formats", exact: true });
     const missing = page.getByRole("button", { name: "Missing input", exact: true });
     const description = (button) => button.evaluate(element =>
-        document.getElementById(element.getAttribute("aria-describedby"))?.textContent);
-    assert.match(await description(generate), /Validated/i);
+        element.getAttribute("aria-describedby")?.split(" ").map(id => document.getElementById(id)?.textContent).join(" "));
+    assert.match(await description(generate), /Validated.*real data/i);
     assert.equal(await missing.isDisabled(), true);
-    assert.match(await description(missing), /fixture_input/);
-    await page.getByText(/fixture_input/).waitFor();
+    assert.match(await description(missing), /Input file/);
+    await page.getByText(/Missing: Input file/).waitFor();
     await generate.focus();
     await page.keyboard.press("Tab");
     await check.and(page.locator(":focus")).waitFor();
+    await page.keyboard.press("Tab");
+    const evidence = page.getByRole("button", { name: "Command certification evidence", exact: true });
+    await evidence.and(page.locator(":focus")).waitFor();
+    await page.keyboard.press("Enter");
+    const directory = page.getByRole("region", { name: "Command certification evidence", exact: true });
+    const firstEvidence = directory.getByRole("button", { name: "Generate: Validated" });
+    await firstEvidence.waitFor();
+    await page.keyboard.press("Tab");
+    await firstEvidence.and(page.locator(":focus")).waitFor();
+    await page.keyboard.press("Tab");
+    const disabledActionEvidence = directory.getByRole("button", { name: "Missing input: Tested" });
+    await disabledActionEvidence.and(page.locator(":focus")).waitFor();
+    await page.evaluate(() => { delete window.__TAURI__; });
+    const openEvidence = page.waitForResponse(response => response.url().endsWith("/api/certification/open") && response.ok());
+    await page.keyboard.press("Enter");
+    await openEvidence;
+    assert.deepEqual(opened, ["#command-bam-sort"]);
+    await saveNetworkSettings({ mode: "off" });
+    const blockedEvidence = page.waitForResponse(response => response.url().endsWith("/api/certification/open") && response.status() === 403);
+    await page.keyboard.press("Enter");
+    await blockedEvidence;
+    assert.deepEqual(opened, ["#command-bam-sort"]);
 
     const ratios = await page.evaluate(() => {
         const context = document.createElement("canvas").getContext("2d", { willReadFrequently: true });

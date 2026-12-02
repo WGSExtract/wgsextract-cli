@@ -7,6 +7,7 @@ import { commandContext, renderIconTitle, renderInlineError, renderLoadingBox } 
 import { ensureDataSource } from "../operations.js";
 import { state } from "../state.js";
 import { renderActionRows } from "./actions.js";
+import { renderCertificationDirectory } from "./certification-directory.js";
 import { matrixClaims } from "./checkbox-matrix.js";
 import { renderControls } from "./controls.js";
 import { renderDisclosureHeader } from "./section-header.js";
@@ -14,6 +15,10 @@ import { renderSetupStatusSection, renderStandardOptionsAccessory } from "./sett
 import { renderSettingFolderMoveDialog, renderWorkspaceLocationRows } from "./workspace-location.js";
 
 export function renderPage(page: BundlePage, invocations: ActionInvocations = new Map()) {
+    const sections = renderSections(page, invocations);
+    const certification = state.manifest?.id === "wgs-extract"
+        ? renderCertificationDirectory(page.id, [...invocations.values()].filter(({ reference }) => reference.pageID === page.id).map(({ action }) => action))
+        : "";
     return `
     <article>
       <header class="page-header">
@@ -22,8 +27,9 @@ export function renderPage(page: BundlePage, invocations: ActionInvocations = ne
       </header>
       ${page.id === "settings" ? `${renderSetupStatusSection()}${renderStandardOptionsAccessory()}` : ""}
       <div class="sections">
-        ${renderSections(page, invocations)}
+        ${sections}
       </div>
+      ${certification}
       ${renderSettingFolderMoveDialog()}
     </article>
   `;

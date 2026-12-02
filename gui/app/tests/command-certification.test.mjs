@@ -36,8 +36,8 @@ for (const mode of ["basic", "advanced"]) {
                     assert.ok(description,`${page.id}/${section.id}/${action.id} has no CLI certification`);
                     const { path, level } = description;
                     assert.ok(certificationStrings[`${level}.tooltip`], `No help text for ${level}`);
-                    assert.ok(badge?.html.includes(`certification.html#command-${path.replaceAll(" ", "-")}"`));
-                    assert.ok(badge.html.includes(`>${certificationStrings[`${level}.label`]}</a>`));
+                    assert.ok(badge?.html.includes(`data-certification-command="${path}"`));
+                    assert.ok(badge.html.includes(`>${certificationStrings[`${level}.label`]}</button>`));
                     checked++;
                 }
             }
