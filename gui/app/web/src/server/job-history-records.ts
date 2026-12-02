@@ -9,7 +9,7 @@ function normalizeJob(value: unknown): JobSummary[] {
     if (!isRecord(value)) return [];
     const { id, title, primaryFile, kind, startedAt, finishedAt, warningCount, resultDocumentPath } = value;
     if (typeof id !== "string" || typeof title !== "string" ||
-        (kind !== "success" && kind !== "warning" && kind !== "error" && kind !== "unknown") ||
+        (kind !== "success" && kind !== "warning" && kind !== "error" && kind !== "unknown" && kind !== "cancelled") ||
         !isTimestamp(startedAt) || !isTimestamp(finishedAt) ||
         typeof warningCount !== "number" || !Number.isSafeInteger(warningCount) || warningCount < 0) return [];
     const resultCard = normalizeCard(value.resultCard);

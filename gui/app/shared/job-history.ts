@@ -4,7 +4,7 @@ import { placeholdersIn } from "./rendering-placeholders.js";
 import type { ResultDocument } from "./result-document.js";
 import type { ActionSpec, BundleManifest, CommandContext } from "./types.js";
 
-export type JobOutcome = "success" | "warning" | "error" | "unknown";
+export type JobOutcome = "success" | "warning" | "error" | "unknown" | "cancelled";
 
 export interface SavedResultCard {
     path: string;

@@ -319,7 +319,7 @@ test("audit regression: cross-origin simple requests and DNS rebinding cannot ru
     { "content-type": "application/json", host: `127.0.0.1:${port}`, origin: `http://127.0.0.1:${port}` },
   ];
   for (const headers of attempts) {
-    for (const route of ["/api/run", "/api/run/stream", "/api/config/save", "/api/bundle/load", "/api/setup/stream"]) {
+    for (const route of ["/api/run", "/api/run/stream", "/api/run/stop", "/api/config/save", "/api/bundle/load", "/api/setup/stream"]) {
       const response = await rawRequest(port, route, { headers, body: attack });
       assert.ok([401, 403].includes(response.status), `${route} with ${JSON.stringify(headers)} returned ${response.status}`);
     }
@@ -439,6 +439,30 @@ test("POST /api/run/stream renders the referenced manifest action server-side", 
   assert.equal(events[2].result.exitCode, 0);
   assert.match(events[2].result.command, /tool HG001$/);
   assert.deepEqual(calls.runProcess.map((call) => [call.executable, call.args]), [["tool", ["HG001"]]]);
+});
+
+test("#1970: an authenticated Stop reports cancellation in the open stream and saved Jobs history", async (t) => {
+  const started = Promise.withResolvers();
+  const { baseURL, tempRoot } = await withTestServer(t, {
+    runProcess(_executable, _args, { signal }) {
+      return new Promise((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(new Error("Process cancelled.")), { once: true });
+        started.resolve();
+      });
+    },
+  });
+  const runID = "synthetic-run";
+  const response = await apiFetch(baseURL, "/api/run/stream", {
+    body: { runID, action: { pageID: "main", sectionID: "run", actionID: "run" }, context: runContext },
+  });
+  await started.promise;
+  const stop = await apiFetch(baseURL, "/api/run/stop", { body: { runID } });
+  assert.equal(stop.status, 200);
+  const events = await readNDJSON(response);
+  assert.equal(events.at(-1)?.type, "cancelled");
+  const { loadBundleState } = await import("../dist/web/src/server/bundle-state.js");
+  const { jobHistory } = await loadBundleState(tempRoot);
+  assert.deepEqual(jobHistory.map(({ title, kind }) => ({ title, kind })), [{ title: "Run", kind: "cancelled" }]);
 });
 
 test("a declared result document is read from stdout, and only its files can be opened", async (t) => {

@@ -114,6 +114,12 @@
   white-space: nowrap;
 }
 
+.job-stop-button {
+  min-height: 26px;
+  padding: 2px 8px;
+  font-size: 0.86rem;
+}
+
 .terminal-tab-close:hover,
 .terminal-tab-close:focus-visible,
 .terminal-icon-button:hover,

@@ -122,6 +122,7 @@ async function moveWorkspace() {
     const body = move.setting ? { folder: move.folder, controlID: move.setting.controlID, key: move.setting.key } : { folder: move.folder };
     const unblockSetup = blockSetupDuringContextChange();
     try {
+        // The server can reject a busy workspace without making the modal wait behind running jobs.
         await apiStream<WorkspaceMoveEvent>("/api/workspace-location/move", body, (event) => {
             if (event.type === "progress") {
                 move.percent = event.percent;
@@ -135,7 +136,7 @@ async function moveWorkspace() {
             else if (event.type === "complete" && event.remainingSource) {
                 move.remainingSource = event.remainingSource;
             }
-        }, { label: "Workspace move" });
+        }, { label: "Workspace move", useReservedConnection: true });
         // Everything the page holds (paths, settings, setup status) came from the old location.
         if (move.remainingSource) {
             move.running = false;

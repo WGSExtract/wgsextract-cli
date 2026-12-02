@@ -1,5 +1,3 @@
-import { resolveText } from "./model.js";
-import { runAction } from "./operations-actions.js";
 import { cancelPendingAlreadyRun, forceRunPendingAlreadyRun } from "./operations-already-run.js";
 import { cancelPendingPrerequisites, continuePendingPrerequisites, installPendingPrerequisites } from "./operations-prerequisites-dialog.js";
 import { bindPrerequisitesFocus } from "./prerequisites-focus.js";
@@ -8,7 +6,7 @@ import { bindSplitters } from "./splitters.js";
 import { state } from "./state.js";
 import { bindTooltipEvents } from "./tooltips.js";
 import { bindAlreadyRunFocus } from "./view/already-run.js";
-import { cancelConfirmation } from "./view/confirmation.js";
+import { cancelConfirmation, confirmPending } from "./view/confirmation.js";
 import { bindWorkspaceLocationDialog } from "./workspace-location.js";
 
 export function bindRenderedEvents(app: HTMLElement) {
@@ -19,25 +17,16 @@ export function bindRenderedEvents(app: HTMLElement) {
     app.querySelector<HTMLInputElement>("[data-confirm-input]")?.addEventListener("input", (event) => {
         const target = event.currentTarget as HTMLInputElement;
         const pending = state.pendingConfirmation;
-        if (!pending?.action.confirm) {
-            return;
-        }
-        pending.input = target.value;
-        const requiredText = resolveText(pending.action.confirm.requiredText ?? "", pending.context);
-        const button = app.querySelector<HTMLButtonElement>("[data-confirm-run]");
-        if (button) {
-            button.disabled = Boolean(requiredText && target.value !== requiredText);
-        }
-    });
-    app.querySelector("[data-confirm-run]")?.addEventListener("click", async () => {
-        const pending = state.pendingConfirmation;
         if (!pending) {
             return;
         }
-        cancelConfirmation();
-        const { confirm: _confirm, ...action } = pending.action;
-        await runAction(action, pending.context, pending.reference);
+        pending.input = target.value;
+        const button = app.querySelector<HTMLButtonElement>("[data-confirm-run]");
+        if (button) {
+            button.disabled = Boolean(pending.requiredText && target.value !== pending.requiredText);
+        }
     });
+    app.querySelector("[data-confirm-run]")?.addEventListener("click", confirmPending);
     app.querySelector("[data-already-run-cancel]")?.addEventListener("click", cancelPendingAlreadyRun);
     app.querySelector("[data-already-run-force]")?.addEventListener("click", () => void forceRunPendingAlreadyRun());
     bindAlreadyRunFocus(app, cancelPendingAlreadyRun);

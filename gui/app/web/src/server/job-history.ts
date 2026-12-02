@@ -41,7 +41,7 @@ export function newJobSummary(action: ActionSpec, context: CommandContext, manif
 }
 
 /** Returns the verified result card's job ID, if any. */
-export async function rememberJob(bundleRoot: string, job: SummaryBase, result: ActionRunResult | "error" | "unknown", manifest: BundleManifest, liveCards: LiveJobResultCards): Promise<string | undefined> {
+export async function rememberJob(bundleRoot: string, job: SummaryBase, result: ActionRunResult | "error" | "unknown" | "cancelled", manifest: BundleManifest, liveCards: LiveJobResultCards): Promise<string | undefined> {
     let historyCardID: string | undefined;
     try {
         if (typeof result === "string") {

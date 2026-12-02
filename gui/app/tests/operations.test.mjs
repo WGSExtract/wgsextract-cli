@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 globalThis.localStorage = {
@@ -726,15 +727,18 @@ test("the Jobs tab lists each run with its outcome, start time and main input fi
     streams[0].close();
     await sortRun;
 
-    runAction({ ...action, title: "Index BAM" }, context, actionReference, { prerequisitesChecked: true });
+    const indexRun = runAction({ ...action, title: "Index BAM" }, context, actionReference, { prerequisitesChecked: true });
     await waitUntil(() => requests === 2);
     closeTerminalTab(state.terminalEntries.findIndex((entry) => entry.title === "Index BAM"));
+    streams[1].write({ type: "complete", result: { exitCode: 0, command: "tool", stderr: "" } });
+    streams[1].close();
+    await indexRun;
 
     const html = renderJobsList(state.terminalEntries[0]);
     const rows = [...html.matchAll(/<tr class="jobs-row ([a-z]+)">([\s\S]*?)<\/tr>/g)];
-    assert.deepEqual(rows.map(([, kind]) => kind), ["cancelled", "error"]);
+    assert.deepEqual(rows.map(([, kind]) => kind), ["success", "error"]);
     assert.match(rows[1][2], /Sort BAM[\s\S]*Failed[\s\S]*<time datetime="[^"]+">[\s\S]*title="\/data\/genomes\/HG002\.bam">HG002\.bam</);
-    assert.match(rows[0][2], /Index BAM[\s\S]*Cancelled/);
+    assert.match(rows[0][2], /Index BAM[\s\S]*Succeeded/);
     assert.equal(state.terminalEntries.some((entry) => entry.title === "Index BAM"), false);
   } finally {
     globalThis.fetch = originalFetch;
@@ -808,22 +812,219 @@ test("review regression: the 40-tab cap drops finished tabs before a running job
   }
 });
 
-test("#1235: a truncated submission stream leaves the recovery ID in Jobs", async (t) => {
+test("#1970: closing a job log leaves the submission and its reopenable output running", async (t) => {
   resetState();
-  state.labels.terminalJobSubmissionUnknown = "The server may still be running this job.";
+  state.isTerminalVisible = true;
+  const { closeTerminalTab, openJob, renderTerminalPane } = await import("../dist/web/src/client/terminal.js");
   const stream = setupStreamResponse();
-  t.mock.method(globalThis, "fetch", async () => stream.response);
+  let signal;
+  t.mock.method(globalThis, "fetch", async (_url, init) => {
+    signal = init.signal;
+    return stream.response;
+  });
   const run = runAction({
     title: "Coverage", command: { executable: "tool" }, serverOperation: { operation: "coverage" },
   }, { fieldValues: {} }, actionReference, { prerequisitesChecked: true });
   stream.write({ type: "submission-pending", jobID: "original-job-id" });
+  await waitUntil(() => state.jobHistory[0]?.pendingJobID === "original-job-id");
+  assert.match(renderTerminalPane(), /aria-label="Close log for Coverage"/);
+
+  closeTerminalTab(1);
+
+  assert.equal(signal.aborted, false);
+  assert.equal(state.terminalEntries.length, 1);
+  assert.match(renderTerminalPane(), /data-job-open[^>]*>[\s\S]*Coverage[\s\S]*Running/);
+
+  stream.write({ type: "start", command: "coverage" });
+  stream.write({ type: "output", text: "progress after closing\n" });
+  await waitUntil(() => state.jobHistory[0]?.body.includes("progress after closing"));
+  openJob(state.jobHistory[0].id);
+  assert.match(renderTerminalPane(), /progress after closing/);
+  stream.write({ type: "complete", result: { exitCode: 0, command: "coverage" } });
   stream.close();
   await run;
-  const [job] = state.jobHistory;
-  assert.equal(job.kind, "error");
-  assert.match(job.body, /may still be running/);
-  assert.match(job.body, /original-job-id/);
+  assert.doesNotMatch(renderTerminalPane(), /data-job-stop/);
+  assert.match(renderTerminalPane(), /exit 0/);
 });
+
+for (const [scenario, outcome] of [
+  ["confirm Stop", "Cancelled"],
+  ["dismiss Stop", "Succeeded"],
+  ["finish before Stop reaches the server", "Succeeded"],
+  ["reject Stop", "Succeeded"],
+]) {
+  test(`#1970: ${scenario} leaves the job ${outcome.toLowerCase()}`, async (t) => {
+    resetState();
+    const { requestStopJob } = await import("../dist/web/src/client/job-controls.js");
+    const { cancelConfirmation, confirmPending, renderConfirmationDialog } = await import("../dist/web/src/client/view/confirmation.js");
+    const { closeTerminalTab, renderTerminalPane } = await import("../dist/web/src/client/terminal.js");
+    state.isTerminalVisible = true;
+    const stream = setupStreamResponse();
+    const complete = () => stream.write({ type: "complete", result: { exitCode: 0, command: "tool" } });
+    let signal;
+    let stopRequests = 0;
+    t.mock.method(globalThis, "fetch", async (url, init) => {
+      if (url === "/api/run/stop") {
+        stopRequests += 1;
+        if (scenario === "reject Stop") return Response.json({ error: "Stop failed" }, { status: 500 });
+        if (outcome === "Cancelled") stream.write({ type: "cancelled" });
+        else complete();
+        stream.close();
+        return Response.json({ ok: true });
+      }
+      signal = init.signal;
+      return stream.response;
+    });
+    const page = JSON.parse(await readFile(new URL("../../examples/WGSExtract/pages/reference-genomes.json", import.meta.url), "utf8"));
+    const referenceIndex = page.sections.flatMap((section) => section.controls.flatMap((control) => control.rowActions ?? []))
+      .find((action) => action.id === "ref-index");
+    const run = runAction({ ...referenceIndex, title: "Index" }, { rowValues: { ref: "/data/A&B.fa" } }, actionReference, { prerequisitesChecked: true });
+    const [job] = state.jobHistory;
+    stream.write({ type: "stop-available" });
+    await waitUntil(() => renderTerminalPane().includes("data-job-stop"));
+    closeTerminalTab(1);
+    assert.match(renderTerminalPane(), /data-job-stop[^>]*>Stop job…</);
+
+    requestStopJob(job.id);
+    assert.equal(stopRequests, 0);
+    const dialog = renderConfirmationDialog();
+    assert.match(dialog, /Index[^<]*\/data\/A&amp;B\.fa/);
+    assert.match(dialog, /data-confirm-run[^>]*>Stop job</);
+    if (scenario === "dismiss Stop") {
+      cancelConfirmation();
+      assert.equal(stopRequests, 0);
+      complete();
+      stream.close();
+    } else {
+      await confirmPending();
+      assert.equal(stopRequests, 1);
+      if (scenario === "reject Stop") {
+        assert.match(renderTerminalPane(), /jobs-status">Running</);
+        assert.match(renderTerminalPane(), /data-job-stop/);
+        complete();
+        stream.close();
+      }
+    }
+    await run;
+    assert.equal(signal.aborted, false);
+    assert.match(renderTerminalPane(), new RegExp(`jobs-status">${outcome}<`));
+  });
+}
+
+test("#1970: many running logs leave a connection for Stop, and queued jobs can be cancelled", async (t) => {
+  resetState();
+  const { requestStopJob } = await import("../dist/web/src/client/job-controls.js");
+  const { renderJobsList } = await import("../dist/web/src/client/jobs-list.js");
+  const { renderTerminalPane } = await import("../dist/web/src/client/terminal.js");
+  const { confirmPending } = await import("../dist/web/src/client/view/confirmation.js");
+  const streams = new Map();
+  const complete = (stream) => {
+    stream.write({ type: "complete", result: { exitCode: 0, command: "tool" } });
+    stream.close();
+  };
+  let draining = false;
+  let delayedReady;
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (url === "/api/network-settings") return setupNetworkSettings();
+    if (url === "/api/state/save") return Response.json({});
+    if (url === "/api/setup/stream") return new Response('{"type":"complete","result":{"status":"success","results":[]}}\n');
+    if (url === "/api/workspace-location/move") {
+      return new Response('{"type":"error","error":"Workspace busy"}\n');
+    }
+    const { runID } = JSON.parse(init.body);
+    if (url === "/api/run/stop") {
+      const { stream } = streams.get(runID);
+      stream.write({ type: "cancelled" });
+      stream.close();
+      streams.delete(runID);
+      return Response.json({ ok: true });
+    }
+    const stream = setupStreamResponse();
+    streams.set(runID, { stream, signal: init.signal });
+    if (draining) complete(stream);
+    else if (runID !== delayedReady) stream.write({ type: "stop-available" });
+    return stream.response;
+  });
+  const action = { title: "Long job", command: { executable: "tool" } };
+  const runs = Array.from({ length: 6 }, (_value, index) => runAction(
+    { ...action, title: `Long job ${index}` }, {}, actionReference, { prerequisitesChecked: true },
+  ));
+  const [first, ...others] = state.jobHistory;
+  const queued = others.at(-1);
+  const promoted = others.at(-2);
+  delayedReady = promoted.id;
+  let setup;
+  try {
+    assert.match(renderJobsList(undefined), /jobs-status">Queued</);
+    assert.ok(streams.size < runs.length, "do not fill Chromium's six HTTP/1.1 connections");
+    state.workspaceMove = { folder: "/new", running: false, percent: 0 };
+    let confirmMove;
+    bindWorkspaceLocationDialog({
+      querySelector: () => null,
+      querySelectorAll: (selector) => selector === "[data-workspace-location-confirm]"
+        ? [{ addEventListener: (_type, callback) => { confirmMove = callback; } }]
+        : [],
+    });
+    const move = confirmMove();
+    await waitUntil(() => !state.workspaceMove);
+    await move;
+    assert.match(state.terminalEntries.at(-1).body, /Workspace busy/);
+
+    state.isTerminalVisible = false;
+    state.labels.terminalRunningCountFormat = "%{title} · %{count} running";
+    const runningCount = streams.size;
+    setup = runSetup(true);
+    await waitUntil(() => state.setupRun?.status === "running");
+    assert.match(renderTerminalPane(), new RegExp(`· ${runningCount} running`));
+
+    requestStopJob(queued.id);
+    await confirmPending();
+    assert.equal(streams.has(queued.id), false);
+    requestStopJob(promoted.id);
+    complete(streams.get(first.id).stream);
+    streams.delete(first.id);
+    await waitUntil(() => streams.has(promoted.id));
+    const promotedStream = streams.get(promoted.id);
+    await confirmPending();
+    assert.equal(promotedStream.signal.aborted, false, "do not abort the stream after the job was submitted");
+    promotedStream.stream.write({ type: "stop-available" });
+    await waitUntil(() => !streams.has(promoted.id));
+    assert.match(renderJobsList(undefined), /jobs-status">Cancelled</);
+  } finally {
+    draining = true;
+    for (const { stream } of streams.values()) complete(stream);
+    await Promise.all(runs);
+    await setup;
+  }
+  assert.equal(streams.has(queued.id), false);
+  assert.match(renderJobsList(undefined), /jobs-status">Succeeded</);
+});
+
+for (const stage of ["unconfirmed submission", "truncated submission", "truncated running job", "truncated command fallback"]) {
+  test(`#1970: Jobs reports the correct outcome for a ${stage}`, async (t) => {
+    resetState();
+    const { closeTerminalTab, openJob, renderTerminalPane } = await import("../dist/web/src/client/terminal.js");
+    state.isTerminalVisible = true;
+    state.labels.terminalJobSubmissionUnknown = "The server may still be running this job.";
+    const stream = setupStreamResponse();
+    t.mock.method(globalThis, "fetch", async () => stream.response);
+    const run = runAction({
+      title: "Coverage", command: { executable: "tool" }, serverOperation: { operation: "coverage" },
+    }, { fieldValues: {} }, actionReference, { prerequisitesChecked: true });
+    closeTerminalTab(1);
+    const accepted = stage === "truncated running job";
+    const fallback = stage === "truncated command fallback";
+    if (accepted || fallback) stream.write({ type: "start", command: "coverage", ...(accepted ? { jobID: "original-job-id" } : {}) });
+    else stream.write({ type: "submission-pending", jobID: "original-job-id" });
+    if (stage === "unconfirmed submission") stream.write({ type: "status-unknown", jobID: "original-job-id" });
+    stream.close();
+    await run;
+    assert.match(renderTerminalPane(), fallback ? /jobs-status">Failed</ : /jobs-status">Status unknown</);
+    assert.doesNotMatch(renderTerminalPane(), /data-job-stop/);
+    openJob(state.jobHistory[0].id);
+    if (!fallback) assert.match(renderTerminalPane(), /may still be running[\s\S]*original-job-id/);
+  });
+}
 
 test("#1971: a completed action with structured warnings shows the count and links to the card", async (t) => {
   const { renderJobsList } = await import("../dist/web/src/client/jobs-list.js");

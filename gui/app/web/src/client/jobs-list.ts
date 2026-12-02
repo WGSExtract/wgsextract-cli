@@ -1,4 +1,5 @@
 import { escapeAttribute, escapeHTML } from "./dom.js";
+import { renderStopJob } from "./job-controls.js";
 import { formatLabel } from "./model.js";
 import { state } from "./state.js";
 import { renderTerminalTabLabel } from "./terminal-tab-label.js";
@@ -38,6 +39,7 @@ function renderJobsTable(jobs: JobRow[], caption?: string): string {
         <th scope="col">${escapeHTML(labels.jobsColumnStatusLabel ?? "Status")}</th>
         <th scope="col">${escapeHTML(labels.jobsColumnStartedLabel ?? "Started")}</th>
         <th scope="col">${escapeHTML(labels.jobsColumnFileLabel ?? "File")}</th>
+        ${caption ? "" : `<th scope="col">${escapeHTML(labels.jobsColumnActionsLabel ?? "Actions")}</th>`}
       </tr></thead>
       <tbody>${[...jobs].reverse().map(renderJobRow).join("")}</tbody>
     </table>`;
@@ -55,6 +57,7 @@ function renderJobRow(job: JobRow): string {
       <td class="jobs-status">${renderJobStatus(job)}</td>
       <td class="jobs-started">${started}</td>
       <td class="jobs-file" ${file ? `title="${escapeAttribute(file)}"` : ""}>${escapeHTML(fileName(file))}</td>
+      ${"body" in job ? `<td>${renderStopJob(job)}</td>` : ""}
     </tr>`;
 }
 
@@ -72,7 +75,7 @@ function jobStatusLabel(job: JobRow): string {
     const labels = state.labels;
     switch (job.kind) {
         case "command":
-            return labels.jobsStatusRunningLabel ?? "Running";
+            return "body" in job && job.waitingForStream ? labels.jobsStatusQueuedLabel ?? "Queued" : labels.jobsStatusRunningLabel ?? "Running";
         case "success":
             return labels.jobsStatusSucceededLabel ?? "Succeeded";
         case "warning": {
@@ -85,10 +88,10 @@ function jobStatusLabel(job: JobRow): string {
             }
             return labels.jobsStatusWarningLabel ?? "Finished with warnings";
         }
-        case "unknown":
-            return labels.jobsStatusUnknownLabel ?? "Outcome unknown";
         case "cancelled":
             return labels.jobsStatusCancelledLabel ?? "Cancelled";
+        case "unknown":
+            return labels.jobsStatusUnknownLabel ?? "Status unknown";
         default:
             return labels.jobsStatusFailedLabel ?? "Failed";
     }

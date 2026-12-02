@@ -26,23 +26,13 @@ test("#1975 Basic opens for the first job only and counts multiple running jobs 
 
   setTerminalVisible(false);
   appendTerminal("command", "Sort");
+  appendTerminal("command", "Queued job", "", "", { waitingForStream: true });
   assert.match(renderTerminalPane(), /Jobs · 2 running/);
   assert.doesNotMatch(renderTerminalPane(), /class="terminal-log"/);
   closeTerminalTab(2);
+  assert.match(renderTerminalPane(), /Jobs · 2 running/);
+  state.jobHistory.find((job) => job.title === "Sort").kind = "success";
   assert.match(renderTerminalPane(), /Jobs · 1 running/);
-});
-
-test("#1235: closing a tab with a pending submission leaves uncertainty in Jobs", () => {
-  Object.assign(state, createInitialState(), {
-    labels: { terminalJobSubmissionUnknown: "The server may still be running this job." },
-  });
-  appendTerminal("command", "Coverage", "", "", { pendingJobID: "pending-job-id" });
-  closeTerminalTab(1);
-  assert.equal(state.terminalEntries.length, 1);
-  const [job] = state.jobHistory;
-  assert.equal(job.kind, "error");
-  assert.match(job.body, /may still be running/);
-  assert.match(job.body, /pending-job-id/);
 });
 
 test("#1975 the collapsed Jobs count retains a long-running job after newer jobs fill history", () => {

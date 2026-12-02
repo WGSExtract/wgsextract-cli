@@ -3,20 +3,22 @@ import { multiPathControlsFromManifest } from "../../../../shared/rendering.js";
 import { resultDocumentSpecFor } from "../../../../shared/result-document.js";
 import { evaluatePrecheck, evaluateSetupInstallSizePrecheck, fileStateValues, runDataSource, type ActionEvent } from "../action-runner.js";
 import { actionWithForce, findExistingOutput } from "../existing-output.js";
-import { JobSubmissionUnknown, runActionPreferringServer } from "../job-server-action.js";
+import { errorMessage, HttpError } from "../errors.js";
+import { JobCancelled, JobStatusUnknown, runActionPreferringServer } from "../job-server-action.js";
 import { LiveJobResultCards, newJobSummary, readJobResultCard, rememberJob } from "../job-history.js";
 import { lastResultDocumentPaths, rememberLastResultDocument } from "../last-result-documents.js";
 import { locationKey, resolveActionReference, resolveDataSource } from "../manifest-lookup.js";
 import { streamNDJSON } from "../ndjson.js";
 import { normalizeContext } from "../paths.js";
 import { installPrerequisite, missingPrerequisites } from "../prerequisites.js";
-import { parseActionReference, parseCommandContext, parseLabels, parseManifestLocation, parsePrecheckTarget, requiredString } from "../request-bodies.js";
+import { optionalString, parseActionReference, parseCommandContext, parseLabels, parseManifestLocation, parsePrecheckTarget, requiredString } from "../request-bodies.js";
 import { readResultCard } from "../result-card.js";
 import { openResultPath, type ResultPaths } from "../result-paths.js";
 import type { PostRoutes, RequestHandlerContext } from "./context.js";
 import { jsonRoute, readBody } from "./json.js";
 
 export function actionRoutes(context: RequestHandlerContext, resultPaths: ResultPaths): PostRoutes {
+    const activeRuns = new Map<string, { stop?: () => void | Promise<void> }>();
     const liveCards = new LiveJobResultCards();
     return {
         "/api/datasource": jsonRoute(context, async (body) => {
@@ -36,32 +38,55 @@ export function actionRoutes(context: RequestHandlerContext, resultPaths: Result
             const actionContext = { ...commandContext(body, context), lastResultDocumentPaths: await lastResultDocumentPaths(bundleRoot) };
             const action = body.force === true ? await actionWithForce(resolvedAction, actionContext, bundleRoot) : resolvedAction;
             const resultSpec = resultDocumentSpecFor(manifest, action);
-            await streamNDJSON(
-                response,
-                async (emit, signal) => {
-                    const job = newJobSummary(action, actionContext, manifest);
-                    liveCards.start(bundleRoot, job.id);
-                    let completed = false;
-                    try {
-                        await runActionPreferringServer(action, actionContext, signal, bundleRoot, context.runProcess, context.jobServer, async (event: ActionEvent) => {
-                            if (event.type !== "complete") return emit(event);
-                            completed = true;
-                            const historyCardID = await rememberJob(bundleRoot, job, signal.aborted && event.result.exitCode == null ? "unknown" : event.result, manifest, liveCards);
-                            resultPaths.remember(event.result.resultDocument, bundleRoot);
-                            await rememberLastResultDocument(bundleRoot, action, event.result);
-                            return emit({ ...event, result: { ...event.result, historyCardID, lastResultDocumentPaths: await lastResultDocumentPaths(bundleRoot) } });
-                        }, resultSpec);
-                    }
-                    catch (error) {
-                        if (!completed) await rememberJob(bundleRoot, job, signal.aborted || error instanceof JobSubmissionUnknown ? "unknown" : "error", manifest, liveCards);
-                        throw error;
-                    }
-                },
-                (error, cause) => cause instanceof JobSubmissionUnknown
-                    ? { type: "submission-unknown", jobID: cause.jobID }
-                    : { type: "error", error },
-            );
+            const runID = optionalString(body, "runID");
+            if (runID && activeRuns.has(runID)) throw new HttpError(409, "Run ID is already in use.");
+            const stop = new AbortController();
+            const active: { stop?: () => void | Promise<void> } = {};
+            if (runID) activeRuns.set(runID, active);
+            try {
+                await streamNDJSON(
+                    response,
+                    async (emit, disconnect) => {
+                        const signal = AbortSignal.any([disconnect, stop.signal]);
+                        const job = newJobSummary(action, actionContext, manifest);
+                        liveCards.start(bundleRoot, job.id);
+                        let completed = false;
+                        try {
+                            await runActionPreferringServer(action, actionContext, signal, bundleRoot, context.runProcess, context.jobServer, async (event: ActionEvent) => {
+                                if (runID && event.type === "start") {
+                                    active.stop ??= () => stop.abort();
+                                    await emit(event);
+                                    return emit({ type: "stop-available" });
+                                }
+                                if (event.type !== "complete") return emit(event);
+                                completed = true;
+                                const historyCardID = await rememberJob(bundleRoot, job, signal.aborted && event.result.exitCode == null ? "unknown" : event.result, manifest, liveCards);
+                                resultPaths.remember(event.result.resultDocument, bundleRoot);
+                                await rememberLastResultDocument(bundleRoot, action, event.result);
+                                return emit({ ...event, result: { ...event.result, historyCardID, lastResultDocumentPaths: await lastResultDocumentPaths(bundleRoot) } });
+                            }, resultSpec, (stopJob) => { active.stop = stopJob; });
+                        }
+                        catch (error) {
+                            if (!completed) {
+                                const failure = actionFailureEvent(errorMessage(error), error, stop.signal.aborted);
+                                const outcome = failure.type === "cancelled" ? "cancelled"
+                                    : disconnect.aborted || failure.type === "status-unknown" ? "unknown" : "error";
+                                await rememberJob(bundleRoot, job, outcome, manifest, liveCards);
+                            }
+                            throw error;
+                        }
+                    },
+                    (error, cause) => actionFailureEvent(error, cause, stop.signal.aborted),
+                );
+            }
+            finally {
+                if (runID) activeRuns.delete(runID);
+            }
         },
+        "/api/run/stop": jsonRoute(context, async (body) => {
+            await activeRuns.get(requiredString(body, "runID"))?.stop?.();
+            return { ok: true };
+        }),
         "/api/result/open": jsonRoute(context, async (body) => {
             await openResultPath(requiredString(body, "path"), body.reveal === true, resultPaths, context.runProcess, context.bundleRoot);
             return { ok: true };
@@ -102,6 +127,12 @@ export function actionRoutes(context: RequestHandlerContext, resultPaths: Result
         },
         "/api/file-state": jsonRoute(context, async (body) => ({ values: await fileStateValues(commandContext(body, context), context.bundleRoot) })),
     };
+}
+
+function actionFailureEvent(error: string, cause: unknown, stopped: boolean): LooseRecord {
+    if (cause instanceof JobStatusUnknown) return { type: "status-unknown", jobID: cause.jobID };
+    if (cause instanceof JobCancelled || (stopped && error === "Process cancelled.")) return { type: "cancelled" };
+    return { type: "error", error };
 }
 
 function commandContext(body: LooseRecord, context: RequestHandlerContext) {

@@ -205,8 +205,12 @@ export interface TerminalEntry {
     truncated?: boolean;
     command?: string;
     status?: TerminalStatus;
-    /** Present until submission is confirmed; null before the app receives the ID. */
+    /** Waiting for the browser to have room for another stream. */
+    waitingForStream?: boolean;
+    /** Kept while submission is unconfirmed; null when the app has no recovery ID. */
     pendingJobID?: string | null;
+    /** The accepted server job, retained until a terminal outcome is known. */
+    serverJobID?: string;
     /** The action's result document, when its command printed one. */
     result?: ResultDocument;
     /** Opens the card only while its content still matches this result. */
@@ -231,9 +235,17 @@ export interface ActionReference extends ManifestLocation {
 }
 
 export interface PendingConfirmation {
-    action: ActionSpec;
-    reference: ActionReference;
-    context: CommandContext;
+    title: string;
+    message?: string;
+    requiredText?: string;
+    prompt?: string;
+    cancelButtonTitle?: string;
+    confirmButtonTitle?: string;
+    destructive?: boolean;
+    iconName?: string;
+    textIcon?: string;
+    invocation?: { action: ActionSpec; reference: ActionReference; context: CommandContext };
+    onConfirm: () => void | Promise<void>;
     input: string;
 }
 
