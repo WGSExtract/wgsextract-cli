@@ -3,7 +3,6 @@ pharmgkb/gerp/chain-annotate) on tiny VCFs and annotation sources, and the
 downloads that install those sources."""
 
 import gzip
-import io
 import json
 import os
 import re
@@ -621,67 +620,6 @@ def test_published_index_check_rejects_bad_pairs(tmp_path, problem, message):
         message_re = message
     with pytest.raises(WGSExtractError, match=message_re):
         _check_indexed(str(vcf))
-
-
-def _md5(data: bytes) -> str:
-    import hashlib
-
-    return hashlib.md5(data, usedforsecurity=False).hexdigest()
-
-
-def test_cadd_download_checks_each_file_against_its_published_md5(tmp_path):
-    from wgsextract_cli.core import annotation_resources as ar
-
-    payloads: dict[str, bytes] = {}
-    fetched: list[str] = []
-
-    def fake_download(url, dest, *_args):
-        fetched.append(url)
-        payloads[url] = f"data of {url}".encode()
-        Path(dest).write_bytes(payloads[url])
-        return True
-
-    def published_md5(url, timeout):
-        assert url.endswith(".md5") and timeout == 60
-        return io.BytesIO(f"{_md5(payloads[url[:-4]])}  name\n".encode())
-
-    with (
-        patch.object(ar, "download_file", side_effect=fake_download),
-        patch.object(ar, "urlopen", side_effect=published_md5),
-    ):
-        assert ar.download_cadd(str(tmp_path), "hg19") is True
-        base = f"{ar.CADD_BASE_URL}/GRCh37"
-        indel = f"{base}/gnomad.genomes-exomes.r4.0.indel.tsv.gz"
-        snv = f"{base}/whole_genome_SNVs.tsv.gz"
-        # The data before its index, indels first.
-        assert fetched == [indel, f"{indel}.tbi", snv, f"{snv}.tbi"]
-        assert sorted(os.listdir(tmp_path / "downloads")) == [
-            "cadd_hg19.tsv.gz", "cadd_hg19.tsv.gz.tbi",
-            "cadd_indel_hg19.tsv.gz", "cadd_indel_hg19.tsv.gz.tbi",
-        ]  # fmt: skip
-
-        # Already installed: nothing is fetched again.
-        fetched.clear()
-        assert ar.download_cadd(str(tmp_path), "hg19") is True
-        assert fetched == []
-
-
-def test_cadd_download_removes_a_file_that_fails_its_md5(tmp_path):
-    from wgsextract_cli.core import annotation_resources as ar
-
-    def fake_download(url, dest, *_args):
-        Path(dest).write_bytes(b"corrupt")
-        return True
-
-    with (
-        patch.object(ar, "download_file", side_effect=fake_download),
-        patch.object(ar, "urlopen", return_value=io.BytesIO(b"0" * 32 + b"  x\n")),
-    ):
-        assert ar.download_cadd(str(tmp_path), "hg38") is False
-    assert os.listdir(tmp_path / "downloads") == []
-
-    with patch.object(ar, "download_file", return_value=False):
-        assert ar.download_cadd(str(tmp_path), "hg38") is False
 
 
 PGX_VARIANTS = (

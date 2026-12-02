@@ -168,6 +168,41 @@ def transport(request, server, monkeypatch):
     return server, request.param
 
 
+def test_1901_unpinned_download_records_first_use_and_rejects_changed_bytes(
+    transport, tmp_path, caplog
+):
+    server, _ = transport
+    dest = tmp_path / "resource.gz"
+    manifest = dest.with_name("resource.gz.download.json")
+    assert downloads.download_file(server.url, str(dest), use_cache=False)
+    record = json.loads(manifest.read_text())
+    assert record["verification"] == "trust-on-first-use"
+    assert record["sha256"] == hashlib.sha256(DATA).hexdigest()
+    assert record["size"] == len(DATA)
+    assert record["etag"]
+    assert "trust-on-first-use" in caplog.text
+
+    assert downloads.download_file(server.url, str(dest), use_cache=False)
+    server.data = b"x" * len(DATA)
+    assert not downloads.download_file(server.url, str(dest), use_cache=False)
+    assert dest.read_bytes() == DATA
+    assert json.loads(manifest.read_text()) == record
+
+
+def test_1901_ref_download_reports_first_use_manifest(tmp_path, server):
+    from wgsextract_cli import api
+
+    dest = tmp_path / "reference.fa"
+    result = api.ref.download(api.RefDownloadParams(url=server.url, out=dest))
+    assert dest.read_bytes() == DATA
+    assert any(w.code == "download_trust_on_first_use" for w in result.warnings)
+    manifest = dest.with_name("reference.fa.download.json")
+    assert str(manifest) in [output.path for output in result.outputs]
+    assert (
+        json.loads(manifest.read_text())["sha256"] == hashlib.sha256(DATA).hexdigest()
+    )
+
+
 @pytest.mark.parametrize(
     ("same_size", "checksum"),
     [(False, False), (True, False), (False, True)],

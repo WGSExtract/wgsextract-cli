@@ -2,6 +2,7 @@ import csv
 import gzip
 import hashlib
 import logging
+import zlib
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -15,6 +16,7 @@ from wgsextract_cli.core.gene_models import (
     write_transcripts,
 )
 from wgsextract_cli.core.ref_library.assets import library_of_genomes_dir
+from wgsextract_cli.core.ref_library.download_manifest import manifest_path
 from wgsextract_cli.core.ref_library.downloads import download_file
 from wgsextract_cli.core.ref_library.layout import (
     download_dirs,
@@ -185,11 +187,14 @@ def delete_gene_maps(reflib_dir: str) -> bool:
     for build in GENE_MAP_URLS.keys():
         for folder in download_dirs(reflib_dir):
             tsv_path = Path(folder, f"genes_{build}.tsv")
-            if tsv_path.exists():
+            for path in (
+                tsv_path,
+                manifest_path(Path(folder, f"refGene_{build}.txt.gz")),
+            ):
                 try:
-                    tsv_path.unlink()
+                    path.unlink(missing_ok=True)
                 except OSError as e:
-                    logging.error(f"Failed to delete {tsv_path}: {e}")
+                    logging.error(f"Failed to delete {path}: {e}")
                     success = False
         for left in delete_transcripts(reflib_dir, build):
             logging.error(f"Failed to delete {left}.")
@@ -226,11 +231,15 @@ def download_gene_maps(
 
         gz_path = str(Path(target_dir, f"refGene_{build}.txt.gz"))
         tsv_path = str(Path(target_dir, f"genes_{build}.tsv"))
+        manifest = manifest_path(Path(gz_path))
+        had_manifest = manifest.is_file()
 
         logging.info(f"Downloading {build} gene database from UCSC...")
         try:
             # 1. Download
-            if not download_file(url, gz_path, cancel_event=cancel_event):
+            if not download_file(
+                url, gz_path, cancel_event=cancel_event, refresh_mutable=True
+            ):
                 success = False
                 continue
 
@@ -282,7 +291,12 @@ def download_gene_maps(
             )
             Path(gz_path).unlink()  # Cleanup
 
-        except (OSError, EOFError, gzip.BadGzipFile, ValueError, WGSExtractError) as e:
+        except (EOFError, gzip.BadGzipFile, ValueError, zlib.error) as e:
+            if not had_manifest:
+                manifest.unlink(missing_ok=True)
+            logging.error(f"Failed to parse {build} gene map: {e}")
+            success = False
+        except (OSError, WGSExtractError) as e:
             logging.error(f"Failed to setup {build} gene map: {e}")
             Path(tsv_path + ".tmp").unlink(missing_ok=True)
             success = False

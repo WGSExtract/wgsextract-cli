@@ -19,6 +19,7 @@ from wgsextract_cli.core.annotation_resources import (
     CancelEvent,
     ProgressCallback,
 )
+from wgsextract_cli.core.atomic_output import publish_output_set
 from wgsextract_cli.core.bgzf import ensure_bgzf
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.file_lock import shared_file_lock
@@ -33,6 +34,7 @@ from wgsextract_cli.core.ref_library.assets import (
     verify_sequence_signature,
 )
 from wgsextract_cli.core.ref_library.catalog import get_genome_status
+from wgsextract_cli.core.ref_library.download_manifest import manifest_path
 from wgsextract_cli.core.ref_library.downloads import (
     download_file,
     verify_download_sha256,
@@ -93,9 +95,16 @@ def download_gnomad(
             return False
 
         dest_path = str(download_path(reflib_dir, f"gnomad_{build}.vcf.bgz"))
+        dest = Path(dest_path)
+        staged = dest.with_name(f".{dest.name}.staging")
+        staged_index = Path(f"{staged}.tbi")
+        manifest = manifest_path(dest)
+        had_manifest = manifest.is_file()
         logging.info(f"Downloading gnomAD {build} from Google Storage...")
 
-        if not download_file(url, dest_path, progress_callback, cancel_event):
+        if not download_file(
+            url, str(staged), progress_callback, cancel_event, manifest_for=dest
+        ):
             success = False
             continue
 
@@ -108,9 +117,18 @@ def download_gnomad(
             # gnomAD VCFs are usually already bgzipped and indexed,
             # but we might need to download the index or recreate it.
             # Tabix -p vcf works for .vcf.bgz as well.
-            run_command(["tabix", "-p", "vcf", "-f", dest_path])
+            run_command(["tabix", "-p", "vcf", "-f", str(staged)])
+            publish_output_set(
+                {staged_index: Path(f"{dest}.tbi"), staged: dest},
+                retire=(Path(f"{dest}.csi"),),
+            )
         except (OSError, subprocess.SubprocessError, WGSExtractError) as e:
             logging.error(f"Failed to index gnomAD {build}: {e}")
+            if not had_manifest:
+                # Don't make a failed first install the baseline for future downloads.
+                manifest.unlink(missing_ok=True)
+            staged.unlink(missing_ok=True)
+            staged_index.unlink(missing_ok=True)
             success = False
 
     return success
@@ -239,6 +257,7 @@ def _prepare_genome(
     restart: bool,
     status_callback: Callable[[str], None] | None,
 ) -> bool:
+    new_manifest: Path | None = None
     if restart or get_genome_status(genome_data["final"], reflib_dir) != "installed":
         url = genome_data["url"]
         expected = genome_data.get("sha256") or None
@@ -270,8 +289,29 @@ def _prepare_genome(
             and Path(target).is_file()
             and verify_download_sha256(target, expected)
         )
+        manifest_for = (
+            Path(
+                reflib_dir,
+                "manifests",
+                "downloads",
+                Path(final_path).name,
+                hashlib.sha256(url.encode()).hexdigest(),
+                Path(final_path).name,
+            )
+            if expected is None
+            else None
+        )
+        if manifest_for is not None:
+            path = manifest_path(manifest_for)
+            if not path.exists():
+                new_manifest = path
         if not ready and not download_file(
-            url, target, progress_callback, cancel_event, expected_sha256=expected
+            url,
+            target,
+            progress_callback,
+            cancel_event,
+            expected_sha256=expected,
+            manifest_for=manifest_for,
         ):
             return False
         if cancel_event and cancel_event.is_set():
@@ -282,6 +322,8 @@ def _prepare_genome(
             shutil.rmtree(staging)
 
     if not process_reference_file(final_path, status_callback, cancel_event):
+        if new_manifest is not None:
+            new_manifest.unlink(missing_ok=True)
         return False
     expected = genome_data.get("md5")
     if expected:
@@ -293,6 +335,8 @@ def _prepare_genome(
             logging.error(str(error))
             # Do not advertise a rejected mirror as installed or trust it on retry.
             _remove_genome_files(final_path)
+            if new_manifest is not None:
+                new_manifest.unlink(missing_ok=True)
             return False
     _record_n_counts(
         final_path,

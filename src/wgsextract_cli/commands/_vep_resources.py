@@ -169,15 +169,13 @@ def run_vep_download(params: VepDownloadParams) -> None:
     logging.info(LOG_MESSAGES["vep_downloading"].format(host=base_url))
     try:
         if not download_file(
-            f"{base_url}/{filename}", target_path, cancel_event=cancel, use_cache=False
+            f"{base_url}/{filename}",
+            target_path,
+            cancel_event=cancel,
+            verify_checksum=lambda path: _verify_vep_tarball(str(path), expected),
         ):
             checkpoint()
             raise WGSExtractError(f"VEP cache download failed: {base_url}/{filename}")
-        try:
-            _verify_vep_tarball(target_path, expected)
-        except BaseException:
-            Path(target_path).unlink(missing_ok=True)
-            raise
         checkpoint()
         logging.info(LOG_MESSAGES["vep_extracting"].format(filename=filename))
         _extract_cache(target_path, cache_root)

@@ -100,10 +100,15 @@ def test_ref_library_download_file_uses_dev_cache(tmp_path, monkeypatch):
     source = tmp_path / "source.fa.gz"
     source.write_bytes(b"cached reference")
     url = "https://example.test/source.fa.gz"
-    dev_download_cache.store_download_in_dev_cache(url, source)
+    sha256 = hashlib.sha256(source.read_bytes()).hexdigest()
+    dev_download_cache.store_download_in_dev_cache(
+        url, source, checksum_hint=f"sha256:{sha256}"
+    )
 
     destination = tmp_path / "downloads" / "source.fa.gz"
-    assert ref_library.downloads.download_file(url, str(destination))
+    assert ref_library.downloads.download_file(
+        url, str(destination), expected_sha256=sha256
+    )
     assert destination.read_bytes() == b"cached reference"
 
 

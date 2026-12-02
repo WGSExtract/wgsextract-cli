@@ -7,10 +7,12 @@ from pathlib import Path
 
 import pytest
 
+from tests.htslib_helpers import bgzip_index, needs_htslib
 from tests.http_server import serving
 from wgsextract_cli import api
 from wgsextract_cli.core import annotation_resources
 from wgsextract_cli.core.annotation_resources import REVEL_URLS
+from wgsextract_cli.core.network_policy import network_options
 
 
 @pytest.fixture
@@ -76,6 +78,33 @@ def test_1245_cadd_keeps_a_table_that_fails_its_md5_and_fetches_nothing(
     assert not Path(f"{table}.tbi").exists()
 
 
+@pytest.mark.parametrize("corrupt", [False, True])
+def test_1901_cadd_checks_publisher_md5_before_installing(
+    tmp_path, monkeypatch, server, corrupt
+):
+    monkeypatch.setattr(annotation_resources, "CADD_BASE_URL", server.base)
+    indel, snv = "gnomad.genomes-exomes.r4.0.indel.tsv.gz", "whole_genome_SNVs.tsv.gz"
+    _serve_cadd(server, indel, b"indel", b"indel index")
+    _serve_cadd(server, snv, b"snv", b"snv index")
+    if corrupt:
+        server.files[f"GRCh37/{indel}"] = b"corrupt"
+    params = api.RefCaddParams(ref=tmp_path, build="hg19")
+    install = tmp_path / "downloads"
+
+    if corrupt:
+        with pytest.raises(api.CommandFailed):
+            api.ref.cadd(params)
+        assert not list(install.iterdir())
+    else:
+        api.ref.cadd(params)
+        assert (install / "cadd_indel_hg19.tsv.gz").read_bytes() == b"indel"
+        assert (install / "cadd_hg19.tsv.gz.tbi").read_bytes() == b"snv index"
+        assert not list(install.glob("*.download.json"))
+        requested = list(server.get_paths)
+        api.ref.cadd(params)
+        assert server.get_paths == requested
+
+
 def test_1245_revel_that_differs_from_its_pinned_digest_is_not_installed(
     tmp_path, monkeypatch, server
 ):
@@ -92,3 +121,71 @@ def test_1245_revel_that_differs_from_its_pinned_digest_is_not_installed(
 
     for build in REVEL_URLS:
         assert not (tmp_path / "downloads" / f"revel_{build}.tsv.gz").exists()
+
+
+@needs_htslib
+def test_1901_gnomad_download_is_checked_on_offline_reuse(
+    tmp_path, monkeypatch, server
+):
+    plain = tmp_path / "sites.vcf"
+    plain.write_text(
+        "##fileformat=VCFv4.2\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "1\t10\t.\tA\tG\t.\tPASS\t.\n"
+    )
+    data = Path(bgzip_index(plain)).read_bytes()
+    for build in annotation_resources.GNOMAD_URLS:
+        server.files[f"{build}.vcf.bgz"] = data
+        monkeypatch.setitem(
+            annotation_resources.GNOMAD_URLS, build, server.url_for(f"{build}.vcf.bgz")
+        )
+    library = tmp_path / "reflib"
+    dest = library / "downloads" / "gnomad_hg19.vcf.bgz"
+    dest.parent.mkdir(parents=True)
+    dest.write_bytes(data)
+    index = Path(f"{dest}.tbi")
+    index.write_bytes((tmp_path / "sites.vcf.gz.tbi").read_bytes())
+    server.files["hg19.vcf.bgz"] = b"not a VCF"
+    with pytest.raises(api.CommandFailed):
+        api.ref.gnomad(api.RefGnomadParams(ref=library, download=True))
+    assert dest.read_bytes() == data
+    assert index.read_bytes() == (tmp_path / "sites.vcf.gz.tbi").read_bytes()
+    server.files["hg19.vcf.bgz"] = data
+    downloaded = api.ref.gnomad(api.RefGnomadParams(ref=library, download=True))
+    assert any(w.code == "download_trust_on_first_use" for w in downloaded.warnings)
+
+    assert dest.read_bytes() == data
+    requested = list(server.get_paths)
+    with network_options("off", allow_large=False):
+        api.ref.gnomad(api.RefGnomadParams(ref=library))
+        dest.write_bytes(b"x" * len(data))
+        with pytest.raises(api.CommandFailed, match="SHA-256"):
+            api.ref.gnomad(api.RefGnomadParams(ref=library))
+    assert server.get_paths == requested
+
+
+def test_1901_bigwig_download_rejects_another_valid_bigwig_on_reuse(
+    tmp_path, monkeypatch, server
+):
+    pybigwig = pytest.importorskip("pyBigWig")
+    from wgsextract_cli.core.bigwig_resources import PHYLOP_URLS
+
+    def make_bigwig(path, score):
+        track = pybigwig.open(str(path), "w")
+        track.addHeader([("chr1", 100)])
+        track.addEntries("chr1", 0, values=[score], span=1, step=1)
+        track.close()
+
+    source = tmp_path / "source.bw"
+    make_bigwig(source, 1.0)
+    server.files["scores.bw"] = source.read_bytes()
+    monkeypatch.setitem(PHYLOP_URLS, "hg19", server.url_for("scores.bw"))
+    library = tmp_path / "reflib"
+    params = api.RefPhylopParams(ref=library, build="hg19")
+    api.ref.phylop(params)
+    requested = list(server.get_paths)
+    dest = library / "downloads" / "phylop_hg19.bw"
+    make_bigwig(dest, 2.0)
+    with network_options("off", allow_large=False), pytest.raises(api.CommandFailed):
+        api.ref.phylop(params)
+    assert server.get_paths == requested

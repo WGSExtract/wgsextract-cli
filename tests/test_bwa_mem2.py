@@ -584,7 +584,7 @@ def test_prebuilt_index_downloads_and_is_checked(tmp_path, monkeypatch):
     monkeypatch.setattr(bwa_mem2, "prebuilt_index", lambda _ref: prebuilt)
     corrupt = {".pac"}
 
-    def fake_download(url, dest):
+    def fake_download(url, dest, **_kwargs):
         suffix = url.removeprefix(prebuilt.base_url)
         data = content[suffix]
         with open(dest, "wb") as f:

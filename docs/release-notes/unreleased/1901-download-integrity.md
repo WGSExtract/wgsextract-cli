@@ -1,0 +1,12 @@
+## Fixes
+
+- Downloads without a publisher or catalog checksum now warn that the first
+  copy is not independently verified. They record its SHA-256, size and
+  available ETag in a `.download.json` manifest beside the file and reject
+  different bytes on later downloads to the same destination. gnomAD and
+  conservation annotations also check recorded digests offline before using
+  the data. Explicit updates of catalogued mutable sources such as ClinVar
+  and UCSC gene maps can record a new digest with a warning. For other source
+  changes you have confirmed, use a new destination or explicitly remove the
+  old download manifest.
+  ([#1901, downloads without checksums](https://github.com/WGSExtract/wgsextract-cli/issues/1901))

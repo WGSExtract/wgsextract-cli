@@ -37,6 +37,7 @@ from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
 from wgsextract_cli.core.network_policy import NetworkRestricted
 from wgsextract_cli.core.operation_signals import Cancelled
 from wgsextract_cli.core.ref_library import download_file
+from wgsextract_cli.core.ref_library.download_manifest import verify_if_recorded
 from wgsextract_cli.core.stop import interruptible_result
 from wgsextract_cli.core.utils import (
     WGSExtractError,
@@ -254,7 +255,30 @@ class _Build:
         if not read_scope.may_follow(dest):
             raise WGSExtractError(f"{dest} leads outside the folders this run may use.")
         dest.parent.mkdir(parents=True, exist_ok=True)
-        if not dest.is_file():
+        sha256 = ""
+        verified = "none published"
+
+        def verify(path: Path) -> None:
+            nonlocal sha256, verified
+            sha256, actual_md5 = _digests(path)
+            if md5 is not None:
+                if actual_md5 != md5.lower():
+                    raise WGSExtractError(
+                        f"{dest.name} doesn't match the MD5 its publisher gives "
+                        f"({actual_md5}, expected {md5}); rerun to fetch it again."
+                    )
+                verified = f"MD5 {md5.lower()}"
+            elif check is not None:
+                verified = check(path)
+
+        if dest.is_file():
+            verify_if_recorded(dest, url=url)
+            try:
+                verify(dest)
+            except WGSExtractError:
+                dest.unlink()
+                raise
+        else:
             logging.info("Downloading %s...", url)
             # Not the download cache: it is keyed by the URL, and most of these
             # URLs name the latest release, checked only after the download.
@@ -265,23 +289,15 @@ class _Build:
                 self.cancel,
                 resolve_release_digest=False,
                 use_cache=False,
+                verify_checksum=verify
+                if md5 is not None or check is not None
+                else None,
             ):
                 raise WGSExtractError(
                     f"Downloading {url} failed; rerun the command to resume it."
                 )
-        sha256, actual_md5 = _digests(dest)
-        verified = "none published"
-        if md5 is not None:
-            if actual_md5 != md5.lower():
-                dest.unlink()
-                raise WGSExtractError(
-                    f"{dest.name} doesn't match the MD5 its publisher gives "
-                    f"({actual_md5}, expected {md5}), so it was removed: it may "
-                    "have changed during the download. Rerun to fetch it again."
-                )
-            verified = f"MD5 {md5.lower()}"
-        elif check is not None:
-            verified = check(dest)
+            if not sha256:
+                verify(dest)
         return {
             "file": str(dest),
             "bytes": dest.stat().st_size,
@@ -352,10 +368,9 @@ class _Build:
         def check(path: Path) -> str:
             found = bsd_sum(path)
             if found != listed[name]:
-                path.unlink()
                 raise WGSExtractError(
                     f"{name} doesn't match Ensembl's CHECKSUMS {listed[name]} "
-                    f"(got {found}), so it was removed; rerun to fetch it again."
+                    f"(got {found}); rerun to fetch it again."
                 )
             return f"Ensembl CHECKSUMS sum {found[0]} {found[1]}"
 

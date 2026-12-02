@@ -23,6 +23,7 @@ from wgsextract_cli.core.ref_library.assets import (
     genome_restart_dir,
     reference_dict_path,
 )
+from wgsextract_cli.core.ref_library.download_manifest import manifest_path
 from wgsextract_cli.core.ref_library.layout import download_dirs
 from wgsextract_cli.core.results import MANIFEST_SUFFIX, manifest_path_for
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
@@ -51,8 +52,11 @@ def _manifests(path: Path) -> list[Path]:
 def _with_sidecars(path: Path) -> Iterator[Path]:
     """``path``, its indexes, its run manifests and download leftovers."""
     yield path
+    yield manifest_path(path)
     for suffix in (*_INDEXES, *_DOWNLOAD_LEFTOVERS):
         yield Path(f"{path}{suffix}")
+    for suffix in _INDEXES:
+        yield manifest_path(Path(f"{path}{suffix}"))
     yield from _manifests(path)
 
 

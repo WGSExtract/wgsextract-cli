@@ -12,6 +12,7 @@ import sqlite3
 import subprocess
 import uuid
 from collections.abc import Iterator, Sequence
+from functools import partial
 from pathlib import Path
 
 from wgsextract_cli.core.annotation_resources import _check_indexed
@@ -314,8 +315,6 @@ def build_rsid_sqlite(
 
 
 def _verify_md5(path: Path, expected_md5: str) -> None:
-    if not expected_md5:
-        return
     logging.info("Verifying MD5 of %s...", path.name)
     digest = hashlib.md5(usedforsecurity=False)
     with path.open("rb") as handle:
@@ -382,18 +381,21 @@ def install_dbsnp(
             if not _vcf_ready(vcf_path):
                 logging.info("Downloading dbSNP common rsIDs (%s)...", build)
                 if not download_file(
-                    url, str(vcf_path), progress_callback, cancel_event
+                    url,
+                    str(vcf_path),
+                    progress_callback,
+                    cancel_event,
+                    verify_checksum=(
+                        partial(_verify_md5, expected_md5=expected_md5)
+                        if expected_md5
+                        else None
+                    ),
                 ):
                     raise WGSExtractError(
                         f"Failed to download dbSNP common rsIDs ({build}); rerun to resume."
                     )
                 if cancel_event and cancel_event.is_set():
                     raise WGSExtractError("dbSNP installation cancelled.")
-                try:
-                    _verify_md5(vcf_path, expected_md5)
-                except WGSExtractError:
-                    vcf_path.unlink(missing_ok=True)
-                    raise
                 logging.info("Downloading dbSNP common rsIDs index (%s)...", build)
                 tbi_ok = download_file(
                     f"{url}.tbi", str(tbi_path), progress_callback, cancel_event

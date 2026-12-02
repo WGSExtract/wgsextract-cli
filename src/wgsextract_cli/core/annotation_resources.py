@@ -23,6 +23,10 @@ from wgsextract_cli.core.download_progress import (
 from wgsextract_cli.core.gnomad_af import build_gnomad_af
 from wgsextract_cli.core.network_policy import require_network
 from wgsextract_cli.core.pharmgkb import download_pharmgkb
+from wgsextract_cli.core.ref_library.download_manifest import (
+    manifest_path,
+    verify_if_recorded,
+)
 from wgsextract_cli.core.ref_library.layout import download_path, downloads_dir
 from wgsextract_cli.core.utils import (
     WGSExtractError,
@@ -210,6 +214,8 @@ def _download_resource(
         dest_path = str(
             download_path(reflib_dir, resource.dest_name.format(build=build))
         )
+        manifest = manifest_path(Path(dest_path))
+        had_manifest = manifest.is_file()
 
         if url is None:
             if not Path(dest_path).exists():
@@ -242,6 +248,7 @@ def _download_resource(
                 progress_callback,
                 cancel_event,
                 expected_sha256=resource.sha256.get(url),
+                refresh_mutable=resource is _CLINVAR,
             ):
                 success = False
                 continue
@@ -253,6 +260,8 @@ def _download_resource(
         try:
             if not _has_gzip_magic(dest_path):
                 Path(dest_path).unlink()
+                if not had_manifest:
+                    manifest.unlink(missing_ok=True)
                 raise WGSExtractError(
                     f"{dest_path} is not gzip data (an error or login page?); removed."
                 )
@@ -287,6 +296,8 @@ def _download_indexed(
         logging.error(f"Checking {label} needs tabix, which was not found.")
         return False
     downloaded = not (Path(dest).is_file() and Path(dest + ".tbi").is_file())
+    manifests = [manifest_path(Path(dest + suffix)) for suffix in ("", ".tbi")]
+    new_manifests = [p for p in manifests if not p.exists()]
     if downloaded:
         # The data before its index, so the index is never older than the data.
         for suffix in ("", ".tbi"):
@@ -296,6 +307,9 @@ def _download_indexed(
             ):
                 return False
     try:
+        if not downloaded:
+            verify_if_recorded(Path(dest))
+            verify_if_recorded(Path(dest + ".tbi"))
         _check_indexed(dest)
     except (OSError, subprocess.SubprocessError, WGSExtractError) as e:
         if not downloaded:
@@ -304,6 +318,8 @@ def _download_indexed(
         logging.error(f"{label} failed its check ({e}); removing it to re-download.")
         for suffix in ("", ".tbi"):
             Path(dest + suffix).unlink(missing_ok=True)
+        for path in new_manifests:
+            path.unlink(missing_ok=True)
         return False
     logging.info(f"{label} is installed: {dest}")
     return True
@@ -378,17 +394,18 @@ def download_revel(
     return _download_resource(_REVEL, reflib_dir, cancel_event, progress_callback)
 
 
-def _matches_published_md5(path: str, url: str) -> bool:
+def _check_published_md5(path: Path, url: str) -> None:
+    """Verify against the <url>.md5 file published next to the resource."""
     require_network("CADD checksum lookup", large=False)
-    """Whether path matches the <url>.md5 file published next to it."""
     with urlopen(url + ".md5", timeout=60) as response:
-        expected: str = response.read().decode().split()[0].lower()
-    logging.info(f"Verifying MD5 of {Path(path).name}...")
+        fields = response.read(4096).decode().split()
+    logging.info("Verifying MD5 of %s...", path.name)
     digest = hashlib.md5(usedforsecurity=False)
     with open(path, "rb") as f:
         while chunk := f.read(8 << 20):
             digest.update(chunk)
-    return digest.hexdigest() == expected
+    if not fields or digest.hexdigest() != fields[0].lower():
+        raise WGSExtractError(f"{path.name} does not match the published MD5.")
 
 
 def download_cadd(
@@ -417,30 +434,25 @@ def download_cadd(
         for suffix in ("", ".tbi"):
             path, label = dest + suffix, f"CADD {build} {remote_name}{suffix}"
             kept = not suffix and Path(dest).is_file()
-            if not kept:
-                logging.info(f"Downloading {label}...")
-                if not download_file(
-                    url + suffix, path, progress_callback, cancel_event
-                ):
-                    return False
+            source_url = url + suffix
+
+            def verify(staged: Path, source: str = source_url) -> None:
+                _check_published_md5(staged, source)
+
             try:
-                matches = _matches_published_md5(path, url + suffix)
-            except OSError as e:
+                if kept:
+                    verify(Path(path))
+                else:
+                    logging.info(f"Downloading {label}...")
+                    if not download_file(
+                        source_url,
+                        path,
+                        progress_callback,
+                        cancel_event,
+                        verify_checksum=verify,
+                    ):
+                        return False
+            except (OSError, ValueError, WGSExtractError) as e:
                 logging.error(f"{label}: {e}")
                 return False
-            if matches:
-                continue
-            if kept:
-                # Possibly the user's own copy: reported, never removed.
-                logging.error(
-                    f"{label}: {path} does not match the published MD5; "
-                    "remove it and rerun to download it again."
-                )
-            else:
-                Path(path).unlink()
-                logging.error(
-                    f"{label}: {path} failed its MD5 check and was removed; "
-                    "rerun to download it again."
-                )
-            return False
     return True

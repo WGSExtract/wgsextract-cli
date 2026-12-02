@@ -6,12 +6,13 @@ import hashlib
 import json
 import logging
 import shutil
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from functools import cache
 from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.core.download_progress import CancelEvent, ProgressCallback
+from wgsextract_cli.core.utils import WGSExtractError
 
 MANIFEST = Path(__file__).parents[1] / "assets" / "resource_mirrors.json"
 MAX_ASSET_BYTES = 1_900_000_000
@@ -137,6 +138,7 @@ def download_mirror(
     use_cache: bool = True,
     *,
     large: bool = True,
+    verify: Callable[[Path], None] | None = None,
 ) -> bool:
     target = Path(dest)
     work = Path(dest + ".mirror")
@@ -157,8 +159,10 @@ def download_mirror(
                 large=large,
             ):
                 output.write(chunk)
+        if verify is not None:
+            verify(staged)
         staged.replace(target)
-    except OSError as exc:
+    except (OSError, WGSExtractError) as exc:
         if not (cancel_event and cancel_event.is_set()):
             logging.warning(
                 "MIRROR_FALLBACK: %s mirror failed (%s); trying upstream %s.",
