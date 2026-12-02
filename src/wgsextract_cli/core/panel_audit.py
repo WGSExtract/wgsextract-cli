@@ -74,8 +74,6 @@ def gene_alleles(
     header: variant_table.VcfHeader,
     notes: panel.Annotations,
     symbols: set[str],
-    *,
-    clinvar_aggregate: bool = False,
 ) -> Iterator[Allele]:
     """Yield observed alleles with a resolved symbol and a matching gene span."""
     names: dict[str, str | None] = {}
@@ -86,9 +84,7 @@ def gene_alleles(
         origin,
         aggregate,
         structural,
-    ) in variant_table.indexed_variant_rows(
-        records, header, clinvar_aggregate=clinvar_aggregate
-    ):
+    ) in variant_table.indexed_variant_rows(records, header):
         name = row[_COLUMN["gene"]]
         if not isinstance(name, str) or row[_COLUMN["imputed"]]:
             continue
