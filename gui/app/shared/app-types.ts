@@ -196,6 +196,8 @@ export interface TerminalEntry {
     truncated?: boolean;
     command?: string;
     status?: TerminalStatus;
+    /** Waiting for the browser to have room for another stream. */
+    waitingForStream?: boolean;
     /** Kept while submission is unconfirmed; null when the app has no recovery ID. */
     pendingJobID?: string | null;
     /** The action's result document, when its command printed one. */

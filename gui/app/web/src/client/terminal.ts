@@ -91,7 +91,7 @@ export function terminalTextDirection() {
     return state.manifest?.terminalTextDirection === "rtl" ? "rtl" : "ltr";
 }
 /** Opens a terminal tab. A "command" tab is a job: it is timestamped and listed on the Jobs tab. */
-export function appendTerminal(kind: string, title: unknown, body = "", command = "", details: Pick<TerminalEntry, "primaryFile" | "pendingJobID"> = {}): string {
+export function appendTerminal(kind: string, title: unknown, body = "", command = "", details: Pick<TerminalEntry, "primaryFile" | "waitingForStream"> = {}): string {
     ensureMainTerminal();
     if (kind === "config") {
         const main = state.terminalEntries[0];

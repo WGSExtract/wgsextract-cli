@@ -4,7 +4,7 @@ import { scheduleRender } from "./rerender.js";
 import { state } from "./state.js";
 import { api, apiStream } from "./api.js";
 import { appendTerminal, appendTerminalOutput, terminalExitStatus, terminalProcessErrorStatus } from "./terminal.js";
-import { markJobSubmissionUnknown, runningJobControls } from "./job-controls.js";
+import { markJobSubmissionUnknown, runningJobControls, type JobControl } from "./job-controls.js";
 import { findTerminalEntry } from "./terminal-output.js";
 import { preferredOutput, resultCardOutput, resultNotice, type ResultDocument } from "../../../shared/result-document.js";
 import { openResultCard } from "./result-card-dialog.js";
@@ -146,7 +146,7 @@ export async function streamCommand(
         action.title,
         actionTerminalBody(action.title, context, action),
         command,
-        { ...primaryFileDetail(action, context), ...(action.serverOperation ? { pendingJobID: null } : {}) });
+        { ...primaryFileDetail(action, context), waitingForStream: true });
     const controller = new AbortController();
     const forwardAbort = () => controller.abort();
     if (options.signal?.aborted) {
@@ -155,10 +155,11 @@ export async function streamCommand(
         options.signal?.addEventListener("abort", forwardAbort, { once: true });
     }
     const actionRun = endpoint === "/api/run/stream";
-    runningJobControls.set(runningID, {
+    const runControl: JobControl = {
         controller,
-        ...(actionRun ? {} : { stop: () => controller.abort() }),
-    });
+        stop: () => controller.abort(),
+    };
+    runningJobControls.set(runningID, runControl);
     scheduleRender();
     let exitCode: number | null = null;
     try {
@@ -174,7 +175,18 @@ export async function streamCommand(
                 }
                 applyActionEvent(event, action, context, runningID, noticeRun);
             },
-            { signal: controller.signal, label: "Action stream" },
+            {
+                signal: controller.signal,
+                label: "Action stream",
+                onRequest: () => {
+                    if (actionRun) delete runControl.stop;
+                    const tab = findTerminalEntry(runningID);
+                    if (!tab) return;
+                    delete tab.waitingForStream;
+                    if (action.serverOperation) tab.pendingJobID = null;
+                    scheduleRender();
+                },
+            },
         );
         return exitCode;
     }

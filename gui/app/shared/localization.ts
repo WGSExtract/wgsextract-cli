@@ -165,6 +165,7 @@ export function localizationLabels(table: StringMap = {}) {
         jobsColumnStartedLabel: table["app.jobs.column.started"] ?? "Started",
         jobsColumnFileLabel: table["app.jobs.column.file"] ?? "File",
         jobsColumnActionsLabel: table["app.jobs.column.actions"] ?? "Actions",
+        jobsStatusQueuedLabel: table["app.jobs.status.queued"] ?? "Queued",
         jobsStatusRunningLabel: table["app.jobs.status.running"] ?? "Running",
         jobsStatusSucceededLabel: table["app.jobs.status.succeeded"] ?? "Succeeded",
         jobsStatusWarningLabel: table["app.jobs.status.warning"] ?? "Finished with warnings",

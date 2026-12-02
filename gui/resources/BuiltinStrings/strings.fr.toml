@@ -103,6 +103,7 @@
 "app.jobs.messages" = "Messages"  # i18n-ignore
 "app.jobs.status.cancelled" = "Annulée"  # i18n-source-hash:a1bf92ef
 "app.jobs.status.failed" = "Échouée"  # i18n-source-hash:09fef5d8
+"app.jobs.status.queued" = "En attente"  # i18n-source-hash:6a599877
 "app.jobs.status.running" = "En cours"  # i18n-source-hash:73989d9c
 "app.jobs.status.succeeded" = "Réussie"  # i18n-source-hash:c8fbda90
 "app.jobs.status.unknown" = "État inconnu"  # i18n-source-hash:e991a769

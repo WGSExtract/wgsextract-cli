@@ -103,6 +103,7 @@
 "app.jobs.messages" = "Meldungen"  # i18n-source-hash:f1702b46
 "app.jobs.status.cancelled" = "Abgebrochen"  # i18n-source-hash:a1bf92ef
 "app.jobs.status.failed" = "Fehlgeschlagen"  # i18n-source-hash:09fef5d8
+"app.jobs.status.queued" = "In Warteschlange"  # i18n-source-hash:6a599877
 "app.jobs.status.running" = "Läuft"  # i18n-source-hash:73989d9c
 "app.jobs.status.succeeded" = "Erfolgreich"  # i18n-source-hash:c8fbda90
 "app.jobs.status.unknown" = "Status unbekannt"  # i18n-source-hash:e991a769

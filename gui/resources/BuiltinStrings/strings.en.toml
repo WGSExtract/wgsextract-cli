@@ -103,6 +103,7 @@
 "app.jobs.messages" = "Messages"
 "app.jobs.status.cancelled" = "Cancelled"
 "app.jobs.status.failed" = "Failed"
+"app.jobs.status.queued" = "Queued"
 "app.jobs.status.running" = "Running"
 "app.jobs.status.succeeded" = "Succeeded"
 "app.jobs.status.unknown" = "Status unknown"

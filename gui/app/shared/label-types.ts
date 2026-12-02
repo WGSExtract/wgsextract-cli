@@ -50,6 +50,7 @@ export type LabelTextKey =
     | "jobsColumnStartedLabel"
     | "jobsColumnFileLabel"
     | "jobsColumnActionsLabel"
+    | "jobsStatusQueuedLabel"
     | "jobsStatusRunningLabel"
     | "jobsStatusSucceededLabel"
     | "jobsStatusWarningLabel"

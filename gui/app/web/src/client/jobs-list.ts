@@ -51,7 +51,7 @@ function jobStatusLabel(job: TerminalEntry): string {
     const labels = state.labels;
     switch (job.kind) {
         case "command":
-            return labels.jobsStatusRunningLabel ?? "Running";
+            return job.waitingForStream ? labels.jobsStatusQueuedLabel ?? "Queued" : labels.jobsStatusRunningLabel ?? "Running";
         case "success":
             return labels.jobsStatusSucceededLabel ?? "Succeeded";
         case "warning":

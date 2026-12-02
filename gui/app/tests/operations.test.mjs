@@ -888,6 +888,60 @@ for (const [scenario, outcome] of [
   });
 }
 
+test("#1970: many running logs leave a connection for Stop, and queued jobs can be cancelled", async (t) => {
+  resetState();
+  const { requestStopJob } = await import("../dist/web/src/client/job-controls.js");
+  const { renderJobsList } = await import("../dist/web/src/client/jobs-list.js");
+  const { confirmPending } = await import("../dist/web/src/client/view/confirmation.js");
+  const streams = new Map();
+  const complete = (stream) => {
+    stream.write({ type: "complete", result: { exitCode: 0, command: "tool" } });
+    stream.close();
+  };
+  let draining = false;
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    const { runID } = JSON.parse(init.body);
+    if (url === "/api/run/stop") {
+      const { stream } = streams.get(runID);
+      stream.write({ type: "cancelled" });
+      stream.close();
+      streams.delete(runID);
+      return Response.json({ ok: true });
+    }
+    const stream = setupStreamResponse();
+    streams.set(runID, { stream, signal: init.signal });
+    if (draining) complete(stream);
+    else stream.write({ type: "stop-available" });
+    return stream.response;
+  });
+  const action = { title: "Long job", command: { executable: "tool" } };
+  const runs = Array.from({ length: 6 }, (_value, index) => runAction(
+    { ...action, title: `Long job ${index}` }, {}, actionReference, { prerequisitesChecked: true },
+  ));
+  const [first, ...others] = state.jobHistory;
+  const queued = others.at(-1);
+  try {
+    assert.match(renderJobsList(undefined), /jobs-status">Queued</);
+    assert.ok(streams.size < runs.length, "do not fill Chromium's six HTTP/1.1 connections");
+    const firstStream = streams.get(first.id);
+    await waitUntil(() => renderJobsList(undefined).includes(`data-job-stop="${first.id}"`));
+
+    requestStopJob(queued.id);
+    await confirmPending();
+    assert.equal(streams.has(queued.id), false);
+    requestStopJob(first.id);
+    await confirmPending();
+    assert.equal(firstStream.signal.aborted, false, "still read cancellation from the open stream");
+    assert.match(renderJobsList(undefined), /jobs-status">Cancelled</);
+  } finally {
+    draining = true;
+    for (const { stream } of streams.values()) complete(stream);
+    await Promise.all(runs);
+  }
+  assert.equal(streams.has(queued.id), false);
+  assert.match(renderJobsList(undefined), /jobs-status">Succeeded</);
+});
+
 for (const explicit of [true, false]) {
   test(`#1970: ${explicit ? "unconfirmed" : "truncated"} submission stays Status unknown and keeps its recovery ID`, async (t) => {
     resetState();

@@ -1,3 +1,5 @@
+import { reserveStream } from "./stream-slots.js";
+
 type ApiOptions = {
     method?: string;
     body?: unknown;
@@ -71,8 +73,23 @@ export async function apiStream<Event extends { type?: unknown }>(
     path: string,
     body: unknown,
     onEvent: (event: Event) => void,
-    { signal, label }: { signal?: AbortSignal; label: string },
+    { signal, label, onRequest }: { signal?: AbortSignal; label: string; onRequest?: () => void },
 ): Promise<void> {
+    const slot = reserveStream(signal);
+    const release = typeof slot === "function" ? slot : await slot;
+    try {
+        signal?.throwIfAborted();
+        onRequest?.();
+        await readStream(path, body, onEvent, signal, label);
+    }
+    finally {
+        release();
+    }
+}
+
+async function readStream<Event extends { type?: unknown }>(
+    path: string, body: unknown, onEvent: (event: Event) => void, signal: AbortSignal | undefined, label: string,
+) {
     const response = await fetch(path, requestInit({ method: "POST", body, ...(signal ? { signal } : {}) }));
     if (!response.ok) {
         const text = await response.text();
@@ -105,19 +122,25 @@ export async function apiStream<Event extends { type?: unknown }>(
         sawComplete ||= event?.type === "complete";
         onEvent(event);
     };
-    while (true) {
-        const { value, done } = await reader.read();
-        if (done) {
-            break;
+    try {
+        while (true) {
+            const { value, done } = await reader.read();
+            if (done) {
+                break;
+            }
+            buffer += value;
+            const lines = buffer.split(/\r?\n/);
+            buffer = lines.pop() ?? "";
+            lines.forEach(handleLine);
         }
-        buffer += value;
-        const lines = buffer.split(/\r?\n/);
-        buffer = lines.pop() ?? "";
-        lines.forEach(handleLine);
+        handleLine(buffer);
+        if (!sawComplete) {
+            throw new Error(`${label} ended before completion.`);
+        }
     }
-    handleLine(buffer);
-    if (!sawComplete) {
-        throw new Error(`${label} ended before completion.`);
+    finally {
+        await reader.cancel().catch(() => undefined);
+        reader.releaseLock();
     }
 }
 

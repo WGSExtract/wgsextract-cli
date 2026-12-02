@@ -6,11 +6,13 @@ import { state } from "./state.js";
 import { appendTerminalOutput, findTerminalEntry } from "./terminal-output.js";
 
 /** Run controllers outlive their log tabs. */
-export const runningJobControls = new Map<string, {
+export interface JobControl {
     controller: AbortController;
     stop?: () => void | Promise<void>;
     stopRequested?: boolean;
-}>();
+}
+
+export const runningJobControls = new Map<string, JobControl>();
 
 function stoppableRun(job: TerminalEntry | undefined) {
     const run = job?.kind === "command" ? runningJobControls.get(job.id) : undefined;
@@ -40,10 +42,11 @@ export function requestStopJob(id: string) {
         input: "",
         onConfirm: async () => {
             // The job may have finished while the confirmation was open.
-            if (stoppableRun(job) !== run) return;
+            if (job.kind !== "command" || runningJobControls.get(id) !== run || run.controller.signal.aborted || run.stopRequested) return;
             run.stopRequested = true;
             try {
-                await run.stop?.();
+                if (run.stop) await run.stop();
+                else run.controller.abort(); // It left the queue while the dialog was open.
             }
             catch (error) {
                 run.stopRequested = false;
