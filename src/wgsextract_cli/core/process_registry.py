@@ -18,7 +18,6 @@ from typing import TYPE_CHECKING, Any
 from wgsextract_cli.core import stop
 from wgsextract_cli.core._windows_job import WindowsJob
 from wgsextract_cli.core.download_progress import CancelEvent
-from wgsextract_cli.core.errors import WGSExtractError
 
 if TYPE_CHECKING:
     import psutil
@@ -333,34 +332,6 @@ def wait_with_cancel(
 def is_sigpipe(returncode: int) -> bool:
     sigpipe = getattr(signal, "SIGPIPE", None)
     return sigpipe is not None and returncode in (-sigpipe, 128 + sigpipe)
-
-
-def wait_for_pipeline(
-    procs: Sequence[subprocess.Popen[bytes]],
-    cancel_event: CancelEvent | None,
-    description: str,
-    *,
-    fail_fast: bool,
-) -> list[int | None]:
-    for proc in procs:
-        while proc.poll() is None:
-            stop.checkpoint()
-            if cancel_event is not None and cancel_event.is_set():
-                raise WGSExtractError(f"{description} cancelled")
-            if fail_fast:
-                statuses = [stage.poll() for stage in procs]
-                if any(
-                    code not in (None, 0)
-                    and (index == len(procs) - 1 or not is_sigpipe(code))
-                    for index, code in enumerate(statuses)
-                ):
-                    return statuses
-            try:
-                proc.wait(timeout=0.1)
-            except subprocess.TimeoutExpired:
-                pass
-    stop.checkpoint()
-    return [proc.returncode for proc in procs]
 
 
 def _terminate_windows_trees(processes: list[subprocess.Popen[Any]]) -> None:

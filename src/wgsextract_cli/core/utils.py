@@ -37,16 +37,15 @@ from wgsextract_cli.core.alignment.samtools_commands import (
 from wgsextract_cli.core.download_progress import CancelEvent, redact_urls
 from wgsextract_cli.core.errors import WGSExtractError as WGSExtractError
 from wgsextract_cli.core.paths import PathInput, command_is_path, expand_path
+from wgsextract_cli.core.pipeline_status import check_pipeline, wait_for_pipeline
 from wgsextract_cli.core.process_registry import (
     cleanup_processes as cleanup_processes,
 )
 from wgsextract_cli.core.process_registry import (
     close_pipes,
-    is_sigpipe,
     proc_registry,
     process_group_kwargs,
     terminate_trees,
-    wait_for_pipeline,
 )
 from wgsextract_cli.core.process_registry import (
     wait_with_cancel as wait_with_cancel,
@@ -536,13 +535,6 @@ def popen(
     return process
 
 
-def _stderr_tail(stream: IO[bytes], max_lines: int = 20) -> str:
-    # The last 64 KiB: a kept report can hold a line per record.
-    stream.seek(max(0, stream.seek(0, os.SEEK_END) - 65536))
-    lines = stream.read().decode(errors="replace").strip().splitlines()
-    return "\n".join(lines[-max_lines:])
-
-
 def _running(proc: subprocess.Popen[bytes]) -> bool:
     return proc.poll() is None
 
@@ -564,12 +556,12 @@ def run_pipeline(
 ) -> None:
     """
     Run commands connected stdout-to-stdin, wait for every stage, and raise
-    WGSExtractError naming each stage that failed.
+    WGSExtractError naming the failed stages, omitting secondary pipe errors.
 
     Each stage's stderr is spooled to a temp file so a chatty stage cannot fill
     an unread pipe and deadlock the pipeline; a failing stage's stderr tail is
-    included in the error. An upstream stage killed by SIGPIPE is not a failure
-    when every later stage succeeded (the consumer intentionally stopped early).
+    included in the error. An upstream SIGPIPE is secondary when a downstream
+    stage failed or all downstream stages succeeded and stopped reading early.
     Cancellation kills and reaps every started stage before closing its files.
     ``fail_fast`` also stops waiting for live stages on a real stage failure,
     for streams whose upstream may otherwise wait indefinitely for input.
@@ -716,37 +708,15 @@ def run_pipeline(
                 ),
             )
             monitor.__enter__()
-        returncodes = wait_for_pipeline(
+        status = wait_for_pipeline(
             procs, cancel_event, description, fail_fast=fail_fast
         )
         if monitor:
             monitor.__exit__()
             monitor = None
-        failures: list[str] = []
-        for index, (stage, returncode) in enumerate(
-            zip(stages, returncodes, strict=True)
-        ):
-            if returncode is None:
-                continue  # still running; the finally block will reap it
-            # Label from the caller's argv, not the resolved (possibly wrapped) one.
-            args = _caller_args(stage)
-            stage_name = " ".join([Path(args[0]).name, *args[1:2]]) if args else "?"
-            tail = _stderr_tail(stderr_files[index])
-            downstream_ok = index < len(stages) - 1 and all(
-                code == 0 for code in returncodes[index + 1 :]
-            )
-            if returncode == 0 or (is_sigpipe(returncode) and downstream_ok):
-                if tail:
-                    logging.debug(f"{stage_name} stderr:\n{tail}")
-                continue
-            detail = f"{stage_name} (exit {returncode})"
-            if block := blocked_child(tail):
-                detail += f": {block}"
-            elif tail:
-                detail += f":\n{tail}"
-            failures.append(detail)
-        if failures:
-            raise WGSExtractError(f"{description} failed in " + "\n".join(failures))
+        check_pipeline(
+            status, [_caller_args(stage) for stage in stages], stderr_files, description
+        )
         failed = False
     finally:
         if failed or any(proc.poll() is None for proc in procs):

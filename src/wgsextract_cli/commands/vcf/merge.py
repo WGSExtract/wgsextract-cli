@@ -20,11 +20,16 @@ from wgsextract_cli.core.variant_files import ensure_vcf_indexed, verify_paths_e
 from .basic import require_vcf_input, vcf_input_handler
 
 _BGZF_SUFFIXES = (".vcf.gz", ".vcf.bgz")
+_SAMPLE_WHITESPACE = " \t\n\r\v\f"
 
 
 def _samples(vcf: str) -> list[str]:
     result = run_command(["bcftools", "query", "-l", vcf], capture_output=True)
     return [line for line in result.stdout.splitlines() if line]
+
+
+def _reheader_sample(name: str) -> str:
+    return "".join(f"\\{c}" if c in _SAMPLE_WHITESPACE + "\\" else c for c in name)
 
 
 def merge_vcfs(vcfs: list[str], out_vcf: str) -> list[tuple[str, str]]:
@@ -49,7 +54,13 @@ def merge_vcfs(vcfs: list[str], out_vcf: str) -> list[tuple[str, str]]:
                 renamed.append((vcf, names[0]))
                 part = str(Path(work, f"part{index}.vcf.gz"))
                 samples_file = Path(work, f"part{index}.samples")
-                samples_file.write_text(f"{sample}\n", encoding="utf-8", newline="\n")
+                rename = sample
+                if any(c in _SAMPLE_WHITESPACE for c in sample):
+                    # A bare name with spaces looks like an old/new pair.
+                    # In pair mode reheader trims the last header field.
+                    old = names[0].rstrip(_SAMPLE_WHITESPACE)
+                    rename = f"{_reheader_sample(old)}\t{_reheader_sample(sample)}"
+                samples_file.write_text(rename + "\n", encoding="utf-8", newline="\n")
                 run_command(
                     ["bcftools", "reheader", "-s", str(samples_file)]
                     + ["-o", part, vcf]

@@ -81,7 +81,7 @@ def _provenance(
     ploidy = " ".join(ploidy_args[1:2]) if ploidy_args else ""
     if "--ploidy-file" in ploidy_args:
         ploidy = Path(ploidy).name
-    # bcftools calls a sample missing from --samples-file as female.
+    # sex_args explicitly assigns male ploidy, by sample or by default.
     sex = (
         "M"
         if sex_args
