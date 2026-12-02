@@ -1352,11 +1352,11 @@ def test_str_default_catalog_matches_build_and_names(
         outdir=".",
         threads="1",
     )
-    assert repeats._catalog(aln, None) == str(catalogs / name / "variant_catalog.json")
+    assert repeats._catalog(aln) == str(catalogs / name / "variant_catalog.json")
 
     monkeypatch.setattr(repeats, "pixi_env_prefix", lambda env: None)
     with pytest.raises(WGSExtractError, match="pixi install -e expansionhunter"):
-        repeats._catalog(aln, None)
+        repeats._catalog(aln)
 
 
 # --- typing smn ---------------------------------------------------------------

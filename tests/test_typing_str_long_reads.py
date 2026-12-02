@@ -11,6 +11,8 @@ from pathlib import Path
 import pytest
 
 from tests.htslib_helpers import needs_tools, run_wgsextract, sam_to_bam, write_fasta
+from tests.test_genotyping_commands import FAKE_EH, HG38, bam, fake_tools, pair
+from tests.test_genotyping_commands import eh as eh
 from wgsextract_cli import api
 from wgsextract_cli.commands.genotyping import long_read_repeats, repeats
 from wgsextract_cli.commands.genotyping.common import Alignment
@@ -47,9 +49,12 @@ def _read(name: str, units: int, clip: int = 0, hard: int = 0) -> str:
     return f"{name}\t0\tchr4\t5001\t60\t{cigar}\t*\t0\t0\t{seq}\t{'I' * len(seq)}"
 
 
-def _sample(tmp_path: Path, reads: list[str], platform="ONT", ds="") -> Path:
+def _sample(
+    tmp_path: Path, reads: list[str], platform="ONT", ds="",
+    *, contigs: dict[str, int] = CONTIGS,
+) -> Path:  # fmt: skip
     header = ["@HD\tVN:1.6\tSO:unsorted"]
-    header += [f"@SQ\tSN:{name}\tLN:{length}" for name, length in CONTIGS.items()]
+    header += [f"@SQ\tSN:{name}\tLN:{length}" for name, length in contigs.items()]
     header.append(
         f"@RG\tID:rg\tSM:s\tLB:s\tPL:{platform}" + (f"\tDS:{ds}" if ds else "")
     )
@@ -117,6 +122,161 @@ def test_1286_real_longtr_sizes_only_the_requested_repeat(tmp_path, ref, catalog
         assert [line.split("\t")[2] for line in stream if not line.startswith("#")] == [
             "HTT"
         ]
+
+
+@needs_longtr
+@pytest.mark.parametrize(("sex", "copies"), [("male", 1), ("female", 2)])
+def test_1888_longtr_genotypes_the_same_portable_x_locus(tmp_path, sex, copies):
+    catalog = tmp_path / "catalog.json"
+    catalog.write_text(json.dumps([{
+        "LocusId": "x_repeat", "ReferenceRegion": "chrX:6000-6060",
+        "LocusStructure": "(CAG)*", "VariantType": "Repeat",
+    }]))  # fmt: skip
+    ref = write_fasta(tmp_path / "ref" / "ref.fa", {"X": GENOME})
+    bam = _sample(
+        tmp_path,
+        [_read(f"n{i}", 20).replace("\tchr4\t", "\tX\t") for i in range(15)],
+        contigs={"1": CONTIGS["chr1"], "X": len(GENOME)},
+    )
+    result = api.genotyping.repeats(
+        api.TypingStrParams(
+            input=bam, ref=ref, catalog=catalog, outdir=tmp_path / "out",
+            sex=sex, threads=1,
+        )
+    )  # fmt: skip
+
+    [row] = result.details["repeat_calls"]
+    assert (row["locus"], row["region"]) == ("x_repeat", "X:6000-6060")
+    assert row["genotype"] == "/".join(["20"] * copies)
+    assert result.metrics["x_copies"] == copies
+
+
+def test_1888_compound_catalog_cannot_be_flattened_silently(tmp_path, ref):
+    catalog = tmp_path / "catalog.json"
+    catalog.write_text(json.dumps([{
+        "LocusId": "compound", "ReferenceRegion": ["chr4:6000-6060", "chr4:6060-6075"],
+        "LocusStructure": "(CAG)*(CCG)*", "VariantType": ["Repeat", "Repeat"],
+    }]))  # fmt: skip
+    bam = _sample(tmp_path, [_read("r", 20)])
+
+    with pytest.raises(api.CommandFailed, match=r"compound.*cannot convert"):
+        _run(bam, ref, catalog, tmp_path / "out")
+
+
+@pytest.mark.parametrize(
+    ("catalog_format", "chrom", "sex", "declared_copies", "copies"),
+    [
+        ("object", "chrX", "male", None, 1),
+        ("json", "X", "female", None, 2),
+        ("bed", "X", None, 1, 1),
+    ],
+)
+def test_1888_portable_catalog_reaches_expansionhunter(
+    tmp_path, eh, monkeypatch, catalog_format, chrom, sex, declared_copies, copies
+):
+    source = {
+        "LocusId": "my_repeat",
+        "ReferenceRegion": "chrX:1000-1060",
+        "LocusStructure": "(CAG)*",
+        "VariantType": "Repeat",
+    }
+    catalog = tmp_path / ("catalog.bed" if catalog_format == "bed" else "catalog.json")
+    text = {
+        "json": json.dumps([source]),
+        "object": json.dumps(source),
+        "bed": "chrX\t1001\t1060\tCAG\tmy_repeat\n",
+    }[catalog_format]
+    catalog.write_text(text)
+    received = tmp_path / "received.json"
+    fake_tools(
+        monkeypatch, tmp_path,
+        {"ExpansionHunter": FAKE_EH.format(fail=False, result=str(eh.result)) + f"""
+pathlib.Path({str(received)!r}).write_bytes(pathlib.Path(opt("--variant-catalog")).read_bytes())
+"""},
+    )  # fmt: skip
+    sample = bam(
+        tmp_path / "s.bam",
+        pair("p", chrom, 1000),
+        contigs={chrom: HG38["chrX"], "1" if chrom == "X" else "chr1": HG38["chr1"]},
+    )
+    result = api.genotyping.repeats(
+        api.TypingStrParams(
+            input=Path(sample), ref=eh.ref, catalog=catalog, loci="my_repeat",
+            outdir=tmp_path / "out", threads=1, sex=sex, x_copies=declared_copies,
+        )
+    )  # fmt: skip
+
+    assert catalog.read_text() == text
+    expected = {**source, "ReferenceRegion": f"{chrom}:1000-1060"}
+    assert json.loads(received.read_text()) == (
+        expected if catalog_format == "object" else [expected]
+    )
+    assert result.metrics["x_copies"] == copies
+    assert result.metrics["declared_x_copies"] == declared_copies
+    assert result.metrics["effective_sex"] == (sex or "unknown")
+
+
+@pytest.mark.parametrize("source", ["json", "longtr", "native_strkit"])
+def test_1888_strkit_gets_sorted_catalog_and_independent_x_ploidy(
+    tmp_path, eh, monkeypatch, source
+):
+    catalog = tmp_path / "catalog"
+    if source == "json":
+        catalog.write_text(json.dumps([
+            {
+                "LocusId": name, "ReferenceRegion": [f"chrX:{start}-{start + 60}"],
+                "LocusStructure": "(CAG)*", "VariantType": ["Repeat"],
+            }
+            for name, start in [("later", 1200), ("earlier", 1000)]
+        ]))  # fmt: skip
+        expected = (
+            "chrX\t1000\t1060\tID=earlier;MOTIF=CAG\n"
+            "chrX\t1200\t1260\tID=later;MOTIF=CAG\n"
+        )
+    elif source == "longtr":
+        catalog.write_text("chrX\t1001\t1060\tCAG\n")
+        expected = "chrX\t1000\t1060\tID=chrX:1000-1060;MOTIF=CAG\n"
+    else:
+        expected = "chrX\t1000\t1060\t.\t0\tCAG\nchrX\t1200\t1260\tCAG\tCCG\n"
+        catalog.write_text(expected)
+    received = tmp_path / "received.bed"
+    fake_tools(
+        monkeypatch,
+        tmp_path,
+        {"strkit": f"""
+pathlib.Path({str(received)!r}).write_bytes(pathlib.Path(opt("--loci")).read_bytes())
+ploidy = json.loads(pathlib.Path(opt("--sex-chr")).read_text())
+pathlib.Path(opt("--json")).write_text(json.dumps({{"ploidy": ploidy, "results": []}}))
+pathlib.Path(opt("--vcf")).write_text("##fileformat=VCFv4.2\\n")
+"""},
+    )  # fmt: skip
+    sample = bam(tmp_path / "s.bam", pair("p", "chrX", 1000))
+    result = api.genotyping.repeats(
+        api.TypingStrParams(
+            input=Path(sample), ref=eh.ref, catalog=catalog, caller="strkit",
+            outdir=tmp_path / "out", threads=1, sex="male", x_copies=2,
+            catalog_format="longtr" if source == "longtr" else None,
+        )
+    )  # fmt: skip
+
+    assert received.read_text() == expected
+    [report] = [o.path for o in result.outputs if o.role == "strkit_report"]
+    ploidy = json.loads(Path(report).read_text())["ploidy"]["overrides"]
+    assert (ploidy["(chr)?X"], ploidy["(chr)?Y"]) == (2, 1)
+
+
+def test_1888_strkit_refuses_to_replace_its_input_catalog(tmp_path, ref):
+    catalog = tmp_path / "s.str.strkit.json"
+    text = json.dumps([{
+        "LocusId": "my_repeat", "ReferenceRegion": "chr4:6000-6060",
+        "LocusStructure": "(CAG)*", "VariantType": "Repeat",
+    }])  # fmt: skip
+    catalog.write_text(text)
+    sample = _sample(tmp_path, [_read("r", 20)])
+
+    with pytest.raises(api.CommandFailed, match="overwrite.*input file"):
+        _run(sample, ref, catalog, tmp_path, caller="strkit")
+    assert catalog.read_text() == text
 
 
 @needs_longtr
@@ -248,7 +408,7 @@ def test_bundled_catalogs_hold_every_disease_repeat_their_build_has(build, calle
     text = CATALOGS.joinpath(f"{build}.{caller}.bed").read_text()
     assert text.startswith("# Modified by WGS Extract")
     alignment = Alignment("sample.bam", CONTIGS, build, True, None, "sample", ".", "1")
-    rows = long_read_repeats.catalog_rows(alignment, caller, catalog=None)
+    rows = long_read_repeats.catalog_rows(alignment, caller)
     ids = {
         line.split("\t")[4]
         if caller == "longtr"

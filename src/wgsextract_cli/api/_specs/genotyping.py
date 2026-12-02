@@ -169,7 +169,8 @@ class TypingStrParams(_TypingParams):
     """Size disease short tandem repeats (HTT, FMR1, C9ORF72, ...) and flag
     those outside the normal range, with ExpansionHunter for short reads and
     LongTR (or STRkit) for Nanopore and PacBio; not a diagnosis. Metrics:
-    ``sex``, ``repeat_caller``, ``disease_repeats``, ``flagged_repeats`` and
+    ``sex``, ``x_copies``, ``declared_x_copies``, ``repeat_caller``,
+    ``disease_repeats``, ``flagged_repeats`` and
     ``unconfirmed_repeats`` and ``normal_repeats``. The result's
     ``details.repeat_calls`` holds the same per-locus rows as the summary table;
     each flagged repeat is a ``repeat_outside_normal_range`` warning
@@ -188,12 +189,15 @@ class TypingStrParams(_TypingParams):
     )
     catalog: Path | None = param(
         None,
-        help="Repeat catalog in the caller's format: an ExpansionHunter variant "
-        "catalog (JSON) or a LongTR or STRkit BED. Default: ExpansionHunter's "
-        "shipped catalog for the input's build, or its repeats bundled for "
-        "LongTR and STRkit.",
+        help="Custom repeat catalog (ExpansionHunter JSON or LongTR/STRkit BED). "
+        "Simple loci work across callers; contig names are matched to the input.",
         metavar="FILE",
         path="file",
+    )
+    catalog_format: str | None = param(
+        None,
+        help="Source convention for an ambiguous BED catalog.",
+        choices=("longtr", "strkit"),
     )
     loci: str | None = param(
         None,
@@ -215,6 +219,11 @@ class TypingStrParams(_TypingParams):
         help="Sample sex (the number of chrX alleles). Default: inferred from "
         "chrX/chrY coverage.",
         choices=SEXES,
+    )
+    x_copies: int | None = param(
+        None,
+        help="X chromosome copy count (1 or 2). Default: derive from sample sex.",
+        choices=(1, 2),
     )
 
 

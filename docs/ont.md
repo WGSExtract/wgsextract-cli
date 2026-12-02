@@ -977,6 +977,8 @@ wgsextract typing str --input sample.cram --ref hs38.fa.gz
   selected IDs to the `.str` prefix, so they don't replace full-catalog
   results. Custom loci without disease thresholds are still reported, with no
   assigned disease range.
+- `--catalog FILE` accepts [portable custom repeat catalogs](str-catalogs.md)
+  across both read types.
 - The bundled catalog (`commands/genotyping/str_catalog/`, rebuilt by
   `scripts/build_str_catalog.py`) uses ExpansionHunter's reference regions,
   so counts are in the units of the STRchive thresholds, with STRchive's
@@ -994,7 +996,8 @@ wgsextract typing str --input sample.cram --ref hs38.fa.gz
   expansion in 2 of 247 reads, and LongTR an FXN one in 1 of 1.
   When every called allele is low support, the status is `unresolved`, not
   pathogenic or normal. Expected ploidy is two autosomal copies and one X
-  copy for males or two for females (the explicit or inferred `--sex`).
+  copy for males or two for females (from `--sex` or the sample's sex fact).
+  `--x-copies 1|2` overrides the X copy count.
   A missing allele is not evidence of homozygosity: incomplete recessive
   calls are `unresolved`, even when the observed allele is expanded.
   Raw sizes remain in the table and caller files. These unresolved calls emit

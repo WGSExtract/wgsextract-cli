@@ -20,11 +20,11 @@ from pathlib import Path
 
 from wgsextract_cli.api._runtime import checkpoint
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
-from wgsextract_cli.core.paths import expand_path
 from wgsextract_cli.core.temp_directory import scratch_parent
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 
 from .common import Alignment, RepeatCall, env_tool
+from .portable_catalog import bed_locus, bed_motif
 
 CATALOG = files("wgsextract_cli.commands.genotyping").joinpath("str_catalog")
 # ONT R9.4.1 basecaller models, as Dorado and Guppy name them in @RG DS/@PG.
@@ -35,25 +35,8 @@ def is_r9(header: str) -> bool:
     return bool(_R9.search(header))
 
 
-def catalog_rows(aln: Alignment, caller: str, catalog: Path | None) -> list[str]:
-    """The catalog's lines, with contig names as in the input (the bundled
-    ones name contigs chr1, ...)."""
-    if catalog:
-        path = expand_path(catalog)
-        if not Path(path).is_file():
-            raise WGSExtractError(f"Repeat catalog not found: {path}")
-        rows = [
-            line
-            for line in Path(path).read_text().splitlines()
-            if line.strip() and not line.startswith(("#", "track", "browser"))
-        ]
-        for line in rows:
-            if len(line.split("\t")) < 4:
-                raise WGSExtractError(
-                    f"Repeat catalog {path}: expected tab-separated contig, "
-                    f"start, end and motif or ID=...;MOTIF=... columns: {line!r}"
-                )
-        return rows
+def catalog_rows(aln: Alignment, caller: str) -> list[str]:
+    """The bundled catalog's lines, with contig names as in the input."""
     text = CATALOG.joinpath(f"{aln.build}.{caller}.bed").read_text()
     rows = []
     for line in text.splitlines():
@@ -62,16 +45,6 @@ def catalog_rows(aln: Alignment, caller: str, catalog: Path | None) -> list[str]
         chrom, rest = line.split("\t", 1)
         rows.append(f"{aln.contig(chrom.removeprefix('chr'))}\t{rest}")
     return rows
-
-
-def bed_locus(row: str, caller: str) -> str | None:
-    """A named catalog ID: LongTR column 5, or STRkit's ID attribute."""
-    fields = row.split("\t")
-    if caller == "longtr":
-        return fields[4] if len(fields) > 4 and fields[4] not in ("", ".") else None
-    return next(
-        (item[3:] for item in fields[3].split(";") if item.startswith("ID=")), None
-    )
 
 
 # A read soft-clipped at a repeat often holds an expansion longer than the
@@ -133,13 +106,13 @@ def with_clipped_reads(
     by_region = {call.region: call for call in calls}
     result = []
     for row in rows:
-        chrom, start, end, *rest = row.split("\t")
+        chrom, start, end, *_ = row.split("\t")
         name = bed_locus(row, caller)
         begin = int(start) - (1 if caller == "longtr" else 0)
         region = f"{chrom}:{begin}-{end}"
         call = (by_id.get(name) if name else by_region.get(region)) or RepeatCall(
             variant_id=name or region,
-            repeat_unit=re.split("[,;]", rest[0].split("MOTIF=")[-1])[0],
+            repeat_unit=bed_motif(row, caller),
             region=region,
             alleles=(),
             intervals=None,
@@ -164,7 +137,7 @@ def _failure(tool: str, error: subprocess.CalledProcessError) -> WGSExtractError
 
 
 def run_longtr(
-    aln: Alignment, reference: str, rows: list[str], sex: str, prefix: str
+    aln: Alignment, reference: str, rows: list[str], x_copies: int, prefix: str
 ) -> str:
     """LongTR's calls, one process per chromosome, merged into
     ``<prefix>.vcf.gz``; returns its path."""
@@ -174,7 +147,11 @@ def run_longtr(
         raise WGSExtractError(
             "None of the catalog's repeats is on the input's contigs."
         )
-    haploid = [aln.contig("Y")] + ([aln.contig("X")] if sex == "male" else [])
+    haploid = [
+        chrom
+        for chrom in chroms
+        if chrom in ("Y", "chrY") or (x_copies == 1 and chrom in ("X", "chrX"))
+    ]
     output = f"{prefix}.vcf.gz"
     label = aln.stem.replace(",", "_")  # LongTR splits these at commas.
     workers = max(1, min(int(aln.threads), len(chroms)))
@@ -194,7 +171,8 @@ def run_longtr(
                     [*longtr, "--bam-files", bams, "--fasta", reference,
                      "--regions", regions, "--tr-vcf", vcf, "--chrom", chrom,
                      "--bam-samps", label, "--bam-libs", label,
-                     "--haploid-chrs", ",".join(haploid), "--quiet"],
+                     *(["--haploid-chrs", ",".join(haploid)] if haploid else []),
+                     "--quiet"],
                     capture_output=True,
                 )  # fmt: skip
             except subprocess.CalledProcessError as e:
@@ -268,6 +246,8 @@ def run_strkit(
     sex: str,
     prefix: str,
     platform: str | None,
+    *,
+    x_copies: int | None = None,
 ) -> tuple[str, str]:
     """STRkit's calls: (``<prefix>.vcf``, ``<prefix>.strkit.json``). PacBio
     HiFi reads are realigned to recover expansions the aligner soft-clipped
@@ -279,13 +259,31 @@ def run_strkit(
     ) as work:
         loci = Path(work, "loci.bed")
         loci.write_text("".join(f"{row}\n" for row in rows), newline="\n")
+        ploidy = "XY" if sex == "male" else "XX"
+        if x_copies is not None:
+            config = Path(work, "ploidy.json")
+            config.write_text(
+                json.dumps(
+                    {
+                        "default": 2,
+                        "overrides": {
+                            "(chr)?X": x_copies,
+                            "(chr)?Y": int(sex == "male"),
+                            "(chr)?M": 1,
+                        },
+                    }
+                ),
+                encoding="utf-8",
+                newline="\n",
+            )
+            ploidy = str(config)
         logging.info("Sizing repeat expansions with STRkit...")
         try:
             run_command(
                 [*strkit, "call", aln.path, "--ref", reference, "--loci", loci,
                  "--sample-id", aln.stem, "--json", report, "--vcf", vcf,
                  "--processes", aln.threads, "--respect-ref", "--seed", "1",
-                 "--sex-chr", "XY" if sex == "male" else "XX",
+                 "--sex-chr", ploidy,
                  "--log-level", "warning",
                  *(["--realign"] if platform == "pacbio" else [])],
                 capture_output=True,

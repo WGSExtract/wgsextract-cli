@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from tests.htslib_helpers import needs_tools, run_wgsextract, write_fasta
-from tests.test_genotyping_commands import EH_RESULT, SEQ, bam, fake_tools, pair
+from tests.test_genotyping_commands import EH_RESULT, HG38, SEQ, bam, fake_tools, pair
 from wgsextract_cli.cli import dispatch
 from wgsextract_cli.core.utils import UsageError
 from wgsextract_cli.main import main
@@ -32,7 +32,11 @@ def fixture_callers_on_windows(monkeypatch):
 
 @pytest.fixture
 def sample(tmp_path):
-    path = bam(tmp_path / "s.bam", pair("p", "chr1", 1000))
+    path = bam(
+        tmp_path / "s.bam",
+        pair("p", "chr1", 1000),
+        contigs={**HG38, "chr4": 190_214_555},
+    )
     ref = write_fasta(tmp_path / "ref.fa", {"chr1": "A" * 3000})
     return ["-i", path, "--ref", str(ref), "--sex", "male", "--threads", "1"]
 
