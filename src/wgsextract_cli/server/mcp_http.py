@@ -96,12 +96,43 @@ class _Guard:
                 check_headers(headers.get, self.hosts, self.token, "mcp.json")
             except RequestError as e:
                 extra = {"WWW-Authenticate": "Bearer"} if e.status == 401 else {}
+                expects_continue = scope["http_version"] == "1.1" and any(
+                    item.strip().lower() == "100-continue"
+                    for value in headers.getlist("Expect")
+                    for item in value.split(",")
+                )
+                if expects_continue:
+                    # The client may be waiting for permission to send its body.
+                    extra["Connection"] = "close"
                 response = JSONResponse(
                     e.to_dict(),
                     e.status,
                     headers={"Cache-Control": "no-store", **extra},
                 )
-                await response(scope, receive, send)
+                await send(
+                    {
+                        "type": "http.response.start",
+                        "status": response.status_code,
+                        "headers": response.raw_headers,
+                    }
+                )
+                # Send the complete, length-delimited reply promptly, but defer
+                # ASGI response completion: Uvicorn may close the socket then.
+                await send(
+                    {
+                        "type": "http.response.body",
+                        "body": response.body,
+                        "more_body": True,
+                    }
+                )
+                # Discard in-flight chunks under the existing input deadline.
+                while True:
+                    message = await receive()
+                    if message["type"] == "http.disconnect":
+                        return
+                    if not message.get("more_body", False):
+                        break
+                await send({"type": "http.response.body", "body": b""})
                 return
         await self.app(scope, receive, send)
 

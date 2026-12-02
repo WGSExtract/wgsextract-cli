@@ -170,6 +170,64 @@ def test_mcp_http_refuses_requests_without_the_token_or_a_local_host(work):
         assert status == 200
 
 
+@pytest.mark.parametrize(
+    ("headers", "status", "code"),
+    [
+        ({}, 401, "unauthorized"),
+        ({"Host": "evil.test"}, 403, "bad_host"),
+    ],
+)
+def test_1961_mcp_http_refuses_post_without_resetting_connection(
+    work: Path, headers: dict[str, str], status: int, code: str
+) -> None:
+    with _serve("--allow", str(work)) as served:
+        url = urlsplit(served.url)
+        with contextlib.closing(
+            http.client.HTTPConnection(url.netloc, timeout=5)
+        ) as peer:
+            peer.connect()
+            assert peer.sock is not None
+            # Keep the upload in flight when the server processes the headers.
+            peer.sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 16 * 1024)
+            peer.request(
+                "POST",
+                url.path,
+                body=b"x" * (512 * 1024),
+                headers={"Connection": "close", **headers},
+            )
+            with peer.getresponse() as reply:
+                assert reply.status == status
+                assert json.load(reply)["error"]["code"] == code
+
+
+@pytest.mark.parametrize("expect_continue", [False, True])
+def test_1961_mcp_http_refuses_before_upload_finishes(
+    work: Path, expect_continue: bool
+) -> None:
+    with _serve("--allow", str(work)) as served:
+        url = urlsplit(served.url)
+        assert url.port is not None
+        with socket.create_connection((url.hostname, url.port), timeout=5) as peer:
+            request = (
+                f"POST {url.path} HTTP/1.1\r\nHost: {url.netloc}\r\n"
+                "Content-Length: 100\r\n"
+            )
+            request += (
+                "Expect: 100-continue\r\n\r\n"
+                if expect_continue
+                else "Connection: close\r\n\r\nx"
+            )
+            peer.sendall(request.encode("ascii"))
+            with http.client.HTTPResponse(peer) as reply:
+                reply.begin()
+                assert reply.status == 401
+                assert json.load(reply)["error"]["code"] == "unauthorized"
+                assert reply.getheader("Connection") == "close"
+            if not expect_continue:
+                peer.sendall(b"x" * 99)
+                assert peer.recv(1) == b""
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signal delivery")
 @pytest.mark.parametrize("blocked_io", ["queued-write", "index-read"])
 def test_1735_mcp_http_exits_with_unresponsive_job_storage(
