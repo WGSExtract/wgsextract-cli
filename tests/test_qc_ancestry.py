@@ -213,6 +213,20 @@ def test_1903_raw_ancestry_uses_declared_build(tmp_path, sample):
 
 
 @needs_htslib
+def test_1903_raw_ancestry_facts_from_before_the_fix_are_not_reused(tmp_path, sample):
+    folder = _genome(tmp_path)
+    raw = raw_23andme(sample, folder / "kit.txt")
+    assert _run(sample, raw, build=None, bootstrap=0).exit_code == 0
+    workspace = sample_workspace.SampleWorkspace(folder)
+    assert workspace.detected("ancestry", raw) is not None
+
+    toml = folder / sample_workspace.WORKSPACE_FILE
+    toml.write_text(toml.read_text().replace("version = 2", "version = 1"))
+
+    assert workspace.detected("ancestry", raw) is None
+
+
+@needs_htslib
 def test_1903_raw_ancestry_masks_all_palindromic_sites_and_n(tmp_path, sample):
     raw = tmp_path / "kit.txt"
     lines = ["# genome build 38"]
