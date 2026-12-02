@@ -8,7 +8,6 @@ import shlex
 import subprocess
 import sys
 import threading
-import time
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -17,7 +16,7 @@ from types import SimpleNamespace
 import pytest
 
 from tests.fake_tool_launchers import python_tool
-from tests.fakes.pixi import FakePixi
+from tests.fakes.pixi import FakePixi, ObservedCancelToken, gate_pixi_query
 from tests.fakes.pixi import fake_pixi as fake_pixi
 from wgsextract_cli import api
 from wgsextract_cli.core import (
@@ -568,60 +567,63 @@ elif sys.argv[1] == "list":
 
 
 @pytest.mark.parametrize("blocked_command", ["info", "list"])
-def test_1766_cancelling_pixi_queries_is_local_to_each_caller(
-    tmp_path, monkeypatch, blocked_command
-):
-    started = tmp_path / "pixi-started"
-    pixi = python_tool(
-        tmp_path / "bin",
-        "pixi",
-        f"""\
-from pathlib import Path
-import sys, time
+@pytest.mark.parametrize(
+    "output_ready", [False, True], ids=["query-pending", "output-ready"]
+)
+def test_1938_cancelling_pixi_queries_is_local_to_each_caller(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    blocked_command: str,
+    output_ready: bool,
+) -> None:
+    app = tmp_path / "app"
+    app.mkdir()
+    manifest = app / "pixi.toml"
+    manifest.touch()
+    (app / "pixi.lock").touch()
+    pixi = FakePixi(tmp_path / "pixi", manifest)
+    prefix = pixi.env("t1k", locked=("t1k",))
+    monkeypatch.setenv("PIXI_EXE", str(pixi.exe))
+    monkeypatch.setattr(runtime, "source_checkout_root", lambda: app)
 
-started = Path({str(started)!r})
-if sys.argv[1] == {blocked_command!r} and not started.exists():
-    started.touch()
-    time.sleep(30)
-if sys.argv[1] == "info":
-    print('{{"environments_info": []}}')
-elif sys.argv[1] == "list":
-    print('[{{"name": "t1k"}}]')
-""",
+    owner = api.CancelToken()
+    waiter, active = ObservedCancelToken(), ObservedCancelToken()
+    owner_at_boundary, release_owner = gate_pixi_query(
+        monkeypatch, owner, blocked_command, output_ready=output_ready
     )
-    monkeypatch.setenv("PIXI_EXE", str(pixi))
-    owner, waiter, active = (api.CancelToken() for _ in range(3))
-    entering = threading.Event()
 
-    def available(cancel: api.CancelToken) -> bool | None:
+    def probe(cancel: api.CancelToken) -> bool | Path | None:
         with execution_context.bound(cancel=cancel):
-            if cancel is waiter:
-                entering.set()
+            if blocked_command == "info":
+                return pixi_tools.pixi_env_prefix("t1k")
             return pixi_tools.locked_for_platform("run-t1k")
 
     with ThreadPoolExecutor(max_workers=3) as executor:
-        first = executor.submit(available, owner)
+        first = executor.submit(probe, owner)
         try:
-            deadline = time.monotonic() + 20
-            while not started.exists():
-                assert time.monotonic() < deadline, "Pixi query did not start"
-                time.sleep(0.05)
-            waiting = executor.submit(available, waiter)
-            remaining = executor.submit(available, active)
-            assert entering.wait(timeout=10)
-            with pytest.raises(TimeoutError):
-                waiting.result(timeout=0.3)
+            assert owner_at_boundary.wait(timeout=20), "Pixi query did not start"
+            if output_ready:
+                # Only the completed query can provide a usable answer now.
+                pixi.set(**{f"{blocked_command}_stdout": "unavailable"})
+            waiting = executor.submit(probe, waiter)
+            remaining = executor.submit(probe, active)
+            assert waiter.checking.wait(timeout=10)
+            assert active.checking.wait(timeout=10)
             waiter.cancel()
             with pytest.raises(api.Cancelled):
                 waiting.result(timeout=10)
             owner.cancel()
+            release_owner.set()
             with pytest.raises(api.Cancelled):
                 first.result(timeout=10)
-            assert remaining.result(timeout=20) is True
+            assert remaining.result(timeout=20) == (
+                prefix if blocked_command == "info" else True
+            )
         finally:
             owner.cancel()
             waiter.cancel()
             active.cancel()
+            release_owner.set()
 
 
 # GATK on Windows: java with the native GKL sidecar on its classpath.
