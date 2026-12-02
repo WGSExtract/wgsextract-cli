@@ -8,6 +8,7 @@ import { desktopText } from "../desktop-text.js";
 import { ensureDataSource } from "../operations.js";
 import { state } from "../state.js";
 import { renderCheckboxGroup } from "./checkbox-group.js";
+import { matrixClaims, renderCheckboxMatrix } from "./checkbox-matrix.js";
 import { renderConfigEditor } from "./config-editor.js";
 import { renderLibraryList } from "./library-list.js";
 import { pathInputAttributes } from "./path-input.js";
@@ -15,6 +16,8 @@ import { pathInputAttributes } from "./path-input.js";
 /** Consecutive `"layout": "inline"` checkbox groups share one row, each with its options side by side. */
 export function renderControls(controls: ControlSpec[], context: CommandContext, location: ManifestLocation, invocations: ActionInvocations): string {
     const isInline = (control: ControlSpec) => control.kind === "checkboxGroup" && control.layout === "inline";
+    // A checkbox matrix shows its row groups itself.
+    const claimed = matrixClaims(controls).rows;
     let html = "";
     let row: string[] = [];
     const flush = () => {
@@ -24,17 +27,20 @@ export function renderControls(controls: ControlSpec[], context: CommandContext,
         }
     };
     for (const control of controls) {
+        if (claimed.has(control.id)) {
+            continue;
+        }
         if (isInline(control)) {
-            row.push(renderControl(control, context, location, invocations));
+            row.push(renderControl(control, context, location, invocations, controls));
             continue;
         }
         flush();
-        html += renderControl(control, context, location, invocations);
+        html += renderControl(control, context, location, invocations, controls);
     }
     flush();
     return html;
 }
-export function renderControl(control: ControlSpec, sectionContext: CommandContext, sectionLocation: ManifestLocation, invocations: ActionInvocations = new Map()) {
+export function renderControl(control: ControlSpec, sectionContext: CommandContext, sectionLocation: ManifestLocation, invocations: ActionInvocations = new Map(), shownControls: readonly ControlSpec[] = []) {
     const key = `control:${control.id}`;
     const location: ManifestLocation = { ...sectionLocation, controlID: control.id };
     let renderedControl = control;
@@ -61,6 +67,9 @@ export function renderControl(control: ControlSpec, sectionContext: CommandConte
             break;
         case "checkboxGroup":
             body = renderCheckboxGroup(renderedControl, sectionContext);
+            break;
+        case "checkboxMatrix":
+            body = renderCheckboxMatrix(renderedControl, shownControls, sectionContext, sectionLocation, invocations, state.dataSourcePayloads.get(key));
             break;
         case "infoGrid":
             body = renderInfoGrid(renderedControl);
