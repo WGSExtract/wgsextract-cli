@@ -149,6 +149,12 @@ test("bundle cache and cached extraction are private on POSIX (#1902)", { skip: 
     assert.equal((await stat(cache)).mode & 0o777, 0o700);
     assert.equal((await stat(root)).mode & 0o777, 0o700);
 
+    // On Linux the setgid bit can be inherited from a parent without granting group access.
+    await chmod(cache, 0o2700);
+    await chmod(root, 0o2700);
+    assert.equal((await stat(cache)).mode & 0o2777, 0o2700);
+    assert.equal(await extractBundleArchive(archive, "gzipManifest", cache), root);
+
     await chmod(cache, 0o755);
     await assert.rejects(() => extractBundleArchive(archive, "gzipManifest", cache), /private/);
   });

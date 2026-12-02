@@ -26,7 +26,7 @@ export async function pathInfo(filePath: string): Promise<Stats | undefined> {
 export function assertPrivateDirectory(directory: string, info: Stats) {
     assertRealDirectory(directory, info);
     const uid = process.geteuid?.();
-    if (uid !== undefined && (info.uid !== uid || (info.mode & 0o7777) !== 0o700)) {
+    if (uid !== undefined && (info.uid !== uid || (info.mode & 0o777) !== 0o700)) {
         throw new Error(`Bundle cache directory is not private or has an untrusted owner: ${directory}`);
     }
 }
