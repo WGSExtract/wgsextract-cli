@@ -3,6 +3,11 @@
 from . import _ANNOTATED, _SCORED, _VCF_IN, CommandHelp, _h
 
 ENTRIES: dict[str, CommandHelp] = {
+    "vcf clair3-onnx": _h(
+        "Float32 Clair3 probabilities in NPY format at --output; no VCF.",
+        "wgsextract vcf clair3-onnx --stage pileup --model pileup.onnx "
+        "--tensors pileup.npy --output pileup.prediction",
+    ),
     "vcf snp": _h(
         "snps.vcf.gz (+ .tbi); with --reference-evidence gvcf also "
         "bcftools.g.vcf.gz (+ .tbi).",
@@ -166,13 +171,19 @@ ENTRIES: dict[str, CommandHelp] = {
         f"wgsextract vcf unindex {_VCF_IN}",
     ),
     "vcf bgzf": _h(
-        "<input name>(.gz) in the output folder + .tbi: the same VCF, BGZF compressed.",
+        "<input name>(.gz) in the output folder + .tbi: the same VCF, BGZF "
+        "compressed from plain text or ordinary gzip.",
         f"wgsextract vcf bgzf {_VCF_IN}",
     ),
     "vcf gvcf-to-vcf": _h(
         "<stem>.vcf.gz (sample.g.vcf.gz gives sample.vcf.gz) + .tbi: the "
-        "gVCF's variant calls only.",
+        "gVCF's variant calls only. Drops reference blocks and no-calls and "
+        "trims symbolic <NON_REF> and <*> alleles.",
         "wgsextract vcf gvcf-to-vcf --vcf-input sample.g.vcf.gz",
+    ),
+    "vcf merge": _h(
+        "<stem>_merged.vcf.gz + .tbi: every record of the VCFs, sorted by position.",
+        "wgsextract vcf merge --vcf-input snps.vcf.gz --extra-vcf sv.vcf.gz",
     ),
     "vcf variantqc": _h(
         "<stem>.variantqc.html interactive VariantQC report from DISCVRSeq.",

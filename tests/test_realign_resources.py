@@ -189,7 +189,11 @@ def test_1728_realign_dry_run_budgets_replacing_a_symlink_on_its_own_volume(
         )
     )
 
-    alignment = result.details["stage_plan"]["stages"][0]
+    alignment = next(
+        stage
+        for stage in result.details["stage_plan"]["stages"]
+        if stage["stage"] == "align"
+    )
     old_volume = next(v for v in alignment["volumes"] if str(link) in v["paths"])
     if atomic:
         target_volume = next(v for v in alignment["volumes"] if str(out) in v["paths"])
