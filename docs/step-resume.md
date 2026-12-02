@@ -80,7 +80,8 @@ in the same output folder can reuse completed steps after you fix or install
 the missing track. If requested GTEx processing fails or is skipped, the chain
 removes the previous GTEx sidecar only if its manifest contains a matching
 whole-file fingerprint. It warns if a sidecar remains but is not part of the
-current run. The flag never downloads resources or bypasses path checks.
+current run. Cancelling an annotation stops the whole chain. The flag never
+downloads resources or bypasses path checks.
 
 Use `--dry-run` to see which steps would run or be reused, including
 publication and any requested table export. It writes the plan to

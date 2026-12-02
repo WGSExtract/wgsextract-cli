@@ -7,6 +7,7 @@ import sqlite3
 import subprocess
 from pathlib import Path
 
+from wgsextract_cli.core import stop
 from wgsextract_cli.core.gtex_data import SEQUENCE
 from wgsextract_cli.core.gtex_pairs import TSV_COLUMNS
 from wgsextract_cli.core.utils import WGSExtractError, popen
@@ -92,6 +93,15 @@ def write_matches(
                 matched_records += matched_alts > before
             if returncode := query.wait():
                 raise GtexQueryError(returncode)
+        except ValueError:
+            try:
+                returncode = query.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                pass
+            else:
+                if stop.child_exit_code(returncode):
+                    raise GtexQueryError(returncode) from None
+            raise
         finally:
             if query.poll() is None:
                 query.terminate()

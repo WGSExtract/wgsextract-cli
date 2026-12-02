@@ -532,9 +532,10 @@ def test_1887_stopped_gtex_query_cancels_the_chain(
     else:
         stop = "import os, signal; os.kill(os.getpid(), signal.SIGTERM)"
         expected = 128 + signal.SIGTERM
+    stopped_record = "print('chr1\\t10', end='', flush=True); " + stop
 
     def stopped_query(_args, **kwargs):
-        return popen([sys.executable, "-c", stop], **kwargs)
+        return popen([sys.executable, "-c", stopped_record], **kwargs)
 
     monkeypatch.setattr(gtex_matches, "popen", stopped_query)
     out = tmp_path / "chain"

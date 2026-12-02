@@ -17,6 +17,7 @@ from wgsextract_cli.core import (
     read_scope,
     regulatory_data,
     regulatory_overlap,
+    stop,
 )
 from wgsextract_cli.core._confidence_rules import thresholds_from
 from wgsextract_cli.core.artifacts import ChildRun, ended_as, lineage_args
@@ -50,12 +51,7 @@ from wgsextract_cli.core.workspace_activity import forward_workspace_admission
 
 from .._vep_run import vep_output_paths
 from .basic import record_variants, require_vcf_input, vcf_input_handler
-from .chain_publish import (
-    GtexAnnotationError,
-    annotation_stop_code,
-    publish_chain,
-    publish_gtex,
-)
+from .chain_publish import GtexAnnotationError, publish_chain, publish_gtex
 from .chain_scope import ChainScope, resolve_scope, select_records, vcf_indexes
 from .clinvar_revel import CLINVAR_ANNOTATED, REVEL_ANNOTATED
 from .deleteriousness import CADD_ANNOTATED, GERP_ANNOTATED
@@ -349,7 +345,7 @@ def _run_annotation(
 def _child_stop_code(error: BaseException) -> int | None:
     cause = error.__cause__
     if isinstance(cause, subprocess.CalledProcessError):
-        return annotation_stop_code(cause.returncode)
+        return stop.child_exit_code(cause.returncode)
     return None
 
 
