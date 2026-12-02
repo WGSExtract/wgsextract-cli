@@ -8,7 +8,10 @@ use crate::{update_e2e_overlay, BackendProcess};
 
 mod cache;
 pub(super) mod native_dialog;
+mod network;
 use cache::DownloadedUpdate;
+use network::require_update_network;
+pub(crate) use network::UpdateNetworkSettingsFile;
 
 pub(crate) const AUTO_UPDATE_ENV: &str = "GFC_TAURI_AUTO_UPDATE";
 pub(crate) const AUTO_ACCEPT_UPDATE_ENV: &str = "GFC_TAURI_AUTO_ACCEPT_UPDATE";
@@ -56,6 +59,10 @@ pub(crate) async fn gfc_update_check<R: tauri::Runtime>(
     prior_bytes_rid: Option<ResourceId>,
 ) -> Result<UpdateCheckResponse, UpdateCheckError> {
     let app = webview.app_handle().clone();
+    require_update_network(&app).map_err(|detail| UpdateCheckError {
+        code: "network-not-allowed",
+        detail: detail.into(),
+    })?;
     let current_version = app.package_info().version.to_string();
     write_update_status("checking");
     update_e2e_overlay::update(
@@ -142,6 +149,7 @@ pub(crate) async fn gfc_update_download<R: tauri::Runtime>(
     accepted_by: Option<String>,
 ) -> Result<UpdateDownloadResponse, String> {
     let app = webview.app_handle().clone();
+    require_update_network(&app)?;
     let update = webview
         .resources_table()
         .get::<tauri_plugin_updater::Update>(update_rid)
@@ -156,6 +164,7 @@ pub(crate) async fn gfc_update_download<R: tauri::Runtime>(
         Ok(())
     })
     .await?;
+    require_update_network(&app)?;
     update_e2e_overlay::update(
         &app,
         "Downloading update",
@@ -366,7 +375,59 @@ fn write_update_status(event: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_flag;
+    use super::{
+        gfc_update_check, gfc_update_download, native_dialog::gfc_update_check_from_menu,
+        parse_flag, UpdateNetworkSettingsFile,
+    };
+
+    #[test]
+    fn issue_1905_native_updaters_refuse_without_network_consent() {
+        let directory = tempfile::tempdir().unwrap();
+        let settings_path = directory.path().join("settings.json");
+        let app = tauri::test::mock_builder()
+            .manage(UpdateNetworkSettingsFile(settings_path.clone()))
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        let window = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .unwrap();
+        let webview = AsRef::<tauri::Webview<_>>::as_ref(&window);
+
+        for saved in [
+            None,
+            Some("{"),
+            Some(r#"{"networkMode":"full"}"#),
+            Some(r#"{"networkConsent":"accepted","networkMode":"off"}"#),
+        ] {
+            if let Some(saved) = saved {
+                std::fs::write(&settings_path, saved).unwrap();
+            }
+            let result =
+                tauri::async_runtime::block_on(gfc_update_check(webview.clone(), None, None));
+            assert!(
+                matches!(result, Err(error) if error.code == "network-not-allowed"),
+                "{saved:?}"
+            );
+            let download =
+                tauri::async_runtime::block_on(gfc_update_download(webview.clone(), 0, None));
+            let menu = gfc_update_check_from_menu(app.handle().clone());
+            assert!(
+                matches!(download, Err(detail) if menu.as_ref().err() == Some(&detail)),
+                "{saved:?}"
+            );
+        }
+
+        // An explicit download may proceed after "Not now"; reaching the missing resource
+        // checks that the guard re-reads the saved choice without contacting an update server.
+        std::fs::write(
+            &settings_path,
+            r#"{"networkConsent":"deferred","networkMode":"low","checkForUpdatesAtLaunch":false}"#,
+        )
+        .unwrap();
+        let download =
+            tauri::async_runtime::block_on(gfc_update_download(webview.clone(), 0, None));
+        assert!(matches!(download, Err(detail) if detail.contains("resource")));
+    }
 
     #[test]
     fn startup_update_check_flag_turns_off_only_when_said_so() {

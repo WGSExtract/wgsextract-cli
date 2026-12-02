@@ -5,8 +5,8 @@ use tauri_plugin_updater::UpdaterExt;
 use crate::{native_strings::NativeStrings, update_e2e_overlay};
 
 use super::{
-    blocking, env_flag, install_and_stop_backend, update_before_exit_hook, write_update_status,
-    AUTO_ACCEPT_UPDATE_ENV,
+    blocking, env_flag, install_and_stop_backend, require_update_network, update_before_exit_hook,
+    write_update_status, AUTO_ACCEPT_UPDATE_ENV,
 };
 
 /// Tells the web UI what File > Check for Updates found, so the app version turns red (or back) without a second check.
@@ -25,7 +25,10 @@ fn emit_menu_check_result<R: tauri::Runtime>(
 }
 
 #[tauri::command]
-pub(crate) fn gfc_update_check_from_menu<R: tauri::Runtime>(app: tauri::AppHandle<R>) {
+pub(crate) fn gfc_update_check_from_menu<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+) -> Result<(), String> {
+    require_update_network(&app)?;
     tauri::async_runtime::spawn(async move {
         let strings = NativeStrings::for_app(&app);
         let current_version = app.package_info().version.to_string();
@@ -53,6 +56,10 @@ pub(crate) fn gfc_update_check_from_menu<R: tauri::Runtime>(app: tauri::AppHandl
                 return;
             }
         };
+        if let Err(error) = require_update_network(&app) {
+            eprintln!("{error}");
+            return;
+        }
         let update = match updater.check().await {
             Ok(update) => update,
             Err(error) => {
@@ -171,10 +178,14 @@ pub(crate) fn gfc_update_check_from_menu<R: tauri::Runtime>(app: tauri::AppHandl
 
         let _ = blocking(|| {
             update_e2e_overlay::pause_for_review();
-            write_update_status("downloading");
             Ok(())
         })
         .await;
+        if let Err(error) = require_update_network(&app) {
+            eprintln!("{error}");
+            return;
+        }
+        write_update_status("downloading");
         update_e2e_overlay::update(
             &app,
             "Downloading update",
@@ -253,6 +264,7 @@ pub(crate) fn gfc_update_check_from_menu<R: tauri::Runtime>(app: tauri::AppHandl
             }
         }
     });
+    Ok(())
 }
 
 fn show_update_message<R: tauri::Runtime>(
