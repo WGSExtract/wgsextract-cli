@@ -38,6 +38,12 @@ from .rendering import (
     NOT_DIAGNOSIS,
     _number,
 )
+from .subject import (
+    alignment_matches,
+    outside_calls_match,
+    source_reads_match,
+    source_vcf_matches,
+)
 
 COMMAND = "report"
 # Relatedness compares people; reading both inputs does not link their samples.
@@ -383,16 +389,49 @@ class _Context:
     alignment: str | None
     vcf: str | None
     gene_list: str | Path | None = None
+    sample: str | None = None
+    shared_vcf: bool = False
     # A selected run's manifest -> the newer attempt that failed (or was
     # cancelled) after it.
     superseded: dict[str, Source] = field(default_factory=dict)
     # Each PharmCAT gene's result and evidence, from the pharmacogenomics section.
     pgx_genes: dict[str, PgxGene] = field(default_factory=dict)
 
+    def matches_alignment(self, path: Path) -> bool:
+        return self.sample is None or alignment_matches(path, self.sample, self.sources)
+
+    def matches_source_reads(self, source: Source) -> bool:
+        return source_reads_match(source, self.sample, self.sources)
+
+    def matches_vcf_sample(self, source: Source, bound: str | None) -> bool:
+        return source_vcf_matches(source, self.sample, bound, self.shared_vcf)
+
+    def latest_vcf(
+        self,
+        match: Callable[[Source], bool],
+        binding: Callable[[Source], object] | None = None,
+    ) -> Source | None:
+        def matches(source: Source) -> bool:
+            if not match(source):
+                return False
+            if self.sample is not None and not outside_calls_match(
+                source,
+                self.sources,
+                self.matches_source_reads,
+                require_producer=self.shared_vcf,
+            ):
+                return False
+            value = binding(source) if binding else source.metrics.get("vcf_sample")
+            return self.matches_vcf_sample(
+                source, value if isinstance(value, str) else None
+            )
+
+        return self.latest(matches)
+
     def latest(self, match: Callable[[Source], bool]) -> Source | None:
         """:func:`latest` of this sample's runs, remembering the newest
         attempt when it ended unsuccessfully after the successful run chosen."""
-        hits = [s for s in self.sources if match(s)]
+        hits = [s for s in self.sources if match(s) and self.matches_source_reads(s)]
         chosen = latest(hits, lambda _: True)
         newest = max(hits, key=lambda s: s.finished, default=None)
         if (
@@ -583,6 +622,10 @@ def _contaminated(ctx: _Context, inputs: Iterable[Path]) -> float | None:
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         threshold = contamination.max_contamination()
         return float(value) if threshold and value >= threshold else None
+    if ctx.sample is not None:
+        return (
+            None  # The legacy file fallback can borrow another person's workspace fact.
+        )
     for file in inputs:
         if (found := contamination.contaminated(file)) is not None:
             return found
@@ -594,7 +637,14 @@ def _contamination_fact(ctx: _Context, run: Source | None) -> ReportFactDocument
     workspace (only that file's, or the genome folder's), else from its
     newest successful `qc contamination` run."""
     path = ctx.folder / ctx.alignment if ctx.alignment else None
-    fact = contamination.sample_contamination(path) if path else None
+    if path and ctx.sample is None:
+        fact = contamination.sample_contamination(path)
+    elif path and ctx.matches_alignment(path):
+        from wgsextract_cli.core.sample_context import known
+
+        fact = known("contamination", path)
+    else:
+        fact = None
     if fact is not None:
         found = fact.to_dict()
         value = found.get("value")

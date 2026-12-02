@@ -142,7 +142,7 @@ def _load_or_create_genome_config(
     genome_dir: Path, *, discover_vcf: bool = True, persist: bool = True
 ) -> dict[str, Any]:
     config_path = genome_dir / GENOME_CONFIG_NAME
-    raw = _load_genome_config(config_path)
+    raw = read_genome_config(config_path)
     existing = {key: value for key, value in raw.items() if isinstance(value, str)}
     discovered = _discover_genome_files(genome_dir, existing, discover_vcf=discover_vcf)
     additions = {
@@ -158,7 +158,7 @@ def _load_or_create_genome_config(
     return {**existing, **additions}
 
 
-def _load_genome_config(config_path: Path) -> dict[str, Any]:
+def read_genome_config(config_path: Path) -> dict[str, Any]:
     if not config_path.exists():
         return {}
     try:

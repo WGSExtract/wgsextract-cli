@@ -20,7 +20,8 @@ same `wgsextract.lookup/1` document as the result's `details`.
 ## Inputs
 
 - `--input`: the sample's VCF or BCF, variants-only or a gVCF. A
-  multi-sample file needs `--sample`; the first sample is never assumed.
+  multi-sample file needs `--sample` or a
+  [matching configured sample identity](usage.md#choosing-a-vcf-sample).
 - Reference evidence: an explicit `--gvcf`, else the input itself when it is
   a gVCF, else the gVCF its run published beside it
   ([reference evidence](reference-evidence.md#commands-that-read-it)).

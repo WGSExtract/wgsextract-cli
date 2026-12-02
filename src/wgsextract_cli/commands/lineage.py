@@ -174,6 +174,8 @@ def run_mt_haplogroup(params: MtHaplogroupParams, *, tree_links: bool = False) -
     is_alignment = input_lower.endswith((".bam", ".cram"))
     if not is_alignment and not is_vcf_path(input_file, bcf=False):
         raise WGSExtractError("--input must be a BAM, CRAM or VCF file.")
+    if is_alignment and params.sample is not None:
+        raise WGSExtractError("--sample requires VCF input.")
 
     logging.info("Running mtDNA haplogroup analysis...")
 
@@ -296,7 +298,14 @@ def run_mt_haplogroup(params: MtHaplogroupParams, *, tree_links: bool = False) -
             input_file = temp_vcf
         else:
             # Filter VCF to chrM to avoid Haplogrep errors on large VCFs
-            chr_m = extract_vcf_chromosome(input_file, "MT", temp_vcf)
+            from wgsextract_cli.core.vcf_samples import list_samples, vcf_sample_index
+
+            names = list_samples(input_file)
+            sample = names[vcf_sample_index(names, params.sample, path=input_file)]
+            current_result().add_metrics(
+                vcf_sample=sample, vcf_multisample=len(names) > 1
+            )
+            chr_m = extract_vcf_chromosome(input_file, "MT", temp_vcf, sample=sample)
             mapped = _require_rcrs(temp_vcf, chr_m) == CHM13_CHRM
             input_file = temp_vcf
             if mapped:

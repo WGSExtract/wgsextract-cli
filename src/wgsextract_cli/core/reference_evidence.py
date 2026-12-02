@@ -734,21 +734,25 @@ def site_states(
 
 
 def readable(gvcf: str, sample: str | None, work: Path) -> str | None:
-    """``gvcf`` as the classifier reads it (an indexed bgzipped gVCF whose
-    first sample is ``sample``): itself, or a copy in ``work``. None when it
-    doesn't hold ``sample``."""
-    samples = run_command(
-        ["bcftools", "query", "-l", gvcf], capture_output=True
-    ).stdout.splitlines()
+    """An indexed single-sample gVCF for the classifier, or None when an
+    optional evidence file does not hold the already-selected sample."""
+    from wgsextract_cli.core.vcf_samples import (
+        list_samples,
+        sample_file_args,
+        vcf_sample_index,
+    )
+
+    samples = list_samples(gvcf)
     if not samples or (sample is not None and sample not in samples):
         return None
+    selected = samples[vcf_sample_index(samples, sample, path=gvcf)]
     indexed = gvcf.endswith((".gz", ".bgz")) and any(
         Path(gvcf + suffix).is_file() for suffix in (".tbi", ".csi")
     )
-    if (sample is None or samples[0] == sample) and len(samples) == 1 and indexed:
+    if len(samples) == 1 and indexed:
         return gvcf
     copy = str(work / "evidence.g.vcf.gz")
-    run_command(["bcftools", "view", "--no-version", "-s", sample or samples[0],
+    run_command(["bcftools", "view", "--no-version", *sample_file_args(work, selected),
                  "-Oz", "-o", copy, gvcf])  # fmt: skip
     run_command(["bcftools", "index", "-t", copy])
     return copy

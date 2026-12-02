@@ -35,6 +35,7 @@ from .context import (
     CONFIDENCE,
     NOT_ASSESSED,
     SECTIONS,
+    Source,
     _command_or_role,
     _Context,
     _finding,
@@ -73,8 +74,30 @@ def _vcf_build(path: Path) -> str | None:
     return canonical_build(build_from_chr1_length(sequence_lengths("".join(lines))))
 
 
+def clinvar_sample(source: Source) -> str | None:
+    value = next(
+        (
+            entry.get("sample")
+            for entry in source.details.get("confidence") or []
+            if isinstance(entry, Mapping) and entry.get("role") == "clinvar_pathogenic"
+        ),
+        source.metrics.get("vcf_sample"),
+    )
+    return value if isinstance(value, str) else None
+
+
+def clinvar_source(ctx: _Context) -> Source | None:
+    matches = _command_or_role("vcf clinvar", "clinvar_pathogenic")
+    return ctx.latest_vcf(
+        lambda candidate: (
+            matches(candidate) and not candidate.metrics.get("annotation_only")
+        ),
+        clinvar_sample,
+    )
+
+
 def _clinvar(ctx: _Context) -> ReportClinvarDocument:
-    source = ctx.latest(_command_or_role("vcf clinvar", "clinvar_pathogenic"))
+    source = clinvar_source(ctx)
     common = _section("clinvar", [source], ctx)
     described = gene_lists.describe(ctx.gene_list)
     section: ReportClinvarDocument = {

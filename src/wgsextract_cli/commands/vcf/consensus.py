@@ -29,12 +29,16 @@ from wgsextract_cli.core.variant_files import (
     check_vcf_build,
     chromosome_rename_mapping,
     ensure_vcf_prepared,
-    get_vcf_samples,
     match_chromosome_name,
     vcf_index_chromosomes,
     verify_paths_exist,
 )
 from wgsextract_cli.core.vcf_input import is_gvcf
+from wgsextract_cli.core.vcf_samples import (
+    list_samples,
+    sample_file_args,
+    vcf_sample_index,
+)
 
 from .basic import require_vcf_input, vcf_input_handler
 
@@ -67,27 +71,6 @@ def _reference_lengths(ref: str) -> dict[str, int]:
     with open(fai) as f:
         rows = (line.split("\t", 2) for line in f if line.strip())
         return {name: int(length) for name, length, _ in rows}
-
-
-def _pick_sample(vcf_path: str, sample: str | None) -> str | None:
-    samples = get_vcf_samples(vcf_path)
-    if sample:
-        if sample not in samples:
-            raise WGSExtractError(
-                f"Sample '{sample}' is not in {vcf_path} (samples: "
-                f"{', '.join(samples) or 'none'})."
-            )
-        return sample
-    if len(samples) > 1:
-        raise WGSExtractError(
-            f"{vcf_path} has {len(samples)} samples; choose one with --sample "
-            f"({', '.join(samples)})."
-        )
-    if not samples:
-        raise WGSExtractError(
-            f"{vcf_path} has no genotype columns, so a consensus cannot be built."
-        )
-    return None
 
 
 def _reference_region(region: str, lengths: dict[str, int]) -> str:
@@ -152,10 +135,12 @@ def _prepare_vcf(
             with open(regions_file, "w", newline="\n") as f:
                 f.write("".join(f"{c}\t1\t{2**31 - 1}\n" for c in shared))
             view += ["--regions-file", regions_file]
-    if not (mapping or gvcf or "--regions" in view or "--regions-file" in view):
+    if not (
+        mapping or gvcf or sample or "--regions" in view or "--regions-file" in view
+    ):
         return vcf
     if sample:
-        view += ["--samples", sample]
+        view += sample_file_args(workdir, sample)
     if gvcf:
         view.append("--trim-alt-alleles")
     prepared = str(Path(workdir, "prepared.bcf"))
@@ -340,8 +325,10 @@ def run_to_fasta(params: VcfToFastaParams) -> None:
     stem = input_stem(input_vcf)
     out_fasta = Path(outdir, f"{stem}_consensus.fa.gz")
     out_chain = Path(outdir, f"{stem}_consensus.chain") if params.chain else None
-    input_vcf = ensure_vcf_prepared(input_vcf)
-    sample = _pick_sample(input_vcf, params.sample)
+    source = input_vcf
+    input_vcf = ensure_vcf_prepared(source)
+    samples = list_samples(input_vcf)
+    sample = samples[vcf_sample_index(samples, params.sample, path=source)]
 
     gvcf = is_gvcf(input_vcf)
     uncalled = params.uncalled
@@ -359,8 +346,6 @@ def run_to_fasta(params: VcfToFastaParams) -> None:
     region = _reference_region(params.region, lengths) if params.region else None
     include = None if params.include_filtered else _PASSING
     consensus_cmd = ["bcftools", "consensus", *HAPLOTYPE_OPTIONS[params.haplotype]]
-    if sample:
-        consensus_cmd += ["--samples", sample]
     if uncalled == "n":
         consensus_cmd += ["--missing", "N"]
     if mask:
@@ -386,7 +371,15 @@ def run_to_fasta(params: VcfToFastaParams) -> None:
             with tempfile.TemporaryDirectory(
                 dir=scratch_parent(outdir), prefix=".wgse_consensus_"
             ) as w:
-                vcf = _prepare_vcf(input_vcf, contigs, region, sample, gvcf, threads, w)
+                vcf = _prepare_vcf(
+                    input_vcf,
+                    contigs,
+                    region,
+                    sample if len(samples) > 1 else None,
+                    gvcf,
+                    threads,
+                    w,
+                )
                 vcf = _match_ambiguous_ref_bases(vcf, ref, threads, w)
                 if uncalled == "n":
                     uncalled_bed = str(Path(w, "uncalled.bed"))
@@ -397,9 +390,7 @@ def run_to_fasta(params: VcfToFastaParams) -> None:
                 if params.haplotype == "iupac":
                     # IUPAC codes can't express a heterozygous indel, which
                     # bcftools would apply in full; apply homozygous indels only.
-                    samples = get_vcf_samples(vcf)
-                    index = samples.index(sample) if sample in samples else 0
-                    het_indel = f'(TYPE!~"indel" || GT[{index}]!="het")'
+                    het_indel = '(TYPE!~"indel" || GT[0]!="het")'
                     consensus_include = (
                         f"({include}) && {het_indel}" if include else het_indel
                     )
@@ -423,9 +414,7 @@ def run_to_fasta(params: VcfToFastaParams) -> None:
     result = current_result()
     result.set_reference(ref)
     result.add_output(out_fasta, "consensus_fasta")
-    # No --sample means the VCF's only sample was used.
-    used = sample or next(iter(get_vcf_samples(input_vcf)), None)
-    result.add_metrics(sample=used, haplotype=params.haplotype, uncalled=uncalled)
+    result.add_metrics(sample=sample, haplotype=params.haplotype, uncalled=uncalled)
     if out_chain:
         logging.info(f"Liftover chain (reference -> consensus) written to {out_chain}")
         result.add_output(out_chain, "liftover_chain", kind="chain")

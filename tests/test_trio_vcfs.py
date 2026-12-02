@@ -434,7 +434,7 @@ def test_1897_joint_vcf_roles_follow_selected_sample_names(
         return
     if selection == "implicit":
         args = args[2:]
-        message = "multiple samples; select one with --proband-sample"
+        message = "--proband-sample"
     elif selection == "absent":
         args[1] = "UNKNOWN"
         message = "no sample named 'UNKNOWN'"

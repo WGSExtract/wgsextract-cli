@@ -141,11 +141,12 @@ class PanelAuditParams(PanelCheckParams):
     COMMAND = "panel audit"
 
     vcf_input: Path = param(
-        help="Local single-sample annotated VCF, gVCF or BCF",
+        help="Local annotated VCF, gVCF or BCF",
         flags=("--vcf-input",),
         path="file",
         metavar="VCF",
     )
+    sample: str | None = param(None, help="VCF sample name.")
     research_panel: bool = param(
         False,
         help="Acknowledge research-only use, not diagnosis.",

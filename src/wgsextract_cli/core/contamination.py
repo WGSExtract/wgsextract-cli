@@ -46,11 +46,11 @@ def sample_contamination(file: PathInput | None) -> sample_workspace.Fact | None
     return facts[0] if facts else None
 
 
-def contaminated(file: PathInput | None) -> float | None:
+def contaminated(file: PathInput | None, *, exact: bool = False) -> float | None:
     """The recorded FREEMIX that applies to ``file`` when it is at or above
     ``qc_max_contamination``, else None."""
     threshold = max_contamination()
-    fact = sample_contamination(file)
+    fact = sample_workspace.known(FACT, file) if exact else sample_contamination(file)
     if fact is None or not threshold or not isinstance(fact.value, (str, int, float)):
         return None
     try:
@@ -60,12 +60,14 @@ def contaminated(file: PathInput | None) -> float | None:
     return value if value >= threshold else None
 
 
-def warn_if_contaminated(file: PathInput | None, what: str = "genotypes") -> None:
+def warn_if_contaminated(
+    file: PathInput | None, what: str = "genotypes", *, exact: bool = False
+) -> None:
     """Warn, once per run, that ``what`` from ``file`` may be wrong because
     its sample is contaminated."""
     if any(w.code == WARNING for w in current_result().warnings):
         return
-    value = contaminated(file)
+    value = contaminated(file, exact=exact)
     if value is None or file is None:
         return
     threshold = max_contamination()
@@ -78,3 +80,33 @@ def warn_if_contaminated(file: PathInput | None, what: str = "genotypes") -> Non
         freemix=round(value, 4),
         threshold=threshold,
     )
+
+
+def confidence_contamination(
+    files: tuple[PathInput | None, ...], sample: str | None, *, cohort: bool
+) -> float | None:
+    """For joint callsets, only a verified alignment can supply FREEMIX."""
+    from wgsextract_cli.core.artifact_facts import file_facts
+    from wgsextract_cli.core.read_scope import may_follow
+    from wgsextract_cli.core.result_files import file_kind
+
+    evidence = [
+        (str(file), file_kind(file))
+        for file in files
+        if file is not None and may_follow(file)
+    ]
+    cohort |= any(
+        kind in ("vcf", "bcf") and len(file_facts(path, kind).samples) > 1
+        for path, kind in evidence
+    )
+    for path, kind in evidence:
+        if cohort and (
+            sample is None
+            or kind not in ("bam", "cram")
+            or file_facts(path, kind).samples != [sample]
+        ):
+            continue
+        if (value := contaminated(path, exact=cohort)) is not None:
+            warn_if_contaminated(path, "the calls labelled", exact=cohort)
+            return value
+    return None

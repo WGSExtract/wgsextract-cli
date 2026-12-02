@@ -91,10 +91,9 @@ def header_samples(header: str, kind: str) -> list[str]:
         from wgsextract_cli.core.ultima import read_groups
 
         return sorted({g["SM"] for g in read_groups(header) if g.get("SM")})
-    for line in header.splitlines():
-        if line.startswith("#CHROM"):
-            return line.rstrip("\r\n").split("\t")[9:]
-    return []
+    from wgsextract_cli.core.vcf_samples import header_samples as vcf_header_samples
+
+    return vcf_header_samples(header)
 
 
 def assembly_of(lengths: Mapping[str, int]) -> str | None:

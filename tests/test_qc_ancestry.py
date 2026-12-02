@@ -14,6 +14,7 @@ from pathlib import Path
 import jsonschema
 import numpy as np
 import pytest
+import tomli_w
 
 from tests.ancestry_helpers import build, calls_vcf, raw_23andme, reads_bam
 from tests.fake_tool_launchers import python_tool, require_bare_name_fakes
@@ -25,6 +26,7 @@ from wgsextract_cli.core import (
     personal_report,
     sample_workspace,
 )
+from wgsextract_cli.core.config import read_toml
 
 TRUTH = [0.6, 0.3, 0.1, 0.0, 0.0, 0.0, 0.0]
 
@@ -221,7 +223,9 @@ def test_1903_raw_ancestry_facts_from_before_the_fix_are_not_reused(tmp_path, sa
     assert workspace.detected("ancestry", raw) is not None
 
     toml = folder / sample_workspace.WORKSPACE_FILE
-    toml.write_text(toml.read_text().replace("version = 2", "version = 1"))
+    document = read_toml(toml)
+    document["detected"][workspace.key(raw)]["ancestry"]["version"] = 1
+    toml.write_text(tomli_w.dumps(document), encoding="utf-8")
 
     assert workspace.detected("ancestry", raw) is None
 

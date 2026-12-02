@@ -23,6 +23,7 @@ from wgsextract_cli.core.report_documents import (
     ReportVariantDocument,
     ReportWarningDocument,
 )
+from wgsextract_cli.core.utils import UsageError
 
 from . import acmg_calls
 from .clinical import (
@@ -33,6 +34,7 @@ from .context import (
     CONFIDENCE,
     NOT_ASSESSED,
     SECTIONS,
+    Source,
     _command_or_role,
     _contaminated,
     _Context,
@@ -52,7 +54,17 @@ def _acmg_research(ctx: _Context) -> ReportAcmgDocument | None:
     """fastVEP's automated ACMG/AMP classes (`vcf acmg`, issue 629): the
     carried alleles' classes, and the P/LP calls in the gene list's genes
     under its reporting rules. Research only; None when `vcf acmg` never ran."""
-    source = ctx.latest(_command_or_role("vcf acmg", "acmg_summary"))
+    from .subject import vcf_names
+
+    matches = _command_or_role("vcf acmg", "acmg_summary")
+
+    def compatible(candidate: Source) -> bool:
+        if not matches(candidate) or ctx.sample is None:
+            return matches(candidate)
+        path = candidate.output("annotated_vcf")
+        return path is None or ctx.sample in vcf_names(path)
+
+    source = ctx.latest(compatible) or ctx.latest(matches)
     if source is None:
         return None
     common = _section("acmg_research", [source], ctx)
@@ -103,7 +115,11 @@ def _acmg_research(ctx: _Context) -> ReportAcmgDocument | None:
             vcf,
             variant_confidence.thresholds_from(),
             contaminated=_contaminated(ctx, source.files("inputs")) is not None,
+            sample=ctx.sample,
+            source=ctx.folder / ctx.vcf if ctx.vcf else None,
         )
+    except UsageError:
+        found = None  # The selected report subject is not bound to this optional VCF.
     except (OSError, EOFError, ValueError, IndexError, zlib.error) as e:
         section["warnings"].append(
             ReportWarningDocument(
@@ -114,17 +130,14 @@ def _acmg_research(ctx: _Context) -> ReportAcmgDocument | None:
         )
         section["summary"] = "The classified VCF can't be read."
         return section
-    samples = found.header.samples
-    if len(samples) > 1:
-        section["warnings"].append(
-            ReportWarningDocument(
-                code="confidence_first_sample_only",
-                message=f"The classes counted and the calls listed are the first "
-                f"sample's ({samples[0]}) of this {len(samples)}-sample VCF; "
-                "subset it to the intended sample (bcftools view -s) and rerun "
-                "vcf acmg.",
-            )
+    if found is None:
+        section["status"] = "not_run"
+        _missing(
+            section,
+            "ACMG findings for the selected sample",
+            ctx.command_for("vcf acmg", ctx.vcf, "vcf.gz"),
         )
+        return section
     if found.rare_imputed:
         section["warnings"].append(
             ReportWarningDocument(
@@ -259,7 +272,10 @@ _NOT_CARRIED = {"0/0", "0|0", "./.", ".|.", ".", "0"}
 
 
 def _structural_variants(ctx: _Context) -> ReportSvDocument:
-    source = ctx.latest(_command_or_role("vcf sv-freq", "sv_frequencies"))
+    source = ctx.latest_vcf(
+        _command_or_role("vcf sv-freq", "sv_frequencies"),
+        lambda candidate: candidate.metrics.get("sample"),
+    )
     section: ReportSvDocument = {
         **_section("structural_variants", [source], ctx),
         **ReportSvFields(),

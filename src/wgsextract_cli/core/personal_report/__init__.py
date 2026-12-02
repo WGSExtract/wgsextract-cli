@@ -444,6 +444,7 @@ def build_report(
     results: Iterable[Path] = (),
     sources: list[Source] | None = None,
     gene_list: str | Path | None = None,
+    sample: str | None = None,
     pgx_context: PgxContext | None = None,
     cpic: CpicData | None = None,
 ) -> ReportDocument:
@@ -459,10 +460,64 @@ def build_report(
         sources = sample_sources(folder, input_file, results)
     workspace = SampleWorkspace(folder)
     alignment, vcf = _choose_inputs(folder, input_file, sources, workspace)
+    from wgsextract_cli.core.variant_files import is_vcf_path
+
+    from .subject import (
+        ALIGNMENTS,
+        alignment_matches,
+        alignment_names,
+        report_vcf_sample,
+        vcf_names,
+    )
+
+    subject_vcf = input_file if input_file and is_vcf_path(input_file) else None
+    subject_vcf = subject_vcf or (folder / vcf if vcf else None)
+    if input_file is not None and input_file.suffix.lower() in ALIGNMENTS:
+        names = alignment_names(input_file, sources)
+        if sample is not None and names and names != [sample]:
+            raise UsageError(f"{input_file} does not identify sample {sample!r}.")
+        if len(names) == 1 and sample is None:
+            sample = names[0]
+            if (
+                subject_vcf
+                and vcf_names(subject_vcf)
+                and sample not in vcf_names(subject_vcf)
+            ):
+                subject_vcf = None
+                vcf = None
+    sample = report_vcf_sample(subject_vcf, sample)
+    shared = subject_vcf is not None and len(vcf_names(subject_vcf)) > 1
+    if (
+        alignment
+        and sample is not None
+        and not alignment_matches(folder / alignment, sample, sources)
+    ):
+        alignment = None
     main_file = alignment or vcf
-    described = workspace.describe(folder / main_file if main_file else None)
-    ctx = _Context(folder, sources, dict(described), alignment, vcf, gene_list)
-    info = latest(sources, _command("info"))
+    view = workspace.describe(folder / main_file if main_file else None)
+    described = dict(view)
+    if sample is not None:
+        described["overrides"] = {}
+        bound_files = {
+            key: value
+            for key, value in view["files"].items()
+            if (
+                alignment_matches(path, sample, sources)
+                if (path := workspace.file_path(key)).suffix.lower() in ALIGNMENTS
+                else vcf_names(path) == [sample]
+            )
+        }
+        described["files"] = bound_files
+        key = view.get("file")
+        described["effective"] = {
+            name: fact
+            for name, fact in view.get("effective", {}).items()
+            if key is not None and key in bound_files and fact.get("file") == key
+        }
+    ctx = _Context(
+        folder, sources, described, alignment, vcf, gene_list, sample, shared
+    )
+    info = ctx.latest_vcf(_command("info"))
     name = (
         input_stem(alignment or vcf or "")
         or (

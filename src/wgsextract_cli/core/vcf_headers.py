@@ -31,23 +31,6 @@ def _assembly_build(value: str) -> str | None:
     return canonical_build(value, exact=True) or build_from_path(value)
 
 
-def vcf_sample_index(
-    samples: list[str], selected: str | None, *, label: str, option: str
-) -> int:
-    """Resolve an exact sample name to a zero-based sample column."""
-    if not samples:
-        raise UsageError(f"{label} VCF has no samples.")
-    if selected is None:
-        if len(samples) == 1:
-            return 0
-        raise UsageError(f"{label} VCF has multiple samples; select one with {option}.")
-    if selected not in samples:
-        raise UsageError(f"{label} VCF has no sample named {selected!r}.")
-    if samples.count(selected) != 1:
-        raise UsageError(f"{label} VCF sample {selected!r} is ambiguous.")
-    return samples.index(selected)
-
-
 @dataclass(frozen=True)
 class Contig:
     name: str

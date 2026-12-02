@@ -554,12 +554,16 @@ def _overview_contamination(report: dict) -> tuple[Any, set[str]]:
 
 
 def _acmg_run(
-    folder: Path, *, samples: tuple[str, ...] = ("S",), mutyh_info: str = ""
+    folder: Path,
+    *,
+    samples: tuple[str, ...] = ("S",),
+    mutyh_info: str = "",
+    hom_ref_samples: frozenset[str] = frozenset(),
 ) -> Path:
     """A `vcf acmg` run (issue 629) on the sample's VEP VCF: a carried LP in
     MUTYH and P elsewhere, a carried VUS, and an LP the sample doesn't carry.
-    Every sample has the same genotypes; ``mutyh_info`` is added to the MUTYH
-    LP's INFO. Returns the classified VCF."""
+    ``hom_ref_samples`` do not carry the listed alleles. ``mutyh_info`` is
+    added to the MUTYH LP's INFO. Returns the classified VCF."""
     brca2, mutyh = _mid("BRCA2"), _mid("MUTYH")
     csq = "Allele|Consequence|IMPACT|SYMBOL|HGVSc|HGVSp|CANONICAL"
     lines = [
@@ -594,7 +598,10 @@ def _acmg_run(
             info += f";{mutyh_info}"
         lines.append(
             f"{chrom}\t{pos}\t.\t{ref}\t{alt}\t50\tPASS\t{info}\tGT:AD:DP:GQ\t"
-            + "\t".join([sample_fields] * len(samples))
+            + "\t".join(
+                "0/0:40,0:40:99" if name in hom_ref_samples else sample_fields
+                for name in samples
+            )
         )
     plain = folder / "acmg_annotated.vcf"
     plain.write_text("\n".join(lines) + "\n")

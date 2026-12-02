@@ -249,11 +249,12 @@ def test_region_outside_vcf_is_reference_and_unknown_contig_fails(tmp_path):
 
 
 def test_unknown_sample_and_sites_only_vcf_are_rejected(tmp_path):
-    with pytest.raises(WGSExtractError, match="'X' is not in"):
+    with pytest.raises(WGSExtractError, match="no sample named 'X'"):
         _to_fasta(tmp_path, _rec(12, "T", "C", "1/1"), "--sample", "X")
+    ref = tmp_path / "ref.fa"
     vcf = _vcf(tmp_path / "s.vcf.gz", "chr1\t12\t.\tT\tC\t50\tPASS\t.\n", samples=())
-    with pytest.raises(WGSExtractError, match="no genotype columns"):
-        consensus._pick_sample(vcf, None)
+    with pytest.raises(WGSExtractError, match="no samples"):
+        run_wgsextract("vcf", "to-fasta", "--input", vcf, "--ref", str(ref))
 
 
 def test_missing_reference_fails_before_writing(tmp_path):
