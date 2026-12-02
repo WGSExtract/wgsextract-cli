@@ -479,6 +479,60 @@ def test_914_real_lazy_command_and_startup_tests_are_selected() -> None:
     assert "tests/test_cli_parser.py" in selected
 
 
+def test_1872_import_layers_run_for_combined_resource_and_specs_changes(
+    tmp_path: Path,
+) -> None:
+    def git(*args: str) -> str:
+        return subprocess.check_output(
+            ["git", "-c", "core.hooksPath=/dev/null", *args],
+            cwd=tmp_path,
+            text=True,
+        ).strip()
+
+    def commit(*paths: str) -> None:
+        git("add", "--", *paths)
+        git("commit", "--quiet", "-m", "selection fixture")
+
+    git("init", "--quiet")
+    git("config", "user.name", "CI Test")
+    git("config", "user.email", "ci@example.invalid")
+    guards = {"tests/test_import_layers.py", "tests/test_text_newlines.py"}
+    repository(tmp_path, dict.fromkeys(guards, "def test_guard(): pass\n"))
+    commit(*guards)
+    base = git("rev-parse", "HEAD")
+
+    # Representative paths from #1813 (resource split) and #1814 (API specs).
+    # Keep the fixture paths distinct from literal reads of the real worktree.
+    package = "/".join(("src", "wgsextract_cli"))
+    changes = (
+        (
+            "commands/_microarray_outputs.py",
+            "core/_resource_alignment.py",
+        ),
+        (
+            "api/_specs/microarray.py",
+            "cli/registration/microarray.py",
+        ),
+    )
+    for relative_paths in changes:
+        paths = [f"{package}/{path}" for path in relative_paths]
+        repository(tmp_path, dict.fromkeys(paths, "pass\n"))
+        commit(*paths)
+    for relative_paths in changes:
+        for path in relative_paths:
+            assert select_tests([f"{package}/{path}"], repository=tmp_path) == sorted(
+                guards
+            )
+
+    output = dict(
+        line.split("=", 1)
+        for line in run_router(tmp_path, base, "--queue").splitlines()
+    )
+    assert guards <= set(json.loads(output["queue_tests"]))
+    assert json.loads(output["ubuntu_tests"]) == []
+    assert json.loads(output["windows_tests"]) == []
+
+
 def test_1496_split_help_catalog_selects_help_contract_tests() -> None:
     paths = ["src/wgsextract_cli/commands/_help_catalog/vcf.py"]
     selected = select_tests(paths)

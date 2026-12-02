@@ -21,6 +21,15 @@ ENTRIES: dict[str, CommandHelp] = {
         "wgsextract microarray compare --input file1.csv --input2 file2.zip",
         "wgsextract microarray compare --input ancestry.txt --input2 23andme.txt --outdir ./out",
     ),
+    "microarray liftover": _h(
+        "Lifts one consumer microarray RAW file (plain, .gz or .zip) to Build "
+        "36, 37, 38 or T2T CHM13 v2.0 as <stem>_<build>.txt (or .csv), "
+        "keeping the vendor's layout. Markers that don't map once to the same "
+        "chromosome are dropped and counted; calls in inverted regions are "
+        "complemented. --targets lists the builds the installed chains reach.",
+        "wgsextract microarray liftover --input genome.txt --target 38",
+        "wgsextract microarray liftover --input genome.txt --targets",
+    ),
     "microarray merge": _h(
         "Merges 2 to 10 consumer microarray RAW files (plain, .gz or .zip) on "
         "the same reference build into a 23andMe-style 4-column superkit "

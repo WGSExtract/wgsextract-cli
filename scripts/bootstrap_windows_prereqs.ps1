@@ -234,22 +234,23 @@ function Ensure-Pixi {
     }
 
     Write-Step "Pixi was not found; installing Pixi..."
-    if ($env:PIXI_VERSION -and $env:PIXI_VERSION -notin @("v0.82.0", "0.82.0")) {
-        throw "No trusted Pixi checksums for $env:PIXI_VERSION; use v0.82.0."
+    $bootstrapVersion = "0.84.1"
+    if ($env:PIXI_VERSION -and $env:PIXI_VERSION -notin @("v$bootstrapVersion", $bootstrapVersion)) {
+        throw "No trusted Pixi checksums for $env:PIXI_VERSION; use v$bootstrapVersion."
     }
     $arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
     switch ($arch) {
         "AMD64" {
             $asset = "pixi-x86_64-pc-windows-msvc.exe"
-            $expected = "89c7455923dac401c1853310894d87fa06602911b838e389a46c7bc8df00171e"
+            $expected = "c70256c52b93f8012282bac0986c35f31731ff3a74298c8ed047d11a7b997199"
         }
         "ARM64" {
             $asset = "pixi-aarch64-pc-windows-msvc.exe"
-            $expected = "d205d144618bdc83e25dba1a10c8cff8f39e9da85c06e142a9ec0d0c8f6d3559"
+            $expected = "05b6a46a57802b6d46a605571739c0be4652012f8404bfaba51c21fc3825bda6"
         }
         default { throw "Unsupported Pixi architecture: $arch" }
     }
-    $url = if ($PixiInstallUrl) { $PixiInstallUrl } else { "https://github.com/prefix-dev/pixi/releases/download/v0.82.0/$asset" }
+    $url = if ($PixiInstallUrl) { $PixiInstallUrl } else { "https://github.com/prefix-dev/pixi/releases/download/v$bootstrapVersion/$asset" }
     if ($PixiInstallSha256) { $expected = $PixiInstallSha256 }
     $bin = Get-PixiBinDirectory
     New-Item -ItemType Directory -Path $bin -Force | Out-Null

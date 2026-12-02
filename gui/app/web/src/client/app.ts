@@ -82,6 +82,10 @@ window.addEventListener("error", (event) => {
     console.error("Unhandled desktop UI error:", event.error ?? event.message);
     event.preventDefault();
 });
+const initialDevReloadId = document.querySelector<HTMLMetaElement>('meta[name="gfc-dev-reload"]')?.content;
+if (initialDevReloadId) {
+    installDevReload(initialDevReloadId);
+}
 await bootstrap();
 async function bootstrap(locale?: string) {
     try {
@@ -149,7 +153,7 @@ async function bootstrap(locale?: string) {
         initialLaunch = false;
         if (state.networkSettings.consent === "pending") showNetworkConsent(onNetworkChoice);
         if (bundle.devReload) {
-            installDevReload();
+            installDevReload(bundle.devReloadId);
         }
         if (shouldAutoRunSetup) {
             void runStartupSetup(true);
@@ -338,7 +342,7 @@ function renderError(error: unknown) {
     app.innerHTML = `<main class="loading-screen"><h1>${escapeHTML(state.labels.loadWebUITitle ?? "Could not load Web UI")}</h1><p class="inline-error">${escapeHTML(message)}</p></main>`;
     syncNetworkSettingsControls(app);
 }
-function installDevReload() {
+function installDevReload(instanceId?: string) {
     if (devReloadInstalled || typeof EventSource === "undefined") {
         return;
     }
@@ -347,9 +351,11 @@ function installDevReload() {
     let connected = false;
     events.addEventListener("reload", () => window.location.reload());
     // EventSource reconnects after the dev server restarts; the new server has a new API token,
-    // so reload to pick it up rather than failing every request with 401.
-    events.addEventListener("ready", () => {
-        if (connected) {
+    // so reload to pick it up rather than failing every request with 401. Also reload if the server
+    // already restarted between loading the page and connecting to /dev/reload.
+    events.addEventListener("ready", (event) => {
+        const serverInstanceId = event instanceof MessageEvent ? String(event.data ?? "") : "";
+        if (connected || (instanceId && serverInstanceId && serverInstanceId !== instanceId)) {
             window.location.reload();
         }
         connected = true;

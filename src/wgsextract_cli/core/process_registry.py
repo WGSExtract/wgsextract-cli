@@ -11,7 +11,8 @@ import threading
 import time
 import weakref
 from collections.abc import Callable, Iterator, Sequence
-from contextlib import contextmanager, suppress
+from contextlib import AbstractContextManager, contextmanager, nullcontext, suppress
+from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any
 
 from wgsextract_cli.core import stop
@@ -21,6 +22,8 @@ from wgsextract_cli.core.errors import WGSExtractError
 
 if TYPE_CHECKING:
     import psutil
+
+    from wgsextract_cli.core._posix_process_run import PosixProcessRun
 
 _Popen = subprocess.Popen
 _getpgid: Callable[[int], int] | None = getattr(os, "getpgid", None)
@@ -60,6 +63,31 @@ class ProcessRegistry:
         self._lock = threading.Lock()
         self._refusing_all = False
         self._refusing: set[object] = set()
+        self._posix_run: PosixProcessRun | None = None
+        self._spawn_owner: ContextVar[PosixProcessRun | None] = ContextVar(
+            "process_spawn_owner", default=None
+        )
+
+    @contextmanager
+    def track_detached_tools(self) -> Iterator[None]:
+        """Track tools across launcher exit for the duration of a CLI run."""
+        if uses_windows_processes():
+            yield
+            return
+        from wgsextract_cli.core._posix_process_run import PosixProcessRun
+
+        previous = self._posix_run
+        run = self._posix_run = PosixProcessRun()
+        token = self._spawn_owner.set(run)
+        try:
+            yield
+        finally:
+            try:
+                run.close_admission()
+                run.cleanup()
+            finally:
+                self._spawn_owner.reset(token)
+                self._posix_run = previous
 
     def register_process(self, key: str, process: subprocess.Popen[Any]) -> None:
         from wgsextract_cli.core.execution_context import current
@@ -89,6 +117,8 @@ class ProcessRegistry:
         if refusing:
             # Started after cancel(): it raced the cleanup, so stop it now.
             terminate_trees([process])
+            if (run := self._spawn_owner.get()) is not None:
+                run.cleanup(scope, rescan=True)
 
     def spawn(
         self,
@@ -143,16 +173,29 @@ class ProcessRegistry:
         **kwargs: Any,
     ) -> subprocess.Popen[Any]:
         flags = process_group_kwargs() if new_group else {}
+        ownership: AbstractContextManager[dict[str | bytes, str | bytes] | None] = (
+            nullcontext()
+        )
         if uses_windows_processes():
             flags["creationflags"] = (
                 flags.get("creationflags", 0) | 0x4
             )  # CREATE_SUSPENDED
+        elif (run := self._spawn_owner.get()) is not None:
+            from wgsextract_cli.core.execution_context import current
+
+            ownership = run.launch_environment(
+                current().process_scope, kwargs.get("env")
+            )
         launch = factory or subprocess.Popen
-        process = launch(command, **flags, **kwargs)
+        process: subprocess.Popen[Any] | None = None
         try:
-            if new_group:
-                remember_process_group(process)
-            self.register_process(key, process)
+            with ownership as env:
+                if env is not None:
+                    kwargs["env"] = env
+                process = launch(command, **flags, **kwargs)
+                if new_group:
+                    remember_process_group(process)
+                self.register_process(key, process)
             if uses_windows_processes() and process.poll() is None:
                 # Popen closes the primary thread handle; psutil can resume by PID.
                 import psutil
@@ -162,9 +205,10 @@ class ProcessRegistry:
                 except psutil.NoSuchProcess:
                     pass  # Cancellation can terminate the suspended launcher.
         except BaseException:
-            terminate_trees([process])
-            close_pipes(process)
-            self.unregister_process(key, process)
+            if process is not None:
+                terminate_trees([process])
+                close_pipes(process)
+                self.unregister_process(key, process)
             raise
         return process
 
@@ -261,6 +305,14 @@ class ProcessRegistry:
             for process in stopped:
                 self._scopes.pop(process, None)
         terminate_trees(stopped)
+        if (run := self._posix_run) is not None:
+            run.cleanup(scope)
+
+    def shutdown(self) -> None:
+        """Stop admitting POSIX launches before cleaning up the whole CLI."""
+        if (run := self._posix_run) is not None:
+            run.close_admission()
+        self.cleanup()
 
 
 def wait_with_cancel(
@@ -730,7 +782,7 @@ proc_registry = ProcessRegistry()
 
 def cleanup_processes() -> None:
     """Entry point for atexit and normal CLI shutdown."""
-    proc_registry.cleanup()
+    proc_registry.shutdown()
 
 
 atexit.register(cleanup_processes)

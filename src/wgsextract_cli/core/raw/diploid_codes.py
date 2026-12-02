@@ -250,8 +250,19 @@ def decode_insertion_seq(ins_seq: str) -> tuple[str, str]:
     return "".join(h1), "".join(h2)
 
 
+def _sanitize_modifier_value(value: str) -> str:
+    """Keep GenBank ``[key=value]`` modifier values single-line and bracket-safe."""
+    cleaned = value.replace("\r", " ").replace("\n", " ").replace("\t", " ")
+    cleaned = cleaned.replace("[", "(").replace("]", ")")
+    return cleaned.strip()
+
+
 def _format_modifiers(modifiers: Mapping[str, str]) -> str:
-    parts = [f"[{k}={v}]" for k, v in modifiers.items() if v]
+    parts = [
+        f"[{k}={sanitized}]"
+        for k, v in modifiers.items()
+        if v and (sanitized := _sanitize_modifier_value(str(v)))
+    ]
     return (" " + " ".join(parts)) if parts else ""
 
 
@@ -271,10 +282,40 @@ def format_ref_header(
     return f">{chrom}{_format_modifiers(mods)}"
 
 
-def format_insertion_header(chrom: str, pos: int, length: int) -> str:
-    """Format an insertion-contig header line (without trailing newline)."""
-    mods = {"LN": str(length), "anchor": f"{chrom}:{pos}"}
+def format_insertion_header(
+    chrom: str,
+    pos: int,
+    length: int,
+    *,
+    alleles: tuple[str, str] | None = None,
+    anchor_alleles: tuple[str, str] | None = None,
+) -> str:
+    """Format an insertion-contig header line (without trailing newline).
+
+    When ``anchor_alleles`` is given (e.g. ``('AG', 'C')`` for a heterozygous
+    anchor paired with a heterozygous insertion), emits ``[anchor_alleles=...]``
+    in sorted order so ``from-fasta`` preserves exact anchor-to-insertion
+    linkage. Otherwise, when ``alleles`` is given for multi-base compound-het
+    insertions, adds ``[alleles=<a1>,<a2>]`` in sorted deterministic order.
+    """
+    mods: dict[str, str] = {"LN": str(length), "anchor": f"{chrom}:{pos}"}
+    if anchor_alleles is not None:
+        p1, p2 = sorted((anchor_alleles[0].upper(), anchor_alleles[1].upper()))
+        mods["anchor_alleles"] = f"{p1},{p2}"
+    elif alleles is not None:
+        a1, a2 = sorted((alleles[0].upper(), alleles[1].upper()))
+        mods["alleles"] = f"{a1},{a2}"
     return f">{chrom}_{pos}{_format_modifiers(mods)}"
+
+
+def insertion_needs_allele_metadata(ins1: str, ins2: str, encoded: str) -> bool:
+    """Return True if column-by-column decoding cannot uniquely recover ``{ins1, ins2}``."""
+    s1 = ins1.upper().replace("U", "T")
+    s2 = ins2.upper().replace("U", "T")
+    if not s1 or not s2 or s1 == s2:
+        return False
+    d1, d2 = decode_insertion_seq(encoded)
+    return sorted((d1, d2)) != sorted((s1, s2))
 
 
 def parse_fasta_header(line: str) -> FastaHeader:

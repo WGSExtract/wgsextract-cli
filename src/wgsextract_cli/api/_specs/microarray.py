@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import argparse
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -17,6 +17,7 @@ from .._params import Params, param
 from .._shared import (
     depth_param,
     input_param,
+    optional_input_param,
     outdir_param,
     ref_param,
     table_format_param,
@@ -322,4 +323,98 @@ class MicroarrayMergeParams(Params):
     def implied_paths(self) -> Iterator[tuple[str, Path]]:
         yield from super().implied_paths()
         if self.outdir is None:
+            yield "outdir", self.output_folder()
+
+
+def _build_type(flag: str) -> Callable[[str], str]:
+    """--target/--source-build, checked while parsing."""
+
+    def parse(text: str) -> str:
+        from wgsextract_cli.core.microarray.raw_liftover_chains import parse_build
+
+        try:
+            parse_build(text, flag)
+        except UsageError as error:
+            raise argparse.ArgumentTypeError(str(error)) from None
+        return text
+
+    return parse
+
+
+@dataclass(frozen=True, kw_only=True)
+class MicroarrayLiftoverParams(DownloadParams):
+    """Lift one consumer microarray RAW file (23andMe, AncestryDNA, FTDNA,
+    MyHeritage, ...) to another reference build, keeping the vendor's layout.
+
+    Markers the liftOver chains don't place exactly once on the same
+    chromosome are dropped and counted; calls in regions inverted between the
+    builds are complemented. Missing public liftOver chains require
+    ``download``; the genotypes never leave this computer.
+    """
+
+    COMMAND = "microarray liftover"
+
+    input: Path | None = optional_input_param(
+        "Consumer microarray RAW file (plain text, .gz, or .zip) to lift."
+    )
+    target: str | None = param(
+        None,
+        flags=("--target",),
+        help="Build to write: 36 (NCBI36), 37 (GRCh37), 38 (GRCh38) or t2t "
+        "(T2T CHM13 v2.0). Only builds a liftOver chain reaches are accepted; "
+        "--targets lists them.",
+        cli_type=_build_type("--target"),
+        metavar="BUILD",
+    )
+    source_build: str | None = param(
+        None,
+        flags=("--source-build",),
+        help="The input's build when detection is wrong (default: detected from "
+        "the chip revision or the file header, else GRCh37).",
+        cli_type=_build_type("--source-build"),
+        metavar="BUILD",
+    )
+    targets: bool = param(
+        False,
+        help="List the builds this reference library can lift the input to "
+        "(or, without --input, any RAW file to), and why the others are not "
+        "available, then exit.",
+        action="store_true",
+    )
+    values: bool = param(
+        False,
+        help="With --targets, print a compact values JSON object for GUI data sources.",
+        action="store_true",
+    )
+    ref: Path | None = ref_param()
+    outdir: Path | None = outdir_param("WGSEv6/ beside --input")
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if self.targets:
+            return
+        if self.input is None:
+            raise UsageError("--input is required (a microarray RAW file to lift).")
+        if self.target is None:
+            raise UsageError(
+                "--target is required: 36, 37, 38 or t2t (see --targets for the "
+                "builds this library can reach)."
+            )
+
+    def output_folder(self) -> Path:
+        """Destination folder: outdir, else output_directory([input]) or WGSEv6/."""
+        if self.outdir is not None:
+            return Path(self.outdir)
+        if self.input is None:
+            return Path.cwd()
+        from wgsextract_cli.core.config import output_directory
+
+        folder = output_directory([str(self.input)])
+        if folder:
+            return Path(folder)
+        return self.input.expanduser().absolute().parent / "WGSEv6"
+
+    def implied_paths(self) -> Iterator[tuple[str, Path]]:
+        yield from super().implied_paths()
+        if self.outdir is None and self.input is not None and not self.targets:
             yield "outdir", self.output_folder()

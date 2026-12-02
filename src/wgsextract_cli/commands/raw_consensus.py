@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import logging
 import os
 import subprocess
 import tempfile
+from collections.abc import Iterator
 from pathlib import Path
+from typing import IO
 
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._runtime import checkpoint
@@ -14,7 +18,6 @@ from wgsextract_cli.api._specs.raw import RawFromFastaParams, RawToFastaParams
 from wgsextract_cli.commands.vcf.consensus import (
     _pick_sample,
     _reference_lengths,
-    _reference_region,
     is_gvcf,
 )
 from wgsextract_cli.core.atomic_output import publish_output_set
@@ -26,6 +29,10 @@ from wgsextract_cli.core.dependency_checks import (
 from wgsextract_cli.core.messages import LOG_MESSAGES
 from wgsextract_cli.core.output_location import single_output_path
 from wgsextract_cli.core.paths import absolute_path
+from wgsextract_cli.core.raw._io import (
+    parse_region_spec,
+    resolve_ref_for_dfna,
+)
 from wgsextract_cli.core.raw.fasta_to_gvcf import diploid_fasta_to_gvcf
 from wgsextract_cli.core.raw.gvcf_to_fasta import gvcf_to_diploid_fasta
 from wgsextract_cli.core.ref_library.assets import input_stem
@@ -41,6 +48,8 @@ from wgsextract_cli.core.variant_files import (
     check_vcf_build,
     ensure_vcf_prepared,
     get_vcf_samples,
+    indexed_vcf_publication,
+    match_chromosome_name,
     verify_paths_exist,
 )
 
@@ -68,6 +77,95 @@ def _infer_reference_code(ref_path: str, explicit: str | None) -> str:
     if explicit:
         return explicit
     return input_stem(ref_path)
+
+
+def _prepare_variant_input(input_vcf: str, staging_dir: Path, threads: str) -> str:
+    """Prepare VCF/gVCF/BCF input without mutating the user's input folder.
+
+    ``ensure_vcf_prepared`` uses ``tabix -p vcf`` which cannot index binary BCF.
+    For ``.bcf``, reuse an existing up-to-date ``.csi`` index, or write a
+    CSI-indexed BCF copy inside a dedicated staging subdirectory via ``bcftools view``.
+    """
+    if not input_vcf.lower().endswith(".bcf"):
+        return ensure_vcf_prepared(input_vcf)
+    src = Path(input_vcf)
+    csi = Path(f"{input_vcf}.csi")
+    if csi.is_file() and csi.stat().st_mtime >= src.stat().st_mtime:
+        return input_vcf
+    bcf_dir = staging_dir / "_input_bcf"
+    bcf_dir.mkdir(exist_ok=True)
+    staged_bcf = bcf_dir / src.name
+    run_command(
+        [
+            "bcftools",
+            "view",
+            "--threads",
+            threads,
+            "-Ob",
+            "--write-index",
+            "-o",
+            str(staged_bcf),
+            input_vcf,
+        ],
+        capture_output=True,
+    )
+    return str(staged_bcf)
+
+
+@contextlib.contextmanager
+def _bgzip_text_writer(dest: Path, threads: str) -> Iterator[IO[str]]:
+    """Stream UTF-8 LF text into ``bgzip`` and always reap the child before closing."""
+    with dest.open("wb") as raw_out, tempfile.TemporaryFile() as bgzip_err:
+        proc = popen(
+            ["bgzip", "--threads", threads, "-c"],
+            stdin=subprocess.PIPE,
+            stdout=raw_out,
+            stderr=bgzip_err,
+        )
+        assert proc.stdin is not None
+        wrapper = io.TextIOWrapper(proc.stdin, encoding="utf-8", newline="\n")
+        failed_in_body = False
+        try:
+            yield wrapper
+        except BaseException:
+            failed_in_body = True
+            raise
+        finally:
+            try:
+                wrapper.close()
+            except BrokenPipeError:
+                pass
+            finally:
+                rc = proc.wait()
+        if not failed_in_body and rc != 0:
+            bgzip_err.seek(0)
+            raise WGSExtractError(
+                "bgzip compression failed: "
+                + bgzip_err.read().decode(errors="replace").strip()[-1000:]
+            )
+
+
+def _resolve_raw_region(region: str, lengths: dict[str, int]) -> str:
+    """Validate and normalize ``--region`` against reference contigs (colon-safe)."""
+    raw_chrom, start1, end1 = parse_region_spec(
+        region, single_base_as_point=True, known_contigs=set(lengths)
+    )
+    matched = match_chromosome_name(raw_chrom, list(lengths))
+    if not matched:
+        raise WGSExtractError(
+            f"Region contig '{raw_chrom}' is not in the reference FASTA."
+        )
+    contig_len = lengths[matched]
+    if start1 > contig_len:
+        raise WGSExtractError(
+            f"Region start {start1} exceeds length of '{matched}' ({contig_len} bp)."
+        )
+    if end1 is not None:
+        clamped_end = min(end1, contig_len)
+        return f"{matched}:{start1}-{clamped_end}"
+    if start1 > 1:
+        return f"{matched}:{start1}-{contig_len}"
+    return matched
 
 
 def run_to_fasta(params: RawToFastaParams) -> None:
@@ -106,73 +204,56 @@ def run_to_fasta(params: RawToFastaParams) -> None:
     out_path = Path(single_output_path(input_vcf, params.output, outdir, default_name))
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
-    prepared_vcf = ensure_vcf_prepared(input_vcf)
-    sample = _pick_sample(prepared_vcf, params.sample)
-    used_sample = sample or next(iter(get_vcf_samples(prepared_vcf)), stem)
-
-    gvcf = is_gvcf(prepared_vcf)
-    uncalled = params.uncalled
-    if uncalled == "auto":
-        uncalled = "dot" if gvcf else "ref"
-        logging.info(
-            "Uncalled positions will be %s (%s).",
-            "marked unread ('.', or 'N' over reference N)"
-            if uncalled == "dot"
-            else "left as the reference base",
-            "gVCF input" if uncalled == "dot" else "variant-only VCF input",
-        )
-
-    lengths = _reference_lengths(ref)
-    check_vcf_build(prepared_vcf, lengths, "--ref")
-    region = _reference_region(params.region, lengths) if params.region else None
-    ref_code = _infer_reference_code(ref, params.reference_code)
-
-    logging.info(
-        RAW_LOG["raw_to_fasta_writing"].format(output=out_path)
-        + (f" (region {region})" if region else "")
-    )
     try:
         with tempfile.TemporaryDirectory(
             dir=out_path.parent, prefix=".wgse_publish_", ignore_cleanup_errors=True
         ) as staging:
-            staged_fasta = Path(staging, out_path.name)
+            staging_dir = Path(staging)
+            prepared_vcf = _prepare_variant_input(input_vcf, staging_dir, threads)
+            sample = _pick_sample(prepared_vcf, params.sample)
+            used_sample = sample or next(iter(get_vcf_samples(prepared_vcf)), stem)
+
+            gvcf = is_gvcf(prepared_vcf)
+            uncalled = params.uncalled
+            if uncalled == "auto":
+                uncalled = "dot" if gvcf else "ref"
+                logging.info(
+                    "Uncalled positions will be %s (%s).",
+                    "marked unread ('.', or 'N' over reference N)"
+                    if uncalled == "dot"
+                    else "left as the reference base",
+                    "gVCF input" if uncalled == "dot" else "variant-only VCF input",
+                )
+
+            lengths = _reference_lengths(ref)
+            check_vcf_build(prepared_vcf, lengths, "--ref")
+            region = (
+                _resolve_raw_region(params.region, lengths) if params.region else None
+            )
+            ref_code = _infer_reference_code(ref, params.reference_code)
+
+            logging.info(
+                RAW_LOG["raw_to_fasta_writing"].format(output=out_path)
+                + (f" (region {region})" if region else "")
+            )
+            staged_fasta = staging_dir / out_path.name
             if compress:
-                with (
-                    staged_fasta.open("wb") as raw_out,
-                    tempfile.TemporaryFile() as bgzip_err,
-                ):
-                    proc = popen(
-                        ["bgzip", "--threads", threads, "-c"],
-                        stdin=subprocess.PIPE,
-                        stdout=raw_out,
-                        stderr=bgzip_err,
-                        text=True,
+                with _bgzip_text_writer(staged_fasta, threads) as text_out:
+                    stats = gvcf_to_diploid_fasta(
+                        prepared_vcf,
+                        ref,
+                        text_out,
+                        sample=sample,
+                        sample_label=used_sample,
+                        reference_code=ref_code,
+                        region=region,
+                        uncalled=uncalled,
+                        include_filtered=params.include_filtered,
+                        min_dp=params.min_dp,
+                        min_gq=params.min_gq,
+                        mask_ref_n=params.mask_ref_n,
+                        mask_bed=mask,
                     )
-                    assert proc.stdin is not None
-                    try:
-                        stats = gvcf_to_diploid_fasta(
-                            prepared_vcf,
-                            ref,
-                            proc.stdin,
-                            sample=sample,
-                            sample_label=used_sample,
-                            reference_code=ref_code,
-                            region=region,
-                            uncalled=uncalled,
-                            include_filtered=params.include_filtered,
-                            min_dp=params.min_dp,
-                            min_gq=params.min_gq,
-                            mask_ref_n=params.mask_ref_n,
-                            mask_bed=mask,
-                        )
-                    finally:
-                        proc.stdin.close()
-                    if proc.wait() != 0:
-                        bgzip_err.seek(0)
-                        raise WGSExtractError(
-                            "bgzip compression failed: "
-                            + bgzip_err.read().decode(errors="replace").strip()[-1000:]
-                        )
                 run_command(
                     ["samtools", "faidx", str(staged_fasta)], capture_output=True
                 )
@@ -182,7 +263,7 @@ def run_to_fasta(params: RawToFastaParams) -> None:
                     staged_fasta: out_path,
                 }
             else:
-                with staged_fasta.open("w", encoding="ascii", newline="\n") as text_out:
+                with staged_fasta.open("w", encoding="utf-8", newline="\n") as text_out:
                     stats = gvcf_to_diploid_fasta(
                         prepared_vcf,
                         ref,
@@ -213,7 +294,7 @@ def run_to_fasta(params: RawToFastaParams) -> None:
 
     result = current_result()
     result.set_reference(ref)
-    result.add_output(out_path, "diploid_consensus_fasta", kind="dfna")
+    result.add_output(out_path, "diploid_consensus_fasta")
     result.add_metrics(
         sample=used_sample,
         reference_code=ref_code,
@@ -248,7 +329,7 @@ def run_from_fasta(params: RawFromFastaParams) -> None:
     outdir = os.fspath(params.outdir or absolute_path(input_fasta).parent)
     Path(outdir).mkdir(parents=True, exist_ok=True)
 
-    ref = ReferenceLibrary(params.ref, None).fasta
+    ref = resolve_ref_for_dfna(params.ref, input_fasta)
     if not ref or not Path(ref).is_file():
         raise WGSExtractError(
             LOG_MESSAGES["ref_required_for"].format(
@@ -275,43 +356,20 @@ def run_from_fasta(params: RawFromFastaParams) -> None:
             dir=out_path.parent, prefix=".wgse_publish_", ignore_cleanup_errors=True
         ) as staging:
             staged_vcf = Path(staging, out_path.name)
-            with (
-                staged_vcf.open("wb") as raw_out,
-                tempfile.TemporaryFile() as bgzip_err,
-            ):
-                proc = popen(
-                    ["bgzip", "--threads", threads, "-c"],
-                    stdin=subprocess.PIPE,
-                    stdout=raw_out,
-                    stderr=bgzip_err,
-                    text=True,
+            with _bgzip_text_writer(staged_vcf, threads) as text_out:
+                stats = diploid_fasta_to_gvcf(
+                    input_fasta,
+                    ref,
+                    text_out,
+                    sample=params.sample,
+                    region=params.region,
+                    haploid_contigs=haploid_set,
+                    emit_nocall_blocks=params.emit_nocall_blocks,
+                    verify_md5=params.verify_md5,
                 )
-                assert proc.stdin is not None
-                try:
-                    stats = diploid_fasta_to_gvcf(
-                        input_fasta,
-                        ref,
-                        proc.stdin,
-                        sample=params.sample,
-                        region=params.region,
-                        haploid_contigs=haploid_set,
-                        emit_nocall_blocks=params.emit_nocall_blocks,
-                        verify_md5=params.verify_md5,
-                    )
-                finally:
-                    proc.stdin.close()
-                if proc.wait() != 0:
-                    bgzip_err.seek(0)
-                    raise WGSExtractError(
-                        "bgzip compression failed: "
-                        + bgzip_err.read().decode(errors="replace").strip()[-1000:]
-                    )
             run_command(["tabix", "-p", "vcf", str(staged_vcf)], capture_output=True)
-            outputs = {
-                Path(f"{staged_vcf}.tbi"): Path(f"{out_path}.tbi"),
-                staged_vcf: out_path,
-            }
-            publish_output_set(outputs, checkpoint=checkpoint)
+            outputs, obsolete = indexed_vcf_publication(staged_vcf, out_path)
+            publish_output_set(outputs, retire=obsolete, checkpoint=checkpoint)
     except (OSError, subprocess.SubprocessError, WGSExtractError) as exc:
         raise WGSExtractError(
             f"Diploid consensus FASTA to gVCF conversion failed: {exc}"

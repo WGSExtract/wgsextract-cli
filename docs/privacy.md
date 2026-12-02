@@ -81,6 +81,18 @@ writes a separate local file, not a transfer. Keep all cohort files and
 temporary work on an access-controlled disk outside synced folders and
 network mounts; the CLI cannot tell whether a directory is synced.
 
+[`cohort export-beacon`](cohort.md#export-a-local-beacon-v2-snapshot) writes a
+local Beacon v2 JSON file of allele counts and frequencies only. It refuses
+to write a file if the cohort is below the minimum or no allele passes all
+the minimums below. It never writes a participant join or uploads the
+snapshot. The allele denominators disclose more than `summarize --export`;
+both files need a separate disclosure review before sharing.
+
+[`cohort export-burden`](cohort.md#prepare-a-private-burden-test-handoff-for-regenie)
+is a different, private local-file handoff. It requires `--private-handoff`
+because it writes participant IDs, genotypes, and ancestry covariates.
+It does not apply the aggregate disclosure minimums or authorize any transfer.
+
 The exact summary keeps all rows and flags those that fall below the
 disclosure minimums. The optional export omits those rows entirely. These
 top-level `config.toml` settings can be overridden for a single run:
@@ -100,8 +112,8 @@ as a starting point. The **10** ALT-copy minimum is a separate, configurable
 check on allele copies, not an independent-person privacy rule. These are
 local screening defaults, not compliance with either policy.
 
-The result manifest records the active thresholds and number of flagged
-rows. `cohort_small_cohort` warns about cohort size; `cohort_low_callable_samples`,
+The summary result manifest records the active thresholds and number of
+flagged rows. `cohort_small_cohort` warns about cohort size; `cohort_low_callable_samples`,
 `cohort_low_allele_count`, `cohort_low_carriers`, and `cohort_low_non_carriers`
 report counts of flagged rows by reason without listing variants. A row can
 trigger more than one warning reason. `cohort_related_participants` reports
@@ -164,6 +176,7 @@ queries. The separate `vep download` command fetches public data only.
 | `qc ancestry --download` | GitHub WGSExtract releases/CDN | Pinned HGDP+1KG reference filename, not sample ancestry or positions |
 | `microarray --download` | `hgdownload.soe.ucsc.edu`; GitHub WGSExtract releases/CDN as mirror | Whole hg18→hg19 / hg19→hg38 chain filenames; sample coordinates are lifted locally and never sent |
 | `ref microarray-targets --download` | Same UCSC hosts and mirrors as `microarray` | Whole liftOver chains for building public chip targets; the command never reads sample data |
+| `microarray liftover --download` | `hgdownload.soe.ucsc.edu` (GitHub WGSExtract releases as mirror for hg18→hg19 and hg19→hg38); `s3-us-west-2.amazonaws.com/human-pangenomics` for the T2T CHM13 v2.0 chains | Whole pinned liftOver chain filenames; the RAW file's markers are lifted locally and never sent |
 | `vcf pharmcat --download` | `zenodo.org`, via PharmCAT's reference downloader (record 7288118) | Public GRCh38 reference archive/index filenames, not pharmacogenetic variants or sample files |
 | `ref index --aligner bwa-mem2 --download` | Published hs38DH index on Amazon S3 | Reference index filenames, not read/sample information; without permission the index is built locally if RAM permits |
 | `typing hla --download` | IPD-IMGT/HLA's public distribution, via T1K (GitHub ANHIG/IMGTHLA) | Allele-database identifiers, not reads or HLA calls |

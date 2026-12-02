@@ -5,6 +5,7 @@ import argparse
 from wgsextract_cli.api._cli import add_arguments
 from wgsextract_cli.api._specs.microarray import (
     MicroarrayCompareParams,
+    MicroarrayLiftoverParams,
     MicroarrayMergeParams,
     MicroarrayParams,
 )
@@ -36,18 +37,25 @@ CERTIFICATION = {
         "test_microarray_merge.py",
         "Multi-file RAW merge (2-10 files), conflict policies, XY PAR reconciliation, and vendor template projection checked on fixtures and full-chip exports.",
     ),
+    "microarray liftover": tested(
+        "2026-12-01",
+        "test_microarray_liftover.py",
+        "RAW build liftover with fixture chains: positions, dropped and colliding markers, inverted-region complements, vendor layout and header rewrite, chain availability and refusals.",
+    ),
 }
 
 NEEDS = {
     "microarray": _n(MINUTES, "bcftools", "bgzip", "samtools", "tabix"),
     "microarray compare": _n(SECONDS, scale=" for two raw-data files"),
     "microarray merge": _n(SECONDS, scale=" for 2-10 raw-data files"),
+    "microarray liftover": _n(SECONDS, scale=" for one raw-data file"),
 }
 
 
 run = command_handler("wgsextract_cli.commands.microarray", "run")
 compare_handler = command_handler("wgsextract_cli.commands.microarray_compare", "run")
 merge_handler = command_handler("wgsextract_cli.commands.microarray_merge", "run")
+liftover_handler = command_handler("wgsextract_cli.commands.microarray_liftover", "run")
 
 
 def register(
@@ -76,4 +84,11 @@ def register(
     )
     add_arguments(merge_parser, MicroarrayMergeParams)
     merge_parser.set_defaults(func=merge_handler)
+    liftover_parser = microarray_subs.add_parser(
+        "liftover",
+        parents=[base_parser],
+        help=CLI_HELP["cmd_microarray-liftover"],
+    )
+    add_arguments(liftover_parser, MicroarrayLiftoverParams)
+    liftover_parser.set_defaults(func=liftover_handler)
     parser.set_defaults(func=run)

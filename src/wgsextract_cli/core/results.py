@@ -325,18 +325,20 @@ class CommandResult:
         sources: Sequence[str | os.PathLike[str]] | None = None,
         artifact: ArtifactRecord | None = None,
         producer: Producer | None = None,
+        omit_sample_names: bool = False,
     ) -> None:
         """Register an output; it is stat'ed and fingerprinted when finalised.
 
-        A BAM/CRAM/VCF/BCF output is ``final`` and made from every such input
-        unless ``lifecycle`` and ``sources`` (paths of inputs or discarded
-        files) say otherwise; ``artifact`` keeps the record a step wrote, and
-        ``producer`` names the earlier run that wrote a reused step's file."""
+        A genomic output defaults to ``final`` with all genomic inputs as sources.
+        Set ``lifecycle``, ``sources``, or ``artifact`` to override its lineage.
+        ``producer`` identifies an earlier run; ``omit_sample_names`` hides sample names."""
         if not path:
             return
         absolute = str(Path(path).expanduser().absolute())
         with self._lock:
             self.lineage.declare(absolute, lifecycle, sources, artifact, producer)
+            if omit_sample_names:
+                self.lineage.omit_sample_names.add(absolute)
             for record in self.outputs:
                 if record.path == absolute:
                     record.role = role

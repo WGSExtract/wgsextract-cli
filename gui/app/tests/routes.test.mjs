@@ -381,6 +381,15 @@ test("index.html leaves the token out when the launcher injects it", async (t) =
 
   assert.match(html, /<meta name="gfc-api-token" content="">/);
   assert.doesNotMatch(html, new RegExp(apiToken));
+  assert.doesNotMatch(html, /gfc-dev-reload/);
+});
+
+test("index.html embeds the dev-reload instance id only when dev reload is enabled", async (t) => {
+  const { baseURL } = await withTestServer(t, { enableDevReload: true, devReloadId: "dev-instance-123" });
+
+  const html = await (await fetch(`${baseURL}/`)).text();
+
+  assert.match(html, /<meta name="gfc-dev-reload" content="dev-instance-123">/);
 });
 
 test("launcher tokens are taken out of the environment and validated", () => {

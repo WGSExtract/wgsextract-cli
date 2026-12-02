@@ -31,6 +31,7 @@ from scripts.ci_test_dependencies import (  # noqa: E402
     ROOT,
     SITE_SOURCE_VALIDATORS,
     docs_test_targets,
+    structural_test_targets,
     test_inputs,
 )
 from scripts.ci_test_tiers import QUEUE_SMOKE_TESTS  # noqa: E402
@@ -53,6 +54,7 @@ INSTALL_FILES = {
     "uninstall_windows.bat",
     "scripts/bootstrap_windows_prereqs.ps1",
     "scripts/windows_install_layout.ps1",
+    "scripts/windows_pixi_install.ps1",
     "scripts/build_package_artifacts.py",
     "scripts/gen_server_openapi.py",
     "scripts/package_smoke.py",
@@ -275,7 +277,12 @@ def main() -> None:
     lanes = os_selection(paths, tests, cli=selected["cli"])
     runners = queue_runners(paths, lanes, cli=selected["cli"]) if args.queue else []
     output += f"queue_runners={json.dumps(runners)}\n"
-    output += f"queue_tests={json.dumps(QUEUE_SMOKE_TESTS if runners else [])}\n"
+    queue_tests = (
+        sorted(set(QUEUE_SMOKE_TESTS) | structural_test_targets(paths))
+        if runners
+        else []
+    )
+    output += f"queue_tests={json.dumps(queue_tests)}\n"
     coverage = required_layers(lanes, optional_tools=bool(optional))
     certified = set(args.certified) if args.ready and moves is None else set()
     output += f"test_certified={str(coverage <= certified).lower()}\n"

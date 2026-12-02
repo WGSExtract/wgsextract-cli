@@ -1,10 +1,68 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { PassThrough } from "node:stream";
 import test from "node:test";
-import { bundleArgument, supervise, watchBundle } from "../scripts/dev.mjs";
+import { bundleArgument, openWhenReady, supervise, waitForLine, watchBundle } from "../scripts/dev.mjs";
+const { formatServerUrl } = await import("../dist/web/src/server/http.js");
+
+test("waitForLine resolves on match and keeps subsequent logs flowing", { timeout: 5000 }, async () => {
+  const output = new PassThrough();
+  let logs = "";
+  output.on("data", (chunk) => { logs += chunk; });
+  const ready = waitForLine(output, /Watching for file changes\./);
+  output.write("Starting compilation in watch mode...\n");
+  output.write("Found 0 errors. Watching for file changes.\n");
+  const match = await ready;
+  assert.ok(match);
+  output.end("File change detected.\n");
+  await once(output, "end");
+  assert.match(logs, /File change detected\./);
+});
+
+test("browser dev mode waits for readiness and keeps logs flowing after server reload", { timeout: 5000 }, async () => {
+  const output = new PassThrough();
+  const opened = [];
+  let logs = "";
+  output.on("data", (chunk) => { logs += chunk; });
+  const ready = openWhenReady(output, async (url) => { opened.push(url.href); });
+  output.write("Starting compiler\n");
+  assert.deepEqual(opened, []);
+  output.write("WGS Extract GUI Web UI: http://127.0.0.1:");
+  output.write("9123/\n");
+  await ready;
+  output.end("WGS Extract GUI Web UI: http://127.0.0.1:9123/\n");
+  await once(output, "end");
+  assert.deepEqual(opened, ["http://127.0.0.1:9123/"]);
+  assert.equal(logs.split("WGS Extract GUI Web UI:").length - 1, 2);
+});
+
+test("browser dev mode opens bracketed IPv6 and loopback URLs for wildcard bind hosts", { timeout: 5000 }, async () => {
+  assert.equal(formatServerUrl("127.0.0.1", 8787), "http://127.0.0.1:8787/");
+  assert.equal(formatServerUrl("::1", 8787), "http://[::1]:8787/");
+  for (const [host, expected] of [
+    ["::1", "http://[::1]:8787/"],
+    ["0.0.0.0", "http://127.0.0.1:8787/"],
+    ["::", "http://[::1]:8787/"],
+  ]) {
+    const output = new PassThrough();
+    const opened = [];
+    const ready = openWhenReady(output, async (url) => { opened.push(url.href); });
+    output.end(`WGS Extract GUI Web UI: ${formatServerUrl(host, 8787)}\n`);
+    await ready;
+    assert.deepEqual(opened, [expected]);
+  }
+});
+
+test("browser dev mode reports launcher errors", async () => {
+  const output = new PassThrough();
+  const ready = openWhenReady(output, async () => { throw new Error("Browser unavailable"); });
+  output.end("WGS Extract GUI Web UI: http://127.0.0.1:8787/\n");
+  await assert.rejects(ready, /Browser unavailable/);
+});
 
 function waitingChild() {
   return spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });

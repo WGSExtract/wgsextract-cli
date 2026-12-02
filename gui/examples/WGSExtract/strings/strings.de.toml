@@ -1353,6 +1353,21 @@
 "sidebar.groups.explore" = "Erkunden"  # i18n-source-hash:b965ae66
 "sections.vcf.vcf-inputs.title" = "Eingaben"  # i18n-source-hash:bbcf64a3
 
+"sections.cli.raw-liftover.title" = "Build einer RAW-Datei ändern"  # i18n-source-hash:c9c7468c
+"sections.cli.raw-liftover.subtitle" = "Überträgt eine Microarray-RAW-Datei auf Build 36, 37, 38 oder T2T CHM13 v2.0 und behält das Dateiformat des Anbieters bei. Marker, die sich im neuen Build nicht platzieren lassen, werden ausgelassen und gezählt."  # i18n-source-hash:5782b2c4
+"controls.cli.raw_liftover_file.label" = "RAW-Datei"  # i18n-source-hash:796fa440
+"controls.cli.raw_liftover_file.tooltip" = "Eine Microarray-RAW-Genotypdatei eines Anbieters (23andMe, AncestryDNA, FTDNA, MyHeritage, LivingDNA, …; Klartext, .gz oder .zip). Ihr aktueller Build wird am Chip oder am Dateikopf erkannt."  # i18n-source-hash:c609e677
+"controls.cli.raw_liftover_target.label" = "Ziel-Build"  # i18n-source-hash:1599a3fe
+"controls.cli.raw_liftover_target.tooltip" = "Der Referenz-Build, auf den die Datei geschrieben wird. Ein Build ist ausgegraut, wenn die Datei schon darauf liegt oder keine liftOver-Chain der Referenzbibliothek ihn erreicht."  # i18n-source-hash:5e6bd028
+"options.cli.raw_liftover_target.NCBI36.title" = "Build 36 (NCBI36 / hg18)"  # i18n-ignore
+"options.cli.raw_liftover_target.GRCh37.title" = "Build 37 (GRCh37 / hg19)"  # i18n-ignore
+"options.cli.raw_liftover_target.GRCh38.title" = "Build 38 (GRCh38 / hg38)"  # i18n-ignore
+"options.cli.raw_liftover_target.CHM13v2.title" = "T2T CHM13 v2.0"  # i18n-ignore
+"options.cli.raw_liftover_target.disabled.tooltip" = "Für diese Datei nicht verfügbar: Sie liegt schon auf diesem Build, oder die nötige liftOver-Chain fehlt in der Referenzbibliothek. Aktivieren Sie den Download, um eine fehlende Chain zu laden."  # i18n-source-hash:28a259e9
+"controls.cli.raw_liftover_download.tooltip" = "Erlaubt der Umwandlung, eine fehlende öffentliche liftOver-Chain (UCSC oder T2T-Konsortium) herunterzuladen. Geladen wird nur die Chain-Datei; Ihre Genotypen verlassen diesen Computer nie."  # i18n-source-hash:ec10624d
+"actions.cli.microarray-liftover.title" = "RAW-Datei umwandeln"  # i18n-source-hash:072d60b8
+"actions.cli.microarray-liftover.tooltip" = "Schreibt die RAW-Datei im gewählten Build neben die Eingabe, im Format des Anbieters, und zeigt, wie viele Marker übernommen, in invertierten Regionen komplementiert oder ausgelassen wurden."  # i18n-source-hash:785c7d1e
+"actions.cli.microarray-liftover.disabledTooltip" = "Wählen Sie eine RAW-Datei und einen Ziel-Build, den diese Bibliothek erreicht."  # i18n-source-hash:f4410fd7
 "sections.cli.raw-merge.title" = "Microarray-RAW-Dateien zusammenführen"  # i18n-source-hash:02abed88
 "sections.cli.raw-merge.subtitle" = "Kombinieren Sie 2 bis 10 Microarray-RAW-Dateien desselben Referenzbuilds zu einem Superkit im gewählten Anbieterformat (Standard: 23andMe)."  # i18n-source-hash:b1263cbd
 "controls.cli.raw_merge_files.label" = "RAW-Dateien (2–10)"  # i18n-source-hash:7f94c023
