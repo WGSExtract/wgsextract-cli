@@ -1,5 +1,8 @@
 # Download mirrors and source rights
 
+For assets shipped with the CLI, fetched upstream, or built from multiple
+inputs, see the [reference and data source-rights inventory](data-source-rights.md).
+
 Explicit downloads prefer byte-identical GitHub release copies when
 `src/wgsextract_cli/assets/resource_mirrors.json` contains published SHA-256
 pins. Merely inspecting resources does not contact GitHub. Each downloaded
@@ -159,7 +162,9 @@ distribution.
 
 The published `reference-bootstrap-v0.4.0` archive (SHA-256
 `32d7fc08ec4b727a27d2f4bf5f2129451873afeae44c116535c696639018130c`) contains
-UCSC's `hg38ToHg19.over.chain.gz` and does not contain UCSC's liftOver README.
+the legacy UCSC-derived `hg38ToHg19.over.chain.gz` and does not contain UCSC's
+liftOver README. The chain differs from the currently pinned UCSC download
+even after decompression.
 UCSC requires that README in the same archive or directory when redistributing
 the chain; its free-use terms apply only to independent researchers and
 nonprofits for noncommercial use. The T2T project chains have separate terms.

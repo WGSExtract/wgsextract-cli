@@ -257,6 +257,7 @@ def _reference_evidence(
         ((v.chrom, v.pos) for v in scoring.variants() if v.supported),
         variant_confidence.thresholds_from(None),
         reference,
+        build=params.build,
     )
     states.path = gvcf
     return states, origin, gvcf_read
@@ -310,6 +311,7 @@ class _Calibration:
                 confident=confident,
                 evidence=gvcf,
                 reference_fasta=str(params.ref) if params.ref else None,
+                required_reference_ploidy=2,
             )
             self.evidence = genotypes.reference_evidence
             self.pcs, self.pca_sites = pca_projection(genotypes, ancestry)

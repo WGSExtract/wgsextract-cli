@@ -114,14 +114,13 @@ from .clair3_runtime import (
     verify_mps,
 )
 
-# HKU's CUDA build of the same Clair3 for --gpu, pinned to the build validated
-# in #639: Bioconda's Linux Clair3 depends on pytorch-cpu, so its --use_gpu
-# falls back to the CPU.
+# HKU's CUDA build for --gpu. Bioconda's Linux Clair3 depends on pytorch-cpu,
+# so its --use_gpu falls back to the CPU.
 DEFAULT_GPU_IMAGE = (
-    "hkubal/clair3:v2.0.5_gpu"
-    "@sha256:3f660a693142db0aa8361a58fb6379fc6e3eeead20916eaae5614bd00d21cbeb"
+    "hkubal/clair3:v2.0.6_gpu"
+    "@sha256:d4aaf4462836d3a2a63e671b0a60a5dd7d8fc2bd20ff4a6acf647b0a2fa2f069"
 )
-DEFAULT_GPU_VERSION = (2, 0, 5)
+DEFAULT_GPU_VERSION = (2, 0, 6)
 _CUDA_PROBE = "import torch; print(torch.cuda.is_available())"
 # Clair3 starts a full-alignment GPU worker only on a GPU with this much free
 # memory (CallVariantsFromCffiGPU); pileup workers need 5000 MiB.
@@ -275,7 +274,7 @@ def _parse_version(text: str | None) -> tuple[int, ...] | None:
 
 
 def clair3_version() -> tuple[int, ...] | None:
-    """The installed Clair3's version (``Clair3 v2.0.5``), or None if unknown."""
+    """The installed Clair3's version (e.g. ``Clair3 v2.0.6``), or None."""
     return _parse_version(get_tool_version(CLAIR3))
 
 

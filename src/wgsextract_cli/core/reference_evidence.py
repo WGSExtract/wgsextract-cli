@@ -347,13 +347,16 @@ _CONTIG_ID = re.compile(r"^##contig=<(?:.*?,)?ID=([^,>]+)", re.MULTILINE)
 class ReferenceEvidence:
     """An indexed gVCF, read as reference evidence. ``known_lengths`` (say,
     from the reference FASTA's index) supplies the length of a contig the
-    header declares without one; a contig of unknown length is not assessed."""
+    header declares without one; a contig of unknown length is not assessed.
+    ``required_reference_ploidy`` leaves otherwise callable reference genotypes
+    of a different ploidy as no-calls."""
 
     path: str
     known_lengths: Mapping[str, int] = field(default_factory=dict, repr=False)
     header_text: InitVar[str | None] = None
     allow_region_files: bool = True
     check_variant_quality: bool = False
+    required_reference_ploidy: int | None = None
     lengths: dict[str, int] = field(init=False)
     provenance: Provenance | None = field(init=False)
     quality_model: str = field(init=False)
@@ -427,6 +430,7 @@ class ReferenceEvidence:
             },
             allow_region_files=self.allow_region_files,
             check_variant_quality=self.check_variant_quality,
+            required_reference_ploidy=self.required_reference_ploidy,
         )
         renamed = normalize_vcf_chromosomes(self.path, list(lengths), str(work))
         split = work / "evidence.split.vcf.gz"
@@ -480,6 +484,7 @@ class ReferenceEvidence:
             lengths,
             allow_region_files=self.allow_region_files,
             check_variant_quality=self.check_variant_quality,
+            required_reference_ploidy=self.required_reference_ploidy,
         )
         if self.provenance:
 
@@ -578,6 +583,7 @@ class ReferenceEvidence:
                 if stream_complete
                 else State.NOT_ASSESSED,
                 check_variant_quality=self.check_variant_quality,
+                required_reference_ploidy=self.required_reference_ploidy,
             )
         )
         spans: Iterator[Span] = observed
@@ -641,6 +647,7 @@ class ReferenceEvidence:
                         if self.provenance
                         else None,
                         check_variant_quality=self.check_variant_quality,
+                        required_reference_ploidy=self.required_reference_ploidy,
                     )
                     if dense:
                         # The sweep can finish before the final contig does.

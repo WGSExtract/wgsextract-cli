@@ -1,4 +1,4 @@
-"""Ancestry calibration must not fill gVCF coverage gaps as reference."""
+"""Reference evidence for PGS scoring and ancestry calibration."""
 
 import json
 import subprocess
@@ -8,9 +8,110 @@ from pathlib import Path
 import pytest
 
 from tests.htslib_helpers import bgzip_index, needs_htslib
-from tests.test_pgs import FIXTURES, _calibrated, _calibrated_world, _params
+from tests.test_pgs import (
+    FIXTURES,
+    GOOD_REFERENCE,
+    _calibrated,
+    _calibrated_world,
+    _gvcf_score,
+    _params,
+    _reference,
+)
 from wgsextract_cli import api
 from wgsextract_cli.core.results import fingerprint
+
+
+@needs_htslib
+@pytest.mark.parametrize(
+    ("records", "reason"),
+    [
+        pytest.param(
+            [
+                GOOD_REFERENCE,
+                "chr1\t20\t.\tCC\tC,T\t.\tPASS\t.\tGT\t1/2",
+            ],
+            "overlapping_nonreference",
+            id="spanning-deletion-anchor",
+        ),
+        pytest.param(
+            [GOOD_REFERENCE.replace("\t1\t", "\t20\t", 1).replace("0/0:", "0:")],
+            "no_call",
+            id="haploid-reference-anchor",
+        ),
+        pytest.param(
+            [GOOD_REFERENCE.replace("0/0:", "0:")],
+            "no_call",
+            id="haploid-reference-interior",
+        ),
+    ],
+)
+def test_1898_gvcf_scores_only_diploid_nonvariant_sites(
+    tmp_path: Path, records: list[str], reason: str
+) -> None:
+    result = _gvcf_score(
+        tmp_path, ["##fileformat=VCFv4.2", "##contig=<ID=chr1,length=100>"], records
+    )
+    assert result.metrics["variants_matched"] == 0
+    assert result.metrics["score_sum"] is None
+    assert result.details is not None
+    assert result.details["match_counts"][reason] == 1
+
+
+@needs_htslib
+def test_1898_haploid_reference_does_not_end_a_clair3_deletion_shadow(
+    tmp_path: Path,
+) -> None:
+    result = _gvcf_score(
+        tmp_path,
+        ["##fileformat=VCFv4.2", "##contig=<ID=chr1,length=100>", "##source=Clair3"],
+        [
+            "chr1\t18\t.\tC\t<*>\t.\tPASS\t.\tGT:GQ:DP\t./.:0:40",
+            "chr1\t19\t.\tC\t<*>\t.\tPASS\t.\tGT:GQ:DP\t0:50:20",
+            "chr1\t20\t.\tC\t<*>\t.\tPASS\t.\tGT:GQ:DP\t0/0:50:20",
+        ],
+    )
+    assert result.metrics["variants_matched"] == 0
+    assert result.details is not None
+    assert result.details["match_counts"]["low_quality_reference"] == 1
+
+
+@needs_htslib
+@pytest.mark.parametrize(
+    ("build", "contig"),
+    [
+        ("GRCh37", "ID=chr1,length=248387328"),
+        ("GRCh38", "length=248387328,ID=chr1"),
+    ],
+)
+def test_1898_chm13_vcf_is_not_a_supported_scoring_build(
+    tmp_path: Path, build: str, contig: str
+) -> None:
+    vcf = tmp_path / "input.vcf"
+    vcf.write_text(
+        (FIXTURES / "variants.vcf").read_text().replace("ID=chr1,length=100", contig)
+    )
+    scoring = tmp_path / "score.txt"
+    scoring.write_text((FIXTURES / "additive.txt").read_text().replace("GRCh38", build))
+    with pytest.raises(api.CommandFailed, match="VCF contig lengths disagree"):
+        api.score.pgs(
+            replace(_params(tmp_path), input=vcf, scoring_file=scoring, build=build)
+        )
+
+
+@needs_htslib
+def test_1898_chm13_fasta_cannot_supply_grch38_reference_alleles(
+    tmp_path: Path,
+) -> None:
+    ref = _reference(tmp_path)
+    index = ref.with_suffix(".fa.fai")
+    # Keep only the scored bases in the fixture, but declare CHM13's dictionary.
+    index.write_text(index.read_text().replace("\t100\t", "\t248387328\t", 1))
+    with pytest.raises(
+        api.CommandFailed, match="Reference FASTA contig lengths disagree"
+    ):
+        api.score.pgs(
+            replace(_params(tmp_path), input=FIXTURES / "sample.vcf", ref=ref)
+        )
 
 
 @needs_htslib
@@ -49,6 +150,11 @@ def test_863_ancestry_projection_takes_only_callable_reference_from_the_gvcf(
     half = len(genotypes) // 2
     uncovered = {i for i, g in enumerate(genotypes[:half]) if g == 0}
     uncovered = set(sorted(uncovered)[-4:])
+    # #1898: a haploid reference call must not contribute to the diploid
+    # ancestry projection used for PGS percentile calibration either.
+    haploid = next(
+        i for i, g in enumerate(genotypes[:half]) if g == 0 and i not in uncovered
+    )
     # Reference evidence covers chr1-chr11; chr12-chr22's absent sites have
     # no reads, not a hom-ref genotype.
     lines = [
@@ -81,7 +187,8 @@ def test_863_ancestry_projection_takes_only_callable_reference_from_the_gvcf(
             lines.append(f"{prefix}{c}\t{pos}\t.\t{ref}\t{alt}\t.\tPASS\t.\tGT:DP:GQ\t0/0:0:0")  # fmt: skip
         elif i < half:
             alt, info = ("<*>", f"END={pos}") if marker == "symbolic" else (".", ".")
-            lines.append(f"{prefix}{c}\t{pos}\t.\t{ref}\t{alt}\t.\tPASS\t{info}\tGT:DP:MIN_DP:GQ\t0/0:30:30:50")  # fmt: skip
+            gt = "0" if i == haploid else "0/0"
+            lines.append(f"{prefix}{c}\t{pos}\t.\t{ref}\t{alt}\t.\tPASS\t{info}\tGT:DP:MIN_DP:GQ\t{gt}:30:30:50")  # fmt: skip
     plain = calls / "v.g.vcf"
     plain.write_text("\n".join(lines) + "\n")
     subprocess.run(["bgzip", "-f", str(plain)], check=True)
@@ -102,7 +209,10 @@ def test_863_ancestry_projection_takes_only_callable_reference_from_the_gvcf(
                     )
                 )
             )
-            or (not line.startswith("#") and not line.split("\t")[9].startswith("0/0:"))
+            or (
+                not line.startswith("#")
+                and not line.split("\t")[9].startswith(("0/0:", "0:"))
+            )
         )
         + "\n"
     )
@@ -133,10 +243,11 @@ def test_863_ancestry_projection_takes_only_callable_reference_from_the_gvcf(
     calibration = result.details["ancestry_calibration"]
     second = genotypes[half:]
     assert calibration["pca_sites_fraction"] == pytest.approx(
-        (half - len(uncovered) + int((second > 0).sum())) / len(genotypes)
+        (half - len(uncovered) - 1 + int((second > 0).sum())) / len(genotypes)
     )
     assert calibration["pca_missing_site_states"] == {
-        "callable_reference": int((genotypes[:half] == 0).sum()) - len(uncovered),
+        "callable_reference": int((genotypes[:half] == 0).sum()) - len(uncovered) - 1,
+        "no_call": 1,
         "uncovered": int((second == 0).sum()) + len(uncovered),
     }
     assert result.details["percentile_status"] == "ancestry_projection_incomplete"

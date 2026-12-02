@@ -1054,12 +1054,12 @@ showed less than 2% wall-time changes. No full-human-genome allocator
 comparison or Linux packaging/default change followed this gate; these
 measurements do not qualify Linux ARM64 or every glibc version.
 
-`vcf clair3` defaults to the CPU on Apple Silicon. Opt-in `--gpu` uses
-PyTorch MPS with the WGSE-built code-only caller, preserving CPU streaming
-and high-depth scaling (gVCF included). It refuses unavailable MPS or a
-missing patched package; no automatic installation or fallback. Package
-publication/Pixi pinning and whole-genome qualification are pending; see
-[docs/ont.md](ont.md#clair3-optional).
+`vcf clair3` defaults to Clair3 2.0.6 on the CPU. On Apple Silicon, opt-in
+`--gpu` uses PyTorch MPS with the WGSE-built Clair3 2.0.5 caller, preserving CPU
+streaming and high-depth scaling (gVCF included). Install it separately with
+`pixi install -e clair3-mps`. The CLI refuses unavailable MPS or a missing
+patched package without installing it or falling back. See
+[ONT calling](ont.md#clair3-optional) for the MPS qualification results.
 
 ### Native Windows CRAM encoding with mimalloc
 

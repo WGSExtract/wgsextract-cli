@@ -18,6 +18,11 @@ audit deliberately excludes restricted or unclear third-party data.
 its state in your library: installed (with its `.fai`), unindexed, incomplete
 (a `.partial` download) or missing, and its size on disk. `--json` prints it as
 the result manifest's `details` (fields in [api.md](https://wgsextract.github.io/wgsextract-cli/api.html), `library_list`).
+Each JSON row includes `terms`: the source-rights record's upstream source,
+licence or policy, terms URL, requested credit and known restrictions. For
+an unspecified grant, `reason` says what has not been established. `url`
+still names the actual download, which can be a mirror. See the
+[data source-rights inventory](data-source-rights.md) for related assets.
 
 `--remote-sizes` also looks up each genome's download size from its source
 (HTTP `HEAD`, FTP `SIZE`; each network wait times out after 4 s, and the

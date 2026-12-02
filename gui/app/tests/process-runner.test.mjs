@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import childProcess from "node:child_process";
+import { readFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
+import path from "node:path";
 import test from "node:test";
 
 const { createProcessManager } = await import("../dist/web/src/server/process-runner.js");
 const { launchBrowserProcess } = await import("../dist/web/src/server/system-browser.js");
 const { TailBuffer } = await import("../dist/web/src/server/tail-buffer.js");
-const { windowsAdminLauncherScript, windowsAdminWrapperScript } = await import("../dist/web/src/server/windows-admin.js");
+const { windowsAdminCommand, windowsAdminLauncherScript, windowsAdminWrapperScript } = await import("../dist/web/src/server/windows-admin.js");
 
 const posixOnly = { skip: process.platform === "win32" ? "POSIX process groups" : false };
 
@@ -279,6 +281,38 @@ test("Windows admin launcher script quotes arguments and keeps stderr encoding c
   assert.doesNotMatch(script, /else { 0 }/);
   assert.match(script, /\$_ \| Out-File -FilePath 'C:\\Temp\\stderr.txt' -Append -Encoding utf8/);
   assert.match(script, /Set-Content -LiteralPath 'C:\\Temp\\exit-code.txt' -Value \$exitCode -Encoding ascii/);
+});
+
+test("Windows admin scripts preserve all five PowerShell apostrophe forms (#1902)", async () => {
+  const name = "O'Connor\u2018s\u2019 notes\u201a\u201b";
+  const escaped = "O''Connor\u2018\u2018s\u2019\u2019 notes\u201a\u201a\u201b\u201b";
+  const stdoutPath = "C:\\Temp\\stdout.txt";
+  const stderrPath = "C:\\Temp\\stderr.txt";
+  const exitCodePath = "C:\\Temp\\exit-code.txt";
+  const command = { executable: `C:\\Tools\\${name}.exe`, args: [name] };
+  const script = windowsAdminLauncherScript(command, { USER_LABEL: name }, stdoutPath, stderrPath, exitCodePath);
+  const wrapper = windowsAdminWrapperScript("C:\\Temp\\launch.ps1", stdoutPath, stderrPath, exitCodePath, `C:\\${name}`);
+
+  assert.ok(script.includes(`-FilePath 'C:\\Tools\\${escaped}.exe'`));
+  assert.ok(script.includes(`-ArgumentList '"${escaped}"'`));
+  assert.ok(script.includes(`-Value '${escaped}'`));
+  assert.ok(wrapper.includes(`-WorkingDirectory 'C:\\${escaped}'`));
+});
+
+test("Windows admin launcher declares UTF-8 to Windows PowerShell (#1902)", async () => {
+  const elevated = await windowsAdminCommand({ executable: "example.exe", args: ["O\u2019Connor"] }, {});
+  try {
+    const wrapper = elevated.command.args.at(-1);
+    // The launcher shares its directory with the wrapper's stdout capture.
+    const stdoutPath = /Write-NewFileContent -Path '((?:[^']|'')*stdout\.txt)'/.exec(wrapper)?.[1];
+    assert.ok(stdoutPath);
+    const launcher = await readFile(path.join(path.dirname(stdoutPath.replace(/(['\u2018-\u201b])\1/g, "$1")), "launch.ps1"), "utf8");
+    assert.ok(launcher.startsWith("\uFEFF"));
+    assert.ok(launcher.includes("O\u2019\u2019Connor"));
+  }
+  finally {
+    await elevated.cleanup();
+  }
 });
 
 test("Windows admin wrapper script quotes launcher path and streams output files", () => {

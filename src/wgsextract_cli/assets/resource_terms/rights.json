@@ -1,6 +1,7 @@
 {
   "schema_version": 1,
   "checked_on": "2026-11-28",
+  "updated_on": "2026-12-01",
   "records": [
     {
       "catalog": "clair3",
@@ -218,6 +219,62 @@
       "license_url": "https://hgdownload.soe.ucsc.edu/goldenPath/hg19/liftOver/README.txt",
       "attribution": "The Regents of the University of California, UCSC Genome Browser. Retain the hg19 liftOver README.",
       "restrictions": "Free for noncommercial independent researchers and nonprofits only; other use requires a commercial licence. Redistribution must include the hg19 README in the same archive or directory."
+    },
+    {
+      "catalog": "runtime",
+      "entries": ["hg19ToHg18.over.chain.gz"],
+      "source_url": "https://hgdownload.soe.ucsc.edu/goldenPath/hg19/liftOver/hg19ToHg18.over.chain.gz",
+      "license": "UCSC Chain Files EULA (no version stated in README)",
+      "license_url": "https://hgdownload.soe.ucsc.edu/goldenPath/hg19/liftOver/README.txt",
+      "attribution": "The Regents of the University of California, UCSC Genome Browser. Retain the hg19 liftOver README.",
+      "restrictions": "Free for noncommercial independent researchers and nonprofits only; other use requires a commercial licence. Redistribution must include the hg19 README in the same archive or directory."
+    },
+    {
+      "catalog": "release",
+      "entries": ["reference-bootstrap-v0.4.0/legacy-hg38ToHg19"],
+      "source_url": "https://github.com/WGSExtract/wgsextract-cli/releases/tag/reference-bootstrap-v0.4.0",
+      "license": "unspecified for the exact bootstrap derivative",
+      "license_url": "https://hgdownload.soe.ucsc.edu/goldenPath/hg38/liftOver/README.txt",
+      "attribution": "Bootstrap README credits UCSC Genome Browser, The Regents of the University of California.",
+      "restrictions": "The UCSC source terms restrict use and require its README in the same archive or directory for redistribution. The v0.4.0 archive does not carry that README.",
+      "reason": "The bootstrap chain differs after decompression from the currently pinned UCSC chain. Exact upstream revision, changes and derivative grant remain unverified."
+    },
+    {
+      "catalog": "release",
+      "entries": ["wheel/microarray-ref-bases-grch37", "wheel/microarray-ref-bases-grch38"],
+      "source_url": "https://github.com/WGSExtract/wgsextract-cli/blob/main/src/wgsextract_cli/assets/microarray/ref_bases/README.md",
+      "license": "mixed; redistribution of the marker selection is unspecified",
+      "license_url": "https://genome.ucsc.edu/license/",
+      "attribution": "Credit 1000 Genomes/IGSR and UCSC for the reference assemblies, and the original template contributors and vendors for the input marker selection.",
+      "restrictions": "Reference nucleotide terms do not clear all template and chain inputs. These tables contain no sample genotypes.",
+      "reason": "Files select reference bases at the union of vendor template sites after corrections and liftOver. The original assembly and UCSC terms do not establish an onward grant for that vendor-derived selection."
+    },
+    {
+      "catalog": "release",
+      "entries": ["wheel/imprinted-dmrs-grch38"],
+      "source_url": "https://doi.org/10.1186/s13148-022-01358-9",
+      "license": "CC-BY-4.0",
+      "license_url": "https://creativecommons.org/licenses/by/4.0/",
+      "attribution": "Mackay, Bliek, Kagami et al., Clinical Epigenetics 14:143 (2022), Copyright The Author(s) 2022. See the BED header for the coordinate source, row selection and conversion.",
+      "restrictions": "Retain source acknowledgement, licence link and changes when redistributing the covered material."
+    },
+    {
+      "catalog": "runtime",
+      "entries": ["gtex-v10-susie"],
+      "source_url": "https://storage.googleapis.com/adult-gtex/bulk-qtl/v10/susie-qtl/GTEx_v10_SuSiE_eQTL.tar",
+      "license": "GTEx Portal data release policy",
+      "license_url": "https://www.gtexportal.org/home/license",
+      "attribution": "Credit the GTEx Consortium, The GTEx Consortium atlas of genetic regulatory effects across human tissues, Science 2020, DOI 10.1126/science.aaz1776.",
+      "restrictions": "Public v10 summary data downloaded from the original GTEx host and transformed locally; not bundled or mirrored. Follow GTEx redistribution conditions and disclose that v10 is not the latest release."
+    },
+    {
+      "catalog": "runtime",
+      "entries": ["gtex-v10-significant-pairs"],
+      "source_url": "https://storage.googleapis.com/adult-gtex/bulk-qtl/v10/single-tissue-cis-qtl/GTEx_Analysis_v10_eQTL.tar",
+      "license": "GTEx Portal data release policy",
+      "license_url": "https://www.gtexportal.org/home/license",
+      "attribution": "Credit the GTEx Consortium, The GTEx Consortium atlas of genetic regulatory effects across human tissues, Science 2020, DOI 10.1126/science.aaz1776.",
+      "restrictions": "Public v10 summary data downloaded from the original GTEx host and transformed locally; not bundled or mirrored. Follow GTEx redistribution conditions and disclose that v10 is not the latest release."
     },
     {
       "catalog": "release",
