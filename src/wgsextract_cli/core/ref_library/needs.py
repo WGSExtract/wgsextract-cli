@@ -149,7 +149,9 @@ def missing_references(args: argparse.Namespace) -> list[MissingReference]:
     command = str(getattr(args, "_command", "") or "")
     needs = (genome_need(command, args), annotation_need(command, args))
     missing = [need.missing for need in needs if need and need.missing]
-    if command == "vcf chain-annotate":
+    if command == "vcf chain-annotate" and not getattr(
+        args, "continue_on_error", False
+    ):
         names = {
             item.strip().lower()
             for item in (getattr(args, "annotations", "") or "").split(",")

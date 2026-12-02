@@ -8,6 +8,7 @@ import { renderResultSummary } from "./result-view.js";
 import { renderTerminalTabLabel } from "./terminal-tab-label.js";
 import { renderTerminalText } from "./terminal-output.js";
 import { renderStopJob, runningJobControls } from "./job-controls.js";
+import { revealFirstBasicJob } from "./terminal-visibility.js";
 export { appendTerminalOutput, discardPendingTerminalOutput } from "./terminal-output.js";
 
 const maxTerminalTabs = 40;
@@ -27,6 +28,11 @@ export function renderTerminalPane() {
         ? []
         : tabs.map((tab, index) => ({ tab, index })).slice(1).reverse();
     const copyLabel = state.labels.terminalCopyTextLabel ?? "Copy terminal text";
+    const collapsedBasic = !state.isTerminalVisible && state.uiMode === "basic";
+    const runningCount = collapsedBasic ? state.jobHistory.filter((job) => job.kind === "command" && !job.waitingForStream).length : 0;
+    const jobsTitle = runningCount > 0
+        ? formatLabel(state.labels.terminalRunningCountFormat, { title: state.labels.terminalMainTabTitle, count: runningCount })
+        : undefined;
     const textDirection = terminalTextDirection();
     // Collapsed, only the tab row shows: skip building output that can run to a million characters.
     const output = () => entry?.kind === "main"
@@ -37,7 +43,7 @@ export function renderTerminalPane() {
       <header class="terminal-header">
         <span class="terminal-glyph" aria-hidden="true">${renderIcon("terminal", undefined, ">_")}</span>
         <div class="terminal-tabs">
-          ${tabs[0] ? renderTerminalTab(tabs[0], 0) : ""}
+          ${tabs[0] ? renderTerminalTab(tabs[0], 0, jobsTitle) : ""}
           <div class="terminal-job-tabs">
             ${jobTabs.map(({ tab, index }) => renderTerminalTab(tab, index)).join("")}
           </div>
@@ -59,14 +65,14 @@ export function renderTerminalPane() {
  * One tab chip. Job tabs are rendered newest first into a row-reverse strip one tab high, so the newest
  * sit at the right end and the oldest wrap out of view on the left, whole; the Jobs list still lists them.
  */
-function renderTerminalTab(tab: TerminalEntry, index: number): string {
+function renderTerminalTab(tab: TerminalEntry, index: number, title?: string): string {
     const close = tab.kind === "main"
         ? ""
         : `<button type="button" class="terminal-tab-close" data-terminal-tab-close="${index}" aria-label="${escapeAttribute(formatLabel(state.labels.terminalCloseTabLabelFormat ?? "Close log for %{title}", { title: tab.title }))}">×</button>`;
     return `
       <span class="terminal-tab-wrap ${index === state.activeTerminalIndex ? "active" : ""} ${escapeAttribute(tab.kind)}">
         <button type="button" class="terminal-tab" data-terminal-tab="${index}" ${tab.status ? `data-tooltip="${escapeAttribute(terminalStatusTooltip(tab.status))}"` : ""}>
-          ${renderTerminalTabLabel(tab)}
+          ${title === undefined ? renderTerminalTabLabel(tab) : escapeHTML(title)}
         </button>
         ${close}
       </span>`;
@@ -104,6 +110,7 @@ export function appendTerminal(kind: string, title: unknown, body = "", command 
     const id = crypto.randomUUID();
     const entry: TerminalEntry = { id, kind, title: String(title ?? ""), body, command, ...details };
     if (kind === "command") {
+        revealFirstBasicJob();
         entry.startedAt = Date.now();
         const history = [...state.jobHistory, entry];
         // Trim older finished jobs without losing reopenable logs or recovery IDs.

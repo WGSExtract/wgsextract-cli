@@ -13,7 +13,40 @@ globalThis.localStorage = {
 globalThis.window = { innerHeight: 900 };
 
 const { createInitialState, state } = await import("../dist/web/src/client/state.js");
-const { renderTerminalPane, terminalTextDirection } = await import("../dist/web/src/client/terminal.js");
+const { appendTerminal, closeTerminalTab, renderTerminalPane, terminalTextDirection } = await import("../dist/web/src/client/terminal.js");
+
+test("#1975 Basic opens for the first job only and counts multiple running jobs when collapsed", async () => {
+  const { applyUIModeTerminalVisibility, setTerminalVisible } = await import("../dist/web/src/client/terminal-visibility.js");
+  Object.assign(state, createInitialState(), {
+    labels: { terminalMainTabTitle: "Jobs", terminalRunningCountFormat: "%{title} · %{count} running" },
+  });
+  applyUIModeTerminalVisibility();
+  appendTerminal("command", "Coverage");
+  assert.match(renderTerminalPane(), /class="terminal-log"/);
+
+  setTerminalVisible(false);
+  appendTerminal("command", "Sort");
+  appendTerminal("command", "Queued job", "", "", { waitingForStream: true });
+  assert.match(renderTerminalPane(), /Jobs · 2 running/);
+  assert.doesNotMatch(renderTerminalPane(), /class="terminal-log"/);
+  closeTerminalTab(2);
+  assert.match(renderTerminalPane(), /Jobs · 2 running/);
+  state.jobHistory.find((job) => job.title === "Sort").kind = "success";
+  assert.match(renderTerminalPane(), /Jobs · 1 running/);
+});
+
+test("#1975 the collapsed Jobs count retains a long-running job after newer jobs fill history", () => {
+  Object.assign(state, createInitialState(), {
+    labels: { terminalMainTabTitle: "Jobs", terminalRunningCountFormat: "%{title} · %{count} running" },
+  });
+  appendTerminal("command", "Coverage");
+  for (let index = 0; index < 205; index++) {
+    appendTerminal("command", `Quick job ${index}`);
+    state.jobHistory.at(-1).kind = "success";
+  }
+  state.isTerminalVisible = false;
+  assert.match(renderTerminalPane(), /Jobs · 1 running/);
+});
 
 test("terminal copy feedback renders only after copying", () => {
   Object.assign(state, createInitialState(), {

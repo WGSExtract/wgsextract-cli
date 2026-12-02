@@ -9,6 +9,12 @@ type ApiOptions = {
 
 type TokenGlobal = typeof globalThis & { __GFC_API_TOKEN__?: unknown };
 
+export class ApiResponseError extends Error {
+    constructor(message: string, readonly body: unknown) {
+        super(message);
+    }
+}
+
 let cachedToken: string | undefined;
 let workspaceMoveRevision: string | undefined;
 
@@ -60,7 +66,7 @@ export async function api<T = unknown>(path: string, options: ApiOptions = {}): 
         }
     }
     if (!response.ok) {
-        throw new Error(responseError(body, response));
+        throw new ApiResponseError(responseError(body, response), body);
     }
     return (body ?? {}) as T;
 }

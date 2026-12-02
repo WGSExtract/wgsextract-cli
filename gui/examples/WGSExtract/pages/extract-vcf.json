@@ -46,6 +46,7 @@
       "actions": [
         {
           "id": "vcf-index",
+          "role": "primary",
           "title": "actions.vcf.vcf-management.vcf-index.title",
           "tooltip": "actions.vcf.vcf-management.vcf-index.tooltip",
           "visibleWhen": [
@@ -326,6 +327,7 @@
       "actions": [
         {
           "id": "vcf-to-fasta",
+          "role": "primary",
           "title": "actions.cli.vcf-to-fasta.title",
           "tooltip": "actions.cli.vcf-to-fasta.tooltip",
           "advancedOnly": true,
@@ -409,6 +411,7 @@
       "actions": [
         {
           "id": "raw-to-fasta",
+          "role": "primary",
           "resultCard": true,
           "title": "actions.cli.raw-to-fasta.title",
           "tooltip": "actions.cli.raw-to-fasta.tooltip",
@@ -506,6 +509,7 @@
       "actions": [
         {
           "id": "vcf-phase",
+          "role": "primary",
           "title": "actions.cli.vcf-phase.title",
           "tooltip": "actions.cli.vcf-phase.tooltip",
           "advancedOnly": true,
@@ -548,6 +552,7 @@
       "actions": [
         {
           "id": "vcf-table",
+          "role": "primary",
           "title": "actions.annotate.v066.vcf-table.title",
           "tooltip": "actions.annotate.v066.vcf-table.tooltip",
           "command": {

@@ -1,3 +1,4 @@
+"app.action.estimate.labelFormat" = "Tempo estimado: cerca de %{duration}"  # i18n-source-hash:d384c990
 "app.action.missingInputs.format" = "Faltando: %{inputs}"  # i18n-source-hash:1e25cc40
 "app.action.precheck.diskSpace.infoFormat" = "Estimados %{required} GB necessários em %{path} (%{available} GB livres)."  # i18n-source-hash:fa1dbb53
 "app.action.precheck.diskSpace.infoTitle" = "Estimativa de espaço em disco"  # i18n-source-hash:a44031ae
@@ -23,7 +24,12 @@
 "app.confirmation.defaultPrompt" = "Digite o texto necessário para confirmar."  # i18n-source-hash:87f8b7ca
 "app.confirmation.mismatchLog" = "O texto de confirmação não corresponde."  # i18n-source-hash:8b607409
 "app.control.chooseValue" = "Escolher valor"  # i18n-source-hash:fc65ad3d
+"app.dataSource.commandUnavailable.title" = "Um comando necessário para carregar estes dados está indisponível."  # i18n-source-hash:6fc24e68
+"app.dataSource.details.title" = "Detalhes"  # i18n-source-hash:dc3decbb
 "app.dataSource.error.title" = "Erro da fonte de dados"  # i18n-source-hash:63c8fdc7
+"app.dataSource.loadFailed.title" = "Não foi possível carregar estes dados."  # i18n-source-hash:a8c1acd4
+"app.dataSource.runtimeMissing.title" = "O ambiente de execução do WGS Extract não está instalado."  # i18n-source-hash:c0f71c48
+"app.dataSource.setupRequired.title" = "Conclua a configuração do WGS Extract para usar esta página"  # i18n-source-hash:946fa8a5
 "app.dataSource.statusColumn.title" = "Estado"  # i18n-source-hash:bae7d5be
 "app.dataSource.tagsColumn.title" = "Etiquetas"  # i18n-source-hash:848eed0f
 "app.desktop.about.appVersion" = "Versão do WGS Extract GUI"  # i18n-source-hash:42844b06
@@ -131,8 +137,8 @@
 "app.network.allowUpdateChecks" = "Permitir verificar atualizações"  # i18n-source-hash:6969b75d
 "app.network.allowUpdateChecksTooltip" = "Procurar no GitHub uma versão mais recente do app na inicialização e sempre que a configuração for executada. File > Check for Updates... continua funcionando com esta opção desligada. Indisponível enquanto o modo de rede estiver Desligado."  # i18n-source-hash:e4023dee
 "app.network.confirmSetup" = "O modo de economia de dados está ativo. Executar a configuração e permitir downloads grandes?"  # i18n-source-hash:7c11dab5
-"app.network.consentDetail" = "OK permite que a configuração baixe ferramentas e dados de referência públicos e permite verificar atualizações. Em conexões medidas ou limitadas, a configuração espera você iniciá-la. Agora não mantém o app offline na inicialização e desliga a verificação de atualizações, mas o WGS Extract não consegue executar seus comandos até que a configuração seja executada. Agora não não bloqueia o acesso à rede que você mesmo iniciar: para bloquear tudo, defina o modo de rede como Desligado em Configuração, na página Configurações."  # i18n-source-hash:65857dfa
-"app.network.consentQuestion" = "Você quer acessar a rede para baixar a biblioteca inicial (e usar os recursos de rede padrão)?"  # i18n-source-hash:f9f90027
+"app.network.consentDetail" = "OK permite baixar ferramentas e dados de referência públicos e verificar atualizações. Em conexões limitadas, inicie a configuração manualmente. «Agora não» mantém a inicialização offline e desativa a verificação de atualizações. Você ainda pode iniciar downloads ou bloquear o acesso à rede nas Configurações."  # i18n-source-hash:3089edd2
+"app.network.consentQuestion" = "Acessar a rede para configurar o aplicativo?"  # i18n-source-hash:4049404d
 "app.network.mode" = "Modo de rede"  # i18n-source-hash:31348016
 "app.network.modeAutomatic" = "Automático"  # i18n-source-hash:ac9041e7
 "app.network.modeFull" = "Completo"  # i18n-source-hash:10b28a8c
@@ -183,8 +189,9 @@
 "app.saveButton.title" = "Salvar"  # i18n-source-hash:efc007a3
 "app.section.collapse.label" = "Recolher seção"  # i18n-source-hash:40c6fc64
 "app.section.expand.label" = "Expandir seção"  # i18n-source-hash:f642051a
+"app.section.expandAll.label" = "Expandir tudo"  # i18n-source-hash:2af9d498
 "app.settingsFile.label" = "Arquivo de configurações"  # i18n-source-hash:a05c5b26
-"app.setup.bundleChanged" = "O pacote ativo mudou. Abra a configuração novamente."  # i18n-source-hash:b988b6ab
+"app.setup.bundleChanged" = "O aplicativo ativo mudou. Abra a configuração novamente."  # i18n-source-hash:074e9bb4
 "app.setup.finished.format" = "Configuração concluída: %{status}"  # i18n-source-hash:85bfd045
 "app.setup.finished.title" = "Configuração concluída"  # i18n-source-hash:31a66a22
 "app.setup.prompt.appNameFallback" = "Esta app"  # i18n-source-hash:c078223b
@@ -193,9 +200,9 @@
 "app.setup.runButton.title" = "Executar configuração"  # i18n-source-hash:e61adfca
 "app.setup.startFailed.format" = "Falha ao iniciar a configuração: %{error}"  # i18n-source-hash:4d2e86ec
 "app.setup.status.failed" = "A configuração falhou. Revise a saída do comando para obter detalhes."  # i18n-source-hash:650424d4
-"app.setup.status.none" = "Nenhuma etapa de configuração está definida para este pacote."  # i18n-source-hash:cec4a522
+"app.setup.status.none" = "Nenhuma etapa de configuração é necessária."  # i18n-source-hash:485d65eb
 "app.setup.status.ok" = "Configuração concluída com sucesso."  # i18n-source-hash:7f5e1cd3
-"app.setup.status.ready" = "Revise e execute as etapas de configuração deste pacote."  # i18n-source-hash:a911de4d
+"app.setup.status.ready" = "Revise e execute as etapas de configuração."  # i18n-source-hash:8f1160f1
 "app.setup.status.running" = "Executando configuração..."  # i18n-source-hash:06493309
 "app.setup.status.title" = "Configuração"  # i18n-source-hash:cdd7bb28
 "app.setup.stderrFailed.format" = "Erro no stderr da configuração: %{error}"  # i18n-source-hash:fa9f35f4
@@ -250,6 +257,7 @@
 "app.terminal.nonzeroExit.summary" = "O comando terminou com um status diferente de zero. Verifique a saída do comando para detalhes."  # i18n-source-hash:79a56aef
 "app.terminal.processError.summary" = "O comando não pôde ser concluído."  # i18n-source-hash:e4fc233c
 "app.terminal.processError.title" = "Falha no comando"  # i18n-source-hash:ad9f31ca
+"app.terminal.runningCount.format" = "%{title} · %{count} em execução"  # i18n-source-hash:a5efd071
 "app.terminal.showOutput.label" = "Mostrar saída do comando"  # i18n-source-hash:0ebbd87e
 "app.terminal.textDirection.label" = "Direção do texto do terminal"  # i18n-source-hash:c076009b
 "app.uiMode.advanced" = "Avançado"  # i18n-source-hash:4d064726
@@ -338,7 +346,7 @@
 "exitCodes.default.1.title" = "Falha geral do comando"  # i18n-source-hash:87ab6134
 "exitCodes.default.126.summary" = "O comando ou script existe, mas não pôde ser executado. Verifique as permissões do arquivo e se a configuração foi concluída com sucesso."  # i18n-source-hash:587086c7
 "exitCodes.default.126.title" = "Comando encontrado, mas não executável"  # i18n-source-hash:a4a1b6ac
-"exitCodes.default.127.summary" = "O executor de comandos não conseguiu encontrar o executável. Execute a configuração deste pacote e verifique se o workspace de runtime persistente existe."  # i18n-source-hash:e398a826
+"exitCodes.default.127.summary" = "O executável não foi encontrado. Execute a configuração e verifique se a pasta de dados do aplicativo existe."  # i18n-source-hash:5ee671a1
 "exitCodes.default.127.title" = "Comando não encontrado"  # i18n-source-hash:b785e2c8
 "exitCodes.default.130.summary" = "O comando foi interrompido pelo usuário. Qualquer saída parcial ou arquivos temporários podem precisar ser limpos antes de tentar novamente."  # i18n-source-hash:bbcd6052
 "exitCodes.default.130.title" = "Comando cancelado"  # i18n-source-hash:9ddc475b

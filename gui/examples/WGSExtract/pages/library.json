@@ -1172,6 +1172,7 @@
       "actions": [
         {
           "id": "ref-download",
+          "role": "primary",
           "primaryInput": "ref_url",
           "title": "actions.cli.ref-download.title",
           "tooltip": "actions.cli.ref-download.tooltip",

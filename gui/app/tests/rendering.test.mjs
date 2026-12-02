@@ -514,6 +514,7 @@ test("#1791: an icon-only action exposes its localized title without adding visi
       {
         id: "delete",
         title: 'Supprimer "ce fichier"',
+        role: "primary",
         iconOnly: true,
         textIcon: "X",
         command: {
@@ -1013,31 +1014,35 @@ test("rows-layout category and group headings show the tooltips their options gi
   assert.match(html, /<h4>23andMe<\/h4>/);
 });
 
-test("unmarked sections collapse only in Advanced, \"open\" ones starting open; toggles flip the default", async () => {
+test("#1975 Advanced opens sections with filled inputs unless explicitly collapsed", async () => {
   globalThis.localStorage = { getItem() { return null; }, setItem() {} };
   globalThis.window = { innerHeight: 900 };
   const { createInitialState, state } = await import("../dist/web/src/client/state.js");
-  const { isSectionCollapsible, isSectionExpanded } = await import("../dist/web/src/client/view/page.js");
+  const { isSectionExpanded } = await import("../dist/web/src/client/section-expansion.js");
+  const { selectDefaultDataSourceOption } = await import("../dist/web/src/client/operations-data.js");
   Object.assign(state, createInitialState());
-  const page = { id: "p", title: "P" };
-  const plain = { id: "plain", title: "Plain" };
+  const plain = { id: "plain", title: "Plain", controls: [{ kind: "dropdown", id: "reference" }] };
   const inputs = { id: "inputs", title: "Inputs", collapsible: false };
   const open = { id: "open", title: "Open", collapsible: "open" };
+  const child = { id: "child", subsection: true, controls: [{ kind: "text", id: "sample", value: "Default sample" }] };
+  const page = { id: "p", title: "P", sections: [plain, child, inputs, open] };
 
   state.uiMode = "basic";
-  assert.equal(isSectionCollapsible(plain), false);
-  assert.equal(isSectionCollapsible(open), false);
-  assert.equal(isSectionExpanded(page, open), true);
+  assert.equal(isSectionExpanded(page, plain), true);
 
   state.uiMode = "advanced";
-  assert.equal(isSectionCollapsible(open), true);
+  state.fieldValues.sample = "Default sample";
+  selectDefaultDataSourceOption("control:reference", { options: [{ id: "First available", selected: true }] });
   assert.equal(isSectionExpanded(page, plain), false);
   assert.equal(isSectionExpanded(page, inputs), true);
   assert.equal(isSectionExpanded(page, open), true);
-  state.toggledSections.add("p/plain");
-  state.toggledSections.add("p/open");
+
+  state.fieldValues.sample = "My sample";
   assert.equal(isSectionExpanded(page, plain), true);
-  assert.equal(isSectionExpanded(page, open), false);
+  state.fieldValues.sample = "";
+  assert.equal(isSectionExpanded(page, plain), true, "clearing an input does not close its section mid-edit");
+  state.sectionExpansion["p/plain"] = false;
+  assert.equal(isSectionExpanded(page, plain), false);
 });
 
 test("workspace split's collapsed settings sections reopen with the shared section toggle", async () => {
@@ -1057,6 +1062,7 @@ test("workspace split's collapsed settings sections reopen with the shared secti
   assert.match(closed, /aria-expanded="false"/);
   assert.doesNotMatch(closed, /Probe setting/);
   state.toggledSections.add("settings/dependency-checks");
+  state.sectionExpansion["settings/dependency-checks"] = true;
   for (const mode of ["basic", "advanced"]) {
     state.uiMode = mode;
     const opened = renderSection(section, page);

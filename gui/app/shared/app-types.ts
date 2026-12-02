@@ -90,6 +90,11 @@ export interface DataSourcePayload {
     [key: string]: unknown;
 }
 
+export interface DataSourceError {
+    code: "setup-required" | "command-unavailable" | "load-failed";
+    details: string;
+}
+
 export interface PrecheckResult {
     severity?: string;
     message?: string;
@@ -119,6 +124,8 @@ export interface SetupRun {
 
 export interface BundleStateSnapshot {
     selectedPageID?: string | null;
+    sectionExpansion?: Record<string, boolean>;
+    autoFilledFieldIDs?: string[];
     iconSet?: unknown;
     colorTheme?: unknown;
     webUIFont?: unknown;
@@ -299,14 +306,20 @@ export interface WebUIState {
     workspaceMove: { folder: string | null; setting?: { controlID: string; key: string; from: string } | undefined; running: boolean; percent: number; remainingSource?: string } | null;
     activePageID: string;
     fieldValues: ValueMap;
+    /** Dropdown fields whose saved value was selected by a data source, not the user. */
+    autoFilledFieldIDs: Set<string>;
     checkedOptions: Record<string, Set<string>>;
     configValues: ValueMap;
     configFilePaths: StringMap;
     dataSourcePayloads: Map<string, DataSourcePayload>;
-    dataSourceErrors: Map<string, string>;
+    dataSourceErrors: Map<string, DataSourceError>;
     loadingDataSources: Set<string>;
     /** Collapsible sections the user opened or closed from their default, by "pageID/sectionID". */
     toggledSections: Set<string>;
+    /** Explicit Advanced section choices, by "pageID/sectionID". */
+    sectionExpansion: Record<string, boolean>;
+    /** Sections automatically opened by filled inputs in this session. */
+    autoExpandedSections: Set<string>;
     /** Keyword typed into a table's filter box, by "control:<id>". */
     libraryFilters: Map<string, string>;
     libraryHideRows: Map<string, boolean>;

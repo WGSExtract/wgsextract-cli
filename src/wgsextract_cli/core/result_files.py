@@ -19,6 +19,7 @@ from wgsextract_cli.core.result_warnings import Scalar
 
 FINGERPRINT_PREFIX = "wgse-fp1:"
 _FINGERPRINT_BLOCK = 1 << 20  # 1 MiB
+FULL_FINGERPRINT_LIMIT = 3 * _FINGERPRINT_BLOCK
 
 # Longest suffixes first so ".vcf.gz" wins over ".gz".
 _KINDS: tuple[tuple[str, str], ...] = (
@@ -100,7 +101,7 @@ def fingerprint(path: str | os.PathLike[str]) -> str | None:
         with open(path, "rb") as stream:
             size = os.fstat(stream.fileno()).st_size
             digest = hashlib.sha256(b"wgse-fp1\0" + str(size).encode() + b"\0")
-            if size <= 3 * _FINGERPRINT_BLOCK:
+            if size <= FULL_FINGERPRINT_LIMIT:
                 digest.update(stream.read())
             else:
                 for offset in (

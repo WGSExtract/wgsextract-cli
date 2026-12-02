@@ -7,6 +7,7 @@ import sqlite3
 import subprocess
 from pathlib import Path
 
+from wgsextract_cli.core import stop
 from wgsextract_cli.core.gtex_data import SEQUENCE
 from wgsextract_cli.core.gtex_pairs import TSV_COLUMNS
 from wgsextract_cli.core.utils import WGSExtractError, popen
@@ -15,6 +16,12 @@ from wgsextract_cli.core.vcf_build import primary_grch38_aliases
 _COLUMNS = (
     "chrom", "pos", "ref", "alt", "alt_index", "tissue", "gene_id", "gene_name",
 )  # fmt: skip
+
+
+class GtexQueryError(WGSExtractError):
+    def __init__(self, returncode: int) -> None:
+        self.returncode = returncode
+        super().__init__("bcftools could not read the VCF for GTEx annotation.")
 
 
 def write_matches(
@@ -84,10 +91,17 @@ def write_matches(
                         associations += 1
                     matched_alts += found
                 matched_records += matched_alts > before
-            if query.wait() != 0:
-                raise WGSExtractError(
-                    "bcftools could not read the VCF for GTEx annotation."
-                )
+            if returncode := query.wait():
+                raise GtexQueryError(returncode)
+        except ValueError:
+            try:
+                returncode = query.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                pass
+            else:
+                if stop.child_exit_code(returncode):
+                    raise GtexQueryError(returncode) from None
+            raise
         finally:
             if query.poll() is None:
                 query.terminate()

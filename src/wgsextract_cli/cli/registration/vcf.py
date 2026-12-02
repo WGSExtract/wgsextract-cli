@@ -718,7 +718,7 @@ def register(
         ),
         (
             "chain-annotate",
-            "Sequentially apply multiple annotations to a single VCF.",
+            "Apply annotation tracks to a VCF in order.",
             VcfChainAnnotateParams,
             cmd_chain_annotate,
         ),

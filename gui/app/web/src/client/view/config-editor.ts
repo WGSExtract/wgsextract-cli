@@ -4,10 +4,11 @@ import { escapeAttribute, escapeHTML } from "../dom.js";
 import { configDataSourceContext, displayOption, renderTooltip } from "../model.js";
 import { ensureDataSource } from "../operations.js";
 import { state } from "../state.js";
+import { renderDataSourceError, type ReportSetupRequired } from "./data-source-error.js";
 import { pathInputAttributes } from "./path-input.js";
 import { renderStorageAdvisory } from "./storage-advisory.js";
 
-export function renderConfigEditor(control: ControlSpec, location: ManifestLocation) {
+export function renderConfigEditor(control: ControlSpec, location: ManifestLocation, reportSetupRequired?: ReportSetupRequired) {
     return `
     <div class="config-editor">
       ${control.configFile
@@ -21,7 +22,10 @@ export function renderConfigEditor(control: ControlSpec, location: ManifestLocat
             </label>
             <button type="button" class="visually-hidden" data-save-config="${escapeAttribute(control.id)}">${escapeHTML(state.labels.saveButtonTitle)}</button>`
         : `<div class="control-label">${escapeHTML(control.label)}${renderTooltip(control.tooltip)}</div>`}
-      ${(control.settings ?? []).filter((setting) => state.uiMode === "advanced" || setting.advancedOnly !== true).map((setting) => renderConfigSetting(control, setting, location)).join("")}
+      ${(control.settings ?? []).filter((setting) => state.uiMode === "advanced" || setting.advancedOnly !== true).map((setting) => {
+          const field = renderConfigSetting(control, setting, location);
+          return field + (setting.dataSource ? renderDataSourceError(`setting:${control.id}.${setting.id}`, reportSetupRequired) : "");
+      }).join("")}
     </div>
   `;
 }

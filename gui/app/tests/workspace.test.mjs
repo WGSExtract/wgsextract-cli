@@ -314,7 +314,7 @@ function restoreEnv(name, value) {
   }
 }
 
-test("bundle state persists selected page id", async () => {
+test("#1975 saving separate section choices preserves both choices and the selected page", async () => {
   const tempRoot = await mkdtemp(path.join(tmpdir(), "wgsextract-gui-state-"));
 
   try {
@@ -335,7 +335,10 @@ test("bundle state persists selected page id", async () => {
       tempRoot,
     );
 
+    await saveBundleState({ sectionExpansion: { "library/import": true } }, tempRoot);
+    await saveBundleState({ sectionExpansion: { "library/export": false } }, tempRoot);
     const state = await loadBundleState(tempRoot);
+    assert.deepEqual(state.sectionExpansion, { "library/import": true, "library/export": false });
     assert.equal(state.selectedPageID, "library");
     assert.equal(state.setupRun.status, "ok");
     assert.equal(state.setupRun.results[0].id, "pixi");

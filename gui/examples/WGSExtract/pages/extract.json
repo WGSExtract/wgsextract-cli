@@ -336,6 +336,7 @@
         },
         {
           "id": "bam-to-cram",
+          "role": "primary",
           "title": "actions.info-bam.bam-commands.bam-to-cram.title",
           "tooltip": "actions.info-bam.bam-commands.bam-to-cram.tooltip",
           "estimatedDurationMinutes": 30,
@@ -373,6 +374,7 @@
         },
         {
           "id": "cram-to-bam",
+          "role": "primary",
           "title": "actions.info-bam.bam-commands.cram-to-bam.title",
           "tooltip": "actions.info-bam.bam-commands.cram-to-bam.tooltip",
           "estimatedDurationMinutes": 90,
@@ -463,6 +465,7 @@
       "actions": [
         {
           "id": "region-mt",
+          "role": "primary",
           "iconName": "mt-dna",
           "title": "actions.extract.extract-inputs.region-mt.title",
           "tooltip": "actions.extract.extract-inputs.region-mt.tooltip",
@@ -587,11 +590,7 @@
             ]
           }
         }
-      ]
-    },
-    {
-      "id": "extract-formats",
-      "subsection": true,
+      ],
       "controls": [
         {
           "id": "extract_formats",
@@ -713,6 +712,7 @@
       "actions": [
         {
           "id": "bam-subset",
+          "role": "primary",
           "title": "actions.extract.extract-inputs.bam-subset.title",
           "tooltip": "actions.extract.extract-inputs.bam-subset.tooltip",
           "command": {
@@ -803,6 +803,12 @@
       "iconName": "merge",
       "textIcon": "🔀",
       "controls": [
+        {
+          "id": "realign-mapping-heading",
+          "kind": "heading",
+          "label": "sections.info-bam.realign-commands.mapping",
+          "advancedOnly": true
+        },
         {
           "id": "realign_ref",
           "label": "controls.info-bam.realign-commands.realign_ref.label",
@@ -1104,6 +1110,12 @@
           "advancedOnly": true
         },
         {
+          "id": "realign-ubam-heading",
+          "kind": "heading",
+          "label": "sections.info-bam.realign-commands.ubam",
+          "advancedOnly": true
+        },
+        {
           "id": "ubam_sample",
           "label": "controls.cli.ubam_sample.label",
           "kind": "text",
@@ -1171,6 +1183,12 @@
           "advancedOnly": true
         },
         {
+          "id": "realign-unalign-heading",
+          "kind": "heading",
+          "label": "sections.info-bam.realign-commands.unalign",
+          "advancedOnly": true
+        },
+        {
           "id": "unalign_se",
           "label": "controls.cli.unalign_se.label",
           "kind": "text",
@@ -1181,6 +1199,7 @@
       "actions": [
         {
           "id": "realign",
+          "role": "primary",
           "title": "actions.info-bam.realign-commands.realign.title",
           "tooltip": "actions.info-bam.realign-commands.realign.tooltip",
           "precheck": {
@@ -1610,6 +1629,7 @@
       "actions": [
         {
           "id": "vcf-call",
+          "role": "primary",
           "title": "actions.vcf.variant-calling.vcf-call.title",
           "tooltip": "actions.vcf.variant-calling.vcf-call.tooltip",
           "estimatedDurationMinutes": 68,
@@ -2218,6 +2238,7 @@
       "actions": [
         {
           "id": "bam-to-dfna",
+          "role": "primary",
           "resultCard": true,
           "title": "actions.cli.bam-to-dfna.title",
           "tooltip": "actions.cli.bam-to-dfna.tooltip",
@@ -2353,6 +2374,7 @@
       "actions": [
         {
           "id": "methylation-pileup",
+          "role": "primary",
           "iconName": "methylation",
           "title": "actions.vcf.v066.methylation.title",
           "tooltip": "actions.vcf.v066.methylation.tooltip",
@@ -2680,7 +2702,9 @@
       "actions": [
         {
           "id": "microarray-generate",
+          "role": "primary",
           "title": "actions.microarray.microarray-formats.microarray-generate.title",
+          "advancedTitle": "actions.microarray.microarray-formats.microarray-generate.advancedTitle",
           "tooltip": "actions.microarray.microarray-formats.microarray-generate.tooltip",
           "disabledTooltip": "actions.microarray.microarray-formats.microarray-generate.disabledTooltip",
           "disabledWhen": [
@@ -3076,6 +3100,7 @@
       "actions": [
         {
           "id": "bam-merge",
+          "role": "primary",
           "title": "actions.cli.bam-merge.title",
           "tooltip": "actions.cli.bam-merge.tooltip",
           "advancedOnly": true,
