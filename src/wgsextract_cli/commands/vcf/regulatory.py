@@ -1,3 +1,4 @@
+import errno
 import subprocess
 from contextlib import suppress
 from io import TextIOWrapper
@@ -57,26 +58,26 @@ def _annotate(
                 raise WGSExtractError(
                     "Could not read the VCF or compress its annotation output."
                 )
-        except (BrokenPipeError, ValueError) as error:
-            if isinstance(error, BrokenPipeError):
-                with suppress(BrokenPipeError):
-                    writer.stdin.close()
-            suspect = writer if isinstance(error, BrokenPipeError) else reader
+        except BaseException as error:
             try:
-                stop.propagate_child_stop(suspect.wait(timeout=1))
-            except subprocess.TimeoutExpired:
-                pass
+                stop.propagate_child_stop(None)
+                if isinstance(error, ValueError):
+                    suspect = reader
+                elif isinstance(error, BrokenPipeError) or (
+                    isinstance(error, OSError) and error.errno == errno.EINVAL
+                ):
+                    # The Windows CRT can report a closed pipe as EINVAL.
+                    suspect = writer
+                else:
+                    raise
+                with suppress(subprocess.TimeoutExpired):
+                    stop.propagate_child_stop(suspect.wait(timeout=1))
             finally:
                 reader.kill()
                 writer.kill()
+                with suppress(OSError):
+                    writer.stdin.close()
             raise
-        except BaseException:
-            reader.kill()
-            writer.kill()
-            raise
-        finally:
-            with suppress(BrokenPipeError):
-                writer.stdin.close()
     try:
         run_command(["tabix", "-p", "vcf", staged])
     except ToolExecutionError as error:

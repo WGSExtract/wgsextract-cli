@@ -1,6 +1,7 @@
 """#1624: SCREEN cCRE annotations are explicit, offline and allele-specific."""
 
 import csv
+import errno
 import gzip
 import hashlib
 import json
@@ -8,7 +9,9 @@ import os
 import re
 import signal
 import sys
+from contextlib import suppress
 from pathlib import Path
+from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
@@ -121,7 +124,21 @@ def test_1887_stopped_screen_tool_is_reported_as_cancellation(
             else ""
         )
         command = [sys.executable, "-c", prefix + stopped]
-        return popen(command, **kwargs)
+        process = popen(command, **kwargs)
+        if tool == "bgzip" and os.name != "nt":
+            # Simulate the CRT error from Windows shard 3 on Linux too.
+            stdin = process.stdin
+            assert stdin is not None
+
+            def close():
+                if stdin.closed:
+                    return
+                with suppress(BrokenPipeError):
+                    stdin.close()
+                raise OSError(errno.EINVAL, "closed compressor pipe")
+
+            process.stdin = Mock(wraps=stdin, close=close)
+        return process
 
     monkeypatch.setattr(regulatory, "popen", launch)
     monkeypatch.setattr(regulatory_overlap, "popen", launch)
@@ -132,6 +149,45 @@ def test_1887_stopped_screen_tool_is_reported_as_cancellation(
     )
     assert result.status == "cancelled"
     assert result.exit_code == expected
+    assert not (out / "regulatory_annotated.vcf.gz").exists()
+
+
+@pytest.mark.parametrize("requested", [False, True], ids=["failure", "cancelled"])
+def test_1887_bgzip_exit_one_preserves_the_stop_request(
+    tmp_path: Path, imported: Path, monkeypatch: pytest.MonkeyPatch, requested: bool
+) -> None:
+    cancel = api.CancelToken()
+
+    def launch(args, **kwargs):
+        if args[0] != "bgzip":
+            return popen(args, **kwargs)
+        process = popen([sys.executable, "-c", "raise SystemExit(1)"], **kwargs)
+        stdin = process.stdin
+        assert stdin is not None
+
+        def close():
+            if stdin.closed:
+                return
+            process.wait(timeout=10)
+            if requested:
+                cancel.cancel()
+            with suppress(OSError):
+                stdin.close()
+            raise OSError(errno.EINVAL, "closed compressor pipe")
+
+        process.stdin = Mock(wraps=stdin, close=close)
+        return process
+
+    monkeypatch.setattr(regulatory, "popen", launch)
+    out = tmp_path / "exit-one"
+    result = api.vcf.regulatory(
+        VcfRegulatoryParams(input=_vcf(tmp_path), ref=imported, outdir=out),
+        cancel=cancel,
+        check=False,
+    )
+    assert (result.status, result.exit_code) == (
+        ("cancelled", 130) if requested else ("failed", 1)
+    )
     assert not (out / "regulatory_annotated.vcf.gz").exists()
 
 

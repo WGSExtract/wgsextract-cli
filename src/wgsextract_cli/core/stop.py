@@ -74,6 +74,11 @@ def child_exit_code(returncode: int) -> int | None:
 
 
 def propagate_child_stop(returncode: int | None) -> None:
+    from wgsextract_cli.core.operation_signals import checkpoint
+
+    if signum is not None:
+        raise SystemExit(128 + signum)
+    checkpoint()
     if returncode is not None and (code := child_exit_code(returncode)):
         raise SystemExit(code)
 
