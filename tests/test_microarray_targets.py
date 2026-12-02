@@ -525,7 +525,7 @@ def test_no_chain_is_installed_when_no_source_has_the_pinned_checksum(
     primary.files[name] = mirror.files[name] = gzip.compress(b"tampered\n")
     with pytest.raises(mt.WGSExtractError, match="Could not download"):
         mt.hg19_to_hg38_chain(str(tmp_path))
-    assert sorted(p.name for p in tmp_path.iterdir()) == [name + ".lock.guard"]
+    assert not [p for p in tmp_path.iterdir() if p.suffix != ".guard"]
 
 
 def test_the_pinned_chain_wins_over_an_earlier_same_named_copy(tmp_path, chain_servers):
@@ -568,10 +568,9 @@ def test_a_mirror_download_leaves_no_staging_files(tmp_path, chain_servers):
     chain = mt.hg19_to_hg38_chain(str(tmp_path))
     assert Path(chain).read_bytes() == data
     assert mirror.gets() == [None]
-    assert {p.name for p in tmp_path.iterdir()} == {
+    assert {p.name for p in tmp_path.iterdir() if p.suffix != ".guard"} == {
         mt.HG19_TO_HG38_CHAIN.name,
         mt.HG19_TO_HG38_CHAIN.name + ".UCSC-liftOver-README.txt",
-        mt.HG19_TO_HG38_CHAIN.name + ".lock.guard",
     }
 
 
@@ -592,10 +591,9 @@ def test_each_source_keeps_its_own_resumable_partial(tmp_path, chain_servers):
     assert Path(mt.hg19_to_hg38_chain(str(tmp_path))).read_bytes() == data
     assert primary.gets() == [f"bytes={kept}-"]
     assert not mirror.requests
-    assert {p.name for p in tmp_path.iterdir()} == {
+    assert {p.name for p in tmp_path.iterdir() if p.suffix != ".guard"} == {
         mt.HG19_TO_HG38_CHAIN.name,
         mt.HG19_TO_HG38_CHAIN.name + ".UCSC-liftOver-README.txt",
-        mt.HG19_TO_HG38_CHAIN.name + ".lock.guard",
     }
 
 

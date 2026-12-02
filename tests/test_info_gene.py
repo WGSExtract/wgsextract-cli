@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from tests.htslib_helpers import bgzip_index, needs_htslib, sam_to_bam
+from tests.http_server import serving
 from tests.smoke_utils import run_cli, state_directory_setting
 from wgsextract_cli.core import gene_map as gm
 from wgsextract_cli.core.gene_map import download_gene_maps
@@ -30,16 +31,14 @@ def _refgene() -> bytes:
 
 @pytest.fixture
 def library(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A reference library whose ``ref gene-map`` download was UCSC's refGene
-    (the download is faked; parsing, bgzip and tabix are real)."""
-
-    def download(url, dest, progress_callback=None, cancel_event=None):
-        Path(dest).write_bytes(_refgene())
-        return True
-
-    monkeypatch.setattr(gm, "download_file", download)
+    """A reference library built from a local refGene-shaped download."""
     reflib = tmp_path / "reference"
-    assert download_gene_maps(str(reflib))
+    with serving(None, {"refGene.txt.gz": _refgene()}) as server:
+        for build in gm.GENE_MAP_URLS:
+            monkeypatch.setitem(
+                gm.GENE_MAP_URLS, build, server.url_for("refGene.txt.gz")
+            )
+        assert download_gene_maps(str(reflib))
     return reflib
 
 
