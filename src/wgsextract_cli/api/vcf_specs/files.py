@@ -379,20 +379,42 @@ class VcfCallabilityParams(_VcfFileParams):
     )
     gene_list: str | None = param(
         None,
-        help="Genes to assess: a built-in list (acmg-sf-3.3, acmg-sf-3.2), or a "
-        "TSV (column gene) or BED file (gene symbol in column 4) (default: "
-        "config report_gene_list, else acmg-sf-3.3)",
+        help="Built-in ACMG list, gene TSV or BED (default: config report_gene_list, else acmg-sf-3.3).",
         metavar="LIST",
         config_key="report_gene_list",
         may_name_file=True,
     )
+    genes: tuple[str, ...] = param(
+        (), help="Comma-separated gene symbols (repeatable).", action="append"
+    )
+    gene_file: Path | None = param(
+        None,
+        help="Gene symbols, separated by whitespace or commas; # starts a comment.",
+        path="file",
+        metavar="FILE",
+    )
+    panel: Path | None = param(
+        None,
+        help="Genes in a wgsextract.panel/1 file (TOML or JSON).",
+        path="file",
+        metavar="FILE",
+    )
     exons: Path | None = param(
         None,
-        help="Exon model TSV for other genes or builds (format: "
-        "docs/exon-callability.md) (default: the bundled hg19/hg38 MANE or "
-        "RefSeq Select coding exons of the built-in lists' genes)",
+        help="Exon model TSV override (default: bundled exons or GRCh38 MANE).",
         metavar="FILE",
         path="file",
+    )
+    ref: Path | None = param(
+        None,
+        help="Reference library folder (default: config reference_library).",
+        path="directory",
+        shared=True,
+    )
+    download: bool = param(
+        False,
+        help="Fetch missing GRCh38 MANE exons from WGSExtract GitHub; sends no sample data.",
+        action="store_true",
     )
     flank: int = param(
         2,
@@ -404,10 +426,28 @@ class VcfCallabilityParams(_VcfFileParams):
     confidence_gq: tuple[float, float] | None = confidence_gq_param()
 
     def __post_init__(self) -> None:
+        object.__setattr__(self, "genes", tuple(self.genes or ()))
         super().__post_init__()
         if not 0 <= self.flank <= 50:
             raise UsageError("--flank must be between 0 and 50.")
         check_confidence(self)
+
+    @property
+    def has_gene_selection(self) -> bool:
+        return bool(self.genes or self.gene_file or self.panel)
+
+    def preflight(self) -> None:
+        if self.has_gene_selection and self.explicitly_set("gene_list"):
+            raise UsageError(
+                "Use --gene-list or --genes, --gene-file and --panel, not both."
+            )
+
+    def write_folders(self) -> Iterator[Path]:
+        yield from super().write_folders()
+        if self.download and self.exons is None:
+            from wgsextract_cli.core.panel_reference import MANE_NAME, panel_asset_path
+
+            yield panel_asset_path(self.ref, MANE_NAME).parent
 
 
 @dataclass(frozen=True, kw_only=True)

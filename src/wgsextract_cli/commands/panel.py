@@ -84,7 +84,7 @@ def run_panel_bed(params: PanelBedParams) -> None:
     loci: list[panel.Locus] = []
     for name in params.presets:
         loci += panel.preset_loci(name, notes)
-    names = [g for item in params.genes for g in item.replace(",", " ").split()]
+    names = panel.split_gene_names(params.genes)
     if params.gene_file:
         gene_file = Path(params.gene_file).expanduser()
         current_result().add_input(gene_file, "gene_file")

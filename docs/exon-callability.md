@@ -39,12 +39,28 @@ wgsextract report --input sample.cram
   tell a confident reference base from one nobody read. Both files must name
   exactly one sample and agree on its name. The caller's
   `--region` limits what was assessed; exons outside it are `not_run`.
-- **A gene list.** `--gene-list` takes the report's lists (default
-  `acmg-sf-3.3`, or config `report_gene_list`) or a TSV/BED of symbols. Only
-  the symbols are used, so nothing is downloaded.
-- **An exon model.** Bundled for hg38 and hg19 (below); `--exons` gives
-  another (format below). Genes the model lacks are `not_run`
-  (`no_exon_model`).
+- **Genes.** Repeat `--genes` for comma-separated symbols, use `--gene-file`
+  for symbols separated by whitespace or commas (`#` starts a comment), or
+  use `--panel` with a `wgsextract.panel/1` TOML or JSON file. The command
+  combines these inputs, counts each gene once, and takes only the resolved
+  genes from the panel's groups. As an alternative, `--gene-list` accepts
+  `acmg-sf-3.3`, `acmg-sf-3.2`, a TSV with a `gene` column, or a BED with
+  gene symbols in column 4. With no gene options, the default is config
+  `report_gene_list`, or `acmg-sf-3.3`.
+- **An exon model.** `--exons` supplies your own model (format below) and
+  takes precedence. Otherwise, the command uses the matching hg38 or hg19
+  bundled model. If any selected GRCh38 gene is outside the bundled list,
+  it uses the genome-wide MANE Select model from
+  `<reference library>/panel/mane-grch38-v1.tsv.gz`, shared with `panel audit`.
+  Use `--ref` to choose another reference library. If the file is missing,
+  rerun with `--download` to fetch the pinned model from the WGSExtract
+  GitHub release. The command is offline by default and sends no sample
+  data. Genes the chosen model lacks are `not_run` (`no_exon_model`).
+
+```sh
+wgsextract vcf callability --vcf-input sample.g.vcf.gz --genes BRCA1,CYP21A2,STAR --download
+wgsextract vcf callability --vcf-input sample.g.vcf.gz --panel my_panel.json
+```
 
 ## Bundled exon models
 
