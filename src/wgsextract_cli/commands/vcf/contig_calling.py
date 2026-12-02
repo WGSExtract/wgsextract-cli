@@ -57,6 +57,7 @@ from wgsextract_cli.core.process_registry import proc_registry
 from wgsextract_cli.core.progress import ContigProgress
 from wgsextract_cli.core.ref_library.assets import read_fai_lengths
 from wgsextract_cli.core.ref_library.resolver import header_contig_lengths
+from wgsextract_cli.core.region_selection import selected_intervals, write_bed_intervals
 from wgsextract_cli.core.resource_estimates import bcftools_batches as _batches
 from wgsextract_cli.core.stop import completed
 from wgsextract_cli.core.temp_directory import move_file, scratch_parent
@@ -675,6 +676,21 @@ def calling_jobs(
     return batches, min(workers, len(batches))
 
 
+def mpileup_region_args(region: str | None, ref: str, work: str) -> list[str]:
+    if not region:
+        return []
+    if "{" not in region:
+        return ["-r", region]
+    # Unlike bcftools view, mpileup reparses contig names containing colons.
+    # A regions file carries those names as a separate field.
+    path = Path(work, "selected.bed")
+    intervals = selected_intervals(
+        region, read_fai_lengths(ref), commas=True, files=False
+    )
+    write_bed_intervals(path, intervals)
+    return ["-R", str(path)]
+
+
 def call_small_variants(
     alignment: str,
     ref: str,
@@ -702,7 +718,15 @@ def call_small_variants(
         environment=dict(environment or {}),
     )
     if not contigs:
-        caller.call(output, ["-r", region] if region else [], region, threads)
+        if region and "{" in region:
+            with tempfile.TemporaryDirectory(
+                dir=scratch_parent(Path(output).parent), prefix=".wgse_call_"
+            ) as work:
+                caller.call(
+                    output, mpileup_region_args(region, ref, work), region, threads
+                )
+        else:
+            caller.call(output, ["-r", region] if region else [], region, threads)
         return
 
     replays = caller.bands = not indels

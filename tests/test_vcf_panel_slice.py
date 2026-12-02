@@ -83,7 +83,7 @@ def test_1290_filter_unions_sources_before_region_and_expression(
         [
             "vcf", "filter", "--vcf-input", vcf, "--outdir", str(out),
             "--gene", "BRCA1", "--gene", "BRCA2", "--gene-file", str(genes),
-            "--bed", str(bed), "--region", "chr1,13,17:43044500-43044501",
+            "--bed", str(bed), "--region", "chr1,13,17:43,044,500-43,044,501",
             "--expr", "QUAL>30",
         ]
     )  # fmt: skip
