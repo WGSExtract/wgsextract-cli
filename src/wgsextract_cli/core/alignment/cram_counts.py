@@ -13,48 +13,9 @@ import zlib
 from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import BinaryIO
 
 from ..paths import PathInput
-
-
-def _read(stream: BinaryIO, size: int) -> bytes:
-    data = stream.read(size)
-    if len(data) != size:
-        raise ValueError("Truncated CRAM header")
-    return data
-
-
-def _itf8(stream: BinaryIO) -> int:
-    first = _read(stream, 1)[0]
-    if first < 0x80:
-        value = first
-    elif first < 0xC0:
-        value = ((first & 0x3F) << 8) | _read(stream, 1)[0]
-    elif first < 0xE0:
-        value = ((first & 0x1F) << 16) | int.from_bytes(_read(stream, 2), "big")
-    elif first < 0xF0:
-        value = ((first & 0x0F) << 24) | int.from_bytes(_read(stream, 3), "big")
-    else:
-        data = _read(stream, 4)
-        value = (
-            ((first & 0x0F) << 28)
-            | (data[0] << 20)
-            | (data[1] << 12)
-            | (data[2] << 4)
-            | (data[3] & 0x0F)
-        )
-    return value - (1 << 32) if value & (1 << 31) else value
-
-
-def _ltf8(stream: BinaryIO) -> int:
-    first = _read(stream, 1)[0]
-    size = 0
-    while size < 8 and first & (0x80 >> size):
-        size += 1
-    value = first & (0xFF >> (size + 1)) if size < 8 else 0
-    return (value << (8 * size)) | int.from_bytes(_read(stream, size), "big")
-
+from .cram_header import _itf8, _ltf8, _read
 
 MULTI_REF = -2
 

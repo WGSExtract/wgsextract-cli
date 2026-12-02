@@ -482,6 +482,7 @@ def label_vcf(
     samples: Sequence[PathInput | None] = (),
     include_reference: bool = False,
     sample: str | None = None,
+    cohort_input: bool = False,
 ) -> ConfidenceSummary:
     """Write source_vcf's records (those matching the bcftools ``include``
     expression, within ``regions_file``) with confidence labels to out_vcf,
@@ -489,7 +490,9 @@ def label_vcf(
     that `qc contamination` found contaminated caps every label at moderate:
     its estimate is looked up for ``samples`` (the sample's own input files,
     as source_vcf may be an intermediate written elsewhere), then source_vcf
-    and out_vcf."""
+    and out_vcf. Set ``cohort_input`` when source_vcf is a single-sample
+    derivative of a joint callset; only a verified alignment can supply
+    FREEMIX in this case."""
     from wgsextract_cli.core.contamination import confidence_contamination
     from wgsextract_cli.core.vcf_samples import (
         list_samples,
@@ -503,7 +506,7 @@ def label_vcf(
     sample = names[index] if index is not None else None
 
     freemix = confidence_contamination(
-        (*samples, source_vcf, out_vcf), sample, cohort=len(names) > 1
+        (*samples, source_vcf, out_vcf), sample, cohort=cohort_input or len(names) > 1
     )
     view = ["bcftools", "view"]
     if include:

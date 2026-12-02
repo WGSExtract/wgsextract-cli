@@ -86,7 +86,7 @@ def confidence_contamination(
     files: tuple[PathInput | None, ...], sample: str | None, *, cohort: bool
 ) -> float | None:
     """For joint callsets, only a verified alignment can supply FREEMIX."""
-    from wgsextract_cli.core.artifact_facts import file_facts
+    from wgsextract_cli.core.artifact_facts import alignment_samples, file_facts
     from wgsextract_cli.core.read_scope import may_follow
     from wgsextract_cli.core.result_files import file_kind
 
@@ -103,7 +103,7 @@ def confidence_contamination(
         if cohort and (
             sample is None
             or kind not in ("bam", "cram")
-            or file_facts(path, kind).samples != [sample]
+            or alignment_samples(Path(path)) != [sample]
         ):
             continue
         if (value := contaminated(path, exact=cohort)) is not None:
