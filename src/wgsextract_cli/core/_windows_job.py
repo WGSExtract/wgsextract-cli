@@ -37,6 +37,29 @@ if _WinDLL is not None:
     _close = _kernel32.CloseHandle
     _close.argtypes = [wintypes.HANDLE]
     _close.restype = wintypes.BOOL
+    _get_process_times = _kernel32.GetProcessTimes
+    _get_process_times.argtypes = [
+        wintypes.HANDLE,
+        *([ctypes.POINTER(wintypes.FILETIME)] * 4),
+    ]
+    _get_process_times.restype = wintypes.BOOL
+
+
+def process_exit_time(handle: int | None) -> int | None:
+    """Kernel exit time for a terminated Windows process whose handle is open."""
+    if _WinDLL is not None and handle is not None:
+        created, exited, kernel, user = (wintypes.FILETIME() for _ in range(4))
+        if _get_process_times(
+            handle,
+            ctypes.byref(created),
+            ctypes.byref(exited),
+            ctypes.byref(kernel),
+            ctypes.byref(user),
+        ):
+            return (
+                int(exited.dwHighDateTime) << 32 | int(exited.dwLowDateTime)
+            ) or None
+    return None
 
 
 class _BasicLimits(ctypes.Structure):

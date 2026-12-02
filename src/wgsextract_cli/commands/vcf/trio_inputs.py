@@ -6,6 +6,11 @@ from pathlib import Path
 
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.ref_library.assets import fasta_index_build, read_fai_lengths
+from wgsextract_cli.core.region_selection import (
+    comma_region_items,
+    format_region,
+    region_coordinates,
+)
 from wgsextract_cli.core.results import current_result
 from wgsextract_cli.core.utils import UsageError, run_command
 from wgsextract_cli.core.variant_files import (
@@ -34,12 +39,14 @@ class TrioInput:
             return []
         source_names = {target: source for source, target in mapping.items()}
         translated = []
-        for interval in region.split(","):
-            name, sep, span = interval.partition(":")
+        for interval in comma_region_items(region):
+            name, start, end = region_coordinates(interval)
             if name not in source_names:
                 # Leave complex regions or undeclared contigs to the merge.
                 return []
-            translated.append(source_names[name] + sep + span)
+            translated.append(
+                format_region(source_names[name], start, end, brace_contigs=True)
+            )
         # Indexed -r includes records overlapping the region, notably gVCF
         # blocks that start before the requested variant.
         return ["-r", ",".join(translated)]
@@ -115,7 +122,7 @@ def _reference_evidence(
 
 def verify_trio_inputs(
     inputs: dict[str, TrioInput], reference: str | None
-) -> dict[str, dict[str, str]]:
+) -> tuple[dict[str, dict[str, str]], dict[str, int | None]]:
     for (a, first), (b, second) in combinations(inputs.items(), 2):
         if first.sample == second.sample and Path(first.path).samefile(second.path):
             raise UsageError(
@@ -142,4 +149,10 @@ def verify_trio_inputs(
     current_result().add_metrics(
         **{f"{role}_sample": item.sample for role, item in inputs.items()}
     )
-    return mappings
+    lengths = {name: contig.length for name, contig in targets.items()}
+    for role, mapping in mappings.items():
+        for contig in evidence[role].contigs:
+            name = mapping.get(contig.name, contig.name)
+            if lengths.get(name) is None:
+                lengths[name] = contig.length
+    return mappings, lengths

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 import tempfile
 from collections import Counter, defaultdict
 from dataclasses import replace
@@ -342,14 +341,22 @@ def call_manifest_indels(
             "No manifest probes match the selected reference unambiguously."
         )
     if params.region:
+        from wgsextract_cli.core.region_selection import (
+            comma_region_items,
+            region_coordinates,
+        )
+
+        names = {site.chrom for site in sites.values()}
         intervals = []
-        for region in params.region.split(","):
-            match = re.fullmatch(r"([^:]+)(?::(\d+)(?:-(\d+))?)?", region)
-            if not match:
-                raise WGSExtractError("Indel regions must be CHROM or CHROM:START-END.")
-            name, first, last = match.groups()
-            chrom_name = match_chromosome_name(name, {s.chrom for s in sites.values()})
-            intervals.append((chrom_name, int(first or 1), int(last or first or 2**63)))
+        for region in comma_region_items(params.region):
+            try:
+                name, first, last = (
+                    (region, 1, None) if region in names else region_coordinates(region)
+                )
+            except ValueError as exc:
+                raise WGSExtractError(f"Invalid indel region: {exc}") from exc
+            chrom_name = match_chromosome_name(name, names)
+            intervals.append((chrom_name, first, last if last is not None else 2**63))
         sites = {
             key: site
             for key, site in sites.items()

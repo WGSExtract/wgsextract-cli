@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.core import mimalloc
+from wgsextract_cli.core.alignment.read_group_values import validate_read_group_value
 from wgsextract_cli.core.messages import CLI_HELP
 from wgsextract_cli.core.utils import UsageError
 
@@ -256,10 +257,12 @@ class BamMergeParams(Params):
 
     def __post_init__(self) -> None:
         super().__post_init__()
-        if self.sample is not None and (
-            not self.sample.strip() or any(c in self.sample for c in "\t\r\n")
-        ):
-            raise UsageError("--sample must be a name without tabs or line breaks.")
+        validate_read_group_value("--sample", self.sample)
+        if self.sample is not None and not self.sample.strip():
+            raise UsageError("--sample must not be blank.")
+        if self.attach_rg:
+            for path in self.inputs:
+                validate_read_group_value("Input file name", path.name)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -300,6 +303,8 @@ class BamToUbamParams(Params):
 
     def __post_init__(self) -> None:
         super().__post_init__()
+        validate_read_group_value("--sample", self.sample)
+        validate_read_group_value("--library", self.library)
         if (self.input is None) == (self.r1 is None):
             raise UsageError(
                 "Pass either --input (aligned BAM/CRAM) or --r1 [--r2] (FASTQ)."

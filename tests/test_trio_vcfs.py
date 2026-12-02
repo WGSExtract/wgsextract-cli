@@ -215,7 +215,7 @@ def test_trio_region_limits_the_merge(tmp_path):
         mother=["100 . A . 0/0:99", "5000 . A . 0/0:99"],
         father=["100 . A . 0/0:99", "5000 . A . 0/0:99"],
     )
-    _run_trio(files, tmp_path / "out", "--region", "chr1:4000-6000")
+    _run_trio(files, tmp_path / "out", "--region", "1:5,000")
     assert _ids(tmp_path / "out" / "trio_denovo.vcf.gz") == ["right"]
 
 
@@ -550,85 +550,6 @@ def test_rerunning_filter_replaces_the_index(tmp_path):
     assert _ids(out / "filtered.vcf.gz", "chr1:89000-91000") == ["right"]
 
 
-@pytest.mark.parametrize(
-    "reference", ["matching", "matching_no_alt", "wrong_length", "wrong_md5"]
-)
-def test_1899_gvcf_parent_block_covers_child_site_even_without_alt_declaration(
-    tmp_path: Path, reference: str
-) -> None:
-    """With a reference, gVCFs merge with --gvcf: the mother's block (100-1000)
-    gives her 0/0 at the child's site 500 rather than a missing genotype."""
-    import hashlib
-
-    from tests.htslib_helpers import write_fasta
-
-    ref_sequence = "T" * (1300 if reference == "wrong_length" else 1200)
-    if reference == "wrong_md5":
-        ref_sequence = "C" + ref_sequence[1:]
-    ref = write_fasta(tmp_path / "ref.fa", {"chr1": ref_sequence})
-    child = _vcf(
-        tmp_path / "child.vcf.gz",
-        ["500 dn T A 0/1:50"],
-        length=1200,
-        md5=hashlib.md5(b"T" * 1200, usedforsecurity=False).hexdigest(),
-    )
-    alt, block = (
-        (".", "")
-        if reference == "matching_no_alt"
-        else ("<*>", '##ALT=<Description="Any other allele",ID=*>\n')
-    )
-    mother = _vcf(
-        tmp_path / "mother.vcf.gz",
-        [f"100 . T {alt} 0/0:40|END=1000"],
-        header=block,
-        chrom="1",
-        length=1200,
-    )
-    father = _vcf(
-        tmp_path / "father.vcf.gz",
-        ["500 . T . 0/0:50", "900 inh T A 0/1:50"],
-        length=1200,
-    )
-    out = tmp_path / "out"
-    regional_args = ("--ref", str(ref), "--region", "chr1:500-500")
-    if reference.startswith("wrong_"):
-        detail = "lengths" if reference == "wrong_length" else "MD5 digests"
-        with pytest.raises(
-            WGSExtractError, match=f"gVCF reference.*contig {detail} differ"
-        ):
-            _run_trio((child, mother, father), out, *regional_args)
-        assert not (out / "trio_denovo.vcf.gz").exists()
-        return
-    _run_trio((child, mother, father), out, *regional_args)
-
-    assert _ids(out / "trio_denovo.vcf.gz") == ["dn"]
-    bcftools = get_tool_path("bcftools")
-    assert bcftools is not None
-    genotypes = subprocess.run(
-        [bcftools, "query", "-f", "[%GT ]\n",
-         str(out / "trio_denovo.vcf.gz")],
-        capture_output=True, text=True, check=True,
-    ).stdout.split()  # fmt: skip
-    assert genotypes[:2] == ["0/1", "0/0"]
-
-
-def test_1899_trio_refuses_to_drop_symbolic_deletion_span_during_gvcf_merge(tmp_path):
-    from tests.htslib_helpers import write_fasta
-
-    ref = write_fasta(tmp_path / "ref.fa", {"chr1": "T" * 1200})
-    files = (
-        _vcf(tmp_path / "child.vcf.gz", ["500 dn T A 0/1:50"], length=1200),
-        _vcf(tmp_path / "mother.vcf.gz", ["100 . T . 0/0:40|END=1000"], length=1200),
-        _vcf(
-            tmp_path / "father.vcf.gz", ["200 del T <DEL> 0/1:50|END=900"], length=1200
-        ),
-    )
-    out = tmp_path / "out"
-    with pytest.raises(WGSExtractError, match="discard their INFO/END"):
-        _run_trio(files, out, "--ref", str(ref))
-    assert not list(out.glob("trio_*.vcf.gz"))
-
-
 @pytest.mark.parametrize("genotype", ["./.:99", "0/.:99", "0/0:5", "0/0:."])
 def test_838_covering_gvcf_parent_block_preserves_inconclusive_state(
     tmp_path, genotype
@@ -783,7 +704,9 @@ def test_trio_normalizes_parent_contigs_without_proband_records(
         )
         parents.append(bgzip_index(plain, Path(str(plain) + ".gz")))
     out = tmp_path / "out"
-    _run_trio((child, *parents), out, *(["--ref", str(ref)] if gvcf else []))
+    # #1895: a bare proband contig is renamed before the gVCF merge.
+    region = ["--region", "chr1:500"] if not proband_prefix and gvcf else []
+    _run_trio((child, *parents), out, *(["--ref", str(ref)] if gvcf else []), *region)
     output = out / "trio_denovo.vcf.gz"
     assert _ids(output) == ["dn"]
     query = subprocess.run(

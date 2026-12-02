@@ -67,6 +67,7 @@ from wgsextract_cli.core.microarray.templates import (
 from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.ref_library.assets import input_stem
 from wgsextract_cli.core.reference_resolver import ReferenceLibrary
+from wgsextract_cli.core.region_selection import bcftools_region_args
 from wgsextract_cli.core.results import FileRecord, current_result
 from wgsextract_cli.core.sample_ploidy import ploidy_args, sex_samples_args
 from wgsextract_cli.core.table_writer import (
@@ -105,7 +106,6 @@ from ._microarray.outputs import (
 from ._microarray.outputs import _template_search_roots as _template_search_roots
 from ._microarray.vcf import (
     _alignment_chromosomes,
-    _normalize_region_args_for_input,
     _prepare_microarray_vcf,
     _prepare_vcf_target_tab_for_input,
 )
@@ -328,14 +328,14 @@ def _run(params: MicroarrayParams, cleanup: contextlib.ExitStack) -> None:
     if ref_vcf_tab and not Path(ref_vcf_tab).is_file():
         raise WGSExtractError(f"--ref-vcf-tab not found: {ref_vcf_tab}")
     Path(outdir).mkdir(parents=True, exist_ok=True)
-    region_args = ["-r", params.region] if params.region else []
     input_chroms = None
     if params.region and not is_vcf:
-        try:
-            input_chroms = _alignment_chromosomes(input_path, ref_fasta)
-            region_args = _normalize_region_args_for_input(region_args, input_chroms)
-        except (OSError, subprocess.SubprocessError, WGSExtractError) as e:
-            raise WGSExtractError(f"Microarray target normalization failed: {e}") from e
+        input_chroms = _alignment_chromosomes(input_path, ref_fasta)
+        region_args = bcftools_region_args(
+            params.region, lengths=dict.fromkeys(input_chroms)
+        )
+    else:
+        region_args = bcftools_region_args(params.region, vcf=input_path)
     # Resolve declarations and evidence before deciding outputs are fresh.
     sex_args = cleanup.enter_context(
         sex_samples_args(

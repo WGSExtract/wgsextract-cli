@@ -72,7 +72,6 @@ VARIANTS_ONLY = (
     "hom-alt calls only; their ends are less precise."
 )
 ACROCENTRIC = frozenset({"13", "14", "15", "21", "22"})
-_RANGE = re.compile(r"^(?:chr)?([0-9]+)(?::([0-9_]+)-([0-9_]+))?$", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -158,28 +157,29 @@ def _build(params: QcRohParams, lengths: dict[str, int], vcf: str) -> str:
 def parse_scope(text: str | None, header: list[str], build: str) -> list[Region]:
     """The assessed regions: ``text`` (autosomes or ranges, 1-based), else
     every autosome the header lists (all 22 when it lists none)."""
-    lengths = {bare(k): v for k, v in load_annotations(build).contigs.items()}
+    lengths = {
+        bare(k): v
+        for k, v in load_annotations(build).contigs.items()
+        if bare(k) in roh_af.AUTOSOMES
+    }
     if not text:
         listed = {bare(c) for c in header}
         contigs = [c for c in roh_af.AUTOSOMES if c in listed] or list(roh_af.AUTOSOMES)
         return [Region(c, 1, lengths[c], True) for c in contigs]
     regions: list[Region] = []
-    for item in filter(None, (part.strip() for part in text.split(","))):
-        found = _RANGE.match(item)
-        contig = found[1] if found else None
-        if found is None or contig not in roh_af.AUTOSOMES:
+    from wgsextract_cli.core.region_selection import comma_region_items, literal_region
+
+    # `--regions` originally allowed underscores between position digits.
+    for item in comma_region_items(re.sub(r"(?<=\d)_(?=\d)", "", text)):
+        try:
+            contig, start0, end = literal_region(item.lower(), lengths)
+        except ValueError as exc:
             raise UsageError(
                 f"--regions {item!r}: qc roh assesses autosomes (1-22), as a "
-                "whole (chr20) or a range (chr20:1000000-9000000)."
-            )
-        length = lengths[contig]
-        start = int(found[2].replace("_", "")) if found[2] else 1
-        end = int(found[3].replace("_", "")) if found[3] else length
-        if not 1 <= start <= end <= length:
-            raise UsageError(
-                f"--regions {item!r}: {build} chr{contig} is {length:,} bp long."
-            )
-        region = Region(contig, start, end, start == 1 and end == length)
+                f"whole or a range: {exc}"
+            ) from exc
+        start = start0 + 1
+        region = Region(contig, start, end, start == 1 and end == lengths[contig])
         if any(
             r.contig == contig and r.start <= end and start <= r.end for r in regions
         ):

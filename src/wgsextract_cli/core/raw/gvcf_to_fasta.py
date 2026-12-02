@@ -636,7 +636,7 @@ def gvcf_to_diploid_fasta(
     if region:
         ref_lengths = reference_contig_lengths(ref_path)
         raw_contig, start1, end1 = parse_region_spec(
-            region, single_base_as_point=True, known_contigs=set(ref_lengths)
+            region, known_contigs=set(ref_lengths)
         )
         contig = match_chromosome_name(raw_contig, list(ref_lengths)) or raw_contig
         if end1 is not None:

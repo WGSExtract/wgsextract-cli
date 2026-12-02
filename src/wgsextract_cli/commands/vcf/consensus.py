@@ -94,14 +94,12 @@ def _reference_region(region: str, lengths: dict[str, int]) -> str:
     """Rewrite a region's contig (e.g. 21 or MT) to the reference's naming and
     its span to an explicit ``beg-end`` without thousands separators, the one
     form samtools faidx, bcftools --regions and FASTA headers all agree on."""
-    contig, sep, span = region.partition(":")
-    matched = match_chromosome_name(contig, list(lengths))
-    if not matched:
-        raise WGSExtractError(f"Region contig '{contig}' is not in the reference.")
-    if not sep:
-        return matched
-    _, start, end = _region_bounds(f"{matched}:{span}", lengths)
-    return f"{matched}:{start + 1}-{end}"
+    from wgsextract_cli.core.region_selection import normalized_region
+
+    try:
+        return normalized_region(region, lengths)
+    except ValueError as exc:
+        raise WGSExtractError(f"Invalid region: {exc}") from exc
 
 
 def _prepare_vcf(
@@ -126,9 +124,16 @@ def _prepare_vcf(
 
     view = ["bcftools", "view", "--threads", threads]
     if region:
-        contig, sep, span = region.partition(":")
+        from wgsextract_cli.core.region_selection import (
+            format_region,
+            region_coordinates,
+        )
+
+        contig, start, end = (
+            (region, 1, None) if region in contigs else region_coordinates(region)
+        )
         vcf_contig = match_chromosome_name(contig, vcf_contigs) or contig
-        view += ["--regions", f"{vcf_contig}{sep}{span}"]
+        view += ["--regions", format_region(vcf_contig, start, end, brace_contigs=True)]
     else:
         shared = [c for c in vcf_contigs if match_chromosome_name(c, contigs)]
         if not shared:
@@ -243,10 +248,9 @@ def _match_ambiguous_ref_bases(vcf: str, ref: str, threads: str, workdir: str) -
 
 
 def _region_bounds(region: str, lengths: dict[str, int]) -> tuple[str, int, int]:
-    """(contig, 0-based start, end) of a samtools-style region."""
-    contig, _, span = region.partition(":")
-    start, _, end = span.replace(",", "").partition("-")
-    return contig, max(int(start or 1) - 1, 0), int(end or lengths[contig])
+    from wgsextract_cli.core.region_selection import literal_region
+
+    return literal_region(region, lengths)
 
 
 def write_uncalled_mask(
@@ -268,7 +272,12 @@ def write_uncalled_mask(
         bounds = {name: (0, length) for name, length in lengths.items()}
     cmd = ["bcftools", "query", "-f", "%CHROM\t%POS0\t%END\n"]
     if region:
-        cmd += ["--regions", region, "--regions-overlap", "1"]
+        from wgsextract_cli.core.region_selection import format_region
+
+        cmd += [
+            "--regions", format_region(contig, lo + 1, hi, brace_contigs=True),
+            "--regions-overlap", "1",
+        ]  # fmt: skip
     cmd += (["--include", include] if include else []) + [vcf]
 
     seen: set[str] = set()

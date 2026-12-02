@@ -147,9 +147,7 @@ def _bgzip_text_writer(dest: Path, threads: str) -> Iterator[IO[str]]:
 
 def _resolve_raw_region(region: str, lengths: dict[str, int]) -> str:
     """Validate and normalize ``--region`` against reference contigs (colon-safe)."""
-    raw_chrom, start1, end1 = parse_region_spec(
-        region, single_base_as_point=True, known_contigs=set(lengths)
-    )
+    raw_chrom, start1, end1 = parse_region_spec(region, known_contigs=set(lengths))
     matched = match_chromosome_name(raw_chrom, list(lengths))
     if not matched:
         raise WGSExtractError(

@@ -16,6 +16,7 @@ from wgsextract_cli.core.alignment.fastq import (
     warn_discarded_reads,
 )
 from wgsextract_cli.core.alignment.profiles import output_profile_options
+from wgsextract_cli.core.alignment.read_group_values import validate_read_group_value
 from wgsextract_cli.core.alignment.samtools_commands import (
     indexed_output,
     samtools_sort_resources,
@@ -215,6 +216,7 @@ def run_streamed_alignment(
 
 def _ensure_read_group_sample(path: str, sample: str, ref: str) -> None:
     """Add SM:<sample> to read groups without one (header only, in place)."""
+    validate_read_group_value("Read group sample", sample)
     cram = ["-T", ref] if path.endswith(".cram") else []
     header = run_command(
         ["samtools", "view", "-H", *cram, path], capture_output=True

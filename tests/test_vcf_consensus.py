@@ -550,13 +550,19 @@ def test_compatible_indel_lookup_crosses_batch_boundary(tmp_path):
 
 
 def test_region_with_thousands_separators_applies_variants(tmp_path):
-    seqs = _to_fasta(tmp_path, _rec(12, "T", "C", "1/1"), "--region", "chr1:1-1,50")
-    assert list(seqs.values()) == [_with(12, "C")[:150]]
+    seq = REF * 10
+    seqs = _to_fasta(
+        tmp_path, _rec(12, "T", "C", "1/1"), "--region", "chr1:1-1,500", seq=seq
+    )
+    assert list(seqs.values()) == [_with(12, "C", seq=seq)[:1500]]
 
 
-def test_region_without_end_runs_to_the_contig_end(tmp_path):
-    seqs = _to_fasta(tmp_path, _rec(12, "T", "C", "1/1"), "--region", "chr1:12")
-    assert list(seqs.values()) == ["C" + REF[12:]]
+@pytest.mark.parametrize(
+    ("region", "expected"), [("chr1:12", "C"), ("chr1:12-", "C" + REF[12:])]
+)
+def test_1895_consensus_distinguishes_one_base_and_open_end(tmp_path, region, expected):
+    seqs = _to_fasta(tmp_path, _rec(12, "T", "C", "1/1"), "--region", region)
+    assert list(seqs.values()) == [expected]
 
 
 def test_iupac_keeps_reference_at_heterozygous_deletion(tmp_path):
