@@ -296,6 +296,11 @@
           "type": "number",
           "minimum": 0,
           "maximum": 1
+        },
+        "max_gene_weight": {
+          "type": "number",
+          "description": "Cap on total small-variant weight per gene.",
+          "minimum": 0
         }
       },
       "description": "Per-copy genotype multipliers.",
@@ -409,6 +414,15 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 9007199254740992
+        },
+        "exclude_genes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "description": "An HGNC symbol, a unique synonym, or an HGNC ID (HGNC:613).",
+            "pattern": "^[^\\s,]+$"
+          },
+          "description": "Genes never drawn as matched controls."
         }
       },
       "additionalProperties": false

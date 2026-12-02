@@ -9,10 +9,11 @@ from typing import Any
 
 from wgsextract_cli.core.panel import BUILDS
 from wgsextract_cli.core.panel_presets import PRESETS
+from wgsextract_cli.core.sample_facts import FACTS, SEXES
 from wgsextract_cli.core.utils import UsageError
 
 from .._params import Params, param
-from .._shared import outdir_param, ref_param
+from .._shared import outdir_param, ref_param, sample_fact_choice
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -119,6 +120,13 @@ class PanelAuditParams(PanelCheckParams):
         flags=("--gvcf",),
         path="file",
         metavar="GVCF",
+    )
+    sex: str | None = param(
+        None,
+        help="Override sample sex for chrX calibration (male/female).",
+        choices=SEXES,
+        cli_type=sample_fact_choice("sex"),
+        metavar="SEX",
     )
     exons: Path | None = param(
         None,
@@ -238,6 +246,11 @@ class PanelAuditParams(PanelCheckParams):
             yield from dict.fromkeys(path.parent for path in self._reference_paths())
 
     def __post_init__(self) -> None:
+        if self.sex is not None:
+            try:
+                object.__setattr__(self, "sex", FACTS["sex"].normalize(self.sex))
+            except ValueError as e:
+                raise UsageError(f"--sex: {e}.") from None
         super().__post_init__()
         if not self.research_panel:
             raise UsageError("Give --research-panel to acknowledge research-only use.")

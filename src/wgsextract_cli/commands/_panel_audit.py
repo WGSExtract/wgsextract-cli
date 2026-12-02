@@ -33,6 +33,7 @@ from wgsextract_cli.core.results import (
     manifest_path_for,
     warn,
 )
+from wgsextract_cli.core.sample_ploidy import variant_sex
 from wgsextract_cli.core.table_writer import (
     Column,
     Value,
@@ -208,14 +209,19 @@ def _groups(
 ) -> list[Sequence[Value]]:
     table: list[Sequence[Value]] = []
     weighted_table = any(
-        audit.weighted(group["filters"], group.get("dosage", {})) for group in groups
+        "max_gene_weight" in group.get("dosage", {})
+        or audit.weights_filter_to_small_variants(
+            group["filters"], group.get("dosage", {})
+        )
+        for group in groups
     )
     for group in groups:
         absent: Counter[str] = Counter()
         states: set[str] = set()
         filters = group["filters"]
         dosage = group.get("dosage", {})
-        weighted = audit.weighted(filters, dosage)
+        small_variants_only = audit.weights_filter_to_small_variants(filters, dosage)
+        weighted = small_variants_only or "max_gene_weight" in dosage
         total_weight = Fraction()
         total_copies = 0
         filter_evidence: Counter[str] = Counter()
@@ -230,7 +236,9 @@ def _groups(
             if filters.get("exclude_clinvar_benign"):
                 gene["clinvar_benign_exclusions"] = []
             for allele in by_gene.get(symbol, ()):
-                assessment = audit.assess(allele, filters, small_variants_only=weighted)
+                assessment = audit.assess(
+                    allele, filters, small_variants_only=small_variants_only
+                )
                 decision, missing = assessment.decision, assessment.missing
                 _filter_evidence(allele, filters, filter_evidence)
                 if assessment.clinvar_veto:
@@ -249,7 +257,9 @@ def _groups(
                     continue
                 if decision is audit.Decision.QUALIFYING:
                     qualifying.append(allele)
-                    if weighted:
+                    if weighted and (
+                        small_variants_only or audit.small_variant(allele)
+                    ):
                         assert assessment.weight is not None
                         hits.append(
                             weights.Hit(allele, assessment.weight, len(allele.copies))
@@ -266,7 +276,9 @@ def _groups(
                 decision, missing = assessment.decision, assessment.missing
                 applied = (
                     next(details)
-                    if weighted and decision is audit.Decision.QUALIFYING
+                    if weighted
+                    and decision is audit.Decision.QUALIFYING
+                    and (small_variants_only or audit.small_variant(allele))
                     else {}
                 )
                 gene[decision.value].append({**allele.document(missing), **applied})
@@ -422,6 +434,7 @@ def _run(
         )
     thresholds = thresholds_from(params)
     gvcf, reference = _gvcf(params, source, build, work)
+    sex_details = {"sex": params.sex, "sex_source": "override"} if params.sex else {}
     symbols = {
         gene["symbol"].upper()
         for group in details["groups"]
@@ -432,6 +445,18 @@ def _run(
     exon_model = None
     settings = details["calibration"]
     if params.requests_calibration(spec):
+        policy = reference.reader.provenance if reference else None
+        sex, sex_source = variant_sex(
+            source.path,
+            params.sex,
+            policy.sex if policy else "",
+            source.provenance.sex if source.provenance else "",
+        )
+        if sex_source is not None:
+            sex_details = {
+                "sex": "Male" if sex == "M" else "Female",
+                "sex_source": sex_source,
+            }
         use_expected_counts = params.requests_expected_counts(settings)
         if use_expected_counts and "gnomad_expected_syn" not in settings["match_on"]:
             settings["match_on"] = [*settings["match_on"], "gnomad_expected_syn"]
@@ -443,6 +468,7 @@ def _run(
             reference.reader if reference else None,
             thresholds,
             use_expected_counts=use_expected_counts,
+            sex=sex,
         )
     callable_genes, model = _callability(
         params,
@@ -489,7 +515,12 @@ def _run(
         settings["seed"] = (
             params.seed if params.seed is not None else settings.get("seed", 0)
         )
-        calibration = calibrator.finish(details["groups"], settings, cnv=cnv)
+        calibration = calibrator.finish(
+            details["groups"],
+            settings,
+            cnv=cnv,
+            excluded_genes=details.get("calibration_excluded_genes", ()),
+        )
     if spec.get("sites") or spec.get("haplotypes"):
         if (
             gvcf is not None
@@ -531,6 +562,7 @@ def _run(
         "exon_model": model,
         "calibration_universe": calibration,
         "reference_evidence": reference.origin if reference else None,
+        **sex_details,
         **({"target_cnv": cnv.describe()} if cnv is not None else {}),
     }
     _write(params, source, build, outdir, document, rows)

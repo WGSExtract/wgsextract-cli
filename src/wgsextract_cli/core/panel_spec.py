@@ -138,6 +138,12 @@ class Dosage(TypedDict, total=False):
     cis: Fraction
     trans: Fraction
     phase_unknown: Fraction
+    max_gene_weight: Annotated[
+        float,
+        Constraints(
+            minimum=0, description="Cap on total small-variant weight per gene."
+        ),
+    ]
 
 
 class Group(_Group, total=False):
@@ -202,6 +208,10 @@ class Calibration(TypedDict, total=False):
     ]
     bins: Annotated[int, Constraints(minimum=2, maximum=100)]
     seed: Annotated[int, Constraints(minimum=0, maximum=2**53)]
+    exclude_genes: Annotated[
+        list[GeneName],
+        Constraints(description="Genes never drawn as matched controls."),
+    ]
 
 
 class Source(TypedDict, total=False):
