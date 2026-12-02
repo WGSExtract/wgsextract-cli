@@ -54,7 +54,6 @@ from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
 from wgsextract_cli.core.microarray.raw_parse import (
     COMPLEMENT,
     SNV_BASES,
-    build_key,
     normalize_genotype,
     normalize_strand_for_ref,
     parse_raw_file,
@@ -83,6 +82,7 @@ from wgsextract_cli.core.variant_files import (
 
 from ..genotyping.common import open_alignment
 from ..microarray_compare import _template_roots
+from ._ancestry_raw_build import select_raw_build
 from ._relate_vcf import (
     VARIANTS_ONLY_MAX_REF_RECORDS,
     WGS_MIN_AUTOSOMES,
@@ -543,39 +543,7 @@ def _microarray_genotypes(
     raw = parse_raw_file(
         path, template_roots=_template_roots(str(reference.path.parent.parent))
     )
-    declared = build_key(raw.export.declared_build)
-    given = _given_build(params)
-    revision = raw.detection.best
-    detected = (
-        build_key(raw.build)
-        if revision is not None and revision.match == "exact"
-        else None
-    )
-    # A full coordinate fingerprint is stronger evidence than the header
-    # (notably, SelfDecode V1 declares GRCh38 but reports GRCh37 positions).
-    if detected and declared and detected != declared:
-        warn(
-            "ancestry_raw_build_mismatch",
-            f"{raw.filename} declares {declared}, but its coordinates match "
-            f"the {detected} chip revision exactly; using {detected}.",
-        )
-    elif given and declared and given != declared and not detected:
-        warn(
-            "ancestry_raw_build_mismatch",
-            f"{raw.filename} declares {declared}; using the explicit --build {given}.",
-        )
-    selected = detected or given or declared
-    if selected and selected not in ancestry_reference.BUILDS:
-        raise WGSExtractError(
-            f"{raw.filename} uses {raw.build if detected else raw.export.declared_build}, "
-            "which the ancestry reference does not cover. "
-            "Convert it first with microarray liftover."
-        )
-    if given and detected and given != detected:
-        raise WGSExtractError(
-            f"--build {given} conflicts with the exact {detected} chip coordinates "
-            f"in {raw.filename}."
-        )
+    selected = select_raw_build(raw, _given_build(params))
     calls = [
         (rsid, chrom, pos, gt)
         for rsid, _, chrom, pos, allele in raw.rows
