@@ -214,6 +214,29 @@ def _indexed_sites(tmp_path, name, alt="G"):
 
 
 @needs_htslib
+def test_1901_spliceai_retry_does_not_pin_a_successful_http_error_page(
+    tmp_path, monkeypatch, server
+):
+    dest = tmp_path / "downloads" / "spliceai_hg38.vcf.gz"
+    monkeypatch.setitem(
+        annotation_resources.SPLICEAI_URLS, "hg38", server.url_for("spliceai.vcf.gz")
+    )
+    server.files["spliceai.vcf.gz"] = b"<html>maintenance</html>"
+    params = api.RefSpliceaiParams(ref=tmp_path)
+    with pytest.raises(api.CommandFailed):
+        api.ref.spliceai(params)
+    assert not dest.exists()
+    assert not manifest_path(dest).exists()
+
+    source = _indexed_sites(tmp_path, "upstream")
+    server.files["spliceai.vcf.gz"] = source.read_bytes()
+    server.files["spliceai.vcf.gz.tbi"] = Path(f"{source}.tbi").read_bytes()
+    api.ref.spliceai(params)
+    assert dest.read_bytes() == source.read_bytes()
+    assert Path(f"{dest}.tbi").is_file()
+
+
+@needs_htslib
 def test_1901_spliceai_does_not_index_changed_managed_bytes(
     tmp_path, monkeypatch, server
 ):

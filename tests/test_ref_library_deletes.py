@@ -10,6 +10,7 @@ import pytest
 from tests.htslib_helpers import run_wgsextract
 from wgsextract_cli import api
 from wgsextract_cli.commands.ref.status import ref_status_values
+from wgsextract_cli.core.ref_library.removal import remove_genome
 from wgsextract_cli.core.utils import UsageError
 
 AADR = Path("aadr", "v66.p1_2M.aadr.patch.PUB.snp")
@@ -24,6 +25,47 @@ def _touch(*paths: Path) -> None:
     for path in paths:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("x\n", encoding="utf-8")
+
+
+def test_1901_pharmgkb_delete_clears_interrupted_download_without_table(tmp_path):
+    folder = tmp_path / "downloads"
+    partial = folder / "pharmgkb_hg38.tsv.gz.clinical.zip.partial"
+    source = Path(f"{partial}.source")
+    other = folder / "other.zip.partial"
+    _touch(partial, source, other)
+
+    api.ref.pharmgkb(api.RefPharmgkbParams(ref=tmp_path, delete=True))
+
+    assert not partial.exists()
+    assert not source.exists()
+    assert other.is_file()
+
+
+def test_1901_remove_genome_also_removes_its_first_use_source_records(tmp_path):
+    fasta = tmp_path / "genomes/hs38.fa.gz"
+    records = tmp_path / "manifests/downloads"
+    own = records / "hs38.fa.gz/source/hs38.fa.gz.download.json"
+    other = records / "another.fa.gz/source/another.fa.gz.download.json"
+    _touch(fasta, own, other)
+
+    remove_genome(fasta.parent, fasta.name)
+
+    assert not fasta.exists()
+    assert not own.exists()
+    assert other.is_file()
+
+
+def test_1901_remove_genome_does_not_follow_linked_source_manifest_parent(tmp_path):
+    library, outside = tmp_path / "library", tmp_path / "outside"
+    record = outside / "downloads/hs38.fa.gz/source/hs38.fa.gz.download.json"
+    fasta = library / "genomes/hs38.fa.gz"
+    _touch(fasta, record)
+    (library / "manifests").symlink_to(outside, target_is_directory=True)
+
+    remove_genome(fasta.parent, fasta.name)
+
+    assert not fasta.exists()
+    assert record.is_file()
 
 
 @pytest.mark.parametrize(

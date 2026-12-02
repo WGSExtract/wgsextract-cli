@@ -329,7 +329,9 @@ def _delete_genome(genome: Mapping[str, str], reflib: str) -> None:
         raise WGSExtractError(
             f"{folder} leads outside the folders this server may use; not deleting there."
         )
-    deleted = library_removal.remove_genome(folder, genome["final"])
+    deleted = library_removal.remove_genome(
+        folder, genome["final"], library=Path(reflib)
+    )
     freed = sum(deleted.values())
     current_result().set_details(
         {

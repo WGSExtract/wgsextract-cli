@@ -863,7 +863,7 @@ def test_issue_825_library_delete_removes_a_genome_and_what_was_made_from_it(
     Path(f"{fasta}.wgse-sa16").write_bytes(b"dense")
     kept = {"reference_ncounts.tsv", "manifests"}
     kept |= {p.name for p in genomes.glob("other*")}
-    # The index build left its lock's guard, which isn't listed as deleted.
+    source_bytes = sum(p.stat().st_size for p in (lib / "manifests/downloads/tiny.fa.gz").rglob("*.download.json"))  # fmt: skip
     made = {
         p.name: p.stat().st_size
         for p in (*genomes.iterdir(), *(genomes / "manifests").glob("tiny*"))
@@ -878,7 +878,7 @@ def test_issue_825_library_delete_removes_a_genome_and_what_was_made_from_it(
     details = result["details"]
     assert details["deleted"][0] == str(fasta)
     assert {Path(p).name for p in details["deleted"]} == set(made)
-    assert details["bytes_freed"] == sum(made.values())
+    assert details["bytes_freed"] == sum(made.values()) + source_bytes
     assert _delete(lib, "tiny.fa.gz", capsys)["details"]["deleted"] == []
 
 

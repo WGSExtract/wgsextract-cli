@@ -261,9 +261,9 @@ def _download_resource(
                 Path(dest_path)
             )
             if not _has_gzip_magic(dest_path):
-                if not managed:
-                    Path(dest_path).unlink()
-                if not had_manifest:
+                # Managed bytes reached here only if the digest matched.
+                Path(dest_path).unlink()
+                if managed or not had_manifest:
                     manifest.unlink(missing_ok=True)
                 raise WGSExtractError(
                     f"{dest_path} is not gzip data (an error or login page?)."
@@ -319,6 +319,12 @@ def _download_indexed(
             if not download_file(
                 url + suffix, dest + suffix, progress_callback, cancel_event
             ):
+                return False
+            if not suffix and not is_bgzf(dest):
+                logging.error(f"{label} download is not BGZF; removing it to retry.")
+                Path(dest).unlink()
+                if manifests[0] in new_manifests:
+                    manifests[0].unlink(missing_ok=True)
                 return False
     try:
         if not downloaded:

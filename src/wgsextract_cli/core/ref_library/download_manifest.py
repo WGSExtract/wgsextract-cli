@@ -29,6 +29,10 @@ def manifest_path(dest: Path) -> Path:
     return dest.with_name(f"{dest.name}.download.json")
 
 
+def genome_source_manifest_folder(library: Path, genome_name: str) -> Path:
+    return library / "manifests" / "downloads" / genome_name
+
+
 def recorded_sha256(dest: Path, *, url: str | None = None) -> str | None:
     path = manifest_path(dest)
     if not read_scope.may_follow(path):

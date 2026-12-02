@@ -37,6 +37,7 @@ from wgsextract_cli.core.ref_library.assets import (
 )
 from wgsextract_cli.core.ref_library.catalog import get_genome_status
 from wgsextract_cli.core.ref_library.download_manifest import (
+    genome_source_manifest_folder,
     manifest_path,
     recorded_sha256,
     warn_unpinned,
@@ -301,14 +302,9 @@ def _prepare_genome(
             and verify_download_sha256(target, expected)
         )
         manifest_for = (
-            Path(
-                reflib_dir,
-                "manifests",
-                "downloads",
-                Path(final_path).name,
-                hashlib.sha256(url.encode()).hexdigest(),
-                Path(final_path).name,
-            )
+            genome_source_manifest_folder(Path(reflib_dir), Path(final_path).name)
+            / hashlib.sha256(url.encode()).hexdigest()
+            / Path(final_path).name
             if expected is None
             else None
         )

@@ -23,7 +23,10 @@ from wgsextract_cli.core.ref_library.assets import (
     genome_restart_dir,
     reference_dict_path,
 )
-from wgsextract_cli.core.ref_library.download_manifest import manifest_path
+from wgsextract_cli.core.ref_library.download_manifest import (
+    genome_source_manifest_folder,
+    manifest_path,
+)
 from wgsextract_cli.core.ref_library.layout import download_dirs, downloads_dir
 from wgsextract_cli.core.results import MANIFEST_SUFFIX, manifest_path_for
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
@@ -93,8 +96,12 @@ def annotation_resource_paths(reflib: str, key: str) -> list[Path]:
         from wgsextract_cli.core.pharmgkb import source_manifest_keys
 
         paths.extend(
-            manifest_path(path)
+            sidecar
             for path in source_manifest_keys(downloads_dir(reflib)).values()
+            for sidecar in (
+                manifest_path(path),
+                *(Path(f"{path}{s}") for s in _DOWNLOAD_LEFTOVERS),
+            )
         )
     return paths
 
@@ -239,7 +246,9 @@ def _size(path: Path) -> int:
     return path.stat().st_size
 
 
-def remove_genome(folder: Path, name: str) -> dict[Path, int]:
+def remove_genome(
+    folder: Path, name: str, *, library: Path | None = None
+) -> dict[Path, int]:
     """Delete genome file ``name`` and what it left in the genomes ``folder``
     (``genome_paths``); return each deleted path with the bytes it freed.
 
@@ -253,6 +262,9 @@ def remove_genome(folder: Path, name: str) -> dict[Path, int]:
         return {}
     fasta = Path(os.path.realpath(folder), name)
     replacement = genome_restart_dir(fasta)
+    if library is None:
+        library = folder.parent
+    sources = genome_source_manifest_folder(library.resolve(), name)
     locks = [Path(f"{fasta}{suffix}") for suffix in _GENOME_BUILD_LOCKS]
     guards = [Path(f"{lock}.guard") for lock in locks]
     ours = [guard for guard in guards if not guard.exists()]
@@ -272,6 +284,9 @@ def remove_genome(folder: Path, name: str) -> dict[Path, int]:
                     )
             found = [p for p in genome_paths(fasta) if p.exists() or p.is_symlink()]
             staging = {*_staging_folders(fasta), replacement}
+            if sources.resolve() == sources and sources.is_dir():
+                found.append(sources)
+                staging.add(sources)
             for path in found:
                 if path.is_dir() and not path.is_symlink() and path not in staging:
                     raise WGSExtractError(f"{path} is a folder; not deleting {name}.")
