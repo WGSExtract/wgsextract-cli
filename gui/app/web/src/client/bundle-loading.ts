@@ -71,6 +71,7 @@ export async function loadBundleFromPicker(bootstrap: Bootstrap) {
 
 function resetBundleClientState() {
     state.activePageID = "";
+    state.autoExpandedSections.clear();
     clearDataSourceCache();
     clearFileStateCache();
     clearActionPrecheckCache();

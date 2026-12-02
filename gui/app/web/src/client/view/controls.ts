@@ -55,6 +55,9 @@ export function renderControl(control: ControlSpec, sectionContext: CommandConte
     const loading = state.loadingDataSources.has(key);
     let body = "";
     switch (renderedControl.kind) {
+        case "heading":
+            body = `<h4 class="control-group-heading">${escapeHTML(renderedControl.label)}</h4>`;
+            break;
         case "text":
         case "path":
             body = renderTextControl(renderedControl);

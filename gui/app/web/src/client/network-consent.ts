@@ -16,11 +16,10 @@ export function showNetworkConsent(onChoice: (acceptedHere: boolean) => void) {
     dialog.className = "network-consent-dialog";
     dialog.dataset.networkConsent = "";
     dialog.setAttribute("aria-labelledby", "network-consent-title");
-    dialog.setAttribute("aria-describedby", `network-consent-question network-consent-detail${sizeMessage ? " network-consent-size" : ""}`);
+    dialog.setAttribute("aria-describedby", `network-consent-detail${sizeMessage ? " network-consent-size" : ""}`);
     dialog.innerHTML = `
       <h2 id="network-consent-title">${escapeHTML(labels.networkTitle ?? "")}</h2>
-      <p id="network-consent-question">${escapeHTML(labels.networkConsentQuestion ?? "")}</p>
-      <p id="network-consent-detail">${escapeHTML(labels.networkConsentDetail ?? "")}</p>
+      <p id="network-consent-detail">${escapeHTML(labels.networkConsentQuestion ?? "")} ${escapeHTML(labels.networkConsentDetail ?? "")}</p>
       ${sizeMessage ? `<p id="network-consent-size">${escapeHTML(sizeMessage)}</p>` : ""}
       <p class="inline-error" role="alert" hidden></p>
       <form class="modal-actions" method="dialog">

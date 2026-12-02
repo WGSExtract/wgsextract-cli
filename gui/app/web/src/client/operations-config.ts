@@ -27,6 +27,7 @@ export async function loadConfig(control: ControlSpec) {
     }
 }
 export async function fieldValueChanged(value: string, control: ControlSpec) {
+    state.autoFilledFieldIDs.delete(control.id);
     const movable = configSettingBindings(control.id).find((binding) => binding.setting.moveContents === true);
     if (movable) {
         await configSettingChanged(value, movable.setting, movable.control);

@@ -26,7 +26,7 @@ WGS Extract CLI and its core bioinformatics tools:
 - **Step list:** Expands automatically before first setup, while setup is
   running, or if a step fails; collapses cleanly once setup succeeds (click the
   chevron to inspect steps anytime).
-- **Open Bundle Workspace:** Opens the app's internal bundle workspace folder
+- **Open App Data Folder:** Opens the app's internal data folder
   (run logs and saved UI state) in Finder / File Explorer.
 - **Network mode** (at the bottom of the card): **Automatic** (the default)
   uses Low on metered, constrained or unknown-cost connections, and Full

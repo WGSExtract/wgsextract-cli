@@ -25,6 +25,7 @@ export async function persistBundleState(options: PersistBundleStateOptions = {}
                 localizationCode: state.usingSystemDefaultLocale ? null : state.localizationCode,
                 configFilePaths: state.configFilePaths,
                 fieldValues,
+                autoFilledFieldIDs: [...state.autoFilledFieldIDs].filter((id) => Object.hasOwn(fieldValues, id)),
                 checkedOptions,
                 selectedPageID: state.activePageID,
                 iconSet: state.iconSet,
@@ -35,4 +36,9 @@ export async function persistBundleState(options: PersistBundleStateOptions = {}
             },
         },
     });
+}
+
+/** Field edits and section clicks can overlap; save only the expansion choices here. */
+export async function persistSectionExpansion() {
+    await api<void>("/api/state/save", { body: { state: { sectionExpansion: state.sectionExpansion } } });
 }

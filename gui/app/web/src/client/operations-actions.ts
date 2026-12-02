@@ -3,7 +3,7 @@ import { controlWithID, errorMessage } from "./model.js";
 import { scheduleRender } from "./rerender.js";
 import { state } from "./state.js";
 import { api, apiStream } from "./api.js";
-import { appendTerminal, appendTerminalOutput, jobSubmissionUnknownMessage, runningActionControllers, terminalExitStatus, terminalProcessErrorStatus } from "./terminal.js";
+import { appendTerminal, appendTerminalOutput, finishCancelledTerminalEntry, jobSubmissionUnknownMessage, runningActionControllers, terminalExitStatus, terminalProcessErrorStatus } from "./terminal.js";
 import { findTerminalEntry } from "./terminal-output.js";
 import { preferredOutput, resultCardOutput, resultNotice, type ResultDocument } from "../../../shared/result-document.js";
 import { openResultCard } from "./result-card-dialog.js";
@@ -158,6 +158,7 @@ export async function streamCommand(
     }
     catch (error) {
         if (error && typeof error === "object" && "name" in error && error.name === "AbortError") {
+            finishCancelledTerminalEntry(findTerminalEntry(runningID));
             return null;
         }
         const existing = findTerminalEntry(runningID);

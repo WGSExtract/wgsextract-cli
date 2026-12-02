@@ -19,7 +19,7 @@ fn english() -> &'static Catalog {
 pub(crate) struct NativeStrings(Catalog);
 
 #[derive(Default)]
-pub(crate) struct NativeLocale(RwLock<NativeStrings>);
+pub(crate) struct NativeLocale(RwLock<(NativeStrings, bool)>);
 
 impl NativeStrings {
     pub(crate) fn for_app<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Self {
@@ -27,6 +27,7 @@ impl NativeStrings {
             .0
             .read()
             .expect("native locale lock poisoned")
+            .0
             .clone()
     }
 
@@ -77,6 +78,7 @@ impl NativeStrings {
 pub(crate) fn gfc_set_native_strings<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
     mut strings: Catalog,
+    allow_bundle_loader: bool,
 ) -> Result<(), String> {
     // The local Web UI resolves the selected locale and built-in fallbacks.
     // Keep the embedded English catalog available before the page loads.
@@ -86,14 +88,15 @@ pub(crate) fn gfc_set_native_strings<R: tauri::Runtime>(
             && !value.is_empty()
             && !value.contains('\0')
     });
-    let strings = NativeStrings(strings);
+    let menu_state = (NativeStrings(strings), allow_bundle_loader);
     let locale = app.state::<NativeLocale>();
-    if *locale.0.read().expect("native locale lock poisoned") == strings {
+    if *locale.0.read().expect("native locale lock poisoned") == menu_state {
         return Ok(());
     }
-    let menu = crate::menu::app_menu(&app, &strings).map_err(|error| error.to_string())?;
+    let menu = crate::menu::app_menu(&app, &menu_state.0, allow_bundle_loader)
+        .map_err(|error| error.to_string())?;
     app.set_menu(menu).map_err(|error| error.to_string())?;
-    *locale.0.write().expect("native locale lock poisoned") = strings;
+    *locale.0.write().expect("native locale lock poisoned") = menu_state;
     Ok(())
 }
 

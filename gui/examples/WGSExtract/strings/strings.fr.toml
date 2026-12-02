@@ -71,6 +71,9 @@
 "actions.info-bam.bam-commands.repair-ftdna-bam.tooltip" = "Corriger les erreurs de formatage Family Tree DNA BAM pouvant provoquer des échecs dans des outils standard comme GATK."  # i18n-source-hash:f35cd54d
 "sections.info-bam.realign-commands.title" = "Réaligner/désaligner le BAM/CRAM"  # i18n-source-hash:126c9fdd
 "sections.info-bam.realign-commands.subtitle" = "Réaligner un BAM existant sur une nouvelle référence."  # i18n-source-hash:ec2dcf97
+"sections.info-bam.realign-commands.mapping" = "Réaligner sur une nouvelle référence"  # i18n-source-hash:4801e2b3
+"sections.info-bam.realign-commands.ubam" = "Métadonnées du BAM non aligné"  # i18n-source-hash:64f0b58d
+"sections.info-bam.realign-commands.unalign" = "Désaligner et enregistrer au format FASTQ"  # i18n-source-hash:1e65b65e
 "controls.info-bam.realign-commands.realign_ref.label" = "Nouveau génome de référence"  # i18n-source-hash:903a6c57
 "controls.info-bam.realign-commands.realign_ref.tooltip" = "Génome de référence FASTA sur lequel s'aligner. Il s'agit de la nouvelle référence cible, pas de celle utilisée actuellement par le BAM source."  # i18n-source-hash:30943c35
 "actions.info-bam.realign-commands.realign.title" = "Réaligner"  # i18n-source-hash:39f654b7
@@ -433,8 +436,8 @@
 "controls.settings.settings-paths.out_dir.placeholder" = "{{inputs}}/WGSEv6"  # i18n-ignore
 "controls.settings.settings-paths.ref_path.label" = "Bibliothèque de données de référence"  # i18n-source-hash:34bb590d
 "controls.settings.settings-paths.ref_path.tooltip" = "Répertoire des données de référence par défaut partagé par les workflows WGS Extract."  # i18n-source-hash:d31d61b7
-"actions.settings.settings-paths.open-bundle-workspace.title" = "Ouvrir l’espace de travail du bundle"  # i18n-source-hash:a4b792a8
-"actions.settings.settings-paths.open-bundle-workspace.tooltip" = "Ouvrir le dossier d’espace de travail inscriptible du bundle où cette GUI stocke les fichiers runtime, scripts, paramètres et références téléchargées."  # i18n-source-hash:fc477585
+"actions.settings.settings-paths.open-bundle-workspace.title" = "Ouvrir le dossier de données de l’application"  # i18n-source-hash:1666d82e
+"actions.settings.settings-paths.open-bundle-workspace.tooltip" = "Ouvre le dossier interne de l’application contenant les fichiers d’exécution, les scripts, l’état enregistré et les journaux."  # i18n-source-hash:ae8bc55a
 "actions.settings.settings-paths.save-settings.title" = "Enregistrer les paramètres"  # i18n-source-hash:0022a3e1
 "actions.settings.settings-paths.save-settings.tooltip" = "Enregistrer les chemins de sortie, référence, Yleaf et Haplogrep par défaut actuels."  # i18n-source-hash:f361f257
 "controls.library.genome-management.reference_genomes.label" = "Génomes de référence"  # i18n-source-hash:90c45943

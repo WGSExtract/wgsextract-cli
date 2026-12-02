@@ -15,6 +15,23 @@ globalThis.window = { innerHeight: 900 };
 const { createInitialState, state } = await import("../dist/web/src/client/state.js");
 const { appendTerminal, closeTerminalTab, renderTerminalPane, terminalTextDirection } = await import("../dist/web/src/client/terminal.js");
 
+test("#1975 Basic opens for the first job only and counts multiple running jobs when collapsed", async () => {
+  const { applyUIModeTerminalVisibility, setTerminalVisible } = await import("../dist/web/src/client/terminal-visibility.js");
+  Object.assign(state, createInitialState(), {
+    labels: { terminalMainTabTitle: "Jobs", terminalRunningCountFormat: "%{title} · %{count} running" },
+  });
+  applyUIModeTerminalVisibility();
+  appendTerminal("command", "Coverage");
+  assert.match(renderTerminalPane(), /class="terminal-log"/);
+
+  setTerminalVisible(false);
+  appendTerminal("command", "Sort");
+  assert.match(renderTerminalPane(), /Jobs · 2 running/);
+  assert.doesNotMatch(renderTerminalPane(), /class="terminal-log"/);
+  closeTerminalTab(2);
+  assert.match(renderTerminalPane(), /Jobs · 1 running/);
+});
+
 test("#1235: closing a tab with a pending submission leaves uncertainty in Jobs", () => {
   Object.assign(state, createInitialState(), {
     labels: { terminalJobSubmissionUnknown: "The server may still be running this job." },

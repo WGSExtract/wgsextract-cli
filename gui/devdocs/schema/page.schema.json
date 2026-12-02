@@ -54,7 +54,7 @@
         "title": { "type": "string" },
         "subtitle": { "type": "string" },
         "subsection": { "type": "boolean", "default": false, "description": "Render as a continuation of the section above it, under a smaller heading." },
-        "collapsible": { "oneOf": [{ "type": "boolean" }, { "const": "open" }], "default": true, "description": "true: Advanced mode shows a titled section collapsed to its header row, with a button to expand it. false: always open (for the Inputs other sections need). open: collapsible in Advanced, starting open." },
+        "collapsible": { "oneOf": [{ "type": "boolean" }, { "const": "open" }], "default": true, "description": "true: Advanced mode initially collapses a titled section unless it contains filled inputs. false: always open (for the Inputs other sections need). open: collapsible in Advanced, initially open. The app remembers explicit Advanced choices." },
         "iconName": { "type": "string" },
         "textIcon": { "$ref": "#/$defs/textIcon" },
         "dataSource": { "$ref": "#/$defs/dataSource" },
@@ -86,7 +86,8 @@
         "label": { "type": "string", "minLength": 1 },
         "kind": {
           "type": "string",
-          "enum": ["text", "path", "dropdown", "toggle", "checkboxGroup", "checkboxMatrix", "infoGrid", "libraryList", "configEditor"]
+          "enum": ["heading", "text", "path", "dropdown", "toggle", "checkboxGroup", "checkboxMatrix", "infoGrid", "libraryList", "configEditor"],
+          "description": "A heading displays its label as a subheading among the controls and stores no input."
         },
         "value": { "type": "string" },
         "pathType": {

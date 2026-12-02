@@ -117,8 +117,8 @@
 "app.network.allowUpdateChecks" = "Autoriser la recherche de mises à jour"  # i18n-source-hash:6969b75d
 "app.network.allowUpdateChecksTooltip" = "Rechercher sur GitHub une version plus récente de l’application au démarrage et à chaque configuration. File > Check for Updates... fonctionne même si cette option est désactivée. Indisponible quand le mode réseau est Désactivé."  # i18n-source-hash:e4023dee
 "app.network.confirmSetup" = "Le mode réseau réduit est actif. Lancer la configuration et autoriser les téléchargements volumineux ?"  # i18n-source-hash:7c11dab5
-"app.network.consentDetail" = "OK permet à la configuration de télécharger les outils et les données de référence publiques, et autorise la recherche de mises à jour. Sur une connexion limitée ou facturée à l’usage, la configuration attend que vous la lanciez. Pas maintenant garde l’application hors ligne au démarrage et désactive la recherche de mises à jour, mais WGS Extract ne peut pas exécuter ses commandes tant que la configuration n’a pas été lancée. Pas maintenant ne bloque pas l’accès au réseau que vous lancez vous-même : pour tout bloquer, réglez le mode réseau sur Désactivé dans Configuration, sur la page Paramètres."  # i18n-source-hash:65857dfa
-"app.network.consentQuestion" = "Voulez-vous accéder au réseau pour télécharger la bibliothèque de démarrage (et utiliser les fonctions réseau par défaut) ?"  # i18n-source-hash:f9f90027
+"app.network.consentDetail" = "OK autorise le téléchargement des outils et des données de référence publiques, ainsi que la recherche de mises à jour. Sur une connexion limitée, lancez la configuration vous-même. « Pas maintenant » garde le démarrage hors ligne et désactive la recherche de mises à jour. Vous pouvez toujours lancer des téléchargements ou bloquer l’accès réseau dans les paramètres."  # i18n-source-hash:3089edd2
+"app.network.consentQuestion" = "Se connecter pour configurer l’application ?"  # i18n-source-hash:4049404d
 "app.network.mode" = "Mode réseau"  # i18n-source-hash:31348016
 "app.network.modeAutomatic" = "Automatique"  # i18n-source-hash:ac9041e7
 "app.network.modeFull" = "Complet"  # i18n-source-hash:10b28a8c
@@ -169,8 +169,9 @@
 "app.saveButton.title" = "Enregistrer"  # i18n-source-hash:efc007a3
 "app.section.collapse.label" = "Réduire la section"  # i18n-source-hash:40c6fc64
 "app.section.expand.label" = "Développer la section"  # i18n-source-hash:f642051a
+"app.section.expandAll.label" = "Tout développer"  # i18n-source-hash:2af9d498
 "app.settingsFile.label" = "Fichier de paramètres"  # i18n-source-hash:a05c5b26
-"app.setup.bundleChanged" = "Le bundle actif a changé. Ouvrez à nouveau la configuration."  # i18n-source-hash:b988b6ab
+"app.setup.bundleChanged" = "L’application active a changé. Ouvrez à nouveau la configuration."  # i18n-source-hash:074e9bb4
 "app.setup.finished.format" = "Configuration terminée : %{status}"  # i18n-source-hash:85bfd045
 "app.setup.finished.title" = "Configuration terminée"  # i18n-source-hash:31a66a22
 "app.setup.prompt.appNameFallback" = "Cette app"  # i18n-source-hash:c078223b
@@ -179,9 +180,9 @@
 "app.setup.runButton.title" = "Lancer la configuration"  # i18n-source-hash:e61adfca
 "app.setup.startFailed.format" = "Échec du démarrage de la configuration : %{error}"  # i18n-source-hash:4d2e86ec
 "app.setup.status.failed" = "La configuration a échoué. Consultez la sortie de la commande pour plus de détails."  # i18n-source-hash:650424d4
-"app.setup.status.none" = "Aucune étape de configuration n’est définie pour ce bundle."  # i18n-source-hash:cec4a522
+"app.setup.status.none" = "Aucune étape de configuration n’est nécessaire."  # i18n-source-hash:485d65eb
 "app.setup.status.ok" = "Configuration terminée avec succès."  # i18n-source-hash:7f5e1cd3
-"app.setup.status.ready" = "Vérifiez et lancez les étapes de configuration de ce bundle."  # i18n-source-hash:a911de4d
+"app.setup.status.ready" = "Vérifiez et lancez les étapes de configuration."  # i18n-source-hash:8f1160f1
 "app.setup.status.running" = "Configuration en cours..."  # i18n-source-hash:06493309
 "app.setup.status.title" = "Configuration"  # i18n-source-hash:cdd7bb28
 "app.setup.stderrFailed.format" = "Erreur stderr de la configuration : %{error}"  # i18n-source-hash:fa9f35f4
@@ -236,6 +237,7 @@
 "app.terminal.nonzeroExit.summary" = "La commande s’est terminée avec un état non nul. Consultez la sortie de la commande pour plus de détails."  # i18n-source-hash:79a56aef
 "app.terminal.processError.summary" = "La commande n’a pas pu se terminer."  # i18n-source-hash:e4fc233c
 "app.terminal.processError.title" = "Échec de la commande"  # i18n-source-hash:ad9f31ca
+"app.terminal.runningCount.format" = "%{title} · %{count} en cours"  # i18n-source-hash:a5efd071
 "app.terminal.showOutput.label" = "Afficher la sortie de la commande"  # i18n-source-hash:0ebbd87e
 "app.terminal.textDirection.label" = "Direction du texte du terminal"  # i18n-source-hash:c076009b
 "app.uiMode.advanced" = "Avancé"  # i18n-source-hash:4d064726
@@ -323,7 +325,7 @@
 "exitCodes.default.1.title" = "Échec général de la commande"  # i18n-source-hash:87ab6134
 "exitCodes.default.126.summary" = "La commande ou le script existe, mais n’a pas pu être exécuté. Vérifiez les permissions du fichier et que la configuration s’est terminée correctement."  # i18n-source-hash:587086c7
 "exitCodes.default.126.title" = "Commande trouvée mais non exécutable"  # i18n-source-hash:a4a1b6ac
-"exitCodes.default.127.summary" = "L’exécuteur de commande n’a pas trouvé l’exécutable. Lancez la configuration de ce bundle et vérifiez que l’espace de travail runtime persistant existe."  # i18n-source-hash:e398a826
+"exitCodes.default.127.summary" = "L’exécutable est introuvable. Lancez la configuration et vérifiez que le dossier de données de l’application existe."  # i18n-source-hash:5ee671a1
 "exitCodes.default.127.title" = "Commande introuvable"  # i18n-source-hash:b785e2c8
 "exitCodes.default.130.summary" = "La commande a été interrompue par l’utilisateur. Toute sortie partielle ou tout fichier temporaire peut devoir être nettoyé avant de réessayer."  # i18n-source-hash:bbcd6052
 "exitCodes.default.130.title" = "Commande annulée"  # i18n-source-hash:9ddc475b

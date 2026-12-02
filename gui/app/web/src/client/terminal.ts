@@ -6,6 +6,7 @@ import { jobsListText, renderJobsList } from "./jobs-list.js";
 import { renderResultSummary } from "./result-view.js";
 import { renderTerminalTabLabel } from "./terminal-tab-label.js";
 import { renderTerminalText } from "./terminal-output.js";
+import { revealFirstBasicJob } from "./terminal-visibility.js";
 export { appendTerminalOutput, discardPendingTerminalOutput } from "./terminal-output.js";
 /** Cancels the run streaming into a terminal tab (actions and setup) when the tab is closed. */
 export const runningActionControllers = new Map<string, AbortController>();
@@ -29,6 +30,11 @@ export function renderTerminalPane() {
         ? []
         : tabs.map((tab, index) => ({ tab, index })).slice(1).reverse();
     const copyLabel = state.labels.terminalCopyTextLabel ?? "Copy terminal text";
+    const collapsedBasic = !state.isTerminalVisible && state.uiMode === "basic";
+    const runningCount = collapsedBasic ? state.jobHistory.filter((job) => job.kind === "command").length : 0;
+    const jobsTitle = runningCount > 0
+        ? formatLabel(state.labels.terminalRunningCountFormat, { title: state.labels.terminalMainTabTitle, count: runningCount })
+        : undefined;
     const textDirection = terminalTextDirection();
     // Collapsed, only the tab row shows: skip building output that can run to a million characters.
     const output = () => entry?.kind === "main"
@@ -39,7 +45,7 @@ export function renderTerminalPane() {
       <header class="terminal-header">
         <span class="terminal-glyph" aria-hidden="true">${renderIcon("terminal", undefined, ">_")}</span>
         <div class="terminal-tabs">
-          ${tabs[0] ? renderTerminalTab(tabs[0], 0) : ""}
+          ${tabs[0] ? renderTerminalTab(tabs[0], 0, jobsTitle) : ""}
           <div class="terminal-job-tabs">
             ${jobTabs.map(({ tab, index }) => renderTerminalTab(tab, index)).join("")}
           </div>
@@ -60,14 +66,14 @@ export function renderTerminalPane() {
  * One tab chip. Job tabs are rendered newest first into a row-reverse strip one tab high, so the newest
  * sit at the right end and the oldest wrap out of view on the left, whole; the Jobs list still lists them.
  */
-function renderTerminalTab(tab: TerminalEntry, index: number): string {
+function renderTerminalTab(tab: TerminalEntry, index: number, title?: string): string {
     const close = tab.kind === "main"
         ? ""
         : `<button type="button" class="terminal-tab-close" data-terminal-tab-close="${index}" aria-label="${escapeAttribute(formatLabel(state.labels.terminalCloseTabLabelFormat, { title: tab.title }))}">×</button>`;
     return `
       <span class="terminal-tab-wrap ${index === state.activeTerminalIndex ? "active" : ""} ${escapeAttribute(tab.kind)}">
         <button type="button" class="terminal-tab" data-terminal-tab="${index}" ${tab.status ? `data-tooltip="${escapeAttribute(terminalStatusTooltip(tab.status))}"` : ""}>
-          ${renderTerminalTabLabel(tab)}
+          ${title === undefined ? renderTerminalTabLabel(tab) : escapeHTML(title)}
         </button>
         ${close}
       </span>`;
@@ -104,6 +110,7 @@ export function appendTerminal(kind: string, title: unknown, body = "", command 
     const id = crypto.randomUUID();
     const entry: TerminalEntry = { id, kind, title: String(title ?? ""), body, command, ...details };
     if (kind === "command") {
+        revealFirstBasicJob();
         entry.startedAt = Date.now();
         state.jobHistory = [...state.jobHistory, entry].slice(-maxJobHistory);
     }
@@ -165,14 +172,7 @@ export function closeTerminalTab(index: number) {
     }
     runningActionControllers.get(tab.id)?.abort();
     runningActionControllers.delete(tab.id);
-    if (tab.kind === "command" && tab.pendingJobID !== undefined) {
-        const message = jobSubmissionUnknownMessage(tab.pendingJobID);
-        tab.kind = "error";
-        tab.body = [tab.body, message].filter(Boolean).join("\n");
-        tab.status = terminalProcessErrorStatus(tab.command ?? "", message);
-    } else if (tab.kind === "command") {
-        tab.kind = "cancelled";
-    }
+    finishCancelledTerminalEntry(tab);
     state.terminalEntries.splice(index, 1);
     if (state.activeTerminalIndex === index) {
         state.activeTerminalIndex = Math.max(0, index - 1);
@@ -181,6 +181,18 @@ export function closeTerminalTab(index: number) {
         state.activeTerminalIndex -= 1;
     }
     state.activeTerminalIndex = Math.min(state.activeTerminalIndex, state.terminalEntries.length - 1);
+}
+
+export function finishCancelledTerminalEntry(tab: TerminalEntry | undefined) {
+    if (tab?.kind !== "command") return;
+    if (tab.pendingJobID === undefined) {
+        tab.kind = "cancelled";
+        return;
+    }
+    const message = jobSubmissionUnknownMessage(tab.pendingJobID);
+    tab.kind = "error";
+    tab.body = [tab.body, message].filter(Boolean).join("\n");
+    tab.status = terminalProcessErrorStatus(tab.command ?? "", message);
 }
 
 export function jobSubmissionUnknownMessage(jobID: string | null): string {

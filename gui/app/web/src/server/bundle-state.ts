@@ -10,8 +10,10 @@ export type BundleState = {
     localizationCode: string | null;
     configFilePaths: StringMap;
     fieldValues: ValueMap;
+    autoFilledFieldIDs: string[];
     checkedOptions: Record<string, string[]>;
     selectedPageID: string | null;
+    sectionExpansion: Record<string, boolean>;
     setupRun: SetupRun | null;
     iconSet: "emoji" | "platform";
     colorTheme: "light" | "dark" | "system";
@@ -47,8 +49,10 @@ export function emptyBundleState(): BundleState {
         localizationCode: null,
         configFilePaths: {},
         fieldValues: {},
+        autoFilledFieldIDs: [],
         checkedOptions: {},
         selectedPageID: null,
+        sectionExpansion: {},
         setupRun: null,
         iconSet: "platform",
         colorTheme: "system",
@@ -95,8 +99,10 @@ export async function loadBundleState(bundleRoot: string): Promise<BundleState> 
         localizationCode: state.localizationCode ?? null,
         configFilePaths: state.configFilePaths ?? {},
         fieldValues: state.fieldValues ?? {},
+        autoFilledFieldIDs: Array.isArray(state.autoFilledFieldIDs) ? state.autoFilledFieldIDs.filter((id) => typeof id === "string") : [],
         checkedOptions: state.checkedOptions ?? {},
         selectedPageID: state.selectedPageID ?? null,
+        sectionExpansion: Object.fromEntries(Object.entries(state.sectionExpansion ?? {}).filter(([, value]) => typeof value === "boolean")),
         setupRun: state.setupRun ?? null,
         iconSet: normalizeIconSet(state.iconSet),
         colorTheme: normalizeColorTheme(state.colorTheme),
@@ -116,8 +122,10 @@ export async function saveBundleState(partialState: BundleStateUpdate, bundleRoo
             localizationCode: Object.hasOwn(partialState, "localizationCode") ? partialState.localizationCode ?? null : current.localizationCode,
             configFilePaths: partialState.configFilePaths ?? current.configFilePaths,
             fieldValues: partialState.fieldValues ?? current.fieldValues,
+            autoFilledFieldIDs: partialState.autoFilledFieldIDs ?? current.autoFilledFieldIDs,
             checkedOptions: partialState.checkedOptions ?? current.checkedOptions,
             selectedPageID: Object.hasOwn(partialState, "selectedPageID") ? partialState.selectedPageID ?? null : current.selectedPageID,
+            sectionExpansion: partialState.sectionExpansion ?? current.sectionExpansion,
             // Setup runs are validated as objects at the request boundary and stored as reported.
             setupRun: Object.hasOwn(partialState, "setupRun") ? (partialState.setupRun ?? null) as SetupRun | null : current.setupRun,
             iconSet: Object.hasOwn(partialState, "iconSet") ? normalizeIconSet(partialState.iconSet) : current.iconSet,

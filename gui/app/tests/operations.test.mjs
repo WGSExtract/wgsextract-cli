@@ -899,6 +899,23 @@ test("action terminal marks truncated streams as errors", async () => {
   }
 });
 
+test("#1975 aborting a streamed install no longer leaves it running in the Jobs bar", async (t) => {
+  resetState();
+  const { streamCommand } = await import("../dist/web/src/client/operations-actions.js");
+  const { renderTerminalPane } = await import("../dist/web/src/client/terminal.js");
+  const controller = new AbortController();
+  state.labels.terminalRunningCountFormat = "%{title} · %{count} running";
+  t.mock.method(globalThis, "fetch", (_url, { signal }) => new Promise((_resolve, reject) => {
+    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+  }));
+  const install = streamCommand({ title: "Install gene viewer data" }, {}, "/api/run/stream", {}, null, { signal: controller.signal });
+  state.isTerminalVisible = false;
+  assert.match(renderTerminalPane(), /1 running/);
+  controller.abort();
+  await install;
+  assert.doesNotMatch(renderTerminalPane(), /1 running/);
+});
+
 test("action terminal marks streamed error events as errors", async () => {
   resetState();
   const originalFetch = globalThis.fetch;

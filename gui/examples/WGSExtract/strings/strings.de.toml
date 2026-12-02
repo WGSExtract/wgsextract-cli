@@ -71,6 +71,9 @@
 "actions.info-bam.bam-commands.repair-ftdna-bam.tooltip" = "Beheben Sie Formatierungsfehler in Family Tree DNA BAM, die in Standardtools wie GATK zu Fehlern führen können."  # i18n-source-hash:f35cd54d
 "sections.info-bam.realign-commands.title" = "BAM/CRAM neu ausrichten/Ausrichtung aufheben"  # i18n-source-hash:126c9fdd
 "sections.info-bam.realign-commands.subtitle" = "Ein vorhandenes BAM an einer neuen Referenz neu ausrichten."  # i18n-source-hash:ec2dcf97
+"sections.info-bam.realign-commands.mapping" = "An neuer Referenz ausrichten"  # i18n-source-hash:4801e2b3
+"sections.info-bam.realign-commands.ubam" = "Metadaten für nicht ausgerichtetes BAM"  # i18n-source-hash:64f0b58d
+"sections.info-bam.realign-commands.unalign" = "Ausrichtung aufheben und als FASTQ speichern"  # i18n-source-hash:1e65b65e
 "controls.info-bam.realign-commands.realign_ref.label" = "Neues Referenzgenom"  # i18n-source-hash:903a6c57
 "controls.info-bam.realign-commands.realign_ref.tooltip" = "FASTA-Referenzgenom zum Ausrichten. Dies ist die neue Zielreferenz, nicht die, die das Quell-BAM derzeit verwendet."  # i18n-source-hash:30943c35
 "actions.info-bam.realign-commands.realign.title" = "Neu ausrichten"  # i18n-source-hash:39f654b7
@@ -433,8 +436,8 @@
 "controls.settings.settings-paths.out_dir.placeholder" = "{{inputs}}/WGSEv6"  # i18n-ignore
 "controls.settings.settings-paths.ref_path.label" = "Referenzdaten-Bibliothek"  # i18n-source-hash:34bb590d
 "controls.settings.settings-paths.ref_path.tooltip" = "Standardverzeichnis der Referenzdaten, das von WGS Extract-Workflows gemeinsam genutzt wird."  # i18n-source-hash:d31d61b7
-"actions.settings.settings-paths.open-bundle-workspace.title" = "Bundle-Arbeitsbereich öffnen"  # i18n-source-hash:a4b792a8
-"actions.settings.settings-paths.open-bundle-workspace.tooltip" = "Öffnen Sie den beschreibbaren Bundle-Arbeitsbereich, in dem diese GUI Laufzeitdateien, Skripte, Einstellungen und heruntergeladene Referenzen speichert."  # i18n-source-hash:fc477585
+"actions.settings.settings-paths.open-bundle-workspace.title" = "App-Datenordner öffnen"  # i18n-source-hash:1666d82e
+"actions.settings.settings-paths.open-bundle-workspace.tooltip" = "Öffnet den internen Ordner der App für Laufzeitdateien, Skripte, den gespeicherten Zustand und Protokolle."  # i18n-source-hash:ae8bc55a
 "actions.settings.settings-paths.save-settings.title" = "Einstellungen speichern"  # i18n-source-hash:0022a3e1
 "actions.settings.settings-paths.save-settings.tooltip" = "Speichern Sie die aktuellen Standardpfade für Ausgabe, Referenz, Yleaf und Haplogrep."  # i18n-source-hash:f361f257
 "controls.library.genome-management.reference_genomes.label" = "Referenzgenome"  # i18n-source-hash:90c45943

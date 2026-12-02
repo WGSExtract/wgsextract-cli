@@ -9,7 +9,7 @@ Extract CLI engine.
 The sidebar groups the WGS Extract pages by kind of file, as the CLI groups
 its commands (`fastq`, `bam`, `vcf`), then **Explore**:
 
-- **FASTQ**, **BAM / CRAM**, **VCF / gVCF** and **RAW** each have two pages:
+- **BAM / CRAM**, **FASTQ**, **VCF / gVCF** and **RAW** each have two pages:
   - **Analyze & Report** describes and reports on a file: quality reports,
     file information, breadth of coverage, haplogroups, annotation, and
     identifying a microarray RAW file's chip. Its first button runs the CLI's
@@ -29,8 +29,8 @@ Analyze & Report**.
 
 ## Basic mode (default)
 
-New installs start in **Basic** mode. Basic mode is designed for everyday
-genomics tasks with safe defaults:
+New installs start on **BAM / CRAM: Analyze & Report** in **Basic** mode. Basic
+mode is designed for everyday genomics tasks with safe defaults:
 
 - **Focused controls:** Only common inputs, formats, and actions are shown.
   Rarely needed flags, tuning options, and raw configuration editors are hidden.
@@ -47,6 +47,8 @@ genomics tasks with safe defaults:
   go in `WGSEv6/manifests/`.
 - **Expanded sections:** Everyday sections open directly unless a section is
   explicitly collapsed by default (such as **Report an Issue** on Settings).
+- **Jobs:** The pane opens when your first job starts. If you collapse it, its
+  bar shows how many jobs are running.
 
 ## Advanced mode
 
@@ -64,10 +66,10 @@ workspace settings:
   and ignores that GUI override without erasing it. (Note: if you save an
   `output_directory` in `config.toml`, standalone CLI commands run from a
   terminal still read `config.toml`.)
-- **Collapsible sections:** In Advanced mode, titled sections start collapsed to
-  their header rows (except always-open sections such as **Inputs**) so pages
-  with many options remain easy to scan. Click a section's header or chevron to
-  expand or collapse it.
+- **Collapsible sections:** Titled sections start collapsed unless they have
+  filled inputs or are configured to open by default, such as **Inputs**. The
+  app remembers which sections you manually open or close. Use **Expand all**
+  to open every section on the current page.
 - **Detailed action titles:** Some actions display a more specific technical
   title in Advanced mode when one is defined.
 

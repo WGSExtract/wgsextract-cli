@@ -21,7 +21,7 @@ import { renderUpdatePopover } from "./view/update.js";
 import { renderAlreadyRunDialog } from "./view/already-run.js";
 import { renderPrerequisitesDialog } from "./view/prerequisites.js";
 import { bindConfirmationFocus, renderConfirmationDialog } from "./view/confirmation.js";
-import { renderPage } from "./view/page.js";
+import { renderPage, renderPagePreview } from "./view/page.js";
 import { bindSetupPromptFocus, renderSetupGlobalStatusBar, renderSetupPromptDialog, setupHasNeverRun, setupNeedsAttention, setupPageID } from "./view/setup.js";
 import { renderBundleHeader, renderNavigation, renderUIModeSwitch } from "./view/shell.js";
 import { renderAboutDialog } from "./view/about.js";
@@ -125,7 +125,9 @@ async function bootstrap(locale?: string) {
             appendTerminal("config", state.labels.settingsFileLabel, bundle.configWarnings.join("\n"));
         }
         state.activePageID = validPageID(bundle.bundleState?.selectedPageID, bundle.manifest) ?? state.activePageID ?? bundle.manifest.pages[0]?.id;
+        state.sectionExpansion = bundle.bundleState?.sectionExpansion ?? {};
         state.fieldValues = bundle.fieldValues ?? initialFieldValues(bundle.manifest);
+        state.autoFilledFieldIDs = new Set(bundle.bundleState?.autoFilledFieldIDs);
         state.checkedOptions = Object.fromEntries(Object.entries(bundle.checkedOptions ?? {}).map(([key, value]) => [
             key,
             new Set(Array.isArray(value) ? value : []),
@@ -208,7 +210,8 @@ function render() {
     state.activePageID = activePage?.id ?? "";
     app.classList.toggle("terminal-hidden", !state.isTerminalVisible);
     app.classList.toggle("sidebar-hidden", !state.isSidebarVisible);
-    app.classList.toggle("bundle-action-visible", shouldRenderInPageBundleLoader());
+    const showBundleLoader = shouldRenderInPageBundleLoader(manifest.hideBundleLoader);
+    app.classList.toggle("bundle-action-visible", showBundleLoader);
     app.classList.toggle("setup-needed", setupNeedsAttention());
     const activeTerminalID = activeTerminalEntryID();
     hideFloatingTooltip();
@@ -226,9 +229,11 @@ function render() {
     <div class="sidebar-resizer" data-sidebar-resizer role="separator" aria-orientation="vertical" aria-label="${escapeAttribute(desktopText("desktop.resizeSidebar"))}" tabindex="0"></div>`
         : ""}
     <div class="detail-shell">
-      ${renderBundleActionBar()}
+      ${showBundleLoader ? renderBundleActionBar() : ""}
       ${renderSetupGlobalStatusBar()}
-      <main class="page-panel" data-page-panel-id="${escapeAttribute(activePage?.id ?? "")}">${activePage && networkAllowed(state.networkSettings, "explicit") ? renderPage(activePage, invocations) : ""}</main>
+      <main class="page-panel" data-page-panel-id="${escapeAttribute(activePage?.id ?? "")}">${activePage
+          ? networkAllowed(state.networkSettings, "explicit") ? renderPage(activePage, invocations) : renderPagePreview(activePage)
+          : ""}</main>
       ${state.isTerminalVisible ? `<div class="terminal-resizer" data-terminal-resizer role="separator" aria-orientation="horizontal" aria-label="${escapeAttribute(desktopText("desktop.resizeTerminal"))}" tabindex="0"></div>` : ""}
       ${renderTerminalPane()}
     </div>
@@ -256,9 +261,6 @@ function render() {
     bindEventsAfterFirstPaint(serial);
 }
 function renderBundleActionBar() {
-    if (!shouldRenderInPageBundleLoader()) {
-        return "";
-    }
     return `
       <div class="bundle-action-bar">
         <button type="button" data-load-bundle>${escapeHTML(desktopText("desktop.menu.loadBundle"))}</button>

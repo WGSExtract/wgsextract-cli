@@ -55,7 +55,7 @@ async function isolatedRoot(t) {
     return root;
 }
 
-async function browserFixture(t, { cost = "unconstrained", cli = false, deferRenderedBindings = false, openBrowser, settingsActions = [] } = {}) {
+async function browserFixture(t, { cost = "unconstrained", cli = false, deferRenderedBindings = false, openBrowser, settingsActions = [], homeSections } = {}) {
     t.mock.method(systemNetworkCost, "detect", async () => cost);
     const bundleRoot = await mkdtemp(path.join(tmpdir(), "net-consent-"));
     const renderedBindings = deferRenderedBindings ? Promise.withResolvers() : undefined;
@@ -91,7 +91,7 @@ async function browserFixture(t, { cost = "unconstrained", cli = false, deferRen
         id: "wgs-extract", displayName: "WGS Extract", summary: "Desktop consent fixture.",
         setup: { steps: [{ id: "bootstrap", kind: "pathTool", label: "Bootstrap fixture", value: process.execPath }] },
         pages: [
-            { id: "home", title: "Home", summary: "Available offline.", sections: [{ id: "main", actions: cli ? [{
+            { id: "home", title: "Home", summary: "Available offline.", sections: homeSections ?? [{ id: "main", actions: cli ? [{
                 id: "inspect", title: "Inspect fixture", command: { executable: "{{bundleRoot}}/scripts/run-wgsextract.sh", arguments: ["inspect"] },
             }] : [] }] },
             { id: "settings", title: "Settings", summary: "App preferences.", sections: [{ id: "settings", actions: settingsActions }] },
@@ -284,6 +284,7 @@ test("#1591 first launch makes no outbound requests until OK, then starts setup 
     const ok = dialog.getByRole("button", { name: "OK", exact: true });
     await ok.waitFor();
     assert.equal(await ok.evaluate((button) => document.activeElement === button), true);
+    assert.match(await page.locator("main h2").textContent(), /Home$/);
     await page.evaluate(() => window.dispatchEvent(new Event("wgsextract-gui-check-for-updates")));
     assert.deepEqual({ external, setupCalls, updates: await updates() }, { external: [], setupCalls: [], updates: [] });
 
@@ -297,6 +298,58 @@ test("#1591 first launch makes no outbound requests until OK, then starts setup 
     assert.equal(await page.getByRole("combobox", { name: /^Network mode/ }).inputValue(), "automatic");
     assert.equal(await page.getByRole("checkbox", { name: "Allow check for updates" }).isChecked(), true);
     assert.deepEqual(external, []);
+});
+
+test("#1975 Advanced Expand all and explicit collapses survive a reload", browserTestOptions, async (t) => {
+    const fixture = await browserFixture(t, { homeSections: [
+        { id: "sample", title: "Sample details", controls: [{ kind: "text", id: "sample", label: "Sample name" }] },
+        { id: "output", title: "Output details", controls: [{ kind: "text", id: "stem", label: "Output name" }] },
+    ] });
+    if (!fixture) return;
+    const { page } = fixture;
+    await page.getByRole("button", { name: "Not now" }).click();
+    await page.getByRole("radio", { name: "Advanced" }).click();
+    const options = page.locator('[data-section-toggle="settings/standard-ui-options"]');
+    await options.click();
+    await page.getByLabel("Theme", { exact: true }).waitFor();
+    await page.locator("[data-page-id=home]").click();
+    const sample = page.getByRole("textbox", { name: "Sample name" });
+    const output = page.getByRole("textbox", { name: "Output name" });
+    const expandAll = page.getByRole("button", { name: "Expand all" });
+    await expandAll.waitFor();
+    assert.equal(await sample.count(), 0);
+    await expandAll.click();
+    await output.waitFor();
+    const fieldSaveStarted = Promise.withResolvers();
+    const releaseFieldSave = Promise.withResolvers();
+    const isFieldSave = (request) => {
+        const { state: saved } = request.postDataJSON();
+        return saved.fieldValues?.sample === "My sample" && saved.sectionExpansion?.["home/sample"] !== false;
+    };
+    await page.route("**/api/state/save", async (route) => {
+        if (isFieldSave(route.request())) {
+            fieldSaveStarted.resolve();
+            await releaseFieldSave.promise;
+        }
+        await route.continue();
+    });
+    const fieldSaved = page.waitForResponse((response) => response.url().endsWith("/api/state/save") && isFieldSave(response.request()));
+    try {
+        await sample.fill("My sample");
+        await sample.press("Tab");
+        await within(fieldSaveStarted.promise, "Waiting for the field save");
+        const collapseSaved = page.waitForResponse((response) =>
+            response.url().endsWith("/api/state/save") &&
+            response.request().postDataJSON().state.sectionExpansion?.["home/sample"] === false);
+        await page.locator('[data-section-toggle="home/sample"]').click();
+        assert.equal((await collapseSaved).status(), 200);
+    } finally {
+        releaseFieldSave.resolve();
+    }
+    assert.equal((await fieldSaved).status(), 200);
+    await page.reload();
+    await output.waitFor();
+    assert.equal(await sample.count(), 0);
 });
 
 test("#1591 Not now opens Settings offline, turns off update checks, and the checkbox turns them back on", browserTestOptions, async (t) => {

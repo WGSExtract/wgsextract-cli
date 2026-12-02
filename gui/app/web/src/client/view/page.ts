@@ -5,6 +5,7 @@ import type { ActionInvocations } from "../action-invocations.js";
 import { escapeAttribute, escapeHTML } from "../dom.js";
 import { commandContext, renderIcon, renderIconTitle, renderInlineError, renderLoadingBox } from "../model.js";
 import { ensureDataSource } from "../operations.js";
+import { continuingControls, isSectionCollapsible, isSectionExpanded, sectionExpansionKey } from "../section-expansion.js";
 import { state } from "../state.js";
 import { renderActionRows } from "./actions.js";
 import { matrixClaims } from "./checkbox-matrix.js";
@@ -15,10 +16,7 @@ import { renderSettingFolderMoveDialog, renderWorkspaceLocationRows } from "./wo
 export function renderPage(page: BundlePage, invocations: ActionInvocations = new Map()) {
     return `
     <article>
-      <header class="page-header">
-        <h2>${renderIconTitle(String(page.headerTitle ?? page.title), page.iconName, page.textIcon, "📄")}</h2>
-        <p>${escapeHTML(page.summary)}</p>
-      </header>
+      ${renderPageHeader(page)}
       ${page.id === "settings" ? `${renderSetupStatusSection()}${renderStandardOptionsAccessory()}` : ""}
       <div class="sections">
         ${renderSections(page, invocations)}
@@ -27,23 +25,20 @@ export function renderPage(page: BundlePage, invocations: ActionInvocations = ne
     </article>
   `;
 }
-/**
- * Advanced mode shows each titled section collapsed to its header row until it is expanded, except sections marked
- * `"collapsible": false` (the Inputs every other section needs) and `"collapsible": "open"` ones, which start open.
- * Explicitly collapsed sections also collapse in Basic. Collapsed sections hide their continuing subsections.
- */
-export function isSectionCollapsible(section: PageSection): boolean {
-    return (state.uiMode === "advanced" || section.collapsed === true) && Boolean(section.title) && section.subsection !== true && section.collapsible !== false;
+function renderPageHeader(page: BundlePage) {
+    return `<header class="page-header">
+      <h2>${renderIconTitle(String(page.headerTitle ?? page.title), page.iconName, page.textIcon, "📄")}</h2>
+      <p>${escapeHTML(page.summary)}</p>
+    </header>`;
 }
-export function sectionExpansionKey(page: BundlePage, section: PageSection): string {
-    return `${page.id}/${String(section.id ?? "")}`;
-}
-/** Whether a section shows its body: its default (open for "open" sections), unless the user toggled it. */
-export function isSectionExpanded(page: BundlePage, section: PageSection): boolean {
-    if (!isSectionCollapsible(section)) {
-        return true;
-    }
-    return (section.collapsible === "open") !== state.toggledSections.has(sectionExpansionKey(page, section));
+
+/** Before consent, show the structure without invoking data sources or command prechecks. */
+export function renderPagePreview(page: BundlePage) {
+    const sections = visibleSections(page, state.uiMode).filter((section) => section.title && section.subsection !== true && !section.visibleWhen?.length);
+    return `<article inert>${renderPageHeader(page)}
+      <div class="sections">${sections.map((section) =>
+        `<section class="card"><header class="section-header"><h3>${renderIconTitle(section.title, section.iconName, section.textIcon, "▦")}</h3></header></section>`
+    ).join("")}</div></article>`;
 }
 function renderSections(page: BundlePage, invocations: ActionInvocations): string {
     let parentCollapsed = false;
@@ -53,15 +48,14 @@ function renderSections(page: BundlePage, invocations: ActionInvocations): strin
             if (section.subsection === true) {
                 return parentCollapsed ? "" : renderSection(section, page, invocations);
             }
-            parentCollapsed = !isSectionExpanded(page, section);
-            const subsectionControls: ControlSpec[] = [];
-            for (const child of sections.slice(index + 1)) {
-                if (child.subsection !== true) break;
-                subsectionControls.push(...visibleControls(child, state.uiMode));
-            }
+            const subsectionControls = continuingControls(sections, index);
+            parentCollapsed = !isSectionExpanded(page, section, subsectionControls);
             return renderSection(section, page, invocations, subsectionControls);
         });
-    return rendered.join("");
+    const expandAll = state.uiMode === "advanced" && sections.some(isSectionCollapsible)
+        ? `<div><button type="button" class="secondary-button" data-expand-all-sections>${escapeHTML(state.labels.sectionExpandAllLabel)}</button></div>`
+        : "";
+    return `${expandAll}${rendered.join("")}`;
 }
 function renderSectionToggle(page: BundlePage, section: PageSection, expanded: boolean): string {
     const verb = expanded ? state.labels.sectionCollapseLabel ?? "Collapse Section" : state.labels.sectionExpandLabel ?? "Expand Section";
@@ -98,7 +92,7 @@ export function renderSection(section: PageSection, page: BundlePage, invocation
         return "";
     }
     const collapsible = isSectionCollapsible(section);
-    const expanded = isSectionExpanded(page, section);
+    const expanded = isSectionExpanded(page, section, subsectionControls);
     const header = section.title || section.subtitle
         ? `<header class="section-header${collapsible ? " collapsible" : ""}">
         <div class="section-heading">

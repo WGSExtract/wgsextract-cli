@@ -34,11 +34,11 @@ export function renderSetupStatusSection() {
       <div class="setup-status-header">
         <div>
           <h3>${escapeHTML(state.labels.setupTitle ?? "Setup")}</h3>
-          <p class="muted">${escapeHTML(hasSteps ? setupStatusSummary(setupRun) : state.labels.setupNoStepsTitle ?? "No setup steps are defined for this bundle.")}</p>
+          <p class="muted">${escapeHTML(hasSteps ? setupStatusSummary(setupRun) : state.labels.setupNoStepsTitle ?? "No setup steps are needed.")}</p>
           ${toolSummary ? `<p class="setup-header-tool">${escapeHTML(toolSummary)}</p>` : ""}
         </div>
         <div class="setup-actions">
-          <button type="button" class="action-button secondary" data-open-bundle-workspace title="${escapeAttribute(state.labels.openBundleWorkspaceTooltip ?? "")}">${renderIcon("folder", undefined, "📁")}${escapeHTML(state.labels.openBundleWorkspaceTitle ?? "Open Bundle Workspace")}</button>
+          <button type="button" class="action-button secondary" data-open-bundle-workspace title="${escapeAttribute(state.labels.openBundleWorkspaceTooltip ?? "")}">${renderIcon("folder", undefined, "📁")}${escapeHTML(state.labels.openBundleWorkspaceTitle ?? "Open App Data Folder")}</button>
         ${hasSteps
           ? `<button type="button" class="action-button primary" data-run-setup ${isRunning || effectiveNetworkMode(state.networkSettings) === "off" ? "disabled" : ""}>${isRunning ? `<span class="mini-spinner" aria-hidden="true"></span>` : renderIcon("play.fill", undefined, "▶")}${escapeHTML(isRunning ? state.labels.setupRunningTitle ?? "Running setup..." : runButtonTitle)}</button>`
           : ""}
@@ -96,7 +96,7 @@ function setupStatusSummary(setupRun: SetupRun) {
     case "failed":
       return state.labels.setupStatusFailedTitle ?? "Setup failed. Review command output for details.";
     default:
-      return state.labels.setupStatusReadyTitle ?? "Review and run this bundle's setup steps.";
+      return state.labels.setupStatusReadyTitle ?? "Review and run the setup steps.";
   }
 }
 
@@ -134,7 +134,9 @@ function setupStatusGlyph(status: string) {
 const standardOptionsToggleKey = "settings/standard-ui-options";
 
 export function renderStandardOptionsAccessory() {
-  const expanded = state.toggledSections.has(standardOptionsToggleKey);
+  const expanded = state.uiMode === "advanced"
+    ? state.sectionExpansion[standardOptionsToggleKey] === true
+    : state.toggledSections.has(standardOptionsToggleKey);
   const title = state.labels.standardOptionsSectionTitle ?? "";
   const verb = expanded ? state.labels.sectionCollapseLabel ?? "Collapse Section" : state.labels.sectionExpandLabel ?? "Expand Section";
   const toggle = `<button type="button" class="section-toggle" data-section-toggle="${standardOptionsToggleKey}" aria-expanded="${expanded}" aria-controls="standard-options-body" title="${escapeAttribute(verb)}" aria-label="${escapeAttribute(`${verb}: ${title}`)}">${expanded ? renderIcon("chevron.up", undefined, "⌃") : renderIcon("chevron.down", undefined, "⌄")}</button>`;

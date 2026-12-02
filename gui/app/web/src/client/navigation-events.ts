@@ -4,6 +4,7 @@ import { delegateControls, requiredDataset } from "./delegated-controls.js";
 import { normalizeColorTheme, normalizeIconSet } from "./icons.js";
 import { clearDataSourceCache, clearFileStateCache, cancelSetup, openBundleWorkspace, persistBundleState, retryActionPrecheck, retryDataSource, runSetup } from "./operations.js";
 import { currentSetupContextRevision } from "./operations-setup.js";
+import { persistSectionExpansion } from "./operations-state.js";
 import { scheduleRender } from "./rerender.js";
 import { state } from "./state.js";
 import { applyUIModeTerminalVisibility } from "./terminal-visibility.js";
@@ -40,10 +41,21 @@ export function bindNavigationEvents(root: HTMLElement, bootstrap: Bootstrap) {
             localStorage.setItem("wgsextractGui.sidebarVisible", state.isSidebarVisible ? "true" : "false");
             scheduleRender();
         },
-        "[data-section-toggle]": (button) => {
+        "[data-section-toggle]": async (button) => {
             const key = requiredDataset(button, "sectionToggle");
-            if (!state.toggledSections.delete(key)) state.toggledSections.add(key);
-            scheduleRender();
+            if (state.uiMode === "advanced") {
+                state.sectionExpansion[key] = button.getAttribute("aria-expanded") !== "true";
+                await persistAndRender(persistSectionExpansion);
+            } else {
+                if (!state.toggledSections.delete(key)) state.toggledSections.add(key);
+                scheduleRender();
+            }
+        },
+        "[data-expand-all-sections]": async () => {
+            for (const button of root.querySelectorAll<HTMLElement>("[data-section-toggle]")) {
+                state.sectionExpansion[requiredDataset(button, "sectionToggle")] = true;
+            }
+            await persistAndRender(persistSectionExpansion);
         },
         "[data-setup-toggle]": (button) => {
             state.setupExpanded = button.getAttribute("aria-expanded") !== "true";
@@ -97,9 +109,9 @@ async function selectUIMode(value: string) {
 }
 
 /** Redraws even when saving fails, so what the user just changed (the page, the mode) always shows. */
-async function persistAndRender() {
+async function persistAndRender(save = persistBundleState) {
     try {
-        await persistBundleState();
+        await save();
     }
     finally {
         scheduleRender();

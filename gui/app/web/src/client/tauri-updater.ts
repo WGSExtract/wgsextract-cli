@@ -78,10 +78,11 @@ async function initializeTauriUpdaterWhenReady() {
 export async function syncNativeStrings() {
     if (!isTauriRuntime(window as TauriGlobal)) return;
     const strings = state.labels.desktopStrings;
+    const manifest = state.manifest;
     if (!strings) return;
     const tauri = await waitForTauriAPI();
-    if (tauri && state.labels.desktopStrings === strings) {
-        await tauri.core.invoke("gfc_set_native_strings", { strings });
+    if (tauri && state.labels.desktopStrings === strings && state.manifest === manifest) {
+        await tauri.core.invoke("gfc_set_native_strings", { strings, allowBundleLoader: manifest?.hideBundleLoader !== true });
     }
 }
 

@@ -14,6 +14,11 @@
       "minLength": 1
     },
     "displayName": { "type": "string", "minLength": 1 },
+    "hideBundleLoader": {
+      "description": "Hide the Load Bundle control in the Web UI and native release menu. Native debug builds retain Load Bundle for development.",
+      "type": "boolean",
+      "default": false
+    },
     "summary": { "type": "string", "minLength": 1 },
     "iconName": { "type": "string" },
     "iconPath": { "type": "string" },
