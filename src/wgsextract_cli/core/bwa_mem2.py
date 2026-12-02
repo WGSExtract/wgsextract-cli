@@ -209,6 +209,8 @@ def download_index(ref: str, prebuilt: PrebuiltIndex) -> None:
         "complete\n", encoding="utf-8", newline="\n"
     )
     pending.unlink()
+    for guard in stage.glob(".wgse_publish-*.guard"):
+        guard.unlink()
     stage.rmdir()
 
 

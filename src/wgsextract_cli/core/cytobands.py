@@ -3,8 +3,8 @@
 import gzip
 import re
 import shlex
-import uuid
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from wgsextract_cli.core.annotation_resources import CancelEvent
 from wgsextract_cli.core.atomic_output import atomic_write
@@ -205,41 +205,27 @@ def install_cytobands(
 
 
 def _publish(target: Path, build: str, cancel_event: CancelEvent | None) -> None:
-    # Only the URL-bound partial persists at the conventional archive path.
-    # Completed archives live in a newly reserved private directory.
-    staging = target.parent / f".cytobands-{uuid.uuid4().hex}"
-    staging.mkdir(mode=0o700)
-    archive = staging / target.with_suffix(".txt.gz").name
     persistent = target.with_suffix(".txt.gz")
-    suffixes = (".partial", ".partial.source", ".partial.segments")
     try:
-        for suffix in suffixes:
-            saved = Path(str(persistent) + suffix)
-            if saved.exists():
-                saved.replace(str(archive) + suffix)
-        url, digest = CYTOBAND_SOURCES[build]
-        if not download_file(
-            url,
-            str(archive),
-            cancel_event=cancel_event,
-            expected_sha256=digest,
-            large=False,
-        ):
-            raise WGSExtractError(
-                f"Failed to download {target.name}; rerun with --download to resume."
-            )
-        with gzip.open(archive, "rb") as handle:
-            data = handle.read(MAX_TABLE_BYTES + 1)
-        table = validate_cytobands(data, build, source=True)
-        if cancel_event and cancel_event.is_set():
-            raise WGSExtractError("Cytoband installation cancelled.")
-        atomic_write(target, table, new_mode=0o666)
+        with TemporaryDirectory(dir=target.parent, prefix=".cytobands-") as work:
+            archive = Path(work, persistent.name)
+            url, digest = CYTOBAND_SOURCES[build]
+            if not download_file(
+                url,
+                str(archive),
+                cancel_event=cancel_event,
+                expected_sha256=digest,
+                large=False,
+                stage_for=persistent,
+            ):
+                raise WGSExtractError(
+                    f"Failed to download {target.name}; rerun with --download to resume."
+                )
+            with gzip.open(archive, "rb") as handle:
+                data = handle.read(MAX_TABLE_BYTES + 1)
+            table = validate_cytobands(data, build, source=True)
+            if cancel_event and cancel_event.is_set():
+                raise WGSExtractError("Cytoband installation cancelled.")
+            atomic_write(target, table, new_mode=0o666)
     except (OSError, EOFError) as exc:
         raise WGSExtractError(f"Invalid cytoband archive for {build}: {exc}") from exc
-    finally:
-        for suffix in suffixes:
-            partial = Path(str(archive) + suffix)
-            if partial.exists():
-                partial.replace(str(persistent) + suffix)
-        archive.unlink(missing_ok=True)
-        staging.rmdir()
