@@ -10,14 +10,22 @@ from pathlib import Path
 
 from wgsextract_cli.cli._lazy import command_handler
 
-# kind -> (command, handler module, handler, the info options it also takes)
+# kind -> (command, its handler, the info options it also takes). Literal
+# module names: CI's test selector resolves each handler statically.
 _ROUTES = {
-    "fastq": ("fastq info", "wgsextract_cli.commands.fastq_info", "cmd_info", ()),
-    "vcf": ("vcf info", "wgsextract_cli.commands.vcf.info", "cmd_vcf_info", ()),
+    "fastq": (
+        "fastq info",
+        command_handler("wgsextract_cli.commands.fastq_info", "cmd_info"),
+        (),
+    ),
+    "vcf": (
+        "vcf info",
+        command_handler("wgsextract_cli.commands.vcf.info", "cmd_vcf_info"),
+        (),
+    ),
     "microarray": (
         "info chip",
-        "wgsextract_cli.commands.info.chip",
-        "run",
+        command_handler("wgsextract_cli.commands.info.chip", "run"),
         ("detailed",),
     ),
 }
@@ -60,7 +68,7 @@ def route_info(args: argparse.Namespace, parser: argparse.ArgumentParser) -> Non
             "or 'ref count-ns'; for a consensus FASTA, 'raw from-fasta' makes "
             "a RAW file from it.",
         )
-    command, module, name, kept = _ROUTES[kind]
+    command, handler, kept = _ROUTES[kind]
     for dest, flag in _ALIGNMENT_OPTIONS.items():
         if dest in typed and dest not in kept:
             _usage_error(
@@ -69,7 +77,7 @@ def route_info(args: argparse.Namespace, parser: argparse.ArgumentParser) -> Non
                 f"(info runs '{command}' for it).",
             )
     args._command = command
-    args.func = command_handler(module, name)
+    args.func = handler
     if kind == "vcf":
         # As `vcf info` registers it: --input is the one VCF it reads.
         args.vcf_input = None
