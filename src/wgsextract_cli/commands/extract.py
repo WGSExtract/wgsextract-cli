@@ -2,6 +2,7 @@ import contextlib
 import logging
 import subprocess
 import tempfile
+from contextlib import nullcontext
 from pathlib import Path
 
 from wgsextract_cli.api._cli import cli_handler
@@ -20,6 +21,11 @@ from wgsextract_cli.api._specs.extract import (
 )
 from wgsextract_cli.cli.registration.extract import register as register
 from wgsextract_cli.core.alignment.metadata import get_bam_header
+from wgsextract_cli.core.alignment.publication import (
+    guard_alignment_output,
+    retired_alignment_indexes,
+    staged_alignment_output,
+)
 from wgsextract_cli.core.atomic_output import atomic_outputs_enabled
 from wgsextract_cli.core.command_messages.extract import LOG_MESSAGES
 from wgsextract_cli.core.dependency_checks import (
@@ -160,33 +166,30 @@ def _extract_regions(
     bed: str | None = None,
     contents: str | None = None,
     empty_hint: str = "",
+    *,
+    temporary: bool = False,
 ) -> None:
     """Extract regions into an indexed BAM; warn if it got no reads, naming what
     it should hold (contents), for outputs the user keeps."""
-    from wgsextract_cli.core.atomic_output import atomic_output, safe_output
-
-    with cleanup_files(
-        on_failure=[out_bam, out_bam + ".bai"],
-        preserve_outputs=atomic_outputs_enabled(),
-    ):
+    guard_alignment_output(out_bam, input_path, *(p for p in (base.ref, bed) if p))
+    if temporary:
+        for index in retired_alignment_indexes(Path(out_bam)):
+            index.unlink(missing_ok=True)
+    with (
+        nullcontext(out_bam) if temporary else staged_alignment_output(out_bam)
+    ) as staged:
         # Several regions are read one after another in the order given, so
         # out-of-order ones write an unsorted BAM and overlapping ones repeat
         # reads (#434). The multi-region iterator (-M) sorts and merges them.
         # Not with -L: -M would take the union of the BED and the regions
         # instead of the BED's reads within them.
         multi = ["-M"] if len(regions) > 1 and not bed else []
-        with safe_output(out_bam) as staged:
-            run_command(
-                ["samtools", "view", "-bh", *multi, *base.cram_opt, "-@", base.threads]
-                + (["-L", bed] if bed else [])
-                + ["-o", staged, input_path, *regions]
-            )
-        command = get_sam_index_cmd(out_bam, threads=base.threads)
-        if atomic_outputs_enabled():
-            with atomic_output(out_bam + ".bai", retire_indexes=False) as index:
-                run_command([*command, index])
-        else:
-            run_command(command)
+        run_command(
+            ["samtools", "view", "-bh", *multi, *base.cram_opt, "-@", base.threads]
+            + (["-L", bed] if bed else [])
+            + ["-o", staged, input_path, *regions]
+        )
+        run_command(get_sam_index_cmd(staged, threads=base.threads))
     if contents:
         warn_if_no_reads(out_bam, contents, empty_hint)
 
@@ -283,6 +286,7 @@ def run_mito_fasta(params: MitoFastaParams) -> None:
     out_bam = derive_output_path(input_path, base.outdir, "_MT_temp.bam")
     out_vcf = derive_output_path(input_path, base.outdir, "_MT_temp.vcf.gz")
     out_fasta = derive_output_path(input_path, base.outdir, "_MT.fasta")
+    guard_alignment_output(out_bam, ref)
 
     temp = [out_bam, out_bam + ".bai", out_vcf, out_vcf + ".tbi"]
     try:
@@ -291,7 +295,7 @@ def run_mito_fasta(params: MitoFastaParams) -> None:
             on_failure=[out_fasta],
             preserve_outputs=atomic_outputs_enabled(),
         ):
-            _extract_regions(base, input_path, out_bam, [chr_m])
+            _extract_regions(base, input_path, out_bam, [chr_m], temporary=True)
             _call_haploid_variants(out_bam, ref, out_vcf)
 
             logging.info(
@@ -323,6 +327,7 @@ def run_mito_vcf(params: MitoVcfParams) -> None:
     chr_m = get_chr_name(input_path, "MT", base.cram_opt)
     out_bam = derive_output_path(input_path, base.outdir, "_MT_temp.bam")
     out_vcf = derive_output_path(input_path, base.outdir, "_MT.vcf.gz")
+    guard_alignment_output(out_bam, ref)
 
     try:
         with cleanup_files(
@@ -330,7 +335,7 @@ def run_mito_vcf(params: MitoVcfParams) -> None:
             on_failure=[out_vcf],
             preserve_outputs=atomic_outputs_enabled(),
         ):
-            _extract_regions(base, input_path, out_bam, [chr_m])
+            _extract_regions(base, input_path, out_bam, [chr_m], temporary=True)
             logging.info(LOG_MESSAGES["calling_mito_variants"].format(output=out_vcf))
             _call_haploid_variants(out_bam, ref, out_vcf)
     except (OSError, subprocess.SubprocessError, WGSExtractError) as e:
@@ -361,20 +366,15 @@ def run_bam_subset(params: BamSubsetParams) -> None:
     region = region_or_gene(params.region, params.gene, input_path, base.ref)
 
     out_file = derive_output_path(input_path, base.outdir, "_subset.bam")
+    if base.ref:
+        guard_alignment_output(out_file, base.ref)
     logging.info(
         LOG_MESSAGES["subsetting_file"].format(
             fraction=params.fraction, output=out_file
         )
     )
     try:
-        from wgsextract_cli.core.atomic_output import safe_output
-
-        with (
-            cleanup_files(
-                on_failure=[out_file], preserve_outputs=atomic_outputs_enabled()
-            ),
-            safe_output(out_file) as staged,
-        ):
+        with staged_alignment_output(out_file, indexed=False) as staged:
             run_command(
                 ["samtools", "view", "-bh", "-s", str(params.fraction), *base.cram_opt]
                 + ["-o", staged, input_path, *([region] if region else [])]
@@ -452,7 +452,9 @@ def run_ydna_vcf(params: YdnaVcfParams) -> None:
     try:
         with scratch_directory(base.outdir, prefix=".ydna_vcf_") as work:
             out_bam = str(Path(work, "y.bam"))
-            _extract_regions(base, input_path, out_bam, selection.contigs)
+            _extract_regions(
+                base, input_path, out_bam, selection.contigs, temporary=True
+            )
             logging.info(LOG_MESSAGES["calling_y_variants"].format(output=out_vcf))
             _call_haploid_variants(out_bam, ref, out_vcf, original_alignment=input_path)
     except (OSError, subprocess.SubprocessError, WGSExtractError) as e:
@@ -493,10 +495,12 @@ def run_unmapped(params: UnmappedParams) -> None:
     print_warning("ButtonUnmappedBAM", threads=base.threads)
 
     out_bam = derive_output_path(input_path, base.outdir, "_unmapped.bam")
+    if base.ref:
+        guard_alignment_output(out_bam, base.ref)
 
     logging.info(LOG_MESSAGES["extracting_unmapped"].format(output=out_bam))
     try:
-        with cleanup_files(on_failure=[out_bam]):
+        with staged_alignment_output(out_bam, indexed=False) as staged:
             # -f 4 gets unmapped reads
             run_command(
                 [
@@ -509,7 +513,7 @@ def run_unmapped(params: UnmappedParams) -> None:
                     "-@",
                     base.threads,
                 ]
-                + ["-o", out_bam, input_path]
+                + ["-o", staged, input_path]
             )
     except (OSError, subprocess.SubprocessError) as e:
         raise WGSExtractError(f"Unmapped extraction failed: {e}") from e

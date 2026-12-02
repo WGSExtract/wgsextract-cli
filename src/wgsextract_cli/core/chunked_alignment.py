@@ -46,9 +46,16 @@ from wgsextract_cli.core.alignment._chunk_index import (
     crai_unplaced,
     idxstats_segments,
 )
+from wgsextract_cli.core.alignment.publication import (
+    guard_alignment_output,
+    publish_alignment,
+    staged_alignment_index,
+)
 from wgsextract_cli.core.alignment.samtools_commands import (
     alignment_index,
+    get_sam_index_cmd,
     samtools_sort_options,
+    written_index,
 )
 from wgsextract_cli.core.atomic_output import atomic_write
 from wgsextract_cli.core.ref_library.assets import header_sequences
@@ -322,7 +329,12 @@ class ChunkedAlignment:
         return Path(self.output + ".chunks")
 
     def run(self, *, before_write: Callable[[], None] | None = None) -> None:
-        """Resume unfinished chunks, then publish the output without its index."""
+        """Resume unfinished chunks, then publish the output with its index."""
+        guard_alignment_output(
+            self.output,
+            self.reference,
+            *(path for path in self.input.split("##idx##", 1) if not is_url(path)),
+        )
         groups = output_groups(contigs(self.reference))
         state = self._state(groups)
         missing_chunks = len(state["chunks"]) < len(self.chunks)
@@ -346,11 +358,15 @@ class ChunkedAlignment:
                 Path(index).unlink(missing_ok=True)
             self._assemble(state, groups)
         if self._assembly().is_file():
-            # The output's old index must not outlive it.
-            for index in (".bai", ".crai", ".csi"):
-                Path(self.output + index).unlink(missing_ok=True)
-            Path(self.output).with_suffix(".bai").unlink(missing_ok=True)
-            os.replace(self._assembly(), self.output)
+            assembled = self._assembly()
+            run_command(get_sam_index_cmd(assembled, threads=self.threads))
+            publish_alignment(assembled, Path(self.output))
+        elif not Path(written_index(self.output)).is_file():
+            # Older checkpoints could move the BAM before starting its index.
+            with staged_alignment_index(self.output) as index:
+                run_command(
+                    [*get_sam_index_cmd(self.output, threads=self.threads), index]
+                )
 
     def _engine(self) -> str:
         """The aligner's version, so that another build restarts the work."""

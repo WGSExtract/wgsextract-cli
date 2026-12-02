@@ -643,9 +643,9 @@ def test_a_url_realigns_in_chunks_like_the_local_file(tmp_path, ont, source):
     )
     manifest = json.loads((work / "manifests/x_aligned.bam.manifest.json").read_text())
     assert [i["path"] for i in manifest["inputs"] if i["role"] == "input"] == [url]
-    assert sorted(p.name for p in work.iterdir() if not p.name.startswith(".x_")) == [
-        "manifests", "x_aligned.bam", "x_aligned.bam.bai",
-        "x_aligned.bam.steps.json",
+    names = [p.name for p in work.iterdir() if not p.name.startswith((".x_", ".wgse_publish-"))]  # fmt: skip
+    assert sorted(names) == [
+        "manifests", "x_aligned.bam", "x_aligned.bam.bai", "x_aligned.bam.steps.json",
     ]  # fmt: skip
 
 

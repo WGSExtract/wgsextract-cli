@@ -19,6 +19,10 @@ from wgsextract_cli.api._specs.repair import (
 )
 from wgsextract_cli.cli.registration.repair import register as register
 from wgsextract_cli.commands._messages.repair import LOG_MESSAGES
+from wgsextract_cli.core.alignment.publication import (
+    guard_alignment_output,
+    publish_alignment,
+)
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.output_location import single_output_path
 from wgsextract_cli.core.paths import expand_path
@@ -68,6 +72,7 @@ def repair_bam_file(params: RepairFtdnaBamParams) -> None:
         raise WGSExtractError(f"Input BAM/CRAM does not exist: {input_path}")
     verify_dependencies(["samtools"])
     output_path = _repair_output_path(params, ".bam")
+    guard_alignment_output(output_path, input_path)
 
     cram_opt: list[str] = []
     if input_path.lower().endswith(".cram"):
@@ -79,6 +84,7 @@ def repair_bam_file(params: RepairFtdnaBamParams) -> None:
                 f"No reference FASTA for {input_path}"
                 + (f" at {ref_arg}" if ref_arg else "; pass --ref.")
             )
+        guard_alignment_output(output_path, ref)
         cram_opt = ["-T", ref]
 
     with (
@@ -241,7 +247,12 @@ def _stage_repair(output: str, extension: str) -> Iterator[IO[bytes]]:
         checkpoint()
         if not os.path.samestat(staged.lstat(), identity):
             raise WGSExtractError(f"Staging file changed for repaired output {output}.")
-        staged.replace(output)
+        if extension == ".bam":
+            publish_alignment(
+                staged, Path(output), indexed=False, preserve_permissions=False
+            )
+        else:
+            staged.replace(output)
     finally:
         try:
             if identity is None or os.path.samestat(staged.lstat(), identity):

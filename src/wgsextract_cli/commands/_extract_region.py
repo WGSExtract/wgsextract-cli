@@ -107,7 +107,6 @@ def run_region(params: ExtractRegionParams) -> None:
     out_vcf = out(f"_{label}.vcf.gz")
     out_fasta = out(f"_{label}.fasta")
     outputs = [
-        *([out_bam, out_bam + ".bai"] if params.bam else []),
         *([out_vcf, out_vcf + ".tbi"] if keep_vcf else []),
         *([out_fasta] if params.fasta else []),
     ]

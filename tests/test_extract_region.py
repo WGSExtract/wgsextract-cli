@@ -107,7 +107,9 @@ def _fasta(path: Path) -> dict[str, str]:
 def test_bam_keeps_only_the_targets_reads(genome, tmp_path, target, name, contigs):
     _region(genome["male"], tmp_path, target, "--formats", "bam")
     assert _names(tmp_path / name) == _on(*contigs)
-    assert sorted(p.name for p in tmp_path.iterdir()) == [name, f"{name}.bai"]
+    assert sorted(
+        p.name for p in tmp_path.iterdir() if not p.match(".wgse_publish-*.guard")
+    ) == [name, f"{name}.bai"]
 
 
 def test_ymt_vcf_and_fasta_carry_the_planted_snp_on_both_contigs(genome, tmp_path):

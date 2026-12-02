@@ -16,6 +16,10 @@ from wgsextract_cli.core.alignment.fastq import (
     warn_discarded_reads,
 )
 from wgsextract_cli.core.alignment.profiles import output_profile_options
+from wgsextract_cli.core.alignment.publication import (
+    refuse_output_aliases,
+    retired_alignment_indexes,
+)
 from wgsextract_cli.core.alignment.samtools_commands import (
     indexed_output,
     samtools_sort_resources,
@@ -75,11 +79,10 @@ def _sort_and_mark_stages(
 
 def _index_output(path: str, threads: str = "1") -> None:
     command = get_sam_index_cmd(path, threads=threads)
+    index = written_index(path)
+    refuse_output_aliases([index], [path], input_indexes=False)
     if atomic_outputs_enabled():
-        from wgsextract_cli.core.atomic_output import atomic_output
-
-        suffix = ".crai" if path.lower().endswith(".cram") else ".bai"
-        with atomic_output(path + suffix, retire_indexes=False) as staged:
+        with atomic_output(index, retire_indexes=False) as staged:
             run_command([*command, staged])
     else:
         run_command(command)
@@ -197,8 +200,13 @@ def run_streamed_alignment(
                 logging.info("Using samblaster for marking duplicates...")
                 stages.append(["samblaster"])
             stages.append(sort)
+        obsolete = (
+            retired_alignment_indexes(Path(out_path)) if staged == out_path else ()
+        )
         if before_write is not None:
             before_write()
+        for index in obsolete:
+            index.unlink(missing_ok=True)
         with cleanup_files(
             on_failure=partial, preserve_outputs=atomic_outputs_enabled()
         ):

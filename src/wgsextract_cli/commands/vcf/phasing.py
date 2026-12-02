@@ -26,6 +26,10 @@ from threading import Event
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api.vcf_specs.calling import VcfPhaseParams
 from wgsextract_cli.core.alignment.metadata import get_bam_header
+from wgsextract_cli.core.alignment.publication import (
+    guard_alignment_output,
+    staged_alignment_output,
+)
 from wgsextract_cli.core.alignment.samtools_commands import alignment_index
 from wgsextract_cli.core.atomic_output import safe_output
 from wgsextract_cli.core.dependencies import get_tool_path
@@ -410,6 +414,9 @@ def run_phase(params: VcfPhaseParams) -> None:
     setup = setup_caller(params)
     threads, outdir, ref = int(setup.threads), setup.outdir, setup.ref
     reads, region = str(params.input), params.region
+    tagged = _haplotagged_output(reads, outdir) if params.haplotag else None
+    if tagged:
+        guard_alignment_output(tagged, reads, vcf, ref)
     if not alignment_index(reads):
         raise UsageError(
             f"{reads} has no index; phasing reads it by region. Index it with "
@@ -471,8 +478,8 @@ def run_phase(params: VcfPhaseParams) -> None:
             "VCF are the same sample on the same reference.",
             heterozygous_variants=stats.heterozygous,
         )
-    if params.haplotag:
-        haplotag(phaser, out_vcf, reads, ref, sample, threads, outdir, region)
+    if tagged:
+        haplotag(phaser, out_vcf, reads, ref, sample, threads, tagged, region)
 
 
 def _missing_contig_lines(vcf: str, header: str) -> list[str]:
@@ -493,17 +500,21 @@ def _missing_contig_lines(vcf: str, header: str) -> list[str]:
     return lines
 
 
+def _haplotagged_output(reads: str, outdir: str) -> str:
+    suffix = ".cram" if reads.lower().endswith(".cram") else ".bam"
+    return str(Path(outdir, f"haplotagged{suffix}"))
+
+
 def haplotag(
     phaser: str, vcf: str, reads: str, ref: str, sample: str, threads: int,
-    outdir: str, region: str | None,
+    output: str, region: str | None,
 ) -> None:  # fmt: skip
     """Tag the reads with HP (haplotype) and PS (phase block)."""
-    suffix = ".cram" if reads.lower().endswith(".cram") else ".bam"
-    output = str(Path(outdir, f"haplotagged{suffix}"))
+    suffix = Path(output).suffix
     regions = [r.strip() for r in (region or "").split(",") if r.strip()]
     logging.info(f"Tagging reads by haplotype with {phaser} into {output}")
     with tempfile.TemporaryDirectory(
-        dir=scratch_parent(outdir), prefix=".wgse_haplotag_"
+        dir=scratch_parent(Path(output).parent), prefix=".wgse_haplotag_"
     ) as work:
         # GT and PS only: LongPhase 2.1 takes a FORMAT field such as GIAB's IPS
         # for PS and aborts. Every read contig is declared, as WhatsHap fails on
@@ -559,9 +570,9 @@ def haplotag(
         # BAM can't be reheadered without rewriting every read, so it is left.
         if suffix == ".cram":
             restore_cram_paths(staged, real_paths(links, paths), work)
-        with safe_output(output) as final:
-            move_file(staged, final)
-    run_command(["samtools", "index", output])
+        with staged_alignment_output(output) as candidate:
+            move_file(staged, candidate)
+            run_command(["samtools", "index", candidate])
     current_result().add_output(output, "haplotagged_alignments")
 
 

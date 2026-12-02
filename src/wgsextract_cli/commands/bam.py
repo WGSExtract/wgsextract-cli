@@ -19,11 +19,19 @@ from wgsextract_cli.api._specs.bam import (
 )
 from wgsextract_cli.cli.registration.bam import register as register
 from wgsextract_cli.commands._messages.bam import LOG_MESSAGES
+from wgsextract_cli.core.alignment.publication import (
+    guard_alignment_output,
+    refuse_output_aliases,
+    retired_alignment_indexes,
+    staged_alignment_index,
+    staged_alignment_output,
+)
 from wgsextract_cli.core.alignment.samtools_commands import (
     SamtoolsSortLimitError,
     alignment_index,
     regular_files_bytes,
     sort_memory,
+    written_index,
 )
 from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,
@@ -70,7 +78,6 @@ from ._extract_helpers import (
     BaseArgs,
     alignments_to_fastq,
     base_args,
-    cleanup_files,
     derive_output_path,
     named_output_path,
     region_or_gene,
@@ -210,21 +217,22 @@ def run_sort(params: BamSortParams) -> None:
     )
 
     out_file = derive_output_path(input_path, outdir, f"_sorted{ext}")
+    if resolved_ref:
+        guard_alignment_output(out_file, resolved_ref)
     view_cmd = ["samtools", "view", "-uh", "--no-PG", *cram_opt, input_path]
     view_cmd += [region] if region else []
 
     logging.info(LOG_MESSAGES["sorting_file"].format(input=input_path, output=out_file))
-    # An index left by an earlier run would describe the old file: drop it, so
-    # the one used below is the one sambamba writes as it sorts, or ours.
-    indexes = _index_files(out_file)
-    partial = [out_file, *map(str, indexes)]
-    with tempfile.TemporaryDirectory(
-        dir=configured_temp_directory() or outdir, prefix=".sort_"
-    ) as tempdir:
+    with (
+        staged_alignment_output(out_file) as staged,
+        tempfile.TemporaryDirectory(
+            dir=configured_temp_directory() or outdir, prefix=".sort_"
+        ) as tempdir,
+    ):
 
         def sort_command(decoded_bytes: int | None = None) -> list[str]:
             return get_sam_sort_cmd(
-                out_file,
+                staged,
                 threads,
                 memory,
                 fmt=fmt,
@@ -255,30 +263,13 @@ def run_sort(params: BamSortParams) -> None:
                     if reader.poll() is None:
                         reader.kill()
             stages = [view_cmd, sort_command(decoded_bytes)]
-        for index in indexes:
-            index.unlink(missing_ok=True)
-        with cleanup_files(on_failure=partial):
-            run_pipeline(stages, description="Coordinate sort")
-            if not alignment_index(out_file):  # samtools sort, unlike sambamba
-                run_command(get_sam_index_cmd(out_file))
+        run_pipeline(stages, description="Coordinate sort")
+        if not alignment_index(staged):  # samtools sort, unlike sambamba
+            run_command(get_sam_index_cmd(staged))
     current_result().set_reference(resolved_ref)
     current_result().add_metrics(
         **record_alignment_output(out_file, "sorted_alignment")
     )
-
-
-_INDEX_SUFFIXES = (".bai", ".crai", ".csi")
-
-
-def _index_files(alignment: str) -> list[Path]:
-    """Every index file samtools would use for an alignment: s.bam.bai, s.bai,
-    s.bam.csi, s.cram.crai, s.crai."""
-    path = Path(alignment)
-    return [
-        *(path.with_name(path.name + ext) for ext in _INDEX_SUFFIXES),
-        path.with_suffix(".bai"),
-        path.with_suffix(".crai"),
-    ]
 
 
 def run_index(params: BamIndexParams) -> None:
@@ -290,19 +281,13 @@ def run_index(params: BamIndexParams) -> None:
     print_warning("GenBAMIndex")
 
     logging.info(LOG_MESSAGES["indexing_file"].format(path=input_path))
-    before = {p: p.stat().st_mtime_ns for p in _index_files(input_path) if p.exists()}
+    index = written_index(input_path)
     try:
-        run_command(get_sam_index_cmd(input_path))
+        with staged_alignment_index(input_path) as staged:
+            run_command([*get_sam_index_cmd(input_path), staged])
     except (OSError, subprocess.SubprocessError) as e:
-        # sambamba writes a .bai before it finds the BAM unsorted; a corrupt
-        # index would read as "Indexed" afterwards.
-        for path in _index_files(input_path):
-            if path.exists() and before.get(path) != path.stat().st_mtime_ns:
-                path.unlink()
         raise WGSExtractError(f"Indexing failed: {e}") from e
-    for path in _index_files(input_path):
-        if path.is_file() and before.get(path) != path.stat().st_mtime_ns:
-            current_result().add_output(path, "alignment_index")
+    current_result().add_output(index, "alignment_index")
 
 
 def run_unindex(params: BamUnindexParams) -> None:
@@ -311,7 +296,14 @@ def run_unindex(params: BamUnindexParams) -> None:
         raise WGSExtractError(f"Input is not a valid file: {input_path}")
 
     removed = 0
-    for index_path in _index_files(input_path):
+    source = Path(input_path)
+    indexes = dict.fromkeys(
+        (
+            *retired_alignment_indexes(source),
+            *(Path(input_path + suffix) for suffix in (".bai", ".crai", ".csi")),
+        )
+    )
+    for index_path in indexes:
         if index_path.exists():
             index_path.unlink()
             removed += 1
@@ -360,15 +352,14 @@ def run_unsort(params: BamUnsortParams) -> None:
     )
 
     out_file = derive_output_path(input_path, outdir, f"_unsorted{ext}")
+    if resolved_ref:
+        guard_alignment_output(out_file, resolved_ref)
     logging.info(
         LOG_MESSAGES["converting_file"].format(input=input_path, output=out_file)
     )
-    # An index left by an earlier run would claim a coordinate order.
-    for index in _index_files(out_file):
-        index.unlink(missing_ok=True)
     view_cmd = ["samtools", "view", "-uh", "--no-PG", *cram_opt, input_path]
     with (
-        cleanup_files(on_failure=[out_file]),
+        staged_alignment_output(out_file, indexed=False) as staged,
         tempfile.TemporaryDirectory(
             dir=configured_temp_directory() or outdir, prefix=".sort_"
         ) as tempdir,
@@ -380,7 +371,7 @@ def run_unsort(params: BamUnsortParams) -> None:
         if fmt == "CRAM" and resolved_ref:
             sort_cmd += ["--reference", resolved_ref]
         run_pipeline(
-            [view_cmd, sort_cmd + ["-o", out_file, "-"]], description="Name sort"
+            [view_cmd, sort_cmd + ["-o", staged, "-"]], description="Name sort"
         )
     current_result().set_reference(resolved_ref)
     current_result().add_metrics(
@@ -406,6 +397,8 @@ def run_to_cram(params: BamToCramParams) -> None:
     print_warning("BAMtoCRAM", threads=threads)
 
     out_file = derive_output_path(input_path, outdir, ".cram")
+    if resolved_ref:
+        guard_alignment_output(out_file, resolved_ref)
     logging.info(
         LOG_MESSAGES["converting_file"].format(input=input_path, output=out_file)
     )
@@ -413,7 +406,7 @@ def run_to_cram(params: BamToCramParams) -> None:
         params.mimalloc, version=params.cram_version, reference=resolved_ref
     )
     try:
-        with cleanup_files(on_failure=[out_file]):
+        with staged_alignment_output(out_file) as staged:
             run_command(
                 [
                     encoder,
@@ -425,12 +418,12 @@ def run_to_cram(params: BamToCramParams) -> None:
                     "-@",
                     threads,
                     "-o",
-                    out_file,
+                    staged,
                     input_path,
                     *([region] if region else []),
                 ]
             )
-            run_command(get_sam_index_cmd(out_file))
+            run_command(get_sam_index_cmd(staged))
     except (OSError, subprocess.SubprocessError) as e:
         raise WGSExtractError(f"Conversion to CRAM failed: {e}") from e
     current_result().set_reference(resolved_ref)
@@ -454,16 +447,18 @@ def run_to_bam(params: BamToBamParams) -> None:
     print_warning("CRAMtoBAM", threads=threads)
 
     out_file = derive_output_path(input_path, outdir, ".bam")
+    if resolved_ref:
+        guard_alignment_output(out_file, resolved_ref)
     logging.info(
         LOG_MESSAGES["converting_file"].format(input=input_path, output=out_file)
     )
     try:
-        with cleanup_files(on_failure=[out_file]):
+        with staged_alignment_output(out_file) as staged:
             run_command(
-                ["samtools", "view", "-bh", *cram_opt, "-@", threads, "-o", out_file]
+                ["samtools", "view", "-bh", *cram_opt, "-@", threads, "-o", staged]
                 + [input_path, *([region] if region else [])]
             )
-            run_command(get_sam_index_cmd(out_file))
+            run_command(get_sam_index_cmd(staged))
     except (OSError, subprocess.SubprocessError) as e:
         raise WGSExtractError(f"Conversion to BAM failed: {e}") from e
     current_result().set_reference(resolved_ref)
@@ -498,6 +493,9 @@ def run_unalign(params: BamUnalignParams) -> None:
     }
     if params.se:
         fastqs["fastq_single"] = named_output_path(params.se, outdir)
+    refuse_output_aliases(
+        list(fastqs.values()), [input_path, *([resolved_ref] if resolved_ref else [])]
+    )
     alignments_to_fastq(
         input_path,
         fastqs["fastq_r1"],

@@ -191,6 +191,173 @@ def test_merge_combines_identical_read_groups(tmp_path):
 
 
 @needs_samtools
+@pytest.mark.parametrize(
+    ("name", "source", "symlink"),
+    [
+        ("merged.bam", "a.bam", False),
+        ("merged.bam.bai", "b.bam", False),
+        ("merged.csi", "a.bam.bai", True),
+        ("merged.bam.bai", "a.bai", False),
+    ],
+)
+def test_merge_1896_refuses_links_to_input_or_index(
+    tmp_path: Path, name: str, source: str, symlink: bool
+) -> None:
+    a = _bam(
+        tmp_path / ("a" if source == "a.bai" else "a.bam"), _pair("r1", "chr1", 100)
+    )
+    b = _bam(tmp_path / "b.bam", _pair("r2", "chr2", 100))
+    _samtools("index", a)
+    original = tmp_path / source
+    before = original.read_bytes()
+    out = tmp_path / "out"
+    out.mkdir()
+    dest = out / name
+    if symlink:
+        try:
+            dest.symlink_to(original)
+        except OSError:
+            pytest.skip("symlinks are not available")
+    else:
+        dest.hardlink_to(original)
+
+    with pytest.raises(WGSExtractError, match="overwrite.*input"):
+        cmd_merge(_merge_args(tmp_path, [a, b]))
+
+    assert dest.samefile(original)
+    assert original.read_bytes() == before
+    assert list(out.iterdir()) == [dest]
+
+
+@needs_samtools
+def test_merge_1896_replaces_stale_index_generation(tmp_path: Path) -> None:
+    a = _bam(tmp_path / "a.bam", _pair("r1", "chr1", 100))
+    b = _bam(tmp_path / "b.bam", _pair("r2", "chr1", 200))
+    args = _merge_args(tmp_path, [a, b])
+    cmd_merge(args)
+    out = tmp_path / "out" / "merged.bam"
+    stale = (out.with_suffix(".csi"), Path(f"{out}.csi"), out.with_suffix(".bai"))
+    for path in stale:
+        _samtools("index", "-c" if path.suffix == ".csi" else "-b", str(out), str(path))
+
+    _bam(Path(b), _pair("r3", "chr2", 100))
+    cmd_merge(args)
+
+    assert not any(path.exists() for path in stale)
+    counts = {
+        chrom: mapped
+        for chrom, _, mapped, _ in (
+            line.split("\t") for line in _samtools("idxstats", str(out)).splitlines()
+        )
+    }
+    assert counts["chr1"] == counts["chr2"] == "2"
+    assert [
+        line.split("\t")[0]
+        for line in _samtools("view", str(out), "chr2:90-160").splitlines()
+    ] == ["r3", "r3"]
+
+
+@needs_samtools
+def test_merge_1896_failed_publication_preserves_previous_generation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    a = _bam(tmp_path / "a.bam", _pair("r1", "chr1", 100))
+    b = _bam(tmp_path / "b.bam", _pair("r2", "chr1", 200))
+    args = _merge_args(tmp_path, [a, b])
+    cmd_merge(args)
+    out = tmp_path / "out" / "merged.bam"
+    bai = Path(f"{out}.bai")
+    csi = Path(f"{out}.csi")
+    _samtools("index", "-c", str(out), str(csi))
+    before = [path.read_bytes() for path in (out, bai, csi)]
+    replace = Path.replace
+    blocked = False
+
+    def fail_publish_once(path: Path, target: Path) -> Path:
+        nonlocal blocked
+        if target == out and not blocked:
+            blocked = True
+            raise OSError("simulated rename failure")
+        return replace(path, target)
+
+    _bam(Path(b), _pair("r3", "chr2", 100))
+    monkeypatch.setattr(Path, "replace", fail_publish_once)
+    with pytest.raises(WGSExtractError, match="simulated rename failure"):
+        cmd_merge(args)
+
+    assert [path.read_bytes() for path in (out, bai, csi)] == before
+    assert not list(out.parent.glob(".wgse_previous_*"))
+
+
+@needs_samtools
+@pytest.mark.parametrize(
+    ("command", "alias"),
+    [
+        ("sort", "s_sorted.csi"),
+        ("to-ubam", "s_unaligned.bam"),
+        ("index", "s.bam.bai"),
+    ],
+)
+def test_alignment_writers_1896_refuse_input_aliases(
+    tmp_path: Path, command: str, alias: str
+) -> None:
+    bam = tmp_path / "s.bam"
+    _bam(bam, _pair("r1", "chr1", 100))
+    before = bam.read_bytes()
+    out = tmp_path / alias
+    out.hardlink_to(bam)
+
+    opts = ["--outdir", str(tmp_path)] if command != "index" else []
+    with pytest.raises(WGSExtractError, match="overwrite.*input"):
+        run_wgsextract("bam", command, "--input", str(bam), *opts)
+
+    assert out.samefile(bam)
+    assert bam.read_bytes() == before
+
+
+@needs_samtools
+def test_index_1896_replaces_stale_preferred_csi(tmp_path: Path) -> None:
+    source = tmp_path / "s.bam"
+    _bam(source, _pair("r1", "chr1", 100))
+    stale = source.with_suffix(".csi")
+    _samtools("index", "-c", str(source), str(stale))
+    _bam(source, _pair("r2", "chr2", 100))
+
+    run_wgsextract("bam", "index", "--input", str(source))
+
+    assert not stale.exists()
+    assert _samtools("view", "-c", str(source), "chr2:90-160").strip() == "2"
+
+
+@needs_samtools
+def test_realign_1896_refuses_input_alias_before_creating_a_journal(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "s.bam"
+    _bam(source, _pair("r1", "chr1", 100))
+    out = tmp_path / "out"
+    out.mkdir()
+    alias = out / "s_aligned.bam.bai"
+    alias.hardlink_to(source)
+
+    with pytest.raises(WGSExtractError, match="overwrite.*input"):
+        run_wgsextract(
+            "realign",
+            "--input",
+            str(source),
+            "--outdir",
+            str(out),
+            "--platform",
+            "illumina",
+            "--aligner",
+            "bwa",
+        )
+
+    assert alias.samefile(source)
+    assert list(out.iterdir()) == [alias]
+
+
+@needs_samtools
 def test_merge_rejects_different_references(tmp_path):
     a = _bam(tmp_path / "a.bam", _pair("r1", "chr1", 100))
     b = _bam(
