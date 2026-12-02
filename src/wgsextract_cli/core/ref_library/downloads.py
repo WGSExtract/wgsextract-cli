@@ -41,13 +41,13 @@ from . import segmented
 from .bgzf_repair import repair_bgzf
 from .download_manifest import (
     ManifestMismatch,
-    file_digest,
     manifest_path,
     publish_first_use,
     recorded_sha256,
     warn_unpinned,
 )
 from .download_resume import bind_single_partial, read_source, write_source
+from .download_sha256 import checksum_filename, verify_sha256
 from .segmented import range_start
 
 
@@ -148,44 +148,7 @@ def resolve_github_release_asset_sha256(
 
 def verify_download_sha256(path: str, expected_sha256: str | None) -> bool:
     """Verify a downloaded file against an expected SHA-256 digest."""
-    return _verify_download_sha256(path, expected_sha256)
-
-
-def _verify_download_sha256(
-    path: str,
-    expected_sha256: str | None,
-    *,
-    repair: Callable[[str], bool] | None = None,
-    filename: str | None = None,
-) -> bool:
-    filename = filename or Path(path).name
-    if not expected_sha256:
-        logging.error("No expected SHA-256 for %s.", filename)
-        return False
-
-    try:
-        actual_sha256, _ = file_digest(Path(path))
-    except OSError as e:
-        logging.error(
-            "Could not verify the checksum of %s: %s", filename, e.strerror or str(e)
-        )
-        return False
-
-    if actual_sha256 == expected_sha256.lower():
-        logging.info(f"Verified SHA-256 of {filename}: {actual_sha256}")
-        return True
-    if repair is not None and repair(expected_sha256.lower()):
-        logging.info("Verified SHA-256 of repaired %s: %s", filename, expected_sha256)
-        return True
-
-    logging.error("Downloaded file checksum mismatch for %s.", filename)
-    logging.error(f"Expected SHA256: {expected_sha256.lower()}")
-    logging.error(f"Actual SHA256:   {actual_sha256}")
-    try:
-        Path(path).unlink()
-    except OSError:
-        pass
-    return False
+    return verify_sha256(path, expected_sha256)
 
 
 def download_file(
@@ -373,15 +336,14 @@ def _restore_download(url: str, dest: str, partial: str, expected_sha256: str) -
     target = Path(dest)
     if target.exists() or Path(partial).exists():
         return False
-    if not restore_cached_download(
-        url,
-        target,
-        checksum_hint=f"sha256:{expected_sha256}",
-        verify=lambda path: _verify_download_sha256(
-            str(path), expected_sha256, filename=target.name
-        ),
-    ):
-        return False
+    with checksum_filename(target.name):
+        if not restore_cached_download(
+            url,
+            target,
+            checksum_hint=f"sha256:{expected_sha256}",
+            verify=lambda path: verify_download_sha256(str(path), expected_sha256),
+        ):
+            return False
     Path(partial + ".source").unlink(missing_ok=True)
     return True
 
@@ -444,7 +406,7 @@ def _download_file(
         return True
 
     def commit(path: str, revision: segmented.Revision) -> bool:
-        if expected_sha256 is not None and not _verify_download_sha256(
+        if expected_sha256 is not None and not verify_sha256(
             path,
             expected_sha256,
             repair=lambda pin: repair_bgzf(path, url, revision, pin, cancel_event),
