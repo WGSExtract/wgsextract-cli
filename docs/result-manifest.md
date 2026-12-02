@@ -131,6 +131,10 @@ so their outputs have their own manifests. An unnamed LongTR or STRkit locus
 uses its catalog interval (`contig:start-end`, zero-based with an exclusive
 end) as its `locus` ID.
 
+- `x_copies` is the effective X copy count used for repeat calling.
+  `declared_x_copies` records `--x-copies`, or `null` when the count was derived
+  from the sample's sex. The sex metrics still describe sample sex, not the
+  caller's ploidy flag.
 - `allele_1`, `allele_2`, `ci_1_low`, `ci_1_high`, `ci_2_low` and
   `ci_2_high` are integer repeat counts. `allele_1_reads`, `allele_2_reads`
   and `clipped_reads` are integer read counts. An uncalled allele or a bound
