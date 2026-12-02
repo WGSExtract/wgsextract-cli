@@ -408,7 +408,8 @@ class VcfPharmcatParams(_VcfFileParams, DownloadParams):
     )
     alignment_reference: Path | None = param(
         None,
-        help="Indexed GRCh38 FASTA used to align --alignment (default: PharmCAT's FASTA).",
+        help="Indexed GRCh38 FASTA used for --alignment (default: the unique local "
+        "reference-library FASTA matching its contig names and lengths).",
         path="file",
         metavar="FASTA",
     )
