@@ -6,7 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from tests.htslib_helpers import needs_tools, run_wgsextract
+from tests.htslib_helpers import needs_tools, run_wgsextract, write_fasta
+from wgsextract_cli import api
 from wgsextract_cli.commands._bam_ubam import cmd_to_ubam, read_group_from_name
 from wgsextract_cli.commands.bam import cmd_merge
 from wgsextract_cli.core.dependencies import get_tool_path
@@ -328,6 +329,23 @@ def test_index_1896_replaces_stale_preferred_csi(tmp_path: Path, name: str) -> N
 
     assert not stale.exists()
     assert _samtools("view", "-c", str(source), "chr2:90-160").strip() == "2"
+
+
+@needs_samtools
+@pytest.mark.parametrize("name", ["sample", "sample.alignment"])
+def test_index_1896_names_crai_from_cram_content(tmp_path: Path, name: str) -> None:
+    ref = write_fasta(tmp_path / "ref.fa", {"chr1": "A" * 1000, "chr2": "A" * 1000})
+    bam = _bam(tmp_path / "reads.bam", _pair("r1", "chr1", 100))
+    cram = tmp_path / name
+    _samtools("view", "-C", "-T", str(ref), "-o", str(cram), bam)
+
+    result = api.bam.index(api.BamIndexParams(input=cram))
+
+    assert [Path(output.path) for output in result.outputs] == [Path(f"{cram}.crai")]
+    assert not Path(f"{cram}.bai").exists()
+    assert (
+        _samtools("view", "-c", "-T", str(ref), str(cram), "chr1:90-160").strip() == "2"
+    )
 
 
 @needs_samtools

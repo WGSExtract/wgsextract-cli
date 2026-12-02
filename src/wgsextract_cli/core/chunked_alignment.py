@@ -363,7 +363,7 @@ class ChunkedAlignment:
             publish_alignment(assembled, Path(self.output))
         elif not Path(written_index(self.output)).is_file():
             # Older checkpoints could move the BAM before starting its index.
-            with staged_alignment_index(self.output) as index:
+            with staged_alignment_index(self.output) as (index, _):
                 run_command(
                     [*get_sam_index_cmd(self.output, threads=self.threads), index]
                 )

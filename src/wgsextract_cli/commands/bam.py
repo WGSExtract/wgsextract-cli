@@ -31,7 +31,6 @@ from wgsextract_cli.core.alignment.samtools_commands import (
     alignment_index,
     regular_files_bytes,
     sort_memory,
-    written_index,
 )
 from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,
@@ -281,10 +280,14 @@ def run_index(params: BamIndexParams) -> None:
     print_warning("GenBAMIndex")
 
     logging.info(LOG_MESSAGES["indexing_file"].format(path=input_path))
-    index = written_index(input_path)
     try:
-        with staged_alignment_index(input_path) as staged:
-            run_command([*get_sam_index_cmd(input_path), staged])
+        with staged_alignment_index(input_path) as (staged, index):
+            command = (
+                ["samtools", "index", input_path]
+                if index.suffix == ".crai"
+                else get_sam_index_cmd(input_path)
+            )
+            run_command([*command, staged])
     except (OSError, subprocess.SubprocessError) as e:
         raise WGSExtractError(f"Indexing failed: {e}") from e
     current_result().add_output(index, "alignment_index")

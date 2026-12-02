@@ -1,10 +1,13 @@
 """Protect alignment inputs and publish complete alignment generations."""
 
+import gzip
 import stat
 import tempfile
+import zlib
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Literal
 
 from wgsextract_cli.core.alignment.samtools_commands import written_index
 from wgsextract_cli.core.atomic_output import publication_lock, publish_output_set
@@ -12,16 +15,39 @@ from wgsextract_cli.core.errors import WGSExtractError
 from wgsextract_cli.core.operation_signals import checkpoint
 from wgsextract_cli.core.paths import PathInput, append_suffix, same_path
 
+AlignmentFormat = Literal["bam", "cram"]
+
+
+def _alignment_format(file: Path) -> AlignmentFormat | None:
+    if not file.is_file():
+        return None
+    try:
+        with file.open("rb") as stream:
+            magic = stream.read(4)
+        if magic == b"CRAM":
+            return "cram"
+        if magic.startswith(b"\x1f\x8b"):
+            with gzip.open(file, "rb") as stream:
+                magic = stream.read(4)
+        if magic == b"BAM\x01":
+            return "bam"
+    except (OSError, EOFError, zlib.error):
+        pass  # The alignment tool reports unreadable inputs.
+    return None
+
 
 def alignment_sidecars(
-    path: PathInput, *, unknown_format: bool = False
+    path: PathInput,
+    *,
+    fmt: AlignmentFormat | None = None,
+    unknown_format: bool = False,
 ) -> tuple[Path, ...]:
     file = Path(path)
     if not file.name:
         return ()
     fallback = (".csi", ".bai", ".crai") if unknown_format else ()
     suffixes = {".bam": (".csi", ".bai"), ".cram": (".crai",)}.get(
-        file.suffix.lower(), fallback
+        f".{fmt}" if fmt else file.suffix.lower(), fallback
     )
     return tuple(
         dict.fromkeys(
@@ -42,7 +68,12 @@ def refuse_output_aliases(
     article = "the" if len(inputs) == 1 else "an"
     for source in inputs:
         protected = (
-            (source, *alignment_sidecars(source, unknown_format=True))
+            (
+                source,
+                *alignment_sidecars(
+                    source, fmt=_alignment_format(Path(source)), unknown_format=True
+                ),
+            )
             if input_indexes
             else (source,)
         )
@@ -64,9 +95,12 @@ def guard_alignment_output(final: PathInput, *inputs: PathInput) -> None:
 
 
 def retired_alignment_indexes(
-    final: Path, *, unknown_format: bool = False
+    final: Path,
+    *,
+    fmt: AlignmentFormat | None = None,
+    unknown_format: bool = False,
 ) -> tuple[Path, ...]:
-    indexes = alignment_sidecars(final, unknown_format=unknown_format)
+    indexes = alignment_sidecars(final, fmt=fmt, unknown_format=unknown_format)
     for index in indexes:
         try:
             mode = index.lstat().st_mode
@@ -78,10 +112,10 @@ def retired_alignment_indexes(
             )
     short_csi = final.with_suffix(".csi")
     if short_csi in indexes and (short_csi.exists() or short_csi.is_symlink()):
-        # A short CSI may belong to a same-stem compressed VCF.
-        for suffix in (".gz", ".bgz", ".bcf"):
+        # A short CSI may belong to a neighboring BAM or compressed VCF.
+        for suffix in (".bam", ".gz", ".bgz", ".bcf"):
             sibling = final.with_suffix(suffix)
-            if sibling.is_file():
+            if sibling != final and sibling.is_file():
                 raise WGSExtractError(
                     f"Cannot replace {final}: {sibling.name} may share {short_csi}."
                 )
@@ -96,12 +130,15 @@ def publish_alignment(
     preserve_permissions: bool = True,
 ) -> None:
     files = {}
+    fmt = _alignment_format(staged)
     if indexed:
-        files[Path(written_index(staged))] = Path(written_index(final))
+        files[Path(written_index(staged, fmt=fmt))] = Path(
+            written_index(final, fmt=fmt)
+        )
     files[staged] = final
     publish_output_set(
         files,
-        retire=retired_alignment_indexes(final),
+        retire=retired_alignment_indexes(final, fmt=fmt),
         checkpoint=checkpoint,
         preserve_permissions=preserve_permissions,
     )
@@ -121,16 +158,17 @@ def staged_alignment_output(final: PathInput, *, indexed: bool = True) -> Iterat
 
 
 @contextmanager
-def staged_alignment_index(alignment: PathInput) -> Iterator[str]:
+def staged_alignment_index(alignment: PathInput) -> Iterator[tuple[str, Path]]:
     """Replace the alignment's preferred index without replacing the alignment."""
     file = Path(alignment)
-    final = Path(written_index(file))
     with publication_lock(file, checkpoint=checkpoint):
-        obsolete = retired_alignment_indexes(file, unknown_format=True)
+        fmt = _alignment_format(file)
+        final = Path(written_index(file, fmt=fmt))
+        obsolete = retired_alignment_indexes(file, fmt=fmt, unknown_format=True)
         refuse_output_aliases([final, *obsolete], [file], input_indexes=False)
         with tempfile.TemporaryDirectory(
             dir=file.parent, prefix=".wgse_index_"
         ) as work:
             staged = Path(work, f"alignment{final.suffix}")
-            yield str(staged)
+            yield str(staged), final
             publish_output_set({staged: final}, retire=obsolete, checkpoint=checkpoint)
