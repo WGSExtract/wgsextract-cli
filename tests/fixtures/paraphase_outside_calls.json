@@ -1,0 +1,54 @@
+{
+  "resolved": {
+    "CYP2D6": {
+      "total_cn": 6,
+      "gene_cn": 4,
+      "genotype": "*1x3/*4",
+      "phasing_success": true
+    },
+    "rccx": {
+      "total_cn": 3,
+      "annotated_alleles": ["deletion_P31L,G111Vfs", "Q319X"],
+      "alleles_final": [["rccx_hap1"], ["rccx_hap2", "rccx_hap3"]],
+      "deletion_hap": ["rccx_hap1"],
+      "phasing_success": true
+    }
+  },
+  "ambiguous": {
+    "CYP2D6": {
+      "total_cn": 4,
+      "region_specific_info": {
+        "gene_cn": 2,
+        "genotype": "*1/*4 or *2/*4"
+      }
+    },
+    "rccx": {
+      "total_cn": null,
+      "region_specific_info": {
+        "cyp21a2_cn": 0,
+        "cyp21a1p_cn": null,
+        "tnxb_cn": 2,
+        "deletion_hap": [],
+        "annotated_alleles": [],
+        "phasing_success": false
+      }
+    },
+    "smn1": {
+      "total_cn": null,
+      "region_specific_info": {"smn1_cn": 2, "smn2_cn": 2}
+    }
+  },
+  "contradictory": {
+    "CYP2D6": {
+      "total_cn": 4,
+      "gene_cn": 0,
+      "genotype": "*3/*6",
+      "phasing_success": true
+    },
+    "rccx": {
+      "total_cn": 4,
+      "phasing_success": true,
+      "annotated_alleles": ["P31L,IVS2-13A/C>G,G111Vfs,I173N,I237N,V238E,M240K,V282L,Q319X", "WT"]
+    }
+  }
+}

@@ -158,6 +158,9 @@ def documents() -> dict[Path, dict[str, object]]:
                     "document", additional=False
                 ),
                 paraphase_document.LocusCall: Shape("locus", additional=False),
+                paraphase_document.StructuralEvent: Shape(
+                    "structural_event", additional=False
+                ),
             },
             schema_id="urn:wgsextract:schema:paraphase:1",
             title=paraphase_document.SCHEMA_ID,

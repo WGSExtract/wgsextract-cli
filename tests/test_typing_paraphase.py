@@ -14,7 +14,8 @@ from jsonschema import Draft202012Validator
 from tests.fake_tool_launchers import python_tool
 from tests.fakes.pixi import FakePixi
 from tests.fakes.pixi import fake_pixi as fake_pixi
-from tests.htslib_helpers import needs_tools, sam_to_bam
+from tests.htslib_helpers import needs_htslib, needs_tools, run_wgsextract, sam_to_bam
+from tests.test_pharmcat import SNPS, _release, _vcf
 from wgsextract_cli.api import TypingParaphaseParams, genotyping
 from wgsextract_cli.core.results import CommandResult
 
@@ -26,8 +27,11 @@ pytestmark = [
 ]
 SAMTOOLS = shutil.which("samtools")
 BCFTOOLS = shutil.which("bcftools")
+PHARMCAT_TOOLS = {tool: shutil.which(tool) for tool in ("bcftools", "bgzip", "tabix")}
 # Selected fields of Paraphase 3.3.1's public GIAB HG002 Revio 48x trial.
 HG002 = Path(__file__).with_name("fixtures") / "paraphase_hg002.json"
+# Synthetic extensions to the recorded JSON shape, including v4's nested fields.
+OUTSIDE_CASES = HG002.with_name("paraphase_outside_calls.json")
 
 # Only the external caller is substituted. Use samtools to open the indexed
 # alignment the wrapper actually supplied, and retain valid BAM/VCF outputs.
@@ -79,11 +83,22 @@ def paraphase_env(fake_pixi: FakePixi) -> Path:
     bindir = prefix / "bin"
     for tool in ("samtools", "minimap2"):
         (bindir / tool).symlink_to(SAMTOOLS)
-    python_tool(
-        bindir, "paraphase",
-        FAKE_ENGINE.format(version="3.3.1", samtools=SAMTOOLS, fixture=str(HG002)),
-    )  # fmt: skip
+    _paraphase_output(prefix, HG002)
     return prefix
+
+
+def _paraphase_output(prefix: Path, fixture: Path) -> None:
+    python_tool(
+        prefix / "bin", "paraphase",
+        FAKE_ENGINE.format(version="3.3.1", samtools=SAMTOOLS, fixture=str(fixture)),
+    )  # fmt: skip
+
+
+def _outside_case(prefix: Path, directory: Path, case: str) -> None:
+    report = json.loads(OUTSIDE_CASES.read_text())[case]
+    fixture = directory / "paraphase-input.json"
+    fixture.write_text(json.dumps(report))
+    _paraphase_output(prefix, fixture)
 
 
 def _alignment(
@@ -174,6 +189,7 @@ def test_paraphase_preserves_gene_counts_null_strc_and_phased_alleles(
     }
     assert by_gene["pms2"]["total_cn"] == 4
     assert by_gene["pms2"]["gene_fields"]["gene_cn"] == 2
+    assert by_gene["pms2"]["gene_copy_numbers"] == {"PMS2": 2}
     assert by_gene["strc"]["total_cn"] is None
     assert by_gene["strc"]["call_status"] == "no_call"
     assert by_gene["hba"]["gene_fields"] == {"genotype": "aa/aa", "sv_called": {}}
@@ -211,6 +227,111 @@ def test_paraphase_preserves_gene_counts_null_strc_and_phased_alleles(
     assert manifest["metrics"]["paraphase_engine_license"] == "BSD-3-Clause-Clear"
     warning_codes = {warning["code"] for warning in manifest["warnings"]}
     assert ("paraphase_ont_experimental" in warning_codes) == experimental
+
+
+@needs_htslib
+def test_1883_paraphase_outside_call_reaches_pharmcat(
+    paraphase_env: Path, fake_pixi: FakePixi, tmp_path: Path
+) -> None:
+    _outside_case(paraphase_env, tmp_path, "resolved")
+    bam, ref = _alignment(tmp_path, ("PACBIO",))
+    result = _run(bam, ref, tmp_path / "out", genes="CYP2D6,RCCX")
+    assert result.status == "ok", result.error
+    artifacts = {f.role: Path(f.path) for f in result.outputs}
+    outside = artifacts["pharmcat_outside_call"]
+    assert outside.name == f"{bam.stem}.cyp2d6.outside.tsv"
+    expected = "CYP2D6\t*1x≥3/*4\n".encode()
+    outside_rows = outside.read_bytes().splitlines(keepends=True)
+    assert [row for row in outside_rows if not row.startswith(b"#")] == [expected]
+
+    calls = json.loads(artifacts["paraphase_calls_json"].read_text())
+    schema = files("wgsextract_cli").joinpath(
+        "assets/schemas/wgsextract.paraphase.1.schema.json"
+    )
+    Draft202012Validator(json.loads(schema.read_text())).validate(calls)
+    rccx = next(call for call in calls["loci"] if call["gene"] == "rccx")
+    assert rccx["gene_copy_numbers"] == {"CYP21A2": 1, "CYP21A1P": 1}
+    assert rccx["structural_events"] == [
+        {"kind": "deletion_haplotype", "haplotype": "rccx_hap1"},
+        {"kind": "fusion_deletion", "annotation": "deletion_P31L,G111Vfs", "allele": 1},
+    ]
+    with artifacts["paraphase_calls_tsv"].open(newline="") as stream:
+        rows = {r["gene"]: r for r in csv.DictReader(stream, delimiter="\t")}
+    assert json.loads(rows["rccx"]["gene_fields"]) == rccx["gene_fields"]
+    assert rccx["gene_fields"]["deletion_hap"] == ["rccx_hap1"]
+
+    for tool, path in PHARMCAT_TOOLS.items():
+        assert path is not None
+        (fake_pixi.host_bin / tool).symlink_to(path)
+    fake_pixi.env("pharmcat")
+    release = _release(tmp_path / "pharmcat")
+    vcf = _vcf(tmp_path / "sample.vcf.gz", SNPS)
+    pgx = tmp_path / "pgx"
+    run_wgsextract(
+        "vcf", "pharmcat", "--vcf-input", vcf, "--pharmcat-dir", str(release),
+        "--outdir", str(pgx), "--outside-call", str(outside),
+    )  # fmt: skip
+    assert (pgx / "sample.outside.tsv").read_bytes() == expected
+    genes = json.loads((pgx / "sample.phenotype.json").read_text())["geneReports"]
+    assert "CYP2D6" in genes
+
+
+@pytest.mark.parametrize(
+    ("case", "platform"),
+    [
+        ("recorded", "PACBIO"),
+        ("ambiguous", "PACBIO"),
+        ("contradictory", "PACBIO"),
+        ("resolved", "ONT"),
+    ],
+)
+def test_1883_paraphase_unusable_outside_call_is_omitted(
+    paraphase_env: Path, tmp_path: Path, case: str, platform: str
+) -> None:
+    bam, ref = _alignment(tmp_path, (platform,))
+    out = tmp_path / "out"
+    if case == "ambiguous":
+        _outside_case(paraphase_env, tmp_path, "resolved")
+        previous = _run(bam, ref, out, genes="CYP2D6,RCCX")
+        stale = next(f for f in previous.outputs if f.role == "pharmcat_outside_call")
+        assert Path(stale.path).is_file()
+    if case != "recorded":
+        _outside_case(paraphase_env, tmp_path, case)
+    genes = "CYP2D6,RCCX,SMN1" if case == "ambiguous" else "CYP2D6,RCCX"
+    result = _run(bam, ref, out, genes=genes)
+    assert result.status == "ok", result.error
+    assert not list(out.glob("*.cyp2d6.outside.tsv"))
+    assert not any(f.role == "pharmcat_outside_call" for f in result.outputs)
+    warnings = {warning.code for warning in result.warnings}
+    assert "paraphase_cyp2d6_outside_call_omitted" in warnings
+    summary = next(f for f in result.outputs if f.role == "paraphase_calls_json")
+    calls = json.loads(Path(summary.path).read_text())["loci"]
+    cyp2d6 = next(call for call in calls if call["gene"] == "CYP2D6")
+    rccx = next(call for call in calls if call["gene"] == "rccx")
+    if platform == "ONT":
+        assert cyp2d6["experimental"]
+        assert "paraphase_ont_experimental" in warnings
+    elif case == "recorded":
+        assert rccx["gene_copy_numbers"] == {"CYP21A2": 2, "CYP21A1P": 2}
+        assert not rccx.get("structural_events")
+    elif case == "ambiguous":
+        assert rccx["gene_copy_numbers"] == {"CYP21A2": 0, "CYP21A1P": None, "TNXB": 2}
+        assert not rccx.get("structural_events")
+        smn1 = next(call for call in calls if call["gene"] == "smn1")
+        assert smn1["call_status"] == "called"
+        assert smn1["gene_copy_numbers"] == {"SMN1": 2, "SMN2": 2}
+    elif case == "contradictory":
+        assert "gene_copy_numbers" not in rccx
+        # A file at the requested path may belong to a PharmCAT run instead.
+        outside = out / f"{bam.stem}.cyp2d6.outside.tsv"
+        other = b"HLA-B\t\t*57:01 positive\n"
+        outside.write_bytes(other)
+        assert _run(bam, ref, out, genes="RCCX").status == "ok"
+        _outside_case(paraphase_env, tmp_path, "resolved")
+        rerun = _run(bam, ref, out, genes="CYP2D6")
+        assert rerun.status == "ok", rerun.error
+        assert not any(f.role == "pharmcat_outside_call" for f in rerun.outputs)
+        assert outside.read_bytes() == other
 
 
 @pytest.mark.parametrize("platforms", [("ONT",), ("PACBIO", "ONT"), ("PACBIO", ""), ()])
