@@ -22,7 +22,7 @@ from tests.htslib_helpers import (
     write_fasta,
 )
 from wgsextract_cli.core.dependencies import get_tool_path
-from wgsextract_cli.core.utils import UsageError, WGSExtractError
+from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
 from wgsextract_cli.main import main
 
 needs_bcftools = needs_tools("bcftools", "bgzip", "tabix")
@@ -960,6 +960,54 @@ def test_annotate_vcf_per_contig_threads_match_single_process(tmp_path):
     assert results[0] == results[1] == [
         "chr1_5:0.1", "chr1_9:0.2", "chr2_5:.", "chr2_9:0.3", f"{hla}_5:.", f"{hla}_9:."
     ]  # fmt: skip
+
+
+@needs_tools("bcftools", "bgzip", "tabix", "samtools")
+@pytest.mark.parametrize("mode", ["no-reference", "reference", "symlink-parent"])
+def test_1904_bcf_annotation_preserves_alleles_and_depths(tmp_path, mode):
+    from wgsextract_cli.commands.vcf.annotation_helpers import annotate_vcf
+
+    sample = _write_vcf(
+        tmp_path / "sample.vcf.gz",
+        "{c}\t10\t.\tA\tG,T\t.\tPASS\t.\tGT:AD\t1/2:10,2,8\n",
+        sample="S",
+        header='##FORMAT=<ID=AD,Number=R,Type=Integer,Description="Allele depths">\n',
+    )
+    bcf = tmp_path / "sample.bcf"
+    if mode == "symlink-parent":
+        actual = tmp_path / "actual"
+        nested = actual / "nested"
+        nested.mkdir(parents=True)
+        link = tmp_path / "link"
+        try:
+            link.symlink_to(nested, target_is_directory=True)
+        except OSError as exc:
+            if os.name == "nt" and getattr(exc, "winerror", None) == 1314:
+                pytest.skip("Directory symlinks require Windows developer mode")
+            raise
+        bcf = link / ".." / bcf.name
+    run_command(["bcftools", "view", "-Ob", "-o", bcf, sample])
+    resource = _write_vcf(
+        tmp_path / "resource.vcf.gz",
+        "{c}\t10\t.\tA\tG\t.\tPASS\tMARK=one\n{c}\t10\t.\tA\tT\t.\tPASS\tMARK=two\n",
+        header='##INFO=<ID=MARK,Number=A,Type=String,Description="Allele annotation">\n',
+    )
+    reference = (
+        str(reference_for_vcf(tmp_path / "ref.fa.gz", sample))
+        if mode != "no-reference"
+        else None
+    )
+
+    output = str(tmp_path / "annotated.vcf.gz")
+    annotate_vcf(
+        str(bcf), resource, "INFO/MARK", output, str(tmp_path), "Test resource",
+        threads=1, reference=reference,
+    )  # fmt: skip
+
+    assert _query(output, "%ALT:%MARK:[%GT:%AD:%WGSE_AD_TOTAL]\n") == [
+        "G:one:1/0:10,2:20",
+        "T:two:0/1:10,8:20",
+    ]
 
 
 def test_missing_annotation_resource_raises():

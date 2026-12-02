@@ -29,6 +29,7 @@ from wgsextract_cli.core.variant_files import (
     match_chromosome_name,
     normalize_vcf_chromosomes,
     vcf_chromosomes,
+    vcf_text_path,
 )
 from wgsextract_cli.core.variant_table import parse_header
 from wgsextract_cli.core.vcf_output import uppercase_vcf
@@ -55,6 +56,7 @@ def _write_vcf(
     *,
     stop: Event | None = None,
 ) -> tuple[int, bool]:
+    """Rewrite a plain or BGZF VCF for normalization."""
     if clinical:
         text = "\n".join(
             line
@@ -249,6 +251,7 @@ def _sort_command(source: str, output: str, work: str) -> list[str]:
 
 def _normalize_query(source: str, reference: str, work: str) -> str:
     lengths = _reference_lengths(reference)
+    source = vcf_text_path(source, Path(work, "query-input.vcf.gz"))
     header = run_command(["bcftools", "view", "-h", source], capture_output=True).stdout
     _check_contig_lengths(header, lengths, is_resource=False)
     staged = Path(work, "query.vcf")
@@ -358,6 +361,7 @@ def _normalize_resource(
         def write(emit: Callable[[str], int], stop: Event) -> tuple[int, bool]:
             return write_table(source, fields, headers, lengths, subset, emit, stop)
     else:
+        source = vcf_text_path(source, Path(work, "resource-input.vcf.gz"))
         header = run_command(
             ["bcftools", "view", "-h", source], capture_output=True
         ).stdout
