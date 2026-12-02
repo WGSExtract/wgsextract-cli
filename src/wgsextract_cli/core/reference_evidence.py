@@ -257,7 +257,8 @@ def ploidy_definitions(ploidy_args: Sequence[str]) -> list[list[str]]:
             capture_output=True,
             check=False,
         )
-        text = shown.stdout + shown.stderr
+        # An unknown preset prints every table after this heading.
+        text = (shown.stdout + shown.stderr).partition("PRE-DEFINED PLOIDY FILES")[0]
     else:
         return []
     return [

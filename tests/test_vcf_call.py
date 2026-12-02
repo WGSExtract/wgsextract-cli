@@ -4,11 +4,20 @@ import gzip
 import json
 import random
 import sys
+from argparse import Namespace
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from tests.htslib_helpers import bgzip_index, needs_htslib, sam_to_bam, write_fasta
+from tests.htslib_helpers import (
+    bgzip_index,
+    needs_htslib,
+    run_wgsextract,
+    sam_to_bam,
+    snp_sample,
+    write_fasta,
+)
 from tests.smoke_utils import run_cli
 from wgsextract_cli.commands.vcf.merge import merge_vcfs
 from wgsextract_cli.core.dependencies import get_tool_path
@@ -36,18 +45,23 @@ def _query(vcf: str, fmt: str) -> list[str]:
 
 
 @needs_htslib
-def test_merge_keeps_every_record_in_position_order_under_one_sample(tmp_path):
+@pytest.mark.parametrize(
+    ("sample", "other"), [("HG002", "Sniffles"), (r"Sample \ name", "Other name ")]
+)
+def test_1865_merge_keeps_records_under_the_first_sample_even_with_spaces(
+    tmp_path: Path, sample: str, other: str
+) -> None:
     # Sniffles names its sample after the file, so an SV VCF's sample can
     # differ from the bcftools calls'; the merge must still be one sample.
     snps = _vcf(
         tmp_path / "snps.vcf",
-        "HG002",
+        sample,
         ["chr1\t100\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\n",
          "chr1\t500\t.\tC\tT\t50\tPASS\t.\tGT\t1/1\n"],
     )  # fmt: skip
     sv = _vcf(
         tmp_path / "sv.vcf",
-        "fake",
+        other,
         ["chr1\t300\t.\tN\t<DEL>\t40\tPASS\tSVTYPE=DEL;END=400\tGT\t0/1\n"],
         info='##INFO=<ID=SVTYPE,Number=1,Type=String,Description="SV type">\n'
         '##INFO=<ID=END,Number=1,Type=Integer,Description="End">\n',
@@ -64,7 +78,7 @@ def test_merge_keeps_every_record_in_position_order_under_one_sample(tmp_path):
     samples = run_command(
         [get_tool_path("bcftools"), "query", "-l", merged], capture_output=True
     )
-    assert samples.stdout.split() == ["HG002"]
+    assert samples.stdout.splitlines() == [sample]
     assert Path(merged + ".tbi").exists()
 
 
@@ -107,7 +121,9 @@ def small_sample(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, Path]:
     return sam_to_bam(reads, work / "sample.bam"), fasta
 
 
-def _call(tmp_path, sample, *extra):
+def _call(
+    tmp_path: Path, sample: tuple[str, str | Path], *extra: str
+) -> tuple[list[str], dict[str, Any]]:
     bam, fasta = sample
     rc, stdout, stderr = run_cli(
         [
@@ -153,6 +169,58 @@ def test_gvcf_replaces_the_snp_and_indel_vcfs(tmp_path, small_sample):
         "chr1",
         "chr2",
     }
+
+
+def _male_cram(tmp_path: Path, name: str | None) -> Namespace:
+    read_group = "@RG\tID:rg" if name is None else f"@RG\tID:rg\tSM:{name}"
+    sample = snp_sample(tmp_path / "sample folder", read_group, contig="chrX")
+    run_wgsextract(
+        "sample", "set", "--input", sample.cram, "--sex", "Male",
+        "--platform", "illumina",
+    )  # fmt: skip
+    return sample
+
+
+@needs_htslib
+@pytest.mark.parametrize("name", [None, "Sample name"])
+def test_1865_gvcf_preserves_spaced_cram_sample_and_male_ploidy(
+    tmp_path: Path, name: str | None
+) -> None:
+    sample = _male_cram(tmp_path, name)
+    out = tmp_path / "gvcf output"
+
+    roles, document = _call(
+        out, (sample.cram, sample.ref),
+        "--ploidy", "GRCh38", "--merge",
+        "--reference-evidence=none", "--reference-evidence=gvcf",
+    )  # fmt: skip
+
+    assert roles == ["merged_variants"]
+    vcf = Path(document["outputs"][0]["path"])
+    assert vcf.with_suffix(".gz.tbi").is_file()
+    assert document["metrics"]["effective_sex"] == "Male"
+    assert set(_query(str(vcf), "[%SAMPLE]\n")) == {name or sample.cram}
+    calls = _query(str(vcf), "%POS\t%ALT[\t%GT]\n")
+    assert f"1000\t{sample.calls[0][3]}\t1" in calls
+
+
+@needs_htslib
+def test_1865_gvcf_keeps_custom_ploidy_intervals_for_spaced_sample(
+    tmp_path: Path,
+) -> None:
+    sample = _male_cram(tmp_path, "Sample name")
+    table = tmp_path / "custom ploidy.txt"
+    table.write_text("chrX 1 1300 M 1\nchrX 1 3000 F 1\n* * * * 2\n", encoding="utf-8")
+    out = tmp_path / "gvcf output"
+
+    run_wgsextract(
+        "vcf", "snp", "--input", sample.cram, "--ref", sample.ref, "--outdir", str(out),
+        "--ploidy-file", str(table), "--reference-evidence=gvcf", "--threads", "1",
+    )  # fmt: skip
+
+    calls = _query(str(out / "bcftools.g.vcf.gz"), "%POS\t%ALT[\t%GT]\n")
+    assert f"1000\t{sample.calls[0][3]}\t1" in calls
+    assert f"1550\t{sample.calls[1][3]}\t1/1" in calls
 
 
 @needs_htslib

@@ -564,12 +564,12 @@ def run_pipeline(
 ) -> None:
     """
     Run commands connected stdout-to-stdin, wait for every stage, and raise
-    WGSExtractError naming each stage that failed.
+    WGSExtractError naming the failed stages, omitting secondary pipe errors.
 
     Each stage's stderr is spooled to a temp file so a chatty stage cannot fill
     an unread pipe and deadlock the pipeline; a failing stage's stderr tail is
-    included in the error. An upstream stage killed by SIGPIPE is not a failure
-    when every later stage succeeded (the consumer intentionally stopped early).
+    included in the error. An upstream SIGPIPE is secondary when a downstream
+    stage failed or all downstream stages succeeded and stopped reading early.
     Cancellation kills and reaps every started stage before closing its files.
     ``fail_fast`` also stops waiting for live stages on a real stage failure,
     for streams whose upstream may otherwise wait indefinitely for input.
@@ -722,7 +722,7 @@ def run_pipeline(
         if monitor:
             monitor.__exit__()
             monitor = None
-        failures: list[str] = []
+        failures: list[tuple[bool, str]] = []
         for index, (stage, returncode) in enumerate(
             zip(stages, returncodes, strict=True)
         ):
@@ -732,10 +732,26 @@ def run_pipeline(
             args = _caller_args(stage)
             stage_name = " ".join([Path(args[0]).name, *args[1:2]]) if args else "?"
             tail = _stderr_tail(stderr_files[index])
-            downstream_ok = index < len(stages) - 1 and all(
-                code == 0 for code in returncodes[index + 1 :]
+            bcftools = bool(args) and Path(args[0]).stem.casefold() == "bcftools"
+            later = returncodes[index + 1 :]
+            secondary_pipe = (
+                is_sigpipe(returncode)
+                and later
+                and (
+                    all(code == 0 for code in later)
+                    or any(
+                        code not in (0, None) and not is_sigpipe(code) for code in later
+                    )
+                )
             )
-            if returncode == 0 or (is_sigpipe(returncode) and downstream_ok):
+            # Keep lone stdin errors; suppress this diagnostic only when an
+            # earlier stage already failed and could not supply its output.
+            empty_bcftools_input = (
+                failures
+                and bcftools
+                and tail == "Failed to read from standard input: unknown file type"
+            )
+            if returncode == 0 or secondary_pipe or empty_bcftools_input:
                 if tail:
                     logging.debug(f"{stage_name} stderr:\n{tail}")
                 continue
@@ -744,9 +760,20 @@ def run_pipeline(
                 detail += f": {block}"
             elif tail:
                 detail += f":\n{tail}"
-            failures.append(detail)
+            # Where there is no SIGPIPE, bcftools can report a BGZF write
+            # failure instead. Keep it, but lead with the failing consumer.
+            pipe_write = (
+                bool(later)
+                and bcftools
+                and (
+                    "[E::bgzf_close] File write failed" in tail
+                    or "Error: failed to write the record to standard output" in tail
+                )
+            )
+            failures.append((pipe_write, detail))
         if failures:
-            raise WGSExtractError(f"{description} failed in " + "\n".join(failures))
+            details = (detail for _, detail in sorted(failures, key=lambda x: x[0]))
+            raise WGSExtractError(f"{description} failed in " + "\n".join(details))
         failed = False
     finally:
         if failed or any(proc.poll() is None for proc in procs):
