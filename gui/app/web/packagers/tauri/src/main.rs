@@ -85,7 +85,7 @@ fn main() {
             gfc_update_install,
             gfc_update_check_from_menu
         ])
-        .menu(|app| app_menu(app, &NativeStrings::default()))
+        .menu(|app| app_menu(app, &NativeStrings::default(), false))
         .on_menu_event(|app, event| {
             match event.id().as_ref() {
                 ABOUT_MENU_ID => request_about(app),

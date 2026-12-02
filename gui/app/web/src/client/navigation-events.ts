@@ -4,6 +4,7 @@ import { delegateControls, requiredDataset } from "./delegated-controls.js";
 import { normalizeColorTheme, normalizeIconSet } from "./icons.js";
 import { clearDataSourceCache, clearFileStateCache, cancelSetup, openBundleWorkspace, persistBundleState, retryActionPrecheck, retryDataSource, runSetup } from "./operations.js";
 import { currentSetupContextRevision } from "./operations-setup.js";
+import { persistSectionExpansion } from "./operations-state.js";
 import { scheduleRender } from "./rerender.js";
 import { state } from "./state.js";
 import { applyUIModeTerminalVisibility } from "./terminal-visibility.js";
@@ -40,10 +41,24 @@ export function bindNavigationEvents(root: HTMLElement, bootstrap: Bootstrap) {
             localStorage.setItem("wgsextractGui.sidebarVisible", state.isSidebarVisible ? "true" : "false");
             scheduleRender();
         },
-        "[data-section-toggle]": (button) => {
+        "[data-section-toggle]": async (button) => {
             const key = requiredDataset(button, "sectionToggle");
-            if (!state.toggledSections.delete(key)) state.toggledSections.add(key);
+            button.focus({ preventScroll: true });
+            if (state.uiMode === "advanced") {
+                const save = persistSectionExpansion({ [key]: button.getAttribute("aria-expanded") !== "true" });
+                scheduleRender();
+                await save;
+            } else {
+                if (!state.toggledSections.delete(key)) state.toggledSections.add(key);
+                scheduleRender();
+            }
+        },
+        "[data-expand-all-sections]": async () => {
+            const expanded = Object.fromEntries([...root.querySelectorAll<HTMLElement>("[data-section-toggle]")]
+                .map((button) => [requiredDataset(button, "sectionToggle"), true]));
+            const save = persistSectionExpansion(expanded);
             scheduleRender();
+            await save;
         },
         "[data-setup-toggle]": (button) => {
             state.setupExpanded = button.getAttribute("aria-expanded") !== "true";

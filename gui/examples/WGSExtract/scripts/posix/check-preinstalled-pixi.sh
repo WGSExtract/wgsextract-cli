@@ -21,7 +21,7 @@ elif [ -x "$HOME/.pixi/bin/pixi" ]; then
   pixi="$HOME/.pixi/bin/pixi"
   printf 'Setup will reuse the Pixi in ~/.pixi: %s\n' "$HOME/.pixi/bin/pixi"
 else
-  printf 'Pixi is not pre-installed; setup will install it inside the bundle runtime.\n'
+  printf 'Pixi is not pre-installed; setup will install it for WGS Extract.\n'
 fi
 if [ -n "$pixi" ]; then
   installed="$("$pixi" --version)" || {

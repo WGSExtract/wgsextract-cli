@@ -218,6 +218,7 @@ export function selectDefaultDataSourceOption(key: string, payload: DataSourcePa
         const current = String(state.fieldValues[controlID] ?? "").trim();
         if (!current || !options.some((option) => option.id === current)) {
             state.fieldValues[controlID] = defaultValue;
+            state.autoFilledFieldIDs.add(controlID);
         }
         return;
     }

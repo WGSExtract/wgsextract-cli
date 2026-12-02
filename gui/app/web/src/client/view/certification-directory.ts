@@ -3,6 +3,7 @@ import { escapeHTML } from "../dom.js";
 import { state } from "../state.js";
 import { certificationDetails, evidenceButtonAttributes } from "./certification-badge.js";
 import { renderDisclosureHeader } from "./section-header.js";
+import { explicitSectionExpansion } from "../section-expansion.js";
 
 /** One opt-in set of evidence links, including actions unavailable on this page. */
 export function renderCertificationDirectory(pageID: string, actions: Iterable<ActionSpec>): string {
@@ -17,7 +18,7 @@ export function renderCertificationDirectory(pageID: string, actions: Iterable<A
     }
     if (!links.size) return "";
     const toggleKey = `certification-directory:${pageID}`;
-    const expanded = state.toggledSections.has(toggleKey);
+    const expanded = explicitSectionExpansion(toggleKey) === true;
     const title = strings.evidenceTitle ?? "Command certification evidence";
     return `<section class="card certification-directory${expanded ? "" : " collapsed"}" aria-labelledby="certification-directory-title">
       ${renderDisclosureHeader("certification-directory-title", escapeHTML(title), "certification-directory-body", toggleKey, expanded)}

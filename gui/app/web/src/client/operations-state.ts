@@ -25,6 +25,7 @@ export async function persistBundleState(options: PersistBundleStateOptions = {}
                 localizationCode: state.usingSystemDefaultLocale ? null : state.localizationCode,
                 configFilePaths: state.configFilePaths,
                 fieldValues,
+                autoFilledFieldIDs: [...state.autoFilledFieldIDs].filter((id) => Object.hasOwn(fieldValues, id)),
                 checkedOptions,
                 selectedPageID: state.activePageID,
                 iconSet: state.iconSet,
@@ -35,4 +36,19 @@ export async function persistBundleState(options: PersistBundleStateOptions = {}
             },
         },
     });
+}
+
+/** Keep overlapping section clicks in order without blocking field saves. */
+let sectionSaveQueue = Promise.resolve();
+
+export async function persistSectionExpansion(sectionExpansion: Record<string, boolean>) {
+    Object.assign(state.sectionExpansion, sectionExpansion);
+    const save = sectionSaveQueue.then(() =>
+        api<void>("/api/state/save", { body: { state: { sectionExpansion } } }));
+    sectionSaveQueue = save.catch(() => undefined);
+    await save;
+}
+
+export function waitForSectionSaves() {
+    return sectionSaveQueue;
 }

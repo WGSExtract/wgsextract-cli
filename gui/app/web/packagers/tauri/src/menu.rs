@@ -27,16 +27,21 @@ const MAXIMIZE_KEY: &str = if cfg!(target_os = "macos") {
 pub(crate) fn app_menu<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     strings: &NativeStrings,
+    allow_bundle_loader: bool,
 ) -> tauri::Result<Menu<R>> {
     let text = |key| strings.text(key);
     let name = app_name(app);
-    let load_bundle = MenuItem::with_id(
-        app,
-        LOAD_BUNDLE_MENU_ID,
-        text("app.desktop.menu.loadBundle"),
-        true,
-        Some("CmdOrCtrl+O"),
-    )?;
+    let load_bundle = if allow_bundle_loader || cfg!(debug_assertions) {
+        Some(MenuItem::with_id(
+            app,
+            LOAD_BUNDLE_MENU_ID,
+            text("app.desktop.menu.loadBundle"),
+            true,
+            Some("CmdOrCtrl+O"),
+        )?)
+    } else {
+        None
+    };
     let check_for_updates = MenuItem::with_id(
         app,
         CHECK_FOR_UPDATES_MENU_ID,
@@ -44,7 +49,10 @@ pub(crate) fn app_menu<R: tauri::Runtime>(
         true,
         None::<&str>,
     )?;
-    let mut file_items: Vec<&dyn IsMenuItem<R>> = vec![&load_bundle];
+    let mut file_items: Vec<&dyn IsMenuItem<R>> = load_bundle
+        .iter()
+        .map(|item| item as &dyn IsMenuItem<R>)
+        .collect();
     #[cfg(not(target_os = "macos"))]
     file_items.push(&check_for_updates);
     #[cfg(not(windows))]
@@ -68,7 +76,10 @@ pub(crate) fn app_menu<R: tauri::Runtime>(
         let close = PredefinedMenuItem::close_window(app, Some(text(CLOSE_KEY)))?;
         #[cfg(windows)]
         let quit = PredefinedMenuItem::quit(app, Some(text("app.desktop.menu.exit")))?;
-        file_items.extend([&separator as &dyn IsMenuItem<R>, &close]);
+        if !file_items.is_empty() {
+            file_items.push(&separator);
+        }
+        file_items.push(&close);
         #[cfg(windows)]
         file_items.push(&quit);
         Submenu::with_items(app, file_title, true, &file_items)?

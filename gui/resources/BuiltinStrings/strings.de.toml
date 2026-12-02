@@ -123,8 +123,8 @@
 "app.network.allowUpdateChecks" = "Nach Updates suchen erlauben"  # i18n-source-hash:6969b75d
 "app.network.allowUpdateChecksTooltip" = "Beim Start und bei jeder Einrichtung auf GitHub nach einer neueren Version der App suchen. „File > Check for Updates...“ funktioniert auch, wenn dies ausgeschaltet ist. Nicht verfügbar, solange der Netzwerkmodus auf Aus steht."  # i18n-source-hash:e4023dee
 "app.network.confirmSetup" = "Der sparsame Netzwerkmodus ist aktiv. Einrichtung starten und große Downloads zulassen?"  # i18n-source-hash:7c11dab5
-"app.network.consentDetail" = "OK erlaubt der Einrichtung, Werkzeuge und öffentliche Referenzdaten herunterzuladen, und erlaubt die Suche nach Updates. Bei getakteten oder eingeschränkten Verbindungen wartet die Einrichtung, bis Sie sie starten. Nicht jetzt hält die App beim Start offline und schaltet die Update-Suche aus, aber WGS Extract kann seine Befehle erst ausführen, wenn die Einrichtung gelaufen ist. Nicht jetzt sperrt keine Netzwerkzugriffe, die Sie selbst starten: Um alle zu sperren, stellen Sie in den Einstellungen unter „Einrichtung“ den Netzwerkmodus auf Aus."  # i18n-source-hash:65857dfa
-"app.network.consentQuestion" = "Möchten Sie auf das Netzwerk zugreifen, um die Basisbibliothek herunterzuladen (und die Standard-Netzwerkfunktionen zu nutzen)?"  # i18n-source-hash:f9f90027
+"app.network.consentDetail" = "Mit OK erlauben Sie den Download von Werkzeugen und öffentlichen Referenzdaten sowie die Suche nach Updates. Bei eingeschränkten Verbindungen starten Sie die Einrichtung selbst. Mit „Nicht jetzt“ startet die App offline und sucht nicht nach Updates. Sie können weiterhin Downloads starten oder den Netzwerkzugriff in den Einstellungen sperren."  # i18n-source-hash:3089edd2
+"app.network.consentQuestion" = "Für die Einrichtung online gehen?"  # i18n-source-hash:4049404d
 "app.network.mode" = "Netzwerkmodus"  # i18n-source-hash:31348016
 "app.network.modeAutomatic" = "Automatisch"  # i18n-source-hash:ac9041e7
 "app.network.modeFull" = "Uneingeschränkt"  # i18n-source-hash:10b28a8c
@@ -175,8 +175,9 @@
 "app.saveButton.title" = "Speichern"  # i18n-source-hash:efc007a3
 "app.section.collapse.label" = "Abschnitt zuklappen"  # i18n-source-hash:40c6fc64
 "app.section.expand.label" = "Abschnitt aufklappen"  # i18n-source-hash:f642051a
+"app.section.expandAll.label" = "Alle aufklappen"  # i18n-source-hash:2af9d498
 "app.settingsFile.label" = "Einstellungsdatei"  # i18n-source-hash:a05c5b26
-"app.setup.bundleChanged" = "Das aktive Bundle wurde gewechselt. Öffnen Sie die Einrichtung erneut."  # i18n-source-hash:b988b6ab
+"app.setup.bundleChanged" = "Die aktive App hat gewechselt. Öffnen Sie die Einrichtung erneut."  # i18n-source-hash:074e9bb4
 "app.setup.finished.format" = "Einrichtung abgeschlossen: %{status}"  # i18n-source-hash:85bfd045
 "app.setup.finished.title" = "Einrichtung abgeschlossen"  # i18n-source-hash:31a66a22
 "app.setup.prompt.appNameFallback" = "Diese App"  # i18n-source-hash:c078223b
@@ -185,9 +186,9 @@
 "app.setup.runButton.title" = "Einrichtung ausführen"  # i18n-source-hash:e61adfca
 "app.setup.startFailed.format" = "Einrichtung konnte nicht gestartet werden: %{error}"  # i18n-source-hash:4d2e86ec
 "app.setup.status.failed" = "Einrichtung fehlgeschlagen. Prüfen Sie die Befehlsausgabe für Details."  # i18n-source-hash:650424d4
-"app.setup.status.none" = "Für dieses Bundle sind keine Einrichtungsschritte definiert."  # i18n-source-hash:cec4a522
+"app.setup.status.none" = "Es sind keine Einrichtungsschritte nötig."  # i18n-source-hash:485d65eb
 "app.setup.status.ok" = "Einrichtung erfolgreich abgeschlossen."  # i18n-source-hash:7f5e1cd3
-"app.setup.status.ready" = "Prüfen und starten Sie die Einrichtungsschritte dieses Bundles."  # i18n-source-hash:a911de4d
+"app.setup.status.ready" = "Prüfen und starten Sie die Einrichtungsschritte."  # i18n-source-hash:8f1160f1
 "app.setup.status.running" = "Einrichtung läuft..."  # i18n-source-hash:06493309
 "app.setup.status.title" = "Einrichtung"  # i18n-source-hash:cdd7bb28
 "app.setup.stderrFailed.format" = "Fehler bei stderr der Einrichtung: %{error}"  # i18n-source-hash:fa9f35f4
@@ -242,6 +243,7 @@
 "app.terminal.nonzeroExit.summary" = "Der Befehl wurde mit einem Status ungleich null beendet. Prüfen Sie die Befehlsausgabe für Details."  # i18n-source-hash:79a56aef
 "app.terminal.processError.summary" = "Der Befehl konnte nicht abgeschlossen werden."  # i18n-source-hash:e4fc233c
 "app.terminal.processError.title" = "Befehl fehlgeschlagen"  # i18n-source-hash:ad9f31ca
+"app.terminal.runningCount.format" = "%{title} · %{count} aktiv"  # i18n-source-hash:a5efd071
 "app.terminal.showOutput.label" = "Befehlsausgabe anzeigen"  # i18n-source-hash:0ebbd87e
 "app.terminal.textDirection.label" = "Terminal-Textrichtung"  # i18n-source-hash:c076009b
 "app.uiMode.advanced" = "Erweitert"  # i18n-source-hash:4d064726
@@ -330,7 +332,7 @@
 "exitCodes.default.1.title" = "Allgemeiner Befehlsfehler"  # i18n-source-hash:87ab6134
 "exitCodes.default.126.summary" = "Der Befehl oder das Skript existiert, konnte aber nicht ausgeführt werden. Prüfen Sie Dateiberechtigungen und ob die Einrichtung erfolgreich abgeschlossen wurde."  # i18n-source-hash:587086c7
 "exitCodes.default.126.title" = "Befehl gefunden, aber nicht ausführbar"  # i18n-source-hash:a4a1b6ac
-"exitCodes.default.127.summary" = "Der Befehlsstarter konnte die ausführbare Datei nicht finden. Führen Sie die Einrichtung für dieses Bundle aus und prüfen Sie, ob der dauerhafte Laufzeit-Arbeitsbereich existiert."  # i18n-source-hash:e398a826
+"exitCodes.default.127.summary" = "Die ausführbare Datei wurde nicht gefunden. Führen Sie die Einrichtung aus und prüfen Sie, ob der App-Datenordner vorhanden ist."  # i18n-source-hash:5ee671a1
 "exitCodes.default.127.title" = "Befehl nicht gefunden"  # i18n-source-hash:b785e2c8
 "exitCodes.default.130.summary" = "Der Befehl wurde vom Benutzer unterbrochen. Teilweise Ausgaben oder temporäre Dateien müssen vor einem erneuten Versuch möglicherweise bereinigt werden."  # i18n-source-hash:bbcd6052
 "exitCodes.default.130.title" = "Befehl abgebrochen"  # i18n-source-hash:9ddc475b

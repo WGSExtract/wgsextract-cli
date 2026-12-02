@@ -61,6 +61,29 @@ test("Settings toggles display native and form-encoded boolean values correctly"
   }
 });
 
+test("#1975 collapsing during an Expand all save leaves the section collapsed after reload", async (t) => {
+  resetState();
+  const { persistSectionExpansion } = await import("../dist/web/src/client/operations-state.js");
+  const firstSave = Promise.withResolvers();
+  const releaseFirstSave = Promise.withResolvers();
+  const persisted = {};
+  t.mock.method(globalThis, "fetch", async (_url, { body }) => {
+    const { sectionExpansion } = JSON.parse(body).state;
+    if (sectionExpansion["bam/formats"]) {
+      firstSave.resolve();
+      await releaseFirstSave.promise;
+    }
+    Object.assign(persisted, sectionExpansion);
+    return Response.json({ sectionExpansion: persisted });
+  });
+  const expanded = persistSectionExpansion({ "bam/formats": true, "bam/output": true });
+  await firstSave.promise;
+  const collapsed = persistSectionExpansion({ "bam/formats": false });
+  releaseFirstSave.resolve();
+  await Promise.all([expanded, collapsed]);
+  assert.deepEqual(persisted, { "bam/formats": false, "bam/output": true });
+});
+
 test("Settings numeric dropdowns select the loaded number without converting stored values", () => {
   resetState();
   const control = { id: "settings" };
@@ -916,6 +939,23 @@ test("action terminal marks truncated streams as errors", async () => {
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test("#1975 aborting a streamed install no longer leaves it running in the Jobs bar", async (t) => {
+  resetState();
+  const { streamCommand } = await import("../dist/web/src/client/operations-actions.js");
+  const { renderTerminalPane } = await import("../dist/web/src/client/terminal.js");
+  const controller = new AbortController();
+  state.labels.terminalRunningCountFormat = "%{title} · %{count} running";
+  t.mock.method(globalThis, "fetch", (_url, { signal }) => new Promise((_resolve, reject) => {
+    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+  }));
+  const install = streamCommand({ title: "Install gene viewer data" }, {}, "/api/run/stream", {}, null, { signal: controller.signal });
+  state.isTerminalVisible = false;
+  assert.match(renderTerminalPane(), /1 running/);
+  controller.abort();
+  await install;
+  assert.doesNotMatch(renderTerminalPane(), /1 running/);
 });
 
 test("action terminal marks streamed error events as errors", async () => {

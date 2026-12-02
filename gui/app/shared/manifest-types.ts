@@ -245,6 +245,8 @@ export interface BundleManifest {
     defaultUsersWorkspace?: string;
     id?: string;
     displayName?: string;
+    /** Hides bundle switching in the regular UI; native debug builds still expose it. */
+    hideBundleLoader?: boolean;
     iconPath?: string;
     pages: BundlePage[];
     setup?: SetupSpec;
