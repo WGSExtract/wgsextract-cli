@@ -83,13 +83,14 @@ export function renderSection(section: PageSection, page: BundlePage, invocation
         ensureDataSource(key, location, commandContext());
     }
     const setupErrorReported = section.dataSource && reportDataSourceSetupError(key, reportSetupRequired);
+    const lastValuesKey = JSON.stringify([state.bundleRootPath, page.id, section.id]);
     const payloadValues = state.dataSourcePayloads.get(key)?.values;
     if (payloadValues) {
-        lastSectionValues.set(key, payloadValues);
+        lastSectionValues.set(lastValuesKey, payloadValues);
     }
     // While the section's data source reloads (after any field change), keep its last values, so an option
     // they enable (2M once its panel is installed) isn't dropped from a command run in the meantime.
-    const sectionValues = payloadValues ?? (state.loadingDataSources.has(key) ? lastSectionValues.get(key) : undefined) ?? {};
+    const sectionValues = payloadValues ?? (state.loadingDataSources.has(key) ? lastSectionValues.get(lastValuesKey) : undefined) ?? {};
     // A checkbox option disabled by the section's values (a missing download) is never passed to its actions,
     // judged on the options the controls show, including those their own data sources supply.
     const shownControls = (section.controls ?? []).map((control) => {

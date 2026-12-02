@@ -961,13 +961,14 @@ test("action terminal reports invalid stream JSON events clearly", async () => {
   }
 });
 
-test("PR #530 review: a section shown by a value from its own data source appears once the source loads", async () => {
+test("#530 and #1973: section visibility uses its own page's data", async () => {
   resetState();
   const originalFetch = globalThis.fetch;
   const requests = [];
-  globalThis.fetch = (path) => {
+  globalThis.fetch = (path, request) => {
     requests.push(path);
-    return Promise.resolve(new Response(JSON.stringify({ values: { methylationReady: "true" } }), { status: 200, headers: { "content-type": "application/json" } }));
+    const { source } = JSON.parse(request.body);
+    return Promise.resolve(Response.json({ values: { methylationReady: String(source.pageID === "vcf") } }));
   };
   const page = {
     id: "vcf",
@@ -985,6 +986,10 @@ test("PR #530 review: a section shown by a value from its own data source appear
     await waitUntil(() => state.dataSourcePayloads.has("section:methylation"));
     assert.deepEqual(requests, ["/api/datasource"]);
     assert.match(renderPage(page), /Methylation pileup/);
+    const otherPage = { ...page, id: "other-vcf" };
+    assert.doesNotMatch(renderPage(otherPage), /Methylation pileup/);
+    await waitUntil(() => state.loadingDataSources.size === 0);
+    assert.doesNotMatch(renderPage(otherPage), /Methylation pileup/);
   } finally {
     globalThis.fetch = originalFetch;
   }
