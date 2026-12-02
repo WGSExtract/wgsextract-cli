@@ -6,7 +6,7 @@ import { escapeAttribute, escapeHTML } from "../dom.js";
 import { commandContext, renderIcon, renderIconTitle, renderInlineError, renderLoadingBox } from "../model.js";
 import { ensureDataSource } from "../operations.js";
 import { state } from "../state.js";
-import { renderActionRows } from "./actions.js";
+import { isCheckSelectionAction, renderActionRows, renderInlineCheckSelectionActions } from "./actions.js";
 import { matrixClaims } from "./checkbox-matrix.js";
 import { renderControls } from "./controls.js";
 import { renderSetupStatusSection, renderStandardOptionsAccessory } from "./settings.js";
@@ -120,8 +120,15 @@ export function renderSection(section: PageSection, page: BundlePage, invocation
     }
     const controls = visibleControls(section, state.uiMode);
     // Actions a checkbox matrix shows in its rows aren't repeated below it.
-    const matrixActions = matrixClaims(section.controls ?? []).actions;
+    const claims = matrixClaims(section.controls ?? []);
+    const matrixActions = claims.actions;
     const sectionActions = visibleActions(section.actions, state.uiMode).filter((action) => !matrixActions.has(String(action.id ?? "")));
+    const renderedControls = controls.filter((control) => !claims.rows.has(control.id));
+    const endsWithInlineGroup = renderedControls.at(-1)?.kind === "checkboxGroup" && renderedControls.at(-1)?.layout === "inline";
+    const inlineCheckButtons = endsWithInlineGroup && sectionActions.length > 0 && sectionActions.every(isCheckSelectionAction)
+        ? renderInlineCheckSelectionActions(sectionActions, context)
+        : "";
+    const remainingActions = inlineCheckButtons ? [] : sectionActions;
     // The users workspace heads the section that edits its settings file.
     const workspaceRows = page.id === "settings" && controls.some((control) => control.kind === "configEditor")
         ? renderWorkspaceLocationRows() : "";
@@ -132,14 +139,14 @@ export function renderSection(section: PageSection, page: BundlePage, invocation
       ${controls.length
         ? `<div class="controls">
         ${workspaceRows}
-        ${renderControls(controls, context, location, invocations)}
+        ${renderControls(controls, context, location, invocations, inlineCheckButtons)}
       </div>`
         : ""}
       ${state.loadingDataSources.has(key) ? renderLoadingBox(state.labels.loadingTitle) : ""}
       ${state.dataSourceErrors.has(key)
         ? renderInlineError(state.dataSourceErrors.get(key), `<button type="button" data-retry-source="${escapeAttribute(key)}">${escapeHTML(state.labels.retryButtonTitle)}</button>`)
         : ""}
-      ${sectionActions.length ? renderActionRows(sectionActions, context, location, invocations) : ""}
+      ${remainingActions.length ? renderActionRows(remainingActions, context, location, invocations) : ""}
     </section>
   `;
 }

@@ -46,10 +46,12 @@ The action button on each row reflects what WGS Extract can do on your computer:
 
 ## Core tools and Setup
 
-Mandatory tools (`samtools`, `bcftools`, `tabix`, `bgzip`, `bwa`, `minimap2`,
+Mandatory tools (`WGSExtract-cli`, `samtools`, `bcftools`, `tabix`, `bgzip`, `bwa`, `minimap2`,
 etc.) are installed together when you run **Setup** on the [Settings](settings.md)
-page. If a core tool is missing or broken (for example, after moving accounts on
-Windows), rerun **Setup** from [Settings](settings.md).
+page. `WGSExtract-cli` is listed first so you can inspect its installed version
+and path, and is normally updated via **Setup** on [Settings](settings.md). If a
+core tool is missing or broken (for example, after moving accounts on Windows),
+rerun **Setup** from [Settings](settings.md).
 
 If you run a command that requires an optional tool you have not installed yet,
 the command reports the missing tool rather than silently downloading it during

@@ -54,7 +54,19 @@ export function bindFieldEvents(root: HTMLElement) {
             consumeClick(event);
             const groupID = requiredDataset(button, "checkBulk");
             const control = findControl(groupID);
-            const selected = bulkSelection(control, requiredDataset(button, "bulk"), state.checkedOptions[groupID], state.uiMode);
+            const kind = requiredDataset(button, "bulk");
+            if (control.kind === "checkboxMatrix") {
+                const rowIDs = Array.isArray(control.matrixRows) ? control.matrixRows.map(String) : [];
+                for (const rowID of rowIDs) {
+                    const rowControl = findControl(rowID);
+                    const selected = bulkSelection(rowControl, kind, state.checkedOptions[rowID], state.uiMode);
+                    state.checkedOptions[rowID] = selected;
+                    await checkedOptionsChanged(selected, rowControl);
+                }
+                clearFieldDataSourcesAndRender(groupID);
+                return;
+            }
+            const selected = bulkSelection(control, kind, state.checkedOptions[groupID], state.uiMode);
             state.checkedOptions[groupID] = selected;
             await checkedOptionsChanged(selected, control);
             clearFieldDataSourcesAndRender(groupID);

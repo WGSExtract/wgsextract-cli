@@ -22,13 +22,6 @@
           "tooltip": "controls.info-bam.inputs.bam_path.tooltip"
         },
         {
-          "id": "ref_path",
-          "label": "controls.info-bam.inputs.ref_path.label",
-          "kind": "path",
-          "tooltip": "controls.info-bam.inputs.ref_path.tooltip",
-          "advancedOnly": true
-        },
-        {
           "id": "out_dir",
           "label": "controls.info-bam.inputs.out_dir.label",
           "kind": "path",

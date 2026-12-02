@@ -465,6 +465,25 @@ def check_all_dependencies(
 
     results: dict[str, list[dict[str, Any]]] = {"mandatory": [], "optional": []}
 
+    # WGSExtract CLI itself (always installed when this command runs)
+    from wgsextract_cli import __version__
+
+    exe_name = "wgsextract.exe" if sys.platform == "win32" else "wgsextract"
+    sibling_cli = Path(sys.executable).with_name(exe_name)
+    cli_path = (
+        str(sibling_cli)
+        if sibling_cli.is_file()
+        else shutil.which("wgsextract") or sys.executable
+    )
+    results["mandatory"].append(
+        {
+            "name": "WGSExtract-cli",
+            "path": cli_path,
+            "runtime": get_tool_runtime(cli_path),
+            "version": f"wgsextract {__version__}",
+        }
+    )
+
     # Python Version Check
     py_version = (
         f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"

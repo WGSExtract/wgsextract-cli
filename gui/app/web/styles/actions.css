@@ -11,6 +11,13 @@
   min-width: 160px;
 }
 
+/* Full-width precheck banners (e.g. disk space estimates) sit above multi-button rows so buttons share one line. */
+.action-row-prechecks {
+  flex-basis: 100%;
+  display: grid;
+  gap: 6px;
+}
+
 /* An action with a disk estimate takes the whole row: the estimate reads across the card, its button keeps its size. */
 .action-row > .action-stack.has-precheck {
   flex-basis: 100%;

@@ -23,13 +23,6 @@
           "tooltip": "controls.vcf.vcf-inputs.vcf_path.tooltip"
         },
         {
-          "id": "ref_path",
-          "label": "controls.vcf.vcf-inputs.ref_path.label",
-          "kind": "path",
-          "tooltip": "controls.vcf.vcf-inputs.ref_path.tooltip",
-          "advancedOnly": true
-        },
-        {
           "id": "out_dir",
           "label": "controls.vcf.vcf-inputs.out_dir.label",
           "kind": "path",

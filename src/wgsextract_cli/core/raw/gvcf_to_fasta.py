@@ -42,9 +42,7 @@ from .diploid_codes import (
 )
 
 _GVCF_SYMBOLIC_ALTS = frozenset({".", *SYMBOLIC_REFERENCE_ALTS})
-_DOT_ORD = ord(".")
 _N_ORD = ord("N")
-_LOWER_N_ORD = ord("n")
 # Map any non-ACGTN reference ambiguity code (e.g. R/Y/M/K in GRCh38) to 'N'
 # when copying reference bases into consensus, so reference ambiguities are
 # never misinterpreted as called heterozygous SNVs or deletions.
@@ -68,8 +66,6 @@ class GvcfToFastaStats:
     called_het_del_bases: int = 0
     insertion_contigs: int = 0
     unread_bases: int = 0
-    ref_n_bases: int = 0
-    masked_ref_n_calls: int = 0
     records_applied: int = 0
     records_filtered: int = 0
     warnings: list[str] = field(default_factory=list)
@@ -85,8 +81,6 @@ class GvcfToFastaStats:
             "called_het_del_bases": self.called_het_del_bases,
             "insertion_contigs": self.insertion_contigs,
             "unread_bases": self.unread_bases,
-            "ref_n_bases": self.ref_n_bases,
-            "masked_ref_n_calls": self.masked_ref_n_calls,
             "records_applied": self.records_applied,
             "records_filtered": self.records_filtered,
         }
@@ -97,16 +91,7 @@ def _init_contig_buffer(ref_bytes: bytes, uncalled: str) -> bytearray:
     safe_ref = _sanitize_ref_for_consensus(ref_bytes)
     if uncalled == "ref":
         return bytearray(safe_ref)
-    buf = bytearray(b".") * len(safe_ref)
-    # Preserve reference assembly N (and non-ACGT ambiguity) positions as 'N'.
-    pos = safe_ref.find(b"N")
-    while pos != -1:
-        end = pos + 1
-        while end < len(safe_ref) and safe_ref[end] == _N_ORD:
-            end += 1
-        buf[pos:end] = b"N" * (end - pos)
-        pos = safe_ref.find(b"N", end)
-    return buf
+    return bytearray(b"N") * len(safe_ref)
 
 
 def _split_gt(gt: str) -> list[str] | None:
@@ -144,17 +129,16 @@ def _resolve_allele(idx: int, ref_allele: str, alts: list[str]) -> str | None:
 
 def _mask_span_unread(
     buf: bytearray,
-    ref_bytes: bytes,
     start_abs: int,
     end_abs: int,
     region_start0: int,
     region_end0: int,
 ) -> None:
-    """Mark ``[start_abs, end_abs)`` unread (``.`` over ACGT, ``N`` over ref ``N``)."""
+    """Mark ``[start_abs, end_abs)`` unread (``N``)."""
     lo = max(start_abs, region_start0) - region_start0
     hi = min(end_abs, region_end0) - region_start0
-    for idx in range(lo, hi):
-        buf[idx] = _N_ORD if ref_bytes[idx] == _N_ORD else _DOT_ORD
+    if lo < hi:
+        buf[lo:hi] = b"N" * (hi - lo)
 
 
 def _validate_ref_bases(
@@ -194,7 +178,6 @@ def _apply_records_to_contig(
     include_filtered: bool,
     min_dp: int,
     min_gq: int,
-    mask_ref_n: bool,
     mask_intervals: list[tuple[int, int]] | None,
     stats: GvcfToFastaStats,
 ) -> tuple[
@@ -230,11 +213,10 @@ def _apply_records_to_contig(
             or (min_gq > 0 and (gq is None or gq < min_gq))
         )
         if rejected:
-            # Mask rejected records to '.'/'N' even under uncalled='ref' so filtered
+            # Mask rejected records to 'N' even under uncalled='ref' so filtered
             # or low-quality variants are never silently promoted to reference calls.
             _mask_span_unread(
                 buf,
-                safe_ref,
                 max(rec_start0, variant_end0),
                 rec_end0,
                 region_start0,
@@ -245,10 +227,9 @@ def _apply_records_to_contig(
 
         tokens = _split_gt(gt)
         if tokens is None or any(tok == "." for tok in tokens):
-            # Spec: any '.' or partial missing is always homozygous unread.
+            # Spec: any '.' or partial missing is always homozygous unread ('N').
             _mask_span_unread(
                 buf,
-                safe_ref,
                 max(rec_start0, variant_end0),
                 rec_end0,
                 region_start0,
@@ -285,7 +266,6 @@ def _apply_records_to_contig(
             # Polyploid calls are outside the diploid consensus model: treat unread.
             _mask_span_unread(
                 buf,
-                safe_ref,
                 max(rec_start0, variant_end0),
                 rec_end0,
                 region_start0,
@@ -304,7 +284,6 @@ def _apply_records_to_contig(
         ):
             _mask_span_unread(
                 buf,
-                safe_ref,
                 max(rec_start0, variant_end0),
                 rec_end0,
                 region_start0,
@@ -325,7 +304,6 @@ def _apply_records_to_contig(
             if other != "<DEL>" and other.startswith("<") and other.endswith(">"):
                 _mask_span_unread(
                     buf,
-                    safe_ref,
                     max(rec_start0, variant_end0),
                     rec_end0,
                     region_start0,
@@ -366,11 +344,7 @@ def _apply_records_to_contig(
                 else:
                     b2 = ref_ch
                 code = encode_diploid_pair(b1, b2, ref_base=ref_ch)
-                if ref_ch == "N" and mask_ref_n and code not in ("N", "."):
-                    buf[local_i] = _LOWER_N_ORD
-                    stats.masked_ref_n_calls += 1
-                else:
-                    buf[local_i] = ord(code)
+                buf[local_i] = ord(code)
             if ins1 is not None:
                 anchor_pos1 = pos1 + ins1[0]
                 if region_start0 <= anchor_pos1 - 1 < region_end0:
@@ -403,7 +377,6 @@ def _apply_records_to_contig(
         ):
             _mask_span_unread(
                 buf,
-                safe_ref,
                 max(rec_start0, variant_end0),
                 rec_end0,
                 region_start0,
@@ -433,14 +406,10 @@ def _apply_records_to_contig(
             if (
                 pure_insertion
                 and abs_i < variant_end0
-                and chr(buf[local_i]).upper() not in (ref_ch, ".", "N")
+                and chr(buf[local_i]).upper() not in (ref_ch, "N")
             ):
                 continue
-            if ref_ch == "N" and mask_ref_n and code not in ("N", "."):
-                buf[local_i] = _LOWER_N_ORD
-                stats.masked_ref_n_calls += 1
-            else:
-                buf[local_i] = ord(code)
+            buf[local_i] = ord(code)
 
         # Record any insertion(s) attached to an anchor inside this region.
         if ins1 is not None or ins2 is not None:
@@ -473,7 +442,7 @@ def _apply_records_to_contig(
     # Apply optional BED mask (O(M log M + I log I) sweep for masked insertions).
     if mask_intervals:
         for start0, end0 in mask_intervals:
-            _mask_span_unread(buf, safe_ref, start0, end0, region_start0, region_end0)
+            _mask_span_unread(buf, start0, end0, region_start0, region_end0)
         if raw_insertions:
             merged = merge_intervals(mask_intervals)
             iv_idx = 0
@@ -498,8 +467,8 @@ def _apply_records_to_contig(
         if not ins_code:
             continue
         local_idx = anchor_pos1 - 1 - region_start0
-        if "." in ins_code or "N" in ins_code:
-            buf[local_idx] = _N_ORD if safe_ref[local_idx] == _N_ORD else _DOT_ORD
+        if "N" in ins_code:
+            buf[local_idx] = _N_ORD
             warn(
                 "undetermined_insertion_dropped",
                 f"Insertion at position {anchor_pos1} contains undetermined bases and was marked unread.",
@@ -507,14 +476,6 @@ def _apply_records_to_contig(
             stats.warnings.append(f"undetermined_insertion_dropped:{anchor_pos1}")
             continue
         anchor_ch = chr(buf[local_idx])
-        if anchor_ch == "n":
-            # Spec: lowercase 'n' cannot indicate an insertion; keep ref/called base.
-            warn(
-                "ref_n_insertion_unmasked",
-                f"Insertion anchored at ref-N position {anchor_pos1}; keeping concrete base.",
-            )
-            stats.warnings.append(f"ref_n_insertion_unmasked:{anchor_pos1}")
-            continue
         if anchor_ch.upper() in INSERTION_FLAG_UPPER:
             buf[local_idx] = ord(anchor_ch.lower())
             pairing = anchor_pairings.get(anchor_pos1)
@@ -551,8 +512,7 @@ def _tally_contig_stats(
     stats.total_ref_bases += len(buf)
     stats.insertion_contigs += ins_count
     # Fast C-level byte counting via bytearray.count().
-    unread = buf.count(b".")
-    ref_n = buf.count(b"N")
+    unread = buf.count(b"N")
     hom_del = buf.count(b"-")
     het_del = sum(
         buf.count(ch) for ch in (b"B", b"D", b"H", b"V", b"b", b"d", b"h", b"v")
@@ -575,7 +535,6 @@ def _tally_contig_stats(
         )
     )
     stats.unread_bases += unread
-    stats.ref_n_bases += ref_n
     stats.called_hom_del_bases += hom_del
     stats.called_het_del_bases += het_del
     stats.called_het_snvs += het_snv
@@ -611,11 +570,10 @@ def gvcf_to_diploid_fasta(
     sample_label: str = "sample",
     reference_code: str | None = None,
     region: str | None = None,
-    uncalled: str = "dot",
+    uncalled: str = "n",
     include_filtered: bool = False,
     min_dp: int = 0,
     min_gq: int = 0,
-    mask_ref_n: bool = False,
     mask_bed: str | None = None,
     metadata: Mapping[str, str] | None = None,
 ) -> GvcfToFastaStats:
@@ -667,7 +625,6 @@ def gvcf_to_diploid_fasta(
             include_filtered=include_filtered,
             min_dp=min_dp,
             min_gq=min_gq,
-            mask_ref_n=mask_ref_n,
             mask_intervals=mask_map.get(contig),
             stats=stats,
         )
@@ -734,7 +691,6 @@ def gvcf_to_diploid_fasta(
                 include_filtered=include_filtered,
                 min_dp=min_dp,
                 min_gq=min_gq,
-                mask_ref_n=mask_ref_n,
                 mask_intervals=mask_map.get(ref_chrom),
                 stats=stats,
             )

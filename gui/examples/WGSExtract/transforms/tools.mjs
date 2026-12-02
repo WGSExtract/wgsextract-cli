@@ -48,6 +48,12 @@ const ILLUMINA_POLYFORM = {
 };
 
 const TOOL_PROVENANCE = {
+    "WGSExtract-cli": {
+        summary: "Core WGS Extract command-line engine powering all genome analysis, extraction, and reporting workflows. Updated via Settings: Setup.",
+        source: "https://github.com/WGSExtract/wgsextract-cli",
+        organization: "WGS Extract Contributors",
+        license: "GPL-3.0-or-later (open source; free to use; redistributed modifications must stay GPL-3.0-or-later).",
+    },
     "Python Runtime": PYTHON_META,
     python3: PYTHON_META,
     samtools: {
@@ -352,9 +358,9 @@ function toolTooltip(tool) {
 }
 
 /**
- * One row per tool: installed tools first (mandatory, then pre-installed, then
- * the rest), then missing ones, then those this computer can't have; each
- * group alphabetical.
+ * One row per tool: WGSExtract-cli first, then mandatory, then pre-installed,
+ * then all optional tools in one alphabetical list (regardless of whether each
+ * optional tool is installed, missing, or unavailable).
  */
 export function items(document) {
     const tools = document?.details?.tools;
@@ -384,26 +390,44 @@ function bytes(count) {
     return tib >= 1 ? `${tib.toFixed(2)} TiB` : `${(value / 1024 ** 3).toFixed(1)} GiB`;
 }
 
-const STATUS_ORDER = { installed: 0, missing: 1, unavailable: 2 };
+const DISPLAY_NAMES = {
+    "wgse-deepvariant": "deepvariant-WGSE",
+    run_deepvariant: "deepvariant",
+};
 
-function installedRank(tool) {
-    if (tool.status !== "installed") return 0;
-    return tool.group === "mandatory" ? 0 : tool.preinstalled ? 1 : 2;
-}
-
-function compareTools(a, b) {
-    return (STATUS_ORDER[a.status] ?? 1) - (STATUS_ORDER[b.status] ?? 1)
-        || installedRank(a) - installedRank(b)
-        || String(a.name).localeCompare(String(b.name), "en", { sensitivity: "base" });
+function displayName(tool) {
+    return DISPLAY_NAMES[tool.name] ?? String(tool.name);
 }
 
 /**
- * Mandatory, optional, or pre-installed: optional but shipped with the CLI, so it can't be removed on its own. A
- * mandatory or pre-installed tool that isn't installed gets its own id ("mandatory-missing"), so the page's "hide
- * mandatory and pre-installed" box never hides the rows most worth seeing; its pill reads the same.
+ * Pre-installed: shipped in the CLI's own environment or already present on the
+ * host outside a removable optional environment (cannot be uninstalled here).
+ */
+function isPreinstalled(tool) {
+    return tool.group !== "mandatory" && (tool.preinstalled === true || (tool.status === "installed" && !tool.can_uninstall));
+}
+
+function groupRank(tool) {
+    if (tool.name === "WGSExtract-cli") return 0;
+    if (tool.group === "mandatory") return 1;
+    if (isPreinstalled(tool)) return 2;
+    return 3;
+}
+
+function compareTools(a, b) {
+    return groupRank(a) - groupRank(b)
+        || displayName(a).localeCompare(displayName(b), "en", { sensitivity: "base" });
+}
+
+/**
+ * Mandatory, optional, or pre-installed: shipped with the CLI or already present
+ * on the host without an optional-tool uninstall action. A mandatory or
+ * pre-installed tool that isn't installed gets its own id ("mandatory-missing"),
+ * so the page's "hide mandatory and pre-installed" box never hides the rows most
+ * worth seeing; its pill reads the same.
  */
 function groupTag(tool) {
-    const builtIn = tool.group === "mandatory" ? "mandatory" : tool.preinstalled ? "pre-installed" : "";
+    const builtIn = tool.group === "mandatory" ? "mandatory" : isPreinstalled(tool) ? "pre-installed" : "";
     if (!builtIn) return { id: tool.group, title: tool.group, style: "secondary" };
     const style = builtIn === "mandatory" ? "primary" : "secondary";
     const id = tool.status === "installed" ? builtIn : `${builtIn}-${tool.status}`;
@@ -412,14 +436,16 @@ function groupTag(tool) {
 
 function row(tool) {
     const installed = tool.status === "installed";
+    const label = displayName(tool);
     return {
         id: tool.name,
-        title: tool.name,
+        title: label,
         status: tool.status,
         tags: [groupTag(tool)],
         tooltip: toolTooltip(tool),
         values: {
-            name: tool.name,
+            name: label,
+            tool: tool.name,
             usedBy: (tool.used_by ?? []).join(","),
             details: installed ? tool.version ?? "" : tool.note ?? "",
             environment: source(tool),

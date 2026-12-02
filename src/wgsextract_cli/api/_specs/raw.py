@@ -54,11 +54,11 @@ class RawToFastaParams(Params):
 
     Encodes heterozygous SNVs with standard IUPAC codes (``RYSWKM``),
     heterozygous deletions with overloaded tertiary codes (``BDHV`` =
-    ``-A/-C/-G/-T``), homozygous deletions with ``-``, unread sites with
-    ``.``, unread reference ``N`` bases with ``N``, and insertions via
-    lowercase anchor bases paired with trailing ``<chrom>_<pos>`` insertion
-    contigs so every reference chromosome keeps exact 1:1 coordinate
-    concordance.
+    ``-A/-C/-G/-T``), homozygous deletions with ``-``, unread / undetermined
+    sites with ``N``, and insertions via lowercase anchor bases paired with
+    trailing ``<chrom>_<pos>`` insertion contigs so every reference chromosome
+    keeps exact 1:1 coordinate concordance. Alphabetic case changes only when
+    an insertion occurs immediately after the base.
 
     From a BAM/CRAM it first calls the sample's gVCF into the output folder
     (``bcftools.g.vcf.gz``, as ``vcf call --reference-evidence gvcf`` writes
@@ -98,10 +98,10 @@ class RawToFastaParams(Params):
     )
     uncalled: str = param(
         "auto",
-        help="What to write where the input has no passing call: dot ('.' where "
-        "ref is ACGT, 'N' where ref is N), ref (reference base), or auto "
-        "(default: dot for a gVCF, ref for a variant-only VCF).",
-        choices=("auto", "dot", "ref"),
+        help="What to write where the input has no passing call: n ('N'), "
+        "ref (reference base), or auto (default: n for a gVCF, ref for a "
+        "variant-only VCF).",
+        choices=("auto", "n", "ref"),
     )
     min_dp: int = param(
         0,
@@ -119,15 +119,9 @@ class RawToFastaParams(Params):
         help="Include records whose FILTER is not PASS or '.'.",
         action="store_true",
     )
-    mask_ref_n: bool = param(
-        False,
-        help="Emit lowercase 'n' instead of called bases where the reference "
-        "assembly has 'N'.",
-        action="store_true",
-    )
     mask: Path | None = param(
         None,
-        help="BED file of regions to mark unread ('.', or 'N' over ref N).",
+        help="BED file of regions to mark unread ('N').",
         path="file",
     )
     reference_code: str | None = param(

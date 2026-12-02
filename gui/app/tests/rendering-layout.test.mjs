@@ -508,3 +508,39 @@ test("checkbox options marked with a footnote get its number, and the group list
   assert.match(html, /<ol class="footnotes"><li><sup>2<\/sup> In Build 38\.<\/li><\/ol>/);
   assert.doesNotMatch(html, /In Build 36/);
 });
+
+test("Variant Calling places Select All and Deselect All inline beside Merged and Realign hoists its disk estimate above one button row", async () => {
+  const { state, renderSection, renderActionRows } = await clientView();
+  const { actionPrecheckKey, contextWithFileState } = await import("../dist/web/src/client/operations.js");
+  const matrix = {
+    id: "callers", kind: "checkboxMatrix", label: "Callers", rowHeader: "Tool",
+    columns: [{ id: "snp", title: "SNP" }], matrixRows: ["types_fast"],
+  };
+  const fast = { id: "types_fast", kind: "checkboxGroup", label: "Fast", action: "run-fast", options: [{ id: "snp", title: "SNP", selected: true }] };
+  const merge = { id: "vcf_merge", kind: "checkboxGroup", label: "Merged", layout: "inline", options: [{ id: "--merge", title: "Merged" }] };
+  const section = {
+    id: "calling", title: "Calling", collapsible: false,
+    controls: [matrix, fast, merge],
+    actions: [
+      { id: "run-fast", title: "Fast", command: { executable: "tool" } },
+      { id: "sel-all", title: "Select All", advancedOnly: true, checkSelection: { control: "callers", kind: "all" } },
+      { id: "sel-none", title: "Deselect All", advancedOnly: true, checkSelection: { control: "callers", kind: "none" } },
+    ],
+  };
+  const page = { id: "extract", title: "Extract", sections: [section] };
+  state.manifest = { id: "demo", pages: [page] };
+  state.uiMode = "advanced";
+  const advHtml = renderSection(section, page);
+  assert.match(advHtml, /class="control-row"[\s\S]*Merged[\s\S]*class="control-row-actions"[\s\S]*data-check-bulk="callers" data-bulk="all"[\s\S]*data-bulk="none"/);
+  state.uiMode = "basic";
+  assert.doesNotMatch(renderSection(section, page), /data-check-bulk="callers"/);
+
+  const realign = { id: "realign", title: "Realign", precheck: { diskSpaceGB: "10" }, command: { executable: "tool" } };
+  const unalign = { id: "unalign", title: "Unalign", command: { executable: "tool" } };
+  const context = { fieldValues: {}, checkedOptions: {}, configValues: {}, rowValues: {} };
+  const owner = { pageID: "extract", sectionID: "realign-commands" };
+  const key = actionPrecheckKey(realign, contextWithFileState(context), { ...owner, actionID: realign.id });
+  state.actionPrechecks.set(key, { severity: "info", title: "Disk space estimate", message: "Estimated 10 GB needed." });
+  const rowHtml = renderActionRows([realign, unalign], context, owner, new Map());
+  assert.match(rowHtml, /class="action-row"><div class="action-row-prechecks">[\s\S]*Estimated 10 GB needed\.[\s\S]*<\/div>\s*<span class="action-stack"[\s\S]*data-action-id="realign"[\s\S]*data-action-id="unalign"/);
+});

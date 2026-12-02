@@ -34,7 +34,7 @@ def test_to_fasta_from_a_bam_calls_its_gvcf_first(tmp_path: Path) -> None:
         assert ref[int(pos) - 1] == ref_base
         assert sequence[int(pos) - 1] == alt  # homozygous ALT
     assert sequence[1500 - 1] == ref[1500 - 1]  # covered reference
-    assert sequence[100 - 1] == "."  # no reads there: unread
+    assert sequence[100 - 1] == "N"  # no reads there: unread ('N')
 
 
 def test_to_fasta_refuses_to_write_over_its_bam_before_calling(tmp_path: Path) -> None:
