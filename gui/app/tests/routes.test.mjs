@@ -593,6 +593,7 @@ test("#1973: data source failures distinguish the missing runtime from an unrela
   const diagnostics = [
     [127, { code: "setup-required", details: "Error: WGS Extract bundle runtime is not installed at /app/runtime.\nRun setup.\n" }],
     [1, { code: "setup-required", details: "Cannot activate WGS Extract's runtime: invalid activation variable. Run Setup again.\n" }],
+    [1, { code: "setup-required", details: "run-wgsextract-env.ps1 : Pixi was not found. Run the WGS Extract setup action again.\r\n" }],
     [127, { code: "command-unavailable", details: "scripts/list.sh: a-different-command: command not found\n" }],
     [2, { code: "load-failed", details: "Invalid index: /data/WGS Extract runtime is not installed.bai\n" }],
   ];

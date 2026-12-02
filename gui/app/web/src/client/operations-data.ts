@@ -23,10 +23,12 @@ export function precheckLabels() {
 let dataSourceGeneration = 0;
 /** Bumped when one data source is dropped, so a load already under way for it can't refill the cache. */
 const keyGenerations = new Map<string, number>();
+const sourcePages = new Map<string, string>();
 
 export function clearDataSourceCache() {
     dataSourceGeneration += 1;
     keyGenerations.clear();
+    sourcePages.clear();
     state.dataSourcePayloads.clear();
     state.dataSourceErrors.clear();
     state.loadingDataSources.clear();
@@ -37,19 +39,24 @@ export function invalidateDataSources(drop: (key: string) => boolean) {
     const keys = new Set([...state.dataSourcePayloads.keys(), ...state.dataSourceErrors.keys(), ...state.loadingDataSources]);
     for (const key of keys) {
         if (drop(key)) {
-            keyGenerations.set(key, (keyGenerations.get(key) ?? 0) + 1);
-            state.dataSourcePayloads.delete(key);
-            state.dataSourceErrors.delete(key);
-            state.loadingDataSources.delete(key);
+            invalidateDataSource(key);
         }
     }
 }
 
+function invalidateDataSource(key: string) {
+    keyGenerations.set(key, (keyGenerations.get(key) ?? 0) + 1);
+    state.dataSourcePayloads.delete(key);
+    state.dataSourceErrors.delete(key);
+    state.loadingDataSources.delete(key);
+    sourcePages.delete(key);
+}
+
 export function ensureDataSource(key: string, source: ManifestLocation, context: CommandContext) {
-    const sourceID = JSON.stringify([source.pageID, source.sectionID, source.controlID, source.settingID]);
     // Two pages can reuse a field ID without sharing its data source or its failure.
-    if (state.dataSourceErrors.get(key)?.sourceID !== sourceID) {
-        state.dataSourceErrors.delete(key);
+    const previousPage = sourcePages.get(key);
+    if (previousPage !== undefined && previousPage !== source.pageID) {
+        invalidateDataSource(key);
     }
     if (state.dataSourcePayloads.has(key) || state.dataSourceErrors.has(key) || state.loadingDataSources.has(key)) {
         return;
@@ -58,6 +65,7 @@ export function ensureDataSource(key: string, source: ManifestLocation, context:
     if (state.setupRun?.status === "running") {
         return;
     }
+    sourcePages.set(key, source.pageID);
     state.loadingDataSources.add(key);
     const generation = dataSourceGeneration;
     const keyGeneration = keyGenerations.get(key) ?? 0;
@@ -74,7 +82,7 @@ export function ensureDataSource(key: string, source: ManifestLocation, context:
     })
         .catch((error) => {
         if (current()) {
-            state.dataSourceErrors.set(key, { ...dataSourceError(error), sourceID });
+            state.dataSourceErrors.set(key, dataSourceError(error));
         }
     })
         .finally(() => {

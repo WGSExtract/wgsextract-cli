@@ -560,7 +560,7 @@ test("setup holds data sources while running and reloads failed ones when it end
     ensureDataSource("control:reference", { command: { executable: "echo" } }, {});
     assert.equal(dataSourceRequests.length, 1);
 
-    state.dataSourceErrors.set("control:reference", { code: "setup-required", details: "failed before setup", sourceID: "previous-source" });
+    state.dataSourceErrors.set("control:reference", { code: "setup-required", details: "failed before setup" });
     stream.write({ type: "complete", result: { status: "ok", results: [] } });
     stream.close();
     await setupPromise;
@@ -1039,6 +1039,9 @@ test("#1973: a page collects setup failures in one card and leaves independent e
   assert.doesNotMatch(renderPage(otherPage), /data-page-setup-required|No library items are defined/);
   await waitUntil(() => state.loadingDataSources.size === 0);
   assert.match(renderPage(otherPage), /Other library[\s\S]*No library items are defined\./);
+  renderPage(page);
+  await waitUntil(() => state.loadingDataSources.size === 0);
+  assert.match(renderPage(page), /data-page-setup-required/);
 });
 
 test("#1230 changing a setting saves only that setting, never this window's older values of the rest", async () => {
