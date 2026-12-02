@@ -97,8 +97,7 @@ ENTRIES: dict[str, CommandHelp] = {
         "run, with the sources and thresholds) and exon_callability.tsv (one row "
         "per coding exon).",
         "wgsextract vcf callability --vcf-input snps.vcf.gz",
-        "wgsextract vcf callability --vcf-input bcftools.g.vcf.gz --flank 10",
-        "wgsextract vcf callability --vcf-input snps.vcf.gz --gene-list my_genes.tsv",
+        "wgsextract vcf callability --vcf-input sample.g.vcf.gz --genes BRCA1,STAR --download",
     ),
     "vcf clinvar": _h(
         "clinvar_annotated.vcf.gz and clinvar_pathogenic.vcf.gz (+ .tbi).",
