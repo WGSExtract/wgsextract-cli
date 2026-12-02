@@ -68,19 +68,16 @@ def restore_cached_download(
     if not cached_path.is_file() or cache_item_is_expired(cached_path):
         return None
 
+    staging: Path | None = None
     try:
         destination.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(
-            dir=destination.parent, prefix=".restore-"
-        ) as work:
-            staging = Path(work) / destination.name
-            _copy_durably(cached_path, staging)
-            if verify is not None and not verify(staging):
-                logging.warning("Dropping dev download cache item: %s", cached_path)
-                drop_cached_download(url, destination, checksum_hint=checksum_hint)
-                return None
-            if not _publish(staging, destination):
-                return None
+        staging = _staged_copy(cached_path, destination, suffix=".restore")
+        if verify is not None and not verify(staging):
+            logging.warning("Dropping dev download cache item: %s", cached_path)
+            drop_cached_download(url, destination, checksum_hint=checksum_hint)
+            return None
+        if not _publish(staging, destination):
+            return None
         mark_cache_item_used(cached_path)
         logging.info("Using dev download cache: %s", cached_path)
         return cached_path
@@ -89,6 +86,9 @@ def restore_cached_download(
             "Could not restore dev download cache item %s: %s", cached_path, exc
         )
         return None
+    finally:
+        if staging is not None:
+            staging.unlink(missing_ok=True)
 
 
 def store_download_in_dev_cache(
@@ -141,19 +141,16 @@ def _staged_copy(source: Path, destination: Path, *, suffix: str) -> Path:
     os.close(fd)
     staging = Path(name)
     try:
-        _copy_durably(source, staging)
+        shutil.copyfile(source, staging)
+        # mkstemp makes 0600; publish with the mode a fresh download would get.
+        if os.name != "nt":
+            os.chmod(staging, 0o666 & ~process_umask())
+        with staging.open("rb+") as stream:
+            os.fsync(stream.fileno())
     except BaseException:
         staging.unlink(missing_ok=True)
         raise
     return staging
-
-
-def _copy_durably(source: Path, destination: Path) -> None:
-    shutil.copyfile(source, destination)
-    if os.name != "nt":
-        os.chmod(destination, 0o666 & ~process_umask())
-    with destination.open("rb+") as stream:
-        os.fsync(stream.fileno())
 
 
 @functools.cache

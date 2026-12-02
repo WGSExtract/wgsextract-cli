@@ -377,7 +377,9 @@ def _restore_download(url: str, dest: str, partial: str, expected_sha256: str) -
         url,
         target,
         checksum_hint=f"sha256:{expected_sha256}",
-        verify=lambda path: verify_download_sha256(str(path), expected_sha256),
+        verify=lambda path: _verify_download_sha256(
+            str(path), expected_sha256, filename=target.name
+        ),
     ):
         return False
     Path(partial + ".source").unlink(missing_ok=True)
