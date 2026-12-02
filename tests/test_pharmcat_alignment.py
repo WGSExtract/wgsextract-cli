@@ -135,7 +135,9 @@ def test_1477_alignment_only_fills_absent_and_covered_ref_only_sites(
         original = write_fasta(
             tmp_path / "reordered.fa", dict(reversed(sequences.items()))
         )
-        moved = library / "genomes" / "original.fa.bgz"
+        moved = (
+            library / "genomes" if kind == "cram-auto" else tmp_path
+        ) / "original.fa.bgz"
         with moved.open("wb") as stream:
             run_command(["bgzip", "-c", str(original)], stdout=stream)
         run_command(["samtools", "faidx", str(moved)])
@@ -153,13 +155,13 @@ def test_1477_alignment_only_fills_absent_and_covered_ref_only_sites(
     argv = ["vcf", "pharmcat", "--vcf-input", str(vcf), "--pharmcat-dir",
             str(release), "--alignment", str(aln), "--outdir", str(out),
             "--confidence-depth", "8", "20"]  # fmt: skip
-    if kind == "cram-auto":
+    if auto:
         config = get_config_path()
         with config.open("a", encoding="utf-8") as settings:
             settings.write(f"reference_library = {json.dumps(str(library))}\n")
-    elif kind == "cram-library-fasta":
+    if kind == "cram-library-fasta":
         argv.extend(("--ref", str(moved)))
-    else:
+    elif not auto:
         argv.extend(("--alignment-reference", str(moved if cram_ref else ref)))
     main(argv)
     rows = (r.split("\t") for r in _view(release / "seen.vcf.gz", "-H"))

@@ -202,16 +202,22 @@ class ReferenceLibrary:
         """Find indexed library FASTAs with exactly the alignment's names and lengths."""
         if not self.root or not lengths:
             return []
+        candidates = [
+            path
+            for directory in self._genome_dirs()
+            for path in reference_fasta_candidates(directory)
+        ]
+        if self.beside_fasta and self.fasta:
+            candidates.append(self.fasta)
         matches: dict[Path, str] = {}
-        for directory in self._genome_dirs():
-            for path in reference_fasta_candidates(directory):
-                if (
-                    path.lower().endswith((".gz", ".bgz"))
-                    and not Path(path + ".gzi").is_file()
-                ):
-                    continue
-                if read_fai_lengths(path) == lengths:
-                    matches.setdefault(Path(path).resolve(), path)
+        for path in candidates:
+            if (
+                path.lower().endswith((".gz", ".bgz"))
+                and not Path(path + ".gzi").is_file()
+            ):
+                continue
+            if read_fai_lengths(path) == lengths:
+                matches.setdefault(Path(path).resolve(), path)
         return list(matches.values())
 
     def _fasta_matching_signature(self) -> str | None:
