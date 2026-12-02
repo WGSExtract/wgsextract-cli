@@ -764,6 +764,16 @@ test("disconnecting a setup stream cancels the running step and frees the worksp
   assert.equal(runs.length, 2);
 });
 
+test("#1922: a move with leftover files completes and reports the old folder", async (t) => {
+  const { baseURL } = await withTestServer(t, {
+    async moveWorkspace() {
+      return "/old-workspace";
+    },
+  });
+  const response = await apiFetch(baseURL, "/api/workspace-location/move", { body: { folder: "/new-workspace" } });
+  assert.deepEqual((await readNDJSON(response)).at(-1), { type: "complete", remainingSource: "/old-workspace" });
+});
+
 test("#1234: a client that stops reading and disconnects mid-move releases the workspace lock", async (t) => {
   let blocked;
   const moveBlocked = new Promise((resolve) => {

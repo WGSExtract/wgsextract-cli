@@ -9,6 +9,7 @@ from typing import Any
 
 from wgsextract_cli.core import messages, native_aligners
 from wgsextract_cli.core.alignment.profiles import OUTPUT_PROFILES
+from wgsextract_cli.core.alignment.read_group_values import validate_read_group_value
 from wgsextract_cli.core.command_messages.align import CLI_HELP
 from wgsextract_cli.core.utils import UsageError
 
@@ -203,6 +204,8 @@ class AlignParams(Params):
         if self.r1 is None:
             # Optional on the command line, where --genome may find the reads.
             raise UsageError("--r1 is required unless --genome resolves read inputs.")
+        validate_read_group_value("--sample", self.sample)
+        validate_read_group_value("--r1 file name", self.r1.name)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -306,6 +309,14 @@ class RealignParams(Params):
     outdir: Path | None = outdir_param()
     threads: int | None = threads_param()
     memory: str | None = memory_param()
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        validate_read_group_value("--sample", self.sample)
+        if self.r1 is not None:
+            validate_read_group_value("--r1 file name", self.r1.name)
+        elif isinstance(self.input, Path):
+            validate_read_group_value("--input file name", self.input.name)
 
 
 DORADO_MODELS = ("fast", "hac", "sup")

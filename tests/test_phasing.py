@@ -151,14 +151,16 @@ def test_phaser_recovers_the_giab_haplotypes_and_tags_reads(aligned, tmp_path, p
         pytest.param("longphase", marks=needs_tools("longphase")),
     ],
 )
-def test_a_cram_region_is_phased_and_tagged_as_cram(aligned, tmp_path, phaser):
+def test_1895_an_aliased_cram_region_is_phased_and_tagged_as_cram(
+    aligned, tmp_path, phaser
+):
     bam, ref = aligned
     cram = tmp_path / "reads.cram"
     _run("samtools", "view", "-C", "-T", str(ref), "-o", str(cram), str(bam))
     _run("samtools", "index", str(cram))
 
     result = _phase(
-        (cram, ref), tmp_path, phaser=phaser, haplotag=True, region="chr20:1-6000"
+        (cram, ref), tmp_path, phaser=phaser, haplotag=True, region="20:1-6,000"
     )
 
     outputs = {record.role: Path(record.path) for record in result.outputs}

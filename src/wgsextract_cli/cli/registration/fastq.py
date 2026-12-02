@@ -5,16 +5,22 @@ import argparse
 from wgsextract_cli.api._cli import add_arguments
 from wgsextract_cli.api._specs.fastq import (
     FastqArchiveParams,
+    FastqInfoParams,
     FastqMergeParams,
     FastqRestoreParams,
     FastqSplitParams,
 )
 from wgsextract_cli.cli._lazy import command_handler
 from wgsextract_cli.commands._certification import tested
-from wgsextract_cli.commands._command_needs import HOURS, MINUTES, _n
+from wgsextract_cli.commands._command_needs import HOURS, MINUTES, SECONDS, _n
 
 _REVIEWED = "2026-11-25"
 CERTIFICATION = {
+    "fastq info": tested(
+        "2026-12-01",
+        "test_fastq_info.py",
+        "Fixture FASTQ sets described: layout, mates, lanes, runs and read counts.",
+    ),
     "fastq archive": tested(
         _REVIEWED,
         "test_fastq_archive.py",
@@ -38,6 +44,7 @@ CERTIFICATION = {
 }
 
 NEEDS = {
+    "fastq info": _n(SECONDS, scale=" for a sample's FASTQs"),
     "fastq archive": _n(MINUTES),
     "fastq restore": _n(MINUTES),
     "fastq merge": _n(HOURS, "bgzip"),
@@ -51,12 +58,18 @@ def register(
 ) -> None:
     fastq = subparsers.add_parser(
         "fastq",
-        help="Archive and restore FASTQ reads without a reference; merge or split "
-        "a sample's FASTQs by lane, run and mate.",
+        help="Describe a sample's FASTQs; archive and restore them without a "
+        "reference; merge or split them by lane, run and mate.",
     )
     commands = fastq.add_subparsers(dest="fastq_cmd", required=True)
     # Literal module names: CI's test selector resolves each handler statically.
     for name, params, help_text, handler in (
+        (
+            "info",
+            FastqInfoParams,
+            "Describe a sample's FASTQs: layout, runs, reads, length, platform.",
+            command_handler("wgsextract_cli.commands.fastq_info", "cmd_info"),
+        ),
         (
             "archive",
             FastqArchiveParams,
@@ -72,15 +85,13 @@ def register(
         (
             "merge",
             FastqMergeParams,
-            "Merge a sample's per-lane or per-run FASTQs, found from any one of them, "
-            "into one file per mate, or one interleaved file.",
+            "Merge FASTQs across lanes or runs.",
             command_handler("wgsextract_cli.commands.fastq_sets", "cmd_merge"),
         ),
         (
             "split",
             FastqSplitParams,
-            "Split a FASTQ by each read's name: interleaved pairs into R1 and R2, "
-            "or reads by lane or sequencing run.",
+            "Split a FASTQ by mate, lane or run.",
             command_handler("wgsextract_cli.commands.fastq_sets", "cmd_split"),
         ),
     ):

@@ -41,6 +41,7 @@ from wgsextract_cli.core.region_selection import (
     alignment_intervals,
     comma_region_items,
     is_bed_selection,
+    normalized_region,
     write_bed_intervals,
 )
 from wgsextract_cli.core.results import current_result, warn
@@ -131,7 +132,10 @@ def validate_pbsv_region(region: str | None) -> None:
     if region.lower().endswith((".bedpe", ".bedpe.gz")):
         raise UsageError("BEDPE is not supported; use a single text region with pbsv.")
     try:
-        if not is_bed_selection(region) and len(comma_region_items(region)) == 1:
+        if (
+            not is_bed_selection(region)
+            and len(comma_region_items(region, strict=True)) == 1
+        ):
             return
     except ValueError as error:
         raise UsageError(f"Invalid region (--region): {error}") from error
@@ -369,11 +373,14 @@ def run_sv_pbsv(params: VcfSvParams) -> None:
         raw_vcf = str(Path(work, "pbsv.vcf"))
         discover_cmd = ["pbsv", "discover"]
         if region:
+            lengths = dict(_reference_contigs(pbsv_ref))
             _validated_intervals(
                 region,
-                dict(_reference_contigs(pbsv_ref)),
+                lengths,
                 header_contig_lengths(get_bam_header(str(params.input), ref)),
             )
+            (item,) = comma_region_items(region, strict=True)
+            region = normalized_region(item, lengths)
             discover_cmd.extend(["--region", region])
         if tandem_repeats:
             discover_cmd.extend(["--tandem-repeats", tandem_repeats])

@@ -330,11 +330,13 @@ def padded_alignment(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, str
 @needs_tools("bwa", "samtools", "samblaster")
 @pytest.mark.parametrize("keep_fastq", [False, True], ids=["stream", "files"])
 def test_997_codec_workers_do_not_expand_realign_collation_budget(
-    tmp_path, padded_alignment, monkeypatch, keep_fastq
+    tmp_path, padded_alignment, monkeypatch, ram, keep_fastq
 ):
     from tests.test_alignment_commands import _m1_core_levels
 
     _m1_core_levels(monkeypatch)
+    # #1934: Live free RAM can make just one run fall back to file extraction.
+    ram(8 * GIB)
     monkeypatch.setitem(settings, "cpu_threads", "auto")
     source, ref = padded_alignment
     outputs, requirements, fastqs = [], [], []

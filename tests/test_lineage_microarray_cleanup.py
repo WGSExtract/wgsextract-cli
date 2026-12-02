@@ -4,7 +4,9 @@ CombinedKit writing, sex checks and partial-output cleanup."""
 import gzip
 import json
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Barrier
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -21,6 +23,7 @@ from wgsextract_cli.commands.info import metrics
 from wgsextract_cli.core import variant_files
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.pixi_tools import _join_command
+from wgsextract_cli.core.temp_directory import input_scratch_directory
 from wgsextract_cli.core.tool_catalog import JAVA_JAR
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 from wgsextract_cli.core.variant_files import calculate_bam_md5
@@ -207,6 +210,35 @@ def test_ensure_vcf_prepared_requires_bgzip(tmp_path):
         pytest.raises(WGSExtractError, match="bgzip"),
     ):
         variant_files.ensure_vcf_prepared(str(vcf))
+
+
+@needs_tools("bgzip", "tabix")
+def test_1924_concurrent_vcf_preparation_produces_one_indexed_copy(tmp_path):
+    vcf = tmp_path / "in.vcf"
+    with vcf.open("w") as stream:
+        stream.write(
+            "##fileformat=VCFv4.2\n"
+            "##contig=<ID=chr1,length=50000>\n"
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        )
+        for pos in range(1, 50_001):
+            stream.write(f"chr1\t{pos}\t.\tA\tG\t.\tPASS\t.\n")
+    # Make both calls prepare the same output even if scratch allocation races.
+    input_scratch_directory(tmp_path)
+    start = Barrier(2, timeout=30)
+
+    def prepare():
+        start.wait()
+        return variant_files.ensure_vcf_prepared(vcf, workdir=tmp_path)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first, second = pool.submit(prepare), pool.submit(prepare)
+        path = first.result(timeout=60)
+        assert path == second.result(timeout=60)
+    records = run_command(
+        ["tabix", path, "chr1:50000-50000"], capture_output=True
+    ).stdout
+    assert records.splitlines() == ["chr1\t50000\t.\tA\tG\t.\tPASS\t."]
 
 
 def test_haplogrep_wrapper_is_bypassed_for_its_jar(tmp_path):

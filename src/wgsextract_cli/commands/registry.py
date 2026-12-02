@@ -93,7 +93,7 @@ COMMAND_TIERS: tuple[CommandTier, ...] = (
     CommandTier(
         "info",
         CORE,
-        "Check a BAM/CRAM: reference build, file health, coverage.",
+        "Describe a BAM/CRAM, FASTQ, VCF or raw-data file.",
     ),
     CommandTier(
         "microarray",
@@ -222,6 +222,7 @@ ADVANCED_SUBCOMMANDS = frozenset(
         "vcf gatk",
         "vcf deepvariant",
         "vcf clair3",
+        "vcf clair3-onnx",
         "vcf phase",
         "vcf impute",
         "vcf cnv",
@@ -309,6 +310,7 @@ JOURNEYS: tuple[Journey, ...] = (
     Journey(
         "FASTQ files (raw reads)",
         (
+            ("info", "see the layout, read count, read length and platform"),
             ("align", "map the reads to a reference, making a BAM/CRAM"),
             ("info", "check the result, then continue as for a BAM/CRAM"),
         ),
@@ -316,6 +318,7 @@ JOURNEYS: tuple[Journey, ...] = (
     Journey(
         "A VCF (from a provider or another pipeline)",
         (
+            ("info", "see its build, samples and record counts"),
             ("vcf prepare", "fix its compression, sorting, contig names and index"),
             ("vcf clinvar", "add ClinVar clinical significance"),
             ("vcf filter", "keep a gene, region or quality range"),
@@ -325,7 +328,7 @@ JOURNEYS: tuple[Journey, ...] = (
     ),
     Journey(
         "A consumer raw-data file (23andMe, AncestryDNA, ...)",
-        (("info chip", "identify the vendor, chip and revision"),),
+        (("info", "identify the vendor, chip and revision"),),
     ),
 )
 

@@ -1,12 +1,10 @@
 """The sample's sex for bcftools call's sex-aware ploidy.
 
-`bcftools call --ploidy GRCh38` (or a ploidy file) applies its M lines only to
-samples listed as male in --samples-file; every other sample is called as F,
-so a man's chrY gets ploidy 0 (no calls at all) and his chrX is diploid.
+`bcftools call --ploidy GRCh38` defaults to F without a sample-to-sex
+assignment, so a man's chrY would get ploidy 0 (no calls at all).
 """
 
 import contextlib
-import re
 import subprocess
 import tempfile
 from collections.abc import Iterator
@@ -93,13 +91,18 @@ def _region_contigs(region: str | None) -> set[str] | None:
     """Contigs in a plain bcftools region list; unknown syntax stays sex-aware."""
     if not region:
         return None
-    contigs = set()
-    for part in region.split(","):
-        match = re.fullmatch(r"([A-Za-z0-9_.-]+)(?::[0-9]+(?:-[0-9]*)?)?", part.strip())
-        if match is None:
-            return None
-        contigs.add(match[1])
-    return contigs
+    from wgsextract_cli.core.region_selection import (
+        comma_region_items,
+        region_coordinates,
+    )
+
+    try:
+        return {
+            region_coordinates(part)[0]
+            for part in comma_region_items(region, strict=True)
+        }
+    except ValueError:
+        return None
 
 
 def sex_dependent_ploidy(
@@ -162,6 +165,27 @@ def _sex_aware(ploidy_args: list[str], region: str | None = None) -> bool:
     return sex_dependent_ploidy(ploidy_args, region)
 
 
+def _male_default_ploidy(ploidy_args: list[str]) -> str:
+    option, source = ploidy_args
+    if option == "--ploidy-file":
+        lines = Path(source).read_text(encoding="utf-8").splitlines()
+    else:
+        from wgsextract_cli.core.reference_evidence import ploidy_definitions
+
+        lines = ["\t".join(row) for row in ploidy_definitions(ploidy_args)]
+
+    def is_male_rule(line: str) -> bool:
+        return not line.lstrip().startswith("#") and line.split()[3:4] == ["M"]
+
+    if not any(map(is_male_rule, lines)):
+        raise WGSExtractError(
+            f"bcftools ploidy {source!r} has no rules for male samples."
+        )
+    # Without a sample list bcftools uses the last distinct sex encountered.
+    # Keep other rows: even an interval for another sex can affect defaults.
+    return "".join(f"{line}\n" for line in sorted(lines, key=is_male_rule))
+
+
 @contextlib.contextmanager
 def sex_samples_args(
     alignment: str,
@@ -171,9 +195,9 @@ def sex_samples_args(
     region: str | None = None,
     reference: str | None = None,
 ) -> Iterator[list[str]]:
-    """`--samples-file` listing a male alignment's samples as M (none for a
-    female). Unknown sex refuses sex-dependent calling. Regions whose
-    ploidy is the same for both sexes need no whole-alignment sex scan."""
+    """Call arguments assigning male ploidy, or no override for female.
+    Unknown sex refuses sex-dependent calling. Regions whose ploidy is the
+    same for both sexes need no whole-alignment sex scan."""
     from wgsextract_cli.core.alignment.metrics import sample_sex_evidence
     from wgsextract_cli.core.ref_library.models import sequence_lengths
     from wgsextract_cli.core.results import current_result
@@ -207,11 +231,23 @@ def sex_samples_args(
     if sex == "Female":
         yield []
         return
+    names = alignment_samples(alignment)
+    # call's samples-file parser splits on whitespace and treats # as a
+    # comment. Set the default for all samples instead of renaming/subsetting.
+    if any(
+        not name or name.startswith("#") or any(c.isspace() for c in name)
+        for name in names
+    ):
+        option, suffix = "--ploidy-file", ".ploidy.txt"
+        text = _male_default_ploidy(ploidy_args)
+    else:
+        option, suffix = "--samples-file", ".samples.txt"
+        text = "".join(f"{name}\tM\n" for name in names)
     with tempfile.NamedTemporaryFile(
-        "w", suffix=".samples.txt", dir=directory, delete=False
+        "w", suffix=suffix, dir=directory, delete=False, encoding="utf-8", newline="\n"
     ) as f:
-        f.writelines(f"{name}\tM\n" for name in alignment_samples(alignment))
+        f.write(text)
     try:
-        yield ["--samples-file", f.name]
+        yield [option, f.name]
     finally:
         Path(f.name).unlink(missing_ok=True)

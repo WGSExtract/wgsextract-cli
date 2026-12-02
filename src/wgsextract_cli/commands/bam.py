@@ -33,6 +33,8 @@ from wgsextract_cli.core.mimalloc import samtools_cram_executable
 from wgsextract_cli.core.output_checks import record_alignment_output
 from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.ref_library.assets import input_stem
+from wgsextract_cli.core.ref_library.models import sequence_lengths
+from wgsextract_cli.core.region_selection import is_region_file, normalized_regions
 from wgsextract_cli.core.resource_estimates import (
     estimate_resources,
     preflight_resources,
@@ -74,6 +76,7 @@ from ._extract_helpers import (
     derive_output_path,
     named_output_path,
     region_or_gene,
+    samtools_region_args,
 )
 
 
@@ -163,6 +166,14 @@ def _setup(
         budget_memory=sort or isinstance(params, BamUnalignParams),
     )
     region = region_or_gene(params.region, params.gene, params.input, base.ref)
+    if region and not is_region_file(region):
+        try:
+            lengths = sequence_lengths(get_bam_header(params.input, base.cram_opt))
+            region = ",".join(
+                normalized_regions(region, lengths or None, brace_contigs=True)
+            )
+        except ValueError as exc:
+            raise UsageError(f"--region: {exc}") from exc
     return fspath(params.input), base, region
 
 
@@ -210,8 +221,9 @@ def run_sort(params: BamSortParams) -> None:
     )
 
     out_file = derive_output_path(input_path, outdir, f"_sorted{ext}")
-    view_cmd = ["samtools", "view", "-uh", "--no-PG", *cram_opt, input_path]
-    view_cmd += [region] if region else []
+    region_options, regions = samtools_region_args(region)
+    view_cmd = ["samtools", "view", "-uh", "--no-PG", *cram_opt, *region_options,
+                "--", input_path, *regions]  # fmt: skip
 
     logging.info(LOG_MESSAGES["sorting_file"].format(input=input_path, output=out_file))
     # An index left by an earlier run would describe the old file: drop it, so
@@ -414,6 +426,7 @@ def run_to_cram(params: BamToCramParams) -> None:
     )
     try:
         with cleanup_files(on_failure=[out_file]):
+            region_options, regions = samtools_region_args(region)
             run_command(
                 [
                     encoder,
@@ -426,8 +439,10 @@ def run_to_cram(params: BamToCramParams) -> None:
                     threads,
                     "-o",
                     out_file,
+                    *region_options,
+                    "--",
                     input_path,
-                    *([region] if region else []),
+                    *regions,
                 ]
             )
             run_command(get_sam_index_cmd(out_file))
@@ -459,9 +474,10 @@ def run_to_bam(params: BamToBamParams) -> None:
     )
     try:
         with cleanup_files(on_failure=[out_file]):
+            region_options, regions = samtools_region_args(region)
             run_command(
                 ["samtools", "view", "-bh", *cram_opt, "-@", threads, "-o", out_file]
-                + [input_path, *([region] if region else [])]
+                + [*region_options, "--", input_path, *regions]
             )
             run_command(get_sam_index_cmd(out_file))
     except (OSError, subprocess.SubprocessError) as e:

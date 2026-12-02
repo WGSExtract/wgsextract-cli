@@ -117,19 +117,23 @@ non-variant findings. Each changed finding lists its `changes`:
 | `added`, `removed` | The finding is in only one report. |
 | `reclassified` | Same variant and genotype, another classification (e.g. Pathogenic to Likely pathogenic). |
 | `review_changed` | ClinVar's review status, stars or conflicting-submitter evidence changed. |
-| `genotype_changed` | The sample's genotype or zygosity at the variant changed, or which calls it is phased with, on the same or the other copy (`phased_with`; phase-set ids themselves may be renumbered). |
+| `genotype_changed` | The sample's alleles (including copy counts) or zygosity changed, or its phase relationships to calls present with the same alleles in both reports changed. Allele order alone (such as `0/1` vs `1/0`), renumbering a phase set, and consistently swapping its copy labels do not count as changes. Phased calls without a phase-set ID share one implicit set per chromosome when the report records phase-set information. |
 | `result_changed` | A non-variant result changed (a diplotype, a haplogroup; PharmCAT's candidate diplotypes compare as a set), or a variant's evidence did (its ClinVar condition, ACMG criteria, transcript or consequence, an SV's population frequency). |
 | `confidence_changed` | The call's confidence label or reasons changed: its callability. |
 | `ambiguity_changed` | A PharmCAT gene became resolved, ambiguous or no-call. |
+
+Genotypes use the allele indices recorded in the reports. The delta cannot
+resolve changes to the underlying ALT index mapping at multiallelic sites.
 
 Unchanged findings are counted per section. A section that failed or did not
 run in either report is not compared (`compared: false`, with a note): its
 findings are not reported as removed. Within a section that has several runs
 (pharmacogenomics, lineage), a run that failed or did not run in either report
 is listed in `not_compared`, with a note, and its own findings are not
-reported as added or removed. `changes` lists the status change of each such
-run (area `status`, key `section command`) and each change in a gene's
-interpretation (area `gene`: a ClinVar gene's status and phase, such as
+reported as added or removed. `changes` lists each source run's status change
+(area `status`, key `section command`), even if the section has no findings,
+and each change in a gene's interpretation (area `gene`: a ClinVar gene's
+status and phase, such as
 `biallelic` to `possible_biallelic`). `releases` lists each recorded resource
 as `same`, `changed`, `content_changed` (same release name, different file),
 `added`, `removed` or `unknown` (release unrecorded and the file differs). A

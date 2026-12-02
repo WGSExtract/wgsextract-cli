@@ -23,7 +23,14 @@ CERTIFICATION = {
 }
 
 NEEDS = {
-    "raw to-fasta": _n(MINUTES, "bcftools", "bgzip", "samtools", "tabix"),
+    "raw to-fasta": _n(
+        MINUTES,
+        "bcftools",
+        "bgzip",
+        "samtools",
+        "tabix",
+        scale=" from a gVCF (hours from a BAM/CRAM)",
+    ),
     "raw from-fasta": _n(MINUTES, "bgzip", "samtools", "tabix"),
 }
 

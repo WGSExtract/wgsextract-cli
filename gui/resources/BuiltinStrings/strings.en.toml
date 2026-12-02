@@ -306,6 +306,7 @@
 "app.workspaceLocation.move.title" = "Move"
 "app.workspaceLocation.moving.format" = "Moving: %{percent}%"
 "app.workspaceLocation.note" = "Holds the settings file and the default location for folders you manage. Moving this workspace moves everything still in it. Folders already moved out of the workspace stay where they are. Allows you to manage where large folders of data are placed in your system."
+"app.workspaceLocation.remainingSource.format" = "The new location is active. The original folder was kept at %{path}. Check it for files that arrived or changed during the move before deleting it to free space."
 "app.workspaceLocation.settingOnly.title" = "Change Setting Only"
 "app.workspaceLocation.title" = "Users Workspace Location"
 "app.workspaceLocation.useDefault.title" = "Use Default"

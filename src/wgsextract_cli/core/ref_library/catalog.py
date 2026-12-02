@@ -1,14 +1,43 @@
 from __future__ import annotations
 
 import csv
+import json
 import logging
+from functools import cache
 from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.core.constants import MODEL_TAGS_BY_CODE
 from wgsextract_cli.core.paths import absolute_path
 
-_GENOME_DATA_CACHE: list[dict[str, Any]] = []
+_ASSETS = absolute_path(__file__).parents[2] / "assets"
+_REFERENCE_TERMS_ALIASES = {
+    "UU_Cfam_GSD_1.0": "Dog_UU_GSD",
+    "Fca126_mat1.0": "Cat_Fca126",
+}
+_TERMS_FIELDS = (
+    "source_url",
+    "license",
+    "license_url",
+    "attribution",
+    "restrictions",
+    "reason",
+)
+
+
+def _reference_terms() -> dict[str, dict[str, str]]:
+    try:
+        with (_ASSETS / "resource_terms" / "rights.json").open(encoding="utf-8") as f:
+            records = json.load(f)["records"]
+    except (OSError, ValueError, KeyError) as error:
+        logging.warning("Could not read reference source terms: %s", error)
+        return {}
+    return {
+        code: {key: row[key] for key in _TERMS_FIELDS if key in row}
+        for row in records
+        if row["catalog"] == "reference"
+        for code in row["entries"]
+    }
 
 
 def _int_or_none(text: str | None) -> int | None:
@@ -125,26 +154,32 @@ PET_GENOMES: list[dict[str, Any]] = [
 ]
 
 
+@cache
 def get_available_genomes() -> list[dict[str, Any]]:
-    global _GENOME_DATA_CACHE
-    if _GENOME_DATA_CACHE:
-        return _GENOME_DATA_CACHE
-
-    cli_root = absolute_path(__file__).parents[2]
-    csv_path = cli_root / "assets" / "reference" / "seed_genomes.csv"
-
-    if Path(csv_path).exists():
-        _GENOME_DATA_CACHE = load_genomes_from_csv(str(csv_path))
-
-    if not _GENOME_DATA_CACHE:
-        _GENOME_DATA_CACHE = [dict(g) for g in FALLBACK_GENOMES]
+    csv_path = _ASSETS / "reference" / "seed_genomes.csv"
+    genomes = load_genomes_from_csv(str(csv_path)) or [
+        dict(g) for g in FALLBACK_GENOMES
+    ]
 
     # Append pet genomes if not already present
     for pg in PET_GENOMES:
-        if not any(g["final"] == pg["final"] for g in _GENOME_DATA_CACHE):
-            _GENOME_DATA_CACHE.append(dict(pg))
+        if not any(g["final"] == pg["final"] for g in genomes):
+            genomes.append(dict(pg))
 
-    return _GENOME_DATA_CACHE
+    terms_by_code = _reference_terms()
+    for genome in genomes:
+        code = genome["code"]
+        terms = terms_by_code.get(_REFERENCE_TERMS_ALIASES.get(code, code))
+        genome["terms"] = (
+            dict(terms)
+            if terms
+            else {
+                "license": "unspecified",
+                "reason": "No source-rights record is available for this catalog entry.",
+            }
+        )
+
+    return genomes
 
 
 def get_genome_status(final_name: str, reflib_dir: str) -> str:

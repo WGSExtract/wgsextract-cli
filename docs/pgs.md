@@ -78,7 +78,9 @@ or citation is reported explicitly, never guessed.
 ## Inputs and matching
 
 - Choose the **same build** as the VCF. Only GRCh37 and GRCh38 are supported.
-  Known chromosome-1 lengths inconsistent with `--build` are refused.
+  Known chromosome-1 lengths inconsistent with `--build` are refused for the
+  VCF, companion gVCF and `--ref`, including T2T CHM13 lengths. Unknown lengths
+  (such as sliced references) do not verify the build.
 - Select `--sample NAME` for a multi-sample VCF.
 - An explicit diploid genotype can match. Missing records, `./.`, site- or
   sample-filtered (`FILTER` or `FORMAT/FT`) calls, unresolved alleles and
@@ -87,8 +89,9 @@ or citation is reported explicitly, never guessed.
 - Reference evidence: given a gVCF, or a variant VCF whose caller published
   a gVCF beside it (`--reference-evidence gvcf`, found through the caller's
   result manifest), a site is homozygous reference only where the gVCF
-  calls it callable reference: enough depth and, where the gVCF has GQ,
-  genotype quality (the `confidence_*` settings). Sites the gVCF calls
+  provides a diploid reference call with enough depth and, where the gVCF
+  has GQ, genotype quality (the `confidence_*` settings). Haploid and other
+  non-diploid reference calls do not contribute dosage. Sites the gVCF calls
   `uncovered`, `low_quality_reference`, `filtered`, `no_call`, `variant`,
   `excluded_by_policy` or `not_assessed` stay missing, counted under that
   name. Sites the VCF doesn't list need an indexed `--ref` to check their

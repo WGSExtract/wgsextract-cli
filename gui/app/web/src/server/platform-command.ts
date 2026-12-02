@@ -100,5 +100,5 @@ async function exists(filePath: string) {
 }
 
 export function powerShellSingleQuotedString(value: string) {
-    return `'${String(value).replaceAll("'", "''")}'`;
+    return `'${String(value).replace(/['\u2018-\u201b]/g, "$&$&")}'`;
 }

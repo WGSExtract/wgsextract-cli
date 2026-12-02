@@ -306,6 +306,7 @@
 "app.workspaceLocation.move.title" = "Verschieben"  # i18n-source-hash:76cdb950
 "app.workspaceLocation.moving.format" = "Wird verschoben: %{percent} %"  # i18n-source-hash:d381b373
 "app.workspaceLocation.note" = "Enthält die Einstellungsdatei und den Standardort für die Ordner, die Sie verwalten. Beim Verschieben dieses Arbeitsbereichs wird alles verschoben, was sich noch darin befindet. Ordner, die bereits aus dem Arbeitsbereich verschoben wurden, bleiben, wo sie sind. So legen Sie fest, wo große Datenordner auf Ihrem System liegen."  # i18n-source-hash:62f57202
+"app.workspaceLocation.remainingSource.format" = "Der neue Speicherort ist aktiv. Der ursprüngliche Ordner wurde unter %{path} aufbewahrt. Suchen Sie dort nach Dateien, die beim Verschieben hinzugekommen sind oder geändert wurden, bevor Sie den Ordner löschen, um Speicherplatz freizugeben."  # i18n-source-hash:3c6278b2
 "app.workspaceLocation.settingOnly.title" = "Nur Einstellung ändern"  # i18n-source-hash:95a44482
 "app.workspaceLocation.title" = "Speicherort des Benutzer-Arbeitsbereichs"  # i18n-source-hash:3e182ff1
 "app.workspaceLocation.useDefault.title" = "Standard verwenden"  # i18n-source-hash:e145072a

@@ -13,6 +13,7 @@ import pytest
 from tests.htslib_helpers import needs_tools, run_wgsextract, sam_to_bam, write_fasta
 from wgsextract_cli import api
 from wgsextract_cli.commands.genotyping import long_read_repeats, repeats
+from wgsextract_cli.commands.genotyping.common import Alignment
 from wgsextract_cli.commands.genotyping.repeats import THRESHOLDS
 from wgsextract_cli.core.pixi_tools import pixi_env_tool
 from wgsextract_cli.core.utils import UsageError
@@ -245,11 +246,14 @@ def test_bundled_catalogs_hold_every_disease_repeat_their_build_has(build, calle
     """Only hg19 lacks a repeat: NOTCH2NLC, which GRCh37 doesn't hold (#643
     review); `typing str` reports it as unavailable."""
     text = CATALOGS.joinpath(f"{build}.{caller}.bed").read_text()
+    assert text.startswith("# Modified by WGS Extract")
+    alignment = Alignment("sample.bam", CONTIGS, build, True, None, "sample", ".", "1")
+    rows = long_read_repeats.catalog_rows(alignment, caller, catalog=None)
     ids = {
         line.split("\t")[4]
         if caller == "longtr"
         else line.split("ID=")[1].split(";")[0]
-        for line in text.splitlines()
+        for line in rows
     }
     assert set(THRESHOLDS) - ids == ({"NOTCH2NL"} if build == "hg19" else set())
 

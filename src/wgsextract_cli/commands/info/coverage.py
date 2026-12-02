@@ -35,6 +35,15 @@ def coverage_map(
         return existing_full_coverage(input_p, path, n_lengths, lengths)
     if info_cmd not in ("calculate-coverage", "coverage-sample"):
         return {}
+    if region and info_cmd == "calculate-coverage":
+        from wgsextract_cli.core.region_selection import normalized_region
+        from wgsextract_cli.core.utils import UsageError
+
+        try:
+            # A previous release may have cached chr:pos as pos through contig end.
+            region = normalized_region(region, lengths or None, brace_contigs=True)
+        except ValueError as exc:
+            raise UsageError(f"--region: {exc}") from exc
     path = coverage_path(info_cmd, input_p, outdir, region)
     stem = str(Path(outdir, Path(input_p).name))
     if info_cmd == "calculate-coverage":

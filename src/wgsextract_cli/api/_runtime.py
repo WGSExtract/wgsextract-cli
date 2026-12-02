@@ -72,6 +72,7 @@ READ_ONLY_COMMANDS = frozenset(
     {
         "info",
         "info chip",
+        "fastq info",
         "lookup",
         "sample show",
         "ref status",

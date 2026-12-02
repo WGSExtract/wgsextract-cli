@@ -20,6 +20,7 @@ _CHUNK_BYTES = 64 * 1024
 class FastqStatistics(NamedTuple):
     reads: int
     read_length: float | None
+    exact: bool = False  # counted to the end, not extrapolated from a prefix
 
 
 class AlignmentSample(NamedTuple):
@@ -269,7 +270,7 @@ def fastq_statistics(path: PathInput) -> FastqStatistics | None:
         f"{reads:,}",
         f"{consumed:,}",
     )
-    return FastqStatistics(reads, read_length or None)
+    return FastqStatistics(reads, read_length or None, exact)
 
 
 def fastq_input_statistics(
@@ -286,7 +287,7 @@ def fastq_input_statistics(
         if reads and all(sample.read_length is not None for sample in valid)
         else None
     )
-    return FastqStatistics(reads, length)
+    return FastqStatistics(reads, length, all(sample.exact for sample in valid))
 
 
 def fastq_input_reads(r1: PathInput, r2: PathInput | None = None) -> int | None:

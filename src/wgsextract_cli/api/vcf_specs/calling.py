@@ -50,7 +50,7 @@ class _SmallVariantParams(Params):
     )
     region: str | None = param(
         None,
-        help="Chromosomal region (e.g. chrM, chrY:10000-20000)",
+        help="Contig, one base, or inclusive range",
         flags=("-r", "--region"),
     )
     parallel: bool | None = param(
@@ -479,7 +479,7 @@ class VcfClair3Params(_CallerParams):
 
     region: str | None = param(
         None,
-        help="Chromosomal region (e.g. chr20:1-1000000)",
+        help="Contig, base, range, or BED",
         flags=("-r", "--region"),
         splits=_comma_items,
     )

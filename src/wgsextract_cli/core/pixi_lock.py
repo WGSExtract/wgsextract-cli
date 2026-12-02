@@ -26,6 +26,7 @@ def hold_metadata_lock(lock: LockType) -> Iterator[None]:
         yield
     finally:
         lock.release()
+    checkpoint()
 
 
 def file_stamp(path: Path) -> FileStamp | None:
@@ -57,20 +58,27 @@ def coalesced_package_query(
         if not pending.cancelled():
             return pending.result()
 
+    check_on_exit = True
     try:
         result = query()
-        pending.set_result(result)
-        return result
     except Cancelled:
         # The owner stopped, not the shared query's other callers.
+        check_on_exit = False
         raise
     except BaseException as error:
         pending.set_exception(error)
+        check_on_exit = isinstance(error, Exception)
         raise
+    else:
+        pending.set_result(result)
+        return result
     finally:
         with _query_lock:
             del _queries[key]
             pending.cancel()
+        # A completed answer is shareable, but a cancelled owner must stop.
+        if check_on_exit:
+            checkpoint()
 
 
 @lru_cache(maxsize=8)

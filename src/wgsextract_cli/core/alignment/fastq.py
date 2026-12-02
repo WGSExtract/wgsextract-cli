@@ -163,7 +163,7 @@ def validate_fastq(r1: str, r2: str | None = None) -> FastqStatistics:
             if reads % 1024 == 0:
                 report("reads_validation", f"Validated {reads:,} reads.")
                 checkpoint()
-    return FastqStatistics(reads, bases / reads if reads else None)
+    return FastqStatistics(reads, bases / reads if reads else None, exact=True)
 
 
 def check_primary_reads(path: str, expected: int, ref: str) -> None:
