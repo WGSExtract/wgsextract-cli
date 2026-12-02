@@ -100,11 +100,11 @@ def plain_help(text: str | None) -> str:
     return (text or "").replace("%%", "%")
 
 
-def first_sentence(text: str) -> str:
-    sentences = re.split(
+def first_sentence(text: str, width: int = 0) -> str:
+    head = re.split(
         r"(?<!e\.g\.)(?<!i\.e\.)(?<=[.!?])\s+(?=[A-Z(])", " ".join(text.split())
-    )
-    return sentences[0]
+    )[0]
+    return textwrap.shorten(head, width, placeholder="...") if width else head
 
 
 @dataclass(frozen=True)
@@ -469,7 +469,7 @@ def index_json(
             "path": entry.path,
             "tier": entry.tier,
             "certification": certification.level.value,
-            "summary": first_sentence(entry.summary) if compact else entry.summary,
+            "summary": first_sentence(entry.summary, 120) if compact else entry.summary,
         }
         if compact:
             command["key_flags"] = [
