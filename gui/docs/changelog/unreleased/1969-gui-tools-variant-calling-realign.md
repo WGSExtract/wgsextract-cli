@@ -21,7 +21,7 @@
   ([#1969, simplify diploid FASTA encoding and refine GUI tools, variant calling, and realign layouts](https://github.com/WGSExtract/wgsextract-cli/pull/1969)).
 - Renamed caller-specific Variant Calling option labels across all locales and
   reordered `Clair3: model (optional)` and `DeepVariant: model` below
-  `CNV base ploidy`
+  `CNV baseline ploidy`
   ([#1969, simplify diploid FASTA encoding and refine GUI tools, variant calling, and realign layouts](https://github.com/WGSExtract/wgsextract-cli/pull/1969)).
 - Moved the Realign / Unalign action buttons onto a single row with the disk
   space estimate directly above them and grouped Advanced options into an

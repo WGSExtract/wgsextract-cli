@@ -469,12 +469,16 @@ def check_all_dependencies(
     from wgsextract_cli import __version__
 
     exe_name = "wgsextract.exe" if sys.platform == "win32" else "wgsextract"
-    sibling_cli = Path(sys.executable).with_name(exe_name)
-    cli_path = (
-        str(sibling_cli)
-        if sibling_cli.is_file()
-        else shutil.which("wgsextract") or sys.executable
+    py_dir = Path(sys.executable).parent
+    cli_candidates = (
+        (py_dir / "Scripts" / exe_name, py_dir / exe_name)
+        if sys.platform == "win32"
+        else (py_dir / exe_name,)
     )
+    cli_path = next(
+        (str(candidate) for candidate in cli_candidates if candidate.is_file()),
+        None,
+    ) or (shutil.which("wgsextract") or sys.executable)
     results["mandatory"].append(
         {
             "name": "WGSExtract-cli",

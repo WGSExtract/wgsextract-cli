@@ -238,7 +238,7 @@ def decode_insertion_seq(ins_seq: str) -> tuple[str, str]:
                 "nested insertions inside an insertion contig are not permitted."
             )
         a1, a2 = decode_diploid_base(ch)
-        if a1 in (".", "N") or a2 in (".", "N"):
+        if a1 == "N" or a2 == "N":
             raise WGSExtractError(
                 f"Insertion contig contains undetermined base {ch!r}."
             )

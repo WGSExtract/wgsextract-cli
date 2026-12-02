@@ -385,7 +385,8 @@ print("samtools 1.21")
         assert _same_path(get_tool_path("granite"), granite)
 
     assert get_tool_path("granite") is None
-    assert [(row["name"], row["version"]) for row in results["mandatory"][1:]] == [
+    by_name = {row["name"]: row for row in results["mandatory"]}
+    assert [(name, by_name[name]["version"]) for name in ("samtools", "granite")] == [
         ("samtools", "samtools 1.21"),
         ("granite", "granite (0.5.0)"),
     ]
@@ -435,6 +436,7 @@ def test_check_all_dependencies_marks_crashing_tools_missing(host):
 
     by_name = {r["name"]: r for r in results["mandatory"] + results["optional"]}
     assert list(by_name) == [
+        "WGSExtract-cli",
         "Python Runtime",
         "samtools",
         "bcftools",

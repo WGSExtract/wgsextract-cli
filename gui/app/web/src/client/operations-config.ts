@@ -39,11 +39,39 @@ export async function fieldValueChanged(value: string, control: ControlSpec) {
     const configValue = control.kind === "path" && control.multiple === true ? firstPathValue(value) : value;
     await syncBoundConfigSettings(control.id, configValue, isMulti ? {} : { removeFieldIDs: [control.id] });
 }
-export async function checkedOptionsChanged(selectedIDs: Set<string>, control: ControlSpec) {
-    state.checkedOptions[control.id] = selectedIDs;
+let checkedPersistQueue: Promise<void> = Promise.resolve();
+
+export function checkedOptionsChanged(selectedIDs: Set<string>, control: ControlSpec) {
+    return checkedOptionGroupsChanged([{ control, selectedIDs }]);
+}
+
+export function checkedOptionGroupsChanged(updates: readonly { control: ControlSpec; selectedIDs: Set<string> }[]) {
+    const snapshots = updates.map(({ control, selectedIDs }) => {
+        const copy = new Set(selectedIDs);
+        state.checkedOptions[control.id] = copy;
+        return { control, value: [...copy].sort().join(",") };
+    });
     clearActionPrecheckCache();
-    const value = [...selectedIDs].sort().join(",");
-    await syncBoundConfigSettings(control.id, value, { removeCheckedIDs: [control.id] });
+    const boundUpdates: Array<{ control: ControlSpec; setting: ConfigSetting }> = [];
+    const removeCheckedIDs: string[] = [];
+    for (const { control, value } of snapshots) {
+        const bindings = configSettingBindings(control.id);
+        if (bindings.length) {
+            removeCheckedIDs.push(control.id);
+            for (const binding of bindings) {
+                state.configValues[configValueKey(binding.control, binding.setting)] = value;
+                boundUpdates.push(binding);
+            }
+        }
+    }
+    const run = checkedPersistQueue.catch(() => {}).then(async () => {
+        for (const binding of boundUpdates) {
+            await saveConfig(binding.control, false, [binding.setting]);
+        }
+        await persistBundleState(removeCheckedIDs.length ? { removeCheckedIDs } : {});
+    });
+    checkedPersistQueue = run;
+    return run;
 }
 async function loadConfigIntoState(control: ControlSpec) {
     const result = await api<ConfigLoadResponse>("/api/config/load", {

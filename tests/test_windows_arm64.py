@@ -93,7 +93,9 @@ def test_arm64_dependency_report_explains_unsupported_tools_without_install_hint
     arguments: dict[str, list[str]] = {"mandatory": [], "optional": []}
     arguments[category] = ["gatk", "run_deepvariant"]
     results = dependency_checks.check_all_dependencies(**arguments)
-    reports = [row for row in results[category] if row["name"] != "Python Runtime"]
+    reports = [
+        row for row in results[category] if row["name"] in {"gatk", "run_deepvariant"}
+    ]
     assert len(reports) == 2
     assert all("native Windows ARM64" in row["version"] for row in reports)
     assert all(row["path"] is None for row in reports)

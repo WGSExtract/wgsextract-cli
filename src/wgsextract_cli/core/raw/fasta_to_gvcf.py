@@ -573,7 +573,7 @@ def _emit_contig_gvcf(
 
         flush_nocall_block(i - 1)
 
-        # Deletion starting directly at i (pos 1 or immediately after unread '.'/'N')
+        # Deletion starting directly at i (pos 1 or immediately after unread 'N')
         if ch_u in DELETION_CHARS:
             flush_ref_block(i - 1)
             span_start = i

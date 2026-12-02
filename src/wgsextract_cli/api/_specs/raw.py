@@ -189,7 +189,7 @@ class RawFromFastaParams(Params):
     )
     emit_nocall_blocks: bool = param(
         False,
-        help="Emit explicit ./. gVCF blocks for unread ('.') stretches instead "
+        help="Emit explicit ./. gVCF blocks for unread ('N') stretches instead "
         "of leaving coverage gaps.",
         action="store_true",
     )

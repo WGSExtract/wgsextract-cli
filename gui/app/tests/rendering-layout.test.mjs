@@ -544,3 +544,86 @@ test("Variant Calling places Select All and Deselect All inline beside Merged an
   const rowHtml = renderActionRows([realign, unalign], context, owner, new Map());
   assert.match(rowHtml, /class="action-row"><div class="action-row-prechecks">[\s\S]*Estimated 10 GB needed\.[\s\S]*<\/div>\s*<span class="action-stack"[\s\S]*data-action-id="realign"[\s\S]*data-action-id="unalign"/);
 });
+
+test("checkboxMatrix serializes overlapping bulk updates and keeps installed fixed cells clickable", async () => {
+  const { state, renderSection } = await clientView();
+  const { checkedOptionGroupsChanged } = await import("../dist/web/src/client/operations.js");
+  const { readFileSync } = await import("node:fs");
+  const matrix = {
+    id: "callers", kind: "checkboxMatrix", label: "Callers", rowHeader: "Tool",
+    installTooltip: "%{tool} isn't installed.",
+    columns: [{ id: "snp", title: "SNP" }, { id: "indel", title: "Indel" }],
+    matrixRows: ["types_fixed", "types_missing"],
+    dataSource: { path: "deps.sh" },
+  };
+  const fixedRow = {
+    id: "types_fixed", kind: "checkboxGroup", label: "FixedCaller", tools: ["fixed"], action: "run-fixed",
+    options: [{ id: "snp", title: "SNP", fixed: true, selected: true }, { id: "indel", title: "Indel", fixed: true, selected: true }],
+  };
+  const missingRow = {
+    id: "types_missing", kind: "checkboxGroup", label: "MissingCaller", tools: ["missing"], action: "run-missing",
+    options: [{ id: "snp", title: "SNP", fixed: true, selected: true }],
+  };
+  const run = (id, rowID) => ({
+    id, title: id, command: { executable: "tool", arguments: [id] },
+    disabledWhen: [{ placeholder: rowID, exists: false }],
+  });
+  const section = { id: "calling", title: "Calling", collapsible: false, controls: [matrix, fixedRow, missingRow], actions: [run("run-fixed", "types_fixed"), run("run-missing", "types_missing")] };
+  const page = { id: "page", title: "Page", sections: [section] };
+  state.manifest = { id: "demo", pages: [page] };
+  state.uiMode = "advanced";
+  state.dataSourcePayloads.set("control:callers", { tools: {
+    fixed: { status: "installed", canInstall: false, note: "" },
+    missing: { status: "missing", canInstall: true, note: "" },
+  } });
+
+  // Installed fixed cells stay clickable (with data-check-fixed="true") while unavailable ones stay disabled.
+  state.checkedOptions = { types_fixed: new Set(), types_missing: new Set() };
+  const html = renderSection(section, page);
+  const rows = html.match(/<tr[\s\S]*?<\/tr>/g).slice(1);
+  assert.match(rows[0], /data-check-group="types_fixed" value="snp" data-check-fixed="true"[^>]*>(?!.*disabled)/);
+  assert.doesNotMatch(rows[0], /data-check-group="types_fixed"[^>]*disabled/);
+  assert.match(rows[0], /<button[^>]*data-action-id="run-fixed"[\s\S]*?disabled>/);
+  assert.match(rows[1], /data-check-group="types_missing"[^>]*disabled/);
+
+  // Overlapping bulk updates (Select All immediately followed by Deselect All) persist in click order.
+  const originalFetch = globalThis.fetch;
+  const savedBodies = [];
+  let releaseFirst;
+  const firstHold = new Promise((resolve) => { releaseFirst = resolve; });
+  globalThis.fetch = async (_url, init) => {
+    const body = JSON.parse(init.body);
+    savedBodies.push(body.state.checkedOptions);
+    if (savedBodies.length === 1) await firstHold;
+    return new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } });
+  };
+  try {
+    const first = checkedOptionGroupsChanged([
+      { control: fixedRow, selectedIDs: new Set(["snp", "indel"]) },
+      { control: missingRow, selectedIDs: new Set(["snp"]) },
+    ]);
+    const second = checkedOptionGroupsChanged([
+      { control: fixedRow, selectedIDs: new Set() },
+      { control: missingRow, selectedIDs: new Set() },
+    ]);
+    releaseFirst();
+    await Promise.all([first, second]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  assert.equal(savedBodies.length, 2);
+  assert.deepEqual(savedBodies[1].types_fixed, []);
+  assert.deepEqual(savedBodies[1].types_missing, []);
+
+  // WGSExtract extract.json leaves GATK and DeepVariant without containerFallback and gates all callers via disabledWhen.
+  const extractPage = JSON.parse(readFileSync(new URL("../../examples/WGSExtract/pages/extract.json", import.meta.url), "utf8"));
+  const vc = extractPage.sections.find((entry) => entry.id === "variant-calling");
+  const byControl = new Map(vc.controls.map((c) => [c.id, c]));
+  assert.equal(byControl.get("vcf_types_gatk").containerFallback, undefined);
+  assert.equal(byControl.get("vcf_types_deepvariant").containerFallback, undefined);
+  const callerActions = vc.actions.filter((a) => !a.checkSelection);
+  assert.ok(callerActions.length >= 8);
+  for (const action of callerActions) {
+    assert.ok(Array.isArray(action.disabledWhen) && action.disabledWhen.length > 0, `${action.id} should declare disabledWhen`);
+  }
+});
