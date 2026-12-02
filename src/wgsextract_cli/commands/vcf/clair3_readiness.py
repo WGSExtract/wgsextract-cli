@@ -7,7 +7,6 @@ checks with (``require_supported_platform``, ``verify_gpu``,
 from __future__ import annotations
 
 import sys
-from pathlib import Path
 
 from wgsextract_cli.api.vcf_specs.calling import VcfClair3Params
 from wgsextract_cli.core.alignment.metadata import get_bam_header
@@ -84,11 +83,11 @@ def _gpu_items() -> tuple[Item, list[Item]]:
                 "backend",
                 "Clair3 --gpu (Apple Silicon MPS)",
                 RUNNABLE,
-                path=str(setup.launcher),
+                path=setup.launcher,
                 version=setup.version,
                 evidence={
-                    "launcher": str(setup.launcher),
-                    **package_evidence(str(setup.launcher), MPS_CLAIR3),
+                    "launcher": setup.launcher,
+                    **package_evidence(setup.launcher, MPS_CLAIR3),
                 },
             ),
             [],
@@ -138,7 +137,9 @@ def gpu_item(*, runs: bool, devices: tuple[int, ...] = ()) -> Item:
 
 def _model_item(choice: str | None, header: str, launcher: object) -> Item:
     try:
-        model = choose_model(choice, header, Path(str(launcher)) if launcher else None)
+        model = choose_model(
+            choice, header, launcher if isinstance(launcher, str) else None
+        )
     except ModelMissing as error:
         return Item("model", choice or "Clair3 model", MISSING, detail=str(error))
     except WGSExtractError as error:

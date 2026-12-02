@@ -27,9 +27,9 @@
     }
   },
   "files": {
-    "hg19.longtr.bed": "830dc6fb087f2b242280fb3f1beed38aabb41a16d95d25c64c1abb50072b86a0",
-    "hg19.strkit.bed": "35b1e508506ff9a0cceec5798c7cc4c69c5695a5b900c08fd30a7dfecf1b2336",
-    "hg38.longtr.bed": "d7f49b4b237a94fc32dd5a2db52feb4193d2445d324f9c9ca35e8585fe1fb213",
-    "hg38.strkit.bed": "441bd151ea560078b7a194c1428125176f93e0ae568979e084e0535f6ca293b3"
+    "hg19.longtr.bed": "462c9cb9ff67b3956dc0c2f8655752732b60679a563bf6adc5cd8f5cff1c0310",
+    "hg19.strkit.bed": "cda954cea44a2385ef29804e9114ab9978dc80469304d51bd964f239799ebc4d",
+    "hg38.longtr.bed": "94b39cd754b971187cb207fa64f1900b040adc44219edce55f07f74fb1a908a3",
+    "hg38.strkit.bed": "130a2267ad07ae8bb49ba8ca7e0af041aa8bfba09313add88fb18404d3240ef7"
   }
 }

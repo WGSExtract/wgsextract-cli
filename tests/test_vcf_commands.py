@@ -282,17 +282,6 @@ def test_chain_fails_instead_of_copying_unannotated_input(tmp_path, scenario):
 # --- vcf trio / filter ----------------------------------------------------------
 
 
-def test_trio_indices_follow_merge_order_for_duplicate_names():
-    from wgsextract_cli.commands.vcf import filter_trio
-
-    samples = {"p": ["S"], "m": ["S"], "f": ["S", "S2"]}
-    with patch.object(filter_trio, "get_vcf_samples", side_effect=samples.get):
-        assert filter_trio.trio_sample_indices("p", "m", "f") == (0, 1, 2)
-    samples["p"] = ["A", "B"]
-    with patch.object(filter_trio, "get_vcf_samples", side_effect=samples.get):
-        assert filter_trio.trio_sample_indices("p", "m", "f") == (0, 2, 3)
-
-
 @needs_bcftools
 def test_trio_with_same_sample_name_and_mixed_contig_names(tmp_path):
     from wgsextract_cli.commands.vcf import filter_trio

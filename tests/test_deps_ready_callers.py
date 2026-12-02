@@ -111,7 +111,7 @@ def test_1183_an_unpinned_clair3_model_is_ready_but_unverified(
 
 
 @needs_tools("samtools", "bcftools", "tabix")
-def test_1183_clair3_gpu_records_image_driver_and_devices_without_pulling(
+def test_1183_clair3_gpu_records_image_version_driver_and_devices_without_pulling(
     offline, cuda_readiness, tmp_path, capsys
 ):
     reads = cuda_readiness.reads
@@ -123,7 +123,8 @@ def test_1183_clair3_gpu_records_image_driver_and_devices_without_pulling(
     )  # fmt: skip
 
     assert (code, details["status"]) == (0, "ready_unverified")
-    assert item(details, "backend")["status"] == "runnable"
+    backend = item(details, "backend")
+    assert (backend["status"], backend["version"]) == ("runnable", "2.0.6")
     image = item(details, "image")
     assert (image["status"], image["evidence"]["image_id"]) == ("runnable", "sha256:1")
     gpu = item(details, "gpu")

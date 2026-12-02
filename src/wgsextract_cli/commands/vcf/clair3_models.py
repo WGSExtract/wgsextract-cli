@@ -139,16 +139,16 @@ def pinned_models() -> dict[str, dict[str, object]]:
     return models
 
 
-def bundled_models_dir(launcher: Path | None = None) -> Path | None:
+def bundled_models_dir(launcher: str | None = None) -> Path | None:
     """Bioconda ships its pre-trained models in the package's bin/models."""
-    tool = str(launcher) if launcher is not None else get_tool_path(CLAIR3)
+    tool = launcher if launcher is not None else get_tool_path(CLAIR3)
     candidates = []
     if tool and Path(tool).is_file():
         candidates += [
             Path(tool).parent / "models",
             Path(tool).resolve().parent / "models",
         ]
-    elif prefix := pixi_env_prefix("clair3"):
+    elif prefix := pixi_env_prefix("clair3-mps" if launcher is not None else "clair3"):
         candidates.append(prefix / "bin" / "models")
     return next((path for path in candidates if path.is_dir()), None)
 
@@ -289,7 +289,7 @@ def check_model_matches(model_name: str, detected: set[Chemistry]) -> None:
                 break
 
 
-def choose_model(choice: str | None, header: str, launcher: Path | None = None) -> Path:
+def choose_model(choice: str | None, header: str, launcher: str | None = None) -> Path:
     """The model a run uses, unverified: ``choice`` (--model), then
     clair3_model in config.toml, then the basecaller metadata; refused for
     reads of another chemistry."""
@@ -323,7 +323,7 @@ def choose_model(choice: str | None, header: str, launcher: Path | None = None) 
     return model
 
 
-def select_model(choice: str | None, header: str, launcher: Path | None = None) -> Path:
+def select_model(choice: str | None, header: str, launcher: str | None = None) -> Path:
     """``choose_model``'s model, verified against its pinned digests."""
     model = choose_model(choice, header, launcher)
     verify_model(model)

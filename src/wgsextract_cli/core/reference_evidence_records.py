@@ -123,6 +123,19 @@ def _sample(fields: Sequence[str]) -> dict[str, str]:
     return dict(zip(keys, fields[9].split(":"), strict=False)) if keys else {}
 
 
+def restrict_reference_ploidy(
+    fields: Sequence[str],
+    state: State,
+    effective: int | None,
+    required: int | None,
+) -> State:
+    if state is State.CALLABLE_REFERENCE and required is not None:
+        alleles = re.split(r"[/|]", _sample(fields)["GT"])
+        if len(alleles) != required or effective not in (None, required):
+            return State.NO_CALL
+    return state
+
+
 def reference_depth(
     info: Mapping[str, str], values: Mapping[str, str], *, block: bool
 ) -> int | None:

@@ -21,6 +21,10 @@ the FASTA via `samtools faidx`.
 
 Only public reference-genome nucleotides at public marker coordinates are
 stored; no genotypes, sample data, or vendor probe definitions are included.
+Credit 1000 Genomes/IGSR for hs37d5 and UCSC for hg38. Those assembly terms
+do not establish rights for the selection of coordinates from the vendor
+templates or the separate UCSC liftOver inputs. See the `wheel/microarray-ref-bases`
+entries in `assets/resource_terms/rights.json` for the known gaps.
 
 ## Rebuild
 

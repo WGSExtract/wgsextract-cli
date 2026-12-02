@@ -74,6 +74,7 @@ ADVANCED_OPTIONS: dict[str, tuple[str, ...]] = {
         "--tandem-repeats",
     ),
     "vcf gatk": ("--no-gpu-memory-check",),
+    "vcf trio": ("--min-depth", "--proband-sex"),
     "vcf deepvariant": (
         "--checkpoint",
         "--batch-size",

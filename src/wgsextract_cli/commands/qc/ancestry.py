@@ -335,6 +335,7 @@ def vcf_genotypes(
     confident: IntervalIndex | None = None,
     evidence: str | None = None,
     reference_fasta: str | None = None,
+    required_reference_ploidy: int | None = None,
 ) -> Genotypes:
     """A VCF sample's genotypes at the reference sites (also used by `score
     pgs` for its PCA projection). With ``evidence``, an indexed gVCF whose
@@ -439,7 +440,9 @@ def vcf_genotypes(
                 f"chr{contig.removeprefix('chr')}",
             )
         }
-        source = reference_evidence.ReferenceEvidence(evidence, known)
+        source = reference_evidence.ReferenceEvidence(
+            evidence, known, required_reference_ploidy=required_reference_ploidy
+        )
         located = _index(
             ((_contig(int(sites.chrom[i]), chr_prefix), int(sites.pos[i])), i)
             for i in absent
