@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from scripts.ci_changes import routes
+from scripts.ci_changes import queue_test_targets, routes
 from scripts.ci_select_replay import failed_test_files
 from scripts.ci_select_tests import (
     CI_TESTS,
@@ -543,6 +543,21 @@ def test_1496_split_help_catalog_selects_help_contract_tests() -> None:
         "tests/test_regen.py",
     }.issubset(selected)
     assert "tests/test_cli_help.py" in docs_test_targets(paths)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "src/wgsextract_cli/cli/registration/raw.py",
+        "src/wgsextract_cli/core/command_messages/microarray.py",
+        "src/wgsextract_cli/api/_specs/cohort.py",
+    ],
+)
+def test_1906_help_changes_run_budget_guard_on_merged_tree(path: str) -> None:
+    assert (
+        "tests/test_cli_help.py::test_help_stays_token_efficient"
+        in queue_test_targets([path])
+    )
 
 
 def test_914_real_leaf_module_does_not_select_unrelated_ci_tests() -> None:

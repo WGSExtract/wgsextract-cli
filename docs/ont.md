@@ -555,6 +555,52 @@ digests pinned in `src/wgsextract_cli/assets/clair3/models.json`, which
 covers 31 ONT models from both catalogs. A mismatch is an error. A model
 without a pin, such as a custom one, runs with a warning.
 
+#### Clair3 split inference
+
+The experimental ONNX commands support only Clair3 2.0.5's ONT
+`r1041_e82_400bps_sup_v400` checkpoints. Get the two `.pt` files from HKU
+using the explicit download above, substituting `v400` for `v420` in the
+model name. The model is subject to the research-only ONT Public License
+1.0. WGS Extract does not distribute the checkpoint or its ONNX export.
+
+On Linux x64, install the optional environment, then export the local files:
+
+```sh
+pixi install --locked -e onnx
+wgsextract ref clair3-onnx --stage pileup \
+  --checkpoint clair3-models/r1041_e82_400bps_sup_v400/pileup.pt \
+  --output pileup.onnx
+wgsextract ref clair3-onnx --stage full_alignment \
+  --checkpoint clair3-models/r1041_e82_400bps_sup_v400/full_alignment.pt \
+  --output full_alignment.onnx
+```
+
+The exporter checks the SHA-256 of both the input checkpoint and the generated
+graph. It runs offline and leaves the previous output intact if a checksum
+doesn't match.
+
+On native Windows x64 or Linux x64, install `onnx` explicitly and score an
+array saved by a Clair3 feature pipeline:
+
+```text
+wgsextract vcf clair3-onnx --stage pileup --model pileup.onnx --tensors pileup.npy --output pileup.prediction
+```
+
+The input is an uncompressed NumPy `.npy` array from the model's inference
+boundary: pileup is `int32` `(N, 33, 18)` after Clair3's high-depth scaling;
+full alignment is `int8` `(N, 89, 33, 8)` without move-table features. Keep
+the candidate positions and alternate allele information in the same row
+order on the machine that created the tensors; neither is in the array.
+The output is a NumPy `float32` array with one row per candidate (24
+columns for pileup, 90 for full alignment), not a VCF.
+
+This is a stage for pipelines that already produce these tensors. It does
+not add a BAM-to-tensor command, decode VCF records, or phase variants on
+Windows. For a complete native Clair3 run, use Linux; on Windows, use WSL
+or Docker. No GPU execution provider is supported by this stage.
+
+#### Clair3 accuracy on public HG002
+
 On a 1 Mb slice (chr20:10-11 Mb) of public HG002 R10.4.1 sup reads (ONT's
 GIAB 2023.05 release, which records `basecaller_cfg
 dna_r10.4.1_e8.2_400bps_sup@v4.0.0`), realigned with `realign` and scored with
