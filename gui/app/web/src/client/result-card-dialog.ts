@@ -23,14 +23,23 @@ let request = 0;
  * is static HTML: its frame is sandboxed without scripts, forms, popups or navigation.
  */
 export async function openResultCard(filePath: string, labels: Labels, options: { onRerun?: () => void } = {}) {
+    return openCard(api<ResultCard>("/api/result/card", { body: { path: filePath } }), labels, options.onRerun);
+}
+
+export async function openHistoryResultCard(id: string, labels: Labels) {
+    return openCard(api<ResultCard>("/api/jobs/result-card", { body: { id } }), labels, undefined, labels.jobsHistoryCardUnavailable);
+}
+
+async function openCard(source: Promise<ResultCard>, labels: Labels, onRerun?: () => void, unavailable?: string) {
     const ticket = ++request;
     let card: ResultCard;
     try {
-        card = await api<ResultCard>("/api/result/card", { body: { path: filePath } });
+        card = await source;
     }
     catch (error) {
         // A deleted card or a refused path shows in the terminal, as Open and Show in Folder do.
-        appendTerminal("error", state.labels.terminalProcessErrorTitle, errorMessage(error));
+        if (ticket !== request) return;
+        appendTerminal("error", state.labels.terminalProcessErrorTitle, unavailable ?? errorMessage(error));
         scheduleRender();
         return;
     }
@@ -39,7 +48,7 @@ export async function openResultCard(filePath: string, labels: Labels, options: 
         return;
     }
     closeResultCard();
-    showCard(card, labels, options.onRerun);
+    showCard(card, labels, onRerun);
 }
 
 export function closeResultCard() {

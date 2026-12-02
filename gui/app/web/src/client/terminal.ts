@@ -1,4 +1,5 @@
 import { escapeAttribute, escapeHTML } from "./dom.js";
+import { maxSessionJobs } from "../../../shared/job-history.js";
 import type { TerminalEntry, TerminalStatus } from "../../../shared/types.js";
 import { formatLabel, renderIcon } from "./model.js";
 import { state } from "./state.js";
@@ -9,8 +10,6 @@ import { renderTerminalText } from "./terminal-output.js";
 import { renderStopJob, runningJobControls } from "./job-controls.js";
 export { appendTerminalOutput, discardPendingTerminalOutput } from "./terminal-output.js";
 
-/** Keeps a bounded history without dropping running or unconfirmed jobs. */
-const maxJobHistory = 200;
 const maxTerminalTabs = 40;
 
 function activeTerminalEntry(): TerminalEntry | undefined {
@@ -107,7 +106,8 @@ export function appendTerminal(kind: string, title: unknown, body = "", command 
     if (kind === "command") {
         entry.startedAt = Date.now();
         const history = [...state.jobHistory, entry];
-        let excess = history.length - maxJobHistory;
+        // Trim older finished jobs without losing reopenable logs or recovery IDs.
+        let excess = history.length - maxSessionJobs;
         state.jobHistory = excess > 0
             ? history.filter((job) => job.kind === "command" || job.kind === "unknown" || excess-- <= 0)
             : history;

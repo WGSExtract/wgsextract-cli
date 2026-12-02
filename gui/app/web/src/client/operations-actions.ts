@@ -1,5 +1,5 @@
 import { contextValue, displayCommand, firstPathValue, placeholdersIn } from "../../../shared/rendering.js";
-import { controlWithID, errorMessage, resolveText } from "./model.js";
+import { errorMessage, resolveText } from "./model.js";
 import { scheduleRender } from "./rerender.js";
 import { state } from "./state.js";
 import { api, apiStream } from "./api.js";
@@ -7,6 +7,7 @@ import { appendTerminal, appendTerminalOutput, terminalExitStatus, terminalProce
 import { enableServerJobStop, markJobSubmissionUnknown, runningJobControls, type JobControl } from "./job-controls.js";
 import { findTerminalEntry } from "./terminal-output.js";
 import { preferredOutput, resultCardOutput, resultNotice, type ResultDocument } from "../../../shared/result-document.js";
+import { actionOutcome, jobPrimaryFile } from "../../../shared/job-history.js";
 import { openResultCard } from "./result-card-dialog.js";
 import { actionNoticeKey } from "./result-view.js";
 import { openGenomeViewer } from "./genome-viewer-launcher.js";
@@ -27,7 +28,7 @@ type ActionStreamEvent =
     | { type: "submission-pending"; jobID: string | null }
     | { type: "start"; command: string; jobID?: string }
     | { type: "output"; text?: string }
-    | { type: "complete"; result: { exitCode: number; command: string; stderr?: string; resultDocument?: ResultDocument | null; lastResultDocumentPaths?: LastResultDocumentPaths } }
+    | { type: "complete"; result: { exitCode: number | null; command: string; stderr?: string; resultDocument?: ResultDocument | null; historyCardID?: string; lastResultDocumentPaths?: LastResultDocumentPaths } }
     | { type: "status-unknown"; jobID: string | null }
     | { type: "cancelled" }
     | { type: "error"; error?: string };
@@ -141,12 +142,13 @@ export async function streamCommand(
 ): Promise<number | null> {
     const command = action.command ? displayCommand(action.command, context) : "";
     const pageID = state.activePageID;
+    const primaryFile = jobPrimaryFile(action, context, state.manifest);
     const runningID = appendTerminal(
         "command",
         action.title,
         actionTerminalBody(action.title, context, action),
         command,
-        { ...primaryFileDetail(action, context), waitingForStream: true });
+        { ...(primaryFile ? { primaryFile } : {}), waitingForStream: true });
     const controller = new AbortController();
     const forwardAbort = () => controller.abort();
     if (options.signal?.aborted) {
@@ -258,8 +260,9 @@ function applyActionEvent(event: ActionStreamEvent, action: ActionSpec, context:
             delete tab.serverJobID;
             const result = event.result;
             const status = result.exitCode === 0 ? undefined : terminalExitStatus(result.exitCode, result.command);
-            tab.kind = result.exitCode === 0 ? "success" : status?.severity ?? "error";
+            tab.kind = actionOutcome(result.exitCode, result.resultDocument, status?.severity === "warning" ? "warning" : "error");
             tab.command = result.command;
+            if (result.historyCardID) tab.historyCardID = result.historyCardID;
             if (status) {
                 tab.status = status;
             }
@@ -310,7 +313,7 @@ function showResult(action: ActionSpec, document: ResultDocument | null) {
     }
 }
 
-function applyResultDocument(tab: TerminalEntry, document: ResultDocument | null, exitCode: number, stderr: string, noticeRun: NoticeRun | null) {
+function applyResultDocument(tab: TerminalEntry, document: ResultDocument | null, exitCode: number | null, stderr: string, noticeRun: NoticeRun | null) {
     if (document) {
         tab.result = document;
     }
@@ -320,28 +323,6 @@ function applyResultDocument(tab: TerminalEntry, document: ResultDocument | null
     }
 }
 
-/**
- * The job's main input for the Jobs list: the action's `primaryInput` placeholder, else the first file path
- * control the command uses. Blank when there is none.
- */
-function primaryFileDetail(action: ActionSpec, context: CommandContext): { primaryFile?: string } {
-    const candidates = action.primaryInput
-        ? [action.primaryInput]
-        : action.command
-            ? actionCommandPlaceholders(action.command).map(inputValueKey).filter(isFilePathControl)
-            : [];
-    for (const key of candidates) {
-        const value = String(contextValue(context, key) ?? "").trim();
-        if (value) {
-            return { primaryFile: value };
-        }
-    }
-    return {};
-}
-function isFilePathControl(key: string): boolean {
-    const control = controlWithID(key);
-    return control?.kind === "path" && control.pathType !== "directory";
-}
 function actionTerminalBody(title: unknown, context: CommandContext, action: ActionSpec | null = null) {
     return [
         actionExecutionLine(title, context, action),

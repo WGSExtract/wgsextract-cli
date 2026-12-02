@@ -3,8 +3,9 @@ import { multiPathControlsFromManifest } from "../../../../shared/rendering.js";
 import { resultDocumentSpecFor } from "../../../../shared/result-document.js";
 import { evaluatePrecheck, evaluateSetupInstallSizePrecheck, fileStateValues, runDataSource, type ActionEvent } from "../action-runner.js";
 import { actionWithForce, findExistingOutput } from "../existing-output.js";
-import { HttpError } from "../errors.js";
+import { errorMessage, HttpError } from "../errors.js";
 import { JobCancelled, JobStatusUnknown, runActionPreferringServer } from "../job-server-action.js";
+import { LiveJobResultCards, newJobSummary, readJobResultCard, rememberJob } from "../job-history.js";
 import { lastResultDocumentPaths, rememberLastResultDocument } from "../last-result-documents.js";
 import { locationKey, resolveActionReference, resolveDataSource } from "../manifest-lookup.js";
 import { streamNDJSON } from "../ndjson.js";
@@ -18,6 +19,7 @@ import { jsonRoute, readBody } from "./json.js";
 
 export function actionRoutes(context: RequestHandlerContext, resultPaths: ResultPaths): PostRoutes {
     const activeRuns = new Map<string, { stop?: () => void | Promise<void> }>();
+    const liveCards = new LiveJobResultCards();
     return {
         "/api/datasource": jsonRoute(context, async (body) => {
             const location = parseManifestLocation(body.source);
@@ -32,10 +34,10 @@ export function actionRoutes(context: RequestHandlerContext, resultPaths: Result
         "/api/run/stream": async (request, response) => {
             const body = await readBody(request, context);
             const resolvedAction = resolveActionReference(context.manifest, parseActionReference(body.action), context.dynamicActions);
-            const { bundleRoot } = context;
+            const { bundleRoot, manifest } = context;
             const actionContext = { ...commandContext(body, context), lastResultDocumentPaths: await lastResultDocumentPaths(bundleRoot) };
             const action = body.force === true ? await actionWithForce(resolvedAction, actionContext, bundleRoot) : resolvedAction;
-            const resultSpec = resultDocumentSpecFor(context.manifest, action);
+            const resultSpec = resultDocumentSpecFor(manifest, action);
             const runID = optionalString(body, "runID");
             if (runID && activeRuns.has(runID)) throw new HttpError(409, "Run ID is already in use.");
             const stop = new AbortController();
@@ -46,17 +48,33 @@ export function actionRoutes(context: RequestHandlerContext, resultPaths: Result
                     response,
                     async (emit, disconnect) => {
                         const signal = AbortSignal.any([disconnect, stop.signal]);
-                        return runActionPreferringServer(action, actionContext, signal, bundleRoot, context.runProcess, context.jobServer, async (event: ActionEvent) => {
-                            if (runID && event.type === "start") {
-                                active.stop ??= () => stop.abort();
-                                await emit(event);
-                                return emit({ type: "stop-available" });
+                        const job = newJobSummary(action, actionContext, manifest);
+                        liveCards.start(bundleRoot, job.id);
+                        let completed = false;
+                        try {
+                            await runActionPreferringServer(action, actionContext, signal, bundleRoot, context.runProcess, context.jobServer, async (event: ActionEvent) => {
+                                if (runID && event.type === "start") {
+                                    active.stop ??= () => stop.abort();
+                                    await emit(event);
+                                    return emit({ type: "stop-available" });
+                                }
+                                if (event.type !== "complete") return emit(event);
+                                completed = true;
+                                const historyCardID = await rememberJob(bundleRoot, job, signal.aborted && event.result.exitCode == null ? "unknown" : event.result, manifest, liveCards);
+                                resultPaths.remember(event.result.resultDocument, bundleRoot);
+                                await rememberLastResultDocument(bundleRoot, action, event.result);
+                                return emit({ ...event, result: { ...event.result, historyCardID, lastResultDocumentPaths: await lastResultDocumentPaths(bundleRoot) } });
+                            }, resultSpec, (stopJob) => { active.stop = stopJob; });
+                        }
+                        catch (error) {
+                            if (!completed) {
+                                const failure = actionFailureEvent(errorMessage(error), error, stop.signal.aborted);
+                                const outcome = failure.type === "cancelled" ? "cancelled"
+                                    : disconnect.aborted || failure.type === "status-unknown" ? "unknown" : "error";
+                                await rememberJob(bundleRoot, job, outcome, manifest, liveCards);
                             }
-                            if (event.type !== "complete") return emit(event);
-                            resultPaths.remember(event.result.resultDocument, bundleRoot);
-                            await rememberLastResultDocument(bundleRoot, action, event.result);
-                            return emit({ ...event, result: { ...event.result, lastResultDocumentPaths: await lastResultDocumentPaths(bundleRoot) } });
-                        }, resultSpec, (stopJob) => { active.stop = stopJob; });
+                            throw error;
+                        }
                     },
                     (error, cause) => actionFailureEvent(error, cause, stop.signal.aborted),
                 );
@@ -74,6 +92,7 @@ export function actionRoutes(context: RequestHandlerContext, resultPaths: Result
             return { ok: true };
         }),
         "/api/result/card": jsonRoute(context, async (body) => readResultCard(requiredString(body, "path"), resultPaths, context.bundleRoot)),
+        "/api/jobs/result-card": jsonRoute(context, async (body) => readJobResultCard(context.bundleRoot, requiredString(body, "id"), liveCards)),
         "/api/precheck": jsonRoute(context, async (body) => {
             const target = parsePrecheckTarget(body.target);
             const labels = parseLabels(body.labels);

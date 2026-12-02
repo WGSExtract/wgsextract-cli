@@ -1,4 +1,5 @@
 import type { IconMap } from "./icon-map.js";
+import type { JobSummary } from "./job-history.js";
 import type { Labels, LocalizedOption } from "./label-types.js";
 import type { ActionSpec, BundleManifest, ControlOption, ExitCodeReference, MissingPrerequisite, RowSpec } from "./manifest-types.js";
 import type { ResultDocument, ResultNotice } from "./result-document.js";
@@ -123,6 +124,7 @@ export interface BundleStateSnapshot {
     webUIFont?: unknown;
     uiMode?: unknown;
     setupRun?: SetupRun | null;
+    jobHistory?: JobSummary[];
     [key: string]: unknown;
 }
 
@@ -204,6 +206,8 @@ export interface TerminalEntry {
     serverJobID?: string;
     /** The action's result document, when its command printed one. */
     result?: ResultDocument;
+    /** Opens the card only while its content still matches this result. */
+    historyCardID?: string;
     /** When a job (an action or setup run) started, in epoch milliseconds. */
     startedAt?: number;
     /** The main input file a job ran on, shown in the Jobs list. */
@@ -329,6 +333,8 @@ export interface WebUIState {
     terminalEntries: TerminalEntry[];
     /** Every job run this session, oldest first, including ones whose tab was closed. */
     jobHistory: TerminalEntry[];
+    /** Read-only summaries from before this window loaded the bundle. */
+    savedJobHistory: JobSummary[];
     activeTerminalIndex: number;
     aboutDialogVisible: boolean;
     isTerminalVisible: boolean;

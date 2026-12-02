@@ -86,7 +86,7 @@ export function renderCheckboxMatrix(
 }
 
 function renderCell(row: ControlSpec, option: ControlOption, checked: boolean, unavailable: string | undefined): string {
-    const title = escapeAttribute(String(option.title ?? option.id));
+    const title = escapeAttribute(`${row.label ?? row.id} ${option.title ?? option.id}`);
     // A fixed cell is a type the tool always calls: shown checked, never a choice.
     if (option.fixed === true) {
         const why = unavailable ?? String(option.disabledTooltip ?? "");
