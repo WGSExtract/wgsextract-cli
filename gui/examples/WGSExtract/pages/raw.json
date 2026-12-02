@@ -24,6 +24,7 @@
       "actions": [
         {
           "id": "info-chip",
+          "role": "primary",
           "resultCard": true,
           "title": "actions.cli.info-chip.title",
           "tooltip": "actions.cli.info-chip.tooltip",
@@ -91,6 +92,7 @@
       "actions": [
         {
           "id": "microarray-compare",
+          "role": "primary",
           "resultCard": true,
           "title": "actions.cli.microarray-compare.title",
           "tooltip": "actions.cli.microarray-compare.tooltip",

@@ -135,6 +135,7 @@ export type LabelTextKey =
     | "librarySortDefaultTitle"
     | "librarySortDefaultTooltip"
     | "libraryNoMatchesTitle"
+    | "actionEstimateLabelFormat"
     | "actionMissingInputsFormat"
     | "actionUnavailableTitle"
     | "terminalCloseTabLabelFormat"

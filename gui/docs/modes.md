@@ -71,8 +71,10 @@ workspace settings:
 - **Detailed action titles:** Some actions display a more specific technical
   title in Advanced mode when one is defined.
 
-In either mode, expand **Command certification evidence** below the actions to
-open evidence with the keyboard, including evidence for disabled actions.
+Basic shows only **Experimental** certification badges next to actions.
+Advanced shows every badge. In either mode, expand **Command certification
+evidence** below the actions to open evidence with the keyboard, including
+evidence for disabled actions.
 
 ## Switching modes
 

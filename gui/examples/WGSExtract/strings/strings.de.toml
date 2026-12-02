@@ -123,7 +123,8 @@
 "options.microarray.microarray-formats.microarray_formats.aadr-1240k.title" = "AADR 1240K"  # i18n-ignore i18n-source-hash:9ab152e9
 "options.microarray.microarray-formats.microarray_formats.human-origins-v1.title" = "Human Origins v1"  # i18n-ignore i18n-source-hash:ae8f0ce5
 "options.microarray.microarray-formats.microarray_formats.reich-combined.title" = "Reich Combined"  # i18n-ignore i18n-source-hash:8e60210a
-"actions.microarray.microarray-formats.microarray-generate.title" = "Erzeugen"  # i18n-source-hash:fc45f9b7
+"actions.microarray.microarray-formats.microarray-generate.title" = "Dateien für DNA-Testportale erstellen (GEDmatch, MyHeritage, FTDNA…)"  # i18n-source-hash:68e170b4
+"actions.microarray.microarray-formats.microarray-generate.advancedTitle" = "Mikroarray-Zielformate erzeugen"  # i18n-source-hash:90fd5cda
 "actions.microarray.microarray-formats.microarray-generate.tooltip" = "Simulieren Sie Verbraucher-Mikroarray-Dateien aus WGS-Daten für Formate wie 23andMe, AncestryDNA und FTDNA."  # i18n-source-hash:d241faa5
 "actions.microarray.microarray-formats.microarray-generate.disabledTooltip" = "Wählen Sie die BAM- oder CRAM-Datendatei aus, nicht ihren .bai- oder .crai-Index."  # i18n-source-hash:2d5c2c4d
 "sections.ancestry.haplogroup-analysis.title" = "Haplogruppenanalyse"  # i18n-source-hash:0c5dd003
@@ -145,9 +146,11 @@
 "controls.ancestry.ancestry-inputs.yleaf_pos.tooltip" = "Yleaf-Positionsdatei, zum Beispiel data/yleaf/pos.txt."  # i18n-source-hash:464aafde
 "controls.ancestry.ancestry-inputs.haplogrep_path.label" = "Haplogrep-Pfad"  # i18n-source-hash:70e816d7
 "controls.ancestry.ancestry-inputs.haplogrep_path.tooltip" = "Pfad zur Haplogrep JAR oder ausführbaren Datei für die Vorhersage mitochondrialer Linien."  # i18n-source-hash:3ccc413b
-"actions.ancestry.ancestry-inputs.run-yleaf.title" = "Yleaf ausführen"  # i18n-source-hash:4d0cb52f
+"actions.ancestry.ancestry-inputs.run-yleaf.title" = "Y-Haplogruppe bestimmen"  # i18n-source-hash:05f60310
+"actions.ancestry.ancestry-inputs.run-yleaf.advancedTitle" = "Yleaf ausführen"  # i18n-source-hash:4d0cb52f
 "actions.ancestry.ancestry-inputs.run-yleaf.tooltip" = "Sagen Sie die väterliche Haplogruppe mit Yleaf voraus. Erfordert eine BAM mit Y-Chromosom-Reads."  # i18n-source-hash:f793b314
-"actions.ancestry.ancestry-inputs.run-haplogrep.title" = "Mito-Haplogrep ausführen"  # i18n-source-hash:33d29dac
+"actions.ancestry.ancestry-inputs.run-haplogrep.title" = "mtDNA-Haplogruppe bestimmen"  # i18n-source-hash:203232b6
+"actions.ancestry.ancestry-inputs.run-haplogrep.advancedTitle" = "Mito-Haplogrep ausführen"  # i18n-source-hash:33d29dac
 "actions.ancestry.ancestry-inputs.run-haplogrep.tooltip" = "Sagen Sie die mütterliche Haplogruppe mit Haplogrep voraus. Erfordert eine BAM mit mitochondrialen Reads."  # i18n-source-hash:b252df2a
 "pages.vcf.title" = "Analyse & Bericht"  # i18n-source-hash:69aaefca
 "pages.vcf.summary" = "VCF-Dateien listen Positionen auf, an denen die DNA vom Referenzgenom abweicht. Verwenden Sie diese Seite, um Ihre VCF-Dateien zu analysieren und Berichte zu erstellen."  # i18n-source-hash:56fbf478

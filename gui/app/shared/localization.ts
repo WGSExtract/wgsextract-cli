@@ -262,6 +262,7 @@ export function localizationLabels(table: StringMap = {}) {
         librarySortDefaultTitle: table["app.library.sort.default.title"] ?? "Default Sort",
         librarySortDefaultTooltip: table["app.library.sort.default.tooltip"] ?? "Clear the column sort and show the rows in their original order.",
         libraryNoMatchesTitle: table["app.library.noMatches"] ?? "No items match the filter.",
+        actionEstimateLabelFormat: table["app.action.estimate.labelFormat"] ?? "Estimated time: about %{duration}",
         actionMissingInputsFormat: table["app.action.missingInputs.format"] ?? "Missing: %{inputs}",
         actionUnavailableTitle: table["app.action.unavailable.title"] ?? "This action is not available.",
         terminalCloseTabLabelFormat: table["app.terminal.closeTab.labelFormat"] ?? "Close %{title}",

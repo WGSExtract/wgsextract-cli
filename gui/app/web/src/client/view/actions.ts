@@ -62,12 +62,12 @@ export function renderActions(actions: ActionSpec[], context: CommandContext, ow
         : disabled ?? precheckWarning;
       const command = action.command ? displayCommand(action.command, resolvedContext) : "";
       const tooltipText = actionTooltipText(action.tooltip ?? command, disabledText ?? (isLoadingPrecheck ? state.labels.refreshingTitle : ""));
-      const roleClass = action.role === "destructive" ? "danger" : action.role === "secondary" ? "secondary" : "primary";
+      const roleClass = action.role === "destructive" ? "danger" : action.role === "primary" ? "primary" : "secondary";
       const showsPrecheck = Boolean(precheck?.message);
       const noticeKey = actionNoticeKey(reference, resolvedContext);
       const key = invocations.size.toString(36);
       invocations.set(key, { action, reference, context: resolvedContext });
-      const badge = state.manifest?.id === "wgs-extract" ? renderCertificationBadge(action, JSON.stringify(noticeKey), state.labels.certificationStrings) : undefined;
+      const badge = state.manifest?.id === "wgs-extract" ? renderCertificationBadge(action, JSON.stringify(noticeKey), state.uiMode, state.labels.certificationStrings) : undefined;
       const status = disabledText ?? (isLoadingPrecheck ? state.labels.refreshingTitle : "");
       const showStatus = disabledText && disabledText !== precheck?.message;
       const statusID = status ? `action-status-${key}` : "";
@@ -114,19 +114,32 @@ function renderCheckSelectButton(action: ActionSpec, select: { control: string; 
 }
 
 function actionEstimate(action: ActionSpec) {
-  const label = estimatedDurationLabel(action.estimatedDurationMinutes);
-  const accessibleLabel = escapeAttribute(`Estimated time ${label}`);
-  return label
-    ? `<span class="action-estimate" title="${accessibleLabel}" aria-label="${accessibleLabel}"><span aria-hidden="true">${renderIcon("clock", undefined, "🕒")}</span><span>${escapeHTML(label)}</span></span>`
-    : "";
-}
-
-function estimatedDurationLabel(minutes: unknown) {
+  const minutes = action.estimatedDurationMinutes;
   if (typeof minutes !== "number" || !Number.isFinite(minutes) || minutes < 0) {
     return "";
   }
   const wholeMinutes = Math.round(minutes);
-  return `${Math.floor(wholeMinutes / 60)}:${String(wholeMinutes % 60).padStart(2, "0")}`;
+  const hours = Math.floor(wholeMinutes / 60);
+  const remainder = wholeMinutes % 60;
+  const duration: [number, "hour" | "minute", string][] = [];
+  if (hours) duration.push([hours, "hour", "h"]);
+  if (remainder || !hours) duration.push([remainder, "minute", "min"]);
+
+  const locale = estimateLocale();
+  const number = new Intl.NumberFormat(locale);
+  const label = duration.map(([value, , symbol]) => `${number.format(value)} ${symbol}`).join(" ");
+  const spoken = new Intl.ListFormat(locale, { type: "unit" }).format(duration.map(([value, unit]) =>
+    new Intl.NumberFormat(locale, { style: "unit", unit, unitDisplay: "long" }).format(value)));
+  const accessibleLabel = escapeAttribute(formatLabel(state.labels.actionEstimateLabelFormat ?? "Estimated time: about %{duration}", { duration: spoken }));
+  return `<span class="action-estimate" role="img" title="${accessibleLabel}" aria-label="${accessibleLabel}">${renderIcon("clock", undefined, "🕒")}<span>≈ ${escapeHTML(label)}</span></span>`;
+}
+
+function estimateLocale(): string {
+  try {
+    return Intl.getCanonicalLocales(state.localizationCode.replaceAll("_", "-"))[0] ?? "en";
+  } catch {
+    return "en";
+  }
 }
 
 function actionTooltipText(baseTooltip: unknown, statusTooltip: unknown) {

@@ -1,3 +1,4 @@
+"app.action.estimate.labelFormat" = "Durée estimée : environ %{duration}"  # i18n-source-hash:d384c990
 "app.action.missingInputs.format" = "Manquant : %{inputs}"  # i18n-source-hash:1e25cc40
 "app.action.precheck.diskSpace.infoFormat" = "Environ %{required} Go nécessaires dans %{path} (%{available} Go libres)."  # i18n-source-hash:fa1dbb53
 "app.action.precheck.diskSpace.infoTitle" = "Estimation de l'espace disque"  # i18n-source-hash:a44031ae

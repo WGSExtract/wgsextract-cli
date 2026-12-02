@@ -104,16 +104,14 @@
   font-weight: 550;
 }
 
-.action-button.primary {
-  background: var(--button-bg);
-  border-color: var(--button-border);
-  color: var(--button-text);
+.action-button.primary:not(:disabled) {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--button-primary-text);
 }
 
-.action-button.secondary {
-  background: var(--button-bg);
-  border-color: var(--button-border);
-  color: var(--button-text);
+.action-button.primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 90%, white);
 }
 
 .action-button.danger {

@@ -52,6 +52,7 @@
       "actions": [
         {
           "id": "report-issue",
+          "role": "primary",
           "title": "actions.settings.v066.report-issue.title",
           "disabledWhen": [{ "placeholder": "setupReady", "notEquals": "true" }],
           "disabledTooltip": "actions.settings.report-issue.setup-required",
@@ -94,6 +95,7 @@
         },
         {
           "id": "report-issue-last-failed",
+          "role": "primary",
           "disabledWhen": [{ "placeholder": "setupReady", "notEquals": "true" }],
           "disabledTooltip": "actions.settings.report-issue.setup-required",
           "title": "actions.settings.v066.report-issue.title",
@@ -140,6 +142,7 @@
         },
         {
           "id": "report-issue-cli-last-failed",
+          "role": "primary",
           "disabledWhen": [{ "placeholder": "setupReady", "notEquals": "true" }],
           "disabledTooltip": "actions.settings.report-issue.setup-required",
           "title": "actions.settings.v066.report-issue.title",
