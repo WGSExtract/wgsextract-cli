@@ -48,6 +48,12 @@ class NpmDependenciesTests(unittest.TestCase):
                     if not result.passed:
                         self.assertIn("smol-toml", result.detail)
                         self.assertIn("npm --prefix gui/app ci", result.detail)
+            (typescript / "package.json").unlink()
+            typescript.rmdir()
+            with patch.dict("os.environ", {"NODE_ENV": "production"}):
+                result = precheck.check_npm_dependencies(root)
+            self.assertFalse(result.passed)
+            self.assertIn("typescript", result.detail)
             self.assertFalse((app / "package-lock.json").exists())
 
     def test_gui_run_commands_fail_with_repair_instructions_without_building(

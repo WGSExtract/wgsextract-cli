@@ -85,7 +85,7 @@ def check_npm_dependencies(repo_root: Path) -> CheckResult:
         )
     try:
         result = subprocess.run(
-            [npm, "ls", "--depth=0", "--json", "--offline"],
+            [npm, "ls", "--depth=0", "--json", "--offline", "--include=dev"],
             cwd=repo_root / "app",
             text=True,
             capture_output=True,
