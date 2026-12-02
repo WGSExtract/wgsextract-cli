@@ -24,7 +24,7 @@ const externalNetworkRoutes = new Set(["/api/viewer/remote/open", "/api/gene/iob
 
 const independentlyGuardedRoutes = new Set([
     "/api/workspace-location/move", "/api/setup/stream", "/api/uninstall/stream",
-    "/api/path/pick", "/api/shutdown", "/api/gene/iobio/open", "/api/certification/open", "/api/docs/open",
+    "/api/path/pick", "/api/shutdown", "/api/run/stop", "/api/gene/iobio/open", "/api/certification/open", "/api/docs/open",
 ]);
 
 export function createRequestHandler(context: RequestHandlerContext) {

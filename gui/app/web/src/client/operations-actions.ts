@@ -4,7 +4,7 @@ import { scheduleRender } from "./rerender.js";
 import { state } from "./state.js";
 import { api, apiStream } from "./api.js";
 import { appendTerminal, appendTerminalOutput, terminalExitStatus, terminalProcessErrorStatus } from "./terminal.js";
-import { markJobSubmissionUnknown, runningActionControllers } from "./job-controls.js";
+import { markJobSubmissionUnknown, runningJobControls } from "./job-controls.js";
 import { findTerminalEntry } from "./terminal-output.js";
 import { preferredOutput, resultCardOutput, resultNotice, type ResultDocument } from "../../../shared/result-document.js";
 import { openResultCard } from "./result-card-dialog.js";
@@ -23,11 +23,13 @@ interface NoticeRun {
 const latestNoticeRuns = new Map<string, NoticeRun>();
 
 type ActionStreamEvent =
+    | { type: "stop-available" }
     | { type: "submission-pending"; jobID: string | null }
     | { type: "start"; command: string }
     | { type: "output"; text?: string }
     | { type: "complete"; result: { exitCode: number; command: string; stderr?: string; resultDocument?: ResultDocument | null; lastResultDocumentPaths?: LastResultDocumentPaths } }
-    | { type: "submission-unknown"; jobID: string | null }
+    | { type: "status-unknown"; jobID: string | null }
+    | { type: "cancelled" }
     | { type: "error"; error?: string };
 
 export async function runAction(
@@ -133,7 +135,7 @@ export async function streamCommand(
     action: ActionSpec,
     context: CommandContext,
     endpoint: string,
-    body: unknown,
+    body: Record<string, unknown>,
     noticeRun: NoticeRun | null = null,
     options: { onOutput?: (text: string) => void; signal?: AbortSignal } = {},
 ): Promise<number | null> {
@@ -152,13 +154,17 @@ export async function streamCommand(
     } else {
         options.signal?.addEventListener("abort", forwardAbort, { once: true });
     }
-    runningActionControllers.set(runningID, controller);
+    const actionRun = endpoint === "/api/run/stream";
+    runningJobControls.set(runningID, {
+        controller,
+        ...(actionRun ? {} : { stop: () => controller.abort() }),
+    });
     scheduleRender();
     let exitCode: number | null = null;
     try {
         await apiStream<ActionStreamEvent>(
             endpoint,
-            body,
+            actionRun ? { ...body, runID: runningID } : body,
             (event) => {
                 if (event.type === "complete") {
                     exitCode = event.result.exitCode;
@@ -202,7 +208,7 @@ export async function streamCommand(
     }
     finally {
         options.signal?.removeEventListener("abort", forwardAbort);
-        runningActionControllers.delete(runningID);
+        runningJobControls.delete(runningID);
         invalidateAfterAction(action, pageID, context);
         clearFileStateCache();
         scheduleRender();
@@ -215,6 +221,13 @@ function applyActionEvent(event: ActionStreamEvent, action: ActionSpec, context:
         return;
     }
     switch (event.type) {
+        case "stop-available": {
+            const run = runningJobControls.get(runningID);
+            if (run) {
+                run.stop = () => api<void>("/api/run/stop", { body: { runID: runningID }, signal: run.controller.signal });
+            }
+            break;
+        }
         case "submission-pending":
             tab.pendingJobID = event.jobID;
             return;
@@ -252,8 +265,12 @@ function applyActionEvent(event: ActionStreamEvent, action: ActionSpec, context:
             }
             break;
         }
-        case "submission-unknown":
+        case "status-unknown":
             markJobSubmissionUnknown(tab, event.jobID);
+            break;
+        case "cancelled":
+            delete tab.pendingJobID;
+            tab.kind = "cancelled";
             break;
         case "error":
             delete tab.pendingJobID;

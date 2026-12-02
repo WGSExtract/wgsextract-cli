@@ -175,6 +175,7 @@ export function localizationLabels(table: StringMap = {}) {
         jobsStopActionLabel: table["app.jobs.stop.action"] ?? "Stop job…",
         jobsStopConfirmLabel: table["app.jobs.stop.confirmButton"] ?? "Stop job",
         jobsStopConfirmationTitle: table["app.jobs.stop.confirmTitle"] ?? "Stop job?",
+        jobsStopFailedLabel: table["app.jobs.stop.failed"] ?? "Could not request a stop.",
         jobsStopFileMessage: table["app.jobs.stop.fileMessage"] ?? "Stop “%{title}” for %{file}?",
         jobsStopMessage: table["app.jobs.stop.message"] ?? "Stop “%{title}”?",
         jobsMessagesLabel: table["app.jobs.messages"] ?? "Messages",

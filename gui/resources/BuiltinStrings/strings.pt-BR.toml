@@ -111,6 +111,7 @@
 "app.jobs.stop.action" = "Interromper tarefa…"  # i18n-source-hash:fa741bfd
 "app.jobs.stop.confirmButton" = "Interromper tarefa"  # i18n-source-hash:b3372d6b
 "app.jobs.stop.confirmTitle" = "Interromper tarefa?"  # i18n-source-hash:77c2cf6f
+"app.jobs.stop.failed" = "Não foi possível solicitar a interrupção da tarefa."  # i18n-source-hash:6a4bc770
 "app.jobs.stop.fileMessage" = "Interromper “%{title}” para o arquivo %{file}?"  # i18n-source-hash:0673c5af
 "app.jobs.stop.message" = "Interromper “%{title}”?"  # i18n-source-hash:54047378
 "app.layoutDirection.label" = "Leiaute"  # i18n-source-hash:972ad8d8

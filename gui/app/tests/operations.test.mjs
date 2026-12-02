@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 globalThis.localStorage = {
@@ -177,9 +178,6 @@ function setupStreamResponse() {
     },
     close() {
       controller.close();
-    },
-    error(reason) {
-      controller.error(reason);
     },
   };
 }
@@ -826,43 +824,55 @@ test("#1970: closing a job log leaves the submission and its reopenable output r
   assert.match(renderTerminalPane(), /exit 0/);
 });
 
-for (const confirm of [true, false]) {
-  test(`#1970: ${confirm ? "confirming Stop cancels the job" : "dismissing Stop leaves the job running"}`, async (t) => {
+for (const [scenario, outcome] of [["confirm Stop", "Cancelled"], ["dismiss Stop", "Succeeded"], ["finish before Stop reaches the server", "Succeeded"]]) {
+  test(`#1970: ${scenario} leaves the job ${outcome.toLowerCase()}`, async (t) => {
     resetState();
     const { requestStopJob } = await import("../dist/web/src/client/job-controls.js");
     const { cancelConfirmation, confirmPending, renderConfirmationDialog } = await import("../dist/web/src/client/view/confirmation.js");
     const { closeTerminalTab, renderTerminalPane } = await import("../dist/web/src/client/terminal.js");
     state.isTerminalVisible = true;
     const stream = setupStreamResponse();
+    const complete = () => stream.write({ type: "complete", result: { exitCode: 0, command: "tool" } });
     let signal;
-    t.mock.method(globalThis, "fetch", async (_url, init) => {
+    let stopRequests = 0;
+    t.mock.method(globalThis, "fetch", async (url, init) => {
+      if (url === "/api/run/stop") {
+        stopRequests += 1;
+        if (outcome === "Cancelled") stream.write({ type: "cancelled" });
+        else complete();
+        stream.close();
+        return Response.json({ ok: true });
+      }
       signal = init.signal;
-      signal.addEventListener("abort", () => stream.error(signal.reason), { once: true });
       return stream.response;
     });
-    const run = runAction({
-      title: "Align", primaryInput: "sample", command: { executable: "tool", arguments: ["{{sample}}"] },
-    }, { fieldValues: { sample: "/data/A&B.bam" } }, actionReference, { prerequisitesChecked: true });
+    const page = JSON.parse(await readFile(new URL("../../examples/WGSExtract/pages/reference-genomes.json", import.meta.url), "utf8"));
+    const referenceIndex = page.sections.flatMap((section) => section.controls.flatMap((control) => control.rowActions ?? []))
+      .find((action) => action.id === "ref-index");
+    const run = runAction({ ...referenceIndex, title: "Index" }, { rowValues: { ref: "/data/A&B.fa" } }, actionReference, { prerequisitesChecked: true });
     const [job] = state.jobHistory;
+    stream.write({ type: "stop-available" });
+    await waitUntil(() => renderTerminalPane().includes("data-job-stop"));
     closeTerminalTab(1);
     assert.match(renderTerminalPane(), /data-job-stop[^>]*>Stop job…</);
 
     requestStopJob(job.id);
-    assert.equal(signal.aborted, false);
+    assert.equal(stopRequests, 0);
     const dialog = renderConfirmationDialog();
-    assert.match(dialog, /Align[^<]*\/data\/A&amp;B\.bam/);
+    assert.match(dialog, /Index[^<]*\/data\/A&amp;B\.fa/);
     assert.match(dialog, /data-confirm-run[^>]*>Stop job</);
-    if (confirm) {
-      await confirmPending();
-      assert.equal(signal.aborted, true);
-    } else {
+    if (scenario === "dismiss Stop") {
       cancelConfirmation();
-      assert.equal(signal.aborted, false);
-      stream.write({ type: "complete", result: { exitCode: 0, command: "tool" } });
+      assert.equal(stopRequests, 0);
+      complete();
       stream.close();
+    } else {
+      await confirmPending();
+      assert.equal(stopRequests, 1);
     }
     await run;
-    assert.match(renderTerminalPane(), confirm ? /jobs-status">Cancelled</ : /jobs-status">Succeeded</);
+    assert.equal(signal.aborted, false);
+    assert.match(renderTerminalPane(), new RegExp(`jobs-status">${outcome}<`));
   });
 }
 
@@ -879,7 +889,7 @@ for (const explicit of [true, false]) {
     }, { fieldValues: {} }, actionReference, { prerequisitesChecked: true });
     closeTerminalTab(1);
     stream.write({ type: "submission-pending", jobID: "original-job-id" });
-    if (explicit) stream.write({ type: "submission-unknown", jobID: "original-job-id" });
+    if (explicit) stream.write({ type: "status-unknown", jobID: "original-job-id" });
     stream.close();
     await run;
     assert.match(renderTerminalPane(), /jobs-status">Status unknown</);

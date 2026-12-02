@@ -98,6 +98,10 @@ const server = createServer(async (request, response) => {
   if (kind !== "jobs" || !job || job.hideFromLookup) {
     response.writeHead(404).end();
   } else if (request.method === "DELETE") {
+    if (job.status !== "running") {
+      response.writeHead(409).end();
+      return;
+    }
     if (dropNextCancel) {
       dropNextCancel = false;
       request.socket.destroy();
@@ -317,6 +321,16 @@ test("cancelling a server action cancels its job", async (t) => {
   const address = await jobServer.address();
   const { jobs } = await (await fetch(`${address.url}/jobs`, { headers: { authorization: `Bearer ${address.token}` } })).json();
   assert.deepEqual(jobs.map((job) => job.status), ["cancelled"]);
+});
+
+test("#1970: a Stop that reaches the server after completion preserves the successful result", async (t) => {
+  const bundle = await withBundle(t);
+  const controller = new AbortController();
+  const { result, output } = await run(bundle, action("quick"), bundle.startServer(), controller.signal, undefined, (event) => {
+    if (event.type === "output" && event.text.includes("[job] succeeded")) controller.abort();
+  });
+  assert.equal(result.exitCode, 0);
+  assert.match(output, /\[job\] succeeded/);
 });
 
 test("#1711: busy event streams and transient poll failures keep following the original job", async (t) => {

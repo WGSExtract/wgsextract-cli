@@ -6,7 +6,7 @@ import { jobsListText, renderJobsList } from "./jobs-list.js";
 import { renderResultSummary } from "./result-view.js";
 import { renderTerminalTabLabel } from "./terminal-tab-label.js";
 import { renderTerminalText } from "./terminal-output.js";
-import { renderStopJob, runningActionControllers } from "./job-controls.js";
+import { renderStopJob, runningJobControls } from "./job-controls.js";
 export { appendTerminalOutput, discardPendingTerminalOutput } from "./terminal-output.js";
 
 /** Keeps a bounded history without dropping running or unconfirmed jobs. */
@@ -131,10 +131,10 @@ function capTabs(tabs: TerminalEntry[]): TerminalEntry[] {
     return kept;
 }
 export function resetTerminalEntries() {
-    for (const controller of runningActionControllers.values()) {
+    for (const { controller } of runningJobControls.values()) {
         controller.abort();
     }
-    runningActionControllers.clear();
+    runningJobControls.clear();
     state.terminalEntries = [];
     state.jobHistory = [];
     state.activeTerminalIndex = 0;

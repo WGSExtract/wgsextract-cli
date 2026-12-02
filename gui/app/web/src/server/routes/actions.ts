@@ -3,19 +3,21 @@ import { multiPathControlsFromManifest } from "../../../../shared/rendering.js";
 import { resultDocumentSpecFor } from "../../../../shared/result-document.js";
 import { evaluatePrecheck, evaluateSetupInstallSizePrecheck, fileStateValues, runDataSource, type ActionEvent } from "../action-runner.js";
 import { actionWithForce, findExistingOutput } from "../existing-output.js";
-import { JobSubmissionUnknown, runActionPreferringServer } from "../job-server-action.js";
+import { HttpError } from "../errors.js";
+import { JobCancelled, JobStatusUnknown, runActionPreferringServer } from "../job-server-action.js";
 import { lastResultDocumentPaths, rememberLastResultDocument } from "../last-result-documents.js";
 import { locationKey, resolveActionReference, resolveDataSource } from "../manifest-lookup.js";
 import { streamNDJSON } from "../ndjson.js";
 import { normalizeContext } from "../paths.js";
 import { installPrerequisite, missingPrerequisites } from "../prerequisites.js";
-import { parseActionReference, parseCommandContext, parseLabels, parseManifestLocation, parsePrecheckTarget, requiredString } from "../request-bodies.js";
+import { optionalString, parseActionReference, parseCommandContext, parseLabels, parseManifestLocation, parsePrecheckTarget, requiredString } from "../request-bodies.js";
 import { readResultCard } from "../result-card.js";
 import { openResultPath, type ResultPaths } from "../result-paths.js";
 import type { PostRoutes, RequestHandlerContext } from "./context.js";
 import { jsonRoute, readBody } from "./json.js";
 
 export function actionRoutes(context: RequestHandlerContext, resultPaths: ResultPaths): PostRoutes {
+    const activeRuns = new Map<string, AbortController>();
     return {
         "/api/datasource": jsonRoute(context, async (body) => {
             const location = parseManifestLocation(body.source);
@@ -34,21 +36,34 @@ export function actionRoutes(context: RequestHandlerContext, resultPaths: Result
             const actionContext = { ...commandContext(body, context), lastResultDocumentPaths: await lastResultDocumentPaths(bundleRoot) };
             const action = body.force === true ? await actionWithForce(resolvedAction, actionContext, bundleRoot) : resolvedAction;
             const resultSpec = resultDocumentSpecFor(context.manifest, action);
-            await streamNDJSON(
-                response,
-                (emit, signal) => runActionPreferringServer(action, actionContext, signal, bundleRoot, context.runProcess, context.jobServer, async (event: ActionEvent) => {
-                    if (event.type !== "complete") {
-                        return emit(event);
-                    }
-                    resultPaths.remember(event.result.resultDocument, bundleRoot);
-                    await rememberLastResultDocument(bundleRoot, action, event.result);
-                    return emit({ ...event, result: { ...event.result, lastResultDocumentPaths: await lastResultDocumentPaths(bundleRoot) } });
-                }, resultSpec),
-                (error, cause) => cause instanceof JobSubmissionUnknown
-                    ? { type: "submission-unknown", jobID: cause.jobID }
-                    : { type: "error", error },
-            );
+            const runID = optionalString(body, "runID");
+            if (runID && activeRuns.has(runID)) throw new HttpError(409, "Run ID is already in use.");
+            const stop = new AbortController();
+            if (runID) activeRuns.set(runID, stop);
+            try {
+                await streamNDJSON(
+                    response,
+                    async (emit, disconnect) => {
+                        if (runID) await emit({ type: "stop-available" });
+                        const signal = AbortSignal.any([disconnect, stop.signal]);
+                        return runActionPreferringServer(action, actionContext, signal, bundleRoot, context.runProcess, context.jobServer, async (event: ActionEvent) => {
+                            if (event.type !== "complete") return emit(event);
+                            resultPaths.remember(event.result.resultDocument, bundleRoot);
+                            await rememberLastResultDocument(bundleRoot, action, event.result);
+                            return emit({ ...event, result: { ...event.result, lastResultDocumentPaths: await lastResultDocumentPaths(bundleRoot) } });
+                        }, resultSpec);
+                    },
+                    (error, cause) => actionFailureEvent(error, cause, stop.signal.aborted),
+                );
+            }
+            finally {
+                if (runID) activeRuns.delete(runID);
+            }
         },
+        "/api/run/stop": jsonRoute(context, async (body) => {
+            activeRuns.get(requiredString(body, "runID"))?.abort();
+            return { ok: true };
+        }),
         "/api/result/open": jsonRoute(context, async (body) => {
             await openResultPath(requiredString(body, "path"), body.reveal === true, resultPaths, context.runProcess, context.bundleRoot);
             return { ok: true };
@@ -88,6 +103,12 @@ export function actionRoutes(context: RequestHandlerContext, resultPaths: Result
         },
         "/api/file-state": jsonRoute(context, async (body) => ({ values: await fileStateValues(commandContext(body, context), context.bundleRoot) })),
     };
+}
+
+function actionFailureEvent(error: string, cause: unknown, stopped: boolean): LooseRecord {
+    if (cause instanceof JobStatusUnknown) return { type: "status-unknown", jobID: cause.jobID };
+    if (cause instanceof JobCancelled || (stopped && error === "Process cancelled.")) return { type: "cancelled" };
+    return { type: "error", error };
 }
 
 function commandContext(body: LooseRecord, context: RequestHandlerContext) {

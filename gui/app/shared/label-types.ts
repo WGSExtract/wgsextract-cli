@@ -60,6 +60,7 @@ export type LabelTextKey =
     | "jobsStopActionLabel"
     | "jobsStopConfirmLabel"
     | "jobsStopConfirmationTitle"
+    | "jobsStopFailedLabel"
     | "jobsStopFileMessage"
     | "jobsStopMessage"
     | "jobsMessagesLabel"

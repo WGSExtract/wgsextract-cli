@@ -4,7 +4,7 @@ import { errorMessage } from "./model.js";
 import { scheduleRender } from "./rerender.js";
 import { state } from "./state.js";
 import { appendTerminal, appendTerminalOutput } from "./terminal.js";
-import { runningActionControllers } from "./job-controls.js";
+import { runningJobControls } from "./job-controls.js";
 import { findTerminalEntry } from "./terminal-output.js";
 import { persistBundleState } from "./operations-state.js";
 import { clearActionPrecheckCache, clearDataSourceCache } from "./operations-data.js";
@@ -84,7 +84,7 @@ async function executeSetup(automatic: boolean, controller: AbortController) {
     // A new run's outcome decides whether its steps show, not an earlier run's manual toggle.
     state.setupExpanded = null;
     runningSetup = controller;
-    runningActionControllers.set(setupID, controller);
+    runningJobControls.set(setupID, { controller, stop: () => controller.abort() });
     scheduleRender();
     const entry = () => findTerminalEntry(setupID);
     try {
@@ -112,7 +112,7 @@ async function executeSetup(automatic: boolean, controller: AbortController) {
         if (!contextChanged) await persistBundleState();
     }
     finally {
-        runningActionControllers.delete(setupID);
+        runningJobControls.delete(setupID);
         runningSetup = null;
         // Results from before setup, errors included, may no longer hold now that its tools are installed.
         if (state.setupRevision === setupRevision) {

@@ -1,20 +1,24 @@
 import type { TerminalEntry } from "../../../shared/types.js";
 import { escapeAttribute, escapeHTML } from "./dom.js";
-import { formatLabel } from "./model.js";
+import { errorMessage, formatLabel } from "./model.js";
 import { scheduleRender } from "./rerender.js";
 import { state } from "./state.js";
-import { findTerminalEntry } from "./terminal-output.js";
+import { appendTerminalOutput, findTerminalEntry } from "./terminal-output.js";
 
 /** Run controllers outlive their log tabs. */
-export const runningActionControllers = new Map<string, AbortController>();
+export const runningJobControls = new Map<string, {
+    controller: AbortController;
+    stop?: () => void | Promise<void>;
+    stopRequested?: boolean;
+}>();
 
-function stoppableController(job: TerminalEntry | undefined): AbortController | undefined {
-    const controller = job?.kind === "command" ? runningActionControllers.get(job.id) : undefined;
-    return controller?.signal.aborted ? undefined : controller;
+function stoppableRun(job: TerminalEntry | undefined) {
+    const run = job?.kind === "command" ? runningJobControls.get(job.id) : undefined;
+    return run?.stop && !run.stopRequested && !run.controller.signal.aborted ? run : undefined;
 }
 
 export function renderStopJob(job: TerminalEntry | undefined): string {
-    if (!job || !stoppableController(job)) return "";
+    if (!job || !stoppableRun(job)) return "";
     const label = state.labels.jobsStopActionLabel ?? "Stop job…";
     const name = formatLabel(state.labels.jobsStopAccessibleLabel ?? "Stop job: %{title}…", { title: job.title });
     return `<button type="button" class="secondary-button job-stop-button" data-job-stop="${escapeAttribute(job.id)}" aria-label="${escapeAttribute(name)}">${escapeHTML(label)}</button>`;
@@ -22,8 +26,8 @@ export function renderStopJob(job: TerminalEntry | undefined): string {
 
 export function requestStopJob(id: string) {
     const job = findTerminalEntry(id);
-    const controller = stoppableController(job);
-    if (!job || !controller || state.pendingConfirmation) return;
+    const run = stoppableRun(job);
+    if (!job || !run || state.pendingConfirmation) return;
     const title = job.title;
     const message = job.primaryFile
         ? formatLabel(state.labels.jobsStopFileMessage ?? "Stop “%{title}” for %{file}?", { title, file: job.primaryFile })
@@ -34,9 +38,20 @@ export function requestStopJob(id: string) {
         destructive: true,
         confirmButtonTitle: state.labels.jobsStopConfirmLabel ?? "Stop job",
         input: "",
-        onConfirm: () => {
+        onConfirm: async () => {
             // The job may have finished while the confirmation was open.
-            if (stoppableController(job) === controller) controller.abort();
+            if (stoppableRun(job) !== run) return;
+            run.stopRequested = true;
+            try {
+                await run.stop?.();
+            }
+            catch (error) {
+                run.stopRequested = false;
+                if (job.kind !== "command" || run.controller.signal.aborted) return;
+                const message = state.labels.jobsStopFailedLabel ?? "Could not request a stop.";
+                appendTerminalOutput(id, `\n${message} ${errorMessage(error)}\n`);
+                scheduleRender();
+            }
         },
     };
     scheduleRender();

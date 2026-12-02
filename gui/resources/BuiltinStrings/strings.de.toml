@@ -111,6 +111,7 @@
 "app.jobs.stop.action" = "Auftrag stoppen…"  # i18n-source-hash:fa741bfd
 "app.jobs.stop.confirmButton" = "Auftrag stoppen"  # i18n-source-hash:b3372d6b
 "app.jobs.stop.confirmTitle" = "Auftrag stoppen?"  # i18n-source-hash:77c2cf6f
+"app.jobs.stop.failed" = "Der Stoppbefehl konnte nicht gesendet werden."  # i18n-source-hash:6a4bc770
 "app.jobs.stop.fileMessage" = "„%{title}“ für %{file} stoppen?"  # i18n-source-hash:0673c5af
 "app.jobs.stop.message" = "„%{title}“ stoppen?"  # i18n-source-hash:54047378
 "app.layoutDirection.label" = "Anordnung"  # i18n-source-hash:972ad8d8
