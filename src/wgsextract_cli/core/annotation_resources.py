@@ -229,9 +229,8 @@ def _download_resource(
             and Path(dest_path).exists()
             and not Path(dest_path + ".tbi").exists()
         ):
-            # A file the user saved here (e.g. Illumina's full set): indexed
-            # locally below, never treated as a partial download and replaced.
-            logging.info(f"Using manually downloaded {label}: {dest_path}")
+            # Keep a local copy in place; verify it below if it was managed.
+            logging.info(f"Rebuilding missing index for {label}: {dest_path}")
         elif resource.published_index:
             if not _download_indexed(
                 label, url, dest_path, progress_callback, cancel_event
@@ -258,20 +257,29 @@ def _download_resource(
         if resource.tabix_args is None:
             continue
         try:
+            managed = (url is None or resource.published_index) and verify_if_recorded(
+                Path(dest_path)
+            )
             if not _has_gzip_magic(dest_path):
-                Path(dest_path).unlink()
+                if not managed:
+                    Path(dest_path).unlink()
                 if not had_manifest:
                     manifest.unlink(missing_ok=True)
                 raise WGSExtractError(
-                    f"{dest_path} is not gzip data (an error or login page?); removed."
+                    f"{dest_path} is not gzip data (an error or login page?)."
                 )
-            bgzf_path = ensure_bgzf(dest_path, None, cancel_event)
+            bgzf_path = (
+                dest_path if managed else ensure_bgzf(dest_path, None, cancel_event)
+            )
             if bgzf_path is None:
                 return False
             logging.info(f"Indexing {label}...")
             run_command(
                 ["tabix", "-f", *resource.tabix_args, bgzf_path], capture_output=True
             )
+            if resource.published_index:
+                # The locally generated index is not the upstream download.
+                manifest_path(Path(f"{bgzf_path}.tbi")).unlink(missing_ok=True)
         except (OSError, subprocess.SubprocessError, WGSExtractError) as e:
             logging.error(f"Failed to prepare {label}: {e}")
             success = False

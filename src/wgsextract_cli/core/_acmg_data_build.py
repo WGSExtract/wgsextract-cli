@@ -46,6 +46,7 @@ from wgsextract_cli.core.utils import (
 )
 
 from . import _acmg_data_plan
+from ._acmg_data_checksums import bsd_sum, digests
 from ._acmg_data_plan import (
     _MB,
     ASSEMBLY,
@@ -85,28 +86,6 @@ def _http_date(headers: Any) -> str:
         return parsedate_to_datetime(stamp).date().isoformat() if stamp else ""
     except (TypeError, ValueError):
         return ""
-
-
-def bsd_sum(path: Path) -> tuple[int, int]:
-    """``sum``'s default (BSD) checksum and 1 KB block count, which Ensembl's
-    CHECKSUMS files give."""
-    checksum = size = 0
-    with path.open("rb") as f:
-        while chunk := f.read(1 << 20):
-            size += len(chunk)
-            for byte in chunk:
-                checksum = (((checksum >> 1) | ((checksum & 1) << 15)) + byte) & 0xFFFF
-    return checksum, -(-size // 1024)
-
-
-def _digests(path: Path) -> tuple[str, str]:
-    """(SHA-256, MD5) of a file, read once."""
-    sha, md5 = hashlib.sha256(), hashlib.md5(usedforsecurity=False)
-    with path.open("rb") as f:
-        while chunk := f.read(8 << 20):
-            sha.update(chunk)
-            md5.update(chunk)
-    return sha.hexdigest(), md5.hexdigest()
 
 
 def _sha256(path: Path, cancel: CancelEvent | None = None) -> str:
@@ -260,7 +239,7 @@ class _Build:
 
         def verify(path: Path) -> None:
             nonlocal sha256, verified
-            sha256, actual_md5 = _digests(path)
+            sha256, actual_md5 = digests(path)
             if md5 is not None:
                 if actual_md5 != md5.lower():
                     raise WGSExtractError(
@@ -333,7 +312,7 @@ class _Build:
                 "files": [p.name for p in built],
                 "records": records,
                 "bytes": main.stat().st_size,
-                "sha256": _digests(main)[0],
+                "sha256": digests(main)[0],
                 "built": _now(),
                 **({"region_tracks": regions} if regions else {}),
             },

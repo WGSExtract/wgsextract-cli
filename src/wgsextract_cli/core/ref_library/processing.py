@@ -22,7 +22,9 @@ from wgsextract_cli.core.annotation_resources import (
 from wgsextract_cli.core.atomic_output import publish_output_set
 from wgsextract_cli.core.bgzf import ensure_bgzf
 from wgsextract_cli.core.dependency_checks import verify_dependencies
-from wgsextract_cli.core.file_lock import shared_file_lock
+from wgsextract_cli.core.download_progress import DownloadCancelled
+from wgsextract_cli.core.execution_context import current
+from wgsextract_cli.core.file_lock import exclusive_lock, shared_file_lock
 from wgsextract_cli.core.ref_library.assets import (
     GENOME_SIDECARS,
     genome_restart_dir,
@@ -34,7 +36,11 @@ from wgsextract_cli.core.ref_library.assets import (
     verify_sequence_signature,
 )
 from wgsextract_cli.core.ref_library.catalog import get_genome_status
-from wgsextract_cli.core.ref_library.download_manifest import manifest_path
+from wgsextract_cli.core.ref_library.download_manifest import (
+    manifest_path,
+    recorded_sha256,
+    warn_unpinned,
+)
 from wgsextract_cli.core.ref_library.downloads import (
     download_file,
     verify_download_sha256,
@@ -86,49 +92,54 @@ def download_gnomad(
     progress_callback: ProgressCallback | None = None,
 ) -> bool:
     """Downloads and indexes gnomAD sites VCFs for hg19 and hg38."""
-    target_dir = str(downloads_dir(reflib_dir))
-    Path(target_dir).mkdir(parents=True, exist_ok=True)
+    downloads_dir(reflib_dir).mkdir(parents=True, exist_ok=True)
+    if cancel_event is None:
+        cancel_event = current().cancel
+
+    def checkpoint() -> None:
+        if cancel_event and cancel_event.is_set():
+            raise DownloadCancelled("gnomAD installation cancelled.")
 
     success = True
     for build, url in GNOMAD_URLS.items():
-        if cancel_event and cancel_event.is_set():
-            return False
-
-        dest_path = str(download_path(reflib_dir, f"gnomad_{build}.vcf.bgz"))
-        dest = Path(dest_path)
-        staged = dest.with_name(f".{dest.name}.staging")
-        staged_index = Path(f"{staged}.tbi")
-        manifest = manifest_path(dest)
-        had_manifest = manifest.is_file()
-        logging.info(f"Downloading gnomAD {build} from Google Storage...")
-
-        if not download_file(
-            url, str(staged), progress_callback, cancel_event, manifest_for=dest
-        ):
-            success = False
-            continue
-
-        if cancel_event and cancel_event.is_set():
-            return False
-
-        # Index the VCF
-        logging.info(f"Indexing gnomAD {build}...")
+        dest = download_path(reflib_dir, f"gnomad_{build}.vcf.bgz")
         try:
-            # gnomAD VCFs are usually already bgzipped and indexed,
-            # but we might need to download the index or recreate it.
-            # Tabix -p vcf works for .vcf.bgz as well.
-            run_command(["tabix", "-p", "vcf", "-f", str(staged)])
-            publish_output_set(
-                {staged_index: Path(f"{dest}.tbi"), staged: dest},
-                retire=(Path(f"{dest}.csi"),),
-            )
-        except (OSError, subprocess.SubprocessError, WGSExtractError) as e:
-            logging.error(f"Failed to index gnomAD {build}: {e}")
-            if not had_manifest:
-                # Don't make a failed first install the baseline for future downloads.
-                manifest.unlink(missing_ok=True)
-            staged.unlink(missing_ok=True)
-            staged_index.unlink(missing_ok=True)
+            lock = dest.with_name(f".{dest.name}.download")
+            with (
+                exclusive_lock(lock, checkpoint=checkpoint),
+                tempfile.TemporaryDirectory(dir=dest.parent, prefix=".gnomad-") as work,
+            ):
+                staged = Path(work, dest.name)
+                logging.info(f"Downloading gnomAD {build} from Google Storage...")
+                if not download_file(
+                    url, str(staged), progress_callback, cancel_event, stage_for=dest
+                ):
+                    success = False
+                    continue
+                checkpoint()
+                logging.info(f"Indexing gnomAD {build}...")
+                if not _run_reference_tool(
+                    ["tabix", "-p", "vcf", "-f", str(staged)], cancel_event
+                ):
+                    return False
+
+                outputs = {Path(f"{staged}.tbi"): Path(f"{dest}.tbi")}
+                digest = recorded_sha256(staged, url=url)
+                if digest is not None:
+                    outputs[manifest_path(staged)] = manifest_path(dest)
+                outputs[staged] = dest
+                publish_output_set(
+                    outputs,
+                    retire=(Path(f"{dest}.csi"),),
+                    checkpoint=checkpoint,
+                    finalize=checkpoint,
+                )
+                if digest is not None:
+                    warn_unpinned(dest, digest)
+        except DownloadCancelled:
+            return False
+        except (OSError, WGSExtractError) as e:
+            logging.error(f"Failed to install gnomAD {build}: {e}")
             success = False
 
     return success

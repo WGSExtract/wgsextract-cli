@@ -1,10 +1,17 @@
 import gzip
+import hashlib
+import io
 import json
 import zipfile
+from pathlib import Path
 
+import pytest
 from smoke_utils import run_cli
 
-from tests.htslib_helpers import bgzip_index, reference_for_vcf
+from tests.htslib_helpers import bgzip_index, needs_htslib, reference_for_vcf
+from tests.http_server import serving
+from wgsextract_cli import api
+from wgsextract_cli.core import pharmgkb
 from wgsextract_cli.core.pharmgkb import build_table, source_header, write_table
 
 VARIANTS = (
@@ -41,6 +48,47 @@ def test_build_table_lists_each_hg38_snv_allele():
         ("chr10", 94761900, "C", "T", RS100),
         ("chr16", 31096368, "C", "T", "rs200|VKORC1|1A|Dosage|warfarin"),
     ]
+
+
+@needs_htslib
+def test_1901_pharmgkb_reinstall_checks_archives_against_persistent_digests(
+    tmp_path, monkeypatch
+):
+    def archive(member, text):
+        body = io.BytesIO()
+        with zipfile.ZipFile(body, "w") as zipped:
+            zipped.writestr(member, text)
+        return body.getvalue()
+
+    clinical = archive("clinical_annotations.tsv", CLINICAL)
+    variants = archive("variants.tsv", VARIANTS)
+    params = api.RefPharmgkbParams(ref=tmp_path)
+    dest = tmp_path / "downloads" / pharmgkb.DEST_NAME
+    with serving(None) as server:
+        server.files.update({"clinical.zip": clinical, "variants.zip": variants})
+        monkeypatch.setattr(pharmgkb, "CLINICAL_URL", server.url_for("clinical.zip"))
+        monkeypatch.setattr(pharmgkb, "VARIANTS_URL", server.url_for("variants.zip"))
+        result = api.ref.pharmgkb(params)
+        previous = dest.read_bytes()
+        server.files["variants.zip"] = archive("variants.tsv", VARIANTS + "\n")
+        with pytest.raises(api.CommandFailed, match="PharmGKB"):
+            api.ref.pharmgkb(params)
+
+    assert dest.read_bytes() == previous
+    manifests = [
+        Path(str(w.details["manifest"]))
+        for w in result.warnings
+        if w.code == "download_trust_on_first_use"
+    ]
+    assert {
+        json.loads(path.read_text())["sha256"]
+        for path in manifests
+        if path.parent == dest.parent
+    } == {hashlib.sha256(body).hexdigest() for body in (clinical, variants)}
+
+    api.ref.pharmgkb(api.RefPharmgkbParams(ref=tmp_path, delete=True))
+    assert not dest.exists()
+    assert not any(path.exists() for path in manifests)
 
 
 def test_vcf_pharmgkb_annotates_matching_alleles_only(tmp_path):

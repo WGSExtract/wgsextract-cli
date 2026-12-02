@@ -24,7 +24,7 @@ from wgsextract_cli.core.ref_library.assets import (
     reference_dict_path,
 )
 from wgsextract_cli.core.ref_library.download_manifest import manifest_path
-from wgsextract_cli.core.ref_library.layout import download_dirs
+from wgsextract_cli.core.ref_library.layout import download_dirs, downloads_dir
 from wgsextract_cli.core.results import MANIFEST_SUFFIX, manifest_path_for
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
@@ -88,7 +88,15 @@ def annotation_resource_paths(reflib: str, key: str) -> list[Path]:
         for path in directory.glob(f"{key}*{extension}")
         if path.is_file()
     }
-    return [sidecar for path in sorted(found) for sidecar in _with_sidecars(path)]
+    paths = [sidecar for path in sorted(found) for sidecar in _with_sidecars(path)]
+    if key == "pharmgkb":
+        from wgsextract_cli.core.pharmgkb import source_manifest_keys
+
+        paths.extend(
+            manifest_path(path)
+            for path in source_manifest_keys(downloads_dir(reflib)).values()
+        )
+    return paths
 
 
 def dbsnp_paths(reflib: str, builds: Iterable[str] = ("hg38", "hg19")) -> list[Path]:

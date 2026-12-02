@@ -213,6 +213,12 @@ def write_table(
                 capture_output=True)  # fmt: skip
 
 
+def source_manifest_keys(directory: Path) -> dict[str, Path]:
+    return {
+        name: directory / f"{DEST_NAME}.{name}.zip" for name in ("clinical", "variants")
+    }
+
+
 def download_pharmgkb(
     reflib_dir: str,
     cancel_event: CancelEvent | None = None,
@@ -222,12 +228,19 @@ def download_pharmgkb(
     downloads/pharmgkb_hg38.tsv.gz from them."""
     target_dir = str(downloads_dir(reflib_dir))
     Path(target_dir).mkdir(parents=True, exist_ok=True)
+    manifest_keys = source_manifest_keys(Path(target_dir))
     with tempfile.TemporaryDirectory(dir=target_dir, prefix=".pharmgkb_") as work:
         downloads = {}
         for name, url in (("clinical", CLINICAL_URL), ("variants", VARIANTS_URL)):
             logging.info(f"Downloading PharmGKB {name} from ClinPGx...")
             path = str(Path(work, f"{name}.zip"))
-            if not download_file(url, path, progress_callback, cancel_event):
+            if not download_file(
+                url,
+                path,
+                progress_callback,
+                cancel_event,
+                manifest_for=manifest_keys[name],
+            ):
                 return False
             downloads[name] = path
         sites = build_table(

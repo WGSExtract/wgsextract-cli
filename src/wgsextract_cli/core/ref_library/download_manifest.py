@@ -83,6 +83,7 @@ def record_first_use(
     cancel: CancelEvent | None,
     *,
     refresh: bool = False,
+    warn_on_record: bool = True,
 ) -> None:
     sha256, size = file_digest(staged, cancel)
     record = {
@@ -106,7 +107,8 @@ def record_first_use(
             raise WGSExtractError(
                 f"{dest.name} differs from the first-use SHA-256 in {path}."
             )
-    warn_unpinned(dest, sha256)
+    if warn_on_record:
+        warn_unpinned(dest, sha256)
 
 
 def verify_if_recorded(dest: Path, *, url: str | None = None) -> bool:

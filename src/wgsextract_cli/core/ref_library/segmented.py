@@ -296,8 +296,9 @@ def download_segmented(
     cancel_event: CancelEvent | None = None,
     *,
     verify: Callable[[str], bool] | None = None,
+    partial: str | None = None,
 ) -> bool:
-    """Fetch remote (a version with a size and validator) into dest.partial,
+    """Fetch remote (a version with a size and validator) into a partial file,
     then verify and atomically replace dest.
 
     Interruptions retain partial/state; failed verification discards them.
@@ -307,7 +308,7 @@ def download_segmented(
     if remote.size is None or not remote.validator:
         raise ValueError("a segmented download needs the file's size and validator")
     size = remote.size
-    partial = dest + ".partial"
+    partial = partial or dest + ".partial"
     state_path = partial + ".segments"
     url_digest = hashlib.sha256(url.encode()).hexdigest()
     location = redact_url(url)

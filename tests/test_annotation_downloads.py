@@ -2,7 +2,9 @@
 
 import gzip
 import hashlib
+import json
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -13,6 +15,8 @@ from wgsextract_cli import api
 from wgsextract_cli.core import annotation_resources
 from wgsextract_cli.core.annotation_resources import REVEL_URLS
 from wgsextract_cli.core.network_policy import network_options
+from wgsextract_cli.core.ref_library import processing
+from wgsextract_cli.core.ref_library.download_manifest import manifest_path
 
 
 @pytest.fixture
@@ -123,17 +127,141 @@ def test_1245_revel_that_differs_from_its_pinned_digest_is_not_installed(
         assert not (tmp_path / "downloads" / f"revel_{build}.tsv.gz").exists()
 
 
+def _indexed_sites(tmp_path, name, alt="G"):
+    plain = tmp_path / f"{name}.vcf"
+    plain.write_text(
+        "##fileformat=VCFv4.2\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        f"1\t10\t.\tA\t{alt}\t.\tPASS\t.\n"
+    )
+    return Path(bgzip_index(plain))
+
+
+@needs_htslib
+def test_1901_spliceai_does_not_index_changed_managed_bytes(
+    tmp_path, monkeypatch, server
+):
+    source = _indexed_sites(tmp_path, "upstream")
+    server.files["spliceai.vcf.gz"] = source.read_bytes()
+    server.files["spliceai.vcf.gz.tbi"] = Path(f"{source}.tbi").read_bytes()
+    monkeypatch.setitem(
+        annotation_resources.SPLICEAI_URLS, "hg38", server.url_for("spliceai.vcf.gz")
+    )
+    library = tmp_path / "reflib"
+    params = api.RefSpliceaiParams(ref=library)
+    api.ref.spliceai(params)
+    requested = list(server.get_paths)
+    dest = library / "downloads" / "spliceai_hg38.vcf.gz"
+    index = Path(f"{dest}.tbi")
+    index.unlink()
+    changed = _indexed_sites(tmp_path, "changed", alt="T").read_bytes()
+    dest.write_bytes(changed)
+
+    with network_options("off", allow_large=False), pytest.raises(api.CommandFailed):
+        api.ref.spliceai(params)
+    assert dest.read_bytes() == changed
+    assert not index.exists()
+    assert server.get_paths == requested
+
+    dest.write_bytes(source.read_bytes())
+    with network_options("off", allow_large=False):
+        api.ref.spliceai(params)
+    assert index.is_file()
+    assert server.get_paths == requested
+
+
+@needs_htslib
+@pytest.mark.parametrize("state", ["single", "segmented", "other-url"])
+def test_1901_gnomad_keeps_url_bound_resume_state(tmp_path, monkeypatch, server, state):
+    data = _indexed_sites(tmp_path, "sites").read_bytes()
+    server.files["sites.vcf.bgz"] = data
+    server.etags = True
+    url = server.url_for("sites.vcf.bgz")
+    monkeypatch.setattr(processing, "GNOMAD_URLS", {"hg19": url})
+    folder = tmp_path / "ref"
+    folder.mkdir()
+    dest = folder / "gnomad_hg19.vcf.bgz"
+    partial = Path(f"{dest}.partial")
+    offset = len(data) // 2
+    partial.write_bytes(
+        data[:offset] + bytes(len(data) - offset)
+        if state == "segmented"
+        else data[:offset]
+    )
+    record = {
+        "url_sha256": hashlib.sha256(
+            (server.url_for("other") if state == "other-url" else url).encode()
+        ).hexdigest(),
+        "etag": f'"{hashlib.md5(data, usedforsecurity=False).hexdigest()}"',
+        "size": len(data),
+    }
+    if state == "segmented":
+        record["received"] = {"0": offset}
+    sidecar = Path(f"{partial}.{'segments' if state == 'segmented' else 'source'}")
+    sidecar.write_text(json.dumps(record))
+
+    with network_options("full", allow_large=True):
+        assert processing.download_gnomad(str(tmp_path))
+
+    assert dest.read_bytes() == data
+    assert Path(f"{dest}.tbi").is_file()
+    assert not partial.exists()
+    assert not sidecar.exists()
+    expected_range = (
+        None
+        if state == "other-url"
+        else f"bytes={offset}-{len(data) - 1}"
+        if state == "segmented"
+        else f"bytes={offset}-"
+    )
+    assert [r for verb, r in server.requests if verb == "GET"] == [expected_range]
+
+
+@needs_htslib
+def test_1901_cancelled_gnomad_replacement_keeps_old_install_and_no_new_digest(
+    tmp_path, monkeypatch, server
+):
+    source = _indexed_sites(tmp_path, "old")
+    old_vcf, old_index = source.read_bytes(), Path(f"{source}.tbi").read_bytes()
+    library = tmp_path / "reflib"
+    dest = library / "downloads" / "gnomad_hg19.vcf.bgz"
+    dest.parent.mkdir(parents=True)
+    dest.write_bytes(old_vcf)
+    index = Path(f"{dest}.tbi")
+    index.write_bytes(old_index)
+    server.files["sites.vcf.bgz"] = _indexed_sites(
+        tmp_path, "new", alt="T"
+    ).read_bytes()
+    monkeypatch.setitem(
+        annotation_resources.GNOMAD_URLS, "hg19", server.url_for("sites.vcf.bgz")
+    )
+    monkeypatch.delitem(annotation_resources.GNOMAD_URLS, "hg38")
+    cancel = threading.Event()
+    download = processing.download_file
+
+    def cancel_after_transfer(*args, **kwargs):
+        complete = download(*args, **kwargs)
+        if complete:
+            cancel.set()
+        return complete
+
+    monkeypatch.setattr(processing, "download_file", cancel_after_transfer)
+    with network_options("full", allow_large=True):
+        assert not processing.download_gnomad(str(library), cancel_event=cancel)
+
+    assert server.get_paths == ["sites.vcf.bgz"]
+    assert dest.read_bytes() == old_vcf
+    assert index.read_bytes() == old_index
+    assert not manifest_path(dest).exists()
+    with network_options("off", allow_large=False):
+        api.ref.gnomad(api.RefGnomadParams(ref=library))
+
+
 @needs_htslib
 def test_1901_gnomad_download_is_checked_on_offline_reuse(
     tmp_path, monkeypatch, server
 ):
-    plain = tmp_path / "sites.vcf"
-    plain.write_text(
-        "##fileformat=VCFv4.2\n"
-        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
-        "1\t10\t.\tA\tG\t.\tPASS\t.\n"
-    )
-    data = Path(bgzip_index(plain)).read_bytes()
+    data = _indexed_sites(tmp_path, "sites").read_bytes()
     for build in annotation_resources.GNOMAD_URLS:
         server.files[f"{build}.vcf.bgz"] = data
         monkeypatch.setitem(
@@ -154,6 +282,11 @@ def test_1901_gnomad_download_is_checked_on_offline_reuse(
     downloaded = api.ref.gnomad(api.RefGnomadParams(ref=library, download=True))
     assert any(w.code == "download_trust_on_first_use" for w in downloaded.warnings)
 
+    server.files["hg19.vcf.bgz"] = _indexed_sites(
+        tmp_path, "changed", alt="T"
+    ).read_bytes()
+    with pytest.raises(api.CommandFailed):
+        api.ref.gnomad(api.RefGnomadParams(ref=library, download=True))
     assert dest.read_bytes() == data
     requested = list(server.get_paths)
     with network_options("off", allow_large=False):
