@@ -16,7 +16,6 @@ from wgsextract_cli.core.messages import LOG_MESSAGES
 from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.ref_library.assets import input_stem
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
-from wgsextract_cli.core.reference_evidence import header_declares_gvcf
 from wgsextract_cli.core.results import current_result, warn
 from wgsextract_cli.core.temp_directory import scratch_parent
 from wgsextract_cli.core.utils import (
@@ -35,6 +34,7 @@ from wgsextract_cli.core.variant_files import (
     vcf_index_chromosomes,
     verify_paths_exist,
 )
+from wgsextract_cli.core.vcf_input import is_gvcf
 
 from .basic import require_vcf_input, vcf_input_handler
 
@@ -45,9 +45,6 @@ HAPLOTYPE_OPTIONS = {
     "1": ["--haplotype", "1"],
     "2": ["--haplotype", "2"],
 }
-# Symbolic ALTs gVCF reference blocks use.
-_GVCF_REF_ALTS = {".", "<NON_REF>", "<*>"}
-_GVCF_PROBE_RECORDS = 2000
 _PASSING = 'FILTER="PASS" || FILTER="."'
 _IUPAC_BASES = {
     "R": "AG",
@@ -61,36 +58,6 @@ _IUPAC_BASES = {
     "H": "ACT",
     "V": "ACG",
 }
-
-
-def is_gvcf(vcf_path: str) -> bool:
-    """Detect declared gVCFs before probing for reference blocks."""
-    header = run_command(
-        ["bcftools", "view", "-h", vcf_path], capture_output=True
-    ).stdout
-    if header_declares_gvcf(header):
-        return True
-
-    proc = popen(
-        ["bcftools", "view", "-H", vcf_path],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-        text=True,
-    )
-    try:
-        assert proc.stdout is not None
-        for count, line in enumerate(proc.stdout):
-            fields = line.split("\t", 8)
-            if len(fields) > 7 and "END=" in fields[7]:
-                alts = fields[4].split(",")
-                if alts[-1] in _GVCF_REF_ALTS:
-                    return True
-            if count >= _GVCF_PROBE_RECORDS:
-                break
-        return False
-    finally:
-        proc.kill()
-        proc.wait()
 
 
 def _reference_lengths(ref: str) -> dict[str, int]:

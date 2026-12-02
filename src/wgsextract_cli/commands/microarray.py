@@ -755,7 +755,7 @@ def _vcf_input_layout(
     blocks say which sites were called, so unless --assume-hom-ref (or
     microarray_assume_hom_ref in config.toml) is given, targets outside them
     become no-calls."""
-    from .vcf.consensus import is_gvcf
+    from wgsextract_cli.core.vcf_input import is_gvcf
 
     input_path = str(params.input)
     try:

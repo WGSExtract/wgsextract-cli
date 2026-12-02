@@ -14,7 +14,6 @@ from wgsextract_cli.api.vcf_specs.files import (
     VcfIndexParams,
     VcfUnindexParams,
 )
-from wgsextract_cli.commands.qc._relate_vcf import is_gvcf
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.output_location import single_output_path
 from wgsextract_cli.core.paths import append_suffix
@@ -35,6 +34,7 @@ from wgsextract_cli.core.variant_files import (
     verify_paths_exist,
 )
 from wgsextract_cli.core.variant_index_paths import short_index_sibling
+from wgsextract_cli.core.vcf_input import is_gvcf
 
 from .basic import require_vcf_input, vcf_input_handler
 from .prepare import input_compression

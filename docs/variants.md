@@ -60,6 +60,9 @@ builds, lengths, or MD5s are rejected before merge, including conflicts with
 the FASTA used for gVCF reference blocks. Mixed chr/no-chr names are normalized
 across primary, random, unplaced and ALT contigs.
 
+When merging gVCF reference blocks, analyze symbolic structural variants
+that rely on `INFO/END` separately: the block merge would discard their span.
+
 Single-sample VCFs select their only sample automatically. For multi-sample
 VCFs, use `--proband-sample`, `--mother-sample`, and `--father-sample` for the
 respective roles. You can give the same joint-called VCF for all three paths
