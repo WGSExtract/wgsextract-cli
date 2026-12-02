@@ -63,6 +63,52 @@ def _targets(path: Path, rows: list[tuple[str, int, str]]) -> str:
     return f"{path}.gz"
 
 
+@pytest.mark.parametrize("region", [(), ("--region", "chr1:900-4600")])
+def test_1903_vcf_n_alleles_and_ambiguous_reference_fill_are_no_calls(
+    tmp_path, library, region
+):
+    fasta, _ = library
+    vcf = _vcf(
+        tmp_path / "ambiguous.vcf",
+        ("1", "X", "Y", "MT"),
+        [
+            "1 1000 . N C 50 PASS . GT 0/0",
+            "1 2000 . A N 50 PASS . GT 0/1",
+            "1 4000 . A C 50 PASS . GT 1/1",
+        ],
+    )
+    targets = tmp_path / "targets.tab"
+    targets.write_text(
+        "#CHROM\tPOS\tID\tREF\n"
+        "chr1\t1000\trsHet\tA\nchr1\t2000\trsAlt\tA\n"
+        "chr1\t3000\trsRef\tN\nchr1\t4000\trsLowMapq\tA\n"
+        "chr1\t4500\trsNoReads\tA\n"
+    )
+    with Path(f"{targets}.gz").open("wb") as compressed:
+        run_command(["bgzip", "-c", str(targets)], stdout=compressed)
+    run_command(["tabix", "-s", "1", "-b", "2", "-e", "2", f"{targets}.gz"])
+
+    _microarray(
+        vcf, fasta, tmp_path / "out", "--ref-vcf-tab", f"{targets}.gz",
+        "--assume-hom-ref", "--min-dp", "0", "--min-gq", "0",
+        "--no-exclude-filtered", "--call-reasons",
+        *region,
+    )  # fmt: skip
+
+    report = _rows(tmp_path / "out/ambiguous_CombinedKit_reasons.tsv")
+    assert report["rsHet"][-2:] == ["--", "missing_gt"]
+    assert report["rsAlt"][-2:] == ["--", "missing_gt"]
+    assert report["rsRef"][-2:] == ["--", "ambiguous_reference"]
+    assert report["rsNoReads"][-2:] == ["AA", "assumed_hom_ref"]
+    kit = _genotypes(tmp_path / "out/ambiguous_23andMe_V3.txt")
+    assert (kit["rsHet"], kit["rsAlt"], kit["rsRef"], kit["rsLowMapq"]) == (
+        "--",
+        "--",
+        "--",
+        "CC",
+    )
+
+
 @pytest.mark.parametrize("filter_gate", ["--exclude-filtered", "--no-exclude-filtered"])
 def test_issue_1249_indel_alone_does_not_make_chry_reference_filled(
     tmp_path, library, filter_gate

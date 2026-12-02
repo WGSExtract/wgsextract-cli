@@ -127,6 +127,41 @@ class VcfGvcfToVcfParams(_VcfFileParams):
 
 
 @dataclass(frozen=True, kw_only=True)
+class VcfMergeParams(_VcfFileParams):
+    """Join one sample's VCFs (from different callers or variant types, such
+    as SNPs from one caller and SVs from another) into one, sorted by
+    position, with its index. Every record of every file is kept, so a variant
+    two callers found appears twice. Each file must hold one sample; a part
+    whose sample is named differently (Sniffles names it after the file) is
+    renamed to the first file's sample, with a warning. Files called on
+    different reference builds are refused."""
+
+    COMMAND = "vcf merge"
+
+    vcf_input: Path | None = _vcf_input_param(SHARED_CLI_HELP["arg_vcf_input"])
+    extra_vcf: tuple[Path, ...] | None = param(
+        None,
+        help="Another VCF of the same sample to merge in (repeat for each).",
+        doc="The other VCFs of the same sample to merge with ``vcf_input``; at "
+        "least one.",
+        metavar="FILE",
+        action="append",
+        path="file",
+    )
+    output: Path | None = param(
+        None,
+        help="VCF to write, ending in .vcf.gz (default: <outdir>/<stem>_merged.vcf.gz).",
+        doc="VCF to write, ending in .vcf.gz (default: "
+        "``<outdir>/<stem>_merged.vcf.gz``, from the first VCF); never an input.",
+        path="file",
+    )
+
+    def write_folders(self) -> Iterator[Path]:
+        if self.output is not None:
+            yield self.output.parent
+
+
+@dataclass(frozen=True, kw_only=True)
 class VcfVariantQcParams(_VcfFileParams):
     """Run DISCVRSeq VariantQC to write an interactive HTML VCF quality report."""
 
@@ -460,15 +495,8 @@ class VcfPrepareParams(_VcfFileParams):
 
 @dataclass(frozen=True, kw_only=True)
 class VcfTrioParams(_VcfFileParams):
-    """Calls matching an inheritance mode in a child and both parents, as
-    ``trio_<mode>.vcf.gz``. Three VCFs are merged; three BAM/CRAMs are first
-    genotyped jointly from the reads (``trio_joint.vcf.gz``), which de novo
-    calls need. VCF de novo and comphet classification requires complete
-    parental genotypes with GQ >=20 and no failed FORMAT/FT filter; missing,
-    filtered or weak evidence is written to
-    ``trio_<mode>_inconclusive.vcf.gz``, preserving the parental genotypes.
-    Sparse variant-only VCFs do not establish parental reference calls.
-    Covering gVCF reference blocks are assessed when a matching --ref is given."""
+    """Find inheritance patterns in selected samples from same-assembly VCFs,
+    or jointly call a family from BAM/CRAMs."""
 
     COMMAND = "vcf trio"
 
@@ -479,10 +507,17 @@ class VcfTrioParams(_VcfFileParams):
     father: Path | None = _resource_param(CLI_HELP["arg_father"], "father_vcf_path")
     proband: Path | None = param(
         None,
-        help="The child's VCF or BAM/CRAM; overrides --vcf-input/--input and "
-        "configured defaults. With the parents' BAM/CRAMs, genotyped jointly "
-        "from the reads, which de novo calls need.",
+        help="Child's VCF or BAM/CRAM; overrides --vcf-input/--input.",
         path="file",
+    )
+    proband_sample: str | None = param(
+        None, help="Child's sample in a multi-sample VCF."
+    )
+    mother_sample: str | None = param(
+        None, help="Mother's sample in a multi-sample VCF."
+    )
+    father_sample: str | None = param(
+        None, help="Father's sample in a multi-sample VCF."
     )
     mode: str = param(
         "denovo",
@@ -491,13 +526,11 @@ class VcfTrioParams(_VcfFileParams):
     )
     min_depth: int | None = param(
         None,
-        help="BAM/CRAM input: minimum read depth in each person at a reported site "
-        "(default 15)",
+        help="BAM/CRAM: minimum read depth per person (default 15).",
     )
     proband_sex: str | None = param(
         None,
-        help="BAM/CRAM input: the child's sex, for chrX ploidy (default: inferred "
-        "from chrX/chrY coverage)",
+        help="BAM/CRAM: child's sex for chrX ploidy (default: inferred).",
         choices=("male", "female"),
     )
     region: str | None = _region_param()

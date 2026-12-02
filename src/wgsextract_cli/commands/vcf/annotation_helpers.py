@@ -48,6 +48,7 @@ from wgsextract_cli.core.variant_files import (
     normalize_vcf_chromosomes,
     vcf_chromosomes,
     vcf_index_chromosomes,
+    vcf_text_path,
 )
 from wgsextract_cli.core.variant_table import parse_header
 from wgsextract_cli.core.vcf_output import uppercase_vcf
@@ -282,8 +283,9 @@ def _run_annotate(cmd: list[str], vcf: str, out: str, work: str, threads: int) -
 
 def _with_original_ad(vcf: str, work: str) -> str:
     """Save complete multi-ALT AD totals before the no-reference split."""
-    opener = gzip.open if vcf.lower().endswith((".gz", ".bgz")) else open
-    with opener(vcf, "rt", encoding="utf-8") as source:
+    path = vcf_text_path(vcf, Path(work, "ad-input.vcf.gz"))
+    opener = gzip.open if path.lower().endswith((".gz", ".bgz")) else open
+    with opener(path, "rt", encoding="utf-8") as source:
         header = []
         for line in source:
             header.append(line)

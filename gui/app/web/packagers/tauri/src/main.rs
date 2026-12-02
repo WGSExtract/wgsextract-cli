@@ -106,6 +106,10 @@ fn main() {
         .setup(move |app| {
             print_metric(started_at, "appSetupStarted");
             let paths = AppPaths::resolve(app)?;
+            app.manage(app_update::UpdateNetworkSettingsFile::resolve(
+                app.handle(),
+                &paths,
+            )?);
             app.manage(paths.clone());
             let application_name = app_name(app);
             let application_version = app_version(app);

@@ -5,6 +5,8 @@ Code-only osx-arm64 package, version 0.1.0, based on Clair3 2.0.5
 `vcf clair3 --gpu` selects MPS only on Apple Silicon and refuses before
 processing reads if the patched package or PyTorch MPS is unavailable.
 There is no automatic installation, download, or CPU fallback.
+The MPS ploidy/gVCF finalization patch does not apply cleanly to Clair3 2.0.6.
+MPS stays on 2.0.5 in `clair3-mps`, separate from the 2.0.6 CPU environment.
 
 The patch propagates `--device=mps` through both Python pipelines,
 `CallVarBam`, `CallVariantsFromCffi` and `CallVariants`. It deliberately
@@ -39,17 +41,17 @@ pixi exec --spec rattler-build==0.77.0 -- rattler-build build \
 ```
 
 For local development, add the resulting `.conda` explicitly with
-`pixi add --feature clair3 --platform osx-arm64 /absolute/path/to/package.conda`,
-then `pixi install -e clair3`. Do not commit the local URL or its lockfile.
+`pixi add --feature clair3-mps --platform osx-arm64 /absolute/path/to/package.conda`,
+then `pixi install -e clair3-mps`. Do not commit the local URL or its lockfile.
 
 **Releases.** The pinned build is
 [`macos-clair3-2`](https://github.com/WGSExtract/wgsextract-cli/releases/tag/macos-clair3-2),
-pinned by URL and SHA-256 under `[feature.clair3.target.osx-arm64.dependencies]`
-in `pixi.toml`, so `pixi install -e clair3` installs it alongside Bioconda's
-Clair3 on Apple Silicon. It was built locally from the reviewed source commit
-named in its release notes, because this workflow was not yet on the default
-branch. Build 2 adds interpreter isolation, real synthetic-model streaming
-regressions and candidate-free MPS ploidy/gVCF finalization. Its downloaded
+pinned by URL and SHA-256 under `[feature.clair3-mps.dependencies]`
+in `pixi.toml`. On Apple Silicon, `pixi install -e clair3-mps` installs it
+with the matching Bioconda Clair3 build. It was built locally from the reviewed
+source commit named in its release notes, because this workflow was not yet on
+the default branch. Build 2 adds interpreter isolation, real synthetic-model
+streaming regressions and candidate-free MPS ploidy/gVCF finalization. Its downloaded
 asset was verified as SHA-256
 `c7235628d6f74acf547df475f7996211c8bb9cec8f9d015a61df9b2f39ced674`;
 the previous `macos-clair3-1` release remains available.

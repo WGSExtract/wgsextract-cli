@@ -412,7 +412,7 @@ class Settings:
     clair3_gpu_image: str | None = setting(
         None,
         "Clair3 GPU Docker image for `vcf clair3 --gpu` (default "
-        "hkubal/clair3:v2.0.5_gpu, pinned by digest)",
+        "hkubal/clair3:v2.0.6_gpu, pinned by digest)",
     )
     methylation_context: str = setting(
         "cpg",

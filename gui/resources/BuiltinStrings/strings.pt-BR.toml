@@ -306,6 +306,7 @@
 "app.workspaceLocation.move.title" = "Mover"  # i18n-source-hash:76cdb950
 "app.workspaceLocation.moving.format" = "Movendo: %{percent}%"  # i18n-source-hash:d381b373
 "app.workspaceLocation.note" = "Contém o arquivo de configurações e o local padrão das pastas que você gerencia. Mover este espaço de trabalho move tudo o que ainda estiver nele. Pastas já movidas para fora do espaço de trabalho ficam onde estão. Permite escolher onde as pastas grandes de dados ficam no seu sistema."  # i18n-source-hash:62f57202
+"app.workspaceLocation.remainingSource.format" = "O novo local está ativo. A pasta original foi mantida em %{path}. Antes de excluí-la para liberar espaço, verifique se ela contém arquivos adicionados ou alterados durante a transferência."  # i18n-source-hash:3c6278b2
 "app.workspaceLocation.settingOnly.title" = "Alterar só a configuração"  # i18n-source-hash:95a44482
 "app.workspaceLocation.title" = "Local do espaço de trabalho do usuário"  # i18n-source-hash:3e182ff1
 "app.workspaceLocation.useDefault.title" = "Usar padrão"  # i18n-source-hash:e145072a

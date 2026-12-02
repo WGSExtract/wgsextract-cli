@@ -440,6 +440,7 @@ def chain_servers(monkeypatch):
     """A primary (UCSC) and a mirror server for the hg19ToHg38 chain, each
     serving the genuine bytes until a test breaks one of them."""
     import hashlib
+    from dataclasses import replace
 
     from tests.http_server import RangeServer
     from wgsextract_cli.core.ref_library import downloads
@@ -452,10 +453,10 @@ def chain_servers(monkeypatch):
     monkeypatch.setattr(
         mt,
         "HG19_TO_HG38_CHAIN",
-        mt.ChainSource(
-            name,
-            (primary.url_for(name), mirror.url_for(name)),
-            hashlib.sha256(data).hexdigest(),
+        replace(
+            mt.HG19_TO_HG38_CHAIN,
+            urls=(primary.url_for(name), mirror.url_for(name)),
+            sha256=hashlib.sha256(data).hexdigest(),
         ),
     )
     yield primary, mirror, data
@@ -480,6 +481,16 @@ def test_issue_667_chain_falls_back_to_the_mirror_when_ucsc_fails(
     chain = mt.hg19_to_hg38_chain(str(tmp_path))
     assert Path(chain).read_bytes() == data
     assert mirror.gets()
+
+
+def test_864_chain_notice_stays_beside_downloaded_chain(tmp_path, chain_servers):
+    primary, _mirror, _data = chain_servers
+    primary.statuses[mt.HG19_TO_HG38_CHAIN.name] = 503
+    chain = Path(mt.hg19_to_hg38_chain(str(tmp_path)))
+    notice = chain.with_name(f"{chain.name}.UCSC-liftOver-README.txt").read_bytes()
+    assert b"Regents of the University of California" in notice
+    assert b"same archive or directory" in notice
+    assert b"goldenPath/hg19/liftOver/" in notice
 
 
 def test_issue_1043_concurrent_missing_chain_acquisition(tmp_path, chain_servers):
@@ -559,6 +570,7 @@ def test_a_mirror_download_leaves_no_staging_files(tmp_path, chain_servers):
     assert mirror.gets() == [None]
     assert {p.name for p in tmp_path.iterdir()} == {
         mt.HG19_TO_HG38_CHAIN.name,
+        mt.HG19_TO_HG38_CHAIN.name + ".UCSC-liftOver-README.txt",
         mt.HG19_TO_HG38_CHAIN.name + ".lock.guard",
     }
 
@@ -582,6 +594,7 @@ def test_each_source_keeps_its_own_resumable_partial(tmp_path, chain_servers):
     assert not mirror.requests
     assert {p.name for p in tmp_path.iterdir()} == {
         mt.HG19_TO_HG38_CHAIN.name,
+        mt.HG19_TO_HG38_CHAIN.name + ".UCSC-liftOver-README.txt",
         mt.HG19_TO_HG38_CHAIN.name + ".lock.guard",
     }
 

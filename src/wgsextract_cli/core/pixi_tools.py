@@ -295,11 +295,11 @@ def _read_pixi_environments(workspace: _Workspace) -> dict[str, _Environment]:
 
 def _pixi_environments(workspace: _Workspace) -> dict[str, _Environment]:
     # lru_cache alone doesn't prevent duplicate misses from probe workers.
-    try:
-        with hold_metadata_lock(_metadata_lock):
+    with hold_metadata_lock(_metadata_lock):
+        try:
             return _read_pixi_environments(workspace)
-    except _PixiQueryUnavailable:
-        return {}
+        except _PixiQueryUnavailable:
+            return {}
 
 
 def _app_workspace(pixi_cmd: str) -> _Workspace:
@@ -453,16 +453,18 @@ def pixi_install_command(tool: str) -> str | None:
 
 
 def pixi_environment_argv(action: str, env: str) -> list[str] | None:
-    """``pixi install --locked`` (action "install") or ``pixi clean`` (action
-    "clean") for this installation's environment ``env``, or None without a
-    Pixi or without this installation's own manifest: Pixi would otherwise
-    find a workspace from the current directory, and act on another
-    project's environments."""
+    """Build Pixi argv for this installation's environment ``env``.
+
+    ``run`` uses the existing locked environment without installing. Return
+    None without Pixi or this installation's own manifest so Pixi cannot
+    find a different project's environment from the current directory."""
     pixi_cmd = _resolve_pixi_command()
     manifest = _pixi_manifest_args()
     if not pixi_cmd or not manifest:
         return None
     options = ["--locked"] if action == "install" else []
+    if action == "run":
+        options = ["--no-install", "--frozen"]
     return [pixi_cmd, action, *options, *manifest, "-e", env]
 
 

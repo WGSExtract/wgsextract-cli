@@ -359,6 +359,7 @@ def run_library_list(params: RefLibraryListParams) -> None:
     for g in catalog:
         status = get_genome_status(g["final"], reflib_dir)
         size_bytes = genome_bytes(g["final"], reflib_dir)
+        terms = g.get("terms")
         vep_labels.append(_vep_cache(g, reflib_dir))
         genomes.append(
             {
@@ -368,6 +369,7 @@ def run_library_list(params: RefLibraryListParams) -> None:
                 "source": g.get("source"),
                 "file": g["final"],
                 "url": g.get("url"),
+                "terms": dict(terms) if terms is not None else None,
                 "description": g.get("description") or "",
                 "sn_count": g.get("sn_count"),
                 "build": _catalog_build(g),

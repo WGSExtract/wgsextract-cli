@@ -209,7 +209,7 @@ def test_combined_kit_vcf_mode_emits_snp_shaped_genotypes(tmp_path):
         "rsNoCall\t1\t101\t--",
         "rsHet\t1\t102\tAT",
         "rsRef\t1\t103\tTT",
-        "rsAmbigRef\t1\t104\tNN",
+        "rsAmbigRef\t1\t104\t--",
         "rsHetAltFirst\t1\t105\tCT",  # alphabetical, as chips write
     ]
 

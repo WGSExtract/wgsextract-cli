@@ -54,11 +54,26 @@ analysis, see [Compare local VCFs](variant-comparison.md).
 `vcf trio` accepts the proband's and parents' VCFs or BAM/CRAMs.
 `--proband` wins; otherwise normal `--vcf-input`/`--input` selection applies,
 including explicit `--input` over a configured VCF.
-Mixed chr/no-chr names normalize across primary, random, unplaced and ALT
-contigs; gVCFs follow the resolved reference's naming.
+Trio VCFs must have a common reference assembly, supported by matching
+recognized builds or matching lengths or MD5s on shared contigs. Conflicting
+builds, lengths, or MD5s are rejected before merge, including conflicts with
+the FASTA used for gVCF reference blocks. Mixed chr/no-chr names are normalized
+across primary, random, unplaced and ALT contigs.
 
-A missing parental VCF record or low-GQ reference block cannot prove absence:
-de novo lists can fill with inherited calls, which raises a warning.
+Single-sample VCFs select their only sample automatically. For multi-sample
+VCFs, use `--proband-sample`, `--mother-sample`, and `--father-sample` for the
+respective roles. You can give the same joint-called VCF for all three paths
+if you select a different sample for each role. The manifest records the
+selected names alongside the role paths.
+
+Sites with a failed `FILTER` are dropped from each source before merging.
+`PASS` and `.` (not filtered) are retained. The main de novo file and count
+require a complete heterozygous child call with GQ ≥20 and no failed
+genotype filter (`FORMAT/FT`). A missing parental record, failed call, or
+low-GQ reference block cannot prove absence. Potential matches without
+confident parental genotypes go in `trio_denovo_inconclusive.vcf.gz`, not
+the main de novo output.
+
 With BAM/CRAMs, the child is called first, then all three are jointly
 genotyped at its positions so parental depth/allele counts are known.
 Samples are role-named even if every input has `SM:WGSE` (WGS Extract v4).
@@ -225,6 +240,25 @@ reference blocks and no-calls are dropped, the symbolic alleles and their
 likelihoods trimmed (`bcftools view -a`, which also adds `AC` and `AN`), and
 `END` and the gVCF header lines removed. `sample.g.vcf.gz` gives
 `sample.vcf.gz`; other names `<stem>_variants.vcf.gz`.
+
+`vcf merge` joins one sample's VCFs from different callers or variant types,
+such as one caller's SNPs and another's SVs, into one VCF sorted by position
+(`bcftools concat --allow-overlaps`), with its index:
+
+```bash
+wgsextract vcf merge --vcf-input gatk.vcf.gz --extra-vcf sv.vcf.gz --extra-vcf cnv.vcf.gz
+```
+
+Every record is kept, so a variant two callers found appears twice; use
+`vcf compare` to see where callers agree. Each VCF must hold one sample. A
+part whose sample is named differently (Sniffles names it after the file) is
+renamed to the first VCF's sample, with a `merge_sample_renamed` warning, so
+merge only VCFs of the same person. VCFs whose headers give a chromosome
+different lengths, however they spell it (`1` or `chr1`), were called on
+different reference builds and are refused, as are VCFs that spell one
+chromosome differently: give them the reference's names with `vcf prepare
+--ref` first. The merge
+is `<stem>_merged.vcf.gz`, from the first VCF, unless `--output` names it.
 
 ## Structural variants
 

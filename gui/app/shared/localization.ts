@@ -202,6 +202,8 @@ export function localizationLabels(table: StringMap = {}) {
         workspaceMoveStale: table["app.workspaceLocation.error.stale"] ?? "Another window moved the workspace. Reopen the app before using it.",
         workspaceMoveProtectedFolder: table["app.workspaceLocation.error.protectedFolder"] ?? "This folder contains app data and cannot be moved.",
         workspaceLocationLinkedFolderFormat: table["app.workspaceLocation.linkedFolder.format"] ?? linkedMoveFolderFormat,
+        workspaceLocationRemainingSourceFormat: table["app.workspaceLocation.remainingSource.format"] ??
+            "The new location is active. The original folder was kept at %{path}. Check it for files that arrived or changed during the move before deleting it to free space.",
         workspaceLocationLinkTargetUnavailable: table["app.workspaceLocation.linkTargetUnavailable"] ?? linkedMoveTargetUnavailable,
         terminalCopyTextLabel: table["app.terminal.copyText.label"] ?? "Copy terminal text",
         terminalCopiedTextLabel: table["app.terminal.copiedText.label"] ?? "Copied!",
@@ -359,9 +361,9 @@ function localizeSection(section: PageSection, table: StringMap): PageSection {
 }
 function localizeControl(control: ControlSpec, table: StringMap): ControlSpec {
     const localizedControl: ControlSpec = {
-        ...localizeFields(control, table, ["label", "placeholder", "tooltip", "emptyText"]),
+        ...localizeFields(control, table, ["label", "placeholder", "tooltip", "emptyText", "rowHeader", "installTooltip", "missingTooltip", "unavailableTooltip"]),
         options: (control.options ?? []).map((option) => localizeOption(option, table)),
-        columns: (control.columns ?? []).map((column) => localizeFields(column, table, ["title"])),
+        columns: (control.columns ?? []).map((column) => localizeFields(column, table, ["title", "tooltip"])),
         rows: (control.rows ?? []).map((row) => localizeRow(row, table)),
         items: (control.items ?? []).map((item) => ({
             ...item,
@@ -372,6 +374,9 @@ function localizeControl(control: ControlSpec, table: StringMap): ControlSpec {
             ? { hideRows: localizeFields(control.hideRows as Record<string, unknown>, table, ["label"]) }
             : {}),
         settings: (control.settings ?? []).map((setting) => localizeSetting(setting, table)),
+        ...(Array.isArray(control.footnotes)
+            ? { footnotes: (control.footnotes as Record<string, unknown>[]).map((note) => localizeFields(note, table, ["text"])) }
+            : {}),
     };
     if (control.rowTemplate) {
         localizedControl.rowTemplate = localizeRow(control.rowTemplate, table);
