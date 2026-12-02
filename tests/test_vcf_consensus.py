@@ -231,7 +231,7 @@ def test_region_outside_vcf_is_reference_and_unknown_contig_fails(tmp_path):
         ref=("chr1", "chr2"),
     )  # fmt: skip
     assert seqs == {"chr2:1-20": REF[:20]}
-    with pytest.raises(WGSExtractError, match="Unknown contig.*chr9"):
+    with pytest.raises(WGSExtractError, match="'chr9' is not in the reference"):
         _to_fasta(tmp_path, _rec(12, "T", "C", "1/1"), "--region", "chr9:1-20")
 
 

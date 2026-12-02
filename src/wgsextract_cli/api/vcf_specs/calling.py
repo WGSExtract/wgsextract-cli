@@ -50,7 +50,7 @@ class _SmallVariantParams(Params):
     )
     region: str | None = param(
         None,
-        help="Whole contig, one base, or inclusive range (e.g. chrM, chrY:10000, chrY:10,000-20,000)",
+        help="Contig, one base, or inclusive range",
         flags=("-r", "--region"),
     )
     parallel: bool | None = param(
@@ -477,9 +477,8 @@ class VcfClair3Params(_CallerParams):
 
     region: str | None = param(
         None,
-        help="Whole contig, one base, or inclusive range (e.g. chr20:1,000,000-2,000,000)",
+        help="Contig, base, range, or BED",
         flags=("-r", "--region"),
-        doc="Comma-separated regions or a BED file. A single position calls one base.",
         splits=_comma_items,
     )
     model: str | None = param(

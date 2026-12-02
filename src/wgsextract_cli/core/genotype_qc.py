@@ -27,10 +27,12 @@ from wgsextract_cli.core.microarray.templates import GenotypeTally, is_autosome
 from wgsextract_cli.core.paths import PathInput
 from wgsextract_cli.core.region_selection import (
     Intervals,
+    UnknownRegionContig,
     comma_region_items,
     is_bed_selection,
+    literal_region,
+    merge_intervals,
     region_coordinates,
-    selected_intervals,
 )
 from wgsextract_cli.core.results import warn
 from wgsextract_cli.core.temp_directory import configured_temp_directory
@@ -494,9 +496,14 @@ def covered_depths(
     if selection is None and region:
         lengths = sequence_lengths(get_bam_header(alignment, ref))
         try:
-            selection = selected_intervals(
-                ",".join(region.split()), lengths, commas=True, files=False
-            )
+            selection = {}
+            for item in comma_region_items(",".join(region.split())):
+                try:
+                    contig, start, end = literal_region(item, lengths)
+                except UnknownRegionContig:
+                    continue
+                selection.setdefault(contig, []).append((start, end))
+            selection = merge_intervals(selection)
         except ValueError:
             return {}
     if selection is not None:

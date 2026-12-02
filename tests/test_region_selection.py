@@ -1,8 +1,11 @@
 """--region lists as the variant callers read them."""
 
+import csv
+
 import pytest
 
 from tests.htslib_helpers import (
+    bgzip_index,
     needs_htslib,
     require_runnable,
     run_wgsextract,
@@ -168,3 +171,23 @@ def test_1895_exact_and_sampled_coverage_agree_on_one_base(tiny_bam, tmp_path):
     assert render.run_sampled_coverage(
         str(tiny_bam), None, idx_stats, str(tmp_path / "sampled.json"), region
     ) == {"1": "~100 %"}
+
+
+@needs_htslib
+def test_1895_table_selects_contigs_only_listed_in_the_index(tmp_path):
+    plain = tmp_path / "undeclared.vcf"
+    plain.write_text(
+        "##fileformat=VCFv4.2\n"
+        "##contig=<ID=chr1,length=100>\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "chr1\t10\t.\tA\tG\t50\tPASS\t.\n"
+        "chr2\t20\t.\tC\tT\t50\tPASS\t.\n"
+    )
+    vcf = bgzip_index(plain)
+    run_wgsextract(
+        "vcf", "table", "--vcf-input", vcf, "--outdir", str(tmp_path),
+        "--no-sqlite", "--region", "2:20",
+    )  # fmt: skip
+    with (tmp_path / "undeclared_variants.tsv").open(newline="") as stream:
+        rows = csv.DictReader(stream, delimiter="\t")
+        assert [(row["pos"], row["alt"]) for row in rows] == [("20", "T")]

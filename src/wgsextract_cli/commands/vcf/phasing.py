@@ -504,9 +504,14 @@ def haplotag(
     """Tag the reads with HP (haplotype) and PS (phase block)."""
     suffix = ".cram" if reads.lower().endswith(".cram") else ".bam"
     output = str(Path(outdir, f"haplotagged{suffix}"))
+    from wgsextract_cli.core.ref_library.models import sequence_lengths
     from wgsextract_cli.core.region_selection import normalized_regions
 
-    regions = normalized_regions(region or "")
+    try:
+        lengths = sequence_lengths(get_bam_header(reads, ref)) if region else None
+        regions = normalized_regions(region or "", lengths)
+    except ValueError as exc:
+        raise UsageError(f"--region: {exc}") from exc
     logging.info(f"Tagging reads by haplotype with {phaser} into {output}")
     with tempfile.TemporaryDirectory(
         dir=scratch_parent(outdir), prefix=".wgse_haplotag_"

@@ -241,12 +241,17 @@ def parse_region_spec(
     ``HLA-A*01:01:01:01``) are matched whole against ``known_contigs`` first, and
     interval suffixes are split on the *rightmost* colon.
     """
-    from wgsextract_cli.core.region_selection import region_coordinates
+    from wgsextract_cli.core.region_selection import (
+        InvalidRegionBounds,
+        region_coordinates,
+    )
 
     if known_contigs and name in known_contigs:
         return name, 1, None
     try:
         chrom, start, end = region_coordinates(name)
+    except InvalidRegionBounds as exc:
+        raise WGSExtractError(str(exc)) from exc
     except ValueError as exc:
         if not strict:
             return name, 1, None

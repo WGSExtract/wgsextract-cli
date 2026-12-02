@@ -51,6 +51,10 @@ def comma_region_items(region: str, *, strict: bool = False) -> list[str]:
     return items
 
 
+class InvalidRegionBounds(ValueError):
+    """A literal has a zero start or reversed endpoints."""
+
+
 def region_coordinates(selection: str) -> tuple[str, int, int | None]:
     """Parse a literal into its contig and 1-based inclusive coordinates."""
     selection = selection.strip()
@@ -71,8 +75,10 @@ def region_coordinates(selection: str) -> tuple[str, int, int | None]:
     first, dash, last = span.replace(",", "").partition("-")
     start = int(first) if first else 1
     end = int(last) if last else (None if dash else start)
-    if chrom.startswith("-") or start < 1 or (end is not None and end < start):
+    if chrom.startswith("-"):
         raise ValueError(f"Invalid interval: {selection}")
+    if start < 1 or (end is not None and end < start):
+        raise InvalidRegionBounds(f"Invalid region interval: {selection}")
     return chrom, start, end
 
 
@@ -80,15 +86,24 @@ def literal_region(
     selection: str, lengths: Mapping[str, int], *, clip: bool = False
 ) -> tuple[str, int, int]:
     """Resolve a literal against a sequence dictionary, including chromosome aliases."""
-    chrom, start, end = _resolved_region(selection, lengths, clip=clip)
+    chrom, start, end = resolved_region(selection, lengths, clip=clip)
     if end is None:
         raise ValueError(f"No contig length for interval {selection!r}.")
     return chrom, start - 1, end
 
 
-def _resolved_region(
-    selection: str, lengths: Mapping[str, int | None], *, clip: bool = False
+class UnknownRegionContig(ValueError):
+    """A literal refers to a contig absent from the sequence dictionary."""
+
+
+def resolved_region(
+    selection: str,
+    lengths: Mapping[str, int | None],
+    *,
+    clip: bool = False,
+    close_end: bool = True,
 ) -> tuple[str, int, int | None]:
+    """Validate 1-based coordinates and resolve aliases, optionally keeping open ends."""
     selection = selection.strip()
     if selection.startswith("-"):
         raise ValueError(f"Invalid interval: {selection}")
@@ -106,15 +121,19 @@ def _resolved_region(
         name, start, end = region_coordinates(selection)
     chrom = _resolve_contig(name, lengths)
     if chrom is None:
-        raise ValueError(f"Unknown contig in interval {selection!r}: {name!r}.")
+        raise UnknownRegionContig(
+            f"Contig {name!r} is not in the reference ({selection!r})."
+        )
     length = lengths[chrom]
     if length is not None:
-        if end is None or clip:
-            end = length if end is None else min(end, length)
-        if not 1 <= start <= end <= length:
+        if end is not None and clip:
+            end = min(end, length)
+        if not 1 <= start <= (end if end is not None else length) <= length:
             raise ValueError(
-                f"Interval {selection!r} is out of bounds (length {length})."
+                f"Interval {selection!r} is out of bounds (length {length:,} bp)."
             )
+        if end is None and close_end:
+            end = length
     return chrom, start, end
 
 
@@ -149,7 +168,7 @@ def normalized_region(
     """A literal in a tool-safe spelling, without numeric grouping."""
     if lengths is None:
         return format_region(*region_coordinates(item), brace_contigs=brace_contigs)
-    chrom, start, end = _resolved_region(item, lengths)
+    chrom, start, end = resolved_region(item, lengths)
     if item.strip() == chrom or (":" not in item and start == 1):
         end = None
     return format_region(chrom, start, end, brace_contigs=brace_contigs)
@@ -183,12 +202,18 @@ def bcftools_region_args(
     from wgsextract_cli.core.alignment.metadata import get_bam_header
     from wgsextract_cli.core.ref_library.models import sequence_lengths
     from wgsextract_cli.core.utils import UsageError
-    from wgsextract_cli.core.variant_files import vcf_header_chromosomes
+    from wgsextract_cli.core.variant_files import (
+        vcf_header_chromosomes,
+        vcf_index_chromosomes,
+    )
 
     if vcf is not None:
         header = get_bam_header(vcf)
         declared = sequence_lengths(header)
-        lengths = {name: declared.get(name) for name in vcf_header_chromosomes(header)}
+        lengths = {
+            name: declared.get(name)
+            for name in [*vcf_header_chromosomes(header), *vcf_index_chromosomes(vcf)]
+        }
     try:
         return [
             option,

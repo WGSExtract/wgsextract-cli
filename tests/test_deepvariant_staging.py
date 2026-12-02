@@ -217,11 +217,11 @@ def test_colon_contigs_select_like_deepvariant_does(dv, selection, reads):
     assert examples["names"] == sorted(f"r{i}" for i in reads)
 
 
-def test_unknown_contigs_are_dropped_from_a_selection_but_not_alone(dv):
+def test_1895_unknown_literal_contigs_are_rejected_but_bed_rows_are_skipped(dv):
     cram = as_cram(dv.sample, "3.1")
     bed = dv.tmp / "capture.bed"
     bed.write_text("chrUn_stray\t0\t50\nchr1\t899\t1000\nchr1\t949\t1100\n")
-    call(dv, "-r", f"{bed} chrUn_stray:1-10", reads=cram)
+    call(dv, "-r", str(bed), reads=cram)
     (examples,) = dv.deepvariant.runs("make_examples")
     assert examples["names"] == read_names(cram, dv.sample.ref, "chr1:900-1100")
 
@@ -229,8 +229,9 @@ def test_unknown_contigs_are_dropped_from_a_selection_but_not_alone(dv):
     dv.docker.clear()
     for region, message in [
         (str(bed), "covers no reference bases"),
-        ("chrUn_stray:1-10", "covers no reference bases"),
-        ("chr1 chrUn_stray", "Invalid interval"),
+        ("chrUn_stray:1-10", "not in the reference"),
+        ("chr1 chrUn_stray", "not in the reference"),
+        (f"{bed} chrUn_stray:1-10", "not in the reference"),
     ]:
         with pytest.raises(WGSExtractError, match=message):
             call(dv, "-r", region, reads=cram, out=dv.tmp / "refused")

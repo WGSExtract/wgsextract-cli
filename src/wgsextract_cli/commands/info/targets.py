@@ -356,7 +356,9 @@ def _assessed_spans(
     try:
         chrom, start, end = literal_region(region, lengths)
     except ValueError as exc:
-        raise UsageError(f"--region: {exc}") from exc
+        raise UsageError(
+            f"--region expects a contig or 1-based inclusive interval: {exc}"
+        ) from exc
     return {chrom: (start, end)}
 
 
