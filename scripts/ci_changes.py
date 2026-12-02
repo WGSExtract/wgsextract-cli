@@ -36,6 +36,7 @@ from scripts.ci_test_dependencies import (  # noqa: E402
 )
 from scripts.ci_test_tiers import QUEUE_SMOKE_TESTS  # noqa: E402
 
+HELP_BUDGET_TEST = "tests/test_cli_help.py::test_help_stays_token_efficient"
 SITE_PREFIXES = ("site/", "site_src/", "gui/site_src/", "gui/mockups/")
 SITE_SCRIPTS = (
     "scripts/build_site.py",
@@ -109,6 +110,17 @@ def queue_runners(
         for lane, runner in (("ubuntu", "ubuntu-latest"), ("windows", "windows-latest"))
         if runtime or lanes[lane]
     ]
+
+
+def queue_test_targets(paths: list[str]) -> list[str]:
+    tests = set(QUEUE_SMOKE_TESTS) | structural_test_targets(paths)
+    if any(
+        (path.startswith("src/wgsextract_cli/") and path.endswith(".py"))
+        or path == HELP_BUDGET_TEST.split("::")[0]
+        for path in paths
+    ):
+        tests.add(HELP_BUDGET_TEST)
+    return sorted(tests)
 
 
 def ready_optional_tests(paths: list[str], affected: list[str] | str) -> list[str]:
@@ -277,11 +289,7 @@ def main() -> None:
     lanes = os_selection(paths, tests, cli=selected["cli"])
     runners = queue_runners(paths, lanes, cli=selected["cli"]) if args.queue else []
     output += f"queue_runners={json.dumps(runners)}\n"
-    queue_tests = (
-        sorted(set(QUEUE_SMOKE_TESTS) | structural_test_targets(paths))
-        if runners
-        else []
-    )
+    queue_tests = queue_test_targets(paths) if runners else []
     output += f"queue_tests={json.dumps(queue_tests)}\n"
     coverage = required_layers(lanes, optional_tools=bool(optional))
     certified = set(args.certified) if args.ready and moves is None else set()

@@ -694,7 +694,7 @@ def register(
         ),
         (
             "gvcf-to-vcf",
-            "Write a gVCF's variant calls as a regular VCF.",
+            "Convert gVCF variant calls to VCF.",
             VcfGvcfToVcfParams,
             cmd_gvcf_to_vcf,
         ),
