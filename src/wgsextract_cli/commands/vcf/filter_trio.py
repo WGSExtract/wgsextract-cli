@@ -33,6 +33,7 @@ from wgsextract_cli.core.variant_files import (
     vcf_chromosomes,
     verify_paths_exist,
 )
+from wgsextract_cli.core.vcf_input import has_spanning_symbolic_variant, is_gvcf
 
 from .._extract_helpers import cleanup_files
 from .basic import record_variants, require_vcf_input, vcf_input_handler
@@ -251,21 +252,12 @@ def _summarize_trio_output(mode: str, out_vcf: str) -> None:
     current_result().add_metrics(**{f"{mode}_variants": metrics["variants"]})
 
 
-def _is_gvcf(vcf: str) -> bool:
-    header = run_command(["bcftools", "view", "-h", vcf], capture_output=True).stdout
-    return (
-        "##GVCFBlock" in header
-        or "##ALT=<ID=NON_REF" in header
-        or ("##ALT=<ID=*," in header)
-    )
-
-
 def _gvcf_merge_args(params: VcfTrioParams, vcfs: list[str], proband: str) -> list[str]:
     """`--gvcf <ref>` when an input is a gVCF: bcftools then fills each sample's
     reference block in at the other samples' sites. Without it, a parent's
     block that doesn't start at the child's site reads as missing, and the de
     novo list fills with variants the parent was checked for."""
-    if not any(_is_gvcf(v) for v in vcfs):
+    if not any(is_gvcf(v) for v in vcfs):
         return []
     ref = ReferenceLibrary(params.ref, None, input_path=proband).fasta
     if not ref:
@@ -339,6 +331,15 @@ def run_trio(params: VcfTrioParams) -> None:
         p_norm = normalize_vcf_chromosomes(p_vcf, target_chroms, work)
         m_norm = normalize_vcf_chromosomes(m_vcf, target_chroms, work)
         f_norm = normalize_vcf_chromosomes(f_vcf, target_chroms, work)
+        if gvcf_args and any(
+            has_spanning_symbolic_variant(vcf, params.region)
+            for vcf in (p_norm, m_norm, f_norm)
+        ):
+            raise UsageError(
+                "vcf trio cannot merge gVCF reference blocks with spanning symbolic "
+                "variants: bcftools would discard their INFO/END. Remove those "
+                "variants for the gVCF trio and analyze them separately."
+            )
 
         merged_vcf = str(Path(work, "merged_trio.vcf.gz"))
         try:

@@ -1279,7 +1279,7 @@ def test_to_fasta_failure_before_writing_keeps_earlier_output(tmp_path, monkeypa
 
 @needs_bcftools
 def test_to_fasta_masks_sites_missing_from_gvcf(tmp_path):
-    from wgsextract_cli.commands.vcf.consensus import is_gvcf
+    from wgsextract_cli.core.vcf_input import is_gvcf
 
     body = (
         "{c}\t1\t.\tA\t<NON_REF>\t.\tPASS\tEND=100\tGT\t0/0\n"

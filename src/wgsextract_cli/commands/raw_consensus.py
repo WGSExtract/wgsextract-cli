@@ -18,7 +18,6 @@ from wgsextract_cli.api._specs.raw import RawFromFastaParams, RawToFastaParams
 from wgsextract_cli.commands.vcf.consensus import (
     _pick_sample,
     _reference_lengths,
-    is_gvcf,
 )
 from wgsextract_cli.core.atomic_output import publish_output_set
 from wgsextract_cli.core.command_messages.raw import LOG_MESSAGES as RAW_LOG
@@ -52,6 +51,7 @@ from wgsextract_cli.core.variant_files import (
     match_chromosome_name,
     verify_paths_exist,
 )
+from wgsextract_cli.core.vcf_input import is_gvcf
 
 
 def _strip_raw_suffixes(path: str | Path) -> str:

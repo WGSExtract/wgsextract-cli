@@ -32,6 +32,7 @@ from wgsextract_cli.core.utils import (
     run_command,
     run_pipeline,
 )
+from wgsextract_cli.core.variant_confidence import SYMBOLIC_REFERENCE_ALTS
 from wgsextract_cli.core.variant_files import (
     ensure_vcf_indexed,
     match_chromosome_name,
@@ -340,7 +341,7 @@ def _recall_deep_contigs(
 
 
 # Reference-block ALTs: GATK, DeepVariant/bcftools, DRAGEN.
-_REFERENCE_BLOCK_ALTS = {"<NON_REF>", "<*>", "."}
+_REFERENCE_BLOCK_ALTS = {".", *SYMBOLIC_REFERENCE_ALTS}
 _EXPANDED = "WGSE_EXPANDED"
 
 

@@ -447,17 +447,14 @@ def test_rerunning_filter_replaces_the_index(tmp_path):
     assert _ids(out / "filtered.vcf.gz", "chr1:89000-91000") == ["right"]
 
 
-def test_gvcf_parents_reference_blocks_are_filled_in_at_the_childs_site(tmp_path):
+def test_1899_gvcf_parent_block_without_alt_declaration_covers_child_site(tmp_path):
     """With a reference, gVCFs merge with --gvcf: the mother's block (100-1000)
     gives her 0/0 at the child's site 500 rather than a missing genotype."""
     from tests.htslib_helpers import write_fasta
 
     ref = write_fasta(tmp_path / "ref.fa", {"chr1": "T" * 1200})
-    block = '##ALT=<ID=*,Description="Any other allele">\n'
     child = _vcf(tmp_path / "child.vcf.gz", ["500 dn T A 0/1:50"])
-    mother = _vcf(
-        tmp_path / "mother.vcf.gz", ["100 . T <*> 0/0:40|END=1000"], header=block
-    )
+    mother = _vcf(tmp_path / "mother.vcf.gz", ["100 . T . 0/0:40|END=1000"])
     father = _vcf(
         tmp_path / "father.vcf.gz", ["500 . T . 0/0:50", "900 inh T A 0/1:50"]
     )
@@ -471,6 +468,22 @@ def test_gvcf_parents_reference_blocks_are_filled_in_at_the_childs_site(tmp_path
         capture_output=True, text=True, check=True,
     ).stdout.split()  # fmt: skip
     assert genotypes[:2] == ["0/1", "0/0"]
+
+
+def test_1899_trio_refuses_to_drop_symbolic_deletion_span_during_gvcf_merge(tmp_path):
+    from tests.htslib_helpers import write_fasta
+
+    ref = write_fasta(tmp_path / "ref.fa", {"chr1": "T" * 1200})
+    files = _trio(
+        tmp_path,
+        ["500 dn T A 0/1:50"],
+        ["100 . T . 0/0:40|END=1000"],
+        ["200 deletion T <DEL> 0/1:50|END=900"],
+    )
+    out = tmp_path / "out"
+    with pytest.raises(WGSExtractError, match="discard their INFO/END"):
+        _run_trio(files, out, "--ref", str(ref))
+    assert not list(out.glob("trio_*.vcf.gz"))
 
 
 @pytest.mark.parametrize("genotype", ["./.:99", "0/.:99", "0/0:5", "0/0:."])

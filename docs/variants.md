@@ -56,6 +56,9 @@ analysis, see [Compare local VCFs](variant-comparison.md).
 including explicit `--input` over a configured VCF.
 Mixed chr/no-chr names normalize across primary, random, unplaced and ALT
 contigs; gVCFs follow the resolved reference's naming.
+When merging gVCF reference blocks with a reference, use input VCFs without
+symbolic structural variants that rely on `INFO/END` for their span. Analyze
+those variants separately: the reference-block merge would discard their `END`.
 
 A missing parental VCF record or low-GQ reference block cannot prove absence:
 de novo lists can fill with inherited calls, which raises a warning.
