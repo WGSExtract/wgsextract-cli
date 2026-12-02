@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 from collections.abc import Callable
 
+from wgsextract_cli.api._clair3_onnx import VcfClair3OnnxParams
 from wgsextract_cli.api._cli import add_arguments
 from wgsextract_cli.api._params import Params
 from wgsextract_cli.api.vcf_specs.annotations import (
@@ -45,6 +46,7 @@ from wgsextract_cli.api.vcf_specs.files import (
     VcfImputeParams,
     VcfIndexParams,
     VcfInfoParams,
+    VcfMergeParams,
     VcfPrepareParams,
     VcfTableParams,
     VcfToFastaParams,
@@ -71,6 +73,11 @@ _TESTS = f"{REPO}/blob/main/tests"
 _WINDOWS_30X = f"{REPO}/issues/1024#issuecomment-7046241211"
 _ONT = f"{REPO}/blob/main/docs/ont.md"
 CERTIFICATION = {
+    "vcf clair3-onnx": experimental(
+        "2026-12-01",
+        "Checks inference only; not a native Windows BAM-to-VCF pipeline.",
+        f"{REPO}/issues/1120",
+    ),
     "vcf snp": validated(
         _REVIEWED,
         "HG002 GRCh38 30× Windows qualification matched published counts; not per-genotype parity or all presets.",
@@ -169,6 +176,11 @@ CERTIFICATION = {
         _REVIEWED,
         "test_vcf_info.py",
         "Variant calls of fixture GATK and bcftools gVCFs checked with bcftools.",
+    ),
+    "vcf merge": tested(
+        _REVIEWED,
+        "test_vcf_call.py",
+        "Fixture SNP, indel and SV VCFs merged and checked with bcftools.",
     ),
     "vcf variantqc": validated(
         "2026-11-26",
@@ -303,6 +315,7 @@ NEEDS = {
     "vcf unindex": _n(SECONDS),
     "vcf bgzf": _n(MINUTES, "bcftools", "bgzip", optional="tabix"),
     "vcf gvcf-to-vcf": _n(MINUTES, "bcftools", "tabix"),
+    "vcf merge": _n(MINUTES, "bcftools", "tabix"),
     "vcf variantqc": _n(
         MINUTES, optional="bcftools bgzip discvrseq java17 samtools tabix"
     ),
@@ -333,6 +346,7 @@ NEEDS = {
         "tabix",
         optional="bcftools docker run_deepvariant wgse-deepvariant sambamba",
     ),
+    "vcf clair3-onnx": _n(MINUTES, scale=" per tensor file"),
     "vcf clair3": _n(
         HOURS,
         "bcftools",
@@ -377,6 +391,9 @@ cmd_chain_annotate = command_handler(
     "wgsextract_cli.commands.vcf.chain", "cmd_chain_annotate"
 )
 cmd_clair3 = command_handler("wgsextract_cli.commands.vcf.clair3", "cmd_clair3")
+cmd_clair3_onnx = command_handler(
+    "wgsextract_cli.commands.clair3_onnx", "run_inference", VcfClair3OnnxParams
+)
 cmd_clinvar = command_handler(
     "wgsextract_cli.commands.vcf.clinvar_revel", "cmd_clinvar"
 )
@@ -408,6 +425,7 @@ cmd_bgzf = command_handler("wgsextract_cli.commands.vcf.index_files", "cmd_vcf_b
 cmd_gvcf_to_vcf = command_handler(
     "wgsextract_cli.commands.vcf.index_files", "cmd_gvcf_to_vcf"
 )
+cmd_merge = command_handler("wgsextract_cli.commands.vcf.merge", "cmd_vcf_merge")
 cmd_pharmcat = command_handler("wgsextract_cli.commands.vcf.pharmcat", "cmd_pharmcat")
 cmd_prepare = command_handler("wgsextract_cli.commands.vcf.prepare", "cmd_prepare")
 cmd_pharmgkb = command_handler("wgsextract_cli.commands.vcf.splicing", "cmd_pharmgkb")
@@ -547,6 +565,14 @@ def register(
         add_arguments(caller_parser, caller_cls)
         caller_parser.set_defaults(func=caller_func)
     _add_vcf_command(
+        vcf_subs,
+        base_parser,
+        "clair3-onnx",
+        "Predict Clair3 probabilities from precomputed tensors with ONNX Runtime CPU.",
+        VcfClair3OnnxParams,
+        cmd_clair3_onnx,
+    )
+    _add_vcf_command(
         vcf_subs, base_parser, "phase", CLI_HELP["cmd_phase"], VcfPhaseParams, cmd_phase
     )
     _add_vcf_command(
@@ -644,7 +670,7 @@ def register(
         ),
         (
             "info",
-            "Quick summary of a VCF, gVCF or BCF: reference build/model, samples, format, and record counts.",
+            "Summarize a VCF, gVCF or BCF: build, samples, format and record counts.",
             VcfInfoParams,
             cmd_info,
         ),
@@ -662,17 +688,21 @@ def register(
         ),
         (
             "bgzf",
-            "Recompress a gzip or uncompressed VCF as BGZF, which most tools need, "
-            "and index it.",
+            "Recompress a VCF as BGZF and index it.",
             VcfBgzfParams,
             cmd_bgzf,
         ),
         (
             "gvcf-to-vcf",
-            "Write a gVCF's variant calls as a regular VCF: reference blocks and "
-            "no-calls dropped, <NON_REF>/<*> alleles trimmed.",
+            "Convert gVCF variant calls to VCF.",
             VcfGvcfToVcfParams,
             cmd_gvcf_to_vcf,
+        ),
+        (
+            "merge",
+            "Merge one sample's VCFs into one.",
+            VcfMergeParams,
+            cmd_merge,
         ),
         (
             "variantqc",
