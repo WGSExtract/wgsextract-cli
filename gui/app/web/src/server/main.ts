@@ -117,7 +117,7 @@ const requestContext: RequestHandlerContext = {
     moveWorkspace: (target, emit, signal) => exclusively(async () => {
         let started = false;
         try {
-            await moveWorkspace({
+            return await moveWorkspace({
                 manifest: bundleRuntime.manifest,
                 sourceRoot: bundleRuntime.sourceBundleRoot,
                 bundleRoot: bundleRuntime.bundleRoot,

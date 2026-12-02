@@ -30,6 +30,7 @@ from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.microarray.templates import _resolve_templates_roots
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 from wgsextract_cli.core.tool_commands import _tool_command_parts
+from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.core.variant_files import calculate_bam_md5, vcf_index_chromosomes
 
 
@@ -232,7 +233,18 @@ def _tool_unusable(tool: str, *args: str) -> bool:
 
 
 def test_real_vcf_trio(real_dataset: RealDataset, tmp_path: Path) -> None:
-    child = mother = father = real_dataset.vcf
+    child = real_dataset.vcf
+    # This fixture has one real genome. Exercise a whole-genome merge with
+    # unassessed parents rather than treating the child as its own parents.
+    header = run_command(
+        ["bcftools", "view", "--no-version", "-h", child], capture_output=True
+    ).stdout.splitlines()
+    parents = []
+    for role in ("mother", "father"):
+        parent = tmp_path / f"{role}.vcf"
+        columns = "\t".join([*header[-1].split("\t")[:9], role])
+        parent.write_text("\n".join([*header[:-1], columns, ""]), encoding="utf-8")
+        parents.append(parent)
 
     _run_ok(
         [
@@ -241,9 +253,9 @@ def test_real_vcf_trio(real_dataset: RealDataset, tmp_path: Path) -> None:
             "--proband",
             str(child),
             "--mother",
-            str(mother),
+            str(parents[0]),
             "--father",
-            str(father),
+            str(parents[1]),
             "--outdir",
             str(tmp_path),
         ]

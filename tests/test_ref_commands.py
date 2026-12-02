@@ -375,8 +375,7 @@ def test_library_list_reports_genome_status_and_resources(tmp_path, genomes, cap
 def test_issue_947_api_library_list_gives_the_listing_as_details_and_text(
     tmp_path, genomes, capsys, newline
 ):
-    # #478: the listing is the result's details; a FASTA in the library's
-    # genomes folder names that library.
+    # #478: a FASTA in the genomes folder names that library.
     lib = _fake_library(tmp_path / "lib")
     index = lib / "genomes" / "hg38.fa.gz.fai"
     index.write_text("chr1\t1\n", newline=newline)
@@ -397,6 +396,7 @@ def test_issue_947_api_library_list_gives_the_listing_as_details_and_text(
         "source": None,
         "file": "hg38.fa.gz",
         "url": None,
+        "terms": None,
         "description": "",
         "sn_count": None,
         "build": "hg38",

@@ -26,6 +26,7 @@ from wgsextract_cli.core.alignment.profiles import (
 )
 from wgsextract_cli.core.alignment.publication import retired_alignment_indexes
 from wgsextract_cli.core.alignment.read_counts import fastq_input_statistics
+from wgsextract_cli.core.alignment.read_group_values import validate_read_group_value
 from wgsextract_cli.core.alignment.samtools_commands import regular_files_bytes
 from wgsextract_cli.core.atomic_output import (
     atomic_outputs_enabled,
@@ -570,6 +571,8 @@ def align_pbmm2(job: AlignJob) -> None:
 
     out_bam = str(Path(setup.outdir, f"{setup.stem}_aligned.bam"))
     sample = job.sample or setup.stem.split(".")[0]
+    validate_read_group_value("Read group file stem", setup.stem)
+    validate_read_group_value("--sample", sample)
 
     logging.info(
         LOG_MESSAGES["aligning_reads"].format(

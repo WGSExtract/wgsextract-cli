@@ -135,7 +135,7 @@ def test_sampled_length_weights_different_mate_lengths_and_read_counts(
         data = (b"@r\n" + b"A" * length + b"\n+\n" + b"I" * length + b"\n") * count
         path.write_bytes(gzip.compress(data) if compressed else data)
     assert read_counts.fastq_input_statistics(*pair) == read_counts.FastqStatistics(
-        5, 220
+        5, 220, exact=True
     )
 
 
@@ -164,7 +164,9 @@ def test_sample_respects_compressed_byte_limit(tmp_path, monkeypatch):
     path = tmp_path / "reads.gz"
     path.write_bytes(member * 20)
     monkeypatch.setattr(read_counts, "_COMPRESSED_SAMPLE_BYTES", len(member) * 2)
-    assert read_counts.fastq_statistics(path) == read_counts.FastqStatistics(4000, 150)
+    assert read_counts.fastq_statistics(path) == read_counts.FastqStatistics(
+        4000, 150, exact=False
+    )
 
 
 def test_gzip_read_ahead_does_not_bias_highly_compressed_reads(tmp_path, monkeypatch):

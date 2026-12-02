@@ -21,7 +21,7 @@ from wgsextract_cli.core.builds import (
 )
 from wgsextract_cli.core.reference_evidence import GQ, HEADER_KEY, ReferenceEvidence
 from wgsextract_cli.core.reference_resolver import header_contig_lengths
-from wgsextract_cli.core.region_selection import literal_region
+from wgsextract_cli.core.region_selection import comma_region_items, literal_region
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
 from wgsextract_cli.core.variant_confidence import detect_caller
 from wgsextract_cli.core.variant_files import (
@@ -224,19 +224,15 @@ def prepare_participant(
             r"[\w.:-]+(?:,[\w.:-]+)*", provenance.region
         ):
             raise UsageError(f"Nonliteral assessed region in {label}'s gVCF.")
-        regions = provenance.region.split(",") if provenance.region else []
+        regions = comma_region_items(provenance.region) if provenance.region else []
 
         def mapped(items: list[str], *, excluded: bool = False) -> list[str]:
             result = []
             for item in items:
-                chrom, sep, span = item.partition(":")
-                alias = match_chromosome_name(chrom, ref.lengths)
                 try:
-                    if alias is None or (excluded and "-" not in span):
+                    if excluded and "-" not in item.rpartition(":")[2]:
                         raise ValueError
-                    _, start, end = literal_region(alias + sep + span, ref.lengths)
-                    if start >= end or end > ref.lengths[alias]:
-                        raise ValueError
+                    alias, start, end = literal_region(item, ref.lengths)
                 except ValueError as error:
                     raise UsageError(
                         f"Invalid assessed or excluded interval for {label}."

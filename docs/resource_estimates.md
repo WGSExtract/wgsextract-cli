@@ -683,11 +683,12 @@ and chr20: 823,376 sites, 270,091 call_variants examples. Google's
 
 ### Clair3 on the GPU
 
-On x86-64 Linux, `vcf clair3 --gpu` runs HKU's Clair3 2.0.5 GPU image and checks that a
-GPU has 7.8 GiB free: Clair3 starts a full-alignment GPU worker for each
-8,000 MiB free and a pileup worker for each 5,000 MiB. On the same RTX 3090,
-all of chr20 of the HG002 ONT whole-genome CRAM (42x), 4 CPUs, Clair3's own
-run time:
+On x86-64 Linux, `vcf clair3 --gpu` runs HKU's pinned Clair3 2.0.6 GPU image
+and checks that a GPU has 7.8 GiB free: Clair3 starts a full-alignment GPU
+worker for each 8,000 MiB free and a pileup worker for each 5,000 MiB.
+The measurements below are from Clair3 2.0.5, not a 2.0.6 GPU qualification.
+On the RTX 3090, all of chr20 of the HG002 ONT whole-genome CRAM (42x),
+4 CPUs, Clair3's own run time:
 
 | Run | Time | GPU peak | Result |
 | --- | ---: | ---: | --- |
@@ -702,8 +703,9 @@ one-second samples, so the CPUs limit the speed-up.
 On a whole genome the CUDA mode needs much more disk than the CPU mode: it
 writes every full-alignment tensor before predicting any (below).
 
-On Apple Silicon, the WGSE-built `wgse-clair3` caller instead selects **MPS
-inference with CPU streaming/scaling**, including gVCF. It uses CPU-path
+On Apple Silicon, the WGSE-built Clair3 2.0.5 caller selects **MPS inference
+with CPU streaming/scaling**, including gVCF. Install it separately with
+`pixi install -e clair3-mps`. It uses CPU-path
 temporary-space and time estimates, not the CUDA tensor budget or NVIDIA
 memory thresholds. The CLI's CPU-path estimates are not calibrated for MPS.
 MPS availability and the patched package are mandatory preflight checks;

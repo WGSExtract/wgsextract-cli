@@ -173,8 +173,8 @@ test("every WGS Extract action shown in Basic can get its required inputs in Bas
 test("WGS Extract starts Basic with the common pages and keeps the expert ones for Advanced", () => {
   const manifest = wgsExtractManifest();
   const basicPages = visiblePages(manifest, "basic").map((page) => page.id);
-  for (const id of ["workflows", "gene-bed"]) assert.ok(!basicPages.includes(id), id);
-  // Owner's reorganization: Analyze and Extract pages for FASTQ, BAM/CRAM, VCF and RAW all show in Basic.
+  assert.ok(!basicPages.includes("workflows"));
+  // Owner's reorganization: Info and Extract & Transform pages for FASTQ, BAM/CRAM, VCF and RAW all show in Basic.
   for (const id of ["datasets", "fastq", "info-bam", "vcf", "raw", "extract-fastq", "extract", "extract-vcf", "extract-raw", "library", "reference-genomes", "settings"]) {
     assert.ok(basicPages.includes(id), id);
   }
@@ -205,10 +205,10 @@ test("the CLI features added for Advanced mode stay out of Basic", () => {
     "extract-raw/raw_merge_formats",
     "extract-raw/raw_merge_output",
     "extract-raw/microarray-merge",
-    "extract-raw/dfna_gvcf_input",
     "extract-raw/dfna_fasta_input",
     "extract-raw/dfna_ref",
-    "extract-raw/raw-to-fasta",
+    "extract/bam-to-dfna",
+    "extract-vcf/raw-to-fasta",
     "extract-raw/raw-from-fasta",
     "extract/bam-to-ubam",
   ]);

@@ -39,6 +39,10 @@ from wgsextract_cli.core.genotype_qc import contigs_with_reads
 from wgsextract_cli.core.paths import absolute_path, expand_path
 from wgsextract_cli.core.ref_library.assets import input_stem, read_fai_lengths
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
+from wgsextract_cli.core.region_selection import (
+    format_region,
+    selected_intervals,
+)
 from wgsextract_cli.core.results import current_result, warn
 from wgsextract_cli.core.table_writer import (
     Column,
@@ -131,23 +135,11 @@ def region_intervals(
     region: str, lengths: dict[str, int]
 ) -> list[tuple[str, int, int]]:
     """chr1:1000-1050,chr2 (1-based, inclusive) as 0-based, half-open intervals."""
-    intervals = []
-    for part in (r.strip() for r in region.split(",") if r.strip()):
-        contig, _, span = part.partition(":")
-        if contig not in lengths:
-            raise WGSExtractError(f"{contig} isn't in the reference.")
-        start, _, end = span.partition("-")
-        try:
-            first = int(start) - 1 if start else 0
-            last = int(end) if end else (int(start) if start else lengths[contig])
-        except ValueError as error:
-            raise WGSExtractError(f"Invalid region {part}.") from error
-        if not 0 <= first < last <= lengths[contig]:
-            raise WGSExtractError(f"Region {part} is outside {contig}.")
-        intervals.append((contig, first, last))
-    if not intervals:
-        raise WGSExtractError(f"Invalid region {region!r}.")
-    return intervals
+    try:
+        selection = selected_intervals(region, lengths, commas=True, files=False)
+    except ValueError as exc:
+        raise WGSExtractError(f"Invalid region: {exc}") from exc
+    return [(c, start, end) for c, ranges in selection.items() for start, end in ranges]
 
 
 def modkit_command(
@@ -645,10 +637,6 @@ def run_pileup(params: MethylationPileupParams) -> None:
             "without them, if any.",
         )
     region = params.region
-    regions = [r.strip() for r in region.split(",") if r.strip()] if region else []
-    check_modification_tags(
-        sample_modification_tags(input_path, ref, regions), platform
-    )
     if platform is None:
         warn(
             "unknown_platform",
@@ -692,6 +680,12 @@ def run_pileup(params: MethylationPileupParams) -> None:
                     f"Reads are on {len(contigs)} of the reference's "
                     f"{len(lengths)} contigs; tabulating only those."
                 )
+        regions = [
+            format_region(c, start + 1, end) for c, start, end in intervals or ()
+        ]
+        check_modification_tags(
+            sample_modification_tags(input_path, use_ref, regions), platform
+        )
         metadata = provenance(
             [input_path],
             reference_build=lib.build,

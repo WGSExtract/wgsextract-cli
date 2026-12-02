@@ -25,7 +25,7 @@ const { renderConfigSetting } = await import("../dist/web/src/client/view/config
 const { renderDropdownControl, renderTextControl } = await import("../dist/web/src/client/view/controls.js");
 const { renderPage } = await import("../dist/web/src/client/view/page.js");
 const { renderSettingFolderMoveDialog, renderWorkspaceLocationRows } = await import("../dist/web/src/client/view/workspace-location.js");
-const { bindWorkspaceLocationDialog } = await import("../dist/web/src/client/workspace-location.js");
+const { askToMoveSettingFolder, bindWorkspaceLocationDialog } = await import("../dist/web/src/client/workspace-location.js");
 
 function setupNetworkSettings() {
   return Promise.resolve(Response.json({ ...state.networkSettings, consent: "accepted", detectedCost: "unconstrained" }));
@@ -113,6 +113,37 @@ test("#1727 moving the entire workspace to synced storage shows advice before co
   const rows = renderWorkspaceLocationRows();
   assert.match(rows, /data-storage-advisory[^>]*>Choose a local SSD/);
   assert.match(rows, /data-workspace-location-confirm>/);
+});
+
+test("#1922 shows the old folder before reloading after a move with leftover files", async (t) => {
+  resetState();
+  state.workspaceMove = { folder: "/new", running: false, percent: 0 };
+  state.labels.workspaceLocationMoveTitle = "Move";
+  state.labels.workspaceLocationRemainingSourceFormat = "Check %{path} for changed files.";
+  state.labels.prerequisitesContinueButtonTitle = "Continue";
+  let reloaded = false;
+  const previousWindow = globalThis.window;
+  globalThis.window = { ...previousWindow, location: { reload() { reloaded = true; } } };
+  t.after(() => { globalThis.window = previousWindow; });
+  t.mock.method(globalThis, "fetch", async () =>
+    new Response('{"type":"complete","remainingSource":"/old<&>"}\n'));
+  let confirm;
+  bindWorkspaceLocationDialog({
+    querySelector: () => null,
+    querySelectorAll: (selector) => selector === "[data-workspace-location-confirm]"
+      ? [{ addEventListener: (_type, callback) => { confirm = callback; } }]
+      : [],
+  });
+
+  const pending = confirm();
+  askToMoveSettingFolder("paths", "reference_library", "/library", "/new-library", () => {});
+  await pending;
+  assert.equal(reloaded, false);
+  const modal = renderSettingFolderMoveDialog();
+  assert.match(modal, /Check \/old&lt;&amp;&gt; for changed files/);
+  assert.match(modal, /data-workspace-location-confirm>Continue/);
+  await confirm();
+  assert.equal(reloaded, true);
 });
 
 async function waitUntil(predicate) {

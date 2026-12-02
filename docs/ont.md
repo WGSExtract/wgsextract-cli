@@ -381,13 +381,17 @@ directory and are removed after the run.
 
 `vcf clair3` runs [Clair3](https://github.com/HKU-BAL/Clair3) 2.x, an
 ONT-trained small-variant caller. It is optional, and DeepVariant remains the
-default ONT caller. The Pixi environment pins Clair3 2.0.5 or newer, which
+default ONT caller. The CPU Pixi environment locks Clair3 2.0.6, which
 Bioconda builds for **Linux x86-64, Linux ARM64 and Apple Silicon macOS**.
 It is not available on Windows (use WSL2) or Intel Macs. Install it into its
 own Pixi environment with `pixi install -e clair3`. The CLI checks for it but
 never installs it.
 
-Clair3 2.0.5 bundles htslib 1.24 and reads CRAM 3.1 itself. Older Clair3
+Clair3 2.0.6 no longer counts reads clipped at a deletion breakpoint as
+reference support ([Clair3 #493](https://github.com/HKU-BAL/Clair3/pull/493)).
+That can change reported indel allele fractions compared with 2.0.5.
+
+Clair3 2.0.5 and newer read CRAM 3.1 directly. Older Clair3
 builds on `PATH` can't decode some CRAM 3.1 blocks (#604), so for them the
 command calls from a temporary CRAM 3.0 copy.
 
@@ -397,9 +401,10 @@ It preserves the CPU streaming pipeline and high-depth scaling, including
 gVCF; it does not select upstream's CUDA disk-tensor pipeline. Preflight
 refuses missing/unpatched packages or unavailable PyTorch MPS, even with
 `--no-preflight`, rather than falling back or installing anything. On Apple
-Silicon, `pixi install -e clair3` installs the pinned package
+Silicon, run `pixi install -e clair3-mps` to install the pinned 2.0.5 MPS package
 ([release and pin](../native/clair3/README.md#packaging-and-release)).
-Models are resolved and checked exactly as on the CPU; the new package
+Its patch needs porting to 2.0.6, so MPS does not include that release's fixes.
+Models are resolved and checked the same way as on the CPU; the MPS package
 redistributes **no weights** (ONT Rerio's licence is research-only).
 This is the WGSE-patched build; [upstream MPS support](https://github.com/WGSExtract/wgsextract-cli/issues/985)
 is tracked separately.
@@ -441,10 +446,10 @@ MPS emitted one extra gVCF reference record; the other reference records
 matched in every column.
 
 On **x86-64 Linux**, `vcf clair3 --gpu` runs its neural networks on an NVIDIA
-GPU from HKU's CUDA image of the same Clair3
-2.0.5, pinned by digest (`docker pull
-hkubal/clair3:v2.0.5_gpu@sha256:3f660a693142db0aa8361a58fb6379fc6e3eeead20916eaae5614bd00d21cbeb`,
-about 4.5 GB; `clair3_gpu_image` in `config.toml` for another build). It needs
+GPU from HKU's CUDA image of Clair3
+2.0.6, pinned by digest (`docker pull
+hkubal/clair3:v2.0.6_gpu@sha256:d4aaf4462836d3a2a63e671b0a60a5dd7d8fc2bd20ff4a6acf647b0a2fa2f069`,
+about 5.7 GB to download; `clair3_gpu_image` in `config.toml` for another build). It needs
 x86-64 Linux (or WSL2), the NVIDIA driver, Docker and the NVIDIA Container
 Toolkit; the CLI checks for them and the image but installs nothing. Clair3
 starts a GPU worker only on a GPU with 7.8 GiB free, so the command gives it
@@ -457,8 +462,8 @@ model still comes from `--model`, `clair3_model` or the reads' metadata, as
 on the CPU, and is checked the same way; a bundled model name needs the
 `clair3` Pixi environment, otherwise pass the model's directory.
 
-The CUDA GPU mode needs far more disk than CPU or MPS: Clair3 2.0.5 writes every
-full-alignment tensor into its work folder in the output directory before the
+The CUDA GPU mode needs far more disk than CPU or MPS: in the Clair3 2.0.5
+benchmarks below, it wrote every full-alignment tensor into its work folder before the
 GPU predicts any, about 100 GiB for a 43x whole genome and two to four times
 that for 6-15x reads, which send it more low-quality candidates. Clair3 has
 no option to stream or batch them. `vcf clair3` samples the reads' depth,
@@ -528,8 +533,9 @@ different accuracy (hac/sup) or basecaller version is allowed with a warning.
 HiFi and Illumina models are refused, as are `*_with_mv` models, which need
 Dorado move tables and `--enable_dwell_time`.
 
-A `NAME` is one of the models Bioconda bundles in the environment
-(`.pixi/envs/clair3/bin/models`; the error lists them). Download others
+A `NAME` is one of the models Bioconda bundles in the selected environment
+(`.pixi/envs/clair3/bin/models` for CPU and NVIDIA, or
+`.pixi/envs/clair3-mps/bin/models` for MPS; the error lists them). Download others
 (for example Dorado v4.2/v4.3 models) from HKU's PyTorch catalogs, keeping
 the directory name:
 

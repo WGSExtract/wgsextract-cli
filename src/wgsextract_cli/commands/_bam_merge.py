@@ -21,6 +21,7 @@ from wgsextract_cli.core.alignment.publication import (
     guard_alignment_output,
     staged_alignment_output,
 )
+from wgsextract_cli.core.alignment.read_group_values import validate_read_group_value
 from wgsextract_cli.core.alignment.samtools_commands import (
     check_samtools_merge_fds,
     indexed_output,
@@ -336,6 +337,7 @@ def _tag_by_file(inputs: Sequence[_Input], attach_rg: bool) -> bool:
     stems: dict[str, str] = {}
     for x in inputs:
         stem = _samtools_stem(Path(x.path).as_posix())
+        validate_read_group_value("Read group file stem", stem)
         if stem in stems:
             raise UsageError(
                 f"{stems[stem]} and {x.path} would both get read group {stem!r}, "
@@ -367,6 +369,7 @@ def _merged_header(
 
 def _with_sample(header: str, sample: str, platform: str | None) -> str:
     """The header with every read group's SM, and PL where missing, set."""
+    validate_read_group_value("Read group sample", sample)
     lines = []
     for line in header.splitlines():
         if line.startswith("@RG\t"):

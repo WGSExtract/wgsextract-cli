@@ -224,7 +224,7 @@ def _validated_read_setup(job: AlignJob, setup: _AlignSetup) -> _AlignSetup:
     if job.r1 and fastq_input(job.r1):
         logging.info("Validating complete FASTQ input and exact paired read counts...")
         statistics = validate_fastq(job.r1, job.r2)
-        job.input_reads = InputReads(*statistics)
+        job.input_reads = InputReads(statistics.reads, statistics.read_length)
         job.exact_reads = statistics.reads
     return setup._replace(r1=job.r1 or setup.r1)
 

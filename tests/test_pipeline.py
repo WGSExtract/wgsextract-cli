@@ -1,4 +1,5 @@
 import os
+import shlex
 import signal
 import subprocess
 import sys
@@ -8,7 +9,9 @@ from threading import Event
 
 import pytest
 
+from tests.htslib_helpers import needs_htslib, snp_sample
 from wgsextract_cli.core import utils
+from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import WGSExtractError, run_pipeline
 from wgsextract_cli.core.variant_files import verify_paths_exist
 
@@ -42,6 +45,132 @@ def test_run_pipeline_reports_failed_upstream_stage_with_stderr():
     assert message.startswith("Test pipeline failed")
     assert "exit 3" in message
     assert "bad input" in message
+
+
+@needs_htslib
+def test_1865_pipeline_reports_failed_producer_not_empty_stdin_cascade(
+    tmp_path: Path,
+) -> None:
+    missing = tmp_path / "missing.bcf"
+    with pytest.raises(WGSExtractError) as error:
+        run_pipeline(
+            [
+                ["bcftools", "view", "-Ou", missing],
+                ["bcftools", "annotate", "-x", "INFO", "-Ou"],
+                ["bcftools", "view", "-o", tmp_path / "out.vcf"],
+            ]
+        )
+    assert "failed in bcftools view" in str(error.value)
+    assert "missing.bcf" in str(error.value)
+    assert "unknown file type" not in str(error.value)
+
+
+def _bcftools_without_sigpipe(tmp_path: Path, *, prelude: str = "") -> Path:
+    executable = get_tool_path("bcftools")
+    assert executable is not None
+    argv = [executable] if Path(executable).is_file() else shlex.split(executable)
+    launcher = tmp_path / "bcftools"
+    launcher.write_text(
+        f"#!/bin/sh\ntrap '' PIPE\n{prelude}exec {shlex.join(argv)} \"$@\"\n",
+        encoding="utf-8",
+    )
+    launcher.chmod(0o700)
+    return launcher
+
+
+@needs_htslib
+@pytest.mark.parametrize(
+    "ignore_sigpipe",
+    [
+        False,
+        pytest.param(
+            True,
+            marks=pytest.mark.skipif(
+                sys.platform == "win32", reason="POSIX signal handling"
+            ),
+        ),  # fmt: skip
+    ],
+)
+def test_1865_call_failure_leads_instead_of_upstream_write_error(
+    tmp_path: Path, ignore_sigpipe: bool
+) -> None:
+    sample = snp_sample(tmp_path / "input")
+    producer = "bcftools"
+    if ignore_sigpipe:
+        # Exercise the tool's normal write-error path even on POSIX.
+        producer = str(_bcftools_without_sigpipe(tmp_path))
+    missing = tmp_path / "missing.ploidy"
+    with pytest.raises(WGSExtractError) as error:
+        run_pipeline(
+            [
+                [producer, "mpileup", "-Ou", "-f", sample.ref, sample.cram],
+                ["bcftools", "call", "-mv", "--ploidy-file", missing],
+                ["bcftools", "norm", "-m", "-any"],
+            ]
+        )
+    assert "failed in bcftools call" in str(error.value)
+    assert "missing.ploidy" in str(error.value)
+    assert "unknown file type" not in str(error.value)
+
+
+@needs_htslib
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signal handling")
+def test_1865_consumer_input_error_leads_when_producer_only_failed_writing(
+    tmp_path: Path,
+) -> None:
+    sample = snp_sample(tmp_path / "input")
+    launcher = _bcftools_without_sigpipe(
+        tmp_path, prelude="printf 'invalid input\\n'\n"
+    )
+
+    with pytest.raises(WGSExtractError) as error:
+        run_pipeline(
+            [
+                [launcher, "mpileup", "-Ov", "-f", sample.ref, sample.cram],
+                ["bcftools", "view", "-Ou"],
+            ]
+        )
+
+    assert "failed in bcftools view" in str(error.value)
+    assert "unknown file type" in str(error.value)
+
+
+@pytest.mark.parametrize(
+    "producer_failure", ["after_consumer", "first", "before_cleanup"]
+)
+def test_1865_non_signal_pipeline_failures_follow_causal_exit_order(
+    producer_failure: str,
+) -> None:
+    if producer_failure == "after_consumer":
+        # A normal nonzero exit after a failed consumer closes its input,
+        # just like a Windows writer that does not receive SIGPIPE.
+        producer = """
+import os, sys, time
+try:
+    while True:
+        os.write(1, b"x" * 65536)
+except BrokenPipeError:
+    time.sleep(0.3)
+    sys.exit(3)
+"""
+        consumer = "import sys; sys.stderr.write('consumer failed\\n'); sys.exit(5)"
+        expected, exit_code = "consumer failed", 5
+    else:
+        producer = "import os,sys,time; sys.stderr.write('upstream failed\\n'); "
+        consumer = "import sys,time; sys.stdin.read(); "
+        if producer_failure == "before_cleanup":
+            producer += "os.close(1); time.sleep(0.3); "
+        else:
+            consumer += "time.sleep(0.3); "
+        producer += "sys.exit(3)"
+        consumer += "sys.exit(5)"
+        expected, exit_code = "upstream failed", 3
+
+    with pytest.raises(WGSExtractError) as error:
+        run_pipeline([[PY, "-c", producer], [PY, "-c", consumer]])
+
+    assert str(error.value).splitlines()[0].endswith(f"(exit {exit_code}):")
+    assert expected in str(error.value).splitlines()[1]
 
 
 @pytest.mark.parametrize("heartbeat", [False, True])

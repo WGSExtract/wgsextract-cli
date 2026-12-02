@@ -3,6 +3,11 @@
 from . import CommandHelp, _h
 
 ENTRIES: dict[str, CommandHelp] = {
+    "fastq info": _h(
+        "Nothing; prints each FASTQ and the totals (large files' reads estimated).",
+        "wgsextract fastq info --input sample_R1.fastq.gz",
+        "wgsextract info --input sample_S1_L001_R1_001.fastq.gz",
+    ),
     "fastq archive": _h(
         "A new .wgfq archive (--output). Source files are not modified.",
         "wgsextract fastq archive --r1 sample_R1.fastq.gz --output sample.wgfq",

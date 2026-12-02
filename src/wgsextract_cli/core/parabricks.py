@@ -29,7 +29,12 @@ from wgsextract_cli.core.containers import (
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.native_support import require_native_tool
 from wgsextract_cli.core.process_registry import run_captured
-from wgsextract_cli.core.region_selection import is_region_file, region_items
+from wgsextract_cli.core.ref_library.assets import read_fai_lengths
+from wgsextract_cli.core.region_selection import (
+    is_region_file,
+    normalized_region,
+    region_items,
+)
 from wgsextract_cli.core.resource_estimates import (
     GIB,
     GpuMemory,
@@ -230,16 +235,21 @@ def call_variants(
     a comma-separated --region becomes one interval each, and a BED file in
     it an --interval-file (pbrun's -L takes only literal intervals)."""
     require_native_tool("parabricks")
-    regions = [
-        host_path(r) if is_region_file(r) else r
-        for r in region_items(region or "", commas=True)
-    ]
-    beds = [r for r in regions if is_region_file(r)]
-    intervals = [
-        arg
-        for r in regions
-        for arg in (("--interval-file", host_path(r)) if r in beds else ("-L", r))
-    ]
+    lengths = (read_fai_lengths(ref) or None) if region else None
+    beds = []
+    intervals: list[str] = []
+    try:
+        items = region_items(region or "", commas=True)
+        if region and not items:
+            raise ValueError("Selection covers no reference bases.")
+        for item in items:
+            if is_region_file(item):
+                beds.append(item)
+                intervals.extend(("--interval-file", host_path(item)))
+            else:
+                intervals.extend(("-L", normalized_region(item, lengths)))
+    except ValueError as exc:
+        raise WGSExtractError(f"Invalid Parabricks region: {exc}") from exc
     with tempfile.TemporaryDirectory(
         dir=str(Path(out_vcf).parent), prefix=".wgse_pb_"
     ) as tmp:

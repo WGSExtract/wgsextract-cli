@@ -17,9 +17,26 @@ from ._shared import input_param as input_param
 from ._shared import outdir_param as outdir_param
 from ._shared import threads_param as threads_param
 from ._specs.fastq import FastqArchiveParams as FastqArchiveParams
+from ._specs.fastq import FastqInfoParams as FastqInfoParams
 from ._specs.fastq import FastqMergeParams as FastqMergeParams
 from ._specs.fastq import FastqRestoreParams as FastqRestoreParams
 from ._specs.fastq import FastqSplitParams as FastqSplitParams
+
+
+def info(
+    params: FastqInfoParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Describe the sample's FASTQs; ``details`` holds one entry per file
+    (``files``) and the sample's totals. Writes nothing."""
+    from wgsextract_cli.commands.fastq_info import run_fastq_info
+
+    return execute(
+        params, run_fastq_info, progress=progress, cancel=cancel, check=check
+    )
 
 
 def merge(
@@ -78,10 +95,12 @@ def restore(
 
 __all__ = [
     "FastqArchiveParams",
+    "FastqInfoParams",
     "FastqMergeParams",
     "FastqRestoreParams",
     "FastqSplitParams",
     "archive",
+    "info",
     "merge",
     "restore",
     "split",

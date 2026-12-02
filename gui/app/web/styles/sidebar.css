@@ -164,7 +164,8 @@
   color: var(--muted);
   font-size: 0.72rem;
   font-weight: 650;
-  text-transform: uppercase;
+  /* As written, not uppercased: the file-type groups are already capitals, and
+     "VCF / gVCF" keeps its lowercase g. */
   letter-spacing: 0.02em;
 }
 

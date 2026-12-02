@@ -99,7 +99,7 @@ def _structural_region_items(_params: Any, text: str) -> list[str]:
     if "/" in text or "\\" in text or is_bed_selection(text):
         return [text]
     try:
-        return comma_region_items(text)
+        return comma_region_items(text, strict=True)
     except ValueError as error:
         raise UsageError(f"Invalid region (--region): {error}") from error
 

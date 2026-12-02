@@ -18,6 +18,7 @@ from wgsextract_cli.core.imputed_vcf import imputation_info
 from wgsextract_cli.core.microarray.command_output import command_lines
 from wgsextract_cli.core.microarray.identity import identity_policy
 from wgsextract_cli.core.microarray.quality import MicroarrayQuality, quality_policy
+from wgsextract_cli.core.microarray.raw_parse import SNV_BASES
 from wgsextract_cli.core.microarray.templates import GenotypeTally, sort_alleles
 from wgsextract_cli.core.results import MANIFEST_SUFFIX, current_result, warn
 from wgsextract_cli.core.temp_directory import move_file, scratch_parent
@@ -37,7 +38,7 @@ if TYPE_CHECKING:
 
 _command_lines = command_lines
 
-_BASES = {"A", "C", "G", "T", "N"}
+_SNP_SHAPED_BASES = SNV_BASES | {"N"}
 _REFERENCE_ONLY_ALTS = {".", "<NON_REF>", "<*>", "<X>"}
 
 
@@ -50,13 +51,14 @@ def _normalize_microarray_genotype(value: str) -> str | None:
     alleles in alphabetical order), "--", or None. Alleles are split on the
     GT separators, so a haploid "AT" is one two-base allele, not A/T."""
     alleles = re.split(r"[/|]", value.upper())
-    if all(allele in {"", "."} for allele in alleles):
+    missing = {"", ".", "N"}
+    if all(allele in missing for allele in alleles):
         return "--"
     if len(alleles) > 2 or any(
-        allele not in _BASES and allele not in {"", "."} for allele in alleles
+        allele not in SNV_BASES and allele not in missing for allele in alleles
     ):
         return None
-    if "" in alleles or "." in alleles:
+    if any(allele in missing for allele in alleles):
         return "--"
     return sort_alleles("".join(alleles)) if len(alleles) == 2 else alleles[0] * 2
 
@@ -184,10 +186,10 @@ def _write_vcf_mode_kit(
         # The anchor of an indel-only record cannot, even with GT=0/0 (#1249).
         genotype = (
             _normalize_microarray_genotype(parts[2])
-            if ref in _BASES
+            if ref in _SNP_SHAPED_BASES
             and (
                 alt in _REFERENCE_ONLY_ALTS
-                or any(allele in _BASES for allele in alt.split(","))
+                or any(allele in _SNP_SHAPED_BASES for allele in alt.split(","))
             )
             else None
         )
@@ -256,6 +258,7 @@ def _write_vcf_mode_kit(
             _command_lines(
                 [
                     "tabix",
+                    "-h",
                     "--",
                     ref_vcf_tab,
                     *_in_targets_naming(params.region, ref_vcf_tab),
@@ -298,10 +301,10 @@ def _write_vcf_mode_kit(
                     ref_base = parts[ref_col_idx].upper()
                 if not ref_base:
                     ref_base = ref_alleles.get((chrom, pos), "")
-                if ref_base not in _BASES:
-                    ref_base = "N"
-                genotype = ref_base * 2
-                reason = "assumed_hom_ref"
+                if ref_base in SNV_BASES:
+                    genotype, reason = ref_base * 2, "assumed_hom_ref"
+                else:
+                    genotype, reason = "--", "ambiguous_reference"
 
             rejection = identity.rejection(rsid)
             if rejection:
@@ -327,14 +330,22 @@ def _write_vcf_mode_kit(
 
 def _in_targets_naming(region: str, targets: str) -> list[str]:
     """The region's contigs as the targets file names them (1 vs chr1)."""
+    from wgsextract_cli.core.region_selection import (
+        comma_region_items,
+        format_region,
+        region_coordinates,
+    )
+
     named = set(
         run_command(["tabix", "-l", targets], capture_output=True).stdout.split()
     )
     regions = []
-    for part in (r.strip() for r in region.split(",") if r.strip()):
-        contig, sep, span = part.partition(":")
+    for part in comma_region_items(region):
+        contig, start, end = (
+            (part, 1, None) if part in named else region_coordinates(part)
+        )
         contig = next((a for a in chromosome_aliases(contig) if a in named), contig)
-        regions.append(f"{contig}{sep}{span}")
+        regions.append(format_region(contig, start, end))
     return regions
 
 

@@ -30,11 +30,11 @@ from wgsextract_cli.core.utils import (
     run_pipeline,
 )
 from wgsextract_cli.core.variant_files import (
-    _short_index_sibling,
     ensure_vcf_indexed,
     publish_indexed_vcf,
     verify_paths_exist,
 )
+from wgsextract_cli.core.variant_index_paths import short_index_sibling
 
 from .basic import require_vcf_input, vcf_input_handler
 from .prepare import input_compression
@@ -56,7 +56,7 @@ def _owned_index_files(vcf: Path) -> list[Path]:
     too, before anything changes."""
     for ext in _INDEX_SUFFIXES:
         short = vcf.with_suffix(ext)
-        if short.is_file() and (sibling := _short_index_sibling(vcf, short)):
+        if short.is_file() and (sibling := short_index_sibling(vcf, short)):
             raise WGSExtractError(
                 f"{vcf.name} and {sibling.name} share the index name {short.name}. "
                 "Copy the intended VCF without its indexes to a separate folder "

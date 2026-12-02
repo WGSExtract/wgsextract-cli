@@ -40,7 +40,12 @@ from wgsextract_cli.core.output_checks import (
 )
 from wgsextract_cli.core.ref_library.assets import input_stem
 from wgsextract_cli.core.ref_library.catalog import catalog_genome_for
-from wgsextract_cli.core.region_selection import is_region_file, region_output_suffix
+from wgsextract_cli.core.ref_library.models import sequence_lengths
+from wgsextract_cli.core.region_selection import (
+    is_region_file,
+    normalized_regions,
+    region_output_suffix,
+)
 from wgsextract_cli.core.results import current_result, warn
 from wgsextract_cli.core.temp_directory import scratch_directory
 from wgsextract_cli.core.utils import (
@@ -364,10 +369,17 @@ def run_bam_subset(params: BamSubsetParams) -> None:
     base = _setup(params, _SAMTOOLS)
     input_path = str(params.input)
     region = region_or_gene(params.region, params.gene, input_path, base.ref)
+    bed = is_region_file(region)
+    regions = (
+        _samtools_regions(input_path, region, base.cram_opt)
+        if region and not bed
+        else []
+    )
 
     out_file = derive_output_path(input_path, base.outdir, "_subset.bam")
-    if base.ref:
-        guard_alignment_output(out_file, base.ref)
+    guard_alignment_output(
+        out_file, *(p for p in (base.ref, region if bed else None) if p)
+    )
     logging.info(
         LOG_MESSAGES["subsetting_file"].format(
             fraction=params.fraction, output=out_file
@@ -377,7 +389,14 @@ def run_bam_subset(params: BamSubsetParams) -> None:
         with staged_alignment_output(out_file, indexed=False) as staged:
             run_command(
                 ["samtools", "view", "-bh", "-s", str(params.fraction), *base.cram_opt]
-                + ["-o", staged, input_path, *([region] if region else [])]
+                + (
+                    ["-M", "-L", region]
+                    if bed and region
+                    else ["-M"]
+                    if len(regions) > 1
+                    else []
+                )
+                + ["-o", staged, "--", input_path, *regions]
             )
     except (OSError, subprocess.SubprocessError) as e:
         raise WGSExtractError(f"BAM subsetting failed: {e}") from e
@@ -401,8 +420,6 @@ def run_ydna_bam(params: YdnaBamParams) -> None:
     logging.info(LOG_MESSAGES["extracting_y"].format(chr_y=read, output=out_bam))
     try:
         if use_poz:
-            from wgsextract_cli.core.ref_library.models import sequence_lengths
-
             from ._extract_poz import poz_bed
 
             contigs = sequence_lengths(get_bam_header(input_path, base.cram_opt))
@@ -548,6 +565,17 @@ def run_unmapped(params: UnmappedParams) -> None:
                 _published(path, role)
 
 
+def _samtools_regions(path: str, region: str, cram_opt: list[str]) -> list[str]:
+    try:
+        return normalized_regions(
+            region,
+            sequence_lengths(get_bam_header(path, cram_opt)) or None,
+            brace_contigs=True,
+        )
+    except ValueError as exc:
+        raise UsageError(f"--region: {exc}") from exc
+
+
 def run_custom(params: CustomParams) -> None:
     base = _setup(params, _SAMTOOLS)
     input_path = str(params.input)
@@ -569,12 +597,11 @@ def run_custom(params: CustomParams) -> None:
                 base, input_path, out_bam, [], bed=region, contents=f"reads in {label}"
             )
         else:
-            # Split comma-separated regions (e.g. chr1:1-100,chr2:200-300)
             _extract_regions(
                 base,
                 input_path,
                 out_bam,
-                region.split(","),
+                _samtools_regions(input_path, region, base.cram_opt),
                 contents=f"reads in {label}",
             )
     except (OSError, subprocess.SubprocessError) as e:

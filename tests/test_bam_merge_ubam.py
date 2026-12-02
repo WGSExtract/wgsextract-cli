@@ -317,6 +317,31 @@ def test_alignment_writers_1896_refuse_input_aliases(
 
 
 @needs_samtools
+def test_sort_1896_refuses_bed_aliased_to_output_index(tmp_path: Path) -> None:
+    bam = _bam(tmp_path / "s.bam", _pair("r1", "chr1", 100))
+    bed = tmp_path / "selection.bed"
+    bed.write_text("chr1\t90\t160\n", encoding="utf-8")
+    index = tmp_path / "s_sorted.bam.bai"
+    index.hardlink_to(bed)
+
+    with pytest.raises(WGSExtractError, match="overwrite.*input"):
+        run_wgsextract(
+            "bam",
+            "sort",
+            "--input",
+            bam,
+            "--outdir",
+            str(tmp_path),
+            "--region",
+            str(bed),
+        )
+
+    assert index.samefile(bed)
+    assert bed.read_text(encoding="utf-8") == "chr1\t90\t160\n"
+    assert not (tmp_path / "s_sorted.bam").exists()
+
+
+@needs_samtools
 @pytest.mark.parametrize("name", ["s.bam", "s"])
 def test_index_1896_replaces_stale_preferred_csi(tmp_path: Path, name: str) -> None:
     source = tmp_path / name

@@ -49,6 +49,15 @@ Large jobs can take hours and hundreds of gigabytes; see
 2 for usage errors (including missing input), and 3 for missing, unusable or
 too-old required tools. They make commands safe to chain in scripts.
 
+Literal regions use 1-based positions. `chr20` selects the whole contig,
+`chr20:1000000` selects one base, and `chr20:1000000-2000000` includes both
+endpoints. Use `chr20:1000000-` to select from a position to the end or
+`chr20:-5000` to select bases 1 through 5,000. You can group digits with
+commas, as in `chr20:1,000,000-2,000,000`. Commands that accept a list use
+commas between regions, except CPU DeepVariant, which uses spaces. Use
+a BED file where supported to disambiguate a contig name from a coordinate
+or a thousands group. BED coordinates are still 0-based and half-open.
+
 When a command prepares a BGZF-compressed VCF for indexed access, it rebuilds
 the sidecar indexes if any are older than the VCF. If a rebuild fails, the
 command stops instead of using the old index. If the input directory is

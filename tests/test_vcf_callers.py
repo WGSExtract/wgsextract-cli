@@ -132,11 +132,11 @@ def test_1247_freebayes_region_bed_keeps_grouped_coordinates_and_colons(
         str(bed),
     )
     assert bed.read_text(encoding="utf-8").splitlines() == [
-        "chr1\t999\t5000",
+        "chr1\t999\t1000",
         "chr2\t1999\t5000",
         "chr3\t0\t3000",
     ]
-    with pytest.raises(UsageError, match="Ambiguous --region"):
+    with pytest.raises(UsageError, match="Ambiguous interval"):
         callers.write_region_bed(
             "chr1:100-200", {"chr1": 5000, "chr1:100-200": 101}, str(bed)
         )
@@ -392,7 +392,9 @@ def _gatk(capsys, genome: Namespace, input_path: str, ref: str, outdir: Path,
     return json.loads(captured.out), captured.err
 
 
-def test_gatk_cuts_a_regional_cram_to_a_bam_it_can_read(genome, gatk, tmp_path, capsys):
+def test_1895_gatk_keeps_grouped_coordinates_during_cram_staging(
+    genome, gatk, tmp_path, capsys
+):
     """A GATK that can't read CRAM 3.1 still calls a CRAM region: the CRAM is cut
     to a temporary BAM of every requested interval (given out of order), and
     the missing .dict is made beside the reference. Nothing else is left beside
@@ -401,7 +403,7 @@ def test_gatk_cuts_a_regional_cram_to_a_bam_it_can_read(genome, gatk, tmp_path, 
     ref = _reference_copy(genome, tmp_path / "ref")
     outdir = tmp_path / "out"
     result, log = _gatk(capsys, genome, genome.cram, ref, outdir, None,
-                   "-r", f"chr1:{SNP2 - 50}-{SNP2 + 50}, chr1:{SNP - 100}-{SNP + 100}")  # fmt: skip
+                   "-r", f"chr1:{SNP2 - 50:,}-{SNP2 + 50:,}, chr1:{SNP - 100:,}-{SNP + 100:,}")  # fmt: skip
 
     assert result["status"] == "ok", result["error"]
     assert vcf_calls(outdir / "gatk.vcf.gz") == genome.calls

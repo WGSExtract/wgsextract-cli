@@ -11,6 +11,7 @@ from collections.abc import Iterator
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
+from threading import Lock
 
 from wgsextract_cli.core.atomic_output import publication_lock
 from wgsextract_cli.core.paths import PathInput, absolute_path, expand_path
@@ -108,6 +109,7 @@ _inputs: ContextVar[_InputWorkspace | None] = ContextVar(
     "input_workspace", default=None
 )
 _process_scratch: dict[str | None, str] = {}
+_input_scratch_lock = Lock()
 
 
 def input_scratch_directory(fallback: PathInput | None = None) -> str:
@@ -122,16 +124,17 @@ def input_scratch_directory(fallback: PathInput | None = None) -> str:
     parent = absolute_path(expand_path(parent)) if parent else None
     key = str(parent) if parent else None
     directories = workspace.directories if workspace else _process_scratch
-    if key not in directories:
-        if workspace:
-            directory = workspace.cleanup.enter_context(
-                tempfile.TemporaryDirectory(dir=parent, prefix=".wgse_inputs_")
-            )
-        else:
-            directory = tempfile.mkdtemp(dir=parent, prefix=".wgse_inputs_")
-            atexit.register(shutil.rmtree, directory, ignore_errors=True)
-        directories[key] = directory
-    return directories[key]
+    with _input_scratch_lock:
+        if key not in directories:
+            if workspace:
+                directory = workspace.cleanup.enter_context(
+                    tempfile.TemporaryDirectory(dir=parent, prefix=".wgse_inputs_")
+                )
+            else:
+                directory = tempfile.mkdtemp(dir=parent, prefix=".wgse_inputs_")
+                atexit.register(shutil.rmtree, directory, ignore_errors=True)
+            directories[key] = directory
+        return directories[key]
 
 
 def move_file(
