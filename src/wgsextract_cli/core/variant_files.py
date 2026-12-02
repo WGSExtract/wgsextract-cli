@@ -12,6 +12,7 @@ from os import fspath
 from pathlib import Path
 
 from wgsextract_cli.core.alignment.metadata import get_bam_header as get_bam_header
+from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.messages import LOG_MESSAGES
 from wgsextract_cli.core.paths import (
     PathInput,
@@ -354,36 +355,30 @@ def ensure_vcf_prepared(
         ensure_vcf_indexed(vcf_path)
         return vcf_path
 
-    # Need to bgzip: a working copy, never written beside the user's input.
-
     source = Path(vcf_path).resolve()
     key = hashlib.sha256(str(source).encode("utf-8", "surrogateescape")).hexdigest()
     copies = Path(input_scratch_directory(workdir), f"vcf-{key[:16]}")
     copies.mkdir(exist_ok=True)
     gz_path = copies / f"{Path(vcf_path).name}.gz"
-    if gz_path.exists() and gz_path.stat().st_mtime > Path(vcf_path).stat().st_mtime:
-        ensure_vcf_indexed(gz_path)
-        return str(gz_path)
-
     from wgsextract_cli.core.dependencies import get_tool_path
 
-    bgzip = get_tool_path("bgzip")
-    if bgzip is None:
-        raise MissingDependencyError(
-            "bgzip dependency is required to compress VCF files."
-        )
-    logging.info(f"Compressing VCF: {vcf_path}")
-    # Write to a temp name so an interrupted run never leaves a truncated .gz
-    # that looks newer than the source and gets reused next time.
-    tmp_path = append_suffix(gz_path, ".tmp")
-    try:
-        with tmp_path.open("wb") as f_out:
-            run_command([bgzip, "-c", vcf_path], stdout=f_out)
-        tmp_path.replace(gz_path)
-    finally:
-        if tmp_path.exists():
-            tmp_path.unlink()
-    ensure_vcf_indexed(gz_path)
+    with build_lock(str(copies / "prepare.lock")):
+        if (
+            not gz_path.exists()
+            or gz_path.stat().st_mtime_ns <= source.stat().st_mtime_ns
+        ):
+            bgzip = get_tool_path("bgzip")
+            if bgzip is None:
+                raise MissingDependencyError(
+                    "bgzip dependency is required to compress VCF files."
+                )
+            logging.info(f"Compressing VCF: {vcf_path}")
+            with tempfile.TemporaryDirectory(prefix=".wgse-", dir=copies) as stage:
+                tmp_path = Path(stage, "compressed.vcf.gz.tmp")
+                with tmp_path.open("wb") as f_out:
+                    run_command([bgzip, "-c", source], stdout=f_out)
+                tmp_path.replace(gz_path)
+        ensure_vcf_indexed(gz_path)
     return str(gz_path)
 
 

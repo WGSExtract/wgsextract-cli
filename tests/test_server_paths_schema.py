@@ -76,6 +76,16 @@ def test_path_guard_covers_every_alignment_path(op, field, value):
     assert refused.value.code in ("usage", "path_not_allowed")
 
 
+def test_1924_server_rejects_an_unsafe_alignment_sample(tmp_path):
+    sample = "sample\tname"
+    with pytest.raises(RequestError) as refused:
+        params_from_json(
+            find("align"), {"r1": str(tmp_path / "reads.fq"), "sample": sample}
+        )
+    assert (refused.value.status, refused.value.code) == (400, "usage")
+    assert repr(sample) in str(refused.value)
+
+
 @pytest.mark.parametrize(
     ("op", "field"),
     [(op, item.name) for op, item in _VCF_PATHS],
@@ -573,7 +583,11 @@ def test_every_path_of_every_operation_must_be_inside_an_allowed_folder(
         body = {**_base_request(op), **_COMPANIONS.get((op, field), {})}
         if (op, field) == ("vcf/pharmcat", "alignment_reference"):
             body["alignment"] = _DATA + r"\sample.bam"
-        outside_path = r"E:\elsewhere\x.vcf.gz"
+        outside_path = (
+            "E:/elsewhere/x.vcf.gz"
+            if op in _ALIGN_REQUESTS
+            else r"E:\elsewhere\x.vcf.gz"
+        )
     guard.check(params_from_json(find(op), body))
     item = next(f for f in find(op).fields() if f.name == field)
     base_val = body.get(field)
