@@ -577,10 +577,12 @@ def run_gnomad(params: RefGnomadParams) -> None:
                 f"gnomAD v2.1.1 VCF or index missing: {', '.join(missing)}. "
                 "To install the public VCFs, run: wgsextract ref gnomad --download"
             )
-        from wgsextract_cli.core.ref_library.download_manifest import verify_if_recorded
+        from wgsextract_cli.core.ref_library.download_manifest import (
+            verify_indexed_download,
+        )
 
         for path in paths:
-            verify_if_recorded(path)
+            verify_indexed_download(path)
         logging.info("gnomAD v2.1.1 is already installed.")
 
 

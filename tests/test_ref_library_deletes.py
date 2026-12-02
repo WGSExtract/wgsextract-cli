@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from tests.htslib_helpers import run_wgsextract
+from tests.http_server import serving
 from wgsextract_cli import api
 from wgsextract_cli.commands.ref.status import ref_status_values
 from wgsextract_cli.core.ref_library.removal import remove_genome
@@ -53,6 +54,29 @@ def test_1901_remove_genome_also_removes_its_first_use_source_records(tmp_path):
     assert not fasta.exists()
     assert not own.exists()
     assert other.is_file()
+
+
+def test_1901_genome_delete_clears_an_adjacent_ref_download_manifest(tmp_path):
+    fasta = tmp_path / "genomes/hs38.fa.gz"
+    fasta.parent.mkdir()
+    with serving(None, {"first": b"old", "second": b"replacement"}) as server:
+        api.ref.download(api.RefDownloadParams(url=server.url_for("first"), out=fasta))
+        remove_genome(fasta.parent, fasta.name)
+        api.ref.download(api.RefDownloadParams(url=server.url_for("second"), out=fasta))
+
+    assert fasta.read_bytes() == b"replacement"
+
+
+def test_1901_orphan_manifest_does_not_authorize_deleting_a_directory(tmp_path):
+    directory = tmp_path / "downloads/alphamissense_hg38.tsv.gz"
+    manifest = directory.with_suffix(".gz.download.json")
+    keep = directory / "keep"
+    _touch(keep, manifest)
+
+    api.ref.alphamissense(api.RefAlphamissenseParams(ref=tmp_path, delete=True))
+
+    assert keep.is_file()
+    assert not manifest.exists()
 
 
 def test_1901_remove_genome_does_not_follow_linked_source_manifest_parent(tmp_path):

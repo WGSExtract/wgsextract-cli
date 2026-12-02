@@ -162,6 +162,8 @@ def verify_if_recorded(dest: Path, *, url: str | None = None) -> bool:
     expected = recorded_sha256(dest, url=url)
     if expected is None:
         return False
+    if not read_scope.may_follow(dest):
+        raise WGSExtractError(f"{dest} is outside the allowed folders.")
     actual, _ = file_digest(dest, current().cancel)
     if actual != expected:
         raise WGSExtractError(
@@ -170,3 +172,25 @@ def verify_if_recorded(dest: Path, *, url: str | None = None) -> bool:
         )
     warn_unpinned(dest, expected)
     return True
+
+
+def verify_indexed_download(dest: Path) -> None:
+    verify_if_recorded(dest)
+    for suffix in (".tbi", ".csi"):
+        index = Path(f"{dest}{suffix}")
+        if index.is_file():
+            verify_if_recorded(index)
+
+
+def stage_installed_manifest(
+    source_key: Path, installed: Path, cancel: CancelEvent | None
+) -> None:
+    """Derive a record for installed bytes that differ from the raw download."""
+    record = json.loads(manifest_path(source_key).read_text(encoding="utf-8"))
+    record["sha256"], record["size"] = file_digest(installed, cancel)
+    record["etag"] = None
+    atomic_write(
+        manifest_path(installed),
+        (json.dumps(record, indent=2) + "\n").encode(),
+        new_mode=0o644,
+    )

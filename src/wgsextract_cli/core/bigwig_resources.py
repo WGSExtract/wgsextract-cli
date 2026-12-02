@@ -115,7 +115,6 @@ def _download_bigwig(
         return True
     # Without pyBigWig the ~10 GB download couldn't be checked or used.
     _pybigwig()
-    had_manifest = manifest_path(target).exists()
     logging.info(f"Downloading {label} scores...")
     if not download_file(url, dest, progress_callback, cancel_event):
         return False
@@ -123,8 +122,7 @@ def _download_bigwig(
         open_bigwig(dest).close()
     except WGSExtractError as e:
         target.unlink()
-        if not had_manifest:
-            manifest_path(target).unlink(missing_ok=True)
+        manifest_path(target).unlink(missing_ok=True)
         logging.error(f"{e} It was removed; rerun to download it again.")
         return False
     return True

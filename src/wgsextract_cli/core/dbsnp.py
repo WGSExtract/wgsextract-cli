@@ -18,7 +18,12 @@ from pathlib import Path
 from wgsextract_cli.core.annotation_resources import _check_indexed
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.download_progress import CancelEvent, ProgressCallback
+from wgsextract_cli.core.execution_context import current
 from wgsextract_cli.core.file_lock import build_lock
+from wgsextract_cli.core.ref_library.download_manifest import (
+    manifest_path,
+    verify_indexed_download,
+)
 from wgsextract_cli.core.ref_library.downloads import download_file
 from wgsextract_cli.core.ref_library.layout import (
     download_dirs,
@@ -346,6 +351,7 @@ def _vcf_ready(vcf_path: Path) -> bool:
     tbi_path = Path(f"{vcf_path}.tbi")
     if not (vcf_path.is_file() and tbi_path.is_file()):
         return False
+    verify_indexed_download(vcf_path)
     try:
         _check_vcf_complete(vcf_path)
         return True
@@ -361,6 +367,8 @@ def install_dbsnp(
     progress_callback: ProgressCallback | None = None,
 ) -> list[Path]:
     """Download dbSNP common SNPs VCF + .tbi and build the offline rsID SQLite index."""
+    if cancel_event is None:
+        cancel_event = current().cancel
     builds = [_require_build(build) for build in builds]
     logging.info(DBSNP_TERMS)
     target_dir = downloads_dir(reflib)
@@ -405,11 +413,14 @@ def install_dbsnp(
                     f"{url}.tbi", str(tbi_path), progress_callback, cancel_event
                 )
                 if not tbi_ok and get_tool_path("tabix"):
+                    if cancel_event and cancel_event.is_set():
+                        raise WGSExtractError("dbSNP installation cancelled.")
                     logging.info("Building tabix index for %s...", vcf_path.name)
                     run_command(
                         ["tabix", "-f", "-p", "vcf", str(vcf_path)],
                         capture_output=True,
                     )
+                    manifest_path(tbi_path).unlink(missing_ok=True)
                 elif not tbi_ok:
                     raise WGSExtractError(
                         f"Failed to download tabix index for {vcf_path.name}."
@@ -417,8 +428,9 @@ def install_dbsnp(
                 try:
                     _check_vcf_complete(vcf_path)
                 except (OSError, subprocess.SubprocessError, WGSExtractError) as exc:
-                    vcf_path.unlink(missing_ok=True)
-                    tbi_path.unlink(missing_ok=True)
+                    for path in (vcf_path, tbi_path):
+                        path.unlink(missing_ok=True)
+                        manifest_path(path).unlink(missing_ok=True)
                     raise WGSExtractError(
                         f"dbSNP common rsIDs ({build}) failed verification: {exc}"
                     ) from exc

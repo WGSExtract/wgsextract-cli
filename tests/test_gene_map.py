@@ -96,7 +96,9 @@ def test_download_builds_sorted_merged_gene_maps(tmp_path, ucsc):
     assert not are_gene_maps_installed(str(tmp_path))
     assert download_gene_maps(str(tmp_path))
     assert are_gene_maps_installed(str(tmp_path))
-    assert sorted(p.name for p in (tmp_path / "downloads").iterdir()) == [
+    assert sorted(
+        p.name for p in (tmp_path / "downloads").iterdir() if p.suffix != ".guard"
+    ) == [
         "genes_hg19.tsv",
         "genes_hg38.tsv",
         "transcripts_hg19.bed.gz",
@@ -210,14 +212,16 @@ def test_cancelled_download_writes_no_gene_map(tmp_path, ucsc, n):
     assert not download_gene_maps(str(tmp_path), cancel_event=_CancelAfter(n))
     assert not list((tmp_path / "downloads").glob("genes_*.tsv"))
     if n == 2:
-        assert not list((tmp_path / "downloads").iterdir())
+        assert not [
+            p for p in (tmp_path / "downloads").iterdir() if p.suffix != ".guard"
+        ]
 
 
 def test_delete_removes_both_maps(tmp_path, ucsc):
     assert not delete_gene_maps("")
     assert download_gene_maps(str(tmp_path))
     assert delete_gene_maps(str(tmp_path))
-    assert not list((tmp_path / "downloads").iterdir())
+    assert not [p for p in (tmp_path / "downloads").iterdir() if p.suffix != ".guard"]
     assert delete_gene_maps(str(tmp_path))  # nothing to delete is still success
 
 

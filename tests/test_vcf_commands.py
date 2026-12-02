@@ -1092,7 +1092,7 @@ def test_resource_download_rejects_html_payload(tmp_path):
 
     with patch.object(ar, "download_file", side_effect=fake_download):
         assert ar.download_alphamissense(str(tmp_path)) is False
-    assert os.listdir(tmp_path / "downloads") == []
+    assert not [p for p in (tmp_path / "downloads").iterdir() if p.suffix != ".guard"]
 
 
 @pytest.mark.skipif(not shutil.which("gzip"), reason="gzip missing")

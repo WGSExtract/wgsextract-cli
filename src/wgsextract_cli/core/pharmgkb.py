@@ -296,7 +296,17 @@ def download_pharmgkb(
             write_table(sites, str(staged), header)
             outputs[Path(f"{staged}.tbi")] = Path(f"{dest}.tbi")
             outputs[staged] = dest
-            publish_output_set(outputs, checkpoint=checkpoint, finalize=checkpoint)
+            publish_output_set(
+                outputs,
+                retire=(
+                    manifest_path(dest),
+                    manifest_path(Path(f"{dest}.tbi")),
+                    Path(f"{dest}.csi"),
+                    manifest_path(Path(f"{dest}.csi")),
+                ),
+                checkpoint=checkpoint,
+                finalize=checkpoint,
+            )
             for key, digest in records.items():
                 warn_unpinned(key, digest)
     except DownloadCancelled:

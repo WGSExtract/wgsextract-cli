@@ -5,8 +5,10 @@
   available ETag in a `.download.json` manifest beside the file and reject
   different bytes on later downloads to the same destination. PharmGKB keeps
   the two source archive manifests beside its built table. gnomAD and
-  conservation annotations check recorded digests offline before using
-  the data, and SpliceAI checks its digest before rebuilding a missing index.
+  other annotations check recorded digests offline before using the data
+  and its index. SpliceAI also checks its digest before rebuilding a missing
+  index. A cancelled or failed genome install does not pin unvalidated bytes,
+  and deleting a genome removes its download records.
   gnomAD resumes existing partial downloads and keeps the installed data and
   its checksum together if a replacement fails or is cancelled.
   Explicit updates of catalogued mutable sources such as ClinVar

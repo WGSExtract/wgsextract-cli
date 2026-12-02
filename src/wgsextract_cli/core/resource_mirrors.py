@@ -139,9 +139,11 @@ def download_mirror(
     *,
     large: bool = True,
     verify: Callable[[Path], None] | None = None,
+    resume_for: str | None = None,
 ) -> bool:
     target = Path(dest)
-    work = Path(dest + ".mirror")
+    resume_for = resume_for or dest
+    work = Path(resume_for + ".mirror")
     staged = work / "assembled"
     if expected_sha256 and expected_sha256.lower() != entry["sha256"]:
         logging.warning("MIRROR_FALLBACK: mirror differs from requested SHA-256.")
@@ -174,7 +176,7 @@ def download_mirror(
     try:
         shutil.rmtree(work)
         for suffix in (".partial", ".partial.source", ".partial.segments"):
-            Path(dest + suffix).unlink(missing_ok=True)
+            Path(resume_for + suffix).unlink(missing_ok=True)
     except OSError as exc:
         logging.warning(
             "MIRROR_CLEANUP: %s installed, but cleanup failed: %s", entry["id"], exc

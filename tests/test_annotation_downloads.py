@@ -381,6 +381,62 @@ def test_1901_cancelled_gnomad_replacement_keeps_old_install_and_no_new_digest(
 
 
 @needs_htslib
+def test_1901_recompressed_clinvar_manifest_matches_the_installed_vcf(
+    tmp_path, monkeypatch, server
+):
+    source = _indexed_sites(tmp_path, "upstream")
+    raw = gzip.compress(gzip.decompress(source.read_bytes()))
+    for build in annotation_resources.CLINVAR_URLS:
+        name = f"{build}.vcf.gz"
+        server.files[name] = raw
+        monkeypatch.setitem(
+            annotation_resources.CLINVAR_URLS, build, server.url_for(name)
+        )
+
+    api.ref.clinvar(api.RefClinvarParams(ref=tmp_path))
+
+    dest = tmp_path / "downloads/clinvar_hg38.vcf.gz"
+    assert dest.read_bytes() != raw
+    expected = json.loads(manifest_path(dest).read_text())["sha256"]
+    assert expected == hashlib.sha256(dest.read_bytes()).hexdigest()
+
+    api.ref.clinvar(api.RefClinvarParams(ref=tmp_path))
+    assert gzip.decompress(dest.read_bytes()) == gzip.decompress(raw)
+
+
+@needs_htslib
+def test_1901_cancelled_genome_download_does_not_pin_unchecked_source(
+    tmp_path, monkeypatch, server
+):
+    cancel = threading.Event()
+    genome = {
+        "final": "tiny.fa.gz",
+        "label": "tiny",
+        "source": "fixture",
+        "url": server.url_for("tiny.fa.gz"),
+    }
+    server.files["tiny.fa.gz"] = b"unvalidated source"
+    download = processing.download_file
+
+    def cancel_after_transfer(*args, **kwargs):
+        complete = download(*args, **kwargs)
+        if complete:
+            cancel.set()
+        return complete
+
+    with monkeypatch.context() as patch:
+        patch.setattr(processing, "download_file", cancel_after_transfer)
+        assert not processing.download_and_process_genome(
+            genome, str(tmp_path), cancel_event=cancel
+        )
+    assert not list((tmp_path / "manifests").rglob("*.download.json"))
+
+    server.files["tiny.fa.gz"] = gzip.compress(b">chr1\nACGTACGT\n")
+    assert processing.download_and_process_genome(genome, str(tmp_path))
+    assert (tmp_path / "genomes" / "tiny.fa.gz.fai").is_file()
+
+
+@needs_htslib
 def test_1901_gnomad_download_is_checked_on_offline_reuse(
     tmp_path, monkeypatch, server
 ):

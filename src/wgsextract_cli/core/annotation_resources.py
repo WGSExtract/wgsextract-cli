@@ -3,10 +3,12 @@ from __future__ import annotations
 import hashlib
 import logging
 import subprocess
+import tempfile
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from wgsextract_cli.core.atomic_output import publish_output_set
 from wgsextract_cli.core.bgzf import ensure_bgzf, is_bgzf
 from wgsextract_cli.core.bigwig_resources import (
     download_gerp,
@@ -17,15 +19,22 @@ from wgsextract_cli.core.cancellable_http import http_response as urlopen
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.download_progress import (
     CancelEvent,
+    DownloadCancelled,
     ProgressCallback,
     format_bytes,
 )
+from wgsextract_cli.core.execution_context import current
+from wgsextract_cli.core.file_lock import exclusive_lock
 from wgsextract_cli.core.gnomad_af import build_gnomad_af
 from wgsextract_cli.core.network_policy import require_network
 from wgsextract_cli.core.pharmgkb import download_pharmgkb
 from wgsextract_cli.core.ref_library.download_manifest import (
     manifest_path,
+    recorded_sha256,
+    stage_installed_manifest,
     verify_if_recorded,
+    verify_indexed_download,
+    warn_unpinned,
 )
 from wgsextract_cli.core.ref_library.layout import download_path, downloads_dir
 from wgsextract_cli.core.utils import (
@@ -187,6 +196,92 @@ def _has_gzip_magic(path: str) -> bool:
         return f.read(2) == b"\x1f\x8b"
 
 
+def annotation_source_key(dest: Path) -> Path:
+    return dest.with_name(f".{dest.name}.source")
+
+
+def _download_and_index(
+    resource: _AnnotationResource,
+    url: str,
+    dest: Path,
+    progress: ProgressCallback | None,
+    cancel: CancelEvent | None,
+) -> bool:
+    source_key = annotation_source_key(dest)
+
+    def checkpoint() -> None:
+        if cancel and cancel.is_set():
+            raise DownloadCancelled(f"{dest.name} installation cancelled.")
+
+    with (
+        exclusive_lock(dest.with_name(f".{dest.name}.install"), checkpoint=checkpoint),
+        tempfile.TemporaryDirectory(dir=dest.parent, prefix=".annotation-") as work,
+    ):
+        staged = Path(work, dest.name)
+        baseline = (
+            dest
+            if not manifest_path(source_key).exists() and manifest_path(dest).exists()
+            else source_key
+        )
+        if not download_file(
+            url, str(staged), progress, cancel,
+            expected_sha256=resource.sha256.get(url),
+            refresh_mutable=resource is _CLINVAR,
+            manifest_for=baseline,
+            stage_for=dest,
+        ):  # fmt: skip
+            return False
+        checkpoint()
+        if not _has_gzip_magic(str(staged)):
+            raise WGSExtractError(f"{dest.name} is not complete gzip data.")
+        bgzf = is_bgzf(str(staged))
+        if bgzf and not _has_bgzf_eof(str(staged)):
+            raise WGSExtractError(f"{dest.name} is missing the BGZF end-of-file block.")
+        changed = not bgzf and resource.tabix_args is not None
+        new_record = recorded_sha256(staged, url=url)
+        source_record = new_record or recorded_sha256(baseline, url=url)
+        if resource is _CLINVAR and new_record is None:
+            from wgsextract_cli.core.resource_mirrors import mirror_for
+
+            if (entry := mirror_for(url)) and entry.get("upstream_mutable"):
+                source_record = None
+        raw_record = manifest_path(staged).with_name("source.download.json")
+        if new_record:
+            manifest_path(staged).replace(raw_record)
+        outputs: dict[Path, Path] = {}
+        retire = [manifest_path(dest), Path(f"{dest}.csi")]
+        if new_record:
+            outputs[raw_record] = manifest_path(source_key)
+        elif source_record is None:
+            retire.append(manifest_path(source_key))
+        elif baseline == dest:
+            raw_record.write_bytes(manifest_path(baseline).read_bytes())
+            outputs[raw_record] = manifest_path(source_key)
+        if resource.tabix_args is not None:
+            if ensure_bgzf(str(staged), None, cancel) is None:
+                return False
+            run_command(
+                ["tabix", "-f", *resource.tabix_args, str(staged)], capture_output=True
+            )
+            outputs[Path(f"{staged}.tbi")] = Path(f"{dest}.tbi")
+            retire.append(manifest_path(Path(f"{dest}.tbi")))
+        retire.append(manifest_path(Path(f"{dest}.csi")))
+        if source_record:
+            donor = staged.with_name("source") if new_record else baseline
+            if changed:
+                stage_installed_manifest(donor, staged, cancel)
+            else:
+                manifest_path(staged).write_bytes(manifest_path(donor).read_bytes())
+            outputs[manifest_path(staged)] = manifest_path(dest)
+        outputs[staged] = dest
+        publish_output_set(
+            outputs, retire=retire, checkpoint=checkpoint, finalize=checkpoint
+        )
+        if new_record:
+            warn_unpinned(source_key, new_record)
+    return True
+
+
 def _download_resource(
     resource: _AnnotationResource,
     reflib_dir: str,
@@ -199,6 +294,8 @@ def _download_resource(
     urls = {b: u for b, u in resource.urls.items() if builds is None or b in builds}
     target_dir = str(downloads_dir(reflib_dir))
     Path(target_dir).mkdir(parents=True, exist_ok=True)
+    if cancel_event is None:
+        cancel_event = current().cancel
 
     def cancelled() -> bool:
         return bool(cancel_event and cancel_event.is_set())
@@ -241,18 +338,19 @@ def _download_resource(
             continue
         else:
             logging.info(f"Downloading {label}...")
-            if not download_file(
-                url,
-                dest_path,
-                progress_callback,
-                cancel_event,
-                expected_sha256=resource.sha256.get(url),
-                refresh_mutable=resource is _CLINVAR,
-            ):
+            try:
+                if not _download_and_index(
+                    resource, url, Path(dest_path), progress_callback, cancel_event
+                ):
+                    success = False
+            except DownloadCancelled:
+                return False
+            except (OSError, subprocess.SubprocessError, WGSExtractError) as e:
+                logging.error(f"Failed to prepare {label}: {e}")
                 success = False
-                continue
             if cancelled():
                 return False
+            continue
 
         if resource.tabix_args is None:
             continue
@@ -312,7 +410,6 @@ def _download_indexed(
         return False
     downloaded = not (Path(dest).is_file() and Path(dest + ".tbi").is_file())
     manifests = [manifest_path(Path(dest + suffix)) for suffix in ("", ".tbi")]
-    new_manifests = [p for p in manifests if not p.exists()]
     if downloaded:
         # The data before its index, so the index is never older than the data.
         for suffix in ("", ".tbi"):
@@ -324,8 +421,7 @@ def _download_indexed(
             if not suffix and not (is_bgzf(dest) and _has_bgzf_eof(dest)):
                 logging.error(f"{label} download is not complete BGZF; removing it.")
                 Path(dest).unlink()
-                if manifests[0] in new_manifests:
-                    manifests[0].unlink(missing_ok=True)
+                manifests[0].unlink(missing_ok=True)
                 return False
     try:
         if not downloaded:
@@ -339,7 +435,7 @@ def _download_indexed(
         logging.error(f"{label} failed its check ({e}); removing it to re-download.")
         for suffix in ("", ".tbi"):
             Path(dest + suffix).unlink(missing_ok=True)
-        for path in new_manifests:
+        for path in manifests:
             path.unlink(missing_ok=True)
         return False
     logging.info(f"{label} is installed: {dest}")
@@ -452,6 +548,7 @@ def download_cadd(
     for remote_name, local_name in files:
         dest = str(download_path(reflib_dir, local_name))
         if Path(dest).is_file() and Path(dest + ".tbi").is_file():
+            verify_indexed_download(Path(dest))
             logging.info(f"{local_name} is already installed.")
             continue
         url = f"{CADD_BASE_URL}/{remote_dir}/{remote_name}"
@@ -470,6 +567,7 @@ def download_cadd(
 
             try:
                 if kept:
+                    verify_if_recorded(Path(path))
                     verify(Path(path))
                 else:
                     logging.info(f"Downloading {label}...")

@@ -138,12 +138,15 @@ def _partial_path(destination: Path) -> Path:
 
 def _download_paths(destination: Path) -> list[Path]:
     """A download's file and the sidecars resuming it."""
+    from wgsextract_cli.core.ref_library.download_manifest import manifest_path
+
     partial = _partial_path(destination)
     return [
         destination,
         partial,
         Path(str(partial) + ".segments"),
         Path(str(partial) + ".source"),
+        manifest_path(destination),
     ]
 
 

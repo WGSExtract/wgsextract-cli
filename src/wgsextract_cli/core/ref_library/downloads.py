@@ -178,8 +178,6 @@ def download_file(
     but leave any new manifest beside ``dest`` for the caller to publish.
     """
     require_download(Path(dest).name)
-    if stage_for is not None and refresh_mutable:
-        raise ValueError("Staged downloads cannot refresh a mutable source.")
     if cancel_event is None:
         cancel_event = current().cancel
     require_http_url(url, "download URL")
@@ -267,11 +265,12 @@ def _download_with_policy(
             use_cache,
             large=large,
             verify=verify_checksum,
+            resume_for=str(stage_for) if stage_for is not None else None,
         ):
-            if refresh:
+            if refresh and stage_for is None:
                 # The catalog independently verified this snapshot.
                 manifest_path(manifest_for).unlink(missing_ok=True)
-            elif observed:
+            elif observed and not refresh:
                 warn_unpinned(manifest_for, observed)
             return True
         if cancel_event and cancel_event.is_set():
@@ -293,9 +292,10 @@ def _download_with_policy(
     )
     if ok and observed and not refresh:
         warn_unpinned(manifest_for, observed)
-    if ok and use_mirrors and Path(dest + ".mirror").exists():
+    mirror_work = Path(f"{stage_for or dest}.mirror")
+    if ok and use_mirrors and mirror_work.exists():
         try:
-            shutil.rmtree(dest + ".mirror")
+            shutil.rmtree(mirror_work)
         except OSError as exc:
             logging.warning(
                 "MIRROR_CLEANUP: upstream download installed, but mirror staging "

@@ -37,7 +37,11 @@ from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
 from wgsextract_cli.core.network_policy import NetworkRestricted
 from wgsextract_cli.core.operation_signals import Cancelled
 from wgsextract_cli.core.ref_library import download_file
-from wgsextract_cli.core.ref_library.download_manifest import verify_if_recorded
+from wgsextract_cli.core.ref_library.download_manifest import (
+    manifest_path,
+    verify_if_recorded,
+    verify_indexed_download,
+)
 from wgsextract_cli.core.stop import interruptible_result
 from wgsextract_cli.core.utils import (
     WGSExtractError,
@@ -256,6 +260,7 @@ class _Build:
                 verify(dest)
             except WGSExtractError:
                 dest.unlink()
+                manifest_path(dest).unlink(missing_ok=True)
                 raise
         else:
             logging.info("Downloading %s...", url)
@@ -304,6 +309,7 @@ class _Build:
         shutil.rmtree(work, ignore_errors=True)
         if not keep_input:
             inputs.unlink(missing_ok=True)
+            manifest_path(inputs).unlink(missing_ok=True)
         main = self.plan.sa_dir / built[0].name
         self.record_database(
             step,
@@ -593,6 +599,7 @@ class _Build:
         path = self.spliceai
         if not read_scope.may_follow(path):
             raise WGSExtractError(f"{path} leads outside the folders this run may use.")
+        verify_indexed_download(path)
         header = require_grch38_vcf(path)
         date = next(
             (h.split("=", 1)[1] for h in header if h.startswith("##fileDate=")), ""

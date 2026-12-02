@@ -84,14 +84,21 @@ def ybrowse_paths(reflib: str) -> list[Path]:
 def annotation_resource_paths(reflib: str, key: str) -> list[Path]:
     extensions = _RESOURCE_EXTENSIONS[key]
     found = {
-        path
+        directory / path.name.removesuffix(".download.json")
         for directory in (Path(reflib), *download_dirs(reflib))
         if directory.is_dir()
         for extension in extensions
-        for path in directory.glob(f"{key}*{extension}")
-        if path.is_file()
+        for pattern in (f"{key}*{extension}", f"{key}*{extension}.download.json")
+        for path in directory.glob(pattern)
+        if path.is_file() or path.is_symlink()
     }
     paths = [sidecar for path in sorted(found) for sidecar in _with_sidecars(path)]
+    if key == "alphamissense":
+        from wgsextract_cli.core.annotation_resources import annotation_source_key
+
+        paths.extend(
+            manifest_path(annotation_source_key(path)) for path in sorted(found)
+        )
     if key == "pharmgkb":
         from wgsextract_cli.core.pharmgkb import source_manifest_keys
 
@@ -103,7 +110,7 @@ def annotation_resource_paths(reflib: str, key: str) -> list[Path]:
                 *(Path(f"{path}{s}") for s in _DOWNLOAD_LEFTOVERS),
             )
         )
-    return paths
+    return [path for path in paths if not path.is_dir() or path.is_symlink()]
 
 
 def remove_pharmgkb(reflib: str) -> list[Path]:
@@ -127,11 +134,10 @@ def dbsnp_paths(reflib: str, builds: Iterable[str] = ("hg38", "hg19")) -> list[P
             paths.extend(
                 (
                     *_with_sidecars(vcf),
-                    sqlite_db,
+                    *_with_sidecars(sqlite_db),
                     Path(f"{sqlite_db}-journal"),
                     Path(f"{sqlite_db}-wal"),
                     Path(f"{sqlite_db}-shm"),
-                    *_manifests(sqlite_db),
                 )
             )
     return paths
@@ -222,7 +228,11 @@ def genome_paths(fasta: Path) -> list[Path]:
         dict.fromkeys(
             [
                 *made,
-                *(m for target in (*made, *arrays) for m in _manifests(target)),
+                *(
+                    m
+                    for target in (*made, *arrays)
+                    for m in (manifest_path(target), *_manifests(target))
+                ),
                 *arrays,
                 *sorted(fasta.parent.glob(f"{name}.wgse-sa*")),
                 *_staging_folders(fasta),

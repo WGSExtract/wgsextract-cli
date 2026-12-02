@@ -107,10 +107,11 @@ def require_annotation_file(
         raise WGSExtractError(
             f"REQUIRED DATA MISSING: {msg}\nTo fix this, run: wgsextract ref {install}"
         )
-    if resource_id in {"gnomad", "gerp", "phylop"}:
-        from wgsextract_cli.core.ref_library.download_manifest import verify_if_recorded
+    from wgsextract_cli.core.ref_library.download_manifest import (
+        verify_indexed_download,
+    )
 
-        verify_if_recorded(Path(file_path))
+    verify_indexed_download(Path(file_path))
     resource_releases.record(resource_id, file_path)
     return str(file_path)
 

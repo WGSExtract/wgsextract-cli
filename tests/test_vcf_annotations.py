@@ -107,6 +107,41 @@ SAMPLE_ROWS = [
 
 
 @needs_bcftools
+def test_1901_spliceai_annotation_rejects_modified_managed_scores(
+    tmp_path, monkeypatch
+):
+    from wgsextract_cli import api
+    from wgsextract_cli.core import annotation_resources as ar
+
+    def scores(path, score):
+        return Path(
+            _vcf(
+                path, [f"100 . C T . . SpliceAI=T|G1|{score}|0|0|0|1|2|3|4 GT 0/1"],
+                contig="1", length=HG38_CHR1, info=("SpliceAI",),
+            )
+        )  # fmt: skip
+
+    source = scores(tmp_path / "source.vcf.gz", "0.9")
+    library = tmp_path / "lib"
+    with serving(None) as server:
+        server.files["scores.vcf.gz"] = source.read_bytes()
+        server.files["scores.vcf.gz.tbi"] = Path(f"{source}.tbi").read_bytes()
+        monkeypatch.setitem(ar.SPLICEAI_URLS, "hg38", server.url_for("scores.vcf.gz"))
+        api.ref.spliceai(api.RefSpliceaiParams(ref=library))
+
+    dest = library / "downloads" / "spliceai_hg38.vcf.gz"
+    dest.write_bytes(scores(tmp_path / "other.vcf.gz", "0.1").read_bytes())
+    sample = _sample(tmp_path, SAMPLE_ROWS, length=HG38_CHR1)
+    code, _, stderr = run_cli(
+        ["vcf", "spliceai", "--input", sample, "--ref", str(library),
+         "--outdir", str(tmp_path / "out"), "--network", "off"]
+    )  # fmt: skip
+    assert code != 0
+    assert "SHA-256" in stderr
+    assert not (tmp_path / "out" / "spliceai_annotated.vcf.gz").exists()
+
+
+@needs_bcftools
 def test_spliceai_uses_the_library_file_of_the_vcfs_build(tmp_path):
     library = tmp_path / "lib" / "downloads"
     library.mkdir(parents=True)
@@ -553,7 +588,10 @@ def test_clinvar_download_recompresses_and_indexes_each_build(tmp_path):
     with patch.object(ar, "download_file", side_effect=plain_gzip):
         assert ar.download_clinvar(str(tmp_path)) is False
     ref = tmp_path / "downloads"
-    assert sorted(os.listdir(ref)) == ["clinvar_hg38.vcf.gz", "clinvar_hg38.vcf.gz.tbi"]
+    assert sorted(p.name for p in ref.iterdir() if p.suffix != ".guard") == [
+        "clinvar_hg38.vcf.gz",
+        "clinvar_hg38.vcf.gz.tbi",
+    ]
     with open(ref / "clinvar_hg38.vcf.gz", "rb") as f:
         assert f.read(4) == b"\x1f\x8b\x08\x04"  # BGZF now
     assert _query(ref / "clinvar_hg38.vcf.gz", "%CHROM:%POS:%CLNSIG\n") == [
