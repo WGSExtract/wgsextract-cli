@@ -216,6 +216,7 @@ def _publish(target: Path, build: str, cancel_event: CancelEvent | None) -> None
                 cancel_event=cancel_event,
                 expected_sha256=digest,
                 large=False,
+                manifest_for=archive,
                 stage_for=persistent,
             ):
                 raise WGSExtractError(
