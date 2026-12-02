@@ -321,7 +321,7 @@ def run_trio(params: VcfTrioParams) -> None:
                 for role in roles
             ]
             if gvcf_args and any(
-                has_spanning_symbolic_variant(vcf, params.region) for vcf in normalized
+                has_spanning_symbolic_variant(vcf, region) for vcf in normalized
             ):
                 raise UsageError(
                     "vcf trio cannot merge gVCF reference blocks with spanning symbolic "

@@ -72,8 +72,10 @@ def test_1899_gvcf_parent_block_covers_child_site_even_without_alt_declaration(
     assert genotypes[:2] == ["0/1", "0/0"]
 
 
+@pytest.mark.parametrize("region_args", [(), ("--region", "1:500-500")])
 def test_1899_trio_refuses_to_drop_symbolic_deletion_span_during_gvcf_merge(
     tmp_path: Path,
+    region_args: tuple[str, ...],
 ) -> None:
     ref = write_fasta(tmp_path / "ref.fa", {"chr1": "T" * 1200})
     files = (
@@ -85,5 +87,5 @@ def test_1899_trio_refuses_to_drop_symbolic_deletion_span_during_gvcf_merge(
     )
     out = tmp_path / "out"
     with pytest.raises(WGSExtractError, match="discard their INFO/END"):
-        _run_trio(files, out, "--ref", str(ref))
+        _run_trio(files, out, "--ref", str(ref), *region_args)
     assert not list(out.glob("trio_*.vcf.gz"))
