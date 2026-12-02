@@ -257,6 +257,19 @@ before processing inputs or creating output folders, naming the unavailable
 tool. PhyloP TSV/VCF resources remain supported. Parabricks `--gpu` modes
 require Linux with an NVIDIA GPU.
 
+### Experimental Clair3 inference on Windows x64
+
+`vcf clair3-onnx` runs the Clair3 neural network on precomputed tensors with
+ONNX Runtime CPU. It does not take a BAM or produce a VCF. Clair3's CFFI
+pileup and full-alignment tensor generation, phasing, and the complete caller
+still need Linux or WSL. DeepVariant is unchanged.
+
+Install the optional runtime yourself with `pixi install --locked -e onnx`.
+Then use graphs exported locally on Linux x64 from the pinned Clair3
+checkpoints. See [Clair3 split inference](ont.md#clair3-split-inference) for
+the export command and tensor formats. Neither command installs software,
+downloads checkpoints, or uploads sample data.
+
 ## PharmCAT on native Windows
 
 `vcf pharmcat` runs natively. The `pharmcat` Pixi environment supplies Python,

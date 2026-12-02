@@ -86,7 +86,7 @@
         "label": { "type": "string", "minLength": 1 },
         "kind": {
           "type": "string",
-          "enum": ["text", "path", "dropdown", "toggle", "checkboxGroup", "infoGrid", "libraryList", "configEditor"]
+          "enum": ["text", "path", "dropdown", "toggle", "checkboxGroup", "checkboxMatrix", "infoGrid", "libraryList", "configEditor"]
         },
         "value": { "type": "string" },
         "pathType": {
@@ -152,6 +152,32 @@
           "type": "string",
           "description": "libraryList: the row value listing, comma-separated, the CLI commands that use the row's item. Basic mode hides a row whose commands only Advanced's actions run."
         },
+        "matrixRows": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "description": "checkboxMatrix: the ids of the section's checkboxGroup controls shown as its rows, in order. Each row's options are its cells, by column id; the matrix shows them in place of the groups."
+        },
+        "rowHeader": { "type": "string", "description": "checkboxMatrix: the heading of the row-name column." },
+        "installTooltip": { "type": "string", "description": "checkboxMatrix: why a row is greyed out when its tool isn't installed and deps install can install it; %{tool} is the row label, %{note} the CLI's note." },
+        "missingTooltip": { "type": "string", "description": "checkboxMatrix: why a row is greyed out when its tool isn't installed and must be installed by hand; %{tool} and %{note} as for installTooltip." },
+        "unavailableTooltip": { "type": "string", "description": "checkboxMatrix: why a row is greyed out when its tool can't run on this computer; %{tool} and %{note} as for installTooltip." },
+        "tools": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "description": "checkboxGroup shown as a checkboxMatrix row: the deps list tools that run it, any one of which is enough. The row is greyed out, and its action disabled, unless one is installed."
+        },
+        "containerFallback": { "type": "boolean", "description": "checkboxGroup shown as a checkboxMatrix row: the CLI can also run the row's caller in Docker (or Parabricks), which deps list doesn't report, so a missing tool doesn't grey the row out; only tools that can't run on this computer do." },
+        "action": { "type": "string", "description": "checkboxGroup shown as a checkboxMatrix row: the id of the section action its row button runs; the section shows that action only in the row." },
+        "footnotes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "text"],
+            "additionalProperties": false,
+            "properties": { "id": { "type": "string", "minLength": 1 }, "text": { "type": "string", "minLength": 1 } }
+          },
+          "description": "checkboxGroup: notes its options can name with footnote; each shows as a superscript number (its place in this list) beside the option, and the notes in use are listed under the group."
+        },
         "configFile": { "$ref": "#/$defs/configFile" },
         "settings": {
           "type": "array",
@@ -181,7 +207,9 @@
           "default": [],
           "description": "A checkbox option can't be chosen while any condition matches (it reads the section's data source values); commands see it unchecked."
         },
-        "disabledTooltip": { "type": "string", "description": "Shown on the disabled option: what makes it available." }
+        "disabledTooltip": { "type": "string", "description": "Shown on the disabled option: what makes it available." },
+        "footnote": { "type": "string", "description": "checkboxGroup option: the id of one of the control's footnotes, marked beside the option." },
+        "fixed": { "type": "boolean", "default": false, "description": "checkboxMatrix cell: shown checked and unchangeable, for a type its tool always calls (disabledTooltip says why)." }
       }
     },
     "column": {
@@ -191,7 +219,8 @@
       "properties": {
         "advancedOnly": { "$ref": "#/$defs/advancedOnly" },
         "id": { "type": "string", "minLength": 1 },
-        "title": { "type": "string", "minLength": 1 }
+        "title": { "type": "string", "minLength": 1 },
+        "tooltip": { "type": "string" }
       }
     },
     "listRow": {
@@ -380,7 +409,8 @@
       "required": ["id", "title"],
       "oneOf": [
         { "required": ["command"] },
-        { "required": ["viewerInput"] }
+        { "required": ["viewerInput"] },
+        { "required": ["checkSelection"] }
       ],
       "additionalProperties": false,
       "properties": {
@@ -422,6 +452,16 @@
         "precheck": { "$ref": "#/$defs/actionPrecheck" },
         "confirm": { "$ref": "#/$defs/actionConfirmation" },
         "command": { "$ref": "#/$defs/command" },
+        "checkSelection": {
+          "type": "object",
+          "required": ["control", "kind"],
+          "additionalProperties": false,
+          "description": "A button that checks a checkbox group's options instead of running a command: all those the mode shows, none, or the recommended ones checked on first entry. It sits on the button line of the action before it.",
+          "properties": {
+            "control": { "type": "string", "minLength": 1 },
+            "kind": { "enum": ["all", "none", "recommended"] }
+          }
+        },
         "serverOperation": { "$ref": "#/$defs/serverOperation" },
         "prerequisiteArguments": {
           "description": "The command line the manifest's prerequisite check is given for this action, interpolated like command arguments, when its executable is a wrapper the check can't read. See devdocs/prerequisites.md.",

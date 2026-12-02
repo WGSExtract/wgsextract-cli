@@ -222,6 +222,7 @@ ADVANCED_SUBCOMMANDS = frozenset(
         "vcf gatk",
         "vcf deepvariant",
         "vcf clair3",
+        "vcf clair3-onnx",
         "vcf phase",
         "vcf impute",
         "vcf cnv",

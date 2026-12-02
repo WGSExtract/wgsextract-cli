@@ -226,6 +226,25 @@ likelihoods trimmed (`bcftools view -a`, which also adds `AC` and `AN`), and
 `END` and the gVCF header lines removed. `sample.g.vcf.gz` gives
 `sample.vcf.gz`; other names `<stem>_variants.vcf.gz`.
 
+`vcf merge` joins one sample's VCFs from different callers or variant types,
+such as one caller's SNPs and another's SVs, into one VCF sorted by position
+(`bcftools concat --allow-overlaps`), with its index:
+
+```bash
+wgsextract vcf merge --vcf-input gatk.vcf.gz --extra-vcf sv.vcf.gz --extra-vcf cnv.vcf.gz
+```
+
+Every record is kept, so a variant two callers found appears twice; use
+`vcf compare` to see where callers agree. Each VCF must hold one sample. A
+part whose sample is named differently (Sniffles names it after the file) is
+renamed to the first VCF's sample, with a `merge_sample_renamed` warning, so
+merge only VCFs of the same person. VCFs whose headers give a chromosome
+different lengths, however they spell it (`1` or `chr1`), were called on
+different reference builds and are refused, as are VCFs that spell one
+chromosome differently: give them the reference's names with `vcf prepare
+--ref` first. The merge
+is `<stem>_merged.vcf.gz`, from the first VCF, unless `--output` names it.
+
 ## Structural variants
 
 `vcf sv` defaults to Delly 2 (`delly sr`); `vcf cnv` uses `delly cnv`,
