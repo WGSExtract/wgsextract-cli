@@ -10,7 +10,7 @@ import { validateDataSource } from "../dist/web/src/server/manifest-validation.j
 
 // The WGSExtract bundle's Tools page: `wgsextract --json deps list` mapped to a table
 // whose rows offer Install, Uninstall, or "Not available" in their place.
-const { items } = await import("../../examples/WGSExtract/transforms/tools.mjs");
+const { items, toolStatus } = await import("../../examples/WGSExtract/transforms/tools.mjs");
 
 const bundleRoot = path.resolve(fileURLToPath(new URL("../../examples/WGSExtract", import.meta.url)));
 const page = JSON.parse(readFileSync(path.join(bundleRoot, "pages", "tools.json"), "utf8"));
@@ -199,4 +199,13 @@ test("the published page schema allows every key the Tools page's data source us
     assert.deepEqual(schema.$defs.dataSource.properties.timeoutSeconds, {
         type: "number", exclusiveMinimum: 0, description: schema.$defs.dataSource.properties.timeoutSeconds.description,
     });
+});
+
+test("toolStatus gives the Variant Calling matrix each tool's status, installability and the CLI's note", () => {
+    const { tools } = toolStatus(depsList);
+    assert.deepEqual(tools.sniffles, { status: "installed", canInstall: false, note: "" });
+    assert.deepEqual(tools.gatk, { status: "missing", canInstall: true, note: "" });
+    assert.match(tools.sambamba.note, /isn't available on Windows/);
+    assert.equal(tools.sambamba.status, "unavailable");
+    assert.throws(() => toolStatus({ details: {} }), /no tool list/);
 });

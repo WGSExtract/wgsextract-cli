@@ -77,6 +77,9 @@ from ..vcf import (
     VcfInfoParams as VcfInfoParams,
 )
 from ..vcf import (
+    VcfMergeParams as VcfMergeParams,
+)
+from ..vcf import (
     VcfPharmcatParams as VcfPharmcatParams,
 )
 from ..vcf import (

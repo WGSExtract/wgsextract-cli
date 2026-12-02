@@ -6,7 +6,7 @@ CLI_HELP = {
     "cmd_snp": "Call Single Nucleotide Polymorphisms (SNPs) using bcftools. Best for standard ancestry analysis and finding simple point mutations.",
     "cmd_indel": "Call Small Insertions and Deletions (InDels) using bcftools. Used to find small gaps or extra bases in the DNA sequence.",
     "cmd_sv": "Call structural variants from short or long reads. Uses Delly for short reads, Sniffles for Nanopore (auto-detected) and other long reads, or pbsv/Sniffles for PacBio. Identifies changes over 50 bp.",
-    "cmd_call": "Call SNPs, indels, SVs and CNVs together. Uses bcftools for SNPs and indels. Use --merge for a combined VCF.",
+    "cmd_call": "Call SNPs, indels, SVs and CNVs together. Writes separate VCFs by default; use --merge for a combined VCF.",
     "cmd_cnv": "Call Copy Number Variants (CNVs) using Delly. Detects large regions of DNA that have been duplicated or deleted, affecting gene dosage. (Not tested on macOS.)",
     "cmd_freebayes": "A Bayesian genetic variant detector. Excellent for finding small variants in complex regions or when you have variable sequencing depth.",
     "cmd_gatk": "Call SNPs and indels with GATK HaplotypeCaller using local de novo assembly.",

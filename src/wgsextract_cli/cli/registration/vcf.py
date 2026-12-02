@@ -45,6 +45,7 @@ from wgsextract_cli.api.vcf_specs.files import (
     VcfImputeParams,
     VcfIndexParams,
     VcfInfoParams,
+    VcfMergeParams,
     VcfPrepareParams,
     VcfTableParams,
     VcfToFastaParams,
@@ -169,6 +170,11 @@ CERTIFICATION = {
         _REVIEWED,
         "test_vcf_info.py",
         "Variant calls of fixture GATK and bcftools gVCFs checked with bcftools.",
+    ),
+    "vcf merge": tested(
+        _REVIEWED,
+        "test_vcf_call.py",
+        "Fixture SNP, indel and SV VCFs merged and checked with bcftools.",
     ),
     "vcf variantqc": validated(
         "2026-11-26",
@@ -303,6 +309,7 @@ NEEDS = {
     "vcf unindex": _n(SECONDS),
     "vcf bgzf": _n(MINUTES, "bcftools", "bgzip", optional="tabix"),
     "vcf gvcf-to-vcf": _n(MINUTES, "bcftools", "tabix"),
+    "vcf merge": _n(MINUTES, "bcftools", "tabix"),
     "vcf variantqc": _n(
         MINUTES, optional="bcftools bgzip discvrseq java17 samtools tabix"
     ),
@@ -408,6 +415,7 @@ cmd_bgzf = command_handler("wgsextract_cli.commands.vcf.index_files", "cmd_vcf_b
 cmd_gvcf_to_vcf = command_handler(
     "wgsextract_cli.commands.vcf.index_files", "cmd_gvcf_to_vcf"
 )
+cmd_merge = command_handler("wgsextract_cli.commands.vcf.merge", "cmd_vcf_merge")
 cmd_pharmcat = command_handler("wgsextract_cli.commands.vcf.pharmcat", "cmd_pharmcat")
 cmd_prepare = command_handler("wgsextract_cli.commands.vcf.prepare", "cmd_prepare")
 cmd_pharmgkb = command_handler("wgsextract_cli.commands.vcf.splicing", "cmd_pharmgkb")
@@ -644,7 +652,7 @@ def register(
         ),
         (
             "info",
-            "Quick summary of a VCF, gVCF or BCF: reference build/model, samples, format, and record counts.",
+            "Summarize a VCF, gVCF or BCF: build, samples, format and record counts.",
             VcfInfoParams,
             cmd_info,
         ),
@@ -671,6 +679,12 @@ def register(
             "Convert gVCF variant calls to VCF.",
             VcfGvcfToVcfParams,
             cmd_gvcf_to_vcf,
+        ),
+        (
+            "merge",
+            "Merge one sample's VCFs into one.",
+            VcfMergeParams,
+            cmd_merge,
         ),
         (
             "variantqc",
