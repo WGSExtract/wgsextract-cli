@@ -3,6 +3,7 @@
 import gzip
 import hashlib
 import json
+import os
 import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -45,6 +46,30 @@ def test_1901_failed_publication_does_not_leave_a_first_use_manifest(
 
     assert existing.read_bytes() == b"keep"
     assert not manifest_path(dest).exists()
+    assert Path(f"{dest}.partial").read_bytes() == b"data"
+
+
+def test_1901_failed_archive_manifest_write_restores_previous_destination(
+    server, tmp_path, monkeypatch
+):
+    dest = tmp_path / "resource.gz"
+    dest.write_bytes(b"old")
+    key = tmp_path / "records" / dest.name
+    server.files["resource"] = b"new"
+    replace = os.replace
+
+    def deny_manifest_rename(source, target):
+        if Path(target) == manifest_path(key):
+            raise PermissionError("could not write manifest")
+        return replace(source, target)
+
+    monkeypatch.setattr(os, "replace", deny_manifest_rename)
+    assert not downloads.download_file(
+        server.url_for("resource"), str(dest), manifest_for=key
+    )
+    assert dest.read_bytes() == b"old"
+    assert Path(f"{dest}.partial").read_bytes() == b"new"
+    assert not manifest_path(key).exists()
 
 
 def test_1901_concurrent_download_cannot_rebind_an_active_partial(server, tmp_path):

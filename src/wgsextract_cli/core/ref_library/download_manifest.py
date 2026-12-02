@@ -21,6 +21,10 @@ from wgsextract_cli.core.utils import WGSExtractError
 _METHOD = "trust-on-first-use"
 
 
+class ManifestMismatch(WGSExtractError):
+    """The downloaded bytes conflict with the prior recorded digest."""
+
+
 def manifest_path(dest: Path) -> Path:
     return dest.with_name(f"{dest.name}.download.json")
 
@@ -111,26 +115,35 @@ def publish_first_use(
         previous = recorded_sha256(key, url=url)
         if previous is None or (refresh and previous != sha256):
             data = (json.dumps(record, indent=2) + "\n").encode()
-            if path.parent == dest.parent:
-                with tempfile.TemporaryDirectory(
-                    dir=dest.parent, prefix=".download-manifest-"
-                ) as work:
-                    sidecar = Path(work, path.name)
-                    atomic_write(sidecar, data, new_mode=0o644)
-                    with output_publication_scope():
+            with output_publication_scope():
+                if path.parent == dest.parent:
+                    with tempfile.TemporaryDirectory(
+                        dir=dest.parent, prefix=".download-manifest-"
+                    ) as work:
+                        sidecar = Path(work, path.name)
+                        atomic_write(sidecar, data, new_mode=0o644)
                         publish_output_set(
                             {sidecar: path, staged: dest},
                             checkpoint=checkpoint,
                             finalize=checkpoint,
                             allow_empty=True,
+                            retain_staged_on_error=True,
                         )
-            else:
-                # This key describes disposable source bytes, not an installed file.
-                checkpoint()
-                staged.replace(dest)
-                atomic_write(path, data, new_mode=0o644)
+                else:
+
+                    def commit_manifest() -> None:
+                        checkpoint()
+                        atomic_write(path, data, new_mode=0o644)
+
+                    publish_output_set(
+                        {staged: dest},
+                        checkpoint=checkpoint,
+                        finalize=commit_manifest,
+                        allow_empty=True,
+                        retain_staged_on_error=True,
+                    )
         elif previous != sha256:
-            raise WGSExtractError(
+            raise ManifestMismatch(
                 f"{dest.name} differs from the first-use SHA-256 in {path}."
             )
         else:

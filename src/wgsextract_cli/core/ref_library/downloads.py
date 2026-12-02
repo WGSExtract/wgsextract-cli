@@ -40,6 +40,7 @@ from wgsextract_cli.core.utils import WGSExtractError
 from . import segmented
 from .bgzf_repair import repair_bgzf
 from .download_manifest import (
+    ManifestMismatch,
     file_digest,
     manifest_path,
     publish_first_use,
@@ -462,7 +463,7 @@ def _download_file(
                     refresh=refresh,
                     warn_on_record=warn_on_record,
                 )
-            except (OSError, WGSExtractError) as exc:
+            except ManifestMismatch as exc:
                 logging.error(
                     "Download verification failed: %s",
                     redact_urls(str(exc), sources=(url,)),
@@ -529,7 +530,7 @@ def _download_file(
             except DownloadChecksumError:
                 Path(partial_dest + ".segments").unlink(missing_ok=True)
                 raise
-            except (OSError, HTTPException) as e:
+            except (OSError, HTTPException, WGSExtractError) as e:
                 logging.error(
                     "Download error: %s (run the command again to resume)",
                     redact_urls(str(e), sources=(url,)),

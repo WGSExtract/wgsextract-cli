@@ -237,6 +237,7 @@ def publish_output_set(
     finalize: Callable[[], None] | None = None,
     preserve_permissions: bool = True,
     allow_empty: bool = False,
+    retain_staged_on_error: bool = False,
 ) -> None:
     """Publish validated files staged on the destination volume.
 
@@ -246,6 +247,7 @@ def publish_output_set(
     backups are discarded, so its failure also rolls back the output set.
     Pass ``preserve_permissions=False`` to keep the staging mode and ACLs.
     Pass ``allow_empty=True`` when an empty output is valid.
+    Pass ``retain_staged_on_error=True`` to recover inputs for a later retry.
     """
     files = list(staged_to_final.items())
     if files:
@@ -262,6 +264,7 @@ def publish_output_set(
                 finalize,
                 preserve_permissions,
                 allow_empty,
+                retain_staged_on_error,
             )
 
 
@@ -308,6 +311,7 @@ def _publish_output_set(
     finalize: Callable[[], None] | None,
     preserve_permissions: bool,
     allow_empty: bool,
+    retain_staged_on_error: bool,
 ) -> None:
     from wgsextract_cli.core.utils import WGSExtractError
 
@@ -359,7 +363,10 @@ def _publish_output_set(
             # Cancellation can arrive just after a rename returns.
             for staged, final in reversed(publishing):
                 if not staged.exists():
-                    final.unlink(missing_ok=True)
+                    if retain_staged_on_error:
+                        final.replace(staged)
+                    else:
+                        final.unlink(missing_ok=True)
             for final, backup in reversed(retired):
                 if os.path.lexists(backup):
                     backup.replace(final)
