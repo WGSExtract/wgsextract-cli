@@ -1,3 +1,4 @@
+import json
 import platform
 import subprocess
 import sys
@@ -5,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from wgsextract_cli import api
 from wgsextract_cli.cli.parser import build_parser, parse_args
 from wgsextract_cli.commands.clair3_onnx import installed_onnx_python_argv
 from wgsextract_cli.core.utils import (
@@ -12,6 +14,7 @@ from wgsextract_cli.core.utils import (
     UsageError,
     WGSExtractError,
 )
+from wgsextract_cli.main import main
 
 pytestmark = pytest.mark.skipif(
     sys.platform not in ("linux", "win32")
@@ -57,7 +60,29 @@ def test_1120_inference_requires_an_explicit_optional_install(
     output = tmp_path / "predictions"
     with pytest.raises(MissingDependencyError, match=r"pixi install .* -e onnx"):
         _infer(*paths, output)
+    model, tensors = paths
+    result = api.vcf.clair3_onnx(
+        api.VcfClair3OnnxParams(
+            stage="pileup", model=model, tensors=tensors, output=output
+        ),
+        check=False,
+    )
+    assert result.error is not None
+    assert result.error.kind == "missing_dependency"
     assert not output.exists()
+
+
+@pytest.mark.parametrize(
+    ("group", "input_field"), [("ref", "checkpoint"), ("vcf", "model")]
+)
+def test_1120_onnx_help_exposes_typed_inputs(
+    group: str, input_field: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    main(["help", group, "clair3-onnx", "--json"])
+    (command,) = json.loads(capsys.readouterr().out)["commands"]
+    schema = command["input_schema"]
+    assert input_field in schema["required"]
+    assert schema["properties"][input_field]["x-cli-flag"] == f"--{input_field}"
 
 
 @pytest.mark.parametrize("tilde", [False, True])

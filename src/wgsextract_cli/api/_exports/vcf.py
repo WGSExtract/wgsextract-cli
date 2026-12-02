@@ -26,6 +26,9 @@ from ..vcf import (
     VcfChainAnnotateParams as VcfChainAnnotateParams,
 )
 from ..vcf import (
+    VcfClair3OnnxParams as VcfClair3OnnxParams,
+)
+from ..vcf import (
     VcfClair3Params as VcfClair3Params,
 )
 from ..vcf import (
