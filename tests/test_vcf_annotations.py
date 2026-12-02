@@ -132,12 +132,14 @@ def test_1901_spliceai_annotation_rejects_modified_managed_scores(
     dest = library / "downloads" / "spliceai_hg38.vcf.gz"
     dest.write_bytes(scores(tmp_path / "other.vcf.gz", "0.1").read_bytes())
     sample = _sample(tmp_path, SAMPLE_ROWS, length=HG38_CHR1)
-    code, _, stderr = run_cli(
-        ["vcf", "spliceai", "--input", sample, "--ref", str(library),
-         "--outdir", str(tmp_path / "out"), "--network", "off"]
-    )  # fmt: skip
-    assert code != 0
-    assert "SHA-256" in stderr
+    result = api.vcf.spliceai(
+        api.VcfSpliceaiParams(
+            input=Path(sample), ref=library, outdir=tmp_path / "out", network="off"
+        ),
+        check=False,
+    )
+    assert result.error is not None
+    assert "SHA-256" in result.error.message
     assert not (tmp_path / "out" / "spliceai_annotated.vcf.gz").exists()
 
 
