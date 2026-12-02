@@ -20,7 +20,8 @@ Coordinates in JSON are zero-based, end-exclusive. `chrX` and `X` are
 aliases; the CLI uses whichever contig is in the alignment header, preferring
 an exact match. An absent contig is an error. This does not lift coordinates
 between builds, and `--ref` must still match the alignment. `--loci my_repeat`
-selects the same named locus with any caller.
+selects the same named locus with any caller. A single locus may also be
+written as a JSON object without the enclosing array.
 
 The CLI also accepts tab-separated LongTR or STRkit BED catalogs:
 

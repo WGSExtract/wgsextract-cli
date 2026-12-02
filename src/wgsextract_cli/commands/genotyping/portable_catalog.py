@@ -34,11 +34,15 @@ def read_eh_catalog(path: str, *, text: str | None = None) -> list[EHRow]:
         rows = json.loads(
             Path(path).read_text(encoding="utf-8-sig") if text is None else text
         )
+        if isinstance(rows, dict):
+            rows = [rows]
         if not isinstance(rows, list) or any(
             not isinstance(row, dict) or not isinstance(row.get("LocusId"), str)
             for row in rows
         ):
-            raise ValueError("expected a JSON array of records with a LocusId")
+            raise ValueError(
+                "expected a JSON object or array of records with a LocusId"
+            )
     except (OSError, ValueError) as e:
         raise UsageError(f"Invalid repeat catalog {path}: {e}") from e
     return rows

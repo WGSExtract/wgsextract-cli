@@ -166,7 +166,7 @@ def test_1888_compound_catalog_cannot_be_flattened_silently(tmp_path, ref):
 @pytest.mark.parametrize(
     ("catalog_format", "chrom", "sex", "declared_copies", "copies"),
     [
-        ("json", "chrX", "male", None, 1),
+        ("object", "chrX", "male", None, 1),
         ("json", "X", "female", None, 2),
         ("bed", "X", None, 1, 1),
     ],
@@ -180,11 +180,12 @@ def test_1888_portable_catalog_reaches_expansionhunter(
         "LocusStructure": "(CAG)*",
         "VariantType": "Repeat",
     }
-    catalog = tmp_path / f"catalog.{catalog_format}"
-    text = (
-        json.dumps([source]) if catalog_format == "json"
-        else "chrX\t1001\t1060\tCAG\tmy_repeat\n"
-    )  # fmt: skip
+    catalog = tmp_path / ("catalog.bed" if catalog_format == "bed" else "catalog.json")
+    text = {
+        "json": json.dumps([source]),
+        "object": json.dumps(source),
+        "bed": "chrX\t1001\t1060\tCAG\tmy_repeat\n",
+    }[catalog_format]
     catalog.write_text(text)
     received = tmp_path / "received.json"
     fake_tools(
@@ -206,9 +207,10 @@ pathlib.Path({str(received)!r}).write_bytes(pathlib.Path(opt("--variant-catalog"
     )  # fmt: skip
 
     assert catalog.read_text() == text
-    assert json.loads(received.read_text()) == [
-        {**source, "ReferenceRegion": f"{chrom}:1000-1060"}
-    ]
+    expected = {**source, "ReferenceRegion": f"{chrom}:1000-1060"}
+    assert json.loads(received.read_text()) == (
+        expected if catalog_format == "object" else [expected]
+    )
     assert result.metrics["x_copies"] == copies
     assert result.metrics["declared_x_copies"] == declared_copies
     assert result.metrics["effective_sex"] == (sex or "unknown")
