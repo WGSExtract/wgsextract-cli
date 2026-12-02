@@ -268,6 +268,12 @@ def _download_resource(
                 raise WGSExtractError(
                     f"{dest_path} is not gzip data (an error or login page?)."
                 )
+            if managed and not is_bgzf(dest_path):
+                raise WGSExtractError(
+                    f"{dest_path} is a verified gzip file, not BGZF. Keep the "
+                    "download and its manifest together, and place a copy "
+                    "without the manifest at this path to prepare it manually."
+                )
             bgzf_path = (
                 dest_path if managed else ensure_bgzf(dest_path, None, cancel_event)
             )

@@ -30,10 +30,22 @@ from collections.abc import Iterable, Iterator, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 
+from wgsextract_cli.core.atomic_output import publish_output_set
 from wgsextract_cli.core.bgzf import bgzip_command
-from wgsextract_cli.core.download_progress import CancelEvent, ProgressCallback
+from wgsextract_cli.core.download_progress import (
+    CancelEvent,
+    DownloadCancelled,
+    ProgressCallback,
+)
+from wgsextract_cli.core.execution_context import current
+from wgsextract_cli.core.file_lock import exclusive_lock
+from wgsextract_cli.core.ref_library.download_manifest import (
+    manifest_path,
+    recorded_sha256,
+    warn_unpinned,
+)
 from wgsextract_cli.core.ref_library.layout import download_dirs, downloads_dir
-from wgsextract_cli.core.utils import run_command
+from wgsextract_cli.core.utils import WGSExtractError, run_command
 
 from .ref_library import download_file
 
@@ -226,39 +238,68 @@ def download_pharmgkb(
 ) -> bool:
     """Download ClinPGx's clinical annotations and variant locations and build
     downloads/pharmgkb_hg38.tsv.gz from them."""
-    target_dir = str(downloads_dir(reflib_dir))
-    Path(target_dir).mkdir(parents=True, exist_ok=True)
-    manifest_keys = source_manifest_keys(Path(target_dir))
-    with tempfile.TemporaryDirectory(dir=target_dir, prefix=".pharmgkb_") as work:
-        downloads = {}
-        for name, url in (("clinical", CLINICAL_URL), ("variants", VARIANTS_URL)):
-            logging.info(f"Downloading PharmGKB {name} from ClinPGx...")
-            path = str(Path(work, f"{name}.zip"))
-            if not download_file(
-                url,
-                path,
-                progress_callback,
-                cancel_event,
-                manifest_for=manifest_keys[name],
-            ):
+    target_dir = downloads_dir(reflib_dir)
+    target_dir.mkdir(parents=True, exist_ok=True)
+    dest = target_dir / DEST_NAME
+    manifest_keys = source_manifest_keys(target_dir)
+    if cancel_event is None:
+        cancel_event = current().cancel
+
+    def checkpoint() -> None:
+        if cancel_event is not None and cancel_event.is_set():
+            raise DownloadCancelled("PharmGKB installation cancelled.")
+
+    try:
+        with (
+            exclusive_lock(target_dir / ".pharmgkb-download", checkpoint=checkpoint),
+            tempfile.TemporaryDirectory(dir=target_dir, prefix=".pharmgkb_") as work,
+        ):
+            downloads: dict[str, str] = {}
+            records: dict[Path, str] = {}
+            outputs: dict[Path, Path] = {}
+            for name, url in (("clinical", CLINICAL_URL), ("variants", VARIANTS_URL)):
+                logging.info(f"Downloading PharmGKB {name} from ClinPGx...")
+                key = manifest_keys[name]
+                source = Path(work, key.name)
+                if not download_file(
+                    url, str(source), progress_callback, cancel_event, stage_for=key
+                ):
+                    return False
+                downloads[name] = str(source)
+                digest = recorded_sha256(source, url=url)
+                if digest is not None:
+                    records[key] = digest
+                    outputs[manifest_path(source)] = manifest_path(key)
+
+            sites = build_table(
+                _member(downloads["clinical"], "clinical_annotations.tsv"),
+                _member(downloads["variants"], "variants.tsv"),
+            )
+            if not sites:
+                logging.error(
+                    "PharmGKB: no clinical annotation could be placed on hg38."
+                )
                 return False
-            downloads[name] = path
-        sites = build_table(
-            _member(downloads["clinical"], "clinical_annotations.tsv"),
-            _member(downloads["variants"], "variants.tsv"),
-        )
-        if not sites:
-            logging.error("PharmGKB: no clinical annotation could be placed on hg38.")
-            return False
-        dest = str(Path(target_dir, DEST_NAME))
-        header = source_header(
-            {
-                "clinical_annotations": (CLINICAL_URL, downloads["clinical"]),
-                "variants": (VARIANTS_URL, downloads["variants"]),
-            },
-            datetime.now(timezone.utc).date().isoformat(),
-        )
-        write_table(sites, dest, header)
+            header = source_header(
+                {
+                    "clinical_annotations": (CLINICAL_URL, downloads["clinical"]),
+                    "variants": (VARIANTS_URL, downloads["variants"]),
+                },
+                datetime.now(timezone.utc).date().isoformat(),
+            )
+            checkpoint()
+            staged = Path(work, DEST_NAME)
+            write_table(sites, str(staged), header)
+            outputs[Path(f"{staged}.tbi")] = Path(f"{dest}.tbi")
+            outputs[staged] = dest
+            publish_output_set(outputs, checkpoint=checkpoint, finalize=checkpoint)
+            for key, digest in records.items():
+                warn_unpinned(key, digest)
+    except DownloadCancelled:
+        return False
+    except (OSError, ValueError, WGSExtractError, zipfile.BadZipFile) as exc:
+        logging.error("PharmGKB: could not install source archives: %s", exc)
+        return False
     # Earlier versions saved ClinPGx's archive unconverted; nothing reads it.
     for folder in download_dirs(reflib_dir):
         Path(folder, "pharmgkb_hg38.zip").unlink(missing_ok=True)

@@ -236,6 +236,7 @@ def publish_output_set(
     checkpoint: Callable[[], None] | None = None,
     finalize: Callable[[], None] | None = None,
     preserve_permissions: bool = True,
+    allow_empty: bool = False,
 ) -> None:
     """Publish validated files staged on the destination volume.
 
@@ -244,6 +245,7 @@ def publish_output_set(
     are being replaced or removed. If supplied, ``finalize`` runs before
     backups are discarded, so its failure also rolls back the output set.
     Pass ``preserve_permissions=False`` to keep the staging mode and ACLs.
+    Pass ``allow_empty=True`` when an empty output is valid.
     """
     files = list(staged_to_final.items())
     if files:
@@ -259,6 +261,7 @@ def publish_output_set(
                 checkpoint,
                 finalize,
                 preserve_permissions,
+                allow_empty,
             )
 
 
@@ -304,6 +307,7 @@ def _publish_output_set(
     checkpoint: Callable[[], None] | None,
     finalize: Callable[[], None] | None,
     preserve_permissions: bool,
+    allow_empty: bool,
 ) -> None:
     from wgsextract_cli.core.utils import WGSExtractError
 
@@ -314,7 +318,9 @@ def _publish_output_set(
         *sources,
     ]:
         staged = sources.get(final)
-        if staged is not None and (not staged.is_file() or not staged.stat().st_size):
+        if staged is not None and (
+            not staged.is_file() or (not allow_empty and not staged.stat().st_size)
+        ):
             raise WGSExtractError(f"Output writer did not produce a nonempty {final}")
         try:
             info = final.lstat()

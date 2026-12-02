@@ -3,10 +3,16 @@
 import hashlib
 import json
 import re
+import tempfile
 from pathlib import Path
 
 from wgsextract_cli.core import read_scope
-from wgsextract_cli.core.atomic_output import atomic_write, publication_lock
+from wgsextract_cli.core.atomic_output import (
+    atomic_write,
+    output_publication_scope,
+    publication_lock,
+    publish_output_set,
+)
 from wgsextract_cli.core.download_progress import CancelEvent, DownloadCancelled
 from wgsextract_cli.core.execution_context import current
 from wgsextract_cli.core.results import warn
@@ -75,7 +81,8 @@ def warn_unpinned(dest: Path, sha256: str) -> None:
     )
 
 
-def record_first_use(
+def publish_first_use(
+    key: Path,
     dest: Path,
     staged: Path,
     url: str,
@@ -93,22 +100,44 @@ def record_first_use(
         "size": size,
         "etag": etag or None,
     }
-    path = manifest_path(dest)
+    path = manifest_path(key)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with publication_lock(path):
+
+    def checkpoint() -> None:
         if cancel is not None and cancel.is_set():
             raise DownloadCancelled(f"Checksum cancelled for {dest.name}.")
-        previous = recorded_sha256(dest, url=url)
+
+    with publication_lock(path, checkpoint=checkpoint):
+        previous = recorded_sha256(key, url=url)
         if previous is None or (refresh and previous != sha256):
-            atomic_write(
-                path, (json.dumps(record, indent=2) + "\n").encode(), new_mode=0o644
-            )
+            data = (json.dumps(record, indent=2) + "\n").encode()
+            if path.parent == dest.parent:
+                with tempfile.TemporaryDirectory(
+                    dir=dest.parent, prefix=".download-manifest-"
+                ) as work:
+                    sidecar = Path(work, path.name)
+                    atomic_write(sidecar, data, new_mode=0o644)
+                    with output_publication_scope():
+                        publish_output_set(
+                            {sidecar: path, staged: dest},
+                            checkpoint=checkpoint,
+                            finalize=checkpoint,
+                            allow_empty=True,
+                        )
+            else:
+                # This key describes disposable source bytes, not an installed file.
+                checkpoint()
+                staged.replace(dest)
+                atomic_write(path, data, new_mode=0o644)
         elif previous != sha256:
             raise WGSExtractError(
                 f"{dest.name} differs from the first-use SHA-256 in {path}."
             )
+        else:
+            checkpoint()
+            staged.replace(dest)
     if warn_on_record:
-        warn_unpinned(dest, sha256)
+        warn_unpinned(key, sha256)
 
 
 def verify_if_recorded(dest: Path, *, url: str | None = None) -> bool:

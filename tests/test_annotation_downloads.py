@@ -5,6 +5,7 @@ import hashlib
 import json
 import sys
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -15,7 +16,7 @@ from wgsextract_cli import api
 from wgsextract_cli.core import annotation_resources
 from wgsextract_cli.core.annotation_resources import REVEL_URLS
 from wgsextract_cli.core.network_policy import network_options
-from wgsextract_cli.core.ref_library import processing
+from wgsextract_cli.core.ref_library import downloads, processing, segmented
 from wgsextract_cli.core.ref_library.download_manifest import manifest_path
 
 
@@ -25,6 +26,56 @@ def server(monkeypatch):
     monkeypatch.setattr(sys.stderr, "isatty", lambda: False)
     with serving(None) as srv:
         yield srv
+
+
+@pytest.mark.parametrize("use_segments", [False, True])
+def test_1901_failed_publication_does_not_leave_a_first_use_manifest(
+    server, tmp_path, monkeypatch, use_segments
+):
+    server.files["resource"] = b"data"
+    server.etags = True
+    if use_segments:
+        monkeypatch.setattr(segmented, "SEGMENTED_MIN_SIZE", 1)
+    dest = tmp_path / "resource.gz"
+    dest.mkdir()
+    existing = dest / "keep"
+    existing.write_bytes(b"keep")
+
+    assert not downloads.download_file(server.url_for("resource"), str(dest))
+
+    assert existing.read_bytes() == b"keep"
+    assert not manifest_path(dest).exists()
+
+
+def test_1901_concurrent_download_cannot_rebind_an_active_partial(server, tmp_path):
+    dest = tmp_path / "resource.gz"
+    server.files.update({"first": b"data", "other": b"changed"})
+    writing, release, second_started = (threading.Event() for _ in range(3))
+
+    def pause(*_progress):
+        writing.set()
+        assert release.wait(5)
+
+    def another_source():
+        second_started.set()
+        return downloads.download_file(server.url_for("other"), str(dest))
+
+    with ThreadPoolExecutor(max_workers=2) as threads:
+        first = threads.submit(
+            downloads.download_file, server.url_for("first"), str(dest), pause
+        )
+        try:
+            assert writing.wait(5)
+            second = threads.submit(another_source)
+            assert second_started.wait(5)
+            with pytest.raises(TimeoutError):
+                second.result(timeout=0.25)
+        finally:
+            release.set()
+        assert first.result(timeout=5)
+        assert not second.result(timeout=5)
+    assert dest.read_bytes() == b"data"
+    assert "other" not in server.get_paths
 
 
 def _serve_cadd(server, name: str, data: bytes, index: bytes) -> None:
@@ -98,7 +149,7 @@ def test_1901_cadd_checks_publisher_md5_before_installing(
     if corrupt:
         with pytest.raises(api.CommandFailed):
             api.ref.cadd(params)
-        assert not list(install.iterdir())
+        assert not [path for path in install.iterdir() if not path.name.startswith(".")]
     else:
         api.ref.cadd(params)
         assert (install / "cadd_indel_hg19.tsv.gz").read_bytes() == b"indel"

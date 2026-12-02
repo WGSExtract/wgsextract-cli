@@ -706,6 +706,9 @@ def test_pharmgkb_download_fails_without_placeable_annotations(
     assert not pharmgkb.download_pharmgkb(str(tmp_path))
     assert not (tmp_path / "downloads" / pharmgkb.DEST_NAME).exists()
 
+    clinpgx_server.files["variants.zip"] = _zip_with("variants.tsv", PGX_VARIANTS)
+    assert pharmgkb.download_pharmgkb(str(tmp_path))
+
     del clinpgx_server.files["clinical.zip"]
     clinpgx_server.get_paths.clear()
     assert not pharmgkb.download_pharmgkb(str(tmp_path))

@@ -18,6 +18,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote, unquote, urlparse
 from urllib.request import Request
 
+from wgsextract_cli.core.atomic_output import publication_lock
 from wgsextract_cli.core.cancellable_http import cancellable_http, http_response
 from wgsextract_cli.core.cancellable_http import open_http as urlopen
 from wgsextract_cli.core.dev_download_cache import (
@@ -41,10 +42,11 @@ from .bgzf_repair import repair_bgzf
 from .download_manifest import (
     file_digest,
     manifest_path,
-    record_first_use,
+    publish_first_use,
     recorded_sha256,
     warn_unpinned,
 )
+from .download_resume import bind_single_partial, read_source, write_source
 from .segmented import range_start
 
 
@@ -54,7 +56,7 @@ class CancelEvent(Protocol):
 
 ProgressCallback = Callable[[int, int, float], None]
 ChecksumVerifier = Callable[[Path], None]
-_VerifyStaged = Callable[[str, segmented.Revision], bool]
+_CommitStaged = Callable[[str, segmented.Revision], bool]
 
 # Socket timeout (seconds) for stalled connections; not a cap on total download time.
 DOWNLOAD_TIMEOUT_SECONDS = 60
@@ -213,17 +215,46 @@ def download_file(
         raise ValueError("Staged downloads cannot refresh a mutable source.")
     if cancel_event is None:
         cancel_event = current().cancel
+    require_http_url(url, "download URL")
+    if expected_sha256 is not None and not re.fullmatch(
+        r"[a-fA-F0-9]{64}", expected_sha256
+    ):
+        raise WGSExtractError("Expected SHA256 must contain exactly 64 hex digits.")
+    partial_dest = str(stage_for or dest) + ".partial"
+
+    def checkpoint() -> None:
+        if cancel_event is not None and cancel_event.is_set():
+            raise DownloadCancelled(f"Download cancelled for {Path(dest).name}.")
+
+    try:
+        Path(partial_dest).parent.mkdir(parents=True, exist_ok=True)
+        with publication_lock(Path(partial_dest), checkpoint=checkpoint):
+            return _download_with_policy(
+                url, dest, partial_dest, progress_callback, cancel_event,
+                expected_sha256, resolve_release_digest, use_cache, use_mirrors, large,
+                verify_checksum, manifest_for or stage_for or Path(dest),
+                refresh_mutable, stage_for,
+            )  # fmt: skip
+    except DownloadCancelled:
+        return False
+    except OSError as exc:
+        logging.error("Download error: %s", redact_urls(str(exc), sources=(url,)))
+        return False
+
+
+def _download_with_policy(
+    url: str, dest: str, partial_dest: str, progress_callback: ProgressCallback | None,
+    cancel_event: CancelEvent | None, expected_sha256: str | None,
+    resolve_release_digest: bool, use_cache: bool, use_mirrors: bool, large: bool,
+    verify_checksum: ChecksumVerifier | None, manifest_for: Path,
+    refresh_mutable: bool, stage_for: Path | None,
+) -> bool:  # fmt: skip
     from wgsextract_cli.core.resource_mirrors import (
         download_mirror,
         mirror_for,
         resources,
     )
 
-    require_http_url(url, "download URL")
-    if expected_sha256 is not None and not re.fullmatch(
-        r"[a-fA-F0-9]{64}", expected_sha256
-    ):
-        raise WGSExtractError("Expected SHA256 must contain exactly 64 hex digits.")
     entry = mirror_for(url) if use_mirrors else None
     refresh = bool(
         refresh_mutable
@@ -234,8 +265,6 @@ def download_file(
     )
     if entry and expected_sha256 is None and not entry.get("upstream_mutable", False):
         expected_sha256 = entry["sha256"]
-    manifest_for = manifest_for or stage_for or Path(dest)
-    partial_dest = str(stage_for or dest) + ".partial"
     try:
         observed = recorded_sha256(manifest_for, url=url)
         if observed and expected_sha256 and observed != expected_sha256.lower():
@@ -398,7 +427,7 @@ def _download_file(
     partial_path = Path(partial_dest)
     segments_path = Path(partial_dest + ".segments")
     if partial_path.exists() and not segments_path.exists():
-        _bind_single_partial(url, partial_path)
+        bind_single_partial(url, partial_path)
     use_cache = use_cache and expected_sha256 is not None and verify_checksum is None
     if (
         use_cache
@@ -408,7 +437,7 @@ def _download_file(
     ):
         return True
 
-    def verify(path: str, revision: segmented.Revision) -> bool:
+    def commit(path: str, revision: segmented.Revision) -> bool:
         if expected_sha256 is not None and not _verify_download_sha256(
             path,
             expected_sha256,
@@ -423,8 +452,9 @@ def _download_file(
                 raise DownloadChecksumError(str(exc)) from exc
         elif expected_sha256 is None:
             try:
-                record_first_use(
+                publish_first_use(
                     manifest_for,
+                    dest_path,
                     Path(path),
                     url,
                     revision.shown_etag or revision.etag,
@@ -438,6 +468,8 @@ def _download_file(
                     redact_urls(str(exc), sources=(url,)),
                 )
                 return False
+            return True
+        Path(path).replace(dest_path)
         return True
 
     # A large file over several connections (servers that cap each one), unless
@@ -475,7 +507,7 @@ def _download_file(
                     progress_callback,
                     cancel_event,
                     partial=partial_dest,
-                    verify=lambda path: verify(path, remote),
+                    commit=lambda path: commit(path, remote),
                 )
             except segmented.RangesUnsupported:
                 logging.info("Server ignores byte ranges; using one connection.")
@@ -512,7 +544,7 @@ def _download_file(
                     )
                 return verified
 
-    _bind_single_partial(url, partial_path)
+    bind_single_partial(url, partial_path)
     for attempt in range(1, DOWNLOAD_ATTEMPTS + 1):
         if cancel_event and cancel_event.is_set():
             return False
@@ -524,7 +556,7 @@ def _download_file(
                 progress_callback,
                 cancel_event,
                 expected_sha256,
-                verify,
+                commit,
                 checksum_hint,
                 use_cache,
             )
@@ -554,42 +586,6 @@ def _download_file(
     return False
 
 
-def _read_source(partial: Path) -> tuple[str, segmented.Revision] | None:
-    """The URL digest and version recorded beside a single-connection partial."""
-    try:
-        record = json.loads(Path(f"{partial}.source").read_text(encoding="utf-8"))
-    except (OSError, ValueError, RecursionError):
-        return None
-    revision = segmented.Revision.from_json(record)
-    if revision is None or not isinstance(record.get("url_sha256"), str):
-        return None
-    return record["url_sha256"], revision
-
-
-def _write_source(url: str, partial: Path, revision: segmented.Revision) -> None:
-    record = {"url_sha256": hashlib.sha256(url.encode()).hexdigest()}
-    Path(f"{partial}.source").write_text(
-        json.dumps({**record, **revision.to_json()}) + "\n",
-        encoding="utf-8",
-        newline="\n",
-    )
-
-
-def _bind_single_partial(url: str, partial: Path) -> None:
-    """Drop a partial from another URL, or of unknown source, and bind the next
-    download to url, keeping the recorded version of a partial from it."""
-    source = _read_source(partial)
-    digest = hashlib.sha256(url.encode()).hexdigest()
-    if source is None or source[0] != digest:
-        if partial.exists():
-            logging.info(
-                "Partial download has a different or unknown source; restarting."
-            )
-            partial.unlink()
-        source = (digest, segmented.Revision())
-    _write_source(url, partial, source[1])
-
-
 def _urllib_download(
     url: str,
     dest: str,
@@ -597,7 +593,7 @@ def _urllib_download(
     progress_callback: ProgressCallback | None,
     cancel_event: CancelEvent | None,
     expected_sha256: str | None,
-    verify: _VerifyStaged,
+    commit: _CommitStaged,
     checksum_hint: str | None,
     use_cache: bool = True,
 ) -> bool:
@@ -606,7 +602,7 @@ def _urllib_download(
     partial_path = Path(partial_dest)
     headers = {"User-Agent": segmented.user_agent(url)}
     initial_size = 0
-    source = _read_source(partial_path)
+    source = read_source(partial_path)
     known = source[1] if source is not None else segmented.Revision()
 
     if partial_path.exists() and partial_path.stat().st_size > 0:
@@ -650,7 +646,7 @@ def _urllib_download(
                         progress_callback,
                         cancel_event,
                         expected_sha256,
-                        verify,
+                        commit,
                         checksum_hint,
                         use_cache,
                     )
@@ -659,7 +655,7 @@ def _urllib_download(
                     url,
                     dest,
                     partial_dest,
-                    verify,
+                    commit,
                     checksum_hint,
                     use_cache,
                 )
@@ -681,7 +677,7 @@ def _urllib_download(
                 with open(partial_dest, "wb" if whole else "ab") as f:
                     # Only once the old version's bytes are gone (#1225).
                     if whole:
-                        _write_source(url, partial_path, served)
+                        write_source(url, partial_path, served)
                     copy_response_to_file(
                         response,
                         f,
@@ -704,7 +700,7 @@ def _urllib_download(
                 progress_callback,
                 cancel_event,
                 expected_sha256,
-                verify,
+                commit,
                 checksum_hint,
                 use_cache,
             )
@@ -712,7 +708,7 @@ def _urllib_download(
             url,
             dest,
             partial_dest,
-            verify,
+            commit,
             checksum_hint,
             use_cache,
         )
@@ -779,17 +775,16 @@ def _finish_download(
     url: str,
     dest: str,
     partial_dest: str,
-    verify: _VerifyStaged,
+    commit: _CommitStaged,
     checksum_hint: str | None,
     use_cache: bool = True,
 ) -> bool:
-    source = _read_source(Path(partial_dest))
+    source = read_source(Path(partial_dest))
     revision = source[1] if source is not None else segmented.Revision()
-    if not verify(partial_dest, revision):
+    if not commit(partial_dest, revision):
         Path(partial_dest).unlink(missing_ok=True)
         Path(partial_dest + ".source").unlink(missing_ok=True)
         return False
-    Path(partial_dest).replace(dest)
     Path(partial_dest + ".source").unlink(missing_ok=True)
     if use_cache:
         store_download_in_dev_cache(url, Path(dest), checksum_hint=checksum_hint)
