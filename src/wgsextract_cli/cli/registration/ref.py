@@ -4,6 +4,7 @@ import argparse
 from collections.abc import Callable
 from functools import wraps
 
+from wgsextract_cli.api._clair3_onnx import RefClair3OnnxParams
 from wgsextract_cli.api._cli import add_arguments
 from wgsextract_cli.api._params import Params
 from wgsextract_cli.api._ref_acmg import RefAcmgDataParams
@@ -109,6 +110,11 @@ CERTIFICATION = {
         _REVIEWED,
         "test_dense_suffix_array.py",
         "Dense suffix array artifacts checked on fixture FASTAs.",
+    ),
+    "ref clair3-onnx": experimental(
+        "2026-12-01",
+        "Linux x64 export for the pinned Clair3 SUP v400 checkpoints only.",
+        f"{REPO}/issues/1120",
     ),
     "ref count-ns": tested(
         _REVIEWED, "test_ref_commands.py", "Known N runs counted in fixture FASTAs."
@@ -232,6 +238,7 @@ NEEDS = {
     "ref index": _n(HOURS, *_SAM, optional="bwa bwa-mem2", scale=REFERENCE),
     "ref count-ns": _n(MINUTES, scale=REFERENCE),
     "ref dense-sa": _n(MINUTES, scale=REFERENCE),
+    "ref clair3-onnx": _n(MINUTES, scale=""),
     "ref verify": _n(MINUTES, *_SAM, scale=REFERENCE),
     "ref library": _n(DOWNLOAD, "bcftools", "bgzip", "htsfile", "samtools", "tabix"),
     "ref status": _n(SECONDS, scale=""),
@@ -292,6 +299,9 @@ cmd_regulatory = command_handler(
 )
 cmd_gtex = command_handler("wgsextract_cli.commands.ref.gtex", "cmd_gtex")
 cmd_dense_sa = command_handler("wgsextract_cli.commands.ref.dense_sa", "cmd_dense_sa")
+cmd_clair3_onnx = command_handler(
+    "wgsextract_cli.commands.clair3_onnx", "run_export", RefClair3OnnxParams
+)
 cmd_download = command_handler(
     "wgsextract_cli.commands.ref.core_commands", "cmd_download"
 )
@@ -497,6 +507,12 @@ def register(
     )
     add("download", RefDownloadParams, cmd_download, CLI_HELP["cmd_ref-download"])
     add("index", RefIndexParams, cmd_index, CLI_HELP["cmd_ref-index"])
+    add(
+        "clair3-onnx",
+        RefClair3OnnxParams,
+        cmd_clair3_onnx,
+        "Export a pinned local Clair3 checkpoint to ONNX on Linux x64.",
+    )
     add(
         "dense-sa",
         RefDenseSaParams,

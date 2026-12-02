@@ -197,6 +197,10 @@ individual PR's overrun.
 | Site code/assets or `gui/mockups/` | Pages checks plus pytest for referenced inputs | Usually 1–3; non-light test inputs select the matrix |
 | App source | Applicable GUI CI and GUI developer setup; installer/distribution checks are release-only | Depends on the app area |
 
+The experimental Clair3 ONNX smoke runs separately on `windows-latest` for
+changes to its runtime, fixture, workflow or Pixi dependencies, or by manual
+dispatch. It uses synthetic tensors and does not fetch model weights.
+
 These are estimates from the pre-routing workflow medians, not billing claims.
 Native build/package time depends on architecture and CUDA compilation; routing
 does not promise to make those builds faster. The overall 40% weekly reduction

@@ -3,6 +3,11 @@
 from . import _ANNOTATED, _SCORED, _VCF_IN, CommandHelp, _h
 
 ENTRIES: dict[str, CommandHelp] = {
+    "vcf clair3-onnx": _h(
+        "Float32 Clair3 probabilities in NPY format at --output; no VCF.",
+        "wgsextract vcf clair3-onnx --stage pileup --model pileup.onnx "
+        "--tensors pileup.npy --output pileup.prediction",
+    ),
     "vcf snp": _h(
         "snps.vcf.gz (+ .tbi); with --reference-evidence gvcf also "
         "bcftools.g.vcf.gz (+ .tbi).",

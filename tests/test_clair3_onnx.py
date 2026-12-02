@@ -1,0 +1,96 @@
+import platform
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from wgsextract_cli.cli.parser import build_parser, parse_args
+from wgsextract_cli.commands.clair3_onnx import installed_onnx_python_argv
+from wgsextract_cli.core.utils import (
+    MissingDependencyError,
+    UsageError,
+    WGSExtractError,
+)
+
+pytestmark = pytest.mark.skipif(
+    sys.platform not in ("linux", "win32")
+    or platform.machine().lower() not in ("x86_64", "amd64"),
+    reason="the optional ONNX environment supports Linux and Windows x64 only",
+)
+
+
+@pytest.fixture
+def paths(tmp_path: Path) -> tuple[Path, Path]:
+    model = tmp_path / "altered model.onnx"
+    model.write_bytes(b"not the pinned graph")
+    tensors = tmp_path / "input tensors.npy"
+    tensors.write_bytes(b"not loaded before the graph is verified")
+    return model, tensors
+
+
+def _infer(model: Path, tensors: Path, output: Path) -> None:
+    args, _ = parse_args(
+        *build_parser(lazy=True),
+        [
+            "vcf",
+            "clair3-onnx",
+            "--stage",
+            "pileup",
+            "--model",
+            str(model),
+            "--tensors",
+            str(tensors),
+            "--output",
+            str(output),
+        ],
+    )
+    args.func(args)
+
+
+def test_1120_inference_requires_an_explicit_optional_install(
+    tmp_path: Path, paths: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "wgsextract_cli.core.runtime.source_checkout_root", lambda: None
+    )
+    output = tmp_path / "predictions"
+    with pytest.raises(MissingDependencyError, match=r"pixi install .* -e onnx"):
+        _infer(*paths, output)
+    assert not output.exists()
+
+
+@pytest.mark.parametrize("tilde", [False, True])
+def test_1120_inference_refuses_to_replace_input(
+    paths: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, tilde: bool
+) -> None:
+    model, tensors = paths
+    monkeypatch.setenv(
+        "USERPROFILE" if sys.platform == "win32" else "HOME", str(model.parent)
+    )
+    before = model.read_bytes()
+    output = Path("~") / model.name if tilde else model
+    with pytest.raises(UsageError, match="overwrite an input"):
+        _infer(model, tensors, output)
+    assert model.read_bytes() == before
+
+
+def test_1120_modified_onnx_graph_cannot_replace_existing_predictions(
+    tmp_path: Path, paths: tuple[Path, Path]
+) -> None:
+    if installed_onnx_python_argv() is None:
+        pytest.skip("requires the optional onnx environment")
+    output = tmp_path / "previous.prediction"
+    output.write_bytes(b"previous output")
+    with pytest.raises(WGSExtractError, match="pinned SHA-256"):
+        _infer(*paths, output)
+    assert output.read_bytes() == b"previous output"
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Clair3 export uses Linux")
+def test_1120_onnx_matches_clair3_cpu_on_both_tensor_shapes(tmp_path: Path) -> None:
+    argv = installed_onnx_python_argv()
+    if not argv:
+        pytest.skip("requires the optional onnx environment")
+    smoke = Path(__file__).with_name("fixtures") / "clair3_onnx_smoke.py"
+    subprocess.run([*argv, str(smoke), str(tmp_path), "--parity"], check=True)
