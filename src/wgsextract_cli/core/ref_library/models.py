@@ -1,6 +1,5 @@
 """Identify the reference genome an alignment was made against from its header."""
 
-import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -22,8 +21,9 @@ from wgsextract_cli.core.ref_library.mitochondrial import (
     header_md5,
     sequence_md5,
 )
+from wgsextract_cli.core.vcf_header import attributes
 
-_VCF_CONTIG_RE = re.compile(r"^##contig=<.*?\bID=([^,>]+).*?\blength=(\d+)")
+_VCF_CONTIG_PREFIX = "##contig=<"
 
 
 @dataclass(frozen=True)
@@ -57,9 +57,11 @@ def sequence_lengths(header: str) -> dict[str, int]:
     if lengths:
         return lengths
     for line in header.splitlines():
-        match = _VCF_CONTIG_RE.match(line)
-        if match:
-            lengths[match.group(1)] = int(match.group(2))
+        if line.startswith(_VCF_CONTIG_PREFIX) and line.endswith(">"):
+            metadata = attributes(line[len(_VCF_CONTIG_PREFIX) : -1])
+            name, length = metadata.get("ID"), metadata.get("length", "")
+            if name and length.isdecimal():
+                lengths[name] = int(length)
     return lengths
 
 
