@@ -101,6 +101,46 @@ def test_1923_removed_phase_partner_is_not_a_genotype_change(
     }
 
 
+@pytest.mark.parametrize(
+    ("after_calls", "changed"),
+    [
+        pytest.param(
+            ("0|0|1|1", "0|1|0|1", "1|0|0|1"), True, id="different-haplotypes"
+        ),
+        pytest.param(
+            ("1|1|0|0", "1|0|1|0", "0|1|1|0"), False, id="relabelled-haplotypes"
+        ),
+    ],
+)
+def test_1923_polyploid_phase_delta_detects_whole_block_changes(
+    runs: dict[str, Path],
+    tmp_path: Path,
+    after_calls: tuple[str, str, str],
+    changed: bool,
+) -> None:
+    def report(name: str, calls: tuple[str, str, str]) -> Path:
+        def edit(sections: dict[str, Any]) -> None:
+            for pos, gt in zip((11, 14, 15), calls, strict=True):
+                _variant_finding(sections, pos)["variant"].update(
+                    genotype=gt, phase_set="7"
+                )
+
+        return _edited(runs["november"], tmp_path / f"{name}.json", edit)
+
+    section = _clinvar_section(
+        _delta(
+            report("before", ("0|0|1|1", "0|1|0|1", "0|1|1|0")),
+            report("after", after_calls),
+        )
+    )
+    expected = {
+        key: ["genotype_changed"]
+        for key in ("1:11:C:A", "1:14:T:C", "1:15:A:G")
+        if changed
+    }
+    assert {f["key"]: f["changes"] for f in section["findings"]} == expected
+
+
 def test_1923_empty_shared_section_reports_source_failure(
     runs: dict[str, Path], tmp_path: Path
 ) -> None:

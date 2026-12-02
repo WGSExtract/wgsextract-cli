@@ -336,23 +336,52 @@ def _keyed(findings: Sequence[Any]) -> dict[str, Mapping[str, Any]]:
 
 
 _PhaseLinks = dict[str, tuple[tuple[str, str], ...]]
+_PhasedCalls = dict[str, tuple[tuple[str, str], list[str]]]
 
 
-def _phase_links(keyed: Mapping[str, Mapping[str, Any]]) -> dict[str, _PhaseLinks]:
+def _phased_calls(keyed: Mapping[str, Mapping[str, Any]]) -> _PhasedCalls:
+    return {
+        key: (phase_set, str(_mapping(finding.get("variant"))["genotype"]).split("|"))
+        for key, finding in keyed.items()
+        if (phase_set := _phase_set(finding)) is not None
+    }
+
+
+def _phase_links(calls: _PhasedCalls) -> dict[str, _PhaseLinks]:
     """Allele pairs on shared copies, independent of phase-set and copy labels."""
-    groups: dict[tuple[str, str], list[str]] = {}
-    copies: dict[str, list[str]] = {}
-    for key, finding in keyed.items():
-        if (phase_set := _phase_set(finding)) is not None:
-            groups.setdefault(phase_set, []).append(key)
-            copies[key] = str(_mapping(finding.get("variant"))["genotype"]).split("|")
+    groups: dict[tuple[tuple[str, str], int], list[str]] = {}
+    for key, (phase_set, alleles) in calls.items():
+        groups.setdefault((phase_set, len(alleles)), []).append(key)
     return {
         key: {
-            other: tuple(sorted(zip(copies[key], copies[other], strict=True)))
+            other: tuple(sorted(zip(calls[key][1], calls[other][1], strict=True)))
             for other in members
-            if other != key and len(copies[key]) == len(copies[other])
+            if other != key
         }
         for members in groups.values()
+        for key in members
+    }
+
+
+def _polyploid_phase_changes(
+    before: _PhasedCalls, after: _PhasedCalls, comparable: set[str]
+) -> set[str]:
+    # Pairwise phase is sufficient for diploid calls, but not for polyploid
+    # calls. Compare all shared loci that stay together in each report.
+    groups: dict[tuple[tuple[str, str], tuple[str, str], int], list[str]] = {}
+    for key in sorted(comparable & before.keys() & after.keys()):
+        (block_a, alleles_a), (block_b, _) = before[key], after[key]
+        if len(alleles_a) > 2 and len(set(alleles_a)) > 1:
+            groups.setdefault((block_a, block_b, len(alleles_a)), []).append(key)
+
+    def haplotypes(calls: _PhasedCalls, members: list[str]) -> list[tuple[str, ...]]:
+        return sorted(zip(*(calls[key][1] for key in members), strict=True))
+
+    return {
+        key
+        for members in groups.values()
+        if len(members) > 2
+        and haplotypes(before, members) != haplotypes(after, members)
         for key in members
     }
 
@@ -496,8 +525,8 @@ def _sections(
             _keyed(a.get("findings") or []),
             _keyed(b.get("findings") or []),
         )
-        phase_a = _phase_links(before_findings)
-        phase_b = _phase_links(after_findings)
+        calls_a, calls_b = _phased_calls(before_findings), _phased_calls(after_findings)
+        phase_a, phase_b = _phase_links(calls_a), _phase_links(calls_b)
         # A partner that disappeared or changed alleles is not evidence that
         # the surviving finding changed phase.
         comparable = {
@@ -505,6 +534,7 @@ def _sections(
             for key in before_findings.keys() & after_findings.keys()
             if _same_alleles(before_findings[key], after_findings[key])
         }
+        polyploid_changed = _polyploid_phase_changes(calls_a, calls_b, comparable)
         for key in [
             *before_findings,
             *(k for k in after_findings if k not in before_findings),
@@ -524,7 +554,7 @@ def _sections(
             elif fb is None or sb is None:
                 kinds = ["removed"]
             else:
-                phase_changed = any(
+                phase_changed = key in polyploid_changed or any(
                     links_a.get(other) != links_b.get(other)
                     for other in (links_a.keys() | links_b.keys()) & comparable
                 )
