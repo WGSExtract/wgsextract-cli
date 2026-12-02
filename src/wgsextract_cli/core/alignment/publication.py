@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from wgsextract_cli.core.alignment.samtools_commands import written_index
-from wgsextract_cli.core.atomic_output import publish_output_set
+from wgsextract_cli.core.atomic_output import publication_lock, publish_output_set
 from wgsextract_cli.core.errors import WGSExtractError
 from wgsextract_cli.core.operation_signals import checkpoint
 from wgsextract_cli.core.paths import PathInput, append_suffix, same_path
@@ -123,9 +123,12 @@ def staged_alignment_index(alignment: PathInput) -> Iterator[str]:
     """Replace the alignment's preferred index without replacing the alignment."""
     file = Path(alignment)
     final = Path(written_index(file))
-    obsolete = retired_alignment_indexes(file)
-    refuse_output_aliases([final, *obsolete], [file], input_indexes=False)
-    with tempfile.TemporaryDirectory(dir=file.parent, prefix=".wgse_index_") as work:
-        staged = Path(work, f"alignment{final.suffix}")
-        yield str(staged)
-        publish_output_set({staged: final}, retire=obsolete, checkpoint=checkpoint)
+    with publication_lock(file, checkpoint=checkpoint):
+        obsolete = retired_alignment_indexes(file)
+        refuse_output_aliases([final, *obsolete], [file], input_indexes=False)
+        with tempfile.TemporaryDirectory(
+            dir=file.parent, prefix=".wgse_index_"
+        ) as work:
+            staged = Path(work, f"alignment{final.suffix}")
+            yield str(staged)
+            publish_output_set({staged: final}, retire=obsolete, checkpoint=checkpoint)
