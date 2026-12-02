@@ -425,16 +425,16 @@
       "timeoutSeconds": 1800
     },
     {
-      "id": "vcf-call-sv-cnv",
+      "id": "vcf-call-delly",
       "kind": "action",
       "pageID": "extract",
       "sectionID": "variant-calling",
-      "actionID": "vcf-call",
+      "actionID": "vcf-call-delly",
       "inputs": {
         "fieldValues": {
           "ref_path": "{{usersWorkspace}}/mygenomes/wgsextract-benchmark-hg19-mini/hg19-mini.fa.gz"
         },
-        "checkedOptions": { "vcf_call_types": ["sv", "cnv"] }
+        "checkedOptions": { "vcf_types_delly": ["sv", "cnv"] }
       },
       "timeoutSeconds": 1800
     },

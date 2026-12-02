@@ -39,7 +39,7 @@ _KINDS: tuple[tuple[str, ...], ...] = (
     (".bam", ".cram", ".sam"),
     (".fastq", ".fq", ".ora"),
     (".vcf", ".bcf", ".gvcf"),
-    (".txt", ".csv", ".tsv"),
+    (".txt", ".csv", ".tsv", ".dfna"),
 )
 
 

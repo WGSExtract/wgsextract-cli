@@ -24,6 +24,9 @@ tauri-plugin-updater = "2.14.1"
 tempfile = "3.27"
 toml = "1.1"
 
+[dev-dependencies]
+tauri = { version = "2.12", features = ["test"] }
+
 [target.'cfg(unix)'.dependencies]
 signal-hook = "0.4"
 

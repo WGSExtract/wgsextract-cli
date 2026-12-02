@@ -82,15 +82,20 @@ test("Basic hides advancedOnly pages, sections, controls and options, and pages 
   assert.equal(visibleOptions(inputs.controls[4].options, "advanced").length, 3);
 });
 
-test("WGS Extract names the variant-calling button for the callers each mode can run", () => {
-  // Basic only offers SNPs and InDels (bcftools); Advanced adds SVs and CNVs, which Delly calls.
+test("WGS Extract's variant-calling matrix offers Basic only bcftools SNPs and InDels", () => {
   const strings = parseTomlStrings(readFileSync(path.join(wgsExtract, "strings", "strings.en.toml"), "utf8"));
   const section = localizeManifest(wgsExtractManifest(), strings).pages
     .find((page) => page.id === "extract")
     .sections.find((item) => item.id === "variant-calling");
-  const title = (mode) => visibleActions(section.actions, mode).find((action) => action.id === "vcf-call").title;
-  assert.equal(title("basic"), "BCFTools");
-  assert.equal(title("advanced"), "BCFTools, Delly");
+  const matrix = section.controls.find((control) => control.kind === "checkboxMatrix");
+  const rows = (mode) => visibleControls(section, mode).filter((control) => matrix.matrixRows.includes(control.id));
+  assert.deepEqual(rows("basic").map((row) => row.label), ["BCFTools"]);
+  assert.deepEqual(visibleOptions(rows("basic")[0].options, "basic").map((option) => option.id), ["snp", "indel"]);
+  assert.deepEqual(visibleActions(section.actions, "basic").map((action) => action.id), ["vcf-call"]);
+  // Advanced adds a row per other caller, each with its own button.
+  assert.deepEqual(rows("advanced").map((row) => row.action), [
+    "vcf-call", "vcf-freebayes", "vcf-gatk", "vcf-deepvariant", "vcf-clair3", "vcf-call-delly", "vcf-call-sniffles", "vcf-call-pbsv",
+  ]);
 });
 
 test("an action without an advancedTitle keeps its title in Advanced", () => {
@@ -175,7 +180,7 @@ test("WGS Extract starts Basic with the common pages and keeps the expert ones f
   }
   assert.deepEqual(
     visibleSections(manifest.pages.find((page) => page.id === "extract-raw"), "basic").map((s) => s.id),
-    ["raw-merge"],
+    ["raw-merge", "diploid-fasta"],
   );
   assert.equal(visiblePages(manifest, "advanced").length, manifest.pages.length);
 });
@@ -200,6 +205,11 @@ test("the CLI features added for Advanced mode stay out of Basic", () => {
     "extract-raw/raw_merge_formats",
     "extract-raw/raw_merge_output",
     "extract-raw/microarray-merge",
+    "extract-raw/dfna_gvcf_input",
+    "extract-raw/dfna_fasta_input",
+    "extract-raw/dfna_ref",
+    "extract-raw/raw-to-fasta",
+    "extract-raw/raw-from-fasta",
     "extract/bam-to-ubam",
   ]);
   const leaks = [];

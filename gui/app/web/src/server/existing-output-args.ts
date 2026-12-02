@@ -44,7 +44,7 @@ const primaryKindSuffixes: readonly (readonly string[])[] = [
     [".bam", ".cram", ".sam"],
     [".fastq", ".fq", ".ora"],
     [".vcf", ".bcf", ".gvcf"],
-    [".txt", ".csv", ".tsv"],
+    [".txt", ".csv", ".tsv", ".dfna"],
 ];
 const differentiatingServerParams = new Set([
     "detailed", "input2", "conflict", "output", "with_bins", "bins", "by", "region", "gene", "genes", "preset", "formats",

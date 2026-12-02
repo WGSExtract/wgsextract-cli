@@ -251,7 +251,8 @@ class VcfCallParams(_CallerParams):
     (``vcf indel``), the SV caller's VCF (``vcf sv``) and ``cnv.vcf.gz``
     (``vcf cnv``). With ``reference_evidence`` gvcf, SNPs and indels go into
     ``bcftools.g.vcf.gz`` alone. ``merge`` joins the parts, by position, into
-    ``variants.vcf.gz`` (``variants.g.vcf.gz`` with the gVCF; output role
+    ``variants.vcf.gz`` (``variants.g.vcf.gz`` with the gVCF, or
+    ``variants_<caller>.vcf.gz`` for SV/CNV alone; output role
     ``merged_variants``) and removes them."""
 
     COMMAND = "vcf call"
@@ -269,8 +270,9 @@ class VcfCallParams(_CallerParams):
     )
     merge: bool = param(
         False,
-        help="Merge the called types into one variants.vcf.gz (+ .tbi), or "
-        "variants.g.vcf.gz with the gVCF, in place of each type's own VCF.",
+        help="Merge the called types into one variants.vcf.gz (+ .tbi), "
+        "variants.g.vcf.gz with the gVCF, or variants_<caller>.vcf.gz for "
+        "SV/CNV alone, in place of each type's own VCF.",
         action="store_true",
     )
     reference_evidence: str | None = param(

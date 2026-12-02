@@ -65,6 +65,14 @@ ADVANCED_OPTIONS: dict[str, tuple[str, ...]] = {
         "--base-quality",
     ),
     "vep run": _VEP,
+    "vcf call": (
+        "--cnv-ploidy",
+        "--pacbio",
+        "--ont",
+        "--long-read",
+        "--ccs",
+        "--tandem-repeats",
+    ),
     "vcf gatk": ("--no-gpu-memory-check",),
     "vcf deepvariant": (
         "--checkpoint",
@@ -87,5 +95,18 @@ ADVANCED_OPTIONS: dict[str, tuple[str, ...]] = {
         "--min-gq",
         "--flag-terminal-mb",
         "--flag-interstitial-mb",
+    ),
+    "raw to-fasta": (
+        "--uncalled",
+        "--min-dp",
+        "--min-gq",
+        "--include-filtered",
+        "--mask-ref-n",
+        "--mask",
+        "--reference-code",
+    ),
+    "raw from-fasta": (
+        "--emit-nocall-blocks",
+        "--no-verify-md5",
     ),
 }

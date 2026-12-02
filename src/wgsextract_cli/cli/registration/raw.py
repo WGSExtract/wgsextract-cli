@@ -1,0 +1,61 @@
+from __future__ import annotations
+
+import argparse
+
+from wgsextract_cli.api._cli import add_arguments
+from wgsextract_cli.api._specs.raw import RawFromFastaParams, RawToFastaParams
+from wgsextract_cli.cli._lazy import command_handler
+from wgsextract_cli.commands._certification import tested
+from wgsextract_cli.commands._command_needs import MINUTES, _n
+from wgsextract_cli.core.command_messages.raw import CLI_HELP
+
+CERTIFICATION = {
+    "raw to-fasta": tested(
+        "2026-11-30",
+        "test_raw_diploid_fasta.py",
+        "gVCF-to-.dfna conversion covering IUPAC het SNVs, BDHV het deletions, homozygous deletions, insertion contigs, ref-N vs unread '.', and header M5/LN checked on synthetic and multi-contig fake genomes.",
+    ),
+    "raw from-fasta": tested(
+        "2026-11-30",
+        "test_raw_diploid_fasta.py",
+        "Diploid .dfna-to-gVCF reconstruction, M5/LN verification, haploid contig support, and full round-trip fidelity checked on synthetic and multi-contig fake genomes.",
+    ),
+}
+
+NEEDS = {
+    "raw to-fasta": _n(MINUTES, "bcftools", "bgzip", "samtools", "tabix"),
+    "raw from-fasta": _n(MINUTES, "bgzip", "samtools", "tabix"),
+}
+
+cmd_to_fasta = command_handler("wgsextract_cli.commands.raw_consensus", "cmd_to_fasta")
+cmd_from_fasta = command_handler(
+    "wgsextract_cli.commands.raw_consensus", "cmd_from_fasta"
+)
+
+
+def register(
+    subparsers: argparse._SubParsersAction[argparse.ArgumentParser],
+    base_parser: argparse.ArgumentParser,
+) -> None:
+    parser = subparsers.add_parser(
+        "raw",
+        parents=[base_parser],
+        help=CLI_HELP["cmd_raw"],
+    )
+    subs = parser.add_subparsers(dest="raw_cmd", required=True)
+
+    to_fasta = subs.add_parser(
+        "to-fasta",
+        parents=[base_parser],
+        help=CLI_HELP["cmd_raw-to-fasta"],
+    )
+    add_arguments(to_fasta, RawToFastaParams)
+    to_fasta.set_defaults(func=cmd_to_fasta)
+
+    from_fasta = subs.add_parser(
+        "from-fasta",
+        parents=[base_parser],
+        help=CLI_HELP["cmd_raw-from-fasta"],
+    )
+    add_arguments(from_fasta, RawFromFastaParams)
+    from_fasta.set_defaults(func=cmd_from_fasta)

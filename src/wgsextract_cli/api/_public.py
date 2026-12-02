@@ -27,6 +27,7 @@ from ._exports.microarray import *  # noqa: F403
 from ._exports.panel import *  # noqa: F403
 from ._exports.pet import *  # noqa: F403
 from ._exports.qc import *  # noqa: F403
+from ._exports.raw import *  # noqa: F403
 from ._exports.ref import *  # noqa: F403
 from ._exports.repair import *  # noqa: F403
 from ._exports.report import *  # noqa: F403
