@@ -77,7 +77,7 @@ async function executeSetup(automatic: boolean, controller: AbortController) {
         scheduleRender();
         return;
     }
-    const setupID = appendTerminal("command", state.labels.setupTitle ?? "Setup", state.labels.setupRunningTitle ?? "Running setup...");
+    const setupID = appendTerminal("command", state.labels.setupTitle ?? "Setup", state.labels.setupRunningTitle ?? "Running setup...", "", { waitingForStream: true });
     state.activeTerminalID = setupID;
     clearSetupElapsedTimer();
     state.setupRun = { status: "running", results: [], currentStepID: null, currentStepStartedAt: null, currentStepElapsedMs: 0 };
@@ -92,7 +92,15 @@ async function executeSetup(automatic: boolean, controller: AbortController) {
             "/api/setup/stream",
             { locale: state.localizationCode, automatic, allowLargeDownload, setupRevision },
             (event) => { if (!signal.aborted) applySetupEvent(event, entry()); },
-            { signal, label: "Setup stream" },
+            {
+                signal,
+                label: "Setup stream",
+                onRequest: () => {
+                    const tab = entry();
+                    if (tab) delete tab.waitingForStream;
+                    scheduleRender();
+                },
+            },
         );
         if (!signal.aborted && state.setupRun?.status && state.setupRun.status !== "running") {
             await persistBundleState();

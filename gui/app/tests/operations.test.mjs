@@ -915,6 +915,7 @@ test("#1970: many running logs leave a connection for Stop, and queued jobs can 
   resetState();
   const { requestStopJob } = await import("../dist/web/src/client/job-controls.js");
   const { renderJobsList } = await import("../dist/web/src/client/jobs-list.js");
+  const { renderTerminalPane } = await import("../dist/web/src/client/terminal.js");
   const { confirmPending } = await import("../dist/web/src/client/view/confirmation.js");
   const streams = new Map();
   const complete = (stream) => {
@@ -924,6 +925,9 @@ test("#1970: many running logs leave a connection for Stop, and queued jobs can 
   let draining = false;
   let delayedReady;
   t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (url === "/api/network-settings") return setupNetworkSettings();
+    if (url === "/api/state/save") return Response.json({});
+    if (url === "/api/setup/stream") return new Response('{"type":"complete","result":{"status":"success","results":[]}}\n');
     if (url === "/api/workspace-location/move") {
       return new Response('{"type":"error","error":"Workspace busy"}\n');
     }
@@ -949,6 +953,7 @@ test("#1970: many running logs leave a connection for Stop, and queued jobs can 
   const queued = others.at(-1);
   const promoted = others.at(-2);
   delayedReady = promoted.id;
+  let setup;
   try {
     assert.match(renderJobsList(undefined), /jobs-status">Queued</);
     assert.ok(streams.size < runs.length, "do not fill Chromium's six HTTP/1.1 connections");
@@ -964,6 +969,13 @@ test("#1970: many running logs leave a connection for Stop, and queued jobs can 
     await waitUntil(() => !state.workspaceMove);
     await move;
     assert.match(state.terminalEntries.at(-1).body, /Workspace busy/);
+
+    state.isTerminalVisible = false;
+    state.labels.terminalRunningCountFormat = "%{title} · %{count} running";
+    const runningCount = streams.size;
+    setup = runSetup(true);
+    await waitUntil(() => state.setupRun?.status === "running");
+    assert.match(renderTerminalPane(), new RegExp(`· ${runningCount} running`));
 
     requestStopJob(queued.id);
     await confirmPending();
@@ -982,6 +994,7 @@ test("#1970: many running logs leave a connection for Stop, and queued jobs can 
     draining = true;
     for (const { stream } of streams.values()) complete(stream);
     await Promise.all(runs);
+    await setup;
   }
   assert.equal(streams.has(queued.id), false);
   assert.match(renderJobsList(undefined), /jobs-status">Succeeded</);
