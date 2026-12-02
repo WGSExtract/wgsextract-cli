@@ -72,7 +72,7 @@ def repair_bam_file(params: RepairFtdnaBamParams) -> None:
         raise WGSExtractError(f"Input BAM/CRAM does not exist: {input_path}")
     verify_dependencies(["samtools"])
     output_path = _repair_output_path(params, ".bam")
-    guard_alignment_output(output_path, input_path)
+    guard_alignment_output(output_path, input_path, fmt="bam")
 
     cram_opt: list[str] = []
     if input_path.lower().endswith(".cram"):
@@ -84,7 +84,7 @@ def repair_bam_file(params: RepairFtdnaBamParams) -> None:
                 f"No reference FASTA for {input_path}"
                 + (f" at {ref_arg}" if ref_arg else "; pass --ref.")
             )
-        guard_alignment_output(output_path, ref)
+        guard_alignment_output(output_path, ref, fmt="bam")
         cram_opt = ["-T", ref]
 
     with (

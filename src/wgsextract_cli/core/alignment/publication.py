@@ -90,8 +90,10 @@ def refuse_output_aliases(
                     )
 
 
-def guard_alignment_output(final: PathInput, *inputs: PathInput) -> None:
-    refuse_output_aliases((final, *alignment_sidecars(final)), inputs)
+def guard_alignment_output(
+    final: PathInput, *inputs: PathInput, fmt: AlignmentFormat | None = None
+) -> None:
+    refuse_output_aliases((final, *alignment_sidecars(final, fmt=fmt)), inputs)
 
 
 def retired_alignment_indexes(
