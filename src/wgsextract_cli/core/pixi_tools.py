@@ -295,11 +295,11 @@ def _read_pixi_environments(workspace: _Workspace) -> dict[str, _Environment]:
 
 def _pixi_environments(workspace: _Workspace) -> dict[str, _Environment]:
     # lru_cache alone doesn't prevent duplicate misses from probe workers.
-    try:
-        with hold_metadata_lock(_metadata_lock):
+    with hold_metadata_lock(_metadata_lock):
+        try:
             return _read_pixi_environments(workspace)
-    except _PixiQueryUnavailable:
-        return {}
+        except _PixiQueryUnavailable:
+            return {}
 
 
 def _app_workspace(pixi_cmd: str) -> _Workspace:
