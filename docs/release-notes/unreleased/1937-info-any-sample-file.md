@@ -5,7 +5,8 @@
   (`fastq info`, `vcf info`, `info chip`), whose manifest and output it
   writes. A FASTA, or an option only a BAM/CRAM takes (`--format`, `--csv`,
   `--no-cache`, and `--detailed` except for a raw-data file), is a usage error
-  naming the right command.
+  naming the right command
+  ([#1937, file-type sidebar and info for any sample file](https://github.com/WGSExtract/wgsextract-cli/pull/1937)).
 - `fastq info` describes a sample's FASTQs, found from any one of them: each
   file's compression, mate, lane, run and read count, and the sample's layout,
   reads, bases, read length, base quality and platform.

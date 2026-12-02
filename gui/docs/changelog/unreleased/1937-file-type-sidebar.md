@@ -4,7 +4,8 @@
   **FASTQ**, **BAM / CRAM**, **VCF / gVCF** and **RAW** each have an
   **Analyze & Report** page and an **Extract & Transform** page, then
   **Explore**. The pages and their buttons are otherwise unchanged (formerly
-  **Analyze: <type>** and **Extract: <type>**).
+  **Analyze: <type>** and **Extract: <type>**)
+  ([#1937, file-type sidebar and info for any sample file](https://github.com/WGSExtract/wgsextract-cli/pull/1937)).
 - Each Analyze & Report page starts with the CLI's `info`: **FASTQ: Analyze &
   Report** has a new **FASTQ Info** button (layout, lanes, runs, read counts,
   read length, base quality and platform), and VCF **Basic Info** and RAW
