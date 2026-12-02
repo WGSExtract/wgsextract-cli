@@ -116,8 +116,10 @@ function viewerNavigationGroup(allPages: BundlePage[], entries: NavigationEntry[
     return anchor ? String(anchor.sidebarGroup ?? "") : entries.at(-1)?.group ?? "";
 }
 function renderPageNavigationItem(page: BundlePage) {
+    const active = page.id === state.activePageID;
+    const name = page.sidebarGroup ? ` aria-label="${escapeAttribute(`${page.sidebarGroup}: ${page.title}`)}"` : "";
     return `
-          <button class="nav-item ${page.id === state.activePageID ? "active" : ""}" data-page-id="${escapeAttribute(page.id)}">
+          <button type="button" class="nav-item${active ? " active" : ""}" data-page-id="${escapeAttribute(page.id)}"${name}${active ? ' aria-current="page"' : ""}>
             <span class="nav-icon" aria-hidden="true">${renderIcon(page.iconName, page.textIcon, "◦")}</span>
             <span>${escapeHTML(page.title)}</span>
           </button>`;

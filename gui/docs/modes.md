@@ -66,10 +66,13 @@ workspace settings:
   terminal still read `config.toml`.)
 - **Collapsible sections:** In Advanced mode, titled sections start collapsed to
   their header rows (except always-open sections such as **Inputs**) so pages
-  with many options remain easy to scan. Click a section's header or chevron to
-  expand or collapse it.
+  with many options remain easy to scan. Click anywhere on a section header, or
+  focus it and press Enter or Space, to expand or collapse it.
 - **Detailed action titles:** Some actions display a more specific technical
   title in Advanced mode when one is defined.
+
+In either mode, expand **Command certification evidence** below the actions to
+open evidence with the keyboard, including evidence for disabled actions.
 
 ## Switching modes
 
