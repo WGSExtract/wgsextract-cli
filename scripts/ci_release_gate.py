@@ -6,14 +6,26 @@ import argparse
 import json
 import re
 import subprocess
+import sys
 import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, NamedTuple
 
+if __package__ in {None, ""}:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from scripts.ci_certifications import (  # noqa: E402
+    RELEASE_TAG_PATTERN,
+    gh_api,
+    macos_release_certified,
+)
+
 MACOS_OS_GATE = "macos_ci.yml"
 MACOS_BUILD_GATES = ("macos_aligners.yml", "macos_deepvariant.yml", "macos_clair3.yml")
 CLI_SMOKE = "cli_smoke.yml"
+FULL_SMOKE_TITLE = "CLI package and benchmark smoke"
+NON_MACOS_SMOKE_TITLE = "CLI package and benchmark smoke (Linux and Windows)"
 FULL_OS_GATES = (
     "ubuntu_ci.yml",
     "windows_ci.yml",
@@ -40,6 +52,7 @@ class PreflightResult(NamedTuple):
     gui_artifact: int
     smoke_run: int
     smoke_attempt: int
+    local_macos: bool
 
 
 def github(endpoint: str, payload: dict[str, Any] | None = None) -> str:
@@ -167,15 +180,18 @@ def release_artifact(repository: str, gui_id: int) -> int:
 
 
 def macos_dispatches(
-    repository: str, tag: str, *, reuse_smoke: bool
+    repository: str, tag: str, *, reuse_smoke: bool, local_macos: bool
 ) -> Iterator[tuple[str, int]]:
     # Advance only after the previous run succeeds, so it has released its runners.
     if not reuse_smoke:
-        yield CLI_SMOKE, dispatch(repository, tag, CLI_SMOKE)
+        inputs = {"skip-macos": True} if local_macos else {}
+        yield CLI_SMOKE, dispatch(repository, tag, CLI_SMOKE, **inputs)
     gui_id = dispatch(repository, tag, GUI, tag=tag, candidate=True)
     yield GUI, gui_id
     yield LAB, dispatch(repository, tag, LAB, app_run=str(gui_id), candidate=True)
-    for workflow in (MACOS_OS_GATE, *MACOS_BUILD_GATES):
+    if not local_macos:
+        yield MACOS_OS_GATE, dispatch(repository, tag, MACOS_OS_GATE)
+    for workflow in MACOS_BUILD_GATES:
         yield workflow, dispatch(repository, tag, workflow)
 
 
@@ -200,19 +216,32 @@ def has_active_tagged_macos_run(repository: str, tag: str, sha: str) -> bool:
     )
 
 
-def prior_smoke(repository: str, tag: str, sha: str) -> tuple[int, int] | None:
+def smoke_covers_macos_requirement(run: dict[str, Any], local_macos: bool) -> bool:
+    title = run.get("display_title")
+    return title == FULL_SMOKE_TITLE or (local_macos and title == NON_MACOS_SMOKE_TITLE)
+
+
+def prior_smoke(
+    repository: str, tag: str, sha: str, *, local_macos: bool
+) -> tuple[int, int] | None:
     # CLI smoke has no dispatch inputs and produces no artifact used for publishing.
     for run in tagged_dispatches(repository, tag, sha):
         if (
             run["path"] == f".github/workflows/{CLI_SMOKE}"
             and run["status"] == "completed"
             and run.get("conclusion") == "success"
+            and smoke_covers_macos_requirement(run, local_macos)
         ):
             run_id = run["id"]
             if type(run_id) is not int or run_id < 1:
                 raise ValueError(f"{CLI_SMOKE} did not return a run ID")
-            attempt = successful_attempt(repository, tag, sha, CLI_SMOKE, run_id)
-            if attempt is None or attempt != run["run_attempt"]:
+            current = validated_run(repository, tag, sha, CLI_SMOKE, run_id)
+            attempt = completed_attempt(current, CLI_SMOKE, run_id)
+            if (
+                attempt is None
+                or attempt != run["run_attempt"]
+                or current.get("display_title") != run["display_title"]
+            ):
                 raise ValueError(f"{CLI_SMOKE} run {run_id} changed during selection")
             print(
                 f"Using successful {CLI_SMOKE} attempt {attempt}: "
@@ -224,14 +253,25 @@ def prior_smoke(repository: str, tag: str, sha: str) -> tuple[int, int] | None:
 
 
 def verify_smoke(
-    repository: str, tag: str, sha: str, run_id: int, attempt: int
+    repository: str,
+    tag: str,
+    sha: str,
+    run_id: int,
+    attempt: int,
+    *,
+    local_macos: bool = False,
 ) -> None:
-    if successful_attempt(repository, tag, sha, CLI_SMOKE, run_id) != attempt:
+    run = validated_run(repository, tag, sha, CLI_SMOKE, run_id)
+    if completed_attempt(run, CLI_SMOKE, run_id) != attempt or not (
+        smoke_covers_macos_requirement(run, local_macos)
+    ):
         raise ValueError(f"{CLI_SMOKE} run {run_id} changed since validation")
+    if local_macos and not macos_release_certified(repository, tag, sha, gh_api):
+        raise ValueError(f"Local macOS certification for {tag} is no longer valid")
 
 
 def preflight(repository: str, tag: str, sha: str) -> PreflightResult:
-    if not re.fullmatch(r"v\d+\.\d+\.\d+", tag) or not re.fullmatch(
+    if not re.fullmatch(RELEASE_TAG_PATTERN, tag) or not re.fullmatch(
         "[0-9a-f]{40}", sha
     ):
         raise ValueError("Expected a release tag and its full commit SHA")
@@ -239,8 +279,13 @@ def preflight(repository: str, tag: str, sha: str) -> PreflightResult:
         print(f"Waiting for active macOS gates on {tag} before dispatching", flush=True)
         while has_active_tagged_macos_run(repository, tag, sha):
             time.sleep(30)
-    smoke = prior_smoke(repository, tag, sha)
-    macos = macos_dispatches(repository, tag, reuse_smoke=smoke is not None)
+    local_macos = macos_release_certified(repository, tag, sha, gh_api)
+    if local_macos:
+        print(f"Using local macOS ARM64 certification for {tag} ({sha})", flush=True)
+    smoke = prior_smoke(repository, tag, sha, local_macos=local_macos)
+    macos = macos_dispatches(
+        repository, tag, reuse_smoke=smoke is not None, local_macos=local_macos
+    )
     macos_workflow, macos_id = next(macos)
     pending = {macos_workflow: macos_id}
     pending.update(
@@ -311,8 +356,8 @@ def preflight(repository: str, tag: str, sha: str) -> PreflightResult:
         raise ValueError("GUI distribution changed during preflight")
     if smoke is None:
         raise ValueError("CLI smoke did not complete during preflight")
-    verify_smoke(repository, tag, sha, *smoke)
-    return PreflightResult(gui_id, artifact, *smoke)
+    verify_smoke(repository, tag, sha, *smoke, local_macos=local_macos)
+    return PreflightResult(gui_id, artifact, *smoke, local_macos)
 
 
 def main() -> None:
@@ -325,15 +370,28 @@ def main() -> None:
     mode.add_argument(
         "--verify-smoke", nargs=2, type=int, metavar=("RUN_ID", "ATTEMPT")
     )
+    parser.add_argument(
+        "--local-macos",
+        action="store_true",
+        help="Recheck the local macOS release certification.",
+    )
     args = parser.parse_args()
+    if args.local_macos and args.verify_smoke is None:
+        parser.error("--local-macos requires --verify-smoke")
     try:
         if args.verify_smoke is not None:
-            verify_smoke(args.repo, args.tag, args.sha, *args.verify_smoke)
+            verify_smoke(
+                args.repo,
+                args.tag,
+                args.sha,
+                *args.verify_smoke,
+                local_macos=args.local_macos,
+            )
         else:
             result = preflight(args.repo, args.tag, args.sha)
             with args.output.open("a", encoding="utf-8") as output:
                 for key, value in result._asdict().items():
-                    output.write(f"{key}={value}\n")
+                    output.write(f"{key}={str(value).lower()}\n")
     except subprocess.CalledProcessError as error:
         parser.exit(1, f"Release preflight API failed: {error.stderr}")
     except (KeyError, TypeError, ValueError, subprocess.TimeoutExpired) as error:

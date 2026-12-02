@@ -58,6 +58,7 @@ CI_TESTS = (
     "tests/test_check_remote_resources.py",
     "tests/test_maintainer_downloads.py",
 )
+CI_TEST_HELPERS = frozenset({"tests/ci_certify_helpers.py"})
 SMOKE_TESTS = ("tests/test_microarray_vendor_formats.py", "tests/test_table_writer.py")
 # These helpers replaced imports from test_server.py. Their consumers still
 # import them explicitly, so the import graph can select the affected tests.
@@ -98,6 +99,7 @@ REGISTRATION_PREFIX = APP_PREFIX + "cli.registration."
 def ci_path(path: str) -> bool:
     return not path.endswith(".md") and (
         path in CI_TESTS
+        or path in CI_TEST_HELPERS
         or path
         in {
             "scripts/check_remote_resources.py",
@@ -469,6 +471,7 @@ def select_tests(
             or (path.startswith("src/wgsextract_cli/") and not path.endswith(".py"))
             or (
                 path.startswith("tests/")
+                and path not in CI_TEST_HELPERS
                 and path not in SERVER_TEST_HELPERS
                 and not (path.startswith("tests/fakes/") and path in by_path)
                 and (

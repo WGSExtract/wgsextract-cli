@@ -1,7 +1,13 @@
 name: CLI package and benchmark smoke
+run-name: ${{ inputs.skip-macos && 'CLI package and benchmark smoke (Linux and Windows)' || 'CLI package and benchmark smoke' }}
 
 on:
   workflow_dispatch:
+    inputs:
+      skip-macos:
+        description: Omit macOS when release preflight has verified native certification
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -12,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: ${{ fromJSON(inputs.skip-macos && '["ubuntu-latest", "windows-latest"]' || '["ubuntu-latest", "macos-latest", "windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     # Lockfile changes require a cold install; PR jobs cannot seed main's cache.
     timeout-minutes: 30
