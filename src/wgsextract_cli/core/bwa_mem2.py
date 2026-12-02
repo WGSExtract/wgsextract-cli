@@ -194,7 +194,7 @@ def download_index(ref: str, prebuilt: PrebuiltIndex) -> None:
             and verify_download_sha256(dest, sha256)
         ):
             continue
-        if not download_file(prebuilt.base_url + suffix, dest):
+        if not download_file(prebuilt.base_url + suffix, dest, expected_sha256=sha256):
             raise WGSExtractError(
                 f"Downloading {dest} failed; run the command again to resume."
             )
@@ -209,6 +209,8 @@ def download_index(ref: str, prebuilt: PrebuiltIndex) -> None:
         "complete\n", encoding="utf-8", newline="\n"
     )
     pending.unlink()
+    for guard in stage.glob(".wgse_publish-*.guard"):
+        guard.unlink()
     stage.rmdir()
 
 

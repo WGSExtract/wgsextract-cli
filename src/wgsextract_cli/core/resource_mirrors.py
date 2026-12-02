@@ -6,12 +6,13 @@ import hashlib
 import json
 import logging
 import shutil
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from functools import cache
 from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.core.download_progress import CancelEvent, ProgressCallback
+from wgsextract_cli.core.utils import WGSExtractError
 
 MANIFEST = Path(__file__).parents[1] / "assets" / "resource_mirrors.json"
 MAX_ASSET_BYTES = 1_900_000_000
@@ -137,9 +138,12 @@ def download_mirror(
     use_cache: bool = True,
     *,
     large: bool = True,
+    verify: Callable[[Path], None] | None = None,
+    resume_for: str | None = None,
 ) -> bool:
     target = Path(dest)
-    work = Path(dest + ".mirror")
+    resume_for = resume_for or dest
+    work = Path(resume_for + ".mirror")
     staged = work / "assembled"
     if expected_sha256 and expected_sha256.lower() != entry["sha256"]:
         logging.warning("MIRROR_FALLBACK: mirror differs from requested SHA-256.")
@@ -157,8 +161,10 @@ def download_mirror(
                 large=large,
             ):
                 output.write(chunk)
+        if verify is not None:
+            verify(staged)
         staged.replace(target)
-    except OSError as exc:
+    except (OSError, WGSExtractError) as exc:
         if not (cancel_event and cancel_event.is_set()):
             logging.warning(
                 "MIRROR_FALLBACK: %s mirror failed (%s); trying upstream %s.",
@@ -170,7 +176,7 @@ def download_mirror(
     try:
         shutil.rmtree(work)
         for suffix in (".partial", ".partial.source", ".partial.segments"):
-            Path(dest + suffix).unlink(missing_ok=True)
+            Path(resume_for + suffix).unlink(missing_ok=True)
     except OSError as exc:
         logging.warning(
             "MIRROR_CLEANUP: %s installed, but cleanup failed: %s", entry["id"], exc

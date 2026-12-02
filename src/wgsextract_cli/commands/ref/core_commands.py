@@ -44,6 +44,10 @@ from wgsextract_cli.core.ref_library.catalog import (
     get_available_genomes,
     get_genome_status,
 )
+from wgsextract_cli.core.ref_library.download_manifest import (
+    manifest_path,
+    verify_if_recorded,
+)
 from wgsextract_cli.core.ref_library.downloads import download_file
 from wgsextract_cli.core.ref_library.layout import download_path
 from wgsextract_cli.core.ref_library.ncount import write_n_count_files
@@ -77,6 +81,9 @@ def run_download(params: RefDownloadParams) -> None:
     if not download_file(params.url, out):
         raise WGSExtractError(f"Download failed: {url} -> {out}")
     current_result().add_output(out, "download")
+    manifest = manifest_path(Path(out))
+    if manifest.is_file():
+        current_result().add_output(manifest, "download_manifest")
 
 
 def run_index(params: RefIndexParams) -> None:
@@ -88,6 +95,7 @@ def run_index(params: RefIndexParams) -> None:
     ref = fspath(params.ref)
 
     verify_paths_exist({"--ref": ref})
+    verify_if_recorded(Path(ref))
 
     logging.debug(f"Resolved reference: {str(absolute_path(ref))}")
     logging.info(LOG_MESSAGES["ref_indexing"].format(path=ref))
@@ -232,6 +240,7 @@ def run_verify(params: RefVerifyParams) -> None:
     if resolved_ref is None or not Path(resolved_ref).is_file():
         raise WGSExtractError(f"Reference file not found: {resolved_ref or ref}")
 
+    verify_if_recorded(Path(resolved_ref))
     logging.info(LOG_MESSAGES["ref_verifying"].format(path=resolved_ref))
 
     # 1. Compression integrity

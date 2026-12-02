@@ -72,23 +72,6 @@ def indexed_vcf(path: str) -> str:
     return path
 
 
-def _length_build(lengths: dict[str, int]) -> str | None:
-    if build := build_from_chr1_length(lengths):
-        return build
-    if not lengths:
-        return None
-    # A chromosome slice may have no chr1. Mitochondrial length alone
-    # doesn't distinguish the assemblies.
-    matches = []
-    for candidate in panel.BUILDS:
-        names, differ = panel.reference_contigs(
-            lengths, panel.load_annotations(candidate)
-        )
-        if names.keys() - {"chrM"} and not set(differ) - {"chrM"}:
-            matches.append(candidate)
-    return matches[0] if len(matches) == 1 else None
-
-
 def _declared_build(value: str) -> str | None:
     value = value.strip().strip('"<>')
     patch = _PATCH_RELEASE.fullmatch(value)
@@ -113,7 +96,7 @@ def _fasta_builds(ref: Path | None) -> set[str]:
         for fasta in candidates
         if read_scope.may_follow(fasta)
         and read_scope.may_follow(append_suffix(fasta, ".fai"))
-        if (build := _length_build(read_fai_lengths(fasta)))
+        if (build := panel.build_from_contig_lengths(read_fai_lengths(fasta)))
     }
 
 
@@ -136,7 +119,7 @@ def _gene_annotations(
         if (match := _CONTIG_ASSEMBLY.search(line))
         if (build := _declared_build(match[1]))
     }
-    if build := _length_build(vcf_lengths):
+    if build := panel.build_from_contig_lengths(vcf_lengths):
         evidence.add(build)
     if not evidence or (params.explicitly_set("ref") and ref and ref.is_file()):
         evidence.update(_fasta_builds(ref))
@@ -163,17 +146,10 @@ def _gene_annotations(
 def _panel_loci(
     params: VcfFilterParams | VcfTableParams, notes: panel.Annotations
 ) -> list[panel.Locus]:
-    names = [
-        gene
-        for value in (params.gene or "", *params.genes)
-        for gene in value.replace(",", " ").split()
-    ]
+    names = panel.split_gene_names((params.gene or "", *params.genes))
     if params.gene_file:
         gene_file = params.gene_file.expanduser()
-        try:
-            names.extend(panel.read_gene_file(gene_file))
-        except UnicodeError as exc:
-            raise UsageError(f"--gene-file {gene_file}: expected UTF-8 text.") from exc
+        names.extend(panel.read_gene_file(gene_file))
         current_result().add_input(gene_file, "gene_file")
     resolved = panel.resolve_genes(dict.fromkeys(names), notes)
     for preset in params.presets:

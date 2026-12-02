@@ -10,11 +10,12 @@ from typing import Any
 from wgsextract_cli import __version__
 from wgsextract_cli.api.vcf_specs.files import VcfCallabilityParams
 from wgsextract_cli.core import exon_callability as ec
-from wgsextract_cli.core import gene_lists
+from wgsextract_cli.core import gene_lists, panel
 from wgsextract_cli.core import reference_evidence as evidence
 from wgsextract_cli.core.atomic_output import safe_output
 from wgsextract_cli.core.builds import build_from_chr1_length, canonical_build
 from wgsextract_cli.core.dependency_checks import verify_dependencies
+from wgsextract_cli.core.panel_reference import mane_model
 from wgsextract_cli.core.paths import absolute_path, expand_path
 from wgsextract_cli.core.results import current_result, human_output, warn
 from wgsextract_cli.core.specialist_callers import specialist_callers
@@ -24,6 +25,7 @@ from wgsextract_cli.core.utils import UsageError, run_command
 from wgsextract_cli.core.variant_confidence import thresholds_from
 from wgsextract_cli.core.vcf_input import is_gvcf
 
+from .._panel_check import inspect_panel
 from .basic import require_vcf_input, vcf_input_handler
 
 JSON_NAME = "exon_callability.json"
@@ -64,7 +66,7 @@ def _relative(path: str, folder: Path) -> str:
         return str(Path(path).absolute())
 
 
-def _genes(spec: str | None) -> tuple[dict[str, Any], list[str]]:
+def _legacy_genes(spec: str | None) -> tuple[dict[str, Any], list[str]]:
     """The gene list's description and symbols; a built-in list's symbols
     come from the bundled manifest, so nothing is downloaded."""
     described = dict(gene_lists.describe(spec))
@@ -72,6 +74,81 @@ def _genes(spec: str | None) -> tuple[dict[str, Any], list[str]]:
     if list_id in gene_lists.builtin_ids():
         return described, list(gene_lists.builtin_symbols(list_id))
     return described, [gene.symbol for gene in gene_lists.load(spec).genes]
+
+
+def _selected_genes(
+    params: VcfCallabilityParams, model: ec.ExonModel, lengths: dict[str, int]
+) -> tuple[dict[str, Any], list[str]]:
+    build = model.build or panel.build_from_contig_lengths(lengths)
+    names = panel.split_gene_names(params.genes)
+    if params.gene_file:
+        gene_file = params.gene_file.expanduser()
+        names.extend(panel.read_gene_file(gene_file))
+        current_result().add_input(gene_file, "gene_file")
+    described = {
+        "id": "custom",
+        "name": "Custom",
+        "version": "",
+        "citation": "",
+        "url": "",
+    }
+    symbols: list[str] = []
+    notes: panel.Annotations | None
+    if params.panel:
+        _, notes, details = inspect_panel(params.panel, build)
+        described.update(
+            {key: details["panel"][key] for key in ("id", "name", "version")}
+        )
+        symbols.extend(
+            gene["symbol"]
+            for group in details["groups"]
+            for gene in group["genes"]
+            if gene.get("symbol")
+        )
+    else:
+        notes = panel.load_annotations(build) if build else None
+    to_resolve: list[str] = []
+    for name in names:
+        if name.upper() in model.genes:
+            symbols.append(model.genes[name.upper()][0].gene)
+        elif notes is None:
+            symbols.append(name.upper())
+        else:
+            to_resolve.append(name)
+    if notes is not None and to_resolve:
+        resolved = panel.resolve_genes(to_resolve, notes)
+        symbols.extend(locus.symbol for locus in resolved.loci)
+    selected = list({symbol.upper(): symbol for symbol in symbols}.values())
+    if not selected:
+        raise UsageError("No genes to assess.")
+    return {**described, "genes": len(selected)}, selected
+
+
+def _mane(
+    ref: Path | None, lengths: dict[str, int]
+) -> tuple[ec.ExonModel, dict[str, str]]:
+    path = mane_model(ref)
+    current_result().add_input(path, "exon_model")
+    model = ec.load_model(path, build="hg38")
+    return model, ec.contig_names(model, lengths)
+
+
+def _initial_model(
+    params: VcfCallabilityParams, lengths: dict[str, int]
+) -> tuple[ec.ExonModel, dict[str, str]]:
+    try:
+        return ec.choose_model(lengths, params.exons)
+    except UsageError:
+        # A GRCh38 slice can declare only contigs outside the bundled model.
+        if (
+            params.exons is not None
+            or panel.build_from_contig_lengths(lengths) != "hg38"
+        ):
+            raise
+        _, differ = panel.reference_contigs(lengths, panel.load_annotations("hg38"))
+        if set(differ) - {"chrM"}:
+            raise
+        return ec.bundled_model("hg38"), {}
 
 
 def _find_gvcf(vcf: str, header: str) -> str:
@@ -87,6 +164,7 @@ def _find_gvcf(vcf: str, header: str) -> str:
 
 
 def run_callability(params: VcfCallabilityParams) -> None:
+    params.preflight()
     verify_dependencies(["bcftools"])
     vcf = require_vcf_input(params)
     outdir = Path(expand_path(params.outdir or absolute_path(vcf).parent))
@@ -98,7 +176,6 @@ def run_callability(params: VcfCallabilityParams) -> None:
     sample = _single_sample(vcf, vcf_header)
     if gvcf != vcf and _single_sample(gvcf, _header(gvcf)) != sample:
         raise UsageError(f"The gVCF {gvcf} holds another sample than {vcf} ({sample}).")
-    described, symbols = _genes(params.gene_list)
     thresholds = thresholds_from(params)
     with tempfile.TemporaryDirectory(
         dir=scratch_parent(outdir), prefix=".wgse_callability_"
@@ -112,7 +189,18 @@ def run_callability(params: VcfCallabilityParams) -> None:
         source = evidence.ReferenceEvidence(
             read, header_text=header, check_variant_quality=True
         )
-        model, names = ec.choose_model(source.lengths, params.exons)
+        model, names = _initial_model(params, source.lengths)
+        described, symbols = (
+            _selected_genes(params, model, source.lengths)
+            if params.has_gene_selection
+            else _legacy_genes(params.gene_list)
+        )
+        if (
+            params.exons is None
+            and model.build == "hg38"
+            and any(symbol.upper() not in model.genes for symbol in symbols)
+        ):
+            model, names = _mane(params.ref, source.lengths)
         exons = [e for s in symbols for e in model.genes.get(s.upper(), ())]
         logging.info(
             f"Classifying {len(exons):,} exons of {len(symbols)} genes from {gvcf}"

@@ -291,7 +291,8 @@ def _row(
                 )  # fmt: skip
         return TargetCall(
             *coords, "specialist_caller_required", "segdup_or_low_mappability",
-            specialist, expected, None, None, t.mean, gc, None, None,
+            specialist, expected, None, None, t.mean, gc,
+            matched.depth if matched is not None else None, None,
         )  # fmt: skip
     if reason or matched is None:
         reason = reason or (

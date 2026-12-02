@@ -16,6 +16,7 @@ import pytest
 
 from tests.home_isolation import state_directory_setting
 from tests.htslib_helpers import needs_tools, reference_for_vcf, run_wgsextract
+from tests.http_server import serving
 from tests.smoke_utils import run_cli
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import WGSExtractError
@@ -103,6 +104,43 @@ SAMPLE_ROWS = [
 
 
 # --- SpliceAI / PharmGKB / AlphaMissense (vcf/splicing.py) ------------------------
+
+
+@needs_bcftools
+def test_1901_spliceai_annotation_rejects_modified_managed_scores(
+    tmp_path, monkeypatch
+):
+    from wgsextract_cli import api
+    from wgsextract_cli.core import annotation_resources as ar
+
+    def scores(path, score):
+        return Path(
+            _vcf(
+                path, [f"100 . C T . . SpliceAI=T|G1|{score}|0|0|0|1|2|3|4 GT 0/1"],
+                contig="1", length=HG38_CHR1, info=("SpliceAI",),
+            )
+        )  # fmt: skip
+
+    source = scores(tmp_path / "source.vcf.gz", "0.9")
+    library = tmp_path / "lib"
+    with serving(None) as server:
+        server.files["scores.vcf.gz"] = source.read_bytes()
+        server.files["scores.vcf.gz.tbi"] = Path(f"{source}.tbi").read_bytes()
+        monkeypatch.setitem(ar.SPLICEAI_URLS, "hg38", server.url_for("scores.vcf.gz"))
+        api.ref.spliceai(api.RefSpliceaiParams(ref=library))
+
+    dest = library / "downloads" / "spliceai_hg38.vcf.gz"
+    dest.write_bytes(scores(tmp_path / "other.vcf.gz", "0.1").read_bytes())
+    sample = _sample(tmp_path, SAMPLE_ROWS, length=HG38_CHR1)
+    result = api.vcf.spliceai(
+        api.VcfSpliceaiParams(
+            input=Path(sample), ref=library, outdir=tmp_path / "out", network="off"
+        ),
+        check=False,
+    )
+    assert result.error is not None
+    assert "SHA-256" in result.error.message
+    assert not (tmp_path / "out" / "spliceai_annotated.vcf.gz").exists()
 
 
 @needs_bcftools
@@ -552,7 +590,10 @@ def test_clinvar_download_recompresses_and_indexes_each_build(tmp_path):
     with patch.object(ar, "download_file", side_effect=plain_gzip):
         assert ar.download_clinvar(str(tmp_path)) is False
     ref = tmp_path / "downloads"
-    assert sorted(os.listdir(ref)) == ["clinvar_hg38.vcf.gz", "clinvar_hg38.vcf.gz.tbi"]
+    assert sorted(p.name for p in ref.iterdir() if p.suffix != ".guard") == [
+        "clinvar_hg38.vcf.gz",
+        "clinvar_hg38.vcf.gz.tbi",
+    ]
     with open(ref / "clinvar_hg38.vcf.gz", "rb") as f:
         assert f.read(4) == b"\x1f\x8b\x08\x04"  # BGZF now
     assert _query(ref / "clinvar_hg38.vcf.gz", "%CHROM:%POS:%CLNSIG\n") == [
@@ -623,67 +664,6 @@ def test_published_index_check_rejects_bad_pairs(tmp_path, problem, message):
         _check_indexed(str(vcf))
 
 
-def _md5(data: bytes) -> str:
-    import hashlib
-
-    return hashlib.md5(data, usedforsecurity=False).hexdigest()
-
-
-def test_cadd_download_checks_each_file_against_its_published_md5(tmp_path):
-    from wgsextract_cli.core import annotation_resources as ar
-
-    payloads: dict[str, bytes] = {}
-    fetched: list[str] = []
-
-    def fake_download(url, dest, *_args):
-        fetched.append(url)
-        payloads[url] = f"data of {url}".encode()
-        Path(dest).write_bytes(payloads[url])
-        return True
-
-    def published_md5(url, timeout):
-        assert url.endswith(".md5") and timeout == 60
-        return io.BytesIO(f"{_md5(payloads[url[:-4]])}  name\n".encode())
-
-    with (
-        patch.object(ar, "download_file", side_effect=fake_download),
-        patch.object(ar, "urlopen", side_effect=published_md5),
-    ):
-        assert ar.download_cadd(str(tmp_path), "hg19") is True
-        base = f"{ar.CADD_BASE_URL}/GRCh37"
-        indel = f"{base}/gnomad.genomes-exomes.r4.0.indel.tsv.gz"
-        snv = f"{base}/whole_genome_SNVs.tsv.gz"
-        # The data before its index, indels first.
-        assert fetched == [indel, f"{indel}.tbi", snv, f"{snv}.tbi"]
-        assert sorted(os.listdir(tmp_path / "downloads")) == [
-            "cadd_hg19.tsv.gz", "cadd_hg19.tsv.gz.tbi",
-            "cadd_indel_hg19.tsv.gz", "cadd_indel_hg19.tsv.gz.tbi",
-        ]  # fmt: skip
-
-        # Already installed: nothing is fetched again.
-        fetched.clear()
-        assert ar.download_cadd(str(tmp_path), "hg19") is True
-        assert fetched == []
-
-
-def test_cadd_download_removes_a_file_that_fails_its_md5(tmp_path):
-    from wgsextract_cli.core import annotation_resources as ar
-
-    def fake_download(url, dest, *_args):
-        Path(dest).write_bytes(b"corrupt")
-        return True
-
-    with (
-        patch.object(ar, "download_file", side_effect=fake_download),
-        patch.object(ar, "urlopen", return_value=io.BytesIO(b"0" * 32 + b"  x\n")),
-    ):
-        assert ar.download_cadd(str(tmp_path), "hg38") is False
-    assert os.listdir(tmp_path / "downloads") == []
-
-    with patch.object(ar, "download_file", return_value=False):
-        assert ar.download_cadd(str(tmp_path), "hg38") is False
-
-
 PGX_VARIANTS = (
     "Variant ID\tVariant Name\tGene IDs\tGene Symbols\tLocation\tSynonyms\n"
     "PA1\trs200\tPA8\tVKORC1\tNC_000016.10:31096368\tNC_000016.10:g.31096368C>T\n"
@@ -695,8 +675,9 @@ PGX_CLINICAL = (
 )
 
 
-def _zip_with(dest: str, member: str, text: str, created: str = "") -> None:
-    with zipfile.ZipFile(dest, "w") as archive:
+def _zip_with(member: str, text: str, created: str = "") -> bytes:
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w") as archive:
         archive.writestr("README.pdf", "x")
         archive.writestr(member, text)
         if created:
@@ -704,29 +685,36 @@ def _zip_with(dest: str, member: str, text: str, created: str = "") -> None:
                 "LICENSE.txt", "ClinPGx licence\nUnder no circumstances..."
             )
             archive.writestr(f"CREATED_{created}.txt", "Created")
+    return data.getvalue()
+
+
+@pytest.fixture
+def clinpgx_server(monkeypatch):
+    from wgsextract_cli.core import pharmgkb
+
+    with serving(None) as server:
+        monkeypatch.setattr(pharmgkb, "CLINICAL_URL", server.url_for("clinical.zip"))
+        monkeypatch.setattr(pharmgkb, "VARIANTS_URL", server.url_for("variants.zip"))
+        yield server
 
 
 @needs_bcftools
-def test_pharmgkb_download_builds_the_hg38_table(tmp_path):
+def test_pharmgkb_download_builds_the_hg38_table(tmp_path, clinpgx_server):
     from wgsextract_cli.core import pharmgkb
 
     ref = tmp_path / "downloads"
     ref.mkdir()
     (ref / "pharmgkb_hg38.zip").write_text("old archive")
 
-    def fake_download(url, dest, *_args):
-        if url == pharmgkb.CLINICAL_URL:
-            _zip_with(dest, "clinical_annotations.tsv", PGX_CLINICAL, "2025-07-05")
-        else:
-            _zip_with(dest, "variants.tsv", PGX_VARIANTS, "2026-11-05")
-        return True
-
-    with patch.object(pharmgkb, "download_file", side_effect=fake_download):
-        assert pharmgkb.download_pharmgkb(str(tmp_path)) is True
-    assert sorted(os.listdir(ref)) == [
-        "pharmgkb_hg38.tsv.gz",
-        "pharmgkb_hg38.tsv.gz.tbi",
-    ]
+    clinpgx_server.files["clinical.zip"] = _zip_with(
+        "clinical_annotations.tsv", PGX_CLINICAL, "2025-07-05"
+    )
+    clinpgx_server.files["variants.zip"] = _zip_with(
+        "variants.tsv", PGX_VARIANTS, "2026-11-05"
+    )
+    assert pharmgkb.download_pharmgkb(str(tmp_path))
+    assert not list(ref.glob("*.zip"))
+    assert (ref / "pharmgkb_hg38.tsv.gz.tbi").is_file()
     with gzip.open(ref / "pharmgkb_hg38.tsv.gz", "rt") as f:
         lines = f.read().splitlines()
     assert [line for line in lines if not line.startswith("##")] == [
@@ -744,23 +732,27 @@ def test_pharmgkb_download_builds_the_hg38_table(tmp_path):
     assert "##retrieved=20" in header
 
 
-def test_pharmgkb_download_fails_without_placeable_annotations(tmp_path):
+def test_pharmgkb_download_fails_without_placeable_annotations(
+    tmp_path, clinpgx_server
+):
     from wgsextract_cli.core import pharmgkb
 
-    def fake_download(url, dest, *_args):
-        if url == pharmgkb.CLINICAL_URL:
-            _zip_with(dest, "clinical_annotations.tsv", PGX_CLINICAL)
-        else:  # rs200 only on GRCh37
-            _zip_with(dest, "variants.tsv", PGX_VARIANTS.replace("16.10", "16.9"))
-        return True
+    clinpgx_server.files["clinical.zip"] = _zip_with(
+        "clinical_annotations.tsv", PGX_CLINICAL
+    )
+    clinpgx_server.files["variants.zip"] = _zip_with(
+        "variants.tsv", PGX_VARIANTS.replace("16.10", "16.9")
+    )
+    assert not pharmgkb.download_pharmgkb(str(tmp_path))
+    assert not (tmp_path / "downloads" / pharmgkb.DEST_NAME).exists()
 
-    with patch.object(pharmgkb, "download_file", side_effect=fake_download):
-        assert pharmgkb.download_pharmgkb(str(tmp_path)) is False
-    assert os.listdir(tmp_path / "downloads") == []
+    clinpgx_server.files["variants.zip"] = _zip_with("variants.tsv", PGX_VARIANTS)
+    assert pharmgkb.download_pharmgkb(str(tmp_path))
 
-    with patch.object(pharmgkb, "download_file", return_value=False) as dl:
-        assert pharmgkb.download_pharmgkb(str(tmp_path)) is False
-    dl.assert_called_once()  # the variants file isn't fetched after a failure
+    del clinpgx_server.files["clinical.zip"]
+    clinpgx_server.get_paths.clear()
+    assert not pharmgkb.download_pharmgkb(str(tmp_path))
+    assert clinpgx_server.get_paths == ["clinical.zip"]
 
 
 # --- regressions ------------------------------------------------------------

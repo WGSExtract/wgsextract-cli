@@ -22,14 +22,12 @@ from ._acmg_data_build import (
     Stop as Stop,
 )
 from ._acmg_data_build import (
-    bsd_sum as bsd_sum,
-)
-from ._acmg_data_build import (
     build as build,
 )
 from ._acmg_data_build import (
     sa_build as sa_build,
 )
+from ._acmg_data_checksums import bsd_sum as bsd_sum
 from ._acmg_data_plan import (
     ASSEMBLY as ASSEMBLY,
 )
