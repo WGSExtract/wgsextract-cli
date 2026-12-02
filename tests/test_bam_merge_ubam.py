@@ -316,8 +316,9 @@ def test_alignment_writers_1896_refuse_input_aliases(
 
 
 @needs_samtools
-def test_index_1896_replaces_stale_preferred_csi(tmp_path: Path) -> None:
-    source = tmp_path / "s.bam"
+@pytest.mark.parametrize("name", ["s.bam", "s"])
+def test_index_1896_replaces_stale_preferred_csi(tmp_path: Path, name: str) -> None:
+    source = tmp_path / name
     _bam(source, _pair("r1", "chr1", 100))
     stale = source.with_suffix(".csi")
     _samtools("index", "-c", str(source), str(stale))

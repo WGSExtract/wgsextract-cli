@@ -63,8 +63,10 @@ def guard_alignment_output(final: PathInput, *inputs: PathInput) -> None:
     refuse_output_aliases((final, *alignment_sidecars(final)), inputs)
 
 
-def retired_alignment_indexes(final: Path) -> tuple[Path, ...]:
-    indexes = alignment_sidecars(final)
+def retired_alignment_indexes(
+    final: Path, *, unknown_format: bool = False
+) -> tuple[Path, ...]:
+    indexes = alignment_sidecars(final, unknown_format=unknown_format)
     for index in indexes:
         try:
             mode = index.lstat().st_mode
@@ -124,7 +126,7 @@ def staged_alignment_index(alignment: PathInput) -> Iterator[str]:
     file = Path(alignment)
     final = Path(written_index(file))
     with publication_lock(file, checkpoint=checkpoint):
-        obsolete = retired_alignment_indexes(file)
+        obsolete = retired_alignment_indexes(file, unknown_format=True)
         refuse_output_aliases([final, *obsolete], [file], input_indexes=False)
         with tempfile.TemporaryDirectory(
             dir=file.parent, prefix=".wgse_index_"
