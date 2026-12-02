@@ -60,6 +60,7 @@ class Calibrator:
     counts: dict[str, Counter[str]]
     dosage: dict[str, Mapping[str, float]]
     hits: dict[str, dict[str, list[weights.Hit]]]
+    small_variants_only: set[str]
     vetoes: dict[str, Counter[str]]
     basis: str
     thresholds: dict[str, object] | None
@@ -83,14 +84,13 @@ class Calibrator:
                 return
             copies = 1
         for key, filters in self.filters.items():
-            assessment = audit.assess(
-                allele, filters, small_variants_only=key in self.hits
-            )
+            small_only = key in self.small_variants_only
+            assessment = audit.assess(allele, filters, small_variants_only=small_only)
             if assessment.clinvar_veto:
                 self.vetoes[key][allele.gene] += 1
             if assessment.decision is audit.Decision.QUALIFYING:
                 self.counts[key][allele.gene] += copies
-                if key in self.hits:
+                if key in self.hits and (small_only or audit.small_variant(allele)):
                     assert assessment.weight is not None
                     self.hits[key][allele.gene].append(
                         weights.Hit(
@@ -107,13 +107,14 @@ class Calibrator:
         settings: Mapping[str, Any],
         *,
         cnv: panel_cnv.Evidence | None,
+        excluded_genes: Sequence[str],
     ) -> dict[str, object]:
         all_symbols = {
             gene["symbol"].upper()
             for group in groups
             for gene in group["genes"]
             if gene.get("symbol")
-        }
+        } | {symbol.upper() for symbol in excluded_genes}
         common = (
             {gene: self.opportunities[gene] for gene in self.expected_counts}
             if self.expected_counts is not None
@@ -378,6 +379,7 @@ def prepare(
     thresholds: Thresholds,
     *,
     use_expected_counts: bool,
+    sex: str | None,
 ) -> tuple[Calibrator, ec.ExonModel]:
     if build != "GRCh38":
         raise UsageError(
@@ -385,10 +387,6 @@ def prepare(
         )
     if not groups:
         raise UsageError("Null calibration needs at least one gene group.")
-    provenance = (
-        evidence.provenance if evidence and evidence.provenance else source.provenance
-    )
-    sex = provenance.sex if provenance else None
     _require_complete_calls(source, sex)
     model_path = params.exons or mane_model(params.ref)
     current_result().add_input(model_path, "calibration_exon_model")
@@ -421,18 +419,21 @@ def prepare(
     dosage: dict[str, Mapping[str, float]] = {}
     filter_keys = {}
     cnv_filter_keys = {}
-    cnv_scoring_keys = set()
+    small_variants_only = set()
     for group in groups:
         key = json.dumps([group["filters"], group.get("dosage", {})], sort_keys=True)
         filters[key] = group["filters"]
         dosage[key] = group.get("dosage", {})
         filter_keys[group["id"]] = key
+        small_only = audit.weights_filter_to_small_variants(filters[key], dosage[key])
+        if small_only:
+            small_variants_only.add(key)
         if panel_cnv.enabled(group):
-            cnv_key = key if audit.weighted(filters[key], dosage[key]) else f"cnv:{key}"
+            cnv_key = key if small_only else f"cnv:{key}"
             cnv_filter_keys[group["id"]] = cnv_key
             filters[cnv_key] = filters[key]
             dosage[cnv_key] = dosage[key]
-            cnv_scoring_keys.add(cnv_key)
+            small_variants_only.add(cnv_key)
     calibrator = Calibrator(
         opportunities,
         excluded,
@@ -443,9 +444,10 @@ def prepare(
         dosage,
         {
             key: defaultdict(list)
-            for key, rules in filters.items()
-            if key in cnv_scoring_keys or audit.weighted(rules, dosage[key])
+            for key in filters
+            if key in small_variants_only or "max_gene_weight" in dosage[key]
         },
+        small_variants_only,
         {
             key: Counter()
             for key, rules in filters.items()

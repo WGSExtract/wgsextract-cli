@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Protocol
 
 from wgsextract_cli.core.builds import ploidy_preset
+from wgsextract_cli.core.sample_types import is_sex
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
 
 
@@ -20,6 +21,39 @@ class _PloidySource(Protocol):
     def confirmed_build(self) -> str | None: ...
     @property
     def ploidy_file(self) -> str | None: ...
+
+
+def variant_sex(
+    path: str, override: str | None, *policies: str
+) -> tuple[str | None, str | None]:
+    """Resolve a variant file's sex without scanning reads or borrowing facts."""
+    from wgsextract_cli.core.results import warn
+    from wgsextract_cli.core.sample_context import known
+
+    fact = known("sex", path) if override is None else None
+    codes = {"M": "M", "XY": "M", "F": "F", "XX": "F"}
+    policy_sex = next((value for value in policies if value in codes), None)
+    policy = codes[policy_sex] if policy_sex else None
+    if override is not None:
+        sex, source = override, "override"
+    elif fact is not None and fact.source == "override" and is_sex(fact.value):
+        sex, source = fact.value, "workspace_override"
+    elif policy is not None:
+        return policy, None
+    elif fact is not None and is_sex(fact.value):
+        sex, source = fact.value, "workspace_detected"
+    else:
+        return None, None
+    code = sex[0]
+    if policy is not None and policy != code:
+        warn(
+            "panel_sex_policy_conflict",
+            "The selected sex disagrees with the calling policy; genotypes and "
+            "reference evidence are not rewritten.",
+            sex=sex,
+            policy_sex=policy_sex,
+        )
+    return code, source
 
 
 def ploidy_args(
