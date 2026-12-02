@@ -501,13 +501,17 @@ test("only result cards listed in a result document can be shown, as text for a 
   assert.equal(unlisted.status, 403);
 });
 
+function cardPublicationFingerprint(html) {
+  return `wgse-fp1:${createHash("sha256").update(`wgse-fp1\0${Buffer.byteLength(html)}\0${html}`).digest("hex")}`;
+}
+
 test("#1971: a fresh manifest load restores the run summary and card, not the terminal transcript", async (t) => {
   const { baseURL, context, tempRoot } = await withTestServer(t);
   const card = path.join(tempRoot, "sample.card.html");
   const manifestPath = path.join(tempRoot, "sample.run.json");
   const originalCard = "<p>Original card</p>";
   await writeFile(card, originalCard);
-  const fingerprint = `wgse-fp1:${createHash("sha256").update(`wgse-fp1\0${Buffer.byteLength(originalCard)}\0${originalCard}`).digest("hex")}`;
+  const fingerprint = cardPublicationFingerprint(originalCard);
   context.manifest.resultDocument = { format: "wgsextract.result/1", executables: ["tool"] };
   const [page] = context.manifest.pages;
   const [section] = page.sections;
@@ -536,6 +540,7 @@ test("#1971: a fresh manifest load restores the run summary and card, not the te
   assert.equal(jobHistory.length, 1);
   const [job] = jobHistory;
   assert.equal(events.at(-1).result.historyCardID, job.id);
+  assert.equal(job.resultCard.path, card);
   assert.deepEqual([job.title, job.primaryFile, job.kind, job.warningCount, job.resultDocumentPath], ["Run", "HG001", "warning", 2, manifestPath]);
   assert.ok(job.startedAt > 0 && job.finishedAt >= job.startedAt);
   assert.doesNotMatch(await readFile(path.join(tempRoot, "state.json"), "utf8"), /private terminal transcript/);
@@ -552,20 +557,54 @@ test("#1971: a fresh manifest load restores the run summary and card, not the te
   assert.equal(raced.at(-1).result.historyCardID, undefined);
 });
 
-test("#1971: saved Jobs history keeps the newest 50 runs across settings writes", async (t) => {
+test("#1971: disk history is bounded and a late completion cannot evict a visible live card", async (t) => {
   const { baseURL, context, tempRoot } = await withTestServer(t);
   context.manifest.pages[0].sections[0].actions[0].primaryInput = "sample";
+  context.manifest.resultDocument = { format: "wgsextract.result/1", executables: ["tool"] };
+  const card = path.join(tempRoot, "first.card.html");
+  const html = "<p>A warning from the first run</p>";
+  await writeFile(card, html);
+  const output = { path: card, role: "result_card", fingerprint: cardPublicationFingerprint(html) };
+  const slowStarted = Promise.withResolvers();
+  const finishSlow = Promise.withResolvers();
+  t.after(finishSlow.resolve);
+  context.runProcess = async (_command, [input]) => {
+    if (input === "slow.bam") {
+      slowStarted.resolve();
+      await finishSlow.promise;
+    }
+    return {
+      exitCode: 0,
+      stdout: JSON.stringify({
+        schema: "wgsextract.result/1", status: "ok", outputs: [output], warnings: [{ code: "reads_unavailable" }],
+      }),
+      stderr: "",
+    };
+  };
   const action = { pageID: "main", sectionID: "run", actionID: "run" };
-  for (let index = 0; index < 52; index += 1) {
-    const result = await apiFetch(baseURL, "/api/run/stream", {
-      body: { action, context: { ...runContext, fieldValues: { sample: `sample-${index}.bam` } } },
-    });
-    await result.text();
+  const run = (sample) => apiFetch(baseURL, "/api/run/stream", {
+    body: { action, context: { ...runContext, fieldValues: { sample } } },
+  }).then(readNDJSON);
+  const delayed = run("slow.bam");
+  await slowStarted.promise;
+  let firstCardID;
+  for (let index = 0; index < 200; index += 1) {
+    const events = await run(`sample-${index}.bam`);
+    if (index === 0) firstCardID = events.at(-1).result.historyCardID;
   }
+  finishSlow.resolve();
+  await delayed;
   const saved = await apiFetch(baseURL, "/api/state/save", { body: { state: { uiMode: "advanced" } } });
   assert.equal(saved.status, 200);
   const { jobHistory } = JSON.parse(await readFile(path.join(tempRoot, "state.json"), "utf8"));
-  assert.deepEqual(jobHistory.map(({ primaryFile }) => primaryFile), Array.from({ length: 50 }, (_, index) => `sample-${index + 2}.bam`));
+  assert.deepEqual(jobHistory.map(({ primaryFile }) => primaryFile), [
+    ...Array.from({ length: 49 }, (_, index) => `sample-${index + 151}.bam`), "slow.bam",
+  ]);
+  assert.ok(firstCardID);
+  assert.ok(jobHistory.every((job) => job.id !== firstCardID));
+  const firstCard = await apiFetch(baseURL, "/api/jobs/result-card", { body: { id: firstCardID } });
+  assert.equal(firstCard.status, 200);
+  assert.equal((await firstCard.json()).html, html);
 });
 
 test("PR #530 review: a bug report reads the last action run in the app, not the CLI's last run", async (t) => {

@@ -1,4 +1,5 @@
 import { escapeAttribute, escapeHTML } from "./dom.js";
+import { maxSessionJobs } from "../../../shared/job-history.js";
 import type { TerminalEntry, TerminalStatus } from "../../../shared/types.js";
 import { formatLabel, renderIcon } from "./model.js";
 import { state } from "./state.js";
@@ -10,8 +11,6 @@ export { appendTerminalOutput, discardPendingTerminalOutput } from "./terminal-o
 /** Cancels the run streaming into a terminal tab (actions and setup) when the tab is closed. */
 export const runningActionControllers = new Map<string, AbortController>();
 
-/** Keeps a session's job list bounded; older jobs drop off the Jobs tab. */
-const maxJobHistory = 200;
 const maxTerminalTabs = 40;
 
 function activeTerminalEntry(): TerminalEntry | undefined {
@@ -105,7 +104,7 @@ export function appendTerminal(kind: string, title: unknown, body = "", command 
     const entry: TerminalEntry = { id, kind, title: String(title ?? ""), body, command, ...details };
     if (kind === "command") {
         entry.startedAt = Date.now();
-        state.jobHistory = [...state.jobHistory, entry].slice(-maxJobHistory);
+        state.jobHistory = [...state.jobHistory, entry].slice(-maxSessionJobs);
     }
     const [main, ...rest] = state.terminalEntries;
     state.terminalEntries = main ? [main, ...capTabs([...rest, entry])] : [entry];

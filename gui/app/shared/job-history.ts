@@ -25,6 +25,7 @@ export interface JobSummary {
 }
 
 export const maxSavedJobs = 50;
+export const maxSessionJobs = 200;
 
 export function actionOutcome(exitCode: number | null, result: ResultDocument | null | undefined, nonzero: "warning" | "error" = "error"): JobOutcome {
     if (exitCode !== 0) return nonzero;
