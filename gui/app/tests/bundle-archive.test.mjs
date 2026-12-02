@@ -1,13 +1,12 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, truncate, writeFile } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { crc32, deflateRawSync, gzipSync } from "node:zlib";
 
 const { bundleArchiveFormat, extractBundleArchive, safeEntryPath } = await import("../dist/web/src/server/bundle-archive.js");
-const { resolveBundleSourceRoot } = await import("../dist/web/src/server/bundle-loader.js");
 
 const MANIFEST = JSON.stringify({ id: "archived", displayName: "Archived", summary: "From an archive." });
 const SCRIPT = "#!/bin/sh\necho ok\n";
@@ -79,7 +78,8 @@ function zipArchive(files) {
 }
 
 async function withTempDir(run) {
-  const directory = await mkdtemp(path.join(tmpdir(), "wgsextract-gui-archive-"));
+  const parent = process.platform === "win32" ? homedir() : tmpdir();
+  const directory = await mkdtemp(path.join(await realpath(parent), "wgsextract-gui-archive-"));
   try {
     await run(directory);
   }
@@ -139,6 +139,87 @@ test("extracts a gzipped manifest and reuses the cached extraction", async () =>
   });
 });
 
+test("bundle cache and cached extraction are private on POSIX (#1902)", { skip: process.platform === "win32" }, async () => {
+  await withTempDir(async (directory) => {
+    const archive = path.join(directory, "manifest.json.gz");
+    await writeFile(archive, gzipSync(MANIFEST));
+    const cache = path.join(directory, "cache");
+
+    const root = await extractBundleArchive(archive, "gzipManifest", cache);
+    assert.equal((await stat(cache)).mode & 0o777, 0o700);
+    assert.equal((await stat(root)).mode & 0o777, 0o700);
+
+    await chmod(cache, 0o755);
+    await assert.rejects(() => extractBundleArchive(archive, "gzipManifest", cache), /private/);
+  });
+});
+
+test("Windows rejects a cached bundle with a nonprivate ACL (#1902)", { skip: process.platform !== "win32" }, async () => {
+  await withTempDir(async (directory) => {
+    const archive = path.join(directory, "manifest.json.gz");
+    const cache = path.join(directory, "cache");
+    await writeFile(archive, gzipSync(MANIFEST));
+    const root = await extractBundleArchive(archive, "gzipManifest", cache);
+
+    execFileSync("icacls.exe", [path.join(root, "manifest.json"), "/grant", "*S-1-1-0:(RX)"]);
+    await assert.rejects(() => extractBundleArchive(archive, "gzipManifest", cache), /cache directory.*untrusted access rule/);
+  });
+});
+
+test("macOS rejects an ACL grant on an otherwise private cache (#1902)", { skip: process.platform !== "darwin" }, async () => {
+  await withTempDir(async (directory) => {
+    const archive = path.join(directory, "manifest.json.gz");
+    const cache = path.join(directory, "cache");
+    await writeFile(archive, gzipSync(MANIFEST));
+    await extractBundleArchive(archive, "gzipManifest", cache);
+
+    execFileSync("/bin/chmod", ["+a", "everyone allow search", cache]);
+    assert.equal((await stat(cache)).mode & 0o777, 0o700);
+    await assert.rejects(() => extractBundleArchive(archive, "gzipManifest", cache), /extended ACL grant/);
+  });
+});
+
+test("rejects links at both bundle cache directory levels (#1902)", async () => {
+  await withTempDir(async (directory) => {
+    const archive = path.join(directory, "manifest.json.gz");
+    await writeFile(archive, gzipSync(MANIFEST));
+    const cache = path.join(directory, "cache");
+    const root = await extractBundleArchive(archive, "gzipManifest", cache);
+
+    const cacheLink = path.join(directory, "cache-link");
+    await symlink(cache, cacheLink, "junction");
+    await assert.rejects(() => extractBundleArchive(archive, "gzipManifest", cacheLink), /cache directory/);
+
+    const unrelated = path.join(directory, "unrelated");
+    await mkdir(unrelated);
+    await rm(root, { recursive: true });
+    await symlink(unrelated, root, "junction");
+    await assert.rejects(() => extractBundleArchive(archive, "gzipManifest", cache), /cache directory/);
+    assert.deepEqual(await readdir(unrelated), []);
+  });
+});
+
+test("rejects oversized archive input (#1902)", async () => {
+  await withTempDir(async (directory) => {
+    const cache = path.join(directory, "cache");
+    const archive = path.join(directory, "bundle.tar");
+    await writeFile(archive, tarArchive([["manifest.json", MANIFEST]]));
+    await truncate(archive, 64 * 1024 * 1024 + 1);
+    await assert.rejects(() => extractBundleArchive(archive, "tar", cache), /size limit/);
+  });
+});
+
+test("rejects overpopulated archives without publishing a cache entry (#1902)", async () => {
+  await withTempDir(async (directory) => {
+    const cache = path.join(directory, "cache");
+    const archive = path.join(directory, "bundle.tar");
+    const files = Array.from({ length: 4096 }, (_, index) => [`data/${index}.txt`, ""]);
+    await writeFile(archive, tarArchive([["manifest.json", MANIFEST], ...files]));
+    await assert.rejects(() => extractBundleArchive(archive, "tar", cache), /too many entries/);
+    assert.deepEqual(await readdir(cache), []);
+  });
+});
+
 test("rejects archive entries that escape the bundle", async () => {
   assert.throws(() => safeEntryPath("/dest", "../evil.sh"), /escapes the bundle/);
   assert.throws(() => safeEntryPath("/dest", "/etc/passwd"), /escapes the bundle/);
@@ -180,7 +261,7 @@ test("rejects archives without a manifest", async () => {
   });
 });
 
-test("bundle source resolver extracts an archive made by the system tar", async (t) => {
+test("bundle source resolver extracts into a private user cache, not temp (#1902)", async (t) => {
   try {
     execFileSync("tar", ["--version"], { stdio: "ignore" });
   }
@@ -196,8 +277,29 @@ test("bundle source resolver extracts an archive made by the system tar", async 
     // Relative paths: MSYS tar, first on PATH in Git hook shells, reads C:\... as a remote host.
     execFileSync("tar", ["-czf", path.basename(archive), "-C", "src", "my-bundle"], { cwd: directory });
 
-    const root = await resolveBundleSourceRoot(archive);
+    const home = path.join(directory, "home");
+    const homeLink = path.join(directory, "home-link");
+    const appData = path.join(home, "app-data");
+    const temp = path.join(directory, "temp");
+    await mkdir(home, { mode: 0o700 });
+    await symlink(home, homeLink, "junction");
+    await mkdir(appData);
+    if (process.platform !== "win32") await chmod(appData, 0o775);
+    await mkdir(temp);
+    const loader = new URL("../dist/web/src/server/bundle-loader.js", import.meta.url);
+    const root = execFileSync(process.execPath, ["--input-type=module", "-e", `
+      import { resolveBundleSourceRoot } from ${JSON.stringify(loader.href)};
+      console.log(await resolveBundleSourceRoot(process.argv[1]));
+    `, archive], {
+      encoding: "utf8",
+      env: {
+        ...process.env, HOME: homeLink, USERPROFILE: homeLink, LOCALAPPDATA: appData, XDG_DATA_HOME: appData,
+        TMPDIR: temp, TMP: temp, TEMP: temp,
+      },
+    }).trim();
+    const support = process.platform === "win32" ? appData : home;
 
+    assert.ok(root.startsWith(support + path.sep));
     assert.equal(path.basename(root), "my-bundle");
     assert.equal(await readFile(path.join(root, "manifest.json"), "utf8"), MANIFEST);
   });
