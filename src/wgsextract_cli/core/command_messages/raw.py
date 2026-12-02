@@ -2,11 +2,12 @@
 
 CLI_HELP = {
     "cmd_raw": "Diploid consensus FASTA (.dfna) and RAW genotype tools.",
-    "cmd_raw-to-fasta": "Convert gVCF/VCF to diploid consensus FASTA (.dfna.gz).",
+    "cmd_raw-to-fasta": "Convert a gVCF/VCF, or a BAM/CRAM via its gVCF, to diploid consensus FASTA (.dfna.gz).",
     "cmd_raw-from-fasta": "Convert diploid consensus FASTA (.dfna) to gVCF.",
 }
 
 LOG_MESSAGES = {
     "raw_to_fasta_writing": "Writing diploid consensus FASTA to {output}...",
+    "raw_to_fasta_calling_gvcf": "Calling the gVCF of {input} (SNPs, indels and reference blocks) to convert...",
     "raw_from_fasta_writing": "Writing gVCF from diploid consensus FASTA to {output}...",
 }

@@ -3,7 +3,7 @@
   "title": "pages.extract.title",
   "summary": "pages.extract.summary",
   "headerTitle": "pages.extract.header",
-  "sidebarGroup": "sidebar.groups.extract",
+  "sidebarGroup": "sidebar.groups.bam",
   "iconName": "extract",
   "textIcon": "✂️",
   "sections": [
@@ -2187,6 +2187,75 @@
       ]
     },
     {
+      "id": "diploid-fasta",
+      "title": "sections.cli.diploid-fasta.title",
+      "subtitle": "sections.cli.dfna-from-bam.subtitle",
+      "iconName": "fasta",
+      "textIcon": "🧬",
+      "controls": [
+        {
+          "id": "dfna_region",
+          "label": "controls.cli.dfna_region.label",
+          "kind": "text",
+          "tooltip": "controls.cli.dfna_region.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "dfna_min_dp",
+          "label": "controls.cli.dfna_min_dp.label",
+          "kind": "text",
+          "tooltip": "controls.cli.dfna_min_dp.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "dfna_min_gq",
+          "label": "controls.cli.dfna_min_gq.label",
+          "kind": "text",
+          "tooltip": "controls.cli.dfna_min_gq.tooltip",
+          "advancedOnly": true
+        }
+      ],
+      "actions": [
+        {
+          "id": "bam-to-dfna",
+          "resultCard": true,
+          "title": "actions.cli.bam-to-dfna.title",
+          "tooltip": "actions.cli.bam-to-dfna.tooltip",
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "raw",
+              "to-fasta",
+              "--input",
+              "{{bam_path}}"
+            ],
+            "optionalArguments": [
+              [
+                "--ref",
+                "{{ref_path}}"
+              ],
+              [
+                "--region",
+                "{{dfna_region}}"
+              ],
+              [
+                "--min-dp",
+                "{{dfna_min_dp}}"
+              ],
+              [
+                "--min-gq",
+                "{{dfna_min_gq}}"
+              ],
+              [
+                "--outdir",
+                "{{out_dir}}"
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
       "id": "methylation",
       "title": "sections.vcf.v066.methylation.title",
       "subtitle": "sections.vcf.v066.methylation.subtitle",
@@ -2330,7 +2399,6 @@
     },
     {
       "id": "microarray-formats",
-      "collapsible": "open",
       "title": "sections.microarray.microarray-formats.title",
       "subtitle": "sections.microarray.post-v063.aadr-2m.subtitle",
       "iconName": "microarray-grid",

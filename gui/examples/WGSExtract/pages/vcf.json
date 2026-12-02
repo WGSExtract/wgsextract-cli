@@ -3,7 +3,7 @@
   "title": "pages.vcf.title",
   "summary": "pages.vcf.summary",
   "headerTitle": "pages.vcf.header",
-  "sidebarGroup": "sidebar.groups.analyze",
+  "sidebarGroup": "sidebar.groups.vcf",
   "iconName": "vcf",
   "textIcon": "🩺",
   "sections": [
@@ -52,9 +52,8 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "vcf",
               "info",
-              "--vcf-input",
+              "--input",
               "{{vcf_path}}"
             ],
             "optionalArguments": [
