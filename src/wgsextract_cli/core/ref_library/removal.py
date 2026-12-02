@@ -106,6 +106,16 @@ def annotation_resource_paths(reflib: str, key: str) -> list[Path]:
     return paths
 
 
+def remove_pharmgkb(reflib: str) -> list[Path]:
+    from wgsextract_cli.core.pharmgkb import download_lock_path
+
+    directory = downloads_dir(reflib)
+    if directory.is_dir():
+        with exclusive_lock(download_lock_path(directory), timeout=1):
+            return remove(annotation_resource_paths(reflib, "pharmgkb"))
+    return remove(annotation_resource_paths(reflib, "pharmgkb"))
+
+
 def dbsnp_paths(reflib: str, builds: Iterable[str] = ("hg38", "hg19")) -> list[Path]:
     """dbSNP common rsID VCFs, tabix indexes, SQLite lookup DBs and leftovers."""
     directories = (Path(reflib), *download_dirs(reflib))

@@ -225,6 +225,10 @@ def write_table(
                 capture_output=True)  # fmt: skip
 
 
+def download_lock_path(directory: Path) -> Path:
+    return directory / ".pharmgkb-download"
+
+
 def source_manifest_keys(directory: Path) -> dict[str, Path]:
     return {
         name: directory / f"{DEST_NAME}.{name}.zip" for name in ("clinical", "variants")
@@ -251,7 +255,7 @@ def download_pharmgkb(
 
     try:
         with (
-            exclusive_lock(target_dir / ".pharmgkb-download", checkpoint=checkpoint),
+            exclusive_lock(download_lock_path(target_dir), checkpoint=checkpoint),
             tempfile.TemporaryDirectory(dir=target_dir, prefix=".pharmgkb_") as work,
         ):
             downloads: dict[str, str] = {}

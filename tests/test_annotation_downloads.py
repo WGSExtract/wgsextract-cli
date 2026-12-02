@@ -14,7 +14,7 @@ import pytest
 from tests.htslib_helpers import bgzip_index, needs_htslib
 from tests.http_server import serving
 from wgsextract_cli import api
-from wgsextract_cli.core import annotation_resources
+from wgsextract_cli.core import annotation_resources, pharmgkb
 from wgsextract_cli.core.annotation_resources import REVEL_URLS
 from wgsextract_cli.core.network_policy import network_options
 from wgsextract_cli.core.ref_library import downloads, processing, segmented
@@ -214,26 +214,49 @@ def _indexed_sites(tmp_path, name, alt="G"):
 
 
 @needs_htslib
-def test_1901_spliceai_retry_does_not_pin_a_successful_http_error_page(
-    tmp_path, monkeypatch, server
+@pytest.mark.parametrize("failure", ["error-page", "truncated-bgzf"])
+def test_1901_spliceai_retry_does_not_pin_a_malformed_download(
+    tmp_path, monkeypatch, server, failure
 ):
     dest = tmp_path / "downloads" / "spliceai_hg38.vcf.gz"
     monkeypatch.setitem(
         annotation_resources.SPLICEAI_URLS, "hg38", server.url_for("spliceai.vcf.gz")
     )
-    server.files["spliceai.vcf.gz"] = b"<html>maintenance</html>"
+    source = _indexed_sites(tmp_path, "upstream")
+    data = source.read_bytes()
+    server.files["spliceai.vcf.gz"] = (
+        b"<html>maintenance</html>" if failure == "error-page" else data[:-1]
+    )
     params = api.RefSpliceaiParams(ref=tmp_path)
     with pytest.raises(api.CommandFailed):
         api.ref.spliceai(params)
     assert not dest.exists()
     assert not manifest_path(dest).exists()
 
-    source = _indexed_sites(tmp_path, "upstream")
-    server.files["spliceai.vcf.gz"] = source.read_bytes()
+    server.files["spliceai.vcf.gz"] = data
     server.files["spliceai.vcf.gz.tbi"] = Path(f"{source}.tbi").read_bytes()
     api.ref.spliceai(params)
     assert dest.read_bytes() == source.read_bytes()
     assert Path(f"{dest}.tbi").is_file()
+
+
+def test_1901_pharmgkb_delete_cannot_remove_an_active_download(
+    tmp_path, monkeypatch, server
+):
+    server.files["clinical.zip"] = b"data"
+    monkeypatch.setattr(pharmgkb, "CLINICAL_URL", server.url_for("clinical.zip"))
+    monkeypatch.setattr(pharmgkb, "VARIANTS_URL", server.url_for("missing.zip"))
+    started, release = threading.Event(), threading.Event()
+    server.body_pauses["clinical.zip"] = (None, started, release)
+    with ThreadPoolExecutor(max_workers=1) as threads:
+        install = threads.submit(pharmgkb.download_pharmgkb, str(tmp_path))
+        try:
+            assert started.wait(5)
+            with pytest.raises(api.CommandFailed, match="waiting for lock"):
+                api.ref.pharmgkb(api.RefPharmgkbParams(ref=tmp_path, delete=True))
+        finally:
+            release.set()
+        assert not install.result(timeout=5)
 
 
 @needs_htslib

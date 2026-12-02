@@ -260,14 +260,15 @@ def _download_resource(
             managed = (url is None or resource.published_index) and verify_if_recorded(
                 Path(dest_path)
             )
-            if not _has_gzip_magic(dest_path):
+            malformed = not _has_gzip_magic(dest_path)
+            if managed and is_bgzf(dest_path):
+                malformed = not _has_bgzf_eof(dest_path)
+            if malformed:
                 # Managed bytes reached here only if the digest matched.
                 Path(dest_path).unlink()
                 if managed or not had_manifest:
                     manifest.unlink(missing_ok=True)
-                raise WGSExtractError(
-                    f"{dest_path} is not gzip data (an error or login page?)."
-                )
+                raise WGSExtractError(f"{dest_path} is not complete gzip data.")
             if managed and not is_bgzf(dest_path):
                 raise WGSExtractError(
                     f"{dest_path} is a verified gzip file, not BGZF. Keep the "
@@ -320,8 +321,8 @@ def _download_indexed(
                 url + suffix, dest + suffix, progress_callback, cancel_event
             ):
                 return False
-            if not suffix and not is_bgzf(dest):
-                logging.error(f"{label} download is not BGZF; removing it to retry.")
+            if not suffix and not (is_bgzf(dest) and _has_bgzf_eof(dest)):
+                logging.error(f"{label} download is not complete BGZF; removing it.")
                 Path(dest).unlink()
                 if manifests[0] in new_manifests:
                     manifests[0].unlink(missing_ok=True)
@@ -345,13 +346,19 @@ def _download_indexed(
     return True
 
 
+def _has_bgzf_eof(dest: str) -> bool:
+    with open(dest, "rb") as f:
+        if f.seek(0, 2) < len(_BGZF_EOF):
+            return False
+        f.seek(-len(_BGZF_EOF), 2)
+        return f.read() == _BGZF_EOF
+
+
 def _check_indexed(dest: str) -> None:
     """A complete BGZF file whose index matches it: the file ends with the BGZF
     EOF block, and the last contig reads through the index to its end."""
-    with open(dest, "rb") as f:
-        f.seek(-len(_BGZF_EOF), 2)
-        if f.read() != _BGZF_EOF:
-            raise WGSExtractError("it is truncated (no BGZF end-of-file block)")
+    if not _has_bgzf_eof(dest):
+        raise WGSExtractError("it is truncated (no BGZF end-of-file block)")
     contigs = run_command(["tabix", "-l", dest], capture_output=True).stdout.split()
     if not contigs:
         raise WGSExtractError("its index lists no contigs")

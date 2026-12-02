@@ -606,10 +606,14 @@ def run_alphamissense(params: RefAlphamissenseParams) -> None:
 
 
 def run_pharmgkb(params: RefPharmgkbParams) -> None:
+    reflib = _library(params.ref)
     if params.delete:
-        _delete_resource(_library(params.ref), "pharmgkb", "PharmGKB")
+        if library_removal.remove_pharmgkb(reflib):
+            human_output("Deleted PharmGKB.")
+        else:
+            human_output("No PharmGKB installed; nothing to delete.")
         return
-    _run_downloader(_library(params.ref), "PharmGKB", download_pharmgkb, "download")
+    _run_downloader(reflib, "PharmGKB", download_pharmgkb, "download")
 
 
 def run_cadd(params: RefCaddParams) -> None:
