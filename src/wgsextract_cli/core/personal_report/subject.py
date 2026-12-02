@@ -80,10 +80,12 @@ def source_alignments(source: "Source") -> set[Path]:
     }
 
 
-def infer_alignment_sample(path: Path, sources: Sequence["Source"]) -> str | None:
+def infer_alignment_sample(
+    path: Path, sources: Sequence["Source"], tracked_files: Iterable[Path]
+) -> str | None:
     """Resolve an alignment-only report without silently choosing one person."""
     primary = alignment_names(path, sources, require_complete=False)
-    other_paths: set[Path] = set()
+    other_paths = {file for file in tracked_files if file.suffix.lower() in ALIGNMENTS}
     for source in sources:
         other_paths.update(source_alignments(source))
     samples = set(primary) | {

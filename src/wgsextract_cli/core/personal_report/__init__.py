@@ -498,8 +498,16 @@ def build_report(
                 f"{input_file} does not identify one sample; "
                 "choose a named VCF with --input or select its person with --sample."
             )
-    elif sample is None and subject_vcf is None and alignment:
-        sample = infer_alignment_sample(folder / alignment, sources)
+    elif (
+        sample is None
+        and (subject_vcf is None or not vcf_names(subject_vcf))
+        and alignment
+    ):
+        sample = infer_alignment_sample(
+            folder / alignment,
+            sources,
+            (workspace.file_path(key) for key in workspace.describe()["files"]),
+        )
     sample = report_vcf_sample(subject_vcf, sample)
     shared = subject_vcf is not None and len(vcf_names(subject_vcf)) > 1
     if (
@@ -520,7 +528,7 @@ def build_report(
                 folder,
                 folder / main_file,
                 sample,
-                sources,
+                [*sources, *collect_sources(folder)],
                 (workspace.file_path(key) for key in view["files"]),
             )
         )

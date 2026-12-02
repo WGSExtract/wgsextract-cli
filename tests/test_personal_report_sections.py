@@ -85,6 +85,17 @@ def test_1967_folder_override_requires_a_single_person(
         ]
 
     assert declared_sex(None) == [("Female", "override")]
+    other_reads = Path(sam_to_bam([
+        "@HD\tVN:1.6\tSO:coordinate", "@SQ\tSN:chr1\tLN:50",
+        "@RG\tID:run\tSM:MOTHER",
+        "read\t0\tchr1\t1\t60\t5M\t*\t0\t0\tAAAAA\tIIIII\tRG:Z:run",
+    ], tmp_path / "MOTHER.bam"))  # fmt: skip
+    separate = _manifest(
+        folder, "mother", "lineage mt-haplogroup", inputs=((other_reads, "input"),)
+    )
+    assert declared_sex(only_child) == []
+    separate.unlink()
+
     # Even an untracked callset is evidence this isn't a single-person folder.
     (folder / ".archive").mkdir()
     joint = Path(shutil.copyfile(family_vcf, folder / ".archive" / "family.vcf"))
@@ -161,6 +172,16 @@ def test_1967_cram_report_evidence_requires_a_matching_header(
     )  # fmt: skip
     with pytest.raises(pr.UsageError, match="--sample"):
         pr.build_report(tmp_path, input_file=tmp_path / "unknown.cram")
+    with pytest.raises(pr.UsageError, match="--input"):
+        pr.build_report(tmp_path)
+    workspace = SampleWorkspace(tmp_path)
+    for participant in ("CHILD", "MOTHER"):
+        workspace.record(
+            "mean_coverage", tmp_path / f"{participant}.cram", 40,
+            method="depth", confidence="high",
+        )  # fmt: skip
+    with pytest.raises(pr.UsageError, match="--input"):
+        pr.build_report(tmp_path, sources=[])
 
 
 @needs_htslib
