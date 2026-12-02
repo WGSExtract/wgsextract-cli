@@ -238,7 +238,7 @@ async function reserveRecovery(from: string): Promise<WorkspaceRecovery> {
     // a writer that still has the original inode open.
     const parent = path.dirname(from);
     const [sourceInfo, parentInfo] = await Promise.all([lstat(from), lstat(parent)]);
-    if (sourceInfo.dev !== parentInfo.dev) {
+    if (from === parent || sourceInfo.dev !== parentInfo.dev) {
         throw new HttpError(409, `Cannot set aside ${from}: it is the root of a mounted volume. Choose a folder within the volume instead.`);
     }
     try {
