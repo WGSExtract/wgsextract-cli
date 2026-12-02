@@ -376,7 +376,9 @@ def run_discovery_filter(
     return count
 
 
-def run_cli_subcommand(cmd_args: list[str], job: AnalyzeJob) -> dict[str, Scalar]:
+def run_cli_subcommand(
+    cmd_args: list[str], job: AnalyzeJob, *, transient_input: str | None = None
+) -> dict[str, Scalar]:
     """Run a wgsextract subcommand and return its reported metrics."""
     cmd = [
         sys.executable,
@@ -426,10 +428,10 @@ def run_cli_subcommand(cmd_args: list[str], job: AnalyzeJob) -> dict[str, Scalar
         try:
             run_command(forward_workspace_admission(cmd))
         except (OSError, subprocess.SubprocessError, WGSExtractError) as e:
-            record_step_result(result_file)
+            record_step_result(result_file, transient_input=transient_input)
             logging.warning(f"Subcommand failed: {' '.join(cmd)}. Error: {e}")
             raise WGSExtractError("Subcommand failed: " + " ".join(cmd)) from e
-        metrics = record_step_result(result_file)
+        metrics = record_step_result(result_file, transient_input=transient_input)
     return metrics
 
 
@@ -465,7 +467,9 @@ def _scalars(values: object) -> dict[str, Scalar]:
     }
 
 
-def record_step_result(document: Path) -> dict[str, Scalar]:
+def record_step_result(
+    document: Path, *, transient_input: str | None = None
+) -> dict[str, Scalar]:
     """Carry a step's result document into this run's: its manifest, its
     outputs with their metrics and its warnings with their details. Return
     the step's top-level metrics separately."""
@@ -482,12 +486,20 @@ def record_step_result(document: Path) -> dict[str, Scalar]:
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return {}
     if running := _RUNNING.get():
+        temporary = Path(transient_input).resolve().parent if transient_input else None
         declared = {
             str(Path(p).absolute()) for p in running.decision.step.inputs.values() if p
         }
         for item in inputs:
             path = item.get("path") if isinstance(item, dict) else None
-            if path and str(Path(path).absolute()) not in declared:
+            if (
+                path
+                and str(Path(path).absolute()) not in declared
+                and (
+                    temporary is None
+                    or not Path(path).resolve().is_relative_to(temporary)
+                )
+            ):
                 running.add_input(f"{item.get('role') or 'input'}:{path}", path)
     result = current_result()
     child = step.get("run")
@@ -578,7 +590,11 @@ def run_vcf_workflow(
             run_cli_subcommand(command, job)
         else:
             with selected_annotation_input(vcf_path, work_dir, sample) as selected:
-                run_cli_subcommand([*command[:3], selected, *command[4:]], job)
+                run_cli_subcommand(
+                    [*command[:3], selected, *command[4:]],
+                    job,
+                    transient_input=selected,
+                )
         if Path(actual_ann_vcf).exists():
             handle.add_output(actual_ann_vcf)
 

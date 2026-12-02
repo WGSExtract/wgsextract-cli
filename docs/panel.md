@@ -108,6 +108,7 @@ null_sets = 1000                     # 100 to 100000; default 1000
 match_on = ["callable_cds_bp"]       # default; see the gnomAD option below
 bins = 20                            # 2 to 100; default 20
 seed = 1287                          # default 0
+exclude_genes = ["GENE4"]            # optional: never draw these as controls
 ```
 
 A panel needs at least one group, site or haplotype.
@@ -233,6 +234,15 @@ use `trans`. Heterozygotes that meet none of these rules use `phase_unknown`.
 Dosage categories never stack. Only qualifying ALTs are considered after
 vetoes, including zero-weight ALTs. The gene's separate biallelic evidence
 summary can report a demonstrated pair even when other hits are unresolved.
+
+Set `max_gene_weight` in a group's `dosage` to cap each gene's total
+small-variant weight. For example, `dosage = { max_gene_weight = 1.0 }`
+limits the gene to 1.0; choose a cap that matches the group's weight scale.
+If the uncapped sum exceeds the cap, the audit scales that gene's per-ALT
+contributions proportionally. Raw copy counts and phase are unchanged.
+Matched controls use the same cap. If the cap is the only weight, structural
+variants can still qualify for the unweighted counts, but do not contribute
+to the weighted sum. Separate CNV contributions are not capped.
 
 The audit JSON keeps raw copy counts and adds the applied clause weight,
 dosage category, multiplier, and contribution for each qualifying ALT. It
@@ -383,13 +393,24 @@ The audit applies the same group filters to the observed and control genes.
 For calibration it counts only qualifying alleles inside coding bases where
 the gVCF supports a variant or reference call, or inside model CDS when no
 gVCF is supplied. It excludes genes with at least half their CDS in
-segmental duplications, and all panel genes from the control pool. Controls
-are drawn without replacement within quantile bins of coding length and the
-same chromosome class. ChrX is included only when the input declares known
-sex in its calling policy. Missing opportunity or too few matched genes
-does not produce a null statistic. ChrY is excluded from calibration. For XY
-samples, pseudoautosomal and non-pseudoautosomal X genes are matched separately;
-genes whose CDS crosses both are excluded. In haploid X regions, `1` and `1/1`
+segmental duplications, and all panel genes from the control pool. Use
+`calibration.exclude_genes` in the panel TOML or JSON to exclude additional
+symbols, synonyms or HGNC IDs from every control pool without adding them
+to a target group. `panel check` reports the resolved symbols and warns
+about unresolved or ambiguous names. Controls are drawn without replacement
+within quantile bins of coding length and the same chromosome class.
+With a third-party VCF, pass `--sex male` or `--sex female` (`M` and `F`
+also work) to include chrX. The flag overrides
+a sample workspace declaration and the calling-policy header for matching;
+it does not rewrite calls. Without the flag, audit uses a workspace
+override, the calling-policy header (companion gVCF first, then input VCF),
+then a current detected sex fact for that input. It does not scan alignments
+or reuse an unrelated file's detection. The audit JSON records `sex` and
+`sex_source` for an explicit flag or when calibration uses a workspace fact.
+The audit withholds the null statistic if opportunity is missing or too few
+genes match. ChrY is excluded from calibration. For XY samples, the audit
+matches pseudoautosomal and non-pseudoautosomal X genes separately and
+excludes genes whose CDS spans both. In haploid X regions, `1` and `1/1`
 each count as one ALT copy. In those regions, heterozygous and partial
 calls contribute no copies to calibration; ordinary audit counts are
 unaffected. The audit withholds the statistic if a target length lies

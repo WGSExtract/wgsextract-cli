@@ -300,13 +300,8 @@ def run_pharmcat(params: VcfPharmcatParams) -> None:
                 )
         alignment = None
         if params.alignment is not None:
-            fasta = (
-                str(absolute_path(params.alignment_reference))
-                if params.alignment_reference
-                else reference
-            )
             alignment = AlignmentPileup.checked(
-                params.alignment, fasta, calls, reference
+                params.alignment, params.alignment_reference, calls, reference, lib
             )
             current_result().add_input(alignment.path, "alignment")
             current_result().add_input(alignment.reference, "alignment_reference")

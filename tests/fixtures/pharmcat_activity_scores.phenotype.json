@@ -1,0 +1,36 @@
+{
+  "geneReports": {
+    "CYP2C9": {
+      "callSource": "MATCHER",
+      "recommendationDiplotypes": [
+        {"allele1": {"name": "*3"}, "allele2": {"name": "*3"}, "phenotypes": ["Poor Metabolizer"], "lookupKey": ["0.0"], "activityScore": "0.0"}
+      ]
+    },
+    "CYP2C19": {
+      "callSource": "MATCHER",
+      "recommendationDiplotypes": [
+        {"allele1": {"name": "*1"}, "allele2": {"name": "*17"}, "phenotypes": ["Rapid Metabolizer"], "lookupKey": ["Rapid Metabolizer"]}
+      ]
+    },
+    "CYP2D6": {
+      "callSource": "OUTSIDE",
+      "recommendationDiplotypes": [
+        {"allele1": {"name": "*1"}, "allele2": {"name": "*1x≥2"}, "phenotypes": ["Ultrarapid Metabolizer"], "lookupKey": ["≥3.0"], "activityScore": "≥3.0"},
+        {"allele1": {"name": "*2"}, "allele2": {"name": "*2x≥2"}, "phenotypes": ["Ultrarapid Metabolizer"], "lookupKey": ["≥3.0"], "activityScore": "≥3.0"}
+      ]
+    },
+    "DPYD": {
+      "callSource": "MATCHER",
+      "recommendationDiplotypes": [
+        {"allele1": {"name": "Reference"}, "allele2": {"name": "*2A"}, "phenotypes": ["Intermediate Metabolizer"], "lookupKey": ["1.0"], "activityScore": "1.0"},
+        {"allele1": {"name": "Reference"}, "allele2": {"name": "c.2846A>T"}, "phenotypes": ["Intermediate Metabolizer"], "lookupKey": ["1.5"], "activityScore": "1.5"}
+      ]
+    },
+    "TPMT": {
+      "callSource": "NONE",
+      "recommendationDiplotypes": [
+        {"phenotypes": ["No Result"], "lookupKey": [], "activityScore": "No Result"}
+      ]
+    }
+  }
+}

@@ -397,6 +397,9 @@ multi-sample VCF requires `report --sample NAME` or a
 [matching configured sample identity](usage.md#choosing-a-vcf-sample).
 ClinVar findings and SV genotype tables made from shared VCFs are included
 only when their manifests bind them to the report's sample.
+This also applies to panel audits. Alignment-derived findings are omitted
+if the recorded reads cannot be verified as belonging to the report's
+selected sample. The report does not run tools to guess that identity.
 A classified VCF that can't be read (`unreadable_evidence`) leaves the
 section without findings; the rest of the report is still written.
 

@@ -18,7 +18,6 @@ from .context import (
     _Context,
     _finding,
     _section,
-    latest,
 )
 from .rendering import RESEARCH_ONLY
 
@@ -77,11 +76,17 @@ def _panel_key(source: Source) -> tuple[object, ...]:
 
 def panel_audit(ctx: _Context) -> ReportPanelAuditDocument | None:
     match = _command("panel audit")
-    source = latest(ctx.sources, match)
+
+    def binding(run: Source) -> object:
+        return run.metrics.get("sample")
+
+    source = ctx.latest_vcf(match, binding)
     if source is None:
         return None
     panel_key = _panel_key(source)
-    source = ctx.latest(lambda run: match(run) and _panel_key(run) == panel_key)
+    source = ctx.latest_vcf(
+        lambda run: match(run) and _panel_key(run) == panel_key, binding
+    )
     assert source is not None
     section: ReportPanelAuditDocument = {
         **_section("panel_audit", [source], ctx),

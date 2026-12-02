@@ -412,14 +412,21 @@ def test_1900_clinvar_and_report_keep_the_selected_participants_mnv(tmp_path):
         + f"clinvar_vcf_path = {json.dumps(bgzip_index(resource))}\n"
     )
     complete = tmp_path / "complete"
-    code, stdout, stderr = run_cli([
+    args = [
         "--config", str(config), "analyze", "comprehensive", "--vcf-inputs",
         str(sample), "--sample", "CHILD", "--ref", str(ref),
         "--outdir", str(complete), "--threads", "1",
-    ])  # fmt: skip
+    ]  # fmt: skip
+    code, stdout, stderr = run_cli(args)
     assert code == 0, stdout + stderr
     (discovery,) = complete.glob("significant_*.vcf.gz")
     assert [row[3:5] for row in records(discovery)] == [["CC", "AA"]]
+    code, stdout, stderr = run_cli(args)
+    assert code == 0, stdout + stderr
+    manifest = json.loads(
+        (complete / "manifests" / "analyze.manifest.json").read_text()
+    )
+    assert manifest["metrics"]["steps_run"] == 0
 
 
 def test_841_review_stars_and_conflicts_survive_table_and_report(tmp_path):

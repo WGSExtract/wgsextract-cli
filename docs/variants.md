@@ -387,11 +387,14 @@ BAM/CRAM from the **same sample**:
 
 ```sh
 wgsextract vcf pharmcat --vcf-input sample.vcf.gz --alignment sample.cram \
-  --alignment-reference GRCh38.fa.gz
+  --ref /path/to/reference-library
 ```
 
-`--alignment-reference` takes the local, indexed FASTA used for the alignment.
-It defaults to PharmCAT's FASTA; supply the original FASTA for CRAM if it differs.
+By default, the command looks in the configured reference library (or the
+library selected by `--ref`) for one indexed FASTA with the same contig names
+and lengths as the alignment header. This lookup stays offline. If there is
+no match or more than one, pass the original indexed FASTA with
+`--alignment-reference`. PharmCAT's own FASTA is still used for its definitions.
 The BAM/CRAM and its FASTA must use the same contig names. The VCF may use
 standard aliases such as `1` for `chr1`, but the builds must agree. A different
 read-group sample name is an error. When read groups name the sample, only
@@ -413,6 +416,11 @@ When using an alignment, a companion gVCF, or a WGS Extract depth-only gVCF
 as supplemental evidence, see `<stem>.reference-evidence.json` for the
 source, thresholds, counts and missing definitions (1-based PharmCAT coordinates).
 The result manifest includes the same summary without the missing list.
+
+In `details.pharmcat_genes`, each alternative includes PharmCAT's reported
+`activity_score` as-is (for example `"2.0"` or `"≥3.0"`), or `null` if absent.
+The gene-level `activity_score_consistent` is true only when every alternative
+reports the same usable score. Otherwise the gene-level `activity_score` is `null`.
 
 `typing smn` uses archived SMNCopyNumberCaller 1.1.2 (last Apache-2.0 release)
 for SMN1/SMN2 copy number. One SMN1 copy indicates a carrier, none SMA;

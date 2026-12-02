@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fractions import Fraction
 from typing import TYPE_CHECKING
 
@@ -100,6 +100,12 @@ def score_gene(hits: Sequence[Hit], dosage: Mapping[str, float]) -> list[Contrib
             hit.copies * Fraction(str(hit.clause_weight)) * Fraction(str(multiplier))
         )
         result.append(Contribution(category, multiplier, weight))
+    if (maximum := dosage.get("max_gene_weight")) is not None:
+        total = sum((item.weight for item in result), Fraction())
+        cap = Fraction(str(maximum))
+        if total > cap:
+            scale = cap / total
+            return [replace(item, weight=item.weight * scale) for item in result]
     return result
 
 

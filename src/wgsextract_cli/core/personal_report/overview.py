@@ -62,14 +62,16 @@ _MICROARRAY_ROLES = ("combined_kit", "vendor_kit", "aadr")
 
 
 def _overview(ctx: _Context) -> ReportOverviewDocument:
-    info = ctx.latest(_command("info"))
+    info = ctx.latest_vcf(_command("info"))
     run = ctx.latest(_command("qc contamination"))
     run = run if run is not None and run.status == "ok" else None
     repeat_run = ctx.latest(_command("typing str"))
     repeat_run = (
         repeat_run if repeat_run is not None and repeat_run.status == "ok" else None
     )
-    trio = ctx.latest(_command("vcf trio"))
+    trio = ctx.latest_vcf(
+        _command("vcf trio"), lambda s: s.metrics.get("proband_sample")
+    )
     trio = trio if trio is not None and trio.status == "ok" else None
     section = ReportOverviewDocument(
         **_section("overview", [info, run, trio, repeat_run], ctx), facts=[], qc=[]

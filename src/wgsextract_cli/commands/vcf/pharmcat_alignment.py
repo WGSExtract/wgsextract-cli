@@ -14,6 +14,7 @@ from wgsextract_cli.core.calling_reference import validate_calling_reference
 from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.ref_library.assets import read_fai_lengths
 from wgsextract_cli.core.ref_library.models import sequence_lengths
+from wgsextract_cli.core.reference_resolver import ReferenceLibrary
 from wgsextract_cli.core.results import warn
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
 from wgsextract_cli.core.variant_confidence import Thresholds
@@ -37,7 +38,12 @@ class AlignmentPileup:
 
     @classmethod
     def checked(
-        cls, alignment: Path, fasta: str, vcf: str, pharmcat_fasta: str
+        cls,
+        alignment: Path,
+        fasta: Path | None,
+        vcf: str,
+        pharmcat_fasta: str,
+        library: ReferenceLibrary,
     ) -> AlignmentPileup:
         path = str(absolute_path(alignment))
         if not Path(path).is_file() or not path.lower().endswith((".bam", ".cram")):
@@ -47,13 +53,18 @@ class AlignmentPileup:
             raise WGSExtractError(
                 f"Alignment index missing for {path}. Run `samtools index` first."
             )
-        if not Path(fasta).is_file() or not Path(fasta + ".fai").is_file():
-            raise WGSExtractError(
-                f"An indexed alignment FASTA is required: {fasta} (and .fai)."
-            )
-        validate_calling_reference(path, fasta, allow_reference_subset=True)
         header = get_bam_header(path)
         lengths = sequence_lengths(header)
+        reference = (
+            str(absolute_path(fasta))
+            if fasta is not None
+            else _library_alignment_fasta(library, path, lengths)
+        )
+        if not Path(reference).is_file() or not Path(reference + ".fai").is_file():
+            raise WGSExtractError(
+                f"An indexed alignment FASTA is required: {reference} (and .fai)."
+            )
+        validate_calling_reference(path, reference, allow_reference_subset=True)
         check_vcf_build(vcf, lengths, "the BAM/CRAM")
         pgx_lengths = read_fai_lengths(pharmcat_fasta)
         check_vcf_build(vcf, pgx_lengths, "the PharmCAT FASTA")
@@ -98,7 +109,7 @@ class AlignmentPileup:
         )
         if samples and not read_groups:
             raise WGSExtractError("The BAM/CRAM sample has no named read groups.")
-        return cls(path, index, fasta, lengths, read_groups)
+        return cls(path, index, reference, lengths, read_groups)
 
     def collect(
         self,
@@ -222,6 +233,27 @@ class AlignmentPileup:
              "-o", reads, "-X", self.path, self.index]
         )  # fmt: skip
         return reads
+
+
+def _library_alignment_fasta(
+    library: ReferenceLibrary, alignment: str, lengths: dict[str, int]
+) -> str:
+    if not lengths:
+        raise WGSExtractError(
+            f"Cannot read @SQ contig names and lengths from {alignment}."
+        )
+    matches = library.matching_alignment_fastas(lengths)
+    if len(matches) == 1:
+        return matches[0]
+    problem = (
+        f"Multiple indexed FASTAs match: {', '.join(matches)}."
+        if matches
+        else f"No indexed FASTA matches its @SQ contigs in {library.root or 'the reference library'}."
+    )
+    raise WGSExtractError(
+        f"Cannot select an alignment FASTA for {alignment}. {problem} "
+        "Pass the original indexed FASTA with --alignment-reference."
+    )
 
 
 def _write_regions(regions: Path, loci: Set[Locus]) -> None:

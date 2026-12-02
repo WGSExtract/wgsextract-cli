@@ -128,8 +128,19 @@ def _finite_value(value: Value) -> Value:
     return None if isinstance(value, float) and not isfinite(value) else value
 
 
-def weighted(filters: Mapping[str, Any], dosage: Mapping[str, float]) -> bool:
-    return bool(dosage) or any("weight" in clause for clause in filters["qualify"])
+def weights_filter_to_small_variants(
+    filters: Mapping[str, Any], dosage: Mapping[str, float]
+) -> bool:
+    """Keep the original qualification rule when the cap is the only weight."""
+    return any(key != "max_gene_weight" for key in dosage) or any(
+        "weight" in clause for clause in filters["qualify"]
+    )
+
+
+def small_variant(allele: Allele) -> bool:
+    return (
+        not allele.structural and _BASES.fullmatch(str(allele.get("alt"))) is not None
+    )
 
 
 def _valid_score(allele: Allele, column: str) -> float | None:
@@ -153,9 +164,7 @@ def assess(
 ) -> Assessment:
     """Evaluate AND in each clause, then OR across clauses. False beats
     unknown within an AND; true beats unknown across an OR."""
-    if small_variants_only and (
-        allele.structural or not _BASES.fullmatch(str(allele.get("alt")))
-    ):
+    if small_variants_only and not small_variant(allele):
         return Assessment(Decision.REJECTED)
     flag = allele.get("filter")
     if (

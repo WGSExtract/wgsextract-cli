@@ -70,6 +70,7 @@ def test_1287_audit_distinguishes_mixed_scores_reference_and_phase(
     assert gene["qualifying"][0]["gnomad_af"] is None
     assert [a["pos"] for a in gene["unscored"]] == [11796323]
     assert gene["qualifying_allele_copies"] == 2
+
     assert gene["phase"] == phase
     assert gene["biallelic_state"] == biallelic
     reference, gap, low = details["sites"]
@@ -136,6 +137,11 @@ def test_1900_panel_audit_uses_the_selected_annotated_genotypes(tmp_path: Path) 
     assert details["sample"] == sample
     (gene,) = details["groups"][0]["genes"]
     assert gene["qualifying_allele_copies"] == 2
+    from wgsextract_cli.core.personal_report import build_report
+
+    for subject in ("TEST", sample):
+        sections = build_report(tmp_path, input_file=joint, sample=subject)["sections"]
+        assert ("panel_audit" in sections) == (subject == sample)
 
 
 @needs_htslib
