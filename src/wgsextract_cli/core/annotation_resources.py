@@ -421,18 +421,18 @@ def download_revel(
     return _download_resource(_REVEL, reflib_dir, cancel_event, progress_callback)
 
 
-def _check_published_md5(path: Path, url: str) -> None:
+def _check_published_md5(path: Path, url: str, filename: str) -> None:
     """Verify against the <url>.md5 file published next to the resource."""
     require_network("CADD checksum lookup", large=False)
     with urlopen(url + ".md5", timeout=60) as response:
         fields = response.read(4096).decode().split()
-    logging.info("Verifying MD5 of %s...", path.name)
+    logging.info("Verifying MD5 of %s...", filename)
     digest = hashlib.md5(usedforsecurity=False)
     with open(path, "rb") as f:
         while chunk := f.read(8 << 20):
             digest.update(chunk)
     if not fields or digest.hexdigest() != fields[0].lower():
-        raise WGSExtractError(f"{path.name} does not match the published MD5.")
+        raise WGSExtractError(f"{filename} does not match the published MD5.")
 
 
 def download_cadd(
@@ -463,8 +463,10 @@ def download_cadd(
             kept = not suffix and Path(dest).is_file()
             source_url = url + suffix
 
-            def verify(staged: Path, source: str = source_url) -> None:
-                _check_published_md5(staged, source)
+            def verify(
+                staged: Path, source: str = source_url, filename: str = Path(path).name
+            ) -> None:
+                _check_published_md5(staged, source, filename)
 
             try:
                 if kept:

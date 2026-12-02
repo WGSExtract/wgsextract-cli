@@ -156,27 +156,29 @@ def _verify_download_sha256(
     expected_sha256: str | None,
     *,
     repair: Callable[[str], bool] | None = None,
+    filename: str | None = None,
 ) -> bool:
+    filename = filename or Path(path).name
     if not expected_sha256:
-        logging.error("No expected SHA-256 for %s.", Path(path).name)
+        logging.error("No expected SHA-256 for %s.", filename)
         return False
 
     try:
         actual_sha256, _ = file_digest(Path(path))
     except OSError as e:
-        logging.error(f"Could not read downloaded file for checksum verification: {e}")
+        logging.error(
+            "Could not verify the checksum of %s: %s", filename, e.strerror or str(e)
+        )
         return False
 
     if actual_sha256 == expected_sha256.lower():
-        logging.info(f"Verified SHA-256 of {Path(path).name}: {actual_sha256}")
+        logging.info(f"Verified SHA-256 of {filename}: {actual_sha256}")
         return True
     if repair is not None and repair(expected_sha256.lower()):
-        logging.info(
-            "Verified SHA-256 of repaired %s: %s", Path(path).name, expected_sha256
-        )
+        logging.info("Verified SHA-256 of repaired %s: %s", filename, expected_sha256)
         return True
 
-    logging.error("Downloaded file checksum mismatch.")
+    logging.error("Downloaded file checksum mismatch for %s.", filename)
     logging.error(f"Expected SHA256: {expected_sha256.lower()}")
     logging.error(f"Actual SHA256:   {actual_sha256}")
     try:
@@ -204,8 +206,9 @@ def download_file(
 ) -> bool:
     """Check a pin or an external verifier; otherwise record first-use trust.
 
-    An external verifier must raise on mismatch. It runs on staged bytes,
-    before the destination is replaced. Installers that transform source bytes
+    An external verifier must raise on mismatch. It runs on staged bytes
+    before replacement, so its messages should use the destination's name,
+    not the path it receives. Installers that transform source bytes
     may give their raw download a separate manifest key. Only explicit refresh
     of a catalogued mutable source may replace an observed digest. Use
     ``stage_for`` to keep the installed file's resume key and read its digest,
@@ -374,7 +377,9 @@ def _restore_download(url: str, dest: str, partial: str, expected_sha256: str) -
         url,
         target,
         checksum_hint=f"sha256:{expected_sha256}",
-        verify=lambda path: verify_download_sha256(str(path), expected_sha256),
+        verify=lambda path: _verify_download_sha256(
+            str(path), expected_sha256, filename=target.name
+        ),
     ):
         return False
     Path(partial + ".source").unlink(missing_ok=True)
@@ -443,6 +448,7 @@ def _download_file(
             path,
             expected_sha256,
             repair=lambda pin: repair_bgzf(path, url, revision, pin, cancel_event),
+            filename=dest_path.name,
         ):
             return False
         if verify_checksum is not None:

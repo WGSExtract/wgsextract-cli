@@ -256,7 +256,7 @@ def _fetch(sources: list[_Source]) -> None:
                 str(dest),
                 None,
                 _Stop(),
-                verify_checksum=lambda path: _check_download(path, expected),
+                verify_checksum=lambda path: _check_download(path, expected, dest.name),
             ):
                 raise WGSExtractError(f"Download failed: {url}")
             atomic_write(
@@ -313,22 +313,22 @@ def _reuse_staged(dest: Path) -> bool:
 _Sum = tuple[int, int] | str
 
 
-def _check_download(dest: Path, expected: _Sum) -> None:
+def _check_download(path: Path, expected: _Sum, filename: str) -> None:
     from ._vep_resources import calculate_bsd_sum
 
     actual: _Sum
     if isinstance(expected, str):
         digest = hashlib.md5(usedforsecurity=False)
-        with open(dest, "rb") as f:
+        with path.open("rb") as f:
             while chunk := f.read(16 << 20):
                 checkpoint()
                 digest.update(chunk)
         actual = digest.hexdigest()
     else:
-        actual = calculate_bsd_sum(str(dest))
+        actual = calculate_bsd_sum(str(path))
     if actual != expected:
         raise WGSExtractError(
-            f"{dest.name} failed its checksum (expected {expected}, got "
+            f"{filename} failed its checksum (expected {expected}, got "
             f"{actual}); run the download again."
         )
 

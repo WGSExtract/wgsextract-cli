@@ -72,14 +72,17 @@ def _file_digest(path: Path, algorithm: str) -> str:
     return digest.hexdigest()
 
 
-def _verify_digest(path: Path, algorithm: str, expected: str) -> None:
+def _verify_digest(
+    path: Path, algorithm: str, expected: str, destination: Path | None = None
+) -> None:
     normalized = expected.lower().strip()
     if not normalized:
         return
     actual = _file_digest(path, algorithm)
     if actual != normalized:
         raise WGSExtractError(
-            f"{algorithm.upper()} mismatch for {path}: expected {normalized}, got {actual}"
+            f"{algorithm.upper()} mismatch for {destination or path}: "
+            f"expected {normalized}, got {actual}"
         )
 
 
@@ -172,7 +175,7 @@ def _cached_remote_dataset_file(remote: BenchmarkRemoteFile, cache_root: Path) -
                 remote.url,
                 path,
                 verify_checksum=(
-                    (lambda staged: _verify_digest(staged, "md5", expected_md5))
+                    (lambda staged: _verify_digest(staged, "md5", expected_md5, path))
                     if expected_md5
                     else None
                 ),

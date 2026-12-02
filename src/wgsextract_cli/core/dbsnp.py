@@ -314,8 +314,8 @@ def build_rsid_sqlite(
         raise
 
 
-def _verify_md5(path: Path, expected_md5: str) -> None:
-    logging.info("Verifying MD5 of %s...", path.name)
+def _verify_md5(path: Path, expected_md5: str, filename: str) -> None:
+    logging.info("Verifying MD5 of %s...", filename)
     digest = hashlib.md5(usedforsecurity=False)
     with path.open("rb") as handle:
         while chunk := handle.read(8 << 20):
@@ -323,7 +323,7 @@ def _verify_md5(path: Path, expected_md5: str) -> None:
     actual = digest.hexdigest().lower()
     if actual != expected_md5.lower():
         raise WGSExtractError(
-            f"MD5 mismatch for {path.name}: expected {expected_md5}, got {actual}."
+            f"MD5 mismatch for {filename}: expected {expected_md5}, got {actual}."
         )
 
 
@@ -386,7 +386,11 @@ def install_dbsnp(
                     progress_callback,
                     cancel_event,
                     verify_checksum=(
-                        partial(_verify_md5, expected_md5=expected_md5)
+                        partial(
+                            _verify_md5,
+                            expected_md5=expected_md5,
+                            filename=vcf_path.name,
+                        )
                         if expected_md5
                         else None
                     ),
