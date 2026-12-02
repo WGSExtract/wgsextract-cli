@@ -3,7 +3,8 @@ import { api, apiStream } from "./api.js";
 import { errorMessage } from "./model.js";
 import { scheduleRender } from "./rerender.js";
 import { state } from "./state.js";
-import { appendTerminal, appendTerminalOutput, runningActionControllers } from "./terminal.js";
+import { appendTerminal, appendTerminalOutput } from "./terminal.js";
+import { runningActionControllers } from "./job-controls.js";
 import { findTerminalEntry } from "./terminal-output.js";
 import { persistBundleState } from "./operations-state.js";
 import { clearActionPrecheckCache, clearDataSourceCache } from "./operations-data.js";
@@ -82,7 +83,6 @@ async function executeSetup(automatic: boolean, controller: AbortController) {
     state.setupRun = { status: "running", results: [], currentStepID: null, currentStepStartedAt: null, currentStepElapsedMs: 0 };
     // A new run's outcome decides whether its steps show, not an earlier run's manual toggle.
     state.setupExpanded = null;
-    // Closing the setup tab (or cancelling) aborts the stream, which stops the server-side setup run.
     runningSetup = controller;
     runningActionControllers.set(setupID, controller);
     scheduleRender();

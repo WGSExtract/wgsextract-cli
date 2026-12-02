@@ -1,4 +1,5 @@
 import { delegateControls, requiredDataset } from "./delegated-controls.js";
+import { requestStopJob } from "./job-controls.js";
 import { scheduleRender } from "./rerender.js";
 import { state } from "./state.js";
 import { activeTerminalCopyText, closeTerminalTab, openJob } from "./terminal.js";
@@ -21,6 +22,7 @@ export function bindTerminalEvents(root: HTMLElement) {
             closeTerminalTab(Number(button.dataset.terminalTabClose));
             scheduleRender();
         },
+        "[data-job-stop]": (button) => requestStopJob(requiredDataset(button, "jobStop")),
         "[data-terminal-copy]": async () => {
             await copyText(activeTerminalCopyText());
             state.terminalCopyFeedback = true;

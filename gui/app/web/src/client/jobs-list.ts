@@ -1,4 +1,5 @@
 import { escapeAttribute, escapeHTML } from "./dom.js";
+import { renderStopJob } from "./job-controls.js";
 import { state } from "./state.js";
 import { renderTerminalTabLabel } from "./terminal-tab-label.js";
 import type { TerminalEntry } from "../../../shared/types.js";
@@ -14,6 +15,7 @@ export function renderJobsList(main: TerminalEntry | undefined): string {
           <th scope="col">${escapeHTML(labels.jobsColumnStatusLabel ?? "Status")}</th>
           <th scope="col">${escapeHTML(labels.jobsColumnStartedLabel ?? "Started")}</th>
           <th scope="col">${escapeHTML(labels.jobsColumnFileLabel ?? "File")}</th>
+          <th scope="col">${escapeHTML(labels.jobsColumnActionsLabel ?? "Actions")}</th>
         </tr></thead>
         <tbody>${jobs.map(renderJobRow).join("")}</tbody>
       </table>`
@@ -41,6 +43,7 @@ function renderJobRow(job: TerminalEntry): string {
       <td class="jobs-status">${escapeHTML(jobStatusLabel(job))}</td>
       <td class="jobs-started">${started}</td>
       <td class="jobs-file" ${file ? `title="${escapeAttribute(file)}"` : ""}>${escapeHTML(fileName(file))}</td>
+      <td>${renderStopJob(job)}</td>
     </tr>`;
 }
 
@@ -55,6 +58,8 @@ function jobStatusLabel(job: TerminalEntry): string {
             return labels.jobsStatusWarningLabel ?? "Finished with warnings";
         case "cancelled":
             return labels.jobsStatusCancelledLabel ?? "Cancelled";
+        case "unknown":
+            return labels.jobsStatusUnknownLabel ?? "Status unknown";
         default:
             return labels.jobsStatusFailedLabel ?? "Failed";
     }

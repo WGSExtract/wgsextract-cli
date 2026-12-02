@@ -94,6 +94,7 @@
 "app.iconSet.emoji" = "Emojis"  # i18n-source-hash:5090a9e7
 "app.iconSet.label" = "Ícones"  # i18n-source-hash:edb8f6c1
 "app.iconSet.sfSymbols" = "Símbolos SF"  # i18n-source-hash:38617e24
+"app.jobs.column.actions" = "Ações"  # i18n-source-hash:c3cd636a
 "app.jobs.column.file" = "Arquivo"  # i18n-source-hash:2c3cafa4
 "app.jobs.column.job" = "Tarefa"  # i18n-source-hash:30c8cb83
 "app.jobs.column.started" = "Iniciada"  # i18n-source-hash:faa9e7e7
@@ -104,7 +105,14 @@
 "app.jobs.status.failed" = "Falhou"  # i18n-source-hash:09fef5d8
 "app.jobs.status.running" = "Em execução"  # i18n-source-hash:73989d9c
 "app.jobs.status.succeeded" = "Concluída"  # i18n-source-hash:c8fbda90
+"app.jobs.status.unknown" = "Status desconhecido"  # i18n-source-hash:e991a769
 "app.jobs.status.warning" = "Concluída com avisos"  # i18n-source-hash:05f8289b
+"app.jobs.stop.accessibleLabel" = "Interromper tarefa: %{title}…"  # i18n-source-hash:2a3030dc
+"app.jobs.stop.action" = "Interromper tarefa…"  # i18n-source-hash:fa741bfd
+"app.jobs.stop.confirmButton" = "Interromper tarefa"  # i18n-source-hash:b3372d6b
+"app.jobs.stop.confirmTitle" = "Interromper tarefa?"  # i18n-source-hash:77c2cf6f
+"app.jobs.stop.fileMessage" = "Interromper “%{title}” para o arquivo %{file}?"  # i18n-source-hash:0673c5af
+"app.jobs.stop.message" = "Interromper “%{title}”?"  # i18n-source-hash:54047378
 "app.layoutDirection.label" = "Leiaute"  # i18n-source-hash:972ad8d8
 "app.library.empty" = "Nenhum item de biblioteca foi definido."  # i18n-source-hash:e9b707e7
 "app.library.filter.label" = "Filtrar por palavra-chave"  # i18n-source-hash:f4fd5788
@@ -218,8 +226,8 @@
 "app.terminal.captureStderrFailed.format" = "Não foi possível capturar stderr: %{error}"  # i18n-source-hash:01561c31
 "app.terminal.captureStdoutFailed.format" = "Não foi possível capturar stdout: %{error}"  # i18n-source-hash:158ccf76
 "app.terminal.closeButton.title" = "Fechar"  # i18n-source-hash:bbfa773e
-"app.terminal.closeSelectedTab.accessibilityLabel" = "Fechar ou cancelar a aba de terminal selecionada"  # i18n-source-hash:ba6a79f4
-"app.terminal.closeTab.labelFormat" = "Fechar %{title}"  # i18n-source-hash:02632677
+"app.terminal.closeSelectedTab.accessibilityLabel" = "Fechar a aba de log selecionada"  # i18n-source-hash:45c301e3
+"app.terminal.closeTab.labelFormat" = "Fechar log de %{title}"  # i18n-source-hash:8cbd4eef
 "app.terminal.commandCompleted.summary" = "Comando concluído com sucesso."  # i18n-source-hash:f5b78009
 "app.terminal.commandCompleted.title" = "Comando concluído"  # i18n-source-hash:f92c36d8
 "app.terminal.commandFailed.format" = "Falha no comando: %{error}"  # i18n-source-hash:7da3c551

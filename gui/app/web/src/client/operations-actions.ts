@@ -1,9 +1,10 @@
 import { contextValue, displayCommand, firstPathValue, placeholdersIn } from "../../../shared/rendering.js";
-import { controlWithID, errorMessage } from "./model.js";
+import { controlWithID, errorMessage, resolveText } from "./model.js";
 import { scheduleRender } from "./rerender.js";
 import { state } from "./state.js";
 import { api, apiStream } from "./api.js";
-import { appendTerminal, appendTerminalOutput, jobSubmissionUnknownMessage, runningActionControllers, terminalExitStatus, terminalProcessErrorStatus } from "./terminal.js";
+import { appendTerminal, appendTerminalOutput, terminalExitStatus, terminalProcessErrorStatus } from "./terminal.js";
+import { markJobSubmissionUnknown, runningActionControllers } from "./job-controls.js";
 import { findTerminalEntry } from "./terminal-output.js";
 import { preferredOutput, resultCardOutput, resultNotice, type ResultDocument } from "../../../shared/result-document.js";
 import { openResultCard } from "./result-card-dialog.js";
@@ -35,8 +36,23 @@ export async function runAction(
     reference: ActionReference,
     options: { prerequisitesChecked?: boolean; skipExistingCheck?: boolean; forceRerun?: boolean; opener?: HTMLElement | null } = {},
 ) {
-    if (action.confirm) {
-        state.pendingConfirmation = { action, reference, context, input: "" };
+    const { confirm } = action;
+    if (confirm) {
+        const { confirm: _confirm, ...confirmedAction } = action;
+        state.pendingConfirmation = {
+            ...confirm,
+            title: resolveText(confirm.title ?? action.title, context),
+            confirmButtonTitle: confirm.confirmButtonTitle ?? action.title ?? "",
+            requiredText: resolveText(confirm.requiredText, context),
+            ...(confirm.message ? { message: resolveText(confirm.message, context) } : {}),
+            ...(confirm.prompt != null ? { prompt: resolveText(confirm.prompt, context) } : {}),
+            ...(action.iconName != null ? { iconName: action.iconName } : {}),
+            ...(action.textIcon != null ? { textIcon: action.textIcon } : {}),
+            destructive: action.role === "destructive",
+            invocation: { action, reference, context },
+            input: "",
+            onConfirm: () => runAction(confirmedAction, context, reference, options),
+        };
         scheduleRender();
         return;
     }
@@ -157,18 +173,20 @@ export async function streamCommand(
         return exitCode;
     }
     catch (error) {
-        if (error && typeof error === "object" && "name" in error && error.name === "AbortError") {
+        const existing = findTerminalEntry(runningID);
+        if (existing?.kind !== "command") {
+            return exitCode;
+        }
+        if (existing.pendingJobID !== undefined) {
+            markJobSubmissionUnknown(existing, existing.pendingJobID);
             return null;
         }
-        const existing = findTerminalEntry(runningID);
-        if (!existing) {
+        if (controller.signal.aborted) {
+            existing.kind = "cancelled";
             return null;
         }
         const failedCommand = existing.command || command;
-        const message = existing.pendingJobID !== undefined
-            ? jobSubmissionUnknownMessage(existing.pendingJobID)
-            : errorMessage(error);
-        delete existing.pendingJobID;
+        const message = errorMessage(error);
         // Updated in place: the Jobs list holds this same entry.
         Object.assign(existing, {
             kind: "error",
@@ -213,6 +231,7 @@ function applyActionEvent(event: ActionStreamEvent, action: ActionSpec, context:
             appendTerminalOutput(runningID, event.text ?? "");
             return;
         case "complete": {
+            delete tab.pendingJobID;
             const result = event.result;
             const status = result.exitCode === 0 ? undefined : terminalExitStatus(result.exitCode, result.command);
             tab.kind = result.exitCode === 0 ? "success" : status?.severity ?? "error";
@@ -234,8 +253,8 @@ function applyActionEvent(event: ActionStreamEvent, action: ActionSpec, context:
             break;
         }
         case "submission-unknown":
-            delete tab.pendingJobID;
-            throw new Error(jobSubmissionUnknownMessage(event.jobID));
+            markJobSubmissionUnknown(tab, event.jobID);
+            break;
         case "error":
             delete tab.pendingJobID;
             throw new Error(event.error ?? "Action failed.");

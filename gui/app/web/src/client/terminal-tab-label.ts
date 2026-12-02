@@ -12,6 +12,7 @@ export function terminalStatusGlyph(kind: string, status?: TerminalStatus): stri
         case "success":
             return '<span class="terminal-status success" aria-hidden="true">●</span>';
         case "warning":
+        case "unknown":
             return `<span class="terminal-status warning" aria-hidden="true">${escapeHTML(status?.symbol ?? "▲")}</span>`;
         case "error":
             return `<span class="terminal-status error" aria-hidden="true">${escapeHTML(status?.symbol ?? "●")}</span>`;

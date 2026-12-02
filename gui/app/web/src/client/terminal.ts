@@ -6,11 +6,10 @@ import { jobsListText, renderJobsList } from "./jobs-list.js";
 import { renderResultSummary } from "./result-view.js";
 import { renderTerminalTabLabel } from "./terminal-tab-label.js";
 import { renderTerminalText } from "./terminal-output.js";
+import { renderStopJob, runningActionControllers } from "./job-controls.js";
 export { appendTerminalOutput, discardPendingTerminalOutput } from "./terminal-output.js";
-/** Cancels the run streaming into a terminal tab (actions and setup) when the tab is closed. */
-export const runningActionControllers = new Map<string, AbortController>();
 
-/** Keeps a session's job list bounded; older jobs drop off the Jobs tab. */
+/** Keeps a bounded history without dropping running or unconfirmed jobs. */
 const maxJobHistory = 200;
 const maxTerminalTabs = 40;
 
@@ -44,6 +43,7 @@ export function renderTerminalPane() {
             ${jobTabs.map(({ tab, index }) => renderTerminalTab(tab, index)).join("")}
           </div>
         </div>
+        ${state.isTerminalVisible ? renderStopJob(entry) : ""}
         <button type="button" class="terminal-icon-button" data-terminal-copy title="${escapeAttribute(copyLabel)}" aria-label="${escapeAttribute(copyLabel)}">
           <i class="bi bi-copy" aria-hidden="true"></i>
         </button>
@@ -63,7 +63,7 @@ export function renderTerminalPane() {
 function renderTerminalTab(tab: TerminalEntry, index: number): string {
     const close = tab.kind === "main"
         ? ""
-        : `<button type="button" class="terminal-tab-close" data-terminal-tab-close="${index}" aria-label="${escapeAttribute(formatLabel(state.labels.terminalCloseTabLabelFormat, { title: tab.title }))}">×</button>`;
+        : `<button type="button" class="terminal-tab-close" data-terminal-tab-close="${index}" aria-label="${escapeAttribute(formatLabel(state.labels.terminalCloseTabLabelFormat ?? "Close log for %{title}", { title: tab.title }))}">×</button>`;
     return `
       <span class="terminal-tab-wrap ${index === state.activeTerminalIndex ? "active" : ""} ${escapeAttribute(tab.kind)}">
         <button type="button" class="terminal-tab" data-terminal-tab="${index}" ${tab.status ? `data-tooltip="${escapeAttribute(terminalStatusTooltip(tab.status))}"` : ""}>
@@ -83,7 +83,8 @@ export function openJob(id: string) {
     if (!job) {
         return;
     }
-    state.terminalEntries = [...state.terminalEntries.filter((entry) => entry.id !== id), job];
+    const [main, ...rest] = terminalTabs();
+    state.terminalEntries = main ? [main, ...capTabs([...rest.filter((entry) => entry.id !== id), job])] : [job];
     state.activeTerminalIndex = state.terminalEntries.length - 1;
 }
 export function terminalTextDirection() {
@@ -105,7 +106,11 @@ export function appendTerminal(kind: string, title: unknown, body = "", command 
     const entry: TerminalEntry = { id, kind, title: String(title ?? ""), body, command, ...details };
     if (kind === "command") {
         entry.startedAt = Date.now();
-        state.jobHistory = [...state.jobHistory, entry].slice(-maxJobHistory);
+        const history = [...state.jobHistory, entry];
+        let excess = history.length - maxJobHistory;
+        state.jobHistory = excess > 0
+            ? history.filter((job) => job.kind === "command" || job.kind === "unknown" || excess-- <= 0)
+            : history;
     }
     const [main, ...rest] = state.terminalEntries;
     state.terminalEntries = main ? [main, ...capTabs([...rest, entry])] : [entry];
@@ -159,20 +164,6 @@ export function closeTerminalTab(index: number) {
     if (index <= 0 || index >= state.terminalEntries.length) {
         return;
     }
-    const tab = state.terminalEntries[index];
-    if (!tab) {
-        return;
-    }
-    runningActionControllers.get(tab.id)?.abort();
-    runningActionControllers.delete(tab.id);
-    if (tab.kind === "command" && tab.pendingJobID !== undefined) {
-        const message = jobSubmissionUnknownMessage(tab.pendingJobID);
-        tab.kind = "error";
-        tab.body = [tab.body, message].filter(Boolean).join("\n");
-        tab.status = terminalProcessErrorStatus(tab.command ?? "", message);
-    } else if (tab.kind === "command") {
-        tab.kind = "cancelled";
-    }
     state.terminalEntries.splice(index, 1);
     if (state.activeTerminalIndex === index) {
         state.activeTerminalIndex = Math.max(0, index - 1);
@@ -181,10 +172,6 @@ export function closeTerminalTab(index: number) {
         state.activeTerminalIndex -= 1;
     }
     state.activeTerminalIndex = Math.min(state.activeTerminalIndex, state.terminalEntries.length - 1);
-}
-
-export function jobSubmissionUnknownMessage(jobID: string | null): string {
-    return [state.labels.terminalJobSubmissionUnknown, jobID].filter(Boolean).join("\n");
 }
 
 /** Collapses the pane to its row of tabs (down arrow) or expands it again (up arrow). */
