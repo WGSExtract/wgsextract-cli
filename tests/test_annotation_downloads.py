@@ -246,15 +246,16 @@ def test_1901_pharmgkb_delete_cannot_remove_an_active_download(
     server.files["clinical.zip"] = b"data"
     monkeypatch.setattr(pharmgkb, "CLINICAL_URL", server.url_for("clinical.zip"))
     monkeypatch.setattr(pharmgkb, "VARIANTS_URL", server.url_for("missing.zip"))
-    started, release = threading.Event(), threading.Event()
+    started, release, cancel = (threading.Event() for _ in range(3))
     server.body_pauses["clinical.zip"] = (None, started, release)
     with ThreadPoolExecutor(max_workers=1) as threads:
-        install = threads.submit(pharmgkb.download_pharmgkb, str(tmp_path))
+        install = threads.submit(pharmgkb.download_pharmgkb, str(tmp_path), cancel)
         try:
             assert started.wait(5)
             with pytest.raises(api.CommandFailed, match="waiting for lock"):
                 api.ref.pharmgkb(api.RefPharmgkbParams(ref=tmp_path, delete=True))
         finally:
+            cancel.set()
             release.set()
         assert not install.result(timeout=5)
 
