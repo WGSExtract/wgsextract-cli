@@ -65,6 +65,19 @@ def test_1865_pipeline_reports_failed_producer_not_empty_stdin_cascade(
     assert "unknown file type" not in str(error.value)
 
 
+def _bcftools_without_sigpipe(tmp_path: Path, *, prelude: str = "") -> Path:
+    executable = get_tool_path("bcftools")
+    assert executable is not None
+    argv = [executable] if Path(executable).is_file() else shlex.split(executable)
+    launcher = tmp_path / "bcftools"
+    launcher.write_text(
+        f"#!/bin/sh\ntrap '' PIPE\n{prelude}exec {shlex.join(argv)} \"$@\"\n",
+        encoding="utf-8",
+    )
+    launcher.chmod(0o700)
+    return launcher
+
+
 @needs_htslib
 @pytest.mark.parametrize(
     "ignore_sigpipe",
@@ -85,16 +98,7 @@ def test_1865_call_failure_leads_instead_of_upstream_write_error(
     producer = "bcftools"
     if ignore_sigpipe:
         # Exercise the tool's normal write-error path even on POSIX.
-        executable = get_tool_path("bcftools")
-        assert executable is not None
-        argv = [executable] if Path(executable).is_file() else shlex.split(executable)
-        launcher = tmp_path / "bcftools"
-        launcher.write_text(
-            f"#!/bin/sh\ntrap '' PIPE\nexec {shlex.join(argv)} \"$@\"\n",
-            encoding="utf-8",
-        )
-        launcher.chmod(0o700)
-        producer = str(launcher)
+        producer = str(_bcftools_without_sigpipe(tmp_path))
     missing = tmp_path / "missing.ploidy"
     with pytest.raises(WGSExtractError) as error:
         run_pipeline(
@@ -107,6 +111,28 @@ def test_1865_call_failure_leads_instead_of_upstream_write_error(
     assert "failed in bcftools call" in str(error.value)
     assert "missing.ploidy" in str(error.value)
     assert "unknown file type" not in str(error.value)
+
+
+@needs_htslib
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signal handling")
+def test_1865_consumer_input_error_leads_when_producer_only_failed_writing(
+    tmp_path: Path,
+) -> None:
+    sample = snp_sample(tmp_path / "input")
+    launcher = _bcftools_without_sigpipe(
+        tmp_path, prelude="printf 'invalid input\\n'\n"
+    )
+
+    with pytest.raises(WGSExtractError) as error:
+        run_pipeline(
+            [
+                [launcher, "mpileup", "-Ov", "-f", sample.ref, sample.cram],
+                ["bcftools", "view", "-Ou"],
+            ]
+        )
+
+    assert "failed in bcftools view" in str(error.value)
+    assert "unknown file type" in str(error.value)
 
 
 @pytest.mark.parametrize("heartbeat", [False, True])

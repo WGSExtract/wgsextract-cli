@@ -747,9 +747,9 @@ def run_pipeline(
             # Keep lone stdin errors; suppress this diagnostic only when an
             # earlier stage already failed and could not supply its output.
             empty_bcftools_input = (
-                failures
-                and bcftools
+                bcftools
                 and tail == "Failed to read from standard input: unknown file type"
+                and any(not pipe_write for pipe_write, _ in failures)
             )
             if returncode == 0 or secondary_pipe or empty_bcftools_input:
                 if tail:
@@ -768,6 +768,7 @@ def run_pipeline(
                 and (
                     "[E::bgzf_close] File write failed" in tail
                     or "Error: failed to write the record to standard output" in tail
+                    or "[mpileup] Error: close failed .. (null)" in tail
                 )
             )
             failures.append((pipe_write, detail))
