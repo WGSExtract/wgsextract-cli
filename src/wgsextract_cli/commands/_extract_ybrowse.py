@@ -224,7 +224,7 @@ def call_ybrowse(input_path: str, base: BaseArgs) -> None:
         )
         bam = str(work / "Y.bam")
         called = str(work / "called.vcf.gz")
-        _extract_regions(base, input_path, bam, [chr_y], bed=str(bed))
+        _extract_regions(base, input_path, bam, [chr_y], bed=str(bed), temporary=True)
         with cleanup_files(on_failure=[output, output + ".tbi", output + ".csi"]):
             for index in (output + ".tbi", output + ".csi"):
                 with contextlib.suppress(FileNotFoundError):

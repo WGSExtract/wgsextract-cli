@@ -16,6 +16,7 @@ from typing import Any
 
 import pytest
 
+from scripts import ci_certify
 from scripts.ci_certifications import (
     CertificationTestFailure,
     certifications,
@@ -36,6 +37,7 @@ from scripts.ci_certify_inputs import (
 from scripts.ci_certify_remote import acquire_host_lock
 from scripts.ci_certify_setup import prepare_wheels
 from scripts.pr_checks_ready import checks_ready
+from tests.ci_certify_helpers import ReleaseCheckout
 from tests.ci_routing_helpers import run_router
 
 
@@ -632,6 +634,61 @@ def test_951_only_executed_test_failures_post_failure(
         publish_certification("owner/repo", "sha", "linux-x64", operation, post)
     assert isinstance(caught.value, CertificationTestFailure) == (expected == "failure")
     assert states == ["pending", expected]
+
+
+@pytest.mark.parametrize("reason", ["dirty", "pushed release tag", "ARM64"])
+def test_1874_invalid_release_checkout_cannot_publish(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reason: str
+) -> None:
+    release = ReleaseCheckout(tmp_path, monkeypatch)
+    if reason == "dirty":
+        (tmp_path / "untracked").touch()
+    elif reason == "pushed release tag":
+        release.git("checkout", "--detach", "HEAD^")
+    else:
+        monkeypatch.setattr("platform.machine", lambda: "x86_64")
+    with pytest.raises(ValueError, match=reason):
+        ci_certify.main()
+    assert not release.statuses
+
+
+@pytest.mark.parametrize("outcome", ["success", "command failed", "tag moved"])
+def test_1874_only_completed_and_revalidated_release_can_publish_success(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, outcome: str
+) -> None:
+    release = ReleaseCheckout(tmp_path, monkeypatch)
+    release.prepare_commands(outcome)
+    if outcome == "success":
+        ci_certify.main()
+        assert release.events == ["tag", "pending", "tag after smoke", "success"]
+        assert release.statuses[-1]["context"] == "local-ci/macos-arm64"
+        assert release.statuses[-1]["description"].startswith(f"release {release.tag}:")
+    elif outcome == "tag moved":
+        with pytest.raises(ValueError, match="pushed release tag"):
+            ci_certify.main()
+        assert release.events == ["tag", "pending", "tag after smoke", "error"]
+    else:
+        with pytest.raises(CertificationTestFailure):
+            ci_certify.main()
+        assert release.events == ["tag", "pending", "failure"]
+
+
+def test_1874_host_pytest_selection_cannot_hide_a_release_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PYTEST_ADDOPTS", "-k passing")
+    (tmp_path / "test_release.py").write_text(
+        "def test_passing(): pass\n\ndef test_failing(): assert False\n"
+    )
+    with pytest.raises(CertificationTestFailure):
+        run_layer(
+            "macos-arm64",
+            [[sys.executable, "-m", "pytest", "test_release.py"]],
+            "release-sha",
+            1,
+            clean_pytest_env=True,
+        )
 
 
 @pytest.mark.parametrize("source", ["assert False", "raise SystemExit(2)"])

@@ -79,6 +79,7 @@ from wgsextract_cli.core.variant_files import (
     vcf_header_chromosomes,
     verify_paths_exist,
 )
+from wgsextract_cli.core.vcf_input import is_gvcf
 
 from ..genotyping.common import open_alignment
 from ..microarray_compare import _template_roots
@@ -88,7 +89,6 @@ from ._relate_vcf import (
     WGS_MIN_AUTOSOMES,
     WGS_MIN_DENSITY,
     WGS_MIN_RATIO,
-    is_gvcf,
     record_density,
 )
 

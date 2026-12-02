@@ -15,10 +15,6 @@ from wgsextract_cli.core.dependency_checks import (
 from wgsextract_cli.core.output_checks import vcf_record_count
 from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.ref_library.assets import n_count_paths
-from wgsextract_cli.core.reference_evidence_records import (
-    bcftools_gvcf_header,
-    header_declares_gvcf,
-)
 from wgsextract_cli.core.reference_resolver import ReferenceLibrary
 from wgsextract_cli.core.region_selection import bcftools_region_args
 from wgsextract_cli.core.results import current_result, warn
@@ -35,6 +31,7 @@ from wgsextract_cli.core.variant_files import (
     verify_paths_exist,
 )
 from wgsextract_cli.core.vcf_headers import vcf_header_ids
+from wgsextract_cli.core.vcf_input import has_spanning_symbolic_variant, is_gvcf
 
 from .._extract_helpers import cleanup_files
 from .basic import record_variants, require_vcf_input, vcf_input_handler
@@ -240,21 +237,13 @@ def _summarize_trio_output(mode: str, out_vcf: str) -> None:
     current_result().add_metrics(**{f"{mode}_variants": metrics["variants"]})
 
 
-def _is_gvcf(header: str) -> bool:
-    return (
-        header_declares_gvcf(header)
-        or bcftools_gvcf_header(header)
-        or bool(vcf_header_ids(header, "ALT") & {"NON_REF", "*"})
-    )
-
-
 def _gvcf_reference(
     params: VcfTrioParams, inputs: dict[str, TrioInput], proband: str
 ) -> str | None:
     """Resolve the FASTA for `--gvcf`: bcftools then fills each sample's
     reference block in at the other samples' sites. Without it, a block
     that starts before the child's site cannot establish a parental call."""
-    if not any(_is_gvcf(item.header) for item in inputs.values()):
+    if not any(is_gvcf(item.prepared, item.header) for item in inputs.values()):
         return None
     ref = ReferenceLibrary(params.ref, None, input_path=proband).fasta
     if not ref:
@@ -331,6 +320,14 @@ def run_trio(params: VcfTrioParams) -> None:
                 inputs[role].select(work, role, region, mappings[role])
                 for role in roles
             ]
+            if gvcf_args and any(
+                has_spanning_symbolic_variant(vcf, region) for vcf in normalized
+            ):
+                raise UsageError(
+                    "vcf trio cannot merge gVCF reference blocks with spanning symbolic "
+                    "variants: bcftools would discard their INFO/END. Remove those "
+                    "variants for the gVCF trio and analyze them separately."
+                )
             run_command(
                 ["bcftools", "merge", "--force-samples", *gvcf_args, "-Oz", "-o"]
                 + [merged_vcf]

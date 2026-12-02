@@ -47,8 +47,7 @@ from wgsextract_cli.core.temp_directory import scratch_parent
 from wgsextract_cli.core.tool_versions import tool_version
 from wgsextract_cli.core.utils import UsageError, popen, run_command, run_pipeline
 from wgsextract_cli.core.variant_files import verify_paths_exist
-
-from ._relate_vcf import is_gvcf
+from wgsextract_cli.core.vcf_input import is_gvcf
 
 GUIDE = roh_af.GUIDE
 # bcftools roh's model: genotype error rate as a phred score for --GTs-only,

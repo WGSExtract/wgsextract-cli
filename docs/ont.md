@@ -278,6 +278,9 @@ wgsextract bam merge run1.bam run2.bam --sample HG002 --output HG002.bam
   across them, are refused.
 - **Reference.** Inputs must share contig names and lengths, and MD5s where
   both headers list them.
+- **Output.** The BAM or CRAM and its index are replaced together, and old
+  indexes are removed. A destination that is the same file as an input or its
+  index is refused, even if it has a different name through a link.
 - **Duplicates.** The first 5,000 reads of each input are compared. A run
   included twice (the same reads, as sequenced, in two inputs, even if
   realigned) is refused, as are ONT runs sharing read IDs, which name

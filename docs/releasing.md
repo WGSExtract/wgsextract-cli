@@ -75,16 +75,44 @@ publishes only after preflight passes.
    smoke test on the merge commit. It then creates the protected `vX.Y.Z` tag
    to pin the exact candidate while main keeps moving.
 
+   To use the MacBook certification host for a manual Release dispatch, certify
+   the existing tag before dispatching `release.yml` from `main`. In a clean,
+   prepared checkout on the native macOS ARM64 host:
+
+   ```sh
+   git fetch origin tag vX.Y.Z
+   git switch --detach vX.Y.Z
+   just certify --release-tag vX.Y.Z
+   ```
+
+   Prepare the locked environments and reference inputs as in
+   [Certifying a PR](ci_routing.md#certifying-a-pr). The tag command runs the
+   full macOS suite, package smoke, and real-data benchmark and tests. The
+   benchmark uses the public release-backed dataset and may download it.
+   The full suite also needs the prepared `imputation` environment.
+   Wait for `local-ci/macos-arm64` to succeed on the tagged commit before
+   dispatching. A PR certification does not count: it may have run only selected
+   tests. The automatic Release run after merge does not wait for certification:
+   if it finds no valid status when preflight selects gates, it uses hosted
+   macOS. Leave that run alone; if a retry is needed, certify the tag before
+   dispatching the retry. Tags predating `--release-tag` use hosted macOS.
+
    Release dispatches the following workflows against that tag and checks
-   the returned run IDs and commit SHA. All must finish successfully. To
-   avoid competing for hosted macOS runners, Release starts with CLI smoke
+   the returned run IDs and commit SHA. All dispatched gates must finish
+   successfully. A current, successful certification from an authorized
+   repository writer covers `macos_ci.yml` and the macOS leg of `cli_smoke.yml`
+   only. Linux and Windows smoke and all artifact builds and Install Lab
+   remain hosted. Missing, invalid or unsuccessful certification uses the
+   full hosted gates. To avoid competing for hosted macOS runners, Release
+   starts with CLI smoke
    and dispatches the other macOS-using workflows one at a time as each
    succeeds. Workflows without macOS jobs run in parallel. On retry it
    waits for any still-running macOS gates on that tag. It can reuse a
-   successful CLI smoke dispatch on the exact tag and commit, and verifies
-   that the attempt has not changed before publishing. The other workflows
-   run fresh. If GitHub confirms that the only unsuccessful job in a
-   macOS gate was cancelled before a hosted runner was assigned, Release
+   successful CLI smoke dispatch on the exact tag and commit if it covers
+   the required platforms. Before publishing, Release verifies that the
+   smoke attempt has not changed and rechecks the local status if it was used.
+   The other workflows run fresh. If GitHub confirms that the only unsuccessful
+   job in a macOS gate was cancelled before a hosted runner was assigned, Release
    retries that job once in the same run. The preflight controller has a
    six-hour limit:
 

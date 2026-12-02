@@ -9,7 +9,6 @@ from typing import Any
 
 from wgsextract_cli import __version__
 from wgsextract_cli.api.vcf_specs.files import VcfCallabilityParams
-from wgsextract_cli.commands.qc._relate_vcf import is_gvcf
 from wgsextract_cli.core import exon_callability as ec
 from wgsextract_cli.core import gene_lists
 from wgsextract_cli.core import reference_evidence as evidence
@@ -23,6 +22,7 @@ from wgsextract_cli.core.table_writer import provenance, write_table
 from wgsextract_cli.core.temp_directory import scratch_parent
 from wgsextract_cli.core.utils import UsageError, run_command
 from wgsextract_cli.core.variant_confidence import thresholds_from
+from wgsextract_cli.core.vcf_input import is_gvcf
 
 from .basic import require_vcf_input, vcf_input_handler
 

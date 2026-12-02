@@ -9,7 +9,6 @@ from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.api.vcf_specs.files import VcfInfoParams
-from wgsextract_cli.commands.qc._relate_vcf import is_gvcf
 from wgsextract_cli.core import sample_workspace
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.dependency_checks import (
@@ -31,6 +30,7 @@ from wgsextract_cli.core.variant_files import (
     get_file_version,
     verify_paths_exist,
 )
+from wgsextract_cli.core.vcf_input import is_gvcf
 from wgsextract_cli.core.vcf_reference import identify_vcf_reference
 
 from .basic import require_vcf_input, vcf_input_handler

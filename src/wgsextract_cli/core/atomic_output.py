@@ -65,7 +65,7 @@ def _indexes(path: Path) -> list[Path]:
     ]
     alternate = {".bam": ".bai", ".cram": ".crai"}.get(path.suffix.lower())
     if alternate:
-        indexes.append(path.with_suffix(alternate))
+        indexes.extend((path.with_suffix(alternate), path.with_suffix(".csi")))
     return indexes
 
 
@@ -92,6 +92,12 @@ def atomic_output(
     published: list[Path] = []
     previous = Path(f"{staged}.previous")
     replaced = False
+    indexes = _indexes(final) if retire_indexes else []
+    owned_indexes = set(indexes)
+    if retire_indexes and final.suffix.lower() in (".bam", ".cram"):
+        from wgsextract_cli.core.alignment.publication import retired_alignment_indexes
+
+        owned_indexes = set(retired_alignment_indexes(final))
     try:
         yield str(staged)
         if not staged.is_file():
@@ -132,8 +138,8 @@ def atomic_output(
                         Path(f"{previous}.identity").write_text(
                             json.dumps(identity), encoding="ascii", newline="\n"
                         )
-            for number, index in enumerate(_indexes(final) if retire_indexes else []):
-                if index.exists() or index.is_symlink():
+            for number, index in enumerate(indexes):
+                if index in owned_indexes and (index.exists() or index.is_symlink()):
                     backup = Path(f"{staged}.previous-{number}{index.suffix}")
                     os.replace(index, backup)
                     retired.append((index, backup))

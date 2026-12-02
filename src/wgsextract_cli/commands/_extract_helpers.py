@@ -13,6 +13,7 @@ from wgsextract_cli.core.alignment.fastq import (
     discarded_read_count,
     warn_discarded_reads,
 )
+from wgsextract_cli.core.alignment.publication import guard_alignment_output
 from wgsextract_cli.core.alignment.samtools_commands import parse_memory
 from wgsextract_cli.core.atomic_output import atomic_outputs_enabled
 from wgsextract_cli.core.messages import LOG_MESSAGES
@@ -155,13 +156,7 @@ def samtools_region_args(region: str | None) -> tuple[list[str], list[str]]:
 def derive_output_path(input_path: PathInput, outdir: PathInput, suffix: str) -> str:
     """Return <outdir>/<input stem><suffix>, refusing to overwrite the input."""
     out_path = Path(outdir) / (input_stem(input_path) + suffix)
-    if out_path.resolve() == Path(input_path).resolve() or (
-        out_path.exists() and out_path.samefile(input_path)
-    ):
-        raise WGSExtractError(
-            f"Output {out_path} would overwrite the input file; "
-            "choose a different --outdir."
-        )
+    guard_alignment_output(out_path, input_path)
     return str(out_path)
 
 
