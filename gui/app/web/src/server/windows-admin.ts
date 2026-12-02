@@ -31,7 +31,9 @@ export async function windowsAdminCommand(
         const stdoutPath = path.join(tempRoot, "stdout.txt");
         const stderrPath = path.join(tempRoot, "stderr.txt");
         const exitCodePath = path.join(tempRoot, "exit-code.txt");
-        await writeFile(launcherPath, windowsAdminLauncherScript(command, options.elevatedEnv ?? {}, stdoutPath, stderrPath, exitCodePath), "utf8");
+        // Windows PowerShell 5.1 reads BOM-less scripts using the system code page.
+        const launcher = windowsAdminLauncherScript(command, options.elevatedEnv ?? {}, stdoutPath, stderrPath, exitCodePath);
+        await writeFile(launcherPath, `\uFEFF${launcher}`, "utf8");
         const wrapper = windowsAdminWrapperScript(
             launcherPath,
             stdoutPath,
