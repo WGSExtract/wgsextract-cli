@@ -1,4 +1,4 @@
-import { configValueKey, splitPathList } from "../../../shared/rendering.js";
+import { bulkSelection, configValueKey, splitPathList } from "../../../shared/rendering.js";
 import type { ConfigSetting, ControlSpec } from "../../../shared/types.js";
 import { delegateControls, requiredDataset } from "./delegated-controls.js";
 import { invalidateAfterFieldChange } from "./list-cache.js";
@@ -50,6 +50,15 @@ export function bindFieldEvents(root: HTMLElement) {
         },
     });
     delegateControls(root, "click", {
+        "[data-check-bulk]": async (button, event) => {
+            consumeClick(event);
+            const groupID = requiredDataset(button, "checkBulk");
+            const control = findControl(groupID);
+            const selected = bulkSelection(control, requiredDataset(button, "bulk"), state.checkedOptions[groupID], state.uiMode);
+            state.checkedOptions[groupID] = selected;
+            await checkedOptionsChanged(selected, control);
+            clearFieldDataSourcesAndRender(groupID);
+        },
         "[data-path-prompt]": async (button, event) => {
             consumeClick(event);
             const id = requiredDataset(button, "pathPrompt");

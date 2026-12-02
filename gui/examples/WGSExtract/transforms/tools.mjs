@@ -464,3 +464,20 @@ function source(tool) {
     }
     return tool.runtime === "pixi" ? "default" : tool.runtime ?? "";
 }
+
+/**
+ * Each tool's status for a page that greys out what this computer can't run (the Variant Calling matrix):
+ * `{ tools: { "<tool>": { status, canInstall, note } } }`, from the same `deps list` as the Tools page.
+ */
+export function toolStatus(document) {
+    const tools = document?.details?.tools;
+    if (!Array.isArray(tools)) {
+        throw new Error("wgsextract deps list printed no tool list.");
+    }
+    const status = Object.fromEntries(tools.map((tool) => [tool.name, {
+        status: String(tool.status ?? "missing"),
+        canInstall: tool.can_install === true,
+        note: tool.note ?? "",
+    }]));
+    return { tools: status };
+}

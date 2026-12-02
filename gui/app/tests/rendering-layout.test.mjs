@@ -415,3 +415,96 @@ test("re-rendering keeps a scrolled table where it was", async () => {
   assert.equal(genomes.scrollTop, 640);
   assert.equal(other.scrollTop, 0, "a table that wasn't there before starts at the top");
 });
+
+test("a checkbox matrix shows each tool's row, offers only its types, and greys out a tool that isn't installed", async () => {
+  const { state, renderSection } = await clientView();
+  const matrix = {
+    id: "callers", kind: "checkboxMatrix", label: "Callers", rowHeader: "Tool",
+    unavailableTooltip: "%{tool} can't run here. %{note}", installTooltip: "%{tool} isn't installed.",
+    columns: [{ id: "snp", title: "SNP" }, { id: "sv", title: "SV", advancedOnly: true }],
+    matrixRows: ["types_fast", "types_sv"],
+    dataSource: { path: "deps.sh" },
+  };
+  const fast = { id: "types_fast", kind: "checkboxGroup", label: "Fast", tools: ["fast"], action: "run-fast", options: [{ id: "snp", title: "SNP", selected: true }] };
+  const sv = { id: "types_sv", kind: "checkboxGroup", label: "SVer", tools: ["sver"], action: "run-sv", advancedOnly: true,
+    options: [{ id: "sv", title: "SV", fixed: true, selected: true, disabledTooltip: "Always SVs." }] };
+  const run = (id) => ({ id, title: id, command: { executable: "tool", arguments: [id] } });
+  const section = { id: "calling", title: "Calling", collapsible: false, controls: [matrix, fast, sv], actions: [run("run-fast"), run("run-sv"), run("other")] };
+  const page = { id: "page", title: "Page", sections: [section] };
+  state.manifest = { id: "demo", pages: [page] };
+  state.uiMode = "advanced";
+  state.dataSourcePayloads.set("control:callers", { tools: {
+    fast: { status: "installed", canInstall: false, note: "" },
+    sver: { status: "unavailable", canInstall: false, note: "Linux only." },
+  } });
+  const html = renderSection(section, page);
+  const rows = html.match(/<tr[\s\S]*?<\/tr>/g).slice(1);
+  assert.equal(rows.length, 2);
+  // Each row runs its own action; the section doesn't repeat those below the matrix.
+  assert.match(rows[0], /data-action-id="run-fast"/);
+  assert.equal(html.match(/data-action-id="run-fast"/g).length, 1);
+  assert.match(html, /data-action-id="other"/);
+  // The installed tool's types are choices; it has no SV cell.
+  assert.match(rows[0], /data-check-group="types_fast" value="snp"[^>]* checked/);
+  assert.equal(rows[0].match(/type="checkbox"/g).length, 1);
+  // The tool that can't run here is greyed out: its button is disabled and says why.
+  assert.match(rows[1], /class="disabled"/);
+  assert.match(rows[1], /SVer can('|&#39;)t run here\. Linux only\./);
+  assert.match(rows[1], /<button[^>]*data-action-id="run-sv"[\s\S]*?disabled>/);
+  // Basic mode leaves out the Advanced row and column.
+  state.uiMode = "basic";
+  const basic = renderSection(section, page);
+  assert.doesNotMatch(basic, /run-sv|>SV</);
+  assert.match(basic, /data-action-id="run-fast"/);
+  // (AI): a caller the CLI can also run in Docker stays usable while its host tool is merely missing,
+  // and is greyed out only when it can't run on this computer at all.
+  state.uiMode = "advanced";
+  fast.containerFallback = true;
+  const fallback = (status) => {
+    state.dataSourcePayloads.set("control:callers", { tools: {
+      fast: { status, canInstall: true, note: "" },
+      sver: { status: "unavailable", canInstall: false, note: "Linux only." },
+    } });
+    return renderSection(section, page).match(/<tr[\s\S]*?<\/tr>/g)[1];
+  };
+  assert.doesNotMatch(fallback("missing"), /class="disabled"/);
+  assert.match(fallback("unavailable"), /class="disabled"/);
+});
+
+test("a checkbox group's Select all, Deselect all and Recommended buttons check every shown option, none, or the defaults", async () => {
+  const { renderActions } = await clientView();
+  const { bulkSelection } = await import("../dist/shared/rendering.js");
+  const control = {
+    id: "formats", kind: "checkboxGroup", label: "Formats",
+    options: [{ id: "v5", title: "v5", selected: true }, { id: "v3", title: "v3" }, { id: "aadr", title: "AADR", advancedOnly: true }],
+  };
+  const select = (kind) => ({ id: kind, title: kind, checkSelection: { control: "formats", kind } });
+  const html = renderActions(
+    [{ id: "generate", title: "Generate", command: { executable: "tool" } }, select("all"), select("none"), select("recommended")],
+    {}, { pageID: "page", sectionID: "formats" },
+  );
+  // The buttons share the Generate button's line.
+  const stacks = html.split('class="action-stack').slice(1);
+  assert.equal(stacks.length, 1);
+  const line = stacks[0].slice(stacks[0].indexOf('class="action-button-line"'));
+  assert.match(line, /data-action-id="generate"[\s\S]*data-bulk="all"/);
+  assert.deepEqual([...line.matchAll(/data-bulk="(\w+)"/g)].map((match) => match[1]), ["all", "none", "recommended"]);
+  assert.deepEqual([...bulkSelection(control, "all", [], "advanced")].sort(), ["aadr", "v3", "v5"]);
+  // Basic mode's buttons leave alone the choices it hides.
+  assert.deepEqual([...bulkSelection(control, "all", ["aadr"], "basic")].sort(), ["aadr", "v3", "v5"]);
+  assert.deepEqual([...bulkSelection(control, "none", ["v3", "aadr"], "basic")], ["aadr"]);
+  assert.deepEqual([...bulkSelection(control, "recommended", ["v3", "aadr"], "advanced")], ["v5"]);
+});
+
+test("checkbox options marked with a footnote get its number, and the group lists the notes it uses", async () => {
+  const { renderCheckboxGroup } = await clientView();
+  const html = renderCheckboxGroup({
+    id: "formats", kind: "checkboxGroup", label: "Formats",
+    footnotes: [{ id: "build36", text: "In Build 36." }, { id: "build38", text: "In Build 38." }],
+    options: [{ id: "a", title: "A" }, { id: "b", title: "B", footnote: "build38" }],
+  });
+  // Build 38 keeps its number 2 though Build 36 isn't used here.
+  assert.match(html, /B<sup class="footnote-ref"[^>]*>2<\/sup>/);
+  assert.match(html, /<ol class="footnotes"><li><sup>2<\/sup> In Build 38\.<\/li><\/ol>/);
+  assert.doesNotMatch(html, /In Build 36/);
+});
