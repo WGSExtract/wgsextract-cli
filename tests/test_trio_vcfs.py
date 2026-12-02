@@ -625,7 +625,9 @@ def test_trio_normalizes_parent_contigs_without_proband_records(
         )
         parents.append(bgzip_index(plain, Path(str(plain) + ".gz")))
     out = tmp_path / "out"
-    _run_trio((child, *parents), out, *(["--ref", str(ref)] if gvcf else []))
+    # #1895: a bare proband contig is renamed before the gVCF merge.
+    region = ["--region", "chr1:500"] if not proband_prefix and gvcf else []
+    _run_trio((child, *parents), out, *(["--ref", str(ref)] if gvcf else []), *region)
     output = out / "trio_denovo.vcf.gz"
     assert _ids(output) == ["dn"]
     query = subprocess.run(

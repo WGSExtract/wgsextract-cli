@@ -325,7 +325,6 @@ def run_trio(params: VcfTrioParams) -> None:
                     "choose another --outdir."
                 )
     p_idx, m_idx, f_idx = trio_sample_indices(p_vcf, m_vcf, f_vcf)
-    region_args = bcftools_region_args(params.region, vcf=p_vcf)
     gvcf_args = _gvcf_merge_args(params, [p_vcf, m_vcf, f_vcf], proband)
 
     with tempfile.TemporaryDirectory(
@@ -338,6 +337,7 @@ def run_trio(params: VcfTrioParams) -> None:
         p_norm = normalize_vcf_chromosomes(p_vcf, target_chroms, work)
         m_norm = normalize_vcf_chromosomes(m_vcf, target_chroms, work)
         f_norm = normalize_vcf_chromosomes(f_vcf, target_chroms, work)
+        region_args = bcftools_region_args(params.region, vcf=p_norm)
 
         merged_vcf = str(Path(work, "merged_trio.vcf.gz"))
         try:
