@@ -67,8 +67,14 @@ export function renderActions(actions: ActionSpec[], context: CommandContext, ow
       const noticeKey = actionNoticeKey(reference, resolvedContext);
       const key = invocations.size.toString(36);
       invocations.set(key, { action, reference, context: resolvedContext });
+      const badge = state.manifest?.id === "wgs-extract" ? renderCertificationBadge(action, JSON.stringify(noticeKey), state.labels.certificationStrings) : undefined;
+      const status = disabledText ?? (isLoadingPrecheck ? state.labels.refreshingTitle : "");
+      const showStatus = disabledText && disabledText !== precheck?.message;
+      const statusID = status ? `action-status-${key}` : "";
+      const badgeID = badge ? `action-certification-${key}` : "";
+      const describedBy = [statusID, badgeID].filter(Boolean).join(" ");
       return `
-        <span class="action-stack${compact ? " compact" : ""}${showsPrecheck ? " has-precheck" : ""}" data-tooltip="${escapeAttribute(tooltipText)}" ${disabledText || isLoadingPrecheck ? 'tabindex="0"' : ""}>
+        <span class="action-stack${compact ? " compact" : ""}${showsPrecheck ? " has-precheck" : ""}" data-tooltip="${escapeAttribute(tooltipText)}">
           ${showsPrecheck && precheck ? renderPrecheckBanner(precheck) : isLoadingPrecheck ? renderLoadingInline(state.labels.refreshingTitle) : ""}
           ${state.actionPrecheckErrors.has(precheckKey)
             ? renderInlineError(state.actionPrecheckErrors.get(precheckKey), `<button type="button" data-retry-precheck="${escapeAttribute(precheckKey)}">${escapeHTML(state.labels.retryButtonTitle)}</button>`)
@@ -77,6 +83,7 @@ export function renderActions(actions: ActionSpec[], context: CommandContext, ow
           <button type="button" class="action-button ${roleClass} ${compact ? "compact" : ""} ${action.iconOnly ? "icon-only" : ""}" data-action-id="${escapeAttribute(action.id)}"
             ${action.iconOnly ? `aria-label="${escapeAttribute(action.title)}"` : ""}
             ${action.viewerInput ? `data-viewer-input="${escapeAttribute(action.viewerInput)}"` : ""}
+            ${describedBy ? `aria-describedby="${describedBy}"` : ""}
             data-action-key="${key}"
             ${disabledText || isLoadingPrecheck ? "disabled" : ""}>
             <span class="action-icon" aria-hidden="true">${renderIcon(action.iconName, action.textIcon, "▶")}</span>
@@ -84,7 +91,9 @@ export function renderActions(actions: ActionSpec[], context: CommandContext, ow
           </button>
           ${(companions.get(action) ?? []).join("")}
           </span>
-          ${state.manifest?.id === "wgs-extract" ? renderCertificationBadge(action, JSON.stringify(noticeKey), state.labels.certificationStrings) : ""}
+          ${status ? `<span id="${statusID}"${showStatus ? ' class="action-status"' : " hidden"}>${escapeHTML(status)}</span>` : ""}
+          ${badge ? `<span id="${badgeID}" hidden>${escapeHTML(badge.description)}</span>` : ""}
+          ${badge?.html ?? ""}
           ${actionEstimate(action)}
           ${renderResultNotice(state.actionResultNotices.get(noticeKey))}
         </span>
