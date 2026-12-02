@@ -35,9 +35,12 @@ class ReleaseCheckout:
         monkeypatch.setattr(ci_certify, "gh_api", self.api)
         run = subprocess.run
 
-        def publish(
+        def run_fixture_command(
             command: list[str], **kwargs: Any
         ) -> subprocess.CompletedProcess[Any]:
+            if command == ["bash", "scripts/test_install_sh.sh"]:
+                # The simulated macOS runner must not depend on the host's Bash.
+                return subprocess.CompletedProcess(command, 0)
             if command[:2] != ["gh", "api"]:
                 return run(command, **kwargs)
             assert command[2] == f"repos/{self.repository}/statuses/{self.sha}"
@@ -46,7 +49,7 @@ class ReleaseCheckout:
             self.events.append(status["state"])
             return subprocess.CompletedProcess(command, 0)
 
-        monkeypatch.setattr(subprocess, "run", publish)
+        monkeypatch.setattr(subprocess, "run", run_fixture_command)
         monkeypatch.setattr(sys, "argv", ["ci_certify.py", "--release-tag", self.tag])
 
     def git(self, *args: str) -> str:
@@ -91,9 +94,6 @@ class ReleaseCheckout:
             "package-smoke = 'echo fixture package'\nwgsextract = 'echo fixture benchmark'\n",
             encoding="utf-8",
         )
-        scripts = self.path / "scripts"
-        scripts.mkdir()
-        (scripts / "test_install_sh.sh").write_text("exit 0\n", encoding="utf-8")
         (self.path / "release_suite.py").write_text(
             "from pathlib import Path\nimport subprocess\nimport sys\n"
             "if 'tests/test_smoke_real_full.py' not in sys.argv:\n    sys.exit(0)\n"
