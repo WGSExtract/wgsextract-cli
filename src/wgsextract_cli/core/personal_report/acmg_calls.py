@@ -93,19 +93,23 @@ def scan(
         result = Scan(header, sites_only=not has_sample)
         caller = variant_confidence.detect_caller(header.lines)
         mq_kind = variant_confidence.mapping_quality_kind(header.lines)
-        one_sample = len(header.samples) == 1
+        # Report is tool-free. Project classified calls in Python, without
+        # splitting and allocating every sample field in a cohort record.
+        shared = len(header.samples) > 1
         for line in stream:
             classes = _classes(line)
             if not classes:
                 continue
+            if shared and index is not None:
+                fields = line.rstrip("\r\n").split("\t", 10)
+                if index:
+                    tail = fields.pop()
+                    fields[9] = tail.split("\t", index)[index - 1]
+                line = "\t".join(fields[:10])
             gt = None
             if index is not None:
                 # Records run to kilobytes of CSQ: split off only the sample.
-                if one_sample:
-                    fmt, value = line.rstrip("\r\n").rsplit("\t", 2)[-2:]
-                else:
-                    fields = line.rstrip("\r\n").split("\t")
-                    fmt, value = fields[8], fields[9 + index]
+                fmt, value = line.rstrip("\r\n").rsplit("\t", 2)[-2:]
                 gt = _format(fmt, value).get("GT")
             for alt, cls in enumerate(classes, start=1):
                 if cls in acmg.CLASSES and (
@@ -115,7 +119,13 @@ def scan(
                     result.carried[cls] += 1
             if any(cls in acmg.PATHOGENIC for cls in classes):
                 calls, rare = _calls(
-                    line, header, thresholds, caller, mq_kind, contaminated, index
+                    line,
+                    header,
+                    thresholds,
+                    caller,
+                    mq_kind,
+                    contaminated,
+                    0 if index is not None else None,
                 )
                 result.calls += calls
                 result.rare_imputed += rare

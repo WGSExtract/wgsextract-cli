@@ -508,7 +508,7 @@ def register(
         vcf_subs,
         base_parser,
         "table",
-        "Export one row per ALT to TSV, Parquet or SQLite, including reported protein positions, domains and gnomAD FAF95.",
+        "Export one row per ALT with annotations and provenance to TSV, Parquet or SQLite.",
         VcfTableParams,
         cmd_table,
     )

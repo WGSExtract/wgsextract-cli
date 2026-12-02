@@ -378,7 +378,8 @@ def annotate_lines(
 ) -> Iterator[str]:
     """Annotate VCF text (header included) with the SV_* INFO fields; calls
     that are not annotatable SVs, or on a contig no catalogue covers, pass
-    through unchanged."""
+    through unchanged. The VCF is cohort-wide; only the genotype column of
+    the parallel TSV projects a sample."""
     from wgsextract_cli.core.vcf_samples import vcf_sample_index
 
     summary = summary if summary is not None else Summary()
@@ -412,7 +413,9 @@ def annotate_lines(
             yield line
             continue
         summary.records += 1
-        fields = line.rstrip("\n").split("\t")
+        # Preserve the cohort's FORMAT and samples as one string; the table
+        # needs only the requested genotype.
+        fields = line.rstrip("\n").split("\t", 8)
         if len(fields) < 8:
             yield line
             continue
@@ -447,8 +450,10 @@ def annotate_lines(
         fields[7] = _join_info(info)
         gt = None
         if sample_column is not None:
-            keys = fields[8].split(":")
-            values = fields[sample_column].split(":")
+            index = sample_column - 8
+            formats = fields[8].split("\t", index + 1)
+            keys = formats[0].split(":")
+            values = formats[index].split(":")
             if "GT" in keys and keys.index("GT") < len(values):
                 gt = values[keys.index("GT")]
         summary.rows.append(

@@ -480,13 +480,32 @@ is `partial`, and neither is `no_call`. Its upstream `total_cn` may remain
 null even when both gene counts are reported. `called` does not mean every
 gene-specific field or haplotype was resolved.
 
+The JSON can also include `gene_copy_numbers`, keyed by gene symbol, and
+`structural_events`, with a `kind` and any reported haplotype, annotation
+or allele number. The TSV columns and `gene_fields` are unchanged. For RCCX,
+structural CYP21A2 and CYP21A1P copy counts can be summarized from complete
+phased allele annotations; a CYP21A1P–CYP21A2 fusion is listed separately.
+TNXB counts are included only when explicitly reported, not inferred from
+RCCX ending haplotypes.
+
+If a HiFi result explicitly supplies an unambiguous CYP2D6 star diplotype,
+`typing paraphase` writes `<stem>.cyp2d6.outside.tsv`. Pass it to
+`wgsextract vcf pharmcat --outside-call <stem>.cyp2d6.outside.tsv`. The file
+contains the diplotype, leaving PharmCAT to determine the phenotype. The
+supported Paraphase engines may report only CYP2D6 copy number, haplotypes
+or fusions, not a star diplotype; those results do not produce this file.
+Inconsistent, unresolved and experimental ONT CYP2D6 results also omit it.
+If CYP2D6-specific CN is known but a hybrid makes it unclear whether the
+diplotype and CN agree, no outside call is written.
+A successful rerun removes an outside call left by an earlier Paraphase
+run at the same output path, but leaves files from other tools alone.
+
 The original JSON (`<stem>.paraphase.raw.json`), haplotagged BAM and index,
 and any per-locus VCFs (`<stem>.paraphase.raw.<locus>.vcf`) are retained.
 In the 3.3.1 VCFs, each resolved haplotype has its own sample column
 with haploid genotypes. The columns preserve phase across variants;
 they are not different people or a single diploid genotype such as `0|1`.
-CYP2D6-family copy number is not a CYP2D6 star-allele call. These results
-are not a diagnosis.
+These results are not a diagnosis.
 
 ### Target copy-number screening
 
@@ -522,7 +541,11 @@ T2T-CHM13v2.0. They round difficult intervals outward to 1 kb. Add
 `--download` to use the original mask boundaries; this fetches only
 two public BEDs for the assembly into the reference library, never
 sending any target or sample data. Masked intervals are usually withheld as
-`specialist_caller_required`. The exception is an exact whole-gene RefSeq
+`specialist_caller_required`. These rows report `gc_matched_depth` and
+`expected_coverage_bin` when a matching baseline bin exists, but leave
+`copy_number`, `confidence`, and `copy_number_estimate` blank.
+Panel audit excludes these rows from CNV scoring. The exception to
+withholding a call is an exact whole-gene RefSeq
 span for a curated deletion locus: GSTM1, GSTT1, UGT2B17, RHD, LCE3B or
 LCE3C, when present on that reference's primary assembly (for example, GSTT1
 has no primary span in the bundled GRCh38 annotations). BED labels alone do

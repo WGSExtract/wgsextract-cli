@@ -122,7 +122,8 @@ def _fake_fasta(path, lengths, patches):
 @pytest.fixture(scope="module")
 def cnv_fixture(tmp_path_factory):
     path = tmp_path_factory.mktemp("target-cnv")
-    lengths = load_annotations("hg38").contigs
+    annotations = load_annotations("hg38")
+    lengths = annotations.contigs
     patches = defaultdict(dict)
     autosomal_reads = []
     sex_regions = []
@@ -153,8 +154,8 @@ def cnv_fixture(tmp_path_factory):
         for offset in range(start, start + 500 if number < 3 else end, 100):
             autosomal_reads.extend(reads("r", chrom, offset, seq, depth))
     for chrom, start, name, depth in TARGETS:
-        seq = LOW_GC if chrom == "1" else BASES
-        if name == "sparse_gc_control":
+        seq = LOW_GC if chrom == "1" or name == "masked_pms2" else BASES
+        if name in {"sparse_gc_control", "custom_label"}:
             seq = HIGH_GC
         patches[f"chr{chrom}"][start] = seq.encode()
         destination = sex_regions if chrom in {"X", "Y"} else autosomal_reads
@@ -167,8 +168,8 @@ def cnv_fixture(tmp_path_factory):
         ].encode()
         for offset in range(start, end, 100):
             autosomal_reads.extend(reads("r", chrom, offset, CURATED_BASES, depth))
-    for symbol, (seq, depth) in PANEL_TARGETS.items():
-        (locus,) = load_annotations("hg38").loci[symbol]
+    for symbol, (seq, depth) in (PANEL_TARGETS | {"PMS2": (PANEL_LOW_GC, 0)}).items():
+        (locus,) = annotations.loci[symbol]
         start, end = locus.start, locus.end
         patches[locus.chrom][start] = (seq * ((end - start + 99) // 100))[
             : end - start
@@ -213,7 +214,9 @@ def _calls(path: Path) -> dict[str, dict[str, str]]:
         return {row["name"]: row for row in csv.DictReader(handle, delimiter="\t")}
 
 
-def test_1285_depth_screen_gc_mask_and_inferred_sex(cnv_fixture, tmp_path):
+def test_1884_depth_screen_keeps_masked_gc_baseline_without_calling(
+    cnv_fixture: "DepthFixture", tmp_path: Path
+) -> None:
     bam, _, ref, bed = cnv_fixture
     result = api.genotyping.target_cnv(
         api.TypingTargetCnvParams(
@@ -237,10 +240,16 @@ def test_1285_depth_screen_gc_mask_and_inferred_sex(cnv_fixture, tmp_path):
     assert calls["custom_label"]["state"] == "specialist_caller_required"
     assert calls["custom_label"]["specialist"] == "typing smn"
     assert calls["custom_label"]["copy_number"] == ""
+    assert calls["custom_label"]["gc_matched_depth"] == ""
+    assert calls["custom_label"]["expected_coverage_bin"] == ""
     pms2 = calls["masked_pms2"]
     assert pms2["state"] == "specialist_caller_required"
     assert pms2["specialist"] == "typing paraphase --genes pms2"
     assert pms2["copy_number"] == ""
+    assert pms2["confidence"] == ""
+    assert pms2["copy_number_estimate"] == ""
+    assert float(pms2["gc_matched_depth"]) == pytest.approx(10.0)
+    assert pms2["expected_coverage_bin"] == "2"
     assert result.metrics["effective_sex"] == "male"
     assert result.metrics["target_cnv_called"] == 8
     assert result.metrics["target_cnv_curated_called"] == 2
@@ -513,6 +522,8 @@ def test_1664_incomplete_targets_and_unmatched_controls_withhold_joint_null(
         ).read_text()
     )
     first, second = [group["cnv_calibration"] for group in report["groups"]]
+    depth = _calls(tsv)
+    assert depth["PMS2"]["expected_coverage_bin"] == "2"
     assert first["callability"]["excluded_targets"] == {
         "HES5": "no_gc_baseline",
         "ACTRT2": "low_confidence",
@@ -523,7 +534,6 @@ def test_1664_incomplete_targets_and_unmatched_controls_withhold_joint_null(
     assert second["reason"] == "insufficient_matched_controls"
     # The displayed GC fractions tie at four decimals, but ERRFI1 is just
     # below the caller's bin boundary and is not a matched HES3 control.
-    depth = _calls(tsv)
     assert depth["ERRFI1"]["gc_fraction"] == depth["HES3"]["gc_fraction"]
     assert second["strata"][0]["control_genes"] == 0
     for stats in (first, second):

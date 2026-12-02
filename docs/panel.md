@@ -271,6 +271,10 @@ sample ID (which must match the VCF sample). Rerun `typing target-cnv` if an
 older manifest lacks this provenance. These inputs are never fetched or sent
 anywhere.
 
+For an annotated VCF with several samples, pass `--sample NAME` or
+[configure a matching sample identity](usage.md#choosing-a-vcf-sample).
+The audit only reads that person's genotypes and reference evidence.
+
 Only medium- or high-confidence calls for unmasked diploid autosomes can
 contribute. Missing, low-confidence, masked and specialist calls are not
 CN2 and cannot contribute. The JSON reports per-gene CNV callability and

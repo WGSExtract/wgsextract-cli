@@ -110,10 +110,10 @@ def _deepvariant_blocks(source: genotypes.VcfSource, work: Path) -> bool:
     return False
 
 
-def _open(path: Path, option: str) -> genotypes.VcfSource:
+def _open(path: Path, option: str, sample: str | None = None) -> genotypes.VcfSource:
     if not path.is_file():
         raise UsageError(f"{option} must name a local file: {path}.")
-    return genotypes.open_vcf(str(path), None, option=option)
+    return genotypes.open_vcf(str(path), sample, option=option)
 
 
 def _gvcf(
@@ -129,15 +129,20 @@ def _gvcf(
         )
         return None, None
     local_path = Path(path).expanduser().absolute()
-    gvcf = source if local_path == Path(source.path) else _open(local_path, "--gvcf")
+    try:
+        gvcf = (
+            source
+            if local_path == Path(source.path)
+            else _open(local_path, "--gvcf", source.sample)
+        )
+    except UsageError as exc:
+        raise UsageError(
+            f"The gVCF {path} may hold a different sample than {source.path}: {exc}"
+        ) from exc
     if not gvcf.is_gvcf:
         gvcf.is_gvcf = _deepvariant_blocks(gvcf, work)
     if not gvcf.is_gvcf:
         raise UsageError(f"--gvcf must contain reference evidence: {path}.")
-    if gvcf.sample != source.sample:
-        raise UsageError(
-            f"The gVCF {path} holds a different sample than {source.path}."
-        )
     input_build(gvcf, build)
     if any(
         source.lengths[other] != length
@@ -455,11 +460,19 @@ def _run(
     by_gene: dict[str, list[audit.Allele]] = defaultdict(list)
     search_symbols = symbols | (set(calibrator.opportunities) if calibrator else set())
     if search_symbols:
-        with tempfile.TemporaryFile(dir=work) as errors:
+        from wgsextract_cli.core.vcf_samples import check_sample_view, sample_view_args
+
+        with (
+            tempfile.TemporaryFile(dir=work) as errors,
+            sample_view_args(
+                source.sample if source.samples > 1 else None, fallback=work
+            ) as args,
+        ):
             stream = VcfStream(
-                ["bcftools", "view", "--no-version", source.path], errors
+                ["bcftools", "view", "--no-version", *args, source.path], errors
             )
             try:
+                check_sample_view(source.path, stream.header.samples, source.sample)
                 if not (
                     "SYMBOL" in (stream.header.csq_fields or ())
                     or "Gene_Name" in (stream.header.ann_fields or ())
@@ -473,10 +486,6 @@ def _run(
                     stream.header,
                     notes,
                     search_symbols,
-                    clinvar_aggregate=any(
-                        group["filters"].get("exclude_clinvar_benign")
-                        for group in details["groups"]
-                    ),
                 ):
                     if allele.gene in symbols:
                         by_gene[allele.gene].append(allele)
@@ -625,7 +634,7 @@ def run_panel_audit(params: PanelAuditParams) -> None:
     verify_dependencies(["bcftools"])
     check_format(params.table_format)
     source_path = params.vcf_input.expanduser().absolute()
-    source = _open(source_path, "--vcf-input")
+    source = _open(source_path, "--vcf-input", params.sample)
     current_result().add_input(source.path, "vcf_input")
     outdir = (params.outdir or Path(source.path).parent).expanduser().absolute()
     outdir.mkdir(parents=True, exist_ok=True)

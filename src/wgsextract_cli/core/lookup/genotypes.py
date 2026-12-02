@@ -145,7 +145,7 @@ def open_vcf(path: str, sample: str | None, *, option: str = "--input") -> VcfSo
 
 def records(source: VcfSource, chrom: str, start: int, end: int) -> list[list[str]]:
     """The selected sample's records overlapping chrom:start-end."""
-    from wgsextract_cli.core.vcf_samples import header_samples, vcf_sample_index
+    from wgsextract_cli.core.vcf_samples import sample_view_args
 
     if source.contigs and chrom not in source.contigs:
         return []
@@ -154,22 +154,17 @@ def records(source: VcfSource, chrom: str, start: int, end: int) -> list[list[st
         if source.indexed
         else ["--targets-overlap", "1", "-t"]
     )
-    command = ["bcftools", "view", "--no-version"]
-    command += [*where, f"{chrom}:{start}-{end}", source.path]
     try:
-        completed = run_command(command, capture_output=True)
+        with sample_view_args(source.sample) as args:
+            command = ["bcftools", "view", "--no-version", "-H", *args]
+            command += [*where, f"{chrom}:{start}-{end}", source.path]
+            completed = run_command(command, capture_output=True)
     except subprocess.CalledProcessError as e:
         raise WGSExtractError(
             f"Reading {source.path} at {chrom}:{start}-{end} failed: "
             f"{(e.stderr or '').strip()[-300:]}"
         ) from None
-    samples = header_samples(completed.stdout)
-    column = 9 + vcf_sample_index(samples, source.sample, path=source.path)
-    return [
-        [*fields[:9], fields[column]]
-        for line in completed.stdout.splitlines()
-        if line and not line.startswith("#") and (fields := line.split("\t"))
-    ]
+    return [line.split("\t") for line in completed.stdout.splitlines() if line]
 
 
 # Reference blocks, and Clair3's deletion anchors, can start this far before

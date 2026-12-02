@@ -1,6 +1,8 @@
 """Sample identity for single-person VCF/BCF operations."""
 
-from collections.abc import Sequence
+import tempfile
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Literal, overload
 
@@ -116,3 +118,26 @@ def sample_file_args(directory: PathInput, sample: str) -> list[str]:
     names = Path(directory, "selected.samples")
     names.write_text(f"{sample}\n", encoding="utf-8", newline="\n")
     return ["--samples-file", str(names)]
+
+
+def check_sample_view(
+    path: PathInput, names: Sequence[str], sample: str | None
+) -> None:
+    if list(names) != ([sample] if sample is not None else []):
+        raise UsageError(f"{path} changed after sample selection; retry.")
+
+
+@contextmanager
+def sample_view_args(
+    sample: str | None, *, fallback: PathInput | None = None
+) -> Iterator[list[str]]:
+    """Keep bcftools' sample file alive while the selected VCF view is read."""
+    if sample is None:
+        yield []
+        return
+    from .temp_directory import configured_temp_directory
+
+    with tempfile.TemporaryDirectory(
+        dir=configured_temp_directory() or fallback, prefix=".wgse_sample_"
+    ) as directory:
+        yield [*sample_file_args(directory, sample), "--no-update"]

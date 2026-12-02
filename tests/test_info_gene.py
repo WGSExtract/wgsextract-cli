@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from tests.htslib_helpers import bgzip_index, needs_htslib, sam_to_bam
+from tests.http_server import serving
 from tests.smoke_utils import run_cli, state_directory_setting
 from wgsextract_cli.core import gene_map as gm
 from wgsextract_cli.core.gene_map import download_gene_maps
@@ -30,16 +31,14 @@ def _refgene() -> bytes:
 
 @pytest.fixture
 def library(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A reference library whose ``ref gene-map`` download was UCSC's refGene
-    (the download is faked; parsing, bgzip and tabix are real)."""
-
-    def download(url, dest, progress_callback=None, cancel_event=None):
-        Path(dest).write_bytes(_refgene())
-        return True
-
-    monkeypatch.setattr(gm, "download_file", download)
+    """A reference library built from a local refGene-shaped download."""
     reflib = tmp_path / "reference"
-    assert download_gene_maps(str(reflib))
+    with serving(None, {"refGene.txt.gz": _refgene()}) as server:
+        for build in gm.GENE_MAP_URLS:
+            monkeypatch.setitem(
+                gm.GENE_MAP_URLS, build, server.url_for("refGene.txt.gz")
+            )
+        assert download_gene_maps(str(reflib))
     return reflib
 
 
@@ -139,15 +138,16 @@ def test_1900_multi_sample_commands_select_the_person_not_the_first_column(
     tmp_path: Path, library: Path, command: str, selection: str
 ) -> None:
     config = _config(tmp_path, library)
+    sample = "^S2,other"
     if selection == "workspace":
-        (tmp_path / "genome-config.toml").write_text('vcf_sample = "S2"\n')
+        (tmp_path / "genome-config.toml").write_text(f'vcf_sample = "{sample}"\n')
     if selection in {"config", "explicit"}:
-        default = "S2" if selection == "config" else "S1"
+        default = sample if selection == "config" else "S1"
         with config.open("a", encoding="utf-8") as file:
             file.write(f'vcf_sample = "{default}"\n')
-    args = ["--config", str(config), "--vcf-input", _vcf(tmp_path, second="S2")]
+    args = ["--config", str(config), "--vcf-input", _vcf(tmp_path, second=sample)]
     if selection == "explicit":
-        args += ["--sample", "S2"]
+        args += ["--sample", sample]
     if command == "gene":
         argv = ["info", "gene", "--gene", "BRCA1", "--json"]
     else:
@@ -155,7 +155,7 @@ def test_1900_multi_sample_commands_select_the_person_not_the_first_column(
     code, stdout, stderr = run_cli([*argv, *args])
     if selection == "none":
         assert code != 0
-        assert all(text in stderr for text in ("--sample", "S1", "S2"))
+        assert all(text in stderr for text in ("--sample", "S1", sample))
     elif command == "gene":
         assert code == 0, stderr
         rows = json.loads(stdout)["details"]["variants"]["rows"]

@@ -65,7 +65,7 @@ class Input:
     path: Path
     header: str
     sample: str
-    sample_column: int
+    multisample: bool
     contigs: list[str]
     lengths: dict[str, int]
     build: str | None
@@ -108,7 +108,7 @@ class Input:
             path,
             header,
             samples[index],
-            9 + index,
+            len(samples) > 1,
             contigs,
             lengths,
             next(iter(detected), None),
@@ -226,8 +226,8 @@ def _drain_errors(stream: IO[bytes], errors: bytearray) -> None:
 
 
 @contextmanager
-def vcf_stream(path: Path) -> Iterator[IO[str]]:
-    command = ["bcftools", "view", "--no-version", str(path)]
+def vcf_stream(path: Path, args: Sequence[str] = ()) -> Iterator[IO[str]]:
+    command = ["bcftools", "view", "--no-version", *args, str(path)]
     errors = bytearray()
     # Drain stderr concurrently without giving bcftools a handle to a scratch file.
     with popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
@@ -260,14 +260,14 @@ def vcf_stream(path: Path) -> Iterator[IO[str]]:
             raise WGSExtractError(f"Could not read {path}: {detail}")
 
 
-def _selected_lines(
-    source: Input,
-    stream: IO[str],
-) -> Iterator[list[str]]:
+def _selected_lines(stream: IO[str], source: Input) -> Iterator[list[str]]:
+    from wgsextract_cli.core.vcf_samples import check_sample_view, header_samples
+
     for line in stream:
-        if not line.startswith("#"):
-            fields = line.rstrip("\n").split("\t")
-            yield [*fields[:9], fields[source.sample_column]]
+        if line.startswith("#CHROM\t"):
+            check_sample_view(source.path, header_samples(line), source.sample)
+        elif not line.startswith("#"):
+            yield line.rstrip("\n").split("\t")
 
 
 def _headers(source: Input, mapping: dict[str, str], order: dict[str, str]) -> str:
@@ -383,6 +383,8 @@ def prepare(
     blockers_only: bool = False,
     atomize: bool = False,
 ) -> tuple[Path, ReferenceEvidence | None, int]:
+    from wgsextract_cli.core.vcf_samples import sample_view_args
+
     work.mkdir()
     mapped = dictionary.mapping(source.contigs)
     raw_calls = work / "calls.vcf.gz"
@@ -391,7 +393,10 @@ def prepare(
     found_evidence = False
     skipped = 0
     with (
-        vcf_stream(source.path) as stream,
+        sample_view_args(
+            source.sample if source.multisample else None, fallback=work
+        ) as args,
+        vcf_stream(source.path, args) as stream,
         (
             gzip.open(raw_calls, "wt", compresslevel=1, encoding="utf-8", newline="\n")
             if calls
@@ -423,7 +428,7 @@ def prepare(
         if evidence_file is not None:
             identity = {name: name for name in source.contigs}
             evidence_file.write(_headers(source, identity, identity))
-        for record_id, fields in enumerate(_selected_lines(source, stream), 1):
+        for record_id, fields in enumerate(_selected_lines(stream, source), 1):
             name = fields[0]
             if name not in mapped:
                 raise UsageError(

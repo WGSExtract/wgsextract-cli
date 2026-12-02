@@ -29,7 +29,7 @@ from pathlib import Path
 from wgsextract_cli.api.vcf_specs.annotations import VcfPharmcatParams
 from wgsextract_cli.core import reference_evidence, runtime, variant_confidence
 from wgsextract_cli.core.alignment.metadata import get_vcf_build
-from wgsextract_cli.core.atomic_output import atomic_output
+from wgsextract_cli.core.atomic_output import atomic_output, publication_lock
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.pharmcat_calls import GeneCall as GeneCall
@@ -374,6 +374,10 @@ def run_pharmcat(params: VcfPharmcatParams) -> None:
             target = Path(outdir, path.name)
             if path.is_dir():
                 shutil.copytree(path, target, dirs_exist_ok=True)
+            elif path.name == f"{stem}.outside.tsv":
+                # This basename can also be a typing paraphase outside call.
+                with publication_lock(target):
+                    move_file(path, target)
             else:
                 move_file(path, target)
         if used_outside_calls:

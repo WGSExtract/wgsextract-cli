@@ -66,6 +66,10 @@ def run_phylop(params: VcfPhylopParams) -> None:
     phylop_file = require_annotation_file(
         resource(params, "phylop_file", lib.phylop_file), "vcf_phylop_missing", "phylop"
     )
+    if not params.phylop_file:
+        from wgsextract_cli.core.bigwig_resources import verify_library_bigwig
+
+        verify_library_bigwig(phylop_file, "phylop")
     logging.info(LOG_MESSAGES["vcf_phylop_resolve"].format(path=phylop_file))
 
     ann_out = str(Path(outdir, PHYLOP_ANNOTATED))

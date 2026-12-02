@@ -330,8 +330,8 @@ class VcfFilterParams(_VcfSliceParams):
 @dataclass(frozen=True, kw_only=True)
 class VcfTableParams(_VcfSliceParams):
     """One row per ALT with offline annotations, as ``<stem>_variants.tsv``
-    (or ``.parquet``) and SQLite. Includes reported protein positions,
-    domains and gnomAD ancestry-group maximum FAF95 when available."""
+    (or ``.parquet``) and SQLite. Reports ClinVar significance provenance and
+    split multiallelic records alongside the other annotations."""
 
     COMMAND = "vcf table"
 

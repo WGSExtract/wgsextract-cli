@@ -513,6 +513,7 @@ class VcfChainAnnotateParams(_VcfFileParams):
         help="Also export a variant table and SQLite database.",
         action="store_true",
     )
+    sample: str | None = param(None, help="VCF sample for --to-table.")
     table_format: str | None = param(
         None, help="Format with --to-table (default: tsv).", choices=("tsv", "parquet")
     )
@@ -538,6 +539,8 @@ class VcfChainAnnotateParams(_VcfFileParams):
             raise UsageError("--region and --bed cannot be used together.")
         if self.table_format is not None and not self.to_table:
             raise UsageError("--table-format requires --to-table.")
+        if self.sample is not None and not self.to_table:
+            raise UsageError("--sample requires --to-table.")
         validate_tissue(self.pairs)
         if self.pairs is not None and "gtex" not in {
             ann.strip().lower() for ann in self.annotations.split(",")

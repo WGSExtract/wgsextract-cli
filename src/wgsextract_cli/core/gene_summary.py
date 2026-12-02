@@ -267,19 +267,31 @@ def variant_filters(row: Mapping[str, object], annotations: Sequence[str]) -> li
 def read_variants(query: GeneQuery, region: GeneRegion) -> Variants:
     """The sample's carried alleles in the gene, as ``vcf table`` rows."""
     from wgsextract_cli.core.variant_files import ensure_vcf_prepared
-    from wgsextract_cli.core.vcf_samples import vcf_sample_index
+    from wgsextract_cli.core.vcf_samples import (
+        check_sample_view,
+        list_samples,
+        sample_view_args,
+        vcf_sample_index,
+    )
 
     assert query.vcf
+    samples = list_samples(query.vcf)
+    index = vcf_sample_index(
+        samples, query.sample, path=query.vcf, allow_sites_only=True
+    )
+    sample = samples[index] if index is not None else None
     vcf = ensure_vcf_prepared(query.vcf)
-    command = ["bcftools", "view", "--no-version", "-r", region.region()]
-    text = run_command([*command, vcf], capture_output=True).stdout.splitlines()
+    with sample_view_args(sample if len(samples) > 1 else None) as args:
+        command = ["bcftools", "view", "--no-version", "-r", region.region(), *args]
+        text = run_command([*command, vcf], capture_output=True).stdout.splitlines()
     split = next((i for i, line in enumerate(text) if line.startswith("#CHROM")), -1)
     header = parse_header(text[: split + 1])
-    index = vcf_sample_index(
-        header.samples, query.sample, path=query.vcf, allow_sites_only=True
+    check_sample_view(query.vcf, header.samples, sample)
+    rows = list(
+        variant_rows(
+            text[split + 1 :], header, sample_index=0 if sample is not None else None
+        )
     )
-    sample = header.samples[index] if index is not None else None
-    rows = list(variant_rows(text[split + 1 :], header, sample_index=index))
     return Variants(rows, header, sample)
 
 

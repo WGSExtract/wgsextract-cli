@@ -662,9 +662,17 @@ def run_chain_annotate(
     verify_dependencies(["bcftools", "tabix"])
     annotations = _annotations(params)
     table_format = params.table_format or "tsv"
-    if params.to_table:
-        check_format(table_format)
     input_file = require_vcf_input(params)
+    sample = None
+    if params.to_table:
+        from wgsextract_cli.core.vcf_samples import list_samples, vcf_sample_index
+
+        check_format(table_format)
+        samples = list_samples(input_file)
+        index = vcf_sample_index(
+            samples, params.sample, path=input_file, allow_sites_only=True
+        )
+        sample = samples[index] if index is not None else None
     outdir = absolute_path(params.outdir or absolute_path(input_file).parent)
     final_out = outdir / "chain_annotated.vcf.gz"
     if same_path(final_out, input_file):
@@ -770,7 +778,10 @@ def run_chain_annotate(
             if params.to_table:
                 run_table(
                     VcfTableParams(
-                        input=final_out, outdir=outdir, table_format=table_format
+                        input=final_out,
+                        outdir=outdir,
+                        table_format=table_format,
+                        sample=sample,
                     )
                 )
         except BaseException:

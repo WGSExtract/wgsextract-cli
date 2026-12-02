@@ -265,12 +265,13 @@ def test_1178_ambiguous_gene_lists_candidates_not_a_first_hit(sample, gene, cand
     assert [c["symbol"] for c in resolution["candidates"]] == candidates
 
 
-def test_1178_multi_sample_vcf_needs_the_sample_named(tmp_path):
+def test_1900_lookup_selects_literal_sample_names(tmp_path):
     rows = ["chr1\t1000\t.\tA\tG\t50\tPASS\t.\tGT:DP:GQ\t0/0:30:60\t1/1:30:60"]
-    vcf = Path(_vcf(tmp_path / "two.vcf", rows, samples="A\tB"))
+    sample = "^B,other"
+    vcf = Path(_vcf(tmp_path / "two.vcf", rows, samples=f"A\t{sample}"))
     with pytest.raises(api.CommandFailed, match="2 samples"):
         _lookup(input=vcf, locus="GRCh38:chr1:1000")
-    site = _lookup(input=vcf, locus="GRCh38:chr1:1000", sample="B").details["site"]
+    site = _lookup(input=vcf, locus="GRCh38:chr1:1000", sample=sample).details["site"]
     assert (site["genotype"], site["status"]) == ("1/1", "confident_call")
 
 

@@ -655,13 +655,23 @@ def test_1900_multisample_confidence_does_not_label_an_unselected_person():
     assert lines[-2].endswith("\t0/0:30,0:30:99")
 
 
-def test_multisample_site_totals_are_not_one_samples_evidence():
+@needs_bcftools
+def test_1900_multisample_site_totals_are_not_one_samples_evidence(tmp_path):
     # INFO/DP and DP4 pool both samples: alone they can't vouch for the first.
     text = _text(["100 . C T 50 PASS DP=60;DP4=15,15,15,15 GT:GQ 0/1:99"])
-    text = text.replace("\tS\n", "\tS\tT\n").replace(":99\n", ":99\t0/0:99\n")
+    text = text.replace("\tS\n", "\tS\t^T,other\n").replace(
+        "0/1:99\n", "0/0:99\t0/1:99\n"
+    )
+    text = text.replace(
+        "##fileformat=VCFv4.2\n",
+        '##fileformat=VCFv4.2\n##INFO=<ID=DP,Number=1,Type=Integer,Description="Depth">\n',
+    )
+    source = tmp_path / "family.vcf"
+    source.write_text(text, encoding="utf-8")
+    out = tmp_path / "labelled.vcf.gz"
     t = Thresholds(min_depth=10, high_depth=20, min_gq=20, high_gq=30)
     with results.collecting(results.CommandResult(command="test")):
-        (finding,) = list(label_records(text.splitlines(), t, sample="S"))[-1].findings
+        (finding,) = label_vcf(source, out, t, sample="^T,other").findings
     assert finding.confidence.label == "moderate"
     assert finding.confidence.reasons == ["depth_unknown", "allele_balance_unknown"]
 

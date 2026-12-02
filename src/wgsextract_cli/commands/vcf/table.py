@@ -53,7 +53,12 @@ from wgsextract_cli.core.variant_table import (
     parse_header,
     variant_rows,
 )
-from wgsextract_cli.core.vcf_samples import vcf_sample_index
+from wgsextract_cli.core.vcf_samples import (
+    check_sample_view,
+    list_samples,
+    sample_view_args,
+    vcf_sample_index,
+)
 
 from .basic import require_vcf_input, vcf_input_handler
 from .panel_slice import indexed_vcf, resolve_panel_slice
@@ -275,6 +280,11 @@ def run_table(params: VcfTableParams) -> None:
     input_vcf = require_vcf_input(params)
     if not Path(input_vcf).is_file():
         raise UsageError(f"VCF not found: {input_vcf}")
+    samples = list_samples(input_vcf)
+    index = vcf_sample_index(
+        samples, params.sample, path=input_vcf, allow_sites_only=True
+    )
+    sample = samples[index] if index is not None else None
     outdir = str(absolute_path(params.outdir or Path(input_vcf).parent))
     Path(outdir).mkdir(parents=True, exist_ok=True)
     source = input_vcf
@@ -297,6 +307,9 @@ def run_table(params: VcfTableParams) -> None:
     command = ["bcftools", "view", "--no-version"]
     logging.info(f"Writing the variant table from {input_vcf}...")
     with ExitStack() as stack:
+        command += stack.enter_context(
+            sample_view_args(sample if len(samples) > 1 else None, fallback=outdir)
+        )
         if scope is not None:
             work = stack.enter_context(scratch_directory(outdir, ".wgse_table_panel_"))
             command += scope.args(work)
@@ -308,10 +321,7 @@ def run_table(params: VcfTableParams) -> None:
         stream = VcfStream([*command, input_vcf], errors)
         stack.callback(stream.close)
         header = stream.header
-        index = vcf_sample_index(
-            header.samples, params.sample, path=source, allow_sites_only=True
-        )
-        sample = header.samples[index] if index is not None else None
+        check_sample_view(source, header.samples, sample)
         build = (scope.build if scope else None) or _reference_build(header)
         annotations = ",".join(header.annotations)
         protein_annotation_fields = protein.annotation_fields(
@@ -338,7 +348,7 @@ def run_table(params: VcfTableParams) -> None:
             variant_rows(
                 stream.stdout,
                 header,
-                sample_index=index,
+                sample_index=0 if sample is not None else None,
                 carried_only=not params.all_alleles,
                 pharmcat=pharmcat,
             ),

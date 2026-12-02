@@ -24,7 +24,7 @@ import subprocess
 from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
-from typing import IO, Any
+from typing import Any
 
 from wgsextract_cli.core import clinical_evidence
 from wgsextract_cli.core.atomic_output import atomic_output
@@ -125,6 +125,7 @@ from ._confidence_rules import (
 from ._confidence_rules import (
     thresholds_from as thresholds_from,
 )
+from ._confidence_sink import OutputError, bgzip_labels, collect_labels
 
 CONF_TAG, REASONS_TAG = "WGSE_CONF", "WGSE_CONF_REASONS"
 # Imputed rarer than this in the panel is never listed as a finding: imputation
@@ -266,6 +267,7 @@ def label_records(
     include_reference: bool = False,
     sample: str | None = None,
     sample_input: PathInput | None = None,
+    cohort: bool = False,
 ) -> Iterator[str | ConfidenceSummary]:
     """Label VCF text lines; yields output lines, then the summary last.
 
@@ -334,7 +336,7 @@ def label_records(
         alts = fields[4].split(",")
         info = _parse_info(fields[7])
         extra: frozenset[str] = frozenset()
-        if len(fields) > 10:
+        if cohort or len(fields) > 10:
             extra = COHORT_INFO | {clinical_evidence.ORIGIN}
             info.pop(clinical_evidence.ORIGIN, None)
         fmt: dict[str, str] = {}
@@ -371,7 +373,7 @@ def label_records(
                     thresholds=thresholds,
                     mq_kind=mq_kind,
                     caller=summary.caller,
-                    samples=max(len(fields) - 9, 1),
+                    samples=2 if extra else 1,
                     contaminated=contamination is not None,
                     reference=reference_record,
                     ploidy=(
@@ -489,6 +491,16 @@ def label_vcf(
     as source_vcf may be an intermediate written elsewhere), then source_vcf
     and out_vcf."""
     from wgsextract_cli.core.contamination import contaminated, warn_if_contaminated
+    from wgsextract_cli.core.vcf_samples import (
+        list_samples,
+        sample_view_args,
+        vcf_sample_index,
+    )
+
+    sample_input = next((path for path in samples if path is not None), source_vcf)
+    names = list_samples(source_vcf)
+    index = vcf_sample_index(names, sample, path=sample_input, allow_sites_only=True)
+    sample = names[index] if index is not None else None
 
     freemix = None
     for file in (*samples, source_vcf, out_vcf):
@@ -500,9 +512,17 @@ def label_vcf(
         view += ["-i", include]
     if regions_file:
         view += ["-R", str(regions_file)]
-    reader, reader_errors = start_with_stderr_tail(
-        [*view, str(source_vcf)], stdout=subprocess.PIPE
-    )
+    with contextlib.ExitStack() as startup:
+        args = startup.enter_context(
+            sample_view_args(
+                sample if len(names) > 1 else None,
+                fallback=Path(out_vcf).parent if out_vcf is not None else None,
+            )
+        )
+        reader, reader_errors = start_with_stderr_tail(
+            [*view, *args, str(source_vcf)], stdout=subprocess.PIPE
+        )
+        stack = startup.pop_all()
     assert reader.stdout is not None
     labelled = label_records(
         reader.stdout,
@@ -514,7 +534,8 @@ def label_vcf(
         contamination=freemix,
         include_reference=include_reference,
         sample=sample,
-        sample_input=next((path for path in samples if path is not None), source_vcf),
+        sample_input=sample_input,
+        cohort=len(names) > 1,
     )
 
     def reader_failed() -> bool:
@@ -527,12 +548,12 @@ def label_vcf(
 
     try:
         if out_vcf is None:
-            summary = _write(labelled, None)
+            summary = collect_labels(labelled)
             if reader_failed():
                 raise reader_error()
         else:
             with atomic_output(out_vcf) as staged, open(staged, "wb") as sink:
-                summary = _write_bgzipped(labelled, sink, out_vcf)
+                summary = bgzip_labels(labelled, sink, out_vcf)
                 if reader_failed():
                     raise reader_error()
     except BaseException as error:
@@ -542,13 +563,14 @@ def label_vcf(
         reader.stdout.close()
         status = reader.wait()
         if status not in (0, -_SIGPIPE) and not isinstance(
-            error, (_OutputError, _ReaderError, KeyboardInterrupt)
+            error, (OutputError, _ReaderError, KeyboardInterrupt)
         ):
             raise reader_error() from error
         raise
     finally:
         reader_errors.join()
         reader.stdout.close()
+        stack.close()
     if out_vcf is not None:
         ensure_vcf_indexed(out_vcf)
     return summary
@@ -557,47 +579,8 @@ def label_vcf(
 _SIGPIPE = getattr(signal, "SIGPIPE", 13)
 
 
-class _OutputError(WGSExtractError):
-    """bgzip, not the reading bcftools, failed."""
-
-
 class _ReaderError(WGSExtractError):
     """The reading bcftools failed."""
-
-
-def _write_bgzipped(
-    labelled: Iterable[str | ConfidenceSummary], sink: IO[bytes], out_vcf: PathInput
-) -> ConfidenceSummary:
-    writer, writer_errors = start_with_stderr_tail(
-        ["bgzip", "-c"], stdin=subprocess.PIPE, stdout=sink
-    )
-    assert writer.stdin is not None
-    stopped = False
-    try:
-        summary = _write(labelled, writer.stdin)
-    except OSError:
-        stopped = True  # bgzip stopped reading: its status and stderr say why
-    finally:
-        with contextlib.suppress(OSError):
-            writer.stdin.close()
-        status = writer.wait()
-        writer_errors.join()
-        if status != 0 or stopped:
-            raise _OutputError(
-                f"bgzip failed writing {out_vcf}: {writer_errors.tail()}"
-            )
-    return summary
-
-
-def _write(
-    labelled: Iterable[str | ConfidenceSummary], sink: IO[str] | None
-) -> ConfidenceSummary:
-    for item in labelled:
-        if isinstance(item, ConfidenceSummary):
-            return item
-        if sink is not None:
-            sink.write(item + "\n")
-    raise WGSExtractError("Labelling produced no summary.")
 
 
 def _counts_text(summary: ConfidenceSummary) -> str:

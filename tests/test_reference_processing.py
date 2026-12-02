@@ -1,7 +1,6 @@
 """Genome download-and-process, deletion, bootstrap, ploidy and gnomAD installs,
 with download_file faked by writing small real files to its destination."""
 
-import contextlib
 import errno
 import gzip
 import hashlib
@@ -107,7 +106,7 @@ def _assert_installed(lib: Path, final: str) -> Path:
         "reference_ncounts.tsv",
         ".reference_ncounts.tsv.guard",
     }
-    assert not leftovers
+    assert not {name for name in leftovers if not name.startswith(".wgse_publish-")}
     return path
 
 
@@ -265,16 +264,18 @@ def test_cancelled_install_is_not_reported_installed(tmp_path, monkeypatch, kind
 
 
 @needs_htslib
-def test_failed_reinstall_does_not_read_as_installed(tmp_path, monkeypatch):
+def test_1901_failed_reinstall_preserves_the_previous_install(tmp_path, monkeypatch):
     payload = {_genome()["url"]: gzip.compress(FASTA)}
     _fake_download(monkeypatch, payload)
     assert rp.download_and_process_genome(_genome(), str(tmp_path))
+    fasta = tmp_path / "genomes/hs38.fa.gz"
+    before = fasta.read_bytes()
 
     whole = gzip.compress(FASTA)
     payload[_genome()["url"]] = whole[: len(whole) // 2]  # truncated gzip
-    with contextlib.suppress(WGSExtractError):
-        rp.download_and_process_genome(_genome(), str(tmp_path), restart=True)
-    assert get_genome_status("hs38.fa.gz", str(tmp_path)) != "installed"
+    assert not rp.download_and_process_genome(_genome(), str(tmp_path), restart=True)
+    assert get_genome_status("hs38.fa.gz", str(tmp_path)) == "installed"
+    assert fasta.read_bytes() == before
 
 
 @needs_htslib
