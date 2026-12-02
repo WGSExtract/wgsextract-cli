@@ -3,6 +3,7 @@ pharmgkb/gerp/chain-annotate) on tiny VCFs and annotation sources, and the
 downloads that install those sources."""
 
 import gzip
+import io
 import json
 import os
 import re
@@ -15,6 +16,7 @@ import pytest
 
 from tests.home_isolation import state_directory_setting
 from tests.htslib_helpers import needs_tools, reference_for_vcf, run_wgsextract
+from tests.http_server import serving
 from tests.smoke_utils import run_cli
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import WGSExtractError
@@ -633,8 +635,9 @@ PGX_CLINICAL = (
 )
 
 
-def _zip_with(dest: str, member: str, text: str, created: str = "") -> None:
-    with zipfile.ZipFile(dest, "w") as archive:
+def _zip_with(member: str, text: str, created: str = "") -> bytes:
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w") as archive:
         archive.writestr("README.pdf", "x")
         archive.writestr(member, text)
         if created:
@@ -642,29 +645,36 @@ def _zip_with(dest: str, member: str, text: str, created: str = "") -> None:
                 "LICENSE.txt", "ClinPGx licence\nUnder no circumstances..."
             )
             archive.writestr(f"CREATED_{created}.txt", "Created")
+    return data.getvalue()
+
+
+@pytest.fixture
+def clinpgx_server(monkeypatch):
+    from wgsextract_cli.core import pharmgkb
+
+    with serving(None) as server:
+        monkeypatch.setattr(pharmgkb, "CLINICAL_URL", server.url_for("clinical.zip"))
+        monkeypatch.setattr(pharmgkb, "VARIANTS_URL", server.url_for("variants.zip"))
+        yield server
 
 
 @needs_bcftools
-def test_pharmgkb_download_builds_the_hg38_table(tmp_path):
+def test_pharmgkb_download_builds_the_hg38_table(tmp_path, clinpgx_server):
     from wgsextract_cli.core import pharmgkb
 
     ref = tmp_path / "downloads"
     ref.mkdir()
     (ref / "pharmgkb_hg38.zip").write_text("old archive")
 
-    def fake_download(url, dest, *_args):
-        if url == pharmgkb.CLINICAL_URL:
-            _zip_with(dest, "clinical_annotations.tsv", PGX_CLINICAL, "2025-07-05")
-        else:
-            _zip_with(dest, "variants.tsv", PGX_VARIANTS, "2026-11-05")
-        return True
-
-    with patch.object(pharmgkb, "download_file", side_effect=fake_download):
-        assert pharmgkb.download_pharmgkb(str(tmp_path)) is True
-    assert sorted(os.listdir(ref)) == [
-        "pharmgkb_hg38.tsv.gz",
-        "pharmgkb_hg38.tsv.gz.tbi",
-    ]
+    clinpgx_server.files["clinical.zip"] = _zip_with(
+        "clinical_annotations.tsv", PGX_CLINICAL, "2025-07-05"
+    )
+    clinpgx_server.files["variants.zip"] = _zip_with(
+        "variants.tsv", PGX_VARIANTS, "2026-11-05"
+    )
+    assert pharmgkb.download_pharmgkb(str(tmp_path))
+    assert not list(ref.glob("*.zip"))
+    assert (ref / "pharmgkb_hg38.tsv.gz.tbi").is_file()
     with gzip.open(ref / "pharmgkb_hg38.tsv.gz", "rt") as f:
         lines = f.read().splitlines()
     assert [line for line in lines if not line.startswith("##")] == [
@@ -682,23 +692,24 @@ def test_pharmgkb_download_builds_the_hg38_table(tmp_path):
     assert "##retrieved=20" in header
 
 
-def test_pharmgkb_download_fails_without_placeable_annotations(tmp_path):
+def test_pharmgkb_download_fails_without_placeable_annotations(
+    tmp_path, clinpgx_server
+):
     from wgsextract_cli.core import pharmgkb
 
-    def fake_download(url, dest, *_args):
-        if url == pharmgkb.CLINICAL_URL:
-            _zip_with(dest, "clinical_annotations.tsv", PGX_CLINICAL)
-        else:  # rs200 only on GRCh37
-            _zip_with(dest, "variants.tsv", PGX_VARIANTS.replace("16.10", "16.9"))
-        return True
+    clinpgx_server.files["clinical.zip"] = _zip_with(
+        "clinical_annotations.tsv", PGX_CLINICAL
+    )
+    clinpgx_server.files["variants.zip"] = _zip_with(
+        "variants.tsv", PGX_VARIANTS.replace("16.10", "16.9")
+    )
+    assert not pharmgkb.download_pharmgkb(str(tmp_path))
+    assert not (tmp_path / "downloads" / pharmgkb.DEST_NAME).exists()
 
-    with patch.object(pharmgkb, "download_file", side_effect=fake_download):
-        assert pharmgkb.download_pharmgkb(str(tmp_path)) is False
-    assert os.listdir(tmp_path / "downloads") == []
-
-    with patch.object(pharmgkb, "download_file", return_value=False) as dl:
-        assert pharmgkb.download_pharmgkb(str(tmp_path)) is False
-    dl.assert_called_once()  # the variants file isn't fetched after a failure
+    del clinpgx_server.files["clinical.zip"]
+    clinpgx_server.get_paths.clear()
+    assert not pharmgkb.download_pharmgkb(str(tmp_path))
+    assert clinpgx_server.get_paths == ["clinical.zip"]
 
 
 # --- regressions ------------------------------------------------------------
