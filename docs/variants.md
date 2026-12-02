@@ -520,7 +520,11 @@ T2T-CHM13v2.0. They round difficult intervals outward to 1 kb. Add
 `--download` to use the original mask boundaries; this fetches only
 two public BEDs for the assembly into the reference library, never
 sending any target or sample data. Masked intervals are usually withheld as
-`specialist_caller_required`. The exception is an exact whole-gene RefSeq
+`specialist_caller_required`. These rows report `gc_matched_depth` and
+`expected_coverage_bin` when a matching baseline bin exists, but leave
+`copy_number`, `confidence`, and `copy_number_estimate` blank.
+Panel audit excludes these rows from CNV scoring. The exception to
+withholding a call is an exact whole-gene RefSeq
 span for a curated deletion locus: GSTM1, GSTT1, UGT2B17, RHD, LCE3B or
 LCE3C, when present on that reference's primary assembly (for example, GSTT1
 has no primary span in the bundled GRCh38 annotations). BED labels alone do
