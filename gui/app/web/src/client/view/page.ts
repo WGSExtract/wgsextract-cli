@@ -3,7 +3,7 @@ import type { BundlePage, ManifestLocation, PageSection, ValueMap } from "../../
 import { visibleActions, visibleControls, visibleSections } from "../../../../shared/ui-mode.js";
 import type { ActionInvocations } from "../action-invocations.js";
 import { escapeAttribute, escapeHTML } from "../dom.js";
-import { commandContext, renderIconTitle, renderInlineError, renderLoadingBox } from "../model.js";
+import { commandContext, renderIconTitle, renderLoadingBox } from "../model.js";
 import { ensureDataSource } from "../operations.js";
 import { isSectionCollapsible, isSectionExpanded, sectionExpansionKey } from "../section-expansion.js";
 import { state } from "../state.js";
@@ -11,12 +11,14 @@ import { renderActionRows } from "./actions.js";
 import { renderCertificationDirectory } from "./certification-directory.js";
 import { matrixClaims } from "./checkbox-matrix.js";
 import { renderControls } from "./controls.js";
+import { pageSetupErrors, renderDataSourceError, reportDataSourceSetupError, type ReportSetupRequired } from "./data-source-error.js";
 import { renderDisclosureHeader } from "./section-header.js";
 import { renderSetupStatusSection, renderStandardOptionsAccessory } from "./settings.js";
 import { renderSettingFolderMoveDialog, renderWorkspaceLocationRows } from "./workspace-location.js";
 
 export function renderPage(page: BundlePage, invocations: ActionInvocations = new Map()) {
-    const sections = renderSections(page, invocations);
+    const setupErrors = pageSetupErrors();
+    const sections = renderSections(page, invocations, setupErrors.report);
     const certification = state.manifest?.id === "wgs-extract"
         ? renderCertificationDirectory(page.id, [...invocations.values()].filter(({ reference }) => reference.pageID === page.id).map(({ action }) => action))
         : "";
@@ -25,6 +27,7 @@ export function renderPage(page: BundlePage, invocations: ActionInvocations = ne
       ${renderPageHeader(page)}
       ${page.id === "settings" ? `${renderSetupStatusSection()}${renderStandardOptionsAccessory()}` : ""}
       <div class="sections">
+        ${setupErrors.render()}
         ${sections}
       </div>
       ${certification}
@@ -47,7 +50,7 @@ export function renderPagePreview(page: BundlePage) {
         `<section class="card"><header class="section-header"><h3>${renderIconTitle(section.title, section.iconName, section.textIcon, "▦")}</h3></header></section>`
     ).join("")}</div></article>`;
 }
-function renderSections(page: BundlePage, invocations: ActionInvocations): string {
+function renderSections(page: BundlePage, invocations: ActionInvocations, reportSetupRequired: ReportSetupRequired | undefined): string {
     const sections = visibleSections(page, state.uiMode);
     const rendered: string[] = [];
     for (let index = 0; index < sections.length; index += 1) {
@@ -61,10 +64,10 @@ function renderSections(page: BundlePage, invocations: ActionInvocations): strin
                 index += 1;
             }
         }
-        rendered.push(renderSection(section, page, invocations, children));
+        rendered.push(renderSection(section, page, invocations, children, reportSetupRequired));
         const expanded = isSectionExpanded(page, section);
         for (const child of children) {
-            const html = expanded ? renderSection(child, page, invocations) : "";
+            const html = expanded ? renderSection(child, page, invocations, [], reportSetupRequired) : "";
             rendered.push(html || (isSectionCollapsible(section) ? hiddenSectionBody(child) : ""));
         }
     }
@@ -81,19 +84,21 @@ function hiddenSectionBody(section: PageSection): string {
 }
 /** Each section data source's last values, shown while it reloads. */
 const lastSectionValues = new Map<string, ValueMap>();
-export function renderSection(section: PageSection, page: BundlePage, invocations: ActionInvocations = new Map(), subsections: PageSection[] = []) {
+export function renderSection(section: PageSection, page: BundlePage, invocations: ActionInvocations = new Map(), subsections: PageSection[] = [], reportSetupRequired?: ReportSetupRequired) {
     const key = `section:${section.id}`;
     const location: ManifestLocation = { pageID: page.id, sectionID: String(section.id ?? "") };
     if (section.dataSource) {
         ensureDataSource(key, location, commandContext());
     }
+    const setupErrorReported = section.dataSource && reportDataSourceSetupError(key, reportSetupRequired);
+    const lastValuesKey = JSON.stringify([state.bundleRootPath, page.id, section.id]);
     const payloadValues = state.dataSourcePayloads.get(key)?.values;
     if (payloadValues) {
-        lastSectionValues.set(key, payloadValues);
+        lastSectionValues.set(lastValuesKey, payloadValues);
     }
     // While the section's data source reloads (after any field change), keep its last values, so an option
     // they enable (2M once its panel is installed) isn't dropped from a command run in the meantime.
-    const sectionValues = payloadValues ?? (state.loadingDataSources.has(key) ? lastSectionValues.get(key) : undefined) ?? {};
+    const sectionValues = payloadValues ?? (state.loadingDataSources.has(key) ? lastSectionValues.get(lastValuesKey) : undefined) ?? {};
     // A checkbox option disabled by the section's values (a missing download) is never passed to its actions,
     // judged on the options the controls show, including those their own data sources supply.
     const shownControls = (section.controls ?? []).map((control) => {
@@ -135,13 +140,11 @@ export function renderSection(section: PageSection, page: BundlePage, invocation
       ${controls.length
         ? `<div class="controls">
         ${workspaceRows}
-        ${renderControls(controls, context, location, invocations)}
+        ${renderControls(controls, context, location, invocations, reportSetupRequired)}
       </div>`
         : ""}
       ${state.loadingDataSources.has(key) ? renderLoadingBox(state.labels.loadingTitle) : ""}
-      ${state.dataSourceErrors.has(key)
-        ? renderInlineError(state.dataSourceErrors.get(key), `<button type="button" data-retry-source="${escapeAttribute(key)}">${escapeHTML(state.labels.retryButtonTitle)}</button>`)
-        : ""}
+      ${section.dataSource && !setupErrorReported ? renderDataSourceError(key) : ""}
       ${sectionActions.length ? renderActionRows(sectionActions, context, location, invocations) : ""}
     `;
     return `

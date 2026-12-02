@@ -32,8 +32,9 @@ export function bindNavigationEvents(root: HTMLElement, bootstrap: Bootstrap) {
         "[data-setup-prompt-dismiss]": dismissSetupPrompt,
         "[data-open-bundle-workspace]": () => openBundleWorkspace(),
         "[data-load-bundle]": () => loadBundleFromPicker(bootstrap),
-        "[data-result-open-setup]": async () => {
+        "[data-result-open-setup], [data-open-setup-review]": async (button) => {
             state.activePageID = setupPageID();
+            if (button.hasAttribute("data-open-setup-review")) state.setupExpanded = true;
             await persistAndRender();
         },
         "[data-sidebar-toggle]": () => {

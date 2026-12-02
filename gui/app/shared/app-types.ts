@@ -90,6 +90,11 @@ export interface DataSourcePayload {
     [key: string]: unknown;
 }
 
+export interface DataSourceError {
+    code: "setup-required" | "command-unavailable" | "load-failed";
+    details: string;
+}
+
 export interface PrecheckResult {
     severity?: string;
     message?: string;
@@ -295,7 +300,7 @@ export interface WebUIState {
     configValues: ValueMap;
     configFilePaths: StringMap;
     dataSourcePayloads: Map<string, DataSourcePayload>;
-    dataSourceErrors: Map<string, string>;
+    dataSourceErrors: Map<string, DataSourceError>;
     loadingDataSources: Set<string>;
     /** Collapsible sections the user opened or closed from their default, by "pageID/sectionID". */
     toggledSections: Set<string>;

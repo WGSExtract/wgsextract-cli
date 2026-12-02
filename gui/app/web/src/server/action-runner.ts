@@ -3,7 +3,7 @@ import { homedir, platform, tmpdir } from "node:os";
 import path from "node:path";
 import { commandLine, evaluateNumeric, firstPathValue, interpolate, renderedCommand } from "../../../shared/rendering.js";
 import { commandWithResultArguments, parseResultDocumentText, resultDocumentInFile, type ResultDocument, type ResultDocumentSpec } from "../../../shared/result-document.js";
-import type { ActionSpec, BundleManifest, CommandContext, DataSourcePayload, Labels, LastResultDocumentPaths, LooseRecord, ProcessResult, RunProcess, StringMap, ValueMap } from "../../../shared/types.js";
+import type { ActionSpec, BundleManifest, CommandContext, DataSourceError, DataSourcePayload, Labels, LastResultDocumentPaths, LooseRecord, ProcessResult, RunProcess, StringMap, ValueMap } from "../../../shared/types.js";
 import { decodeXML, environmentKey, formatGB, resolveBundlePath, resolveUserPath, bundleEnvironment } from "./paths.js";
 import { platformCommand } from "./platform-command.js";
 import { isPlatformScriptReference, resolvePlatformScriptPath } from "./platform-scripts.js";
@@ -168,6 +168,22 @@ export async function runDataSource(dataSourceValue: LooseRecord | undefined, co
     }
 }
 
+export class DataSourceProcessError extends Error {
+    readonly diagnostic: DataSourceError;
+
+    constructor(sourcePath: string, exitCode: number | null, stderr: string) {
+        super(`Data source ${sourcePath} exited ${exitCode}: ${stderr || "no stderr"}`);
+        // The bundle launchers check for an installed runtime before running the requested command.
+        // Exit 127 alone can also mean an unrelated command is missing.
+        const missingRuntime = /^(?:Error: )?(?:WGS Extract (?:bundle )?runtime is not installed at |WGS Extract CLI setup has not finished[: (]|WGS Extract's tools are missing from |Cannot activate WGS Extract's runtime: .*\. Run Setup again\.)/m.test(stderr)
+            || /(?:^|: )Pixi was not found\. Run the WGS Extract setup action again\.\s*$/m.test(stderr);
+        this.diagnostic = {
+            code: missingRuntime ? "setup-required" : exitCode === 127 ? "command-unavailable" : "load-failed",
+            details: stderr.trim() ? stderr : this.message,
+        };
+    }
+}
+
 /** Runs a data source's script and returns what it printed, unparsed, with the transform that maps it. */
 export async function runDataSourceScript(
     dataSourceValue: LooseRecord | undefined,
@@ -198,7 +214,7 @@ export async function runDataSourceScript(
     }
     const result = await runProcess(executable, args, { cwd: workingDirectory, env, timeoutMs: timeoutMs ?? dataSource.timeoutMs ?? dataSourceTimeoutMs });
     if (result.exitCode !== 0) {
-        throw new Error(`Data source ${dataSource.path} exited ${result.exitCode}: ${result.stderr || "no stderr"}`);
+        throw new DataSourceProcessError(dataSource.path, result.exitCode, result.stderr);
     }
     return { path: dataSource.path, stdout: result.stdout, ...(dataSource.transform ? { transform: dataSource.transform } : {}) };
 }
