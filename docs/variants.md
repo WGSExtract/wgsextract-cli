@@ -491,7 +491,7 @@ are not a diagnosis.
 Use `typing target-cnv` to estimate germline copy number over named intervals
 in an indexed short-read WGS BAM or CRAM. Supply a matching indexed FASTA
 and a BED (zero-based start, exclusive end; optional target name in column 4).
-For gene spans, use `panel bed --build BUILD --genes SYMBOLS --pad-kb 0`.
+For exact gene spans, use `panel bed --build BUILD --genes SYMBOLS --no-merge`.
 
 ```sh
 wgsextract typing target-cnv -i sample.cram --ref hs38.fa.gz --bed targets.bed

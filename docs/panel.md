@@ -51,6 +51,23 @@ Genes resolved in hg38 (NCBI RefSeq GCF_000001405.40-RS_2025_08):
 | `panel_haplotype_pharmcat_gene` | A haplotype watches a gene whose star alleles PharmCAT calls. The watch is allowed, but `wgsextract vcf pharmcat` handles that gene's exceptions and copy-number alleles; this watch only matches the panel's combinations. |
 | `panel_build_differs` | `--build` differs from the panel's build, so its sites and haplotypes can't be audited on that build. |
 
+## Export a gene BED
+
+`panel bed --panel FILE` takes the resolved genes from a JSON or TOML panel's
+groups and haplotype watches, skipping unresolved names with warnings. It
+doesn't turn standalone sites into gene targets. You can also give
+`--genes`, `--gene-file` or `--preset`. Coordinates use `--build`, the
+identified `--ref` build, the panel's build, or hg38, in that order.
+
+By default, the BED is padded by 100 kb per side and merged for adaptive
+sampling. Use `--no-merge` for exact RefSeq spans, with the canonical gene
+symbol in column 4. Padding is then zero; nonzero `--pad-kb` and presets
+that define multi-gene spans are rejected. Overlapping genes stay separate:
+
+```console
+wgsextract panel bed --genes CYP21A2,TNXB --no-merge
+```
+
 ## The format: `wgsextract.panel/1`
 
 A panel is TOML (`.toml`) or the same structure in JSON (`.json`). Both are
@@ -249,17 +266,30 @@ the estimated number of extra copies. `panel check` validates the weights
 without reading sample data.
 
 Before reviewing variants or depth calls, choose a control pool independently
-of the observed outcomes. Put both the pool and panel genes in one BED, with
-one exact, nonoverlapping, 0-based half-open RefSeq gene span per row and the
-canonical symbol in column 4. Use this same design and WGS alignment for the
-entire screen. Padded targets, merged spans, partial genes and duplicate
-targets are not accepted. The placement in `panel check` gives exact spans
-on the panel's build. For example:
+of the observed outcomes. `panel bed --no-merge --control-pool N` can generate
+one BED for both the panel genes and controls, with one exact, nonoverlapping,
+0-based half-open RefSeq span per row. It selects controls offline, using the
+bundled conservative GIAB v3.5 segmental-duplication and low-mappability
+mask. Eligible controls are protein-coding genes with a unique autosomal locus
+and coding sequence (MANE Select on GRCh38). Selection excludes panel genes
+and overlaps with targets or other controls. It fails if it cannot select all N.
+`--seed` (default 0) makes the selection repeatable. This designs intervals;
+depth, callability and availability of matched controls still depend on the
+sample. With `--panel`, the control BED must use the declared panel build,
+if any. Use the same design and WGS alignment for the entire screen.
+
+An overlapping panel (such as `CYP21A2,TNXB`) can be exported exactly
+without controls, but cannot be used as-is for a joint target-CNV audit.
+Padded, merged, partial, duplicated and multi-locus targets are also not
+accepted. The placement in `panel check` gives exact spans on the panel's
+build. For example:
 
 ```console
+wgsextract panel bed --panel my_panel.json --no-merge --control-pool 500 \
+  --seed 1 --outdir design
 wgsextract typing target-cnv --input sample.bam --ref matching.fa.gz \
-  --bed whole_genes_and_controls.bed --outdir depth
-wgsextract panel audit --panel my_panel.toml --vcf-input sample.vcf.gz \
+  --bed design/*_exact_controls500_seed1.bed --outdir depth
+wgsextract panel audit --panel my_panel.json --vcf-input sample.vcf.gz \
   --gvcf sample.g.vcf.gz --null-sets 2000 --research-panel \
   --target-cnv depth/sample.target-cnv.tsv \
   --target-cnv-manifest depth/manifests/sample.target-cnv.tsv.manifest.json

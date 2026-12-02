@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
+from math import isfinite
 from pathlib import Path
 from typing import Any
 
@@ -15,24 +16,33 @@ from .._params import Params, param
 from .._shared import outdir_param, ref_param
 
 
+class _DefaultPadding(float):
+    """Keep the numeric API default distinct from an explicitly supplied 100."""
+
+
 @dataclass(frozen=True, kw_only=True)
 class PanelBedParams(Params):
-    """Write a BED of padded, merged gene regions for adaptive sampling."""
+    """Write padded or exact gene regions to BED."""
 
     COMMAND = "panel bed"
 
     genes: tuple[str, ...] = param(
         (),
-        help="Gene symbols, comma-separated (repeatable), e.g. CYP2D6,HLA-A",
+        help="Comma-separated gene symbols (repeatable).",
         flags=("--genes",),
         metavar="SYMBOLS",
         action="append",
     )
     gene_file: Path | None = param(
         None,
-        help="File of gene symbols, one per line (or comma- or space-separated; "
-        "# starts a comment)",
+        help="Gene list file (# starts a comment).",
         flags=("--gene-file",),
+        path="file",
+        metavar="FILE",
+    )
+    panel: Path | None = param(
+        None,
+        help="Research panel (wgsextract.panel/1, TOML or JSON).",
         path="file",
         metavar="FILE",
     )
@@ -46,23 +56,34 @@ class PanelBedParams(Params):
     )
     build: str | None = param(
         None,
-        help="Coordinates of hg38 (GRCh38), t2t (CHM13v2.0) or hg19 (GRCh37) "
-        "(default: --ref's build, else hg38)",
+        help="Coordinate build (default: --ref, panel, then hg38).",
         flags=("--build",),
         choices=BUILDS,
     )
     pad_kb: float = param(
-        100.0,
-        help="Padding added to each side of every gene, in kb (default: 100)",
+        _DefaultPadding(100.0),
+        help="Padding per side (100 kb by default; 0 with --no-merge).",
         flags=("--pad-kb",),
         metavar="KB",
         minimum=0,
+    )
+    no_merge: bool = param(
+        False, help="Keep exact, separate gene spans.", action="store_true"
+    )
+    control_pool: int | None = param(
+        None,
+        help="Add N unmasked autosomal controls (requires --no-merge).",
+        metavar="N",
+        minimum=1,
+    )
+    seed: int | None = param(
+        None, help="Control selection seed (default: 0).", minimum=0
     )
     ref: Path | None = ref_param()
     outdir: Path | None = outdir_param("the current folder")
     list_presets: bool = param(
         False,
-        help="List the presets, their sources and genes; writes no files.",
+        help="List presets without writing a BED.",
         flags=("--list-presets",),
         action="store_true",
     )
@@ -71,8 +92,25 @@ class PanelBedParams(Params):
         for name in ("genes", "presets"):
             object.__setattr__(self, name, tuple(getattr(self, name) or ()))
         super().__post_init__()
-        if not (self.list_presets or self.genes or self.gene_file or self.presets):
-            raise UsageError("Give --genes, --gene-file or --preset.")
+        if not (
+            self.list_presets
+            or self.genes
+            or self.gene_file
+            or self.presets
+            or self.panel
+        ):
+            raise UsageError("Give --genes, --gene-file, --preset or --panel.")
+        if self.no_merge:
+            if isinstance(self.pad_kb, _DefaultPadding):
+                object.__setattr__(self, "pad_kb", 0.0)
+            elif self.pad_kb != 0:
+                raise UsageError("--no-merge requires --pad-kb 0 or no --pad-kb.")
+        if not isfinite(self.pad_kb * 1000):
+            raise UsageError("--pad-kb is too large or not finite.")
+        if self.control_pool is not None and not self.no_merge:
+            raise UsageError("--control-pool requires --no-merge.")
+        if self.seed is not None and self.control_pool is None:
+            raise UsageError("--seed requires --control-pool.")
 
 
 @dataclass(frozen=True, kw_only=True)
