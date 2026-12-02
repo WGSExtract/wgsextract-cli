@@ -102,18 +102,23 @@ def wait_for_pipeline(
 
 
 def _windows_mpileup_pipe_failure(
-    status: PipelineStatus, index: int, tails: Sequence[str]
+    status: PipelineStatus,
+    index: int,
+    commands: Sequence[Sequence[str]],
+    tails: Sequence[str],
 ) -> bool:
-    # Windows mpileup can exit 3 without a write diagnostic. If both ended
-    # together, the caller's pre-input ploidy error identifies the cause
-    # even if it closed stdin slightly before its own process exited.
+    # Windows mpileup can exit 3 without a write diagnostic. The caller's
+    # pre-input ploidy error is independent of mpileup's output, and it can
+    # close stdin before the OS records that it has exited.
     following = index + 1
     return (
         uses_windows_processes()
         and status.codes[index] == 3
         and following < len(tails)
         and status.codes[following] not in (0, None)
-        and status.batches[index] == status.batches[following]
+        and len(commands[following]) >= 2
+        and Path(commands[following][0]).stem.casefold() == "bcftools"
+        and commands[following][1] == "call"
         and _mpileup_progress_only(tails[index])
         and tails[following].endswith("Could not initialize ploidy")
     )
@@ -191,7 +196,10 @@ def check_pipeline(
             and bcftools[index]
             and (
                 any(message in tail for message in _PIPE_WRITES)
-                or (mpileup and _windows_mpileup_pipe_failure(status, index, tails))
+                or (
+                    mpileup
+                    and _windows_mpileup_pipe_failure(status, index, commands, tails)
+                )
             )
         )
         failures.append((secondary, detail))
