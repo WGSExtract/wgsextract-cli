@@ -49,8 +49,7 @@ export async function runActionPreferringServer(
         const parameters = renderedParameters(operation, await contextWithFileState(context, bundleRoot));
         const job = await startServerJob(jobServer, operation.operation, parameters, action.resultCard === true, emit, signal);
         if (job) {
-            registerStop?.(() => cancelJob(job.address, job.id, AbortSignal.timeout(jobRequestTimeoutMs)));
-            return runJob(job.address, job.id, `${operation.operation} ${JSON.stringify(parameters)}`, signal, emit, resultSpec);
+            return runJob(job.address, job.id, `${operation.operation} ${JSON.stringify(parameters)}`, signal, emit, resultSpec, registerStop);
         }
     }
     return runAction(action, context, signal, bundleRoot, runProcess, emit, resultSpec);
@@ -102,6 +101,7 @@ async function runJob(
     signal: AbortSignal | undefined,
     emit: ActionEmit,
     resultSpec: ResultDocumentSpec | undefined,
+    registerStop: ((stop: () => Promise<void>) => void) | undefined,
 ): Promise<ActionRunResult> {
     const startedAt = new Date().toISOString();
     const stdout = new TailBuffer(maxOutputBytes);
@@ -111,14 +111,19 @@ async function runJob(
     };
     const stopFollowing = new AbortController();
     let stopRequested = false;
+    let following = true;
     let cancelTimer: NodeJS.Timeout | undefined;
+    const requestStop = async () => {
+        await cancelJob(address, id, AbortSignal.timeout(jobRequestTimeoutMs));
+        if (following) cancelTimer ??= setTimeout(() => stopFollowing.abort(), cancelWaitMs);
+    };
+    registerStop?.(requestStop);
     const onAbort = () => {
         stopRequested = true;
-        cancelJob(address, id, AbortSignal.timeout(jobRequestTimeoutMs)).catch((error: unknown) => {
+        requestStop().catch((error: unknown) => {
             console.warn(`Could not cancel job ${id}: ${errorMessage(error)}`);
             stopFollowing.abort();
         });
-        cancelTimer = setTimeout(() => stopFollowing.abort(), cancelWaitMs);
     };
     if (signal?.aborted) {
         onAbort();
@@ -127,7 +132,7 @@ async function runJob(
         signal?.addEventListener("abort", onAbort, { once: true });
     }
     try {
-        if (!stopRequested) await emit({ type: "start", command, startedAt });
+        if (!stopRequested) await emit({ type: "start", command, startedAt, jobID: id });
         await followJob(address, id, (event) => {
             const line = eventLine(event);
             if (line) {
@@ -136,6 +141,7 @@ async function runJob(
         }, stopFollowing.signal).catch(() => undefined);
     }
     finally {
+        following = false;
         signal?.removeEventListener("abort", onAbort);
         clearTimeout(cancelTimer);
     }

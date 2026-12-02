@@ -25,7 +25,7 @@ const latestNoticeRuns = new Map<string, NoticeRun>();
 type ActionStreamEvent =
     | { type: "stop-available" }
     | { type: "submission-pending"; jobID: string | null }
-    | { type: "start"; command: string }
+    | { type: "start"; command: string; jobID?: string }
     | { type: "output"; text?: string }
     | { type: "complete"; result: { exitCode: number; command: string; stderr?: string; resultDocument?: ResultDocument | null; lastResultDocumentPaths?: LastResultDocumentPaths } }
     | { type: "status-unknown"; jobID: string | null }
@@ -195,8 +195,9 @@ export async function streamCommand(
         if (existing?.kind !== "command") {
             return exitCode;
         }
-        if (existing.pendingJobID !== undefined) {
-            markJobSubmissionUnknown(existing, existing.pendingJobID);
+        const unconfirmedID = existing.serverJobID ?? existing.pendingJobID;
+        if (unconfirmedID !== undefined) {
+            markJobSubmissionUnknown(existing, unconfirmedID);
             return null;
         }
         if (controller.signal.aborted) {
@@ -241,6 +242,7 @@ function applyActionEvent(event: ActionStreamEvent, action: ActionSpec, context:
             return;
         case "start":
             delete tab.pendingJobID;
+            if (event.jobID !== undefined) tab.serverJobID = event.jobID;
             tab.command = event.command;
             tab.body = [
                 `$ ${event.command}`,
@@ -253,6 +255,7 @@ function applyActionEvent(event: ActionStreamEvent, action: ActionSpec, context:
             return;
         case "complete": {
             delete tab.pendingJobID;
+            delete tab.serverJobID;
             const result = event.result;
             const status = result.exitCode === 0 ? undefined : terminalExitStatus(result.exitCode, result.command);
             tab.kind = result.exitCode === 0 ? "success" : status?.severity ?? "error";
@@ -278,10 +281,12 @@ function applyActionEvent(event: ActionStreamEvent, action: ActionSpec, context:
             break;
         case "cancelled":
             delete tab.pendingJobID;
+            delete tab.serverJobID;
             tab.kind = "cancelled";
             break;
         case "error":
             delete tab.pendingJobID;
+            delete tab.serverJobID;
             throw new Error(event.error ?? "Action failed.");
     }
     scheduleRender();

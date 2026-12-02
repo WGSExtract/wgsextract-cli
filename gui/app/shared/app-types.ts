@@ -200,6 +200,8 @@ export interface TerminalEntry {
     waitingForStream?: boolean;
     /** Kept while submission is unconfirmed; null when the app has no recovery ID. */
     pendingJobID?: string | null;
+    /** The accepted server job, retained until a terminal outcome is known. */
+    serverJobID?: string;
     /** The action's result document, when its command printed one. */
     result?: ResultDocument;
     /** When a job (an action or setup run) started, in epoch milliseconds. */

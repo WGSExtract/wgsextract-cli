@@ -964,8 +964,8 @@ test("#1970: many running logs leave a connection for Stop, and queued jobs can 
   assert.match(renderJobsList(undefined), /jobs-status">Succeeded</);
 });
 
-for (const explicit of [true, false]) {
-  test(`#1970: ${explicit ? "unconfirmed" : "truncated"} submission stays Status unknown and keeps its recovery ID`, async (t) => {
+for (const stage of ["unconfirmed submission", "truncated submission", "truncated running job", "truncated command fallback"]) {
+  test(`#1970: Jobs reports the correct outcome for a ${stage}`, async (t) => {
     resetState();
     const { closeTerminalTab, openJob, renderTerminalPane } = await import("../dist/web/src/client/terminal.js");
     state.isTerminalVisible = true;
@@ -976,15 +976,17 @@ for (const explicit of [true, false]) {
       title: "Coverage", command: { executable: "tool" }, serverOperation: { operation: "coverage" },
     }, { fieldValues: {} }, actionReference, { prerequisitesChecked: true });
     closeTerminalTab(1);
-    stream.write({ type: "submission-pending", jobID: "original-job-id" });
-    if (explicit) stream.write({ type: "status-unknown", jobID: "original-job-id" });
+    const accepted = stage === "truncated running job";
+    const fallback = stage === "truncated command fallback";
+    if (accepted || fallback) stream.write({ type: "start", command: "coverage", ...(accepted ? { jobID: "original-job-id" } : {}) });
+    else stream.write({ type: "submission-pending", jobID: "original-job-id" });
+    if (stage === "unconfirmed submission") stream.write({ type: "status-unknown", jobID: "original-job-id" });
     stream.close();
     await run;
-    assert.match(renderTerminalPane(), /jobs-status">Status unknown</);
+    assert.match(renderTerminalPane(), fallback ? /jobs-status">Failed</ : /jobs-status">Status unknown</);
     assert.doesNotMatch(renderTerminalPane(), /data-job-stop/);
     openJob(state.jobHistory[0].id);
-    assert.match(renderTerminalPane(), /may still be running/);
-    assert.match(renderTerminalPane(), /original-job-id/);
+    if (!fallback) assert.match(renderTerminalPane(), /may still be running[\s\S]*original-job-id/);
   });
 }
 

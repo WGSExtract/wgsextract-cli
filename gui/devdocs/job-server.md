@@ -84,8 +84,11 @@ ready line. The GUI sends the ID header only to those servers.
 If the server returns `503 busy` for the event stream, the app polls the
 same job without requesting a server-side wait. Job reads and cancellation
 briefly retry transient connection failures; they never resubmit a job. When
-the user cancels the action, the app sends `DELETE` and keeps following the
-job for up to a minute.
+the user confirms **Stop job**, the app sends `DELETE`. After acceptance it
+keeps following the job for up to a minute, then checks the job record. A
+failed Stop request leaves the job monitored and can be retried. If the app
+loses the result stream or cannot confirm the outcome, Jobs shows **Status
+unknown** and retains the job ID when known.
 
 To explicitly reject before creating a job, return `{"error": {"code": "...", "message": "..."}}`
 with one of these status and code combinations:

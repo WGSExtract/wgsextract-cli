@@ -73,6 +73,7 @@ async function sendStop(job: TerminalEntry, run: JobControl) {
 
 export function markJobSubmissionUnknown(job: TerminalEntry, jobID: string | null) {
     job.kind = "unknown";
+    delete job.serverJobID;
     job.pendingJobID = jobID;
     const message = state.labels.terminalJobSubmissionUnknown ?? "The server may still be running this job. Check its status before trying again.";
     job.body = [job.body, message, jobID].filter(Boolean).join("\n");
