@@ -296,10 +296,13 @@ def download_segmented(
     cancel_event: CancelEvent | None = None,
     *,
     verify: Callable[[str], bool] | None = None,
+    partial: str | None = None,
+    commit: Callable[[str], bool] | None = None,
 ) -> bool:
-    """Fetch remote (a version with a size and validator) into dest.partial,
+    """Fetch remote (a version with a size and validator) into a partial file,
     then verify and atomically replace dest.
 
+    A caller-supplied commit function takes over verification and publication.
     Interruptions retain partial/state; failed verification discards them.
     Raises RangesUnsupported if the server ignores byte ranges after all, and
     RemoteChanged if a piece comes from another version of the file.
@@ -307,7 +310,7 @@ def download_segmented(
     if remote.size is None or not remote.validator:
         raise ValueError("a segmented download needs the file's size and validator")
     size = remote.size
-    partial = dest + ".partial"
+    partial = partial or dest + ".partial"
     state_path = partial + ".segments"
     url_digest = hashlib.sha256(url.encode()).hexdigest()
     location = redact_url(url)
@@ -450,10 +453,13 @@ def download_segmented(
 
     if sum(received.values()) != size:
         raise DownloadIncomplete(f"{label}: {sum(received.values())} of {size} bytes")
-    if verify is not None and not verify(partial):
+    if (verify is not None and not verify(partial)) or (
+        commit is not None and not commit(partial)
+    ):
         Path(partial).unlink(missing_ok=True)
         Path(state_path).unlink(missing_ok=True)
         return False
-    Path(partial).replace(dest)
+    if commit is None:
+        Path(partial).replace(dest)
     Path(state_path).unlink()
     return True

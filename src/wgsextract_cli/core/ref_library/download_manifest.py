@@ -1,0 +1,220 @@
+"""Local integrity records for downloads without a publisher checksum."""
+
+import hashlib
+import json
+import re
+import tempfile
+from collections.abc import Sequence
+from pathlib import Path
+
+from wgsextract_cli.core import read_scope
+from wgsextract_cli.core.atomic_output import (
+    atomic_write,
+    output_publication_scope,
+    publication_lock,
+    publish_output_set,
+)
+from wgsextract_cli.core.download_progress import CancelEvent, DownloadCancelled
+from wgsextract_cli.core.execution_context import current
+from wgsextract_cli.core.results import warn
+from wgsextract_cli.core.utils import WGSExtractError
+
+_METHOD = "trust-on-first-use"
+
+
+class ManifestMismatch(WGSExtractError):
+    """The downloaded bytes conflict with the prior recorded digest."""
+
+
+def manifest_path(dest: Path) -> Path:
+    return dest.with_name(f"{dest.name}.download.json")
+
+
+def genome_source_manifest_folder(library: Path, genome_name: str) -> Path:
+    return library / "manifests" / "downloads" / genome_name
+
+
+def recorded_sha256(dest: Path, *, url: str | None = None) -> str | None:
+    path = manifest_path(dest)
+    if not read_scope.may_follow(path):
+        raise WGSExtractError(
+            f"Download manifest {path} is outside the allowed folders."
+        )
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, RecursionError) as exc:
+        raise WGSExtractError(f"Cannot read download manifest {path}: {exc}") from exc
+    if not isinstance(record, dict) or record.get("verification") != _METHOD:
+        raise WGSExtractError(f"Invalid download manifest: {path}")
+    sha256, source = record.get("sha256"), record.get("url_sha256")
+    size, etag = record.get("size"), record.get("etag")
+    if not (
+        isinstance(sha256, str)
+        and re.fullmatch(r"[a-f0-9]{64}", sha256)
+        and isinstance(source, str)
+        and re.fullmatch(r"[a-f0-9]{64}", source)
+        and type(size) is int
+        and size >= 0
+        and (etag is None or isinstance(etag, str))
+    ):
+        raise WGSExtractError(f"Invalid download manifest: {path}")
+    if url is not None and hashlib.sha256(url.encode()).hexdigest() != source:
+        raise WGSExtractError(
+            f"{path} records a different download URL. Use a new destination "
+            "for a different source."
+        )
+    return sha256
+
+
+def file_digest(path: Path, cancel: CancelEvent | None = None) -> tuple[str, int]:
+    digest = hashlib.sha256()
+    size = 0
+    with path.open("rb") as stream:
+        while chunk := stream.read(4 << 20):
+            if cancel is not None and cancel.is_set():
+                raise DownloadCancelled(f"Checksum cancelled for {path.name}.")
+            digest.update(chunk)
+            size += len(chunk)
+    return digest.hexdigest(), size
+
+
+def warn_unpinned(dest: Path, sha256: str) -> None:
+    warn(
+        "download_trust_on_first_use",
+        f"{dest.name}: no independent checksum verified; using SHA-256 "
+        f"{sha256} from trust-on-first-use manifest {manifest_path(dest)}.",
+        sha256=sha256,
+        manifest=str(manifest_path(dest)),
+    )
+
+
+def publish_first_use(
+    key: Path,
+    dest: Path,
+    staged: Path,
+    url: str,
+    etag: str,
+    cancel: CancelEvent | None,
+    *,
+    refresh: bool = False,
+    warn_on_record: bool = True,
+) -> None:
+    sha256, size = file_digest(staged, cancel)
+    record = {
+        "verification": _METHOD,
+        "url_sha256": hashlib.sha256(url.encode()).hexdigest(),
+        "sha256": sha256,
+        "size": size,
+        "etag": etag or None,
+    }
+    path = manifest_path(key)
+    path.parent.mkdir(parents=True, exist_ok=True)
+
+    def checkpoint() -> None:
+        if cancel is not None and cancel.is_set():
+            raise DownloadCancelled(f"Checksum cancelled for {dest.name}.")
+
+    with publication_lock(path, checkpoint=checkpoint):
+        previous = recorded_sha256(key, url=url)
+        if previous is None or (refresh and previous != sha256):
+            data = (json.dumps(record, indent=2) + "\n").encode()
+            with output_publication_scope():
+                if path.parent == dest.parent:
+                    with tempfile.TemporaryDirectory(
+                        dir=dest.parent, prefix=".download-manifest-"
+                    ) as work:
+                        sidecar = Path(work, path.name)
+                        atomic_write(sidecar, data, new_mode=0o644)
+                        publish_output_set(
+                            {sidecar: path, staged: dest},
+                            checkpoint=checkpoint,
+                            finalize=checkpoint,
+                            allow_empty=True,
+                            retain_staged_on_error=True,
+                        )
+                else:
+
+                    def commit_manifest() -> None:
+                        checkpoint()
+                        atomic_write(path, data, new_mode=0o644)
+
+                    publish_output_set(
+                        {staged: dest},
+                        checkpoint=checkpoint,
+                        finalize=commit_manifest,
+                        allow_empty=True,
+                        retain_staged_on_error=True,
+                    )
+        elif previous != sha256:
+            raise ManifestMismatch(
+                f"{dest.name} differs from the first-use SHA-256 in {path}."
+            )
+        else:
+            checkpoint()
+            staged.replace(dest)
+    if warn_on_record:
+        warn_unpinned(key, sha256)
+
+
+def verify_if_recorded(dest: Path, *, url: str | None = None) -> bool:
+    """Verify a managed download offline; leave user-supplied files alone."""
+    expected = recorded_sha256(dest, url=url)
+    if expected is None:
+        return False
+    if not read_scope.may_follow(dest):
+        raise WGSExtractError(f"{dest} is outside the allowed folders.")
+    actual, _ = file_digest(dest, current().cancel)
+    if actual != expected:
+        raise WGSExtractError(
+            f"{dest} does not match the SHA-256 in {manifest_path(dest)}. "
+            "Restore the original file or download it again from the same source."
+        )
+    warn_unpinned(dest, expected)
+    return True
+
+
+def verify_indexed_download(dest: Path) -> None:
+    verify_if_recorded(dest)
+    for suffix in (".tbi", ".csi"):
+        index = Path(f"{dest}{suffix}")
+        if index.is_file():
+            verify_if_recorded(index)
+
+
+def stage_installed_manifest(
+    source_key: Path, installed: Path, cancel: CancelEvent | None
+) -> None:
+    """Derive a record for installed bytes that differ from the raw download."""
+    record = json.loads(manifest_path(source_key).read_text(encoding="utf-8"))
+    record["sha256"], record["size"] = file_digest(installed, cancel)
+    record["etag"] = None
+    _write_staged_record(installed, record)
+
+
+def stage_derived_manifest(
+    installed: Path, source_urls: Sequence[str], cancel: CancelEvent | None
+) -> None:
+    """Record a locally built artifact without treating it as any single source."""
+    digest, size = file_digest(installed, cancel)
+    _write_staged_record(
+        installed,
+        {
+            "verification": _METHOD,
+            "url_sha256": hashlib.sha256(
+                json.dumps(list(source_urls)).encode()
+            ).hexdigest(),
+            "sha256": digest,
+            "size": size,
+            "etag": None,
+        },
+    )
+
+
+def _write_staged_record(installed: Path, record: dict[str, object]) -> None:
+    atomic_write(
+        manifest_path(installed),
+        (json.dumps(record, indent=2) + "\n").encode(),
+        new_mode=0o644,
+    )

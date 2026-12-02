@@ -180,6 +180,9 @@ class ReferenceLibrary:
                 self._resolve_annotation_files()
             return
 
+        from .download_manifest import verify_if_recorded
+
+        verify_if_recorded(Path(self.fasta))
         self.fai = self.fasta + ".fai" if Path(self.fasta + ".fai").exists() else None
         dict_file = reference_dict_path(self.fasta)
         self.dict_file = dict_file if Path(dict_file).exists() else None
