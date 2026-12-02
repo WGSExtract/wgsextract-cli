@@ -35,7 +35,7 @@ jobs:
     with:
       os: linux-arm64
       runner: ubuntu-24.04-arm
-      timeout-minutes: 21
+      timeout-minutes: 25
       environments: default dev vep fastvep
       matrix: '[{"label":"native"}]'
       tests: ${{ inputs.tests || 'all' }}

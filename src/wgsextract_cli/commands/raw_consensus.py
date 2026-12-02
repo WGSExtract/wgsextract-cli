@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 from collections.abc import Iterator
 from pathlib import Path
-from typing import IO
+from typing import IO, Any
 
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._runtime import checkpoint
@@ -168,7 +168,35 @@ def _resolve_raw_region(region: str, lengths: dict[str, int]) -> str:
     return matched
 
 
+def _call_gvcf(params: RawToFastaParams, ref: str, outdir: str) -> str:
+    """The BAM/CRAM's gVCF, written into ``outdir`` as ``vcf call --types
+    snp,indel --reference-evidence gvcf`` writes it (bcftools.g.vcf.gz, kept
+    as an output), for ``raw to-fasta`` to convert."""
+    from wgsextract_cli.api._params import with_config_defaults
+    from wgsextract_cli.api.vcf_specs.calling import VcfSnpParams
+    from wgsextract_cli.commands.vcf.basic import run_small_variants
+
+    given: dict[str, Any] = {
+        "input": params.input,
+        "ref": Path(ref),
+        "outdir": Path(outdir),
+        "threads": params.threads,
+        "region": params.region,
+        "reference_evidence": "gvcf",
+    }
+    logging.info(RAW_LOG["raw_to_fasta_calling_gvcf"].format(input=params.input))
+    run_small_variants(
+        with_config_defaults(VcfSnpParams(**given), keep=given), variants=False
+    )
+    for record in reversed(current_result().outputs):
+        if record.role == "reference_evidence":
+            return record.path
+    raise WGSExtractError("Calling the gVCF wrote no file.")
+
+
 def run_to_fasta(params: RawToFastaParams) -> None:
+    from wgsextract_cli.core.input_kinds import input_kind
+
     tools = ["bcftools", "samtools", "bgzip", "tabix"]
     verify_dependencies(tools)
     log_dependency_info(tools)
@@ -192,7 +220,15 @@ def run_to_fasta(params: RawToFastaParams) -> None:
         )
     verify_paths_exist({"--ref": ref})
 
+    # A BAM/CRAM: call its gVCF first, then convert that, in one run.
     stem = _strip_raw_suffixes(input_vcf)
+    if input_kind(input_vcf) == "alignment":
+        if params.output is not None:
+            # Checked against the alignment itself: the check below sees
+            # only the gVCF.
+            single_output_path(input_vcf, params.output, outdir, "")
+        input_vcf = _call_gvcf(params, ref, outdir)
+
     compress = params.compress
     if params.output is not None:
         out_name = os.fspath(params.output).lower()

@@ -392,6 +392,29 @@ def _unaligned_info(
         _print_fast(data, (input_file, header))
 
 
+_KIND_COMMANDS = {
+    "fastq": "fastq info",
+    "vcf": "vcf info",
+    "microarray": "info chip",
+    "fasta": "ref verify",
+}
+
+
+def _require_alignment(params: InfoLikeParams) -> None:
+    """The CLI's `info` hands other kinds of file to their own command
+    (cli/info_routing.py); here (the API) one names the command to call."""
+    from wgsextract_cli.core.input_kinds import input_kind
+
+    if params.input is None or not Path(params.input).is_file():
+        return
+    kind = input_kind(params.input)
+    if kind != "alignment":
+        raise UsageError(
+            f"{Path(params.input).name} isn't a BAM/CRAM; describe it with "
+            f"'{_KIND_COMMANDS[kind]}'."
+        )
+
+
 def run_info(params: InfoLikeParams, *, as_csv: bool = False) -> None:
     """``info`` and its coverage subcommands; ``as_csv`` prints the detailed
     table as CSV (CLI only)."""
@@ -401,6 +424,7 @@ def run_info(params: InfoLikeParams, *, as_csv: bool = False) -> None:
     if isinstance(params, CalculateCoverageParams) and params.status:
         reports.coverage_status(params)
         return
+    _require_alignment(params)
     start_time = time.time()
     verify_dependencies(["samtools"])
     log_dependency_info(["samtools"])

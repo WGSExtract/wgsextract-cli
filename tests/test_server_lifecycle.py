@@ -130,32 +130,53 @@ def test_jobs_outlive_the_server_and_can_be_rerun(
         assert rerun["status"] == "running"
 
 
+@pytest.mark.usefixtures("slow_coverage")
 def test_1711_event_stream_and_wait_share_budget_leave_cancel_and_health(
-    tmp_path, work, fake_data, slow_coverage
-):
+    tmp_path: Path, work: Path, fake_data: tuple[Path, Path]
+) -> None:
     bam, ref = fake_data
     params = {"input": str(bam), "ref": str(ref), "outdir": str(work)}
     with _serve(tmp_path, [work, FAKE_DIR], max_connections=3) as client:
-        _, job = client.request("POST", "/ops/info/calculate-coverage", params)
-        _wait_for(lambda: any(slow_coverage.iterdir()), tmp_path)
-        path = f"/jobs/{job['id']}"
         url = urlsplit(client.url)
-        connection = http.client.HTTPConnection(url.hostname, url.port, timeout=5)
-        try:
+        assert url.hostname is not None
+        auth = {"Authorization": f"Bearer {TOKEN}"}
+        with (
+            contextlib.closing(
+                http.client.HTTPConnection(url.hostname, url.port, timeout=5)
+            ) as connection,
+            contextlib.closing(
+                http.client.HTTPConnection(url.hostname, url.port, timeout=5)
+            ) as control,
+        ):
+            control.request(
+                "POST",
+                "/v1/ops/info/calculate-coverage",
+                body=json.dumps(params),
+                headers={**auth, "Content-Type": "application/json"},
+            )
+            with control.getresponse() as submitted:
+                assert submitted.status == 202
+                path = f"/jobs/{json.load(submitted)['id']}"
             connection.request(
                 "GET",
                 "/v1" + path + "/events",
-                headers={"Authorization": f"Bearer {TOKEN}"},
+                headers=auth,
             )
             with connection.getresponse() as stream:
                 assert stream.status == 200
+                # #1935: don't count on a new socket being admitted before the
+                # rejected wait's handler has released its connection slot.
+                control.request("GET", "/v1/health")
+                with control.getresponse() as health:
+                    assert health.status == 200
+                    assert not health.will_close
+                    health.read()
                 status, body = client.request("GET", path + "?wait=1")
                 assert (status, body["error"]["code"]) == (503, "busy")
-                assert client.request("GET", "/health", token=None)[0] == 200
-                assert client.request("DELETE", path)[0] in (200, 202)
+                control.request("DELETE", "/v1" + path, headers=auth)
+                with control.getresponse() as cancelled:
+                    assert cancelled.status in (200, 202)
                 assert b'"status":"cancelled"' in stream.read()
-        finally:
-            connection.close()
 
 
 def test_1711_single_connection_server_supports_job_wait(tmp_path, work):

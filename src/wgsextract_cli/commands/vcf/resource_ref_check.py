@@ -1,10 +1,10 @@
-"""Resource REF checks against the reference FASTA: stale records are
-dropped with a count, and a resource for another build is refused."""
+"""Annotation input checks against the reference FASTA."""
 
 import gzip
 import zlib
 from pathlib import Path
 
+from wgsextract_cli.core.ref_library.resolver import header_contig_lengths
 from wgsextract_cli.core.result_warnings import (
     RESOURCE_REF_MISMATCH_EXCLUDED,
     ResultWarning,
@@ -23,6 +23,36 @@ _BUILD_SAMPLE_BLOCKS = 64
 # Every block htslib and bgzip write starts with this gzip header.
 _BGZF_HEADER = b"\x1f\x8b\x08\x04\x00\x00\x00\x00\x00\xff\x06\x00BC\x02\x00"
 _MITO = {"M", "MT", "chrM", "chrMT"}
+
+
+def reference_lengths(reference: str) -> dict[str, int]:
+    fai = Path(reference + ".fai")
+    if not fai.is_file():
+        raise WGSExtractError(
+            f"Reference FASTA index missing: {fai}; run samtools faidx."
+        )
+    return {
+        f[0]: int(f[1])
+        for line in fai.read_text().splitlines()
+        if (f := line.split("\t"))
+    }
+
+
+def check_contig_lengths(
+    header: str, lengths: dict[str, int], *, is_resource: bool
+) -> set[str]:
+    incompatible_mito = set()
+    for contig, length in header_contig_lengths(header).items():
+        alias = match_chromosome_name(contig, lengths)
+        expected = lengths.get(alias or "")
+        if expected is not None and expected != length:
+            if is_resource and alias in _MITO and {length, expected} == {16569, 16571}:
+                incompatible_mito.add(contig)
+                continue
+            raise WGSExtractError(
+                f"Reference/build mismatch: {contig} has length {length}, FASTA has {expected}."
+            )
+    return incompatible_mito
 
 
 def warn_skipped_contigs(skipped: set[str], count: int) -> None:
@@ -91,7 +121,7 @@ def check_table_build(
         name = names[row[chrom]]
         if (
             not name
-            or name in _MITO  # hg19's chrM is another sequence; see matching
+            or name in _MITO  # hg19's chrM is another sequence
             or not row[pos].isdigit()
             or len(row[ref]) != 1
             or len(row[alt]) != 1

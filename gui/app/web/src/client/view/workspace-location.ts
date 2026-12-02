@@ -31,12 +31,12 @@ export function renderWorkspaceLocationRows() {
             <span class="field-note">${escapeHTML(state.labels.workspaceLocationNote)}</span>
           </span>
         </label>
-        ${state.workspaceMove && !state.workspaceMove.setting ? renderWorkspaceMoveStatus() : ""}`;
+        ${state.workspaceMove && !state.workspaceMove.setting && !state.workspaceMove.remainingSource ? renderWorkspaceMoveStatus() : ""}`;
 }
 
 /** Bound folder controls can live on any page, including in Basic mode. */
 export function renderSettingFolderMoveDialog() {
-    if (!state.workspaceMove?.setting) {
+    if (!state.workspaceMove?.setting && !state.workspaceMove?.remainingSource) {
         return "";
     }
     return `<div class="modal-backdrop" role="presentation">
@@ -51,6 +51,11 @@ function renderWorkspaceMoveStatus() {
     const move = state.workspaceMove;
     if (!move) {
         return "";
+    }
+    if (move.remainingSource) {
+        const message = formatLabel(state.labels.workspaceLocationRemainingSourceFormat, { path: move.remainingSource });
+        return `<p class="field-note" role="status">${escapeHTML(message)}</p>
+            <button type="button" class="action-button primary" data-workspace-location-confirm>${escapeHTML(state.labels.prerequisitesContinueButtonTitle)}</button>`;
     }
     if (move.running) {
         return `<p class="field-note" data-workspace-location-moving>${escapeHTML(formatLabel(state.labels.workspaceLocationMovingFormat, { percent: move.percent }))}</p>`;

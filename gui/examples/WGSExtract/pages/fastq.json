@@ -3,7 +3,7 @@
   "title": "pages.fastq.title",
   "summary": "pages.fastq.summary",
   "headerTitle": "pages.fastq.header",
-  "sidebarGroup": "sidebar.groups.analyze",
+  "sidebarGroup": "sidebar.groups.fastq",
   "iconName": "fastq",
   "textIcon": "📄",
   "sections": [
@@ -57,6 +57,20 @@
         }
       ],
       "actions": [
+        {
+          "id": "fastq-info",
+          "resultCard": true,
+          "title": "actions.fastq.fastq-inputs.fastq-info.title",
+          "tooltip": "actions.fastq.fastq-inputs.fastq-info.tooltip",
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "info",
+              "--input",
+              "{{fastq_r1}}"
+            ]
+          }
+        },
         {
           "id": "fastqc",
           "openOutput": ["multiqc_report", "fastqc_report_html"],
