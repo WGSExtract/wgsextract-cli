@@ -9,6 +9,7 @@ from urllib.parse import unquote
 import pytest
 
 from tests.htslib_helpers import bgzip_index, needs_htslib, write_fasta
+from tests.smoke_utils import run_cli, state_directory_setting
 from wgsextract_cli.api.vcf import VcfCaddParams, VcfClinvarParams, cadd, clinvar
 from wgsextract_cli.commands.vcf.matching import normalized_clinvar_resource
 from wgsextract_cli.core import personal_report, variant_table
@@ -272,6 +273,21 @@ def test_1900_clinvar_and_report_keep_the_selected_participants_mnv(tmp_path):
         gene_list=genes,
     )["sections"]["clinvar"]
     assert section["findings"]
+
+    config = tmp_path / "config.toml"
+    config.write_text(
+        state_directory_setting(tmp_path)
+        + f"clinvar_vcf_path = {json.dumps(bgzip_index(resource))}\n"
+    )
+    complete = tmp_path / "complete"
+    code, stdout, stderr = run_cli([
+        "--config", str(config), "analyze", "comprehensive", "--vcf-inputs",
+        str(sample), "--sample", "CHILD", "--ref", str(ref),
+        "--outdir", str(complete), "--threads", "1",
+    ])  # fmt: skip
+    assert code == 0, stdout + stderr
+    (discovery,) = complete.glob("significant_*.vcf.gz")
+    assert [row[3:5] for row in records(discovery)] == [["CC", "AA"]]
 
 
 def test_841_review_stars_and_conflicts_survive_table_and_report(tmp_path):

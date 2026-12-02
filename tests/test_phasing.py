@@ -314,6 +314,9 @@ def test_1900_the_selected_sample_is_phased_in_a_multi_sample_vcf(aligned, tmp_p
         _phase(aligned, tmp_path, vcf_input=calls, phaser="whatshap")
     with pytest.raises(api.CommandFailed, match="does not match.*HG002"):
         _phase(aligned, tmp_path, vcf_input=calls, phaser="whatshap", sample="HG001")
+    other = _write_calls(tmp_path / "other.vcf", ("HG001", "HG003"))
+    with pytest.raises(api.CommandFailed, match="does not match.*HG002"):
+        _phase(aligned, tmp_path, vcf_input=other, phaser="whatshap", sample="HG001")
 
 
 @needs_tools("whatshap", "minimap2")

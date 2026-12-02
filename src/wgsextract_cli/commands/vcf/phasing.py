@@ -113,7 +113,7 @@ def phase_sample(vcf: str, header: str, selected: str | None) -> str:
             "groups first, e.g. `samtools view -r GROUP`."
         )
     sample = samples[vcf_sample_index(samples, selected, path=vcf)]
-    if len(samples) > 1 and (names & set(samples)) - {sample}:
+    if len(samples) > 1 and names and names != {sample}:
         raise UsageError(
             f"Selected VCF sample {sample!r} does not match the reads' @RG SM "
             f"({', '.join(names)})."

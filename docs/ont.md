@@ -922,7 +922,7 @@ wgsextract vcf phase --input sample.cram --vcf-input calls.vcf.gz --ref hs38.fa.
   variants.
 - For a multi-sample VCF, use `--sample` or
   [configure a matching sample identity](usage.md#choosing-a-vcf-sample).
-  If the reads' `@RG SM` names a different column, phasing stops. Existing
+  If the reads' `@RG SM` differs from the selected sample, phasing stops. Existing
   `PS` values are dropped and recomputed, so a phased benchmark VCF
   (GIAB's `PS` is a string) can be re-phased.
 - WhatsHap is single-threaded; `--threads` runs contigs in parallel.

@@ -53,6 +53,7 @@ from wgsextract_cli.core.vcf_samples import (
 )
 from wgsextract_cli.core.workspace_activity import forward_workspace_admission
 
+from ._analyze_sample import selected_annotation_input
 from ._analyze_types import AnalyzeJob as AnalyzeJob
 from ._analyze_types import AnalyzeResult as AnalyzeResult
 
@@ -594,7 +595,11 @@ def run_vcf_workflow(
 
     def annotate(handle: StepRun) -> None:
         work_dir.mkdir(parents=True, exist_ok=True)
-        run_cli_subcommand(command, job)
+        if sample is None:
+            run_cli_subcommand(command, job)
+        else:
+            with selected_annotation_input(vcf_path, work_dir, sample) as selected:
+                run_cli_subcommand([*command[:3], selected, *command[4:]], job)
         if Path(actual_ann_vcf).exists():
             handle.add_output(actual_ann_vcf)
 
@@ -607,7 +612,10 @@ def run_vcf_workflow(
     annotate_step = Step(
         f"annotate:{tag}",
         inputs=inputs,
-        params=_step_params(job, command),
+        params={
+            **_step_params(job, command),
+            **({"sample": sample} if sample is not None else {}),
+        },
         tools=[
             "bcftools",
             *([vep_step_engine(lib).tool] if "vep" in available else []),

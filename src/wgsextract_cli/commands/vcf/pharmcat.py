@@ -253,6 +253,7 @@ def run_pharmcat(params: VcfPharmcatParams) -> None:
 
     verify_dependencies(["bcftools", "tabix", "samtools"])
     input_vcf = require_vcf_input(params)
+    original_vcf = input_vcf
     samples = list_samples(input_vcf)
     sample = samples[vcf_sample_index(samples, params.sample, path=input_vcf)]
     current_result().add_metrics(vcf_sample=sample, vcf_multisample=len(samples) > 1)
@@ -334,7 +335,7 @@ def run_pharmcat(params: VcfPharmcatParams) -> None:
             calls, directory, reference, work, params, gvcf,
             alignment=alignment, evidence_report=evidence_report,
         )  # fmt: skip
-        confidence = label_pgx_calls(calls, work, params)
+        confidence = label_pgx_calls(original_vcf, work, params)
         run_out = Path(work, "outputs")
         run_out.mkdir()
         command = [

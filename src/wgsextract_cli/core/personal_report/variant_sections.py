@@ -34,6 +34,7 @@ from .context import (
     CONFIDENCE,
     NOT_ASSESSED,
     SECTIONS,
+    Source,
     _command_or_role,
     _contaminated,
     _Context,
@@ -53,7 +54,17 @@ def _acmg_research(ctx: _Context) -> ReportAcmgDocument | None:
     """fastVEP's automated ACMG/AMP classes (`vcf acmg`, issue 629): the
     carried alleles' classes, and the P/LP calls in the gene list's genes
     under its reporting rules. Research only; None when `vcf acmg` never ran."""
-    source = ctx.latest(_command_or_role("vcf acmg", "acmg_summary"))
+    from .context import _vcf_names
+
+    matches = _command_or_role("vcf acmg", "acmg_summary")
+
+    def compatible(candidate: Source) -> bool:
+        if not matches(candidate) or ctx.sample is None:
+            return matches(candidate)
+        path = candidate.output("annotated_vcf")
+        return path is None or ctx.sample in _vcf_names(path)
+
+    source = ctx.latest(compatible) or ctx.latest(matches)
     if source is None:
         return None
     common = _section("acmg_research", [source], ctx)

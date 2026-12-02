@@ -71,9 +71,16 @@ def _tables(
 
 
 def run_sv_freq(params: VcfSvFreqParams) -> None:
+    from wgsextract_cli.core.vcf_samples import list_samples, vcf_sample_index
+
     verify_dependencies(["bcftools", "tabix", "bgzip"])
     log_dependency_info(["bcftools", "tabix", "bgzip"])
     input_file, outdir, lib = annotation_context(params, SV_FREQ_ANNOTATED)
+    samples = list_samples(input_file)
+    index = vcf_sample_index(
+        samples, params.sample, path=input_file, allow_sites_only=True
+    )
+    sample = samples[index] if index is not None else None
     build = canonical_build(lib.build)
     tables = _tables(params, lib.root, build)
     rule = svf.MatchRule(
@@ -85,29 +92,19 @@ def run_sv_freq(params: VcfSvFreqParams) -> None:
     out_vcf = Path(outdir, SV_FREQ_ANNOTATED)
     summary = svf.Summary()
     with tempfile.TemporaryFile() as err, safe_output(out_vcf) as staged:
-        with open(staged, "wb") as sink:
-            reader = popen(
-                ["bcftools", "view", input_file], stdout=subprocess.PIPE,
-                stderr=err, text=True,
-            )  # fmt: skip
-            writer = popen(bgzip_command("-c"), stdin=subprocess.PIPE, stdout=sink)
+        with (
+            open(staged, "wb") as sink,
+            popen(["bcftools", "view", input_file], stdout=subprocess.PIPE,
+                  stderr=err, text=True) as reader,
+            popen(bgzip_command("-c"), stdin=subprocess.PIPE, stdout=sink) as writer,
+        ):  # fmt: skip
             assert reader.stdout is not None and writer.stdin is not None
-            try:
-                for line in svf.annotate_lines(
-                    reader.stdout,
-                    tables,
-                    rule,
-                    params.common_af,
-                    params.rare_af,
-                    summary,
-                    sample=params.sample,
-                    source=input_file,
-                ):
-                    writer.stdin.write(line.encode())
-            finally:
-                writer.stdin.close()
-            read_ok, write_ok = reader.wait() == 0, writer.wait() == 0
-        if not (read_ok and write_ok):
+            for line in svf.annotate_lines(
+                reader.stdout, tables, rule, params.common_af, params.rare_af,
+                summary, sample=sample, source=input_file,
+            ):  # fmt: skip
+                writer.stdin.write(line.encode())
+        if reader.returncode or writer.returncode:
             err.seek(0)
             detail = err.read().decode(errors="replace").strip()[-500:]
             raise WGSExtractError(f"Reading {input_file} failed: {detail}")
