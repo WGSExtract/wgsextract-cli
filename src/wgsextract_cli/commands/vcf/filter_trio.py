@@ -16,6 +16,7 @@ from wgsextract_cli.core.output_checks import vcf_record_count
 from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.ref_library.assets import n_count_paths, read_fai_lengths
 from wgsextract_cli.core.reference_resolver import ReferenceLibrary
+from wgsextract_cli.core.region_selection import bcftools_region_args
 from wgsextract_cli.core.results import current_result, warn
 from wgsextract_cli.core.temp_directory import scratch_parent
 from wgsextract_cli.core.utils import (
@@ -114,9 +115,7 @@ def run_filter(params: VcfFilterParams) -> None:
         region_args = (
             scope.args(work)
             if scope is not None
-            else ["-r", params.region]
-            if params.region
-            else []
+            else bcftools_region_args(params.region, vcf=input_vcf)
         )
         exclude_args = []
         if params.exclude_near_gaps:
@@ -326,7 +325,7 @@ def run_trio(params: VcfTrioParams) -> None:
                     "choose another --outdir."
                 )
     p_idx, m_idx, f_idx = trio_sample_indices(p_vcf, m_vcf, f_vcf)
-    region_args = ["-r", params.region] if params.region else []
+    region_args = bcftools_region_args(params.region, vcf=p_vcf)
     gvcf_args = _gvcf_merge_args(params, [p_vcf, m_vcf, f_vcf], proband)
 
     with tempfile.TemporaryDirectory(
@@ -419,8 +418,15 @@ def _trio_from_alignments(
     # Joint calling compares reads at the same positions: the chromosomes being
     # called must have the same names and lengths in all three (extra decoy or
     # alt contigs don't matter).
+    from wgsextract_cli.core.region_selection import normalized_regions
+
     region = params.region
-    called = [trio_contig_lengths(a, region) for a in alignments]
+    try:
+        called = [trio_contig_lengths(a, region) for a in alignments]
+        if region:
+            region = ",".join(normalized_regions(region, called[0]))
+    except ValueError as exc:
+        raise UsageError(f"--region: {exc}") from exc
     if not called[0]:
         raise WGSExtractError(
             f"{proband} has none of the chromosomes to call "
@@ -470,7 +476,7 @@ def _trio_from_alignments(
         lib.fasta,
         ploidy,
         str(Path(outdir, "trio_joint.vcf.gz")),
-        params.region,
+        region,
         threads,
     )
     logging.info(f"Joint trio genotypes: {joint}")

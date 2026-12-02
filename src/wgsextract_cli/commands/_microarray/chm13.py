@@ -84,18 +84,17 @@ if TYPE_CHECKING:
 
 
 def _regions(region: str | None) -> list[tuple[str, int, int]]:
+    from wgsextract_cli.core.region_selection import (
+        comma_region_items,
+        region_coordinates,
+    )
+
     result = []
     try:
-        for item in region.split(",") if region else []:
-            chrom, _, span = item.partition(":")
-            bounds = span.replace(",", "").split("-")
-            start = int(bounds[0]) if bounds[0] else 1
-            end = (
-                (int(bounds[-1]) if bounds[-1] else 0xFFFFFFFF)
-                if len(bounds) == 2
-                else (start if span else 0xFFFFFFFF)
-            )
-            if not 1 <= start <= end <= 0xFFFFFFFF or len(bounds) > 2:
+        for item in comma_region_items(region or ""):
+            chrom, start, end = region_coordinates(item)
+            end = end if end is not None else 0xFFFFFFFF
+            if not start <= end <= 0xFFFFFFFF:
                 raise ValueError("invalid interval")
             result.append((canonical_chromosome(chrom), start, end))
     except ValueError as error:

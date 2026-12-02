@@ -6,7 +6,6 @@ so a man's chrY gets ploidy 0 (no calls at all) and his chrX is diploid.
 """
 
 import contextlib
-import re
 import subprocess
 import tempfile
 from collections.abc import Iterator
@@ -93,13 +92,18 @@ def _region_contigs(region: str | None) -> set[str] | None:
     """Contigs in a plain bcftools region list; unknown syntax stays sex-aware."""
     if not region:
         return None
-    contigs = set()
-    for part in region.split(","):
-        match = re.fullmatch(r"([A-Za-z0-9_.-]+)(?::[0-9]+(?:-[0-9]*)?)?", part.strip())
-        if match is None:
-            return None
-        contigs.add(match[1])
-    return contigs
+    from wgsextract_cli.core.region_selection import (
+        comma_region_items,
+        region_coordinates,
+    )
+
+    try:
+        return {
+            region_coordinates(part)[0]
+            for part in comma_region_items(region, strict=True)
+        }
+    except ValueError:
+        return None
 
 
 def sex_dependent_ploidy(

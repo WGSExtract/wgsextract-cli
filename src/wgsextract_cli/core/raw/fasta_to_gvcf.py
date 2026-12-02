@@ -696,7 +696,7 @@ def diploid_fasta_to_gvcf(
     filter_end1: int | None = None
     if region:
         raw_c, filter_start1, filter_end1 = parse_region_spec(
-            region, single_base_as_point=True, known_contigs=ref_contig_set
+            region, known_contigs=ref_contig_set
         )
         filter_chrom = match_chromosome_name(raw_c, ref_contig_list)
         if not filter_chrom:

@@ -50,7 +50,7 @@ class _SmallVariantParams(Params):
     )
     region: str | None = param(
         None,
-        help="Chromosomal region (e.g. chrM, chrY:10000-20000)",
+        help="Whole contig, one base, or inclusive range (e.g. chrM, chrY:10000, chrY:10,000-20,000)",
         flags=("-r", "--region"),
     )
     parallel: bool | None = param(
@@ -477,8 +477,9 @@ class VcfClair3Params(_CallerParams):
 
     region: str | None = param(
         None,
-        help="Chromosomal region (e.g. chr20:1-1000000)",
+        help="Whole contig, one base, or inclusive range (e.g. chr20:1,000,000-2,000,000)",
         flags=("-r", "--region"),
+        doc="Comma-separated regions or a BED file. A single position calls one base.",
         splits=_comma_items,
     )
     model: str | None = param(

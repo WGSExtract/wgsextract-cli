@@ -327,14 +327,22 @@ def _write_vcf_mode_kit(
 
 def _in_targets_naming(region: str, targets: str) -> list[str]:
     """The region's contigs as the targets file names them (1 vs chr1)."""
+    from wgsextract_cli.core.region_selection import (
+        comma_region_items,
+        format_region,
+        region_coordinates,
+    )
+
     named = set(
         run_command(["tabix", "-l", targets], capture_output=True).stdout.split()
     )
     regions = []
-    for part in (r.strip() for r in region.split(",") if r.strip()):
-        contig, sep, span = part.partition(":")
+    for part in comma_region_items(region):
+        contig, start, end = (
+            (part, 1, None) if part in named else region_coordinates(part)
+        )
         contig = next((a for a in chromosome_aliases(contig) if a in named), contig)
-        regions.append(f"{contig}{sep}{span}")
+        regions.append(format_region(contig, start, end))
     return regions
 
 

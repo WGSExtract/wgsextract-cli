@@ -44,7 +44,7 @@ from wgsextract_cli.core.vcf_output import publish_called_vcf
 
 from .basic import plain_reference
 from .call_cleanup import indel_cleanup_pipeline
-from .contig_calling import populated_contigs
+from .contig_calling import mpileup_region_args, populated_contigs
 
 if TYPE_CHECKING:
     from .caller_ploidy import PloidyInterval
@@ -154,7 +154,7 @@ def write_gvcf(
                 request.write_text(f"{name}\t1\t{length}\n", encoding="utf-8", newline="\n")  # fmt: skip
                 jobs.append((name, ["-R", str(request)]))
         else:
-            jobs.append((region or "", ["-r", region] if region else []))
+            jobs.append((region or "", mpileup_region_args(region, ref, work)))
         parts = [str(Path(work, f"{index:06d}.vcf.gz")) for index in range(len(jobs))]
         progress = ContigProgress(contigs, contigs) if contigs else None
 

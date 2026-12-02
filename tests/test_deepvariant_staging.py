@@ -154,6 +154,7 @@ def test_only_cram_31_is_staged_as_indexed_cram_30(dv, caplog, reads):
     [
         (None, []),
         ("chr1:900-1000", ["chr1:900-1000"]),
+        ("chr1:1,000", ["chr1:1000-1000"]),  # #1895: grouped single position
         ("chr1", []),
         ("chr1:600-700 chr1:2000-2100", ["chr1:600-700", "chr1:2000-2100"]),
         ("chr1:900-1000 chr1:900-950", ["chr1:900-1000"]),

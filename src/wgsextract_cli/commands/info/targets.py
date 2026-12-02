@@ -10,7 +10,6 @@ per target, and one over the assessed scope sums depth for the off-target mean.
 from __future__ import annotations
 
 import logging
-import re
 import subprocess
 import tempfile
 from collections.abc import Iterable, Iterator, Mapping, Sequence
@@ -352,24 +351,12 @@ def _assessed_spans(
 ) -> dict[str, tuple[int, int]]:
     if region is None:
         return {c: (0, n) for c, n in lengths.items()}
-    chrom, start, end = region, 0, None
-    if region not in lengths and ":" in region:
-        chrom, _, span = region.rpartition(":")
-        match = re.fullmatch(r"(\d[\d,]*)(?:-(\d[\d,]*))?", span)
-        if match is None:
-            raise UsageError(
-                f"Invalid --region: {region}. Expected a contig (chr20) or a "
-                "1-based inclusive interval (chr20:100001-200000)."
-            )
-        start = int(match[1].replace(",", "")) - 1
-        end = int(match[2].replace(",", "")) if match[2] else None
-    if chrom not in lengths:
-        chrom = next((c for c in _contig_aliases(chrom) if c in lengths), chrom)
-    if chrom not in lengths:
-        raise UsageError(f"--region names a contig the alignment lacks: {chrom}")
-    end = lengths[chrom] if end is None else end
-    if not 0 <= start < end <= lengths[chrom]:
-        raise UsageError(f"--region is outside the alignment contig: {region}")
+    from wgsextract_cli.core.region_selection import literal_region
+
+    try:
+        chrom, start, end = literal_region(region, lengths)
+    except ValueError as exc:
+        raise UsageError(f"--region: {exc}") from exc
     return {chrom: (start, end)}
 
 

@@ -13,7 +13,9 @@ from wgsextract_cli.core.ref_library.assets import read_fai_lengths
 from wgsextract_cli.core.region_selection import (
     Intervals,
     bed_intervals_and_sha256,
+    comma_region_items,
     merge_intervals,
+    region_coordinates,
 )
 from wgsextract_cli.core.results import current_result, warn
 from wgsextract_cli.core.utils import UsageError, popen, run_command
@@ -23,7 +25,6 @@ from wgsextract_cli.core.variant_files import (
 )
 
 _CONTIG_END = 2**31 - 1
-_REGION_SPAN = re.compile(r"(\d+)(?:-(\d*))?|-(\d+)")
 _CONTIG_ATTRIBUTE = re.compile(r'(?:^|,)([^=,]+)=("(?:\\.|[^"\\])*"|[^,]*)')
 
 
@@ -105,41 +106,32 @@ def _region_rows(
 ) -> tuple[list[tuple[str, int, int]], bool]:
     rows = []
     unknown_end = False
-    for part in region.split(","):
-        item = part.strip()
-        if not item or any(ch.isspace() for ch in item):
-            raise UsageError(f"Invalid --region: {item!r}")
+    try:
+        items = comma_region_items(region, strict=True)
+    except ValueError as exc:
+        raise UsageError(f"Invalid --region: {exc}") from exc
+    for item in items:
         if name := _match_contig(item, lengths):
             unknown_end |= lengths[name] is None
             rows.append((name, 0, _open_end(lengths[name])))
             continue
-        chrom, _, span = item.rpartition(":")
-        if not chrom:
-            raise UsageError(f"--region {item!r}: unknown VCF contig {item!r}.")
-        match = _REGION_SPAN.fullmatch(span)
-        if not match:
-            raise UsageError(f"Invalid --region: {item!r}")
+        try:
+            chrom, start, end = region_coordinates(item)
+        except ValueError as exc:
+            raise UsageError(f"Invalid --region: {exc}") from exc
         name = _match_contig(chrom, lengths)
         if name is None:
             raise UsageError(f"--region {item!r}: unknown VCF contig {chrom!r}.")
         length = lengths[name]
-        first, last, leading_dash = match.groups()
-        start = int(first or "1")
-        if leading_dash:
-            end = int(leading_dash)
-        elif last is None:
-            end = start
-        elif last:
-            end = int(last)
-        else:
-            unknown_end |= length is None
-            end = _open_end(length)
-        if length is not None and (start > length or (last != "" and end > length)):
+        if length is not None and (
+            start > length or (end is not None and end > length)
+        ):
             raise UsageError(
                 f"--region {item!r} is out of bounds for {name} ({length:,} bp)."
             )
-        if not 0 < start <= end:
-            raise UsageError(f"Invalid --region: {item!r}")
+        if end is None:
+            unknown_end |= length is None
+            end = _open_end(length)
         rows.append((name, start - 1, end))
     return rows, unknown_end
 
@@ -167,12 +159,14 @@ def _clip_bed(
 
 def _missing_region_contigs(region: str | None, declared: Collection[str]) -> set[str]:
     needed: set[str] = set()
-    for part in (region or "").split(","):
-        item = part.strip()
-        if not item or item in declared:
+    for item in comma_region_items(region or ""):
+        if item in declared:
             continue
-        chrom, _, span = item.rpartition(":")
-        if chrom and _REGION_SPAN.fullmatch(span):
+        try:
+            chrom, _, _ = region_coordinates(item)
+        except ValueError:
+            chrom = item
+        if chrom != item:
             if chrom in declared:
                 continue
             # A colon can also be part of a contig name.

@@ -101,20 +101,20 @@ def _target_ranges(
     if not region:
         return [(chrom, 1, length) for chrom, length in contigs]
 
-    chrom_part, has_range, range_part = region.partition(":")
+    from wgsextract_cli.core.region_selection import region_coordinates
+
+    names = {name for name, _ in contigs}
+    chrom_part, first, last = (
+        (region, 1, None) if region in names else region_coordinates(region)
+    )
     aliases = set(chromosome_aliases(chrom_part))
     matching = [(chrom, length) for chrom, length in contigs if chrom in aliases]
 
     ranges = []
     for chrom, length in matching:
-        start = 1
-        end = length
-        if has_range:
-            raw_start, _sep, raw_end = range_part.replace(",", "").partition("-")
-            start = max(1, int(raw_start))
-            end = min(length, int(raw_end) if raw_end else length)
-        if start <= end:
-            ranges.append((chrom, start, end))
+        end = min(length, last) if last is not None else length
+        if first <= end:
+            ranges.append((chrom, first, end))
     return ranges
 
 
