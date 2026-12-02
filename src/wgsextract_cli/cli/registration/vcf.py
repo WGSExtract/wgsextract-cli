@@ -652,7 +652,7 @@ def register(
         ),
         (
             "info",
-            "Quick summary of a VCF, gVCF or BCF: reference build/model, samples, format, and record counts.",
+            "Summarize a VCF, gVCF or BCF: build, samples, format and record counts.",
             VcfInfoParams,
             cmd_info,
         ),
@@ -670,22 +670,19 @@ def register(
         ),
         (
             "bgzf",
-            "Recompress a gzip or uncompressed VCF as BGZF, which most tools need, "
-            "and index it.",
+            "Recompress a VCF as BGZF and index it.",
             VcfBgzfParams,
             cmd_bgzf,
         ),
         (
             "gvcf-to-vcf",
-            "Write a gVCF's variant calls as a regular VCF: reference blocks and "
-            "no-calls dropped, <NON_REF>/<*> alleles trimmed.",
+            "Write a gVCF's variant calls as a regular VCF.",
             VcfGvcfToVcfParams,
             cmd_gvcf_to_vcf,
         ),
         (
             "merge",
-            "Join one sample's VCFs from different callers or variant types into "
-            "one VCF, sorted by position.",
+            "Merge one sample's VCFs into one.",
             VcfMergeParams,
             cmd_merge,
         ),
