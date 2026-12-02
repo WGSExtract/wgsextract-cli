@@ -18,7 +18,7 @@ from wgsextract_cli.core.paths import PathInput, append_suffix, same_path
 AlignmentFormat = Literal["bam", "cram"]
 
 
-def _alignment_format(file: Path) -> AlignmentFormat | None:
+def alignment_format(file: Path) -> AlignmentFormat | None:
     if not file.is_file():
         return None
     try:
@@ -54,6 +54,7 @@ def alignment_sidecars(
             index
             for suffix in suffixes
             for index in (append_suffix(file, suffix), file.with_suffix(suffix))
+            if index != file
         )
     )
 
@@ -71,7 +72,7 @@ def refuse_output_aliases(
             (
                 source,
                 *alignment_sidecars(
-                    source, fmt=_alignment_format(Path(source)), unknown_format=True
+                    source, fmt=alignment_format(Path(source)), unknown_format=True
                 ),
             )
             if input_indexes
@@ -112,15 +113,26 @@ def retired_alignment_indexes(
             raise WGSExtractError(
                 f"Cannot replace {index}: not a regular file or symlink"
             )
-    short_csi = final.with_suffix(".csi")
-    if short_csi in indexes and (short_csi.exists() or short_csi.is_symlink()):
-        # A short CSI may belong to a neighboring BAM or compressed VCF.
-        for suffix in (".bam", ".gz", ".bgz", ".bcf"):
+    owners = {
+        ".bai": (".bam",),
+        ".crai": (".cram",),
+        ".csi": (".bam", ".gz", ".bgz", ".bcf"),
+    }
+    for extension, suffixes in owners.items():
+        short = final.with_suffix(extension)
+        if short not in indexes or not (short.exists() or short.is_symlink()):
+            continue
+        for suffix in suffixes:
             sibling = final.with_suffix(suffix)
-            if sibling != final and sibling.is_file():
-                raise WGSExtractError(
-                    f"Cannot replace {final}: {sibling.name} may share {short_csi}."
-                )
+            if sibling == final or not sibling.is_file():
+                continue
+            if sibling.name.casefold() == final.name.casefold() and same_path(
+                sibling, final
+            ):
+                continue
+            raise WGSExtractError(
+                f"Cannot replace {final}: {sibling.name} may share {short}."
+            )
     return indexes
 
 
@@ -132,7 +144,7 @@ def publish_alignment(
     preserve_permissions: bool = True,
 ) -> None:
     files = {}
-    fmt = _alignment_format(staged)
+    fmt = alignment_format(staged)
     if indexed:
         files[Path(written_index(staged, fmt=fmt))] = Path(
             written_index(final, fmt=fmt)
@@ -164,7 +176,7 @@ def staged_alignment_index(alignment: PathInput) -> Iterator[tuple[str, Path]]:
     """Replace the alignment's preferred index without replacing the alignment."""
     file = Path(alignment)
     with publication_lock(file, checkpoint=checkpoint):
-        fmt = _alignment_format(file)
+        fmt = alignment_format(file)
         final = Path(written_index(file, fmt=fmt))
         obsolete = retired_alignment_indexes(file, fmt=fmt, unknown_format=True)
         refuse_output_aliases([final, *obsolete], [file], input_indexes=False)

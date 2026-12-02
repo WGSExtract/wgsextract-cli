@@ -374,6 +374,18 @@ def test_index_1896_names_crai_from_cram_content(tmp_path: Path, name: str) -> N
 
 
 @needs_samtools
+def test_unindex_1896_removes_short_index_for_neutral_suffix(tmp_path: Path) -> None:
+    source = _bam(tmp_path / "s.alignment", _pair("r1", "chr1", 100))
+    index = tmp_path / "s.bai"
+    _samtools("index", source, str(index))
+
+    run_wgsextract("bam", "unindex", "--input", source)
+
+    assert not index.exists()
+    assert _samtools("view", "-c", source).strip() == "2"
+
+
+@needs_samtools
 def test_realign_1896_refuses_input_alias_before_creating_a_journal(
     tmp_path: Path,
 ) -> None:

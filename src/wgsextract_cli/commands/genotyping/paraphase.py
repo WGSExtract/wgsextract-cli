@@ -369,7 +369,8 @@ def _publish(prefix: Path, raw_dir: Path, document: ParaphaseDocument) -> None:
         staged[table] = (Path(f"{prefix}.tsv"), "paraphase_calls_tsv")
         staged[summary] = (Path(f"{prefix}.json"), "paraphase_calls_json")
         vcf_prefix = f"{prefix.name}.raw."
-        with publication_lock(prefix):
+        bam = Path(f"{prefix}.bam")
+        with publication_lock(prefix), publication_lock(bam):
             old_vcfs = [
                 path
                 for path in prefix.parent.iterdir()
@@ -377,7 +378,7 @@ def _publish(prefix: Path, raw_dir: Path, document: ParaphaseDocument) -> None:
             ]
             publish_output_set(
                 {src: dst for src, (dst, _) in staged.items()},
-                retire=[*old_vcfs, *retired_alignment_indexes(Path(f"{prefix}.bam"))],
+                retire=[*old_vcfs, *retired_alignment_indexes(bam)],
             )
         for path, role in reversed(staged.values()):
             result.add_output(path, role)

@@ -55,7 +55,6 @@ from wgsextract_cli.core.alignment.samtools_commands import (
     alignment_index,
     get_sam_index_cmd,
     samtools_sort_options,
-    written_index,
 )
 from wgsextract_cli.core.atomic_output import atomic_write
 from wgsextract_cli.core.ref_library.assets import header_sequences
@@ -361,8 +360,8 @@ class ChunkedAlignment:
             assembled = self._assembly()
             run_command(get_sam_index_cmd(assembled, threads=self.threads))
             publish_alignment(assembled, Path(self.output))
-        elif not Path(written_index(self.output)).is_file():
-            # Older checkpoints could move the BAM before starting its index.
+        else:
+            # Older checkpoints could publish the BAM before completing its index.
             with staged_alignment_index(self.output) as (index, _):
                 run_command(
                     [*get_sam_index_cmd(self.output, threads=self.threads), index]

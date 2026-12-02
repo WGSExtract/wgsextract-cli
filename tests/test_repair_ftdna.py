@@ -104,6 +104,23 @@ def test_1896_repair_bam_guards_companions_of_nonstandard_output_names(
     assert not output.exists()
 
 
+def test_1896_repair_does_not_remove_neighboring_bam_index(tmp_path: Path) -> None:
+    source = _ftdna_bam(tmp_path / "source.bam")
+    neighbor = _ftdna_bam(tmp_path / "sample.bam")
+    index = tmp_path / "sample.bai"
+    _tool("samtools", "index", neighbor, str(index))
+    before = index.read_bytes()
+    output = tmp_path / "sample.fixed"
+
+    with pytest.raises(WGSExtractError, match="may share"):
+        run_wgsextract(
+            "repair", "ftdna-bam", "--input", source, "--output", str(output)
+        )
+
+    assert index.read_bytes() == before
+    assert not output.exists()
+
+
 def test_repair_bam_reads_cram_with_reference(tmp_path):
     ref = write_fasta(tmp_path / "ref.fa", {"chrY": _GENOME})
     cram = _ftdna_bam(tmp_path / "bigy.cram", "-C", ref)

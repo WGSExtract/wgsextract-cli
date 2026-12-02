@@ -20,6 +20,7 @@ from wgsextract_cli.api._specs.bam import (
 from wgsextract_cli.cli.registration.bam import register as register
 from wgsextract_cli.commands._messages.bam import LOG_MESSAGES
 from wgsextract_cli.core.alignment.publication import (
+    alignment_format,
     guard_alignment_output,
     refuse_output_aliases,
     retired_alignment_indexes,
@@ -316,10 +317,13 @@ def run_unindex(params: BamUnindexParams) -> None:
     source = Path(input_path)
     indexes = dict.fromkeys(
         (
-            *retired_alignment_indexes(source),
+            *retired_alignment_indexes(
+                source, fmt=alignment_format(source), unknown_format=True
+            ),
             *(Path(input_path + suffix) for suffix in (".bai", ".crai", ".csi")),
         )
     )
+    refuse_output_aliases(tuple(indexes), [source], input_indexes=False)
     for index_path in indexes:
         if index_path.exists():
             index_path.unlink()
