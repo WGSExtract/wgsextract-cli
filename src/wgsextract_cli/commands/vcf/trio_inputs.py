@@ -29,21 +29,6 @@ class TrioInput:
     header: str
     sample: str
 
-    @classmethod
-    def read(cls, path: str, selected: str | None, role: str) -> "TrioInput":
-        # With an index, bcftools can fill in missing contig declarations.
-        prepared = (
-            path if Path(path).suffix.lower() == ".bcf" else ensure_vcf_prepared(path)
-        )
-        header = run_command(
-            ["bcftools", "view", "--no-version", "-h", prepared], capture_output=True
-        ).stdout
-        samples = header.rstrip("\n").splitlines()[-1].split("\t")[9:]
-        index = vcf_sample_index(
-            samples, selected, label=role, option=f"--{role}-sample"
-        )
-        return cls(path, prepared, header, samples[index])
-
     def _index_regions(self, region: str | None, mapping: dict[str, str]) -> list[str]:
         if not region or Path(self.prepared).suffix.lower() not in {".gz", ".bgz"}:
             return []
@@ -88,6 +73,19 @@ class TrioInput:
         return rename_vcf_chromosomes(
             out, [(a, b) for a, b in mapping.items() if a != b], work
         )
+
+
+def read_trio_input(path: str, selected: str | None, role: str) -> TrioInput:
+    # With an index, bcftools can fill in missing contig declarations.
+    prepared = (
+        path if Path(path).suffix.lower() == ".bcf" else ensure_vcf_prepared(path)
+    )
+    header = run_command(
+        ["bcftools", "view", "--no-version", "-h", prepared], capture_output=True
+    ).stdout
+    samples = header.rstrip("\n").splitlines()[-1].split("\t")[9:]
+    index = vcf_sample_index(samples, selected, label=role, option=f"--{role}-sample")
+    return TrioInput(path, prepared, header, samples[index])
 
 
 def _reference_evidence(

@@ -49,7 +49,7 @@ from .trio_alignments import (
     trio_contig_lengths,
     write_isolated_denovo,
 )
-from .trio_inputs import TrioInput, verify_trio_inputs
+from .trio_inputs import TrioInput, read_trio_input, verify_trio_inputs
 
 
 def _text(path: Path | None) -> str | None:
@@ -314,7 +314,7 @@ def run_trio(params: VcfTrioParams) -> None:
                     "choose another --outdir."
                 )
     inputs = {
-        role: TrioInput.read(path, sample, role)
+        role: read_trio_input(path, sample, role)
         for role, path, sample in zip(roles, sources, selections, strict=True)
     }
     reference = _gvcf_reference(params, inputs, proband)
