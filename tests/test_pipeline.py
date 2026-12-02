@@ -1,6 +1,7 @@
 import os
 import shlex
 import signal
+import socket
 import subprocess
 import sys
 from contextlib import suppress
@@ -138,39 +139,88 @@ def test_1865_consumer_input_error_leads_when_producer_only_failed_writing(
 @pytest.mark.parametrize(
     "producer_failure", ["after_consumer", "first", "before_cleanup"]
 )
-def test_1865_non_signal_pipeline_failures_follow_causal_exit_order(
-    producer_failure: str,
+def test_1955_non_signal_pipeline_failures_follow_causal_exit_order(
+    producer_failure: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    if producer_failure == "after_consumer":
-        # A normal nonzero exit after a failed consumer closes its input,
-        # just like a Windows writer that does not receive SIGPIPE.
-        producer = """
-import os, sys, time
+    with socket.socket() as gate:
+        gate.bind(("127.0.0.1", 0))
+        gate.listen()
+        gate.settimeout(10)
+        wait_for_gate = (
+            "import socket\n"
+            f"with socket.create_connection({gate.getsockname()!r}, timeout=10) as gate:\n"
+            "    assert gate.recv(1) == b'x'\n"
+        )
+        if producer_failure == "after_consumer":
+            producer = (
+                wait_for_gate
+                + """
+import errno, os, sys
 try:
-    while True:
-        os.write(1, b"x" * 65536)
-except BrokenPipeError:
-    time.sleep(0.3)
+    os.write(1, b"x")
+except OSError as error:
+    if error.errno not in (errno.EPIPE, errno.EINVAL):
+        raise
     sys.exit(3)
+sys.exit("the downstream pipe was still open")
 """
-        consumer = "import sys; sys.stderr.write('consumer failed\\n'); sys.exit(5)"
-        expected, exit_code = "consumer failed", 5
-    else:
-        producer = "import os,sys,time; sys.stderr.write('upstream failed\\n'); "
-        consumer = "import sys,time; sys.stdin.read(); "
-        if producer_failure == "before_cleanup":
-            producer += "os.close(1); time.sleep(0.3); "
+            )
+            consumer = "import sys; sys.stderr.write('consumer failed\\n'); sys.exit(5)"
+            expected, exit_code = "consumer failed", 5
         else:
-            consumer += "time.sleep(0.3); "
-        producer += "sys.exit(3)"
-        consumer += "sys.exit(5)"
-        expected, exit_code = "upstream failed", 3
+            producer = (
+                "import os,sys; print('upstream failed', file=sys.stderr, flush=True)\n"
+            )
+            if producer_failure == "before_cleanup":
+                producer += "os.write(1, b'x'); os.close(1)\n" + wait_for_gate
+                consumer = "import sys; sys.stdin.buffer.read(1); sys.exit(5)"
+            else:
+                consumer = (
+                    "import sys; sys.stdin.buffer.read()\n"
+                    + wait_for_gate
+                    + "sys.exit(5)"
+                )
+            producer += "sys.exit(3)"
+            expected, exit_code = "upstream failed", 3
 
-    with pytest.raises(WGSExtractError) as error:
-        run_pipeline([[PY, "-c", producer], [PY, "-c", consumer]])
+        first, later, first_code = (
+            (producer, consumer, 3)
+            if producer_failure == "first"
+            else (consumer, producer, 5)
+        )
+        first_exited = False
+        live_polls = 0
+        released = False
+        original_poll = subprocess.Popen.poll
 
-    assert str(error.value).splitlines()[0].endswith(f"(exit {exit_code}):")
-    assert expected in str(error.value).splitlines()[1]
+        # Keep the second child alive through the first observation and its
+        # confirmation poll, then let it exit without a time-based delay.
+        def poll(proc: subprocess.Popen[bytes]) -> int | None:
+            nonlocal first_exited, live_polls, released
+            code = original_poll(proc)
+            args = proc.args
+            if not isinstance(args, (list, tuple)) or not args:
+                return code
+            if args[-1] == first and code == first_code:
+                first_exited = True
+            if args[-1] == later and code is None and first_exited and not released:
+                live_polls += 1
+                if live_polls == 2:
+                    with gate.accept()[0] as child:
+                        child.sendall(b"x")
+                    released = True
+            return code
+
+        monkeypatch.setattr(subprocess.Popen, "poll", poll)
+        with pytest.raises(WGSExtractError) as error:
+            run_pipeline([[PY, "-c", producer], [PY, "-c", consumer]])
+
+    message = str(error.value)
+    assert released, message
+    assert message.splitlines()[0].endswith(f"(exit {exit_code}):"), message
+    assert message.splitlines()[1] == expected, message
+    assert "(exit 3)" in message, message
+    assert "(exit 5)" in message, message
 
 
 @pytest.mark.parametrize("heartbeat", [False, True])
