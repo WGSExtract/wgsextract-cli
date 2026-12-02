@@ -56,7 +56,7 @@ def test_1093_api_annotation_expands_tilde_before_creating_input_scratch(
     assert result.status == "ok"
     assert (expected / "gnomad_annotated.vcf.gz").is_file()
     assert any(
-        path.is_relative_to(expected) and path.name.endswith(".vcf.gz.tmp")
+        path.is_relative_to(expected) and path.name == "sample.vcf.gz"
         for path in written
     )
     assert not any(path.is_relative_to(literal) for path in written)

@@ -12,6 +12,7 @@ from os import fspath
 from pathlib import Path
 
 from wgsextract_cli.core.alignment.metadata import get_bam_header as get_bam_header
+from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.messages import LOG_MESSAGES
 from wgsextract_cli.core.paths import (
     PathInput,
@@ -31,6 +32,7 @@ from .utils import (
     WGSExtractError,
     run_command,
 )
+from .variant_index_paths import short_index_sibling
 
 VCF_SUFFIXES = (".vcf", ".vcf.gz", ".vcf.bgz")
 
@@ -77,49 +79,6 @@ def verify_paths_exist(paths_dict: Mapping[str, PathInput | None]) -> None:
         raise WGSExtractError("\n".join(problems))
 
 
-def _same_index_path(first: Path, second: Path) -> bool:
-    try:
-        return first.samefile(second)
-    except FileNotFoundError:
-        # A dangling symlink can still be the same directory entry under
-        # two spellings. If either entry is absent, compare the path names.
-        try:
-            return os.path.samestat(first.lstat(), second.lstat())
-        except FileNotFoundError:
-            return os.path.normcase(first) == os.path.normcase(second)
-
-
-def _short_index_sibling(vcf: Path, index: Path) -> Path | None:
-    """Another compressed VCF that HTSlib could read using this short index."""
-    aliases = [
-        path
-        for path in vcf.parent.iterdir()
-        if path.suffix.lower() in {".gz", ".bgz"} and path.is_file()
-    ]
-    # An alternate spelling on a case-insensitive filesystem is the same
-    # directory entry, but a hard link with a different name is not.
-    own = next((path for path in aliases if path.name == vcf.name), None)
-    if own is None and vcf.is_file():
-        own = next(
-            (
-                path
-                for path in aliases
-                if path.name.casefold() == vcf.name.casefold() and path.samefile(vcf)
-            ),
-            None,
-        )
-    for path in aliases:
-        if path is not own and any(
-            _same_index_path(index, other)
-            for other in (
-                path.with_suffix(index.suffix),
-                append_suffix(path, index.suffix),
-            )
-        ):
-            return path
-    return None
-
-
 def is_tabix_order_error(stderr: str | None) -> bool:
     """Whether HTSlib reported a position or contig ordering error."""
     return any(
@@ -151,7 +110,7 @@ def ensure_vcf_indexed(vcf_path: PathInput) -> None:
             except FileNotFoundError:
                 continue
             if index == vcf.with_suffix(ext) and (
-                sibling := _short_index_sibling(vcf, index)
+                sibling := short_index_sibling(vcf, index)
             ):
                 raise WGSExtractError(
                     f"{vcf} and {sibling} share the index name {index}. "
@@ -309,7 +268,7 @@ def indexed_vcf_publication(
         if (alias := final.with_suffix(ext)).exists() or alias.is_symlink()
     ]
     for alias in aliases:
-        if sibling := _short_index_sibling(final, alias):
+        if sibling := short_index_sibling(final, alias):
             raise WGSExtractError(
                 f"Cannot replace {final}: {sibling.name} shares {alias}."
             )
@@ -336,15 +295,28 @@ def indexed_vcf_publication(
     return outputs, [*obsolete, *aliases]
 
 
+def vcf_text_path(source: str, staged: Path) -> str:
+    """Return a VCF text path, decoding BCF to a private BGZF VCF if needed."""
+    if not source.lower().endswith(".bcf"):
+        return source
+    _convert_bcf(Path(expand_path(source)).absolute(), staged)
+    return str(staged)
+
+
+def _convert_bcf(source: Path, staged: Path) -> None:
+    run_command(
+        ["bcftools", "view", "--no-version", "-Oz", "-o", staged, source],
+        capture_output=True,
+    )
+
+
 def ensure_vcf_prepared(
     vcf_path: PathInput | None, workdir: PathInput | None = None
 ) -> str:
-    """Ensure VCF is bgzipped and indexed, returns path to compressed file.
-    A bgzipped VCF needs indexes beside it; a plain one is
-    bgzipped into the run's temporary work (see input_scratch_directory)."""
+    """Return an indexed BGZF VCF. Convert plain VCF or BCF in run scratch."""
     if not vcf_path:
         raise UsageError("VCF input path is required.")
-    vcf_path = fspath(vcf_path)
+    vcf_path = expand_path(vcf_path)
 
     # If it's a BAM or CRAM, don't try to prepare it as a VCF
     if vcf_path.lower().endswith((".bam", ".cram")):
@@ -354,36 +326,45 @@ def ensure_vcf_prepared(
         ensure_vcf_indexed(vcf_path)
         return vcf_path
 
-    # Need to bgzip: a working copy, never written beside the user's input.
-
     source = Path(vcf_path).resolve()
-    key = hashlib.sha256(str(source).encode("utf-8", "surrogateescape")).hexdigest()
+    name = Path(vcf_path).name
+    bcf = name.lower().endswith(".bcf")
+    key = hashlib.sha256(os.fsencode(source) + b"\0" + os.fsencode(name)).hexdigest()
     copies = Path(input_scratch_directory(workdir), f"vcf-{key[:16]}")
     copies.mkdir(exist_ok=True)
-    gz_path = copies / f"{Path(vcf_path).name}.gz"
-    if gz_path.exists() and gz_path.stat().st_mtime > Path(vcf_path).stat().st_mtime:
-        ensure_vcf_indexed(gz_path)
-        return str(gz_path)
+    filename = f"{name[:-4]}.vcf.gz" if bcf else f"{name}.gz"
+    with build_lock(str(copies / ".prepare.lock")):
+        generation = file_generation(source)
+        revision = hashlib.sha256(repr(generation).encode("ascii")).hexdigest()[:16]
+        destination = copies / revision
+        gz_path = destination / filename
+        if gz_path.is_file():
+            ensure_vcf_indexed(gz_path)
+            return str(gz_path)
 
-    from wgsextract_cli.core.dependencies import get_tool_path
+        with tempfile.TemporaryDirectory(dir=copies, prefix=".prepare-") as work:
+            ready = Path(work, "ready")
+            ready.mkdir()
+            staged = ready / filename
+            if bcf:
+                logging.info("Converting BCF to VCF: %s", vcf_path)
+                _convert_bcf(source, staged)
+            else:
+                from wgsextract_cli.core.dependencies import get_tool_path
 
-    bgzip = get_tool_path("bgzip")
-    if bgzip is None:
-        raise MissingDependencyError(
-            "bgzip dependency is required to compress VCF files."
-        )
-    logging.info(f"Compressing VCF: {vcf_path}")
-    # Write to a temp name so an interrupted run never leaves a truncated .gz
-    # that looks newer than the source and gets reused next time.
-    tmp_path = append_suffix(gz_path, ".tmp")
-    try:
-        with tmp_path.open("wb") as f_out:
-            run_command([bgzip, "-c", vcf_path], stdout=f_out)
-        tmp_path.replace(gz_path)
-    finally:
-        if tmp_path.exists():
-            tmp_path.unlink()
-    ensure_vcf_indexed(gz_path)
+                bgzip = get_tool_path("bgzip")
+                if bgzip is None:
+                    raise MissingDependencyError(
+                        "bgzip dependency is required to compress VCF files."
+                    )
+                logging.info("Compressing VCF: %s", vcf_path)
+                with staged.open("wb") as stream:
+                    run_command([bgzip, "-c", source], stdout=stream)
+            ensure_vcf_indexed(staged)
+            if file_generation(vcf_path) != generation:
+                raise WGSExtractError(f"VCF changed while preparing {vcf_path}; retry.")
+            # Readers of an earlier generation keep the matching data and index.
+            ready.rename(destination)
     return str(gz_path)
 
 
