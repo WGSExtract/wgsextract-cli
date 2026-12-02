@@ -691,6 +691,13 @@ def test_1229_release_helper_edits_run_only_the_ci_policy_lane() -> None:
         assert "tests/test_ci_release_latest.py" in ci_test_targets(changed), changed
 
 
+def test_1874_release_certification_fixture_stays_in_the_ci_policy_lane() -> None:
+    paths = ["tests/ci_certify_helpers.py"]
+    assert not routes(paths)["cli"]
+    assert isinstance(select_tests(paths), list)
+    assert "tests/test_ci_certify.py" in ci_test_targets(paths)
+
+
 def test_1373_main_push_dedupe_edits_run_the_cache_regressions() -> None:
     for path in ("scripts/ci_merge_group_passes.py", "scripts/ci_run_tests.py"):
         assert not routes([path])["cli"], path
