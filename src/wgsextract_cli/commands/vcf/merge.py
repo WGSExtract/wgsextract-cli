@@ -11,7 +11,7 @@ from wgsextract_cli.api.vcf_specs.files import VcfMergeParams
 from wgsextract_cli.core.atomic_output import safe_output
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.output_location import single_output_path
-from wgsextract_cli.core.paths import absolute_path
+from wgsextract_cli.core.paths import absolute_path, same_path
 from wgsextract_cli.core.ref_library.assets import input_stem
 from wgsextract_cli.core.results import current_result, human_output, warn
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
@@ -88,18 +88,35 @@ def _contig_lengths(vcf: str) -> dict[str, int]:
     return lengths
 
 
+def _contig_key(contig: str) -> str:
+    """(AI): One name for a chromosome however a build spells it, so ``1`` and
+    ``chr1`` (or ``MT`` and ``chrM``) are compared as the same contig."""
+    name = contig.lower().removeprefix("chr")
+    return "m" if name == "mt" else name
+
+
 def _refuse_mixed_builds(vcfs: list[str]) -> None:
-    """Refuse VCFs whose headers give one contig different lengths: they were
-    called on different reference builds, so their positions don't agree."""
-    seen: dict[str, tuple[int, str]] = {}
+    """Refuse VCFs whose headers give one chromosome different lengths, under
+    any spelling of its name: they were called on different reference builds,
+    so their positions don't agree. Refuse one chromosome named two ways too
+    (``1`` and ``chr1``): the merge would hold it as two contigs."""
+    seen: dict[str, tuple[str, int, str]] = {}
     for vcf in vcfs:
         for contig, length in _contig_lengths(vcf).items():
-            first = seen.setdefault(contig, (length, vcf))
-            if first[0] != length:
+            name, first_length, first_vcf = seen.setdefault(
+                _contig_key(contig), (contig, length, vcf)
+            )
+            if first_length != length:
                 raise UsageError(
-                    f"{Path(vcf).name} and {Path(first[1]).name} were called on "
-                    f"different reference builds: their {contig} is {length:,} "
-                    f"and {first[0]:,} bp long."
+                    f"{Path(vcf).name} and {Path(first_vcf).name} were called on "
+                    f"different reference builds: their {contig} and {name} are "
+                    f"{length:,} and {first_length:,} bp long."
+                )
+            if name != contig:
+                raise UsageError(
+                    f"{Path(vcf).name} names {name} {contig!r} and "
+                    f"{Path(first_vcf).name} names it {name!r}: give one the "
+                    "reference's contig names (vcf prepare --ref) first."
                 )
 
 
@@ -115,7 +132,7 @@ def run_vcf_merge(params: VcfMergeParams) -> None:
     vcfs = [first]
     for extra in params.extra_vcf or ():
         path = str(absolute_path(extra))
-        if path not in vcfs:
+        if not any(same_path(path, vcf) for vcf in vcfs):
             vcfs.append(path)
     if len(vcfs) < 2:
         raise UsageError("vcf merge needs at least two VCFs: add --extra-vcf.")
@@ -130,7 +147,9 @@ def run_vcf_merge(params: VcfMergeParams) -> None:
     )
     if not output.lower().endswith(_BGZF_SUFFIXES):
         raise UsageError(f"--output {output} must end in .vcf.gz: it is BGZF VCF.")
-    if output in vcfs:
+    # (AI): by filesystem identity, so a hard link or a symlinked folder that
+    # names an input another way is refused too.
+    if any(same_path(output, vcf) for vcf in vcfs):
         raise WGSExtractError(f"Output {output} would overwrite an input.")
     result = current_result()
     for index, vcf in enumerate(vcfs):

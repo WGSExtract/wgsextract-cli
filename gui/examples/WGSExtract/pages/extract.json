@@ -1459,6 +1459,7 @@
               "disabledTooltip": "controls.vcf.variant-calling.vcf_callers.joint.tooltip"
             }
           ],
+          "containerFallback": true,
           "tools": [
             "gatk"
           ],
@@ -1485,6 +1486,7 @@
               "disabledTooltip": "controls.vcf.variant-calling.vcf_callers.joint.tooltip"
             }
           ],
+          "containerFallback": true,
           "tools": [
             "wgse-deepvariant",
             "run_deepvariant"

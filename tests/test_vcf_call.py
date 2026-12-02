@@ -253,19 +253,58 @@ def test_vcf_merge_joins_callers_vcfs_under_the_first_sample(tmp_path):
 
 
 @needs_htslib
-def test_vcf_merge_refuses_vcfs_called_on_different_builds(tmp_path):
+@pytest.mark.parametrize(
+    ("contig", "length", "message"),
+    [
+        ("chr1", 2000, "different reference builds"),
+        # PR 1868 review: a build that spells chr1 as 1 is still compared.
+        ("1", 2000, "different reference builds"),
+        ("1", 1000, "reference's contig names"),
+    ],
+)
+def test_vcf_merge_refuses_vcfs_called_on_different_builds(
+    tmp_path, contig, length, message
+):
     snps, _ = _two_callers(tmp_path)
     other = tmp_path / "other.vcf"
     other.write_text(
-        _HEADER.replace("length=1000", "length=2000").format(sample="HG002", info="")
-        + "chr1\t700\t.\tG\tA\t50\tPASS\t.\tGT\t0/1\n"
+        _HEADER.replace("chr1,length=1000", f"{contig},length={length}").format(
+            sample="HG002", info=""
+        )
+        + f"{contig}\t700\t.\tG\tA\t50\tPASS\t.\tGT\t0/1\n"
     )
     rc, _, stderr = run_cli(
         ["vcf", "merge", "--vcf-input", snps, "--extra-vcf", bgzip_index(other)]
     )
     assert rc == 2
-    assert "different reference builds" in stderr
+    assert message in stderr
     assert not list(tmp_path.rglob("*_merged.vcf.gz"))
+
+
+@needs_htslib
+def test_vcf_merge_refuses_an_output_that_is_an_extra_input(tmp_path):
+    # PR 1868 review: a hard link names the extra VCF another way.
+    snps, sv = _two_callers(tmp_path)
+    alias = tmp_path / "alias.vcf.gz"
+    alias.hardlink_to(sv)
+    before = Path(sv).read_bytes()
+    rc, _, stderr = run_cli(
+        ["vcf", "merge", "--vcf-input", snps, "--extra-vcf", sv]
+        + ["--output", str(alias)]
+    )
+    assert rc != 0
+    assert "would overwrite an input" in stderr
+    assert Path(sv).read_bytes() == before
+
+
+def test_vcf_call_names_an_sv_only_merge_after_its_caller():
+    # PR 1868 review: each caller's merge in one folder keeps its own file.
+    from wgsextract_cli.commands.vcf.call import _merged_name
+
+    assert _merged_name(True, False, ["delly"]) == "variants.vcf.gz"
+    assert _merged_name(True, True, []) == "variants.g.vcf.gz"
+    assert _merged_name(False, False, ["delly"]) == "variants_delly.vcf.gz"
+    assert _merged_name(False, False, ["sniffles"]) == "variants_sniffles.vcf.gz"
 
 
 def test_vcf_merge_needs_a_second_vcf(tmp_path):

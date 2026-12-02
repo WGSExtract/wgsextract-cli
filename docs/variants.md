@@ -238,8 +238,11 @@ Every record is kept, so a variant two callers found appears twice; use
 `vcf compare` to see where callers agree. Each VCF must hold one sample. A
 part whose sample is named differently (Sniffles names it after the file) is
 renamed to the first VCF's sample, with a `merge_sample_renamed` warning, so
-merge only VCFs of the same person. VCFs whose headers give a contig different
-lengths were called on different reference builds and are refused. The merge
+merge only VCFs of the same person. VCFs whose headers give a chromosome
+different lengths, however they spell it (`1` or `chr1`), were called on
+different reference builds and are refused, as are VCFs that spell one
+chromosome differently: give them the reference's names with `vcf prepare
+--ref` first. The merge
 is `<stem>_merged.vcf.gz`, from the first VCF, unless `--output` names it.
 
 ## Structural variants

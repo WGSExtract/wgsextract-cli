@@ -86,9 +86,10 @@ def _run_step(
         run_cnv(step)
 
 
-def _preflight(params: VcfCallParams, types: list[str]) -> None:
+def _preflight(params: VcfCallParams, types: list[str]) -> list[str]:
     """Refuse SV and CNV calling that can't run before any type is called,
-    so a missing caller or a bad SV flag doesn't surface hours in."""
+    so a missing caller or a bad SV flag doesn't surface hours in. Returns
+    the SV and CNV callers the run uses."""
     tools: list[str] = []
     if "sv" in types:
         sv = _step_params(params, "sv")
@@ -101,6 +102,16 @@ def _preflight(params: VcfCallParams, types: list[str]) -> None:
         tools.append("delly")
     if tools:
         verify_dependencies([*dict.fromkeys(tools), "bcftools", "tabix", "samtools"])
+    return list(dict.fromkeys(tools))
+
+
+def _merged_name(small: bool, gvcf: bool, callers: list[str]) -> str:
+    """(AI): The merged file's name. A run without SNPs or indels is named for
+    its SV/CNV caller (``variants_delly.vcf.gz``), so running each caller on
+    its own into one folder doesn't replace another caller's merge."""
+    if small:
+        return MERGED_GVCF_NAME if gvcf else MERGED_NAME
+    return f"variants_{'_'.join(callers)}.vcf.gz" if callers else MERGED_NAME
 
 
 def _output_for(role: str) -> str:
@@ -117,7 +128,7 @@ def run_call(params: VcfCallParams) -> None:
     VCFs, since it holds both. With ``merge`` the parts are removed once
     they are joined, leaving the merged file."""
     types = call_types(params.types)
-    _preflight(params, types)
+    callers = _preflight(params, types)
     small = [kind for kind in types if kind in ("snp", "indel")]
     small_params = params
     if small and params.region is not None and ("sv" in types or "cnv" in types):
@@ -150,7 +161,7 @@ def run_call(params: VcfCallParams) -> None:
     current_result().add_metrics(types=",".join(types), variants=total)
     if params.merge and parts:
         outdir = params.outdir or Path(params.input).absolute().parent
-        name = MERGED_GVCF_NAME if small and gvcf else MERGED_NAME
+        name = _merged_name(bool(small), gvcf, callers)
         out_vcf = str(Path(outdir, name))
         logging.info(f"vcf call: merging {len(parts)} VCFs into {out_vcf}")
         merge_vcfs(parts, out_vcf)

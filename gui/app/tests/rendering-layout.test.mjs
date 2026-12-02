@@ -456,6 +456,19 @@ test("a checkbox matrix shows each tool's row, offers only its types, and greys 
   const basic = renderSection(section, page);
   assert.doesNotMatch(basic, /run-sv|>SV</);
   assert.match(basic, /data-action-id="run-fast"/);
+  // (AI): a caller the CLI can also run in Docker stays usable while its host tool is merely missing,
+  // and is greyed out only when it can't run on this computer at all.
+  state.uiMode = "advanced";
+  fast.containerFallback = true;
+  const fallback = (status) => {
+    state.dataSourcePayloads.set("control:callers", { tools: {
+      fast: { status, canInstall: true, note: "" },
+      sver: { status: "unavailable", canInstall: false, note: "Linux only." },
+    } });
+    return renderSection(section, page).match(/<tr[\s\S]*?<\/tr>/g)[1];
+  };
+  assert.doesNotMatch(fallback("missing"), /class="disabled"/);
+  assert.match(fallback("unavailable"), /class="disabled"/);
 });
 
 test("a checkbox group's Select all, Deselect all and Recommended buttons check every shown option, none, or the defaults", async () => {

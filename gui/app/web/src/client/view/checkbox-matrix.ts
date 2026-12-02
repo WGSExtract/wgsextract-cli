@@ -110,12 +110,17 @@ function toolStates(payload: DataSourcePayload | undefined): Map<string, ToolSta
 
 /**
  * Why a row can't run here, or undefined when one of its tools is installed (or it names none). Of its missing
- * tools, one deps install can install wins, then the CLI's reason one can't run on this computer.
+ * tools, one deps install can install wins, then the CLI's reason one can't run on this computer. A row with
+ * containerFallback (a caller the CLI can also run in Docker or Parabricks, which deps list doesn't report) is
+ * greyed out only when every tool can't run on this computer.
  */
 export function unavailableReason(matrix: ControlSpec, row: ControlSpec, tools: Map<string, ToolState>): string | undefined {
     const names = Array.isArray(row.tools) ? row.tools.map(String) : [];
     const states = names.flatMap((name) => tools.get(name) ?? []);
     if (!names.length || states.length < names.length || states.some((tool) => tool.status === "installed")) {
+        return undefined;
+    }
+    if (row.containerFallback === true && states.some((tool) => tool.status !== "unavailable")) {
         return undefined;
     }
     const installable = states.find((tool) => tool.canInstall === true);

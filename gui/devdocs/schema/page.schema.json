@@ -166,6 +166,7 @@
           "items": { "type": "string", "minLength": 1 },
           "description": "checkboxGroup shown as a checkboxMatrix row: the deps list tools that run it, any one of which is enough. The row is greyed out, and its action disabled, unless one is installed."
         },
+        "containerFallback": { "type": "boolean", "description": "checkboxGroup shown as a checkboxMatrix row: the CLI can also run the row's caller in Docker (or Parabricks), which deps list doesn't report, so a missing tool doesn't grey the row out; only tools that can't run on this computer do." },
         "action": { "type": "string", "description": "checkboxGroup shown as a checkboxMatrix row: the id of the section action its row button runs; the section shows that action only in the row." },
         "footnotes": {
           "type": "array",
