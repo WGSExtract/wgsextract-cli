@@ -110,8 +110,12 @@ class ReleaseCheckout:
             encoding="utf-8",
         )
         environments = ("default", "dev", "vep-rs", "fastvep", "delly", "imputation")
-        env_args = [arg for name in environments for arg in ("-e", name)]
-        subprocess.run(["pixi", "install", *env_args], check=True)
+        subprocess.run(["pixi", "lock"], check=True)
+        # With no packages to install, seed only the installed-environment markers.
+        for name in environments:
+            metadata = self.path / ".pixi" / "envs" / name / "conda-meta"
+            metadata.mkdir(parents=True)
+            (metadata / "pixi").touch()
         self.git("add", ".")
         self.git("commit", "-qm", "Add offline release tasks")
         self.sha = self.git("rev-parse", "HEAD")

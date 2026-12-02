@@ -105,7 +105,7 @@ def macos_release_description(tag: str, summary: str) -> str:
 def commit_certifications(
     repository: str, sha: str, api: Callable[[str], Any] = gh_api
 ) -> dict[str, dict[str, Any]]:
-    """Return the latest successful writer status per context on the exact commit."""
+    """Return contexts whose latest status is a canonical success by a writer on this commit."""
     valid: dict[str, dict[str, Any]] = {}
     try:
         combined = api(f"repos/{repository}/commits/{sha}/status?per_page=100")
