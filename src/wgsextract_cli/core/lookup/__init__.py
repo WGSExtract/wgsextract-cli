@@ -363,7 +363,7 @@ def lookup(request: Request) -> dict[str, object]:
             target.genes,
             whole_genes=bool(request.gene),
             build=build,
-            first_sample=source.first_sample,
+            multisample=source.samples > 1,
         )
     if note:
         document["reference_evidence_unused"] = note

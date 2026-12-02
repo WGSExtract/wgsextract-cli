@@ -393,9 +393,11 @@ As in the ClinVar section, an imputed P/LP allele rarer than 1% in the panel
 (or of unknown panel frequency) is counted but not listed
 (`rare_imputed_not_listed`), and a sample that `qc contamination` found
 contaminated has every call at most `moderate` (`sample_contaminated`). A
-multi-sample VCF is read for its first sample, named in a
-`confidence_first_sample_only` warning; subset it to the intended sample
-first. A classified VCF that can't be read (`unreadable_evidence`) leaves the
+multi-sample VCF requires `report --sample NAME` or a
+[matching configured sample identity](usage.md#choosing-a-vcf-sample).
+ClinVar findings and SV genotype tables made from shared VCFs are included
+only when their manifests bind them to the report's sample.
+A classified VCF that can't be read (`unreadable_evidence`) leaves the
 section without findings; the rest of the report is still written.
 
 ## Confidence labels

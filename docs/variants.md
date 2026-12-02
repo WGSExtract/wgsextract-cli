@@ -67,7 +67,9 @@ Single-sample VCFs select their only sample automatically. For multi-sample
 VCFs, use `--proband-sample`, `--mother-sample`, and `--father-sample` for the
 respective roles. You can give the same joint-called VCF for all three paths
 if you select a different sample for each role. The manifest records the
-selected names alongside the role paths.
+selected names alongside the role paths. A
+[configured sample identity](usage.md#choosing-a-vcf-sample) can identify the
+proband, not either parent.
 
 Sites with a failed `FILTER` are dropped from each source before merging.
 `PASS` and `.` (not filtered) are retained. The main de novo file and count

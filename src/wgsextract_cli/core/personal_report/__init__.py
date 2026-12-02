@@ -444,6 +444,7 @@ def build_report(
     results: Iterable[Path] = (),
     sources: list[Source] | None = None,
     gene_list: str | Path | None = None,
+    sample: str | None = None,
     pgx_context: PgxContext | None = None,
     cpic: CpicData | None = None,
 ) -> ReportDocument:
@@ -459,9 +460,15 @@ def build_report(
         sources = sample_sources(folder, input_file, results)
     workspace = SampleWorkspace(folder)
     alignment, vcf = _choose_inputs(folder, input_file, sources, workspace)
+    from wgsextract_cli.core.variant_files import is_vcf_path
+
+    from .context import report_vcf_sample
+
+    subject_vcf = input_file if input_file and is_vcf_path(input_file) else None
+    sample = report_vcf_sample(subject_vcf or (folder / vcf if vcf else None), sample)
     main_file = alignment or vcf
     described = workspace.describe(folder / main_file if main_file else None)
-    ctx = _Context(folder, sources, dict(described), alignment, vcf, gene_list)
+    ctx = _Context(folder, sources, dict(described), alignment, vcf, gene_list, sample)
     info = latest(sources, _command("info"))
     name = (
         input_stem(alignment or vcf or "")

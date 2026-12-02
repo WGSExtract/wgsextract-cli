@@ -131,14 +131,15 @@ class VcfMergeParams(_VcfFileParams):
     """Join one sample's VCFs (from different callers or variant types, such
     as SNPs from one caller and SVs from another) into one, sorted by
     position, with its index. Every record of every file is kept, so a variant
-    two callers found appears twice. Each file must hold one sample; a part
-    whose sample is named differently (Sniffles names it after the file) is
-    renamed to the first file's sample, with a warning. Files called on
-    different reference builds are refused."""
+    two callers found appears twice. Choose the sample in any multi-sample
+    inputs. A part whose sample is named differently (Sniffles names it after
+    the file) is renamed to the first file's sample, with a warning. Files
+    called on different reference builds are refused."""
 
     COMMAND = "vcf merge"
 
     vcf_input: Path | None = _vcf_input_param(SHARED_CLI_HELP["arg_vcf_input"])
+    sample: str | None = param(None, help="Name in multi-sample inputs.")
     extra_vcf: tuple[Path, ...] | None = param(
         None,
         help="Another VCF of the same sample to merge in (repeat for each).",
@@ -377,6 +378,7 @@ class VcfCallabilityParams(_VcfFileParams):
     vcf_input: Path | None = _vcf_input_param(
         "Input gVCF, or a VCF whose caller wrote one (--reference-evidence gvcf)."
     )
+    sample: str | None = param(None, help="VCF sample name.")
     gene_list: str | None = param(
         None,
         help="Genes to assess: a built-in list (acmg-sf-3.3, acmg-sf-3.2), or a "
@@ -564,6 +566,7 @@ class VcfImputeParams(Params):
         help="Genotype-only VCF (e.g. chip calls) to impute with Beagle instead.",
         path="file",
     )
+    sample: str | None = param(None, help="VCF sample name.")
     ref: Path | None = ref_param()
     outdir: Path | None = outdir_param()
     threads: int | None = threads_param()
@@ -597,6 +600,8 @@ class VcfImputeParams(Params):
                 "Give either --input (low-coverage reads) or --vcf-input "
                 "(genotype-only VCF) to impute."
             )
+        if self.sample is not None and self.vcf_input is None:
+            raise UsageError("--sample requires --vcf-input.")
 
     def write_folders(self) -> Iterator[Path]:
         if self.outdir is None:

@@ -76,15 +76,16 @@ class Input:
         header = run_command(
             ["bcftools", "view", "--no-version", "-h", path], capture_output=True
         ).stdout
-        samples = header.rstrip().splitlines()[-1].split("\t")[9:]
-        if sample is None and len(samples) != 1:
-            raise UsageError(
-                f"{label}: select one sample with --sample {label}=SAMPLE."
-            )
-        if sample is None:
-            sample = samples[0]
-        if sample not in samples:
-            raise UsageError(f"{label}: sample {sample!r} is not in {path}.")
+        from wgsextract_cli.core.vcf_samples import header_samples, vcf_sample_index
+
+        samples = header_samples(header)
+        index = vcf_sample_index(
+            samples,
+            sample,
+            path=path,
+            label=f"{label} VCF",
+            option=f"--sample {label}=SAMPLE",
+        )
         contigs, lengths = vcf_header_chromosomes(header), sequence_lengths(header)
         detected = {build_from_chr1_length(lengths)}
         for line in header.splitlines():
@@ -106,8 +107,8 @@ class Input:
         return cls(
             path,
             header,
-            sample,
-            9 + samples.index(sample),
+            samples[index],
+            9 + index,
             contigs,
             lengths,
             next(iter(detected), None),

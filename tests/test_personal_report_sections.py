@@ -549,16 +549,13 @@ def test_629_acmg_section_lists_listed_genes_plp_calls_as_research_only(sample):
 
 
 @needs_htslib
-def test_1023_acmg_section_names_the_one_sample_of_a_multi_sample_vcf(sample):
-    """PR #1023 review: a trio VCF with a parent first must not pass the
-    parent's calls off silently as the sample's."""
-    _acmg_run(sample, samples=("MOTHER", "HG002", "FATHER"))
-    section = _acmg_section(sample)
-    (warning,) = [
-        w for w in section["warnings"] if w["code"] == "confidence_first_sample_only"
-    ]
-    assert "MOTHER" in warning["message"] and "3-sample" in warning["message"]
-    assert "bcftools view -s" in warning["message"]
+def test_1900_acmg_section_does_not_report_the_first_family_member(sample):
+    _acmg_run(sample, samples=("MOTHER", "CHILD"), hom_ref_samples=frozenset({"CHILD"}))
+    unresolved = pr.build_report(sample)["sections"]["acmg_research"]
+    assert unresolved["status"] == "not_run"
+    assert unresolved["findings"] == []
+    report = pr.build_report(sample, sample="CHILD")
+    assert report["sections"]["acmg_research"]["counts"]["lp"] == 0
 
 
 @needs_htslib

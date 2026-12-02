@@ -28,7 +28,7 @@ from wgsextract_cli.core.reference_evidence import (
 )
 from wgsextract_cli.core.reference_evidence_records import bcftools_gvcf_header
 from wgsextract_cli.core.reference_resolver import header_contig_lengths
-from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
+from wgsextract_cli.core.utils import WGSExtractError, run_command
 
 from .identifiers import Locus, local_contig
 
@@ -95,7 +95,6 @@ class VcfSource:
     path: str
     sample: str
     samples: int
-    first_sample: bool
     lengths: dict[str, int]
     header: str
     indexed: bool
@@ -123,30 +122,18 @@ def _declares_gvcf(header: str) -> bool:
 
 
 def open_vcf(path: str, sample: str | None, *, option: str = "--input") -> VcfSource:
-    """Read ``path``'s header and choose its sample: the only one, or
-    ``sample``. A multi-sample VCF needs ``sample``; the first isn't assumed."""
+    """Read ``path``'s header and resolve its sample."""
+    from wgsextract_cli.core.vcf_samples import header_samples, vcf_sample_index
+
     header = run_command(["bcftools", "view", "-h", path], capture_output=True).stdout
-    names = [line for line in header.splitlines()[-1].split("\t")[9:] if line]
-    if not names:
-        raise UsageError(f"{option} {path} has no samples, so no genotypes.")
-    if sample is None:
-        if len(names) > 1:
-            raise UsageError(
-                f"{option} {path} has {len(names)} samples ({', '.join(names[:10])}"
-                f"{', ...' if len(names) > 10 else ''}); choose one with --sample."
-            )
-        sample = names[0]
-    elif sample not in names:
-        raise UsageError(
-            f"{option} {path} has no sample {sample!r}; it has {', '.join(names[:10])}."
-        )
+    names = header_samples(header)
+    index = vcf_sample_index(names, sample, path=path, label=f"{option} {path}")
     indexed = any(Path(path + suffix).is_file() for suffix in (".tbi", ".csi"))
     lines = header.splitlines()
     return VcfSource(
         path,
-        sample,
+        names[index],
         len(names),
-        sample == names[0],
         header_contig_lengths(header),
         header,
         indexed,
@@ -158,6 +145,8 @@ def open_vcf(path: str, sample: str | None, *, option: str = "--input") -> VcfSo
 
 def records(source: VcfSource, chrom: str, start: int, end: int) -> list[list[str]]:
     """The selected sample's records overlapping chrom:start-end."""
+    from wgsextract_cli.core.vcf_samples import header_samples, vcf_sample_index
+
     if source.contigs and chrom not in source.contigs:
         return []
     where = (
@@ -165,9 +154,7 @@ def records(source: VcfSource, chrom: str, start: int, end: int) -> list[list[st
         if source.indexed
         else ["--targets-overlap", "1", "-t"]
     )
-    command = ["bcftools", "view", "--no-version", "-H"]
-    if source.samples > 1:
-        command += ["-s", source.sample]
+    command = ["bcftools", "view", "--no-version"]
     command += [*where, f"{chrom}:{start}-{end}", source.path]
     try:
         completed = run_command(command, capture_output=True)
@@ -176,7 +163,13 @@ def records(source: VcfSource, chrom: str, start: int, end: int) -> list[list[st
             f"Reading {source.path} at {chrom}:{start}-{end} failed: "
             f"{(e.stderr or '').strip()[-300:]}"
         ) from None
-    return [line.split("\t") for line in completed.stdout.splitlines() if line]
+    samples = header_samples(completed.stdout)
+    column = 9 + vcf_sample_index(samples, source.sample, path=source.path)
+    return [
+        [*fields[:9], fields[column]]
+        for line in completed.stdout.splitlines()
+        if line and not line.startswith("#") and (fields := line.split("\t"))
+    ]
 
 
 # Reference blocks, and Clair3's deletion anchors, can start this far before
@@ -192,7 +185,11 @@ def evidence_file(source: VcfSource, locus: Locus, work: Path) -> str:
         return source.path
     out = work / "evidence.g.vcf.gz"
     chrom = local_contig(locus.chrom, source.contigs)
-    command = ["bcftools", "view", "--no-version", "-s", source.sample, "-Oz"]
+    from wgsextract_cli.core.vcf_samples import sample_file_args
+
+    command = ["bcftools", "view", "--no-version", "-Oz"]
+    if source.samples > 1:
+        command += sample_file_args(work, source.sample)
     if chrom is None:
         command.append("-h")
     else:

@@ -13,7 +13,7 @@ from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
 from contextvars import ContextVar
 from pathlib import Path
-from typing import Any, TypedDict
+from typing import Any
 
 from wgsextract_cli.commands.lineage import alignment_mito_problem
 from wgsextract_cli.core import reference_evidence, variant_confidence
@@ -46,7 +46,15 @@ from wgsextract_cli.core.variant_files import (
     calculate_bam_md5,
     ensure_vcf_indexed,
 )
+from wgsextract_cli.core.vcf_samples import (
+    header_samples,
+    sample_file_args,
+    vcf_sample_index,
+)
 from wgsextract_cli.core.workspace_activity import forward_workspace_admission
+
+from ._analyze_types import AnalyzeJob as AnalyzeJob
+from ._analyze_types import AnalyzeResult as AnalyzeResult
 
 
 def _safe_console_text(value: object) -> str:
@@ -61,38 +69,6 @@ def _safe_console_text(value: object) -> str:
 
 def _print(value: object = "") -> None:
     human_output(_safe_console_text(value))
-
-
-@dataclasses.dataclass(frozen=True, kw_only=True)
-class AnalyzeJob:
-    """One ``analyze comprehensive`` run, or one sample of a batch: its
-    settings, with paths as strings. ``debug`` and ``keep_awake`` pass on to
-    the steps' subcommands."""
-
-    input: str | None = None
-    vcf_inputs: tuple[str, ...] | None = None
-    ref: str | None = None
-    outdir: str | None = None
-    threads: int | None = None
-    batch: str | None = None
-    skip_calling: bool = False
-    confidence_depth: tuple[float, float] | None = None
-    confidence_gq: tuple[float, float] | None = None
-    restart: bool = False
-    force_steps: tuple[str, ...] | None = None
-    dry_run: bool = False
-    debug: bool = False
-    keep_awake: bool | None = None
-    input_from_config: bool = False
-    # A batch's sample: the configured batch file and VCFs don't apply.
-    batch_sample: bool = False
-
-
-class AnalyzeResult(TypedDict):
-    type: str
-    input: str
-    output: str
-    count: int
 
 
 # Step names for --force-step. annotate and discovery run once per VCF, as
@@ -291,6 +267,7 @@ def run_discovery_filter(
     called: str | None = None,
     clinvar: str | None = None,
     reference: str | None = None,
+    sample: str | None = None,
 ) -> int:
     """Dynamically builds filter based on type and headers."""
     try:
@@ -340,20 +317,24 @@ def run_discovery_filter(
     if v_type != "snp-indel":
         # Structural and copy-number calls carry no per-allele read evidence
         # the confidence rules understand, so they are filtered unlabelled.
+        names = header_samples(header)
+        index = vcf_sample_index(
+            names, sample, path=called or ann_vcf, allow_sites_only=True
+        )
         try:
-            run_command(
-                [
-                    "bcftools",
-                    "filter",
-                    "-i",
-                    filter_expr,
-                    "-Oz",
-                    "-o",
-                    out_vcf,
-                    ann_vcf,
-                ],
-                capture_output=True,
-            )
+            with tempfile.TemporaryDirectory(
+                dir=Path(out_vcf).parent, prefix=".wgse_sample_"
+            ) as work:
+                args = (
+                    sample_file_args(work, names[index])
+                    if index is not None and len(names) > 1
+                    else []
+                )
+                run_command(
+                    ["bcftools", "view", *args, "-i", filter_expr, "-Oz",
+                     "-o", out_vcf, ann_vcf],
+                    capture_output=True,
+                )  # fmt: skip
             ensure_vcf_indexed(out_vcf)
             res = run_command(["bcftools", "view", "-H", out_vcf], capture_output=True)
         except (OSError, subprocess.SubprocessError, WGSExtractError) as e:
@@ -374,6 +355,7 @@ def run_discovery_filter(
             include=filter_expr,
             summary_columns=columns,
             samples=samples,
+            sample=sample,
         )
         if called is not None:
             # The reference evidence of the caller's VCF: at the significant
@@ -603,6 +585,7 @@ def run_vcf_workflow(
         )
         return None
     anns = ",".join(available)
+    sample = job.sample_bindings.get(vcf_path)
 
     work_dir = Path(outdir, f"work_{tag}")
     actual_ann_vcf = str(work_dir / "chain_annotated.vcf.gz")
@@ -644,7 +627,11 @@ def run_vcf_workflow(
         f"discovery:{tag}",
         inputs=discovery_inputs,
         outputs=[discovery_vcf],
-        params={"type": v_type, "thresholds": dataclasses.asdict(thresholds)},
+        params={
+            "type": v_type,
+            "thresholds": dataclasses.asdict(thresholds),
+            **({"sample": sample} if sample is not None else {}),
+        },
         tools=["bcftools"],
     )
     if journal.dry_run:
@@ -666,10 +653,11 @@ def run_vcf_workflow(
             v_type,
             discovery_vcf,
             thresholds,
-            samples=(job.input, vcf_path),
+            samples=(vcf_path, job.input),
             called=vcf_path,
             clinvar=dataset("clinvar", lib) if "clinvar" in available else None,
             reference=lib.fasta,
+            sample=sample,
         )
         handle.metrics["variants"] = count
         for index in (".tbi", ".csi"):

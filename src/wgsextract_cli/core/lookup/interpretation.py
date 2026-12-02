@@ -149,13 +149,13 @@ def join(
     *,
     whole_genes: bool,
     build: str,
-    first_sample: bool,
+    multisample: bool,
 ) -> dict[str, object]:
     """The report's findings at ``loci`` or about ``genes`` (any of their
     sites when ``whole_genes``), and the state of each section that could
     hold them. A report found beside the input but made from another VCF, a
-    sample other than the VCF's first (the one reports judge) and a section
-    on another build join nothing."""
+    multi-sample input without a report binding and a section on another build
+    join nothing."""
     command = f"wgsextract report --input {input_path}"
     path, candidates = report_path(explicit, input_path)
     if path is None:
@@ -182,12 +182,12 @@ def join(
             "not this VCF; give --report to join it anyway.",
             "command": command,
         }
-    if not first_sample:
+    if multisample:
         return {
             "status": "report_for_other_sample",
             "candidates": [str(path)],
-            "message": "Reports judge a multi-sample VCF's first sample, not the "
-            "one chosen with --sample, so none is joined.",
+            "message": "The report is not bound to a specific column of this "
+            "multi-sample VCF, so no findings are joined.",
         }
     sections = document.get("sections") or {}
     findings: list[dict[str, object]] = []

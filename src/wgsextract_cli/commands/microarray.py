@@ -81,7 +81,6 @@ from wgsextract_cli.core.utils import (
     UsageError,
     WGSExtractError,
     get_resource_threads,
-    run_command,
 )
 from wgsextract_cli.core.variant_files import (
     calculate_bam_md5,
@@ -756,31 +755,14 @@ def _vcf_input_layout(
     microarray_assume_hom_ref in config.toml) is given, targets outside them
     become no-calls."""
     from wgsextract_cli.core.vcf_input import is_gvcf
+    from wgsextract_cli.core.vcf_samples import list_samples, vcf_sample_index
 
     input_path = str(params.input)
-    try:
-        listed = run_command(
-            ["bcftools", "query", "--list-samples", input_path], capture_output=True
-        )
-    except (OSError, subprocess.SubprocessError) as e:
-        raise WGSExtractError(f"Could not read the samples of {input_path}: {e}") from e
-    samples = [name for name in str(listed.stdout).splitlines() if name.strip()]
-    if not samples:
-        raise WGSExtractError(
-            f"{input_path} has no sample genotype columns, so it can't become a "
-            "microarray kit."
-        )
-    requested = params.sample
-    if requested and requested not in samples:
-        raise WGSExtractError(
-            f"Sample '{requested}' is not in {input_path} (samples: "
-            f"{', '.join(samples)})."
-        )
-    if not requested and len(samples) > 1:
-        raise UsageError(
-            f"{input_path} has {len(samples)} samples; choose one with --sample "
-            f"({', '.join(samples)})."
-        )
+    samples = list_samples(input_path)
+    index = vcf_sample_index(samples, params.sample, path=input_path)
+    current_result().add_metrics(
+        vcf_sample=samples[index], vcf_multisample=len(samples) > 1
+    )
     gvcf = is_gvcf(input_path)
     if (
         gvcf
@@ -792,7 +774,7 @@ def _vcf_input_layout(
             "and targets no record covers are no-calls."
         )
         params = replace(params, assume_hom_ref=False)
-    return (requested if len(samples) > 1 else None), gvcf, params
+    return (samples[index] if len(samples) > 1 else None), gvcf, params
 
 
 run = cli_handler(MicroarrayParams, run_microarray)

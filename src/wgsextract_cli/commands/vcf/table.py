@@ -44,7 +44,6 @@ from wgsextract_cli.core.utils import (
     WGSExtractError,
     popen,
 )
-from wgsextract_cli.core.variant_files import get_vcf_samples
 from wgsextract_cli.core.variant_table import (
     COLUMN_NAMES,
     COLUMNS,
@@ -54,6 +53,7 @@ from wgsextract_cli.core.variant_table import (
     parse_header,
     variant_rows,
 )
+from wgsextract_cli.core.vcf_samples import vcf_sample_index
 
 from .basic import require_vcf_input, vcf_input_handler
 from .panel_slice import indexed_vcf, resolve_panel_slice
@@ -181,23 +181,6 @@ def _pharmcat_calls(path: str | None) -> dict[str, tuple[str, str]]:
     return {call.gene: (call.diplotype, call.phenotype) for call in calls}
 
 
-def _select_sample(vcf: str, requested: str | None) -> tuple[list[str], str | None]:
-    samples = get_vcf_samples(vcf)
-    if requested:
-        if requested not in samples:
-            raise UsageError(
-                f"Sample '{requested}' is not in {vcf}; it has: "
-                f"{', '.join(samples) or 'no samples'}."
-            )
-        return samples, requested
-    if len(samples) > 1:
-        logging.info(
-            f"{vcf} has {len(samples)} samples; using the first, {samples[0]}. "
-            "Pick another with --sample."
-        )
-    return samples, (samples[0] if samples else None)
-
-
 class VcfStream:
     """``bcftools view`` of the input as text: its parsed header and data lines.
 
@@ -300,7 +283,6 @@ def run_table(params: VcfTableParams) -> None:
         input_vcf = scope.prepared
     elif params.region:
         input_vcf = indexed_vcf(input_vcf)
-    samples, sample = _select_sample(input_vcf, params.sample)
     pharmcat = _pharmcat_calls(
         os.fspath(params.pharmcat_json) if params.pharmcat_json else None
     )
@@ -313,8 +295,6 @@ def run_table(params: VcfTableParams) -> None:
     sqlite_path = None if params.no_sqlite else stem + ".sqlite"
 
     command = ["bcftools", "view", "--no-version"]
-    if sample and len(samples) > 1:
-        command += ["-s", sample, "-I"]  # -I: keep INFO as it is
     logging.info(f"Writing the variant table from {input_vcf}...")
     with ExitStack() as stack:
         if scope is not None:
@@ -328,6 +308,10 @@ def run_table(params: VcfTableParams) -> None:
         stream = VcfStream([*command, input_vcf], errors)
         stack.callback(stream.close)
         header = stream.header
+        index = vcf_sample_index(
+            header.samples, params.sample, path=source, allow_sites_only=True
+        )
+        sample = header.samples[index] if index is not None else None
         build = (scope.build if scope else None) or _reference_build(header)
         annotations = ",".join(header.annotations)
         protein_annotation_fields = protein.annotation_fields(
@@ -354,7 +338,7 @@ def run_table(params: VcfTableParams) -> None:
             variant_rows(
                 stream.stdout,
                 header,
-                sample_index=0 if sample else None,
+                sample_index=index,
                 carried_only=not params.all_alleles,
                 pharmcat=pharmcat,
             ),

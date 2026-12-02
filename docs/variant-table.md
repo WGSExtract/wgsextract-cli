@@ -31,7 +31,8 @@ above works.
   samples) keeps every ALT.
 - gVCF reference blocks (`<NON_REF>`, `<*>`) and the spanning-deletion
   placeholder `*` never get a row.
-- A multi-sample VCF uses its first sample, or the one named with `--sample`.
+- For a multi-sample VCF, pass `--sample` or
+  [configure a matching sample identity](usage.md#choosing-a-vcf-sample).
 - `--region chr22` or `--region chr1:1000000-2000000` exports one region.
 
 ### Slice a VCF to a panel

@@ -216,7 +216,7 @@ def _warn_unassessed(
 
 
 def mitochondrial(ctx: _Context) -> ReportMitochondrialDocument:
-    source = ctx.latest(_heteroplasmy_run)
+    source = ctx.latest_vcf(_heteroplasmy_run)
     section: ReportMitochondrialDocument = {
         **_section(
             "mitochondrial", [source], ctx, newer_attempt_matches=_heteroplasmy_run

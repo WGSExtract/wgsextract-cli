@@ -318,18 +318,9 @@ def beagle_command(prefix: Path) -> list[str]:
     return [str(java), "-jar", str(jars[-1])]
 
 
-def _vcf_sample(vcf: str) -> str:
-    out = run_command(["bcftools", "query", "-l", vcf], capture_output=True).stdout
-    samples = [s for s in out.splitlines() if s]
-    if len(samples) != 1:
-        raise UsageError(
-            f"{vcf} has {len(samples)} samples; imputation takes one sample's VCF."
-        )
-    return samples[0]
-
-
 def _beagle(
     params: VcfImputeParams,
+    sample: str,
     panels: list[imputation_panel.ChromosomePanel],
     threads: str,
     memory: str,
@@ -345,7 +336,9 @@ def _beagle(
             f"`pixi install -e {ENV}`."
         )
     beagle = beagle_command(prefix)
-    sample = _vcf_sample(vcf)
+    from wgsextract_cli.core.vcf_samples import sample_file_args
+
+    sample_args = sample_file_args(work, sample)
     header = run_command(["bcftools", "view", "-h", vcf], capture_output=True).stdout
     lengths = sequence_lengths(header)
     names = set(re.findall(r"^##contig=<ID=([^,>]+)", header, re.MULTILINE))
@@ -380,7 +373,7 @@ def _beagle(
         # Beagle wants one sample's biallelic genotypes and nothing else.
         run_pipeline(
             [
-                ["bcftools", "view", "-t", bare, "-s", sample, "-Ou", vcf],
+                ["bcftools", "view", "-t", bare, *sample_args, "-Ou", vcf],
                 *([["bcftools", "annotate", "--rename-chrs", str(rename), "-Ou"]]
                   if rename else []),
                 ["bcftools", "norm", "-m", "-any", "-Ou"],
@@ -522,6 +515,9 @@ def run_impute(params: VcfImputeParams) -> None:
         )
     reads_mode = params.input is not None
     verify_dependencies(["bcftools", "bgzip", "tabix"])
+    from wgsextract_cli.core.vcf_samples import select_sample
+
+    sample = select_sample(source, params.sample) if not reads_mode else None
     if reads_mode:
         verify_dependencies(
             ["GLIMPSE2_phase", "GLIMPSE2_ligate"], ["GLIMPSE2_phase", "GLIMPSE2_ligate"]
@@ -565,8 +561,8 @@ def run_impute(params: VcfImputeParams) -> None:
                 params, panels, int(threads), budget, outdir, work
             )
         else:
-            assert memory is not None
-            parts, metrics = _beagle(params, panels, threads, memory, work)
+            assert memory is not None and sample is not None
+            parts, metrics = _beagle(params, sample, panels, threads, memory, work)
         with safe_output(out_vcf) as staged:
             _label(parts, tool, version, params, work, staged)
     ensure_vcf_indexed(out_vcf)

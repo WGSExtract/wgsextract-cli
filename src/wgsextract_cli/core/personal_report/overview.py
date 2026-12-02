@@ -169,8 +169,8 @@ def _overview(ctx: _Context) -> ReportOverviewDocument:
 
 
 def _lineage(ctx: _Context) -> ReportSectionDocument:
-    y = ctx.latest(_command("lineage y-haplogroup"))
-    mt = ctx.latest(_command("lineage mt-haplogroup"))
+    y = ctx.latest_vcf(_command("lineage y-haplogroup"))
+    mt = ctx.latest_vcf(_command("lineage mt-haplogroup"))
     section = _section("lineage", [y, mt], ctx)
     from wgsextract_cli.core.lineage_links import tree_links
 
@@ -234,7 +234,7 @@ ANCESTRY_NOTE = (
 
 
 def _ancestry(ctx: _Context) -> ReportAncestryDocument:
-    source = ctx.latest(_command("qc ancestry"))
+    source = ctx.latest_vcf(_command("qc ancestry"))
     section: ReportAncestryDocument = {
         **_section("ancestry", [source], ctx),
         **ReportAncestryFields(),
@@ -284,7 +284,7 @@ def _ancestry(ctx: _Context) -> ReportAncestryDocument:
 
 
 def _microarray(ctx: _Context) -> ReportMicroarrayDocument:
-    source = ctx.latest(_command("microarray"))
+    source = ctx.latest_vcf(_command("microarray"))
     section: ReportMicroarrayDocument = {
         **_section("microarray", [source], ctx),
         **ReportMicroarrayFields(),

@@ -93,17 +93,26 @@ def query_vcf(
     min_reads: int = 10,
     majority: int = 90,
     measure_marker_depth: bool = False,
+    sample: str | None = None,
 ) -> tuple[dict[int, Call], bool, dict[int, int]]:
     if not positions:
         raise WGSExtractError("The Y marker panel contains no positions.")
-    samples = run_command(
-        ["bcftools", "query", "-l", str(path)], capture_output=True
-    ).stdout.splitlines()
-    if len(samples) != 1:
-        raise WGSExtractError("Y haplogroup analysis requires a single-sample VCF.")
+    from wgsextract_cli.core.results import current_result
+    from wgsextract_cli.core.vcf_samples import (
+        header_samples,
+        sample_file_args,
+        vcf_sample_index,
+    )
+
     header = run_command(
         ["bcftools", "view", "-h", str(path)], capture_output=True
     ).stdout
+    names = header_samples(header)
+    index = vcf_sample_index(names, sample, path=path)
+    current_result().add_metrics(
+        vcf_sample=names[index], vcf_multisample=len(names) > 1
+    )
+    sample_args = sample_file_args(work, names[index]) if len(names) > 1 else []
     source = ReferenceEvidence(
         str(path),
         {name: max(len(reference_sequence or ""), max(positions)) for name in Y_NAMES},
@@ -118,7 +127,14 @@ def query_vcf(
             if not regions:
                 raise WGSExtractError("Input VCF has no records on chromosome Y.")
     region_args = ["-r", ",".join(regions)] if regions else []
-    base = ["bcftools", "view", *region_args, "-i", 'CHROM="Y" || CHROM="chrY"']
+    base = [
+        "bcftools",
+        "view",
+        *region_args,
+        *sample_args,
+        "-i",
+        'CHROM="Y" || CHROM="chrY"',
+    ]
     processes: list[subprocess.Popen[str]] = []
     # --min-reads already describes haploid Y depth; do not halve it again.
     thresholds = Thresholds(min_reads, min_reads, min_quality, min_quality)

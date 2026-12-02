@@ -516,6 +516,9 @@ def _run_steps(
         if step_ref:
             args += ["--ref", str(step_ref)]
         args += _step_resource_args(ann, lib)
+        if ann == "clinvar":
+            # The chain preserves the cohort and only uses the annotated VCF.
+            args.append("--annotation-only")
         args += lineage_args(current_result().run, ann)
         _run_annotation(
             journal, _annotation_step(ann, position, source, output, lib),

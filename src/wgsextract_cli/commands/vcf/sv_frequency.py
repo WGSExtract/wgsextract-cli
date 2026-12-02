@@ -100,6 +100,8 @@ def run_sv_freq(params: VcfSvFreqParams) -> None:
                     params.common_af,
                     params.rare_af,
                     summary,
+                    sample=params.sample,
+                    source=input_file,
                 ):
                     writer.stdin.write(line.encode())
             finally:
@@ -116,13 +118,17 @@ def run_sv_freq(params: VcfSvFreqParams) -> None:
         table,
         svf.TABLE,
         summary.rows,
-        metadata=provenance([input_file], reference_build=build),
+        metadata=provenance([input_file], reference_build=build, sample=summary.sample),
     )
     counts = {f"sv_{label}": summary.classes[label] for label in svf.CLASSES}
     fraction = summary.matched / summary.annotatable if summary.annotatable else 0.0
     result = current_result()
     result.add_output(out_vcf, "annotated_vcf", metrics={"variants": summary.records})
-    result.add_output(table, "sv_frequencies", metrics={"svs": summary.annotatable})
+    result.add_output(
+        table,
+        "sv_frequencies",
+        metrics={"svs": summary.annotatable, "sample": summary.sample},
+    )
     result.add_metrics(
         svs=summary.annotatable,
         sv_matched=summary.matched,
@@ -130,6 +136,8 @@ def run_sv_freq(params: VcfSvFreqParams) -> None:
         sources=",".join(t.source for t in tables),
         common_af=params.common_af,
         rare_af=params.rare_af,
+        sample=summary.sample,
+        vcf_multisample=summary.multisample,
         **counts,
     )
     if summary.records and not summary.annotatable:

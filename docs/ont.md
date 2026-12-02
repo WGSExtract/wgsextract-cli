@@ -920,9 +920,11 @@ wgsextract vcf phase --input sample.cram --vcf-input calls.vcf.gz --ref hs38.fa.
   installed, otherwise WhatsHap. LongPhase is long-read only; short reads get
   WhatsHap and a `short_read_phasing` warning, since short reads link few
   variants.
-- The VCF sample is the one named by the reads' `@RG SM`; a single-sample VCF
-  is used as is. Existing `PS` values are dropped and recomputed, so a phased
-  benchmark VCF (GIAB's `PS` is a string) can be re-phased.
+- For a multi-sample VCF, use `--sample` or
+  [configure a matching sample identity](usage.md#choosing-a-vcf-sample).
+  If the reads' `@RG SM` names a different column, phasing stops. Existing
+  `PS` values are dropped and recomputed, so a phased benchmark VCF
+  (GIAB's `PS` is a string) can be re-phased.
 - WhatsHap is single-threaded; `--threads` runs contigs in parallel.
 - The result manifest records `heterozygous_variants`, `phased_variants`,
   `phased_pct`, `phase_blocks` and `block_n50_bp` (block span = last minus

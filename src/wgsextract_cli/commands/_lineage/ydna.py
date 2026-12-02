@@ -72,7 +72,9 @@ def tool_command(path: str) -> list[str]:
     return [path]
 
 
-def extract_vcf_chromosome(input_vcf: str, target_chr: str, out_vcf: str) -> str:
+def extract_vcf_chromosome(
+    input_vcf: str, target_chr: str, out_vcf: str, *, sample: str | None = None
+) -> str:
     """Write the records of one chromosome (e.g. MT, Y) of ``input_vcf`` to ``out_vcf``."""
     ensure_vcf_indexed(input_vcf)
     indexed = any(Path(input_vcf + ext).exists() for ext in (".tbi", ".csi"))
@@ -84,7 +86,23 @@ def extract_vcf_chromosome(input_vcf: str, target_chr: str, out_vcf: str) -> str
         chrom = target_chr
         region_args = ["-t", ",".join(chromosome_aliases(target_chr))]
     logging.info(f"Filtering VCF to {chrom}...")
-    run_command(["bcftools", "view", *region_args, "-Oz", "-o", out_vcf, input_vcf])
+    from wgsextract_cli.core.vcf_samples import sample_file_args
+
+    sample_args = (
+        sample_file_args(Path(out_vcf).parent, sample) if sample is not None else []
+    )
+    run_command(
+        [
+            "bcftools",
+            "view",
+            *region_args,
+            *sample_args,
+            "-Oz",
+            "-o",
+            out_vcf,
+            input_vcf,
+        ]
+    )
     records = run_command(["bcftools", "view", "-H", out_vcf], capture_output=True)
     if not records.stdout.strip():
         raise WGSExtractError(f"{input_vcf} has no variants on chromosome {chrom}.")
@@ -214,6 +232,7 @@ def run_y_haplogroup(params: YHaplogroupParams, *, tree_links: bool = False) -> 
         ancient=params.ancient,
         no_ref_inference=params.no_ref_inference,
         assume_reference=params.assume_reference,
+        vcf_sample=params.sample,
     )
 
     try:

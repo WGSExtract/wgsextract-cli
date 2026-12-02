@@ -375,6 +375,25 @@ def _command_or_role(command: str, *roles: str) -> Callable[[Source], bool]:
 # --- building the report -----------------------------------------------------
 
 
+def _vcf_names(path: Path) -> list[str]:
+    from wgsextract_cli.core.artifact_facts import read_header
+    from wgsextract_cli.core.variant_files import is_vcf_path
+    from wgsextract_cli.core.vcf_samples import header_samples
+
+    if not is_vcf_path(path) or not read_scope.may_follow(path):
+        return []
+    kind = "bcf" if path.suffix.casefold() == ".bcf" else "vcf"
+    return header_samples(read_header(path, kind) or "")
+
+
+def report_vcf_sample(path: Path | None, requested: str | None) -> str | None:
+    """Resolve the report subject from its own callset, when readable."""
+    from wgsextract_cli.core.vcf_samples import vcf_sample_index
+
+    names = _vcf_names(path) if path is not None else []
+    return names[vcf_sample_index(names, requested, path=path)] if names else requested
+
+
 @dataclass
 class _Context:
     folder: Path
@@ -383,11 +402,46 @@ class _Context:
     alignment: str | None
     vcf: str | None
     gene_list: str | Path | None = None
+    sample: str | None = None
     # A selected run's manifest -> the newer attempt that failed (or was
     # cancelled) after it.
     superseded: dict[str, Source] = field(default_factory=dict)
     # Each PharmCAT gene's result and evidence, from the pharmacogenomics section.
     pgx_genes: dict[str, PgxGene] = field(default_factory=dict)
+
+    def matches_vcf_sample(self, source: Source, bound: str | None) -> bool:
+        """Do not attach another person's per-sample findings from a shared VCF."""
+        from wgsextract_cli.core.vcf_samples import vcf_sample_index
+
+        for path in source.sample_files():
+            names = _vcf_names(path)
+            if len(names) <= 1:
+                continue
+            if self.sample is not None and self.sample not in names:
+                return False
+            try:
+                index = vcf_sample_index(names, self.sample, path=path)
+            except UsageError:
+                return False
+            return bound == names[index]
+        if source.metrics.get("vcf_multisample"):
+            return self.sample is not None and bound == self.sample
+        return self.sample is None or bound is None or bound == self.sample
+
+    def latest_vcf(
+        self,
+        match: Callable[[Source], bool],
+        binding: Callable[[Source], object] | None = None,
+    ) -> Source | None:
+        def matches(source: Source) -> bool:
+            if not match(source):
+                return False
+            value = binding(source) if binding else source.metrics.get("vcf_sample")
+            return self.matches_vcf_sample(
+                source, value if isinstance(value, str) else None
+            )
+
+        return self.latest(matches)
 
     def latest(self, match: Callable[[Source], bool]) -> Source | None:
         """:func:`latest` of this sample's runs, remembering the newest

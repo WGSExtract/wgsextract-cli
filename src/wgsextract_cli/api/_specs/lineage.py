@@ -54,6 +54,7 @@ class MtHaplogroupParams(DownloadParams):
     COMMAND = "lineage mt-haplogroup"
 
     input: Path = input_param("BAM, CRAM or VCF with chrM/MT.", _REQUIRED)
+    sample: str | None = param(None, help="VCF sample name.")
     ref: Path | None = ref_param()
     outdir: Path | None = outdir_param()
     tree: str | None = param(
@@ -90,11 +91,12 @@ class MtHaplogroupParams(DownloadParams):
 @dataclass(frozen=True, kw_only=True)
 class YHaplogroupParams(DownloadParams):
     """Predict the Y haplogroup with the bundled native Yleaf from a BAM, CRAM
-    or single-sample VCF/BCF. Outputs go to ``yleaf/`` in the output folder."""
+    or VCF/BCF. Outputs go to ``yleaf/`` in the output folder."""
 
     COMMAND = "lineage y-haplogroup"
 
-    input: Path = input_param("BAM, CRAM or single-sample VCF/BCF.", _REQUIRED)
+    input: Path = input_param("BAM, CRAM or VCF/BCF.", _REQUIRED)
+    sample: str | None = param(None, help="VCF sample name.")
     ref: Path | None = ref_param()
     outdir: Path | None = outdir_param()
     pos_file: Path | None = param(
@@ -190,8 +192,9 @@ class YPrivateParams(DownloadParams):
     COMMAND = "lineage y-private"
 
     input: Path = input_param(
-        "Indexed BAM or CRAM, or a single-sample VCF/BCF with FORMAT/AD.", _REQUIRED
+        "Indexed BAM or CRAM, or VCF/BCF with FORMAT/AD.", _REQUIRED
     )
+    sample: str | None = param(None, help="VCF sample name.")
     ref: Path | None = ref_param()
     outdir: Path | None = outdir_param()
     build: str | None = param(

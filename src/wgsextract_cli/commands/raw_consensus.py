@@ -16,7 +16,6 @@ from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._runtime import checkpoint
 from wgsextract_cli.api._specs.raw import RawFromFastaParams, RawToFastaParams
 from wgsextract_cli.commands.vcf.consensus import (
-    _pick_sample,
     _reference_lengths,
 )
 from wgsextract_cli.core.atomic_output import publish_output_set
@@ -46,12 +45,13 @@ from wgsextract_cli.core.utils import (
 from wgsextract_cli.core.variant_files import (
     check_vcf_build,
     ensure_vcf_prepared,
-    get_vcf_samples,
     indexed_vcf_publication,
     match_chromosome_name,
     verify_paths_exist,
 )
+from wgsextract_cli.core.variant_sample import indexed_vcf_copy
 from wgsextract_cli.core.vcf_input import is_gvcf
+from wgsextract_cli.core.vcf_samples import list_samples, vcf_sample_index
 
 
 def _strip_raw_suffixes(path: str | Path) -> str:
@@ -244,8 +244,14 @@ def run_to_fasta(params: RawToFastaParams) -> None:
         ) as staging:
             staging_dir = Path(staging)
             prepared_vcf = _prepare_variant_input(input_vcf, staging_dir, threads)
-            sample = _pick_sample(prepared_vcf, params.sample)
-            used_sample = sample or next(iter(get_vcf_samples(prepared_vcf)), stem)
+            samples = list_samples(prepared_vcf)
+            used_sample = samples[
+                vcf_sample_index(samples, params.sample, path=input_vcf)
+            ]
+            if len(samples) > 1:
+                work = staging_dir / "selected"
+                work.mkdir()
+                prepared_vcf = indexed_vcf_copy(prepared_vcf, work, used_sample)
 
             gvcf = is_gvcf(prepared_vcf)
             uncalled = params.uncalled
@@ -277,7 +283,6 @@ def run_to_fasta(params: RawToFastaParams) -> None:
                         prepared_vcf,
                         ref,
                         text_out,
-                        sample=sample,
                         sample_label=used_sample,
                         reference_code=ref_code,
                         region=region,
@@ -302,7 +307,6 @@ def run_to_fasta(params: RawToFastaParams) -> None:
                         prepared_vcf,
                         ref,
                         text_out,
-                        sample=sample,
                         sample_label=used_sample,
                         reference_code=ref_code,
                         region=region,

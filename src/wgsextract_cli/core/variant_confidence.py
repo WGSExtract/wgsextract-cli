@@ -21,18 +21,18 @@ import logging
 import re
 import signal
 import subprocess
-from collections import Counter, deque
+from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import IO, Any
 
 from wgsextract_cli.core import clinical_evidence
 from wgsextract_cli.core.atomic_output import atomic_output
-from wgsextract_cli.core.execution_context import context_thread
 from wgsextract_cli.core.imputed_vcf import IMPUTED_TAG
 from wgsextract_cli.core.paths import PathInput
+from wgsextract_cli.core.process_output import start_with_stderr_tail
 from wgsextract_cli.core.results import Scalar, current_result, warn
-from wgsextract_cli.core.utils import WGSExtractError, popen
+from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.variant_confidence_header import detect_caller as detect_caller
 from wgsextract_cli.core.variant_confidence_header import (
     mapping_quality_kind as mapping_quality_kind,
@@ -238,12 +238,9 @@ _OWN_HEADER = re.compile(
 )
 
 
-def _strip_own_info(info: str) -> str:
-    kept = [
-        item
-        for item in info.split(";")
-        if item.partition("=")[0] not in {CONF_TAG, REASONS_TAG}
-    ]
+def _strip_own_info(info: str, extra: frozenset[str] = frozenset()) -> str:
+    removed = {CONF_TAG, REASONS_TAG} | extra
+    kept = [item for item in info.split(";") if item.partition("=")[0] not in removed]
     return ";".join(kept) or "."
 
 
@@ -267,6 +264,8 @@ def label_records(
     suppress_rare_imputed: bool = True,
     contamination: float | None = None,
     include_reference: bool = False,
+    sample: str | None = None,
+    sample_input: PathInput | None = None,
 ) -> Iterator[str | ConfidenceSummary]:
     """Label VCF text lines; yields output lines, then the summary last.
 
@@ -277,11 +276,13 @@ def label_records(
     are (chrom, start0, end, name) intervals naming a finding's ``gene``.
     """
     from wgsextract_cli.core.reference_evidence import parse_provenance
+    from wgsextract_cli.core.vcf_samples import COHORT_INFO, vcf_sample_index
 
     provenance = None
     header: list[str] = []
     summary: ConfidenceSummary | None = None
     mq_kind = "rms"
+    column: int | None = None
     for line in lines:
         line = line.rstrip("\r\n")
         if line.startswith("##"):
@@ -291,12 +292,16 @@ def label_records(
             continue
         if line.startswith("#"):
             columns = line.split("\t")
+            index = vcf_sample_index(
+                columns[9:], sample, path=sample_input, allow_sites_only=True
+            )
+            column = 9 + index if index is not None else None
             caller = detect_caller(header)
             mq_kind = mapping_quality_kind(header)
             summary = ConfidenceSummary(
                 caller,
                 thresholds,
-                sample=columns[9] if len(columns) > 9 else None,
+                sample=columns[column] if column is not None else None,
                 contamination=contamination,
             )
             if caller == "mutect2" and not any(
@@ -312,18 +317,15 @@ def label_records(
                     caller=caller,
                     policy="unsupported_somatic",
                 )
-            if len(columns) > 10:
-                warn(
-                    "confidence_first_sample_only",
-                    "Confidence labels assess only the first sample in a "
-                    "multi-sample VCF.",
-                    sample=columns[9],
-                )
             yield from header
             yield from _header_lines(
                 thresholds, caller, contamination, include_reference=include_reference
             )
-            yield line
+            yield (
+                "\t".join([*columns[:9], columns[column]])
+                if column is not None
+                else line
+            )
             continue
         if summary is None:
             raise WGSExtractError("VCF records before the #CHROM header line.")
@@ -331,10 +333,16 @@ def label_records(
         fields = line.split("\t")
         alts = fields[4].split(",")
         info = _parse_info(fields[7])
+        extra: frozenset[str] = frozenset()
+        if len(fields) > 10:
+            extra = COHORT_INFO | {clinical_evidence.ORIGIN}
+            info.pop(clinical_evidence.ORIGIN, None)
         fmt: dict[str, str] = {}
         alleles: list[str] = []
-        if len(fields) > 9:
-            fmt = dict(zip(fields[8].split(":"), fields[9].split(":"), strict=False))
+        if column is not None:
+            fmt = dict(
+                zip(fields[8].split(":"), fields[column].split(":"), strict=False)
+            )
             alleles = re.split(r"[/|]", fmt.get("GT", "."))
         labels: list[str] = []
         reasons: list[str] = []
@@ -442,7 +450,7 @@ def label_records(
                         "" if fmt.get("PS", ".") == "." else fmt["PS"],
                     )
                 )
-        fields[7] = _strip_own_info(fields[7])
+        fields[7] = _strip_own_info(fields[7], extra)
         if any(label != "." for label in labels):
             if reference_record:
                 # Count one reference call, but emit both INFO tags per ALT.
@@ -450,48 +458,12 @@ def label_records(
                 reasons *= len(alts)
             tags = f"{CONF_TAG}={','.join(labels)};{REASONS_TAG}={','.join(reasons)}"
             fields[7] = tags if fields[7] == "." else f"{fields[7]};{tags}"
+        if column is not None and len(fields) > 10:
+            fields = [*fields[:9], fields[column]]
         yield "\t".join(fields)
     if summary is None:
         raise WGSExtractError("The VCF has no #CHROM header line.")
     yield summary
-
-
-class _Stderr:
-    """Drain a process's stderr in the background, so a chatty tool never
-    blocks on a full pipe, keeping its tail for error messages."""
-
-    def __init__(self, process: subprocess.Popen[str]) -> None:
-        self.lines: deque[str] = deque(maxlen=20)
-        self._thread = context_thread(
-            target=self._drain, args=(process.stderr,), daemon=True
-        )
-        self._thread.start()
-
-    def _drain(self, stream: IO[str] | None) -> None:
-        if stream is not None:
-            with stream:
-                for line in stream:
-                    self.lines.append(line.rstrip())
-
-    def join(self) -> None:
-        # A wrapper's descendants can keep the stderr pipe open after it exits.
-        self._thread.join(timeout=5)
-
-    def tail(self) -> str:
-        self.join()
-        return "\n".join(self.lines)
-
-
-def _start(
-    command: Sequence[str], **kwargs: Any
-) -> tuple[subprocess.Popen[str], _Stderr]:
-    process = popen(command, stderr=subprocess.PIPE, text=True, **kwargs)
-    try:
-        return process, _Stderr(process)
-    except BaseException:
-        with process:
-            process.kill()
-        raise
 
 
 def label_vcf(
@@ -507,6 +479,7 @@ def label_vcf(
     suppress_rare_imputed: bool = True,
     samples: Sequence[PathInput | None] = (),
     include_reference: bool = False,
+    sample: str | None = None,
 ) -> ConfidenceSummary:
     """Write source_vcf's records (those matching the bcftools ``include``
     expression, within ``regions_file``) with confidence labels to out_vcf,
@@ -527,7 +500,9 @@ def label_vcf(
         view += ["-i", include]
     if regions_file:
         view += ["-R", str(regions_file)]
-    reader, reader_errors = _start([*view, str(source_vcf)], stdout=subprocess.PIPE)
+    reader, reader_errors = start_with_stderr_tail(
+        [*view, str(source_vcf)], stdout=subprocess.PIPE
+    )
     assert reader.stdout is not None
     labelled = label_records(
         reader.stdout,
@@ -538,6 +513,8 @@ def label_vcf(
         suppress_rare_imputed=suppress_rare_imputed,
         contamination=freemix,
         include_reference=include_reference,
+        sample=sample,
+        sample_input=next((path for path in samples if path is not None), source_vcf),
     )
 
     def reader_failed() -> bool:
@@ -591,7 +568,9 @@ class _ReaderError(WGSExtractError):
 def _write_bgzipped(
     labelled: Iterable[str | ConfidenceSummary], sink: IO[bytes], out_vcf: PathInput
 ) -> ConfidenceSummary:
-    writer, writer_errors = _start(["bgzip", "-c"], stdin=subprocess.PIPE, stdout=sink)
+    writer, writer_errors = start_with_stderr_tail(
+        ["bgzip", "-c"], stdin=subprocess.PIPE, stdout=sink
+    )
     assert writer.stdin is not None
     stopped = False
     try:

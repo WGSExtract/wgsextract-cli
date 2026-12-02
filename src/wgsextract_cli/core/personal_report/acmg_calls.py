@@ -61,12 +61,18 @@ def scan(
     thresholds: variant_confidence.Thresholds,
     *,
     contaminated: bool = False,
-) -> Scan:
-    """The classes of the ALTs the first sample carries (every ALT of a
+    sample: str | None = None,
+    source: Path | None = None,
+) -> Scan | None:
+    """The classes of the ALTs the selected sample carries (every ALT of a
     sites-only VCF), and its P/LP calls. ``contaminated``: `qc contamination`
     found the sample contaminated, which caps every call at moderate.
 
+    Returns None if a sites-only or singleton output cannot confirm the
+    requested sample.
     Raises OSError, EOFError or ValueError for an unreadable or damaged VCF."""
+    from wgsextract_cli.core.vcf_samples import vcf_sample_index
+
     with _lines(path) as stream:
         header_lines = []
         for line in stream:
@@ -74,7 +80,16 @@ def scan(
             if line.startswith("#CHROM"):
                 break
         header = variant_table.parse_header(header_lines)
-        has_sample = bool(header.samples)
+        if (
+            sample is not None
+            and len(header.samples) <= 1
+            and header.samples != [sample]
+        ):
+            return None
+        index = vcf_sample_index(
+            header.samples, sample, path=source or path, allow_sites_only=True
+        )
+        has_sample = index is not None
         result = Scan(header, sites_only=not has_sample)
         caller = variant_confidence.detect_caller(header.lines)
         mq_kind = variant_confidence.mapping_quality_kind(header.lines)
@@ -84,14 +99,14 @@ def scan(
             if not classes:
                 continue
             gt = None
-            if has_sample:
+            if index is not None:
                 # Records run to kilobytes of CSQ: split off only the sample.
-                fmt, sample = (
-                    line.rstrip("\r\n").rsplit("\t", 2)[-2:]
-                    if one_sample
-                    else line.split("\t")[8:10]
-                )
-                gt = _format(fmt, sample).get("GT")
+                if one_sample:
+                    fmt, value = line.rstrip("\r\n").rsplit("\t", 2)[-2:]
+                else:
+                    fields = line.rstrip("\r\n").split("\t")
+                    fmt, value = fields[8], fields[9 + index]
+                gt = _format(fmt, value).get("GT")
             for alt, cls in enumerate(classes, start=1):
                 if cls in acmg.CLASSES and (
                     not has_sample
@@ -100,7 +115,7 @@ def scan(
                     result.carried[cls] += 1
             if any(cls in acmg.PATHOGENIC for cls in classes):
                 calls, rare = _calls(
-                    line, header, thresholds, caller, mq_kind, contaminated
+                    line, header, thresholds, caller, mq_kind, contaminated, index
                 )
                 result.calls += calls
                 result.rare_imputed += rare
@@ -138,20 +153,21 @@ def _calls(
     caller: str,
     mq_kind: str,
     contaminated: bool,
+    sample_index: int | None,
 ) -> tuple[list[Call], int]:
     """A record's carried P/LP calls, and how many rare imputed ones it left
     out."""
-    has_sample = bool(header.samples)
+    has_sample = sample_index is not None
     fields = line.rstrip("\r\n").split("\t")
     alts = fields[4].split(",")
     info = _info(fields[7])
-    fmt = _format(fields[8], fields[9]) if has_sample and len(fields) > 9 else {}
+    fmt = (
+        _format(fields[8], fields[9 + sample_index]) if sample_index is not None else {}
+    )
     alleles = re.split(r"[/|]", fmt.get("GT", "")) if has_sample else []
     calls = []
     rare = 0
-    for values in variant_table.variant_rows(
-        [line], header, sample_index=0 if has_sample else None
-    ):
+    for values in variant_table.variant_rows([line], header, sample_index=sample_index):
         row = dict(zip(variant_table.COLUMN_NAMES, values, strict=True))
         if row["acmg_class"] not in acmg.PATHOGENIC:
             continue

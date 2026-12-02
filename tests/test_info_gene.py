@@ -76,7 +76,7 @@ def _bam(tmp_path: Path, prefix: str = "chr") -> str:
 CSQ = "Allele|Consequence|IMPACT|SYMBOL|Feature|HGVSc|HGVSp"
 
 
-def _vcf(tmp_path: Path, *, annotated: bool = True) -> str:
+def _vcf(tmp_path: Path, *, annotated: bool = True, second: str | None = None) -> str:
     info = [
         '##INFO=<ID=DP,Number=1,Type=Integer,Description="Depth">',
     ]
@@ -96,7 +96,9 @@ def _vcf(tmp_path: Path, *, annotated: bool = True) -> str:
     ]  # fmt: skip
     body = "".join(
         f"chr17\t{pos}\t.\t{ref}\t{alt}\t50\tPASS\t"
-        f"DP=30{';' + extra if annotated else ''}\tGT:DP\t{gt}:30\n"
+        f"DP=30{';' + extra if annotated else ''}\tGT:DP\t{gt}:30"
+        + (("\t0/1:30" if pos == "43047650" else "\t0/0:30") if second else "")
+        + "\n"
         for pos, ref, alt, extra, gt in records
     )
     plain = tmp_path / "sample.vcf"
@@ -106,7 +108,10 @@ def _vcf(tmp_path: Path, *, annotated: bool = True) -> str:
         + "\n".join(info)
         + '\n##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
         '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Depth">\n'
-        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n" + body
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1"
+        + (f"\t{second}" if second else "")
+        + "\n"
+        + body
     )
     return bgzip_index(plain)
 
@@ -117,6 +122,51 @@ def _gene(config: Path, *args: str) -> dict:
     )
     assert code == 0, stderr
     return json.loads(stdout)
+
+
+@needs_htslib
+@pytest.mark.parametrize(
+    ("command", "selection"),
+    [
+        ("gene", "none"),
+        ("gene", "explicit"),
+        ("gene", "workspace"),
+        ("table", "config"),
+        ("table", "none"),
+    ],
+)
+def test_1900_multi_sample_commands_select_the_person_not_the_first_column(
+    tmp_path: Path, library: Path, command: str, selection: str
+) -> None:
+    config = _config(tmp_path, library)
+    if selection == "workspace":
+        (tmp_path / "genome-config.toml").write_text('vcf_sample = "S2"\n')
+    if selection in {"config", "explicit"}:
+        default = "S2" if selection == "config" else "S1"
+        with config.open("a", encoding="utf-8") as file:
+            file.write(f'vcf_sample = "{default}"\n')
+    args = ["--config", str(config), "--vcf-input", _vcf(tmp_path, second="S2")]
+    if selection == "explicit":
+        args += ["--sample", "S2"]
+    if command == "gene":
+        argv = ["info", "gene", "--gene", "BRCA1", "--json"]
+    else:
+        argv = ["vcf", "table", "--no-sqlite", "--outdir", str(tmp_path / "tables")]
+    code, stdout, stderr = run_cli([*argv, *args])
+    if selection == "none":
+        assert code != 0
+        assert all(text in stderr for text in ("--sample", "S1", "S2"))
+    elif command == "gene":
+        assert code == 0, stderr
+        rows = json.loads(stdout)["details"]["variants"]["rows"]
+        assert [row["pos"] for row in rows] == [43047650]
+    else:
+        assert code == 0, stderr
+        (table,) = (tmp_path / "tables").glob("*.tsv")
+        with table.open() as file:
+            assert [row["pos"] for row in csv.DictReader(file, delimiter="\t")] == [
+                "43047650"
+            ]
 
 
 @needs_htslib

@@ -87,7 +87,7 @@ def test_1233_unreadable_vcf_reports_what_bcftools_said(tmp_path: Path) -> None:
     vcf.write_text("not a VCF\n")
     result = api.score.pgs(_params(vcf, tmp_path), check=False)
     assert result.error is not None
-    assert "Cannot read VCF" in result.error.message
+    assert "bcftools" in result.error.message
     assert "broken.vcf" in result.error.message
 
 
