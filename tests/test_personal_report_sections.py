@@ -182,6 +182,24 @@ def test_1967_cram_report_evidence_requires_a_matching_header(
         )  # fmt: skip
     with pytest.raises(pr.UsageError, match="--input"):
         pr.build_report(tmp_path, sources=[])
+    external_only = tmp_path / "external-only"
+    external_only.mkdir()
+    (external_only / "genome-config.toml").touch()
+    SampleWorkspace(external_only).set_overrides({"sex": "Female"})
+    for participant in ("CHILD", "MOTHER"):
+        _manifest(
+            external_only, participant, "lineage mt-haplogroup",
+            inputs=((tmp_path / f"{participant}.cram", "input"),),
+        )  # fmt: skip
+        if participant == "CHILD":
+            report = pr.build_report(external_only)
+            assert [
+                f["value"]
+                for f in report["sections"]["overview"]["facts"]
+                if f["name"] == "sex"
+            ] == ["Female"]
+    with pytest.raises(pr.UsageError, match="--input"):
+        pr.build_report(external_only)
 
 
 @needs_htslib

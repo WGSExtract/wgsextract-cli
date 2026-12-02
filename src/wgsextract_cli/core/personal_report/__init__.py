@@ -498,13 +498,9 @@ def build_report(
                 f"{input_file} does not identify one sample; "
                 "choose a named VCF with --input or select its person with --sample."
             )
-    elif (
-        sample is None
-        and (subject_vcf is None or not vcf_names(subject_vcf))
-        and alignment
-    ):
+    elif sample is None and (subject_vcf is None or not vcf_names(subject_vcf)):
         sample = infer_alignment_sample(
-            folder / alignment,
+            folder / alignment if alignment else None,
             sources,
             (workspace.file_path(key) for key in workspace.describe()["files"]),
         )
@@ -523,10 +519,9 @@ def build_report(
         keep_overrides = (
             view["overrides"]
             and not shared
-            and main_file is not None
             and workspace_matches(
                 folder,
-                folder / main_file,
+                folder / main_file if main_file else None,
                 sample,
                 [*sources, *collect_sources(folder)],
                 (workspace.file_path(key) for key in view["files"]),

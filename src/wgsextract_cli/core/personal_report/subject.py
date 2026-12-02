@@ -81,10 +81,10 @@ def source_alignments(source: "Source") -> set[Path]:
 
 
 def infer_alignment_sample(
-    path: Path, sources: Sequence["Source"], tracked_files: Iterable[Path]
+    path: Path | None, sources: Sequence["Source"], tracked_files: Iterable[Path]
 ) -> str | None:
     """Resolve an alignment-only report without silently choosing one person."""
-    primary = alignment_names(path, sources, require_complete=False)
+    primary = alignment_names(path, sources, require_complete=False) if path else []
     other_paths = {file for file in tracked_files if file.suffix.lower() in ALIGNMENTS}
     for source in sources:
         other_paths.update(source_alignments(source))
@@ -97,17 +97,17 @@ def infer_alignment_sample(
         raise UsageError(
             "The folder has alignments for several samples; choose one with --input."
         )
-    if samples and not primary:
+    if samples and path is not None and not primary:
         raise UsageError(
             "The primary alignment does not identify a sample; "
             "choose an alignment with --input."
         )
-    return primary[0] if primary else None
+    return next(iter(samples), None)
 
 
 def workspace_matches(
     folder: Path,
-    main_file: Path,
+    main_file: Path | None,
     sample: str,
     sources: Sequence["Source"],
     tracked_files: Iterable[Path],
@@ -126,9 +126,11 @@ def workspace_matches(
     def raise_walk_error(error: OSError) -> None:
         raise error
 
-    if not read_scope.may_follow(folder) or not matches(main_file):
+    if not read_scope.may_follow(folder):
         return False
     paths = set(tracked_files)
+    if main_file is not None:
+        paths.add(main_file)
     for source in sources:
         paths.update(source.sample_files())
         paths.update(source_alignments(source))
@@ -146,11 +148,12 @@ def workspace_matches(
                 if (path := root / name).suffix.lower() in ALIGNMENTS
                 or is_vcf_path(path)
             )
-        return all(
-            matches(path)
+        genomic = {
+            path
             for path in paths
             if path.suffix.lower() in ALIGNMENTS or is_vcf_path(path)
-        )
+        }
+        return bool(genomic) and all(matches(path) for path in genomic)
     except OSError:
         return False
 
