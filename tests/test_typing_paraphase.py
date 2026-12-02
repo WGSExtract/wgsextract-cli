@@ -282,6 +282,8 @@ def test_1883_paraphase_outside_call_reaches_pharmcat(
         ("recorded", "PACBIO"),
         ("ambiguous", "PACBIO"),
         ("contradictory", "PACBIO"),
+        ("family_cn_too_low", "PACBIO"),
+        ("gene_cn_exceeds_family_cn", "PACBIO"),
         ("resolved", "ONT"),
     ],
 )

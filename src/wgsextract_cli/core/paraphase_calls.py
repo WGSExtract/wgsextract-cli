@@ -38,7 +38,7 @@ def region_fields(raw: dict[str, object]) -> dict[str, object]:
     return {**raw, **nested} if isinstance(nested, dict) else raw
 
 
-def cyp2d6_diplotype(fields: Mapping[str, object]) -> str | None:
+def cyp2d6_diplotype(fields: Mapping[str, object], family_cn: int) -> str | None:
     """Use a supplied star call, never assign stars from CN or haplotype IDs."""
     if (
         fields.get("phasing_success") is False
@@ -55,14 +55,14 @@ def cyp2d6_diplotype(fields: Mapping[str, object]) -> str | None:
         not isinstance(genotype, str)
         or not _DIPLOTYPE.fullmatch(genotype)
         or any(candidate != genotype for candidate in reported)
-        or not _compatible_cyp2d6_cn(genotype, fields.get("gene_cn"))
+        or not _compatible_cyp2d6_cn(genotype, fields.get("gene_cn"), family_cn)
     ):
         return None
     return pharmcat_copy_numbers(genotype)
 
 
-def _compatible_cyp2d6_cn(genotype: str, cn: object) -> bool:
-    if cn is not None and (type(cn) is not int or cn < 0):
+def _compatible_cyp2d6_cn(genotype: str, cn: object, family_cn: int) -> bool:
+    if cn is not None and (type(cn) is not int or not 0 <= cn <= family_cn):
         return False
     # *5 is a whole-gene deletion. Do not reconcile mismatched counts by
     # guessing how a hybrid contributes to Paraphase's gene CN.
@@ -75,6 +75,8 @@ def _compatible_cyp2d6_cn(genotype: str, cn: object) -> bool:
             continue
         minimum += 3 if count == "≥3" else int(count or "1")
         open_ended |= count == "≥3"
+    if minimum > family_cn:
+        return False
     if cn is None:
         return True
     return cn >= minimum if open_ended else cn == minimum

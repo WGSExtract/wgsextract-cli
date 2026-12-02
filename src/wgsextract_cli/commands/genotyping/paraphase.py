@@ -341,9 +341,10 @@ def _locus_calls(
 
 
 def _cyp2d6_outside_call(call: LocusCall, fields: dict[str, object]) -> str | None:
+    family_cn = call["total_cn"]
     if call["experimental"]:
         reason = "ONT calls are experimental"
-    elif call["call_status"] == "called" and (diplotype := cyp2d6_diplotype(fields)):
+    elif family_cn is not None and (diplotype := cyp2d6_diplotype(fields, family_cn)):
         return diplotype
     else:
         reason = "Paraphase did not report a consistent, unambiguous star diplotype"

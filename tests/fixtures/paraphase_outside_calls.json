@@ -50,5 +50,21 @@
       "phasing_success": true,
       "annotated_alleles": ["P31L,IVS2-13A/C>G,G111Vfs,I173N,I237N,V238E,M240K,V282L,Q319X", "WT"]
     }
+  },
+  "family_cn_too_low": {
+    "CYP2D6": {
+      "total_cn": 1,
+      "gene_cn": null,
+      "genotype": "*1/*4"
+    },
+    "rccx": {"total_cn": null}
+  },
+  "gene_cn_exceeds_family_cn": {
+    "CYP2D6": {
+      "total_cn": 3,
+      "gene_cn": 4,
+      "genotype": "*1x≥3/*5"
+    },
+    "rccx": {"total_cn": null}
   }
 }
