@@ -33,6 +33,7 @@ from wgsextract_cli.core.results import (
     manifest_path_for,
     warn,
 )
+from wgsextract_cli.core.sample_ploidy import variant_sex
 from wgsextract_cli.core.table_writer import (
     Column,
     Value,
@@ -110,10 +111,10 @@ def _deepvariant_blocks(source: genotypes.VcfSource, work: Path) -> bool:
     return False
 
 
-def _open(path: Path, option: str) -> genotypes.VcfSource:
+def _open(path: Path, option: str, sample: str | None = None) -> genotypes.VcfSource:
     if not path.is_file():
         raise UsageError(f"{option} must name a local file: {path}.")
-    return genotypes.open_vcf(str(path), None, option=option)
+    return genotypes.open_vcf(str(path), sample, option=option)
 
 
 def _gvcf(
@@ -129,15 +130,20 @@ def _gvcf(
         )
         return None, None
     local_path = Path(path).expanduser().absolute()
-    gvcf = source if local_path == Path(source.path) else _open(local_path, "--gvcf")
+    try:
+        gvcf = (
+            source
+            if local_path == Path(source.path)
+            else _open(local_path, "--gvcf", source.sample)
+        )
+    except UsageError as exc:
+        raise UsageError(
+            f"The gVCF {path} may hold a different sample than {source.path}: {exc}"
+        ) from exc
     if not gvcf.is_gvcf:
         gvcf.is_gvcf = _deepvariant_blocks(gvcf, work)
     if not gvcf.is_gvcf:
         raise UsageError(f"--gvcf must contain reference evidence: {path}.")
-    if gvcf.sample != source.sample:
-        raise UsageError(
-            f"The gVCF {path} holds a different sample than {source.path}."
-        )
     input_build(gvcf, build)
     if any(
         source.lengths[other] != length
@@ -208,14 +214,19 @@ def _groups(
 ) -> list[Sequence[Value]]:
     table: list[Sequence[Value]] = []
     weighted_table = any(
-        audit.weighted(group["filters"], group.get("dosage", {})) for group in groups
+        "max_gene_weight" in group.get("dosage", {})
+        or audit.weights_filter_to_small_variants(
+            group["filters"], group.get("dosage", {})
+        )
+        for group in groups
     )
     for group in groups:
         absent: Counter[str] = Counter()
         states: set[str] = set()
         filters = group["filters"]
         dosage = group.get("dosage", {})
-        weighted = audit.weighted(filters, dosage)
+        small_variants_only = audit.weights_filter_to_small_variants(filters, dosage)
+        weighted = small_variants_only or "max_gene_weight" in dosage
         total_weight = Fraction()
         total_copies = 0
         filter_evidence: Counter[str] = Counter()
@@ -230,7 +241,9 @@ def _groups(
             if filters.get("exclude_clinvar_benign"):
                 gene["clinvar_benign_exclusions"] = []
             for allele in by_gene.get(symbol, ()):
-                assessment = audit.assess(allele, filters, small_variants_only=weighted)
+                assessment = audit.assess(
+                    allele, filters, small_variants_only=small_variants_only
+                )
                 decision, missing = assessment.decision, assessment.missing
                 _filter_evidence(allele, filters, filter_evidence)
                 if assessment.clinvar_veto:
@@ -249,7 +262,9 @@ def _groups(
                     continue
                 if decision is audit.Decision.QUALIFYING:
                     qualifying.append(allele)
-                    if weighted:
+                    if weighted and (
+                        small_variants_only or audit.small_variant(allele)
+                    ):
                         assert assessment.weight is not None
                         hits.append(
                             weights.Hit(allele, assessment.weight, len(allele.copies))
@@ -266,7 +281,9 @@ def _groups(
                 decision, missing = assessment.decision, assessment.missing
                 applied = (
                     next(details)
-                    if weighted and decision is audit.Decision.QUALIFYING
+                    if weighted
+                    and decision is audit.Decision.QUALIFYING
+                    and (small_variants_only or audit.small_variant(allele))
                     else {}
                 )
                 gene[decision.value].append({**allele.document(missing), **applied})
@@ -422,6 +439,7 @@ def _run(
         )
     thresholds = thresholds_from(params)
     gvcf, reference = _gvcf(params, source, build, work)
+    sex_details = {"sex": params.sex, "sex_source": "override"} if params.sex else {}
     symbols = {
         gene["symbol"].upper()
         for group in details["groups"]
@@ -432,6 +450,18 @@ def _run(
     exon_model = None
     settings = details["calibration"]
     if params.requests_calibration(spec):
+        policy = reference.reader.provenance if reference else None
+        sex, sex_source = variant_sex(
+            source.path,
+            params.sex,
+            policy.sex if policy else "",
+            source.provenance.sex if source.provenance else "",
+        )
+        if sex_source is not None:
+            sex_details = {
+                "sex": "Male" if sex == "M" else "Female",
+                "sex_source": sex_source,
+            }
         use_expected_counts = params.requests_expected_counts(settings)
         if use_expected_counts and "gnomad_expected_syn" not in settings["match_on"]:
             settings["match_on"] = [*settings["match_on"], "gnomad_expected_syn"]
@@ -443,6 +473,7 @@ def _run(
             reference.reader if reference else None,
             thresholds,
             use_expected_counts=use_expected_counts,
+            sex=sex,
         )
     callable_genes, model = _callability(
         params,
@@ -455,11 +486,19 @@ def _run(
     by_gene: dict[str, list[audit.Allele]] = defaultdict(list)
     search_symbols = symbols | (set(calibrator.opportunities) if calibrator else set())
     if search_symbols:
-        with tempfile.TemporaryFile(dir=work) as errors:
+        from wgsextract_cli.core.vcf_samples import check_sample_view, sample_view_args
+
+        with (
+            tempfile.TemporaryFile(dir=work) as errors,
+            sample_view_args(
+                source.sample if source.samples > 1 else None, fallback=work
+            ) as args,
+        ):
             stream = VcfStream(
-                ["bcftools", "view", "--no-version", source.path], errors
+                ["bcftools", "view", "--no-version", *args, source.path], errors
             )
             try:
+                check_sample_view(source.path, stream.header.samples, source.sample)
                 if not (
                     "SYMBOL" in (stream.header.csq_fields or ())
                     or "Gene_Name" in (stream.header.ann_fields or ())
@@ -473,10 +512,6 @@ def _run(
                     stream.header,
                     notes,
                     search_symbols,
-                    clinvar_aggregate=any(
-                        group["filters"].get("exclude_clinvar_benign")
-                        for group in details["groups"]
-                    ),
                 ):
                     if allele.gene in symbols:
                         by_gene[allele.gene].append(allele)
@@ -493,7 +528,12 @@ def _run(
         settings["seed"] = (
             params.seed if params.seed is not None else settings.get("seed", 0)
         )
-        calibration = calibrator.finish(details["groups"], settings, cnv=cnv)
+        calibration = calibrator.finish(
+            details["groups"],
+            settings,
+            cnv=cnv,
+            excluded_genes=details.get("calibration_excluded_genes", ()),
+        )
     if spec.get("sites") or spec.get("haplotypes"):
         if (
             gvcf is not None
@@ -535,6 +575,7 @@ def _run(
         "exon_model": model,
         "calibration_universe": calibration,
         "reference_evidence": reference.origin if reference else None,
+        **sex_details,
         **({"target_cnv": cnv.describe()} if cnv is not None else {}),
     }
     _write(params, source, build, outdir, document, rows)
@@ -625,7 +666,7 @@ def run_panel_audit(params: PanelAuditParams) -> None:
     verify_dependencies(["bcftools"])
     check_format(params.table_format)
     source_path = params.vcf_input.expanduser().absolute()
-    source = _open(source_path, "--vcf-input")
+    source = _open(source_path, "--vcf-input", params.sample)
     current_result().add_input(source.path, "vcf_input")
     outdir = (params.outdir or Path(source.path).parent).expanduser().absolute()
     outdir.mkdir(parents=True, exist_ok=True)

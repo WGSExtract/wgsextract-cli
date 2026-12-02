@@ -1,13 +1,14 @@
 """Focused personal_report sections regressions."""
 
 import json
+import shutil
 from pathlib import Path
 from typing import Any
 
 import jsonschema
 import pytest
 
-from tests.htslib_helpers import bgzip_index, needs_htslib, write_fasta
+from tests.htslib_helpers import bgzip_index, needs_htslib, sam_to_bam, write_fasta
 from tests.test_panel_spec import _audit_inputs
 from tests.test_personal_report import (
     _acmg_run as _acmg_run,
@@ -36,6 +37,7 @@ from tests.test_personal_report import (
 from wgsextract_cli import api
 from wgsextract_cli.core import personal_report as pr
 from wgsextract_cli.core.sample_workspace import SampleWorkspace
+from wgsextract_cli.core.step_identity import file_fingerprint
 
 
 def test_pgx_and_lineage_labels_come_from_the_callers_evidence(sample):
@@ -45,6 +47,55 @@ def test_pgx_and_lineage_labels_come_from_the_callers_evidence(sample):
     (mt,) = sections["lineage"]["findings"]
     assert (mt["value"], mt["confidence"]) == ("H1a", "high")
     assert any("H1a" in link["url"] for link in mt["links"])
+
+
+@needs_htslib
+def test_1900_shared_vcf_reports_do_not_borrow_other_participants_reads(tmp_path):
+    (tmp_path / "genome-config.toml").write_text("", encoding="utf-8")
+    family = tmp_path / "family.vcf"
+    family.write_text(
+        "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=50>\n"
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tCHILD\tMOTHER\n"
+        "chr1\t10\t.\tA\tG\t50\tPASS\t.\tGT\t0/0\t1/1\n"
+    )
+    for subject, haplogroup, sex in (
+        ("CHILD", "H1a", "Male"),
+        ("MOTHER", "J1a", "Female"),
+    ):
+        bam = Path(sam_to_bam([
+            "@HD\tVN:1.6\tSO:coordinate", "@SQ\tSN:chr1\tLN:50",
+            f"@RG\tID:run\tSM:{subject}",
+            "read\t0\tchr1\t1\t60\t5M\t*\t0\t0\tAAAAA\tIIIII\tRG:Z:run",
+        ], tmp_path / f"{subject}.bam"))  # fmt: skip
+        _manifest(tmp_path, f"{subject}-phase", "vcf phase",
+                  inputs=((family, "vcf_input"), (bam, "input")))  # fmt: skip
+        evidence = _touch(tmp_path / f"{subject}-lineage.txt")
+        manifest = _manifest(
+            tmp_path, f"{subject}-lineage", "lineage mt-haplogroup",
+            inputs=((bam, "input"),), outputs=((evidence, "haplogroup_report"),),
+            metrics={"haplogroup": haplogroup, "haplogroup_quality": 0.99},
+        )  # fmt: skip
+        recorded = json.loads(manifest.read_text())
+        recorded["inputs"][0]["fingerprint"] = file_fingerprint(bam)
+        manifest.write_text(json.dumps(recorded))
+        SampleWorkspace(tmp_path).record(
+            "sex", bam, sex, method="read evidence", confidence="high"
+        )
+
+    for subject, expected in (("CHILD", "H1a"), ("MOTHER", "J1a")):
+        sections = pr.build_report(tmp_path, input_file=family, sample=subject)[
+            "sections"
+        ]
+        assert [f["value"] for f in sections["lineage"]["findings"]] == [expected]
+        assert [
+            f["value"] for f in sections["overview"]["facts"] if f["name"] == "sex"
+        ] == ["Male" if subject == "CHILD" else "Female"]
+    shutil.copyfile(tmp_path / "CHILD.bam", tmp_path / "MOTHER.bam")
+    lineage = pr.build_report(tmp_path, input_file=family, sample="CHILD")["sections"][
+        "lineage"
+    ]
+    assert [finding["value"] for finding in lineage["findings"]] == ["H1a"]
 
 
 @needs_htslib
@@ -549,16 +600,13 @@ def test_629_acmg_section_lists_listed_genes_plp_calls_as_research_only(sample):
 
 
 @needs_htslib
-def test_1023_acmg_section_names_the_one_sample_of_a_multi_sample_vcf(sample):
-    """PR #1023 review: a trio VCF with a parent first must not pass the
-    parent's calls off silently as the sample's."""
-    _acmg_run(sample, samples=("MOTHER", "HG002", "FATHER"))
-    section = _acmg_section(sample)
-    (warning,) = [
-        w for w in section["warnings"] if w["code"] == "confidence_first_sample_only"
-    ]
-    assert "MOTHER" in warning["message"] and "3-sample" in warning["message"]
-    assert "bcftools view -s" in warning["message"]
+def test_1900_acmg_section_does_not_report_the_first_family_member(sample):
+    _acmg_run(sample, samples=("MOTHER", "CHILD"), hom_ref_samples=frozenset({"CHILD"}))
+    unresolved = pr.build_report(sample)["sections"]["acmg_research"]
+    assert unresolved["status"] == "not_run"
+    assert unresolved["findings"] == []
+    report = pr.build_report(sample, sample="CHILD")
+    assert report["sections"]["acmg_research"]["counts"]["lp"] == 0
 
 
 @needs_htslib

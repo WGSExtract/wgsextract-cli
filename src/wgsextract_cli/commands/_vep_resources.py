@@ -157,6 +157,9 @@ def run_vep_download(params: VepDownloadParams) -> None:
 
     filename = f"{species}_vep_{vep_version}_{params.assembly}.tar.gz"
     target_path = str(cache_root / filename)
+    from wgsextract_cli.core.ref_library.download_manifest import manifest_path
+
+    archive_record = manifest_path(Path(target_path))
     cancel = cancel_event()
 
     for path in (target_path, target_path + ".partial"):
@@ -169,15 +172,13 @@ def run_vep_download(params: VepDownloadParams) -> None:
     logging.info(LOG_MESSAGES["vep_downloading"].format(host=base_url))
     try:
         if not download_file(
-            f"{base_url}/{filename}", target_path, cancel_event=cancel, use_cache=False
+            f"{base_url}/{filename}",
+            target_path,
+            cancel_event=cancel,
+            verify_checksum=lambda path: _verify_vep_tarball(str(path), expected),
         ):
             checkpoint()
             raise WGSExtractError(f"VEP cache download failed: {base_url}/{filename}")
-        try:
-            _verify_vep_tarball(target_path, expected)
-        except BaseException:
-            Path(target_path).unlink(missing_ok=True)
-            raise
         checkpoint()
         logging.info(LOG_MESSAGES["vep_extracting"].format(filename=filename))
         _extract_cache(target_path, cache_root)
@@ -186,10 +187,12 @@ def run_vep_download(params: VepDownloadParams) -> None:
         # unfinished download's .partial stays, so the next run resumes it.
         if cancel is not None and cancel.is_set():
             Path(target_path).unlink(missing_ok=True)
+            archive_record.unlink(missing_ok=True)
         raise
     logging.info(LOG_MESSAGES["vep_extraction_complete"])
     logging.info(LOG_MESSAGES["vep_ready"].format(path=f"{cache_root}/{species}"))
     Path(target_path).unlink()
+    archive_record.unlink(missing_ok=True)
     version_dir = params.version_dir()
     current_result().add_output(version_dir, "vep_cache", kind="directory")
     current_result().set_manifest_stem(version_dir)

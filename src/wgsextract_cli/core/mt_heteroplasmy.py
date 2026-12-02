@@ -170,7 +170,9 @@ def read_calls(path: Path) -> dict[int, list[Call]]:
     with _opener(path)(path, "rt", encoding="utf-8") as stream:
         for number, line in enumerate(stream):
             if line.startswith("#CHROM\t"):
-                has_header = len(line.rstrip().split("\t")) >= 10
+                if len(line.rstrip("\r\n").split("\t")) != 10:
+                    raise ValueError("mutserve's VCF must have exactly one sample")
+                has_header = True
             if line.startswith("#") or not line.strip():
                 continue
             if not has_header:

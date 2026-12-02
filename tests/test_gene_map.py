@@ -1,11 +1,14 @@
 """Gene map download, parsing, loading and deletion, with the UCSC download faked."""
 
 import gzip
+import hashlib
+import json
 from pathlib import Path
 
 import pytest
 
 from tests.htslib_helpers import needs_htslib
+from tests.http_server import serving
 from wgsextract_cli.core import gene_map as gm
 from wgsextract_cli.core.gene_map import (
     GENE_MAP_URLS,
@@ -50,7 +53,7 @@ def ucsc(monkeypatch):
         b: gzip.compress(REFGENE.encode()) for b in GENE_MAP_URLS
     }
 
-    def download(url, dest, progress_callback=None, cancel_event=None):
+    def download(url, dest, progress_callback=None, cancel_event=None, **_kwargs):
         data = payloads[urls[url]]
         if data is None:
             return False
@@ -65,11 +68,37 @@ def _tsv(lib: Path, build: str) -> list[str]:
     return (lib / "downloads" / f"genes_{build}.tsv").read_text().splitlines()
 
 
+def test_1901_refgene_download_rejects_changed_upstream_without_replacing_map(
+    tmp_path, monkeypatch
+):
+    original = gzip.compress(REFGENE.encode())
+    with serving(None) as server:
+        for build in GENE_MAP_URLS:
+            name = f"{build}/refGene.txt.gz"
+            server.files[name] = original
+            monkeypatch.setitem(GENE_MAP_URLS, build, server.url_for(name))
+        assert download_gene_maps(str(tmp_path))
+        before = _tsv(tmp_path, "hg38")
+        manifest = tmp_path / "downloads" / "refGene_hg38.txt.gz.download.json"
+        assert (
+            json.loads(manifest.read_text())["sha256"]
+            == hashlib.sha256(original).hexdigest()
+        )
+
+        server.files["hg38/refGene.txt.gz"] = gzip.compress(
+            _refgene_row("BRCA1", "chr17", 1, 200).encode()
+        )
+        assert not download_gene_maps(str(tmp_path))
+        assert _tsv(tmp_path, "hg38") == before
+
+
 def test_download_builds_sorted_merged_gene_maps(tmp_path, ucsc):
     assert not are_gene_maps_installed(str(tmp_path))
     assert download_gene_maps(str(tmp_path))
     assert are_gene_maps_installed(str(tmp_path))
-    assert sorted(p.name for p in (tmp_path / "downloads").iterdir()) == [
+    assert sorted(
+        p.name for p in (tmp_path / "downloads").iterdir() if p.suffix != ".guard"
+    ) == [
         "genes_hg19.tsv",
         "genes_hg38.tsv",
         "transcripts_hg19.bed.gz",
@@ -183,14 +212,16 @@ def test_cancelled_download_writes_no_gene_map(tmp_path, ucsc, n):
     assert not download_gene_maps(str(tmp_path), cancel_event=_CancelAfter(n))
     assert not list((tmp_path / "downloads").glob("genes_*.tsv"))
     if n == 2:
-        assert not list((tmp_path / "downloads").iterdir())
+        assert not [
+            p for p in (tmp_path / "downloads").iterdir() if p.suffix != ".guard"
+        ]
 
 
 def test_delete_removes_both_maps(tmp_path, ucsc):
     assert not delete_gene_maps("")
     assert download_gene_maps(str(tmp_path))
     assert delete_gene_maps(str(tmp_path))
-    assert not list((tmp_path / "downloads").iterdir())
+    assert not [p for p in (tmp_path / "downloads").iterdir() if p.suffix != ".guard"]
     assert delete_gene_maps(str(tmp_path))  # nothing to delete is still success
 
 

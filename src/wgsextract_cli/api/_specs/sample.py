@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import argparse
-from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -12,7 +10,7 @@ from wgsextract_cli.core.sample_workspace import FACTS, PLATFORMS, SEXES
 from wgsextract_cli.core.utils import UsageError
 
 from .._params import Params, param
-from .._shared import optional_input_param
+from .._shared import optional_input_param, sample_fact_choice
 
 _INPUT = (
     "BAM, CRAM or VCF of the sample; its folder is the workspace unless "
@@ -28,17 +26,6 @@ def _workspace_param() -> Any:
         path="directory",
         metavar="DIR",
     )
-
-
-def _choice(name: str) -> Callable[[str], str]:
-    def parse(text: str) -> str:
-        try:
-            return FACTS[name].normalize(text)
-        except ValueError as e:
-            raise argparse.ArgumentTypeError(str(e)) from None
-
-    parse.__name__ = name
-    return parse
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -90,7 +77,7 @@ class SampleSetParams(_SampleParams):
         help="The sample's sex (m and f are accepted too); for the whole genome "
         "folder, else for --input only.",
         choices=SEXES,
-        cli_type=_choice("sex"),
+        cli_type=sample_fact_choice("sex"),
         metavar="SEX",
     )
     platform: str | None = param(
@@ -98,7 +85,7 @@ class SampleSetParams(_SampleParams):
         help="The sequencing platform of --input (nanopore, hifi, mgi and bgi "
         "are accepted too).",
         choices=PLATFORMS,
-        cli_type=_choice("platform"),
+        cli_type=sample_fact_choice("platform"),
         metavar="PLATFORM",
     )
 

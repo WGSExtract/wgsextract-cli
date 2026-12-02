@@ -32,7 +32,7 @@ CERTIFICATION = {
 }
 
 NEEDS = {
-    "analyze comprehensive": _n(HOURS, *_CALL),
+    "analyze comprehensive": _n(HOURS, *_CALL, optional="bgzip"),
     "analyze batch-gen": _n(INSTANT),
 }
 

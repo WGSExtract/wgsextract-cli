@@ -63,14 +63,16 @@ def _allele(called: list[int], af: str, alleles: int) -> tuple[int, bool]:
 def _sample(vcf: str) -> str:
     """The name of ``vcf``'s one sample; refuses multi-sample and sites-only
     VCFs, whose calls can't be read as one person's sequence."""
-    samples = run_command(["bcftools", "query", "-l", vcf], capture_output=True)
-    names = samples.stdout.split()
+    from wgsextract_cli.core.vcf_samples import list_samples
+
+    names = list_samples(vcf)
     if len(names) != 1:
         raise WGSExtractError(
             "Mapping CHM13 chrM calls onto the rCRS needs a single-sample VCF; "
             f"this one has {len(names) or 'no'} samples."
         )
-    return names[0]
+    (name,) = names
+    return name
 
 
 def _differing() -> dict[int, tuple[int, str, str]]:

@@ -1,5 +1,6 @@
 """Targeted annotation chains and step resume (issue #1291)."""
 
+import csv
 import gzip
 import hashlib
 import json
@@ -162,6 +163,44 @@ def test_1475_empty_scope_warns_and_writes_an_indexed_vcf_and_table(
     assert Path(str(roles["annotated_vcf"]) + ".tbi").is_file()
     assert "clinvar_significance" in roles["variant_table"].read_text().splitlines()[0]
     assert roles["variant_database"].is_file()
+
+
+@pytest.mark.parametrize("selection", ("missing", "explicit", "workspace"))
+def test_1900_chain_projects_only_the_table_sample(tmp_path, revel_chain, selection):
+    source = tmp_path / "input" / "joint.vcf"
+    source.parent.mkdir()
+    name = "^child,other"
+    source.write_text(
+        "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=1000>\n"
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        '##INFO=<ID=AC,Number=A,Type=Integer,Description="Cohort ALT count">\n'
+        f"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tmother\t{name}\n"
+        "chr1\t100\tchild\tA\tG\t50\tPASS\tAC=1\tGT\t0/0\t0/1\n"
+        "chr1\t120\tmother\tA\tC\t50\tPASS\tAC=1\tGT\t0/1\t0/0\n",
+        encoding="utf-8",
+    )
+    out = tmp_path / "chain"
+    extra = []
+    if selection == "explicit":
+        extra = ["--sample", name]
+    elif selection == "workspace":
+        (source.parent / "genome-config.toml").write_text(f'vcf_sample = "{name}"\n')
+    code, stdout, stderr = run_cli([
+        *revel_chain, "--input", str(source), "--outdir", str(out), "--to-table",
+        *extra,
+    ])  # fmt: skip
+    if selection == "missing":
+        assert code == 2 and "--sample" in stderr
+        assert not (out / "chain_annotated.vcf.gz").exists()
+        return
+    assert code == 0, (stdout, stderr)
+    files = {f["role"]: Path(f["path"]) for f in json.loads(stdout)["outputs"]}
+    assert _query(files["annotated_vcf"], "%ID:%INFO/AC:[%SAMPLE,]\n") == [
+        f"child:1:mother,{name},",
+        f"mother:1:mother,{name},",
+    ]
+    with files["variant_table"].open() as stream:
+        assert [row["pos"] for row in csv.DictReader(stream, delimiter="\t")] == ["100"]
 
 
 def test_1475_duplicate_annotators_are_refused(

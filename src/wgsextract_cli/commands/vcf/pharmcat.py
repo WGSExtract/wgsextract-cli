@@ -29,7 +29,7 @@ from pathlib import Path
 from wgsextract_cli.api.vcf_specs.annotations import VcfPharmcatParams
 from wgsextract_cli.core import reference_evidence, runtime, variant_confidence
 from wgsextract_cli.core.alignment.metadata import get_vcf_build
-from wgsextract_cli.core.atomic_output import atomic_output
+from wgsextract_cli.core.atomic_output import atomic_output, publication_lock
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.pharmcat_calls import GeneCall as GeneCall
@@ -248,8 +248,15 @@ def _variant_records(vcf: str, work: str) -> str:
 
 
 def run_pharmcat(params: VcfPharmcatParams) -> None:
+    from wgsextract_cli.core.variant_sample import indexed_vcf_copy
+    from wgsextract_cli.core.vcf_samples import list_samples, vcf_sample_index
+
     verify_dependencies(["bcftools", "tabix", "samtools"])
     input_vcf = require_vcf_input(params)
+    original_vcf = input_vcf
+    samples = list_samples(input_vcf)
+    sample = samples[vcf_sample_index(samples, params.sample, path=input_vcf)]
+    current_result().add_metrics(vcf_sample=sample, vcf_multisample=len(samples) > 1)
     outdir = str(absolute_path(params.outdir or Path(input_vcf).parent))
     Path(outdir).mkdir(parents=True, exist_ok=True)
     lib = ReferenceLibrary(params.ref, None, input_path=input_vcf)
@@ -275,27 +282,7 @@ def run_pharmcat(params: VcfPharmcatParams) -> None:
         logging.info(f"Reference evidence for absent PharmCAT sites: {gvcf}")
     input_vcf = ensure_vcf_prepared(input_vcf)  # bgzipped and indexed
     reference = ensure_reference(directory)
-    alignment = None
     thresholds = {"min_depth": variant_confidence.thresholds_from(params).min_depth}
-    if params.alignment is not None:
-        fasta = (
-            str(absolute_path(params.alignment_reference))
-            if params.alignment_reference is not None
-            else reference
-        )
-        alignment = AlignmentPileup.checked(
-            params.alignment, fasta, input_vcf, reference
-        )
-        current_result().add_input(alignment.path, "alignment")
-        current_result().add_input(alignment.reference, "alignment_reference")
-        evidence_source = "alignment"
-        thresholds.update(
-            min_mapping_quality=reference_evidence.BCFTOOLS_MIN_MAPPING_QUALITY,
-            min_base_quality=MIN_BASE_QUALITY,
-            max_pileup_depth=MAX_PILEUP_DEPTH,
-            max_non_reference_reads=0,
-        )
-        logging.info(f"Reference evidence for absent PharmCAT sites: {alignment.path}")
     stem = re.sub(r"\.(vcf(\.b?gz)?|bcf)$", "", Path(input_vcf).name, flags=re.I)
 
     with tempfile.TemporaryDirectory(
@@ -303,13 +290,38 @@ def run_pharmcat(params: VcfPharmcatParams) -> None:
     ) as work:
         logging.info("Preparing the VCF for PharmCAT (its gene regions only)...")
         calls = input_vcf
-        if alignment is None and gvcf is None and _depth_only_gvcf(input_vcf):
+        if len(samples) > 1:
+            calls = indexed_vcf_copy(calls, work, sample, clean_cohort_info=True)
+        if gvcf is not None:
+            gvcf = reference_evidence.readable(gvcf, sample, Path(work))
+            if gvcf is None:
+                raise UsageError(
+                    f"The companion gVCF does not contain sample {sample!r}."
+                )
+        alignment = None
+        if params.alignment is not None:
+            alignment = AlignmentPileup.checked(
+                params.alignment, params.alignment_reference, calls, reference, lib
+            )
+            current_result().add_input(alignment.path, "alignment")
+            current_result().add_input(alignment.reference, "alignment_reference")
+            evidence_source = "alignment"
+            thresholds.update(
+                min_mapping_quality=reference_evidence.BCFTOOLS_MIN_MAPPING_QUALITY,
+                min_base_quality=MIN_BASE_QUALITY,
+                max_pileup_depth=MAX_PILEUP_DEPTH,
+                max_non_reference_reads=0,
+            )
+            logging.info(
+                f"Reference evidence for absent PharmCAT sites: {alignment.path}"
+            )
+        if alignment is None and gvcf is None and _depth_only_gvcf(calls):
             # vcf call --reference-evidence gvcf writes SNPs and indels only
             # as this gVCF: read its variants as the calls, and its depth-only
             # blocks as their reference evidence, as for a companion gVCF.
             logging.info(f"{input_vcf} is a depth-only gVCF: using its blocks as "
                          "the reference evidence for absent PharmCAT sites.")  # fmt: skip
-            gvcf, calls = input_vcf, _variant_records(input_vcf, work)
+            gvcf, calls = calls, _variant_records(calls, work)
             evidence_source = "input_gvcf"
         evidence_report = (
             EvidenceReport(evidence_source, thresholds) if evidence_source else None
@@ -318,7 +330,7 @@ def run_pharmcat(params: VcfPharmcatParams) -> None:
             calls, directory, reference, work, params, gvcf,
             alignment=alignment, evidence_report=evidence_report,
         )  # fmt: skip
-        confidence = label_pgx_calls(calls, work, params)
+        confidence = label_pgx_calls(original_vcf, work, params)
         run_out = Path(work, "outputs")
         run_out.mkdir()
         command = [
@@ -357,6 +369,10 @@ def run_pharmcat(params: VcfPharmcatParams) -> None:
             target = Path(outdir, path.name)
             if path.is_dir():
                 shutil.copytree(path, target, dirs_exist_ok=True)
+            elif path.name == f"{stem}.outside.tsv":
+                # This basename can also be a typing paraphase outside call.
+                with publication_lock(target):
+                    move_file(path, target)
             else:
                 move_file(path, target)
         if used_outside_calls:

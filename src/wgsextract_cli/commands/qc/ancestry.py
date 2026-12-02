@@ -80,6 +80,11 @@ from wgsextract_cli.core.variant_files import (
     verify_paths_exist,
 )
 from wgsextract_cli.core.vcf_input import is_gvcf
+from wgsextract_cli.core.vcf_samples import (
+    header_samples,
+    sample_file_args,
+    vcf_sample_index,
+)
 
 from ..genotyping.common import open_alignment
 from ..microarray_compare import _template_roots
@@ -271,24 +276,6 @@ def _alignment_genotypes(
 # --- VCF ------------------------------------------------------------------------
 
 
-def _vcf_sample(vcf: str, wanted: str | None) -> str:
-    names = run_command(
-        ["bcftools", "query", "-l", vcf], capture_output=True
-    ).stdout.splitlines()
-    if wanted:
-        if wanted not in names:
-            raise WGSExtractError(
-                f"{vcf} has no sample {wanted!r} (it has: {', '.join(names[:10])})."
-            )
-        return wanted
-    if len(names) != 1:
-        raise WGSExtractError(
-            f"{vcf} has {len(names)} samples; choose one with --sample "
-            f"({', '.join(names[:10])})."
-        )
-    return names[0]
-
-
 def _dosage(gt: str, k: int | None) -> int | None:
     """Copies of ALT allele ``k`` (None: a reference-only record) in a call
     made only of REF and that allele."""
@@ -305,8 +292,10 @@ def _vcf_genotypes(
     work: Path,
 ) -> tuple[Genotypes, str, str | None]:
     vcf = expand_path(params.input)
-    sample = _vcf_sample(vcf, params.sample)
     header = run_command(["bcftools", "view", "-h", vcf], capture_output=True).stdout
+    names = header_samples(header)
+    sample = names[vcf_sample_index(names, params.sample, path=vcf)]
+    current_result().add_metrics(vcf_sample=sample, vcf_multisample=len(names) > 1)
     # The input when it is a gVCF, else the gVCF its caller published beside it.
     gvcf = vcf if is_gvcf(vcf, header) else reference_evidence.companion(vcf)
     read = reference_evidence.readable(gvcf, sample, work) if gvcf else None
@@ -368,7 +357,8 @@ def vcf_genotypes(
             f"{Path(vcf).name} is a gVCF; its no-call blocks can't be told from "
             "reference blocks. Give the BAM/CRAM, or a VCF called from it."
         )
-    sample = _vcf_sample(vcf, sample)
+    names = header_samples(header)
+    sample = names[vcf_sample_index(names, sample, path=vcf)]
     sites = reference.sites(build)
     contigs = vcf_header_chromosomes(header)
     chr_prefix = "chr1" in contigs or "1" not in contigs
@@ -382,7 +372,7 @@ def vcf_genotypes(
         ((_contig(int(c), chr_prefix), int(p)), i)
         for i, (c, p) in enumerate(zip(sites.chrom, sites.pos, strict=True))
     )
-    query = ["bcftools", "query", "--allow-undef-tags", "-T", str(regions), "-s", sample,
+    query = ["bcftools", "query", "--allow-undef-tags", "-T", str(regions), *sample_file_args(work, sample),
              "-f", "%CHROM\t%POS\t%REF\t%ALT\t%FILTER[\t%GT\t%FT\t%DP\t%GQ]\n", vcf]  # fmt: skip
     thresholds = variant_confidence.thresholds_from(None)
     source = reference_evidence.ReferenceEvidence(evidence) if evidence else None
@@ -726,14 +716,15 @@ def run_ancestry(params: QcAncestryParams) -> None:
         for c, q in zip(reference.components(7), k7.proportions, strict=True)
         if q >= 0.005
     }
-    sample_workspace.record(
-        FACT,
-        source,
-        value,
-        method=f"ADMIXTURE-model projection, K=7, HGDP+1KG reference v{reference.version}, "
-        f"{n:,} sites, {genotypes.method}",
-        confidence=confidence,
-    )
+    if not result.metrics.get("vcf_multisample"):
+        sample_workspace.record(
+            FACT,
+            source,
+            value,
+            method=f"ADMIXTURE-model projection, K=7, HGDP+1KG reference v{reference.version}, "
+            f"{n:,} sites, {genotypes.method}",
+            confidence=confidence,
+        )
     if n < WARN_SITES:
         warn(
             "ancestry_few_sites",

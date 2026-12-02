@@ -449,12 +449,18 @@ class Genotypes:
     ) -> None:
         self.db = sqlite3.connect(database)
         try:
-            self._load(vcf, sample, build)
+            self._load(vcf, sample, build, database.parent)
         except BaseException:
             self.db.close()
             raise
 
-    def _load(self, vcf: Path, sample: str | None, build: str) -> None:
+    def _load(self, vcf: Path, sample: str | None, build: str, work: Path) -> None:
+        from wgsextract_cli.core.vcf_samples import (
+            header_samples,
+            sample_file_args,
+            vcf_sample_index,
+        )
+
         self.db.execute("PRAGMA journal_mode=OFF")
         self.db.execute("PRAGMA synchronous=OFF")
         self.db.execute(
@@ -462,19 +468,6 @@ class Genotypes:
         )
         # Build incrementally, avoiding an external index sort in OS temp.
         self.db.execute("CREATE INDEX locus ON calls(chrom,pos)")
-        names = run_command(
-            ["bcftools", "query", "-l", str(vcf)], capture_output=True, check=False
-        )
-        if names.returncode:
-            raise WGSExtractError(f"Cannot read VCF: {names.stderr[-500:]}")
-        samples = names.stdout.splitlines()
-        if (sample is None and len(samples) != 1) or (
-            sample is not None and sample not in samples
-        ):
-            raise UsageError(
-                "VCF must contain one sample, or select one with --sample."
-            )
-        self.sample = sample or samples[0]
         read = run_command(
             ["bcftools", "view", "-h", str(vcf)], capture_output=True, check=False
         )
@@ -484,6 +477,8 @@ class Genotypes:
                 f"{read.stderr[-500:]}"
             )
         header = read.stdout
+        samples = header_samples(header)
+        self.sample = samples[vcf_sample_index(samples, sample, path=vcf)]
         check_build(header_contig_lengths(header), build, "VCF")
         self.has_blocks = False
         # A gVCF of only single-base reference records (ALT ".") is known by
@@ -493,8 +488,7 @@ class Genotypes:
             "bcftools",
             "query",
             "--allow-undef-tags",
-            "-s",
-            self.sample,
+            *sample_file_args(work, self.sample),
             "-f",
             "%CHROM\t%POS\t%INFO/END\t%REF\t%ALT\t[%GT\t%FT]\t%FILTER\n",
             str(vcf),

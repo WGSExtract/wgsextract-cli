@@ -170,6 +170,81 @@ def test_mcp_http_refuses_requests_without_the_token_or_a_local_host(work):
         assert status == 200
 
 
+@pytest.mark.parametrize(
+    ("headers", "status", "code"),
+    [
+        ([], 401, "unauthorized"),
+        ([("Host", "other")], 403, "bad_host"),
+        ([("Host", "local"), ("Host", "local")], 400, None),
+        ([("Origin", "local"), ("Origin", "local")], 400, "bad_headers"),
+        ([("Authorization", "token")], 413, None),
+    ],
+)
+def test_1961_mcp_http_refuses_post_without_resetting_connection(
+    work: Path, headers: list[tuple[str, str]], status: int, code: str | None
+) -> None:
+    with _serve("--allow", str(work)) as served:
+        url = urlsplit(served.url)
+        body = b"x" * (2 * 1024 * 1024)
+        with contextlib.closing(
+            http.client.HTTPConnection(url.netloc, timeout=5)
+        ) as peer:
+            peer.connect()
+            assert peer.sock is not None
+            # Keep the upload in flight when the server processes the headers.
+            peer.sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 16 * 1024)
+            peer.putrequest(
+                "POST", url.path, skip_host=any(name == "Host" for name, _ in headers)
+            )
+            peer.putheader("Connection", "close")
+            peer.putheader("Content-Length", str(len(body)))
+            peer.putheader("Accept", "application/json, text/event-stream")
+            peer.putheader("Content-Type", "application/json")
+            for name, value in headers:
+                if name == "Host":
+                    value = url.netloc if value == "local" else "other.test"
+                elif name == "Origin":
+                    value = f"http://{url.netloc}"
+                elif name == "Authorization":
+                    value = f"Bearer {served.token}"
+                peer.putheader(name, value)
+            peer.endheaders(body)
+            with peer.getresponse() as reply:
+                assert reply.status == status
+                if code is not None:
+                    assert json.load(reply)["error"]["code"] == code
+                else:
+                    assert reply.read()
+
+
+@pytest.mark.parametrize("expect_continue", [False, True])
+def test_1961_mcp_http_refuses_before_upload_finishes(
+    work: Path, expect_continue: bool
+) -> None:
+    with _serve("--allow", str(work)) as served:
+        url = urlsplit(served.url)
+        assert url.port is not None
+        with socket.create_connection((url.hostname, url.port), timeout=5) as peer:
+            request = (
+                f"POST {url.path} HTTP/1.1\r\nHost: {url.netloc}\r\n"
+                "Content-Length: 100\r\n"
+            )
+            request += (
+                "Expect: 100-continue\r\n\r\n"
+                if expect_continue
+                else "Connection: close\r\n\r\nx"
+            )
+            peer.sendall(request.encode("ascii"))
+            with http.client.HTTPResponse(peer) as reply:
+                reply.begin()
+                assert reply.status == 401
+                assert json.load(reply)["error"]["code"] == "unauthorized"
+                assert reply.getheader("Connection") == "close"
+            if not expect_continue:
+                peer.sendall(b"x" * 99)
+                assert peer.recv(1) == b""
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signal delivery")
 @pytest.mark.parametrize("blocked_io", ["queued-write", "index-read"])
 def test_1735_mcp_http_exits_with_unresponsive_job_storage(
@@ -304,11 +379,19 @@ def test_1711_mcp_http_bounds_admission_and_expires_idle_keep_alive(work):
                 )
                 for _ in range(3)
             ]
-            for connection, expected in zip(connections, (401, 401, 503), strict=True):
+            for connection in connections[:2]:
                 connection.request("GET", url.path)
                 with connection.getresponse() as reply:
-                    assert reply.status == expected
+                    assert reply.status == 401
                     reply.read()
+            rejected = connections[2]
+            rejected.connect()
+            assert rejected.sock is not None
+            rejected.sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 16 * 1024)
+            rejected.request("POST", url.path, body=b"x" * (512 * 1024))
+            with rejected.getresponse() as reply:
+                assert reply.status == 503
+                assert reply.read()
             idle = connections[0].sock
             assert idle is not None
             assert idle.recv(1) == b""

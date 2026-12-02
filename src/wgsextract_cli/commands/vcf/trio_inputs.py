@@ -22,8 +22,12 @@ from wgsextract_cli.core.vcf_headers import (
     AssemblyEvidence,
     Contig,
     match_contig_names,
-    vcf_sample_index,
     verify_common_assembly,
+)
+from wgsextract_cli.core.vcf_samples import (
+    header_samples,
+    sample_file_args,
+    vcf_sample_index,
 )
 
 
@@ -54,10 +58,6 @@ class TrioInput:
     def select(
         self, work: str, role: str, region: str | None, mapping: dict[str, str]
     ) -> str:
-        # Use a file so commas and a leading caret in names aren't interpreted
-        # by bcftools as sample-list or exclusion syntax.
-        names = Path(work, f"{role}.samples")
-        names.write_text(f"{self.sample}\n", encoding="utf-8", newline="\n")
         out = str(Path(work, f"{role}.vcf.gz"))
         # Site FILTER belongs to the source, not a particular sample after merge.
         run_command(
@@ -65,8 +65,7 @@ class TrioInput:
                 "bcftools",
                 "view",
                 *self._index_regions(region, mapping),
-                "-S",
-                names,
+                *sample_file_args(work, self.sample),
                 "-f",
                 "PASS,.",
                 "-Oz",
@@ -90,8 +89,16 @@ def read_trio_input(path: str, selected: str | None, role: str) -> TrioInput:
     header = run_command(
         ["bcftools", "view", "--no-version", "-h", prepared], capture_output=True
     ).stdout
-    samples = header.rstrip("\n").splitlines()[-1].split("\t")[9:]
-    index = vcf_sample_index(samples, selected, label=role, option=f"--{role}-sample")
+    samples = header_samples(header)
+    index = vcf_sample_index(
+        samples,
+        selected,
+        path=path,
+        label=f"{role} VCF",
+        option=f"--{role}-sample",
+        # A person's workspace identity cannot identify either parent.
+        use_identity=role == "proband",
+    )
     return TrioInput(path, prepared, header, samples[index])
 
 

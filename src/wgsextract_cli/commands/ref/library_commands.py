@@ -329,7 +329,9 @@ def _delete_genome(genome: Mapping[str, str], reflib: str) -> None:
         raise WGSExtractError(
             f"{folder} leads outside the folders this server may use; not deleting there."
         )
-    deleted = library_removal.remove_genome(folder, genome["final"])
+    deleted = library_removal.remove_genome(
+        folder, genome["final"], library=Path(reflib)
+    )
     freed = sum(deleted.values())
     current_result().set_details(
         {
@@ -575,6 +577,12 @@ def run_gnomad(params: RefGnomadParams) -> None:
                 f"gnomAD v2.1.1 VCF or index missing: {', '.join(missing)}. "
                 "To install the public VCFs, run: wgsextract ref gnomad --download"
             )
+        from wgsextract_cli.core.ref_library.download_manifest import (
+            verify_indexed_download,
+        )
+
+        for path in paths:
+            verify_indexed_download(path)
         logging.info("gnomAD v2.1.1 is already installed.")
 
 
@@ -600,10 +608,14 @@ def run_alphamissense(params: RefAlphamissenseParams) -> None:
 
 
 def run_pharmgkb(params: RefPharmgkbParams) -> None:
+    reflib = _library(params.ref)
     if params.delete:
-        _delete_resource(_library(params.ref), "pharmgkb", "PharmGKB")
+        if library_removal.remove_pharmgkb(reflib):
+            human_output("Deleted PharmGKB.")
+        else:
+            human_output("No PharmGKB installed; nothing to delete.")
         return
-    _run_downloader(_library(params.ref), "PharmGKB", download_pharmgkb, "download")
+    _run_downloader(reflib, "PharmGKB", download_pharmgkb, "download")
 
 
 def run_cadd(params: RefCaddParams) -> None:

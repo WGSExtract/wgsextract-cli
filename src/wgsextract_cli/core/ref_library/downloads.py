@@ -18,6 +18,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote, unquote, urlparse
 from urllib.request import Request
 
+from wgsextract_cli.core.atomic_output import publication_lock
 from wgsextract_cli.core.cancellable_http import cancellable_http, http_response
 from wgsextract_cli.core.cancellable_http import open_http as urlopen
 from wgsextract_cli.core.dev_download_cache import (
@@ -38,6 +39,15 @@ from wgsextract_cli.core.utils import WGSExtractError
 
 from . import segmented
 from .bgzf_repair import repair_bgzf
+from .download_manifest import (
+    ManifestMismatch,
+    manifest_path,
+    publish_first_use,
+    recorded_sha256,
+    warn_unpinned,
+)
+from .download_resume import bind_single_partial, read_source, write_source
+from .download_sha256 import checksum_filename, verify_sha256
 from .segmented import range_start
 
 
@@ -46,6 +56,8 @@ class CancelEvent(Protocol):
 
 
 ProgressCallback = Callable[[int, int, float], None]
+ChecksumVerifier = Callable[[Path], None]
+_CommitStaged = Callable[[str, segmented.Revision], bool]
 
 # Socket timeout (seconds) for stalled connections; not a cap on total download time.
 DOWNLOAD_TIMEOUT_SECONDS = 60
@@ -54,6 +66,10 @@ DOWNLOAD_ATTEMPTS = 5
 # Failures that leave a usable .partial behind.
 _RESUMABLE = (DownloadIncomplete, IncompleteRead, TimeoutError, ConnectionError)
 _MAX_RELEASE_METADATA = 4 * 1024 * 1024
+
+
+class DownloadChecksumError(WGSExtractError):
+    """A caller-supplied checksum rejected the staged file."""
 
 
 def resolve_github_release_asset_sha256(
@@ -132,45 +148,7 @@ def resolve_github_release_asset_sha256(
 
 def verify_download_sha256(path: str, expected_sha256: str | None) -> bool:
     """Verify a downloaded file against an expected SHA-256 digest."""
-    return _verify_download_sha256(path, expected_sha256)
-
-
-def _verify_download_sha256(
-    path: str,
-    expected_sha256: str | None,
-    *,
-    repair: Callable[[str], bool] | None = None,
-) -> bool:
-    if not expected_sha256:
-        return True
-
-    sha256 = hashlib.sha256()
-    try:
-        with open(path, "rb") as f:
-            for chunk in iter(lambda: f.read(1024 * 1024), b""):
-                sha256.update(chunk)
-    except OSError as e:
-        logging.error(f"Could not read downloaded file for checksum verification: {e}")
-        return False
-
-    actual_sha256 = sha256.hexdigest()
-    if actual_sha256 == expected_sha256.lower():
-        logging.info(f"Verified SHA-256 of {Path(path).name}: {actual_sha256}")
-        return True
-    if repair is not None and repair(expected_sha256.lower()):
-        logging.info(
-            "Verified SHA-256 of repaired %s: %s", Path(path).name, expected_sha256
-        )
-        return True
-
-    logging.error("Downloaded file checksum mismatch.")
-    logging.error(f"Expected SHA256: {expected_sha256.lower()}")
-    logging.error(f"Actual SHA256:   {actual_sha256}")
-    try:
-        Path(path).unlink()
-    except OSError:
-        pass
-    return False
+    return verify_sha256(path, expected_sha256)
 
 
 def download_file(
@@ -184,33 +162,97 @@ def download_file(
     use_cache: bool = True,
     use_mirrors: bool = True,
     large: bool = True,
+    verify_checksum: ChecksumVerifier | None = None,
+    manifest_for: Path | None = None,
+    refresh_mutable: bool = False,
+    stage_for: Path | None = None,
 ) -> bool:
-    """Prefer audited, pinned mirrors; retain the original source as fallback."""
+    """Check a pin or an external verifier; otherwise record first-use trust.
+
+    An external verifier must raise on mismatch. It runs on staged bytes
+    before replacement, so its messages should use the destination's name,
+    not the path it receives. Installers that transform source bytes
+    may give their raw download a separate manifest key. Only explicit refresh
+    of a catalogued mutable source may replace an observed digest. Use
+    ``stage_for`` to keep the installed file's resume key and read its digest,
+    but leave any new manifest beside ``dest`` for the caller to publish.
+    """
     require_download(Path(dest).name)
     if cancel_event is None:
         cancel_event = current().cancel
+    require_http_url(url, "download URL")
+    if expected_sha256 is not None and not re.fullmatch(
+        r"[a-fA-F0-9]{64}", expected_sha256
+    ):
+        raise WGSExtractError("Expected SHA256 must contain exactly 64 hex digits.")
+    partial_dest = str(stage_for or dest) + ".partial"
+
+    def checkpoint() -> None:
+        if cancel_event is not None and cancel_event.is_set():
+            raise DownloadCancelled(f"Download cancelled for {Path(dest).name}.")
+
+    try:
+        Path(partial_dest).parent.mkdir(parents=True, exist_ok=True)
+        with publication_lock(Path(partial_dest), checkpoint=checkpoint):
+            return _download_with_policy(
+                url, dest, partial_dest, progress_callback, cancel_event,
+                expected_sha256, resolve_release_digest, use_cache, use_mirrors, large,
+                verify_checksum, manifest_for or stage_for or Path(dest),
+                refresh_mutable, stage_for,
+            )  # fmt: skip
+    except DownloadCancelled:
+        return False
+    except OSError as exc:
+        logging.error("Download error: %s", redact_urls(str(exc), sources=(url,)))
+        return False
+
+
+def _download_with_policy(
+    url: str, dest: str, partial_dest: str, progress_callback: ProgressCallback | None,
+    cancel_event: CancelEvent | None, expected_sha256: str | None,
+    resolve_release_digest: bool, use_cache: bool, use_mirrors: bool, large: bool,
+    verify_checksum: ChecksumVerifier | None, manifest_for: Path,
+    refresh_mutable: bool, stage_for: Path | None,
+) -> bool:  # fmt: skip
     from wgsextract_cli.core.resource_mirrors import (
         download_mirror,
         mirror_for,
         resources,
     )
 
-    require_http_url(url, "download URL")
-    if expected_sha256 is not None and not re.fullmatch(
-        r"[a-fA-F0-9]{64}", expected_sha256
-    ):
-        raise WGSExtractError("Expected SHA256 must contain exactly 64 hex digits.")
     entry = mirror_for(url) if use_mirrors else None
+    refresh = bool(
+        refresh_mutable
+        and entry
+        and entry.get("upstream_mutable")
+        and expected_sha256 is None
+        and verify_checksum is None
+    )
     if entry and expected_sha256 is None and not entry.get("upstream_mutable", False):
         expected_sha256 = entry["sha256"]
+    try:
+        observed = recorded_sha256(manifest_for, url=url)
+        if observed and expected_sha256 and observed != expected_sha256.lower():
+            raise WGSExtractError(
+                f"The pinned SHA-256 differs from the first-use digest for {dest}. "
+                "Use a new destination for different bytes."
+            )
+    except WGSExtractError as exc:
+        logging.error("%s", exc)
+        return False
+    if not refresh:
+        expected_sha256 = expected_sha256 or observed
     if (
         use_cache
+        and verify_checksum is None
         and expected_sha256
-        and _restore_download(url, dest, expected_sha256.lower())
+        and _restore_download(url, dest, partial_dest, expected_sha256.lower())
     ):
+        if observed:
+            warn_unpinned(manifest_for, observed)
         return True
     if entry:
-        if Path(dest + ".partial").exists():
+        if Path(partial_dest).exists():
             logging.info(
                 "Resuming upstream partial for %s; skipping mirror.", entry["id"]
             )
@@ -222,23 +264,38 @@ def download_file(
             expected_sha256,
             use_cache,
             large=large,
+            verify=verify_checksum,
+            resume_for=str(stage_for) if stage_for is not None else None,
         ):
+            if refresh and stage_for is None:
+                # The catalog independently verified this snapshot.
+                manifest_path(manifest_for).unlink(missing_ok=True)
+            elif observed and not refresh:
+                warn_unpinned(manifest_for, observed)
             return True
         if cancel_event and cancel_event.is_set():
             return False
     ok = _download_file(
         url,
         dest,
+        partial_dest,
         progress_callback,
         cancel_event,
         expected_sha256=expected_sha256,
         resolve_release_digest=resolve_release_digest,
         use_cache=use_cache,
         large=large,
+        verify_checksum=verify_checksum,
+        manifest_for=Path(dest) if stage_for else manifest_for,
+        warn_on_record=stage_for is None,
+        refresh=refresh,
     )
-    if ok and use_mirrors and Path(dest + ".mirror").exists():
+    if ok and observed and not refresh:
+        warn_unpinned(manifest_for, observed)
+    mirror_work = Path(f"{stage_for or dest}.mirror")
+    if ok and use_mirrors and mirror_work.exists():
         try:
-            shutil.rmtree(dest + ".mirror")
+            shutil.rmtree(mirror_work)
         except OSError as exc:
             logging.warning(
                 "MIRROR_CLEANUP: upstream download installed, but mirror staging "
@@ -275,18 +332,18 @@ def download_file(
     return ok
 
 
-def _restore_download(url: str, dest: str, expected_sha256: str | None) -> bool:
+def _restore_download(url: str, dest: str, partial: str, expected_sha256: str) -> bool:
     target = Path(dest)
-    partial = dest + ".partial"
     if target.exists() or Path(partial).exists():
         return False
-    if not restore_cached_download(
-        url,
-        target,
-        checksum_hint=f"sha256:{expected_sha256}" if expected_sha256 else None,
-        verify=lambda path: verify_download_sha256(str(path), expected_sha256),
-    ):
-        return False
+    with checksum_filename(target.name):
+        if not restore_cached_download(
+            url,
+            target,
+            checksum_hint=f"sha256:{expected_sha256}",
+            verify=lambda path: verify_download_sha256(str(path), expected_sha256),
+        ):
+            return False
     Path(partial + ".source").unlink(missing_ok=True)
     return True
 
@@ -294,6 +351,7 @@ def _restore_download(url: str, dest: str, expected_sha256: str | None) -> bool:
 def _download_file(
     url: str,
     dest: str,
+    partial_dest: str,
     progress_callback: ProgressCallback | None = None,
     cancel_event: CancelEvent | None = None,
     *,
@@ -301,6 +359,10 @@ def _download_file(
     resolve_release_digest: bool = True,
     use_cache: bool = True,
     large: bool = True,
+    verify_checksum: ChecksumVerifier | None = None,
+    manifest_for: Path,
+    warn_on_record: bool,
+    refresh: bool,
 ) -> bool:
     """Resume .partial files; replace dest only after verification.
 
@@ -309,11 +371,10 @@ def _download_file(
     """
     require_network(Path(dest).name, large=large)
     pinned = expected_sha256 is not None
-    partial_dest = dest + ".partial"
     try:
         if expected_sha256 is not None:
             expected_sha256 = expected_sha256.lower()
-        elif resolve_release_digest:
+        elif resolve_release_digest and verify_checksum is None:
             options = {} if cancel_event is None else {"cancel_event": cancel_event}
             expected_sha256 = resolve_github_release_asset_sha256(url, **options)
     except DownloadCancelled:
@@ -334,8 +395,50 @@ def _download_file(
     partial_path = Path(partial_dest)
     segments_path = Path(partial_dest + ".segments")
     if partial_path.exists() and not segments_path.exists():
-        _bind_single_partial(url, partial_path)
-    if use_cache and not pinned and _restore_download(url, dest, expected_sha256):
+        bind_single_partial(url, partial_path)
+    use_cache = use_cache and expected_sha256 is not None and verify_checksum is None
+    if (
+        use_cache
+        and not pinned
+        and expected_sha256
+        and _restore_download(url, dest, partial_dest, expected_sha256)
+    ):
+        return True
+
+    def commit(path: str, revision: segmented.Revision) -> bool:
+        if expected_sha256 is not None and not verify_sha256(
+            path,
+            expected_sha256,
+            repair=lambda pin: repair_bgzf(path, url, revision, pin, cancel_event),
+            filename=dest_path.name,
+        ):
+            return False
+        if verify_checksum is not None:
+            try:
+                verify_checksum(Path(path))
+            except WGSExtractError as exc:
+                Path(path).unlink(missing_ok=True)
+                raise DownloadChecksumError(str(exc)) from exc
+        elif expected_sha256 is None:
+            try:
+                publish_first_use(
+                    manifest_for,
+                    dest_path,
+                    Path(path),
+                    url,
+                    revision.shown_etag or revision.etag,
+                    cancel_event,
+                    refresh=refresh,
+                    warn_on_record=warn_on_record,
+                )
+            except ManifestMismatch as exc:
+                logging.error(
+                    "Download verification failed: %s",
+                    redact_urls(str(exc), sources=(url,)),
+                )
+                return False
+            return True
+        Path(path).replace(dest_path)
         return True
 
     # A large file over several connections (servers that cap each one), unless
@@ -372,13 +475,8 @@ def _download_file(
                     remote,
                     progress_callback,
                     cancel_event,
-                    verify=lambda path: _verify_download_sha256(
-                        path,
-                        expected_sha256,
-                        repair=lambda pin: repair_bgzf(
-                            path, url, remote, pin, cancel_event
-                        ),
-                    ),
+                    partial=partial_dest,
+                    commit=lambda path: commit(path, remote),
                 )
             except segmented.RangesUnsupported:
                 logging.info("Server ignores byte ranges; using one connection.")
@@ -397,7 +495,10 @@ def _download_file(
             except DownloadCancelled as e:
                 logging.info(redact_urls(str(e), sources=(url,)))
                 return False
-            except (OSError, HTTPException) as e:
+            except DownloadChecksumError:
+                Path(partial_dest + ".segments").unlink(missing_ok=True)
+                raise
+            except (OSError, HTTPException, WGSExtractError) as e:
                 logging.error(
                     "Download error: %s (run the command again to resume)",
                     redact_urls(str(e), sources=(url,)),
@@ -412,7 +513,7 @@ def _download_file(
                     )
                 return verified
 
-    _bind_single_partial(url, partial_path)
+    bind_single_partial(url, partial_path)
     for attempt in range(1, DOWNLOAD_ATTEMPTS + 1):
         if cancel_event and cancel_event.is_set():
             return False
@@ -420,9 +521,11 @@ def _download_file(
             return _urllib_download(
                 url,
                 dest,
+                partial_dest,
                 progress_callback,
                 cancel_event,
                 expected_sha256,
+                commit,
                 checksum_hint,
                 use_cache,
             )
@@ -452,58 +555,23 @@ def _download_file(
     return False
 
 
-def _read_source(partial: Path) -> tuple[str, segmented.Revision] | None:
-    """The URL digest and version recorded beside a single-connection partial."""
-    try:
-        record = json.loads(Path(f"{partial}.source").read_text(encoding="utf-8"))
-    except (OSError, ValueError, RecursionError):
-        return None
-    revision = segmented.Revision.from_json(record)
-    if revision is None or not isinstance(record.get("url_sha256"), str):
-        return None
-    return record["url_sha256"], revision
-
-
-def _write_source(url: str, partial: Path, revision: segmented.Revision) -> None:
-    record = {"url_sha256": hashlib.sha256(url.encode()).hexdigest()}
-    Path(f"{partial}.source").write_text(
-        json.dumps({**record, **revision.to_json()}) + "\n",
-        encoding="utf-8",
-        newline="\n",
-    )
-
-
-def _bind_single_partial(url: str, partial: Path) -> None:
-    """Drop a partial from another URL, or of unknown source, and bind the next
-    download to url, keeping the recorded version of a partial from it."""
-    source = _read_source(partial)
-    digest = hashlib.sha256(url.encode()).hexdigest()
-    if source is None or source[0] != digest:
-        if partial.exists():
-            logging.info(
-                "Partial download has a different or unknown source; restarting."
-            )
-            partial.unlink()
-        source = (digest, segmented.Revision())
-    _write_source(url, partial, source[1])
-
-
 def _urllib_download(
     url: str,
     dest: str,
+    partial_dest: str,
     progress_callback: ProgressCallback | None,
     cancel_event: CancelEvent | None,
     expected_sha256: str | None,
+    commit: _CommitStaged,
     checksum_hint: str | None,
     use_cache: bool = True,
 ) -> bool:
     """One attempt; an interrupted transfer raises one of _RESUMABLE and leaves
-    dest.partial for the next attempt to resume."""
-    partial_dest = dest + ".partial"
+    the partial for the next attempt to resume."""
     partial_path = Path(partial_dest)
     headers = {"User-Agent": segmented.user_agent(url)}
     initial_size = 0
-    source = _read_source(partial_path)
+    source = read_source(partial_path)
     known = source[1] if source is not None else segmented.Revision()
 
     if partial_path.exists() and partial_path.stat().st_size > 0:
@@ -543,9 +611,11 @@ def _urllib_download(
                     return _urllib_download(
                         url,
                         dest,
+                        partial_dest,
                         progress_callback,
                         cancel_event,
                         expected_sha256,
+                        commit,
                         checksum_hint,
                         use_cache,
                     )
@@ -554,10 +624,9 @@ def _urllib_download(
                     url,
                     dest,
                     partial_dest,
-                    expected_sha256,
+                    commit,
                     checksum_hint,
                     use_cache,
-                    cancel_event,
                 )
             code = response.getcode()
             served = segmented.Revision.from_headers(response.info())
@@ -577,7 +646,7 @@ def _urllib_download(
                 with open(partial_dest, "wb" if whole else "ab") as f:
                     # Only once the old version's bytes are gone (#1225).
                     if whole:
-                        _write_source(url, partial_path, served)
+                        write_source(url, partial_path, served)
                     copy_response_to_file(
                         response,
                         f,
@@ -596,9 +665,11 @@ def _urllib_download(
             return _urllib_download(
                 url,
                 dest,
+                partial_dest,
                 progress_callback,
                 cancel_event,
                 expected_sha256,
+                commit,
                 checksum_hint,
                 use_cache,
             )
@@ -606,13 +677,15 @@ def _urllib_download(
             url,
             dest,
             partial_dest,
-            expected_sha256,
+            commit,
             checksum_hint,
             use_cache,
-            cancel_event,
         )
     except DownloadCancelled as e:
         logging.info(redact_urls(str(e), sources=(url,)))
+    except DownloadChecksumError:
+        Path(partial_dest + ".source").unlink(missing_ok=True)
+        raise
     except _RESUMABLE:
         raise
     except URLError as e:
@@ -671,20 +744,16 @@ def _finish_download(
     url: str,
     dest: str,
     partial_dest: str,
-    expected_sha256: str | None,
+    commit: _CommitStaged,
     checksum_hint: str | None,
     use_cache: bool = True,
-    cancel_event: CancelEvent | None = None,
 ) -> bool:
-    def repair(pin: str) -> bool:
-        source = _read_source(Path(partial_dest))
-        revision = source[1] if source is not None else segmented.Revision()
-        return repair_bgzf(partial_dest, url, revision, pin, cancel_event)
-
-    if not _verify_download_sha256(partial_dest, expected_sha256, repair=repair):
+    source = read_source(Path(partial_dest))
+    revision = source[1] if source is not None else segmented.Revision()
+    if not commit(partial_dest, revision):
+        Path(partial_dest).unlink(missing_ok=True)
         Path(partial_dest + ".source").unlink(missing_ok=True)
         return False
-    Path(partial_dest).replace(dest)
     Path(partial_dest + ".source").unlink(missing_ok=True)
     if use_cache:
         store_download_in_dev_cache(url, Path(dest), checksum_hint=checksum_hint)

@@ -82,6 +82,26 @@
         "gene_fields": {
           "type": "object",
           "additionalProperties": {}
+        },
+        "gene_copy_numbers": {
+          "type": "object",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "structural_events": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/structural_event"
+          }
         }
       },
       "required": [
@@ -90,6 +110,33 @@
         "call_status",
         "experimental",
         "gene_fields"
+      ],
+      "additionalProperties": false
+    },
+    "structural_event": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "enum": [
+            "fusion",
+            "deletion_haplotype",
+            "fusion_deletion"
+          ]
+        },
+        "haplotype": {
+          "type": "string"
+        },
+        "annotation": {
+          "type": "string"
+        },
+        "allele": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2
+        }
+      },
+      "required": [
+        "kind"
       ],
       "additionalProperties": false
     }

@@ -920,9 +920,11 @@ wgsextract vcf phase --input sample.cram --vcf-input calls.vcf.gz --ref hs38.fa.
   installed, otherwise WhatsHap. LongPhase is long-read only; short reads get
   WhatsHap and a `short_read_phasing` warning, since short reads link few
   variants.
-- The VCF sample is the one named by the reads' `@RG SM`; a single-sample VCF
-  is used as is. Existing `PS` values are dropped and recomputed, so a phased
-  benchmark VCF (GIAB's `PS` is a string) can be re-phased.
+- For a multi-sample VCF, use `--sample` or
+  [configure a matching sample identity](usage.md#choosing-a-vcf-sample).
+  If the reads' `@RG SM` differs from the selected sample, phasing stops. Existing
+  `PS` values are dropped and recomputed, so a phased benchmark VCF
+  (GIAB's `PS` is a string) can be re-phased.
 - WhatsHap is single-threaded; `--threads` runs contigs in parallel.
 - The result manifest records `heterozygous_variants`, `phased_variants`,
   `phased_pct`, `phase_blocks` and `block_n50_bp` (block span = last minus
@@ -977,6 +979,8 @@ wgsextract typing str --input sample.cram --ref hs38.fa.gz
   selected IDs to the `.str` prefix, so they don't replace full-catalog
   results. Custom loci without disease thresholds are still reported, with no
   assigned disease range.
+- `--catalog FILE` accepts [portable custom repeat catalogs](str-catalogs.md)
+  across both read types.
 - The bundled catalog (`commands/genotyping/str_catalog/`, rebuilt by
   `scripts/build_str_catalog.py`) uses ExpansionHunter's reference regions,
   so counts are in the units of the STRchive thresholds, with STRchive's
@@ -994,7 +998,8 @@ wgsextract typing str --input sample.cram --ref hs38.fa.gz
   expansion in 2 of 247 reads, and LongTR an FXN one in 1 of 1.
   When every called allele is low support, the status is `unresolved`, not
   pathogenic or normal. Expected ploidy is two autosomal copies and one X
-  copy for males or two for females (the explicit or inferred `--sex`).
+  copy for males or two for females (from `--sex` or the sample's sex fact).
+  `--x-copies 1|2` overrides the X copy count.
   A missing allele is not evidence of homozygosity: incomplete recessive
   calls are `unresolved`, even when the observed allele is expanded.
   Raw sizes remain in the table and caller files. These unresolved calls emit

@@ -137,8 +137,10 @@ fully phased calls restricted to one haplotype retain carrier status.
 Only calls the sample carries are labelled. A ClinVar site where the sample is
 homozygous reference (DeepVariant writes these as `RefCall` records with
 genotype `0/0`) is counted as `not_carried` and is not a finding. Multi-sample
-VCFs are judged by their first sample, with a `confidence_first_sample_only`
-warning.
+VCFs require `--sample` or a
+[matching configured sample identity](usage.md#choosing-a-vcf-sample).
+Confidence-labelled VCFs contain only the selected sample. Site annotation
+outputs keep all samples.
 
 ## Rules
 

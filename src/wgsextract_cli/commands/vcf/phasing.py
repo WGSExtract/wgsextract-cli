@@ -98,16 +98,11 @@ def choose_phaser(choice: str | None, platform: str | None) -> str:
     return "whatshap"
 
 
-def vcf_samples(vcf: str) -> list[str]:
-    out = run_command(["bcftools", "query", "-l", vcf], capture_output=True).stdout
-    return [line for line in out.splitlines() if line]
+def phase_sample(vcf: str, header: str, selected: str | None) -> str:
+    """Resolve the VCF sample and reject a known mismatch with the reads."""
+    from wgsextract_cli.core.vcf_samples import list_samples, vcf_sample_index
 
-
-def phase_sample(vcf: str, header: str) -> str:
-    """The VCF sample to phase: its only one, else the reads' @RG SM."""
-    samples = vcf_samples(vcf)
-    if not samples:
-        raise UsageError(f"{vcf} has no samples (genotypes) to phase.")
+    samples = list_samples(vcf)
     names = {group["SM"] for group in read_groups(header) if group.get("SM")}
     # The phasers use every read (their @RG SM may not match the VCF's name),
     # so another individual's reads would be phased in.
@@ -117,15 +112,13 @@ def phase_sample(vcf: str, header: str) -> str:
             "phasing needs one sample's reads. Extract that sample's read "
             "groups first, e.g. `samtools view -r GROUP`."
         )
-    if len(samples) == 1:
-        return samples[0]
-    matches = [s for s in samples if s in names]
-    if len(matches) == 1:
-        return matches[0]
-    raise UsageError(
-        f"{vcf} has samples {', '.join(samples)}; the reads' @RG SM "
-        f"({', '.join(sorted(names)) or 'none'}) must name exactly one of them."
-    )
+    sample = samples[vcf_sample_index(samples, selected, path=vcf)]
+    if len(samples) > 1 and names and names != {sample}:
+        raise UsageError(
+            f"Selected VCF sample {sample!r} does not match the reads' @RG SM "
+            f"({', '.join(names)})."
+        )
+    return sample
 
 
 def _tool_env() -> dict[str, str]:
@@ -143,6 +136,8 @@ def _has_index(vcf: str) -> bool:
 def prepare_vcf(vcf: str, sample: str, region: str | None, out: str) -> None:
     """The sample's records (in ``region``), without any previous phasing,
     bgzipped and indexed."""
+    from wgsextract_cli.core.vcf_samples import sample_file_args
+
     select = []
     if region:
         from wgsextract_cli.core.region_selection import bcftools_region_args
@@ -154,7 +149,14 @@ def prepare_vcf(vcf: str, sample: str, region: str | None, out: str) -> None:
     # would leave stale ones on the variants it doesn't phase.
     run_pipeline(
         [
-            ["bcftools", "view", "-s", sample, *select, "-Ou", vcf],
+            [
+                "bcftools",
+                "view",
+                *sample_file_args(Path(out).parent, sample),
+                *select,
+                "-Ou",
+                vcf,
+            ],
             ["bcftools", "annotate", "-x", "FORMAT/PS", "-Oz", "-o", out],
         ],
         description="Preparing the VCF to phase",
@@ -437,7 +439,7 @@ def run_phase(params: VcfPhaseParams) -> None:
         )
     phaser = choose_phaser(params.phaser, platform)
     log_dependency_info([phaser])
-    sample = phase_sample(vcf, get_bam_header(reads, ref))
+    sample = phase_sample(vcf, get_bam_header(reads, ref), params.sample)
 
     out_vcf = str(Path(outdir, "phased.vcf.gz"))
     logging.info(f"Phasing {sample} in {vcf} with {phaser} into {out_vcf}")

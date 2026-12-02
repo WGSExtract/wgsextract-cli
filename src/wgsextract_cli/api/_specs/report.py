@@ -38,6 +38,7 @@ class ReportParams(DownloadParams):
         "is given."
     )
     workspace: Path | None = _workspace_param()
+    sample: str | None = param(None, help="VCF sample name.")
     outdir: Path | None = outdir_param("the sample folder")
     results: tuple[Path, ...] = param(
         (),

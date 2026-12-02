@@ -67,7 +67,9 @@ Single-sample VCFs select their only sample automatically. For multi-sample
 VCFs, use `--proband-sample`, `--mother-sample`, and `--father-sample` for the
 respective roles. You can give the same joint-called VCF for all three paths
 if you select a different sample for each role. The manifest records the
-selected names alongside the role paths.
+selected names alongside the role paths. A
+[configured sample identity](usage.md#choosing-a-vcf-sample) can identify the
+proband, not either parent.
 
 Sites with a failed `FILTER` are dropped from each source before merging.
 `PASS` and `.` (not filtered) are retained. The main de novo file and count
@@ -385,11 +387,14 @@ BAM/CRAM from the **same sample**:
 
 ```sh
 wgsextract vcf pharmcat --vcf-input sample.vcf.gz --alignment sample.cram \
-  --alignment-reference GRCh38.fa.gz
+  --ref /path/to/reference-library
 ```
 
-`--alignment-reference` takes the local, indexed FASTA used for the alignment.
-It defaults to PharmCAT's FASTA; supply the original FASTA for CRAM if it differs.
+By default, the command looks in the configured reference library (or the
+library selected by `--ref`) for one indexed FASTA with the same contig names
+and lengths as the alignment header. This lookup stays offline. If there is
+no match or more than one, pass the original indexed FASTA with
+`--alignment-reference`. PharmCAT's own FASTA is still used for its definitions.
 The BAM/CRAM and its FASTA must use the same contig names. The VCF may use
 standard aliases such as `1` for `chr1`, but the builds must agree. A different
 read-group sample name is an error. When read groups name the sample, only
@@ -411,6 +416,11 @@ When using an alignment, a companion gVCF, or a WGS Extract depth-only gVCF
 as supplemental evidence, see `<stem>.reference-evidence.json` for the
 source, thresholds, counts and missing definitions (1-based PharmCAT coordinates).
 The result manifest includes the same summary without the missing list.
+
+In `details.pharmcat_genes`, each alternative includes PharmCAT's reported
+`activity_score` as-is (for example `"2.0"` or `"≥3.0"`), or `null` if absent.
+The gene-level `activity_score_consistent` is true only when every alternative
+reports the same usable score. Otherwise the gene-level `activity_score` is `null`.
 
 `typing smn` uses archived SMNCopyNumberCaller 1.1.2 (last Apache-2.0 release)
 for SMN1/SMN2 copy number. One SMN1 copy indicates a carrier, none SMA;
@@ -478,20 +488,39 @@ is `partial`, and neither is `no_call`. Its upstream `total_cn` may remain
 null even when both gene counts are reported. `called` does not mean every
 gene-specific field or haplotype was resolved.
 
+The JSON can also include `gene_copy_numbers`, keyed by gene symbol, and
+`structural_events`, with a `kind` and any reported haplotype, annotation
+or allele number. The TSV columns and `gene_fields` are unchanged. For RCCX,
+structural CYP21A2 and CYP21A1P copy counts can be summarized from complete
+phased allele annotations; a CYP21A1P–CYP21A2 fusion is listed separately.
+TNXB counts are included only when explicitly reported, not inferred from
+RCCX ending haplotypes.
+
+If a HiFi result explicitly supplies an unambiguous CYP2D6 star diplotype,
+`typing paraphase` writes `<stem>.cyp2d6.outside.tsv`. Pass it to
+`wgsextract vcf pharmcat --outside-call <stem>.cyp2d6.outside.tsv`. The file
+contains the diplotype, leaving PharmCAT to determine the phenotype. The
+supported Paraphase engines may report only CYP2D6 copy number, haplotypes
+or fusions, not a star diplotype; those results do not produce this file.
+Inconsistent, unresolved and experimental ONT CYP2D6 results also omit it.
+If CYP2D6-specific CN is known but a hybrid makes it unclear whether the
+diplotype and CN agree, no outside call is written.
+A successful rerun removes an outside call left by an earlier Paraphase
+run at the same output path, but leaves files from other tools alone.
+
 The original JSON (`<stem>.paraphase.raw.json`), haplotagged BAM and index,
 and any per-locus VCFs (`<stem>.paraphase.raw.<locus>.vcf`) are retained.
 In the 3.3.1 VCFs, each resolved haplotype has its own sample column
 with haploid genotypes. The columns preserve phase across variants;
 they are not different people or a single diploid genotype such as `0|1`.
-CYP2D6-family copy number is not a CYP2D6 star-allele call. These results
-are not a diagnosis.
+These results are not a diagnosis.
 
 ### Target copy-number screening
 
 Use `typing target-cnv` to estimate germline copy number over named intervals
 in an indexed short-read WGS BAM or CRAM. Supply a matching indexed FASTA
 and a BED (zero-based start, exclusive end; optional target name in column 4).
-For gene spans, use `panel bed --build BUILD --genes SYMBOLS --pad-kb 0`.
+For exact gene spans, use `panel bed --build BUILD --genes SYMBOLS --no-merge`.
 
 ```sh
 wgsextract typing target-cnv -i sample.cram --ref hs38.fa.gz --bed targets.bed
@@ -520,7 +549,11 @@ T2T-CHM13v2.0. They round difficult intervals outward to 1 kb. Add
 `--download` to use the original mask boundaries; this fetches only
 two public BEDs for the assembly into the reference library, never
 sending any target or sample data. Masked intervals are usually withheld as
-`specialist_caller_required`. The exception is an exact whole-gene RefSeq
+`specialist_caller_required`. These rows report `gc_matched_depth` and
+`expected_coverage_bin` when a matching baseline bin exists, but leave
+`copy_number`, `confidence`, and `copy_number_estimate` blank.
+Panel audit excludes these rows from CNV scoring. The exception to
+withholding a call is an exact whole-gene RefSeq
 span for a curated deletion locus: GSTM1, GSTT1, UGT2B17, RHD, LCE3B or
 LCE3C, when present on that reference's primary assembly (for example, GSTT1
 has no primary span in the bundled GRCh38 annotations). BED labels alone do

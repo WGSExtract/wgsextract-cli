@@ -22,6 +22,7 @@ from pathlib import Path
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._specs.genotyping import TypingStrParams
 from wgsextract_cli.commands.info.metrics import sample_sex_evidence
+from wgsextract_cli.core.alignment.publication import refuse_output_aliases
 from wgsextract_cli.core.alignment.sequencing import (
     input_platform,
     refuse_mixed_platforms,
@@ -43,6 +44,15 @@ from wgsextract_cli.core.variant_files import get_bam_header
 
 from . import long_read_repeats
 from .common import Alignment, RepeatCall, env_tool, open_alignment
+from .portable_catalog import (
+    CustomCatalog,
+    EHRow,
+    bed_locus,
+    check_loci,
+    eh_has_y,
+    eh_variant_ids,
+    read_eh_catalog,
+)
 
 LONG_READ_PLATFORMS = ("ont", "pacbio")
 LONG_READ_CALLERS = ("longtr", "strkit")
@@ -50,6 +60,11 @@ TOOL_NAMES = {
     "expansionhunter": "ExpansionHunter",
     "longtr": "LongTR",
     "strkit": "STRkit",
+}
+CALLER_OUTPUTS = {
+    "expansionhunter": (".vcf", ".json", "_realigned.bam"),
+    "longtr": (".vcf.gz", ".vcf.gz.tbi"),
+    "strkit": (".vcf", ".strkit.json"),
 }
 
 
@@ -175,12 +190,12 @@ def _grade(alleles: list[int], copies: int, threshold: Threshold) -> str:
     return "normal"
 
 
-def _expected_copies(threshold: Threshold, sex: str) -> int:
-    return 1 if threshold.inheritance in ("XR", "XD") and sex == "male" else 2
+def _expected_copies(threshold: Threshold, x_copies: int) -> int:
+    return x_copies if threshold.inheritance in ("XR", "XD") else 2
 
 
 def unconfirmed(
-    call: RepeatCall, threshold: Threshold | None, *, sex: str = "female"
+    call: RepeatCall, threshold: Threshold | None, *, x_copies: int = 2
 ) -> str:
     """A note when low-support alleles alone would change the grade, else ""."""
     weak = low_support(call)
@@ -188,7 +203,7 @@ def unconfirmed(
         return ""
     if all(weak):
         return " (unconfirmed: all called alleles have low read support)"
-    copies = _expected_copies(threshold, sex)
+    copies = _expected_copies(threshold, x_copies)
     confirmed = [a for a, w in zip(call.alleles, weak, strict=True) if not w]
     status = _grade(list(call.alleles), copies, threshold)
     if status == _grade(confirmed, copies, threshold):
@@ -205,7 +220,7 @@ def unconfirmed(
 
 
 def classify(
-    call: RepeatCall, threshold: Threshold | None, *, sex: str = "female"
+    call: RepeatCall, threshold: Threshold | None, *, x_copies: int = 2
 ) -> str:
     """normal, intermediate, premutation, carrier, pathogenic or unresolved
     (or "-" without thresholds), with a note when an allele's confidence
@@ -222,9 +237,9 @@ def classify(
         return "no call" + clipped
     if threshold is None:
         return "-" + clipped
-    note = unconfirmed(call, threshold, sex=sex)
+    note = unconfirmed(call, threshold, x_copies=x_copies)
     alleles = [a for a, w in zip(call.alleles, low_support(call), strict=True) if not w]
-    copies = _expected_copies(threshold, sex)
+    copies = _expected_copies(threshold, x_copies)
     status = _grade(alleles, copies, threshold) if alleles else "unresolved"
     if len(call.alleles) < copies:
         note += f" (incomplete call: {len(call.alleles)} of {copies} expected alleles)"
@@ -243,12 +258,7 @@ def classify(
     return status + clipped + note
 
 
-def _catalog(aln: Alignment, catalog: Path | None) -> str:
-    if catalog:
-        catalog_path = expand_path(catalog)
-        if not Path(catalog_path).is_file():
-            raise WGSExtractError(f"Variant catalog not found: {catalog_path}")
-        return catalog_path
+def _catalog(aln: Alignment) -> str:
     prefix = pixi_env_prefix("expansionhunter")
     name = {
         ("hg38", True): "hg38",
@@ -269,23 +279,28 @@ def _catalog(aln: Alignment, catalog: Path | None) -> str:
     return str(path)
 
 
-def _sex(aln: Alignment, sex: str | None) -> str:
+def _sample_ploidy(aln: Alignment, params: TypingStrParams) -> tuple[str, int]:
     effective, observed, declared = sample_sex_evidence(
-        aln.path, aln.outdir, reference=aln.reference
+        aln.path,
+        aln.outdir,
+        reference=aln.reference,
+        allow_scan=params.x_copies is None,
     )
-    inferred = sex or effective.lower()
+    inferred = params.sex or effective.lower()
     current_result().add_metrics(
         effective_sex=inferred,
-        declared_sex=sex or declared,
+        declared_sex=params.sex or declared,
         observed_sex=observed.sex,
         sex_method=observed.method,
         sex_confidence=observed.confidence,
     )
+    if params.x_copies is not None:
+        return inferred, params.x_copies
     if inferred in ("male", "female"):
-        return inferred
+        return inferred, 1 if inferred == "male" else 2
     raise UsageError(
         "Unknown sample sex: refusing sex-dependent repeat ploidy. "
-        "Declare --sex male|female or set the sample's sex override."
+        "Declare --sex male|female, set the sample's sex override, or use --x-copies."
     )
 
 
@@ -334,7 +349,7 @@ REPEAT_COLUMNS = (
 
 
 def _call_values(
-    call: RepeatCall, threshold: Threshold | None, status: str, sex: str
+    call: RepeatCall, threshold: Threshold | None, status: str, x_copies: int
 ) -> dict[str, Value]:
     genotype, ci = _format_alleles(call)
     first, second = (call.alleles + (None, None))[:2]
@@ -345,7 +360,7 @@ def _call_values(
         or any(low_support(call))
         or (
             threshold is not None
-            and len(call.alleles) < _expected_copies(threshold, sex)
+            and len(call.alleles) < _expected_copies(threshold, x_copies)
         )
         or bool(call.clipped_reads)
         or "CI reaches pathogenic" in status
@@ -381,7 +396,7 @@ def _summary_rows(
     calls: list[RepeatCall],
     unavailable: dict[str, str] | None = None,
     *,
-    sex: str = "female",
+    x_copies: int = 2,
     include_flanks: bool = False,
 ) -> tuple[list[dict[str, Value]], list[tuple[str, str, str]]]:
     records = []
@@ -400,8 +415,8 @@ def _summary_rows(
         ):
             continue  # Flanking repeat from the default catalog.
         why = unavailable.get(variant_id, "")
-        status = why or classify(call, threshold, sex=sex)
-        values = _call_values(call, threshold, status, sex)
+        status = why or classify(call, threshold, x_copies=x_copies)
+        values = _call_values(call, threshold, status, x_copies)
         records.append(values)
         label = f"{variant_id} ({values['disease']}, {values['inheritance']})"
         line = (
@@ -409,7 +424,7 @@ def _summary_rows(
             + (f" [CI {values['ci']}]" if call.intervals else "")
             + f" {status}"
         )
-        note = unconfirmed(call, threshold, sex=sex)
+        note = unconfirmed(call, threshold, x_copies=x_copies)
         if why:
             flagged.append(("repeat_unavailable", variant_id, f"{label}: {why}"))
             continue
@@ -448,48 +463,33 @@ def write_summary(
     calls: list[RepeatCall],
     unavailable: dict[str, str] | None = None,
     *,
-    sex: str = "female",
+    x_copies: int = 2,
 ) -> list[tuple[str, str, str]]:
     """Write a repeat summary and return its warnings."""
-    rows, warnings = _summary_rows(calls, unavailable, sex=sex)
+    rows, warnings = _summary_rows(calls, unavailable, x_copies=x_copies)
     _write_table(path, rows)
     return warnings
 
 
-def _read_eh_catalog(path: str) -> list[dict[str, object]]:
-    try:
-        loci = json.loads(Path(path).read_text(encoding="utf-8"))
-        if not isinstance(loci, list) or any(
-            not isinstance(row, dict) or not isinstance(row.get("LocusId"), str)
-            for row in loci
-        ):
-            raise ValueError("expected a JSON array of records with a LocusId")
-    except (OSError, ValueError) as e:
-        raise UsageError(f"Invalid repeat catalog {path}: {e}") from e
-    return loci
-
-
-def _eh_variants(catalog: list[dict[str, object]]) -> list[RepeatCall]:
+def _eh_variants(catalog: list[EHRow]) -> list[RepeatCall]:
     """Rows for selected catalog variants the caller could not size."""
     calls = []
     for row in catalog:
-        name = str(row["LocusId"])
-        variant_ids = row.get("VariantId") or [name]
+        variant_ids = eh_variant_ids(row)
         regions = row.get("ReferenceRegion")
         regions = regions if isinstance(regions, list) else [regions]
         motifs = re.findall(r"\(([^)]+)\)", str(row.get("LocusStructure", "")))
-        if isinstance(variant_ids, list):
-            for i, variant_id in enumerate(variant_ids):
-                calls.append(
-                    RepeatCall(
-                        str(variant_id),
-                        motifs[i] if len(motifs) == len(variant_ids) else "",
-                        str(regions[i] or "") if i < len(regions) else "",
-                        (),
-                        None,
-                        0.0,
-                    )
+        for i, variant_id in enumerate(variant_ids):
+            calls.append(
+                RepeatCall(
+                    str(variant_id),
+                    motifs[i] if len(motifs) == len(variant_ids) else "",
+                    str(regions[i] or "") if i < len(regions) else "",
+                    (),
+                    None,
+                    0.0,
                 )
+            )
     return calls
 
 
@@ -504,26 +504,16 @@ def _requested_loci(value: str | None) -> set[str]:
     return ids
 
 
-def _check_loci(requested: set[str], catalog_ids: set[str | None]) -> None:
-    unknown = sorted(requested - catalog_ids)
-    if unknown:
-        raise UsageError(
-            f"Unknown --loci ID(s) in the repeat catalog: {', '.join(unknown)}."
-        )
-
-
 def catalog_loci(aln: Alignment, caller: str) -> set[str]:
     """The repeats of the bundled (or ExpansionHunter's shipped) catalog for
     the input's build."""
     if caller != "expansionhunter":
         return {
             name
-            for row in long_read_repeats.catalog_rows(aln, caller, None)
-            if (name := long_read_repeats.bed_locus(row, caller))
+            for row in long_read_repeats.catalog_rows(aln, caller)
+            if (name := bed_locus(row, caller))
         }
-    return {
-        call.variant_id for call in _eh_variants(_read_eh_catalog(_catalog(aln, None)))
-    }
+    return {call.variant_id for call in _eh_variants(read_eh_catalog(_catalog(aln)))}
 
 
 def choose_caller(choice: str | None, platform: str | None) -> str:
@@ -570,16 +560,16 @@ def _run_expansionhunter(
 
 def _run_long_reads(
     aln: Alignment, reference: str, caller: str, rows: list[str], sex: str,
-    prefix: str, platform: str | None,
+    prefix: str, platform: str | None, x_copies: int, declared_x_copies: int | None,
 ) -> list[RepeatCall]:  # fmt: skip
     result = current_result()
     if caller == "longtr":
-        vcf = long_read_repeats.run_longtr(aln, reference, rows, sex, prefix)
+        vcf = long_read_repeats.run_longtr(aln, reference, rows, x_copies, prefix)
         result.add_output(vcf, "repeat_calls")
         calls = long_read_repeats.parse_longtr(vcf)
     else:
         vcf, report = long_read_repeats.run_strkit(
-            aln, reference, rows, sex, prefix, platform
+            aln, reference, rows, sex, prefix, platform, x_copies=declared_x_copies
         )
         result.add_output(vcf, "repeat_calls")
         result.add_output(report, "strkit_report")
@@ -587,8 +577,24 @@ def _run_long_reads(
     return long_read_repeats.with_clipped_reads(aln, rows, calls, caller)
 
 
+def _eh_call_sex(
+    sex: str, x_copies: int, declared_x_copies: int | None, catalog: list[EHRow]
+) -> str:
+    if declared_x_copies is None:
+        return sex
+    caller_sex = "male" if x_copies == 1 else "female"
+    if caller_sex != sex and eh_has_y(catalog):
+        raise UsageError(
+            "ExpansionHunter cannot set X and Y ploidy independently. Use a catalog "
+            "without Y loci or --loci to select only the other loci."
+        )
+    return caller_sex
+
+
 def run_str(params: TypingStrParams, *, debug: bool = False) -> None:
     check_format(params.table_format)
+    if params.catalog_format and not params.catalog:
+        raise UsageError("--catalog-format needs --catalog.")
     requested = _requested_loci(params.loci)
     aln = open_alignment(params)
     reference = aln.require_reference()
@@ -611,18 +617,38 @@ def run_str(params: TypingStrParams, *, debug: bool = False) -> None:
     result = current_result()
     result.set_reference(reference)
     catalog_input = expand_path(params.catalog) if params.catalog else None
+    summary = table_path(prefix, params.table_format)
+    if catalog_input:
+        outputs = [f"{prefix}{suffix}" for suffix in CALLER_OUTPUTS[caller]]
+        refuse_output_aliases(
+            [*outputs, summary, result.manifest_path_for_output(outputs[0])],
+            [catalog_input],
+            input_indexes=False,
+        )
     result.add_input(catalog_input, "repeat_catalog")
+    custom = (
+        CustomCatalog.read(catalog_input, caller, params.catalog_format)
+        if catalog_input
+        else None
+    )
+    prepared = custom.prepare(aln.lengths, caller, requested) if custom else None
     if caller == "expansionhunter":
-        catalog_path = _catalog(aln, params.catalog)
-        selected = []
-        if requested:
-            catalog = _read_eh_catalog(catalog_path)
-            _check_loci(requested, {str(row["LocusId"]) for row in catalog})
+        catalog_path = catalog_input or _catalog(aln)
+        selected = prepared.eh if prepared else []
+        write_catalog = custom is not None and selected != custom.json_rows
+        if not custom and requested:
+            catalog = read_eh_catalog(catalog_path)
+            check_loci(requested, {str(row["LocusId"]) for row in catalog})
             selected = [row for row in catalog if row["LocusId"] in requested]
+            write_catalog = True
         env_tool("ExpansionHunter", "expansionhunter")
-        sex = _sex(aln, params.sex)
+        sex, x_copies = _sample_ploidy(aln, params)
+        ploidy_rows = selected
+        if params.x_copies is not None and not custom and not requested:
+            ploidy_rows = read_eh_catalog(catalog_path)
+        caller_sex = _eh_call_sex(sex, x_copies, params.x_copies, ploidy_rows)
         with ExitStack() as stack:
-            if selected:
+            if write_catalog:
                 work = stack.enter_context(scratch_directory(aln.outdir, ".eh_"))
                 subset = Path(work, "catalog.json")
                 subset.write_text(json.dumps(selected), encoding="utf-8", newline="\n")
@@ -631,7 +657,7 @@ def run_str(params: TypingStrParams, *, debug: bool = False) -> None:
                 aln,
                 reference,
                 catalog_path,
-                sex,
+                caller_sex,
                 prefix,
                 debug,
             )
@@ -641,18 +667,33 @@ def run_str(params: TypingStrParams, *, debug: bool = False) -> None:
                 by_id.setdefault(row.variant_id, row)
             calls = list(by_id.values())
     else:
-        rows = long_read_repeats.catalog_rows(aln, caller, params.catalog)
-        if requested:
-            ids = [long_read_repeats.bed_locus(row, caller) for row in rows]
-            _check_loci(requested, set(ids))
+        rows = prepared.bed if prepared else long_read_repeats.catalog_rows(aln, caller)
+        if not custom and requested:
+            ids = [bed_locus(row, caller) for row in rows]
+            check_loci(requested, set(ids))
             rows = [
                 row for row, name in zip(rows, ids, strict=True) if name in requested
             ]
         env_tool({"longtr": "LongTR", "strkit": "strkit"}[caller], caller)
-        sex = _sex(aln, params.sex)
-        calls = _run_long_reads(aln, reference, caller, rows, sex, prefix, platform)
+        sex, x_copies = _sample_ploidy(aln, params)
+        if (
+            caller == "strkit"
+            and sex not in ("male", "female")
+            and any(row.split("\t", 1)[0] in ("Y", "chrY") for row in rows)
+        ):
+            raise UsageError("For Y loci with --x-copies, STRkit also needs --sex.")
+        calls = _run_long_reads(
+            aln,
+            reference,
+            caller,
+            rows,
+            sex,
+            prefix,
+            platform,
+            x_copies,
+            params.x_copies,
+        )
 
-    summary = table_path(prefix, params.table_format)
     unavailable = {}
     if params.catalog is None and not requested:
         catalog_ids = {c.variant_id for c in calls} | catalog_loci(aln, caller)
@@ -663,7 +704,7 @@ def run_str(params: TypingStrParams, *, debug: bool = False) -> None:
     records, warnings = _summary_rows(
         calls,
         unavailable,
-        sex=sex,
+        x_copies=x_copies,
         include_flanks=params.catalog is not None or bool(requested),
     )
     metadata = None
@@ -689,6 +730,8 @@ def run_str(params: TypingStrParams, *, debug: bool = False) -> None:
     result.set_details({"repeat_calls": records, "requested_loci": sorted(requested)})
     result.add_metrics(
         sex=sex,
+        x_copies=x_copies,
+        declared_x_copies=params.x_copies,
         repeat_caller=caller,
         disease_repeats=len(classified),
         flagged_repeats=len(flagged),
