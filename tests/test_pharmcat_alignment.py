@@ -22,6 +22,7 @@ from wgsextract_cli import api
 from wgsextract_cli.core.config import get_config_path
 from wgsextract_cli.core.reference_evidence import DEPTH_ONLY, ROLE, Provenance
 from wgsextract_cli.core.results import CommandResult
+from wgsextract_cli.core.sample_workspace import SampleWorkspace
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
 from wgsextract_cli.main import main
 
@@ -384,3 +385,62 @@ def test_1477_explicit_alignment_overrides_companion_but_not_no_calls(
     assert rows["125"] == "./." and rows["155"] == "./."
     with pytest.raises(UsageError, match="cannot be used together"):
         api.VcfPharmcatParams(vcf_input=vcf, alignment=aln, absent_to_ref=True)
+
+
+@pytest.mark.parametrize("alignment_kind", ["bam", "cram", "unknown", "none"])
+def test_1967_joint_pgx_confidence_uses_only_the_matched_alignment_freemix(
+    tmp_path: Path,
+    inputs: tuple[Path, Path, Path],
+    pharmcat_env: None,
+    alignment_kind: str,
+) -> None:
+    release, _, reference = inputs
+    (tmp_path / "genome-config.toml").touch()
+    joint = tmp_path / "family.vcf"
+    joint.write_text(
+        "##fileformat=VCFv4.2\n##reference=GRCh38\n##contig=<ID=chr1,length=400>\n"
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Depth">\n'
+        '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="Genotype quality">\n'
+        '##FORMAT=<ID=AD,Number=R,Type=Integer,Description="Allelic depth">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tOTHER\tHG002\n"
+        f"chr1\t150\t.\t{_base(150)}\tT\t50\tPASS\t.\tGT:DP:GQ:AD\t0/0:40:90:40,0\t0/1:40:90:20,20\n"
+    )
+    workspace = SampleWorkspace(tmp_path)
+    other = _alignment(tmp_path / "other.bam", sample="OTHER")
+    workspace.record(
+        "contamination", other, 0.4, method="VerifyBamID2", confidence="high"
+    )
+    alignment = None
+    if alignment_kind != "none":
+        cram = alignment_kind == "cram"
+        alignment = _alignment(
+            tmp_path / ("selected.cram" if cram else "selected.bam"),
+            sample="" if alignment_kind == "unknown" else "HG002",
+            reference=reference if cram else None,
+        )
+        workspace.record(
+            "contamination", alignment, 0.2, method="VerifyBamID2", confidence="high"
+        )
+
+    result = api.vcf.pharmcat(
+        api.VcfPharmcatParams(
+            vcf_input=joint,
+            sample="HG002",
+            pharmcat_dir=release,
+            alignment=alignment,
+            alignment_reference=reference if alignment is not None else None,
+        )
+    )
+    contaminated = alignment_kind in {"bam", "cram"}
+    assert [
+        warning.details["freemix"]
+        for warning in result.warnings
+        if warning.code == "sample_contamination"
+    ] == ([0.2] if contaminated else [])
+    assert result.details is not None
+    (summary,) = [
+        row for row in result.details["confidence"] if row["role"] == "pgx_calls"
+    ]
+    (finding,) = [row for row in summary["findings"] if row["pos"] == 150]
+    assert finding["confidence"] == ("moderate" if contaminated else "high")

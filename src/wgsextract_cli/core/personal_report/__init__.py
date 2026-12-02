@@ -466,14 +466,18 @@ def build_report(
         ALIGNMENTS,
         alignment_matches,
         alignment_names,
+        infer_alignment_sample,
         report_vcf_sample,
         vcf_names,
+        workspace_matches,
     )
 
     subject_vcf = input_file if input_file and is_vcf_path(input_file) else None
     subject_vcf = subject_vcf or (folder / vcf if vcf else None)
     if input_file is not None and input_file.suffix.lower() in ALIGNMENTS:
-        names = alignment_names(input_file, sources)
+        # A partial header can identify the intended subject without
+        # verifying that the alignment's evidence all belongs to them.
+        names = alignment_names(input_file, sources, require_complete=False)
         if sample is not None and names and names != [sample]:
             raise UsageError(f"{input_file} does not identify sample {sample!r}.")
         if len(names) == 1 and sample is None:
@@ -485,6 +489,21 @@ def build_report(
             ):
                 subject_vcf = None
                 vcf = None
+        elif sample is None and any(
+            _inside(path, folder) and vcf_names(path)
+            for source in sources
+            for path in source.sample_files(include_panel_evidence=False)
+        ):
+            raise UsageError(
+                f"{input_file} does not identify one sample; "
+                "choose a named VCF with --input or select its person with --sample."
+            )
+    elif sample is None and (subject_vcf is None or not vcf_names(subject_vcf)):
+        sample = infer_alignment_sample(
+            folder / alignment if alignment else None,
+            sources,
+            (workspace.file_path(key) for key in workspace.describe()["files"]),
+        )
     sample = report_vcf_sample(subject_vcf, sample)
     shared = subject_vcf is not None and len(vcf_names(subject_vcf)) > 1
     if (
@@ -497,7 +516,19 @@ def build_report(
     view = workspace.describe(folder / main_file if main_file else None)
     described = dict(view)
     if sample is not None:
-        described["overrides"] = {}
+        keep_overrides = (
+            view["overrides"]
+            and not shared
+            and workspace_matches(
+                folder,
+                folder / main_file if main_file else None,
+                sample,
+                [*sources, *collect_sources(folder)],
+                (workspace.file_path(key) for key in view["files"]),
+            )
+        )
+        if not keep_overrides:
+            described["overrides"] = {}
         bound_files = {
             key: value
             for key, value in view["files"].items()

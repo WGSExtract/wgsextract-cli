@@ -50,8 +50,15 @@ override does not make an ordinary folder single-sample. Without `--input`, a
 plain folder holding results of several samples is an error (exit 2) naming
 their input paths; choose one with `--input`. Matching filenames in different
 folders do not identify the same sample, and `qc relate` comparisons do not
-link samples for reporting. The report reads only manifests and the workspace,
-so it needs no samtools or other analysis tools, even for a BAM or CRAM `--input`.
+link samples for reporting.
+
+Use `--sample` to identify the person in a joint VCF. BAM or CRAM results
+belong to that person only when the alignment's read groups identify the
+same sample. A folder-wide override applies to a named person only when
+the workspace's genomic files identify that person alone. A folder with
+alignments for several people and no VCF needs `--input`. The report reads
+headers offline and needs no samtools or reference FASTA to check a CRAM's
+sample name.
 
 > **Technical result, not diagnosis.** The report describes what software
 > found in this sequencing run. It is not a diagnosis or medical advice.

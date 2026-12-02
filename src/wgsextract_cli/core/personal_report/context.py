@@ -185,11 +185,11 @@ class Source:
         original = self.document.get("manifest")
         return str(manifest_base_dir(original)) if isinstance(original, str) else None
 
-    def sample_files(self) -> list[Path]:
+    def sample_files(self, *, include_panel_evidence: bool = True) -> list[Path]:
         """The sample files the run read (not references or resources)."""
         roles = (
             (*SAMPLE_ROLES, "reference_evidence")
-            if self.command == "panel audit"
+            if include_panel_evidence and self.command == "panel audit"
             else SAMPLE_ROLES
         )
         return [
@@ -744,11 +744,7 @@ def _choose_inputs(
     if input_file is not None:
         candidates.append(input_file)
     for source in reversed(sources):
-        candidates.extend(
-            source.locate(str(r["path"]))
-            for r in source.records("inputs")
-            if r.get("role") in SAMPLE_ROLES and r.get("path")
-        )
+        candidates.extend(source.sample_files(include_panel_evidence=False))
     if input_file is None:
         keys = (workspace.describe().get("files") or {}).keys()
         candidates.extend(folder / key for key in keys)

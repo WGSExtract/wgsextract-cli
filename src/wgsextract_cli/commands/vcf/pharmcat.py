@@ -168,7 +168,12 @@ def prepare_input(
 
 
 def label_pgx_calls(
-    input_vcf: str, work: str, params: VcfPharmcatParams
+    input_vcf: str,
+    work: str,
+    params: VcfPharmcatParams,
+    *,
+    alignment: str | None = None,
+    cohort_input: bool = False,
 ) -> variant_confidence.ConfidenceSummary:
     """Confidence labels for the input's calls in PharmCAT's gene regions
     (written by prepare_input to work/regions.bed, in the input's names): a
@@ -195,7 +200,8 @@ def label_pgx_calls(
         region_names=[(mapping.get(c, c), s, e, n) for c, s, e, n in named],
         summary_columns=("PGX_STATE",),
         include_reference=True,
-        samples=(input_vcf,),
+        samples=(input_vcf, alignment),
+        cohort_input=cohort_input,
         suppress_rare_imputed=False,
     )
 
@@ -330,7 +336,18 @@ def run_pharmcat(params: VcfPharmcatParams) -> None:
             calls, directory, reference, work, params, gvcf,
             alignment=alignment, evidence_report=evidence_report,
         )  # fmt: skip
-        confidence = label_pgx_calls(original_vcf, work, params)
+        cohort_input = len(samples) > 1
+        confidence = label_pgx_calls(
+            original_vcf,
+            work,
+            params,
+            # Keep the existing singleton lookup; in a cohort the alignment
+            # must be checked and FREEMIX must be exact for that file.
+            alignment=alignment.path
+            if alignment is not None and cohort_input
+            else None,
+            cohort_input=cohort_input,
+        )
         run_out = Path(work, "outputs")
         run_out.mkdir()
         command = [
