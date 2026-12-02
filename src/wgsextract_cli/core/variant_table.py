@@ -256,7 +256,23 @@ PANEL_AUDIT_COLUMNS: tuple[Column, ...] = (
 _CCRE_COLUMN = Column(
     "ccre_class", TEXT, "Research only: SCREEN cCRE classes for this ALT."
 )
-COLUMNS = (*PANEL_AUDIT_COLUMNS, *protein.COLUMNS, _CCRE_COLUMN)
+COLUMNS = (
+    *PANEL_AUDIT_COLUMNS,
+    *protein.COLUMNS,
+    _CCRE_COLUMN,
+    Column(
+        "clinvar_source",
+        TEXT,
+        "Source of clinvar_significance: vcf_clinvar_alt (allele-matched germline), "
+        "info_clnsig (no confirmed germline match), or vep_csq. Empty if missing.",
+    ),
+    Column(
+        "split_multiallelic",
+        INTEGER,
+        "1 if OLD_MULTIALLELIC identifies this ALT as split from a multi-ALT "
+        "record, else 0.",
+    ),
+)
 COLUMN_NAMES = tuple(column.name for column in COLUMNS)
 Row = tuple[str | int | float | None, ...]
 
@@ -500,7 +516,6 @@ def indexed_variant_rows(
     sample_index: int | None = 0,
     carried_only: bool = True,
     pharmcat: Mapping[str, tuple[str, str]] | None = None,
-    clinvar_aggregate: bool = False,
 ) -> Iterator[tuple[Row, int, int, str | None, str | None, bool]]:
     """Rows with record/ALT indexes, split provenance and annotation evidence."""
     numbers = header.info_number
@@ -555,7 +570,8 @@ def indexed_variant_rows(
         filter_value = _value(filt)
         csq_all = csq_entries(info.get("CSQ"), csq_names)
         ann_all = csq_entries(info.get("ANN"), ann_names)
-        origin = split_origin(info.get(SPLIT_TAG))
+        origin_tag = info.get(SPLIT_TAG)
+        origin = split_origin(origin_tag)
         split_index = (
             (origin[2], len(origin[1]))
             if origin and len(alts) == 1 and len(origin[1]) > 1
@@ -563,6 +579,19 @@ def indexed_variant_rows(
         )
         if split_index:
             ad_total = count(sample.get(AD_TOTAL))
+        # bcftools atomization tags even unchanged alleles with an ALT index.
+        # Only a changed allele could have inherited another allele's marker.
+        atomized = (
+            origin_tag is not None
+            and origin_tag.count("|") == 4
+            and origin is not None
+            and len(origin[1]) == 1
+            and (
+                origin_tag.split("|", 2)[1] != pos_text
+                or allele_key(origin[0]) != allele_key(ref)
+                or allele_key(origin[1][0]) != allele_key(alt_text)
+            )
+        )
 
         for alt_index, alt in enumerate(alts, start=1):
             if alt in _NON_VARIANT_ALTS:
@@ -610,8 +639,10 @@ def indexed_variant_rows(
             )
             if gnomad is None:
                 gnomad = _csq_frequency(csq, *VEP_GNOMAD_AF)
-            clnsig = _per_allele(info.get("CLNSIG"), numbers.get("CLNSIG"), alt_index)
-            direct_clnsig = clnsig
+            direct_clnsig = _per_allele(
+                info.get("CLNSIG"), numbers.get("CLNSIG"), alt_index
+            )
+            clnsig = direct_clnsig
             if clnsig is None and csq:
                 clnsig = _value(csq.get("CLIN_SIG"))
             hgvs_p = _value(picked.get("HGVSp")) or _value(ann.get("HGVS.p"))
@@ -622,6 +653,20 @@ def indexed_variant_rows(
             }
             clinical["CLNSIG"] = clnsig
             review = ce.review_evidence(clinical)
+            aggregate = (
+                ce.matched_germline_aggregate(
+                    info, numbers, n_alts, alt_index, clinical, direct_clnsig
+                )
+                if direct_clnsig is not None
+                else None
+            )
+            clinvar_source = None
+            if aggregate is not None and not atomized:
+                clinvar_source = "vcf_clinvar_alt"
+            elif direct_clnsig is not None:
+                clinvar_source = "info_clnsig"
+            elif clnsig is not None:
+                clinvar_source = "vep_csq"
             row: Row = (
                 chrom,
                 pos,
@@ -709,20 +754,15 @@ def indexed_variant_rows(
                 else None,
                 *protein.protein_fields(picked, ann, csq_consequence, ann_consequence),
                 _per_allele(info.get(CCRE_CLASS), numbers.get(CCRE_CLASS), alt_index),
-            )
-            aggregate = (
-                ce.matched_germline_aggregate(
-                    info, numbers, n_alts, alt_index, clinical, direct_clnsig
-                )
-                if clinvar_aggregate
-                else None
+                clinvar_source,
+                int(split_index is not None),
             )
             yield (
                 row,
                 record_index,
                 alt_index,
-                info.get(SPLIT_TAG) if split else None,
-                aggregate,
+                origin_tag if split else None,
+                aggregate if clinical["CLNREVSTAT"] else None,
                 "SVTYPE" in info
                 and _per_allele(info["SVTYPE"], numbers.get("SVTYPE"), alt_index)
                 is not None,

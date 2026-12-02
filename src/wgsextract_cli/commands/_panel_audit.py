@@ -473,10 +473,6 @@ def _run(
                     stream.header,
                     notes,
                     search_symbols,
-                    clinvar_aggregate=any(
-                        group["filters"].get("exclude_clinvar_benign")
-                        for group in details["groups"]
-                    ),
                 ):
                     if allele.gene in symbols:
                         by_gene[allele.gene].append(allele)
