@@ -274,6 +274,7 @@ def run_strkit(
                     }
                 ),
                 encoding="utf-8",
+                newline="\n",
             )
             ploidy = str(config)
         logging.info("Sizing repeat expansions with STRkit...")
