@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from jsonschema import Draft202012Validator
 
-from tests.htslib_helpers import needs_tools
+from tests.htslib_helpers import needs_tools, sam_to_bam
 from wgsextract_cli.cli.dispatch import dispatch_command
 from wgsextract_cli.cli.parser import build_parser, parse_args
 from wgsextract_cli.commands._analyze_workflows import run_discovery_filter
@@ -674,6 +674,41 @@ def test_1900_multisample_site_totals_are_not_one_samples_evidence(tmp_path):
         (finding,) = label_vcf(source, out, t, sample="^T,other").findings
     assert finding.confidence.label == "moderate"
     assert finding.confidence.reasons == ["depth_unknown", "allele_balance_unknown"]
+
+
+@needs_tools("bcftools", "bgzip", "tabix", "samtools")
+def test_1900_joint_confidence_does_not_inherit_the_wrong_participants_freemix(
+    tmp_path,
+):
+    from wgsextract_cli.core.sample_workspace import SampleWorkspace
+
+    (tmp_path / "genome-config.toml").write_text("", encoding="utf-8")
+    bam = sam_to_bam([
+        "@HD\tVN:1.6\tSO:coordinate", "@SQ\tSN:chr1\tLN:50",
+        "@RG\tID:run\tSM:MOTHER",
+        "read\t0\tchr1\t1\t60\t5M\t*\t0\t0\tAAAAA\tIIIII\tRG:Z:run",
+    ], tmp_path / "reads.bam")  # fmt: skip
+    workspace = SampleWorkspace(tmp_path)
+    workspace.record(
+        "contamination", bam, 0.1, method="VerifyBamID2", confidence="high"
+    )
+    joint = tmp_path / "family.vcf"
+    text = _text(["100 . C T 50 PASS . GT:AD:DP:GQ 0/1:15,15:30:99"])
+    joint.write_text(
+        text.replace("\tS\n", "\tCHILD\tMOTHER\n").replace(
+            ":99\n", ":99\t0/1:15,15:30:99\n"
+        ),
+        encoding="utf-8",
+    )
+    thresholds = Thresholds(min_depth=10, high_depth=20, min_gq=20, high_gq=30)
+    with results.collecting(results.CommandResult(command="test")):
+        child = label_vcf(joint, None, thresholds, sample="CHILD", samples=(bam,))
+    assert child.contamination is None
+    assert child.counts["high"] == 1
+    with results.collecting(results.CommandResult(command="test")):
+        mother = label_vcf(joint, None, thresholds, sample="MOTHER", samples=(bam,))
+    assert mother.contamination == 0.1
+    assert mother.counts["moderate"] == 1
 
 
 @needs_bcftools

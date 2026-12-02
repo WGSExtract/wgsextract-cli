@@ -490,7 +490,7 @@ def label_vcf(
     its estimate is looked up for ``samples`` (the sample's own input files,
     as source_vcf may be an intermediate written elsewhere), then source_vcf
     and out_vcf."""
-    from wgsextract_cli.core.contamination import contaminated, warn_if_contaminated
+    from wgsextract_cli.core.contamination import confidence_contamination
     from wgsextract_cli.core.vcf_samples import (
         list_samples,
         sample_view_args,
@@ -502,11 +502,9 @@ def label_vcf(
     index = vcf_sample_index(names, sample, path=sample_input, allow_sites_only=True)
     sample = names[index] if index is not None else None
 
-    freemix = None
-    for file in (*samples, source_vcf, out_vcf):
-        if file is not None and (freemix := contaminated(file)) is not None:
-            warn_if_contaminated(file, "the calls labelled")
-            break
+    freemix = confidence_contamination(
+        (*samples, source_vcf, out_vcf), sample, cohort=len(names) > 1
+    )
     view = ["bcftools", "view"]
     if include:
         view += ["-i", include]
