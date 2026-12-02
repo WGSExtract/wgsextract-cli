@@ -57,6 +57,8 @@ def catalog_rows(aln: Alignment, caller: str, catalog: Path | None) -> list[str]
     text = CATALOG.joinpath(f"{aln.build}.{caller}.bed").read_text()
     rows = []
     for line in text.splitlines():
+        if line.startswith("#"):
+            continue
         chrom, rest = line.split("\t", 1)
         rows.append(f"{aln.contig(chrom.removeprefix('chr'))}\t{rest}")
     return rows
