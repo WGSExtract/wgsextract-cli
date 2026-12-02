@@ -899,7 +899,11 @@ test("#1970: many running logs leave a connection for Stop, and queued jobs can 
     stream.close();
   };
   let draining = false;
+  let delayedReady;
   t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (url === "/api/workspace-location/move") {
+      return new Response('{"type":"error","error":"Workspace busy"}\n');
+    }
     const { runID } = JSON.parse(init.body);
     if (url === "/api/run/stop") {
       const { stream } = streams.get(runID);
@@ -911,7 +915,7 @@ test("#1970: many running logs leave a connection for Stop, and queued jobs can 
     const stream = setupStreamResponse();
     streams.set(runID, { stream, signal: init.signal });
     if (draining) complete(stream);
-    else stream.write({ type: "stop-available" });
+    else if (runID !== delayedReady) stream.write({ type: "stop-available" });
     return stream.response;
   });
   const action = { title: "Long job", command: { executable: "tool" } };
@@ -920,18 +924,36 @@ test("#1970: many running logs leave a connection for Stop, and queued jobs can 
   ));
   const [first, ...others] = state.jobHistory;
   const queued = others.at(-1);
+  const promoted = others.at(-2);
+  delayedReady = promoted.id;
   try {
     assert.match(renderJobsList(undefined), /jobs-status">Queued</);
     assert.ok(streams.size < runs.length, "do not fill Chromium's six HTTP/1.1 connections");
-    const firstStream = streams.get(first.id);
-    await waitUntil(() => renderJobsList(undefined).includes(`data-job-stop="${first.id}"`));
+    state.workspaceMove = { folder: "/new", running: false, percent: 0 };
+    let confirmMove;
+    bindWorkspaceLocationDialog({
+      querySelector: () => null,
+      querySelectorAll: (selector) => selector === "[data-workspace-location-confirm]"
+        ? [{ addEventListener: (_type, callback) => { confirmMove = callback; } }]
+        : [],
+    });
+    const move = confirmMove();
+    await waitUntil(() => !state.workspaceMove);
+    await move;
+    assert.match(state.terminalEntries.at(-1).body, /Workspace busy/);
 
     requestStopJob(queued.id);
     await confirmPending();
     assert.equal(streams.has(queued.id), false);
-    requestStopJob(first.id);
+    requestStopJob(promoted.id);
+    complete(streams.get(first.id).stream);
+    streams.delete(first.id);
+    await waitUntil(() => streams.has(promoted.id));
+    const promotedStream = streams.get(promoted.id);
     await confirmPending();
-    assert.equal(firstStream.signal.aborted, false, "still read cancellation from the open stream");
+    assert.equal(promotedStream.signal.aborted, false, "do not abort the stream after the job was submitted");
+    promotedStream.stream.write({ type: "stop-available" });
+    await waitUntil(() => !streams.has(promoted.id));
     assert.match(renderJobsList(undefined), /jobs-status">Cancelled</);
   } finally {
     draining = true;

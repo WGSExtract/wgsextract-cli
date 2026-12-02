@@ -73,17 +73,19 @@ export async function apiStream<Event extends { type?: unknown }>(
     path: string,
     body: unknown,
     onEvent: (event: Event) => void,
-    { signal, label, onRequest }: { signal?: AbortSignal; label: string; onRequest?: () => void },
+    { signal, label, onRequest, useReservedConnection }: {
+        signal?: AbortSignal; label: string; onRequest?: () => void; useReservedConnection?: boolean;
+    },
 ): Promise<void> {
-    const slot = reserveStream(signal);
-    const release = typeof slot === "function" ? slot : await slot;
+    const slot = useReservedConnection ? undefined : reserveStream(signal);
+    const release = typeof slot === "function" ? slot : slot && await slot;
     try {
         signal?.throwIfAborted();
         onRequest?.();
         await readStream(path, body, onEvent, signal, label);
     }
     finally {
-        release();
+        release?.();
     }
 }
 

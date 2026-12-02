@@ -4,7 +4,7 @@ import { scheduleRender } from "./rerender.js";
 import { state } from "./state.js";
 import { api, apiStream } from "./api.js";
 import { appendTerminal, appendTerminalOutput, terminalExitStatus, terminalProcessErrorStatus } from "./terminal.js";
-import { markJobSubmissionUnknown, runningJobControls, type JobControl } from "./job-controls.js";
+import { enableServerJobStop, markJobSubmissionUnknown, runningJobControls, type JobControl } from "./job-controls.js";
 import { findTerminalEntry } from "./terminal-output.js";
 import { preferredOutput, resultCardOutput, resultNotice, type ResultDocument } from "../../../shared/result-document.js";
 import { openResultCard } from "./result-card-dialog.js";
@@ -233,13 +233,9 @@ function applyActionEvent(event: ActionStreamEvent, action: ActionSpec, context:
         return;
     }
     switch (event.type) {
-        case "stop-available": {
-            const run = runningJobControls.get(runningID);
-            if (run) {
-                run.stop = () => api<void>("/api/run/stop", { body: { runID: runningID }, signal: run.controller.signal });
-            }
+        case "stop-available":
+            enableServerJobStop(tab, (signal) => api<void>("/api/run/stop", { body: { runID: runningID }, signal }));
             break;
-        }
         case "submission-pending":
             tab.pendingJobID = event.jobID;
             return;

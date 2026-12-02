@@ -44,20 +44,31 @@ export function requestStopJob(id: string) {
             // The job may have finished while the confirmation was open.
             if (job.kind !== "command" || runningJobControls.get(id) !== run || run.controller.signal.aborted || run.stopRequested) return;
             run.stopRequested = true;
-            try {
-                if (run.stop) await run.stop();
-                else run.controller.abort(); // It left the queue while the dialog was open.
-            }
-            catch (error) {
-                run.stopRequested = false;
-                if (job.kind !== "command" || run.controller.signal.aborted) return;
-                const message = state.labels.jobsStopFailedLabel ?? "Could not request a stop.";
-                appendTerminalOutput(id, `\n${message} ${errorMessage(error)}\n`);
-                scheduleRender();
-            }
+            // If it just left the queue, wait for the stop endpoint rather than dropping the stream.
+            await sendStop(job, run);
         },
     };
     scheduleRender();
+}
+
+export function enableServerJobStop(job: TerminalEntry, stop: (signal: AbortSignal) => Promise<void>) {
+    const run = runningJobControls.get(job.id);
+    if (!run || run.controller.signal.aborted || job.kind !== "command") return;
+    run.stop = () => stop(run.controller.signal);
+    if (run.stopRequested) void sendStop(job, run);
+}
+
+async function sendStop(job: TerminalEntry, run: JobControl) {
+    try {
+        await run.stop?.();
+    }
+    catch (error) {
+        run.stopRequested = false;
+        if (job.kind !== "command" || run.controller.signal.aborted) return;
+        const message = state.labels.jobsStopFailedLabel ?? "Could not request a stop.";
+        appendTerminalOutput(job.id, `\n${message} ${errorMessage(error)}\n`);
+        scheduleRender();
+    }
 }
 
 export function markJobSubmissionUnknown(job: TerminalEntry, jobID: string | null) {
