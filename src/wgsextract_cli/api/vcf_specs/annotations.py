@@ -473,9 +473,9 @@ class VcfPharmcatParams(_VcfFileParams, DownloadParams):
 
 @dataclass(frozen=True, kw_only=True)
 class VcfChainAnnotateParams(_VcfFileParams):
-    """Several annotations applied in turn, as ``chain_annotated.vcf.gz``;
-    steps whose tool or data is missing are skipped with a warning, except
-    explicitly requested SCREEN or GTEx tracks. A step journal supports resuming."""
+    """Apply tracks in order to ``chain_annotated.vcf.gz``. A journal supports
+    resuming. Missing tracks warn except SCREEN and GTEx, which fail by default.
+    Set ``continue_on_error`` to warn and skip missing or failed tracks."""
 
     COMMAND = "vcf chain-annotate"
 
@@ -483,21 +483,25 @@ class VcfChainAnnotateParams(_VcfFileParams):
     threads: int | None = threads_param()
     annotations: str = param(
         "clinvar,revel,phylop,gnomad,vep",
-        help="Distinct comma-separated annotations (default: clinvar,revel,phylop,gnomad,vep). "
-        "Include gtex to write a separate TSV for the final variants.",
+        help="Distinct comma-separated tracks; gtex writes a separate TSV.",
     )
     pairs: str | None = gtex_pairs_param()
+    continue_on_error: bool = param(
+        False,
+        help="Warn and skip failed or missing tracks.",
+        action="store_true",
+    )
     keep_intermediates: bool = param(
         False,
-        help="Keep intermediate VCFs after success so later runs can reuse them.",
+        help="Keep intermediate VCFs for reuse after success.",
         action="store_true",
     )
     region: str | None = _region_param(
-        "Only annotate this region (e.g. chr22:1000-2000) or comma-separated regions."
+        "Comma-separated regions (e.g. chr22:1000-2000)."
     )
     bed: Path | None = param(
         None,
-        help="Only annotate regions in this 0-based BED or BED.gz file; clip to known contig lengths.",
+        help="0-based BED or BED.gz regions, clipped to known contig lengths.",
         path="file",
     )
     restart: bool = restart_param(aliases=("--restart",))
