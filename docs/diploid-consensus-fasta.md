@@ -22,8 +22,18 @@ wgsextract raw from-fasta --input sample.dfna.gz --ref hs38.fa.gz
 wgsextract raw from-fasta --input sample.dfna.gz --ref hs38.fa.gz --haploid-contigs chrY,chrM
 ```
 
-In the desktop app, both transforms live on the **Extract: RAW** page under
-**Diploid Consensus FASTA (.dfna)**.
+`raw to-fasta` also takes a BAM/CRAM: it first calls the sample's gVCF into
+the output folder (`bcftools.g.vcf.gz`, as `vcf call --reference-evidence
+gvcf` writes it), then converts that, in one run.
+
+```bash
+wgsextract raw to-fasta --input sample.cram --ref hs38.fa.gz
+```
+
+In the desktop app, **Diploid Consensus FASTA (.dfna)** is on the page for the
+file it starts from: **BAM / CRAM: Extract & Transform** (BAM/CRAM to .dfna),
+**VCF / gVCF: Extract & Transform** (gVCF to .dfna) and **RAW: Extract &
+Transform** (.dfna back to a gVCF).
 
 ## Encoding table
 

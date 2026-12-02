@@ -1,0 +1,37 @@
+"""``raw to-fasta`` from a BAM/CRAM: it calls the sample's gVCF, then
+converts it to a diploid consensus FASTA (.dfna), in one run."""
+
+from __future__ import annotations
+
+import gzip
+from pathlib import Path
+
+from tests.htslib_helpers import needs_htslib, snp_sample
+from wgsextract_cli import api
+from wgsextract_cli.api import RawToFastaParams
+from wgsextract_cli.commands.vcf.consensus import is_gvcf
+
+pytestmark = needs_htslib
+
+
+def test_to_fasta_from_a_bam_calls_its_gvcf_first(tmp_path: Path) -> None:
+    # A BAM/CRAM runs the gVCF call and the conversion in one command.
+    sample = snp_sample(tmp_path, assembly="GRCh38")
+    result = api.raw.to_fasta(
+        RawToFastaParams(
+            input=Path(sample.bam), ref=Path(sample.ref), outdir=tmp_path / "o"
+        )
+    )
+    roles = {o.role: Path(o.path) for o in result.outputs}
+    assert roles["reference_evidence"].name == "bcftools.g.vcf.gz"
+    assert is_gvcf(str(roles["reference_evidence"]))
+    dfna = roles["diploid_consensus_fasta"]
+    assert dfna.name == "s.dfna.gz"
+    text = gzip.decompress(dfna.read_bytes()).decode()
+    sequence = "".join(text.split(">chr1", 1)[1].splitlines()[1:]).split(">")[0]
+    ref = "".join(Path(sample.ref).read_text().splitlines()[1:])
+    for _chrom, pos, ref_base, alt, _gt in sample.calls:
+        assert ref[int(pos) - 1] == ref_base
+        assert sequence[int(pos) - 1] == alt  # homozygous ALT
+    assert sequence[1500 - 1] == ref[1500 - 1]  # covered reference
+    assert sequence[100 - 1] == "."  # no reads there: unread

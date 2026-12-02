@@ -1,7 +1,7 @@
 """Shared messages for the info commands."""
 
 CLI_HELP = {
-    "cmd_info": "Perform a rapid analysis of your BAM/CRAM file to identify the reference genome build, file integrity, and sequencing metrics.",
+    "cmd_info": "Describe a BAM/CRAM (reference build, file integrity, sequencing metrics); a FASTQ, VCF or raw-data --input runs fastq info, vcf info or info chip.",
     "arg_detailed": "Perform full index and body sample analysis (detailed mode)",
     "arg_csv": "Output the table as CSV instead of formatted text",
     "cmd_calculate-coverage": "Generate a full breadth-of-coverage report. Uses samtools coverage to calculate exactly how much of each chromosome was sequenced.",

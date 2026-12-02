@@ -59,12 +59,17 @@ class RawToFastaParams(Params):
     lowercase anchor bases paired with trailing ``<chrom>_<pos>`` insertion
     contigs so every reference chromosome keeps exact 1:1 coordinate
     concordance.
+
+    From a BAM/CRAM it first calls the sample's gVCF into the output folder
+    (``bcftools.g.vcf.gz``, as ``vcf call --reference-evidence gvcf`` writes
+    it), then converts that.
     """
 
     COMMAND = "raw to-fasta"
 
     input: Path = input_param(
-        "Input gVCF or VCF file (.g.vcf.gz, .vcf.gz, .bcf, or .vcf)."
+        "Input gVCF or VCF file (.g.vcf.gz, .vcf.gz, .bcf, or .vcf), or a "
+        "BAM/CRAM to call the gVCF from first."
     )
     ref: Path | None = ref_param()
     outdir: Path | None = outdir_param("WGSEv6/ beside --input")

@@ -247,17 +247,16 @@ test("the shipped Gene page sidebar item renders its icon and keeps the label on
     assert.match(css, /\[data-gene-page-open\][^{]*\{[^}]*white-space:\s*nowrap/);
 });
 
-test("the sidebar groups pages under Analyze, Extract and Explore, with the viewers first in Explore even in Basic", async () => {
-    // Owner's reorganization: Explore lists Genome Viewer, Gene Page, Gene Region BED and Workflows, in that order; Basic
-    // hides the last two but keeps the heading. Extract: RAW stays listed in Basic though it has no Basic cards yet.
+test("the sidebar groups pages by file type, then Explore, with the viewers first in Explore even in Basic", async () => {
+    // Owner's reorganization: Explore lists Genome Viewer, Gene Page and Workflows (which holds Gene Region BED), in that order; Basic
+    // hides Workflows but keeps the heading. A page with no Basic cards (showWhenEmpty) stays listed in Basic.
     const advancedCard = [{ id: "card", title: "Card", advancedOnly: true, actions: [{ id: "go", title: "Go" }] }];
     const basicCard = [{ id: "card", title: "Card", actions: [{ id: "go", title: "Go" }] }];
     const pages = [
-        { id: "fastq", title: "FASTQ", headerTitle: "Analyze: FASTQ", sidebarGroup: "Analyze", sections: basicCard },
-        { id: "extract-fastq", title: "FASTQ", headerTitle: "Extract: FASTQ", sidebarGroup: "Extract", sections: basicCard },
-        { id: "extract-raw", title: "RAW", sidebarGroup: "Extract", showWhenEmpty: true, sections: advancedCard },
-        { id: "gene-bed", title: "Gene Region BED", sidebarGroup: "Explore", advancedOnly: true, viewerNavigationBefore: true, sections: advancedCard },
-        { id: "workflows", title: "Workflows", sidebarGroup: "Explore", advancedOnly: true, sections: advancedCard },
+        { id: "fastq", title: "Analyze & Report", headerTitle: "FASTQ: Analyze & Report", sidebarGroup: "FASTQ", sections: basicCard },
+        { id: "extract-fastq", title: "Extract & Transform", headerTitle: "FASTQ: Extract & Transform", sidebarGroup: "FASTQ", sections: basicCard },
+        { id: "extract-raw", title: "Extract & Transform", sidebarGroup: "RAW", showWhenEmpty: true, sections: advancedCard },
+        { id: "workflows", title: "Workflows", sidebarGroup: "Explore", advancedOnly: true, viewerNavigationBefore: true, sections: advancedCard },
         { id: "settings", title: "Settings", sidebarPlacement: "bottom", sections: basicCard },
     ];
     const items = (uiMode) => {
@@ -269,9 +268,9 @@ test("the sidebar groups pages under Analyze, Extract and Explore, with the view
         const primary = /<div class="nav-primary">([\s\S]*?)<\/div>\s*<div class="nav-bottom">/.exec(renderNavigation())[1];
         return [...primary.matchAll(/<h2>([^<]*)<\/h2>|<button[^>]*>[\s\S]*?<span>([^<]*)<\/span>\s*<\/button>/g)].map(([, heading, item]) => heading ? `# ${heading}` : item);
     };
-    assert.deepEqual(items("basic"), ["# Analyze", "FASTQ", "# Extract", "FASTQ", "RAW", "# Explore", "Genome viewer", "Gene page"]);
-    assert.deepEqual(items("advanced"), ["# Analyze", "FASTQ", "# Extract", "FASTQ", "RAW", "# Explore", "Genome viewer", "Gene page", "Gene Region BED", "Workflows"]);
+    assert.deepEqual(items("basic"), ["# FASTQ", "Analyze &amp; Report", "Extract &amp; Transform", "# RAW", "Extract &amp; Transform", "# Explore", "Genome viewer", "Gene page"]);
+    assert.deepEqual(items("advanced"), ["# FASTQ", "Analyze &amp; Report", "Extract &amp; Transform", "# RAW", "Extract &amp; Transform", "# Explore", "Genome viewer", "Gene page", "Workflows"]);
 
     const { renderPage } = await import("../dist/web/src/client/view/page.js");
-    assert.match(renderPage(pages[1]), /<h2>[\s\S]*Extract: FASTQ[\s\S]*?<\/h2>/, "the page heading names its group");
+    assert.match(renderPage(pages[1]), /<h2>[\s\S]*FASTQ: Extract &amp; Transform[\s\S]*?<\/h2>/, "the page heading names its group");
 });

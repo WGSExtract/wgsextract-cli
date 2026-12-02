@@ -3,7 +3,7 @@
   "title": "pages.raw.title",
   "summary": "pages.raw.summary",
   "headerTitle": "pages.raw.header",
-  "sidebarGroup": "sidebar.groups.analyze",
+  "sidebarGroup": "sidebar.groups.raw",
   "iconName": "microarray",
   "textIcon": "▦",
   "sections": [
@@ -31,7 +31,6 @@
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
               "info",
-              "chip",
               "--input",
               "{{chip_file}}"
             ]
@@ -46,7 +45,6 @@
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
               "info",
-              "chip",
               "--input",
               "{{chip_file}}",
               "--detailed"
