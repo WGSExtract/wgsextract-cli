@@ -130,8 +130,9 @@
   text-overflow: ellipsis;
 }
 
-.ui-mode-option.active {
-  background: var(--accent);
+.ui-mode-option.active,
+.ui-mode-option.active:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 72%, #000);
   color: #fff;
 }
 
@@ -188,7 +189,7 @@
 .nav-item.active,
 .nav-item.active:hover:not(:disabled) {
   background: var(--accent-soft);
-  color: color-mix(in srgb, var(--accent) 78%, var(--text));
+  color: color-mix(in srgb, var(--accent) 55%, var(--text));
 }
 
 .nav-icon {

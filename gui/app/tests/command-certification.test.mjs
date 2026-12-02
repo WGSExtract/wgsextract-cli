@@ -23,21 +23,21 @@ for (const mode of ["basic", "advanced"]) {
                 for (const action of visibleActions(actions, mode)) {
                     const badge = renderCertificationBadge(action, action.id, certificationStrings);
                     if (!action.command && !action.serverOperation) {
-                        assert.equal(badge, "");
+                        assert.equal(badge, undefined);
                         continue;
                     }
                     const description = actionCertification(action);
                     if (action.command?.arguments?.[0] === "deps") {
                         // Tool rows: the dependency manager's level isn't the tool's.
                         assert.equal(description, undefined);
-                        assert.equal(badge, "");
+                        assert.equal(badge, undefined);
                         continue;
                     }
                     assert.ok(description,`${page.id}/${section.id}/${action.id} has no CLI certification`);
                     const { path, level } = description;
                     assert.ok(certificationStrings[`${level}.tooltip`], `No help text for ${level}`);
-                    assert.ok(badge.includes(`certification.html#command-${path.replaceAll(" ", "-")}"`));
-                    assert.ok(badge.includes(`>${certificationStrings[`${level}.label`]}</a>`));
+                    assert.ok(badge?.html.includes(`certification.html#command-${path.replaceAll(" ", "-")}"`));
+                    assert.ok(badge.html.includes(`>${certificationStrings[`${level}.label`]}</a>`));
                     checked++;
                 }
             }
