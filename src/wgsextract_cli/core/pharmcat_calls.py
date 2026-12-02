@@ -15,6 +15,8 @@ class GeneCall:
     phenotype_consistent: bool
     # MATCHER (called from the VCF), OUTSIDE (an --outside-call) or NONE.
     call_source: str | None = None
+    activity_score: str | int | float | None = None
+    activity_score_consistent: bool = False
 
     @property
     def diplotype(self) -> str:
@@ -41,7 +43,7 @@ class GeneCall:
 
 def summarize(phenotype_json: str) -> list[GeneCall]:
     """One gene result, preserving alternative diplotypes and explicit no-calls."""
-    with open(phenotype_json) as f:
+    with open(phenotype_json, encoding="utf-8") as f:
         reports = json.load(f).get("geneReports", {})
     rows: list[GeneCall] = []
     for gene, report in sorted(reports.items()):
@@ -59,6 +61,7 @@ def summarize(phenotype_json: str) -> list[GeneCall]:
                 "diplotype": "/".join(alleles),
                 "phenotype": phenotype,
                 "lookup_keys": [str(k) for k in diplotype.get("lookupKey") or []],
+                "activity_score": diplotype.get("activityScore"),
             }
             if alternative not in alternatives:
                 alternatives.append(alternative)
@@ -78,7 +81,22 @@ def summarize(phenotype_json: str) -> list[GeneCall]:
                 not in {"-", "unknown", "no call", "n/a"}
             )
         )
+        score = alternatives[0]["activity_score"] if alternatives else None
+        score_consistent = (
+            score is not None
+            and str(score).strip().lower()
+            not in {"", "-", "n/a", "no result", "unknown"}
+            and all(a["activity_score"] == score for a in alternatives)
+        )
         rows.append(
-            GeneCall(gene, status, alternatives, consistent, report.get("callSource"))
+            GeneCall(
+                gene,
+                status,
+                alternatives,
+                consistent,
+                report.get("callSource"),
+                activity_score=score if score_consistent else None,
+                activity_score_consistent=score_consistent,
+            )
         )
     return rows

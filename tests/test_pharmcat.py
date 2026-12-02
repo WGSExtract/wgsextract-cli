@@ -81,7 +81,7 @@ def test_summary_lists_called_genes_and_preserves_unknown(tmp_path):
         "Ultrarapid Metabolizer",
     )
     assert unknown.status == "no_call"
-    assert unknown.alternatives == [{"diplotype": "Unknown/Unknown", "phenotype": "-", "lookup_keys": []}]  # fmt: skip
+    assert unknown.alternatives == [{"diplotype": "Unknown/Unknown", "phenotype": "-", "lookup_keys": [], "activity_score": None}]  # fmt: skip
 
 
 def test_843_haploid_pharmcat_summary_keeps_a_known_g6pd_call(tmp_path):

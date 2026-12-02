@@ -278,13 +278,8 @@ def run_pharmcat(params: VcfPharmcatParams) -> None:
     alignment = None
     thresholds = {"min_depth": variant_confidence.thresholds_from(params).min_depth}
     if params.alignment is not None:
-        fasta = (
-            str(absolute_path(params.alignment_reference))
-            if params.alignment_reference is not None
-            else reference
-        )
         alignment = AlignmentPileup.checked(
-            params.alignment, fasta, input_vcf, reference
+            params.alignment, params.alignment_reference, input_vcf, reference, lib
         )
         current_result().add_input(alignment.path, "alignment")
         current_result().add_input(alignment.reference, "alignment_reference")

@@ -1,6 +1,7 @@
-"""PharmCAT reference evidence with real indexed BAM/CRAM input."""
+"""PharmCAT reference evidence and manifest details."""
 
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -8,6 +9,7 @@ import pytest
 from tests.htslib_helpers import needs_htslib, run_wgsextract, write_fasta
 from tests.test_pharmcat import (
     REF_SEQS,
+    SNPS,
     _base,
     _release,
     _vcf,
@@ -17,6 +19,7 @@ from tests.test_pharmcat import (
     pharmcat_env as pharmcat_env,
 )
 from wgsextract_cli import api
+from wgsextract_cli.core.config import get_config_path
 from wgsextract_cli.core.reference_evidence import DEPTH_ONLY, ROLE, Provenance
 from wgsextract_cli.core.results import CommandResult
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
@@ -44,7 +47,7 @@ def inputs(tmp_path: Path) -> tuple[Path, Path, Path]:
             f"{{c}}\t190\t.\t{_base(190)}\tT\t.\tPASS\t.\tGT\t0/1\n",
         )
     )
-    return release, vcf, write_fasta(tmp_path / "genome.fa", REF_SEQS)
+    return release, vcf, write_fasta(tmp_path / "genome.fa", {"chr1": REF_SEQS["chr1"]})
 
 
 def _alignment(
@@ -54,12 +57,15 @@ def _alignment(
     contig: str = "chr1",
     chr1_length: int = 400,
     reference: Path | None = None,
+    extra_contigs: tuple[tuple[str, int], ...] = (),
 ) -> Path:
     sam = path.with_suffix(".sam")
     with sam.open("w", encoding="utf-8", newline="\n") as stream:
         stream.write(
             f"@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:{contig}\tLN:{chr1_length}\n"
         )
+        for name, length in extra_contigs:
+            stream.write(f"@SQ\tSN:{name}\tLN:{length}\n")
         if sample:
             stream.write(f"@RG\tID:one\tSM:{sample}\n")
         rg = "\tRG:Z:one" if sample else ""
@@ -106,33 +112,55 @@ def _alignment(
     return path
 
 
-@pytest.mark.parametrize("kind", ["bam", "cram"])
+@pytest.mark.parametrize("kind", ["bam", "cram", "cram-auto", "cram-library-fasta"])
 def test_1477_alignment_only_fills_absent_and_covered_ref_only_sites(
     tmp_path: Path, inputs: tuple[Path, Path, Path], pharmcat_env: None, kind: str
 ) -> None:
     release, vcf, ref = inputs
-    if kind == "cram":
-        write_fasta(
-            ref, {name.removeprefix("chr"): seq for name, seq in REF_SEQS.items()}
-        )
-    cram_ref = ref if kind == "cram" else None
+    library = tmp_path / "library"
+    auto = kind in {"cram-auto", "cram-library-fasta"}
+    extra = (("decoy", 10), ("DECOY", 20)) if auto else ()
+    sequences = {"1": REF_SEQS["chr1"], **{n: "A" * k for n, k in extra}}
+    cram_ref = write_fasta(ref, sequences) if kind != "bam" else None
     aln = _alignment(
-        tmp_path / f"reads.{kind}",
+        tmp_path / ("reads.cram" if cram_ref is not None else "reads.bam"),
         reference=cram_ref,
         contig="1" if cram_ref is not None else "chr1",
+        extra_contigs=extra,
     )
-    if cram_ref is not None:
-        # A decoder must use the supplied FASTA, not the CRAM's original UR.
+    if auto:
+        (library / "genomes").mkdir(parents=True)
+        write_fasta(library / "genomes" / "decoy.fa", {"chr1": REF_SEQS["chr1"]})
+        # A FASTA may list contigs in a different order than the CRAM header.
+        original = write_fasta(
+            tmp_path / "reordered.fa", dict(reversed(sequences.items()))
+        )
+        moved = library / "genomes" / "original.fa.bgz"
+        with moved.open("wb") as stream:
+            run_command(["bgzip", "-c", str(original)], stdout=stream)
+        run_command(["samtools", "faidx", str(moved)])
+        incomplete = moved.with_name("incomplete.fa.bgz")
+        shutil.copyfile(moved, incomplete)
+        shutil.copyfile(f"{moved}.fai", f"{incomplete}.fai")
+        ref.unlink()
+    else:
         moved = ref.with_name("moved.fa")
-        ref.rename(moved)
-        Path(f"{ref}.fai").rename(Path(f"{moved}.fai"))
-        cram_ref = moved
+        if cram_ref is not None:
+            # A decoder must use the supplied FASTA, not the CRAM's original UR.
+            ref.rename(moved)
+            Path(f"{ref}.fai").rename(Path(f"{moved}.fai"))
     out = tmp_path / "out"
     argv = ["vcf", "pharmcat", "--vcf-input", str(vcf), "--pharmcat-dir",
             str(release), "--alignment", str(aln), "--outdir", str(out),
             "--confidence-depth", "8", "20"]  # fmt: skip
-    if cram_ref is not None:
-        argv.extend(("--alignment-reference", str(cram_ref)))
+    if kind == "cram-auto":
+        config = get_config_path()
+        with config.open("a", encoding="utf-8") as settings:
+            settings.write(f"reference_library = {json.dumps(str(library))}\n")
+    elif kind == "cram-library-fasta":
+        argv.extend(("--ref", str(moved)))
+    else:
+        argv.extend(("--alignment-reference", str(moved if cram_ref else ref)))
     main(argv)
     rows = (r.split("\t") for r in _view(release / "seen.vcf.gz", "-H"))
     assert {int(row[1]): row[9] for row in rows} == {
@@ -176,6 +204,80 @@ def test_1477_alignment_only_fills_absent_and_covered_ref_only_sites(
         key: value for key, value in report.items() if key != "missing_positions"
     }
     assert any(item["path"] == str(aln) for item in manifest["inputs"])
+    assert next(
+        item["path"]
+        for item in manifest["inputs"]
+        if item["role"] == "alignment_reference"
+    ) == str(moved if cram_ref else ref)
+
+
+@pytest.mark.parametrize(
+    ("matching", "problem"),
+    [(False, "No indexed FASTA matches"), (True, "Multiple indexed FASTAs match")],
+)
+def test_1885_alignment_reference_lookup_rejects_non_unique_matches(
+    tmp_path: Path,
+    inputs: tuple[Path, Path, Path],
+    pharmcat_env: None,
+    matching: bool,
+    problem: str,
+) -> None:
+    release, vcf, ref = inputs
+    aln = _alignment(tmp_path / "reads.cram", reference=ref)
+    library = tmp_path / "library"
+    library.mkdir()
+    sequence = REF_SEQS["chr1"] if matching else REF_SEQS["chr1"] + "N"
+    for name in ("first.fa", "second.fa"):
+        write_fasta(library / name, {"chr1": sequence})
+    args = [
+        "vcf", "pharmcat", "--vcf-input", str(vcf), "--pharmcat-dir", str(release),
+        "--alignment", str(aln), "--ref", str(library),
+    ]  # fmt: skip
+    with pytest.raises(WGSExtractError, match=f"{problem}.*--alignment-reference"):
+        run_wgsextract(*args)
+    assert not (release / "seen.vcf.gz").exists()
+    if matching:
+        run_wgsextract(*args, "--alignment-reference", str(ref))
+        assert (release / "seen.vcf.gz").is_file()
+
+
+def test_1885_manifest_preserves_reported_activity_scores(
+    tmp_path: Path, pharmcat_env: None
+) -> None:
+    release = _release(tmp_path / "pharmcat")
+    shutil.copyfile(
+        Path(__file__).parent / "fixtures" / "pharmcat_activity_scores.phenotype.json",
+        release / "recorded.phenotype.json",
+    )
+    (release / "pharmcat_pipeline").write_text(
+        "import shutil, sys\n"
+        "from pathlib import Path\n"
+        "out = Path(sys.argv[sys.argv.index('-o') + 1])\n"
+        "stem = sys.argv[sys.argv.index('-bf') + 1]\n"
+        "shutil.copyfile(Path(__file__).with_name('recorded.phenotype.json'), "
+        "out / f'{stem}.phenotype.json')\n",
+        encoding="utf-8",
+    )
+    vcf = _vcf(tmp_path / "sample.vcf.gz", SNPS)
+    out = tmp_path / "out"
+    main(["vcf", "pharmcat", "--vcf-input", vcf, "--pharmcat-dir", str(release),
+          "--outdir", str(out)])  # fmt: skip
+    manifest_path = next(out.glob("manifests/*.manifest.json"))
+    genes = json.loads(manifest_path.read_text())["details"]["pharmcat_genes"]
+    assert {
+        row["gene"]: (
+            [call["activity_score"] for call in row["alternatives"]],
+            row["activity_score_consistent"],
+            row["activity_score"],
+        )
+        for row in genes
+    } == {
+        "CYP2C9": (["0.0"], True, "0.0"),
+        "CYP2C19": ([None], False, None),
+        "CYP2D6": (["≥3.0", "≥3.0"], True, "≥3.0"),
+        "DPYD": (["1.0", "1.5"], False, None),
+        "TPMT": (["No Result"], False, None),
+    }
 
 
 @pytest.mark.parametrize(
@@ -190,12 +292,13 @@ def test_1477_refuses_incompatible_alignment(
     length: int,
     problem: str,
 ) -> None:
-    release, vcf, _ = inputs
+    release, vcf, ref = inputs
     aln = _alignment(tmp_path / "reads.bam", sample=sample, chr1_length=length)
     with pytest.raises(WGSExtractError, match=problem):
         run_wgsextract(
             "vcf", "pharmcat", "--vcf-input", str(vcf),
             "--pharmcat-dir", str(release), "--alignment", str(aln),
+            "--alignment-reference", str(ref),
         )  # fmt: skip
     assert not (release / "seen.vcf.gz").exists()
 
@@ -221,7 +324,7 @@ def test_1477_refuses_vcf_assembly_without_contig_lengths(
 def test_1477_pileup_limit_applies_before_base_quality(
     tmp_path: Path, inputs: tuple[Path, Path, Path], pharmcat_env: None
 ) -> None:
-    release, vcf, _ = inputs
+    release, vcf, fasta = inputs
     reads = tmp_path / "capped.bam"
     sam = reads.with_suffix(".sam")
     ref = _base(110)
@@ -237,7 +340,8 @@ def test_1477_pileup_limit_applies_before_base_quality(
     run_command(["samtools", "view", "-b", "-o", str(reads), str(sam)])
     run_command(["samtools", "index", str(reads)])
     main(["vcf", "pharmcat", "--vcf-input", str(vcf), "--pharmcat-dir",
-          str(release), "--alignment", str(reads), "--outdir", str(tmp_path / "out")])  # fmt: skip
+          str(release),           "--alignment", str(reads), "--alignment-reference", str(fasta),
+          "--outdir", str(tmp_path / "out")])  # fmt: skip
     rows = (r.split("\t") for r in _view(release / "seen.vcf.gz", "-H"))
     assert next(row[9] for row in rows if row[1] == "110") == "./."
 
@@ -245,7 +349,7 @@ def test_1477_pileup_limit_applies_before_base_quality(
 def test_1477_explicit_alignment_overrides_companion_but_not_no_calls(
     tmp_path: Path, inputs: tuple[Path, Path, Path], pharmcat_env: None
 ) -> None:
-    release, vcf, _ = inputs
+    release, vcf, ref = inputs
     gvcf = _vcf(
         tmp_path / "companion.g.vcf.gz",
         "{c}\t101\t.\tA\t<*>\t.\tPASS\tEND=200;MIN_DP=30\tGT:DP\t0/0:30\n",
@@ -266,7 +370,9 @@ def test_1477_explicit_alignment_overrides_companion_but_not_no_calls(
     assert isinstance(summary, dict) and summary["source"] == "companion_gvcf"
     aln = _alignment(tmp_path / "reads.bam", sample="")
     aligned = api.vcf.pharmcat(
-        api.VcfPharmcatParams(vcf_input=vcf, pharmcat_dir=release, alignment=aln)
+        api.VcfPharmcatParams(
+            vcf_input=vcf, pharmcat_dir=release, alignment=aln, alignment_reference=ref
+        )
     )
     assert all(item.role != ROLE for item in aligned.inputs)
     assert any(w.code == "alignment_sample_unverified" for w in aligned.warnings)

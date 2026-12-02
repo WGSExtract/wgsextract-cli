@@ -31,7 +31,9 @@ from wgsextract_cli.core.ref_library.assets import (
     find_reference_target_tab,
     is_fasta_path,
     library_of_genomes_dir,
+    read_fai_lengths,
     reference_dict_path,
+    reference_fasta_candidates,
     reference_genomes_dir,
     resolve_input_reference_fasta,
     resolve_input_target_tab,
@@ -195,6 +197,22 @@ class ReferenceLibrary:
     def _genome_dirs(self) -> list[str]:
         assert self.root is not None
         return [self.root, reference_genomes_dir(self.root)]
+
+    def matching_alignment_fastas(self, lengths: dict[str, int]) -> list[str]:
+        """Find indexed library FASTAs with exactly the alignment's names and lengths."""
+        if not self.root or not lengths:
+            return []
+        matches: dict[Path, str] = {}
+        for directory in self._genome_dirs():
+            for path in reference_fasta_candidates(directory):
+                if (
+                    path.lower().endswith((".gz", ".bgz"))
+                    and not Path(path + ".gzi").is_file()
+                ):
+                    continue
+                if read_fai_lengths(path) == lengths:
+                    matches.setdefault(Path(path).resolve(), path)
+        return list(matches.values())
 
     def _fasta_matching_signature(self) -> str | None:
         """Pick the FASTA whose sequence dictionary matches the input's: from the
