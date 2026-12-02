@@ -43,7 +43,8 @@ def route_info(args: argparse.Namespace, parser: argparse.ArgumentParser) -> Non
     if getattr(args, "_command", None) != "info" or getattr(args, "info_cmd", None):
         return
     source = getattr(args, "input", None)
-    if not source:
+    typed: set[str] = getattr(args, "_explicit_dests", set())
+    if not source or (getattr(args, "genome", None) and "input" not in typed):
         return
     from wgsextract_cli.core.input_kinds import input_kind
 
@@ -60,7 +61,6 @@ def route_info(args: argparse.Namespace, parser: argparse.ArgumentParser) -> Non
             "a RAW file from it.",
         )
     command, module, name, kept = _ROUTES[kind]
-    typed: set[str] = getattr(args, "_explicit_dests", set())
     for dest, flag in _ALIGNMENT_OPTIONS.items():
         if dest in typed and dest not in kept:
             _usage_error(

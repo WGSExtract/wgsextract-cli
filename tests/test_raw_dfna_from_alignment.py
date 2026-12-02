@@ -35,3 +35,22 @@ def test_to_fasta_from_a_bam_calls_its_gvcf_first(tmp_path: Path) -> None:
         assert sequence[int(pos) - 1] == alt  # homozygous ALT
     assert sequence[1500 - 1] == ref[1500 - 1]  # covered reference
     assert sequence[100 - 1] == "."  # no reads there: unread
+
+
+def test_to_fasta_refuses_to_write_over_its_bam_before_calling(tmp_path: Path) -> None:
+    # PR #1937 review: --output naming the BAM itself is refused up front,
+    # not checked only against the gVCF it calls.
+    sample = snp_sample(tmp_path, assembly="GRCh38")
+    before = Path(sample.bam).read_bytes()
+    result = api.raw.to_fasta(
+        RawToFastaParams(
+            input=Path(sample.bam),
+            ref=Path(sample.ref),
+            outdir=tmp_path / "o",
+            output=Path(sample.bam),
+        ),
+        check=False,
+    )
+    assert result.exit_code and "would overwrite the input" in result.error.message
+    assert Path(sample.bam).read_bytes() == before
+    assert not (tmp_path / "o" / "bcftools.g.vcf.gz").exists()

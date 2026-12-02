@@ -199,3 +199,45 @@ def test_api_info_names_the_command_for_another_kind(tmp_path):
     result = api.info.info(InfoParams(input=vcf), check=False)
     assert result.exit_code == 2
     assert "describe it with 'vcf info'" in result.error.message
+
+
+def test_base_total_is_not_rounded_through_the_mean(tmp_path):
+    # PR #1937 review: 20 + 20 + 21 bases are 61, not 3 x round(20.3).
+    reads = [
+        f"@r{n}\n{'A' * length}\n+\n{'I' * length}\n"
+        for n, length in enumerate((20, 20, 21))
+    ]
+    path = _fastq(tmp_path / "x.fastq.gz", reads)
+    details = api.fastq.info(FastqInfoParams(input=path)).details
+    assert details["bases"] == 61 and details["files"][0]["mean_read_length"] == 20.3
+
+
+def test_a_highly_compressible_fastq_is_reported_as_estimated(tmp_path):
+    # PR #1937 review: under 4 MiB compressed but over the 16 MiB decoded
+    # sample, so its count is extrapolated.
+    record = f"@r\n{'A' * 1000}\n+\n{'I' * 1000}\n"
+    path = _fastq(tmp_path / "big.fastq.gz", [record] * 20_000)
+    assert path.stat().st_size < 4 << 20
+    details = api.fastq.info(FastqInfoParams(input=path)).details
+    assert details["estimated"] and details["files"][0]["estimated"]
+
+
+def test_genome_with_a_configured_fastq_input_still_describes_its_bam(tmp_path):
+    # PR #1937 review: an input that came from config, not typed, doesn't
+    # choose the command when --genome names the sample.
+    fastq = tmp_path / "s_R1.fastq.gz"
+    fastq.write_bytes(b"")
+    parser, base_parser = build_parser()
+    args = parser.parse_args(["info", "--genome", "joe"])
+    args.input = str(fastq)
+    args._command, args._explicit_dests = "info", {"genome"}
+    from wgsextract_cli.cli.info_routing import route_info
+
+    route_info(args, parser)
+    assert args._command == "info"
+
+
+def test_fastq_info_is_offered_as_read_only():
+    from wgsextract_cli.api._runtime import READ_ONLY_COMMANDS
+
+    assert "fastq info" in READ_ONLY_COMMANDS

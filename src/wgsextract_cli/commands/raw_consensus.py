@@ -223,6 +223,10 @@ def run_to_fasta(params: RawToFastaParams) -> None:
     # A BAM/CRAM: call its gVCF first, then convert that, in one run.
     stem = _strip_raw_suffixes(input_vcf)
     if input_kind(input_vcf) == "alignment":
+        if params.output is not None:
+            # Checked against the alignment itself: the check below sees
+            # only the gVCF.
+            single_output_path(input_vcf, params.output, outdir, "")
         input_vcf = _call_gvcf(params, ref, outdir)
 
     compress = params.compress

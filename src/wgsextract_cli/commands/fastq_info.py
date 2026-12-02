@@ -19,11 +19,7 @@ from wgsextract_cli.core.alignment.fastq_platform import (
     fastq_platform,
     fastq_sequencer,
 )
-from wgsextract_cli.core.alignment.read_counts import (
-    _COMPRESSED_SAMPLE_BYTES,
-    _DECODED_SAMPLE_BYTES,
-    fastq_statistics,
-)
+from wgsextract_cli.core.alignment.read_counts import fastq_statistics
 from wgsextract_cli.core.download_progress import format_bytes
 from wgsextract_cli.core.fastq_reads import (
     FastqFile,
@@ -94,7 +90,12 @@ def _file_entry(f: FastqFile) -> dict[str, Any]:
         "lane": f.lane,
         "run": f.run,
         "reads": stats.reads if stats else None,
+        "estimated": not stats.exact if stats else None,
         "mean_read_length": round(stats.read_length, 1)
+        if stats and stats.read_length
+        else None,
+        # Unrounded, for the sample's base total.
+        "_bases": stats.reads * stats.read_length
         if stats and stats.read_length
         else None,
     }
@@ -179,10 +180,12 @@ def run_fastq_info(params: FastqInfoParams) -> None:
     known = [e for e in entries if e["reads"] is not None]
     reads = sum(e["reads"] for e in known) if len(known) == len(entries) else None
     bases = (
-        sum(e["reads"] * e["mean_read_length"] for e in known)
-        if reads is not None and all(e["mean_read_length"] for e in known)
+        sum(e["_bases"] for e in known)
+        if reads is not None and all(e["_bases"] for e in known)
         else None
     )
+    for e in entries:
+        del e["_bases"]
     size_bytes = sum(e["size_bytes"] for e in entries)
     data: dict[str, Any] = {
         "sample": files[0].family,
@@ -192,17 +195,9 @@ def run_fastq_info(params: FastqInfoParams) -> None:
         "size_bytes": size_bytes,
         "size": format_bytes(size_bytes),
         "reads": reads,
-        # fastq_statistics counts a file exactly when its sample is all of it.
-        "estimated": any(
-            e["size_bytes"]
-            > (
-                _DECODED_SAMPLE_BYTES
-                if e["compression"] == "plain"
-                else _COMPRESSED_SAMPLE_BYTES
-            )
-            for e in entries
-        ),
-        "bases": int(bases) if bases else None,
+        # As the sampler counted each file: to its end, or extrapolated.
+        "estimated": any(e["estimated"] is not False for e in entries),
+        "bases": round(bases) if bases else None,
         "human_depth": round(bases / _HUMAN_GENOME_BASES, 2) if bases else None,
         **_platform(source),
     }
