@@ -560,7 +560,7 @@ test("setup holds data sources while running and reloads failed ones when it end
     ensureDataSource("control:reference", { command: { executable: "echo" } }, {});
     assert.equal(dataSourceRequests.length, 1);
 
-    state.dataSourceErrors.set("control:reference", "failed before setup");
+    state.dataSourceErrors.set("control:reference", { code: "setup-required", details: "failed before setup" });
     stream.write({ type: "complete", result: { status: "ok", results: [] } });
     stream.close();
     await setupPromise;
@@ -988,6 +988,52 @@ test("PR #530 review: a section shown by a value from its own data source appear
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test("#1973: a page collects setup failures in one card and leaves independent errors by their lists", async (t) => {
+  resetState();
+  Object.assign(state.labels, {
+    dataSourceDetailsTitle: "Details",
+    dataSourceCommandUnavailableTitle: "A command needed to load this data is unavailable.",
+    dataSourceSetupRequiredTitle: "Finish setting up WGS Extract to use this page",
+    setupRunButtonTitle: "Run Setup",
+    libraryEmptyTitle: "No library items are defined.",
+    retryButtonTitle: "Retry",
+  });
+  state.setupRun = { status: "failed", results: [] };
+  const dataSource = { path: "scripts/run-wgsextract.sh" };
+  const list = (id, label) => ({ id, kind: "libraryList", label, dataSource });
+  const page = {
+    id: "references",
+    title: "References",
+    sections: [
+      { id: "first", title: "Reference settings", dataSource },
+      { id: "library", controls: [list("blocked", "Local library"), list("independent", "Independent library")] },
+      { id: "empty", controls: [list("empty", "New library")] },
+    ],
+  };
+  t.mock.method(globalThis, "fetch", async (_path, request) => {
+    const { source } = JSON.parse(request.body);
+    if (source.controlID === "empty") return Response.json({ rows: [] });
+    const diagnostic = source.controlID === "independent"
+      ? { code: "command-unavailable", details: "missing <independent-tool>" }
+      : { code: "setup-required", details: "runtime is not installed at /app/runtime" };
+    return Response.json({ error: "raw script error", dataSourceError: diagnostic }, { status: 500 });
+  });
+
+  renderPage(page);
+  await waitUntil(() => state.loadingDataSources.size === 0);
+  const html = renderPage(page);
+  const withoutDetails = html.replace(/<details\b[\s\S]*?<\/details>/g, "");
+  assert.equal((html.match(/data-page-setup-required/g) ?? []).length, 1);
+  assert.match(withoutDetails, /Finish setting up WGS Extract to use this page[\s\S]*data-open-setup-review>Run Setup/);
+  assert.doesNotMatch(withoutDetails, /runtime is not installed|raw script error|independent-tool/);
+  assert.match(html, /<summary>Details<\/summary><pre>runtime is not installed at \/app\/runtime<\/pre>/);
+  assert.match(html, /Independent library[\s\S]*A command needed to load this data is unavailable\.[\s\S]*data-retry-source="control:independent"[\s\S]*<summary>Details<\/summary><pre>missing &lt;independent-tool&gt;<\/pre>/);
+  assert.equal((html.match(/data-retry-source=/g) ?? []).length, 1);
+  assert.equal((html.match(/No library items are defined\./g) ?? []).length, 1);
+  assert.match(html, /New library[\s\S]*No library items are defined\./);
+  assert.doesNotMatch(renderPage({ id: "other", title: "Other", sections: [] }), /data-page-setup-required/);
 });
 
 test("#1230 changing a setting saves only that setting, never this window's older values of the rest", async () => {

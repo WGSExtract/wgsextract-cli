@@ -1,9 +1,9 @@
 import { checkedOptionsForContext } from "../../../shared/rendering.js";
-import { api } from "./api.js";
+import { api, ApiResponseError } from "./api.js";
 import { errorMessage } from "./model.js";
 import { scheduleRender } from "./rerender.js";
 import { state } from "./state.js";
-import type { ActionReference, ActionSpec, CommandContext, DataSourcePayload, FileStateResponse, ManifestLocation, PrecheckResult } from "../../../shared/types.js";
+import type { ActionReference, ActionSpec, CommandContext, DataSourceError, DataSourcePayload, FileStateResponse, ManifestLocation, PrecheckResult } from "../../../shared/types.js";
 
 const precheckLabelKeys = [
     "actionPrecheckDiskSpaceTitle",
@@ -70,7 +70,20 @@ export function ensureDataSource(key: string, source: ManifestLocation, context:
     })
         .catch((error) => {
         if (current()) {
-            state.dataSourceErrors.set(key, errorMessage(error));
+            state.dataSourceErrors.set(key, dataSourceError(error));
+        }
+
+        function dataSourceError(error: unknown): DataSourceError {
+            const body = error instanceof ApiResponseError ? error.body : undefined;
+            if (body && typeof body === "object" && "dataSourceError" in body) {
+                const diagnostic = body.dataSourceError;
+                if (diagnostic && typeof diagnostic === "object" && "code" in diagnostic && "details" in diagnostic
+                    && (diagnostic.code === "setup-required" || diagnostic.code === "command-unavailable" || diagnostic.code === "load-failed")
+                    && typeof diagnostic.details === "string") {
+                    return { code: diagnostic.code, details: diagnostic.details };
+                }
+            }
+            return { code: "load-failed", details: errorMessage(error) };
         }
     })
         .finally(() => {

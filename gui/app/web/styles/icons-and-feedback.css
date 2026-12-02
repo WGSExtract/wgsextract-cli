@@ -157,6 +157,16 @@ h2 .icon-title-icon .wgse-icon {
   font-size: 0.86rem;
 }
 
+.error-details {
+  margin-block-start: 8px;
+  font-size: 0.86rem;
+}
+
+.error-details pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .config-editor {
   display: grid;
   gap: 10px;

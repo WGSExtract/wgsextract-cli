@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { DataSourceProcessError } from "./action-runner.js";
 import { errorMessage, HttpError } from "./errors.js";
 import { json, notFound } from "./http.js";
 import { requireNetworkChoice } from "./network-settings.js";
@@ -86,7 +87,10 @@ export function createRequestHandler(context: RequestHandlerContext) {
                 }
                 return;
             }
-            json(response, { error: errorMessage(error) }, error instanceof HttpError ? error.status : 500);
+            json(response, {
+                error: errorMessage(error),
+                ...(error instanceof DataSourceProcessError ? { dataSourceError: error.diagnostic } : {}),
+            }, error instanceof HttpError ? error.status : 500);
         }
     };
 }

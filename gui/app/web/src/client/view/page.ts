@@ -3,16 +3,19 @@ import type { BundlePage, ControlSpec, ManifestLocation, PageSection, ValueMap }
 import { visibleActions, visibleControls, visibleSections } from "../../../../shared/ui-mode.js";
 import type { ActionInvocations } from "../action-invocations.js";
 import { escapeAttribute, escapeHTML } from "../dom.js";
-import { commandContext, renderIcon, renderIconTitle, renderInlineError, renderLoadingBox } from "../model.js";
+import { commandContext, renderIcon, renderIconTitle, renderLoadingBox } from "../model.js";
 import { ensureDataSource } from "../operations.js";
 import { state } from "../state.js";
 import { renderActionRows } from "./actions.js";
 import { matrixClaims } from "./checkbox-matrix.js";
 import { renderControls } from "./controls.js";
+import { pageSetupErrors, renderDataSourceError, reportDataSourceSetupError, type ReportSetupRequired } from "./data-source-error.js";
 import { renderSetupStatusSection, renderStandardOptionsAccessory } from "./settings.js";
 import { renderSettingFolderMoveDialog, renderWorkspaceLocationRows } from "./workspace-location.js";
 
 export function renderPage(page: BundlePage, invocations: ActionInvocations = new Map()) {
+    const setupErrors = pageSetupErrors();
+    const sections = renderSections(page, invocations, setupErrors.report);
     return `
     <article>
       <header class="page-header">
@@ -21,7 +24,8 @@ export function renderPage(page: BundlePage, invocations: ActionInvocations = ne
       </header>
       ${page.id === "settings" ? `${renderSetupStatusSection()}${renderStandardOptionsAccessory()}` : ""}
       <div class="sections">
-        ${renderSections(page, invocations)}
+        ${setupErrors.render()}
+        ${sections}
       </div>
       ${renderSettingFolderMoveDialog()}
     </article>
@@ -45,13 +49,13 @@ export function isSectionExpanded(page: BundlePage, section: PageSection): boole
     }
     return (section.collapsible === "open") !== state.toggledSections.has(sectionExpansionKey(page, section));
 }
-function renderSections(page: BundlePage, invocations: ActionInvocations): string {
+function renderSections(page: BundlePage, invocations: ActionInvocations, reportSetupRequired: ReportSetupRequired | undefined): string {
     let parentCollapsed = false;
     const sections = visibleSections(page, state.uiMode);
     const rendered = sections
         .map((section, index) => {
             if (section.subsection === true) {
-                return parentCollapsed ? "" : renderSection(section, page, invocations);
+                return parentCollapsed ? "" : renderSection(section, page, invocations, [], reportSetupRequired);
             }
             parentCollapsed = !isSectionExpanded(page, section);
             const subsectionControls: ControlSpec[] = [];
@@ -59,7 +63,7 @@ function renderSections(page: BundlePage, invocations: ActionInvocations): strin
                 if (child.subsection !== true) break;
                 subsectionControls.push(...visibleControls(child, state.uiMode));
             }
-            return renderSection(section, page, invocations, subsectionControls);
+            return renderSection(section, page, invocations, subsectionControls, reportSetupRequired);
         });
     return rendered.join("");
 }
@@ -72,12 +76,13 @@ function renderSectionToggle(page: BundlePage, section: PageSection, expanded: b
 }
 /** Each section data source's last values, shown while it reloads. */
 const lastSectionValues = new Map<string, ValueMap>();
-export function renderSection(section: PageSection, page: BundlePage, invocations: ActionInvocations = new Map(), subsectionControls: ControlSpec[] = []) {
+export function renderSection(section: PageSection, page: BundlePage, invocations: ActionInvocations = new Map(), subsectionControls: ControlSpec[] = [], reportSetupRequired?: ReportSetupRequired) {
     const key = `section:${section.id}`;
     const location: ManifestLocation = { pageID: page.id, sectionID: String(section.id ?? "") };
     if (section.dataSource) {
         ensureDataSource(key, location, commandContext());
     }
+    const setupErrorReported = section.dataSource && reportDataSourceSetupError(key, reportSetupRequired);
     const payloadValues = state.dataSourcePayloads.get(key)?.values;
     if (payloadValues) {
         lastSectionValues.set(key, payloadValues);
@@ -132,13 +137,11 @@ export function renderSection(section: PageSection, page: BundlePage, invocation
       ${controls.length
         ? `<div class="controls">
         ${workspaceRows}
-        ${renderControls(controls, context, location, invocations)}
+        ${renderControls(controls, context, location, invocations, reportSetupRequired)}
       </div>`
         : ""}
       ${state.loadingDataSources.has(key) ? renderLoadingBox(state.labels.loadingTitle) : ""}
-      ${state.dataSourceErrors.has(key)
-        ? renderInlineError(state.dataSourceErrors.get(key), `<button type="button" data-retry-source="${escapeAttribute(key)}">${escapeHTML(state.labels.retryButtonTitle)}</button>`)
-        : ""}
+      ${section.dataSource && !setupErrorReported ? renderDataSourceError(key) : ""}
       ${sectionActions.length ? renderActionRows(sectionActions, context, location, invocations) : ""}
     </section>
   `;

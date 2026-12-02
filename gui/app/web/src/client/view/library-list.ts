@@ -88,7 +88,7 @@ export function renderLibraryList(control: ControlSpec, context: CommandContext,
             .join("")}
               </tbody>
             </table></div>`
-        : `<p class="empty">${escapeHTML(state.labels.libraryEmptyTitle)}</p>`}
+        : state.dataSourceErrors.has(key) ? "" : `<p class="empty">${escapeHTML(state.labels.libraryEmptyTitle)}</p>`}
     </div>
   `;
 }

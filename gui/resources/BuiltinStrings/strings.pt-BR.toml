@@ -23,7 +23,12 @@
 "app.confirmation.defaultPrompt" = "Digite o texto necessário para confirmar."  # i18n-source-hash:87f8b7ca
 "app.confirmation.mismatchLog" = "O texto de confirmação não corresponde."  # i18n-source-hash:8b607409
 "app.control.chooseValue" = "Escolher valor"  # i18n-source-hash:fc65ad3d
+"app.dataSource.commandUnavailable.title" = "Um comando necessário para carregar estes dados está indisponível."  # i18n-source-hash:6fc24e68
+"app.dataSource.details.title" = "Detalhes"  # i18n-source-hash:dc3decbb
 "app.dataSource.error.title" = "Erro da fonte de dados"  # i18n-source-hash:63c8fdc7
+"app.dataSource.loadFailed.title" = "Não foi possível carregar estes dados."  # i18n-source-hash:a8c1acd4
+"app.dataSource.runtimeMissing.title" = "O ambiente de execução do WGS Extract não está instalado."  # i18n-source-hash:c0f71c48
+"app.dataSource.setupRequired.title" = "Conclua a configuração do WGS Extract para usar esta página"  # i18n-source-hash:946fa8a5
 "app.dataSource.statusColumn.title" = "Estado"  # i18n-source-hash:bae7d5be
 "app.dataSource.tagsColumn.title" = "Etiquetas"  # i18n-source-hash:848eed0f
 "app.desktop.about.appVersion" = "Versão do WGS Extract GUI"  # i18n-source-hash:42844b06
