@@ -17,6 +17,12 @@ _COLUMNS = (
 )  # fmt: skip
 
 
+class GtexQueryError(WGSExtractError):
+    def __init__(self, returncode: int) -> None:
+        self.returncode = returncode
+        super().__init__("bcftools could not read the VCF for GTEx annotation.")
+
+
 def write_matches(
     vcf: str,
     output: Path,
@@ -84,10 +90,8 @@ def write_matches(
                         associations += 1
                     matched_alts += found
                 matched_records += matched_alts > before
-            if query.wait() != 0:
-                raise WGSExtractError(
-                    "bcftools could not read the VCF for GTEx annotation."
-                )
+            if returncode := query.wait():
+                raise GtexQueryError(returncode)
         finally:
             if query.poll() is None:
                 query.terminate()

@@ -6,8 +6,10 @@ import hashlib
 import io
 import json
 import os
+import signal
 import sqlite3
 import stat
+import sys
 import tarfile
 from contextlib import closing
 from pathlib import Path
@@ -19,9 +21,9 @@ from tests.http_server import RangeServer, serving
 from tests.test_vcf_annotations import REVEL_HEADER, _query, _tsv
 from wgsextract_cli import api
 from wgsextract_cli.commands.ref.needs import check_command
-from wgsextract_cli.core import gtex_data, read_scope, resource_releases
+from wgsextract_cli.core import gtex_data, gtex_matches, read_scope, resource_releases
 from wgsextract_cli.core.config import settings
-from wgsextract_cli.core.utils import run_command
+from wgsextract_cli.core.utils import popen, run_command
 
 
 @pytest.fixture
@@ -514,6 +516,34 @@ def test_1887_denied_track_is_fatal_in_best_effort_mode(tmp_path, sample):
         ), check=False)  # fmt: skip
     assert result.status == "failed"
     assert result.error and "outside allowed reference folders" in result.error.message
+    assert not (out / "chain_annotated.vcf.gz").exists()
+
+
+def test_1887_stopped_gtex_query_cancels_the_chain(
+    tmp_path, sample, gtex_bundle, monkeypatch
+):
+    library = tmp_path / "library"
+    api.ref.gtex(api.RefGtexParams(ref=library, download=True))
+    revel = _tsv(tmp_path / "revel.tsv.gz", REVEL_HEADER, ["1 10 10 A G 0.9"])
+    monkeypatch.setitem(settings, "revel_tsv_path", revel)
+    if os.name == "nt":
+        stop = "import ctypes; ctypes.windll.kernel32.ExitProcess(0xC000013A)"
+        expected = 128 + signal.SIGINT
+    else:
+        stop = "import os, signal; os.kill(os.getpid(), signal.SIGTERM)"
+        expected = 128 + signal.SIGTERM
+
+    def stopped_query(_args, **kwargs):
+        return popen([sys.executable, "-c", stop], **kwargs)
+
+    monkeypatch.setattr(gtex_matches, "popen", stopped_query)
+    out = tmp_path / "chain"
+    result = api.vcf.chain_annotate(api.VcfChainAnnotateParams(
+        input=sample, ref=library, outdir=out, annotations="revel,gtex",
+        network="off", continue_on_error=True,
+    ), check=False)  # fmt: skip
+    assert result.status == "cancelled"
+    assert result.exit_code == expected
     assert not (out / "chain_annotated.vcf.gz").exists()
 
 

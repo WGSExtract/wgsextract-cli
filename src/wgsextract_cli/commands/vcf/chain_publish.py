@@ -1,5 +1,6 @@
 import json
 import shutil
+import signal
 import subprocess
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
@@ -10,6 +11,7 @@ from wgsextract_cli.api._runtime import cancel_event
 from wgsextract_cli.core import gtex_data, read_scope
 from wgsextract_cli.core.artifacts import ended_as
 from wgsextract_cli.core.atomic_output import atomic_output, publish_output_set
+from wgsextract_cli.core.gtex_matches import GtexQueryError
 from wgsextract_cli.core.paths import file_generation
 from wgsextract_cli.core.result_files import FULL_FINGERPRINT_LIMIT
 from wgsextract_cli.core.results import (
@@ -30,6 +32,16 @@ class GtexAnnotationError(WGSExtractError):
     """Track processing failed, rather than publication of the chain."""
 
 
+def annotation_stop_code(returncode: int) -> int | None:
+    # Windows reports CTRL_C_EVENT/CTRL_BREAK_EVENT as STATUS_CONTROL_C_EXIT.
+    if returncode in {0xC000013A, -1073741510}:
+        return 128 + signal.SIGINT
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        if returncode in {-sig, 128 + sig}:
+            return 128 + sig
+    return None
+
+
 @contextmanager
 def _gtex_errors(recoverable: bool) -> Iterator[None]:
     try:
@@ -41,6 +53,9 @@ def _gtex_errors(recoverable: bool) -> Iterator[None]:
             or ended_as(error) == "cancelled"
         ):
             raise
+        if isinstance(error, (GtexQueryError, subprocess.CalledProcessError)):
+            if stopped := annotation_stop_code(error.returncode):
+                raise SystemExit(stopped) from error
         raise GtexAnnotationError(str(error)) from error
 
 
