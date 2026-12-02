@@ -42,6 +42,34 @@ def test_1901_pharmgkb_delete_clears_interrupted_download_without_table(tmp_path
     assert other.is_file()
 
 
+@pytest.mark.parametrize(
+    ("delete", "params", "filename"),
+    [
+        (
+            api.ref.alphamissense,
+            api.RefAlphamissenseParams,
+            ".alphamissense_hg38.tsv.gz.source.download.json",
+        ),
+        (
+            api.ref.pharmgkb,
+            api.RefPharmgkbParams,
+            "pharmgkb_hg38.tsv.gz.clinical.zip.download.json",
+        ),
+    ],  # fmt: skip
+)
+def test_1901_delete_finds_orphan_source_records_without_installed_tables(
+    tmp_path, delete, params, filename
+):
+    source = tmp_path / "ref" / filename
+    other = tmp_path / "ref" / ".other_hg38.tsv.gz.source.download.json"
+    _touch(source, other)
+
+    delete(params(ref=tmp_path, delete=True))
+
+    assert not source.exists()
+    assert other.is_file()
+
+
 def test_1901_remove_genome_also_removes_its_first_use_source_records(tmp_path):
     fasta = tmp_path / "genomes/hs38.fa.gz"
     records = tmp_path / "manifests/downloads"

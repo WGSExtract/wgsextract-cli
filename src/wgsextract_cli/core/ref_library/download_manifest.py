@@ -4,6 +4,7 @@ import hashlib
 import json
 import re
 import tempfile
+from collections.abc import Sequence
 from pathlib import Path
 
 from wgsextract_cli.core import read_scope
@@ -189,6 +190,29 @@ def stage_installed_manifest(
     record = json.loads(manifest_path(source_key).read_text(encoding="utf-8"))
     record["sha256"], record["size"] = file_digest(installed, cancel)
     record["etag"] = None
+    _write_staged_record(installed, record)
+
+
+def stage_derived_manifest(
+    installed: Path, source_urls: Sequence[str], cancel: CancelEvent | None
+) -> None:
+    """Record a locally built artifact without treating it as any single source."""
+    digest, size = file_digest(installed, cancel)
+    _write_staged_record(
+        installed,
+        {
+            "verification": _METHOD,
+            "url_sha256": hashlib.sha256(
+                json.dumps(list(source_urls)).encode()
+            ).hexdigest(),
+            "sha256": digest,
+            "size": size,
+            "etag": None,
+        },
+    )
+
+
+def _write_staged_record(installed: Path, record: dict[str, object]) -> None:
     atomic_write(
         manifest_path(installed),
         (json.dumps(record, indent=2) + "\n").encode(),

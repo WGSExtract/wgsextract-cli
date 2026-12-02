@@ -4,7 +4,8 @@
   copy is not independently verified. They record its SHA-256, size and
   available ETag in a `.download.json` manifest beside the file and reject
   different bytes on later downloads to the same destination. PharmGKB keeps
-  the two source archive manifests beside its built table. gnomAD and
+  digests for its two source archives and for its installed table and index.
+  gnomAD and
   other annotations check recorded digests offline before using the data
   and its index. SpliceAI also checks its digest before rebuilding a missing
   index. A cancelled or failed genome install does not pin unvalidated bytes,

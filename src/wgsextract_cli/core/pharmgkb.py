@@ -42,6 +42,7 @@ from wgsextract_cli.core.file_lock import exclusive_lock
 from wgsextract_cli.core.ref_library.download_manifest import (
     manifest_path,
     recorded_sha256,
+    stage_derived_manifest,
     warn_unpinned,
 )
 from wgsextract_cli.core.ref_library.layout import download_dirs, downloads_dir
@@ -294,13 +295,15 @@ def download_pharmgkb(
             checkpoint()
             staged = Path(work, DEST_NAME)
             write_table(sites, str(staged), header)
-            outputs[Path(f"{staged}.tbi")] = Path(f"{dest}.tbi")
+            staged_index, index = Path(f"{staged}.tbi"), Path(f"{dest}.tbi")
+            for path, final in ((staged, dest), (staged_index, index)):
+                stage_derived_manifest(path, (CLINICAL_URL, VARIANTS_URL), cancel_event)
+                outputs[manifest_path(path)] = manifest_path(final)
+            outputs[staged_index] = index
             outputs[staged] = dest
             publish_output_set(
                 outputs,
                 retire=(
-                    manifest_path(dest),
-                    manifest_path(Path(f"{dest}.tbi")),
                     Path(f"{dest}.csi"),
                     manifest_path(Path(f"{dest}.csi")),
                 ),

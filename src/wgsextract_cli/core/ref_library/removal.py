@@ -82,29 +82,38 @@ def ybrowse_paths(reflib: str) -> list[Path]:
 
 
 def annotation_resource_paths(reflib: str, key: str) -> list[Path]:
+    from wgsextract_cli.core.annotation_resources import annotation_source_key
+
     extensions = _RESOURCE_EXTENSIONS[key]
+    directories = [p for p in (Path(reflib), *download_dirs(reflib)) if p.is_dir()]
     found = {
         directory / path.name.removesuffix(".download.json")
-        for directory in (Path(reflib), *download_dirs(reflib))
-        if directory.is_dir()
+        for directory in directories
         for extension in extensions
         for pattern in (f"{key}*{extension}", f"{key}*{extension}.download.json")
         for path in directory.glob(pattern)
         if path.is_file() or path.is_symlink()
     }
     paths = [sidecar for path in sorted(found) for sidecar in _with_sidecars(path)]
-    if key == "alphamissense":
-        from wgsextract_cli.core.annotation_resources import annotation_source_key
-
-        paths.extend(
-            manifest_path(annotation_source_key(path)) for path in sorted(found)
+    paths.extend(
+        path
+        for directory in directories
+        for extension in extensions
+        for path in sorted(
+            directory.glob(
+                manifest_path(
+                    annotation_source_key(directory / f"{key}*{extension}")
+                ).name
+            )
         )
+    )
     if key == "pharmgkb":
         from wgsextract_cli.core.pharmgkb import source_manifest_keys
 
         paths.extend(
             sidecar
-            for path in source_manifest_keys(downloads_dir(reflib)).values()
+            for directory in directories
+            for path in source_manifest_keys(directory).values()
             for sidecar in (
                 manifest_path(path),
                 *(Path(f"{path}{s}") for s in _DOWNLOAD_LEFTOVERS),

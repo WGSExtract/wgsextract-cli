@@ -13,6 +13,7 @@ from tests.http_server import serving
 from wgsextract_cli import api
 from wgsextract_cli.core import pharmgkb
 from wgsextract_cli.core.pharmgkb import build_table, source_header, write_table
+from wgsextract_cli.core.ref_library.download_manifest import manifest_path
 
 VARIANTS = (
     "Variant ID\tVariant Name\tGene IDs\tGene Symbols\tLocation\tSynonyms\n"
@@ -75,6 +76,14 @@ def test_1901_pharmgkb_reinstall_checks_archives_against_persistent_digests(
             api.ref.pharmgkb(params)
 
     assert dest.read_bytes() == previous
+    index = Path(f"{dest}.tbi")
+    installed_records = [manifest_path(p) for p in (dest, index)]
+    for path, record in zip((dest, index), installed_records, strict=True):
+        assert (
+            json.loads(record.read_text())["sha256"]
+            == hashlib.sha256(path.read_bytes()).hexdigest()
+        )
+
     manifests = [
         Path(str(w.details["manifest"]))
         for w in result.warnings
@@ -88,7 +97,7 @@ def test_1901_pharmgkb_reinstall_checks_archives_against_persistent_digests(
 
     api.ref.pharmgkb(api.RefPharmgkbParams(ref=tmp_path, delete=True))
     assert not dest.exists()
-    assert not any(path.exists() for path in manifests)
+    assert not any(path.exists() for path in (*manifests, *installed_records))
 
 
 def test_vcf_pharmgkb_annotates_matching_alleles_only(tmp_path):
