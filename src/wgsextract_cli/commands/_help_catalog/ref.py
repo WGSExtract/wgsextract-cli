@@ -57,6 +57,11 @@ ENTRIES: dict[str, CommandHelp] = {
         "wgsextract ref dense-sa --ref hs38.fa",
         "wgsextract ref dense-sa --ref hs38.fa --list",
     ),
+    "ref clair3-onnx": _h(
+        "The verified ONNX graph at --output. Does not download weights.",
+        "wgsextract ref clair3-onnx --stage pileup "
+        "--checkpoint r1041_e82_400bps_sup_v400/pileup.pt --output pileup.onnx",
+    ),
     "ref verify": _h(
         "Prints what is missing or damaged; creates a missing .fai (and .gzi for "
         "a compressed FASTA) beside the FASTA.",

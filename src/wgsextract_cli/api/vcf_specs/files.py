@@ -127,6 +127,41 @@ class VcfGvcfToVcfParams(_VcfFileParams):
 
 
 @dataclass(frozen=True, kw_only=True)
+class VcfMergeParams(_VcfFileParams):
+    """Join one sample's VCFs (from different callers or variant types, such
+    as SNPs from one caller and SVs from another) into one, sorted by
+    position, with its index. Every record of every file is kept, so a variant
+    two callers found appears twice. Each file must hold one sample; a part
+    whose sample is named differently (Sniffles names it after the file) is
+    renamed to the first file's sample, with a warning. Files called on
+    different reference builds are refused."""
+
+    COMMAND = "vcf merge"
+
+    vcf_input: Path | None = _vcf_input_param(SHARED_CLI_HELP["arg_vcf_input"])
+    extra_vcf: tuple[Path, ...] | None = param(
+        None,
+        help="Another VCF of the same sample to merge in (repeat for each).",
+        doc="The other VCFs of the same sample to merge with ``vcf_input``; at "
+        "least one.",
+        metavar="FILE",
+        action="append",
+        path="file",
+    )
+    output: Path | None = param(
+        None,
+        help="VCF to write, ending in .vcf.gz (default: <outdir>/<stem>_merged.vcf.gz).",
+        doc="VCF to write, ending in .vcf.gz (default: "
+        "``<outdir>/<stem>_merged.vcf.gz``, from the first VCF); never an input.",
+        path="file",
+    )
+
+    def write_folders(self) -> Iterator[Path]:
+        if self.output is not None:
+            yield self.output.parent
+
+
+@dataclass(frozen=True, kw_only=True)
 class VcfVariantQcParams(_VcfFileParams):
     """Run DISCVRSeq VariantQC to write an interactive HTML VCF quality report."""
 

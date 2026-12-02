@@ -1,0 +1,45 @@
+name: Clair3 ONNX Windows smoke
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+    branches: [main]
+    paths:
+      - .github/workflows/clair3_onnx.yml
+      - .github/actions/setup-pixi/**
+      - pixi.toml
+      - pixi.lock
+      - src/wgsextract_cli/**/clair3_onnx.py
+      - src/wgsextract_cli/api/_clair3_onnx.py
+      - src/wgsextract_cli/core/clair3_onnx_worker.py
+      - src/wgsextract_cli/core/pixi_tools.py
+      - tests/fixtures/clair3_onnx_smoke.py
+      - tests/test_clair3_onnx.py
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}${{ github.event.pull_request.draft && github.event.action != 'converted_to_draft' && '-draft' || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  smoke:
+    if: ${{ github.event.pull_request.draft != true }}
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-pixi
+        with:
+          environments: default onnx
+          scope: clair3-onnx
+      - name: Run CPU inference on synthetic tensors
+        shell: pwsh
+        run: |
+          pixi run --frozen --no-install -e onnx python tests/fixtures/clair3_onnx_smoke.py out/onnx-smoke --make-smoke
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pixi run --frozen --no-install -e default python tests/fixtures/clair3_onnx_smoke.py out/onnx-smoke

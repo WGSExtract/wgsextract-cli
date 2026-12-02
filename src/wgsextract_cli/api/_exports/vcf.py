@@ -26,6 +26,9 @@ from ..vcf import (
     VcfChainAnnotateParams as VcfChainAnnotateParams,
 )
 from ..vcf import (
+    VcfClair3OnnxParams as VcfClair3OnnxParams,
+)
+from ..vcf import (
     VcfClair3Params as VcfClair3Params,
 )
 from ..vcf import (
@@ -75,6 +78,9 @@ from ..vcf import (
 )
 from ..vcf import (
     VcfInfoParams as VcfInfoParams,
+)
+from ..vcf import (
+    VcfMergeParams as VcfMergeParams,
 )
 from ..vcf import (
     VcfPharmcatParams as VcfPharmcatParams,

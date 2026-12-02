@@ -221,6 +221,27 @@ clair3 = ">=2.0.5,<3"
 # Code-only Clair3 caller with Apple MPS for `vcf clair3 --gpu` (native/clair3/README.md).
 wgse-clair3 = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/macos-clair3-2/wgse-clair3-0.1.0-py311_osxarm64_wgse_2.conda", sha256 = "c7235628d6f74acf547df475f7996211c8bb9cec8f9d015a61df9b2f39ced674" }
 
+# Experimental, offline Clair3 model export (Linux) and inference (Linux/Windows).
+# Keep this separate from Clair3 and the default environment; nothing installs it
+# unless requested. Pin the export stack because the generated graphs are hashed.
+[feature.onnx]
+platforms = ["linux-64", "win-64"]
+
+[feature.onnx.dependencies]
+python = "3.11.*"
+numpy = "==2.4.6"
+libblas = { build = "*_openblas" }
+
+[feature.onnx.pypi-dependencies]
+onnx = "==1.17.0"
+onnxruntime = "==1.23.2"
+protobuf = "==5.29.5"
+
+[feature.onnx.target.linux-64.dependencies]
+clair3 = "==2.0.5"
+# The MKL build produces a different full-alignment graph.
+pytorch-cpu = { version = "==2.14.1", build = "cpu_generic_h6ea6555_2" }
+
 # wgse-deepvariant (`vcf deepvariant`; native/deepvariant/README.md):
 # DeepVariant 1.10.0's WGS and ONT_R104 models without Docker, with
 # call_variants on an NVIDIA GPU for `--gpu` (CUDA 12.9) or the CPU. Opt-in
@@ -561,6 +582,7 @@ vep-rs = { features = ["standard-platforms", "vep-rs"], no-default-feature = tru
 pharmcat = { features = ["standard-platforms", "pharmcat"], no-default-feature = true }
 cyrius = { features = ["standard-platforms", "cyrius"], no-default-feature = true }
 clair3 = { features = ["standard-platforms", "clair3"], no-default-feature = true }
+onnx = { features = ["onnx"], no-default-feature = true }
 deepvariant = { features = ["deepvariant"], no-default-feature = true }
 modkit = { features = ["standard-platforms", "modkit"], no-default-feature = true }
 verifybamid2 = { features = ["standard-platforms", "verifybamid2"], no-default-feature = true }
