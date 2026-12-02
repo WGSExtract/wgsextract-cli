@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import shutil
 import subprocess
@@ -73,13 +74,44 @@ def check_command(label: str, command: list[str], *, cwd: Path) -> CheckResult:
 
 
 def check_npm_dependencies(repo_root: Path) -> CheckResult:
-    modules = repo_root / "app" / "node_modules"
-    if (modules / "typescript").is_dir():
-        return CheckResult("npm dependencies", True, str(modules))
+    npm = shutil.which("npm")
+    repair = (
+        "From the repository root, run 'npm --prefix gui/app ci' to install "
+        "the locked dependencies. Nothing was installed automatically."
+    )
+    if npm is None:
+        return CheckResult(
+            "npm dependencies", False, f"npm not found on PATH. {repair}"
+        )
+    try:
+        result = subprocess.run(
+            [npm, "ls", "--depth=0", "--json", "--offline"],
+            cwd=repo_root / "app",
+            text=True,
+            capture_output=True,
+            timeout=CHECK_TIMEOUT_SECONDS,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return CheckResult("npm dependencies", False, f"{error}. {repair}")
+    if result.returncode == 0:
+        return CheckResult(
+            "npm dependencies", True, str(repo_root / "app" / "node_modules")
+        )
+    try:
+        report = json.loads(result.stdout)
+    except json.JSONDecodeError:
+        detail = (
+            first_line(result.stderr or result.stdout) or "npm dependency check failed"
+        )
+    else:
+        detail = "; ".join(report.get("problems", [])) or (
+            first_line(result.stderr) or "npm dependency check failed"
+        )
     return CheckResult(
         "npm dependencies",
         False,
-        "run 'make setup' (or 'powershell -ExecutionPolicy Bypass -File .\\make.ps1 setup' on Windows)",
+        f"{detail}. {repair}",
     )
 
 
