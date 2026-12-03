@@ -12,14 +12,24 @@ const { values } = parseArgs({
     open: { type: "boolean" },
     "allowed-host": { type: "string", multiple: true },
     "mock-speed": { type: "string", default: "60" },
+    "mock-guided": { type: "boolean" },
+    api: { type: "string", default: "mock" },
   },
 });
 const port = Number(values.port);
 const speed = Number(values["mock-speed"]);
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid --port");
 if (!Number.isFinite(speed) || speed < 0) throw new Error("Invalid --mock-speed");
+if (values["mock-guided"] && (values.api !== "mock" || values.host !== "127.0.0.1")) {
+  throw new Error("--mock-guided requires a loopback mock preview");
+}
+if (values.api !== "mock") throw new Error("This preview launcher only supports --api mock");
 
-// Each dev session has its own synthetic data. Never forward writes or credentials.
+// Each dev session has its own synthetic data. Never forward credentials.
+const guideOps = new Set([
+  "/v1/ops/bam/to-cram", "/v1/ops/bam/to-bam", "/v1/ops/bam/sort",
+  "/v1/ops/bam/unalign", "/v1/ops/bam/to-ubam", "/v1/ops/extract/bam-subset",
+]);
 const { server: mock } = createMockServer({ speed });
 mock.listen(0, "127.0.0.1");
 await once(mock, "listening");
@@ -34,8 +44,14 @@ try {
         server.middlewares.use((request, response, next) => {
           if (!request.url?.startsWith("/v1/")) return next();
           const route = request.url.split("?")[0];
-          if (request.method === "GET" && /^\/v1\/(?:library|disks|jobs\/[A-Za-z0-9-]+\/events)$/.test(route) &&
-              !request.headers.authorization && !request.headers.cookie && !request.headers["x-gfc-token"]) return next();
+          const noCredentials = !request.headers.authorization && !request.headers.cookie && !request.headers["x-gfc-token"];
+          const basicRead = request.method === "GET" && /^\/v1\/(?:library|disks|jobs\/[A-Za-z0-9-]+\/events)$/.test(route);
+          const guide = values["mock-guided"] && request.headers.host === `127.0.0.1:${port}` && (
+            (request.method === "GET" && (guideOps.has(route) || /^\/v1\/jobs\/[A-Za-z0-9-]+$/.test(route)))
+            || (request.method === "POST" && guideOps.has(route)
+              && request.headers.origin === `http://127.0.0.1:${port}` && request.headers["content-type"] === "application/json")
+          );
+          if (noCredentials && (basicRead || guide)) return next();
           response.writeHead(404);
           response.end();
         });

@@ -1,9 +1,12 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
-  import { SvelteMap } from "svelte/reactivity";
+  import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import { Monitor, Plus, Wrench } from "@lucide/svelte";
   import Sidebar from "./Sidebar.svelte";
   import GenomeTable from "./GenomeTable.svelte";
+  import Convert from "./guided/Convert.svelte";
+  import ConvertJob from "./guided/ConvertJob.svelte";
+  import type { ConvertSubmission } from "./guided/convert-jobs.ts";
   import { diskSize, readLibrary, watchJob, type Disk, type GenomeFile, type JobUpdate, type Person } from "./library.ts";
   import { text } from "./strings.ts";
 
@@ -27,6 +30,17 @@
   const settings = $derived(route === "settings");
   const files = $derived(people.flatMap((person) => person.files).concat(unassigned));
   const needsFix = $derived(files.filter((file) => file.status === "needs_fix").length);
+  const convert = $derived(/^convert(?:\/([^/]+))?$/.exec(route));
+  const convertPerson = $derived(people.find((person) => encodeURIComponent(person.id) === convert?.[1]));
+  const conversions = new SvelteMap<string, ConvertSubmission>();
+  const conversionJob = $derived(/^jobs\/([A-Za-z0-9-]+)$/.exec(route)?.[1]);
+  const refreshedFor = new SvelteSet<string>();
+
+  function refreshAfterConversion(id: string) {
+    if (!demo || scope.signal.aborted || refreshedFor.has(id)) return;
+    refreshedFor.add(id);
+    void load(false);
+  }
 
   function readTheme(): Theme {
     try {
@@ -42,7 +56,7 @@
 
   $effect(() => {
     document.documentElement.dataset.theme = theme === "system" ? (systemDark ? "dark" : "light") : theme;
-    document.title = `${settings ? text.settings : selection?.name ?? text.library} · ${text.title}`;
+    document.title = `${settings ? text.settings : convert ? text.convert : conversionJob ? text.jobs : selection?.name ?? text.library} · ${text.title}`;
   });
 
   async function load(showLoading = true) {
@@ -133,6 +147,22 @@
       {:else}
         <p>{text.demoSettings}</p>
       {/if}
+    {:else if convert}
+      {#if convert[1] && !convertPerson}
+        <h1>{text.convert}</h1>
+        {#if demo && loadState === "loading"}
+          <p role="status">{text.loading}</p>
+        {:else}
+          <p role="status">{text.personUnavailable}</p>
+          <a class="back" href="#convert">{text.useDifferentFile}</a>
+        {/if}
+      {:else}
+        {#key route}
+          <Convert person={convertPerson} submissions={conversions} onSuccess={refreshAfterConversion} />
+        {/key}
+      {/if}
+    {:else if conversionJob}
+      <ConvertJob id={conversionJob} onSuccess={refreshAfterConversion} />
     {:else}
       <div class="heading">
         <div>
@@ -140,6 +170,9 @@
           <h1>{selection?.name ?? text.library}</h1>
           {#if demo && loadState === "ready"}
             <p>{selection ? (selection.note ?? "") : `${text.counts(people.length, files.length)} ${text.libraryHelp}`}</p>
+          {/if}
+          {#if selection || !route.startsWith("person/")}
+            <a class="back" href={selection ? `#convert/${encodeURIComponent(selection.id)}` : "#convert"}>{text.convert}</a>
           {/if}
         </div>
         {#if demo}

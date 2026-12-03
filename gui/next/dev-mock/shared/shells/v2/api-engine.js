@@ -237,8 +237,9 @@
       return changed;
     }
 
-    function submit(op, params, now, card) {
+    function submit(op, params, now, card, id) {
       var job = make(op, params, { created: now, card: card });
+      if (id) job.id = id;
       if (mock.preflight) mock.preflight(job);
       doc.jobs.push(job);
       advance(now);
@@ -379,9 +380,9 @@
       register(mock);
     });
     /* Every request first catches the jobs up to the simulated now */
-    mock.handle = function (method, url, body) {
+    mock.handle = function (method, url, body, jobId) {
       mock.tick();
-      return mock.router.handle(method, url, clone(body));
+      return mock.router.handle(method, url, clone(body), jobId);
     };
     return mock;
   };

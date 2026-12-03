@@ -109,7 +109,7 @@ function cors(req) {
   const headers = {
     "Access-Control-Allow-Origin": req.headers.origin || "*",
     "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
-    "Access-Control-Allow-Headers": "Authorization, Content-Type, Last-Event-ID",
+    "Access-Control-Allow-Headers": "Authorization, Content-Type, Last-Event-ID, X-WGSE-Job-ID",
     "Access-Control-Max-Age": "600",
     Vary: "Origin",
   };
@@ -194,7 +194,7 @@ export function createMockServer({ state, speed = null } = {}) {
     } catch (err) {
       return send(400, { error: { code: err.code || "bad_json", message: err.message } });
     }
-    const out = await M.request(mock, req.method, url.pathname + url.search, body);
+    const out = await M.request(mock, req.method, url.pathname + url.search, body, req.headers["x-wgse-job-id"]);
     if (req.method !== "GET") console.log(`${new Date().toISOString()} ${req.method} ${url.pathname} ${out.status}`);
     send(out.status, out.body, out.type || "application/json");
   });

@@ -1,6 +1,7 @@
 export interface GenomeFile {
   id: string;
   name: string;
+  path?: string;
   tag: string;
   build?: string | null;
   ref?: string | null;

@@ -143,7 +143,7 @@
     "vcf/indel": [["Call by chromosome", 40], ["Merge", 5]],
     "vcf/deepvariant": [["Make examples", 80], ["Call variants", 90], ["Write VCF", 20]],
     microarray: [["Call chip positions", 9], ["Write files", 2]],
-    "bam/to-cram": [["Convert", 50], ["Verify", 5]],
+    "bam/to-cram": [["Convert", 50], ["Index", 5]],
     "bam/index": [["Index", 1]],
     /* analyze.py's journal steps: info, both haplogroups, snp and indel
      * calling, then annotate and discovery per VCF */
