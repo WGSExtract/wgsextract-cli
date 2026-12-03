@@ -37,7 +37,10 @@ def _library(http: Handler, match: re.Match[str], query: dict[str, list[str]]) -
             401, "unauthorized", "Viewing unlisted files requires a server token."
         )
     library = server.library_registry.snapshot(
-        server.guard, server.browse_guard, include_unlisted=bool(query)
+        server.guard,
+        server.browse_guard,
+        include_unlisted=bool(query),
+        results=server.manager.history.library_results,
     )
     http._send_json(200, library)
 

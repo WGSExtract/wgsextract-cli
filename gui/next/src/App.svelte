@@ -84,6 +84,7 @@
   const adding = $derived(__WGSE_LIBRARY_EDITS__ && (route === "add" || route.startsWith("add/")));
   const initialPerson = $derived(people.find((person) => route === `add/${encodeURIComponent(person.id)}`)?.id);
   const files = $derived(people.flatMap((person) => person.files).concat(unassigned));
+  const fileNames = $derived(new Map(files.map((file) => [file.id, file.name])));
   const needsFix = $derived(files.filter((file) => file.status === "needs_fix").length);
   const convert = $derived(/^convert(?:\/([^/]+))?$/.exec(route));
   const convertPerson = $derived(people.find((person) => encodeURIComponent(person.id) === convert?.[1]));
@@ -492,7 +493,7 @@
         {:else if !people.length && !files.length}
           <p>{text.noLibrary}</p>
         {:else}
-          <GenomeTable people={selection ? [selection] : people} unassigned={selection ? [] : unassigned} {progress} unlist={canEdit ? unlist : undefined} />
+          <GenomeTable people={selection ? [selection] : people} unassigned={selection ? [] : unassigned} {fileNames} {progress} unlist={canEdit ? unlist : undefined} />
         {/if}
         {#if canEdit && !selection && unlisted.length}
           <details class="unlisted-files">

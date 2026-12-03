@@ -248,7 +248,7 @@ def _check_one(
         if (
             name == "bam/to-bam"
             and lengths
-            and _sort_order(header) in {"unsorted", "queryname"}
+            and alignment_sort_order(header) in {"unsorted", "queryname"}
         ):
             rows.append(
                 diagnostic(
@@ -260,7 +260,7 @@ def _check_one(
                 )
             )
         elif name in _COORDINATE:
-            sort = _sort_order(header)
+            sort = alignment_sort_order(header)
             if not lengths or sort in {"unsorted", "queryname"}:
                 rows.append(
                     diagnostic(
@@ -320,7 +320,7 @@ def _check_one(
     return rows, build, lengths
 
 
-def _sort_order(header: str) -> str | None:
+def alignment_sort_order(header: str) -> str | None:
     return next(
         (
             tag.removeprefix("SO:")

@@ -138,7 +138,7 @@ class JobManager:
             ) from None
         cleaner = None
         try:
-            self._history = JobHistory(directory)
+            self.history = JobHistory(directory)
             self._writer = threading.Thread(target=self._save_finished, daemon=True)
             self._writer.start()
             self._workspace_cleaner = cleaner = WorkspaceCleanup()
@@ -185,10 +185,10 @@ class JobManager:
                     self._lock.notify_all()
 
     def summaries(self, status: str | None = None) -> list[JobSummary]:
-        return self._list(status, Job.summary, self._history.summaries)
+        return self._list(status, Job.summary, self.history.summaries)
 
     def details(self, status: str | None = None) -> list[JobDetail]:
-        return self._list(status, Job.detail, self._history.details)
+        return self._list(status, Job.detail, self.history.details)
 
     def _list(
         self,
@@ -775,6 +775,7 @@ class JobManager:
             }
         self._writes.pop(job.id, None)
         self.disk_reservations.finish(job.id)
+        self.history.note_finished(job)
         self._unsaved[job.id] = None
         # One writer retries old failures when another job finishes.
         self._save_requested = True
@@ -791,7 +792,7 @@ class JobManager:
                 self._save_requested = False
                 batch = [self._jobs[job_id] for job_id in self._unsaved]
             for job in batch:
-                if self._history.save(job):
+                if self.history.save(job):
                     with self._lock:
                         del self._unsaved[job.id]
                         self._finished.append(job.id)

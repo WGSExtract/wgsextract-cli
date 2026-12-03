@@ -361,6 +361,20 @@
         "version"
       ]
     },
+    "LibraryReadiness": {
+      "type": "object",
+      "properties": {
+        "index": {
+          "enum": [
+            "present",
+            "missing"
+          ]
+        },
+        "coordinate_sorted": {
+          "type": "boolean"
+        }
+      }
+    },
     "LibraryFile": {
       "type": "object",
       "properties": {
@@ -397,6 +411,21 @@
         },
         "location": {
           "type": "string"
+        },
+        "readiness": {
+          "$ref": "#/$defs/LibraryReadiness"
+        },
+        "source_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "result_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "required": [

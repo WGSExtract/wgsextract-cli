@@ -37,7 +37,9 @@ class ArtifactIndex:
     ]
 
 
-def _packed_record(path: Path, magic: bytes, *, allow_raw: bool = False) -> str | None:
+def _packed_record(
+    path: Path, magic: bytes, *, limit: int, allow_raw: bool = False
+) -> str | None:
     raw = False
     if allow_raw:
         with path.open("rb") as probe:
@@ -47,7 +49,7 @@ def _packed_record(path: Path, magic: bytes, *, allow_raw: bool = False) -> str 
         if stream.read(len(magic)) != magic:
             return None
         (length,) = struct.unpack("<i", stream.read(4))
-        if not 0 <= length <= _HEADER_LIMIT:
+        if not 0 <= length <= limit:
             return None
         header = stream.read(length)
         return (
@@ -57,16 +59,16 @@ def _packed_record(path: Path, magic: bytes, *, allow_raw: bool = False) -> str 
         )
 
 
-def _vcf_header(path: Path) -> str | None:
+def _vcf_header(path: Path, limit: int) -> str | None:
     lines: list[str] = []
     size = 0
     with path.open("rb") as probe:
         gzipped = probe.read(2) == b"\x1f\x8b"
     opener = gzip.open if gzipped else open
     with opener(path, "rt", encoding="utf-8", errors="replace") as stream:
-        while line := stream.readline(_HEADER_LIMIT - size + 1):
+        while line := stream.readline(limit - size + 1):
             size += len(line)
-            if size > _HEADER_LIMIT:
+            if size > limit:
                 return None
             if not line.startswith("#"):
                 break
@@ -76,17 +78,19 @@ def _vcf_header(path: Path) -> str | None:
     return "".join(lines) or None
 
 
-def read_header(path: str | os.PathLike[str], kind: str) -> str | None:
+def read_header(
+    path: str | os.PathLike[str], kind: str, *, limit: int = _HEADER_LIMIT
+) -> str | None:
     """The SAM-style header of a BAM or BCF, or a VCF's header lines; None
     when it can't be read here (CRAM, a stream, a damaged file)."""
     file = Path(path)
     try:
         if kind == "bam":
-            return _packed_record(file, b"BAM\x01")
+            return _packed_record(file, b"BAM\x01", limit=limit)
         if kind == "bcf":
-            return _packed_record(file, b"BCF\x02\x02", allow_raw=True)
+            return _packed_record(file, b"BCF\x02\x02", limit=limit, allow_raw=True)
         if kind == "vcf":
-            return _vcf_header(file)
+            return _vcf_header(file, limit)
     except (OSError, EOFError, ValueError, struct.error, zlib.error):
         logging.debug(f"Unreadable header in {file}", exc_info=True)
     return None
