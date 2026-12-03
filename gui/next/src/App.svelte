@@ -5,6 +5,8 @@
   import Sidebar from "./Sidebar.svelte";
   import AddGenome from "./AddGenome.svelte";
   import GenomeTable from "./GenomeTable.svelte";
+  import JobReceipt from "./tools/JobReceipt.svelte";
+  import ToolsPage from "./tools/ToolsPage.svelte";
   import DnaTest from "./guided/DnaTest.svelte";
   import type { DnaSubmission } from "./guided/dna-test.ts";
   import { guidedRoute } from "./guided/operations.ts";
@@ -40,6 +42,8 @@
   const dnaSources = new Map<string, string>();
   const scope = new AbortController();
   const selection = $derived(people.find((person) => route === `person/${encodeURIComponent(person.id)}`));
+  const tools = $derived(route === "tools" || route.startsWith("tools/"));
+  const jobId = $derived(/^jobs\/([a-z0-9-]+)$/i.exec(route)?.[1]);
   const guided = $derived(guidedRoute(route));
   const guidedPerson = $derived(people.find((person) => encodeURIComponent(person.id) === guided?.personId));
   const settings = $derived(["settings", "setup", "install"].includes(route));
@@ -63,7 +67,7 @@
   $effect(() => {
     document.documentElement.dataset.theme = theme === "system" ? (systemDark ? "dark" : "light") : theme;
     const title = route === "setup" ? settingsText.setup : route === "install" ? settingsText.tools :
-      settings ? text.settings : guided ? text.dnaTest : adding ? text.add : selection?.name ?? text.library;
+      settings ? text.settings : tools || jobId ? text.allTools : guided ? text.dnaTest : adding ? text.add : selection?.name ?? text.library;
     document.title = `${title} · ${text.title}`;
   });
 
@@ -153,7 +157,7 @@
 
 <a class="skip" href="#main" onclick={(event) => { event.preventDefault(); main.focus(); }}>{text.skip}</a>
 <div class="app">
-  <Sidebar {people} selection={selection?.id ?? null} {settings} />
+  <Sidebar {people} selection={selection?.id ?? null} {settings} {tools} />
   <header class="top">
     <span><Monitor size={16} aria-hidden="true" />{demo && !__WGSE_REAL_PREVIEW__ ? text.preview : text.local}</span>
     <label>{text.theme}
@@ -164,7 +168,11 @@
   </header>
   <main id="main" tabindex="-1" bind:this={main}>
     {#if updateError}<p role="alert">{text.updateFailed}</p>{/if}
-    {#if guided}
+    {#if tools}
+      <ToolsPage {route} />
+    {:else if jobId}
+      {#key jobId}<JobReceipt id={jobId} />{/key}
+    {:else if guided}
       {#if guided.personId && !guidedPerson}
         <h1>{text.dnaTest}</h1>
         {#if demo && loadState === "loading"}
