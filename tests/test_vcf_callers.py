@@ -15,12 +15,16 @@ from pathlib import Path
 
 import pytest
 
-from tests.fake_tools import FakeGatk, require_bare_name_fakes
+from tests.fake_tool_launchers import require_bare_name_fakes
+from tests.fakes.gatk import FakeGatk
 from tests.htslib_helpers import (
+    caller_output_names,
     needs_tools,
     require_runnable,
     run_wgsextract,
     snp_sample,
+    soft_mask_reference,
+    vcf_body,
     vcf_calls,
     write_fasta,
 )
@@ -128,17 +132,36 @@ def test_1247_freebayes_region_bed_keeps_grouped_coordinates_and_colons(
         str(bed),
     )
     assert bed.read_text(encoding="utf-8").splitlines() == [
-        "chr1\t999\t5000",
+        "chr1\t999\t1000",
         "chr2\t1999\t5000",
         "chr3\t0\t3000",
     ]
-    with pytest.raises(UsageError, match="Ambiguous --region"):
+    with pytest.raises(UsageError, match="Ambiguous interval"):
         callers.write_region_bed(
             "chr1:100-200", {"chr1": 5000, "chr1:100-200": 101}, str(bed)
         )
 
 
 # --- GATK HaplotypeCaller --------------------------------------------------------
+
+
+@pytest.mark.parametrize("caller", ["freebayes", "gatk"])
+def test_1654_native_callers_preserve_records_on_soft_masked_reference(
+    caller, genome, tmp_path
+):
+    require_runnable(caller, "samtools", "bcftools", "bgzip", "tabix")
+    masked = soft_mask_reference(genome.ref, tmp_path / "masked.fa", 900, 1100)
+    bodies = []
+    for label, ref in [("plain", genome.ref), ("masked", masked)]:
+        out = tmp_path / label
+        run_wgsextract(
+            "vcf", caller, "--input", genome.bam, "--ref", ref,
+            "--outdir", str(out), "--threads", "1", "-r", "chr1:900-1100",
+        )  # fmt: skip
+        vcf = out / f"{caller}.vcf.gz"
+        assert vcf_calls(vcf, "chr1:900-1100") == [genome.call]
+        bodies.append(vcf_body(vcf))
+    assert bodies[0] == bodies[1]
 
 
 @needs_tools("gatk", "samtools", "tabix")
@@ -160,10 +183,76 @@ def test_gatk_calls_the_snp_from_a_regional_cram(genome, tmp_path):
 
     assert [c[:5] for c in vcf_calls(outdir / "gatk.vcf.gz")] == [genome.call]
     assert (ref_dir / "ref.dict").read_text().startswith("@HD")
-    assert sorted(p.name for p in outdir.iterdir()) == [
+    assert caller_output_names(outdir) == [
         "gatk.vcf.gz",
         "gatk.vcf.gz.tbi",
     ]
+
+
+def _calling_cram(genome, cram):
+    run_command(
+        [
+            "samtools", "view", "-C", "-T", genome.ref,
+            "--output-fmt-option", "version=3.0", "-o", cram, genome.bam,
+        ]
+    )  # fmt: skip
+    run_command(["samtools", "index", cram])
+
+
+@needs_tools("gatk", "samtools", "bcftools", "tabix")
+@pytest.mark.parametrize("gvcf", [False, True], ids=["vcf", "gvcf"])
+def test_1125_gatk_whole_contig_cram_matches_staged_bam(genome, tmp_path, caplog, gvcf):
+    if callers._gatk_version() != "4.6.2.0":
+        pytest.skip("requires the qualified GATK version")
+    cram = tmp_path / "calling.cram"
+    _calling_cram(genome, cram)
+    staged = tmp_path / "regional.bam"
+    run_command(
+        ["samtools", "view", "-bh", "-T", genome.ref, "-o", staged, cram, "chr1"]
+    )
+    run_command(["samtools", "index", staged])
+
+    with caplog.at_level(logging.INFO):
+        for mode, path in (("staged", staged), ("direct", cram)):
+            run_wgsextract(
+                "vcf", "gatk", "--input", str(path), "--ref", genome.ref,
+                "--outdir", str(tmp_path / mode), "--threads", "1",
+                "--region", "chr1",
+                *(["--reference-evidence", "gvcf"] if gvcf else []),
+            )  # fmt: skip
+    assert "Reading indexed CRAM directly" in caplog.text
+    for filename in ["gatk.vcf.gz", "gatk.g.vcf.gz"] if gvcf else ["gatk.vcf.gz"]:
+        bodies = [
+            run_command(
+                ["bcftools", "view", "-H", tmp_path / mode / filename],
+                capture_output=True,
+            ).stdout
+            for mode in ("staged", "direct")
+        ]
+        assert bodies[0] and bodies[0] == bodies[1]
+
+
+@needs_tools("gatk", "samtools", "bcftools", "tabix")
+@pytest.mark.parametrize("index_case", ["different-sidecars", "space-delimited"])
+def test_1125_incompatible_crai_still_stages_the_whole_contig(
+    genome, tmp_path, caplog, index_case
+):
+    cram = tmp_path / "calling.cram"
+    _calling_cram(genome, cram)
+    index = Path(f"{cram}.crai")
+    if index_case == "different-sidecars":
+        cram.with_suffix(".crai").write_bytes(index.read_bytes())
+    else:
+        with gzip.open(index, "rt") as source:
+            text = source.read()
+        with gzip.open(index, "wt") as target:
+            target.write(text.replace("\t", " "))
+    with caplog.at_level(logging.INFO):
+        assert (
+            _call("gatk", genome, str(cram), tmp_path / "out", "-r", "chr1")
+            == genome.calls
+        )
+    assert "Preparing regional BAM" in caplog.text
 
 
 def _1000_genomes_style_cram(genome: Namespace, folder: Path) -> Path:
@@ -195,9 +284,13 @@ def _1000_genomes_style_cram(genome: Namespace, folder: Path) -> Path:
 
 
 @needs_tools("gatk", "samtools", "tabix")
-@pytest.mark.parametrize("linked", [False, True])
+@pytest.mark.parametrize(
+    ("linked", "regional"),
+    [(False, False), (True, False), (False, True)],
+    ids=["whole", "linked-whole", "whole-contig"],
+)
 def test_1034_gatk_reads_a_cram_whose_crai_htsjdk_rejects(
-    genome, tmp_path, caplog, linked
+    genome, tmp_path, caplog, linked, regional
 ):
     """#1034 (vcf gatk rejects 1000 Genomes CRAM indexes): htsjdk refused the
     .crai ("unmapped slice with unexpected alignment start (0) or span"). GATK
@@ -220,13 +313,32 @@ def test_1034_gatk_reads_a_cram_whose_crai_htsjdk_rejects(
     run_wgsextract(
         "vcf", "gatk", "--input", reads.as_posix(), "--ref", ref,
         "--outdir", outdir.as_posix(), "--tmp-dir", scratch.as_posix(),
+        *(["--region", "chr1"] if regional else []),
     )  # fmt: skip
 
     assert [c[:5] for c in vcf_calls(outdir / "gatk.vcf.gz")] == genome.calls
-    assert "can't read the CRAM index" in caplog.text
-    assert "span 100" in caplog.text
+    if regional:
+        assert "Preparing regional BAM" in caplog.text
+    else:
+        assert "can't read the CRAM index" in caplog.text
+        assert "span 100" in caplog.text
     assert {p.name: p.read_bytes() for p in cram.parent.iterdir()} == before
     assert list(scratch.iterdir()) == []
+
+
+@needs_tools("gatk", "samtools")
+def test_1125_whole_contig_still_requires_a_cram_index(tmp_path, genome):
+    from wgsextract_cli.core.artifact_checks import ArtifactIncompatible
+
+    require_runnable("gatk", "samtools")
+    cram = tmp_path / "no-index.cram"
+    shutil.copyfile(genome.cram, cram)
+    with pytest.raises(ArtifactIncompatible, match="index .* is missing"):
+        run_wgsextract(
+            "vcf", "gatk", "--input", str(cram), "--ref", genome.ref,
+            "--outdir", str(tmp_path / "out"), "--region", "chr1",
+        )  # fmt: skip
+    assert not Path(f"{cram}.crai").exists()
 
 
 # --- GATK at its process boundary ----------------------------------------------
@@ -280,7 +392,9 @@ def _gatk(capsys, genome: Namespace, input_path: str, ref: str, outdir: Path,
     return json.loads(captured.out), captured.err
 
 
-def test_gatk_cuts_a_regional_cram_to_a_bam_it_can_read(genome, gatk, tmp_path, capsys):
+def test_1895_gatk_keeps_grouped_coordinates_during_cram_staging(
+    genome, gatk, tmp_path, capsys
+):
     """A GATK that can't read CRAM 3.1 still calls a CRAM region: the CRAM is cut
     to a temporary BAM of every requested interval (given out of order), and
     the missing .dict is made beside the reference. Nothing else is left beside
@@ -289,16 +403,17 @@ def test_gatk_cuts_a_regional_cram_to_a_bam_it_can_read(genome, gatk, tmp_path, 
     ref = _reference_copy(genome, tmp_path / "ref")
     outdir = tmp_path / "out"
     result, log = _gatk(capsys, genome, genome.cram, ref, outdir, None,
-                   "-r", f"chr1:{SNP2 - 50}-{SNP2 + 50}, chr1:{SNP - 100}-{SNP + 100}")  # fmt: skip
+                   "-r", f"chr1:{SNP2 - 50:,}-{SNP2 + 50:,}, chr1:{SNP - 100:,}-{SNP + 100:,}")  # fmt: skip
 
     assert result["status"] == "ok", result["error"]
     assert vcf_calls(outdir / "gatk.vcf.gz") == genome.calls
     assert (tmp_path / "ref" / "ref.dict").read_text().startswith("@HD")
-    assert sorted(p.name for p in outdir.iterdir()) == [
+    assert caller_output_names(outdir) == [
         "gatk.vcf.gz",
         "gatk.vcf.gz.tbi",
-        "gatk.vcf.manifest.json",
+        "manifests",
     ]
+    assert (outdir / "manifests" / "gatk.vcf.manifest.json").is_file()
     assert list((tmp_path / "systemp").iterdir()) == []
 
 

@@ -24,6 +24,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import venv
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -63,7 +64,10 @@ for arg in "$@"; do printf '%s\\0' "$arg"; done > "$(dirname "$0")/../calls"
 # argparse error, or an option the CLI documents as deprecated.
 PARSE_CHECK = """
 import argparse, contextlib, io, json, sys
+from wgsextract_cli.api._params import from_namespace
+from wgsextract_cli.api.extract import ExtractRegionParams
 from wgsextract_cli.cli.parser import build_parser, parse_args
+from wgsextract_cli.core.utils import UsageError
 
 sys.argv[0] = "wgsextract"
 parser, base_parser = build_parser()
@@ -95,9 +99,14 @@ for argv in json.load(sys.stdin):
     try:
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(stderr):
             args, _ = parse_args(parser, base_parser, argv)
+        if getattr(args, "_command", None) == "extract region":
+            from_namespace(ExtractRegionParams, args)
     except SystemExit as error:
         lines = stderr.getvalue().strip().splitlines()
         results.append(lines[-1] if lines else f"argparse exited {error.code}")
+        continue
+    except UsageError as error:
+        results.append(str(error))
         continue
     if not hasattr(args, "func"):
         results.append("not a runnable subcommand")
@@ -195,6 +204,7 @@ class BundleSandbox:
             "row.code": "hs38",
             "row.final": "hs38.fa.gz",
             "row.name": "multiqc",
+            "row.tool": "multiqc",
             "out_dir": str(data / "output"),
             "dataset_library": str(data / "datasets"),
             "reference_genome_library": str(data / "reference" / "genomes"),
@@ -238,11 +248,12 @@ class BundleSandbox:
             "microarray_call_reasons": "--call-reasons",
             "aadr_sample_id": "research_sample",
             "aadr_sex": "U",
-            "indel_format": "myheritage_gsa_2025",
+            "indel_format": "myheritage_v3",
             "indel_manifest": self._file("manifests/matching chip.csv"),
             "extract_formats": "fasta,bam,vcf",
             "extract_poz": "--poz",
             "extract_ybrowse": "--ybrowse",
+            "extract_y_scope": "--y-scope=associated",
             "extract_unmapped_fastq": "--fastq",
             "lineage_tree_links": "--tree-links",
             "realign_keep_fastq": "--keep-fastq",
@@ -252,7 +263,6 @@ class BundleSandbox:
             "multiqc_force": "--force",
             "fastqc_multiqc": "--multiqc",
             "deepvariant_model": "ONT_R104",
-            "sv_read_type": "--long-read",
             "sv_tandem_repeats": self._file("reference/repeats.bed"),
             "clair3_model": "r1041_e82_400bps_sup_v500",
             "methylation_context": "cpg",
@@ -309,11 +319,11 @@ class BundleSandbox:
             "sign_manifest": self._file("output/manifest.json"),
             "sign_path": vcf,
             "str_catalog": self._file("reference/str_catalog.json"),
-            "sv_caller": "delly",
             "trio_mode": "denovo",
             "trio_vcf_input": vcf,
             "ubam_sample": "sample",
             "vcf_annotate_cols": "ID,INFO/HG",
+            "vcf_path.extra": self._file("input/extra.vcf.gz"),
             "vcf_table_format": "tsv",
             "vep_assembly": "GRCh38",
             "vep_species": "homo_sapiens",
@@ -342,6 +352,11 @@ class BundleSandbox:
             "unalign_se": str(data / "output" / "single.fastq.gz"),
             "merge_output": str(data / "output" / "merged.bam"),
             "merge_sample": "sample",
+            "raw_merge_output": "merged_kit.txt",
+            "dfna_region": "chr21:1-1000",
+            "dfna_min_dp": "10",
+            "dfna_min_gq": "20",
+            "dfna_haploid_contigs": "chrY,chrM",
             "vep_version": "116",
             "microarray_region": "chrM",
             "report_log_lines": "40",
@@ -359,7 +374,9 @@ class BundleSandbox:
             "report_gene_list": "acmg-sf-3.3",
             "sign_identity": "user@example.org",
             "lastResultDocumentPath": str(self.bundle / ".last-results" / "last.json"),
-            "lastFailedResultDocumentPath": str(self.bundle / ".last-results" / "last-failed.json"),
+            "lastFailedResultDocumentPath": str(
+                self.bundle / ".last-results" / "last-failed.json"
+            ),
         }
 
     def _control_values(self) -> dict[str, str]:
@@ -379,7 +396,12 @@ class BundleSandbox:
                     folder.mkdir(parents=True, exist_ok=True)
                     values.setdefault(name, str(folder))
                 elif kind == "path":
-                    values.setdefault(name, self._file(f"files/{name}.txt"))
+                    first = self._file(f"files/{name}.txt")
+                    values.setdefault(name, first)
+                    if control.get("multiple") is True:
+                        second = self._file(f"files/{name}_2.txt")
+                        values.setdefault(f"{name}.extra", second)
+                        values.setdefault(f"{name}.all", f"{first}\n{second}")
         return values
 
     def render(self, value: str) -> str:
@@ -459,9 +481,8 @@ def data_source_arguments(source: dict) -> list[str]:
 def bundle_commands() -> Iterator[tuple[str, str, list[str]]]:
     """Yield (label, script, arguments) for everything the bundle can run.
 
-    Optional argument groups are always included, so every flag is checked;
-    a command with both flags of a pair the CLI takes only one of is checked
-    once with each.
+    Include optional groups so every flag is checked, splitting a command into
+    separate invocations when some groups cannot be used together.
     """
     manifest = load_json(BUNDLE / "manifest.json")
     for phase in ("setup", "uninstall"):
@@ -499,19 +520,34 @@ def bundle_commands() -> Iterator[tuple[str, str, list[str]]]:
                         )
                 actions += control.get("rowActions", [])
             for action in actions:
-                command = action["command"]
+                command = action.get("command")
+                if not command:
+                    continue
                 groups = command.get("optionalArguments", [])
                 flags = {group[0] for group in groups if group}
                 pairs = [pair for pair in EXCLUSIVE_FLAGS if set(pair) <= flags]
-                for left_out in [pair[i] for pair in pairs for i in (0, 1)] or [None]:
+                omit: list[tuple[str, ...]] = [
+                    (pair[i],) for pair in pairs for i in (0, 1)
+                ] or [()]
+                if {
+                    "{{extract_y_scope}}",
+                    "{{extract_poz}}",
+                    "{{extract_ybrowse}}",
+                } <= flags:
+                    omit = [
+                        ("{{extract_y_scope}}",),
+                        ("{{extract_poz}}", "{{extract_ybrowse}}"),
+                    ]
+                for left_out in omit:
                     arguments = command.get("arguments", []) + [
                         argument
                         for group in groups
-                        if not group or group[0] != left_out
+                        if not group or group[0] not in left_out
                         for argument in group
                     ]
                     yield (
-                        f"{label}:{action['id']}" + (f" without {left_out}" if left_out else ""),
+                        f"{label}:{action['id']}"
+                        + (f" without {', '.join(left_out)}" if left_out else ""),
                         script_name(command["executable"]),
                         arguments,
                     )
@@ -532,7 +568,13 @@ class BundleCommandTests(unittest.TestCase):
                     CLI_SCRIPTS | NON_CLI_SCRIPTS,
                     f"classify {script} in CLI_SCRIPTS or NON_CLI_SCRIPTS",
                 )
-                rendered = [self.sandbox.render(argument) for argument in arguments]
+                rendered: list[str] = []
+                for argument in arguments:
+                    stripped = argument.strip()
+                    if stripped.startswith("{{") and stripped.endswith(".all}}"):
+                        rendered.extend(self.sandbox.render(argument).splitlines())
+                    else:
+                        rendered.append(self.sandbox.render(argument))
                 if script in CLI_SCRIPTS:
                     invocations.append(
                         (label, self.sandbox.run_cli_script(script, rendered))
@@ -541,6 +583,83 @@ class BundleCommandTests(unittest.TestCase):
 
     def test_bundle_commands_render_and_reach_wgsextract(self) -> None:
         self.assertGreater(len(self.cli_invocations()), 40)
+
+    @unittest.skipUnless(os.name != "nt" and Path("/bin/sh").is_file(), "POSIX wrapper")
+    def test_1506_installed_cli_runs_without_pixi(self) -> None:
+        sandbox = self.sandbox
+        runtime = sandbox.app_data / "runtime" / "wgsextract-cli"
+        app = runtime / "app"
+        prefix = app / ".pixi" / "envs" / "default"
+        venv.EnvBuilder(symlinks=True).create(prefix)
+        python = prefix / "bin" / "python"
+        scripts = sandbox.bundle / "scripts"
+        pixi = runtime / ".pixi" / "bin" / "pixi"
+        fallback_pixi = pixi.read_bytes()
+        hook = {
+            "environment_variables": {
+                "CONDA_PREFIX": str(prefix),
+                "PATH": f"{prefix / 'bin'}:/does-not-exist",
+            }
+        }
+        # Windows PowerShell can prefix the piped JSON with a UTF-8 BOM.
+        hook_text = shlex.quote("\ufeff" + json.dumps(hook))
+        pixi.write_text(f"#!/bin/sh\nprintf '%s' {hook_text}\n", encoding="utf-8")
+        subprocess.run(
+            [
+                "/bin/sh",
+                str(scripts / "posix" / "run-wgsextract-env.sh"),
+                "--cache-activation",
+            ],
+            env={
+                "PATH": "/usr/bin:/bin",
+                "HOME": str(sandbox.root),
+                "WGSEXTRACT_GUI_APP_DATA": str(sandbox.app_data),
+            },
+            cwd=app,
+            check=True,
+        )
+        cache = app / ".pixi" / "wgsextract-activation.json"
+        activation = cache.read_bytes()
+        cache.write_text("{ broken cache")
+        # A stale cache is an optimization failure, not a command failure.
+        pixi.write_bytes(fallback_pixi)
+        sandbox.run_cli_script("run-wgsextract.sh", ["--version"])
+        cache.write_bytes(activation)
+        pixi.unlink()
+        (app / "wgsextract_cli" / "main.py").write_text(
+            "import sys\n"
+            "assert 'subprocess' not in sys.modules\n"
+            "import os, shutil\n"
+            "def main():\n"
+            "    print(shutil.which('python'))\n"
+            "    print(os.environ['CONDA_PREFIX'])\n"
+            "    print(sys.argv[-1])\n"
+            "    raise SystemExit(9)\n"
+        )
+        result = subprocess.run(
+            [
+                "/bin/sh",
+                str(scripts / "posix" / "run-wgsextract.sh"),
+                "argument with spaces",
+            ],
+            env={
+                "PATH": "/usr/bin:/bin",
+                "HOME": str(sandbox.root),
+                "WGSEXTRACT_GUI_APP_DATA": str(sandbox.app_data),
+                "WGSEXTRACT_GUI_BUNDLE_WORKSPACE": str(sandbox.bundle),
+                "WGSEXTRACT_APP_DIR": str(app.relative_to(sandbox.root)),
+                "PYTHONPATH": str(app),
+            },
+            cwd=sandbox.root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 9, result.stderr)
+        self.assertEqual(
+            result.stdout.splitlines(),
+            [str(python), str(prefix), "argument with spaces"],
+        )
 
     def test_bundle_commands_parse_with_current_cli(self) -> None:
         python = find_cli_python()
@@ -553,6 +672,15 @@ class BundleCommandTests(unittest.TestCase):
                 self.fail(message)
             self.skipTest(message)
         invocations = self.cli_invocations()
+        invocations.append(
+            (
+                "confirmed low-data setup",
+                self.sandbox.run_cli_script(
+                    "bootstrap-reference-library.sh",
+                    ["--allow-large-download", "--network", "low"],
+                ),
+            )
+        )
         result = subprocess.run(
             [str(python), "-c", PARSE_CHECK],
             input=json.dumps(

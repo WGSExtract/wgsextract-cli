@@ -28,6 +28,7 @@ from .shared import (
     _deepvariant_items,
     _public,
     _region_param,
+    _structural_region_param,
     reference_evidence_param,
 )
 
@@ -49,7 +50,7 @@ class _SmallVariantParams(Params):
     )
     region: str | None = param(
         None,
-        help="Chromosomal region (e.g. chrM, chrY:10000-20000)",
+        help="Contig, one base, or inclusive range",
         flags=("-r", "--region"),
     )
     parallel: bool | None = param(
@@ -97,8 +98,8 @@ class VcfSnpParams(_SmallVariantParams):
 
     Ploidy comes from ``ploidy`` or ``ploidy_file``, else the reference
     library's ploidy file, else bcftools' built-in GRCh37/GRCh38 table for
-    the build of the input, or of a FASTA outside any library (its chr1
-    length, ``.dict`` assembly, header description or file name).
+    a build confirmed by the input or reference sequence dictionary.
+    A file or folder name alone does not select a ploidy table.
     """
 
     COMMAND = "vcf snp"
@@ -147,6 +148,9 @@ class VcfCnvParams(_CallerParams):
 
     COMMAND = "vcf cnv"
 
+    region: str | None = _structural_region_param(
+        "One region, a comma-separated list, or a BED file."
+    )
     map: str | None = param(
         None,
         help="Deprecated and ignored: Delly 2 no longer uses mappability maps.",
@@ -168,6 +172,10 @@ class VcfSvParams(_CallerParams):
 
     COMMAND = "vcf sv"
 
+    region: str | None = _structural_region_param(
+        "Delly/Sniffles: one region, a comma-separated list, or BED; "
+        "pbsv: one region only.",
+    )
     caller: str | None = param(
         None,
         help="SV caller to use (default: sniffles for ONT or --long-read, "
@@ -243,11 +251,16 @@ class VcfCallParams(_CallerParams):
     (``vcf indel``), the SV caller's VCF (``vcf sv``) and ``cnv.vcf.gz``
     (``vcf cnv``). With ``reference_evidence`` gvcf, SNPs and indels go into
     ``bcftools.g.vcf.gz`` alone. ``merge`` joins the parts, by position, into
-    ``variants.vcf.gz`` (``variants.g.vcf.gz`` with the gVCF; output role
+    ``variants.vcf.gz`` (``variants.g.vcf.gz`` with the gVCF, or
+    ``variants_<caller>.vcf.gz`` for SV/CNV alone; output role
     ``merged_variants``) and removes them."""
 
     COMMAND = "vcf call"
 
+    region: str | None = _structural_region_param(
+        "One region, a comma-separated list, or BED (Delly/Sniffles without "
+        "SNP/indel calling); pbsv: one region only.",
+    )
     types: str = param(
         "snp,indel",
         help="Comma-separated variant types to call: snp and indel (bcftools), "
@@ -257,8 +270,9 @@ class VcfCallParams(_CallerParams):
     )
     merge: bool = param(
         False,
-        help="Merge the called types into one variants.vcf.gz (+ .tbi), or "
-        "variants.g.vcf.gz with the gVCF, in place of each type's own VCF.",
+        help="Merge the called types into one variants.vcf.gz (+ .tbi), "
+        "variants.g.vcf.gz with the gVCF, or variants_<caller>.vcf.gz for "
+        "SV/CNV alone, in place of each type's own VCF.",
         action="store_true",
     )
     reference_evidence: str | None = param(
@@ -465,7 +479,7 @@ class VcfClair3Params(_CallerParams):
 
     region: str | None = param(
         None,
-        help="Chromosomal region (e.g. chr20:1-1000000)",
+        help="Contig, base, range, or BED",
         flags=("-r", "--region"),
         splits=_comma_items,
     )
@@ -513,6 +527,7 @@ class VcfPhaseParams(_CallerParams):
         config_key="default_input_vcf",
         doc="The calls to phase, read with ``input`` (not instead of it).",
     )
+    sample: str | None = param(None, help="VCF sample name.")
     region: str | None = _region_param(
         "Phase only these regions (e.g. chr20 or chr20:1-1000000, comma-separated)"
     )

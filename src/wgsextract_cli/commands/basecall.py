@@ -15,15 +15,18 @@ import sys
 import tempfile
 from pathlib import Path
 
-from wgsextract_cli.api.align import DORADO_MODELS, BasecallParams
+from wgsextract_cli.api._specs.align import (
+    DORADO_MODELS,
+    BasecallParams,
+    models_directory,
+)
 from wgsextract_cli.cli.registration.basecall import register as register
 from wgsextract_cli.commands._extract_helpers import cleanup_files
+from wgsextract_cli.core.alignment.samtools_commands import alignment_index
 from wgsextract_cli.core.atomic_output import atomic_outputs_enabled, safe_output
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.dependency_checks import verify_dependencies
-from wgsextract_cli.core.dev_download_cache import wgsextract_cache_root
 from wgsextract_cli.core.results import current_result, human_output, warn
-from wgsextract_cli.core.samtools_commands import alignment_index
 from wgsextract_cli.core.temp_directory import scratch_parent
 from wgsextract_cli.core.tool_catalog import INSTALL_HINTS
 from wgsextract_cli.core.utils import (
@@ -46,13 +49,6 @@ FAST5_HINT = (
 _DEVICE = re.compile(r"(auto|cpu|metal|cuda:(all|\d+(,\d+)*))")
 _MODEL = re.compile(rf"({'|'.join(DORADO_MODELS)})(@(v\d+(\.\d+)*|latest))?")
 _MODIFICATION = re.compile(r"[A-Za-z0-9_]+")
-
-
-def models_directory(value: Path | str | None) -> Path:
-    """Where Dorado keeps its models: the given folder, else the cache's."""
-    if value:
-        return Path(value).expanduser()
-    return wgsextract_cache_root() / "dorado-models"
 
 
 def resolve_dorado(explicit: str | None) -> tuple[str, str]:
@@ -247,13 +243,14 @@ def run_basecall(params: BasecallParams) -> None:
     model = str(Path(params.model).expanduser()) if model_folder else params.model
     pod5_files(source)
     if not model_folder or codes:
-        from wgsextract_cli.core.network_policy import require_download
+        from wgsextract_cli.core.network_policy import require_download, require_network
 
         require_download(
             "Dorado models (a model name/modification can send POD5 chemistry "
             "metadata and model identifiers to Oxford Nanopore); use --model "
             "with a local model directory and no --modified-bases to stay offline"
         )
+        require_network("Dorado models")
     device = resolve_device(params.device)
     verify_dependencies(["samtools"])
     dorado, version = resolve_dorado(params.dorado_path)

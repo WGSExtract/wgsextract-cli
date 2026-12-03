@@ -19,18 +19,18 @@
       "kind": "action",
       "pageID": "library",
       "sectionID": "databases-tools",
+      "controlID": "reference_data",
       "actionID": "aadr-2m-install",
-      "inputs": {
-        "fieldValues": {
-          "library.aadrInstalled": "false"
-        }
+      "rowID": "aadr-2m",
+      "rowValues": {
+        "status": "missing"
       },
       "timeoutSeconds": 7200
     },
     {
       "id": "aadr-2m-export",
       "kind": "action",
-      "pageID": "microarray",
+      "pageID": "extract",
       "sectionID": "microarray-formats",
       "actionID": "microarray-generate",
       "timeoutSeconds": 14400

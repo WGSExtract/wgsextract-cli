@@ -1,24 +1,34 @@
 """Filesystem paths shared by the CLI and its string-based tool boundaries."""
 
-import logging
 import ntpath
 import os
 import sys
 from os import PathLike, fspath
-from pathlib import Path
+from pathlib import Path, PurePath, PureWindowsPath
 from typing import TypeAlias
-from urllib.parse import urlsplit
+from urllib.parse import quote
 
 PathInput: TypeAlias = str | PathLike[str]
+
+
+def sqlite_readonly_uri(path: PurePath, *, immutable: bool = False) -> str:
+    """Make a SQLite URI from an absolute path, with no remote authority."""
+    if isinstance(path, PureWindowsPath) and path.drive.startswith("\\\\"):
+        # SQLite needs the two UNC slashes in the path, not in the authority.
+        uri = "file://" + quote(path.as_posix(), safe="/")
+    else:
+        uri = path.as_uri()
+    return uri + ("?mode=ro&immutable=1" if immutable else "?mode=ro")
 
 
 def java_local_path(path: PathInput) -> str:
     """Keep local Windows drive paths from being mistaken for URI schemes."""
     value = fspath(path)
-    if sys.platform == "win32" and (
-        ntpath.splitdrive(value)[0] or not urlsplit(value).scheme
-    ):
-        return ntpath.normpath(value)
+    if sys.platform == "win32":
+        from urllib.parse import urlsplit
+
+        if ntpath.splitdrive(value)[0] or not urlsplit(value).scheme:
+            return ntpath.normpath(value)
     return value
 
 
@@ -33,6 +43,20 @@ def absolute_path(path: PathInput) -> Path:
         else:
             parts.append(part)
     return Path(absolute.anchor, *parts)
+
+
+def same_path(first: PathInput, second: PathInput) -> bool:
+    """Compare filesystem identity, falling back to names for absent paths."""
+    try:
+        return Path(first).samefile(second)
+    except FileNotFoundError:
+        return absolute_path(first) == absolute_path(second)
+
+
+def file_generation(path: PathInput) -> tuple[int, int, int, int, int]:
+    """A stat-based fingerprint that detects ordinary writes and replacements."""
+    info = os.stat(path)
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
 
 def windows_local_app_dir(app: str, author: str) -> Path | None:
@@ -51,6 +75,8 @@ def expand_path(path: PathInput) -> str:
     try:
         return str(Path(value).expanduser())
     except RuntimeError:
+        import logging
+
         logging.warning(
             "Could not expand home directory in %s; keeping the path unchanged.",
             value,
@@ -63,6 +89,8 @@ def command_is_path(command: str) -> bool:
     try:
         return Path(command).exists()
     except OSError as exc:
+        import logging
+
         logging.debug("Command is not a filesystem path (errno %s).", exc.errno)
         return False
 

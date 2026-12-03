@@ -1,18 +1,17 @@
 import contextlib
-import functools
 import logging
 import re
 import subprocess
 import tempfile
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
 
 from pyliftover import LiftOver
 
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api.microarray import MicroarrayParams
+from wgsextract_cli.api._specs.microarray import MicroarrayParams
 from wgsextract_cli.cli.registration.microarray import register as register
 from wgsextract_cli.core.aadr_resources import AADR_2M_FILENAME, require_aadr_2m
 from wgsextract_cli.core.alignment.health import warn_about_alignment
@@ -20,7 +19,6 @@ from wgsextract_cli.core.builds import (
     is_hg37_build,
     is_hg38_build,
     is_t2t_build,
-    ploidy_for_build,
 )
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependency_checks import (
@@ -32,19 +30,19 @@ from wgsextract_cli.core.genotype_qc import (
     warn_about_genotypes,
     warn_low_depth,
 )
-from wgsextract_cli.core.messages import LOG_MESSAGES
+from wgsextract_cli.core.messages import LOG_MESSAGES as SHARED_LOG_MESSAGES
 from wgsextract_cli.core.microarray.aadr import (
     aadr_chain,
     aadr_panel,
-    aadr_vcf_nocalls,
     build_aadr_target,
     validate_aadr_sample_id,
-    write_aadr_outputs,
 )
-from wgsextract_cli.core.microarray.formats import resolve_format_key
+from wgsextract_cli.core.microarray.formats import (
+    COMBINED_V3_FORMAT,
+    resolve_format_key,
+)
 from wgsextract_cli.core.microarray.identity import identity_policy, load_rsid_map
 from wgsextract_cli.core.microarray.indels import (
-    IndelCalls,
     call_manifest_indels,
     indel_manifest_bindings,
 )
@@ -55,8 +53,8 @@ from wgsextract_cli.core.microarray.quirks import (
 )
 from wgsextract_cli.core.microarray.targets import (
     build_genome_wide_target,
-    chain_to_grch37,
     fetch_requested_chains,
+    installed_lifted_chain,
     is_genome_wide_target,
     lifted_chain,
     output_chain_key,
@@ -67,10 +65,11 @@ from wgsextract_cli.core.microarray.templates import (
     get_template_format,
 )
 from wgsextract_cli.core.paths import absolute_path
-from wgsextract_cli.core.reference_assets import input_stem, resolve_reference_library
+from wgsextract_cli.core.ref_library.assets import input_stem
 from wgsextract_cli.core.reference_resolver import ReferenceLibrary
-from wgsextract_cli.core.results import FileRecord, current_result, warn
-from wgsextract_cli.core.sample_ploidy import sex_samples_args
+from wgsextract_cli.core.region_selection import bcftools_region_args
+from wgsextract_cli.core.results import FileRecord, current_result
+from wgsextract_cli.core.sample_ploidy import ploidy_args, sex_samples_args
 from wgsextract_cli.core.table_writer import (
     Column,
     check_format,
@@ -82,7 +81,6 @@ from wgsextract_cli.core.utils import (
     UsageError,
     WGSExtractError,
     get_resource_threads,
-    run_command,
 )
 from wgsextract_cli.core.variant_files import (
     calculate_bam_md5,
@@ -92,40 +90,26 @@ from wgsextract_cli.core.variant_files import (
 from wgsextract_cli.core.variant_sample import indexed_sample_vcf, prepare_input_vcf
 from wgsextract_cli.core.warnings import print_warning
 
-from . import _microarray_reuse as reuse
-from ._microarray_combined import (
+from ._microarray import reuse
+from ._microarray.combined import (
     _write_microarray_combined_kit,
-    record_aadr,
     record_kept,
-    record_kit,
-    record_liftover,
     record_microarray_run,
     replay_liftover,
 )
-from ._microarray_vcf import (
+from ._microarray.outputs import PACKAGED_ASSETS as PACKAGED_ASSETS
+from ._microarray.outputs import (
+    _convert_microarray_outputs,
+    _liftover_chain_for,
+)
+from ._microarray.outputs import _template_search_roots as _template_search_roots
+from ._microarray.vcf import (
     _alignment_chromosomes,
-    _normalize_region_args_for_input,
     _prepare_microarray_vcf,
     _prepare_vcf_target_tab_for_input,
 )
 
-PACKAGED_ASSETS = absolute_path(__file__).parents[1] / "assets"
-
-
 _HG19_TO_HG38 = "hg19ToHg38.over.chain.gz"
-
-
-def _template_search_roots(ref_fasta: str, lib: ReferenceLibrary) -> list[str]:
-    roots = []
-    ref_dir = str(Path(ref_fasta).parent)
-    if ref_dir:
-        roots.append(ref_dir)
-    # Templates ship with the reference library (`ref bootstrap`); search it too
-    # when --ref is a FASTA kept elsewhere. Last, the few the CLI ships itself.
-    for root in (lib.root, resolve_reference_library(), str(PACKAGED_ASSETS)):
-        if root and root not in roots:
-            roots.append(root)
-    return roots
 
 
 def _target_root(lib: ReferenceLibrary) -> str | None:
@@ -140,169 +124,6 @@ def _target_root(lib: ReferenceLibrary) -> str | None:
         ):
             return lib.beside_fasta
     return lib.root
-
-
-def _liftover_chain_for(lib: ReferenceLibrary, *, download: bool = False) -> str | None:
-    """Return the hg38->hg19 chain when liftover is needed (vendor templates use hg19)."""
-    if lib.build and is_t2t_build(lib.build):
-        raise WGSExtractError(
-            "Microarray formats use hg19 coordinates; T2T input is not supported."
-        )
-    if not (lib.build and is_hg38_build(lib.build)):
-        return None
-    if lib.liftover_chain:
-        return lib.liftover_chain
-    if download and lib.root:
-        return chain_to_grch37(lib.root, "GRCh38", lib.resource_roots)
-    raise WGSExtractError(
-        "hg38 input needs the hg38ToHg19 liftover chain "
-        "(hg38ToHg19.over.chain.gz) for microarray formats, "
-        f"but it isn't in {lib.searched_description()} (or their downloads/, ref/ and "
-        "microarray/ subdirectories). Rerun with --download to fetch it, "
-        "or set reference_library in config.toml to a library that has it."
-    )
-
-
-def _convert_microarray_outputs(
-    *,
-    params: MicroarrayParams,
-    outdir: str,
-    base_name: str,
-    lib: ReferenceLibrary,
-    combined_kit_txt: str,
-    ref_fasta: str,
-    start_total: float,
-    aadr_vcf: str | None = None,
-    aadr_workdir: str | None = None,
-    aadr_liftover: LiftOver | None = None,
-    indel_calls: IndelCalls | None = None,
-    legacy_combined_kit_txt: str | None = None,
-    formats: list[str] | None = None,
-) -> dict[str, GenotypeTally]:
-    """Write the requested outputs (``formats``, default all of
-    ``params.formats``); return each vendor file's autosomal tally."""
-    from wgsextract_cli.core.microarray.templates import (
-        convert_to_vendor_format,
-        get_template_format,
-        liftover_hg38_to_hg19,
-    )
-
-    identity = identity_policy(params)
-    quirks = quirks_mode(params)
-    converter: Callable[..., GenotypeTally] = convert_to_vendor_format
-    if identity.resolve_rsids:
-        converter = functools.partial(converter, identity=identity)
-    if quirks != "corrected":
-        converter = functools.partial(converter, quirks=quirks)
-
-    template_search_roots = _template_search_roots(ref_fasta, lib)
-    liftover: dict[str, int] = {}
-    requested_formats = params.formats.split(",") if formats is None else formats
-
-    # 3. Liftover if needed (vendor templates use hg19 coordinates)
-    final_txt = legacy_combined_kit_txt or combined_kit_txt
-    chain = (
-        _liftover_chain_for(lib)
-        if any(aadr_panel(key) is None for key in requested_formats)
-        else None
-    )
-    if chain:
-        combined_path = Path(final_txt)
-        hg19_txt = str(combined_path.with_name(combined_path.stem + "_hg19.txt"))
-        logging.info(LOG_MESSAGES["micro_liftover_warn"])
-        start_lift = time.time()
-        try:
-            lifted = liftover_hg38_to_hg19(
-                final_txt,
-                hg19_txt,
-                chain,
-                templates_dir=template_search_roots,
-                reflib_dir=(
-                    resolve_reference_library()
-                    if settings.get("reference_library")
-                    else None
-                ),
-            )
-        except (OSError, ValueError) as e:
-            raise WGSExtractError(f"Microarray liftover failed: {e}") from e
-        # Kept on the outputs too, so a run that reuses them reports them.
-        liftover = {f"liftover_{key}": n for key, n in lifted._asdict().items()}
-        record_liftover(liftover)
-        final_txt = hg19_txt
-        record_kept(hg19_txt, outdir, "combined_kit_hg19", liftover)
-        logging.info(f"Liftover took {time.time() - start_lift:.2f}s")
-
-    # 4. Convert to vendor formats
-    start_fmt = time.time()
-    tallies: dict[str, GenotypeTally] = {}
-    vcf_nocalls = None
-    written_panels: set[str] = set()
-    for fmt_key in requested_formats:
-        panel = aadr_panel(fmt_key)
-        if panel:
-            if panel in written_panels:
-                continue
-            output_prefix = str(Path(outdir, f"{base_name}_AADR_{panel}"))
-            try:
-                if not written_panels and aadr_vcf:
-                    vcf_nocalls = aadr_vcf_nocalls(aadr_vcf, aadr_workdir or outdir)
-                write_aadr_outputs(
-                    panel,
-                    (
-                        combined_kit_txt
-                        if panel == "2m"
-                        else legacy_combined_kit_txt or combined_kit_txt
-                    ),
-                    output_prefix,
-                    sample_id=params.aadr_sample_id,
-                    sex=params.aadr_sex,
-                    lifter=aadr_liftover,
-                    vcf_nocalls=vcf_nocalls,
-                    reflib_dir=getattr(lib, "root", None),
-                )
-            except (
-                OSError,
-                ValueError,
-                subprocess.SubprocessError,
-                WGSExtractError,
-            ) as e:
-                raise WGSExtractError(f"Failed to generate AADR {panel}: {e}") from e
-            record_aadr(outdir, base_name, panel)
-            written_panels.add(panel)
-            continue
-        real_fmt = resolve_format_key(fmt_key)
-        if real_fmt is None:
-            continue
-
-        logging.info(LOG_MESSAGES["micro_generating_fmt"].format(format=real_fmt))
-
-        fmt_info = get_template_format(real_fmt)
-        suffix = fmt_info["suffix"] if fmt_info else ".txt"
-        output_file = str(Path(outdir, f"{base_name}_{real_fmt}{suffix}"))
-        try:
-            lift_chain = (
-                lifted_chain(lib.root, fmt_info["build"], lib.resource_roots)
-                if fmt_info and fmt_info.get("build") and lib.root
-                else None
-            )
-            format_converter = (
-                functools.partial(converter, indel_calls=indel_calls[real_fmt])
-                if indel_calls is not None and real_fmt in indel_calls
-                else converter
-            )
-            tallies[real_fmt] = format_converter(
-                real_fmt, final_txt, output_file, template_search_roots, lift_chain
-            )
-        except (OSError, ValueError, WGSExtractError) as e:
-            raise WGSExtractError(f"Failed to generate {real_fmt}: {e}") from e
-        record_kit(output_file, real_fmt, tallies[real_fmt], liftover)
-        logging.info(f"Generated {output_file}")
-    fmt_duration = time.time() - start_fmt
-    logging.info(f"Format conversion (all) took {fmt_duration:.2f}s")
-
-    total_duration = time.time() - start_total
-    logging.info(f"Total microarray process took {total_duration:.2f}s")
-    return tallies
 
 
 def run_microarray(params: MicroarrayParams) -> None:
@@ -325,7 +146,7 @@ def _run(params: MicroarrayParams, cleanup: contextlib.ExitStack) -> None:
             "no vendor or mitochondrial strand is inferred."
         )
     if not params.input:
-        raise UsageError(LOG_MESSAGES["input_required"])
+        raise UsageError(SHARED_LOG_MESSAGES["input_required"])
     input_path = str(params.input)
     verify_paths_exist({"--input": input_path})
     indel_bindings = indel_manifest_bindings(params)
@@ -390,7 +211,9 @@ def _run(params: MicroarrayParams, cleanup: contextlib.ExitStack) -> None:
         logging.debug(f"Resolved Liftover Chain: {lib.liftover_chain}")
 
     if not ref_fasta or not Path(ref_fasta).is_file():
-        message = LOG_MESSAGES["ref_required_for"].format(task="microarray generation")
+        message = SHARED_LOG_MESSAGES["ref_required_for"].format(
+            task="microarray generation"
+        )
         raise WGSExtractError(message)
     current_result().set_reference(ref_fasta, lib.build)
     if indel_bindings and not (
@@ -422,7 +245,7 @@ def _run(params: MicroarrayParams, cleanup: contextlib.ExitStack) -> None:
             )
 
     if lib.build and is_t2t_build(lib.build):
-        from ._microarray_chm13 import run_chm13
+        from ._microarray.chm13 import run_chm13
 
         check_depth()
         try:
@@ -460,6 +283,11 @@ def _run(params: MicroarrayParams, cleanup: contextlib.ExitStack) -> None:
             )
         return
 
+    # Calling an alignment needs its build's ploidy; an unrecognised build is
+    # refused rather than called all-diploid (#1334). A VCF isn't called.
+    ploidy = (
+        [] if is_vcf else ploidy_args(None, ploidy_file, lib, options="--ploidy-file")
+    )
     if legacy_requested:
         lib.liftover_chain = _liftover_chain_for(lib, download=params.download is True)
 
@@ -491,7 +319,7 @@ def _run(params: MicroarrayParams, cleanup: contextlib.ExitStack) -> None:
         )
 
     # Reuse what an earlier run made from these same inputs (see
-    # _microarray_reuse); regenerate only what changed or is missing.
+    # _microarray/reuse.py); regenerate only what changed or is missing.
     if not ref_vcf_tab and not aadr_panels:
         raise WGSExtractError(
             "--ref-vcf-tab is required and could not be auto-resolved."
@@ -499,31 +327,20 @@ def _run(params: MicroarrayParams, cleanup: contextlib.ExitStack) -> None:
     if ref_vcf_tab and not Path(ref_vcf_tab).is_file():
         raise WGSExtractError(f"--ref-vcf-tab not found: {ref_vcf_tab}")
     Path(outdir).mkdir(parents=True, exist_ok=True)
-    region_args = ["-r", params.region] if params.region else []
     input_chroms = None
     if params.region and not is_vcf:
-        try:
-            input_chroms = _alignment_chromosomes(input_path, ref_fasta)
-            region_args = _normalize_region_args_for_input(region_args, input_chroms)
-        except (OSError, subprocess.SubprocessError, WGSExtractError) as e:
-            raise WGSExtractError(f"Microarray target normalization failed: {e}") from e
-    if ploidy_file:
-        ploidy_args = ["--ploidy-file", ploidy_file]
-    elif lib.build and (is_hg37_build(lib.build) or is_hg38_build(lib.build)):
-        ploidy_args = ["--ploidy", ploidy_for_build(lib.build)]
-    else:
-        warn(
-            "build_unknown",
-            f"Unknown reference build {lib.build!r}; calling all chromosomes diploid.",
-            build=lib.build,
+        input_chroms = _alignment_chromosomes(input_path, ref_fasta)
+        region_args = bcftools_region_args(
+            params.region, lengths=dict.fromkeys(input_chroms)
         )
-        ploidy_args = ["--ploidy", "2"]
+    else:
+        region_args = bcftools_region_args(params.region, vcf=input_path)
     # Resolve declarations and evidence before deciding outputs are fresh.
     sex_args = cleanup.enter_context(
         sex_samples_args(
             input_path,
             outdir,
-            ploidy_args,
+            ploidy,
             region=region_args[1] if region_args else None,
             reference=ref_fasta,
         )
@@ -561,7 +378,14 @@ def _run(params: MicroarrayParams, cleanup: contextlib.ExitStack) -> None:
                     _template_search_roots(ref_fasta, lib), key
                 )
             ]
-            if (fmt := get_template_format(key)) and (lifted := fmt.get("build")):
+            if key == COMBINED_V3_FORMAT:
+                chain = (
+                    lifted_chain(lib.root, "NCBI36", lib.resource_roots)
+                    if params.download is True and lib.root
+                    else installed_lifted_chain(lib.root, "NCBI36", lib.resource_roots)
+                )
+                units[key].extra[output_chain_key("NCBI36")] = resource_identity(chain)
+            elif (fmt := get_template_format(key)) and (lifted := fmt.get("build")):
                 chain = lifted_chain(lib.root, lifted, lib.resource_roots)
                 units[key].extra[output_chain_key(lifted)] = resource_identity(chain)
     for unit in units.values():
@@ -602,6 +426,7 @@ def _run(params: MicroarrayParams, cleanup: contextlib.ExitStack) -> None:
             ref_fasta=ref_fasta,
             start_total=time.time(),
             formats=[unit_formats[key] for key in stale],
+            resolve_template_roots=_template_search_roots,
         )
         _finish_run(
             params, units, inputs, outdir, base_name, kept_kit, vcf_sample, tallies
@@ -609,35 +434,19 @@ def _run(params: MicroarrayParams, cleanup: contextlib.ExitStack) -> None:
         return
     check_depth()
 
-    legacy_target = None
-    legacy_workdir = None
     if aadr_panels:
-        Path(outdir).mkdir(parents=True, exist_ok=True)
-        calling_outdir = tempfile.mkdtemp(prefix="AADR_", dir=outdir)
-        try:
-            legacy_panels = [panel for panel in aadr_panels if panel != "2m"]
-            if "2m" in aadr_panels and is_vcf and (legacy_panels or legacy_requested):
-                legacy_workdir = str(Path(calling_outdir, "legacy"))
-                Path(legacy_workdir).mkdir()
-                legacy_target = (
-                    build_aadr_target(
-                        legacy_panels,
-                        legacy_workdir,
-                        lifter,
-                        ref_vcf_tab if params.ref_vcf_tab or legacy_requested else None,
-                    )
-                    if legacy_panels
-                    else ref_vcf_tab
-                )
-            ref_vcf_tab = build_aadr_target(
-                aadr_panels,
-                calling_outdir,
-                lifter,
-                ref_vcf_tab if params.ref_vcf_tab or legacy_requested else None,
-                reflib_dir=lib.resource_root("aadr/" + AADR_2M_FILENAME),
-            )
-        except (OSError, ValueError) as e:
-            raise WGSExtractError(f"Could not prepare AADR targets: {e}") from e
+        calling_outdir, ref_vcf_tab, legacy_target, legacy_workdir = _aadr_targets(
+            aadr_panels,
+            outdir,
+            ref_vcf_tab,
+            lifter,
+            is_vcf=is_vcf,
+            legacy_requested=legacy_requested,
+            explicit_target=bool(params.ref_vcf_tab),
+            lib=lib,
+        )
+    else:
+        legacy_target = legacy_workdir = None
 
     if not ref_vcf_tab:
         message = "--ref-vcf-tab is required and could not be auto-resolved."
@@ -676,7 +485,7 @@ def _run(params: MicroarrayParams, cleanup: contextlib.ExitStack) -> None:
         is_vcf=is_vcf,
         ref_vcf_tab=ref_vcf_tab,
         region_args=region_args,
-        ploidy_args=ploidy_args + sex_args,
+        ploidy_args=ploidy + sex_args,
         ref_fasta=ref_fasta,
         threads=threads,
         start_vcf=start_vcf,
@@ -696,7 +505,7 @@ def _run(params: MicroarrayParams, cleanup: contextlib.ExitStack) -> None:
             params=calling_params,
             lib=lib,
             outdir=outdir,
-            ploidy_args=ploidy_args + sex_args,
+            ploidy_args=ploidy + sex_args,
             threads=threads,
             lifter=lifter,
         )
@@ -741,6 +550,7 @@ def _run(params: MicroarrayParams, cleanup: contextlib.ExitStack) -> None:
         legacy_combined_kit_txt=legacy_combined_kit_txt,
         # The combined kit was just written; skip the up-to-date kits.
         formats=[unit_formats[key] for key in stale if key in unit_formats],
+        resolve_template_roots=_template_search_roots,
     )
     if table_format:
         _export_genotypes(
@@ -765,6 +575,49 @@ def _run(params: MicroarrayParams, cleanup: contextlib.ExitStack) -> None:
         vcf_sample,
         tallies,
     )
+
+
+def _aadr_targets(
+    aadr_panels: list[str],
+    outdir: str,
+    ref_vcf_tab: str | None,
+    lifter: LiftOver | None,
+    *,
+    is_vcf: bool,
+    legacy_requested: bool,
+    explicit_target: bool,
+    lib: ReferenceLibrary,
+) -> tuple[str, str, str | None, str | None]:
+    legacy_target = None
+    legacy_workdir = None
+    Path(outdir).mkdir(parents=True, exist_ok=True)
+    calling_outdir = tempfile.mkdtemp(prefix="AADR_", dir=outdir)
+    try:
+        legacy_panels = [panel for panel in aadr_panels if panel != "2m"]
+        if "2m" in aadr_panels and is_vcf and (legacy_panels or legacy_requested):
+            legacy_workdir = str(Path(calling_outdir, "legacy"))
+            Path(legacy_workdir).mkdir()
+            legacy_target = (
+                build_aadr_target(
+                    legacy_panels,
+                    legacy_workdir,
+                    lifter,
+                    ref_vcf_tab if explicit_target or legacy_requested else None,
+                )
+                if legacy_panels
+                else ref_vcf_tab
+            )
+        ref_vcf_tab = build_aadr_target(
+            aadr_panels,
+            calling_outdir,
+            lifter,
+            ref_vcf_tab if explicit_target or legacy_requested else None,
+            reflib_dir=lib.resource_root("aadr/" + AADR_2M_FILENAME),
+        )
+    except (OSError, ValueError) as e:
+        raise WGSExtractError(f"Could not prepare AADR targets: {e}") from e
+
+    return calling_outdir, ref_vcf_tab, legacy_target, legacy_workdir
 
 
 def _output_units(
@@ -901,32 +754,15 @@ def _vcf_input_layout(
     blocks say which sites were called, so unless --assume-hom-ref (or
     microarray_assume_hom_ref in config.toml) is given, targets outside them
     become no-calls."""
-    from .vcf.consensus import is_gvcf
+    from wgsextract_cli.core.vcf_input import is_gvcf
+    from wgsextract_cli.core.vcf_samples import list_samples, vcf_sample_index
 
     input_path = str(params.input)
-    try:
-        listed = run_command(
-            ["bcftools", "query", "--list-samples", input_path], capture_output=True
-        )
-    except (OSError, subprocess.SubprocessError) as e:
-        raise WGSExtractError(f"Could not read the samples of {input_path}: {e}") from e
-    samples = [name for name in str(listed.stdout).splitlines() if name.strip()]
-    if not samples:
-        raise WGSExtractError(
-            f"{input_path} has no sample genotype columns, so it can't become a "
-            "microarray kit."
-        )
-    requested = params.sample
-    if requested and requested not in samples:
-        raise WGSExtractError(
-            f"Sample '{requested}' is not in {input_path} (samples: "
-            f"{', '.join(samples)})."
-        )
-    if not requested and len(samples) > 1:
-        raise UsageError(
-            f"{input_path} has {len(samples)} samples; choose one with --sample "
-            f"({', '.join(samples)})."
-        )
+    samples = list_samples(input_path)
+    index = vcf_sample_index(samples, params.sample, path=input_path)
+    current_result().add_metrics(
+        vcf_sample=samples[index], vcf_multisample=len(samples) > 1
+    )
     gvcf = is_gvcf(input_path)
     if (
         gvcf
@@ -938,7 +774,7 @@ def _vcf_input_layout(
             "and targets no record covers are no-calls."
         )
         params = replace(params, assume_hom_ref=False)
-    return (requested if len(samples) > 1 else None), gvcf, params
+    return (samples[index] if len(samples) > 1 else None), gvcf, params
 
 
 run = cli_handler(MicroarrayParams, run_microarray)

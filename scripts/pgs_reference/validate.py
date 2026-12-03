@@ -31,7 +31,9 @@ import csv
 import json
 import math
 import sys
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -39,7 +41,7 @@ HERE = Path(__file__).resolve().parent
 NAME = "wgsextract-pgs-hgdp1kg-v2.npz"
 
 
-def _built(work: Path, scores: dict) -> list[str]:
+def _built(work: Path, scores: Mapping[str, object]) -> list[str]:
     """The scores built in ``work``: with ``package --base``, the others were
     copied from the base reference and are validated with it."""
     return [i for i in scores if (work / "scores" / f"{i}.all.npy").is_file()]
@@ -50,9 +52,10 @@ def _samples(work: Path) -> list[dict[str, str]]:
         return list(csv.DictReader(f, delimiter="\t"))
 
 
-def _info(work: Path) -> dict:
+def _info(work: Path) -> dict[str, Any]:
     with np.load(work / NAME) as data:
-        return json.loads(str(data["info"]))
+        info: dict[str, Any] = json.loads(str(data["info"]))
+    return info
 
 
 def ours(work: Path, targets: list[str]) -> None:
@@ -143,13 +146,13 @@ def phase1(work: Path, scores: Path, samples: list[str]) -> None:
                             "-Oz", "-o", f"{tmp}/{s}.vcf.gz", f"{tmp}/{s}.vcf"], check=True)  # fmt: skip
         for pgs_id in _built(work, reference.info["scores"]):
             with (work / "scores" / f"{pgs_id}.rows.tsv").open() as f:
-                rows = list(csv.DictReader(f, delimiter="\t"))
+                score_rows = list(csv.DictReader(f, delimiter="\t"))
             # The reference's missing genotypes are imputed with panel-wide
             # frequencies (plink2 --read-freq); so are these.
             panel_f = np.array(
                 [
                     freq[r["id"]] if r["effect_is_alt"] == "1" else 1 - freq[r["id"]]
-                    for r in rows
+                    for r in score_rows
                 ]
             )
             sums = np.load(work / "scores" / f"{pgs_id}.all.npy")
@@ -186,13 +189,13 @@ def theirs(work: Path) -> None:
     samples["Unrelated"] = samples["training_row"].astype(int) >= 0
     ref = samples[samples["Unrelated"]].copy().set_index("IID")
     ours_df = pd.read_csv(work / "validate" / "ours.tsv", sep="\t")
-    report: dict = {}
+    report: dict[str, dict[str, object]] = {}
     for pgs_id in _built(work, info["scores"]):
         scores = np.load(work / "scores" / f"{pgs_id}.all.npy")
         all_scores = pd.Series(scores, index=samples["IID"])
         ref["score"] = all_scores.loc[ref.index].values
         target = ours_df[ours_df["pgs_id"] == pgs_id].copy().set_index("sample")
-        result = {}
+        result: dict[str, object] = {}
         for method in ("Mahalanobis", "RandomForest"):
             _, assigned, _ = compare_ancestry(
                 ref_df=ref, ref_pop_col="region", target_df=target, ref_train_col="Unrelated",

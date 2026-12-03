@@ -1,20 +1,28 @@
 """Where tools come from: PATH (the Pixi environment) first, then the tool's
 own Pixi environment, the same on Windows as on macOS and Linux."""
 
+import json
 import os
 import sys
 import tempfile
+import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 
+from tests.fake_tools import FakePixi, python_tool
+from tests.fakes.pixi import fake_pixi as fake_pixi
+
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../src")))
 
+from wgsextract_cli import api  # noqa: E402
 from wgsextract_cli.core import (  # noqa: E402
     config,
     dependencies,
+    execution_context,
     pixi_tools,
     runtime,
 )
@@ -22,7 +30,6 @@ from wgsextract_cli.core.paths import expand_path  # noqa: E402
 from wgsextract_cli.core.tool_catalog import JAVA_JAR  # noqa: E402
 from wgsextract_cli.core.utils import (  # noqa: E402
     _normalize_subprocess_cmd,
-    run_command,
 )
 
 
@@ -34,6 +41,139 @@ def _outside_a_pixi_environment(monkeypatch):
 
 
 PIXI_EXE = r"C:\Users\test\.pixi\bin\pixi.exe"
+
+
+@pytest.mark.parametrize("tool", ["java17", "granite"])
+def test_1713_scoped_config_resolves_its_own_executable(tmp_path, tool):
+    configs = []
+    for name in ("outer", "inner"):
+        executable = tmp_path / f"{name}-{tool}.exe"
+        executable.touch()
+        path = tmp_path / f"{name}.toml"
+        path.write_text(f"{tool}_executable = {json.dumps(str(executable))}\n")
+        configs.append((path, str(executable)))
+
+    (outer, outer_tool), (inner, inner_tool) = configs
+    with config.scoped_config(outer):
+        assert dependencies.get_tool_path(tool) == outer_tool
+        with config.scoped_config(inner):
+            assert dependencies.get_tool_path(tool) == inner_tool
+        assert dependencies.get_tool_path(tool) == outer_tool
+
+
+@pytest.mark.parametrize(
+    "jar_setting", ["discvrseq_jar", "jar_directory", "reference_library"]
+)
+def test_1713_scoped_config_resolves_its_own_discvrseq(
+    tmp_path, monkeypatch, jar_setting
+):
+    monkeypatch.setenv("PATH", str(tmp_path))
+    configs = []
+    for name in ("outer", "inner"):
+        library = tmp_path / name
+        jars = library / "jartools"
+        jars.mkdir(parents=True)
+        jar = jars / "DISCVRseq.jar"
+        jar.touch()
+        java = library / "java.exe"
+        java.touch()
+        setting_value = {
+            "discvrseq_jar": jar,
+            "jar_directory": jars,
+            "reference_library": library,
+        }[jar_setting]
+        path = library / "config.toml"
+        path.write_text(
+            f"{jar_setting} = {json.dumps(str(setting_value))}\n"
+            f"java17_executable = {json.dumps(str(java))}\n"
+        )
+        configs.append((path, str(java), str(jar)))
+
+    (outer, outer_java, outer_jar), (inner, inner_java, inner_jar) = configs
+    with config.scoped_config(outer):
+        outer_command = dependencies.get_tool_path("discvrseq")
+        assert (
+            outer_command and outer_java in outer_command and outer_jar in outer_command
+        )
+        with config.scoped_config(inner):
+            command = dependencies.get_tool_path("discvrseq")
+            assert command and inner_java in command and inner_jar in command
+        assert dependencies.get_tool_path("discvrseq") == outer_command
+
+
+def test_1713_scoped_config_resolves_its_own_managed_tool(tmp_path, monkeypatch):
+    from wgsextract_cli.core import managed_binaries
+
+    monkeypatch.setattr(managed_binaries, "host_platform", lambda: "linux-64")
+    monkeypatch.setenv("PATH", str(tmp_path))
+    for name in ("first", "second"):
+        jars = tmp_path / name
+        executable = jars / "dorado" / "release" / "bin" / "dorado"
+        executable.parent.mkdir(parents=True)
+        executable.touch()
+        path = tmp_path / f"{name}.toml"
+        path.write_text(f"jar_directory = {json.dumps(str(jars))}\n")
+        with config.scoped_config(path):
+            assert dependencies.get_tool_path("dorado") == str(executable)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell script tool")
+def test_1713_java17_fallback_does_not_reuse_the_generic_java_path(
+    tmp_path, monkeypatch
+):
+    java = {}
+    for version in (11, 17):
+        executable = tmp_path / str(version) / "java"
+        executable.parent.mkdir()
+        executable.write_text(
+            f"#!/bin/sh\nprintf 'openjdk version \"{version}.0\"\\n'\n"
+        )
+        executable.chmod(0o755)
+        java[version] = executable
+
+    pixi = tmp_path / "pixi"
+    pixi.write_text("#!/bin/sh\nexit 1\n")
+    pixi.chmod(0o755)
+    monkeypatch.setenv("PIXI_EXE", str(pixi))
+    monkeypatch.setenv("PATH", str(java[11].parent))
+    assert dependencies.get_tool_path("java") == str(java[11])
+    monkeypatch.setenv("PATH", str(java[17].parent))
+    assert dependencies.get_tool_path("java17") == str(java[17])
+
+
+def test_1766_cancelled_java_probe_does_not_cache_java_as_missing(
+    fake_pixi: FakePixi, tmp_path: Path
+) -> None:
+    started = tmp_path / "java-started"
+    banner = "import sys\nprint('openjdk version \"17.0.10\"', file=sys.stderr)"
+    java = python_tool(
+        fake_pixi.host_bin,
+        "java",
+        f"from pathlib import Path\nimport time\nPath({str(started)!r}).touch()\n"
+        f"time.sleep(30)\n{banner}\n",
+    )
+    cancel = api.CancelToken()
+
+    def lookup() -> str | None:
+        with execution_context.bound(cancel=cancel):
+            return dependencies.get_tool_path("java17")
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        query = executor.submit(lookup)
+        try:
+            deadline = time.monotonic() + 20
+            while not started.exists() and not query.done():
+                assert time.monotonic() < deadline, "Java probe did not start"
+                time.sleep(0.05)
+        finally:
+            cancel.cancel()
+        assert started.exists()
+        with pytest.raises(api.Cancelled):
+            query.result(timeout=10)
+
+    python_tool(fake_pixi.host_bin, "java", banner)
+    found = dependencies.get_tool_path("java17")
+    assert found is not None and Path(found) == java
 
 
 @pytest.mark.parametrize("windows", [True, False])
@@ -89,7 +229,7 @@ class TestToolResolution(unittest.TestCase):
                 "wgsextract_cli.core.dependencies.shutil.which",
                 side_effect=lambda tool: samtools if tool == "samtools" else None,
             ),
-            patch("wgsextract_cli.core.pixi_tools.subprocess.run") as probe,
+            patch("wgsextract_cli.core.pixi_tools.run_captured") as probe,
         ):
             self.assertEqual(dependencies.get_tool_path("samtools"), samtools)
         probe.assert_not_called()
@@ -104,7 +244,7 @@ class TestToolResolution(unittest.TestCase):
                 ),
             ),
             patch(
-                "wgsextract_cli.core.pixi_tools.subprocess.run",
+                "wgsextract_cli.core.pixi_tools.run_captured",
                 return_value=completed,
             ),
         ):
@@ -127,7 +267,7 @@ class TestToolResolution(unittest.TestCase):
             ),
             patch.dict(os.environ, {"PIXI_EXE": ""}),
             patch(
-                "wgsextract_cli.core.pixi_tools.subprocess.run",
+                "wgsextract_cli.core.pixi_tools.run_captured",
                 return_value=completed,
             ),
         ):
@@ -148,7 +288,7 @@ class TestToolResolution(unittest.TestCase):
                 side_effect=_which_only_pixi,
             ),
             patch(
-                "wgsextract_cli.core.pixi_tools.subprocess.run",
+                "wgsextract_cli.core.pixi_tools.run_captured",
                 return_value=completed,
             ),
         ):
@@ -169,7 +309,7 @@ class TestToolResolution(unittest.TestCase):
                 side_effect=_which_only_pixi,
             ),
             patch(
-                "wgsextract_cli.core.pixi_tools.subprocess.run",
+                "wgsextract_cli.core.pixi_tools.run_captured",
                 return_value=completed,
             ),
         ):
@@ -233,22 +373,6 @@ class TestToolResolution(unittest.TestCase):
             normalized = _normalize_subprocess_cmd([executable, "--version"])
 
         self.assertEqual(normalized, [executable, "--version"])
-
-    def test_run_command_starts_managed_process_group(self):
-        process = MagicMock()
-        process.communicate.return_value = ("", "")
-        process.returncode = 0
-
-        with patch(
-            "wgsextract_cli.core.utils.subprocess.Popen", return_value=process
-        ) as popen:
-            run_command(["tool", "--version"])
-
-        kwargs = popen.call_args.kwargs
-        if sys.platform == "win32":
-            self.assertTrue(kwargs["creationflags"])
-        else:
-            self.assertTrue(kwargs["start_new_session"])
 
 
 class TestLegacyRuntimeSettings(unittest.TestCase):

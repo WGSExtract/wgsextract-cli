@@ -2,12 +2,13 @@ name: Set up the desktop app toolchain
 description: >-
   Node and the app's npm dependencies, plus on request the Rust toolchain and
   Tauri's Linux libraries (to build the app) or the CLI's Python dependencies
-  (for the app's tests). Downloads use the main-owned caches.
+  (for generating transport types and testing bundle commands). Downloads use
+  the main-owned caches.
 inputs:
   npm-install:
     description: >-
       Install gui/app's npm dependencies: "ci", "ci-ignore-scripts" (lint and
-      tests, no install scripts) or "none".
+      tests, no install scripts) or "none" (skip Node and npm setup).
     required: false
     default: ci
   rust:
@@ -25,8 +26,8 @@ inputs:
     default: ""
   cli-python:
     description: >-
-      Set up Python with the CLI's dependencies, which the app's tests use to
-      parse bundle commands ("true" or "false").
+      Set up Python with the CLI's dependencies, needed for app builds and the
+      bundle command tests ("true" or "false").
     required: false
     default: "false"
   cache:
@@ -40,12 +41,15 @@ runs:
   using: composite
   steps:
     - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      if: inputs.npm-install != 'none'
       with:
         node-version: "24"
         package-manager-cache: false
     - shell: bash
+      if: inputs.npm-install != 'none'
       run: npm config set cache "$GITHUB_WORKSPACE/.npm"
     - uses: ./.github/actions/download-cache
+      if: inputs.npm-install != 'none'
       with:
         path: .npm
         key: npm-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gui/app/package-lock.json') }}

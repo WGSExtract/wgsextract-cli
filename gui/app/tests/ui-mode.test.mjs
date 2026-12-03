@@ -5,7 +5,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { commandContextFromState, placeholdersIn } from "../dist/shared/rendering.js";
 import { localizeManifest, parseTomlStrings } from "../dist/shared/localization.js";
-import { actionTitledForUIMode, basicModeHiddenInputs, visibleActions, visibleControls, visibleOptions, visiblePages, visibleSections } from "../dist/shared/ui-mode.js";
+import { actionTitledForUIMode, basicCommandPrefixes, basicModeHiddenInputs, commandPrefix, commandRunBy, visibleActions, visibleControls, visibleOptions, visiblePages, visibleSections } from "../dist/shared/ui-mode.js";
 
 const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const wgsExtract = path.resolve(appRoot, "..", "examples", "WGSExtract");
@@ -45,6 +45,29 @@ const sample = {
   ],
 };
 
+test("an action's command words run from its first word to its first option, or stay open at a placeholder", () => {
+  assert.deepEqual(commandPrefix(["--json", "deps", "list"]), { words: ["deps", "list"], open: false });
+  assert.deepEqual(commandPrefix(["vcf", "variantqc", "--vcf", "{{input}}"]), { words: ["vcf", "variantqc"], open: false });
+  assert.deepEqual(commandPrefix(["vcf", "{{caller}}", "--ref"]), { words: ["vcf"], open: true });
+
+  const prefixes = [commandPrefix(["vcf", "variantqc", "--vcf", "x"]), commandPrefix(["typing", "{{kind}}"])];
+  assert.ok(commandRunBy("vcf variantqc", prefixes));
+  assert.ok(commandRunBy("vcf", prefixes));
+  assert.ok(commandRunBy("typing cyp2d6", prefixes));
+  assert.ok(!commandRunBy("vcf phase", prefixes));
+});
+
+test("WGS Extract's Basic mode runs VariantQC but not DeepVariant, and the Tools list's own buttons don't count", () => {
+  const manifest = wgsExtractManifest();
+  const tools = manifest.pages.find((page) => page.id === "tools").sections[0].controls[0];
+  const prefixes = basicCommandPrefixes(manifest, tools);
+
+  assert.ok(commandRunBy("vcf variantqc", prefixes));
+  assert.ok(!commandRunBy("vcf deepvariant", prefixes));
+  assert.ok(!commandRunBy("deps install", prefixes));
+  assert.ok(commandRunBy("deps install", basicCommandPrefixes(manifest)));
+});
+
 test("Basic hides advancedOnly pages, sections, controls and options, and pages or sections it leaves empty", () => {
   assert.deepEqual(visiblePages(sample, "basic").map((page) => page.id), ["common"]);
   assert.deepEqual(visiblePages(sample, "advanced").map((page) => page.id), ["common", "hidden", "emptied"]);
@@ -59,15 +82,20 @@ test("Basic hides advancedOnly pages, sections, controls and options, and pages 
   assert.equal(visibleOptions(inputs.controls[4].options, "advanced").length, 3);
 });
 
-test("WGS Extract names the variant-calling button for the callers each mode can run", () => {
-  // Basic only offers SNPs and InDels (bcftools); Advanced adds SVs and CNVs, which Delly calls.
+test("WGS Extract's variant-calling matrix offers Basic only bcftools SNPs and InDels", () => {
   const strings = parseTomlStrings(readFileSync(path.join(wgsExtract, "strings", "strings.en.toml"), "utf8"));
   const section = localizeManifest(wgsExtractManifest(), strings).pages
     .find((page) => page.id === "extract")
     .sections.find((item) => item.id === "variant-calling");
-  const title = (mode) => visibleActions(section.actions, mode).find((action) => action.id === "vcf-call").title;
-  assert.equal(title("basic"), "BCFTools");
-  assert.equal(title("advanced"), "BCFTools, Delly");
+  const matrix = section.controls.find((control) => control.kind === "checkboxMatrix");
+  const rows = (mode) => visibleControls(section, mode).filter((control) => matrix.matrixRows.includes(control.id));
+  assert.deepEqual(rows("basic").map((row) => row.label), ["BCFTools"]);
+  assert.deepEqual(visibleOptions(rows("basic")[0].options, "basic").map((option) => option.id), ["snp", "indel"]);
+  assert.deepEqual(visibleActions(section.actions, "basic").map((action) => action.id), ["vcf-call"]);
+  // Advanced adds a row per other caller, each with its own button.
+  assert.deepEqual(rows("advanced").map((row) => row.action), [
+    "vcf-call", "vcf-freebayes", "vcf-gatk", "vcf-deepvariant", "vcf-clair3", "vcf-call-delly", "vcf-call-sniffles", "vcf-call-pbsv",
+  ]);
 });
 
 test("an action without an advancedTitle keeps its title in Advanced", () => {
@@ -145,15 +173,50 @@ test("every WGS Extract action shown in Basic can get its required inputs in Bas
 test("WGS Extract starts Basic with the common pages and keeps the expert ones for Advanced", () => {
   const manifest = wgsExtractManifest();
   const basicPages = visiblePages(manifest, "basic").map((page) => page.id);
-  assert.ok(!basicPages.includes("annotate"));
-  for (const id of ["datasets", "fastq", "info-bam", "vcf", "extract", "microarray", "ancestry", "library", "reference-genomes", "settings"]) {
+  assert.ok(!basicPages.includes("workflows"));
+  // Owner's reorganization: Info and Extract & Transform pages for FASTQ, BAM/CRAM, VCF and RAW all show in Basic.
+  for (const id of ["datasets", "fastq", "info-bam", "vcf", "raw", "extract-fastq", "extract", "extract-vcf", "extract-raw", "library", "reference-genomes", "settings"]) {
     assert.ok(basicPages.includes(id), id);
+  }
+  assert.deepEqual(
+    visibleSections(manifest.pages.find((page) => page.id === "extract-raw"), "basic").map((s) => s.id),
+    ["raw-merge"],
+  );
+  for (const pageId of ["extract", "extract-vcf", "extract-raw"]) {
+    const page = manifest.pages.find((p) => p.id === pageId);
+    assert.ok(!visibleSections(page, "basic").some((s) => s.id === "diploid-fasta"), `${pageId} hides diploid-fasta in Basic`);
+    assert.ok(visibleSections(page, "advanced").some((s) => s.id === "diploid-fasta"), `${pageId} shows diploid-fasta in Advanced`);
+  }
+  for (const pageId of ["info-bam", "extract", "vcf", "extract-vcf"]) {
+    const page = manifest.pages.find((p) => p.id === pageId);
+    const ids = (page.sections ?? []).flatMap((s) => (s.controls ?? []).map((c) => c.id));
+    assert.ok(!ids.includes("ref_path"), `${pageId} omits Reference Data Library selector`);
   }
   assert.equal(visiblePages(manifest, "advanced").length, manifest.pages.length);
 });
 
 test("the CLI features added for Advanced mode stay out of Basic", () => {
   const manifest = wgsExtractManifest();
+  // Analyze: RAW's chip identification and detailed info were promoted to Basic by the owner's reorganization, To Unaligned BAM
+  // joined Realign/Unalign BAM/CRAM in Basic, and the owner put Change RAW File Build above Merge in Basic's Extract: RAW.
+  const promoted = new Set([
+    "raw/chip_file",
+    "raw/info-chip",
+    "raw/info-chip-detailed",
+    "raw/info-chip-list",
+    "raw/chip_compare_file1",
+    "raw/chip_compare_file2",
+    "raw/microarray-compare",
+    "extract-raw/raw_liftover_file",
+    "extract-raw/raw_liftover_target",
+    "extract-raw/microarray-liftover",
+    "extract-raw/raw_merge_files",
+    "extract-raw/raw_merge_conflict",
+    "extract-raw/raw_merge_formats",
+    "extract-raw/raw_merge_output",
+    "extract-raw/microarray-merge",
+    "extract/bam-to-ubam",
+  ]);
   const leaks = [];
   for (const page of visiblePages(manifest, "basic")) {
     for (const section of visibleSections(page, "basic")) {
@@ -165,7 +228,7 @@ test("the CLI features added for Advanced mode stay out of Basic", () => {
       }
     }
   }
-  assert.deepEqual(leaks, []);
+  assert.deepEqual(leaks.filter((leak) => !promoted.has(leak)), []);
   const workflows = manifest.pages.find((page) => page.id === "workflows");
   assert.equal(workflows.advancedOnly, true);
   assert.ok(visiblePages(manifest, "advanced").some((page) => page.id === "workflows"));
@@ -207,4 +270,24 @@ test("WGS Extract asks before an Example Datasets download over 25 GB", async ()
     assert.deepEqual(visible.map((action) => action.id), [id], `${all} ${tag}`);
     assert.equal(Boolean(visible[0].confirm), confirms, `${all} ${tag}`);
   }
+});
+
+test("Extract: FASTQ's FASTQ Management offers Merge and Split in Basic, merging lanes by default", () => {
+  const page = wgsExtractManifest().pages.find((candidate) => candidate.id === "extract-fastq");
+  const sections = visibleSections(page, "basic");
+  assert.deepEqual(sections.slice(0, 2).map((section) => section.id), ["fastq-inputs", "fastq-management"]);
+  const management = sections[1];
+  assert.deepEqual(visibleActions(management.actions, "basic").map((action) => action.command.arguments.slice(0, 2)), [
+    ["fastq", "merge"],
+    ["fastq", "split"],
+  ]);
+  const flags = Object.fromEntries(visibleControls(management, "basic").map((control) => [control.options[0].id, Boolean(control.options[0].selected)]));
+  assert.deepEqual(flags, {
+    "--merge-lanes": true,
+    "--interleave": false,
+    "--merge-runs": false,
+    "--split-pairs": false,
+    "--split-lanes": false,
+    "--split-runs": false,
+  });
 });

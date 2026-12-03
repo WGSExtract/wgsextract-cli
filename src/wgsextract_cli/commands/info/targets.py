@@ -10,7 +10,6 @@ per target, and one over the assessed scope sums depth for the off-target mean.
 from __future__ import annotations
 
 import logging
-import re
 import subprocess
 import tempfile
 from collections.abc import Iterable, Iterator, Mapping, Sequence
@@ -19,8 +18,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO
 
+from wgsextract_cli.core.alignment.samtools_commands import alignment_index
 from wgsextract_cli.core.results import Scalar, current_result, human_output, warn
-from wgsextract_cli.core.samtools_commands import alignment_index
 from wgsextract_cli.core.table_writer import Column, Value, table_path, write_table
 from wgsextract_cli.core.temp_directory import scratch_parent
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, popen
@@ -172,7 +171,7 @@ def _segments(
 def _count_depths(
     stream: Iterable[bytes], targets: Sequence[BedTarget]
 ) -> dict[str, dict[int, int]]:
-    """Fill each target's histogram from ``samtools depth -a`` rows (bases
+    """Fill each target's histogram from ``samtools depth`` rows (bases
     samtools leaves out count as depth 0); returns each contig's depth
     histogram over its targets, overlaps counted once."""
     segments = _segments(targets)
@@ -263,7 +262,9 @@ def target_depths(
         "".join(f"{c}\t{s}\t{e}\n" for c, s, e in merged), newline="\n"
     )
     ref = _cram_reference_opts(input_path, reference)
-    depth = ["samtools", "depth", "-a", "-b", str(scratch_bed), *depth_options]
+    # -a walks uncovered spans even outside the BED. The histogram fills in
+    # absent positions as zeroes without visiting them.
+    depth = ["samtools", "depth", "-b", str(scratch_bed), *depth_options]
     index = alignment_index(input_path)
     if index:
         commands = [
@@ -350,24 +351,14 @@ def _assessed_spans(
 ) -> dict[str, tuple[int, int]]:
     if region is None:
         return {c: (0, n) for c, n in lengths.items()}
-    chrom, start, end = region, 0, None
-    if region not in lengths and ":" in region:
-        chrom, _, span = region.rpartition(":")
-        match = re.fullmatch(r"(\d[\d,]*)(?:-(\d[\d,]*))?", span)
-        if match is None:
-            raise UsageError(
-                f"Invalid --region: {region}. Expected a contig (chr20) or a "
-                "1-based inclusive interval (chr20:100001-200000)."
-            )
-        start = int(match[1].replace(",", "")) - 1
-        end = int(match[2].replace(",", "")) if match[2] else None
-    if chrom not in lengths:
-        chrom = next((c for c in _contig_aliases(chrom) if c in lengths), chrom)
-    if chrom not in lengths:
-        raise UsageError(f"--region names a contig the alignment lacks: {chrom}")
-    end = lengths[chrom] if end is None else end
-    if not 0 <= start < end <= lengths[chrom]:
-        raise UsageError(f"--region is outside the alignment contig: {region}")
+    from wgsextract_cli.core.region_selection import literal_region
+
+    try:
+        chrom, start, end = literal_region(region, lengths)
+    except ValueError as exc:
+        raise UsageError(
+            f"--region expects a contig or 1-based inclusive interval: {exc}"
+        ) from exc
     return {chrom: (start, end)}
 
 

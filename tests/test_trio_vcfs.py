@@ -27,6 +27,8 @@ def _vcf(
     sample: str = "S",
     header: str = "",
     chrom: str = "chr1",
+    length: int = 100000,
+    md5: str | None = None,
 ) -> str:
     """A bgzipped, indexed single-sample VCF on chr1; rows are
     'POS ID REF ALT GT:GQ', tab-separated, with INFO given as '.'."""
@@ -40,8 +42,9 @@ def _vcf(
         body.append(
             f"{chrom}\t{pos}\t{vid}\t{ref}\t{alt}\t50\tPASS\t{info}\tGT:GQ\t{fmt}"
         )
+    contig = f"ID={chrom},length={length}" + (f",md5={md5}" if md5 else "")
     plain.write_text(
-        HEADER.replace("ID=chr1,", f"ID={chrom},")
+        HEADER.replace("ID=chr1,length=100000", contig)
         + header
         + f"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t{sample}\n"
         + "".join(line + "\n" for line in body)
@@ -146,8 +149,8 @@ def test_trio_defaults_to_denovo_in_wgse_beside_the_proband_input(
     run_wgsextract(
         "vcf", "trio", input_option, child, "--mother", mother, "--father", father
     )
-    assert _ids(tmp_path / "wgse" / "trio_denovo.vcf.gz") == ["denovo"]
-    assert not (tmp_path / "wgse" / "trio_recessive.vcf.gz").exists()
+    assert _ids(tmp_path / "WGSEv6" / "trio_denovo.vcf.gz") == ["denovo"]
+    assert not (tmp_path / "WGSEv6" / "trio_recessive.vcf.gz").exists()
 
 
 @pytest.mark.parametrize(
@@ -212,7 +215,7 @@ def test_trio_region_limits_the_merge(tmp_path):
         mother=["100 . A . 0/0:99", "5000 . A . 0/0:99"],
         father=["100 . A . 0/0:99", "5000 . A . 0/0:99"],
     )
-    _run_trio(files, tmp_path / "out", "--region", "chr1:4000-6000")
+    _run_trio(files, tmp_path / "out", "--region", "1:5,000")
     assert _ids(tmp_path / "out" / "trio_denovo.vcf.gz") == ["right"]
 
 
@@ -396,6 +399,106 @@ def test_a_parents_other_allele_does_not_hide_a_denovo(tmp_path):
     assert _ids(tmp_path / "out" / "trio_denovo.vcf.gz") == ["denovo"]
 
 
+@pytest.mark.parametrize("selection", ["correct", "implicit", "absent", "duplicate"])
+def test_1897_joint_vcf_roles_follow_selected_sample_names(
+    tmp_path: Path, selection: str
+) -> None:
+    from wgsextract_cli.main import main
+
+    plain = tmp_path / "family.vcf"
+    plain.write_text(
+        HEADER
+        + "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tDAD\tKID\tMOM\n"
+        + "chr1\t100\tcandidate\tA\tG\t50\tPASS\t.\tGT:GQ\t0/0:99\t0/1:99\t0/0:99\n"
+    )
+    family = bgzip_index(plain)
+    files = (family, family, family)
+    out = tmp_path / "out"
+    args = [
+        "--proband-sample", "KID", "--mother-sample", "MOM", "--father-sample", "DAD",
+    ]  # fmt: skip
+    if selection == "correct":
+        import json
+
+        main([
+            "vcf", "trio", "--proband", family, "--mother", family, "--father", family,
+            "--outdir", str(out), *args,
+        ])  # fmt: skip
+        assert _ids(out / "trio_denovo.vcf.gz") == ["candidate"]
+        metrics = json.loads((out / "manifests" / "trio.manifest.json").read_text())[
+            "metrics"
+        ]
+        assert [metrics[f"{role}_sample"] for role in ("proband", "mother", "father")] == [
+            "KID", "MOM", "DAD",
+        ]  # fmt: skip
+        return
+    if selection == "implicit":
+        args = args[2:]
+        message = "--proband-sample"
+    elif selection == "absent":
+        args[1] = "UNKNOWN"
+        message = "no sample named 'UNKNOWN'"
+    else:
+        args[1] = "MOM"
+        message = "select the same sample 'MOM'"
+    with pytest.raises(WGSExtractError, match=message):
+        _run_trio(files, out, *args)
+    assert not (out / "trio_denovo.vcf.gz").exists()
+
+
+def test_1897_failed_child_calls_do_not_enter_denovo_file_or_count(
+    tmp_path: Path,
+) -> None:
+    from wgsextract_cli import api
+
+    child_rows = [
+        ("passing", "PASS", "0/1:99:PASS"),
+        ("site_failed", "LowQual", "0/1:99:PASS"),
+        ("genotype_failed", "PASS", "0/1:99:LowQual"),
+        ("partial", "PASS", "./1:99:PASS"),
+        ("no_call", "PASS", "./.:99:PASS"),
+        ("weak", "PASS", "0/1:1:PASS"),
+        ("no_gq", "PASS", "0/1:.:PASS"),
+        ("parent_failed_site", "PASS", "0/1:99:PASS"),
+        ("site_not_filtered", ".", "0/1:99:."),
+    ]
+    files = {}
+    for role in ("proband", "mother", "father"):
+        plain = tmp_path / f"{role}.vcf"
+        rows = []
+        for pos, (vid, site_filter, fmt) in enumerate(child_rows, start=100):
+            if role != "proband":
+                site_filter = (
+                    "LowQual"
+                    if role == "mother" and vid == "parent_failed_site"
+                    else "PASS"
+                )
+                vid, fmt = ".", "0/0:99:PASS"
+            rows.append(
+                f"chr1\t{pos}\t{vid}\tA\tG\t50\t{site_filter}\t.\tGT:GQ:FT\t{fmt}\n"
+            )
+        plain.write_text(
+            HEADER.replace("ID=GQ,Number=1", "Number=1,ID=GQ")
+            + '##FILTER=<ID=LowQual,Description="Low quality">\n'
+            + '##FORMAT=<Number=1,ID=FT,Type=String,Description="Genotype filter">\n'
+            + f"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t{role}\n"
+            + "".join(rows)
+        )
+        files[role] = Path(bgzip_index(plain))
+    out = tmp_path / "out"
+    result = api.vcf.trio(
+        api.VcfTrioParams(
+            outdir=out,
+            proband=files["proband"],
+            mother=files["mother"],
+            father=files["father"],
+        )
+    )
+    assert _ids(out / "trio_denovo.vcf.gz") == ["passing", "site_not_filtered"]
+    assert result.metrics["denovo_variants"] == 2
+    assert _ids(out / "trio_denovo_inconclusive.vcf.gz") == ["parent_failed_site"]
+
+
 # --- vcf filter -----------------------------------------------------------------
 
 
@@ -447,32 +550,6 @@ def test_rerunning_filter_replaces_the_index(tmp_path):
     assert _ids(out / "filtered.vcf.gz", "chr1:89000-91000") == ["right"]
 
 
-def test_gvcf_parents_reference_blocks_are_filled_in_at_the_childs_site(tmp_path):
-    """With a reference, gVCFs merge with --gvcf: the mother's block (100-1000)
-    gives her 0/0 at the child's site 500 rather than a missing genotype."""
-    from tests.htslib_helpers import write_fasta
-
-    ref = write_fasta(tmp_path / "ref.fa", {"chr1": "T" * 1200})
-    block = '##ALT=<ID=*,Description="Any other allele">\n'
-    child = _vcf(tmp_path / "child.vcf.gz", ["500 dn T A 0/1:50"])
-    mother = _vcf(
-        tmp_path / "mother.vcf.gz", ["100 . T <*> 0/0:40|END=1000"], header=block
-    )
-    father = _vcf(
-        tmp_path / "father.vcf.gz", ["500 . T . 0/0:50", "900 inh T A 0/1:50"]
-    )
-    out = tmp_path / "out"
-    _run_trio((child, mother, father), out, "--ref", str(ref))
-
-    assert _ids(out / "trio_denovo.vcf.gz") == ["dn"]
-    genotypes = subprocess.run(
-        [get_tool_path("bcftools"), "query", "-f", "[%GT ]\n",
-         str(out / "trio_denovo.vcf.gz")],
-        capture_output=True, text=True, check=True,
-    ).stdout.split()  # fmt: skip
-    assert genotypes[:2] == ["0/1", "0/0"]
-
-
 @pytest.mark.parametrize("genotype", ["./.:99", "0/.:99", "0/0:5", "0/0:."])
 def test_838_covering_gvcf_parent_block_preserves_inconclusive_state(
     tmp_path, genotype
@@ -481,12 +558,13 @@ def test_838_covering_gvcf_parent_block_preserves_inconclusive_state(
 
     ref = write_fasta(tmp_path / "ref.fa", {"chr1": "T" * 1200})
     block = '##ALT=<ID=NON_REF,Description="Any other allele">\n'
-    child = _vcf(tmp_path / "child.vcf.gz", ["500 candidate T A 0/1:50"])
+    child = _vcf(tmp_path / "child.vcf.gz", ["500 candidate T A 0/1:50"], length=1200)
     parents = [
         _vcf(
             tmp_path / f"{role}.vcf.gz",
             [f"100 . T <NON_REF> {gt}|END=1000"],
             header=block,
+            length=1200,
         )
         for role, gt in (("mother", genotype), ("father", "0/0:99"))
     ]
@@ -610,13 +688,14 @@ def test_trio_normalizes_parent_contigs_without_proband_records(
         ["500 dn T A 0/1:50"],
         header=f"##contig=<ID={proband_prefix}{contig},length=1200>\n",
         chrom=f"{proband_prefix}1",
+        length=1200,
     )
     parents = []
     for role in ("mother", "father"):
         plain = tmp_path / f"{role}.vcf"
         alt, info = ("<*>", "END=1000") if gvcf else (".", ".")
         plain.write_text(
-            HEADER.replace("ID=chr1,", "ID=1,")
+            HEADER.replace("ID=chr1,length=100000", "ID=1,length=1200")
             + f"##contig=<ID={contig},length=1200>\n"
             + ('##ALT=<ID=*,Description="Any other allele">\n' if gvcf else "")
             + f"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t{role}\n"
@@ -625,7 +704,9 @@ def test_trio_normalizes_parent_contigs_without_proband_records(
         )
         parents.append(bgzip_index(plain, Path(str(plain) + ".gz")))
     out = tmp_path / "out"
-    _run_trio((child, *parents), out, *(["--ref", str(ref)] if gvcf else []))
+    # #1895: a bare proband contig is renamed before the gVCF merge.
+    region = ["--region", "chr1:500"] if not proband_prefix and gvcf else []
+    _run_trio((child, *parents), out, *(["--ref", str(ref)] if gvcf else []), *region)
     output = out / "trio_denovo.vcf.gz"
     assert _ids(output) == ["dn"]
     query = subprocess.run(

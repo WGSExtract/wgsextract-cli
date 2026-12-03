@@ -2,22 +2,6 @@ name: macOS Clair3
 
 # Caller code only: no model conversion, packaging, or redistribution.
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
-    branches: [main]
-    paths:
-      - native/clair3/**
-      - packaging/wgse-clair3/**
-      - .github/workflows/macos_clair3.yml
-      - .github/actions/setup-pixi/**
-      - "!**/*.md"
-  push:
-    branches: [main]
-    paths:
-      - native/clair3/**
-      - packaging/wgse-clair3/**
-      - .github/workflows/macos_clair3.yml
-      - "!**/*.md"
   workflow_dispatch:
     inputs:
       release_tag:
@@ -29,16 +13,17 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == 1 || github.event_name == 'pull_request') && github.ref || github.run_id }}${{ github.event.pull_request.draft && github.event.action != 'converted_to_draft' && '-draft' || '' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: native-macos-clair3-${{ github.ref }}
+  queue: max
 
 jobs:
   build:
-    if: ${{ github.event.pull_request.draft != true }}
     runs-on: macos-15
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Set up Pixi
         uses: ./.github/actions/setup-pixi
         with:

@@ -1,0 +1,114 @@
+{
+  "id": "raw",
+  "title": "pages.raw.title",
+  "summary": "pages.raw.summary",
+  "headerTitle": "pages.raw.header",
+  "sidebarGroup": "sidebar.groups.raw",
+  "iconName": "microarray",
+  "textIcon": "▦",
+  "sections": [
+    {
+      "id": "chip",
+      "title": "sections.cli.chip.title",
+      "iconName": "chip",
+      "textIcon": "🔍",
+      "controls": [
+        {
+          "id": "chip_file",
+          "label": "controls.cli.chip_file.label",
+          "kind": "path",
+          "pathType": "file",
+          "tooltip": "controls.cli.chip_file.tooltip"
+        }
+      ],
+      "actions": [
+        {
+          "id": "info-chip",
+          "role": "primary",
+          "resultCard": true,
+          "title": "actions.cli.info-chip.title",
+          "tooltip": "actions.cli.info-chip.tooltip",
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "info",
+              "--input",
+              "{{chip_file}}"
+            ]
+          }
+        },
+        {
+          "id": "info-chip-detailed",
+          "resultCard": true,
+          "title": "actions.cli.info-chip-detailed.title",
+          "tooltip": "actions.cli.info-chip-detailed.tooltip",
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "info",
+              "--input",
+              "{{chip_file}}",
+              "--detailed"
+            ]
+          }
+        },
+        {
+          "id": "info-chip-list",
+          "resultCard": true,
+          "title": "actions.cli.info-chip-list.title",
+          "tooltip": "actions.cli.info-chip-list.tooltip",
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "info",
+              "chip",
+              "--list"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "chip-compare",
+      "title": "sections.cli.chip-compare.title",
+      "iconName": "microarray-grid",
+      "textIcon": "⚖️",
+      "controls": [
+        {
+          "id": "chip_compare_file1",
+          "label": "controls.cli.chip_compare_file1.label",
+          "kind": "path",
+          "pathType": "file",
+          "tooltip": "controls.cli.chip_compare_file1.tooltip"
+        },
+        {
+          "id": "chip_compare_file2",
+          "label": "controls.cli.chip_compare_file2.label",
+          "kind": "path",
+          "pathType": "file",
+          "tooltip": "controls.cli.chip_compare_file2.tooltip"
+        }
+      ],
+      "actions": [
+        {
+          "id": "microarray-compare",
+          "role": "primary",
+          "resultCard": true,
+          "title": "actions.cli.microarray-compare.title",
+          "tooltip": "actions.cli.microarray-compare.tooltip",
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "microarray",
+              "compare",
+              "--input",
+              "{{chip_compare_file1}}",
+              "--input2",
+              "{{chip_compare_file2}}"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

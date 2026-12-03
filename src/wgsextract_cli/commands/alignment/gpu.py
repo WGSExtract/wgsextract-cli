@@ -13,12 +13,14 @@ from wgsextract_cli.core.alignment.fastq import (
 from wgsextract_cli.core.alignment.profiles import (
     output_profile_options,
 )
+from wgsextract_cli.core.alignment.publication import retired_alignment_indexes
+from wgsextract_cli.core.alignment.samtools_commands import written_index
 from wgsextract_cli.core.atomic_output import (
     atomic_outputs_enabled,
     safe_output,
 )
+from wgsextract_cli.core.command_messages.align import LOG_MESSAGES
 from wgsextract_cli.core.genome_library import pair_stem
-from wgsextract_cli.core.messages import LOG_MESSAGES
 from wgsextract_cli.core.temp_directory import configured_temp_directory
 from wgsextract_cli.core.utils import (
     UsageError,
@@ -166,15 +168,17 @@ def _gpu_align(
     convert = out_path.endswith(".cram") and (
         setup.ref.lower().endswith(".gz") or job.output_profile not in (None, "default")
     )
-    pb_out = out_path.removesuffix(".cram") + ".bam" if convert else out_path
     logging.info(
         LOG_MESSAGES["aligning_reads"].format(
             input=job.r1, output=out_path, tool=f"Parabricks {tool}"
         )
     )
+    if not atomic_outputs_enabled():
+        for index in retired_alignment_indexes(Path(out_path)):
+            index.unlink(missing_ok=True)
     with (
         cleanup_files(
-            on_failure=[out_path, pb_out, pb_out + ".bai"],
+            on_failure=[out_path, written_index(out_path)],
             preserve_outputs=atomic_outputs_enabled(),
         ),
         tempfile.TemporaryDirectory(
@@ -182,8 +186,7 @@ def _gpu_align(
         ) as tmp,
     ):
         with safe_output(out_path) as staged:
-            if atomic_outputs_enabled():
-                pb_out = str(Path(tmp, "aligned.bam")) if convert else staged
+            pb_out = str(Path(tmp, "aligned.bam")) if convert else staged
             run_pbrun(
                 tool,
                 ["--ref", host_path(setup.ref), *tool_args]
@@ -207,11 +210,6 @@ def _gpu_align(
             if job.exact_reads is not None:
                 check_primary_reads(staged, job.exact_reads, setup.ref)
             Path(pb_out.rsplit(".", 1)[0] + "_chrs.txt").unlink(missing_ok=True)
-        if convert or atomic_outputs_enabled():
-            _index_output(out_path, threads=setup.threads)
-        if convert:
-            for path in (pb_out, pb_out + ".bai"):
-                Path(path).unlink(missing_ok=True)
-    # Parabricks also lists the output's chromosomes beside it.
-    Path(pb_out.rsplit(".", 1)[0] + "_chrs.txt").unlink(missing_ok=True)
+            if convert or atomic_outputs_enabled():
+                _index_output(staged, threads=setup.threads)
     record_alignment(out_path, f"parabricks {tool}", setup.ref)

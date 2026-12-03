@@ -7,34 +7,15 @@ from pathlib import Path as Path
 
 import pytest as pytest
 
-from tests.test_server import _ALIGN_REQUESTS as _ALIGN_REQUESTS
-from tests.test_server import _CALLER_OPS as _CALLER_OPS
-from tests.test_server import _CALLER_PATHS as _CALLER_PATHS
-from tests.test_server import _COMPANIONS as _COMPANIONS
-from tests.test_server import _DATA as _DATA
-from tests.test_server import _EVERY_PATH as _EVERY_PATH
-from tests.test_server import _EXAMPLE_PATHS as _EXAMPLE_PATHS
-from tests.test_server import _IN as _IN
-from tests.test_server import _METHYLATION_PATHS as _METHYLATION_PATHS
-from tests.test_server import _PET_ANALYZE_PATHS as _PET_ANALYZE_PATHS
-from tests.test_server import _PET_ANALYZE_REQUESTS as _PET_ANALYZE_REQUESTS
-from tests.test_server import _REF_PATHS as _REF_PATHS
-from tests.test_server import _REGION_LISTS as _REGION_LISTS
-from tests.test_server import _REPAIR_PATHS as _REPAIR_PATHS
-from tests.test_server import _SIGN_PATHS as _SIGN_PATHS
-from tests.test_server import _SIGN_REQUESTS as _SIGN_REQUESTS
-from tests.test_server import _TYPING_PATHS as _TYPING_PATHS
-from tests.test_server import _VCF_PATHS as _VCF_PATHS
-from tests.test_server import _VEP_PATHS as _VEP_PATHS
-from tests.test_server import _base_request as _base_request
-from tests.test_server import _path_value as _path_value
-from tests.test_server import _RecordingFlavour as _RecordingFlavour
-from tests.test_server import _serve as _serve
-from tests.test_server import client as client
-from tests.test_server import fake_data as fake_data
-from tests.test_server import slow_coverage as slow_coverage
-from tests.test_server import variant_tables as variant_tables
-from tests.test_server import work as work
+from tests.server_helpers import _serve
+from tests.server_helpers import client as client
+from tests.server_helpers import work as work
+from tests.server_path_cases import _COMPANIONS as _COMPANIONS
+from tests.server_path_cases import _DATA as _DATA
+from tests.server_path_cases import _EVERY_PATH as _EVERY_PATH
+from tests.server_path_cases import _IN, _RecordingFlavour
+from tests.server_path_cases import _base_request as _base_request
+from tests.server_path_cases import _path_value as _path_value
 from wgsextract_cli.api._params import json_schema as json_schema
 from wgsextract_cli.core.config import settings as settings
 from wgsextract_cli.core.utils import UsageError as UsageError
@@ -43,6 +24,52 @@ from wgsextract_cli.server.operations import RequestError as RequestError
 from wgsextract_cli.server.operations import find as find
 from wgsextract_cli.server.operations import operations as operations
 from wgsextract_cli.server.operations import params_from_json as params_from_json
+
+
+def test_1711_sign_create_rejects_walk_and_implied_output_symlink_escapes(
+    tmp_path,
+    work,
+    client,
+):
+    source = work / "source"
+    source.mkdir()
+    (source / "ordinary.txt").write_text("ordinary", encoding="utf-8")
+    outside = tmp_path / "outside.txt"
+    outside.write_text("unchanged", encoding="utf-8")
+    manifest = source / "SHA256SUMS"
+    link = source / "linked.txt"
+    try:
+        manifest.symlink_to(outside)
+        link.symlink_to(outside)
+    except OSError:
+        pytest.skip("can't create symlinks here")
+    params = {"paths": [str(source)], "outdir": str(source)}
+    status, refused = client.request("POST", "/ops/sign/create", params)
+    assert (status, refused["error"]["code"]) == (403, "path_not_allowed")
+
+    manifest.unlink()
+    status, job = client.request("POST", "/ops/sign/create?wait=30", params)
+    assert status == 200 and job.get("status") == "failed", job
+    assert "outside the folders" in job["error"]["message"].lower()
+    assert not manifest.exists()
+    assert outside.read_text(encoding="utf-8") == "unchanged"
+
+
+def test_1711_sign_checks_implied_output_after_configured_outdir(tmp_path, monkeypatch):
+    left, right, outdir = [tmp_path / name for name in ("left", "right", "out")]
+    for folder in (left, right, outdir):
+        folder.mkdir()
+    files = [folder / "test.txt" for folder in (left, right)]
+    for path in files:
+        path.write_text("test", encoding="utf-8")
+    monkeypatch.setitem(settings, "output_directory", str(outdir))
+    with _serve(tmp_path, [left, right, outdir]) as client:
+        status, job = client.request(
+            "POST", "/ops/sign/create?wait=30", {"paths": [str(path) for path in files]}
+        )
+    assert status == 200 and job.get("status") == "succeeded", job
+    assert (outdir / "SHA256SUMS").is_file()
+    assert not (tmp_path / "SHA256SUMS").exists()
 
 
 @pytest.mark.parametrize(

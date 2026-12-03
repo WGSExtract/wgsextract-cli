@@ -2,7 +2,10 @@
   "id": "info-bam",
   "title": "pages.info-bam.title",
   "summary": "pages.info-bam.summary",
-  "sidebarGroup": "sidebar.groups.convert",
+  "headerTitle": "pages.info-bam.header",
+  "sidebarGroup": "sidebar.groups.bam",
+  "iconName": "alignment-info",
+  "textIcon": "🔎",
   "sections": [
     {
       "id": "inputs",
@@ -17,13 +20,6 @@
           "kind": "path",
           "defaultDirectory": "{{mygenomes_library}}",
           "tooltip": "controls.info-bam.inputs.bam_path.tooltip"
-        },
-        {
-          "id": "ref_path",
-          "label": "controls.info-bam.inputs.ref_path.label",
-          "kind": "path",
-          "tooltip": "controls.info-bam.inputs.ref_path.tooltip",
-          "advancedOnly": true
         },
         {
           "id": "out_dir",
@@ -63,6 +59,7 @@
       "actions": [
         {
           "id": "basic-info",
+          "role": "primary",
           "resultCard": true,
           "title": "actions.info-bam.info-commands.basic-info.title",
           "tooltip": "actions.info-bam.info-commands.basic-info.tooltip",
@@ -107,7 +104,94 @@
           }
         },
         {
+          "id": "view-bam",
+          "title": "actions.info-bam.info-commands.view-bam.title",
+          "tooltip": "actions.info-bam.info-commands.view-bam.tooltip",
+          "iconName": "alignment-info",
+          "textIcon": "🔎",
+          "viewerInput": "bam_path",
+          "prerequisiteArguments": [
+            "bam",
+            "to-cram",
+            "--input",
+            "{{bam_path}}"
+          ]
+        },
+        {
+          "id": "bam-identify",
+          "resultCard": true,
+          "title": "actions.cli.bam-identify.title",
+          "tooltip": "actions.cli.bam-identify.tooltip",
+          "advancedOnly": true,
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "bam",
+              "identify",
+              "--input",
+              "{{bam_path}}"
+            ]
+          }
+        }
+      ],
+      "iconName": "command-line",
+      "textIcon": "▸",
+      "controls": [
+        {
+          "id": "info_table_format",
+          "label": "controls.cli.info_table_format.label",
+          "kind": "dropdown",
+          "options": [
+            {
+              "id": "",
+              "title": "options.cli.default.title"
+            },
+            {
+              "id": "tsv",
+              "title": "options.cli.value.tsv.title"
+            },
+            {
+              "id": "parquet",
+              "title": "options.cli.value.parquet.title"
+            }
+          ],
+          "tooltip": "controls.cli.info_table_format.tooltip",
+          "advancedOnly": true
+        }
+      ]
+    },
+    {
+      "id": "coverage",
+      "title": "sections.info-bam.coverage.title",
+      "iconName": "coverage",
+      "textIcon": "📶",
+      "dataSource": {
+        "path": "scripts/run-wgsextract.sh",
+        "arguments": [
+          "--json",
+          "info",
+          "calculate-coverage",
+          "--status"
+        ],
+        "optionalArguments": [
+          [
+            "--input",
+            "{{bam_path}}"
+          ],
+          [
+            "--outdir",
+            "{{out_dir}}"
+          ]
+        ],
+        "transform": {
+          "module": "transforms/coverage-status.mjs",
+          "export": "values"
+        }
+      },
+      "actions": [
+        {
           "id": "coverage-sample",
+          "iconName": "coverage",
           "resultCard": true,
           "title": "actions.info-bam.info-commands.coverage-sample.title",
           "tooltip": "actions.info-bam.info-commands.coverage-sample.tooltip",
@@ -138,6 +222,8 @@
         },
         {
           "id": "calculate-coverage",
+          "role": "primary",
+          "iconName": "coverage",
           "resultCard": true,
           "title": "actions.info-bam.info-commands.calculate-coverage.title",
           "tooltip": "actions.info-bam.info-commands.calculate-coverage.tooltip",
@@ -179,6 +265,8 @@
         },
         {
           "id": "calculate-coverage-shown",
+          "role": "primary",
+          "iconName": "coverage",
           "resultCard": true,
           "title": "actions.info-bam.info-commands.calculate-coverage.title",
           "tooltip": "actions.info-bam.info-commands.calculate-coverage.shownTooltip",
@@ -219,6 +307,7 @@
         },
         {
           "id": "coverage-by-bed",
+          "iconName": "coverage",
           "resultCard": true,
           "title": "actions.cli.coverage-by-bed.title",
           "tooltip": "actions.cli.coverage-by-bed.tooltip",
@@ -242,31 +331,6 @@
           }
         }
       ],
-      "iconName": "command-line",
-      "textIcon": "▸",
-      "dataSource": {
-        "path": "scripts/run-wgsextract.sh",
-        "arguments": [
-          "--json",
-          "info",
-          "calculate-coverage",
-          "--status"
-        ],
-        "optionalArguments": [
-          [
-            "--input",
-            "{{bam_path}}"
-          ],
-          [
-            "--outdir",
-            "{{out_dir}}"
-          ]
-        ],
-        "transform": {
-          "module": "transforms/coverage-status.mjs",
-          "export": "values"
-        }
-      },
       "controls": [
         {
           "id": "coverage_region",
@@ -289,325 +353,112 @@
           "kind": "text",
           "tooltip": "controls.cli.coverage_min_depth.tooltip",
           "advancedOnly": true
-        },
-        {
-          "id": "info_table_format",
-          "label": "controls.cli.info_table_format.label",
-          "kind": "dropdown",
-          "options": [
-            {
-              "id": "",
-              "title": "options.cli.default.title"
-            },
-            {
-              "id": "tsv",
-              "title": "options.cli.value.tsv.title"
-            },
-            {
-              "id": "parquet",
-              "title": "options.cli.value.parquet.title"
-            }
-          ],
-          "tooltip": "controls.cli.info_table_format.tooltip",
-          "advancedOnly": true
         }
       ]
     },
     {
-      "id": "bam-commands",
-      "title": "sections.info-bam.bam-commands.title",
-      "iconName": "convert",
-      "textIcon": "🔁",
-      "actions": [
+      "id": "haplogroup-analysis",
+      "title": "sections.ancestry.haplogroup-analysis.title",
+      "iconName": "ancestry-tree",
+      "textIcon": "🌳",
+      "controls": [
         {
-          "id": "bam-sort",
-          "title": "actions.info-bam.bam-commands.bam-sort.title",
-          "tooltip": "actions.info-bam.bam-commands.bam-sort.tooltip",
-          "estimatedDurationMinutes": 30,
-          "visibleWhen": [
+          "id": "lineage_download",
+          "label": "controls.settings.privacy.downloads.label",
+          "kind": "checkboxGroup",
+          "tooltip": "controls.settings.privacy.downloads.tooltip",
+          "options": [
             {
-              "placeholder": "bam_path.isSorted",
-              "equals": "false"
+              "id": "--download",
+              "title": "controls.settings.privacy.downloads.label"
             }
-          ],
-          "command": {
-            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-            "arguments": [
-              "bam",
-              "sort",
-              "--input",
-              "{{bam_path}}"
-            ],
-            "optionalArguments": [
-              [
-                "--outdir",
-                "{{out_dir}}"
-              ],
-              [
-                "--region",
-                "{{bam_region}}"
-              ],
-              [
-                "--gene",
-                "{{bam_gene}}"
-              ]
-            ]
-          }
-        },
-        {
-          "id": "bam-unsort",
-          "title": "actions.info-bam.bam-commands.bam-unsort.title",
-          "role": "destructive",
-          "tooltip": "actions.info-bam.bam-commands.bam-unsort.tooltip",
-          "visibleWhen": [
-            {
-              "placeholder": "bam_path.isSorted",
-              "equals": "true"
-            }
-          ],
-          "command": {
-            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-            "arguments": [
-              "bam",
-              "unsort",
-              "--input",
-              "{{bam_path}}"
-            ]
-          }
-        },
-        {
-          "id": "bam-index",
-          "title": "actions.info-bam.bam-commands.bam-index.title",
-          "tooltip": "actions.info-bam.bam-commands.bam-index.tooltip",
-          "estimatedDurationMinutes": 30,
-          "visibleWhen": [
-            {
-              "placeholder": "bam_path.isIndexed",
-              "equals": "false"
-            }
-          ],
-          "command": {
-            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-            "arguments": [
-              "bam",
-              "index",
-              "--input",
-              "{{bam_path}}"
-            ]
-          }
-        },
-        {
-          "id": "bam-unindex",
-          "title": "actions.info-bam.bam-commands.bam-unindex.title",
-          "role": "destructive",
-          "tooltip": "actions.info-bam.bam-commands.bam-unindex.tooltip",
-          "visibleWhen": [
-            {
-              "placeholder": "bam_path.isIndexed",
-              "equals": "true"
-            }
-          ],
-          "command": {
-            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-            "arguments": [
-              "bam",
-              "unindex",
-              "--input",
-              "{{bam_path}}"
-            ]
-          }
-        },
-        {
-          "id": "bam-to-cram",
-          "title": "actions.info-bam.bam-commands.bam-to-cram.title",
-          "tooltip": "actions.info-bam.bam-commands.bam-to-cram.tooltip",
-          "estimatedDurationMinutes": 30,
-          "visibleWhen": [
-            {
-              "placeholder": "bam_path.pathExtension",
-              "equals": "bam"
-            }
-          ],
-          "command": {
-            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-            "arguments": [
-              "bam",
-              "to-cram",
-              "--input",
-              "{{bam_path}}",
-              "--cram-version",
-              "{{cram_version}}"
-            ],
-            "optionalArguments": [
-              [
-                "--ref",
-                "{{ref_path}}"
-              ],
-              [
-                "--region",
-                "{{bam_region}}"
-              ],
-              [
-                "--gene",
-                "{{bam_gene}}"
-              ]
-            ]
-          }
-        },
-        {
-          "id": "cram-to-bam",
-          "title": "actions.info-bam.bam-commands.cram-to-bam.title",
-          "tooltip": "actions.info-bam.bam-commands.cram-to-bam.tooltip",
-          "estimatedDurationMinutes": 90,
-          "visibleWhen": [
-            {
-              "placeholder": "bam_path.pathExtension",
-              "equals": "cram"
-            }
-          ],
-          "command": {
-            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-            "arguments": [
-              "bam",
-              "to-bam",
-              "--input",
-              "{{bam_path}}"
-            ],
-            "optionalArguments": [
-              [
-                "--ref",
-                "{{ref_path}}"
-              ],
-              [
-                "--region",
-                "{{bam_region}}"
-              ],
-              [
-                "--gene",
-                "{{bam_gene}}"
-              ]
-            ]
-          }
-        },
-        {
-          "id": "bam-unalign",
-          "title": "actions.info-bam.bam-commands.bam-unalign.title",
-          "tooltip": "actions.info-bam.bam-commands.bam-unalign.tooltip",
-          "estimatedDurationMinutes": 75,
-          "command": {
-            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-            "arguments": [
-              "bam",
-              "unalign",
-              "--input",
-              "{{bam_path}}"
-            ],
-            "optionalArguments": [
-              [
-                "--outdir",
-                "{{out_dir}}"
-              ],
-              [
-                "--region",
-                "{{bam_region}}"
-              ],
-              [
-                "--gene",
-                "{{bam_gene}}"
-              ],
-              [
-                "--se",
-                "{{unalign_se}}"
-              ]
-            ]
-          },
-          "prerequisiteArguments": [
-            "bam",
-            "unalign",
-            "--input",
-            "{{bam_path}}"
           ]
         },
         {
-          "id": "repair-ftdna-bam",
-          "title": "actions.info-bam.bam-commands.repair-ftdna-bam.title",
-          "tooltip": "actions.info-bam.bam-commands.repair-ftdna-bam.tooltip",
-          "command": {
-            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-            "arguments": [
-              "repair",
-              "ftdna-bam",
-              "--input",
-              "{{bam_path}}"
-            ],
-            "optionalArguments": [
-              [
-                "--outdir",
-                "{{out_dir}}"
-              ],
-              [
-                "--output",
-                "{{repair_bam_output}}"
-              ]
-            ]
-          }
-        }
-      ],
-      "controls": [
-        {
-          "id": "bam_region",
-          "label": "controls.cli.bam_region.label",
-          "kind": "text",
-          "tooltip": "controls.cli.bam_region.tooltip",
+          "id": "yleaf_pos",
+          "label": "controls.ancestry.ancestry-inputs.yleaf_pos.label",
+          "kind": "path",
+          "tooltip": "controls.ancestry.ancestry-inputs.yleaf_pos.tooltip",
           "advancedOnly": true
         },
         {
-          "id": "bam_gene",
-          "label": "controls.cli.bam_gene.label",
-          "kind": "text",
-          "tooltip": "controls.cli.bam_gene.tooltip",
+          "id": "yleaf_tree",
+          "label": "controls.ancestry.ancestry-inputs.yleaf_tree.label",
+          "kind": "dropdown",
+          "tooltip": "controls.ancestry.ancestry-inputs.yleaf_tree.tooltip",
+          "options": [
+            {
+              "id": "",
+              "title": "options.ancestry.ancestry-inputs.yleaf_tree.default.title"
+            },
+            {
+              "id": "yfull",
+              "title": "options.ancestry.ancestry-inputs.yleaf_tree.yfull.title"
+            },
+            {
+              "id": "yfull_v10",
+              "title": "options.ancestry.ancestry-inputs.yleaf_tree.yfull_v10.title"
+            },
+            {
+              "id": "ftdna",
+              "title": "options.ancestry.ancestry-inputs.yleaf_tree.ftdna.title"
+            },
+            {
+              "id": "isogg",
+              "title": "options.ancestry.ancestry-inputs.yleaf_tree.isogg.title"
+            }
+          ],
           "advancedOnly": true
         },
         {
-          "id": "unalign_se",
-          "label": "controls.cli.unalign_se.label",
-          "kind": "text",
-          "tooltip": "controls.cli.unalign_se.tooltip",
+          "id": "lineage_tree_links",
+          "label": "controls.ancestry.post-v063.tree-links.label",
+          "kind": "checkboxGroup",
+          "options": [
+            {
+              "id": "--tree-links",
+              "title": "controls.ancestry.post-v063.tree-links.label"
+            }
+          ],
+          "tooltip": "controls.ancestry.post-v063.tree-links.tooltip",
           "advancedOnly": true
         },
         {
-          "id": "repair_bam_output",
-          "label": "controls.cli.repair_bam_output.label",
-          "kind": "text",
-          "tooltip": "controls.cli.repair_bam_output.tooltip",
-          "advancedOnly": true
-        }
-      ]
-    },
-    {
-      "id": "bam-tools",
-      "title": "sections.cli.bam-tools.title",
-      "iconName": "tools",
-      "textIcon": "🧰",
-      "advancedOnly": true,
-      "controls": [
-        {
-          "id": "ubam_sample",
-          "label": "controls.cli.ubam_sample.label",
-          "kind": "text",
-          "tooltip": "controls.cli.ubam_sample.tooltip",
+          "id": "yleaf_ancient",
+          "label": "controls.ancestry.ancestry-inputs.yleaf_ancient.label",
+          "kind": "checkboxGroup",
+          "options": [
+            {
+              "id": "--ancient",
+              "title": "controls.ancestry.ancestry-inputs.yleaf_ancient.label"
+            }
+          ],
+          "tooltip": "controls.ancestry.ancestry-inputs.yleaf_ancient.tooltip",
           "advancedOnly": true
         },
         {
-          "id": "ubam_library",
-          "label": "controls.cli.ubam_library.label",
-          "kind": "text",
-          "tooltip": "controls.cli.ubam_library.tooltip",
+          "id": "yleaf_no_ref_inference",
+          "label": "controls.ancestry.ancestry-inputs.yleaf_no_ref_inference.label",
+          "kind": "checkboxGroup",
+          "options": [
+            {
+              "id": "--no-ref-inference",
+              "title": "controls.ancestry.ancestry-inputs.yleaf_no_ref_inference.label"
+            }
+          ],
+          "tooltip": "controls.ancestry.ancestry-inputs.yleaf_no_ref_inference.tooltip",
           "advancedOnly": true
         },
         {
-          "id": "ubam_platform",
-          "label": "controls.cli.ubam_platform.label",
+          "id": "haplogrep_path",
+          "label": "controls.ancestry.ancestry-inputs.haplogrep_path.label",
+          "kind": "path",
+          "tooltip": "controls.ancestry.ancestry-inputs.haplogrep_path.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "lineage_build",
+          "label": "controls.cli.lineage_build.label",
           "kind": "dropdown",
           "options": [
             {
@@ -615,216 +466,465 @@
               "title": "options.cli.default.title"
             },
             {
-              "id": "ILLUMINA",
-              "title": "options.cli.value.ILLUMINA.title"
+              "id": "hg19",
+              "title": "options.cli.value.hg19.title"
             },
             {
-              "id": "DNBSEQ",
-              "title": "options.cli.value.DNBSEQ.title"
+              "id": "hg38",
+              "title": "options.cli.value.hg38.title"
             },
             {
-              "id": "ELEMENT",
-              "title": "options.cli.value.ELEMENT.title"
-            },
-            {
-              "id": "ULTIMA",
-              "title": "options.cli.value.ULTIMA.title"
-            },
-            {
-              "id": "PACBIO",
-              "title": "options.cli.value.PACBIO.title"
-            },
-            {
-              "id": "ONT",
-              "title": "options.cli.value.ONT.title"
-            },
-            {
-              "id": "IONTORRENT",
-              "title": "options.cli.value.IONTORRENT.title"
-            },
-            {
-              "id": "LS454",
-              "title": "options.cli.value.LS454.title"
-            },
-            {
-              "id": "SOLID",
-              "title": "options.cli.value.SOLID.title"
-            },
-            {
-              "id": "CAPILLARY",
-              "title": "options.cli.value.CAPILLARY.title"
+              "id": "t2t",
+              "title": "options.cli.value.t2t.title"
             }
           ],
-          "tooltip": "controls.cli.ubam_platform.tooltip",
+          "tooltip": "controls.cli.lineage_build.tooltip",
           "advancedOnly": true
         },
         {
-          "id": "merge_input_1",
-          "label": "controls.cli.merge_input_1.label",
-          "kind": "path",
-          "pathType": "file",
-          "tooltip": "controls.cli.merge_input_1.tooltip",
+          "id": "haplogrep_tree",
+          "label": "controls.cli.haplogrep_tree.label",
+          "kind": "dropdown",
+          "options": [
+            {
+              "id": "",
+              "title": "options.cli.default.title"
+            },
+            {
+              "id": "phylotree-fu-rcrs",
+              "title": "options.cli.value.phylotree-fu-rcrs.title"
+            },
+            {
+              "id": "phylotree-rcrs",
+              "title": "options.cli.value.phylotree-rcrs.title"
+            },
+            {
+              "id": "mitotree-rcrs",
+              "title": "options.cli.value.mitotree-rcrs.title"
+            }
+          ],
+          "tooltip": "controls.cli.haplogrep_tree.tooltip",
           "advancedOnly": true
         },
         {
-          "id": "merge_input_2",
-          "label": "controls.cli.merge_input_2.label",
-          "kind": "path",
-          "pathType": "file",
-          "tooltip": "controls.cli.merge_input_2.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "merge_input_3",
-          "label": "controls.cli.merge_input_3.label",
-          "kind": "path",
-          "pathType": "file",
-          "tooltip": "controls.cli.merge_input_3.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "merge_input_4",
-          "label": "controls.cli.merge_input_4.label",
-          "kind": "path",
-          "pathType": "file",
-          "tooltip": "controls.cli.merge_input_4.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "merge_output",
-          "label": "controls.cli.merge_output.label",
-          "kind": "text",
-          "tooltip": "controls.cli.merge_output.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "merge_cram",
-          "label": "controls.cli.merge_cram.label",
+          "id": "haplogrep_contamination",
+          "label": "controls.cli.haplogrep_contamination.label",
           "kind": "checkboxGroup",
           "options": [
             {
-              "id": "--cram",
-              "title": "controls.cli.merge_cram.label"
+              "id": "--contamination",
+              "title": "controls.cli.haplogrep_contamination.label"
             }
           ],
-          "tooltip": "controls.cli.merge_cram.tooltip",
+          "tooltip": "controls.cli.haplogrep_contamination.tooltip",
           "advancedOnly": true
         },
         {
-          "id": "merge_attach_rg",
-          "label": "controls.cli.merge_attach_rg.label",
-          "kind": "checkboxGroup",
-          "options": [
-            {
-              "id": "--attach-rg",
-              "title": "controls.cli.merge_attach_rg.label"
-            }
-          ],
-          "tooltip": "controls.cli.merge_attach_rg.tooltip",
+          "id": "haplocheck_path",
+          "label": "controls.cli.haplocheck_path.label",
+          "kind": "path",
+          "pathType": "file",
+          "tooltip": "controls.cli.haplocheck_path.tooltip",
           "advancedOnly": true
         },
         {
-          "id": "merge_sample",
-          "label": "controls.cli.merge_sample.label",
+          "id": "yleaf_base_majority",
+          "label": "controls.cli.yleaf_base_majority.label",
           "kind": "text",
-          "tooltip": "controls.cli.merge_sample.tooltip",
+          "tooltip": "controls.cli.yleaf_base_majority.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "yleaf_base_quality",
+          "label": "controls.cli.yleaf_base_quality.label",
+          "kind": "text",
+          "tooltip": "controls.cli.yleaf_base_quality.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "yleaf_min_reads",
+          "label": "controls.cli.yleaf_min_reads.label",
+          "kind": "text",
+          "tooltip": "controls.cli.yleaf_min_reads.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "yleaf_min_score",
+          "label": "controls.cli.yleaf_min_score.label",
+          "kind": "text",
+          "tooltip": "controls.cli.yleaf_min_score.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "yleaf_tree_file",
+          "label": "controls.cli.yleaf_tree_file.label",
+          "kind": "path",
+          "pathType": "file",
+          "tooltip": "controls.cli.yleaf_tree_file.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "qc_min_depth",
+          "label": "controls.cli.qc_min_depth.label",
+          "kind": "text",
+          "tooltip": "controls.cli.qc_min_depth.tooltip",
           "advancedOnly": true
         }
       ],
       "actions": [
         {
-          "id": "bam-identify",
+          "id": "run-yleaf",
+          "role": "primary",
           "resultCard": true,
-          "title": "actions.cli.bam-identify.title",
-          "tooltip": "actions.cli.bam-identify.tooltip",
-          "advancedOnly": true,
+          "title": "actions.ancestry.ancestry-inputs.run-yleaf.title",
+          "advancedTitle": "actions.ancestry.ancestry-inputs.run-yleaf.advancedTitle",
+          "tooltip": "actions.ancestry.ancestry-inputs.run-yleaf.tooltip",
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "bam",
-              "identify",
-              "--input",
-              "{{bam_path}}"
-            ]
-          }
-        },
-        {
-          "id": "bam-to-ubam",
-          "title": "actions.cli.bam-to-ubam.title",
-          "tooltip": "actions.cli.bam-to-ubam.tooltip",
-          "advancedOnly": true,
-          "command": {
-            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-            "arguments": [
-              "bam",
-              "to-ubam",
+              "lineage",
+              "y-haplogroup",
               "--input",
               "{{bam_path}}"
             ],
             "optionalArguments": [
               [
-                "--sample",
-                "{{ubam_sample}}"
+                "{{lineage_download}}"
               ],
               [
-                "--library",
-                "{{ubam_library}}"
+                "{{lineage_tree_links}}"
               ],
               [
-                "--platform",
-                "{{ubam_platform}}"
+                "--pos-file",
+                "{{yleaf_pos}}"
               ],
               [
-                "--outdir",
-                "{{out_dir}}"
+                "--tree",
+                "{{yleaf_tree}}"
+              ],
+              [
+                "{{yleaf_ancient}}"
+              ],
+              [
+                "{{yleaf_no_ref_inference}}"
+              ],
+              [
+                "--build",
+                "{{lineage_build}}"
+              ],
+              [
+                "--base-majority",
+                "{{yleaf_base_majority}}"
+              ],
+              [
+                "--base-quality",
+                "{{yleaf_base_quality}}"
+              ],
+              [
+                "--min-reads",
+                "{{yleaf_min_reads}}"
+              ],
+              [
+                "--min-score",
+                "{{yleaf_min_score}}"
+              ],
+              [
+                "--tree-file",
+                "{{yleaf_tree_file}}"
+              ],
+              [
+                "--qc-min-depth",
+                "{{qc_min_depth}}"
               ]
             ]
           }
         },
         {
-          "id": "bam-merge",
-          "title": "actions.cli.bam-merge.title",
-          "tooltip": "actions.cli.bam-merge.tooltip",
-          "advancedOnly": true,
+          "id": "run-haplogrep",
+          "iconName": "mt-dna",
+          "resultCard": true,
+          "title": "actions.ancestry.ancestry-inputs.run-haplogrep.title",
+          "advancedTitle": "actions.ancestry.ancestry-inputs.run-haplogrep.advancedTitle",
+          "tooltip": "actions.ancestry.ancestry-inputs.run-haplogrep.tooltip",
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "bam",
-              "merge",
-              "{{merge_input_1}}",
-              "{{merge_input_2}}"
+              "lineage",
+              "mt-haplogroup",
+              "--input",
+              "{{bam_path}}"
             ],
             "optionalArguments": [
               [
-                "{{merge_input_3}}"
+                "{{lineage_download}}"
               ],
               [
-                "{{merge_input_4}}"
+                "--haplogrep-path",
+                "{{haplogrep_path}}"
               ],
               [
-                "--output",
-                "{{merge_output}}"
-              ],
-              [
-                "{{merge_cram}}"
-              ],
-              [
-                "{{merge_attach_rg}}"
-              ],
-              [
-                "--sample",
-                "{{merge_sample}}"
+                "{{lineage_tree_links}}"
               ],
               [
                 "--outdir",
                 "{{out_dir}}"
+              ],
+              [
+                "--tree",
+                "{{haplogrep_tree}}"
+              ],
+              [
+                "{{haplogrep_contamination}}"
+              ],
+              [
+                "--haplocheck-path",
+                "{{haplocheck_path}}"
+              ],
+              [
+                "--qc-min-depth",
+                "{{qc_min_depth}}"
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing",
+      "title": "sections.cli.typing.title",
+      "subtitle": "sections.cli.typing.subtitle",
+      "iconName": "typing",
+      "textIcon": "🧪",
+      "advancedOnly": true,
+      "controls": [
+        {
+          "id": "hla_index",
+          "label": "controls.cli.hla_index.label",
+          "kind": "path",
+          "pathType": "file",
+          "tooltip": "controls.cli.hla_index.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "str_catalog",
+          "label": "controls.cli.str_catalog.label",
+          "kind": "path",
+          "pathType": "file",
+          "tooltip": "controls.cli.str_catalog.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "str_sex",
+          "label": "controls.cli.str_sex.label",
+          "kind": "dropdown",
+          "options": [
+            {
+              "id": "",
+              "title": "options.cli.default.title"
+            },
+            {
+              "id": "male",
+              "title": "options.cli.value.male.title"
+            },
+            {
+              "id": "female",
+              "title": "options.cli.value.female.title"
+            }
+          ],
+          "tooltip": "controls.cli.str_sex.tooltip",
+          "advancedOnly": true
+        }
+      ],
+      "actions": [
+        {
+          "id": "typing-hla",
+          "role": "primary",
+          "resultCard": true,
+          "title": "actions.cli.typing-hla.title",
+          "tooltip": "actions.cli.typing-hla.tooltip",
+          "advancedOnly": true,
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "typing",
+              "hla",
+              "--input",
+              "{{bam_path}}"
+            ],
+            "optionalArguments": [
+              [
+                "--hla-index",
+                "{{hla_index}}"
+              ]
+            ]
+          }
+        },
+        {
+          "id": "typing-cyp2d6",
+          "resultCard": true,
+          "title": "actions.cli.typing-cyp2d6.title",
+          "tooltip": "actions.cli.typing-cyp2d6.tooltip",
+          "advancedOnly": true,
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "typing",
+              "cyp2d6",
+              "--input",
+              "{{bam_path}}"
+            ]
+          }
+        },
+        {
+          "id": "typing-str",
+          "resultCard": true,
+          "title": "actions.cli.typing-str.title",
+          "tooltip": "actions.cli.typing-str.tooltip",
+          "advancedOnly": true,
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "typing",
+              "str",
+              "--input",
+              "{{bam_path}}"
+            ],
+            "optionalArguments": [
+              [
+                "--catalog",
+                "{{str_catalog}}"
+              ],
+              [
+                "--sex",
+                "{{str_sex}}"
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "y-str",
+      "title": "sections.ancestry.y-str.title",
+      "iconName": "ancestry-tree",
+      "textIcon": "🌳",
+      "advancedOnly": true,
+      "controls": [
+        {
+          "id": "y_str_panel",
+          "label": "controls.ancestry.v066.y-str-panel.label",
+          "kind": "dropdown",
+          "tooltip": "controls.ancestry.v066.y-str-panel.tooltip",
+          "options": [
+            {
+              "id": "",
+              "title": "options.ancestry.v066.y-str-panel.default.title"
+            },
+            {
+              "id": "Y-12",
+              "title": "options.ancestry.v066.y-str-panel.y12.title"
+            },
+            {
+              "id": "Y-25",
+              "title": "options.ancestry.v066.y-str-panel.y25.title"
+            },
+            {
+              "id": "Y-37",
+              "title": "options.ancestry.v066.y-str-panel.y37.title"
+            },
+            {
+              "id": "Y-67",
+              "title": "options.ancestry.v066.y-str-panel.y67.title"
+            },
+            {
+              "id": "Y-111",
+              "title": "options.ancestry.v066.y-str-panel.y111.title"
+            },
+            {
+              "id": "PPY23",
+              "title": "options.ancestry.v066.y-str-panel.ppy23.title"
+            },
+            {
+              "id": "YfilerPlus",
+              "title": "options.ancestry.v066.y-str-panel.yfiler.title"
+            },
+            {
+              "id": "all",
+              "title": "options.ancestry.v066.y-str-panel.all.title"
+            }
+          ],
+          "advancedOnly": true
+        },
+        {
+          "id": "ystr_min_fraction",
+          "label": "controls.cli.ystr_min_fraction.label",
+          "kind": "text",
+          "tooltip": "controls.cli.ystr_min_fraction.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "ystr_min_mapq",
+          "label": "controls.cli.ystr_min_mapq.label",
+          "kind": "text",
+          "tooltip": "controls.cli.ystr_min_mapq.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "ystr_min_reads",
+          "label": "controls.cli.ystr_min_reads.label",
+          "kind": "text",
+          "tooltip": "controls.cli.ystr_min_reads.tooltip",
+          "advancedOnly": true
+        }
+      ],
+      "actions": [
+        {
+          "id": "run-y-str",
+          "role": "primary",
+          "resultCard": true,
+          "title": "actions.ancestry.v066.y-str.title",
+          "tooltip": "actions.ancestry.v066.y-str.tooltip",
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "lineage",
+              "y-str",
+              "--input",
+              "{{bam_path}}"
+            ],
+            "optionalArguments": [
+              [
+                "--panel",
+                "{{y_str_panel}}"
+              ],
+              [
+                "--ref",
+                "{{ref_path}}"
+              ],
+              [
+                "--outdir",
+                "{{out_dir}}"
+              ],
+              [
+                "--build",
+                "{{lineage_build}}"
+              ],
+              [
+                "--min-fraction",
+                "{{ystr_min_fraction}}"
+              ],
+              [
+                "--min-mapq",
+                "{{ystr_min_mapq}}"
+              ],
+              [
+                "--min-reads",
+                "{{ystr_min_reads}}"
               ]
             ]
           }
         }
       ]
     }
-  ],
-  "iconName": "alignment-info",
-  "textIcon": "🔎"
+  ]
 }

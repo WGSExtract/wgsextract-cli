@@ -8,15 +8,28 @@ import os
 import signal
 import subprocess
 import sys
+import threading
+import time
+from collections.abc import Sequence
 from typing import Any
 
+from wgsextract_cli.core.process_registry import ProcessRegistry, terminate_trees
 
-def detached() -> dict[str, Any]:
-    """Run workers in their own process group: a terminal's Ctrl-C stops the
-    server, which then cancels them cleanly."""
+_windows_workers = ProcessRegistry()
+
+
+def spawn_worker(command: Sequence[str], **kwargs: Any) -> subprocess.Popen[str]:
+    """Keep workers separate from terminal signals, and own Windows descendants."""
     if sys.platform == "win32":
-        return {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
-    return {"start_new_session": True}
+        return _windows_workers.spawn("server-worker", command, **kwargs)
+    return subprocess.Popen(command, start_new_session=True, **kwargs)
+
+
+def release_worker(worker: subprocess.Popen[str]) -> None:
+    if sys.platform == "win32":
+        if _windows_workers.has_live_windows_job(worker):
+            terminate_trees([worker])
+        _windows_workers.unregister_process("server-worker", worker)
 
 
 def kill_tree(pid: int) -> None:
@@ -30,25 +43,50 @@ def kill_tree(pid: int) -> None:
         parent.kill()
 
 
-def kill_worker(pid: int) -> None:
+def kill_worker(worker: subprocess.Popen[str]) -> None:
     """Kill a worker and everything it started."""
+    if sys.platform == "win32":
+        terminate_trees([worker])
+        return
+    pid = worker.pid
     kill_tree(pid)
-    if sys.platform != "win32":
-        # It leads its own process group (see detached): this also stops
-        # what has left its tree.
-        with contextlib.suppress(OSError):
-            os.killpg(pid, signal.SIGKILL)
+    # It leads its own process group: this also stops what has left its tree.
+    with contextlib.suppress(OSError):
+        os.killpg(pid, signal.SIGKILL)
+
+
+def stop_worker(
+    process: subprocess.Popen[str],
+    stdin_lock: threading.Lock,
+    job_id: str,
+    timeout: float,
+) -> None:
+    """Close the control pipe to request cancellation; bound startup waits too."""
+    deadline = time.monotonic() + timeout
+    if stdin_lock.acquire(timeout=timeout):
+        try:
+            if process.stdin is not None:
+                with contextlib.suppress(OSError, ValueError):
+                    process.stdin.close()
+        finally:
+            stdin_lock.release()
+    try:
+        process.wait(max(0, deadline - time.monotonic()))
+    except subprocess.TimeoutExpired:
+        if process.poll() is None:
+            logging.warning("Job %s did not stop; killing its worker.", job_id)
+            kill_worker(process)
 
 
 def discard_worker(worker: subprocess.Popen[str], timeout: float) -> None:
     """Kill a worker still waiting for its request, close its pipes and reap
     it."""
-    kill_worker(worker.pid)
-    for pipe in (worker.stdin, worker.stdout):
-        if pipe is not None:
-            with contextlib.suppress(OSError, ValueError):
-                pipe.close()
+    kill_worker(worker)
     try:
         worker.wait(timeout)
     except subprocess.TimeoutExpired:
         logging.warning(f"Worker {worker.pid} did not stop after being killed.")
+    for pipe in (worker.stdin, worker.stdout):
+        if pipe is not None:
+            with contextlib.suppress(OSError, ValueError):
+                pipe.close()

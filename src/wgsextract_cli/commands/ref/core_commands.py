@@ -10,25 +10,26 @@ from os import fspath
 from pathlib import Path
 
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api.ref import (
+from wgsextract_cli.api._ref_genomes import (
     RefCountNsParams,
     RefDownloadParams,
     RefIndexParams,
     RefLibraryListParams,
     RefVerifyParams,
 )
+from wgsextract_cli.commands._messages.ref import LOG_MESSAGES
 from wgsextract_cli.core import bwa_mem2
 from wgsextract_cli.core.annotation_resources import genome_bytes
 from wgsextract_cli.core.bgzf import open_decompressed
-from wgsextract_cli.core.builds import build_from_path, canonical_build
-from wgsextract_cli.core.constants import REFERENCE_MODELS
+from wgsextract_cli.core.builds import build_from_path, canonical_build, display_build
+from wgsextract_cli.core.constants import MODEL_TAGS_BY_CODE, REFERENCE_MODELS
 from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,
     verify_dependencies,
 )
 from wgsextract_cli.core.download_progress import format_bytes, redact_urls
 from wgsextract_cli.core.gene_map import are_gene_maps_installed
-from wgsextract_cli.core.messages import LOG_MESSAGES
+from wgsextract_cli.core.network_policy import NetworkRestricted
 from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.ref_library.assets import (
     fasta_prefix,
@@ -42,6 +43,10 @@ from wgsextract_cli.core.ref_library.assets import (
 from wgsextract_cli.core.ref_library.catalog import (
     get_available_genomes,
     get_genome_status,
+)
+from wgsextract_cli.core.ref_library.download_manifest import (
+    manifest_path,
+    verify_if_recorded,
 )
 from wgsextract_cli.core.ref_library.downloads import download_file
 from wgsextract_cli.core.ref_library.layout import download_path
@@ -76,6 +81,9 @@ def run_download(params: RefDownloadParams) -> None:
     if not download_file(params.url, out):
         raise WGSExtractError(f"Download failed: {url} -> {out}")
     current_result().add_output(out, "download")
+    manifest = manifest_path(Path(out))
+    if manifest.is_file():
+        current_result().add_output(manifest, "download_manifest")
 
 
 def run_index(params: RefIndexParams) -> None:
@@ -87,6 +95,7 @@ def run_index(params: RefIndexParams) -> None:
     ref = fspath(params.ref)
 
     verify_paths_exist({"--ref": ref})
+    verify_if_recorded(Path(ref))
 
     logging.debug(f"Resolved reference: {str(absolute_path(ref))}")
     logging.info(LOG_MESSAGES["ref_indexing"].format(path=ref))
@@ -110,6 +119,8 @@ def run_index(params: RefIndexParams) -> None:
             ensure_index(ref, runner=run_command)
 
         logging.info("Indexing complete.")
+    except NetworkRestricted:
+        raise
     except (OSError, subprocess.SubprocessError, WGSExtractError) as e:
         raise WGSExtractError(f"Indexing failed: {e}") from e
     record_changed_files(
@@ -229,6 +240,7 @@ def run_verify(params: RefVerifyParams) -> None:
     if resolved_ref is None or not Path(resolved_ref).is_file():
         raise WGSExtractError(f"Reference file not found: {resolved_ref or ref}")
 
+    verify_if_recorded(Path(resolved_ref))
     logging.info(LOG_MESSAGES["ref_verifying"].format(path=resolved_ref))
 
     # 1. Compression integrity
@@ -347,14 +359,17 @@ def run_library_list(params: RefLibraryListParams) -> None:
     for g in catalog:
         status = get_genome_status(g["final"], reflib_dir)
         size_bytes = genome_bytes(g["final"], reflib_dir)
+        terms = g.get("terms")
         vep_labels.append(_vep_cache(g, reflib_dir))
         genomes.append(
             {
                 "code": g["code"],
+                "tag": g.get("tag") or MODEL_TAGS_BY_CODE.get(g["code"], ""),
                 "label": g["label"],
                 "source": g.get("source"),
                 "file": g["final"],
                 "url": g.get("url"),
+                "terms": dict(terms) if terms is not None else None,
                 "description": g.get("description") or "",
                 "sn_count": g.get("sn_count"),
                 "build": _catalog_build(g),
@@ -382,16 +397,14 @@ def run_library_list(params: RefLibraryListParams) -> None:
     rule = "-" * 80
     human_output(f"\nREFERENCE LIBRARY: {reflib_dir}")
     human_output(rule)
-    human_output(f"{'GENOME':<40} {'STATUS':<15} {'SIZE':<10} {'DETAILS'}")
+    human_output(f"{'GENOME':<40} {'TAG':<12} {'STATUS':<15} {'DETAILS'}")
     human_output(rule)
     for row, vep in zip(genomes, vep_labels, strict=True):
         details = ["N-counts"] if row["n_counts"] else []
         if vep:
             details.append(vep)
-        if not row["size_bytes"] and row["remote_bytes"]:
-            details.append(f"download {format_bytes(row['remote_bytes'])}")
         human_output(
-            f"{row['label']:<40} {row['status'].upper():<15} {row['size']:<10} "
+            f"{row['label']:<40} {row['tag']:<12} {row['status'].upper():<15} "
             f"{', '.join(details)}"
         )
     human_output(rule)
@@ -399,12 +412,13 @@ def run_library_list(params: RefLibraryListParams) -> None:
     def installed(flag: bool) -> str:
         return "INSTALLED" if flag else "MISSING"
 
-    human_output(f"{'Gene Maps (hg19/hg38)':<40} {installed(gene_maps)}")
+    human_output(f"{'Gene Maps (GRCh37 / GRCh38)':<40} {'':<12} {installed(gene_maps)}")
     names = {"clinvar": "ClinVar", "revel": "REVEL", "phylop": "PhyloP"}
     for build, found in builds.items():
+        build_name = display_build(build) or build
         for key, flag in found.items():
-            name = f"{names.get(key, 'gnomAD')} ({build})"
-            human_output(f"{name:<40} {installed(flag)}")
+            name = f"{names.get(key, 'gnomAD')} ({build_name})"
+            human_output(f"{name:<40} {'':<12} {installed(flag)}")
     human_output(rule)
 
 

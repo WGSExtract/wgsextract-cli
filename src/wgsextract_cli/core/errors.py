@@ -1,11 +1,47 @@
-"""Operation exceptions and the structured error recorded in results."""
+"""Operation exceptions shared by the CLI and its implementations."""
 
-from dataclasses import dataclass, field
-from typing import Annotated, Literal
+from typing import Literal, get_args
 
-from wgsextract_cli.core.output_schema import Constraints
-
-ErrorKind = Literal["failure", "usage", "missing_dependency", "cancelled"]
+# These public codes also name the corresponding headings in docs/error-codes.md.
+ErrorCode = Literal[
+    "answers_unreadable",
+    "assembly_mismatch",
+    "delta_build_mismatch",
+    "delta_command_mismatch",
+    "delta_sample_mismatch",
+    "fastq_archive_failed",
+    "fastq_input_missing",
+    "fastq_invalid_input",
+    "fastq_invalid_output",
+    "fastq_output_conflict",
+    "fastq_publication_failed",
+    "fastq_restore_failed",
+    "index_mismatch",
+    "index_missing",
+    "index_stale",
+    "manifest_unreadable",
+    "panel_invalid",
+    "reference_mismatch",
+    "roh_af_build_mismatch",
+    "roh_af_build_unknown",
+    "roh_af_index_failed",
+    "roh_af_missing",
+    "roh_af_tag_missing",
+    "roh_af_unreadable",
+    "roh_af_unsorted",
+    "roh_gvcf",
+    "roh_input_unreadable",
+    "roh_no_gq",
+    "roh_no_markers",
+    "roh_regions_build_mismatch",
+    "roh_regions_build_unknown",
+    "roh_regions_missing",
+    "roh_regions_unreadable",
+    "sample_mismatch",
+    "unsupported_schema",
+    "vep_cache_missing",
+]
+ERROR_CODES: frozenset[str] = frozenset(get_args(ErrorCode))
 
 
 class WGSExtractError(Exception):
@@ -15,15 +51,6 @@ class WGSExtractError(Exception):
 class CodedError(WGSExtractError):
     """An operation failure with a stable, machine-readable message code."""
 
-    def __init__(self, code: str, message: str) -> None:
+    def __init__(self, code: ErrorCode, message: str) -> None:
         super().__init__(message)
         self.code = code
-
-
-@dataclass
-class ResultError:
-    kind: ErrorKind
-    message: str
-    code: Annotated[str, Constraints(pattern="^[a-z][a-z0-9_]*$")] | None = field(
-        default=None, metadata={"omit_none": True}
-    )

@@ -7,6 +7,11 @@ import { errnoCode, HttpError } from "./errors.js";
 
 const apiTokenMetaPlaceholder = '<meta name="gfc-api-token" content="">';
 
+export function formatServerUrl(host: string, port: number): string {
+    const formattedHost = host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
+    return `http://${formattedHost}:${port}/`;
+}
+
 export async function readJSONBody(request: IncomingMessage, maxBodyBytes: number): Promise<unknown> {
     const chunks: Buffer[] = [];
     let size = 0;
@@ -30,12 +35,14 @@ export async function readJSONBody(request: IncomingMessage, maxBodyBytes: numbe
 }
 
 /** Serves index.html, embedding the API token only when the page itself has to bootstrap it. */
-export async function serveIndex(filePath: string, apiToken: string | undefined, response: ServerResponse, headOnly: boolean) {
+export async function serveIndex(filePath: string, apiToken: string | undefined, response: ServerResponse, headOnly: boolean, devReloadId?: string) {
     const template = await readFile(filePath, "utf8");
     if (!template.includes(apiTokenMetaPlaceholder)) {
         throw new Error(`${filePath} is missing the API token placeholder.`);
     }
-    const html = template.replace(apiTokenMetaPlaceholder, `<meta name="gfc-api-token" content="${apiToken ?? ""}">`);
+    const tokenMeta = `<meta name="gfc-api-token" content="${apiToken ?? ""}">`;
+    const devReloadMeta = devReloadId ? `<meta name="gfc-dev-reload" content="${devReloadId}">` : "";
+    const html = template.replace(apiTokenMetaPlaceholder, `${tokenMeta}${devReloadMeta}`);
     response.writeHead(200, {
         "content-type": "text/html; charset=utf-8",
         "content-length": Buffer.byteLength(html),

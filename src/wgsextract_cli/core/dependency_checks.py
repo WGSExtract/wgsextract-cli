@@ -1,6 +1,6 @@
-import json
 import logging
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -8,12 +8,14 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
 from wgsextract_cli.core.native_support import (
     is_arm64_docker_host,
     require_native_tool,
     tool_unsupported_reason,
 )
-from wgsextract_cli.core.pixi_tools import pixi_install_command
+from wgsextract_cli.core.pixi_lock import file_stamp
+from wgsextract_cli.core.pixi_tools import pixi_install_command, pixi_run_install_stamp
 from wgsextract_cli.core.utils import MissingDependencyError, WGSExtractError
 from wgsextract_cli.core.windows_app_control import blocked_child, blocked_launch
 from wgsextract_cli.core.windows_arm64 import (
@@ -61,39 +63,6 @@ def _optional_pixi_env(command: list[str]) -> str | None:
     except (ValueError, IndexError):
         return None
     return None if env == "default" else env
-
-
-def _pixi_env_installed(pixi_run: list[str], env: str) -> bool:
-    """Whether `pixi run ... -e env` would find the environment already installed.
-
-    `pixi run --no-install` can't tell: it runs the command without the
-    environment when it's missing. Pixi marks a finished install with
-    conda-meta/pixi in the environment's prefix, which `pixi info` reports.
-    """
-    run_at = pixi_run.index("run")
-    options = pixi_run[run_at + 1 : pixi_run.index("-e")]
-    manifest = [
-        arg
-        for index, arg in enumerate(options)
-        if arg.startswith("--manifest-path")
-        or (index > 0 and options[index - 1] == "--manifest-path")
-    ]
-    try:
-        info = subprocess.run(
-            [*pixi_run[:run_at], "info", "--json", *manifest],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            errors="replace",
-            timeout=30,
-        )
-        environments = json.loads(info.stdout).get("environments_info", [])
-    except (OSError, subprocess.SubprocessError, ValueError):
-        return False
-    for environment in environments:
-        if environment.get("name") == env and environment.get("prefix"):
-            return (Path(environment["prefix"]) / "conda-meta" / "pixi").is_file()
-    return False
 
 
 # Windows' exit codes for a process the system ended (NTSTATUS errors).
@@ -156,16 +125,16 @@ def _run_probe(
     tool: str, cmd: list[str], cwd: str | None = None
 ) -> subprocess.CompletedProcess[str]:
     """Run a probe command, retrying once with a longer limit on a timeout."""
+    from wgsextract_cli.core.operation_signals import checkpoint
+    from wgsextract_cli.core.process_registry import run_captured_pipes
+
     for timeout in (VERSION_PROBE_TIMEOUT, VERSION_PROBE_RETRY_TIMEOUT):
         try:
-            return subprocess.run(
+            return run_captured_pipes(
                 cmd,
-                stdin=subprocess.DEVNULL,
-                capture_output=True,
-                text=True,
-                errors="replace",
                 timeout=timeout,
                 cwd=cwd,
+                checkpoint=checkpoint,
             )
         except subprocess.TimeoutExpired:
             logging.debug(f"{cmd} timed out after {timeout} seconds")
@@ -196,17 +165,19 @@ VERSION_ARGS = {
     "bwa-mem2": "version",
     "bwa-mem3": "version",
     "vep-cache-builder": "--help",
+    "granite": "--help",
 }
 # samtools 1.10 added --write-index and the file##idx##index output name.
 MINIMUM_VERSIONS = {"bcftools": (1, 0), "samtools": (1, 10)}
 # Tools whose banner names them differently ("Haplogrep 3 3.2.2").
-VERSION_BANNER_NAMES = {"haplogrep3": "haplogrep 3 "}
+VERSION_BANNER_NAMES = {"haplogrep3": "haplogrep 3 ", "granite": "granite ("}
 
 
-def get_tool_version(tool: str) -> str | None:
+def get_tool_version(tool: str, *, full_banner: bool = False) -> str | None:
     """Attempt to get the version of a tool by running it.
 
-    Successful probes are cached per process, by command."""
+    Successful probes are cached per process, by command. Return the first
+    line unless the caller needs a bundled library's version too."""
     if reason := (
         unsupported_windows_arm64_tool(tool) or tool_unsupported_reason(tool)
     ):
@@ -215,16 +186,22 @@ def get_tool_version(tool: str) -> str | None:
     cmd_base = get_tool_path(tool)
     if not cmd_base:
         return None
+    return _tool_version_at(tool, cmd_base, full_banner=full_banner)
 
+
+def _tool_version_at(tool: str, cmd_base: str, *, full_banner: bool = False) -> str:
     full_cmd = _tool_command_parts(cmd_base)
     try:
         assert_native_windows_command(full_cmd)
     except (OSError, ValueError) as error:
         return f"Error: {error}"
     optional_env = _optional_pixi_env(full_cmd)
+    install_stamp = None
     if optional_env:
-        # A version probe must never download an optional environment.
-        if not _pixi_env_installed(full_cmd, optional_env):
+        # With --no-install, Pixi can run the wrong tool from PATH when its
+        # environment is absent. Check the real install marker every time.
+        install_stamp = pixi_run_install_stamp(full_cmd, optional_env)
+        if install_stamp is None:
             command = pixi_install_command(tool)
             hint = (
                 f" Run: {command}"
@@ -238,14 +215,26 @@ def get_tool_version(tool: str) -> str | None:
             full_cmd.insert(full_cmd.index("--no-install") + 1, "--frozen")
 
     key = (tool, *full_cmd)
-    # One lookup: a config reload on another thread may clear the cache.
-    version = tool_versions.get(key)
-    if version is None:
+    executable = Path(shutil.which(full_cmd[0]) or full_cmd[0])
+    fingerprint = (
+        executable,
+        file_stamp(executable),
+        install_stamp,
+        *(
+            (arg, file_stamp(Path(arg)))
+            for arg in full_cmd[1:]
+            if Path(arg).is_absolute()
+        ),
+    )
+    cached = tool_versions.get(key)
+    if cached is not None and cached[0] == fingerprint:
+        version = cached[1]
+    else:
         version = _probe_version(tool, full_cmd)
         if version.startswith("Error:"):
             return version
-        tool_versions[key] = version
-    return version
+        tool_versions[key] = fingerprint, version
+    return version if full_banner else version.partition("\n")[0]
 
 
 def _probe_version(tool: str, full_cmd: list[str]) -> str:
@@ -274,9 +263,7 @@ def _probe_version_in(tool: str, full_cmd: list[str], cwd: str | None) -> str:
             return failure
 
         if res.returncode == 0 and output and not output.startswith("[main]"):
-            lines = [line.strip() for line in output.splitlines() if line.strip()]
-            if lines:
-                return lines[0]
+            return output
 
         # 2. Fallback for tools that use bare command or --help
         res = _run_probe(tool, full_cmd, cwd)
@@ -413,22 +400,25 @@ def verify_dependencies(
                 logging.error(f"{tool} at {get_tool_path(tool)} does not run.")
                 raise MissingDependencyError(f"{tool} does not run: {problem}")
 
-            # Handle version strings like "bcftools 1.12" or "Version: 0.1.19"
+            if minimum and (too_old_message := too_old(tool, version_str)):
+                logging.error(
+                    f"This tool requires {tool} version "
+                    f"{'.'.join(map(str, minimum))} or newer."
+                )
+                logging.info(f"Your current path for {tool} is: {get_tool_path(tool)}")
+                logging.info("Please update your conda environment or system path.")
+                raise MissingDependencyError(too_old_message)
 
-            match = re.search(r"(\d+)\.(\d+)", version_str)
-            if match and minimum:
-                if (int(match.group(1)), int(match.group(2))) < minimum:
-                    logging.error(
-                        f"This tool requires {tool} version "
-                        f"{'.'.join(map(str, minimum))} or newer."
-                    )
-                    logging.info(
-                        f"Your current path for {tool} is: {get_tool_path(tool)}"
-                    )
-                    logging.info("Please update your conda environment or system path.")
-                    raise MissingDependencyError(
-                        f"{tool} version {version_str} is too old."
-                    )
+
+def too_old(tool: str, version_str: str | None) -> str | None:
+    """Why ``tool`` at ``version_str`` (its version probe's output, such as
+    "bcftools 1.12" or "Version: 0.1.19") is older than ``MINIMUM_VERSIONS``
+    allows; None when it isn't, or can't be told."""
+    minimum = MINIMUM_VERSIONS.get(tool)
+    match = re.search(r"(\d+)\.(\d+)", version_str or "")
+    if minimum and match and (int(match.group(1)), int(match.group(2))) < minimum:
+        return f"{tool} version {version_str} is too old."
+    return None
 
 
 def _missing_tool_hint(tool: str) -> str | None:
@@ -439,6 +429,28 @@ def _missing_tool_hint(tool: str) -> str | None:
     if command:
         return " ".join(filter(None, [f"Run: {command}", PIXI_SETUP_HINTS.get(tool)]))
     return INSTALL_HINTS.get(tool)
+
+
+def _dependency_row(tool: str) -> dict[str, Any]:
+    path = get_tool_path(tool, fresh=True)
+    version: str | None
+    if path:
+        unsupported = unsupported_windows_arm64_tool(tool) or tool_unsupported_reason(
+            tool
+        )
+        version = (
+            f"Error: {unsupported}" if unsupported else _tool_version_at(tool, path)
+        )
+    else:
+        version = _missing_tool_hint(tool)
+    present_path = None if version and version.startswith("Error:") else path
+    return {
+        "name": tool,
+        "path": present_path,
+        "runtime": get_tool_runtime(present_path),
+        "version": version,
+        "alt_env": _pixi_alt_env(tool, present_path),
+    }
 
 
 def check_all_dependencies(
@@ -453,6 +465,29 @@ def check_all_dependencies(
 
     results: dict[str, list[dict[str, Any]]] = {"mandatory": [], "optional": []}
 
+    # WGSExtract CLI itself (always installed when this command runs)
+    from wgsextract_cli import __version__
+
+    exe_name = "wgsextract.exe" if sys.platform == "win32" else "wgsextract"
+    py_dir = Path(sys.executable).parent
+    cli_candidates = (
+        (py_dir / "Scripts" / exe_name, py_dir / exe_name)
+        if sys.platform == "win32"
+        else (py_dir / exe_name,)
+    )
+    cli_path = next(
+        (str(candidate) for candidate in cli_candidates if candidate.is_file()),
+        None,
+    ) or (shutil.which("wgsextract") or sys.executable)
+    results["mandatory"].append(
+        {
+            "name": "WGSExtract-cli",
+            "path": cli_path,
+            "runtime": get_tool_runtime(cli_path),
+            "version": f"wgsextract {__version__}",
+        }
+    )
+
     # Python Version Check
     py_version = (
         f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
@@ -466,40 +501,15 @@ def check_all_dependencies(
         }
     )
 
-    for tool in mandatory:
-        if tool == "python3":
-            continue  # Already checked above as Runtime
-        path = get_tool_path(tool)
-        version = get_tool_version(tool) if path else _missing_tool_hint(tool)
-        is_broken = version and version.startswith("Error:")
-        present_path = path if not is_broken else None
-
-        results["mandatory"].append(
-            {
-                "name": tool,
-                "path": present_path,
-                "runtime": get_tool_runtime(present_path),
-                "version": version,
-                "alt_env": _pixi_alt_env(tool, present_path),
-            }
-        )
-
-    for tool in optional:
-        path = get_tool_path(tool)
-        version = get_tool_version(tool) if path else _missing_tool_hint(tool)
-
-        is_broken = version and version.startswith("Error:")
-        present_path = path if not is_broken else None
-
-        results["optional"].append(
-            {
-                "name": tool,
-                "path": present_path,
-                "runtime": get_tool_runtime(present_path),
-                "version": version,
-                "alt_env": _pixi_alt_env(tool, present_path),
-            }
-        )
+    required = [tool for tool in mandatory if tool != "python3"]
+    tools = [*required, *optional]
+    if len(tools) < 2:
+        rows = list(map(_dependency_row, tools))
+    else:
+        with ContextThreadPoolExecutor(max_workers=4) as executor:
+            rows = list(executor.map(_dependency_row, tools))
+    results["mandatory"].extend(rows[: len(required)])
+    results["optional"].extend(rows[len(required) :])
 
     return results
 

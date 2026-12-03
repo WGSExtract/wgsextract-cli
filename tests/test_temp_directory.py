@@ -6,9 +6,11 @@ import os
 import random
 import re
 import shutil
+import subprocess
+import sys
 import threading
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 import psutil
@@ -17,13 +19,16 @@ import pytest
 from tests.disk_volumes import GIB, Volumes
 from tests.fat_volume import exfat_volume as exfat_volume
 from tests.htslib_helpers import needs_tools, sam_to_bam, write_fasta
+from wgsextract_cli import api
+from wgsextract_cli.commands.vcf import compare, compare_inputs
 from wgsextract_cli.core.alignment import samtools_commands
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.temp_directory import (
     configured_temp_directory,
     run_temporary_directory,
+    scratch_directory,
 )
-from wgsextract_cli.core.utils import WGSExtractError, run_command
+from wgsextract_cli.core.utils import WGSExtractError, popen, run_command
 from wgsextract_cli.main import main
 
 
@@ -167,7 +172,13 @@ def test_bam_sort_budgets_spills_on_the_tmp_dir_volume_separately(
         # The sorter's or collate's spills went to --tmp-dir, not the output.
         assert _spills(seen[scratch])
         assert not _spills(seen[output])
-        assert all(len(Path(name).parts) == 1 for name in seen[output])
+        assert all(
+            len(Path(name).parts) == 1
+            or Path(name).parts[0] == "manifests"
+            or Path(name).parts[0].startswith(".wgse_alignment_")
+            for name in seen[output]
+        )
+        assert not list(output.glob(".wgse_alignment_*"))
     else:
         message = _failure(result)
         directory, needed = (
@@ -178,33 +189,33 @@ def test_bam_sort_budgets_spills_on_the_tmp_dir_volume_separately(
     assert list(scratch.iterdir()) == []
 
 
-@needs_tools("samtools", "bwa", "minimap2")
+@needs_tools("samtools", "bwa", "minimap2", "bgzip")
 @pytest.mark.parametrize(
-    ("options", "budgets"),
+    ("options", "compressed_ref", "budgets"),
     # A 4 GiB input: extraction spills 9 GB and writes 4 GB of FASTQ; the
     # alignment writes a 4 GB BAM. (output GB, --tmp-dir GB)
     [
-        # Files: the FASTQs are staged on --tmp-dir and deleted afterwards.
-        (["--aligner", "minimap2"], (4, 4 + 9)),
+        # Compressed reference: minimap2 stages FASTQs on --tmp-dir.
+        (["--aligner", "minimap2"], True, (4, 4 + 9)),
         # Kept FASTQs are outputs; extraction spills stay on --tmp-dir.
-        (["--aligner", "bwa", "--keep-fastq"], (4 + 4, 9)),
+        (["--aligner", "bwa", "--keep-fastq"], False, (4 + 4, 9)),
         # Streaming: no FASTQs are written at all.
-        (["--aligner", "bwa"], (4, 9)),
+        (["--aligner", "minimap2"], False, (4, 9)),
     ],
     ids=["files", "keep-fastq", "streaming"],
 )
 @pytest.mark.parametrize("short", [None, "scratch", "output"])
 def test_realign_budgets_output_and_staging_volumes_separately(
-    capsys, monkeypatch, volumes, paired_bam, folders, options, budgets, short
+    capsys, ram, volumes, paired_bam, folders, options, compressed_ref, budgets, short
 ):
-    # Streaming needs RAM for a collate bucket beside BWA; give every runner
-    # (a 7 GB macOS one too) plenty, so only disk space decides.
-    real_memory = psutil.virtual_memory
-    monkeypatch.setattr(
-        psutil, "virtual_memory", lambda: real_memory()._replace(available=64 * GIB)
-    )
+    ram(16 * GIB)
     # Collate always spills, however few the reads.
     ref, bam = paired_bam(2_000)
+    if compressed_ref:
+        # #1125: a compressed reference is not eligible for paired streaming.
+        with Path(ref + ".gz").open("wb") as compressed:
+            run_command(["bgzip", "-c", ref], stdout=compressed)
+        ref += ".gz"
     output, scratch = folders
     volumes.sizes[Path(bam)] = 4 * GIB
     volumes.free[output] = budgets[0] - (short == "output")
@@ -216,15 +227,22 @@ def test_realign_budgets_output_and_staging_volumes_separately(
     if short is None:
         assert result["status"] == "ok", result["error"]
         assert (output / "sample_aligned.bam").is_file()
-        # Extraction spills, and staged FASTQs, went to --tmp-dir.
+        # Spills go to --tmp-dir; only file mode also stages the mate FASTQs.
         assert _spills(seen[scratch])
         assert not _spills(seen[output])
-        assert all(len(Path(name).parts) == 1 for name in seen[output])
+        mates = {"sample_R1.fastq.gz", "sample_R2.fastq.gz"}
+        assert {Path(name).name for name in seen[scratch]} & mates == (
+            mates if compressed_ref else set()
+        )
+        assert all(
+            len(Path(name).parts) == 1 or Path(name).parts[0] == "manifests"
+            for name in seen[output]
+        )
     else:
         message = _failure(result)
         directory, needed = (scratch, budgets[1]) if short == "scratch" else (
             output, budgets[0])  # fmt: skip
-        if short == "scratch" and "--keep-fastq" not in options:
+        if short == "scratch" and not compressed_ref and "--keep-fastq" not in options:
             # Streaming that doesn't fit falls back to staging the FASTQs.
             needed = 4 + 9
         assert f"~{needed} GiB disk on {directory}" in message
@@ -292,6 +310,10 @@ def test_long_read_cram_realign_budgets_its_spills_and_cram_output(
         psutil, "virtual_memory", lambda: real_memory()._replace(available=64 * GIB)
     )
     ref, cram = _ont_cram(tmp_path)
+    decoding = tmp_path / "OneDrive" / "decode.fa"
+    decoding.parent.mkdir()
+    shutil.copyfile(ref, decoding)
+    shutil.copyfile(ref + ".fai", str(decoding) + ".fai")
     output, scratch = folders
     volumes.sizes[cram] = 100 * 10**9
     # (output GB, --tmp-dir GB): 1.8e11 B of CRAM; 3e11 B of spills plus the
@@ -302,13 +324,20 @@ def test_long_read_cram_realign_budgets_its_spills_and_cram_output(
     volumes.free[output] = budgets[0] - (short == "output")
     volumes.free[scratch] = budgets[1] - (short == "scratch")
     result = _wgsextract(
-        capsys, "realign", "--input", str(cram), "--ref", ref,
+        capsys, "realign", "--input", str(cram), "--ref", ref, "--input-ref", str(decoding),
         "--outdir", str(output), "--format", "CRAM", "--tmp-dir", str(scratch),
         "--threads", "1", "--memory", "256M",
     )  # fmt: skip
     if short is None:
         assert result["status"] == "ok", result["error"]
         assert (output / "ont_aligned.cram").is_file()
+        # #1727: decoding the CRAM can use a different reference than alignment.
+        assert any(
+            warning["code"] == "cloud_synced_storage"
+            and Path(warning["details"]["path"]) == decoding.parent
+            and warning["details"]["role"] == "reference"
+            for warning in result["warnings"]
+        )
     else:
         message = _failure(result)
         directory, needed = (scratch, budgets[1]) if short == "scratch" else (
@@ -417,6 +446,27 @@ def test_gatk_workspace_uses_the_selected_volume(tmp_path):
     assert list(tmp_path.iterdir()) == []
 
 
+def test_1727_gatk_warns_on_a_synced_system_temp_directory(tmp_path, monkeypatch):
+    import tempfile
+
+    from wgsextract_cli.commands.vcf.callers import _gatk_tmp_dir
+    from wgsextract_cli.core.results import CommandResult, collecting
+
+    system_temp = tmp_path / "Dropbox"
+    system_temp.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(system_temp))
+    result = CommandResult(command="vcf gatk")
+    with collecting(result):
+        created = Path(_gatk_tmp_dir())
+    assert created.parent == system_temp
+    assert any(
+        warning.code == "cloud_synced_storage"
+        and warning.details["role"] == "scratch"
+        and Path(str(warning.details["path"])) == system_temp
+        for warning in result.warnings
+    )
+
+
 def test_native_pbmm2_rejects_an_unsupported_internal_sort_override(tmp_path):
     from wgsextract_cli.commands.align import AlignJob, align_pbmm2
 
@@ -454,9 +504,10 @@ def test_tmp_dir_keeps_command_scratch_out_of_the_output(capsys, tmp_path, folde
     assert any(name.endswith("calls.vcf.gz") for name in seen[scratch])
     assert not any("calls.vcf" in name for name in seen[output])
     assert sorted(p.name for p in output.iterdir()) == [
+        "manifests",
         "sample_MT.fasta",
-        "sample_MT.fasta.manifest.json",
     ]
+    assert (output / "manifests" / "sample_MT.fasta.manifest.json").is_file()
     assert list(scratch.iterdir()) == []
 
 
@@ -674,3 +725,71 @@ def test_1241_force_replacement_is_not_lost_to_a_concurrent_fallback(
     threads[0].join()
     assert errors == []
     assert report.read_text() == "forced"
+
+
+@needs_tools("bcftools")
+def test_compare_1697_reaps_readers_before_cleanup(tmp_path, monkeypatch):
+    a, b = (tmp_path / name for name in ("a.vcf", "b.vcf"))
+    for path, ref in ((a, "A"), (b, "T")):
+        path.write_text(
+            "##fileformat=VCFv4.2\n##reference=GRCh38\n##contig=<ID=chr1,length=80>\n"
+            '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tNA\n"
+            f"chr1\t10\t.\t{ref}\tG\t.\tPASS\t.\tGT\t0/1\n"
+            "chr1\t20\t.\tA\tG\t.\tPASS\t.\tGT\t0/1\n",
+            encoding="utf-8",
+        )
+    outdir = tmp_path / "comparison"
+    timed_out = tmp_path / "reader-timed-out"
+    slow_reader = (
+        "import os, sys, threading; from pathlib import Path; "
+        "threading.Timer(20, lambda: (Path(sys.argv[2]).touch(), os._exit(99))).start(); "
+        "sys.stderr.buffer.write(b'x' * 131072); sys.stderr.flush(); "
+        "sys.stdout.write(sys.argv[1]); sys.stdout.flush()"
+    )
+    readers = []
+    locked_files = []
+    with ExitStack() as inherited_handles:
+
+        def slow_view(command, *, stdout, stderr):
+            if Path(command[-1]).name != "normalized.bcf":
+                return popen(command, stdout=stdout, stderr=stderr)
+            if stderr != subprocess.PIPE:
+                # Model a Windows stderr handle that still blocks work-dir deletion.
+                inherited_handles.callback(os.close, os.dup(stderr.fileno()))
+                locked_files.append(Path(stderr.name))
+            vcf = run_command(command, capture_output=True).stdout
+            # Pixi can stay between bcftools and its pipes as a launcher.
+            launcher = "import subprocess, sys; sys.exit(subprocess.call(sys.argv[1:]))"
+            child = [sys.executable, "-c", slow_reader, vcf, str(timed_out)]
+            reader = popen(
+                [sys.executable, "-c", launcher, *child], stdout=stdout, stderr=stderr
+            )
+            readers.append(reader)
+            return reader
+
+        @contextmanager
+        def checked_cleanup(*args, **kwargs):
+            with scratch_directory(*args, **kwargs) as work:
+                try:
+                    yield work
+                finally:
+                    blocked = any(path.is_relative_to(work) for path in locked_files)
+                    inherited_handles.close()
+                    assert not blocked
+                    assert not timed_out.exists()
+                    assert len(readers) == 2
+                    for reader in readers:
+                        assert reader.returncode not in (None, 0, 99)
+                        assert reader.stdout.closed and reader.stderr.closed
+
+        monkeypatch.setattr(compare_inputs, "popen", slow_view)
+        monkeypatch.setattr(compare, "scratch_directory", checked_cleanup)
+        result = api.vcf.compare(
+            api.VcfCompareParams(callset=(f"a={a}", f"b={b}"), outdir=outdir),
+            check=False,
+        )
+
+    assert result.exit_code == 2
+    assert "Conflicting REF bases at chr1:10" in result.error.message
+    assert not list(outdir.glob(".wgse_compare_*"))

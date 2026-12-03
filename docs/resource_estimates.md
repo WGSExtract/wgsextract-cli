@@ -53,7 +53,7 @@ the chr20 timings, accuracy and limits.
 ## Lossless output profile measurements
 
 The opt-in [alignment output profiles](ont.md#lossless-output-profiles)
-were measured on retained ONT slices from
+`archive` and `calling` were measured on retained ONT slices from
 [#431 (ONT realignment disk growth)](https://github.com/WGSExtract/wgsextract-cli/issues/431)
 and a public short-read full genome for
 [#691 (slimmer alignment output)](https://github.com/WGSExtract/wgsextract-cli/issues/691).
@@ -61,11 +61,30 @@ The unchanged installed encoder default was CRAM 3.1 in these runs.
 These are **single shared-host observations**, not established speed ratios
 or changes to the automatic resource estimates.
 
+### Fast profile on a Linux HG002 slice
+
+[#1130 (CRAM and BAM compression timings)](https://github.com/WGSExtract/wgsextract-cli/issues/1130#issuecomment-7213327610)
+compared five paired runs on a Linux x86-64 host with four cores, samtools/HTSlib
+1.24 and 11.18 million HG002 records. Timed outputs were indexed inline.
+Each comparison kept the decoded records in order, including auxiliary tags.
+
+| Comparison | Median paired change in wall time | Output size |
+| --- | ---: | ---: |
+| CRAM 3.1 `fast`, standalone encode | −17.4% | 234 vs 193 MiB (+21%) |
+| CRAM 3.1 `fast`, samblaster → sort → indexed CRAM | −7.3% | 234 vs 193 MiB (+21%) |
+| BAM level 1, standalone encode | −61.5% | 666 vs 597 MiB (+12%) |
+
+These are slice timings, not whole-genome speedups or timings of the staged
+Metal path. `--output-profile fast` uses level 1 only for staged alignment's
+short-lived raw BAM before duplicate marking. It does not change a user BAM,
+samtools sort spill files or the duplicate marker. The staged disk preflight
+increases the raw-BAM allowance only for this profile.
+
 ### Public HG002 30× full genome
 
 The input was Google's public HG002 NovaSeq PCR-free 30× BAM: 43,667,905,004
 bytes, 723,327,664 records, against full hs38DH (3,366 reference contigs).
-On lin-mid (Linux x86-64, hostname lin-omarchy), samtools/htslib 1.24 encoded
+On a Linux x86-64 host, samtools/HTSlib 1.24 encoded
 the same coordinate-sorted input with four additional threads and the
 product's profile options. **Write time includes encoding and indexing
 only**, not mapping or sorting. `vcf snp --threads 4 --parallel --ploidy 2`
@@ -120,7 +139,7 @@ SNP record hashed identically across profiles. All realigned-slice records
 also matched source checksums, including MM/ML/MN methylation tags.
 This tests direct reader compatibility, **not ONT calling accuracy**.
 
-Evidence from 2026-11-15 is retained on lin-mid under `out/691/`:
+Evidence from 2026-11-15 is retained under `out/691/` in the validation checkout:
 `full/`, `ont/`, `original-ont/` contain commands, timing/RSS JSON and logs,
 result tables and identical-call hashes; `ont-checksums.tsv` records ONT
 sequence/tag preservation. The full run used coordinator lease L6448
@@ -209,9 +228,37 @@ has the same data: `line`, `disk` (`paths`, `needed_bytes`, `free_bytes` per
 filesystem), `memory_bytes`, `memory_floor_bytes`, `memory_capacity_bytes`,
 `threads`, `approximate_hours`, `shortfalls` and `enforced`. A DeepVariant
 rerun that keeps finished stages needs less than a fresh one, so it only warns.
-`--dry-run` and Parabricks
-(`--gpu` for short reads, which has [its own check](#nvidia-gpus-parabricks))
-print no requirement.
+Parabricks (`--gpu` for short reads) has [its own
+check](#nvidia-gpus-parabricks). `realign --dry-run` shows a separate advisory
+stage plan without running or enforcing those checks.
+
+### Realign on two filesystems
+
+Put `--tmp-dir` on a fast SSD and the source and `--outdir` on another
+filesystem. A second directory on the same filesystem does not add
+capacity. The source and journal stay where they are; realign does not
+automatically move them or relocate a checkpoint. Use stable mounts.
+`--keep-fastq` keeps FASTQs in `--outdir`; otherwise file extraction stages
+them in scratch. Use the [split-volume recipe](step-resume.md#plan-a-realignment-across-two-volumes)
+to check placement and remaining space before running.
+
+The [30× storage comparison](https://github.com/WGSExtract/wgsextract-cli/issues/1728#issuecomment-7263756855)
+reports the following run peaks and planning allowances. These are GiB
+**in addition to** the source, reference, existing results and filesystem
+headroom. If those files are already on a volume, its current free space
+already excludes them. Do not sum peaks from non-overlapping stages.
+
+| Path | Measured peak or modeled allowance |
+| --- | --- |
+| HG00096 30× paired reads, streamed vs. FASTQ files | **83.1 vs. 138.5 GiB** measured on one volume (15.21 vs. 15.54 hours). Both runs used markdup and bypassed the streaming RAM gate; the comparison does not guarantee streaming on a 16 GiB laptop. |
+| HG002 30× paired reads, FASTQ reuse after interruption | **55.56 GiB** extraction peak and **47.55 GiB** FASTQs; **119.25 GiB** simultaneous resume peak, **53.14 GiB** peak scratch at a different instant, and **31.43 GiB** final BAM (17 minutes to interruption; 2.15 hours to resume and validate). For split volumes, allow about **56 GiB** SSD scratch if the FASTQs are kept in `--outdir`, or **104 GiB** if staged on the SSD. The **31.25 GiB** source was separate. |
+| ONT, ~61 GB input CRAM, chunked to CRAM | **~125–140 GiB** one-volume planning allowance, not a measured 30× peak. Full ~51× HG002 runs measured **~211–212 GiB** peak and **~172 GiB** final CRAM (15–21 hours across builds and hosts). Chunk and group sizes determine SSD scratch; the output volume holds groups and assembly. |
+| Same ONT input, unchunked | Modeled **~170–177 GiB** scratch and **~102 GiB** CRAM or **~156 GiB** BAM on the output volume; allow **~57 GiB** more if copying the source there. A kept tagged FASTQ adds **~82 GiB**. |
+
+Prefer direct CRAM output when downstream tools can use the exact reference.
+Comparable 30× HG002 results measured **14.17 GiB CRAM vs. 40.67 GiB BAM**.
+Direct CRAM reduces the result, not the sort spills, and avoids a separate
+BAM-to-CRAM pass with both files on disk.
 
 ## Other pipelines
 
@@ -285,8 +332,10 @@ Recovery checks only the selected aligner's index files. Large sidecars use
 sampled content and file metadata rather than a full read. If streamed
 extraction left out single-end reads, recovery reports the saved count even
 after extraction scratch files are gone.
-The HG00235x calibration budgets108/115 bytes per short input read for raw/marked
-BAM checkpoints and2 GiB rolling scratch; longer reads scale those allowances. Preflight also
+The HG002 35× calibration budgets 108/115 bytes per short input read for raw/marked
+BAM checkpoints and 2 GiB rolling scratch; longer reads scale those allowances.
+With `--output-profile fast`, the raw BAM allowance rises to 125 bytes per
+short input read, leaving the marked parts and rolling scratch unchanged. Preflight also
 includes the guard's safety reserve once per guarded filesystem, the extraction
 collation phase, and one bounded intermediate merge group. Merge fan-in stays
 at64 regardless of the operating system's file-descriptor limit.
@@ -316,12 +365,14 @@ pipeline fits the RAM available; otherwise `wgse-bwa` (on its GPU when that
 fits) or bwa runs, and the preflight reports that aligner's estimate
 ([hardware guide](hardware.md#bwa-mem3-on-linux)).
 
-Eligible paired BWA/bwa-mem2 realignment without `--keep-fastq` streams newly
+Eligible paired BWA and minimap2 `sr` realignment without `--keep-fastq` streams newly
 extracted reads (forced refresh of cached FASTQs at the exact output paths
 retains file handling): `samtools view | collate | fastq` writes interleaved
-pairs to stdout and the aligner reads them with `-p`, through ordinary process
-pipes on every platform, including native Windows. There is no
-`extracted_fastqs` demand. minimap2, GPU and long-read workflows keep files.
+pairs to the aligner's stdin through ordinary process pipes. There is no
+`extracted_fastqs` demand. For minimap2, streaming requires an explicit
+uncompressed FASTA small enough to fit in a single index part: minimap2
+would otherwise need to reread the inputs for each part. GPU short-read
+realignment still uses FASTQ files.
 
 Streaming uses file extraction's collate bucket count (20× BAM / 70× CRAM input
 size against sort-stage threads × per-thread memory, 64–200 buckets).
@@ -331,7 +382,7 @@ order depends on that count, so the aligner receives the same pairs in the same
 order either way and the realigned records are identical. A 30x genome streams
 whenever one bucket fits beside alignment in RAM.
 
-Collate holds one bucket in memory while BWA maps. Its estimate is the largest
+Collate holds one bucket in memory while the aligner maps. Its estimate is the largest
 bucket's records (the indexed input count over the buckets, plus six standard
 deviations) times the power-of-two buffer of the largest BAM record in the
 read-length sample, plus 128 bytes of per-record bookkeeping and 64 MiB of
@@ -441,6 +492,46 @@ few threads it has, so on hs38 no setting fits in less than about 12–13 GiB.
 WGSExtract does not offer minimap2's `-I` (split index): a split index of hs38
 needs `--split-prefix` and a merge pass, and maps more slowly.
 
+The GPU accelerates gap fills, not chaining, decoding, sorting or CRAM
+encoding. For whole-genome runtime, use the
+[Linux x86-64 RTX 3090 whole-genome ONT realign comparison](#whole-genome-ont-requirements) rather than
+extrapolating the ONT/HiFi slice mapping speedups or using them to reduce
+host resource budgets.
+
+### Linux native ONT qualification
+
+On 2026-11-18, 93,328 HG002 ONT reads (1.834 Gbp, approximately 1.18% of
+the whole run's 7.93 million reads) were mapped to the full hs38 index on
+the Ryzen 5 5600X Linux host. The input was 1.79 GB of gzipped FASTQ,
+sampled from 1.5 Mb windows on each of chr1–22 and X.
+
+| Mapper, threads | Wall | CPU time | Peak mapper RSS |
+| --- | ---: | ---: | ---: |
+| `wgse-minimap2` 0.4.0 CPU, 2 | 749.2 s | 1451 s | 10.43 GiB |
+| Upstream minimap2 2.31, 4 | 449.9 s | 1678 s | 10.80 GiB |
+| `wgse-minimap2` 0.4.0 CPU with stage timers, 4 | 440.2 s | 1661 s | 11.11 GiB |
+
+All produced the same 6.74 GB of SAM records, excluding `@PG`, streamed to a
+digest rather than retained. No mapper temporary files were needed; the shared
+index occupies 7.26 GB. These single shared-host runs are not an isolated
+performance or thread-scaling comparison; the native four-thread run also
+includes stage-timer overhead. A separate native full-reference index build at
+two threads took 51.1 s and **15.74 GiB** peak RSS on this toolchain, before
+pipeline overhead. The upstream index-build estimate and the 12–13 GiB floor
+above do not bound the native build's RAM needs.
+
+Linear read-count scaling of the instrumented four-thread mapping gives about
+10.4 h and 573 GB of raw SAM for the whole run, **not a measured whole-genome
+time or a persisted CRAM size**. It excludes decoding the source CRAM,
+preserving methylation tags, sorting and encoding, and can miss the cost of
+rare repeat-rich regions. Memory does not scale linearly with read count.
+The earlier chunked, URL-streamed CPU run produced 185.5 GB of CRAM. Its
+preflight asked for about 211 GiB of output-volume space; that was not a
+measured peak. For planning, use the current
+[host requirement](#whole-genome-host-requirement) (about 221 GiB for that
+chunked run) and the [long-read disk estimates](#long-read-disk), including
+additional sort-spill space for unchunked runs.
+
 ### Long-read disk
 
 Long-read `align` and `realign` scale their disk estimates with the input's
@@ -456,6 +547,12 @@ genome-wide). The figures are bytes per byte of input CRAM (BAM inputs count
 | Extra spill while sort merges 32 spill files into one | 33 × 0.65 × `--memory` per thread, up to the spills | samtools 1.24's merge |
 | Output CRAM / BAM | 1.8 / 2.75 | slice CRAM 1.90 (1.91 bases per base); whole genome 1.79 (#431) |
 | Tagged bgzipped FASTQ (`realign`) | 1.45 | 1.39 |
+
+Chunked long-read realignment streams its sorted BAM into one reference group
+at a time when pysam 0.24.1 or newer is installed. It no longer writes a
+temporary BAM and CSI for each chunk. The external sort spills still need
+scratch space, and the groups and assembly stay on disk so the run can resume.
+Installations without this pysam version keep using the indexed BAM handoff.
 
 `realign --tmp-dir` on another volume needs the spills there, and the output and
 FASTQ in the output directory. For the 103.7 GB HG002 ONT CRAM at `--threads 5
@@ -586,11 +683,12 @@ and chr20: 823,376 sites, 270,091 call_variants examples. Google's
 
 ### Clair3 on the GPU
 
-On x86-64 Linux, `vcf clair3 --gpu` runs HKU's Clair3 2.0.5 GPU image and checks that a
-GPU has 7.8 GiB free: Clair3 starts a full-alignment GPU worker for each
-8,000 MiB free and a pileup worker for each 5,000 MiB. On the same RTX 3090,
-all of chr20 of the HG002 ONT whole-genome CRAM (42x), 4 CPUs, Clair3's own
-run time:
+On x86-64 Linux, `vcf clair3 --gpu` runs HKU's pinned Clair3 2.0.6 GPU image
+and checks that a GPU has 7.8 GiB free: Clair3 starts a full-alignment GPU
+worker for each 8,000 MiB free and a pileup worker for each 5,000 MiB.
+The measurements below are from Clair3 2.0.5, not a 2.0.6 GPU qualification.
+On the RTX 3090, all of chr20 of the HG002 ONT whole-genome CRAM (42x),
+4 CPUs, Clair3's own run time:
 
 | Run | Time | GPU peak | Result |
 | --- | ---: | ---: | --- |
@@ -605,20 +703,20 @@ one-second samples, so the CPUs limit the speed-up.
 On a whole genome the CUDA mode needs much more disk than the CPU mode: it
 writes every full-alignment tensor before predicting any (below).
 
-On Apple Silicon, the WGSE-built `wgse-clair3` caller instead selects **MPS
-inference with CPU streaming/scaling**, including gVCF. It uses CPU-path
+On Apple Silicon, the WGSE-built Clair3 2.0.5 caller selects **MPS inference
+with CPU streaming/scaling**, including gVCF. Install it separately with
+`pixi install -e clair3-mps`. It uses CPU-path
 temporary-space and time estimates, not the CUDA tensor budget or NVIDIA
-memory thresholds. These time estimates are conservative placeholders, not
-measured MPS whole-genome times. MPS availability and the patched package
-are mandatory preflight checks; no automatic fallback or installation.
-Package publication/Pixi pinning is done (`macos-clair3-1`); whole-genome
-qualification is pending; see [the package release](../native/clair3/README.md#packaging-and-release).
+memory thresholds. The CLI's CPU-path estimates are not calibrated for MPS.
+MPS availability and the patched package are mandatory preflight checks;
+there is no automatic fallback or installation. See the
+[pinned package](../native/clair3/README.md#packaging-and-release).
 
 **M1 Pro sizing, 2026-11-18/19:** 10 cores, 32 GiB, four calling threads,
 Clair3 2.0.5/PyTorch 2.14.1, original-alignment public HG002 ONT reads,
 `r1041_e82_400bps_sup_v400`, through the real CLI with gVCF. Only chr20 was
 streamed from the public CRAM, once, into a shared 3.7 GiB BAM; the same
-local BAM/reference/model served both runs. No whole-genome run was made.
+local BAM/reference/model served both runs.
 The table is the awake paired repeat on 2026-11-19 with the published
 `macos-clair3-1` package: `caffeinate`, CPU then MPS in one turn of the shared
 bench lock (no other timed work; one-minute load 15–33 at the CPU run's start,
@@ -642,15 +740,40 @@ pair (2026-11-18) recorded 86.77 min for CPU because the host slept during the
 run, and is superseded by this repeat.
 
 For **capacity planning only**, multiplying chr20 by 47.9 gives about 24 GiB
-temporary space and 1.47 GiB output. The same mechanical scaling gives
-12.1 h for MPS, **not a measured or reliable whole-genome ETA**: chr20's
-depth/candidate mix, including its pericentromere, is not representative.
-Do not scale peak RSS linearly or assume the whole genome fits from this
-slice alone. Its measured temp peak also exceeds the current CPU-path
-preflight estimate (~0.18 GiB); reserve space from measurements, not that
-estimate alone. Before paired whole genomes, check large-contig/gather memory
-and staging disk, and use run-scoped sleep prevention and failure
-notifications.
+temporary space and 1.47 GiB output. This is a linear projection, not a
+measurement of a single whole-genome invocation. The measured chr20 temp
+peak exceeds the CPU-path preflight estimate (~0.18 GiB); reserve space from
+measurements, not that estimate alone. Peak RSS does not scale linearly with
+genome length.
+
+**M1 Pro whole primary genome (32 GiB):** The [paired CPU and MPS runs](https://github.com/WGSExtract/wgsextract-cli/issues/1101#issuecomment-7264733347)
+used public HG002 ONT reads, GRCh38 no-alt, four caller threads, gVCF,
+LongPhase and Clair3 2.0.5 (`macos-clair3-2`). Each backend called chr1–22,
+chrX, chrY and chrM serially in separate native-caller runs, excluding
+unplaced and decoy contigs.
+
+| Metric | CPU | MPS |
+| --- | ---: | ---: |
+| Caller wall time (sum of awake contig times) | 687.38 min (11 h 27 min) | 500.53 min (8 h 21 min) |
+| Peak sampled caller process-tree RSS (chrX) | 8.466 GiB | 8.462 GiB |
+| Peak caller temporary space | 1.275 GiB | 1.275 GiB |
+| Total compressed VCF + gVCF | 1.30 GiB | 1.30 GiB |
+| CRAM-to-indexed-BAM staging time (separate) | 312.48 min | 358.58 min |
+| Largest staged BAM | 14.17 GiB | 14.17 GiB |
+
+MPS was 1.37× as fast for calling. Caller times exclude staging, scoring,
+waits and retries; these are not timings for one whole-genome CLI invocation.
+Power and thermal conditions were not controlled. Sampled tree RSS can
+double-count shared pages and does not measure GPU allocations in unified
+memory. See the [accuracy results](ont.md#clair3-optional).
+
+**16 GB M1 planning estimate (not measured):** For the same serial,
+four-thread CPU workflow, use about 11.5 h of caller time (plus staging) and
+8.5 GiB peak caller tree RSS as starting estimates from the 32 GiB M1 Pro.
+Actual time depends on CPU speed and memory pressure. RSS is not total
+system memory; leave room for macOS and other processes. These figures do
+not establish that a 16 GB Mac can run MPS or a single whole-genome call
+without swapping.
 
 ### Clair3's temporary space
 
@@ -720,14 +843,109 @@ accuracy and caveats are in
 | `vcf clair3 --gpu` | Ryzen 5 5600X + RTX 3090, 6 | 2.5 h | 15.2 GiB, GPU 6.1 GiB | about 100 GiB temporary (full-alignment tensors, about 1 GiB per 1% of the genome) |
 | `rtg vcfeval` of one whole-genome VCF | 4 | 1 min | 7.2 GB | |
 
+On Linux x86-64, [one whole-genome run per backend](https://github.com/WGSExtract/wgsextract-cli/issues/1122#issuecomment-7205786003)
+used a Ryzen 5 5600X (6 cores / 12 hardware threads, 62 GiB usable RAM),
+RTX 3090, eight threads, 4 GiB chunks and 256 MiB sort memory. Both streamed
+the same public HG002 ONT PAO83395 CRAM and aligned to hs38. Total wall time
+includes streaming, building the hs38 index and writing the CRAM and its
+index, but excludes post-run validation.
+
+| Backend | Align step | Total wall time | Peak process-tree RSS | Peak own VRAM | Peak run-directory disk |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Upstream minimap2 2.31-r1302 | 59,799 s (16.61 h) | 59,806 s (16.61 h) | 16.34 GiB | 0 MiB | 212.16 GiB |
+| CUDA `wgse-minimap2` 0.4.0 | 55,142 s (15.32 h) | 55,149 s (15.32 h) | 21.00 GiB | 954 MiB | 212.26 GiB |
+
+The CUDA run finished 7.8% sooner (1.08× as fast). These runs took place under
+different shared-host loads, so the difference does not isolate CUDA's
+contribution. Both produced 7,931,564 primary records and identical sorted
+decoded-record digests. The CPU measurement is from one fresh, uninterrupted
+run; earlier interrupted attempts are excluded. Memory and disk peaks were
+sampled every five seconds; VRAM is usage attributable to the run, not
+whole-device usage.
+
+On native Windows, [one whole-genome run per backend](https://github.com/WGSExtract/wgsextract-cli/issues/1121#issuecomment-7160085047)
+used a Ryzen 9 9900X3D, RTX 5080, local NTFS storage, eight threads, and
+`--chunk-size 512M --memory 256M --format CRAM --no-resume`. Wall time includes
+building the hs38 index and writing the CRAM and index, but excludes download
+and post-run validation.
+
+| Backend | Wall time | Peak process-tree working set | Peak device VRAM above idle | Peak run-directory disk | Final CRAM |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Upstream minimap2 2.31-r1302 | 17.66 h | 13.05 GiB | 949 MiB (incidental device usage) | 210.7 GiB | 184.21 GB |
+| CUDA `wgse-minimap2` 0.4.1 | 15.25 h | 15.61 GiB | 1,882 MiB | 211.6 GiB | 185.48 GB |
+
+CUDA cut wall time by 13.6%. Both runs took longer than projected from the
+[1.1% Windows slice](windows.md#wgse-minimap2-for-long-reads): 14.3 h CPU
+and 12.9 h CUDA. The slice also projected less output (about 170 GB).
+Working set and VRAM depend on index and chunk sizes and concurrent
+processes, not total read count. The working set is not a Windows commit
+budget. Budget at least 230 GiB per run for output and staging, plus
+about 97 GiB for a local copy of this input if needed.
+
 Both callers read a primary-only CRAM 3.0 copy (81.4 GB) of the realigned
-output. `vcf clair3` checks [its temporary space](#clair3s-temporary-space)
-before it starts. The realign preflight first budgeted the output at 1.7x
+output from the Apple M1 run in #431. `vcf clair3` checks
+[its temporary space](#clair3s-temporary-space)
+before it starts. See also the [Apple Silicon Clair3 measurements](#clair3-on-the-gpu)
+for the separate benchmark using the original HG002 ONT alignment.
+The realign preflight first budgeted the output at 1.7x
 the input CRAM; this genome needed 1.79x, so it now budgets 1.8x ([long-read
 disk](#long-read-disk)). Each of these steps prints its [host
 requirement](#whole-genome-host-requirement) first: for this CRAM on 7 threads,
 realign asks for about 221 GiB, 26 GiB of RAM (refusing below 11.9 GiB) and
 21 h.
+
+## Methylation regions
+
+The whole-genome site-table benchmark used **26,782,992** strand-combined
+5mC rows from the [public ONT GIAB HG002 PAW70337 SUP HP1 bedMethyl][hg002-site-table]
+(GRCh38, ONT GIAB 2025.01). Both formats contained the same rows in the same
+order: 365 MiB of BGZF or 293 MiB of Parquet. The file was already split by
+ONT; these numbers measure region summaries from a precomputed site table,
+not haplotype assignment or pileup from reads.
+
+Each row below is one local `methylation regions` run on an Apple M1 Pro
+(32 GiB, samtools 1.24, PyArrow 26.0.1 with two CPU threads). Wall time
+includes looking up reference CpGs and writing the TSV, but excludes download
+and input conversion. Peak disk is the sampled run-directory size, including
+temporary files and results, but not the existing site table or FASTA.
+
+| Preset | Input | Wall time | Peak RSS | Peak run disk | Final TSV |
+| --- | --- | ---: | ---: | ---: | ---: |
+| RefSeq promoters | BGZF | 55.7 s | 198 MiB | 98 MiB | 6.9 MiB |
+| RefSeq promoters | Parquet | 42.6 s | 511 MiB | 103 MiB | 6.9 MiB |
+| UCSC masked CpG islands | BGZF | 52.2 s | 150 MiB | 23 MiB | 3.7 MiB |
+| UCSC masked CpG islands | Parquet | 41.7 s | 483 MiB | 23 MiB | 3.7 MiB |
+
+The TSVs matched byte-for-byte across input formats (59,045 promoter rows
+and 27,949 island rows). Parquet cut elapsed time by 20–24% but raised peak
+RSS. If converting an existing BGZF file, weigh that separate cost against
+the scan time saved on repeated summaries.
+
+### Haplotype split from reads (chromosome 21)
+
+On the same Mac, a 1.55 GiB chromosome 21 slice of the
+[matching ONT haplotagged CRAM][hg002-hp-alignment] was benchmarked with
+modkit 0.6.4 and a plain chromosome 21 FASTA. The paired modkit runs used
+identical target BEDs, strand-combined CpG 5mC, 100 kb intervals, and one
+thread each for compute, I/O and compression. Only `--phased` changed.
+
+| Preset | Pooled → phased wall time | Pooled → phased peak RSS | Pooled → all three BGZF files |
+| --- | ---: | ---: | ---: |
+| Promoters | 78.5 → 103.8 s | 545 → 744 MiB | 0.75 → 1.94 MiB |
+| CpG islands | 71.2 → 83.0 s | 596 → 724 MiB | 0.61 → 1.59 MiB |
+
+The `combined` output matched the pooled bedMethyl byte-for-byte in both
+runs. End-to-end `methylation regions --partition-hp --threads 1`, including
+the phase-tag scan and region summary, took **161 s / 760 MiB peak RSS** for
+promoters and **105 s / 693 MiB** for islands. Sampled peak run disk was
+24.1 and 11.4 MiB, including the final TSVs (23.6 and 11.4 MiB).
+The TSVs still list all hg38 preset regions, including those with absent
+contigs. The CLI removes intermediate partitions; a compressed reference
+may also need a temporary uncompressed copy. Only chromosome 21 reads
+were processed, so these are not whole-genome HP estimates.
+
+[hg002-site-table]: https://ont-open-data.s3.amazonaws.com/giab_2025.01/analysis/wf-human-variation/sup/HG002/PAW70337/output/SAMPLE.wf_mods.1.bedmethyl.gz
+[hg002-hp-alignment]: https://ont-open-data.s3.amazonaws.com/giab_2025.01/analysis/wf-human-variation/sup/HG002/PAW70337/output/SAMPLE.haplotagged.cram
 
 ## Preflight behaviour
 
@@ -925,8 +1143,11 @@ also applies.
   They support keeping the compressed-output budgets conservative rather
   than replacing replay/header worst-case allowances with one run's peak.
   GATK retains 10% of input bytes for output and twice that for temporary
-  storage. Regional GATK CRAM conversion
-  also budgets a whole-input BAM upper bound on the output volume.
+  storage. Regional GATK CRAM conversion also budgets a whole-input BAM
+  upper bound on the output volume. GATK 4.6.2.0 can read indexed CRAM 3.0
+  directly when `--region` selects whole contigs and the CRAI is compatible.
+  Partial intervals, other CRAM versions, and unqualified GATK builds retain
+  regional BAM staging.
   GATK scattering additionally charges retained shard VCFs and their indexes to
   caller staging (`--tmp-dir` when configured, otherwise the output volume).
   JVM temporary storage has its own demand (`--tmp-dir`, otherwise system temp).

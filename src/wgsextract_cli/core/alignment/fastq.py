@@ -36,7 +36,7 @@ def warn_discarded_reads(count: int) -> None:
 
 def stage_read_input(path: str, directory: str, cleanup: ExitStack) -> str:
     """Spool a one-shot read stream so validation cannot consume mapper input."""
-    from wgsextract_cli.api._runtime import checkpoint, report
+    from wgsextract_cli.core.operation_signals import checkpoint, report
 
     if Path(path).is_file():
         return path
@@ -96,7 +96,7 @@ def fastq_input(path: str) -> bool:
 
 
 def _records(path: str) -> Iterator[tuple[bytes, int]]:
-    from wgsextract_cli.api._runtime import checkpoint
+    from wgsextract_cli.core.operation_signals import checkpoint
 
     if not Path(path).is_file():
         raise WGSExtractError(f"FASTQ input must be a regular file: {path}")
@@ -136,7 +136,7 @@ def _records(path: str) -> Iterator[tuple[bytes, int]]:
 
 def validate_fastq(r1: str, r2: str | None = None) -> FastqStatistics:
     """Count complete reads, checking every paired name and gzip trailer."""
-    from wgsextract_cli.api._runtime import checkpoint, report
+    from wgsextract_cli.core.operation_signals import checkpoint, report
 
     reads = bases = 0
     if r2 is None:
@@ -163,7 +163,7 @@ def validate_fastq(r1: str, r2: str | None = None) -> FastqStatistics:
             if reads % 1024 == 0:
                 report("reads_validation", f"Validated {reads:,} reads.")
                 checkpoint()
-    return FastqStatistics(reads, bases / reads if reads else None)
+    return FastqStatistics(reads, bases / reads if reads else None, exact=True)
 
 
 def check_primary_reads(path: str, expected: int, ref: str) -> None:

@@ -6,6 +6,7 @@ import platform as platform
 import random as random
 import re as re
 import shutil as shutil
+import subprocess
 import sys as sys
 from pathlib import Path as Path
 from typing import NamedTuple as NamedTuple
@@ -14,7 +15,7 @@ import pytest as pytest
 
 from tests.disk_volumes import GIB as GIB
 from tests.disk_volumes import Volumes as Volumes
-from tests.fake_tools import FakeParabricks as FakeParabricks
+from tests.fakes.parabricks import FakeParabricks as FakeParabricks
 from tests.htslib_helpers import needs_tools as needs_tools
 from tests.htslib_helpers import sam_to_bam as sam_to_bam
 from tests.htslib_helpers import write_fasta as write_fasta
@@ -51,11 +52,11 @@ def _args(source, **overrides):
     return RealignParams(**values)
 
 
-def _view(*args):
+def _view(*args: str) -> str:
     return run_command(["samtools", *args], capture_output=True).stdout
 
 
-def _old_alignment(tmp_path, genome, pairs=150):
+def _old_alignment(tmp_path: Path, genome: str, pairs: int = 150) -> tuple[str, int]:
     """A coordinate-sorted, indexed BAM of FR pairs on the genome under its old
     contig name ``old1``, with pair p0 duplicated as ``dup``."""
     rng = random.Random(11)
@@ -81,6 +82,10 @@ def _old_alignment(tmp_path, genome, pairs=150):
 
 @pytest.fixture
 def genome_and_ref(tmp_path):
+    return _write_realign_reference(tmp_path)
+
+
+def _write_realign_reference(tmp_path: Path) -> tuple[str, str]:
     rng = random.Random(5)
     genome = "".join(rng.choice("ACGT") for _ in range(6_000))
     (tmp_path / "old").mkdir()
@@ -120,6 +125,39 @@ def test_realign_bam_to_new_reference(tmp_path, genome_and_ref):
         "x_aligned.bam.steps.json",
     ]
 
+    # Platform auto-detection must select the same path as an explicit platform.
+    auto_outdir = tmp_path / "auto"
+    realign.run(
+        _args(source, ref=ref, outdir=str(auto_outdir), sample="Ann", platform=None)
+    )
+    assert _view("view", str(auto_outdir / out.name)) == _view("view", str(out))
+
+
+@needs_tools("bwa", "samtools")
+def test_realign_aligns_an_unaligned_bam(tmp_path, genome_and_ref):
+    """A uBAM has no alignment to undo: realign extracts its reads and maps
+    them, given the reference it can't read from the uBAM's header."""
+    from tests.htslib_helpers import run_wgsextract
+
+    genome, ref = genome_and_ref
+    source, pairs = _old_alignment(tmp_path, genome)
+    ubam_dir = tmp_path / "ubam"
+    run_wgsextract("bam", "to-ubam", "--input", source, "--outdir", str(ubam_dir))
+    ubam = ubam_dir / "x_unaligned.bam"
+    assert "@SQ" not in _view("view", "-H", str(ubam))
+    outdir = tmp_path / "out"
+    # Nothing in it names a reference; a library default would be a guess.
+    with pytest.raises(WGSExtractError, match="pass --ref"):
+        realign.run(_args(str(ubam), outdir=str(outdir)))
+
+    realign.run(_args(str(ubam), ref=ref, outdir=str(outdir)))
+
+    out = outdir / "x_unaligned_aligned.bam"
+    assert f"@SQ\tSN:chr1\tLN:{len(genome)}" in _view("view", "-H", str(out))
+    reads = [r.split("\t") for r in _view("view", str(out)).splitlines()]
+    assert len(reads) == 2 * pairs
+    assert {r[2] for r in reads} == {"chr1"}
+
 
 @needs_tools("bwa", "samtools")
 def test_691_switching_profile_rewrites_cached_realign_output(tmp_path, genome_and_ref):
@@ -127,7 +165,11 @@ def test_691_switching_profile_rewrites_cached_realign_output(tmp_path, genome_a
     source, pairs = _old_alignment(tmp_path, genome)
     outdir = tmp_path / "out"
     output = outdir / "x_aligned.cram"
-    for profile, version in (("archive", (3, 1)), ("calling", (3, 0))):
+    for profile, version in (
+        ("archive", (3, 1)),
+        ("fast", (3, 1)),
+        ("calling", (3, 0)),
+    ):
         result = realign_api(
             _args(
                 source,
@@ -141,6 +183,10 @@ def test_691_switching_profile_rewrites_cached_realign_output(tmp_path, genome_a
         assert result.metrics["output_profile"] == profile
         assert cram_version(str(output)) == version
         assert int(_view("view", "-T", ref, "-c", str(output))) == 2 * pairs
+        if profile == "fast":
+            # contract: #1130 uses the fast encoder even when replacing a 3.1 CRAM.
+            header = _view("view", "-H", "-T", ref, str(output))
+            assert "--output-fmt-option version=3.1 --output-fmt-option fast" in header
     mtime = output.stat().st_mtime_ns
     result = realign_api(
         _args(
@@ -288,13 +334,16 @@ class _Fakes:
         for path in (r1, r2):
             Path(path).write_text("@r\nA\n+\nI\n")
 
-    def align(self, args):
+    def align(self, args, *, before_write=None):
+        if before_write is not None:
+            before_write()
         self.aligned.append((args.r1, args.r2))
         if self.align_error:
             raise self.align_error
         _write_alignment(args)
 
     def stream(self, args, **kwargs):
+        kwargs.pop("before_write")()
         self.streamed.append(kwargs)
         self.align(args)
 
@@ -341,7 +390,7 @@ def source(tmp_path):
 # --- resuming after a crash ---------------------------------------------------
 
 
-def _dying_tools(tmp_path, log):
+def _dying_tools(tmp_path: Path, log: Path) -> Path:
     """PATH shims for the aligner, samtools and sambamba that log each call's
     subcommand and, when it matches the pattern in ``tmp_path/die``, SIGKILL
     the wgsextract run's process group and their own mid-call, as an OOM kill
@@ -388,10 +437,14 @@ def _dying_tools(tmp_path, log):
 
 
 def _realign_cli(
-    argv, shims, die=None, signal="9", available_memory=None, effective_uid=None
-):
+    argv: list[str],
+    shims: Path,
+    die: str | None = None,
+    signal: str = "9",
+    available_memory: int | None = None,
+    effective_uid: int | None = None,
+) -> subprocess.CompletedProcess[str]:
     import os
-    import subprocess
     import sys
 
     if die:
@@ -428,6 +481,6 @@ def _realign_cli(
     return subprocess.CompletedProcess(run.args, run.returncode, stdout, stderr)
 
 
-def _records(bam):
+def _records(bam: Path | str) -> tuple[list[str], str]:
     header = [h for h in _view("view", "-H", str(bam)).splitlines() if h[:3] != "@PG"]
     return header, _view("view", str(bam))

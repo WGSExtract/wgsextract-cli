@@ -19,10 +19,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from wgsextract_cli.api._runtime import checkpoint
-from wgsextract_cli.api.methylation import MethylationPileupParams
+from wgsextract_cli.api._specs.methylation import MethylationPileupParams
 from wgsextract_cli.cli.registration.methylation import register as register
 from wgsextract_cli.commands._extract_helpers import cleanup_files
 from wgsextract_cli.commands.vcf.basic import plain_reference
+from wgsextract_cli.core.alignment.samtools_commands import alignment_index
 from wgsextract_cli.core.alignment.sequencing import (
     input_platform,
     warn_mixed_platforms,
@@ -38,8 +39,11 @@ from wgsextract_cli.core.genotype_qc import contigs_with_reads
 from wgsextract_cli.core.paths import absolute_path, expand_path
 from wgsextract_cli.core.ref_library.assets import input_stem, read_fai_lengths
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
+from wgsextract_cli.core.region_selection import (
+    format_region,
+    selected_intervals,
+)
 from wgsextract_cli.core.results import current_result, warn
-from wgsextract_cli.core.samtools_commands import alignment_index
 from wgsextract_cli.core.table_writer import (
     Column,
     TableWriter,
@@ -64,7 +68,7 @@ MODKIT = "modkit"
 CONTEXTS = ("cpg", "all")
 WINDOWS_UNSUPPORTED = (
     "modkit is not available on Windows (Bioconda and ONT build it for Linux "
-    "and macOS only). Run `methylation pileup` on Linux or macOS, for example "
+    "and macOS only). Run this methylation command on Linux or macOS, for example "
     "under WSL2."
 )
 # Long-read platforms whose basecallers write MM/ML tags.
@@ -131,23 +135,11 @@ def region_intervals(
     region: str, lengths: dict[str, int]
 ) -> list[tuple[str, int, int]]:
     """chr1:1000-1050,chr2 (1-based, inclusive) as 0-based, half-open intervals."""
-    intervals = []
-    for part in (r.strip() for r in region.split(",") if r.strip()):
-        contig, _, span = part.partition(":")
-        if contig not in lengths:
-            raise WGSExtractError(f"{contig} isn't in the reference.")
-        start, _, end = span.partition("-")
-        try:
-            first = int(start) - 1 if start else 0
-            last = int(end) if end else (int(start) if start else lengths[contig])
-        except ValueError as error:
-            raise WGSExtractError(f"Invalid region {part}.") from error
-        if not 0 <= first < last <= lengths[contig]:
-            raise WGSExtractError(f"Region {part} is outside {contig}.")
-        intervals.append((contig, first, last))
-    if not intervals:
-        raise WGSExtractError(f"Invalid region {region!r}.")
-    return intervals
+    try:
+        selection = selected_intervals(region, lengths, commas=True, files=False)
+    except ValueError as exc:
+        raise WGSExtractError(f"Invalid region: {exc}") from exc
+    return [(c, start, end) for c, ranges in selection.items() for start, end in ranges]
 
 
 def modkit_command(
@@ -158,6 +150,8 @@ def modkit_command(
     threads: str,
     intervals: list[tuple[str, int, int]] | None = None,
     bed: str | None = None,
+    *,
+    phased: bool = False,
 ) -> list[str]:
     """modkit pileup writing a BGZF bedMethyl. Its --region is 0-based, half-open."""
     io_threads = str(min(int(threads), 4))
@@ -183,6 +177,9 @@ def modkit_command(
         command.append("--cpg")
     if options.combine_strands:
         command.append("--combine-strands")
+    if phased:
+        # modkit 0.6.4 allocates three count matrices per worker in phased mode.
+        command.extend(("--phased", "--interval-size", "100000"))
     if intervals and len(intervals) == 1:
         contig, start, end = intervals[0]
         command += ["--region", f"{contig}:{start}-{end}"]
@@ -205,6 +202,18 @@ def _has_opposite_strand(mm: str) -> bool:
     return any(entry[1:2] == "-" for entry in mm[5:].split(";") if entry)
 
 
+def modification_tag_flags(tags: list[str]) -> tuple[bool, bool, bool]:
+    """Return MM/ML present, opposite-strand MM entries, and duplex status."""
+    names = {tag[:2] for tag in tags}
+    tagged = bool(names & {"MM", "Mm"} and names & {"ML", "Ml"})
+    return (
+        tagged,
+        tagged
+        and any(tag[:2] in ("MM", "Mm") and _has_opposite_strand(tag) for tag in tags),
+        tagged and "dx:i:1" in tags,
+    )
+
+
 def sample_modification_tags(
     alignment: str,
     ref: str | None,
@@ -222,16 +231,11 @@ def sample_modification_tags(
         try:
             for line in process.stdout:
                 tags = line.rstrip("\n").split("\t")[11:]
-                # The SAM spec's old Mm/Ml names are still written by some tools.
-                names = {tag[:2] for tag in tags}
+                has_tags, has_opposite, is_duplex = modification_tag_flags(tags)
                 reads += 1
-                if names & {"MM", "Mm"} and names & {"ML", "Ml"}:
-                    tagged += 1
-                    opposite += any(
-                        tag[:2] in ("MM", "Mm") and _has_opposite_strand(tag)
-                        for tag in tags
-                    )
-                    duplex += "dx:i:1" in tags
+                tagged += has_tags
+                opposite += has_opposite
+                duplex += is_duplex
                 if reads >= limit:
                     stopped = True
                     break
@@ -633,10 +637,6 @@ def run_pileup(params: MethylationPileupParams) -> None:
             "without them, if any.",
         )
     region = params.region
-    regions = [r.strip() for r in region.split(",") if r.strip()] if region else []
-    check_modification_tags(
-        sample_modification_tags(input_path, ref, regions), platform
-    )
     if platform is None:
         warn(
             "unknown_platform",
@@ -680,6 +680,12 @@ def run_pileup(params: MethylationPileupParams) -> None:
                     f"Reads are on {len(contigs)} of the reference's "
                     f"{len(lengths)} contigs; tabulating only those."
                 )
+        regions = [
+            format_region(c, start + 1, end) for c, start, end in intervals or ()
+        ]
+        check_modification_tags(
+            sample_modification_tags(input_path, use_ref, regions), platform
+        )
         metadata = provenance(
             [input_path],
             reference_build=lib.build,

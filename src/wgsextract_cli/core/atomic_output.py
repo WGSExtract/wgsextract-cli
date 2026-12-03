@@ -3,11 +3,11 @@
 import contextlib
 import errno
 import hashlib
+import json
 import logging
 import os
 import shutil
 import stat
-import sys
 import tempfile
 import unicodedata
 import uuid
@@ -65,20 +65,39 @@ def _indexes(path: Path) -> list[Path]:
     ]
     alternate = {".bam": ".bai", ".cram": ".crai"}.get(path.suffix.lower())
     if alternate:
-        indexes.append(path.with_suffix(alternate))
+        indexes.extend((path.with_suffix(alternate), path.with_suffix(".csi")))
     return indexes
 
 
+def _file_identity(path: Path) -> list[int]:
+    info = path.stat()
+    return [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns]
+
+
 @contextlib.contextmanager
-def atomic_output(path: PathInput, *, retire_indexes: bool = True) -> Iterator[str]:
+def atomic_output(
+    path: PathInput,
+    *,
+    retire_indexes: bool = True,
+    staging_directory: Path | None = None,
+    preserve_permissions: bool = False,
+) -> Iterator[str]:
     final = Path(path)
     suffix = "".join(final.suffixes)
     base = final.name[: -len(suffix)] if suffix else final.name
     staged = final.with_name(f".{base}.{uuid.uuid4().hex}.partial{suffix}")
+    if staging_directory is not None:
+        staged = staging_directory / staged.name
     retired: list[tuple[Path, Path]] = []
     published: list[Path] = []
     previous = Path(f"{staged}.previous")
     replaced = False
+    indexes = _indexes(final) if retire_indexes else []
+    owned_indexes = set(indexes)
+    if retire_indexes and final.suffix.lower() in (".bam", ".cram"):
+        from wgsextract_cli.core.alignment.publication import retired_alignment_indexes
+
+        owned_indexes = set(retired_alignment_indexes(final))
     try:
         yield str(staged)
         if not staged.is_file():
@@ -86,22 +105,47 @@ def atomic_output(path: PathInput, *, retire_indexes: bool = True) -> Iterator[s
 
             raise WGSExtractError(f"Output writer did not produce {final}")
         try:
-            for number, index in enumerate(_indexes(final) if retire_indexes else []):
-                if index.exists() or index.is_symlink():
+            written = [
+                ext
+                for ext in (".bai", ".crai", ".csi", ".tbi")
+                if Path(str(staged) + ext).is_file()
+            ]
+            if preserve_permissions:
+                modes = [(final, staged)]
+                for ext in written:
+                    old_index = Path(f"{final}{ext}")
+                    if not old_index.is_file() and (final.suffix.lower(), ext) in (
+                        (".bam", ".bai"),
+                        (".cram", ".crai"),
+                    ):
+                        old_index = final.with_suffix(ext)
+                    modes.append((old_index, Path(f"{staged}{ext}")))
+                for old, new in modes:
+                    try:
+                        info = old.stat()
+                    except FileNotFoundError:
+                        continue
+                    if stat.S_ISREG(info.st_mode):
+                        _preserve_output_permissions(old, new, info)
+            if written and final.is_file():
+                try:
+                    os.link(final, previous)
+                except OSError:
+                    if staging_directory is not None:
+                        identity = _file_identity(final)
+                        if not identity[1]:
+                            raise
+                        Path(f"{previous}.identity").write_text(
+                            json.dumps(identity), encoding="ascii", newline="\n"
+                        )
+            for number, index in enumerate(indexes):
+                if index in owned_indexes and (index.exists() or index.is_symlink()):
                     backup = Path(f"{staged}.previous-{number}{index.suffix}")
                     os.replace(index, backup)
                     retired.append((index, backup))
             # An index the writer made as it wrote (samtools --write-index) is
             # published after the data, so a crash can leave the new data
             # unindexed but never an index beside data it does not describe.
-            written = [
-                ext
-                for ext in (".bai", ".crai", ".csi", ".tbi")
-                if Path(str(staged) + ext).is_file()
-            ]
-            if written and final.is_file():
-                with contextlib.suppress(OSError):
-                    os.link(final, previous)
             os.replace(staged, final)
             replaced = True
             for ext in written:
@@ -126,8 +170,34 @@ def atomic_output(path: PathInput, *, retire_indexes: bool = True) -> Iterator[s
     finally:
         staged.unlink(missing_ok=True)
         previous.unlink(missing_ok=True)
+        if staging_directory is not None:
+            Path(f"{previous}.identity").unlink(missing_ok=True)
         for index in _indexes(staged):
             index.unlink(missing_ok=True)
+
+
+def recover_atomic_output(final: Path, attempt: Path) -> None:
+    """Restore retired indexes only if the previous primary is still in place."""
+    for previous in attempt.glob("*.previous*"):
+        try:
+            if previous.suffix == ".identity":
+                unchanged = json.loads(
+                    previous.read_text(encoding="ascii")
+                ) == _file_identity(final)
+                staged = previous.with_suffix("").with_suffix("")
+            elif previous.suffix == ".previous":
+                unchanged = previous.samefile(final)
+                staged = previous.with_suffix("")
+            else:
+                continue
+        except (FileNotFoundError, ValueError):
+            continue
+        if not unchanged:
+            continue
+        for number, index in enumerate(_indexes(final)):
+            backup = Path(f"{staged}.previous-{number}{index.suffix}")
+            if os.path.lexists(backup) and not os.path.lexists(index):
+                os.replace(backup, index)
 
 
 def atomic_write(path: PathInput, data: bytes, *, new_mode: int = 0o600) -> None:
@@ -145,8 +215,11 @@ def atomic_write(path: PathInput, data: bytes, *, new_mode: int = 0o600) -> None
         with os.fdopen(fd, "wb") as stream:
             stream.write(data)
             stream.flush()
-            if sys.platform != "win32" and existing_mode is not None:
-                os.fchmod(stream.fileno(), existing_mode)
+            if existing_mode is not None:
+                if hasattr(os, "fchmod"):
+                    os.fchmod(stream.fileno(), existing_mode)
+                else:
+                    os.chmod(staged, existing_mode)
             os.fsync(stream.fileno())
 
 
@@ -167,12 +240,20 @@ def publish_output_set(
     *,
     retire: Sequence[Path] = (),
     checkpoint: Callable[[], None] | None = None,
+    finalize: Callable[[], None] | None = None,
+    preserve_permissions: bool = True,
+    allow_empty: bool = False,
+    retain_staged_on_error: bool = False,
 ) -> None:
     """Publish validated files staged on the destination volume.
 
     All destinations and obsolete companions in ``retire`` must share a
     parent. List the primary file last so it is absent while its companions
-    are being replaced or removed.
+    are being replaced or removed. If supplied, ``finalize`` runs before
+    backups are discarded, so its failure also rolls back the output set.
+    Pass ``preserve_permissions=False`` to keep the staging mode and ACLs.
+    Pass ``allow_empty=True`` when an empty output is valid.
+    Pass ``retain_staged_on_error=True`` to recover inputs for a later retry.
     """
     files = list(staged_to_final.items())
     if files:
@@ -181,7 +262,16 @@ def publish_output_set(
         with contextlib.ExitStack() as local:
             scope = _publication_locks.get()
             (local if scope is None else scope).enter_context(lock)
-            _publish_output_set(files, retire, primary.parent, checkpoint)
+            _publish_output_set(
+                files,
+                retire,
+                primary.parent,
+                checkpoint,
+                finalize,
+                preserve_permissions,
+                allow_empty,
+                retain_staged_on_error,
+            )
 
 
 def _preserve_output_permissions(
@@ -194,20 +284,29 @@ def _preserve_output_permissions(
     ):
         os.chown(staged, info.st_uid, info.st_gid)
     staged.chmod(info.st_mode & 0o777)
-    if sys.platform == "linux":  # POSIX ACLs; Python has xattr calls only here
-        acl_name = "system.posix_acl_access"
+    get_xattr: Callable[[Path, str], bytes] | None = getattr(os, "getxattr", None)
+    set_xattr: Callable[[Path, str, bytes], None] | None = getattr(os, "setxattr", None)
+    remove_xattr: Callable[[Path, str], None] | None = getattr(os, "removexattr", None)
+    if get_xattr is None or set_xattr is None or remove_xattr is None:
+        return
+
+    acl_name = "system.posix_acl_access"
+    unsupported = {errno.ENOTSUP, errno.EOPNOTSUPP}
+    absent = {getattr(errno, name, None) for name in ("ENODATA", "ENOATTR")}
+    absent.discard(None)
+    try:
+        acl = get_xattr(final, acl_name)
+    except OSError as error:
+        if error.errno not in absent | unsupported:
+            raise
         try:
-            acl = os.getxattr(final, acl_name)
-        except OSError as error:
-            if error.errno not in {errno.ENODATA, errno.ENOTSUP}:
+            remove_xattr(staged, acl_name)
+        except OSError as staged_error:
+            if staged_error.errno not in absent | unsupported:
                 raise
-            try:
-                os.removexattr(staged, acl_name)
-            except OSError as staged_error:
-                if staged_error.errno not in {errno.ENODATA, errno.ENOTSUP}:
-                    raise
-        else:
-            os.setxattr(staged, acl_name, acl)
+    else:
+        # A known ACL must not be lost if copying it fails.
+        set_xattr(staged, acl_name, acl)
 
 
 def _publish_output_set(
@@ -215,6 +314,10 @@ def _publish_output_set(
     retire: Sequence[Path],
     parent: Path,
     checkpoint: Callable[[], None] | None,
+    finalize: Callable[[], None] | None,
+    preserve_permissions: bool,
+    allow_empty: bool,
+    retain_staged_on_error: bool,
 ) -> None:
     from wgsextract_cli.core.utils import WGSExtractError
 
@@ -225,7 +328,9 @@ def _publish_output_set(
         *sources,
     ]:
         staged = sources.get(final)
-        if staged is not None and (not staged.is_file() or not staged.stat().st_size):
+        if staged is not None and (
+            not staged.is_file() or (not allow_empty and not staged.stat().st_size)
+        ):
             raise WGSExtractError(f"Output writer did not produce a nonempty {final}")
         try:
             info = final.lstat()
@@ -240,7 +345,7 @@ def _publish_output_set(
                 info = final.stat()
             except FileNotFoundError:
                 pass
-        if staged is not None and stat.S_ISREG(info.st_mode):
+        if preserve_permissions and staged is not None and stat.S_ISREG(info.st_mode):
             _preserve_output_permissions(final, staged, info)
         existing.append(final)
 
@@ -257,12 +362,17 @@ def _publish_output_set(
         for staged, final in files:
             publishing.append((staged, final))
             staged.replace(final)
+        if finalize is not None:
+            finalize()
     except BaseException:
         try:
             # Cancellation can arrive just after a rename returns.
             for staged, final in reversed(publishing):
                 if not staged.exists():
-                    final.unlink(missing_ok=True)
+                    if retain_staged_on_error:
+                        final.replace(staged)
+                    else:
+                        final.unlink(missing_ok=True)
             for final, backup in reversed(retired):
                 if os.path.lexists(backup):
                     backup.replace(final)

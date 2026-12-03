@@ -8,6 +8,8 @@ import { loadLocalizedBundle } from "../dist/web/src/server/bundle-loader.js";
 import { createProcessManager } from "../dist/web/src/server/process-runner.js";
 import { createRequestHandler } from "../dist/web/src/server/routes.js";
 import { registerUsersWorkspace } from "../dist/web/src/server/users-workspace.js";
+import { offlineCliAppDir } from "./offline-cli-runtime.mjs";
+import { configureOfflineVerification } from "./offline-verification-settings.mjs";
 import { prepareViewerFixtures } from "./prepare-viewer-fixtures.mjs";
 import { cytobandChromosomeLengths } from "../dist/shared/viewer-cytobands.js";
 
@@ -35,6 +37,9 @@ if (values.cytobands) {
         + "chr1\t125100000\t248956422\tq44\tgpos100\n");
 }
 const originalFiles = values["read-only"] ? (await readdir(fixtures.library, { recursive: true })).sort() : [];
+// Only the backend needs the disposable home. The browser driver must use the caller's Playwright cache.
+const browserEnvironment = { ...process.env };
+await configureOfflineVerification(output);
 const bundleRoot = path.join(output, "bundle");
 await cp(path.join(root, "gui/examples/WGSExtract"), bundleRoot, { recursive: true });
 const users = path.join(output, "users");
@@ -54,7 +59,7 @@ const handler = createRequestHandler({
     distRoot: path.join(root, "gui/app/dist"), webRoot: path.join(root, "gui/app/web"),
     maxBodyBytes: 1048576, dynamicActions: new Map(),
     runProcess: (script, args, options) => manager.runProcess(script, args, {
-        ...options, env: { ...options.env, WGSEXTRACT_APP_DIR: cli },
+        ...options, env: { ...options.env, WGSEXTRACT_APP_DIR: cliRuntime.appDir },
     }),
     localizedBundleLoader: { load }, enableDevReload: false, addDevReloadClient() {},
 });
@@ -68,6 +73,8 @@ const cancel = () => {
 };
 process.on("SIGTERM", cancel);
 process.on("SIGINT", cancel);
+// Created right before the try so its finally removes it (requests that use it start inside).
+const cliRuntime = await offlineCliAppDir(cli);
 try {
     child = spawn(process.execPath, [
         path.join(import.meta.dirname, values.memory ? "verify-viewer-memory.mjs" : "verify-viewer-library.mjs"),
@@ -79,7 +86,7 @@ try {
         ...(values.genes ? ["--gene-map", path.join(output, "reference/ref/genes_hg38.tsv")] : []),
         ...(values.cytobands ? ["--cytobands", path.join(output, "reference/ref/cytobands_hg38.tsv")] : []),
         ...(values.chromium ? ["--chromium", values.chromium] : []),
-    ], { stdio: "inherit", windowsHide: true });
+    ], { env: browserEnvironment, stdio: "inherit", windowsHide: true });
     const code = await new Promise((resolve, reject) => {
         child.once("error", reject);
         child.once("close", resolve);
@@ -90,9 +97,13 @@ try {
         assert.deepEqual((await readdir(fixtures.library, { recursive: true })).sort(), originalFiles, "Read-only verification must not create extraction outputs.");
     }
 } finally {
-    process.off("SIGTERM", cancel);
-    process.off("SIGINT", cancel);
-    await manager.terminateAllProcesses();
-    server.closeAllConnections();
-    await new Promise((resolve) => server.close(resolve));
+    try {
+        process.off("SIGTERM", cancel);
+        process.off("SIGINT", cancel);
+        await manager.terminateAllProcesses();
+        server.closeAllConnections();
+        await new Promise((resolve) => server.close(resolve));
+    } finally {
+        await cliRuntime.dispose();
+    }
 }

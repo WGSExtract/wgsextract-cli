@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import logging
 import re
-import sys
 import time
 import urllib.parse
 from collections.abc import Callable, Iterable
@@ -92,13 +91,6 @@ def require_http_url(url: str, label: str = "download URL") -> None:
         raise ValueError(
             f"Unsupported {label} scheme '{parsed.scheme}' for {redact_urls(url)!r}"
         )
-
-
-def curl_progress_args() -> list[str]:
-    """Return curl progress flags appropriate for the current stderr."""
-    if sys.stderr.isatty():
-        return ["--progress-bar"]
-    return ["--silent", "--show-error"]
 
 
 class PercentProgressLogger:

@@ -9,7 +9,9 @@ from unittest.mock import Mock
 
 import pytest
 
-from tests.fake_tools import FakePixi, python_tool
+from tests.fake_tool_launchers import python_tool
+from tests.fakes.pixi import FakePixi
+from tests.fakes.pixi import fake_pixi as fake_pixi
 from wgsextract_cli.cli.platform_support import verify_platform_support
 from wgsextract_cli.core import dependency_checks, pixi_tools, utils, windows_arm64
 from wgsextract_cli.core.utils import ToolLaunchError, WGSExtractError
@@ -91,7 +93,9 @@ def test_arm64_dependency_report_explains_unsupported_tools_without_install_hint
     arguments: dict[str, list[str]] = {"mandatory": [], "optional": []}
     arguments[category] = ["gatk", "run_deepvariant"]
     results = dependency_checks.check_all_dependencies(**arguments)
-    reports = [row for row in results[category] if row["name"] != "Python Runtime"]
+    reports = [
+        row for row in results[category] if row["name"] in {"gatk", "run_deepvariant"}
+    ]
     assert len(reports) == 2
     assert all("native Windows ARM64" in row["version"] for row in reports)
     assert all(row["path"] is None for row in reports)

@@ -4,7 +4,9 @@ CombinedKit writing, sex checks and partial-output cleanup."""
 import gzip
 import json
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Barrier
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -12,17 +14,16 @@ import pytest
 
 from tests.htslib_helpers import needs_htslib, needs_tools, run_wgsextract, sam_to_bam
 from tests.microarray_helpers import microarray_params
-from wgsextract_cli.commands import (
-    _lineage_ydna,
-    _microarray_combined,
-    _microarray_vcf,
-    lineage,
-    microarray,
-)
+from wgsextract_cli.commands import lineage, microarray
+from wgsextract_cli.commands._lineage import ydna as _lineage_ydna
+from wgsextract_cli.commands._microarray import combined as _microarray_combined
+from wgsextract_cli.commands._microarray import vcf as _microarray_vcf
+from wgsextract_cli.commands.info import cache as info_cache
 from wgsextract_cli.commands.info import metrics
 from wgsextract_cli.core import variant_files
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.pixi_tools import _join_command
+from wgsextract_cli.core.temp_directory import input_scratch_directory
 from wgsextract_cli.core.tool_catalog import JAVA_JAR
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 from wgsextract_cli.core.variant_files import calculate_bam_md5
@@ -211,6 +212,35 @@ def test_ensure_vcf_prepared_requires_bgzip(tmp_path):
         variant_files.ensure_vcf_prepared(str(vcf))
 
 
+@needs_tools("bgzip", "tabix")
+def test_1924_concurrent_vcf_preparation_produces_one_indexed_copy(tmp_path):
+    vcf = tmp_path / "in.vcf"
+    with vcf.open("w") as stream:
+        stream.write(
+            "##fileformat=VCFv4.2\n"
+            "##contig=<ID=chr1,length=50000>\n"
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        )
+        for pos in range(1, 50_001):
+            stream.write(f"chr1\t{pos}\t.\tA\tG\t.\tPASS\t.\n")
+    # Make both calls prepare the same output even if scratch allocation races.
+    input_scratch_directory(tmp_path)
+    start = Barrier(2, timeout=30)
+
+    def prepare():
+        start.wait()
+        return variant_files.ensure_vcf_prepared(vcf, workdir=tmp_path)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first, second = pool.submit(prepare), pool.submit(prepare)
+        path = first.result(timeout=60)
+        assert path == second.result(timeout=60)
+    records = run_command(
+        ["tabix", path, "chr1:50000-50000"], capture_output=True
+    ).stdout
+    assert records.splitlines() == ["chr1\t50000\t.\tA\tG\t.\tPASS\t."]
+
+
 def test_haplogrep_wrapper_is_bypassed_for_its_jar(tmp_path):
     """Bioconda's haplogrep3 wrapper breaks on paths with spaces; use its jar."""
 
@@ -309,7 +339,7 @@ def test_y_haplogroup_refuses_a_female_sample_before_yleaf(tmp_path):
 def _info_cache(
     bam: str, call: str, size_delta: int = 0, md5: str | None = None
 ) -> None:
-    signature = metrics.input_signature(bam)
+    signature = info_cache.input_signature(bam)
     assert signature is not None
     signature["size"] = Path(bam).stat().st_size + size_delta
     Path(f"{bam}.wgse_info.json").write_text(

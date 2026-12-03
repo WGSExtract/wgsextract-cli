@@ -1,7 +1,8 @@
 import type { ActionSpec, BundleManifest, CommandSpec, LooseRecord } from "./types.js";
 import type { ResultDocumentRecord, ResultErrorRecord, ResultFileRecord, ResultWarningRecord } from "./generated/result-records.js";
+import { diagnosticDocUrl } from "./docs-links.js";
 
-/** Result document formats the app can read (docs/result-documents.md). */
+/** Result document formats the app can read (devdocs/result-documents.md). */
 export const resultDocumentFormats = ["wgsextract.result/1"] as const satisfies readonly ResultDocumentRecord["schema"][];
 
 export type ResultDocumentFormat = ResultDocumentRecord["schema"];
@@ -28,17 +29,21 @@ export type ResultScalars = ResultDocumentRecord["metrics"];
 
 export interface ResultFile extends Pick<ResultFileRecord, "path" | "role" | "kind" | "exists" | "metrics"> {
     sizeBytes: ResultFileRecord["size_bytes"];
+    fingerprint: ResultFileRecord["fingerprint"];
 }
 
 export interface ResultWarning {
     code: ResultWarningRecord["code"];
     message: ResultWarningRecord["message"];
     details: ResultWarningRecord["details"];
+    docUrl?: NonNullable<ResultWarningRecord["doc_url"]>;
 }
 
 export interface ResultError {
     kind: string;
     message: ResultErrorRecord["message"];
+    code?: NonNullable<ResultErrorRecord["code"]>;
+    docUrl?: NonNullable<ResultErrorRecord["doc_url"]>;
 }
 
 /** The parts of a result document the app shows and checks. */
@@ -55,10 +60,12 @@ export interface ResultDocument extends Pick<ResultDocumentRecord, "command" | "
     raw: LooseRecord;
 }
 
-/** What a failed run asks of the user: fix the options (usage) or install something (missing_dependency). */
+/** A failed run's recovery guidance shown next to the action that ran it. */
 export interface ResultNotice {
-    kind: "usage" | "missing_dependency";
+    kind: "usage" | "missing_dependency" | "failure";
     message: string;
+    code?: string;
+    docUrl?: string;
 }
 
 // 127 is the shell's "command not found", which a wrapper script also uses when the runtime is missing.
@@ -67,7 +74,7 @@ const exitCodeErrorKinds: Record<number, ResultNotice["kind"]> = { 2: "usage", 3
 /** The manifest's result document declaration when it covers this action's command. */
 export function resultDocumentSpecFor(manifest: Pick<BundleManifest, "resultDocument"> | null | undefined, action: ActionSpec): ResultDocumentSpec | undefined {
     const spec = manifest?.resultDocument;
-    return spec?.executables.includes(action.command?.executable) ? spec : undefined;
+    return action.command && spec?.executables.includes(action.command.executable) ? spec : undefined;
 }
 
 /** Whether the document is written to a file the app provides rather than to stdout. */
@@ -102,7 +109,7 @@ export function parseResultDocument(value: unknown, format: ResultDocumentFormat
     if (!isRecord(value) || value.schema !== format || typeof value.status !== "string") {
         return null;
     }
-    const error = isRecord(value.error) ? { kind: text(value.error.kind), message: text(value.error.message) } : null;
+    const error = isRecord(value.error) ? resultError(value.error) : null;
     return {
         format,
         command: text(value.command),
@@ -115,6 +122,7 @@ export function parseResultDocument(value: unknown, format: ResultDocumentFormat
             code: text(warning.code) || "warning",
             message: text(warning.message),
             details: scalars(warning.details),
+            ...diagnosticLink(warning.doc_url),
         })),
         manifestPath: typeof value.manifest === "string" && value.manifest ? value.manifest : null,
         raw: value,
@@ -128,11 +136,25 @@ export function parseResultDocument(value: unknown, format: ResultDocumentFormat
  */
 export function resultNotice(document: ResultDocument | null, exitCode: number | null, stderr: string): ResultNotice | undefined {
     const kind = document ? document.error?.kind : exitCodeErrorKinds[Number(exitCode)];
-    if (kind !== "usage" && kind !== "missing_dependency") {
+    const { code, docUrl } = document?.error ?? {};
+    if (kind !== "usage" && kind !== "missing_dependency" && !(kind === "failure" && docUrl)) {
         return undefined;
     }
     const message = document?.error?.message || lastLine(stderr);
-    return { kind, message };
+    return { kind, message, ...(code ? { code } : {}), ...(docUrl ? { docUrl } : {}) };
+}
+
+function resultError(error: LooseRecord): ResultError {
+    const code = text(error.code);
+    return {
+        kind: text(error.kind), message: text(error.message),
+        ...(code ? { code } : {}), ...diagnosticLink(error.doc_url),
+    };
+}
+
+function diagnosticLink(value: unknown): { docUrl?: string } {
+    const url = diagnosticDocUrl(value);
+    return url ? { docUrl: url.href } : {};
 }
 
 /** The role `wgsextract --card` gives the page it writes of a run's result (docs/result-manifest.md). */
@@ -166,6 +188,7 @@ function resultFile(value: LooseRecord): ResultFile {
         kind: text(value.kind),
         exists: value.exists !== false,
         sizeBytes: typeof value.size_bytes === "number" ? value.size_bytes : null,
+        fingerprint: text(value.fingerprint) || null,
         metrics: scalars(value.metrics),
     };
 }

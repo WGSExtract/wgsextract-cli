@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.fake_tools import python_tool
+from tests.fake_tool_launchers import python_tool
 from tests.htslib_helpers import (
     needs_tools,
     run_wgsextract,
@@ -17,6 +17,7 @@ from tests.htslib_helpers import (
     write_fasta,
     write_read_pairs,
 )
+from tests.http_server import serving
 from tests.prepared_data import sparse_truncate
 from wgsextract_cli.commands import align
 from wgsextract_cli.commands.alignment import short_reads
@@ -576,29 +577,22 @@ def test_large_existing_index_remains_usable(tmp_path, ram):
 def test_prebuilt_index_downloads_and_is_checked(tmp_path, monkeypatch):
     ref = _reference(tmp_path, bases=3_217_346_917)
     content = {s: f"index{s}".encode() for s in bwa_mem2.INDEX_SUFFIXES}
-    prebuilt = bwa_mem2.PrebuiltIndex(
-        "test",
-        "https://example.org/ref.fasta",
-        {s: (len(c), hashlib.sha256(c).hexdigest()) for s, c in content.items()},
-    )
-    monkeypatch.setattr(bwa_mem2, "prebuilt_index", lambda _ref: prebuilt)
-    corrupt = {".pac"}
+    with serving(None, {f"ref.fa{s}": c for s, c in content.items()}) as server:
+        prebuilt = bwa_mem2.PrebuiltIndex(
+            "test",
+            server.url_for("ref.fa"),
+            {s: (len(c), hashlib.sha256(c).hexdigest()) for s, c in content.items()},
+        )
+        monkeypatch.setattr(bwa_mem2, "prebuilt_index", lambda _ref: prebuilt)
+        server.files["ref.fa.pac"] = content[".pac"][::-1]
+        with pytest.raises(WGSExtractError, match="Downloading.*pac.*failed"):
+            bwa_mem2.ensure_index(ref, download=True)
+        assert not (tmp_path / "ref.fa.pac").exists()
 
-    def fake_download(url, dest):
-        suffix = url.removeprefix(prebuilt.base_url)
-        data = content[suffix]
-        with open(dest, "wb") as f:
-            f.write(data[::-1] if suffix in corrupt else data)
-        return True
-
-    monkeypatch.setattr(bwa_mem2, "download_file", fake_download)
-    with pytest.raises(WGSExtractError, match="didn't download intact"):
+        server.files["ref.fa.pac"] = content[".pac"]
         bwa_mem2.ensure_index(ref, download=True)
-    assert not (tmp_path / "ref.fa.pac").exists()
-
-    corrupt.clear()
-    bwa_mem2.ensure_index(ref, download=True)
     assert bwa_mem2.has_index(ref)
+    assert not list(tmp_path.glob(".*.bwa-mem2-download"))
 
 
 @needs_tools("bwa", "bwa-mem2", "samtools")

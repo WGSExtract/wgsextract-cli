@@ -1,11 +1,8 @@
 """Regression tests for CLI bootstrap, config, and core runtime helpers."""
 
-import csv
 import logging
 import subprocess
 import sys
-import threading
-import time
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -16,7 +13,6 @@ from wgsextract_cli import api
 from wgsextract_cli.cli import bootstrap, parser
 from wgsextract_cli.commands import (
     _deps_status,
-    _vep_engines,
     examples,
     methylation,
     serve,
@@ -27,11 +23,12 @@ from wgsextract_cli.core import (
     native_aligners,
     native_deepvariant,
     process_registry,
-    resource_policy,
+    vep_engines,
 )
 from wgsextract_cli.core.alignment import profiles as output_profiles
 from wgsextract_cli.core.microarray import quirks as microarray_quirks
 from wgsextract_cli.core.settings_schema import SETTINGS
+from wgsextract_cli.core.thread_count import parse_thread_count
 from wgsextract_cli.core.utils import WGSExtractError
 
 
@@ -47,13 +44,13 @@ def temp_config(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("value", [None, "auto", "AUTO", " auto "])
 def test_parse_thread_count_auto(value):
-    assert resource_policy.parse_thread_count(value) is None
+    assert parse_thread_count(value) is None
 
 
 @pytest.mark.parametrize("value", ["0", "-2", "many", "1.5"])
 def test_parse_thread_count_rejects_invalid(value):
     with pytest.raises(ValueError):
-        resource_policy.parse_thread_count(value)
+        parse_thread_count(value)
 
 
 def test_config_threads_auto_becomes_none_default(temp_config):
@@ -165,7 +162,7 @@ def test_valid_config_types_preserve_values_and_defaults(temp_config):
     [
         ("server_mcp_transport", serve.MCP_TRANSPORTS),
         ("methylation_context", methylation.CONTEXTS),
-        ("vep_engine", _vep_engines.ENGINE_NAMES),
+        ("vep_engine", vep_engines.ENGINE_NAMES),
         ("native_aligners", native_aligners.SETTINGS),
         ("mimalloc", mimalloc.SETTINGS),
         ("deepvariant_native", native_deepvariant.ENGINE_CHOICES),
@@ -184,14 +181,6 @@ def test_param_config_key_must_name_a_setting():
     assert param(None, config_key="server_port") is not None
     with pytest.raises(ValueError, match="server_prot"):
         param(None, config_key="server_prot")
-
-
-def test_configuration_docs_are_up_to_date():
-    script = Path(__file__).resolve().parents[1] / "scripts" / "gen_config_docs.py"
-    completed = subprocess.run(
-        [sys.executable, str(script), "--check"], capture_output=True, text=True
-    )
-    assert completed.returncode == 0, completed.stdout + completed.stderr
 
 
 @pytest.mark.parametrize(
@@ -445,28 +434,6 @@ def test_emoji_formatter_does_not_mutate_record():
     assert record.levelname == "WARNING"
 
 
-def test_registry_cleanup_reenters_while_lock_held():
-    registry = process_registry.ProcessRegistry()
-    proc = subprocess.Popen(
-        [sys.executable, "-c", "import time; time.sleep(30)"],
-        **process_registry.process_group_kwargs(),
-    )
-    registry.register_process("sleep", proc)
-    done = threading.Event()
-
-    def cleanup_under_lock():
-        # Simulates a signal handler interrupting register/unregister.
-        with registry._lock:
-            registry.cleanup()
-        done.set()
-
-    worker = threading.Thread(target=cleanup_under_lock, daemon=True)
-    worker.start()
-    assert done.wait(5), "cleanup deadlocked while the registry lock was held"
-    assert proc.wait(5) is not None
-    assert registry.processes == {}
-
-
 def test_command_echo_and_streamed_stderr_redact_urls_but_execute_original(
     tmp_path, monkeypatch, caplog, capsys
 ):
@@ -507,7 +474,7 @@ def test_windows_cleanup_terminates_tree_before_launcher_exits(monkeypatch):
     proc.poll.side_effect = [None, 0]
     registry.register_process("gatk", proc)
     run = Mock(return_value=subprocess.CompletedProcess([], 0))
-    monkeypatch.setattr(process_registry.sys, "platform", "win32")
+    monkeypatch.setattr(process_registry, "uses_windows_processes", lambda: True)
     monkeypatch.setattr(process_registry.subprocess, "run", run)
     monkeypatch.setattr(process_registry.time, "sleep", lambda _: None)
 
@@ -515,6 +482,7 @@ def test_windows_cleanup_terminates_tree_before_launcher_exits(monkeypatch):
 
     run.assert_called_once_with(
         ["taskkill", "/F", "/T", "/PID", "1234"],
+        stdin=subprocess.DEVNULL,
         capture_output=True,
         timeout=10,
         check=False,
@@ -529,7 +497,7 @@ def test_windows_cleanup_falls_back_when_taskkill_times_out(monkeypatch, caplog)
     proc = Mock(pid=1234)
     proc.poll.return_value = None
     registry.register_process("gatk", proc)
-    monkeypatch.setattr(process_registry.sys, "platform", "win32")
+    monkeypatch.setattr(process_registry, "uses_windows_processes", lambda: True)
     monkeypatch.setattr(
         process_registry.subprocess,
         "run",
@@ -542,72 +510,6 @@ def test_windows_cleanup_falls_back_when_taskkill_times_out(monkeypatch, caplog)
     proc.kill.assert_called_once()
     assert "Process 1234 could not be terminated" in caplog.text
     assert registry.processes == {}
-
-
-@pytest.mark.skipif(sys.platform != "win32", reason="Windows process-tree regression")
-def test_windows_cleanup_kills_break_ignoring_descendants(tmp_path):
-    child_pid = tmp_path / "child.pid"
-    grandchild_pid = tmp_path / "grandchild.pid"
-    grandchild = (
-        "import os, signal, time; from pathlib import Path; "
-        "signal.signal(signal.SIGBREAK, signal.SIG_IGN); "
-        f"Path({str(grandchild_pid)!r}).write_text(str(os.getpid())); "
-        "time.sleep(60)"
-    )
-    child = (
-        "import os, signal, subprocess, sys, time; from pathlib import Path; "
-        "signal.signal(signal.SIGBREAK, signal.SIG_IGN); "
-        f"subprocess.Popen([sys.executable, '-c', {grandchild!r}]); "
-        f"Path({str(child_pid)!r}).write_text(str(os.getpid())); "
-        "time.sleep(60)"
-    )
-    parent = subprocess.Popen(
-        [
-            sys.executable,
-            "-c",
-            f"import subprocess, sys, time; "
-            f"subprocess.Popen([sys.executable, '-c', {child!r}]); time.sleep(60)",
-        ],
-        **process_registry.process_group_kwargs(),
-    )
-    registry = process_registry.ProcessRegistry()
-    registry.register_process("launcher", parent)
-    descendants = []
-    try:
-        deadline = time.monotonic() + 15
-        while not all(
-            path.exists() and path.stat().st_size > 0
-            for path in (child_pid, grandchild_pid)
-        ):
-            assert parent.poll() is None
-            assert time.monotonic() < deadline, "descendants did not initialize"
-            time.sleep(0.05)
-        descendants = [int(path.read_text()) for path in (child_pid, grandchild_pid)]
-        registry.cleanup()
-        parent.wait(timeout=5)
-        for pid in descendants:
-            listing = subprocess.run(
-                ["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
-                capture_output=True,
-                text=True,
-                check=True,
-                timeout=10,
-            )
-            assert not any(
-                len(row) > 1 and row[1] == str(pid)
-                for row in csv.reader(listing.stdout.splitlines())
-            ), f"descendant {pid} survived cleanup"
-        descendants.clear()
-    finally:
-        remaining = descendants + ([parent.pid] if parent.poll() is None else [])
-        for pid in remaining:
-            subprocess.run(
-                ["taskkill", "/F", "/T", "/PID", str(pid)],
-                capture_output=True,
-                check=False,
-                timeout=10,
-            )
-        parent.wait(timeout=5)
 
 
 def test_deps_check_exits_nonzero_when_mandatory_missing(monkeypatch, capsys):

@@ -46,7 +46,20 @@ Tauri wraps the Web UI in a native window, bundles the Node runtime, and adds na
 
 Tagged releases build on Windows, macOS, and Linux with a signed Tauri updater feed. macOS has separate signed, notarized Apple Silicon and Intel builds, not a universal DMG. Windows and Linux packages are x64; native ARM64 packaging for those platforms is still a follow-up.
 
-[Distribution details](https://github.com/WGSExtract/wgsextract-cli/blob/main/gui/docs/distribution.md) cover packaging, signing, updates, and uninstall hooks. Earlier SwiftUI, Sparkle, and Electron implementations are not part of the current app.
+[Distribution details](devdocs/distribution.html) cover packaging, signing, updates, and uninstall hooks. Earlier SwiftUI, Sparkle, and Electron implementations are not part of the current app.
+:::
+:::
+
+::: section
+::: wrap
+## Privacy and network boundary
+
+WGS Extract separates two different user needs across two layers:
+
+- **CLI back-end (`wgsextract`):** Strictly offline by default. Ordinary analysis, inspection, and reporting commands never initiate network traffic, never check for updates, and never install tools or reference files silently. Network access happens only through explicit install/download subcommands or explicit opt-in flags (`--download`, `--online`, `--remote-sizes`, or `allow_reference_downloads = true`).
+- **Desktop GUI front-end:** Makes no outbound requests before the first-launch network choice. **OK** starts setup if needed in **Full** mode and enables **Check for updates at launch**, which is off by default. **Not now** opens **Settings → Network & Privacy** without connecting. **Low** defers large automatic downloads, **Off** blocks outbound operations, and **Privacy mode** pauses automatic connections. Missing public data can be installed from a prompt or an explicit download action; remote features that send sample-derived data, such as the remote Genome Viewer, require separate per-action consent.
+
+Read the full contract in [GUI Architecture (privacy boundary)](devdocs/architecture.html#privacy-and-network-boundary) and the user-facing [Desktop App Privacy guide](docs/privacy.html).
 :::
 :::
 
@@ -61,7 +74,7 @@ make tauri    # desktop app in dev mode
 make package  # installers for this host
 ```
 
-On Windows, use `powershell -ExecutionPolicy Bypass -File .\make.ps1 <target>` with the same target names. Setup never elevates or installs system packages; see [developer setup](https://github.com/WGSExtract/wgsextract-cli/blob/main/gui/docs/developer_setup.md) for OS prerequisites.
+On Windows, use `powershell -ExecutionPolicy Bypass -File .\make.ps1 <target>` with the same target names. Setup never elevates or installs system packages; see [developer setup](devdocs/developer_setup.html) for OS prerequisites.
 :::
 :::
 

@@ -2,8 +2,11 @@
   "id": "workflows",
   "title": "pages.workflows.title",
   "summary": "pages.workflows.summary",
-  "sidebarGroup": "sidebar.groups.analyze",
+  "sidebarGroup": "sidebar.groups.explore",
   "advancedOnly": true,
+  "viewerNavigationBefore": true,
+  "iconName": "workflow",
+  "textIcon": "🧭",
   "sections": [
     {
       "id": "comprehensive",
@@ -148,6 +151,7 @@
       "actions": [
         {
           "id": "analyze-comprehensive",
+          "role": "primary",
           "resultCard": true,
           "title": "actions.cli.analyze-comprehensive.title",
           "tooltip": "actions.cli.analyze-comprehensive.tooltip",
@@ -232,6 +236,7 @@
       "actions": [
         {
           "id": "analyze-batch-gen",
+          "role": "primary",
           "primaryInput": "batch_directory",
           "title": "actions.cli.analyze-batch-gen.title",
           "tooltip": "actions.cli.analyze-batch-gen.tooltip",
@@ -310,6 +315,7 @@
       "actions": [
         {
           "id": "report",
+          "role": "primary",
           "openOutput": ["report_html"],
           "title": "actions.cli.report.title",
           "tooltip": "actions.cli.report.tooltip",
@@ -420,6 +426,7 @@
       "actions": [
         {
           "id": "sample-show",
+          "role": "primary",
           "title": "actions.cli.sample-show.title",
           "tooltip": "actions.cli.sample-show.tooltip",
           "advancedOnly": true,
@@ -567,6 +574,7 @@
       "actions": [
         {
           "id": "sign-create",
+          "role": "primary",
           "title": "actions.cli.sign-create.title",
           "tooltip": "actions.cli.sign-create.tooltip",
           "advancedOnly": true,
@@ -627,8 +635,155 @@
           }
         }
       ]
+    },
+    {
+      "id": "panel",
+      "title": "sections.cli.panel.title",
+      "iconName": "panel",
+      "textIcon": "🎯",
+      "advancedOnly": true,
+      "controls": [
+        {
+          "id": "panel_genes",
+          "label": "controls.cli.panel_genes.label",
+          "kind": "text",
+          "tooltip": "controls.cli.panel_genes.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "panel_gene_file",
+          "label": "controls.cli.panel_gene_file.label",
+          "kind": "path",
+          "pathType": "file",
+          "tooltip": "controls.cli.panel_gene_file.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "panel_preset",
+          "label": "controls.cli.panel_preset.label",
+          "kind": "dropdown",
+          "options": [
+            {
+              "id": "",
+              "title": "options.cli.default.title"
+            },
+            {
+              "id": "pharmacogenes",
+              "title": "options.cli.value.pharmacogenes.title"
+            },
+            {
+              "id": "hla",
+              "title": "options.cli.value.hla.title"
+            },
+            {
+              "id": "autoimmune",
+              "title": "options.cli.value.autoimmune.title"
+            },
+            {
+              "id": "acmg-sf",
+              "title": "options.cli.value.acmg-sf.title"
+            },
+            {
+              "id": "cardiac",
+              "title": "options.cli.value.cardiac.title"
+            }
+          ],
+          "tooltip": "controls.cli.panel_preset.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "panel_build",
+          "label": "controls.cli.panel_build.label",
+          "kind": "dropdown",
+          "options": [
+            {
+              "id": "",
+              "title": "options.cli.default.title"
+            },
+            {
+              "id": "hg38",
+              "title": "options.cli.value.hg38.title"
+            },
+            {
+              "id": "t2t",
+              "title": "options.cli.value.t2t.title"
+            },
+            {
+              "id": "hg19",
+              "title": "options.cli.value.hg19.title"
+            }
+          ],
+          "tooltip": "controls.cli.panel_build.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "panel_pad_kb",
+          "label": "controls.cli.panel_pad_kb.label",
+          "kind": "text",
+          "tooltip": "controls.cli.panel_pad_kb.tooltip",
+          "advancedOnly": true
+        }
+      ],
+      "actions": [
+        {
+          "id": "panel-bed",
+          "role": "primary",
+          "title": "actions.cli.panel-bed.title",
+          "tooltip": "actions.cli.panel-bed.tooltip",
+          "advancedOnly": true,
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "panel",
+              "bed"
+            ],
+            "optionalArguments": [
+              [
+                "--genes",
+                "{{panel_genes}}"
+              ],
+              [
+                "--gene-file",
+                "{{panel_gene_file}}"
+              ],
+              [
+                "--preset",
+                "{{panel_preset}}"
+              ],
+              [
+                "--build",
+                "{{panel_build}}"
+              ],
+              [
+                "--pad-kb",
+                "{{panel_pad_kb}}"
+              ],
+              [
+                "--ref",
+                "{{ref_path}}"
+              ],
+              [
+                "--outdir",
+                "{{out_dir}}"
+              ]
+            ]
+          }
+        },
+        {
+          "id": "panel-list",
+          "title": "actions.cli.panel-list.title",
+          "tooltip": "actions.cli.panel-list.tooltip",
+          "advancedOnly": true,
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "panel",
+              "bed",
+              "--list-presets"
+            ]
+          }
+        }
+      ]
     }
-  ],
-  "iconName": "workflow",
-  "textIcon": "🧭"
+  ]
 }

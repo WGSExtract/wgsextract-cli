@@ -6,9 +6,8 @@ import hashlib
 import json
 import logging
 import os
-import shutil
-import subprocess
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -16,9 +15,10 @@ from urllib.request import Request, urlopen
 import pytest
 
 from tests.http_server import RangeServer
-from wgsextract_cli.core import dev_download_cache, download_progress
+from wgsextract_cli.api import CancelToken
+from wgsextract_cli.core import dev_download_cache
 from wgsextract_cli.core.config import settings
-from wgsextract_cli.core.download_progress import curl_progress_args
+from wgsextract_cli.core.execution_context import bound
 from wgsextract_cli.core.ref_library import downloads, segmented
 from wgsextract_cli.core.ref_library.segmented import ranged_revision
 
@@ -28,14 +28,13 @@ DATA = os.urandom(600_000)
 
 @pytest.fixture
 def server(monkeypatch):
-    """One-connection urllib downloads (no curl, no GitHub lookup, no sleeping)
+    """One-connection downloads (no GitHub lookup, no sleeping)
     from a server that names each version of its file by ETag."""
     srv = RangeServer(DATA)
     srv.etags = True
     monkeypatch.setattr(
-        downloads, "resolve_github_release_asset_sha256", lambda u: None
+        downloads, "resolve_github_release_asset_sha256", lambda u, **kwargs: None
     )
-    monkeypatch.setattr(downloads, "curl_progress_args", lambda: ["--silent"])
     monkeypatch.setattr(downloads.time, "sleep", lambda s: None)
     yield srv
     srv.close()
@@ -43,7 +42,7 @@ def server(monkeypatch):
 
 @pytest.mark.parametrize("entrypoint", ["benchmark", "examples"])
 def test_user_download_entrypoints_resume_without_exposing_partial_files(
-    server, tmp_path, entrypoint
+    server, tmp_path, entrypoint, monkeypatch
 ):
     from wgsextract_cli.commands import examples
     from wgsextract_cli.commands.benchmark import datasets
@@ -53,10 +52,39 @@ def test_user_download_entrypoints_resume_without_exposing_partial_files(
     if entrypoint == "benchmark":
         datasets._download_file(server.url, dest)
     else:
-        examples._download_file(server.url, dest, "https")
+        which = examples.shutil.which
+        monkeypatch.setattr(
+            examples.shutil,
+            "which",
+            lambda tool: None if tool == "curl" else which(tool),
+        )
+        examples._download_file(server.url, dest, examples._resolve_method("https"))
     assert dest.read_bytes() == DATA
     assert server.gets() == [None, f"bytes={len(DATA) // 2}-"]
     assert not Path(str(dest) + ".partial").exists()
+
+
+def test_1741_download_uses_operation_cancel_token_without_explicit_event(
+    server, tmp_path, cancellable_socket_mode
+):
+    dest = tmp_path / "hs38.fa.gz"
+    started, release = threading.Event(), threading.Event()
+    server.body_pauses["hs38.fa.gz"] = (None, started, release)
+    token = CancelToken()
+
+    def download():
+        with bound(cancel=token):
+            return downloads.download_file(server.url, str(dest), use_cache=False)
+
+    with ThreadPoolExecutor(max_workers=1) as threads:
+        result = threads.submit(download)
+        try:
+            assert started.wait(3)
+            token.cancel()
+            assert not result.result(timeout=2)
+        finally:
+            release.set()
+    assert not dest.exists()
 
 
 @pytest.mark.parametrize("resolve_release_digest", [True, False])
@@ -78,6 +106,7 @@ def test_explicit_checksum_verifies_before_replacing_destination(
     )
     assert dest.read_bytes() == b"previous verified download"
     assert not Path(str(dest) + ".partial").exists()
+    assert server.gets() == [None]
     assert downloads.download_file(
         server.url,
         str(dest),
@@ -106,7 +135,7 @@ def test_benchmark_md5_failure_drops_unchecked_shared_cache(
     server, tmp_path, monkeypatch
 ):
     from wgsextract_cli.commands.benchmark import datasets
-    from wgsextract_cli.commands.benchmark.models import BenchmarkRemoteFile
+    from wgsextract_cli.core.benchmark_models import BenchmarkRemoteFile
     from wgsextract_cli.core.utils import WGSExtractError
 
     monkeypatch.setitem(settings, "dev", {"download_cache": True})
@@ -130,17 +159,48 @@ def test_benchmark_md5_failure_drops_unchecked_shared_cache(
     assert server.gets() == [None, None]
 
 
-@pytest.fixture(params=("urllib", "curl", "segmented"))
+@pytest.fixture(params=("urllib", "segmented"))
 def transport(request, server, monkeypatch):
-    if request.param == "curl":
-        if shutil.which("curl") is None:
-            pytest.skip("needs curl")
-        monkeypatch.setattr(downloads, "curl_progress_args", lambda: ["--progress-bar"])
-    elif request.param == "segmented":
+    if request.param == "segmented":
         monkeypatch.setattr(segmented, "ranged_revision", ranged_revision)
         monkeypatch.setattr(segmented, "SEGMENTED_MIN_SIZE", 1)
         monkeypatch.setattr(segmented, "SEGMENT_SIZE", 100_000)
     return server, request.param
+
+
+def test_1901_unpinned_download_records_first_use_and_rejects_changed_bytes(
+    transport, tmp_path, caplog
+):
+    server, _ = transport
+    dest = tmp_path / "resource.gz"
+    manifest = dest.with_name("resource.gz.download.json")
+    assert downloads.download_file(server.url, str(dest), use_cache=False)
+    record = json.loads(manifest.read_text())
+    assert record["verification"] == "trust-on-first-use"
+    assert record["sha256"] == hashlib.sha256(DATA).hexdigest()
+    assert record["size"] == len(DATA)
+    assert record["etag"]
+    assert "trust-on-first-use" in caplog.text
+
+    assert downloads.download_file(server.url, str(dest), use_cache=False)
+    server.data = b"x" * len(DATA)
+    assert not downloads.download_file(server.url, str(dest), use_cache=False)
+    assert dest.read_bytes() == DATA
+    assert json.loads(manifest.read_text()) == record
+
+
+def test_1901_ref_download_reports_first_use_manifest(tmp_path, server):
+    from wgsextract_cli import api
+
+    dest = tmp_path / "reference.fa"
+    result = api.ref.download(api.RefDownloadParams(url=server.url, out=dest))
+    assert dest.read_bytes() == DATA
+    assert any(w.code == "download_trust_on_first_use" for w in result.warnings)
+    manifest = dest.with_name("reference.fa.download.json")
+    assert str(manifest) in [output.path for output in result.outputs]
+    assert (
+        json.loads(manifest.read_text())["sha256"] == hashlib.sha256(DATA).hexdigest()
+    )
 
 
 @pytest.mark.parametrize(
@@ -159,14 +219,12 @@ def test_redownload_replaces_existing_dest_only_after_verification(
     monkeypatch.setattr(
         downloads, "resolve_github_release_asset_sha256", lambda _: digest
     )
-    real_verify = downloads.verify_download_sha256
 
-    def verify(path, expected):
+    def during_transfer(_offset: int, body: bytes) -> bytes:
         assert dest.read_bytes() == old
-        assert Path(path) == partial
-        return real_verify(path, expected)
+        return body
 
-    monkeypatch.setattr(downloads, "verify_download_sha256", verify)
+    server.transform_get = during_transfer
     assert downloads.download_file(server.url, str(dest))
     assert dest.read_bytes() == DATA
     assert not partial.exists()
@@ -243,7 +301,7 @@ def test_md5_download_is_not_published_unchecked_during_verification(
     server, tmp_path, monkeypatch, interrupted
 ):
     from wgsextract_cli.commands.benchmark import datasets
-    from wgsextract_cli.commands.benchmark.models import BenchmarkRemoteFile
+    from wgsextract_cli.core.benchmark_models import BenchmarkRemoteFile
 
     monkeypatch.setitem(settings, "dev", {"download_cache": True})
     monkeypatch.setattr(
@@ -369,7 +427,7 @@ def test_aspera_switch_discards_sparse_segmented_state(tmp_path, monkeypatch):
     assert destination.read_bytes() == b"complete contiguous download"
 
 
-@pytest.mark.parametrize("failure", ["metadata", "curl", "urllib"])
+@pytest.mark.parametrize("failure", ["metadata", "urllib"])
 def test_download_diagnostics_redact_urls_without_changing_requests(
     tmp_path, monkeypatch, caplog, failure
 ):
@@ -395,16 +453,6 @@ def test_download_diagnostics_redact_urls_without_changing_requests(
         monkeypatch.setattr(
             downloads, "resolve_github_release_asset_sha256", fail_metadata
         )
-    elif failure == "curl":
-        monkeypatch.setattr(downloads, "curl_progress_args", lambda: ["--progress-bar"])
-
-        def fail_curl(command, **_kwargs):
-            seen.append(command[-1])
-            raise subprocess.CalledProcessError(1, command)
-
-        monkeypatch.setattr(downloads, "run_command", fail_curl)
-    else:
-        monkeypatch.setattr(downloads, "curl_progress_args", lambda: ["--silent"])
     assert not downloads.download_file(url, str(tmp_path / "a"))
     assert seen and all(value == url for value in seen)
     assert "example.test/a" in caplog.text
@@ -587,7 +635,7 @@ def test_a_checksum_mismatch_deletes_the_download(server, tmp_path, monkeypatch)
     assert not (tmp_path / "hs38.fa.gz.partial").exists()
 
 
-def test_an_unreachable_release_lookup_downloads_without_its_checksum(
+def test_1712_unreachable_release_lookup_requires_a_checksum(
     server, tmp_path, monkeypatch, caplog
 ):
     def rate_limited(url):
@@ -596,10 +644,14 @@ def test_an_unreachable_release_lookup_downloads_without_its_checksum(
     monkeypatch.setattr(downloads, "resolve_github_release_asset_sha256", rate_limited)
     dest = tmp_path / "hs38.fa.gz"
 
-    assert downloads.download_file(server.url, str(dest))
-
+    assert not downloads.download_file(server.url, str(dest))
+    assert not server.requests
+    assert not dest.exists()
+    assert "rate limit exceeded" in caplog.text
+    assert downloads.download_file(
+        server.url, str(dest), expected_sha256=hashlib.sha256(DATA).hexdigest()
+    )
     assert dest.read_bytes() == DATA
-    assert "Continuing without GitHub asset SHA-256 verification" in caplog.text
 
 
 def test_unusable_release_metadata_fails_before_downloading(
@@ -617,11 +669,7 @@ def test_unusable_release_metadata_fails_before_downloading(
     assert not dest.exists()
 
 
-def test_without_a_terminal_progress_is_logged(server, tmp_path, monkeypatch, caplog):
-    """Non-TTY runs (CI, logs piped to a file) skip curl's progress bar for
-    newline progress messages."""
-    monkeypatch.setattr(downloads, "curl_progress_args", curl_progress_args)
-    monkeypatch.setattr(download_progress.sys.stderr, "isatty", lambda: False)
+def test_download_progress_is_logged(server, tmp_path, caplog):
     caplog.set_level(logging.INFO)
     dest = tmp_path / "hs38.fa.gz"
 
@@ -629,63 +677,6 @@ def test_without_a_terminal_progress_is_logged(server, tmp_path, monkeypatch, ca
 
     assert dest.read_bytes() == DATA
     assert "hs38.fa.gz download progress: 100%" in caplog.text
-
-
-@pytest.mark.skipif(shutil.which("curl") is None, reason="needs curl")
-def test_curl_failure_falls_back_to_urllib_and_resumes_its_bytes(
-    server, tmp_path, monkeypatch
-):
-    """With a terminal, curl downloads to dest.partial; when it is cut off,
-    the urllib fallback resumes from what curl wrote, of the same version."""
-    monkeypatch.setattr(downloads, "curl_progress_args", lambda: ["--progress-bar"])
-    server.drops = 1
-    dest = tmp_path / "hs38.fa.gz"
-
-    assert downloads.download_file(server.url, str(dest))
-
-    assert dest.read_bytes() == DATA
-    assert server.gets() == [None, f"bytes={len(DATA) // 2}-"]
-
-
-@pytest.mark.parametrize("existing", [False, True])
-def test_an_interrupted_curl_preserves_the_final_name(
-    server, tmp_path, monkeypatch, existing
-):
-    monkeypatch.setattr(downloads, "curl_progress_args", lambda: ["--progress-bar"])
-    dest = tmp_path / "hs38.fa.gz"
-    if existing:
-        dest.write_bytes(b"previous complete file")
-
-    def interrupted_curl(cmd, capture_output=False, **_kwargs):
-        Path(cmd[cmd.index("-o") + 1]).write_bytes(DATA[:1000])
-        raise KeyboardInterrupt
-
-    monkeypatch.setattr(downloads, "run_command", interrupted_curl)
-
-    with pytest.raises(KeyboardInterrupt):
-        downloads.download_file(server.url, str(dest))
-    if existing:
-        assert dest.read_bytes() == b"previous complete file"
-    else:
-        assert not dest.exists()
-    assert (tmp_path / "hs38.fa.gz.partial").read_bytes() == DATA[:1000]
-
-
-@pytest.mark.skipif(shutil.which("curl") is None, reason="needs curl")
-@pytest.mark.parametrize("have", [0, 1000, len(DATA)])
-def test_curl_resumes_into_the_partial_and_finishes_at_dest(
-    server, tmp_path, monkeypatch, have
-):
-    monkeypatch.setattr(downloads, "curl_progress_args", lambda: ["--progress-bar"])
-    dest = tmp_path / "hs38.fa.gz"
-    if have:
-        server.leave_partial(server.url, dest, DATA[:have])
-
-    assert downloads.download_file(server.url, str(dest))
-
-    assert dest.read_bytes() == DATA
-    assert not (tmp_path / "hs38.fa.gz.partial").exists()
-    assert server.gets()[0] == (f"bytes={have}-" if have else None)
 
 
 def test_a_poisoned_dev_cache_item_is_dropped_and_fetched_again(

@@ -1,7 +1,6 @@
 """Genome download-and-process, deletion, bootstrap, ploidy and gnomAD installs,
 with download_file faked by writing small real files to its destination."""
 
-import contextlib
 import errno
 import gzip
 import hashlib
@@ -107,7 +106,7 @@ def _assert_installed(lib: Path, final: str) -> Path:
         "reference_ncounts.tsv",
         ".reference_ncounts.tsv.guard",
     }
-    assert not leftovers
+    assert not {name for name in leftovers if not name.startswith(".wgse_publish-")}
     return path
 
 
@@ -265,16 +264,18 @@ def test_cancelled_install_is_not_reported_installed(tmp_path, monkeypatch, kind
 
 
 @needs_htslib
-def test_failed_reinstall_does_not_read_as_installed(tmp_path, monkeypatch):
+def test_1901_failed_reinstall_preserves_the_previous_install(tmp_path, monkeypatch):
     payload = {_genome()["url"]: gzip.compress(FASTA)}
     _fake_download(monkeypatch, payload)
     assert rp.download_and_process_genome(_genome(), str(tmp_path))
+    fasta = tmp_path / "genomes/hs38.fa.gz"
+    before = fasta.read_bytes()
 
     whole = gzip.compress(FASTA)
     payload[_genome()["url"]] = whole[: len(whole) // 2]  # truncated gzip
-    with contextlib.suppress(WGSExtractError):
-        rp.download_and_process_genome(_genome(), str(tmp_path), restart=True)
-    assert get_genome_status("hs38.fa.gz", str(tmp_path)) != "installed"
+    assert not rp.download_and_process_genome(_genome(), str(tmp_path), restart=True)
+    assert get_genome_status("hs38.fa.gz", str(tmp_path)) == "installed"
+    assert fasta.read_bytes() == before
 
 
 @needs_htslib
@@ -365,28 +366,32 @@ def _touch(*paths: Path) -> None:
 
 def test_remove_genome_removes_every_sidecar_and_nothing_else(tmp_path):
     g = tmp_path / "genomes"
-    ours = [
-        g / name
-        for name in (
-            "hs38.fa.gz",
-            "hs38.fa.gz.partial",
-            "hs38.fa.gz.fai",
-            "hs38.fa.gz.gzi",
-            "hs38.fa.gz.dict",
-            "hs38.dict",
-            "hs38.fa.manifest.json",
-            "hs38.dict.manifest.json",
-        )
-    ]
+    # PR #1581 review: `ref dense-sa`'s manifest in manifests/ was left behind.
+    names = ["hs38.fa.gz", "hs38.fa.gz.partial", "hs38.fa.gz.fai", "hs38.fa.gz.gzi",
+             "hs38.fa.gz.dict", "hs38.dict", "hs38.fa.manifest.json",
+             "hs38.dict.manifest.json", "manifests/hs38.fa.manifest.json",
+             "manifests/hs38.dict.manifest.json", "hs38.fa.gz.wgse-sa16",
+             "manifests/hs38.fa.gz.wgse-sa16.manifest.json"]  # fmt: skip
+    ours = [g / name for name in names]
     # #825: the N counts stay, as the bootstrap ships them for every genome.
     others = [g / "hs38d1.fna.gz", g / "hs38d1.dict", g / "hs38_ncnt.csv"]
     _touch(*ours, *others)
 
     assert set(library_removal.remove_genome(g, "hs38.fa.gz")) == set(ours)
-    assert sorted(p.name for p in g.iterdir()) == sorted(p.name for p in others)
+    left = sorted(p.relative_to(g).as_posix() for p in g.rglob("*"))
+    assert left == sorted(["manifests", *(p.name for p in others)])
     assert get_genome_status("hs38.fa.gz", str(tmp_path)) == "missing"
     assert rp.has_ref_ns("hs38.fa.gz", str(tmp_path))
     assert library_removal.remove_genome(g, "hs38.fa.gz") == {}  # nothing left
+
+
+def test_remove_genome_never_deletes_through_a_linked_manifests_folder(tmp_path):
+    # PR #1581 review: deletion unlinked manifests outside the library.
+    g, outside = tmp_path / "genomes", tmp_path / "elsewhere"
+    _touch(g / "hs38.fa.gz", outside / "hs38.fa.manifest.json")
+    (g / "manifests").symlink_to(outside, target_is_directory=True)
+    library_removal.remove_genome(g, "hs38.fa.gz")
+    assert (outside / "hs38.fa.manifest.json").is_file()
 
 
 def test_remove_genome_removes_download_state_and_aligner_indexes(tmp_path):
@@ -569,6 +574,45 @@ def test_bootstrap_is_verified_against_its_pin_issue_509(tmp_path, monkeypatch):
         assert rp.download_bootstrap(str(lib))
     assert (lib / "hg19-chm13v2.chain").read_bytes() == b"chain"
     assert rp.bootstrap_has_support_assets(str(lib))
+
+
+def test_bootstrap_upgrades_v020_library_without_overwriting_existing(
+    tmp_path, monkeypatch
+):
+    from wgsextract_cli.core import constants
+
+    lib = tmp_path / "lib"
+    _touch(lib / ".bootstrap-0.2.0")
+    (lib / "00README.txt").write_bytes(b"v0.2.0 readme\r\n")
+    existing = lib / "microarray/raw_file_templates/body/23andMe_V3.txt"
+    existing.parent.mkdir(parents=True, exist_ok=True)
+    existing.write_bytes(b"existing-v3\n")
+    stale_delta = lib / "microarray/raw_file_templates/body/Genera_V1.csv.delta.gz"
+    stale_delta.write_bytes(b"old-v03-delta\n")
+    assert rp.bootstrap_has_support_assets(str(lib))
+    assert not rp.bootstrap_is_current(str(lib))
+
+    published = _tarball(
+        {
+            "reference/00README.txt": b"v0.4.0 readme\r\n",
+            "reference/microarray/raw_file_templates/body/23andMe_V3.txt": b"existing-v3\n",
+            "reference/microarray/raw_file_templates/body/Genera_V1.csv.delta.gz": b"rebased-v04-delta\n",
+            "reference/microarray/raw_file_templates/body/MyHeritage_V3.csv.gz": b"v5-add\n",
+        }
+    )
+    with serving(None, {"bootstrap.tgz": published}) as server:
+        _serve_bootstrap(monkeypatch, server, published)
+        assert rp.download_bootstrap(str(lib))
+    # Updated README and rebased templates replace older copies cleanly; nested reference/ is removed.
+    assert (lib / "00README.txt").read_bytes() == b"v0.4.0 readme\r\n"
+    assert not (lib / "reference").exists()
+    assert existing.read_bytes() == b"existing-v3\n"
+    assert stale_delta.read_bytes() == b"rebased-v04-delta\n"
+    assert (
+        lib / "microarray/raw_file_templates/body/MyHeritage_V3.csv.gz"
+    ).read_bytes() == b"v5-add\n"
+    assert (lib / f".bootstrap-{constants.BOOTSTRAP_VERSION}").is_file()
+    assert rp.bootstrap_is_current(str(lib))
 
 
 # --- ploidy files -------------------------------------------------------------

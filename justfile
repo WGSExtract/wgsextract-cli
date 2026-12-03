@@ -41,7 +41,7 @@ run *args:
 help:
     pixi run wgsextract --help
 
-# Regenerate the API snapshot, API docs, command docs and site command cards
+# Regenerate the committed references and schemas
 regen:
     pixi run python scripts/regen.py
 
@@ -76,11 +76,11 @@ lint:
 fmt:
     pixi run format
 
-# mypy on src/wgsextract_cli
+# mypy on the CLI and repository scripts
 typecheck:
     pixi run typecheck
 
-# Retain verified wheels; add --reference for full Ubuntu/macOS reference inputs
+# Retain verified wheels; use --reference to prepare or --link-reference to reuse the host library
 [positional-arguments]
 [unix]
 certify-setup *args:
@@ -94,7 +94,7 @@ certify-setup *args:
     pixi run --no-install python scripts/ci_certify_setup.py @args
     exit $LASTEXITCODE
 
-# Attest the clean pushed PR head; reserve shared-host resources around this recipe
+# Attest a clean pushed PR head or macOS release tag; reserve shared-host resources
 [positional-arguments]
 [unix]
 certify *args:
@@ -124,7 +124,7 @@ deps:
 clean:
     pixi run clean
 
-# WGS Extract app (gui/); see gui/docs/developer_setup.md
+# WGS Extract app (gui/); see gui/devdocs/developer_setup.md
 
 # Set up the app's toolchain (uv, Node, Rust) and locked dependencies
 [unix]
@@ -143,7 +143,7 @@ gui-setup *args:
 gui-precheck:
     uv run --locked python tools/tasks.py precheck
 
-# The app's typecheck, bundle validation, locale lint and duplication check
+# The app's typecheck, bundle validation, locale and Python lint, and duplication check
 [working-directory("gui")]
 gui-lint:
     uv run --locked python tools/tasks.py lint
@@ -153,7 +153,7 @@ gui-lint:
 gui-test:
     uv run --locked python tools/tasks.py test
 
-# The app's lint and tests (mirrors GUI CI)
+# The app's lint and tests plus native Tauri checks (mirrors GUI CI)
 [working-directory("gui")]
 gui-ci:
     uv run --locked python tools/tasks.py ci
@@ -167,6 +167,11 @@ gui-run:
 [working-directory("gui")]
 gui-dev:
     uv run --locked python tools/tasks.py run dev
+
+# Open the app in the system browser with live reload, without building Rust
+[working-directory("gui")]
+gui-web:
+    uv run --locked python tools/tasks.py run browser
 
 # Run the Tauri desktop app in dev mode
 [working-directory("gui")]
@@ -194,11 +199,6 @@ mockups *args:
 [working-directory("gui")]
 mockups *args:
     python mockups/serve.py {{args}}
-
-# Run the shared mock API server the mockups can use (gui/mockups/MOCK_API.md)
-[working-directory("gui")]
-mockups-api *args:
-    node mockups/mock-server/server.mjs {{args}}
 
 # Regenerate the app's site into gui/site/ (published at /app/ on Pages)
 [working-directory("gui")]

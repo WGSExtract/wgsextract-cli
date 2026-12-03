@@ -26,7 +26,6 @@ from __future__ import annotations
 
 import bisect
 import hashlib
-import json
 import re
 import subprocess
 import tempfile
@@ -44,7 +43,9 @@ from wgsextract_cli.core.clair3_reference_shadow import (
 )
 from wgsextract_cli.core.clair3_reference_shadow import classify_spans as classify_spans
 from wgsextract_cli.core.clair3_reference_shadow import query_intervals
-from wgsextract_cli.core.paths import PathInput
+from wgsextract_cli.core.reference_evidence_companion import INDEX_ROLE as INDEX_ROLE
+from wgsextract_cli.core.reference_evidence_companion import ROLE as ROLE
+from wgsextract_cli.core.reference_evidence_companion import companion as companion
 from wgsextract_cli.core.reference_evidence_records import (
     _RANK,
     _merge,
@@ -55,6 +56,9 @@ from wgsextract_cli.core.reference_evidence_records import (
 )
 from wgsextract_cli.core.reference_evidence_records import (
     GQ as GQ,
+)
+from wgsextract_cli.core.reference_evidence_records import (
+    HEADER_KEY as HEADER_KEY,
 )
 from wgsextract_cli.core.reference_evidence_records import (
     Classified as Classified,
@@ -69,6 +73,9 @@ from wgsextract_cli.core.reference_evidence_records import (
     State as State,
 )
 from wgsextract_cli.core.reference_evidence_records import count_bases as count_bases
+from wgsextract_cli.core.reference_evidence_records import (
+    header_declares_gvcf as header_declares_gvcf,
+)
 from wgsextract_cli.core.reference_evidence_records import record_state as record_state
 from wgsextract_cli.core.reference_evidence_records import (
     reference_depth as reference_depth,
@@ -79,8 +86,6 @@ from wgsextract_cli.core.utils import WGSExtractError, popen, run_command
 from wgsextract_cli.core.variant_confidence import Thresholds
 
 SCHEMA = "wgsextract.reference_evidence/1"
-ROLE, INDEX_ROLE = "reference_evidence", "reference_evidence_index"
-HEADER_KEY = "wgseReferenceEvidence"
 POLICY_HEADER_KEY = "wgsePloidyPolicy"
 # Blocks below the first band would be written one record per base.
 BCFTOOLS_BANDS = "0,5,10,20"
@@ -93,14 +98,6 @@ GATK_BANDS = "10,20,30,60"
 GATK_MIN_MAPPING_QUALITY = 20
 # Clair3's --min_mq default (shared/param_p.py, param_f.py).
 CLAIR3_MIN_MAPPING_QUALITY = 5
-
-
-def header_declares_gvcf(header: str) -> bool:
-    """Recognize WGS Extract evidence and GATK-style reference confidence bands."""
-    return any(
-        line.startswith((f"##{HEADER_KEY}=", "##GVCFBlock"))
-        for line in header.splitlines()
-    )
 
 
 @dataclass(frozen=True)
@@ -260,7 +257,8 @@ def ploidy_definitions(ploidy_args: Sequence[str]) -> list[list[str]]:
             capture_output=True,
             check=False,
         )
-        text = shown.stdout + shown.stderr
+        # An unknown preset prints every table after this heading.
+        text = (shown.stdout + shown.stderr).partition("PRE-DEFINED PLOIDY FILES")[0]
     else:
         return []
     return [
@@ -350,11 +348,16 @@ _CONTIG_ID = re.compile(r"^##contig=<(?:.*?,)?ID=([^,>]+)", re.MULTILINE)
 class ReferenceEvidence:
     """An indexed gVCF, read as reference evidence. ``known_lengths`` (say,
     from the reference FASTA's index) supplies the length of a contig the
-    header declares without one; a contig of unknown length is not assessed."""
+    header declares without one; a contig of unknown length is not assessed.
+    ``required_reference_ploidy`` leaves otherwise callable reference genotypes
+    of a different ploidy as no-calls."""
 
     path: str
     known_lengths: Mapping[str, int] = field(default_factory=dict, repr=False)
     header_text: InitVar[str | None] = None
+    allow_region_files: bool = True
+    check_variant_quality: bool = False
+    required_reference_ploidy: int | None = None
     lengths: dict[str, int] = field(init=False)
     provenance: Provenance | None = field(init=False)
     quality_model: str = field(init=False)
@@ -390,7 +393,9 @@ class ReferenceEvidence:
         if not region:
             return [(name, 1, length) for name, length in self.lengths.items()]
         try:
-            selected = selected_intervals(region, self.lengths, commas=True)
+            selected = selected_intervals(
+                region, self.lengths, commas=True, files=self.allow_region_files
+            )
         except ValueError:
             return None
         return [
@@ -424,6 +429,9 @@ class ReferenceEvidence:
                 for contig in _CONTIG_ID.findall(header)
                 if (alias := match_chromosome_name(contig, lengths))
             },
+            allow_region_files=self.allow_region_files,
+            check_variant_quality=self.check_variant_quality,
+            required_reference_ploidy=self.required_reference_ploidy,
         )
         renamed = normalize_vcf_chromosomes(self.path, list(lengths), str(work))
         split = work / "evidence.split.vcf.gz"
@@ -472,7 +480,13 @@ class ReferenceEvidence:
             capture_output=True,
         )
         ensure_vcf_indexed(str(output))
-        result = ReferenceEvidence(str(output), lengths)
+        result = ReferenceEvidence(
+            str(output),
+            lengths,
+            allow_region_files=self.allow_region_files,
+            check_variant_quality=self.check_variant_quality,
+            required_reference_ploidy=self.required_reference_ploidy,
+        )
         if self.provenance:
 
             def mapped(intervals: Iterable[Interval]) -> list[Interval]:
@@ -522,12 +536,17 @@ class ReferenceEvidence:
         *,
         records: Iterator[list[str]] | None = None,
         ploidy: int | None = None,
+        stream_complete: bool = False,
+        dense: bool = False,
     ) -> Iterator[Span]:
         """Every base of ``regions`` (default: every contig) in its state, as
         maximal spans in contig order. Bases no record covers are uncovered
         where the caller assessed them and not assessed elsewhere.
         ``records`` supplies a sorted, already-open single-sample stream;
-        missing records remain not assessed. ``ploidy`` overrides GT encoding."""
+        missing records remain not assessed unless ``stream_complete`` covers
+        every requested interval. ``ploidy`` overrides GT encoding.
+        ``dense`` reads one region per requested contig instead of making
+        individual indexed seeks for a whole-genome region set."""
         order = {name: index for index, name in enumerate(self.lengths)}
         requested = (
             regions
@@ -546,7 +565,7 @@ class ReferenceEvidence:
             return
         assessed = self.assessed()
         observed = (
-            self._observed(wanted, thresholds, order)
+            self._observed(wanted, thresholds, order, dense=dense)
             if records is None
             else classify_spans(
                 records,
@@ -561,7 +580,11 @@ class ReferenceEvidence:
                     if self.provenance
                     else None
                 ),
-                missing_state=State.NOT_ASSESSED,
+                missing_state=State.UNCOVERED
+                if stream_complete
+                else State.NOT_ASSESSED,
+                check_variant_quality=self.check_variant_quality,
+                required_reference_ploidy=self.required_reference_ploidy,
             )
         )
         spans: Iterator[Span] = observed
@@ -586,21 +609,28 @@ class ReferenceEvidence:
         wanted: list[Interval],
         thresholds: Thresholds,
         order: Mapping[str, int],
+        *,
+        dense: bool = False,
     ) -> Iterator[Span]:
         """Spans of ``wanted`` from the records alone (absent: uncovered)."""
         with tempfile.TemporaryDirectory(prefix="wgse_evidence_") as work:
-            regions = Path(work, "regions.tsv")
-            queried = self._query_intervals(wanted, thresholds, order, regions)
-            regions.write_text(
-                "".join(f"{c}\t{s}\t{e}\n" for c, s, e in queried),
-                encoding="utf-8",
-                newline="\n",
-            )
+            if dense:
+                contigs = ",".join(dict.fromkeys(c for c, _, _ in wanted))
+                query = ["-r", contigs]
+            else:
+                regions = Path(work, "regions.tsv")
+                queried = self._query_intervals(wanted, thresholds, order, regions)
+                regions.write_text(
+                    "".join(f"{c}\t{s}\t{e}\n" for c, s, e in queried),
+                    encoding="utf-8",
+                    newline="\n",
+                )
+                query = ["-R", str(regions)]
             with open(
                 Path(work, "stderr.txt"), "w+", encoding="utf-8", newline="\n"
             ) as errors:
                 process = popen(
-                    ["bcftools", "view", "-H", "-R", str(regions), self.path],
+                    ["bcftools", "view", "-H", *query, self.path],
                     stdout=subprocess.PIPE,
                     stderr=errors,
                     text=True,
@@ -617,7 +647,13 @@ class ReferenceEvidence:
                         record_ploidy=self.provenance.record_ploidy
                         if self.provenance
                         else None,
+                        check_variant_quality=self.check_variant_quality,
+                        required_reference_ploidy=self.required_reference_ploidy,
                     )
+                    if dense:
+                        # The sweep can finish before the final contig does.
+                        for _ in process.stdout:
+                            pass
                 finally:
                     process.stdout.close()
                     code = process.wait()
@@ -641,82 +677,6 @@ class ReferenceEvidence:
         return query_intervals(
             self.path, self.quality_model, wanted, thresholds, order, regions
         )
-
-
-def _recorded_file(
-    record: Mapping[str, object], manifest: Path, document: Mapping[str, object]
-) -> Path | None:
-    """A file a result manifest recorded, where it is now (relative to the
-    manifest when its folder has moved), if its recorded fingerprint shows
-    it unchanged since; without one the file can't be trusted to be the
-    run's."""
-    from wgsextract_cli.core.results import fingerprint
-
-    recorded = Path(str(record.get("path") or ""))
-    place = recorded
-    original = document.get("manifest")
-    if not recorded.is_file() and isinstance(original, str):
-        try:
-            place = manifest.parent / recorded.relative_to(Path(original).parent)
-        except ValueError:
-            return None
-    expected = record.get("fingerprint")
-    if not expected or not place.is_file() or fingerprint(place) != expected:
-        return None
-    return place
-
-
-def companion(vcf: PathInput) -> str | None:
-    """The gVCF the run that wrote ``vcf`` published beside it, if any: the
-    ``reference_evidence`` output of a successful result manifest that also
-    lists ``vcf`` among its outputs. The manifests read are those in the
-    VCF's folder and those its sample workspace recorded; both files must
-    still be the ones the manifest describes (same fingerprint), and the gVCF
-    indexed. Of several such runs the newest wins."""
-    from wgsextract_cli.core import sample_workspace
-    from wgsextract_cli.core.results import MANIFEST_SUFFIX
-
-    given = Path(vcf).expanduser().absolute()
-    path = given.resolve()
-    if not path.is_file():
-        return None
-    candidates = {
-        manifest
-        for folder in {given.parent, path.parent}
-        for manifest in folder.glob(f"*{MANIFEST_SUFFIX}")
-    }
-    workspace = sample_workspace.workspace_for(given)
-    if workspace is not None:
-        candidates.update(workspace.recorded_manifests())
-    found: list[tuple[str, str]] = []
-    for manifest in candidates:
-        try:
-            document = json.loads(manifest.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, ValueError):
-            continue
-        if not isinstance(document, dict) or document.get("status") != "ok":
-            continue
-        outputs = [o for o in document.get("outputs") or [] if isinstance(o, dict)]
-        if not any(
-            o.get("role") != ROLE
-            and (p := _recorded_file(o, manifest, document)) is not None
-            and p.resolve() == path
-            for o in outputs
-        ):
-            continue
-        provenance = document.get("provenance")
-        finished = str(
-            (provenance.get("finished") if isinstance(provenance, dict) else "") or ""
-        )
-        for record in outputs:
-            if record.get("role") != ROLE:
-                continue
-            gvcf = _recorded_file(record, manifest, document)
-            if gvcf is not None and any(
-                Path(f"{gvcf}{suffix}").is_file() for suffix in (".tbi", ".csi")
-            ):
-                found.append((finished, str(gvcf)))
-    return max(found)[1] if found else None
 
 
 def site_state(states: Iterable[State]) -> State:
@@ -774,21 +734,25 @@ def site_states(
 
 
 def readable(gvcf: str, sample: str | None, work: Path) -> str | None:
-    """``gvcf`` as the classifier reads it (an indexed bgzipped gVCF whose
-    first sample is ``sample``): itself, or a copy in ``work``. None when it
-    doesn't hold ``sample``."""
-    samples = run_command(
-        ["bcftools", "query", "-l", gvcf], capture_output=True
-    ).stdout.splitlines()
+    """An indexed single-sample gVCF for the classifier, or None when an
+    optional evidence file does not hold the already-selected sample."""
+    from wgsextract_cli.core.vcf_samples import (
+        list_samples,
+        sample_file_args,
+        vcf_sample_index,
+    )
+
+    samples = list_samples(gvcf)
     if not samples or (sample is not None and sample not in samples):
         return None
+    selected = samples[vcf_sample_index(samples, sample, path=gvcf)]
     indexed = gvcf.endswith((".gz", ".bgz")) and any(
         Path(gvcf + suffix).is_file() for suffix in (".tbi", ".csi")
     )
-    if (sample is None or samples[0] == sample) and len(samples) == 1 and indexed:
+    if len(samples) == 1 and indexed:
         return gvcf
     copy = str(work / "evidence.g.vcf.gz")
-    run_command(["bcftools", "view", "--no-version", "-s", sample or samples[0],
+    run_command(["bcftools", "view", "--no-version", *sample_file_args(work, selected),
                  "-Oz", "-o", copy, gvcf])  # fmt: skip
     run_command(["bcftools", "index", "-t", copy])
     return copy

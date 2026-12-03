@@ -1,6 +1,7 @@
 """Focused realign resources regressions."""
 
 import gzip
+import json
 import logging
 import platform
 import random
@@ -10,8 +11,11 @@ from pathlib import Path
 import pytest
 
 from tests.disk_volumes import GIB, Volumes
-from tests.htslib_helpers import needs_tools, sam_to_bam
+from tests.htslib_helpers import needs_tools, sam_to_bam, write_read_pairs
+from tests.http_server import serving
 from tests.prepared_data import sparse_truncate
+from tests.test_chunked_realign import _chunk_size
+from tests.test_chunked_realign import ont as ont
 from tests.test_realign import (
     _DISK as _DISK,
 )
@@ -37,6 +41,9 @@ from tests.test_realign import (
     _write_alignment as _write_alignment,
 )
 from tests.test_realign import (
+    _write_realign_reference as _write_realign_reference,
+)
+from tests.test_realign import (
     genome_and_ref as genome_and_ref,
 )
 from tests.test_realign import (
@@ -55,6 +62,213 @@ from wgsextract_cli.commands.realignment import steps as realign_steps
 from wgsextract_cli.core.alignment.memory import MappingMemory
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.utils import WGSExtractError, run_command
+from wgsextract_cli.main import main
+
+
+@needs_tools("bwa", "samtools")
+@pytest.mark.parametrize("mode", ["stream", "keep-fastq", "low-ram"])
+def test_1728_realign_dry_run_assigns_remaining_space_to_each_volume(
+    tmp_path, genome_and_ref, monkeypatch, mode
+):
+    genome, ref = genome_and_ref
+    source, _ = _old_alignment(tmp_path, genome)
+    out, scratch = tmp_path / "out", tmp_path / "scratch"
+    out.mkdir()
+    scratch.mkdir()
+    previous = out / "x_aligned.bam"
+    previous.write_bytes(b"last good result")
+    volumes = Volumes(monkeypatch)
+    volumes.free.update({out: 30, scratch: 25})
+    volumes.sizes.update({Path(source): 10 * GIB, previous: 12 * GIB})
+    monkeypatch.setitem(settings, "temp_directory", str(scratch))
+    monkeypatch.setitem(settings, "atomic_outputs", True)
+    # #1846: The disk plan scenarios should not depend on free RAM on the host.
+    available_ram = 1 if mode == "low-ram" else 8 * GIB
+    monkeypatch.setattr(realign_steps, "available_memory", lambda: available_ram)
+    monkeypatch.setattr(short_reads, "available_memory", lambda: available_ram)
+    result = realign_api(
+        _args(
+            source,
+            ref=ref,
+            outdir=out,
+            dry_run=True,
+            keep_fastq=mode == "keep-fastq",
+            aligner="bwa",
+            native_aligners="off",
+        )
+    )
+
+    plan = result.details["stage_plan"]
+    stages = {s["stage"]: s for s in plan["stages"]}
+    align = stages["align"]
+    if mode == "stream":
+        assert "extract" not in stages and "extract" in align["fused"]
+        assert "no standalone extract boundary" in result.text
+    else:
+        assert stages["extract"]["action"] == "run" and "extract" not in align["fused"]
+    if mode == "low-ram":
+        assert any(
+            "RAM" in note and "require file extraction" in note
+            for note in plan["notes"]
+        )
+    final = next(v for v in align["volumes"] if str(previous) in v["paths"])
+    assert final["atomic_replacement_bytes"] == 12 * GIB
+    assert final["free_bytes"] == 30 * GIB
+    assert final["new_result_bytes"] == 10 * GIB + 107_374_183
+    assert final["remaining_bytes"] == final["new_result_bytes"] + (
+        10 * GIB if mode == "keep-fastq" else 0
+    )
+    scratch_peak = next(
+        v
+        for v in plan["volumes"]
+        if any(Path(p).is_relative_to(scratch) for p in v["paths"])
+    )
+    assert scratch_peak["remaining_bytes"] == (34 if mode == "low-ram" else 24) * GIB
+    assert scratch_peak["free_bytes"] == 25 * GIB
+    assert scratch_peak["fits"] == (mode != "low-ram")
+    assert previous.read_bytes() == b"last good result"
+    assert not list(out.glob("*.steps.json"))
+
+
+@needs_tools("bwa", "samtools")
+def test_1728_realign_dry_run_only_needs_new_index_after_journal_reuse(
+    tmp_path, genome_and_ref
+):
+    genome, ref = genome_and_ref
+    source, _ = _old_alignment(tmp_path, genome)
+    out = tmp_path / "out"
+    options = {"ref": ref, "outdir": out, "aligner": "bwa", "native_aligners": "off"}
+    realign_api(_args(source, **options))
+    previous = out / "x_aligned.bam"
+    index = out / "x_aligned.bam.bai"
+    index.unlink()
+
+    result = realign_api(_args(source, **options, dry_run=True))
+
+    align_stage, index_stage = result.details["stage_plan"]["stages"]
+    assert align_stage["action"] == "reuse"
+    assert align_stage["volumes"][0]["retained_bytes"] == previous.stat().st_size
+    assert align_stage["volumes"][0]["remaining_bytes"] == 0
+    index_volume = index_stage["volumes"][0]
+    assert index_stage["action"] == "run"
+    assert index_volume["input_bytes"] == previous.stat().st_size
+    assert index_volume["remaining_bytes"] == index_volume["new_result_bytes"] > 0
+    assert not index.exists()
+
+
+@needs_tools("bwa", "samtools")
+@pytest.mark.parametrize("atomic", [False, True])
+def test_1728_realign_dry_run_budgets_replacing_a_symlink_on_its_own_volume(
+    tmp_path, genome_and_ref, monkeypatch, atomic
+):
+    genome, ref = genome_and_ref
+    source, _ = _old_alignment(tmp_path, genome)
+    out, archive = tmp_path / "out", tmp_path / "archive"
+    out.mkdir()
+    archive.mkdir()
+    prior = archive / "previous.bam"
+    prior.write_bytes(b"previous output")
+    link = out / "x_aligned.bam"
+    try:
+        link.symlink_to(prior)
+    except OSError:
+        pytest.skip("symlinks are not available")
+    volumes = Volumes(monkeypatch)
+    volumes.free.update({out: 5, archive: 100})
+    volumes.sizes[Path(source)] = 10 * GIB
+    monkeypatch.setitem(settings, "atomic_outputs", atomic)
+
+    result = realign_api(
+        _args(
+            source,
+            ref=ref,
+            outdir=out,
+            aligner="bwa",
+            native_aligners="off",
+            dry_run=True,
+        )
+    )
+
+    alignment = next(
+        stage
+        for stage in result.details["stage_plan"]["stages"]
+        if stage["stage"] == "align"
+    )
+    old_volume = next(v for v in alignment["volumes"] if str(link) in v["paths"])
+    if atomic:
+        target_volume = next(v for v in alignment["volumes"] if str(out) in v["paths"])
+        assert (
+            target_volume["new_result_bytes"] > target_volume["free_bytes"] == 5 * GIB
+        )
+        assert old_volume["remaining_bytes"] == 0
+        assert old_volume["atomic_replacement_bytes"] == prior.stat().st_size
+    else:
+        assert old_volume["free_bytes"] == 100 * GIB
+        assert old_volume["new_result_bytes"] == 10 * GIB
+        assert old_volume["atomic_replacement_bytes"] == 0
+    assert link.is_symlink()
+
+
+@needs_tools("bwa", "samtools")
+def test_1728_realign_dry_run_sizes_a_different_fastq_input(tmp_path, genome_and_ref):
+    genome, ref = genome_and_ref
+    source, _ = _old_alignment(tmp_path, genome)
+    r1, r2 = tmp_path / "reads_R1.fq", tmp_path / "reads_R2.fq"
+    needs = []
+    for pairs in (10, 100):
+        write_read_pairs(genome, r1, r2, range(pairs))
+        result = realign_api(
+            _args(
+                source,
+                ref=ref,
+                r1=r1,
+                r2=r2,
+                outdir=tmp_path / "out",
+                aligner="bwa",
+                native_aligners="off",
+                dry_run=True,
+            )
+        )
+        stage = result.details["stage_plan"]["stages"][0]
+        assert stage["stage"] == "align" and "extract" not in stage["fused"]
+        needs.append(stage["volumes"][0]["remaining_bytes"])
+    assert 0 < needs[0] < needs[1]
+
+
+@needs_tools("samtools", "minimap2")
+def test_1728_realign_dry_run_shows_chunk_and_assembly_space(tmp_path, ont, capsys):
+    source, ref = ont["bam"], ont["ref"]
+    main([
+        "realign", "--input", source, "--ref", ref, "--outdir", str(tmp_path),
+        "--platform", "ont", "--dry-run", "--json",
+        "--chunk-size", _chunk_size(source), "--format", "CRAM",
+    ])  # fmt: skip
+
+    plan = json.loads(capsys.readouterr().out)["details"]["stage_plan"]
+    chunks, assemble, index = plan["stages"]
+    assert chunks["stage"] == "align_chunks" and "extract" in chunks["fused"]
+    assert chunks["backend"] == "minimap2"
+    assert chunks["volumes"][0]["input_bytes"] >= Path(source).stat().st_size
+    assert chunks["volumes"][0]["temporary_bytes"] > 0
+    assert chunks["volumes"][0]["new_result_bytes"] == 0
+    assert assemble["stage"] == "assemble"
+    assert assemble["volumes"][0]["new_result_bytes"] > 0
+    assert index["stage"] == "index" and index["volumes"][0]["remaining_bytes"] > 0
+    assert not list(tmp_path.glob("*.cram*"))
+
+
+@needs_tools("samtools")
+def test_1728_realign_dry_run_does_not_query_remote_alignment(tmp_path, ont, capsys):
+    with serving(Path(ont["bam"]).read_bytes()) as server:
+        main([
+            "realign", "--input", server.url_for("x.bam"), "--ref", ont["ref"],
+            "--outdir", str(tmp_path), "--platform", "ont", "--dry-run", "--json",
+        ])  # fmt: skip
+        assert not server.requests
+
+    plan = json.loads(capsys.readouterr().out)["details"]["stage_plan"]
+    assert plan["stages"][0]["volumes"][0]["input_bytes"] is None
+    assert "extract" in plan["stages"][0]["fused"]
 
 
 @needs_tools("bwa", "samtools")
@@ -87,17 +301,11 @@ def test_968_realign_auto_plan_survives_extraction_and_matches_explicit_threads(
     assert records[0] == records[1]
 
 
-@needs_tools("bwa", "samtools", "samblaster")
-@pytest.mark.parametrize("keep_fastq", [False, True], ids=["stream", "files"])
-def test_997_codec_workers_do_not_expand_realign_collation_budget(
-    tmp_path, genome_and_ref, monkeypatch, keep_fastq
-):
-    from tests.test_alignment_commands import _m1_core_levels
-
-    _m1_core_levels(monkeypatch)
-    monkeypatch.setitem(settings, "cpu_threads", "auto")
-    genome, ref = genome_and_ref
-    source, _ = _old_alignment(tmp_path, genome)
+@pytest.fixture(scope="module")
+def padded_alignment(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, str]:
+    root = tmp_path_factory.mktemp("padded-realign")
+    genome, ref = _write_realign_reference(root)
+    source, _ = _old_alignment(root, genome)
     lines = _view("view", "-H", source).splitlines()
     rng = random.Random(997)
     # Budget-sensitive buckets and coincident fragments expose reordered duplicates.
@@ -114,8 +322,23 @@ def test_997_codec_workers_do_not_expand_realign_collation_budget(
         )
         fields[9] = genome[100:200] if first else genome[300:400]
         lines.append("\t".join([*fields, f"ZZ:Z:{padding}"]))
-    source = sam_to_bam(lines, tmp_path / "old" / "padded.bam")
+    source = sam_to_bam(lines, root / "old" / "padded.bam")
     run_command(["bwa", "index", ref])
+    return source, ref
+
+
+@needs_tools("bwa", "samtools", "samblaster")
+@pytest.mark.parametrize("keep_fastq", [False, True], ids=["stream", "files"])
+def test_997_codec_workers_do_not_expand_realign_collation_budget(
+    tmp_path, padded_alignment, monkeypatch, ram, keep_fastq
+):
+    from tests.test_alignment_commands import _m1_core_levels
+
+    _m1_core_levels(monkeypatch)
+    # #1934: Live free RAM can make just one run fall back to file extraction.
+    ram(8 * GIB)
+    monkeypatch.setitem(settings, "cpu_threads", "auto")
+    source, ref = padded_alignment
     outputs, requirements, fastqs = [], [], []
     # Equal 8M sort budgets: auto is 4 x 2M, explicit is 8 x 1M.
     for name, threads, memory in (("auto", None, "2M"), ("explicit", 8, "1M")):
@@ -231,8 +454,8 @@ def test_stream_overlap_without_ram_uses_files_without_changing_aligner(
     )
     chosen = []
 
-    def align_files(args):
-        fakes.align(args)
+    def align_files(args, *, before_write):
+        fakes.align(args, before_write=before_write)
         chosen.append(
             realign.align_cmd.short_read_aligner(
                 args.aligner, str(ref), reads=args.read_count
@@ -352,7 +575,9 @@ def test_realign_uses_actual_input_count_before_extraction_for_memory_and_disk(
         lambda *_a, **kwargs: budgets.append(("memory", kwargs["reads"])),
     )
 
-    def align(args, **_kwargs):
+    def align(args, *, before_write=None, **_kwargs):
+        if before_write is not None:
+            before_write()
         budgets.append(("align", args.read_count))
         _write_alignment(args)
 
@@ -390,7 +615,8 @@ def test_ultima_realign_counts_index_once_and_passes_through_unknown_counts(
     monkeypatch.setattr(realign_mapping, "indexed_read_count", count)
     monkeypatch.setattr(realign_steps, "indexed_read_count", count)
 
-    def align_ultima(args, *_a):
+    def align_ultima(args, *_a, before_write):
+        before_write()
         calls.append(("align", args.read_count))
         Path(tmp_path, "x_aligned.bam").write_text("aligned")
         Path(tmp_path, "x_aligned.bam.bai").write_text("index")

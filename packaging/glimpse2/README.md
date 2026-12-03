@@ -19,6 +19,10 @@ and a fresh release tag.
 It publishes the tested win-64 package and the MSYS2 package
 inventory as a prerelease, with SHA-256 in the release notes.
 
+The recipe shares the GLIMPSE2 archive and HTSlib 1.24 pins in
+[`../windows/upstream.yaml`](../windows/upstream.yaml). Pass `--experimental`
+to the pinned `rattler-build` when building the recipe directly.
+
 `pixi.toml` currently pins `glimpse2-1` under
 `[feature.imputation.target.win-64.dependencies]` by URL and SHA-256.
 For a new release, update that pin and refresh only the imputation environment

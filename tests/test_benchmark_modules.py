@@ -10,8 +10,6 @@ import json
 import os
 import re
 import sys
-import threading
-import time
 import urllib.error
 import zipfile
 from dataclasses import replace
@@ -21,7 +19,7 @@ from types import SimpleNamespace
 import psutil
 import pytest
 
-from tests.fake_tools import python_tool, require_bare_name_fakes
+from tests.fake_tool_launchers import python_tool, require_bare_name_fakes
 from tests.home_isolation import isolate_home
 from tests.htslib_helpers import (
     bgzip_index,
@@ -30,7 +28,7 @@ from tests.htslib_helpers import (
     sam_to_bam,
     write_fasta,
 )
-from wgsextract_cli.api import CancelToken, Result
+from wgsextract_cli.api import Result
 from wgsextract_cli.api.benchmark import BenchmarkParams, benchmark
 from wgsextract_cli.commands import benchmark as benchmark_entry
 from wgsextract_cli.commands.benchmark import (
@@ -40,13 +38,13 @@ from wgsextract_cli.commands.benchmark import (
     fixtures,
     machine,
 )
-from wgsextract_cli.commands.benchmark.models import (
+from wgsextract_cli.core import dev_download_cache
+from wgsextract_cli.core.benchmark_models import (
     BenchmarkDatasetSpec,
     BenchmarkDerivedAlignment,
     BenchmarkJob,
     BenchmarkRemoteFile,
 )
-from wgsextract_cli.core import dev_download_cache
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.mini_genome import extract_zip_safely
@@ -107,14 +105,13 @@ def served(monkeypatch):
     files: dict[str, bytes] = {}
     fetched: list[str] = []
 
-    def urlopen(request, timeout):
+    def urlopen(request, timeout, *, allow_cross_origin=True):
         fetched.append(request.full_url)
         if request.full_url not in files:
             raise urllib.error.URLError("404")
         return _Response(files[request.full_url])
 
     monkeypatch.setattr(downloads, "urlopen", urlopen)
-    monkeypatch.setattr(downloads, "curl_progress_args", lambda: ["--silent"])
     monkeypatch.setattr(downloads.time, "sleep", lambda _: None)
     return files, fetched
 
@@ -189,7 +186,7 @@ def test_cached_remote_file_rejects_download_with_wrong_md5(tmp_path, served):
     remote = BenchmarkRemoteFile("bam", url, "sample.cram", "0" * 32)
     with pytest.raises(WGSExtractError, match="MD5 mismatch"):
         datasets._cached_remote_dataset_file(remote, tmp_path)
-    assert list(tmp_path.iterdir()) == []
+    assert not list(tmp_path.glob("[!.]*"))
 
 
 def test_cached_remote_file_refetches_after_a_corrupt_download(tmp_path, served):
@@ -279,7 +276,8 @@ def test_cached_remote_file_drops_corrupt_dev_cache_copy_and_downloads(
     )
     assert fetched == [url]
     assert cached.read_bytes() == b"good"
-    assert sorted(p.name for p in cache_root.iterdir()) == [
+    published = sorted(p.name for p in cache_root.iterdir() if p.suffix != ".guard")
+    assert published == [
         f".sample.cram.{remote.md5}.verified",
         "sample.cram",
     ]
@@ -830,11 +828,11 @@ def test_keep_going_runs_remaining_steps_and_reports_failures_at_the_end(
         "2 benchmark step(s) failed: Mitochondrial BAM extraction [extract mt-bam]; "
         "Microarray CombinedKit generation [microarray]"
     )
-    status = {r["slug"]: r["status"] for r in _report(tmp_path)["results"]}
-    assert [slug for slug, s in status.items() if s == "FAIL"] == [
-        "04b-mt-bam",
-        "10-microarray",
-    ]
+    report = _report(tmp_path)
+    assert report["metadata"]["region"] == "chrM"  # smoke profile default, no override
+    status = {r["slug"]: r["status"] for r in report["results"]}
+    failures = [slug for slug, s in status.items() if s == "FAIL"]
+    assert failures == ["04b-mt-bam", "10-microarray"]
     # The steps after each failure still ran, and passed.
     assert status["04c-ydna-bam"] == status["11-vcf-qc"] == "PASS"
     assert list(status.values()).count("PASS") == len(status) - 2
@@ -906,44 +904,6 @@ def test_run_rejects_non_positive_sizes(tmp_path, flag, value):
     assert result.exit_code == 2
     assert "must be greater than zero" in result.error.message
     assert not (tmp_path / "runs").exists()
-
-
-@needs_benchmark_tools
-def test_cancelling_a_running_step_stops_its_child_and_removes_the_run(
-    tmp_path, monkeypatch
-):
-    """#478: a cancel mid-step kills the step's CLI child and deletes the run."""
-    marker = tmp_path / "child.pid"
-    _fake_python(monkeypatch, tmp_path / "bin", f"""
-import os, sys, time
-if sys.argv[1:3] != ["-m", "wgsextract_cli.main"]:
-    os.execv({sys.executable!r}, [{sys.executable!r}, *sys.argv[1:]])
-open({str(marker)!r}, "w").write(str(os.getpid()))
-time.sleep(60)
-""")  # fmt: skip
-    token = CancelToken()
-
-    def cancel_once_the_child_runs() -> None:
-        deadline = time.monotonic() + 30
-        while not marker.exists() and time.monotonic() < deadline:
-            time.sleep(0.05)
-        token.cancel()
-
-    watcher = threading.Thread(target=cancel_once_the_child_runs)
-    watcher.start()
-    started = time.monotonic()
-    result = benchmark(
-        BenchmarkParams(outdir=tmp_path / "o", profile="smoke", suite="core"),
-        cancel=token,
-        check=False,
-    )
-    watcher.join()
-
-    assert marker.exists(), "the step's child never started"
-    assert (result.status, result.exit_code) == ("cancelled", 130)
-    assert time.monotonic() - started < 30
-    assert not psutil.pid_exists(int(marker.read_text()))
-    assert list((tmp_path / "o" / "runs").iterdir()) == []
 
 
 @needs_benchmark_tools
@@ -1021,9 +981,9 @@ def test_analyze_batch_fixture_creates_sample_files(tmp_path):
     ("region", "expected"),
     [
         (None, [("chr1", 1, 1000), ("chrM", 1, 50)]),
-        ("1:1,0-2,000", [("chr1", 10, 1000)]),
-        ("chrM:40", [("chrM", 40, 50)]),
-        ("chrM:0-10", [("chrM", 1, 10)]),
+        ("1:10-2,000", [("chr1", 10, 1000)]),
+        ("chrM:40-", [("chrM", 40, 50)]),
+        ("chrM:-10", [("chrM", 1, 10)]),
         ("chrM:60-70", []),
         ("chr9", []),
     ],

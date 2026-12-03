@@ -8,12 +8,14 @@ import os
 import re
 import sqlite3
 import subprocess
-from collections import deque
+import tempfile
 from collections.abc import Iterable, Iterator
 from contextlib import ExitStack
 from pathlib import Path
+from typing import IO
 
-from wgsextract_cli.api.vcf import VcfTableParams
+from wgsextract_cli.api.vcf_specs.files import VcfTableParams
+from wgsextract_cli.core import _variant_table_protein as protein
 from wgsextract_cli.core import acmg
 from wgsextract_cli.core.atomic_output import atomic_output
 from wgsextract_cli.core.builds import (
@@ -21,8 +23,9 @@ from wgsextract_cli.core.builds import (
     build_from_reference_header,
 )
 from wgsextract_cli.core.dependency_checks import verify_dependencies
-from wgsextract_cli.core.execution_context import context_thread
+from wgsextract_cli.core.gnomad_fields import GNOMAD_FAF95, gnomad_native_faf95
 from wgsextract_cli.core.paths import absolute_path
+from wgsextract_cli.core.process_registry import terminate_trees
 from wgsextract_cli.core.ref_library.models import sequence_lengths
 from wgsextract_cli.core.results import (
     current_result,
@@ -41,7 +44,6 @@ from wgsextract_cli.core.utils import (
     WGSExtractError,
     popen,
 )
-from wgsextract_cli.core.variant_files import get_vcf_samples
 from wgsextract_cli.core.variant_table import (
     COLUMN_NAMES,
     COLUMNS,
@@ -50,6 +52,12 @@ from wgsextract_cli.core.variant_table import (
     VcfHeader,
     parse_header,
     variant_rows,
+)
+from wgsextract_cli.core.vcf_samples import (
+    check_sample_view,
+    list_samples,
+    sample_view_args,
+    vcf_sample_index,
 )
 
 from .basic import require_vcf_input, vcf_input_handler
@@ -178,69 +186,54 @@ def _pharmcat_calls(path: str | None) -> dict[str, tuple[str, str]]:
     return {call.gene: (call.diplotype, call.phenotype) for call in calls}
 
 
-def _select_sample(vcf: str, requested: str | None) -> tuple[list[str], str | None]:
-    samples = get_vcf_samples(vcf)
-    if requested:
-        if requested not in samples:
-            raise UsageError(
-                f"Sample '{requested}' is not in {vcf}; it has: "
-                f"{', '.join(samples) or 'no samples'}."
-            )
-        return samples, requested
-    if len(samples) > 1:
-        logging.info(
-            f"{vcf} has {len(samples)} samples; using the first, {samples[0]}. "
-            "Pick another with --sample."
-        )
-    return samples, (samples[0] if samples else None)
-
-
-class _VcfStream:
+class VcfStream:
     """``bcftools view`` of the input as text: its parsed header and data lines.
 
-    stderr is drained by a thread, so a chatty bcftools can't stall stdout.
+    Spool stderr separately so it can't block stdout or outlive the stream.
     """
 
-    def __init__(self, command: list[str]) -> None:
+    def __init__(self, command: list[str], errors: IO[bytes]) -> None:
         self.command = command
-        self.proc = popen(
-            command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
-        )
-        assert self.proc.stdout is not None and self.proc.stderr is not None
+        self.errors = errors
+        self.proc = popen(command, stdout=subprocess.PIPE, stderr=errors, text=True)
+        assert self.proc.stdout is not None
         self.stdout = self.proc.stdout
-        self._stderr: deque[str] = deque(maxlen=20)
-        stderr = self.proc.stderr
-        self._drain = context_thread(
-            target=lambda: self._stderr.extend(stderr), daemon=True
-        )
-        self._drain.start()
+        try:
+            self.header = self._read_header()
+        except BaseException:
+            self.close()
+            raise
+
+    def _read_header(self) -> VcfHeader:
         lines = []
         for line in self.stdout:
             lines.append(line)
             if line.startswith("#CHROM"):
-                break
-        else:
-            self.check()  # no #CHROM line: bcftools failed or this isn't a VCF
-            raise WGSExtractError(f"{command[-1]} has no #CHROM header line.")
-        self.header = parse_header(lines)
+                return parse_header(lines)
+        self.check()  # no #CHROM line: bcftools failed or this isn't a VCF
+        raise WGSExtractError(f"{self.command[-1]} has no #CHROM header line.")
 
     def check(self) -> None:
         if self.proc.wait() != 0:
-            self._drain.join(timeout=5)
-            detail = "".join(self._stderr).strip()
+            end = self.errors.seek(0, os.SEEK_END)
+            self.errors.seek(max(0, end - 8192))
+            tail = self.errors.read(8192).decode(errors="replace").splitlines()
+            detail = "\n".join(tail[-20:]).strip()
             raise WGSExtractError(
                 f"bcftools failed reading {self.command[-1]}: {detail}"
             )
 
     def close(self) -> None:
-        if self.proc.poll() is None:
-            self.proc.kill()
-        self.proc.wait()
-        self.stdout.close()
+        try:
+            if self.proc.poll() is None:
+                terminate_trees([self.proc])
+            self.proc.wait()
+        finally:
+            self.stdout.close()
 
 
 def _write_tables(
-    stream: _VcfStream,
+    stream: VcfStream,
     rows: Iterable[Row],
     table_path: str,
     table_format: str,
@@ -287,6 +280,11 @@ def run_table(params: VcfTableParams) -> None:
     input_vcf = require_vcf_input(params)
     if not Path(input_vcf).is_file():
         raise UsageError(f"VCF not found: {input_vcf}")
+    samples = list_samples(input_vcf)
+    index = vcf_sample_index(
+        samples, params.sample, path=input_vcf, allow_sites_only=True
+    )
+    sample = samples[index] if index is not None else None
     outdir = str(absolute_path(params.outdir or Path(input_vcf).parent))
     Path(outdir).mkdir(parents=True, exist_ok=True)
     source = input_vcf
@@ -295,7 +293,6 @@ def run_table(params: VcfTableParams) -> None:
         input_vcf = scope.prepared
     elif params.region:
         input_vcf = indexed_vcf(input_vcf)
-    samples, sample = _select_sample(input_vcf, params.sample)
     pharmcat = _pharmcat_calls(
         os.fspath(params.pharmcat_json) if params.pharmcat_json else None
     )
@@ -308,20 +305,28 @@ def run_table(params: VcfTableParams) -> None:
     sqlite_path = None if params.no_sqlite else stem + ".sqlite"
 
     command = ["bcftools", "view", "--no-version"]
-    if sample and len(samples) > 1:
-        command += ["-s", sample, "-I"]  # -I: keep INFO as it is
     logging.info(f"Writing the variant table from {input_vcf}...")
     with ExitStack() as stack:
+        command += stack.enter_context(
+            sample_view_args(sample if len(samples) > 1 else None, fallback=outdir)
+        )
         if scope is not None:
             work = stack.enter_context(scratch_directory(outdir, ".wgse_table_panel_"))
             command += scope.args(work)
         elif params.region:
-            command += ["-r", params.region]
-        stream = _VcfStream([*command, input_vcf])
+            from wgsextract_cli.core.region_selection import bcftools_region_args
+
+            command += bcftools_region_args(params.region, vcf=input_vcf)
+        errors = stack.enter_context(tempfile.TemporaryFile(dir=outdir))
+        stream = VcfStream([*command, input_vcf], errors)
         stack.callback(stream.close)
         header = stream.header
+        check_sample_view(source, header.samples, sample)
         build = (scope.build if scope else None) or _reference_build(header)
         annotations = ",".join(header.annotations)
+        protein_annotation_fields = protein.annotation_fields(
+            header.csq_fields or (), header.ann_fields or ()
+        )
         research_acmg = "acmg" in header.annotations
         # A full pass over the VCF, so only when SQLite or Parquet keeps it.
         keeps_metadata = sqlite_path is not None or params.table_format == "parquet"
@@ -333,6 +338,7 @@ def run_table(params: VcfTableParams) -> None:
             sample=sample or "",
             region=params.region or "",
             annotations=annotations,
+            protein_annotation_fields=protein_annotation_fields,
             carried_only=str(not params.all_alleles).lower(),
             acmg_disclaimer=acmg.DISCLAIMER if research_acmg else None,
         )
@@ -342,7 +348,7 @@ def run_table(params: VcfTableParams) -> None:
             variant_rows(
                 stream.stdout,
                 header,
-                sample_index=0 if sample else None,
+                sample_index=0 if sample is not None else None,
                 carried_only=not params.all_alleles,
                 pharmcat=pharmcat,
             ),
@@ -362,10 +368,24 @@ def run_table(params: VcfTableParams) -> None:
         sample=sample,
         reference_build=build,
         annotations=annotations,
+        protein_annotation_fields=protein_annotation_fields,
         **{f"{name}_rows": n for name, n in frequencies.items()},
     )
     if header.annotations:
         _warn_missing_gnomad(input_vcf, header, rows, frequencies)
+        if (
+            frequencies["gnomad_af"]
+            and "GNOMAD_AF" in header.info_number
+            and GNOMAD_FAF95 not in header.info_number
+            and gnomad_native_faf95(header.info_number) is None
+        ):
+            warn(
+                "gnomad_faf95_unavailable",
+                "The VCF has gnomAD allele frequencies but no ancestry-group maximum "
+                "FAF95 (gnomad_faf95). To fill it, rerun 'wgsextract vcf gnomad' "
+                "with an updated gnomAD v4.1 table or sites VCF that contains FAF95.",
+                path=input_vcf,
+            )
     else:
         warn(
             "nothing_annotated",

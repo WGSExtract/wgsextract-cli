@@ -10,6 +10,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 
+from tests.home_isolation import state_directory_setting
 from tests.htslib_helpers import needs_tools, sam_to_bam
 from wgsextract_cli.commands.info import coverage, metrics, render, runner
 from wgsextract_cli.core.dependencies import get_tool_path
@@ -86,12 +87,12 @@ def test_info_fast_mode(info_env):
     sample, _calls = info_env
     output = _run_info(sample, "info")
 
-    assert "Reference Genome            hg38 (Num), , 1 SNs" in output
+    assert "Reference Genome            hg38 [hg38h] (Num), , 1 SNs" in output
     assert "File Stats                  Sorted, Indexed, 50.0 GBs" in output
     assert "Avg Read Length             150 bp" in output
     assert "Avg Insert Size             300 bp" in output
     assert "Sequencer                   Illumina NS 6000 (Dante)" in output
-    cache = json.loads(Path(str(sample) + ".wgse_info.json").read_text())
+    cache = json.loads(next(sample.parent.glob("manifests/*.json")).read_text())
     assert cache["input_signature"]["size"] == sample.stat().st_size
 
 
@@ -99,7 +100,7 @@ def test_info_detailed_mode(info_env):
     sample, _calls = info_env
     output = _run_info(sample, "info", "--detailed")
 
-    assert "hg38 (Num), , 1 SNs" in output
+    assert "hg38 [hg38h] (Num), , 1 SNs" in output
     assert "150 bp" in output
     assert "Bio Gender                  Unknown" in output
     assert "Illumina NS 6000 (Dante)" in output
@@ -160,7 +161,7 @@ def test_1215_info_recomputes_metrics_for_same_size_and_mtime_bam(tmp_path):
     assert "20 bp" in _run_info(sample, "info")
     workspace.record("sex", sample, "Female", method="screening", confidence="high")
     assert workspace.detected("sex", sample) is not None
-    cache = tmp_path / "sample.bam.wgse_info.json"
+    cache = tmp_path / "manifests" / "sample.bam.wgse_info.json"
     assert json.loads(cache.read_text())["avg_read_len"] == 20
     before = sample.stat()
 
@@ -186,7 +187,7 @@ def test_1215_cached_info_returns_no_metrics_for_a_missing_input(tmp_path):
 @pytest.mark.parametrize("payload", ['{"filename": "x", "avg_read_len": 99}', "{bad"])
 def test_info_legacy_or_corrupt_cache_is_recomputed(info_env, payload):
     sample, calls = info_env
-    Path(str(sample) + ".wgse_info.json").write_text(payload)
+    Path(str(sample) + ".wgse_info.json").write_text(payload)  # where it used to be
 
     output = _run_info(sample, "info")
 
@@ -199,17 +200,19 @@ def test_cached_reference_from_older_detection_is_recomputed(info_env):
     # classification came from older, wrong detection.
     sample, calls = info_env
     _run_info(sample, "info", "--detailed")
-    cache_path = Path(str(sample) + ".wgse_info.json")
+    cache_path = sample.parent / "manifests" / f"{sample.name}.wgse_info.json"
     cache = json.loads(cache_path.read_text())
     cache["ref_model_str"] = "hg19 (Chr), , 1 SNs"
     cache_path.write_text(json.dumps(cache))
 
     output = _run_info(sample, "info", "--detailed")
 
-    assert "hg38 (Num), , 1 SNs" in output
+    assert "hg38 [hg38h] (Num), , 1 SNs" in output
     assert calls["run_body_sample"] == 2
     assert calls["parse_idxstats"] == 2
-    assert json.loads(cache_path.read_text())["ref_model_str"].startswith("hg38")
+    assert json.loads(cache_path.read_text())["ref_model_str"].startswith(
+        "hg38 [hg38h]"
+    )
 
 
 def test_reference_name_counts_only_for_a_fasta_the_user_named(info_env, monkeypatch):
@@ -228,7 +231,7 @@ def test_reference_name_counts_only_for_a_fasta_the_user_named(info_env, monkeyp
     fasta = sample.parent / "hg38.fa.gz"
     fasta.write_bytes(b"")
     output = _run_info(sample, "info", "--ref", str(fasta))
-    assert "hg38, , 1 SNs" in output
+    assert "GRCh38, , 1 SNs" in output
 
 
 def test_json_reports_the_library_resolved_reference(info_env, monkeypatch, capsys):
@@ -259,7 +262,7 @@ def test_region_coverage_does_not_poison_whole_genome_cache(info_env, monkeypatc
     region_out = _run_info(sample, "info", "calculate-coverage", "-r", "1:1-1000")
     assert "42 %" in region_out
     assert seen == [("sample.bam_1_1_1000_coverage.tsv", None)]
-    assert not Path(str(sample) + ".wgse_info.json").exists()
+    assert not (sample.parent / "manifests" / f"{sample.name}.wgse_info.json").exists()
 
     detailed = _run_info(sample, "info", "--detailed")
     assert "42 %" not in detailed
@@ -471,12 +474,26 @@ def test_coverage_commands_against_real_samtools(tiny_bam, tmp_path):
 
 
 def test_1087_cli_info_no_cache_does_not_create_an_output_folder(
-    tiny_bam, tmp_path, capsys
-):
+    tiny_bam: Path, tmp_path: Path
+) -> None:
     config = tmp_path / "config.toml"
-    config.write_text("")
-    main(
+    # #1580: this child uses an explicit config and cannot inherit pytest's
+    # in-process state isolation.
+    config.write_text(state_directory_setting(tmp_path), encoding="utf-8")
+    # #1506: check a fresh process so test imports don't mask startup costs.
+    code = """
+import sys
+from wgsextract_cli.main import main
+
+main(sys.argv[1:])
+download_modules = {"urllib.request", "wgsextract_cli.core.ref_library.downloads"}
+assert not (loaded := download_modules & sys.modules.keys()), sorted(loaded)
+"""
+    result = subprocess.run(
         [
+            sys.executable,
+            "-c",
+            code,
             "--config",
             str(config),
             "--json",
@@ -484,11 +501,15 @@ def test_1087_cli_info_no_cache_does_not_create_an_output_folder(
             "--input",
             str(tiny_bam),
             "--no-cache",
-        ]
+        ],
+        capture_output=True,
+        encoding="utf-8",
+        check=True,
     )
-    result = json.loads(capsys.readouterr().out)
-    assert result["status"] == "ok"
-    assert not (tmp_path / "wgse").exists()
+    assert json.loads(result.stdout)["status"] == "ok"
+    assert not (tmp_path / "WGSEv6").exists()
+    record = json.loads((tmp_path / "state" / "last-run.json").read_text("utf-8"))
+    assert record["result"]["command"] == "info"
 
 
 def _stat(name, length, mapped):
@@ -630,7 +651,7 @@ def test_detailed_coverage_bins_leave_ns_out_and_feed_detailed_info(tmp_path):
     assert float(chr1["Depth 1-3 fraction"]) == 1.0
 
     # Without the metrics cache, Detailed Info reuses the saved coverage result.
-    (tmp_path / "s.bam.wgse_info.json").unlink()
+    (tmp_path / "manifests" / "s.bam.wgse_info.json").unlink()
     _run_info(
         bam, "info", "--detailed", "--no-cache", "--ref", str(ref), "--format", "tsv"
     )
@@ -685,7 +706,7 @@ def test_n_counts_counted_after_detailed_coverage_update_it_without_rescan(
 
 
 def _table_breadth_from_cache(folder: Path) -> dict[str, str]:
-    cache = json.loads((folder / "s.bam.wgse_info.json").read_text())
+    cache = json.loads((folder / "manifests" / "s.bam.wgse_info.json").read_text())
     rows = list(csv.reader(io.StringIO(cache["chrom_table_csv"])))
     col = rows[0].index("Breadth Coverage")
     return {r[0]: r[col] for r in rows[1:]}
@@ -749,6 +770,8 @@ def test_partial_region_needs_no_n_counts_and_csv_is_one_table(tmp_path):
     out = _run_info(bam, "info", "--csv", *args, "--with-bins")
     rows = list(csv.reader(out.splitlines()))
     assert [r[0] for r in rows] == ["Seq Name", "chr1"]
+    bins = tmp_path / "s.bam_chr1_1_6000_coverage_bins.tsv"
+    assert rows == list(csv.reader(bins.read_text().splitlines(), delimiter="\t"))
 
 
 def test_truncated_bins_report_is_rescanned(tmp_path):

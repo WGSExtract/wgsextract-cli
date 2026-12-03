@@ -7,6 +7,7 @@ import { claimUsersWorkspaceRoot, prepareUsersWorkspace, registerUsersWorkspace,
 import { configEditorControls } from "../../../shared/rendering.js";
 import type { BundleManifest, ControlSpec } from "../../../shared/types.js";
 import { errnoCode } from "./errors.js";
+import { bundleStateFileName, seedBundleState } from "./bundle-state.js";
 
 interface EntryFingerprint {
     path: string;
@@ -41,7 +42,7 @@ export async function prepareBundleWorkspace(manifest: BundleManifest, sourceRoo
         await assertAdoptableWorkspaceRoot(workspaceRoot);
     }
     const usersRoot = explicitUsersRoot ? path.resolve(explicitUsersRoot) : explicitWorkspaceRoot ? workspaceRoot : await claimUsersWorkspaceRoot(manifest) ?? workspaceRoot;
-    registerUsersWorkspace(workspaceRoot, usersRoot);
+    registerUsersWorkspace(workspaceRoot, usersRoot, !explicitWorkspaceRoot && !explicitUsersRoot);
     const generatedNames = bootstrappedWorkspaceEntryNames(manifest, workspaceRoot);
     const sourceEntries = (await readdir(sourceRoot, { withFileTypes: true })).filter((entry) => !entry.name.startsWith(".") && !generatedNames.has(entry.name));
     const sourceNames = new Set(sourceEntries.map((entry) => entry.name));
@@ -69,6 +70,10 @@ async function syncSourceEntries(sourceRoot: string, workspaceRoot: string, sour
             continue;
         }
         const source = path.join(sourceRoot, entry.name);
+        if (isBundleStateFile(entry.name)) {
+            if (entry.isFile()) await seedBundleState(source, workspaceRoot);
+            continue;
+        }
         const destination = path.join(workspaceRoot, entry.name);
         await rm(destination, { recursive: true, force: true });
         await cp(source, destination, { recursive: true });
@@ -94,7 +99,7 @@ async function pathExists(candidate: string) {
  */
 async function removeStaleWorkspaceEntries(workspaceRoot: string, sourceNames: Set<string>, preservedNames: Set<string>, syncedNames: Set<string>) {
     for (const name of syncedNames) {
-        if (!sourceNames.has(name) && !preservedNames.has(name)) {
+        if (!sourceNames.has(name) && !preservedNames.has(name) && !isBundleStateFile(name)) {
             await rm(path.join(workspaceRoot, name), { recursive: true, force: true });
         }
     }
@@ -196,7 +201,7 @@ async function sourceEntryFingerprints(root: string, entries: Dirent[], prefix =
         .sort((first, second) => first.name.localeCompare(second.name));
     for (const entry of visibleEntries) {
         const relativePath = prefix ? path.join(prefix, entry.name) : entry.name;
-        if (!prefix && preservedNames.has(entry.name)) {
+        if (!prefix && (preservedNames.has(entry.name) || isBundleStateFile(entry.name))) {
             continue;
         }
         const filePath = path.join(root, relativePath);
@@ -225,7 +230,7 @@ async function sourceEntryFingerprints(root: string, entries: Dirent[], prefix =
 }
 
 export function preservedWorkspaceEntryNames(manifest: BundleManifest, workspaceRoot: string): Set<string> {
-    const names = new Set(["runtime", "state.json"]);
+    const names = new Set(["runtime", bundleStateFileName]);
     for (const control of configEditorControls(manifest)) {
         const topLevelName = configFileTopLevelName(control, workspaceRoot);
         if (topLevelName) {
@@ -233,6 +238,10 @@ export function preservedWorkspaceEntryNames(manifest: BundleManifest, workspace
         }
     }
     return names;
+}
+
+function isBundleStateFile(name: string): boolean {
+    return name.toLowerCase() === bundleStateFileName;
 }
 
 /** Bootstrap writes these for this workspace; a copy in the bundle's source (a dev run's) would hold another's paths. */

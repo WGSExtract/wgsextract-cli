@@ -1,5 +1,6 @@
 """Focused deepvariant staging regressions."""
 
+import base64
 import gzip
 import os
 from pathlib import Path
@@ -9,6 +10,7 @@ import pytest
 
 from tests.disk_volumes import GIB, Volumes
 from tests.htslib_helpers import (
+    needs_tools,
     run_wgsextract,
     sam_to_bam,
     vcf_calls,
@@ -53,9 +55,51 @@ from tests.test_deepvariant import (
     ultima_gpu as ultima_gpu,
 )
 from wgsextract_cli.commands.vcf import deepvariant
+from wgsextract_cli.core.alignment.cram_staging import stage_cram30
 from wgsextract_cli.core.utils import (
     WGSExtractError,
+    run_command,
 )
+
+
+@needs_tools("samtools")
+def test_283_staging_keeps_tp_arrays_that_the_old_decoder_corrupts(
+    tmp_path: Path,
+) -> None:
+    # The pinned DeepVariant Ultima image reports "invalid element_size for
+    # tag tp" on read1 of this valid CRAM 3.1's SSE4 rANS-Nx16 block.
+    fixture = Path(__file__).with_name("fixtures") / "ultima-tp-rans.cram.b64"
+    source = tmp_path / "synthetic.cram"
+    source.write_bytes(base64.b64decode(fixture.read_bytes()))
+    run_command(["samtools", "index", source])
+    ref = write_fasta(tmp_path / "ref.fa", {"chr1": "ACGT" * 250})
+    work = tmp_path / "stage"
+    work.mkdir()
+    staged = Path(
+        stage_cram30(
+            str(source), str(ref), str(work), "1", "chr1:1-1000",
+            tool="DeepVariant", why="the old SSE4 rANS decoder corrupts tp",
+        )
+    )  # fmt: skip
+    assert staged.read_bytes()[:6] == b"CRAM\x03\x00"
+    expected_tags = [
+        "tp:B:C,"
+        + ",".join(
+            ["0"] * 4097
+            + [str(v) for v in bytes.fromhex("00020200020000000002020100020100")]
+        ),
+        "tp:B:C,17",
+    ]
+    for reads in (source, staged):
+        output = run_command(
+            ["samtools", "view", "-T", ref, reads, "chr1:1-1000"], capture_output=True
+        )
+        assert [
+            tag
+            for line in output.stdout.splitlines()
+            for tag in line.split("\t")[11:]
+            if tag.startswith("tp:")
+        ] == expected_tags
 
 
 def test_691_calling_profile_reaches_deepvariant_without_a_compatibility_copy(dv):
@@ -110,6 +154,7 @@ def test_only_cram_31_is_staged_as_indexed_cram_30(dv, caplog, reads):
     [
         (None, []),
         ("chr1:900-1000", ["chr1:900-1000"]),
+        ("chr1:1,000", ["chr1:1000-1000"]),  # #1895: grouped single position
         ("chr1", []),
         ("chr1:600-700 chr1:2000-2100", ["chr1:600-700", "chr1:2000-2100"]),
         ("chr1:900-1000 chr1:900-950", ["chr1:900-1000"]),
@@ -172,11 +217,11 @@ def test_colon_contigs_select_like_deepvariant_does(dv, selection, reads):
     assert examples["names"] == sorted(f"r{i}" for i in reads)
 
 
-def test_unknown_contigs_are_dropped_from_a_selection_but_not_alone(dv):
+def test_1895_unknown_literal_contigs_are_rejected_but_bed_rows_are_skipped(dv):
     cram = as_cram(dv.sample, "3.1")
     bed = dv.tmp / "capture.bed"
     bed.write_text("chrUn_stray\t0\t50\nchr1\t899\t1000\nchr1\t949\t1100\n")
-    call(dv, "-r", f"{bed} chrUn_stray:1-10", reads=cram)
+    call(dv, "-r", str(bed), reads=cram)
     (examples,) = dv.deepvariant.runs("make_examples")
     assert examples["names"] == read_names(cram, dv.sample.ref, "chr1:900-1100")
 
@@ -184,8 +229,9 @@ def test_unknown_contigs_are_dropped_from_a_selection_but_not_alone(dv):
     dv.docker.clear()
     for region, message in [
         (str(bed), "covers no reference bases"),
-        ("chrUn_stray:1-10", "covers no reference bases"),
-        ("chr1 chrUn_stray", "Invalid interval"),
+        ("chrUn_stray:1-10", "not in the reference"),
+        ("chr1 chrUn_stray", "not in the reference"),
+        (f"{bed} chrUn_stray:1-10", "not in the reference"),
     ]:
         with pytest.raises(WGSExtractError, match=message):
             call(dv, "-r", region, reads=cram, out=dv.tmp / "refused")

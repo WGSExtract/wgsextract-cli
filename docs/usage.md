@@ -1,7 +1,7 @@
 # Running commands
 
 Start with the [README quick start](../README.md#quick-start).
-For every command and its outputs, use the generated [command reference](commands.md).
+For every command and its outputs, use the generated [command reference](https://wgsextract.github.io/wgsextract-cli/commands.html).
 
 ## Finding a command
 
@@ -24,7 +24,7 @@ For agents, navigate **index → command**. `help --all --json` is the compact
 `wgsextract.help-index/1` index: paths, summaries, tiers and key flags.
 `help <command> --json` is `wgsextract.help/1`: typed options, choices,
 defaults, examples and outputs, plus an `input_schema` for commands on the
-[typed API](api.md). Index flags are discovery hints, not complete invocations.
+[typed API](https://wgsextract.github.io/wgsextract-cli/api.html). Index flags are discovery hints, not complete invocations.
 `help --all --json --full` opts into the complete schema dump.
 Fields may be added within a schema version; renaming or removing one requires
 a new version.
@@ -49,6 +49,15 @@ Large jobs can take hours and hundreds of gigabytes; see
 2 for usage errors (including missing input), and 3 for missing, unusable or
 too-old required tools. They make commands safe to chain in scripts.
 
+Literal regions use 1-based positions. `chr20` selects the whole contig,
+`chr20:1000000` selects one base, and `chr20:1000000-2000000` includes both
+endpoints. Use `chr20:1000000-` to select from a position to the end or
+`chr20:-5000` to select bases 1 through 5,000. You can group digits with
+commas, as in `chr20:1,000,000-2,000,000`. Commands that accept a list use
+commas between regions, except CPU DeepVariant, which uses spaces. Use
+a BED file where supported to disambiguate a contig name from a coordinate
+or a thousands group. BED coordinates are still 0-based and half-open.
+
 When a command prepares a BGZF-compressed VCF for indexed access, it rebuilds
 the sidecar indexes if any are older than the VCF. If a rebuild fails, the
 command stops instead of using the old index. If the input directory is
@@ -59,7 +68,8 @@ in separate directories if they use a shortened index name such as `sample.vcf.c
 Preserve matching indexes when moving a VCF: file dates alone cannot tell whether
 the pair matches.
 
-File-writing commands record `<output>.manifest.json`: inputs and outputs
+File-writing commands record `manifests/<output>.manifest.json` inside the
+output directory: inputs and outputs
 with cheap fingerprints, metrics, structured warnings and provenance
 (versions, parameters, reference and timing). `--json` prints the result
 document instead of human output; logs stay on stderr.
@@ -70,7 +80,7 @@ The typed `wgsextract_cli.api` returns a `Result`; migration includes `info`,
 Outputs use the full input stem: `HG002.chr20.bam` produces
 `HG002.chr20_sorted.bam` and `HG002.chr20_coverage.tsv`.
 Use `--outdir`, configured `outdir`, or the `--genome` folder; see
-[configuration](configuration.md) for the default `wgse/` output folder.
+[configuration](https://wgse.bio/wgsextract-cli/configuration.html) for the default `WGSEv6/` output folder.
 Detected sample sex, platform, build and depth are fingerprint-bound facts in
 [`wgsextract.sample.toml`](sample-workspace.md), reused rather than redetected.
 Correct them with, for example, `wgsextract sample set --genome ID --sex Female`.
@@ -118,6 +128,28 @@ If signing does not finish within one minute on Windows, it fails without
 leaving a signature. To use Git for Windows for signing, put its `usr\bin`
 directory ahead of the inbox OpenSSH on `PATH`.
 Unsigned checksum verification does not need OpenSSH.
+
+## Choosing a VCF sample
+
+Commands that read one person's genotypes use the only sample in a
+single-sample VCF or BCF. For a multi-sample file, pass `--sample NAME`
+(or a labelled/role-specific option for `vcf compare` and `vcf trio`).
+Without that flag, the command tries `vcf_sample` in the input's
+`genome-config.toml`, then the `vcf_sample` setting in `config.toml` if no
+workspace setting is given, or the sample workspace's folder name if neither
+setting is present. The chosen identity must match exactly one column,
+including case. If it doesn't, the command lists the available samples
+instead of assuming the first column.
+When `vcf merge` or `analyze comprehensive` takes a multi-sample input, its
+resolved sample name must match across inputs; it will not rename another
+person's calls to match.
+
+Site-only readers such as `info gene` and `vcf table` can still describe
+VCFs without genotypes. Cohort analyses, relationship analysis
+and VCF header inspection still read all samples by design. Site annotation
+keeps all samples unless the output is explicitly a single-person confidence
+VCF; a structural-variant frequency VCF keeps all samples while its table
+reports the selected sample's genotype.
 
 ## Progress and logging
 
@@ -222,4 +254,4 @@ The browser opens only after yes or `--open`; `--print` never opens it;
 (`--max-url-length`); log tail, then warnings, settings and tool versions are
 shortened with an omission notice so you can paste from the saved file.
 Review before submitting. Python callers use
-`api.support.build_issue_report(api.ReportIssueParams(...))`; see [API](api.md).
+`api.support.build_issue_report(api.ReportIssueParams(...))`; see [API](https://wgsextract.github.io/wgsextract-cli/api.html).

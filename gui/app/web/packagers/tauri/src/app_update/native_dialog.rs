@@ -1,14 +1,36 @@
-use std::{thread, time::Duration};
-
+use tauri::Emitter;
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_updater::UpdaterExt;
 
-use crate::update_e2e_overlay;
+use crate::{native_strings::NativeStrings, update_e2e_overlay};
 
-use super::{env_flag, update_before_exit_hook, write_update_status, AUTO_ACCEPT_UPDATE_ENV};
+use super::{
+    blocking, env_flag, install_and_stop_backend, require_update_network, update_before_exit_hook,
+    write_update_status, AUTO_ACCEPT_UPDATE_ENV,
+};
 
-pub(crate) fn check_for_updates<R: tauri::Runtime>(app: tauri::AppHandle<R>) {
+/// Tells the web UI what File > Check for Updates found, so the app version turns red (or back) without a second check.
+fn emit_menu_check_result<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    current_version: &str,
+    available_version: &str,
+) {
+    let payload = serde_json::json!({
+        "currentVersion": current_version,
+        "availableVersion": available_version,
+    });
+    if let Err(error) = app.emit("gfc-update-menu-check", payload) {
+        eprintln!("Could not report the update check result: {error}");
+    }
+}
+
+#[tauri::command]
+pub(crate) fn gfc_update_check_from_menu<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+) -> Result<(), String> {
+    require_update_network(&app)?;
     tauri::async_runtime::spawn(async move {
+        let strings = NativeStrings::for_app(&app);
         let current_version = app.package_info().version.to_string();
         write_update_status("checking");
         update_e2e_overlay::update(
@@ -26,21 +48,27 @@ pub(crate) fn check_for_updates<R: tauri::Runtime>(app: tauri::AppHandle<R>) {
                 write_update_status(&format!("not-configured:{error}"));
                 show_update_message(
                     &app,
-                    "Updates Not Configured",
-                    &format!("This build is not configured for updates: {error}"),
+                    &strings,
+                    "app.update.notConfiguredTitle",
+                    &strings.format("app.update.notConfigured", &[("error", &error.to_string())]),
                     MessageDialogKind::Warning,
                 );
                 return;
             }
         };
+        if let Err(error) = require_update_network(&app) {
+            eprintln!("{error}");
+            return;
+        }
         let update = match updater.check().await {
             Ok(update) => update,
             Err(error) => {
                 write_update_status(&format!("check-failed:{error}"));
                 show_update_message(
                     &app,
-                    "Update Check Failed",
-                    &format!("Could not check for updates: {error}"),
+                    &strings,
+                    "app.update.checkFailed",
+                    &strings.format("app.update.checkError", &[("error", &error.to_string())]),
                     MessageDialogKind::Error,
                 );
                 return;
@@ -49,6 +77,7 @@ pub(crate) fn check_for_updates<R: tauri::Runtime>(app: tauri::AppHandle<R>) {
 
         let Some(update) = update else {
             write_update_status("none");
+            emit_menu_check_result(&app, &current_version, "");
             update_e2e_overlay::update(
                 &app,
                 "No update available",
@@ -56,14 +85,16 @@ pub(crate) fn check_for_updates<R: tauri::Runtime>(app: tauri::AppHandle<R>) {
             );
             show_update_message(
                 &app,
-                "No Updates Available",
-                "You are already running the latest version.",
+                &strings,
+                "app.update.noneTitle",
+                strings.text("app.update.noneMessage"),
                 MessageDialogKind::Info,
             );
             return;
         };
 
         write_update_status(&format!("available:{}", update.version));
+        emit_menu_check_result(&app, &current_version, &update.version);
         update_e2e_overlay::update(
             &app,
             "Update available",
@@ -72,9 +103,12 @@ pub(crate) fn check_for_updates<R: tauri::Runtime>(app: tauri::AppHandle<R>) {
                 update.version
             ),
         );
-        let prompt = format!(
-            "You are running version {current_version}.\n\nVersion {} is available.\n\nDownload, install, and restart now?",
-            update.version
+        let prompt = strings.format(
+            "app.update.nativePrompt",
+            &[
+                ("current", &current_version),
+                ("available", &update.version),
+            ],
         );
         let accepted = if env_flag(AUTO_ACCEPT_UPDATE_ENV) {
             write_update_status("accepted:auto");
@@ -86,16 +120,19 @@ pub(crate) fn check_for_updates<R: tauri::Runtime>(app: tauri::AppHandle<R>) {
             true
         } else {
             let prompt_app = app.clone();
+            let prompt_title = strings.text("app.update.availableTitle").to_owned();
+            let Some(buttons) =
+                strings.confirmation_buttons("app.update.installRestart", "app.update.notNow")
+            else {
+                return;
+            };
             match tauri::async_runtime::spawn_blocking(move || {
                 prompt_app
                     .dialog()
                     .message(prompt)
-                    .title("Update Available")
+                    .title(prompt_title)
                     .kind(MessageDialogKind::Info)
-                    .buttons(MessageDialogButtons::OkCancelCustom(
-                        "Install and Restart".into(),
-                        "Not Now".into(),
-                    ))
+                    .buttons(buttons)
                     .blocking_show()
             })
             .await
@@ -126,8 +163,9 @@ pub(crate) fn check_for_updates<R: tauri::Runtime>(app: tauri::AppHandle<R>) {
                     write_update_status(&format!("prompt-failed:{error}"));
                     show_update_message(
                         &app,
-                        "Update Check Failed",
-                        &format!("Could not show the update prompt: {error}"),
+                        &strings,
+                        "app.update.checkFailed",
+                        &strings.format("app.update.promptError", &[("error", &error.to_string())]),
                         MessageDialogKind::Error,
                     );
                     return;
@@ -138,7 +176,15 @@ pub(crate) fn check_for_updates<R: tauri::Runtime>(app: tauri::AppHandle<R>) {
             return;
         }
 
-        update_e2e_overlay::pause_for_review();
+        let _ = blocking(|| {
+            update_e2e_overlay::pause_for_review();
+            Ok(())
+        })
+        .await;
+        if let Err(error) = require_update_network(&app) {
+            eprintln!("{error}");
+            return;
+        }
         write_update_status("downloading");
         update_e2e_overlay::update(
             &app,
@@ -147,20 +193,16 @@ pub(crate) fn check_for_updates<R: tauri::Runtime>(app: tauri::AppHandle<R>) {
         );
         let progress_app = app.clone();
         let progress_version = update.version.clone();
-        let download_complete_app = app.clone();
-        let download_complete_version = update.version.clone();
-        let mut visible_progress_steps = 0_u8;
         let mut downloaded_bytes = 0_usize;
-        match update
-            .download_and_install(
+        let downloaded = update
+            .download(
                 move |chunk_length, content_length| {
                     downloaded_bytes = downloaded_bytes.saturating_add(chunk_length);
                     let total = content_length
                         .map(|length| format!(" of {}", human_bytes(length)))
                         .unwrap_or_default();
-                    let progress_percent = content_length
-                        .filter(|length| *length > 0)
-                        .map(|length| {
+                    let progress_percent =
+                        content_length.filter(|length| *length > 0).map(|length| {
                             ((downloaded_bytes as f64 / length as f64) * 100.0).clamp(0.0, 100.0)
                         });
                     update_e2e_overlay::update_with_progress(
@@ -172,53 +214,73 @@ pub(crate) fn check_for_updates<R: tauri::Runtime>(app: tauri::AppHandle<R>) {
                         ),
                         progress_percent,
                     );
-                    if update_e2e_overlay::enabled() && visible_progress_steps < 12 {
-                        visible_progress_steps += 1;
-                        thread::sleep(Duration::from_millis(500));
-                    }
                 },
-                move || {
+                || {},
+            )
+            .await;
+        let install_app = app.clone();
+        let outcome = match downloaded {
+            Ok(bytes) => {
+                blocking(move || {
                     write_update_status("downloaded");
                     update_e2e_overlay::update(
-                        &download_complete_app,
+                        &install_app,
                         "Download complete",
                         &format!(
-                            "Starting installer for version {download_complete_version}; the old app will quit."
+                            "Starting installer for version {}; the old app will quit.",
+                            update.version
                         ),
                     );
                     update_e2e_overlay::pause_for_review();
-                },
-            )
-            .await
-        {
+                    install_and_stop_backend(&install_app, &update, &bytes)
+                })
+                .await
+            }
+            Err(error) => {
+                write_update_status(&format!("download-failed:{error}"));
+                show_update_message(
+                    &app,
+                    &strings,
+                    "app.update.downloadFailed.title",
+                    &strings.format("app.update.downloadError", &[("error", &error.to_string())]),
+                    MessageDialogKind::Error,
+                );
+                return;
+            }
+        };
+        match outcome {
             Ok(()) => {
-                write_update_status("installed:requesting-restart");
                 app.request_restart();
             }
             Err(error) => {
                 write_update_status(&format!("install-failed:{error}"));
                 show_update_message(
                     &app,
-                    "Update Failed",
-                    &format!("Could not install the update: {error}"),
+                    &strings,
+                    "app.update.installFailed",
+                    &strings.format("app.update.installError", &[("error", &error)]),
                     MessageDialogKind::Error,
                 );
             }
         }
     });
+    Ok(())
 }
 
 fn show_update_message<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
-    title: &str,
+    strings: &NativeStrings,
+    title_key: &str,
     message: &str,
     kind: MessageDialogKind,
 ) {
     app.dialog()
         .message(message)
-        .title(title)
+        .title(strings.text(title_key))
         .kind(kind)
-        .buttons(MessageDialogButtons::Ok)
+        .buttons(MessageDialogButtons::OkCustom(
+            strings.text("app.desktop.ok").into(),
+        ))
         .show(|_| {});
 }
 

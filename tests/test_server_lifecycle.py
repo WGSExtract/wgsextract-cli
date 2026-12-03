@@ -8,6 +8,7 @@ import signal
 import socket
 import subprocess
 import sys
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -17,40 +18,46 @@ import psutil
 import pytest
 
 from tests.home_isolation import state_directory_setting
-
-# The loadgroup scheduler recognizes this import for shared fake_30x fixtures.
-from tests.smoke_utils import ensure_fake_data as ensure_fake_data
-from tests.smoke_utils import get_cli_command
-from tests.test_server import (
+from tests.server_data import fake_data as fake_data
+from tests.server_data import slow_coverage as slow_coverage
+from tests.server_helpers import (
     FAKE_DIR,
+    TOKEN,
     Client,
-    _job_logs,
     _serve,
-    _wait_for,
     interrupt_serve_announcement,
 )
-from tests.test_server import (
-    client as client,
-)
-from tests.test_server import (
-    fake_data as fake_data,
-)
-from tests.test_server import (
-    slow_coverage as slow_coverage,
-)
-from tests.test_server import (
-    variant_tables as variant_tables,
-)
-from tests.test_server import (
-    work as work,
-)
+from tests.server_helpers import client as client
+from tests.server_helpers import work as work
+
+# The loadgroup scheduler recognizes this import for shared fake_30x fixtures.
+from tests.smoke_utils import get_cli_command
 from wgsextract_cli.core.last_run import state_directory
-from wgsextract_cli.server.jobs import write_private_json
+from wgsextract_cli.core.workspace_activity import desktop_data_dir
+from wgsextract_cli.server.jobs import JobManager, write_private_json
+
+pytestmark = pytest.mark.shared_fake_data
+
+
+def _job_logs(tmp_path: Path) -> str:
+    """The workers' logs, to show why a job got stuck."""
+    return "\n".join(
+        f"== {log.name}\n{log.read_text(errors='replace')}"
+        for log in sorted((tmp_path / "state" / "jobs").glob("*.log"))
+    )
+
+
+def _wait_for(predicate: Any, tmp_path: Path, timeout: float = 120) -> None:
+    deadline = time.monotonic() + timeout
+    while not predicate():
+        assert time.monotonic() < deadline, f"timed out\n{_job_logs(tmp_path)}"
+        time.sleep(0.2)
 
 
 def test_cancel_stops_running_jobs_and_drops_queued_ones(
     tmp_path, client, work, fake_data, slow_coverage
 ):
+    desktop_data_dir().mkdir(parents=True, exist_ok=True)
     bam, ref = fake_data
     params = {"input": str(bam), "ref": str(ref), "outdir": str(work)}
     _, running = client.request("POST", "/ops/info/calculate-coverage", params)
@@ -100,10 +107,84 @@ def test_jobs_outlive_the_server_and_can_be_rerun(
         _, job = client.request("GET", f"/jobs/{done['id']}")
         assert job["result"]["metrics"]["sorted"] is True
 
+        path = f"/jobs/{running['id']}/rerun"
+        url = urlsplit(client.url)
+        with contextlib.closing(
+            http.client.HTTPConnection(url.hostname, url.port, timeout=5)
+        ) as connection:
+            connection.request(
+                "POST",
+                "/v1" + path,
+                headers={"Authorization": f"Bearer {TOKEN}", "Content-Length": "2"},
+            )
+            # #1711: rerun has no body; it must refuse without waiting for one.
+            with connection.getresponse() as refused:
+                assert refused.status == 400
+                assert refused.headers["Connection"] == "close"
+                assert json.load(refused)["error"]["code"] == "bad_length"
+        _, listed = client.request("GET", "/jobs")
+        assert len(listed["jobs"]) == 2
         status, rerun = client.request("POST", f"/jobs/{running['id']}/rerun")
         assert status == 202 and rerun["id"] != running["id"]
         _, rerun = client.request("GET", f"/jobs/{rerun['id']}?wait=1")
         assert rerun["status"] == "running"
+
+
+@pytest.mark.usefixtures("slow_coverage")
+def test_1711_event_stream_and_wait_share_budget_leave_cancel_and_health(
+    tmp_path: Path, work: Path, fake_data: tuple[Path, Path]
+) -> None:
+    bam, ref = fake_data
+    params = {"input": str(bam), "ref": str(ref), "outdir": str(work)}
+    with _serve(tmp_path, [work, FAKE_DIR], max_connections=3) as client:
+        url = urlsplit(client.url)
+        assert url.hostname is not None
+        auth = {"Authorization": f"Bearer {TOKEN}"}
+        with (
+            contextlib.closing(
+                http.client.HTTPConnection(url.hostname, url.port, timeout=5)
+            ) as connection,
+            contextlib.closing(
+                http.client.HTTPConnection(url.hostname, url.port, timeout=5)
+            ) as control,
+        ):
+            control.request(
+                "POST",
+                "/v1/ops/info/calculate-coverage",
+                body=json.dumps(params),
+                headers={**auth, "Content-Type": "application/json"},
+            )
+            with control.getresponse() as submitted:
+                assert submitted.status == 202
+                path = f"/jobs/{json.load(submitted)['id']}"
+            connection.request(
+                "GET",
+                "/v1" + path + "/events",
+                headers=auth,
+            )
+            with connection.getresponse() as stream:
+                assert stream.status == 200
+                # #1935: don't count on a new socket being admitted before the
+                # rejected wait's handler has released its connection slot.
+                control.request("GET", "/v1/health")
+                with control.getresponse() as health:
+                    assert health.status == 200
+                    assert not health.will_close
+                    health.read()
+                status, body = client.request("GET", path + "?wait=1")
+                assert (status, body["error"]["code"]) == (503, "busy")
+                control.request("DELETE", "/v1" + path, headers=auth)
+                with control.getresponse() as cancelled:
+                    assert cancelled.status in (200, 202)
+                assert b'"status":"cancelled"' in stream.read()
+
+
+def test_1711_single_connection_server_supports_job_wait(tmp_path, work):
+    with _serve(tmp_path, [work], max_connections=1) as client:
+        status, job = client.request(
+            "POST", "/ops/example-genome/list?wait=30", {"target_root": str(work)}
+        )
+        assert status == 200 and job.get("status") == "succeeded", job
 
 
 def test_serve_command_publishes_its_address_and_cleans_up(tmp_path, work):
@@ -139,6 +220,128 @@ def test_serve_command_publishes_its_address_and_cleans_up(tmp_path, work):
     if sys.platform != "win32":
         assert proc.returncode == 0
         assert not discovery.exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signal delivery")
+def test_1735_standalone_serve_exits_with_an_unresponsive_workspace_marker(
+    tmp_path: Path, work: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("WGSEXTRACT_GUI_APP_DATA", raising=False)
+    appdata = desktop_data_dir()
+    appdata.mkdir(parents=True, exist_ok=True)
+    blocked = tmp_path / "workspace-delete"
+    code = """
+import sys, threading
+from pathlib import Path
+from wgsextract_cli.main import main
+from wgsextract_cli.server import jobs
+
+blocked = Path(sys.argv.pop(1))
+unlink = Path.unlink
+def delete(path, *args, **kwargs):
+    if path.parent.name == "workspace-activity" and path.name.startswith("use-"):
+        blocked.write_text(path.name)
+        threading.Event().wait()
+    return unlink(path, *args, **kwargs)
+
+Path.unlink = delete
+jobs.CANCEL_GRACE_SECONDS = 0.1
+jobs.SHUTDOWN_FLUSH_SECONDS = 0.9
+main()
+"""
+    config = tmp_path / "config.toml"
+    config.write_text(state_directory_setting(tmp_path))
+    args = ["--config", str(config), "serve", "--allow", str(work), "--ready-json"]
+    with subprocess.Popen(
+        [sys.executable, "-c", code, str(blocked), *args],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    ) as proc:
+        try:
+            assert proc.stdout is not None
+            info = json.loads(proc.stdout.readline())
+            reply = Client(info["url"].removesuffix("/v1")).request(
+                "GET", "/health", token=None
+            )
+            assert reply[0] == 200
+            markers = appdata / "workspace-activity"
+            (marker,) = markers.glob(f"use-{proc.pid}-*")
+            proc.send_signal(signal.SIGTERM)
+            _, stderr = proc.communicate(timeout=5)
+            assert proc.returncode == 0
+            assert "Workspace lease cleanup timed out" in stderr
+            assert blocked.read_text() == marker.name
+            assert marker.is_file()
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+
+    subprocess.run([*get_cli_command(), "--version"], check=True, capture_output=True)
+    assert not marker.exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signal delivery")
+def test_1735_serve_exits_with_an_unresponsive_terminal_write(
+    tmp_path: Path, work: Path
+) -> None:
+    blocked = tmp_path / "terminal-write"
+    code = """
+import json, os, sys, threading
+from pathlib import Path
+from wgsextract_cli.main import main
+from wgsextract_cli.server import jobs
+
+blocked = Path(sys.argv.pop(1))
+replace = os.replace
+def publish(source, dest, *args, **kwargs):
+    dest = Path(dest)
+    if dest.parent.name == "jobs" and dest.suffix == ".json":
+        if json.loads(Path(source).read_text())["status"] == "succeeded":
+            blocked.touch()
+            threading.Event().wait()
+    return replace(source, dest, *args, **kwargs)
+
+os.replace = publish
+jobs.CANCEL_GRACE_SECONDS = 0.1
+jobs.SHUTDOWN_FLUSH_SECONDS = 0.1
+main()
+"""
+    config = tmp_path / "config.toml"
+    config.write_text(state_directory_setting(tmp_path))
+    args = ["--config", str(config), "serve", "--allow", str(work), "--ready-json"]
+    with subprocess.Popen(
+        [sys.executable, "-c", code, str(blocked), *args],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    ) as proc:
+        try:
+            assert proc.stdout is not None
+            info = json.loads(proc.stdout.readline())
+            client = Client(info["url"].removesuffix("/v1"))
+            status, job = client.request(
+                "POST",
+                "/ops/example-genome/list?wait=10",
+                {"target_root": str(work)},
+                token=info["token"],
+            )
+            assert (status, job["status"]) == (200, "succeeded")
+            _wait_for(blocked.exists, tmp_path, timeout=10)
+            proc.send_signal(signal.SIGTERM)
+            _, stderr = proc.communicate(timeout=5)
+            assert proc.returncode == 0
+            assert "shutdown timed out" in stderr
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+
+    restarted = JobManager(tmp_path / "state" / "server" / "jobs", config_path=None)
+    try:
+        recovered = restarted.get(job["id"])
+        assert recovered is not None and recovered.status == "interrupted"
+    finally:
+        restarted.shutdown()
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signal delivery")

@@ -13,7 +13,7 @@ import pytest
 from tests.htslib_helpers import bgzip_index, needs_htslib
 from tests.http_server import serving
 from wgsextract_cli.core import read_scope
-from wgsextract_cli.core.tabix_sites import TabixFile
+from wgsextract_cli.core.tabix_sites import ByteSource, TabixFile
 from wgsextract_cli.core.utils import WGSExtractError
 
 pytestmark = needs_htslib
@@ -101,6 +101,69 @@ def test_a_contig_with_no_records_at_its_sites_still_has_a_first_record(indexed)
     assert file.records_at("chr2", [(1, 1)]) == []
     first = next(line for contig, _, line in records if contig == "chr2")
     assert file.first_record("chr2") == first.encode()
+
+
+@pytest.mark.parametrize(
+    "newline", ["\n", "\r\n", "mixed"], ids=["lf", "crlf", "mixed"]
+)
+def test_1507_dense_local_lookup_keeps_pos_order_and_duplicate_records(
+    tmp_path: Path, newline: str
+) -> None:
+    # Both an END span and multiple REF bases can overlap a target whose
+    # position is different. Neither should be added to the site database.
+    variants = (
+        (101, "chr1\t101\tspan\tA\t<DEL>\t.\tPASS\tEND=500"),
+        (198, "chr1\t198\tdel\tAAA\tA\t.\tPASS\t."),
+        (200, "chr1\t200\tins\tA\tAT\t.\tPASS\t."),
+        (200, "chr1\t200\tins\tA\tAT\t.\tPASS\t."),
+        (200, "chr1\t200\tsnv\tA\tG\t.\tPASS\t."),
+        (350, "chr1\t350\tcontained\tA\tT\t.\tPASS\t."),
+        (600, "chr1\t600\tlast\tA\tC\t.\tPASS\t."),
+        (650, "chr1\t650\toutside\tA\tG\t.\tPASS\t."),
+    )
+    plain = tmp_path / "sites.vcf"
+    header = HEADER.replace(
+        "#CHROM", '##INFO=<ID=END,Number=1,Type=Integer,Description="End">\n#CHROM'
+    )
+    lines = [
+        (
+            line + ("\r" if newline == "\r\n" or (newline == "mixed" and i % 2) else "")
+        ).encode()
+        for i, (_, line) in enumerate(variants)
+    ]
+    plain.write_bytes(header.encode() + b"\n".join(lines) + b"\n")
+    vcf = bgzip_index(plain)
+    sites = [(p, p) for p in range(200, 601, 2)]
+    staged: list[bytes] = []
+    TabixFile(vcf).records_at("chr1", sites, on_group=staged.extend, sweep_dir=tmp_path)
+    expected = [
+        line
+        for (pos, _), line in zip(variants, lines, strict=True)
+        if (pos, pos) in sites
+    ]
+    assert staged == expected == TabixFile(vcf).records_at("chr1", sites)
+
+
+def test_1507_dense_local_lookup_seeks_near_targets_in_a_multiblock_vcf(
+    indexed: tuple[Path, list[tuple[str, int, str]]], tmp_path: Path
+) -> None:
+    vcf, variants = indexed
+    positions = {
+        pos
+        for chrom, pos, _ in variants
+        if chrom == "chr1" and 6_000_000 < pos < 6_050_000
+    }
+    sites = [(pos, pos) for pos in sorted(positions)]
+    reader = TabixFile(str(vcf))
+
+    found = reader.records_at("chr1", sites, sweep_dir=tmp_path)
+
+    assert found == [
+        line.encode()
+        for chrom, pos, line in variants
+        if chrom == "chr1" and pos in positions
+    ]
+    assert reader.bytes_read < vcf.stat().st_size / 5
 
 
 def test_629_windows_stat_and_fstat_difference_does_not_change_the_source(
@@ -214,10 +277,6 @@ def test_629_local_index_symlink_cannot_escape_read_scope(indexed, tmp_path):
 
 
 def test_629_range_reads_honor_proxy_configuration(indexed, monkeypatch):
-    from urllib.request import build_opener
-
-    from wgsextract_cli.core import tabix_sites
-
     vcf, records = indexed
     files = {"source": vcf.read_bytes(), "source.tbi": Path(f"{vcf}.tbi").read_bytes()}
     # A proxy receives an absolute URL. The fixture server accepts its path;
@@ -227,8 +286,20 @@ def test_629_range_reads_honor_proxy_configuration(indexed, monkeypatch):
         monkeypatch.setenv("http_proxy", proxy.base.rsplit("/", 1)[0])
         monkeypatch.setenv("no_proxy", "")
         monkeypatch.setenv("NO_PROXY", "")
-        monkeypatch.setattr(tabix_sites, "urlopen", build_opener().open)
         file = TabixFile(f"http://origin.invalid{proxy.prefix}source")
         sites = _sites(records, random.Random(3), 5)
         assert file.records_at("chr1", sites, workers=2) == _expected(records, sites)
         assert proxy.gets()
+
+
+def test_1741_byte_source_follows_head_and_range_redirects():
+    with serving(b"0123456789") as entry, serving(b"0123456789") as target:
+        entry.etags = target.etags = True
+        entry.redirects["initial"] = entry.url_for("ranges")
+        source = ByteSource(entry.url_for("initial"))
+        entry.redirects["ranges"] = target.url_for("final")
+
+        assert source.read(2, 6) == b"2345"
+        assert entry.raw_requests[1][:2] == ("HEAD", entry.prefix + "ranges")
+        assert target.gets() == ["bytes=2-5"]
+        assert target.raw_requests[0][2]["If-Range"] == source.etag

@@ -10,11 +10,22 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from wgsextract_cli.core.messages import LOG_MESSAGES
+from wgsextract_cli.core.alignment.coverage_sampling import (
+    contig_windows,
+    contigs_with_reads,
+    cram_reference_opts,
+    sample_windows,
+    sampled_bp,
+    window_depths,
+)
+from wgsextract_cli.core.alignment.coverage_sampling import (
+    sampled_mapped_bases as sampled_mapped_bases,
+)
+from wgsextract_cli.core.command_messages.info import LOG_MESSAGES
 from wgsextract_cli.core.paths import absolute_path
+from wgsextract_cli.core.region_selection import literal_region, normalized_region
 from wgsextract_cli.core.results import current_result
 from wgsextract_cli.core.utils import WGSExtractError, run_command, run_pipeline
-from wgsextract_cli.core.variant_files import chromosome_aliases
 
 from .breadth import (
     breadth_map,
@@ -23,7 +34,11 @@ from .breadth import (
     parse_samtools_coverage,
     whole_contig_ns,
 )
-from .metrics import IdxStat, contig_key, is_primary_contig
+from .metrics import IdxStat, is_primary_contig
+from .unaligned import file_stats_line, read_length_lines, render_unaligned
+
+_cram_reference_opts = cram_reference_opts
+_sample_windows = sample_windows
 
 
 def _health_lines(health: Mapping[str, Any]) -> list[str]:
@@ -50,31 +65,10 @@ def _health_lines(health: Mapping[str, Any]) -> list[str]:
     return lines
 
 
-def _read_length_lines(lengths: Mapping[str, Any] | None, detailed: bool) -> list[str]:
-    """Long reads' N50, mapped fraction and (detailed) length histogram."""
-    if not lengths:
-        return []
-    lines = [f"{'Read N50':<28}{lengths['read_n50']:,} bp, {lengths['method']}"]
-    if lengths.get("mapped_read_pct") is not None:
-        lines.append(
-            f"{'Mapped Reads':<28}{lengths['mapped_read_pct']:.1f} % of reads, "
-            f"{lengths['mapped_read_method']}"
-        )
-    elif lengths.get("mapped_read_method"):
-        lines.append(f"{'Mapped Reads':<28}{lengths['mapped_read_method']}")
-    if detailed:
-        lines.append(f"{'Read Lengths':<28}{'reads':>8}{'bases':>8}")
-        for row in lengths["length_histogram"]:
-            low, high = row["min_bp"] / 1000, row["max_bp"]
-            label = f"{low:g}-{high / 1000:g} kb" if high else f">= {low:g} kb"
-            lines.append(
-                f"  {label:<26}{row['reads_pct']:>7.1f}%{row['bases_pct']:>7.1f}%"
-            )
-    return lines
-
-
 def render_info(data: Mapping[str, Any], detailed: bool = False) -> str:
     """Generate the formatted console output string."""
+    if (data.get("file_stats") or {}).get("unaligned"):
+        return render_unaligned(data, detailed)
     output_lines = []
     if detailed and data.get("chrom_table_csv"):
         reader = list(csv.DictReader(io.StringIO(data["chrom_table_csv"])))
@@ -144,7 +138,7 @@ def render_info(data: Mapping[str, Any], detailed: bool = False) -> str:
         output_lines.append(
             f"{LOG_MESSAGES['info_avg_insert_size']:<28}{data.get('avg_insert_size', 0):.0f} bp (SD={data.get('std_insert_size', 0):.0f} bp)"
         )
-        output_lines.extend(_read_length_lines(data.get("read_lengths"), detailed))
+        output_lines.extend(read_length_lines(data.get("read_lengths"), detailed))
     else:
         output_lines.append(
             f"{LOG_MESSAGES['info_avg_read_len']:<28}{LOG_MESSAGES['info_could_not_compute']}"
@@ -176,9 +170,7 @@ def render_info(data: Mapping[str, Any], detailed: bool = False) -> str:
     output_lines.extend(_health_lines(data.get("alignment_health") or {}))
 
     fstats = data.get("file_stats", {})
-    output_lines.append(
-        f"{LOG_MESSAGES['info_file_stats']:<28}{'Sorted' if fstats.get('sorted') else 'Unsorted'}, {'Indexed' if fstats.get('indexed') else 'Unindexed'}, {fstats.get('size_gb', 0):.1f} GBs"
-    )
+    output_lines.append(file_stats_line(fstats))
     if fstats.get("version"):
         output_lines.append(f"{'File Format':<28}{fstats['version']}")
 
@@ -213,13 +205,14 @@ def render_info(data: Mapping[str, Any], detailed: bool = False) -> str:
             "OTHER:",
             "  Bio Gender      - Non-PAR depth screening; Unknown if insufficient.",
             "  Avg Read Length - Mean base pairs per read (SD = standard deviation).",
-            "  Avg Insert Size - Mean distance between pairs (inner + reads).",
+            "  Avg Insert Size - Mean fragment length (pair span, or read length for single-end).",
             "  Read N50        - Long reads: half the bases are in reads at least",
             "                    this long (from the first 20,000 records).",
             "  Mapped Reads    - Long reads: % of reads (not records) that map.",
             "  File Content    - Auto (Autosomes), X/Y, Mito, Other (Alts), Unmap.",
             "  Sequencer       - Identified sequencing platform based on read IDs.",
-            "  File Stats      - Binary status (Sorted/Indexed) and file size.",
+            "  File Stats      - Sorted (by coordinate), Name sorted (mates side by",
+            "                    side) or Unsorted; Indexed or not; file size.",
             "=" * 60,
         ]
         output_lines.extend(glossary)
@@ -227,7 +220,6 @@ def render_info(data: Mapping[str, Any], detailed: bool = False) -> str:
     return "\n".join(output_lines) + "\n"
 
 
-SAMPLE_WINDOW_BP = 1000
 # Wider windows for counting the records that start in them: long reads start
 # about once per read length, and decoding costs the same either way.
 MAPPING_WINDOW_BP = 10_000
@@ -235,12 +227,6 @@ MAPPING_WINDOW_BP = 10_000
 # sampled_primary_share); human chromosomes' are about 3 Mb apart anyway.
 MAPPING_WINDOW_GAP_BP = 1_000_000
 MAPPING_UNAVAILABLE = "not estimated: no read starts in the sampled windows"
-SAMPLE_WINDOW_BUDGET = 1000
-SAMPLE_MIN_WINDOWS_PER_CONTIG = 10
-# Smaller contigs (unplaced, alt, decoy) share one sample of at least this many
-# windows when measuring long reads' depth.
-POOLED_CONTIG_BP = 1_000_000
-POOLED_MIN_WINDOWS = 50
 
 
 def region_file_tag(region: str | None) -> str:
@@ -250,15 +236,9 @@ def region_file_tag(region: str | None) -> str:
     return "_" + (re.sub(r"[^A-Za-z0-9.]+", "_", region).strip("_") or "region")
 
 
-def _cram_reference_opts(input_p: str, ref_p: str | None) -> list[str]:
-    if input_p.lower().endswith(".cram") and ref_p and Path(ref_p).is_file():
-        return ["--reference", ref_p]
-    return []
-
-
 def _input_reference_opts(input_p: str, ref_p: str | None) -> list[str]:
     """The CRAM reference for tools without --reference, such as flagstat."""
-    opts = _cram_reference_opts(input_p, ref_p)
+    opts = cram_reference_opts(input_p, ref_p)
     return ["--input-fmt-option", f"reference={opts[1]}"] if opts else []
 
 
@@ -328,9 +308,15 @@ def run_full_coverage(
 
     logging.info(f"Calculating breadth of coverage... saving to {out_p}")
     tmp_p = out_p + ".tmp"
-    cmd = ["samtools", "coverage", *_cram_reference_opts(input_p, ref_p)]
+    cmd = ["samtools", "coverage", *cram_reference_opts(input_p, ref_p)]
     if region:
-        cmd += ["-r", region]
+        try:
+            cmd += [
+                "-r",
+                normalized_region(region, contig_lengths or None, brace_contigs=True),
+            ]
+        except ValueError as exc:
+            raise WGSExtractError(f"Invalid region: {exc}") from exc
     try:
         run_command(cmd + ["-o", tmp_p, input_p])
         Path(tmp_p).replace(out_p)
@@ -355,205 +341,17 @@ def _resolve_sample_targets(
             if length > 100_000 and is_primary_contig(name)
         ]
 
-    contig, start, end = region, 1, None
-    if region not in lengths and ":" in region:
-        contig, _sep, span = region.rpartition(":")
-        raw_start, _dash, raw_end = span.replace(",", "").partition("-")
-        try:
-            start = int(raw_start)
-            end = int(raw_end) if raw_end else None
-        except ValueError as exc:
-            raise WGSExtractError(f"Invalid region: {region}") from exc
-    name = (
-        contig
-        if contig in lengths
-        else next((a for a in chromosome_aliases(contig) if a in lengths), None)
-    )
-    if name is None:
-        raise WGSExtractError(f"Region contig {contig!r} is not in the input header.")
-    end = min(end or lengths[name], lengths[name])
-    if start < 1 or start > end:
-        raise WGSExtractError(f"Invalid region: {region}")
-    return [(name, start, end)]
-
-
-def _sample_windows(
-    targets: Sequence[tuple[str, int, int]],
-    budget: int = SAMPLE_WINDOW_BUDGET,
-    window_bp: int = SAMPLE_WINDOW_BP,
-) -> list[tuple[str, int, int]]:
-    """About `budget` evenly spaced, non-overlapping windows (0-based
-    half-open, BED style).
-
-    Windows are allocated in proportion to span length so the genome-wide
-    estimate is not dominated by short contigs.
-    """
-    total_len = sum(end - start + 1 for _name, start, end in targets)
-    windows = []
-    for name, start, end in targets:
-        span = end - start + 1
-        width = min(window_bp, span)
-        count = max(
-            SAMPLE_MIN_WINDOWS_PER_CONTIG,
-            round(budget * span / total_len),
-        )
-        count = min(count, span // width)
-        spacing = span / count
-        for i in range(count):
-            win_start = start - 1 + int(i * spacing + (spacing - width) / 2)
-            windows.append((name, win_start, win_start + width))
-    return windows
-
-
-def _sampled_bp(
-    targets: Sequence[tuple[str, int, int]], windows: Sequence[tuple[str, int, int]]
-) -> dict[str, int]:
-    sampled = {name: 0 for name, _s, _e in targets}
-    for name, start, end in windows:
-        sampled[name] += end - start
-    return sampled
-
-
-def _window_depths(
-    input_p: str,
-    ref_p: str | None,
-    windows: Sequence[tuple[str, int, int]],
-    temp_parent: str | None,
-) -> dict[str, tuple[int, int]]:
-    """(covered positions, summed depth) per contig inside BED-style windows.
-
-    Depth is samtools depth's: secondary, duplicate, QC-failed and unmapped
-    records are skipped, and only aligned bases count (not soft clips)."""
-    found: dict[str, tuple[int, int]] = {}
-    with tempfile.TemporaryDirectory(dir=temp_parent) as tmp:
-        bed_p = str(Path(tmp, "windows.bed"))
-        depth_p = str(Path(tmp, "depth.tsv"))
-        with open(bed_p, "w", newline="\n") as f:
-            f.writelines(f"{n}\t{s}\t{e}\n" for n, s, e in windows)
-        # view -M uses the index to fetch only reads overlapping the windows
-        # (depth -b alone scans the whole file). depth then reports covered
-        # positions inside the windows; -a/-aa would walk every genome position.
-        with open(depth_p, "wb") as depth_out:
-            run_pipeline(
-                [
-                    [
-                        "samtools",
-                        "view",
-                        "-u",
-                        "-M",
-                        "-L",
-                        bed_p,
-                        *_cram_reference_opts(input_p, ref_p),
-                        input_p,
-                    ],
-                    ["samtools", "depth", "-b", bed_p, "-"],
-                ],
-                stdout=depth_out,
-                description="Sampled coverage",
-            )
-        with open(depth_p) as f:
-            for line in f:
-                parts = line.split("\t")
-                if len(parts) >= 3 and (depth := int(parts[2])) > 0:
-                    covered, total = found.get(parts[0], (0, 0))
-                    found[parts[0]] = (covered + 1, total + depth)
-    return found
-
-
-def _pooled_windows(
-    contigs: Sequence[tuple[str, int]], count: int, window_bp: int = SAMPLE_WINDOW_BP
-) -> list[tuple[str, int, int]]:
-    """About `count` windows evenly spaced along `contigs` laid end to end, so
-    thousands of small contigs share one length-weighted sample."""
-    total = sum(length for _name, length in contigs)
-    spacing = total / count
-    windows: list[tuple[str, int, int]] = []
-    offset, i = 0, 0
-    for name, length in contigs:
-        while (pos := int((i + 0.5) * spacing)) < offset + length:
-            width = min(window_bp, length)
-            start = min(max(pos - offset - width // 2, 0), length - width)
-            if windows and windows[-1][0] == name and windows[-1][2] >= start:
-                # Merged, so no base is sampled twice.
-                windows[-1] = (name, windows[-1][1], start + width)
-            else:
-                windows.append((name, start, start + width))
-            i += 1
-        offset += length
-    return windows
-
-
-def _contigs_with_reads(
-    idx_stats: Sequence[IdxStat],
-) -> tuple[list[tuple[str, int, int]], list[tuple[str, int]]]:
-    """Contigs with mapped reads: those sampled on their own (chromosomes and
-    contigs of 1 Mb or more), and the smaller ones that share a pooled sample."""
-    with_reads = [s for s in idx_stats if s["mapped"] and s["length"] > 0]
-    own = [
-        (s["name"], 1, s["length"])
-        for s in with_reads
-        if is_primary_contig(s["name"])
-        or contig_key(s["name"]) == "M"
-        or s["length"] >= POOLED_CONTIG_BP
-    ]
-    named = {name for name, _s, _e in own}
-    pooled = [(s["name"], s["length"]) for s in with_reads if s["name"] not in named]
-    return own, pooled
-
-
-def _contig_windows(
-    own: Sequence[tuple[str, int, int]],
-    pooled: Sequence[tuple[str, int]],
-    window_bp: int,
-) -> list[tuple[str, int, int]]:
-    windows = _sample_windows(own, window_bp=window_bp) if own else []
-    pool_bp = sum(length for _name, length in pooled)
-    if pooled:
-        share = SAMPLE_WINDOW_BUDGET * pool_bp / (pool_bp + sum(e for *_, e in own))
-        windows += _pooled_windows(
-            pooled, max(POOLED_MIN_WINDOWS, round(share)), window_bp
-        )
-    return windows
-
-
-def sampled_mapped_bases(
-    input_p: str,
-    ref_p: str | None,
-    idx_stats: Sequence[IdxStat],
-    temp_parent: str | None = None,
-) -> dict[str, float]:
-    """Aligned bases per contig with reads, estimated from the depth of evenly
-    spaced 1 kb windows and scaled to the contig's length. Chromosomes and
-    other contigs of 1 Mb or more are sampled on their own; the smaller
-    unplaced, alt and decoy contigs share a pooled sample, whose mean depth
-    each of them gets.
-
-    Long reads need this: a supplementary or secondary record carries the
-    whole read (soft-clipped) but aligns only part of it, so records x read
-    length overstates their depth, most on repetitive contigs like chrY."""
-    own, pooled = _contigs_with_reads(idx_stats)
-    if not own and not pooled:
-        return {}
-    windows = _contig_windows(own, pooled, SAMPLE_WINDOW_BP)
-    logging.info(f"Estimating mean depth from {len(windows)} sampled windows...")
-    sampled = _sampled_bp([*own, *((n, 1, length) for n, length in pooled)], windows)
-    depths = _window_depths(input_p, ref_p, windows, temp_parent)
-    found = {
-        name: depths.get(name, (0, 0))[1] / sampled[name] * length
-        for name, _start, length in own
-        if sampled[name]
-    }
-    pool_sampled = sum(sampled[name] for name, _length in pooled)
-    if pool_sampled:
-        pool_depth = sum(depths.get(name, (0, 0))[1] for name, _length in pooled)
-        mean = pool_depth / pool_sampled
-        found.update((name, mean * length) for name, length in pooled)
-    return found
+    try:
+        name, start, end = literal_region(region, lengths, clip=True)
+    except ValueError as exc:
+        raise WGSExtractError(f"Invalid region: {exc}") from exc
+    return [(name, start + 1, end)]
 
 
 # A CRAM need only decode FLAG, RNAME, POS and CIGAR to count records: 4x
-# faster on a 30x ONT genome than decoding whole records.
-_COUNT_FIELDS = ["--input-fmt-option", "required_fields=0x2E"]
+# faster on a 30x ONT genome than decoding whole records. htslib 1.25
+# requires the mask in decimal.
+_COUNT_FIELDS = ["--input-fmt-option", f"required_fields={0x2E:d}"]
 
 
 def _flagstat_counts(
@@ -582,7 +380,7 @@ def _mapped_and_primary(
     counts = _flagstat_counts(
         [
             ["samtools", "view", "-u", "-M", "-L", bed_p, *_COUNT_FIELDS,
-             *_cram_reference_opts(input_p, ref_p), input_p],
+             *cram_reference_opts(input_p, ref_p), input_p],
             ["samtools", "flagstat", "-O", "tsv", "-"],
         ],
         ("mapped", "primary mapped"),
@@ -657,9 +455,9 @@ def sampled_primary_share(
 
     None when no sampled primary record starts in a window: a mapped read
     always has a mapped primary record, so that sample is too sparse."""
-    own, pooled = _contigs_with_reads(idx_stats)
+    own, pooled = contigs_with_reads(idx_stats)
     windows = _spaced_windows(
-        _contig_windows(own, pooled, MAPPING_WINDOW_BP), MAPPING_WINDOW_GAP_BP
+        contig_windows(own, pooled, MAPPING_WINDOW_BP), MAPPING_WINDOW_GAP_BP
     )
     if not windows:
         return None
@@ -723,15 +521,15 @@ def run_sampled_coverage(
         raise WGSExtractError(
             "No primary chromosomes found to sample; use --region to choose one."
         )
-    windows = _sample_windows(targets)
+    windows = sample_windows(targets)
     logging.info(
         f"Estimating breadth of coverage from {len(windows)} sampled windows..."
     )
 
-    sampled = _sampled_bp(targets, windows)
+    sampled = sampled_bp(targets, windows)
     covered_bp = {
         name: covered
-        for name, (covered, _depth) in _window_depths(
+        for name, (covered, _depth) in window_depths(
             input_p, ref_p, windows, str(absolute_path(out_p).parent)
         ).items()
     }

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 import sys
@@ -13,6 +14,7 @@ from scripts.ci_changes import queue_windows_required, routes
 from scripts.ci_moves import select_moves
 from scripts.ci_select_tests import select_tests
 from scripts.ci_test_dependencies import ROOT
+from tests.ci_routing_helpers import run_router
 from tests.test_ci_selection import repository
 
 
@@ -55,6 +57,7 @@ def test_1045_whole_tree_scanners_do_not_disable_real_repository_moves(
     assert "wgsextract_cli.cli.registration.ci_move_relocated" in selected.modules
     assert "tests/test_subprocess_text.py" in selected.tests
     assert "tests/test_text_newlines.py" in selected.tests
+    assert "tests/test_import_layers.py" in selected.tests
     assert len(selected.tests) < len(list((root / "tests").rglob("test_*.py")))
 
 
@@ -88,16 +91,30 @@ def moved_repository(
     return root, base
 
 
-def test_1045_pure_move_selects_consumers_instead_of_deleted_module_fallback(
-    tmp_path: Path,
+@pytest.mark.parametrize("layer", ["core", "api"])
+def test_1872_pure_move_keeps_import_guards_without_deleted_module_fallback(
+    tmp_path: Path, layer: str
 ) -> None:
-    root, base = moved_repository(tmp_path)
+    guard = "tests/test_import_layers.py"
+    root, base = moved_repository(tmp_path, extra={guard: "def test_layers(): pass\n"})
+    package = root / "src" / "wgsextract_cli"
+    if layer != "core":
+        (package / layer).mkdir()
+        git(
+            root,
+            "mv",
+            str(package / "core" / "new.py"),
+            str(package / layer / "new.py"),
+        )
+        (package / "core" / "reader.py").write_text(
+            f"from ..{layer}.new import VALUE\n"
+        )
     git(root, "add", ".")
     git(root, "commit", "-qm", "move")
     selected = select_moves(base, "HEAD", repository=root)
     assert selected is not None
-    assert selected.tests == ["tests/test_reader.py"]
-    assert "wgsextract_cli.core.new" in selected.modules
+    assert selected.tests == [guard, "tests/test_reader.py"]
+    assert f"wgsextract_cli.{layer}.new" in selected.modules
     assert "wgsextract_cli.core.reader" in selected.modules
 
 
@@ -147,7 +164,7 @@ def test_1045_import_only_change_without_a_move_keeps_normal_selection(
 
 
 @pytest.mark.parametrize("docs_only", [True, False])
-def test_1045_queue_runs_full_windows_for_code_but_not_prose(
+def test_1045_queue_smokes_windows_for_code_but_not_prose(
     tmp_path: Path, docs_only: bool
 ) -> None:
     root, base = moved_repository(tmp_path)
@@ -164,22 +181,13 @@ def test_1045_queue_runs_full_windows_for_code_but_not_prose(
         (root / "README.md").write_text("Documentation\n")
     git(root, "add", ".")
     git(root, "commit", "-qm", "queue group")
-    output = subprocess.check_output(
-        [
-            sys.executable,
-            str(ROOT / "scripts/ci_changes.py"),
-            "--base",
-            base,
-            "--head",
-            "HEAD",
-            "--full-suite",
-        ],
-        cwd=root,
-        text=True,
-    )
+    output = run_router(root, base, "--queue")
     selected = dict(line.split("=", 1) for line in output.splitlines())
-    assert selected["windows_tests"] == ("[]" if docs_only else "all")
-    assert selected["ubuntu_tests"] == "all"
+    assert selected["windows_tests"] == "[]"
+    assert selected["ubuntu_tests"] == "[]"
+    assert json.loads(selected["queue_runners"]) == (
+        [] if docs_only else ["ubuntu-latest", "windows-latest"]
+    )
     assert selected["move_modules"] == "[]"
 
 

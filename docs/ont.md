@@ -85,9 +85,37 @@ signature matches, **before** its read names are probed. A failed CRAM read-name
 is an error, never a silent fallback to paired short-read extraction.
 The usual realignment disk-space preflight also applies to streamed ONT reads.
 
+### Experimental CPU backend: bonefish
+
+Pass `--aligner bonefish` to `align` or `realign` for ONT DNA or PacBio HiFi.
+The default aligner selection is unchanged. For example:
+
+```sh
+wgsextract align --r1 reads.fastq.gz --platform ont --aligner bonefish --ref hs38.fa
+wgsextract realign --input reads.cram --platform hifi --aligner bonefish \
+  --input-ref original.fa --ref hs38.fa --format CRAM
+```
+
+Install [bonefish 0.5.2 or later](https://github.com/DylanCosto/bonefish/releases/tag/v0.5.2)
+and put `bonefish` on `PATH` with samtools 1.13 or later. WGSE checks the
+versions and does not download them. The upstream release has Linux
+x86-64/arm64 (glibc 2.28+) and Apple Silicon binaries. On Windows use the
+Linux CLI inside WSL, or use minimap2 natively. The Bioconda 0.5.0 build
+predates the modification-tag fix and is not supported.
+
+WGSE selects bonefish's `dna` for ONT (`--preset map-ont`) and `hifi` for
+HiFi (`--preset map-hifi` or `ccs`). The DNA scoring is closer to minimap2's
+`lr:hq` than to `map-ont`, so mapped locations and MAPQ can differ. CLR,
+RNA, short reads and `--gpu` are not supported with this backend. WGSE
+streams the same tagged, primary reads as its minimap2 path and uses samtools
+to produce a sorted and indexed BAM or CRAM, including the lossless CRAM
+profiles. Bonefish runs in one pass (`--chunk-size` does not apply); a failed
+mapping step restarts from the beginning. See [hardware](hardware.md#experimental-bonefish)
+before using it on a whole genome.
+
 ### Lossless output profiles
 
-`align` and `realign` accept `--output-profile default|archive|calling`.
+`align` and `realign` accept `--output-profile default|archive|calling|fast`.
 The default leaves `--format` and the installed encoder's defaults unchanged.
 The other profiles select CRAM when `--format` is omitted. An explicit
 profile conflicts with `--format BAM` and is refused; use
@@ -99,10 +127,14 @@ instead, explicit `--format BAM` wins and the effective profile is default
 | --- | --- | --- |
 | `archive` | CRAM 3.1, samtools' archive compression | Modern htslib and GATK 4.7+ |
 | `calling` | CRAM 3.0, normal compression | GATK and older htslib-based callers, including DeepVariant |
+| `fast` | CRAM 3.1, samtools' fast compression; larger files | Modern htslib and GATK 4.7+ |
 
-Both are lossless: full supplementary SEQ/QUAL, soft clipping and MM/ML/MN
+All are lossless: full supplementary SEQ/QUAL, soft clipping and MM/ML/MN
 tags are retained. Archive trades encoding time for smaller files; savings
-depend on the reads. Calling avoids DeepVariant's CRAM 3.1 compatibility
+depend on the reads. Fast makes the opposite trade-off: the measured
+[Linux post-alignment slice](resource_estimates.md#fast-profile-on-a-linux-hg002-slice)
+was 7.3% faster and 21% larger. This is separate from the aligner's `--fast`
+preset, which can change alignments. Calling avoids DeepVariant's CRAM 3.1 compatibility
 copy, not every caller's other staging requirements. Native pbmm2 only
 writes BAM: auto selects minimap2 for PacBio CRAM profiles, while explicit
 `--aligner pbmm2` is refused with a profile-specific message.
@@ -134,7 +166,7 @@ wgsextract align --r1 reads_R1.fastq.gz --r2 reads_R2.fastq.gz \
   --ref hs38.fa --output-profile calling
 ```
 
-Set `output_profile = "calling"` (or `"archive"`) in `config.toml` for a
+Set `output_profile = "calling"` (or `"archive"` or `"fast"`) in `config.toml` for a
 persistent default; `--output-profile default` overrides it. The typed API
 and server expose the same `output_profile` option. The result manifest
 records the effective profile in `metrics.output_profile`. Changing the
@@ -142,9 +174,9 @@ profile invalidates realign's completed alignment and chunk resume state.
 Installed samtools is checked for the requested options and version before
 mapping; WGS Extract does not install it.
 
-`info`, extraction and bcftools calling read both profiles. Older
+`info`, extraction and bcftools calling read all profiles. Older
 DeepVariant/Clair3 builds use the existing temporary compatible copy for
-archive output. GATK 4.7 and newer read CRAM 3.1 directly; whole-file
+CRAM 3.1 output. GATK 4.7 and newer read CRAM 3.1 directly; whole-file
 calling with an identified older GATK is refused before making a .dict. Use
 calling output, convert to BAM (`bam to-bam`), or specify `vcf gatk
 --region` for the existing regional BAM conversion.
@@ -246,6 +278,9 @@ wgsextract bam merge run1.bam run2.bam --sample HG002 --output HG002.bam
   across them, are refused.
 - **Reference.** Inputs must share contig names and lengths, and MD5s where
   both headers list them.
+- **Output.** The BAM or CRAM and its index are replaced together, and old
+  indexes are removed. A destination that is the same file as an input or its
+  index is refused, even if it has a different name through a link.
 - **Duplicates.** The first 5,000 reads of each input are compared. A run
   included twice (the same reads, as sequenced, in two inputs, even if
   realigned) is refused, as are ONT runs sharing read IDs, which name
@@ -261,8 +296,24 @@ wgsextract bam merge run1.bam run2.bam --sample HG002 --output HG002.bam
 
 `basecall` turns POD5 signal (a file, or a folder searched recursively) into an
 unaligned BAM with ONT's [Dorado](https://github.com/nanoporetech/dorado), 1.0
-or newer. Dorado is optional and isn't installed with WGS Extract: download the
-release for your system, then put its `bin` folder on PATH, set
+or newer. Dorado is optional and is licensed under the **Oxford Nanopore
+Technologies PLC. Public License Version 2.0** (the licence file of release
+2.2.0), which allows use for research purposes only, with data from Oxford
+Nanopore devices.
+
+WGS Extract installs Dorado 2.2.0 once you accept that licence: the Tools
+page's Install button asks first, or run
+`wgsextract deps install dorado --accept-license`. Without
+`--accept-license` the command shows the licence and downloads nothing. It
+downloads ONT's official release for Linux x64 (about 3.5 GB) or ARM64
+(1.8 GB; ONT's default CUDA 12 build), Apple silicon Macs (52 MB) or
+Windows x64 (2.8 GB), checks its pinned SHA-256, and unpacks it into
+`dorado` under the managed tools folder (`jar_directory`). The Linux and
+Windows releases include CUDA libraries. `wgsextract deps uninstall dorado`
+removes that release folder only. `ref needs` never accepts the licence for
+you, so the app's Install and Continue leaves Dorado to the Tools page.
+
+A Dorado you install yourself works too: put its `bin` folder on PATH, set
 `dorado_executable` in config.toml, or pass `--dorado-path`. A missing or older
 Dorado stops the command with that hint before anything runs. FAST5 input is
 refused with the `pod5 convert fast5` command that converts it.
@@ -330,13 +381,17 @@ directory and are removed after the run.
 
 `vcf clair3` runs [Clair3](https://github.com/HKU-BAL/Clair3) 2.x, an
 ONT-trained small-variant caller. It is optional, and DeepVariant remains the
-default ONT caller. The Pixi environment pins Clair3 2.0.5 or newer, which
+default ONT caller. The CPU Pixi environment locks Clair3 2.0.6, which
 Bioconda builds for **Linux x86-64, Linux ARM64 and Apple Silicon macOS**.
 It is not available on Windows (use WSL2) or Intel Macs. Install it into its
 own Pixi environment with `pixi install -e clair3`. The CLI checks for it but
 never installs it.
 
-Clair3 2.0.5 bundles htslib 1.24 and reads CRAM 3.1 itself. Older Clair3
+Clair3 2.0.6 no longer counts reads clipped at a deletion breakpoint as
+reference support ([Clair3 #493](https://github.com/HKU-BAL/Clair3/pull/493)).
+That can change reported indel allele fractions compared with 2.0.5.
+
+Clair3 2.0.5 and newer read CRAM 3.1 directly. Older Clair3
 builds on `PATH` can't decode some CRAM 3.1 blocks (#604), so for them the
 command calls from a temporary CRAM 3.0 copy.
 
@@ -346,11 +401,13 @@ It preserves the CPU streaming pipeline and high-depth scaling, including
 gVCF; it does not select upstream's CUDA disk-tensor pipeline. Preflight
 refuses missing/unpatched packages or unavailable PyTorch MPS, even with
 `--no-preflight`, rather than falling back or installing anything. On Apple
-Silicon, `pixi install -e clair3` installs the pinned package
+Silicon, run `pixi install -e clair3-mps` to install the pinned 2.0.5 MPS package
 ([release and pin](../native/clair3/README.md#packaging-and-release)).
-Models are resolved and checked exactly as on the CPU; the new package
+Its patch needs porting to 2.0.6, so MPS does not include that release's fixes.
+Models are resolved and checked the same way as on the CPU; the MPS package
 redistributes **no weights** (ONT Rerio's licence is research-only).
-Whole-genome MPS qualification is still pending.
+This is the WGSE-patched build; [upstream MPS support](https://github.com/WGSExtract/wgsextract-cli/issues/985)
+is tracked separately.
 
 On an M1 Pro (10 cores, 32 GiB; four calling threads), the original-alignment
 public HG002 chr20:10-11 Mb slice produced identical **1,830 sites, alleles,
@@ -367,14 +424,32 @@ reference records identical in every column**. QUAL differed by at most
 0.03; six PL fields and two GQ fields differed by one, without changing GT
 or FILTER. In an awake paired repeat (2026-11-19, `caffeinate`, shared bench
 lock), CPU took **20.36 min** and MPS **15.19 min**: about **1.34x** end to
-end, with the same results. Whole-genome qualification remains pending. See the
-[sizing table and caveats](resource_estimates.md#clair3-on-the-gpu).
+end, with the same results. See the [sizing table and caveats](resource_estimates.md#clair3-on-the-gpu).
+
+On the same M1 Pro, [paired whole-primary-genome runs](https://github.com/WGSExtract/wgsextract-cli/issues/1101#issuecomment-7264733347)
+used native Clair3's opt-in LongPhase intermediate phasing and gVCF. They
+called chr1–22, chrX, chrY and chrM separately. CPU took **11 h 27 min** and
+MPS **8 h 21 min** for calling, excluding staging. See the
+[resource measurements](resource_estimates.md#clair3-on-the-gpu).
+RTG `vcfeval` gave identical scores for CPU and MPS autosomal PASS calls
+against HG002 GRCh38 GIAB v4.2.1 with no QUAL tuning:
+
+| GIAB evaluation region | SNV precision / recall / F1 | Indel precision / recall / F1 |
+| --- | --- | --- |
+| Confident | 0.9978 / 0.9951 / 0.9964 | 0.9043 / 0.8345 / 0.8680 |
+| Confident ∩ v3.5 all-difficult | 0.9887 / 0.9886 / 0.9886 | 0.8591 / 0.7656 / 0.8097 |
+
+The paired whole-genome outputs were not identical: two VCF variant keys
+(CHROM/POS/REF/ALT/FILTER/GT) appeared only in CPU and one only in MPS.
+Some records with matching keys had different QUAL or annotations.
+MPS emitted one extra gVCF reference record; the other reference records
+matched in every column.
 
 On **x86-64 Linux**, `vcf clair3 --gpu` runs its neural networks on an NVIDIA
-GPU from HKU's CUDA image of the same Clair3
-2.0.5, pinned by digest (`docker pull
-hkubal/clair3:v2.0.5_gpu@sha256:3f660a693142db0aa8361a58fb6379fc6e3eeead20916eaae5614bd00d21cbeb`,
-about 4.5 GB; `clair3_gpu_image` in `config.toml` for another build). It needs
+GPU from HKU's CUDA image of Clair3
+2.0.6, pinned by digest (`docker pull
+hkubal/clair3:v2.0.6_gpu@sha256:d4aaf4462836d3a2a63e671b0a60a5dd7d8fc2bd20ff4a6acf647b0a2fa2f069`,
+about 5.7 GB to download; `clair3_gpu_image` in `config.toml` for another build). It needs
 x86-64 Linux (or WSL2), the NVIDIA driver, Docker and the NVIDIA Container
 Toolkit; the CLI checks for them and the image but installs nothing. Clair3
 starts a GPU worker only on a GPU with 7.8 GiB free, so the command gives it
@@ -387,8 +462,8 @@ model still comes from `--model`, `clair3_model` or the reads' metadata, as
 on the CPU, and is checked the same way; a bundled model name needs the
 `clair3` Pixi environment, otherwise pass the model's directory.
 
-The CUDA GPU mode needs far more disk than CPU or MPS: Clair3 2.0.5 writes every
-full-alignment tensor into its work folder in the output directory before the
+The CUDA GPU mode needs far more disk than CPU or MPS: in the Clair3 2.0.5
+benchmarks below, it wrote every full-alignment tensor into its work folder before the
 GPU predicts any, about 100 GiB for a 43x whole genome and two to four times
 that for 6-15x reads, which send it more low-quality candidates. Clair3 has
 no option to stream or batch them. `vcf clair3` samples the reads' depth,
@@ -458,8 +533,9 @@ different accuracy (hac/sup) or basecaller version is allowed with a warning.
 HiFi and Illumina models are refused, as are `*_with_mv` models, which need
 Dorado move tables and `--enable_dwell_time`.
 
-A `NAME` is one of the models Bioconda bundles in the environment
-(`.pixi/envs/clair3/bin/models`; the error lists them). Download others
+A `NAME` is one of the models Bioconda bundles in the selected environment
+(`.pixi/envs/clair3/bin/models` for CPU and NVIDIA, or
+`.pixi/envs/clair3-mps/bin/models` for MPS; the error lists them). Download others
 (for example Dorado v4.2/v4.3 models) from HKU's PyTorch catalogs, keeping
 the directory name:
 
@@ -482,6 +558,52 @@ digests pinned in `src/wgsextract_cli/assets/clair3/models.json`, which
 covers 31 ONT models from both catalogs. A mismatch is an error. A model
 without a pin, such as a custom one, runs with a warning.
 
+#### Clair3 split inference
+
+The experimental ONNX commands support only Clair3 2.0.5's ONT
+`r1041_e82_400bps_sup_v400` checkpoints. Get the two `.pt` files from HKU
+using the explicit download above, substituting `v400` for `v420` in the
+model name. The model is subject to the research-only ONT Public License
+1.0. WGS Extract does not distribute the checkpoint or its ONNX export.
+
+On Linux x64, install the optional environment, then export the local files:
+
+```sh
+pixi install --locked -e onnx
+wgsextract ref clair3-onnx --stage pileup \
+  --checkpoint clair3-models/r1041_e82_400bps_sup_v400/pileup.pt \
+  --output pileup.onnx
+wgsextract ref clair3-onnx --stage full_alignment \
+  --checkpoint clair3-models/r1041_e82_400bps_sup_v400/full_alignment.pt \
+  --output full_alignment.onnx
+```
+
+The exporter checks the SHA-256 of both the input checkpoint and the generated
+graph. It runs offline and leaves the previous output intact if a checksum
+doesn't match.
+
+On native Windows x64 or Linux x64, install `onnx` explicitly and score an
+array saved by a Clair3 feature pipeline:
+
+```text
+wgsextract vcf clair3-onnx --stage pileup --model pileup.onnx --tensors pileup.npy --output pileup.prediction
+```
+
+The input is an uncompressed NumPy `.npy` array from the model's inference
+boundary: pileup is `int32` `(N, 33, 18)` after Clair3's high-depth scaling;
+full alignment is `int8` `(N, 89, 33, 8)` without move-table features. Keep
+the candidate positions and alternate allele information in the same row
+order on the machine that created the tensors; neither is in the array.
+The output is a NumPy `float32` array with one row per candidate (24
+columns for pileup, 90 for full alignment), not a VCF.
+
+This is a stage for pipelines that already produce these tensors. It does
+not add a BAM-to-tensor command, decode VCF records, or phase variants on
+Windows. For a complete native Clair3 run, use Linux; on Windows, use WSL
+or Docker. No GPU execution provider is supported by this stage.
+
+#### Clair3 accuracy on public HG002
+
 On a 1 Mb slice (chr20:10-11 Mb) of public HG002 R10.4.1 sup reads (ONT's
 GIAB 2023.05 release, which records `basecaller_cfg
 dna_r10.4.1_e8.2_400bps_sup@v4.0.0`), realigned with `realign` and scored with
@@ -498,6 +620,53 @@ dna_r10.4.1_e8.2_400bps_sup@v4.0.0`), realigned with `realign` and scored with
 The callers are within a few indels of each other on this slice, so
 DeepVariant stays the default. Results on all of chr20 are under
 [Validation on GIAB HG002](#validation-on-giab-hg002).
+
+#### Clair3 intermediate phasing
+
+`vcf clair3` keeps WhatsHap for the intermediate phasing that feeds
+full-alignment calling. To try LongPhase, pass
+`--use_longphase_for_intermediate_phasing=True` to the **native Clair3
+launcher**, not to `wgsextract vcf clair3`. On Apple Silicon, the native
+`wgse-clair3` launcher also accepts `--device=mps --use_gpu=False` to keep
+the streaming pipeline. Native invocations bypass WGS Extract's preflight.
+This setting is separate from the phaser selection in [`vcf phase`](#phasing).
+
+In the [paired HG002 ONT run](https://github.com/WGSExtract/wgsextract-cli/issues/1124#issuecomment-7175184658)
+on the M1 Pro (Clair3 2.0.5, four threads, gVCF), switching from WhatsHap
+to LongPhase cut the chr20 phasing job from **190.88 to 21.00 s** on CPU.
+For the full chr20–22 call, elapsed time dropped from **38.09 to 35.34 min**
+on CPU and **29.49 to 24.23 min** on MPS. Chr20 PASS-call scores were the
+same on CPU and MPS for each phaser (RTG `vcfeval`, HG002 GRCh38 GIAB v4.2.1):
+
+| GIAB evaluation region | Phaser | SNV precision / recall / F1 | Indel precision / recall / F1 |
+| --- | --- | --- | --- |
+| Confident | WhatsHap | 0.9984 / 0.9963 / 0.9973 | 0.8908 / 0.8175 / 0.8526 |
+| Confident | LongPhase | 0.9986 / 0.9965 / 0.9975 | 0.8894 / 0.8176 / 0.8520 |
+| Confident ∩ v3.5 all-difficult | WhatsHap | 0.9899 / 0.9894 / 0.9896 | 0.8381 / 0.7408 / 0.7865 |
+| Confident ∩ v3.5 all-difficult | LongPhase | 0.9913 / 0.9899 / 0.9906 | 0.8362 / 0.7408 / 0.7856 |
+
+Across chr20–22, gVCF reference records changed with the phaser:
+**6,845,106** with WhatsHap vs **6,848,537** with LongPhase.
+
+A [Linux CPU repeat on chr20 alone](https://github.com/WGSExtract/wgsextract-cli/issues/1124#issuecomment-7216944181)
+used the same HG002 ONT release and model, four threads and gVCF. WhatsHap
+and LongPhase took **31.52 and 24.87 min** end to end; the phase jobs took
+**200.18 and 21.64 s**. Pileup was also slower in the WhatsHap arm, before
+the phaser ran, so the full wall-time difference is not a controlled
+estimate of the phaser's effect.
+
+| GIAB evaluation region | Phaser | SNV precision / recall / F1 | Indel precision / recall / F1 |
+| --- | --- | --- | --- |
+| Confident | WhatsHap | 0.9985 / 0.9965 / 0.9975 | 0.8931 / 0.8167 / 0.8532 |
+| Confident | LongPhase | 0.9987 / 0.9968 / 0.9978 | 0.8907 / 0.8158 / 0.8516 |
+| Confident ∩ v3.6 all-difficult | WhatsHap | 0.9901 / 0.9893 / 0.9897 | 0.8413 / 0.7397 / 0.7872 |
+| Confident ∩ v3.6 all-difficult | LongPhase | 0.9917 / 0.9903 / 0.9910 | 0.8377 / 0.7383 / 0.7849 |
+
+The chr20 gVCF had **3,081,383** WhatsHap reference records and **3,085,105**
+LongPhase reference records, of which **3,078,909** matched in every column.
+The lower indel F1 with LongPhase has not been shown to fall within run-to-run
+variation. These ONT results do not establish a whole-genome saving or
+qualify a PacBio default.
 
 ## Structural variants
 
@@ -608,7 +777,7 @@ Platform detection, tagged CPU alignment/realignment, x86-64 DeepVariant
 ONT_R104 calling, optional Clair3 calling (Linux and Apple Silicon), Sniffles SV calling,
 optional modkit CpG methylation and optional read-backed phasing are supported.
 
-### Promoter and CpG island summaries
+### Promoter, CpG island and imprinted DMR summaries
 
 Use `methylation regions` on a coordinate-sorted, strand-combined CpG
 bedMethyl from `methylation pileup`, or on a precomputed modkit-style
@@ -623,6 +792,8 @@ wgsextract methylation regions -i sample.cpg.bedmethyl.gz --ref hg38.fa \
   --build hg38 --preset promoters --outdir reports
 wgsextract methylation regions -i sample.cpg.bedmethyl.gz --ref hg38.fa \
   --build hg38 --preset cpg-islands --outdir reports --download
+wgsextract methylation regions -i sample.cpg.bedmethyl.gz --ref hg38.fa \
+  --build hg38 --preset imprinted-dmrs --outdir reports
 ```
 
 - `promoters` uses primary-chromosome
@@ -642,6 +813,14 @@ wgsextract methylation regions -i sample.cpg.bedmethyl.gz --ref hg38.fa \
   islands, the first run needs explicit `--download`; subsequent runs verify and
   reuse the cached table in the reference library's `methylation/` directory.
   The request sends only the public table name to UCSC, never sample data.
+- `imprinted-dmrs` uses 14 bundled GRCh38 differentially methylated regions
+  (DMRs), including imprinting centers and secondary DMRs. Use `--build hg38`
+  with matching input and FASTA. T2T and GRCh37 are not supported for this
+  preset; it never lifts coordinates over. The preset runs locally with no
+  download and works with both pooled calls and `--partition-hp`.
+  It reports methylation for research, not clinical imprinting results or
+  X-inactivation. These intervals are separate from the broader `qc roh`
+  review regions. HP1 and HP2 do not identify the parent of origin.
 - BED positions are zero-based and half-open. A CpG belongs to a region when
   its reference C is inside, even when its G is outside. Overlapping regions
   each receive the CpG. Primary aliases (`21`, `chr21`, assembly accessions)
@@ -665,7 +844,63 @@ wgsextract methylation regions -i sample.cpg.bedmethyl.gz --ref hg38.fa \
 The output is `<input stem>.<build>.<preset>.methylation.tsv`, or `.parquet`
 with `--format parquet`. The result manifest records the reference,
 annotation version and checksums, and the promoter and coverage rules.
-These are pooled, descriptive summaries, not haplotype or imprinting calls.
+Without `--partition-hp`, these are pooled, descriptive summaries.
+For timing and disk measurements on public HG002 data, see
+[methylation region resource estimates](resource_estimates.md#methylation-regions).
+If you already have a site table and do not need haplotype comparisons,
+summarize that table rather than running modkit again.
+
+The [`imprinted-dmrs` BED](../src/wgsextract_cli/assets/methylation/hg38-imprinted-dmrs-v1.bed)
+adapts [Mackay, Bliek, Kagami et al. (2022), Table 2](https://doi.org/10.1186/s13148-022-01358-9),
+© The Author(s) 2022, under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+The retained coordinates are based on [Monk et al.](https://doi.org/10.1080/15592294.2016.1264561).
+We converted the source positions from 1-based closed to 0-based half-open
+BED and removed footnote markers. The 37 bp `MEG3/DLK1:IG-DMR` row, which
+cites a different coordinate source, is omitted; `MEG3:TSS-DMR` is retained.
+
+### Split region summaries by haplotype
+
+On Linux or macOS with modkit 0.6.4, add `--partition-hp` and pass the
+coordinate-sorted, indexed BAM or CRAM from `vcf phase --haplotag`. The
+alignment must retain its MM/ML tags and have HP tags on reads in the
+selected regions. Use the original indexed alignment FASTA. The command
+does not phase the reads again, and it does not fetch sample data.
+
+```bash
+wgsextract methylation regions -i phased/haplotagged.bam --ref hg38.fa \
+  --build hg38 --preset promoters --partition-hp \
+  --phase-blocks phased/phased.blocks.tsv --threads 4 --outdir reports
+```
+
+In this mode, the command writes `<input stem>.<build>.<preset>.methylation.hp.tsv`
+or `.methylation.hp.parquet`, without keeping intermediate bedMethyl files.
+The [row schema](../src/wgsextract_cli/assets/schemas/wgsextract.methylation-regions-hp.1.schema.json)
+describes the output. Each region and modification has `combined`, `hp1`,
+`hp2`, and `unphased` rows, with coverage thresholds applied independently.
+`unphased` counts are the site-level `combined` counts minus HP1 and HP2;
+they include calls without a usable HP tag. Use `observed_valid_calls` to
+see counts even below the reporting threshold. An absent or low-coverage
+partition has no percentage, not 0%.
+
+- The `combined` row reports `shared_qualified_cpgs` and, when there are
+  enough shared CpGs, `hp1_minus_hp2_pp`. This signed difference subtracts
+  HP2 from HP1 in percentage points, weighting each group by its own valid
+  depth on **the same CpGs**. It is not necessarily the difference between
+  the two partition rows' `pooled_percent` values.
+- A `single_ps` result requires one consistent PS among overlapping
+  haplotagged MM/ML reads. It does not assert phase-block bounds. Provide
+  `--phase-blocks` from the **same phasing run** to additionally require
+  the entire region to fit within one matching block (`single_block`).
+  `cross_block`, `missing_ps`, `phase_set_mismatch`, `outside_block`,
+  `no_phased_reads`, `no_transcript`, and `contig_absent` leave the difference
+  blank. The phase check conservatively includes reads overlapping the one-base right pad
+  used to capture reverse-strand CpG calls.
+- HP labels are local to the phase set. They do not identify maternal or
+  paternal copies, and the result does not call imprinting.
+
+The manifest records the modkit partition method, coverage cutoffs, and
+whether a phase block table was used. The pinned UCSC annotation download
+rules are the same as for the precomputed workflow.
 
 ## Phasing
 
@@ -685,9 +920,11 @@ wgsextract vcf phase --input sample.cram --vcf-input calls.vcf.gz --ref hs38.fa.
   installed, otherwise WhatsHap. LongPhase is long-read only; short reads get
   WhatsHap and a `short_read_phasing` warning, since short reads link few
   variants.
-- The VCF sample is the one named by the reads' `@RG SM`; a single-sample VCF
-  is used as is. Existing `PS` values are dropped and recomputed, so a phased
-  benchmark VCF (GIAB's `PS` is a string) can be re-phased.
+- For a multi-sample VCF, use `--sample` or
+  [configure a matching sample identity](usage.md#choosing-a-vcf-sample).
+  If the reads' `@RG SM` differs from the selected sample, phasing stops. Existing
+  `PS` values are dropped and recomputed, so a phased benchmark VCF
+  (GIAB's `PS` is a string) can be re-phased.
 - WhatsHap is single-threaded; `--threads` runs contigs in parallel.
 - The result manifest records `heterozygous_variants`, `phased_variants`,
   `phased_pct`, `phase_blocks` and `block_n50_bp` (block span = last minus
@@ -726,12 +963,24 @@ pixi install -e longtr           # or -e strkit; checked, not installed
 wgsextract typing str --input sample.cram --ref hs38.fa.gz
 ```
 
-- The output contract is the same for every caller: `<stem>.str.tsv` with one
-  row per repeat, a `repeat_outside_normal_range` warning per flagged repeat
+- The output contract is the same for every caller: `<stem>.str.tsv` (or
+  `<stem>.str.parquet` with `--format parquet` and PyArrow) with one row per
+  repeat. There is a `repeat_outside_normal_range` warning per flagged repeat
   and the `repeat_caller` metric. GRCh37 has no NOTCH2NLC, so on hg19 its
   row reads "not available on hg19" with a `repeat_unavailable` warning. LongTR writes `<stem>.str.vcf.gz`; STRkit
   `<stem>.str.vcf` and `<stem>.str.strkit.json`. LongTR gives no confidence
-  interval, so its `ci` column is `-`.
+  interval, so its `ci` column is `-`. Typed allele counts, intervals and
+  support are in both formats and in `details.repeat_calls` in the result
+  JSON; see the [manifest contract](result-manifest.md#repeat-calls).
+- `--loci HTT,FMR1,AR` sizes only those case-sensitive catalog IDs. Selection
+  preserves catalog order, including all variants of a compound ExpansionHunter
+  locus. LongTR takes the ID from column 5 and STRkit from the `ID=` attribute
+  in column 4. Any unknown ID is an error. Targeted runs add a hash of the
+  selected IDs to the `.str` prefix, so they don't replace full-catalog
+  results. Custom loci without disease thresholds are still reported, with no
+  assigned disease range.
+- `--catalog FILE` accepts [portable custom repeat catalogs](str-catalogs.md)
+  across both read types.
 - The bundled catalog (`commands/genotyping/str_catalog/`, rebuilt by
   `scripts/build_str_catalog.py`) uses ExpansionHunter's reference regions,
   so counts are in the units of the STRchive thresholds, with STRchive's
@@ -749,13 +998,14 @@ wgsextract typing str --input sample.cram --ref hs38.fa.gz
   expansion in 2 of 247 reads, and LongTR an FXN one in 1 of 1.
   When every called allele is low support, the status is `unresolved`, not
   pathogenic or normal. Expected ploidy is two autosomal copies and one X
-  copy for males or two for females (the explicit or inferred `--sex`).
+  copy for males or two for females (from `--sex` or the sample's sex fact).
+  `--x-copies 1|2` overrides the X copy count.
   A missing allele is not evidence of homozygosity: incomplete recessive
   calls are `unresolved`, even when the observed allele is expanded.
-  Raw sizes remain in the TSV and caller files. These unresolved calls emit
+  Raw sizes remain in the table and caller files. These unresolved calls emit
   `repeat_unconfirmed`, count in `unconfirmed_repeats` rather than the normal
-  range or `flagged_repeats`, and appear in the personal report's overview
-  warnings.
+  range or `flagged_repeats`, and appear in the personal report's Repeat
+  Expansions section.
   If clipped reads independently suggest an unsized expansion, the unresolved
   call also retains `repeat_outside_normal_range`, its `flagged_repeats` count,
   and the clinical-confirmation warning.
@@ -851,7 +1101,11 @@ the scope so they do not overwrite whole-header reports.
 ## Validation on GIAB HG002
 
 ONT's public HG002 R10.4.1 run (`PAO83395`, giab_2023.05, sup v4.0.0 with
-5mCG/5hmCG, about 51x by `samtools coverage`, CC BY 4.0) was put through the CLI. The steps were:
+5mCG/5hmCG, about 51x by `samtools coverage`) was put through the CLI. The
+[ONT registry](https://registry.opendata.aws/ont-open-data/) currently states
+CC BY-NC 4.0. The historical terms for this May 2023 dataset are unspecified;
+older WGSE provenance's CC BY-only wording does not establish commercial
+permission. The steps were:
 
 - `extract` a region from ONT's alignment;
 - `realign` it to hs38 with the ONT preset;

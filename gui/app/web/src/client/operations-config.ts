@@ -1,10 +1,11 @@
-import { configEditorControls, configValueKey } from "../../../shared/rendering.js";
+import { configEditorControls, configValueKey, firstPathValue, splitPathList } from "../../../shared/rendering.js";
 import { api } from "./api.js";
 import { boundFieldKey, configSettingBindings, errorMessage, formatLabel, syncSharedField } from "./model.js";
 import { scheduleRender } from "./rerender.js";
 import { state } from "./state.js";
 import { appendTerminal } from "./terminal.js";
 import { persistBundleState, type PersistBundleStateOptions } from "./operations-state.js";
+import { clearActionPrecheckCache, clearDataSourceCache, clearFileStateCache } from "./operations-data.js";
 import { askToMoveSettingFolder } from "./workspace-location.js";
 import type { ConfigLoadResponse, ConfigSaveResponse, ConfigSetting, ControlSpec } from "../../../shared/types.js";
 
@@ -26,6 +27,7 @@ export async function loadConfig(control: ControlSpec) {
     }
 }
 export async function fieldValueChanged(value: string, control: ControlSpec) {
+    state.autoFilledFieldIDs.delete(control.id);
     const movable = configSettingBindings(control.id).find((binding) => binding.setting.moveContents === true);
     if (movable) {
         await configSettingChanged(value, movable.setting, movable.control);
@@ -33,12 +35,44 @@ export async function fieldValueChanged(value: string, control: ControlSpec) {
         return;
     }
     state.fieldValues[control.id] = value;
-    await syncBoundConfigSettings(control.id, value, { removeFieldIDs: [control.id] });
+    clearActionPrecheckCache();
+    const isMulti = control.kind === "path" && control.multiple === true && splitPathList(value).length > 1;
+    const configValue = control.kind === "path" && control.multiple === true ? firstPathValue(value) : value;
+    await syncBoundConfigSettings(control.id, configValue, isMulti ? {} : { removeFieldIDs: [control.id] });
 }
-export async function checkedOptionsChanged(selectedIDs: Set<string>, control: ControlSpec) {
-    state.checkedOptions[control.id] = selectedIDs;
-    const value = [...selectedIDs].sort().join(",");
-    await syncBoundConfigSettings(control.id, value, { removeCheckedIDs: [control.id] });
+let checkedPersistQueue: Promise<void> = Promise.resolve();
+
+export function checkedOptionsChanged(selectedIDs: Set<string>, control: ControlSpec) {
+    return checkedOptionGroupsChanged([{ control, selectedIDs }]);
+}
+
+export function checkedOptionGroupsChanged(updates: readonly { control: ControlSpec; selectedIDs: Set<string> }[]) {
+    const snapshots = updates.map(({ control, selectedIDs }) => {
+        const copy = new Set(selectedIDs);
+        state.checkedOptions[control.id] = copy;
+        return { control, value: [...copy].sort().join(",") };
+    });
+    clearActionPrecheckCache();
+    const boundUpdates: Array<{ control: ControlSpec; setting: ConfigSetting }> = [];
+    const removeCheckedIDs: string[] = [];
+    for (const { control, value } of snapshots) {
+        const bindings = configSettingBindings(control.id);
+        if (bindings.length) {
+            removeCheckedIDs.push(control.id);
+            for (const binding of bindings) {
+                state.configValues[configValueKey(binding.control, binding.setting)] = value;
+                boundUpdates.push(binding);
+            }
+        }
+    }
+    const run = checkedPersistQueue.catch(() => {}).then(async () => {
+        for (const binding of boundUpdates) {
+            await saveConfig(binding.control, false, [binding.setting]);
+        }
+        await persistBundleState(removeCheckedIDs.length ? { removeCheckedIDs } : {});
+    });
+    checkedPersistQueue = run;
+    return run;
 }
 async function loadConfigIntoState(control: ControlSpec) {
     const result = await api<ConfigLoadResponse>("/api/config/load", {
@@ -46,6 +80,7 @@ async function loadConfigIntoState(control: ControlSpec) {
         body: { controlID: control.id, path: state.configFilePaths[control.id] },
     });
     state.configFilePaths[control.id] = result.path;
+    clearActionPrecheckCache();
     for (const setting of control.settings ?? []) {
         const value = (setting.key ? result.values[setting.key] : undefined) ?? setting.value ?? "";
         state.configValues[configValueKey(control, setting)] = value;
@@ -76,12 +111,14 @@ export async function configSettingChanged(value: string, setting: ConfigSetting
 }
 async function saveSetting(value: string, setting: ConfigSetting, control: ControlSpec) {
     state.configValues[configValueKey(control, setting)] = value;
+    clearActionPrecheckCache();
     const fieldKey = boundFieldKey(setting);
-    if (fieldKey) {
-        state.fieldValues[fieldKey] = value;
-    }
     await saveConfig(control, false, [setting]);
     if (fieldKey) {
+        state.fieldValues[fieldKey] = value;
+        clearDataSourceCache();
+        clearFileStateCache();
+        scheduleRender();
         await persistBundleState({ removeFieldIDs: [fieldKey] });
     }
 }

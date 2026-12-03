@@ -7,10 +7,10 @@ import argparse
 import logging
 import os
 import secrets
-import shutil
 import sys
 import tempfile
 from collections.abc import Iterable
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -89,6 +89,7 @@ def run(args: argparse.Namespace) -> None:
 
 def _run(args: argparse.Namespace) -> None:
     from wgsextract_cli.core.last_run import state_directory
+    from wgsextract_cli.core.workspace_activity import bound_workspace_release
     from wgsextract_cli.server.jobs import JobManager
 
     if args.openapi:
@@ -142,6 +143,10 @@ def _run(args: argparse.Namespace) -> None:
         if transport
         else state / "jobs"
     )
+    from wgsextract_cli.core.execution_context import current
+    from wgsextract_cli.core.network_policy import network_mode
+
+    discovery = state / ("mcp.json" if transport == "http" else "server.json")
     manager = JobManager(
         jobs,
         config_path=get_config_path(),
@@ -154,6 +159,12 @@ def _run(args: argparse.Namespace) -> None:
         default_outdir=settings.get("output_directory"),
         # As given: a worker allows a symlinked root as written, as here.
         allowed=roots,
+        network=network_mode(),
+        allow_large_download=current().allow_large_download,
+        ephemeral=bool(transport),
+        remove_discovery=partial(_remove_discovery, discovery)
+        if transport != "stdio"
+        else None,
     )
     try:
         if transport == "stdio":
@@ -163,7 +174,7 @@ def _run(args: argparse.Namespace) -> None:
                 manager,
                 guard,
                 port,
-                state / "mcp.json",
+                discovery,
                 allow_jobs=args.allow_jobs,
                 ready_json=args.ready_json,
             )
@@ -172,7 +183,7 @@ def _run(args: argparse.Namespace) -> None:
                 manager,
                 guard,
                 port,
-                state / "server.json",
+                discovery,
                 ready_json=args.ready_json,
                 listen=args.listen or configured.server.listen,
                 explicit_port=args.port is not None,
@@ -183,9 +194,8 @@ def _run(args: argparse.Namespace) -> None:
                 and args.public_url is None,
             )
     finally:
+        bound_workspace_release(manager.begin_shutdown())
         manager.shutdown()
-        if transport:
-            shutil.rmtree(jobs, ignore_errors=True)
 
 
 def _mcp_transport(args: argparse.Namespace) -> str | None:
@@ -201,17 +211,25 @@ def _made(folder: Path) -> Path:
 
 
 def _serve_mcp(manager: JobManager, guard: PathGuard, *, allow_jobs: bool) -> None:
+    from wgsextract_cli.core import stop
     from wgsextract_cli.server.mcp_server import McpServer
 
     logging.info(
         "WGS Extract MCP server on stdio"
         + (" (jobs allowed)" if allow_jobs else " (read-only queries)")
     )
-    server = McpServer(manager, guard, allow_jobs=allow_jobs, stdout=sys.stdout)
+    server = McpServer(manager, guard, allow_jobs=allow_jobs)
+
+    def serve() -> None:
+        # A blocked transport must not hold CPython's global stdin buffer.
+        with os.fdopen(os.dup(sys.stdin.fileno()), "rb") as stdin:
+            server.serve(stdin)
+
     try:
-        server.serve(sys.stdin)
+        stop.wait_for_io(serve)
     except (KeyboardInterrupt, SystemExit):
         logging.info("Stopping the MCP server.")
+        server.shutdown()
 
 
 def _serve_mcp_http(
@@ -223,6 +241,7 @@ def _serve_mcp_http(
     allow_jobs: bool,
     ready_json: bool,
 ) -> None:
+    from wgsextract_cli.core import stop
     from wgsextract_cli.server.mcp_http import PATH, listen, serve
     from wgsextract_cli.server.mcp_server import McpTools
 
@@ -244,12 +263,12 @@ def _serve_mcp_http(
             f"Clients send it as 'Authorization: Bearer {token}'.",
             ready_json=ready_json,
         )
+        stop.checkpoint()
         serve(McpTools(manager, guard, allow_jobs=allow_jobs), token, sock)
     except (KeyboardInterrupt, SystemExit):
         logging.info("Stopping the MCP server.")
     finally:
         sock.close()
-        _remove_discovery(discovery)
 
 
 def _serve_http(
@@ -264,8 +283,13 @@ def _serve_http(
     public_url: str | None = None,
     ignore_saved_public_url: bool = False,
 ) -> None:
+    from wgsextract_cli.core import stop
     from wgsextract_cli.server.http_api import Server
     from wgsextract_cli.server.listener import exact_headers, parse_listener
+
+    class SignalAwareServer(Server):
+        def service_actions(self) -> None:
+            stop.checkpoint()
 
     token = secrets.token_urlsafe(32)
     try:
@@ -277,7 +301,7 @@ def _serve_http(
             from wgsextract_cli.server.listener import Listener
 
             listener = Listener(listener.address, port)
-        server = Server(
+        server = SignalAwareServer(
             listener.port,
             token,
             manager,
@@ -321,7 +345,6 @@ def _serve_http(
         logging.info("Stopping the server.")
     finally:
         server.server_close()
-        _remove_discovery(discovery)
 
 
 def _announce(

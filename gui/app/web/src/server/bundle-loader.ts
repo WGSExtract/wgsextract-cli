@@ -3,9 +3,11 @@ import { readFile, readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { mergeIconMaps, parseIconMapToml } from "../../../shared/icon-map.js";
 import { parseJsonWithComments } from "../../../shared/json-comments.js";
-import { localizeManifest, localizationLabels, mergeTables, parseTomlStrings, parseTomlStringValue } from "../../../shared/localization.js";
+import { isDesktopStringKey, localizeManifest, localizationLabels, mergeTables, parseTomlStrings, parseTomlStringValue } from "../../../shared/localization.js";
 import type { BundleManifest, BundlePage, ExitCodeReference, LocalizedOption, SetupStep, StringMap } from "../../../shared/types.js";
-import { bootstrapConfigFiles, initialCheckedOptions, initialConfigFilePaths, initialConfigValues, initialFieldValues, loadBundleState, takeBundleStateWarning, } from "./config-store.js";
+import { loadBundleState, takeBundleStateWarning } from "./bundle-state.js";
+import { bootstrapConfigFiles } from "./config-bootstrap.js";
+import { initialCheckedOptions, initialConfigFilePaths, initialConfigValues, initialFieldValues } from "./config-store.js";
 import { isSafePageFileName } from "./paths.js";
 import { usersWorkspaceFor } from "./users-workspace.js";
 import { validatePlatformScriptSets } from "./platform-scripts.js";
@@ -13,6 +15,7 @@ import { validateManifest } from "./manifest-validator.js";
 import { bundleArchiveFormat, extractBundleArchive } from "./bundle-archive.js";
 import { errnoCode, errorMessage } from "./errors.js";
 import { lastResultDocumentPaths } from "./last-result-documents.js";
+import { cloudStorageAliases } from "./storage-paths.js";
 
 const CHOOSE_BUNDLE_MESSAGE = "Choose a bundle folder, manifest.json file, or bundle archive (.zip, .tar, .tar.gz, .tgz).";
 
@@ -103,7 +106,12 @@ export async function loadStringTable(manifest: BundleManifest, locale: string, 
     const builtinOverlay = locale === "en" ? {} : await readBuiltinTable(locale, repoRoot);
     const bundleBase = await readBundleTable(defaultCode, bundleRoot);
     const bundleOverlay = locale === defaultCode ? {} : await readBundleTable(locale, bundleRoot);
-    return mergeTables(builtinBase, builtinOverlay, bundleBase, bundleOverlay);
+    // Bundles localize their own content, not app-owned desktop prompts such as Uninstall.
+    const bundleStrings = mergeTables(bundleBase, bundleOverlay);
+    for (const key of Object.keys(bundleStrings)) {
+        if (isDesktopStringKey(key)) delete bundleStrings[key];
+    }
+    return mergeTables(builtinBase, builtinOverlay, bundleStrings);
 }
 export async function loadIconMap(repoRoot: string, bundleRoot: string) {
     const builtin = await readOptionalIconMap(path.join(builtinResourcesRoot(repoRoot), "BuiltinIconMap", "iconmap.toml"));
@@ -279,9 +287,13 @@ export async function loadLocalizedBundle(locale: string | undefined, repoRoot: 
         usingSystemDefaultLocale: !locale && !bundleState.localizationCode,
         bundleRootPath: bundleRoot,
         usersWorkspacePath: usersWorkspaceFor(bundleRoot),
+        cloudStorageAliases: rawManifest.id === "wgs-extract" ? await cloudStorageAliases() : null,
         sourceRootPath: sourceBundleRoot,
         lastResultDocumentPaths: await lastResultDocumentPaths(bundleRoot),
-        bundleState,
+        bundleState: {
+            ...bundleState,
+            jobHistory: bundleState.jobHistory.map((job) => ({ ...job, title: table[job.title] ?? job.title })),
+        },
         configFilePaths,
         configValues,
         fieldValues,

@@ -3,6 +3,7 @@
 import os
 import shutil
 import subprocess
+import sys
 import zipfile
 from pathlib import Path
 
@@ -10,19 +11,20 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 WINDOWS_INSTALLER = ROOT / "install_windows.bat"
+GUI_INSTALLER = (
+    ROOT / "gui/examples/WGSExtract/scripts/windows/setup-wgsextract-pixi.ps1"
+)
 SHELLS = [
     shell
     for name in ("powershell", "pwsh")
     if (shell := shutil.which(name)) is not None
 ]
+# #1769, #1836: allow headroom over the 63.61 s observed on hosted Windows.
+ARCHIVE_INSTALL_TIMEOUT = 128 if os.name == "nt" else 30
 
 
 def _bootstrap_command() -> str:
-    return next(
-        line.split(' -Command "', 1)[1].removesuffix('"')
-        for line in WINDOWS_INSTALLER.read_text().splitlines()
-        if "Bootstrapped WGS Extract CLI into" in line
-    )
+    return WINDOWS_INSTALLER.read_text().split("\n:bootstrap_powershell\n", 1)[1]
 
 
 def _bootstrap_env(app: Path, archive: Path, temp_dir: Path) -> dict[str, str]:
@@ -34,10 +36,28 @@ def _bootstrap_env(app: Path, archive: Path, temp_dir: Path) -> dict[str, str]:
         "WGSEXTRACT_ARCHIVE_URL": str(archive),
         "WGSE_BOOTSTRAP_ARCHIVE_URL": str(archive),
         "WGSE_BOOTSTRAP_DIR": str(app),
-        "WGSE_BOOTSTRAP_TMP": str(app / "tmp/bootstrap"),
         "WGSE_REPO_URL": "https://github.com/WGSExtract/wgsextract-cli",
         "WGSE_REQUESTED_REF": "unused",
     }
+
+
+def _run_archive_installer(
+    command: list[str], env: dict[str, str], *, cwd: Path | None = None
+) -> subprocess.CompletedProcess[str]:
+    try:
+        return subprocess.run(
+            command,
+            cwd=cwd,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=ARCHIVE_INSTALL_TIMEOUT,
+        )
+    except subprocess.TimeoutExpired as error:
+        pytest.fail(
+            f"{error}\nstdout: {error.stdout!r}\nstderr: {error.stderr!r}",
+            pytrace=False,
+        )
 
 
 @pytest.mark.parametrize(
@@ -52,6 +72,9 @@ def test_1211_windows_bootstrap_rejects_bad_archives_without_touching_user_files
     tmp_path: Path, malformed: str, reason: str
 ) -> None:
     app = tmp_path / "installed app"
+    if sys.platform == "darwin":
+        # #1829: exceed the old macOS mutex name limit even with shallow basetemp.
+        app = tmp_path / ("deep-install-" * 14) / app.name
     previous_stage = app / "tmp/bootstrap"
     previous_stage.mkdir(parents=True)
     sentinel = previous_stage / "keep.txt"
@@ -88,58 +111,24 @@ def test_1211_windows_bootstrap_rejects_bad_archives_without_touching_user_files
         command = [SHELLS[0], "-NoProfile", "-File", str(script)]
     else:
         pytest.skip("No Windows command interpreter or PowerShell available")
-    result = subprocess.run(
+    result = _run_archive_installer(
         command,
         cwd=app,
         env={
             **_bootstrap_env(app, archive, temp_dir),
             "WGSE_ALLOW_NONEMPTY_BOOTSTRAP_DIR": "1",
         },
-        capture_output=True,
-        text=True,
-        timeout=30,
     )
-    assert result.returncode != 0, result.stdout
-    assert reason in result.stderr
+    diagnostic = (
+        f"Exit status: {result.returncode}\n"
+        f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
+    )
+    assert result.returncode > 0, diagnostic
+    assert reason in result.stderr, diagnostic
     assert sentinel.read_text() == "user data"
     assert existing_file.read_text() == "previous file"
     assert not (app / "should-not-copy.txt").exists()
-    assert not list(temp_dir.glob("wgse-bootstrap-*"))
-
-
-@pytest.mark.parametrize("shell", SHELLS or [None])
-def test_1211_windows_cleanup_retries_locked_staging_after_an_archive_failure(
-    tmp_path: Path, shell: str | None
-) -> None:
-    if shell is None:
-        pytest.skip("PowerShell is not installed")
-    app = tmp_path / "installed app"
-    app.mkdir()
-    temp_dir = tmp_path / "system temp"
-    temp_dir.mkdir()
-    archive = tmp_path / "source.zip"
-    with zipfile.ZipFile(archive, "w") as bundle:
-        bundle.writestr("source/keep.txt", "must not install")
-    script = tmp_path / "bootstrap.ps1"
-    script.write_text(
-        "$locked = $true\n"
-        "function Remove-Item {\n"
-        "    param([string]$LiteralPath, [switch]$Recurse, [switch]$Force)\n"
-        "    if ($script:locked) { $script:locked = $false; throw 'Simulated file lock' }\n"
-        "    Microsoft.PowerShell.Management\\Remove-Item @PSBoundParameters\n"
-        "}\n" + _bootstrap_command() + "\n"
-    )
-    result = subprocess.run(
-        [shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
-        env=_bootstrap_env(app, archive, temp_dir),
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-    assert result.returncode != 0
-    assert "pixi.toml" in result.stderr
-    assert not list(app.iterdir())
-    assert not list(temp_dir.glob("wgse-bootstrap-*"))
+    assert not (app / ".wgse-bootstrap").exists()
 
 
 @pytest.mark.parametrize("shell", SHELLS or [None])
@@ -149,6 +138,8 @@ def test_windows_archive_module_mismatch_does_not_break_install(
 ) -> None:
     if shell is None:
         pytest.skip("PowerShell is not installed")
+    if installer == "standalone" and os.name != "nt":
+        pytest.skip("standalone publication uses Windows file identities")
     archive = tmp_path / "source.zip"
     with zipfile.ZipFile(archive, "w") as bundle:
         bundle.writestr("source/install_windows.bat", "installer")
@@ -159,23 +150,34 @@ def test_windows_archive_module_mismatch_does_not_break_install(
         bundle.writestr("source/src/wgsextract_cli/__init__.py", "")
         bundle.writestr("source/folder with spaces/data.txt", "payload")
     app = tmp_path / "installed app"
+    temp_dir = tmp_path / "system temp"
+    temp_dir.mkdir()
+    env = _bootstrap_env(app, archive, temp_dir)
     if installer == "gui":
-        source = (
-            ROOT / "gui/examples/WGSExtract/scripts/windows/setup-wgsextract-pixi.ps1"
-        ).read_text()
-        functions = source.split("function Remove-DirectoryWithRetry", 1)[1]
-        functions = functions.split("# Pre-state snapshot", 1)[0]
+        # Run the real Setup script and stop at the dependency-install boundary.
+        install_dir = tmp_path / "runtime"
+        app = install_dir / "app"
+        pixi = tmp_path / "pixi.ps1"
+        pixi.write_text("exit 1\n")
+        env.update(
+            TEST_GUI_INSTALLER=str(GUI_INSTALLER),
+            WGSEXTRACT_INSTALL_DIR=str(install_dir),
+            WGSEXTRACT_GUI_BUNDLE_WORKSPACE=str(tmp_path / "bundle"),
+            WGSEXTRACT_MSYS2_ROOT=str(tmp_path / "no-msys2"),
+            WGSEXTRACT_PIXI_BASE_DIR=str(tmp_path / "pixi-data"),
+            LOCALAPPDATA=str(tmp_path / "local-data"),
+            PIXI_HOME=str(tmp_path / "pixi-home"),
+            PIXI=str(pixi),
+        )
         command = (
-            "function Remove-DirectoryWithRetry"
-            + functions
-            + "\nRestore-AppSource -Archive $env:TEST_ARCHIVE -AppDir $env:TEST_APP"
+            "function Invoke-FixtureInstaller { $global:LASTEXITCODE = 0 }\n"
+            "$env:ComSpec = 'Invoke-FixtureInstaller'\n"
+            "& $env:TEST_GUI_INSTALLER"
         )
     else:
         command = _bootstrap_command()
         app.mkdir()
         (app / "install_windows.bat").write_text("original bootstrap")
-    temp_dir = tmp_path / "system temp"
-    temp_dir.mkdir()
     script = tmp_path / "restore.ps1"
     script.write_text(
         "$ErrorActionPreference = 'Stop'\n"
@@ -183,16 +185,9 @@ def test_windows_archive_module_mismatch_does_not_break_install(
         + command
         + "\n"
     )
-    result = subprocess.run(
+    result = _run_archive_installer(
         [shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
-        env={
-            **_bootstrap_env(app, archive, temp_dir),
-            "TEST_ARCHIVE": str(archive),
-            "TEST_APP": str(app),
-        },
-        capture_output=True,
-        text=True,
-        timeout=30,
+        env=env,
     )
     assert result.returncode == 0, result.stderr
     assert (app / "pixi.toml").read_text() == "manifest"
@@ -200,4 +195,5 @@ def test_windows_archive_module_mismatch_does_not_break_install(
     assert (app / "install_windows.bat").read_text() == (
         "installer" if installer == "gui" else "original bootstrap"
     )
+    assert not (app / ".wgse-bootstrap").exists()
     assert not list(temp_dir.glob("wgse-bootstrap-*"))

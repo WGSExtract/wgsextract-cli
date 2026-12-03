@@ -4,20 +4,13 @@ This directory is **not an enabled platform or a release promise**. The existing
 `packaging/windows` UCRT64/GCC recipes target x64 and are unchanged. Windows
 ARM64 must not use those packages under Prism.
 
-The first qualification recipe repackages the PSF's official `pythonarm64`
-NuGet 3.13.17 artifact into the project's existing rattler-build/conda mechanism,
-with a fixed URL and SHA-256. It removes four unused x86/x64 pip launchers
-(retaining `t64-arm.exe` and `w64-arm.exe`) and the unused x64
-`vcruntime140_1.dll`. All remaining executables, extension modules and DLLs must
-have PE machine `AA64`; importing the extension modules proves they do not need
-the removed DLL. The package must be tested on Windows, not only inspected.
-Upstream's latest source release is 3.13.18, whereas its ARM64 NuGet is currently
-3.13.17. Qualification is not approval to ship the older security patch level.
-The separate `python-source` recipe stages 3.13.18 from source with every
+The `python-source` recipe stages 3.13.18 from source with every
 CPython external archive pinned by immutable commit and SHA-256, including
 the official native ARM64 OpenSSL/libffi binaries. This avoids a global Python
 version change. Native build, extension imports, semaphore/pip regression,
 installed-file and live-process/module qualification now pass.
+The initial NuGet 3.13.17 recipe was retired; only `python-source` supplies
+Python to the qualification prefix and candidate pins.
 MSVC's optimized Unicode-table compilation failed with C1002 even with a native
 ARM64 compiler host and serial projects. Qualification uses CPython's ClangCL
 project configuration with Release optimization; this is not an official PSF build.

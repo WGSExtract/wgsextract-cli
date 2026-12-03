@@ -28,6 +28,7 @@ from wgsextract_cli.core.table_writer import FORMATS as FORMATS
 from wgsextract_cli.core.table_writer import table_format_type as table_format_type
 from wgsextract_cli.core.utils import UsageError as UsageError
 
+from ._clair3_onnx import VcfClair3OnnxParams as VcfClair3OnnxParams
 from ._network import DownloadParams as DownloadParams
 from ._params import Params as Params
 from ._params import param as param
@@ -92,18 +93,31 @@ from .vcf_specs.annotations import VcfChainAnnotateParams as VcfChainAnnotatePar
 from .vcf_specs.annotations import VcfClinvarParams as VcfClinvarParams
 from .vcf_specs.annotations import VcfGerpParams as VcfGerpParams
 from .vcf_specs.annotations import VcfGnomadParams as VcfGnomadParams
+from .vcf_specs.annotations import VcfGtexParams as VcfGtexParams
 from .vcf_specs.annotations import VcfPharmcatParams as VcfPharmcatParams
 from .vcf_specs.annotations import VcfPharmgkbParams as VcfPharmgkbParams
 from .vcf_specs.annotations import VcfPhylopParams as VcfPhylopParams
+from .vcf_specs.annotations import VcfRegulatoryParams as VcfRegulatoryParams
 from .vcf_specs.annotations import VcfRevelParams as VcfRevelParams
 from .vcf_specs.annotations import VcfSpliceaiParams as VcfSpliceaiParams
 from .vcf_specs.annotations import VcfSvFreqParams as VcfSvFreqParams
+from .vcf_specs.compare import VcfCompareParams as VcfCompareParams
 from .vcf_specs.files import HAPLOTYPES as HAPLOTYPES
 from .vcf_specs.files import VcfAnnotateParams as VcfAnnotateParams
+from .vcf_specs.files import VcfBgzfParams as VcfBgzfParams
+from .vcf_specs.files import VcfCallabilityParams as VcfCallabilityParams
 from .vcf_specs.files import VcfFilterParams as VcfFilterParams
+from .vcf_specs.files import VcfGraniteQcParams as VcfGraniteQcParams
+from .vcf_specs.files import VcfGvcfToVcfParams as VcfGvcfToVcfParams
+from .vcf_specs.files import VcfIndexParams as VcfIndexParams
+from .vcf_specs.files import VcfInfoParams as VcfInfoParams
+from .vcf_specs.files import VcfMergeParams as VcfMergeParams
+from .vcf_specs.files import VcfPrepareParams as VcfPrepareParams
 from .vcf_specs.files import VcfTableParams as VcfTableParams
 from .vcf_specs.files import VcfToFastaParams as VcfToFastaParams
 from .vcf_specs.files import VcfTrioParams as VcfTrioParams
+from .vcf_specs.files import VcfUnindexParams as VcfUnindexParams
+from .vcf_specs.files import VcfVariantQcParams as VcfVariantQcParams
 from .vcf_specs.shared import _OVERRIDE_HELP as _OVERRIDE_HELP
 from .vcf_specs.shared import _AnnotatorParams as _AnnotatorParams
 from .vcf_specs.shared import _comma_items as _comma_items
@@ -141,6 +155,25 @@ def filter(
     return execute(params, run_filter, progress=progress, cancel=cancel, check=check)
 
 
+def callability(
+    params: VcfCallabilityParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Classify the gene list's coding exons from the gVCF: outputs
+    ``exon_callability`` (the per-gene JSON document; ``details`` holds its
+    summary and provenance) and
+    ``exon_callability_table`` (one row per exon); genes per state are
+    metrics."""
+    from wgsextract_cli.commands.vcf.callability import run_callability
+
+    return execute(
+        params, run_callability, progress=progress, cancel=cancel, check=check
+    )
+
+
 def table(
     params: VcfTableParams,
     *,
@@ -155,6 +188,19 @@ def table(
     return execute(params, run_table, progress=progress, cancel=cancel, check=check)
 
 
+def compare(
+    params: VcfCompareParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Write local allele concordance tables and optional indexed VCF exports."""
+    from wgsextract_cli.commands.vcf.compare import run_compare
+
+    return execute(params, run_compare, progress=progress, cancel=cancel, check=check)
+
+
 def to_fasta(
     params: VcfToFastaParams,
     *,
@@ -167,6 +213,21 @@ def to_fasta(
     from wgsextract_cli.commands.vcf.consensus import run_to_fasta
 
     return execute(params, run_to_fasta, progress=progress, cancel=cancel, check=check)
+
+
+def prepare(
+    params: VcfPrepareParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Write the prepared VCF (role ``prepared_vcf``, with its ``records``) and
+    its index (``prepared_vcf_index``); every repair is a ``vcf_prepare_*``
+    warning."""
+    from wgsextract_cli.commands.vcf.prepare import run_prepare
+
+    return execute(params, run_prepare, progress=progress, cancel=cancel, check=check)
 
 
 def trio(
@@ -326,6 +387,34 @@ def alphamissense(
     )
 
 
+def gtex(
+    params: VcfGtexParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Write exact-ALT GTEx associations without changing the VCF."""
+    from wgsextract_cli.commands.vcf.gtex import run_gtex
+
+    return execute(params, run_gtex, progress=progress, cancel=cancel, check=check)
+
+
+def regulatory(
+    params: VcfRegulatoryParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Annotate GRCh38 variants with local SCREEN cCRE overlap."""
+    from wgsextract_cli.commands.vcf.regulatory import run_regulatory
+
+    return execute(
+        params, run_regulatory, progress=progress, cancel=cancel, check=check
+    )
+
+
 def pharmgkb(
     params: VcfPharmgkbParams,
     *,
@@ -380,15 +469,27 @@ __all__ = [
     "VcfFilterParams",
     "VcfGerpParams",
     "VcfGnomadParams",
+    "VcfGtexParams",
     "VcfIndelParams",
     "VcfPharmcatParams",
     "VcfPharmgkbParams",
     "VcfPhylopParams",
+    "VcfPrepareParams",
+    "VcfRegulatoryParams",
     "VcfRevelParams",
     "VcfSnpParams",
     "VcfSpliceaiParams",
+    "VcfGraniteQcParams",
+    "VcfInfoParams",
+    "VcfIndexParams",
+    "VcfUnindexParams",
+    "VcfBgzfParams",
+    "VcfGvcfToVcfParams",
+    "VcfMergeParams",
     "VcfTableParams",
+    "VcfCompareParams",
     "VcfToFastaParams",
+    "VcfVariantQcParams",
     "VcfTrioParams",
     "acmg",
     "alphamissense",
@@ -399,16 +500,28 @@ __all__ = [
     "filter",
     "gerp",
     "gnomad",
+    "gtex",
+    "granite_qc",
     "indel",
+    "info",
+    "index",
+    "unindex",
+    "bgzf",
+    "gvcf_to_vcf",
+    "merge",
     "pharmcat",
     "pharmgkb",
     "phylop",
+    "prepare",
+    "regulatory",
     "revel",
     "snp",
     "spliceai",
     "table",
+    "compare",
     "to_fasta",
     "trio",
+    "variantqc",
 ]
 
 
@@ -527,6 +640,19 @@ def clair3(
     return execute(params, run_clair3, progress=progress, cancel=cancel, check=check)
 
 
+def clair3_onnx(
+    params: VcfClair3OnnxParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Score prepared tensors; output role ``clair3_probabilities``."""
+    from wgsextract_cli.commands.clair3_onnx import run_inference
+
+    return execute(params, run_inference, progress=progress, cancel=cancel, check=check)
+
+
 def phase(
     params: VcfPhaseParams,
     *,
@@ -552,3 +678,118 @@ def impute(
     from wgsextract_cli.commands.vcf.imputation import run_impute
 
     return execute(params, run_impute, progress=progress, cancel=cancel, check=check)
+
+
+def info(
+    params: VcfInfoParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Inspect a VCF/gVCF/BCF header, reference model/build, samples, and variant counts."""
+    from wgsextract_cli.commands.vcf.info import run_vcf_info
+
+    return execute(params, run_vcf_info, progress=progress, cancel=cancel, check=check)
+
+
+def index(
+    params: VcfIndexParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Index the VCF in place (output role ``vcf_index``)."""
+    from wgsextract_cli.commands.vcf.index_files import run_vcf_index
+
+    return execute(params, run_vcf_index, progress=progress, cancel=cancel, check=check)
+
+
+def unindex(
+    params: VcfUnindexParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Delete the VCF's indexes (metric ``removed_indexes``)."""
+    from wgsextract_cli.commands.vcf.index_files import run_vcf_unindex
+
+    return execute(
+        params, run_vcf_unindex, progress=progress, cancel=cancel, check=check
+    )
+
+
+def bgzf(
+    params: VcfBgzfParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Write the VCF recompressed as BGZF (role ``bgzf_vcf``) and its index
+    (``bgzf_vcf_index``), or warn ``vcf_bgzf_unindexed`` when it can't be."""
+    from wgsextract_cli.commands.vcf.index_files import run_vcf_bgzf
+
+    return execute(params, run_vcf_bgzf, progress=progress, cancel=cancel, check=check)
+
+
+def gvcf_to_vcf(
+    params: VcfGvcfToVcfParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Write the gVCF's variant calls as a VCF (role ``variant_vcf``, with its
+    ``records``) and its index (``variant_vcf_index``)."""
+    from wgsextract_cli.commands.vcf.index_files import run_gvcf_to_vcf
+
+    return execute(
+        params, run_gvcf_to_vcf, progress=progress, cancel=cancel, check=check
+    )
+
+
+def merge(
+    params: VcfMergeParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Join one sample's VCFs into one, sorted by position (role
+    ``merged_variants``, with its ``records``), and its index
+    (``merged_variants_index``); warn ``merge_sample_renamed`` for a part whose
+    sample had another name."""
+    from wgsextract_cli.commands.vcf.merge import run_vcf_merge
+
+    return execute(params, run_vcf_merge, progress=progress, cancel=cancel, check=check)
+
+
+def variantqc(
+    params: VcfVariantQcParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Run DISCVRSeq VariantQC; output role ``variantqc_report``."""
+    from wgsextract_cli.commands.vcf.qc_tools import run_variantqc
+
+    return execute(params, run_variantqc, progress=progress, cancel=cancel, check=check)
+
+
+def granite_qc(
+    params: VcfGraniteQcParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Run granite qcVCF; output role ``granite_qc_json``."""
+    from wgsextract_cli.commands.vcf.qc_tools import run_granite_qc
+
+    return execute(
+        params, run_granite_qc, progress=progress, cancel=cancel, check=check
+    )

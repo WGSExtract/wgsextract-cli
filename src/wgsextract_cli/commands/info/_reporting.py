@@ -5,16 +5,16 @@ import io
 from typing import Any
 
 from wgsextract_cli.core import sample_workspace
-from wgsextract_cli.core.builds import build_from_chr1_length, canonical_build
-from wgsextract_cli.core.messages import SYSTEM_MESSAGES
-from wgsextract_cli.core.ref_library.models import sequence_lengths
-from wgsextract_cli.core.results import current_result, human_output, warn
-from wgsextract_cli.core.sample_types import is_platform
-from wgsextract_cli.core.sequencing import (
+from wgsextract_cli.core.alignment.sequencing import (
     mixed_platforms_message,
     platform_from_metadata,
     read_group_platforms,
 )
+from wgsextract_cli.core.builds import build_from_chr1_length, canonical_build
+from wgsextract_cli.core.command_messages.info import SYSTEM_MESSAGES
+from wgsextract_cli.core.ref_library.models import sequence_lengths
+from wgsextract_cli.core.results import current_result, human_output, warn
+from wgsextract_cli.core.sample_types import is_platform
 from wgsextract_cli.core.ultima import read_groups
 
 from .metrics import (
@@ -152,6 +152,8 @@ def _record_info(data: dict[str, Any], input_file: str) -> None:
         avg_insert_size=data.get("avg_insert_size"),
         size_gb=stats.get("size_gb"),
         sorted=stats.get("sorted"),
+        sort_order=stats.get("sort_order"),
+        unaligned=stats.get("unaligned"),
         indexed=stats.get("indexed"),
         duplicates_marked=health.get("duplicates_marked"),
         duplicate_pct=health.get("duplicate_pct"),
@@ -273,6 +275,6 @@ def _record_long_read_qc(lengths: dict[str, Any] | None) -> None:
 
 
 def reference_model_name(described: str) -> str:
-    """The model in a `ReferenceModel.describe()` line: "hg38 (Chr), rCRS, 195
-    SNs" and "Cat_Fca126, , 71 SNs" (no chr1, so no naming) alike."""
-    return described.split(",", 1)[0].split(" (", 1)[0]
+    """The model in a `ReferenceModel.describe()` line: "hs38 [1K38h] (Chr),
+    rCRS, 195 SNs" and "Cat_Fca126 [Cat], , 71 SNs" alike."""
+    return described.split(",", 1)[0].split(" (", 1)[0].split(" [", 1)[0]

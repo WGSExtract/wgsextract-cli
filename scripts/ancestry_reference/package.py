@@ -9,9 +9,12 @@ import subprocess
 import urllib.request
 from collections import defaultdict
 from pathlib import Path
+from typing import Any
 
 import numpy as np
-from build import (
+from numpy.typing import NDArray
+
+from scripts.ancestry_reference.build import (
     CHAINS,
     REFERENCE_VERSION,
     _sha256,
@@ -49,11 +52,6 @@ NAMES_12 = {
     ("Papuan", "Melanesian"): "Oceanian",
 }
 PCS = 10
-FASTA = {
-    "GRCh38": "/mnt/nas/genetics/reference/genomes/hg38.fa.gz",
-    "GRCh37": "/mnt/nas/genetics/reference/genomes/hs37d5.fa.gz",
-    "CHM13": "/mnt/nas/genetics/reference/genomes/chm13v2.0.fa.gz",
-}
 _COMPLEMENT = str.maketrans("ACGT", "TGCA")
 
 
@@ -75,14 +73,23 @@ def _reference_bases(fasta: str, loci: list[tuple[str, int]]) -> list[str]:
     return [line.upper() for line in out.splitlines() if not line.startswith(">")]
 
 
-def _fasta_contig(fasta: str, chrom: int) -> str:
+def _fasta_contigs(fasta: str, chrom: NDArray[np.uint8]) -> dict[int, str]:
     names = {
         line.split("\t")[0] for line in Path(fasta + ".fai").read_text().splitlines()
     }
-    return f"chr{chrom}" if f"chr{chrom}" in names else str(chrom)
+    return {
+        int(c): f"chr{c}" if f"chr{c}" in names else str(c) for c in np.unique(chrom)
+    }
 
 
-def _lift(work: Path, build: str, chrom: np.ndarray, pos: np.ndarray, ref: list[str]):
+def _lift(
+    work: Path,
+    build: str,
+    fasta: str,
+    chrom: NDArray[np.uint8],
+    pos: NDArray[np.int32],
+    ref: list[str],
+) -> tuple[NDArray[np.uint8], NDArray[np.int32]]:
     """(chrom, pos) on ``build``, 0 where a site doesn't lift one-to-one onto
     the same strand with the same reference base."""
     from pyliftover import LiftOver
@@ -98,17 +105,21 @@ def _lift(work: Path, build: str, chrom: np.ndarray, pos: np.ndarray, ref: list[
         if target.isdigit() and 1 <= int(target) <= 22:
             out_chrom[i], out_pos[i] = int(target), hits[0][1] + 1
     lifted = np.flatnonzero(out_pos)
-    fasta = FASTA[build]
-    loci = [(_fasta_contig(fasta, int(out_chrom[i])), int(out_pos[i])) for i in lifted]
-    bases = _reference_bases(fasta, loci)
-    for i, base in zip(lifted, bases, strict=True):
-        if base != ref[i]:
-            out_chrom[i] = out_pos[i] = 0
+    if not lifted.size:
+        return out_chrom, out_pos
+    contigs = _fasta_contigs(fasta, out_chrom[lifted])
+    bases = _reference_bases(
+        fasta, [(contigs[int(out_chrom[i])], int(out_pos[i])) for i in lifted]
+    )
+    for index, base in zip(lifted, bases, strict=True):
+        if base != ref[index]:
+            out_chrom[index] = out_pos[index] = 0
     return out_chrom, out_pos
 
 
 def _quantise(p: np.ndarray) -> np.ndarray:
-    return np.round(np.clip(p, 0, 1) * 65535).astype(np.uint16)
+    rounded: np.ndarray = np.round(np.clip(p, 0, 1) * 65535)
+    return rounded.astype(np.uint16)
 
 
 def _pca(genotypes: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -147,20 +158,23 @@ def _pca(genotypes: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     )
 
 
-def _components(k: int, q: np.ndarray, samples: list[str], meta) -> list[dict]:
+def _components(
+    k: int, q: np.ndarray, samples: list[str], meta: dict[str, dict[str, str]]
+) -> list[dict[str, object]]:
     by_population: dict[str, list[int]] = defaultdict(list)
     for i, s in enumerate(samples):
         by_population[meta[s]["hgdp_tgp_meta.Population"]].append(i)
     populations = sorted(by_population)
     means = np.array([q[by_population[p]].mean(axis=0) for p in populations])
-    components = []
+    components: list[dict[str, object]] = []
     for j in range(k):
         top = [populations[i] for i in np.argsort(-means[:, j])[:5]]
         region = meta[samples[by_population[top[0]][0]]]["hgdp_tgp_meta.Genetic.region"]
-        if k == 7:
-            name = REGION_NAMES[region]
-        else:
-            name = next((v for pops, v in NAMES_12.items() if top[0] in pops), None)
+        name = (
+            REGION_NAMES[region]
+            if k == 7
+            else next((v for pops, v in NAMES_12.items() if top[0] in pops), None)
+        )
         if name is None:
             raise SystemExit(
                 f"K={k} component {j}: no name for {top}; add one to NAMES"
@@ -175,7 +189,7 @@ def _components(k: int, q: np.ndarray, samples: list[str], meta) -> list[dict]:
     return components
 
 
-def package(work: Path, ks: list[int]) -> None:
+def package(work: Path, ks: list[int], fastas: dict[str, str]) -> None:
     meta = read_metadata(work)
     genotypes, samples, bim = read_bed(work / "sets" / "train")
     chrom = np.array([int(b[0].removeprefix("chr")) for b in bim], dtype=np.uint8)
@@ -184,8 +198,10 @@ def package(work: Path, ks: list[int]) -> None:
     ref = [b[5] for b in bim]
     order = np.lexsort((pos, chrom))
     assert (order == np.arange(len(order))).all(), "sites must be in genome order"
+    grch38 = fastas["GRCh38"]
+    contigs = _fasta_contigs(grch38, chrom)
     bases = _reference_bases(
-        FASTA["GRCh38"], [(f"chr{c}", int(p)) for c, p in zip(chrom, pos, strict=True)]
+        grch38, [(contigs[int(c)], int(p)) for c, p in zip(chrom, pos, strict=True)]
     )
     assert bases == ref, "GRCh38 reference alleles don't match hg38"
     arrays: dict[str, np.ndarray] = {
@@ -195,7 +211,7 @@ def package(work: Path, ks: list[int]) -> None:
     lifted = {}
     for build in ("GRCh37", "CHM13"):
         arrays[f"chrom_{build}"], arrays[f"pos_{build}"] = _lift(
-            work, build, chrom, pos, ref
+            work, build, fastas[build], chrom, pos, ref
         )
         lifted[build] = int((arrays[f"pos_{build}"] > 0).sum())
     components = {}
@@ -229,7 +245,10 @@ def package(work: Path, ks: list[int]) -> None:
     }
     arrays["info"] = np.array(json.dumps(info))
     out = work / f"wgsextract-ancestry-hgdp1kg-v{REFERENCE_VERSION}.npz"
-    np.savez_compressed(out, **arrays)
+    # These dynamic keys only name arrays; don't pass the allow_pickle option
+    # because NumPy before 2.2 would serialize it as another entry.
+    archive_entries: dict[str, Any] = arrays
+    np.savez_compressed(out, **archive_entries)
     print(json.dumps({k: v for k, v in info.items() if k != "components"}, indent=1))
     print(f"{out}: {out.stat().st_size:,} bytes, sha256 {_sha256(out)}")
     with gzip.open(out.with_suffix(".components.json.gz"), "wt") as f:

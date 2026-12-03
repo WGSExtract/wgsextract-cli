@@ -3,6 +3,8 @@ import hashlib
 import json
 import subprocess
 import sys
+import threading
+import time
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -10,8 +12,11 @@ from typing import Any
 import psutil
 import pytest
 
-from tests.fake_tools import python_tool, require_bare_name_fakes
+from tests.fake_tool_launchers import python_tool, require_bare_name_fakes
 from tests.htslib_helpers import needs_tools
+from wgsextract_cli.api import CancelToken
+from wgsextract_cli.api.benchmark import BenchmarkParams
+from wgsextract_cli.api.benchmark import benchmark as run_benchmark
 from wgsextract_cli.commands import benchmark as _benchmark_entry
 from wgsextract_cli.commands.benchmark import core as _benchmark_core
 from wgsextract_cli.commands.benchmark import datasets as _benchmark_datasets
@@ -20,10 +25,10 @@ from wgsextract_cli.commands.benchmark import execution as _benchmark_execution
 from wgsextract_cli.commands.benchmark import fixtures as _benchmark_fixtures
 from wgsextract_cli.commands.benchmark import heavy as _benchmark_heavy
 from wgsextract_cli.commands.benchmark import machine as _benchmark_machine
-from wgsextract_cli.commands.benchmark import models as _benchmark_models
 from wgsextract_cli.commands.benchmark import qc as _benchmark_qc
 from wgsextract_cli.commands.benchmark import reports as _benchmark_reports
 from wgsextract_cli.commands.benchmark import setup as _benchmark_setup
+from wgsextract_cli.core import benchmark_models as _benchmark_models
 from wgsextract_cli.core.runtime import default_thread_tuning_profile
 
 
@@ -100,11 +105,14 @@ def test_benchmark_accepts_real_coverage_dataset_tags() -> None:
         ("GRCh38", "GRCh38"),
         ("hs38DH", "GRCh38"),
         ("hs38d1", "GRCh38"),
-        ("t2t", "GRCh38"),
+        # #1334: T2T's PARs aren't GRCh38's, so it gets no preset.
+        ("t2t", None),
     ],
 )
-def test_benchmark_ploidy_for_build_aliases(build: str, expected_ploidy: str) -> None:
-    assert benchmark.ploidy_for_build(build) == expected_ploidy
+def test_benchmark_ploidy_preset_aliases(
+    build: str, expected_ploidy: str | None
+) -> None:
+    assert benchmark.ploidy_preset(build) == expected_ploidy
 
 
 def test_benchmark_download_rejects_non_http_url(tmp_path: Path, monkeypatch) -> None:
@@ -177,6 +185,54 @@ def test_cpu_frequency_handles_psutil_exception(monkeypatch) -> None:
 needs_benchmark_tools = needs_tools("samtools", "bcftools", "bgzip", "tabix", "bwa")
 
 
+@needs_benchmark_tools
+def test_cancelling_a_running_step_stops_its_child_and_removes_the_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#478, #1834: a cancel mid-step kills the CLI child and deletes the run."""
+    marker = tmp_path / "child.pid"
+    pending_marker = marker.with_suffix(".pending")
+    launcher = python_tool(tmp_path / "bin", "python", f"""
+import os, sys, time
+from pathlib import Path
+
+if sys.argv[1:3] != ["-m", "wgsextract_cli.main"]:
+    os.execv({sys.executable!r}, [{sys.executable!r}, *sys.argv[1:]])
+Path({str(pending_marker)!r}).write_text(str(os.getpid()))
+os.replace({str(pending_marker)!r}, {str(marker)!r})
+time.sleep(60)
+""")  # fmt: skip
+    monkeypatch.setattr(sys, "executable", str(launcher))
+    token = CancelToken()
+
+    def cancel_once_the_child_runs() -> None:
+        deadline = time.monotonic() + 30
+        while not marker.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        token.cancel()
+
+    watcher = threading.Thread(target=cancel_once_the_child_runs)
+    watcher.start()
+    started = time.monotonic()
+    result = run_benchmark(
+        BenchmarkParams(outdir=tmp_path / "o", profile="smoke", suite="core"),
+        cancel=token,
+        check=False,
+    )
+    watcher.join()
+
+    assert marker.exists(), "the step's child never started"
+    assert (result.status, result.exit_code) == ("cancelled", 130)
+    assert time.monotonic() - started < 30
+    assert list((tmp_path / "o" / "runs").iterdir()) == []
+    pid = int(marker.read_text())
+    # Windows can still report a PID after the process has terminated.
+    deadline = time.monotonic() + 5
+    while psutil.pid_exists(pid) and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert not psutil.pid_exists(pid), f"benchmark child PID {pid} did not disappear"
+
+
 @dataclass
 class BenchmarkRun:
     stdout: str
@@ -208,7 +264,9 @@ def _benchmark(outdir: Path, *argv: str) -> BenchmarkRun:
 
 @pytest.fixture(scope="module")
 def core_run(tmp_path_factory: pytest.TempPathFactory) -> BenchmarkRun:
-    return _benchmark(tmp_path_factory.mktemp("core"), "--suite", "core")
+    return _benchmark(
+        tmp_path_factory.mktemp("core"), "--suite", "core", "--region", "chrX"
+    )
 
 
 @pytest.fixture(scope="module")
@@ -254,14 +312,13 @@ def test_benchmark_prints_machine_progress_and_base_file_size(
 
 @needs_benchmark_tools
 def test_issue_856_smoke_benchmark_calls_sparse_sex_chromosomes_with_explicit_ploidy(
-    tmp_path: Path,
+    core_run: BenchmarkRun,
 ) -> None:
-    run = _benchmark(tmp_path, "--suite", "core", "--region", "chrX", "--threads", "1")
-    results = run.results
+    results = core_run.results
     for step in ("08-vcf-snp", "09-vcf-indel", "10-microarray"):
         assert results[step]["status"] == "PASS"
         assert all(Path(path).is_file() for path in results[step]["expected_outputs"])
-    info_path = next(run.run_dir.glob("steps/info/*.wgse_info.json"))
+    info_path = next(core_run.run_dir.glob("steps/info/manifests/*.wgse_info.json"))
     assert json.loads(info_path.read_text())["gender"] == "Unknown"
     assert {row["status"] for row in results.values()} == {"PASS"}
 

@@ -95,15 +95,20 @@ impl BackendChild {
     fn has_exited(&mut self) -> std::io::Result<bool> {
         self.child.try_wait().map(|status| status.is_some())
     }
+
+    #[cfg(unix)]
+    fn signal_group(&self, signal: libc::c_int) {
+        // SAFETY: spawn made this unreaped child's PID its process-group ID.
+        unsafe {
+            libc::kill(-(self.child.id() as libc::pid_t), signal);
+        }
+    }
 }
 
 impl Drop for BackendChild {
     fn drop(&mut self) {
         #[cfg(unix)]
-        // SAFETY: spawn made this unreaped child's PID its process-group ID.
-        unsafe {
-            libc::kill(-(self.child.id() as libc::pid_t), libc::SIGKILL);
-        }
+        self.signal_group(libc::SIGKILL);
         #[cfg(windows)]
         drop(self.job.take());
         let _ = self.child.kill();
@@ -161,6 +166,10 @@ impl BackendProcess {
             )
             .env("GFC_NATIVE_PICKER_PORT", launch.picker_port.to_string())
             .stdin(Stdio::null());
+        #[cfg(target_os = "macos")]
+        command
+            .arg("--network-cost-executable")
+            .arg(env::current_exe()?);
         match backend_log(launch.paths.backend_log.as_deref()) {
             Some((stdout, stderr)) => command.stdout(stdout).stderr(stderr),
             None => command.stdout(Stdio::null()).stderr(Stdio::null()),
@@ -188,6 +197,15 @@ impl BackendProcess {
             match state.process.has_exited() {
                 Ok(false) => thread::sleep(Duration::from_millis(50)),
                 _ => break,
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn signal_group_on_exit(&self) {
+        if let Ok(state) = self.0.try_lock() {
+            if let Some(state) = state.as_ref() {
+                state.process.signal_group(libc::SIGTERM);
             }
         }
     }
@@ -260,6 +278,41 @@ fn request_backend_shutdown(port: u16, api_token: &str) -> bool {
 mod tests {
     use super::*;
     use std::{io::BufRead, sync::mpsc};
+
+    #[test]
+    fn final_exit_allows_the_backend_to_run_its_signal_handler() {
+        let mut command = Command::new("/bin/sh");
+        command
+            .args([
+                "-c",
+                "trap 'printf \"stopped\\n\"; exit 0' TERM; printf 'ready\\n'; read line",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        let mut process = BackendChild::spawn(command).unwrap();
+        let mut output = std::io::BufReader::new(process.child.stdout.take().unwrap());
+        let mut ready = String::new();
+        output.read_line(&mut ready).unwrap();
+        assert_eq!(ready.trim(), "ready");
+        let backend = BackendProcess(Arc::new(Mutex::new(Some(BackendState {
+            process,
+            port: 0,
+            api_token: String::new(),
+        }))));
+        let (send, receive) = mpsc::channel();
+        let reader = thread::spawn(move || {
+            let mut line = String::new();
+            output.read_line(&mut line).unwrap();
+            let _ = send.send(line);
+        });
+        backend.signal_group_on_exit();
+        assert_eq!(
+            receive.recv_timeout(Duration::from_secs(3)).unwrap().trim(),
+            "stopped"
+        );
+        reader.join().unwrap();
+    }
 
     #[test]
     fn backend_cleanup_terminates_descendants_after_the_leader_exits() {

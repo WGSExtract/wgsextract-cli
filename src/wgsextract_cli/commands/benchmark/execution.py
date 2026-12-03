@@ -6,21 +6,20 @@ import time
 from collections.abc import Callable
 from contextlib import ExitStack
 from pathlib import Path
-from typing import IO, TextIO
+from typing import IO, Any, TextIO
 
-from wgsextract_cli.api._runtime import checkpoint
-from wgsextract_cli.core.config import config_args
-from wgsextract_cli.core.process_registry import (
-    proc_registry,
-    process_group_kwargs,
-    terminate_trees,
-)
-
-from .models import (
+from wgsextract_cli.api._runtime import Cancelled, checkpoint
+from wgsextract_cli.core.benchmark_models import (
     BenchmarkJob,
     BenchmarkResult,
     _name_with_command_label,
 )
+from wgsextract_cli.core.config import config_args
+from wgsextract_cli.core.process_registry import (
+    proc_registry,
+    terminate_trees,
+)
+from wgsextract_cli.core.workspace_activity import forward_workspace_admission
 
 
 def _cli_command(job: BenchmarkJob, command_args: list[str]) -> list[str]:
@@ -133,6 +132,12 @@ def _completed_cli_step_result(
     )
 
 
+class _BenchmarkStepDraining(Cancelled):
+    def __init__(self, process: subprocess.Popen[Any]) -> None:
+        super().__init__("Cancelled.")
+        self.process = process
+
+
 def _run_cli_subprocess(
     command: list[str],
     stderr_log: Path,
@@ -160,28 +165,33 @@ def _run_cli_subprocess(
             open(stderr_log, "w", encoding="utf-8", newline="\n")
         )
         checkpoint()
-        process = subprocess.Popen(
-            command,
+        key = f"benchmark {stderr_log.resolve()}"
+        process = proc_registry.spawn(
+            key,
+            forward_workspace_admission(command),
             stdin=stdin,
             stdout=stdout,
             stderr=stderr,
             text=text,
             env=_subprocess_env(),
-            **process_group_kwargs(),
         )
-        # Registered so a cancelled run stops the step's whole process tree.
-        key = f"benchmark {stderr_log.resolve()}"
-        proc_registry.register_process(key, process)
         try:
-            # A timed wait: infinite Windows waits defer Ctrl-C handling.
             while True:
+                checkpoint()
                 try:
-                    returncode = process.wait(timeout=0.5)
+                    returncode = process.wait(timeout=0.1)
                     break
                 except subprocess.TimeoutExpired:
                     pass
-        except KeyboardInterrupt:
+            if sys.platform == "win32":
+                proc_registry.wait_for_descendants(process, checkpoint)
+                checkpoint()
+        except BaseException as error:
             terminate_trees([process])
+            if isinstance(error, Cancelled) and proc_registry.has_live_windows_job(
+                process
+            ):
+                raise _BenchmarkStepDraining(process) from error
             raise
         finally:
             proc_registry.unregister_process(key, process)

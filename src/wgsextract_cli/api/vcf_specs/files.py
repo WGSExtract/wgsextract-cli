@@ -9,13 +9,17 @@ from pathlib import Path
 
 from wgsextract_cli.api._params import Params, param
 from wgsextract_cli.api._shared import (
+    check_confidence,
+    confidence_depth_param,
+    confidence_gq_param,
     memory_param,
     optional_input_param,
     outdir_param,
     ref_param,
     threads_param,
 )
-from wgsextract_cli.core.messages import CLI_HELP
+from wgsextract_cli.core.command_messages.vcf import CLI_HELP
+from wgsextract_cli.core.messages import CLI_HELP as SHARED_CLI_HELP
 from wgsextract_cli.core.panel_presets import PRESETS
 from wgsextract_cli.core.paths import append_suffix
 from wgsextract_cli.core.table_writer import FORMATS, table_format_type
@@ -32,12 +36,201 @@ HAPLOTYPES = ("iupac", "alt", "1", "2")
 
 
 @dataclass(frozen=True, kw_only=True)
+class VcfInfoParams(_VcfFileParams):
+    """Inspect a VCF, gVCF, or BCF file: reference build/model, samples, counts, and format."""
+
+    COMMAND = "vcf info"
+
+    vcf_input: Path | None = _vcf_input_param(SHARED_CLI_HELP["arg_vcf_input"])
+    ref: Path | None = ref_param()
+
+
+@dataclass(frozen=True, kw_only=True)
+class VcfIndexParams(_VcfFileParams):
+    """Index a bgzipped VCF (``.tbi``, or ``.csi`` for contigs over 512 Mb)
+    or a BCF (``.csi``) in place, replacing any index it has. A plain or
+    gzip (not BGZF) VCF can't be indexed: ``vcf bgzf`` recompresses it."""
+
+    COMMAND = "vcf index"
+
+    vcf_input: Path | None = _vcf_input_param(SHARED_CLI_HELP["arg_vcf_input"])
+
+    def write_folders(self) -> Iterator[Path]:
+        # The index goes beside the VCF, whatever outdir says.
+        chosen = self.vcf_input or self.input
+        if chosen is not None:
+            yield chosen.expanduser().parent
+
+
+@dataclass(frozen=True, kw_only=True)
+class VcfUnindexParams(_VcfFileParams):
+    """Delete the VCF's index files (``.tbi``, ``.csi``)."""
+
+    COMMAND = "vcf unindex"
+    DELETES = True
+
+    vcf_input: Path | None = _vcf_input_param(SHARED_CLI_HELP["arg_vcf_input"])
+
+    def write_folders(self) -> Iterator[Path]:
+        # The indexes it deletes are beside the VCF, whatever outdir says.
+        chosen = self.vcf_input or self.input
+        if chosen is not None:
+            yield chosen.expanduser().parent
+
+
+@dataclass(frozen=True, kw_only=True)
+class VcfBgzfParams(_VcfFileParams):
+    """Recompress a gzip (not BGZF) or uncompressed VCF as BGZF, which most
+    tools need, and index it. Only the compression changes: ``bgzip`` keeps
+    every byte of the VCF. Written under the input's name (plus ``.gz``) in
+    the output folder, or ``<stem>_bgzf.vcf.gz`` where that would be the
+    input; the input is never changed. A BGZF VCF or a BCF is refused."""
+
+    COMMAND = "vcf bgzf"
+
+    vcf_input: Path | None = _vcf_input_param(SHARED_CLI_HELP["arg_vcf_input"])
+    output: Path | None = param(
+        None,
+        help="BGZF VCF to write (default: <outdir>/<input name>, .gz added).",
+        doc="BGZF VCF to write (default: the input's name in ``outdir``, with "
+        "``.gz`` added to an uncompressed one); never the input itself.",
+        path="file",
+    )
+
+    def write_folders(self) -> Iterator[Path]:
+        if self.output is not None:
+            yield self.output.parent
+
+
+@dataclass(frozen=True, kw_only=True)
+class VcfGvcfToVcfParams(_VcfFileParams):
+    """A regular VCF of a gVCF's variant calls, with its index: reference
+    blocks and no-calls are dropped, the symbolic ``<NON_REF>``/``<*>``
+    alleles trimmed, and ``END`` and the gVCF header lines removed. Written
+    as ``<stem>.vcf.gz`` (``sample.g.vcf.gz`` gives ``sample.vcf.gz``), else
+    ``<stem>_variants.vcf.gz``. A VCF that isn't a gVCF is refused."""
+
+    COMMAND = "vcf gvcf-to-vcf"
+
+    vcf_input: Path | None = _vcf_input_param(SHARED_CLI_HELP["arg_vcf_input"])
+    output: Path | None = param(
+        None,
+        help="VCF to write, ending in .vcf.gz (default: <outdir>/<stem>.vcf.gz).",
+        doc="VCF to write, ending in .vcf.gz (default: ``<outdir>/<stem>.vcf.gz``"
+        "); never the input itself.",
+        path="file",
+    )
+
+    def write_folders(self) -> Iterator[Path]:
+        if self.output is not None:
+            yield self.output.parent
+
+
+@dataclass(frozen=True, kw_only=True)
+class VcfMergeParams(_VcfFileParams):
+    """Join one sample's VCFs (from different callers or variant types, such
+    as SNPs from one caller and SVs from another) into one, sorted by
+    position, with its index. Every record of every file is kept, so a variant
+    two callers found appears twice. Choose the sample in any multi-sample
+    inputs. A part whose sample is named differently (Sniffles names it after
+    the file) is renamed to the first file's sample, with a warning. Files
+    called on different reference builds are refused."""
+
+    COMMAND = "vcf merge"
+
+    vcf_input: Path | None = _vcf_input_param(SHARED_CLI_HELP["arg_vcf_input"])
+    sample: str | None = param(None, help="Name in multi-sample inputs.")
+    extra_vcf: tuple[Path, ...] | None = param(
+        None,
+        help="Another VCF of the same sample to merge in (repeat for each).",
+        doc="The other VCFs of the same sample to merge with ``vcf_input``; at "
+        "least one.",
+        metavar="FILE",
+        action="append",
+        path="file",
+    )
+    output: Path | None = param(
+        None,
+        help="VCF to write, ending in .vcf.gz (default: <outdir>/<stem>_merged.vcf.gz).",
+        doc="VCF to write, ending in .vcf.gz (default: "
+        "``<outdir>/<stem>_merged.vcf.gz``, from the first VCF); never an input.",
+        path="file",
+    )
+
+    def write_folders(self) -> Iterator[Path]:
+        if self.output is not None:
+            yield self.output.parent
+
+
+@dataclass(frozen=True, kw_only=True)
+class VcfVariantQcParams(_VcfFileParams):
+    """Run DISCVRSeq VariantQC to write an interactive HTML VCF quality report."""
+
+    COMMAND = "vcf variantqc"
+
+    vcf_input: Path | None = _vcf_input_param(SHARED_CLI_HELP["arg_vcf_input"])
+    extra_vcf: tuple[Path, ...] | None = param(
+        None,
+        help="Additional VCF file(s) to analyze together in the same VariantQC report (repeat flag for multiple).",
+        metavar="FILE",
+        action="append",
+        path="file",
+    )
+    ref: Path | None = ref_param()
+    memory: str | None = memory_param()
+    pedigree: Path | None = param(
+        None,
+        help="Optional pedigree file (.ped) for sex- and family-aware VariantQC metrics.",
+        metavar="FILE",
+        path="file",
+    )
+    discvrseq_jar: Path | None = param(
+        None,
+        help="Path to DISCVRseq.jar (default: config discvrseq_jar or jar_directory).",
+        metavar="FILE",
+        path="file",
+        config_key="discvrseq_jar",
+    )
+
+
+@dataclass(frozen=True, kw_only=True)
+class VcfGraniteQcParams(_VcfFileParams):
+    """Run granite qcVCF (dbmi-bgm/granite) to compute single-sample or family VCF QC metrics."""
+
+    COMMAND = "vcf granite-qc"
+
+    vcf_input: Path | None = _vcf_input_param(SHARED_CLI_HELP["arg_vcf_input"])
+    pedigree: Path | None = param(
+        None,
+        help="Optional granite pedigree JSON file (auto-generated from VCF samples if omitted).",
+        metavar="FILE",
+        path="file",
+    )
+    samples: str | None = param(
+        None,
+        help="Comma-separated sample IDs to include (default: all samples in the VCF header).",
+    )
+    trio_errors: bool = param(
+        False,
+        help="Include Mendelian trio error statistics (requires a pedigree with parents).",
+        action="store_true",
+    )
+    granite_path: Path | None = param(
+        None,
+        help="Path to the granite executable (default: config granite_executable or PATH).",
+        metavar="FILE",
+        path="file",
+        config_key="granite_executable",
+    )
+
+
+@dataclass(frozen=True, kw_only=True)
 class VcfAnnotateParams(_VcfFileParams):
     """Copy columns from an annotation VCF or tab file into ``annotated.vcf.gz``."""
 
     COMMAND = "vcf annotate"
 
-    vcf_input: Path | None = _vcf_input_param(CLI_HELP["arg_vcf_input"])
+    vcf_input: Path | None = _vcf_input_param(SHARED_CLI_HELP["arg_vcf_input"])
     ref: Path | None = ref_param()
     ann_vcf: Path | None = param(
         None,
@@ -123,7 +316,7 @@ class VcfFilterParams(_VcfSliceParams):
 
     COMMAND = "vcf filter"
 
-    vcf_input: Path | None = _vcf_input_param(CLI_HELP["arg_vcf_input"])
+    vcf_input: Path | None = _vcf_input_param(SHARED_CLI_HELP["arg_vcf_input"])
     expr: str | None = param(
         None, help="bcftools filter expression (e.g. 'QUAL>30')", expression=True
     )
@@ -136,12 +329,13 @@ class VcfFilterParams(_VcfSliceParams):
 
 @dataclass(frozen=True, kw_only=True)
 class VcfTableParams(_VcfSliceParams):
-    """One row per variant with its annotations, as ``<stem>_variants.tsv``
-    (or ``.parquet``) and an SQLite database."""
+    """One row per ALT with offline annotations, as ``<stem>_variants.tsv``
+    (or ``.parquet``) and SQLite. Reports ClinVar significance provenance and
+    split multiallelic records alongside the other annotations."""
 
     COMMAND = "vcf table"
 
-    vcf_input: Path | None = _vcf_input_param(CLI_HELP["arg_vcf_input"])
+    vcf_input: Path | None = _vcf_input_param(SHARED_CLI_HELP["arg_vcf_input"])
     sample: str | None = param(
         None, help="Sample whose genotypes to use (default: the first)."
     )
@@ -171,13 +365,101 @@ class VcfTableParams(_VcfSliceParams):
 
 
 @dataclass(frozen=True, kw_only=True)
+class VcfCallabilityParams(_VcfFileParams):
+    """Which coding exons of a gene list the sample's reference evidence (a
+    gVCF) could read, as ``exon_callability.tsv`` (one row per exon) and
+    ``exon_callability.json`` (per gene, with the sources and thresholds).
+    The input is a gVCF, or a VCF whose caller also wrote one
+    (``--reference-evidence gvcf``). A technical result, not a clinical test:
+    see docs/exon-callability.md."""
+
+    COMMAND = "vcf callability"
+
+    vcf_input: Path | None = _vcf_input_param(
+        "Input gVCF, or a VCF whose caller wrote one (--reference-evidence gvcf)."
+    )
+    sample: str | None = param(None, help="VCF sample name.")
+    gene_list: str | None = param(
+        None,
+        help="Built-in ACMG list, gene TSV or BED (default: config report_gene_list, else acmg-sf-3.3).",
+        metavar="LIST",
+        config_key="report_gene_list",
+        may_name_file=True,
+    )
+    genes: tuple[str, ...] = param(
+        (), help="Comma-separated gene symbols (repeatable).", action="append"
+    )
+    gene_file: Path | None = param(
+        None,
+        help="Gene symbols, separated by whitespace or commas; # starts a comment.",
+        path="file",
+        metavar="FILE",
+    )
+    panel: Path | None = param(
+        None,
+        help="Genes in a wgsextract.panel/1 file (TOML or JSON).",
+        path="file",
+        metavar="FILE",
+    )
+    exons: Path | None = param(
+        None,
+        help="Exon model TSV override (default: bundled exons or GRCh38 MANE).",
+        metavar="FILE",
+        path="file",
+    )
+    ref: Path | None = param(
+        None,
+        help="Reference library folder (default: config reference_library).",
+        path="directory",
+        shared=True,
+    )
+    download: bool = param(
+        False,
+        help="Fetch missing GRCh38 MANE exons from WGSExtract GitHub; sends no sample data.",
+        action="store_true",
+    )
+    flank: int = param(
+        2,
+        help="Intronic bases assessed on each side of a coding exon, 0-50 "
+        "(default 2: the splice-site dinucleotides)",
+        minimum=0,
+    )
+    confidence_depth: tuple[float, float] | None = confidence_depth_param()
+    confidence_gq: tuple[float, float] | None = confidence_gq_param()
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "genes", tuple(self.genes or ()))
+        super().__post_init__()
+        if not 0 <= self.flank <= 50:
+            raise UsageError("--flank must be between 0 and 50.")
+        check_confidence(self)
+
+    @property
+    def has_gene_selection(self) -> bool:
+        return bool(self.genes or self.gene_file or self.panel)
+
+    def preflight(self) -> None:
+        if self.has_gene_selection and self.explicitly_set("gene_list"):
+            raise UsageError(
+                "Use --gene-list or --genes, --gene-file and --panel, not both."
+            )
+
+    def write_folders(self) -> Iterator[Path]:
+        yield from super().write_folders()
+        if self.download and self.exons is None:
+            from wgsextract_cli.core.panel_reference import MANE_NAME, panel_asset_path
+
+            yield panel_asset_path(self.ref, MANE_NAME).parent
+
+
+@dataclass(frozen=True, kw_only=True)
 class VcfToFastaParams(_VcfFileParams):
     """The reference with the VCF's variants applied, as
     ``<stem>_consensus.fa.gz`` (and optionally a liftover chain)."""
 
     COMMAND = "vcf to-fasta"
 
-    vcf_input: Path | None = _vcf_input_param(CLI_HELP["arg_vcf_input"])
+    vcf_input: Path | None = _vcf_input_param(SHARED_CLI_HELP["arg_vcf_input"])
     ref: Path | None = ref_param()
     threads: int | None = threads_param()
     region: str | None = _region_param(
@@ -220,30 +502,64 @@ class VcfToFastaParams(_VcfFileParams):
 
 
 @dataclass(frozen=True, kw_only=True)
+class VcfPrepareParams(_VcfFileParams):
+    """Repair a VCF that downstream tools reject (plain gzip, unsorted, missing
+    or stale index, undeclared contigs or IDs, other contig names than the
+    reference) into ``<stem>_prepared.vcf.gz`` with its index; never changes
+    the input. With ``ref``, contigs take the reference's names, order and
+    lengths and REFs are checked; ``normalize`` also splits multiallelic
+    records and left-aligns indels. Each repair is a structured warning."""
+
+    COMMAND = "vcf prepare"
+
+    vcf_input: Path | None = _vcf_input_param(SHARED_CLI_HELP["arg_vcf_input"])
+    ref: Path | None = ref_param()
+    threads: int | None = threads_param()
+    output: Path | None = param(
+        None,
+        help="Prepared VCF to write, ending in .vcf.gz (default: "
+        "<outdir>/<input>_prepared.vcf.gz).",
+        doc="Prepared VCF to write, ending in .vcf.gz (default: "
+        "<outdir>/<input stem>_prepared.vcf.gz); never the input itself.",
+        path="file",
+    )
+    normalize: bool = param(
+        False,
+        help="Also split multiallelic records and left-align indels against "
+        "--ref (bcftools norm -m -any); originals are kept in INFO.",
+        action="store_true",
+    )
+
+    def write_folders(self) -> Iterator[Path]:
+        if self.output is not None:
+            yield self.output.parent
+
+
+@dataclass(frozen=True, kw_only=True)
 class VcfTrioParams(_VcfFileParams):
-    """Calls matching an inheritance mode in a child and both parents, as
-    ``trio_<mode>.vcf.gz``. Three VCFs are merged; three BAM/CRAMs are first
-    genotyped jointly from the reads (``trio_joint.vcf.gz``), which de novo
-    calls need. VCF de novo and comphet classification requires complete
-    parental genotypes with GQ >=20 and no failed FORMAT/FT filter; missing,
-    filtered or weak evidence is written to
-    ``trio_<mode>_inconclusive.vcf.gz``, preserving the parental genotypes.
-    Sparse variant-only VCFs do not establish parental reference calls.
-    Covering gVCF reference blocks are assessed when a matching --ref is given."""
+    """Find inheritance patterns in selected samples from same-assembly VCFs,
+    or jointly call a family from BAM/CRAMs."""
 
     COMMAND = "vcf trio"
 
-    vcf_input: Path | None = _vcf_input_param(CLI_HELP["arg_vcf_input"])
+    vcf_input: Path | None = _vcf_input_param(SHARED_CLI_HELP["arg_vcf_input"])
     ref: Path | None = ref_param()
     threads: int | None = threads_param()
     mother: Path | None = _resource_param(CLI_HELP["arg_mother"], "mother_vcf_path")
     father: Path | None = _resource_param(CLI_HELP["arg_father"], "father_vcf_path")
     proband: Path | None = param(
         None,
-        help="The child's VCF or BAM/CRAM; overrides --vcf-input/--input and "
-        "configured defaults. With the parents' BAM/CRAMs, genotyped jointly "
-        "from the reads, which de novo calls need.",
+        help="Child's VCF or BAM/CRAM; overrides --vcf-input/--input.",
         path="file",
+    )
+    proband_sample: str | None = param(
+        None, help="Child's sample in a multi-sample VCF."
+    )
+    mother_sample: str | None = param(
+        None, help="Mother's sample in a multi-sample VCF."
+    )
+    father_sample: str | None = param(
+        None, help="Father's sample in a multi-sample VCF."
     )
     mode: str = param(
         "denovo",
@@ -252,13 +568,11 @@ class VcfTrioParams(_VcfFileParams):
     )
     min_depth: int | None = param(
         None,
-        help="BAM/CRAM input: minimum read depth in each person at a reported site "
-        "(default 15)",
+        help="BAM/CRAM: minimum read depth per person (default 15).",
     )
     proband_sex: str | None = param(
         None,
-        help="BAM/CRAM input: the child's sex, for chrX ploidy (default: inferred "
-        "from chrX/chrY coverage)",
+        help="BAM/CRAM: child's sex for chrX ploidy (default: inferred).",
         choices=("male", "female"),
     )
     region: str | None = _region_param()
@@ -292,6 +606,7 @@ class VcfImputeParams(Params):
         help="Genotype-only VCF (e.g. chip calls) to impute with Beagle instead.",
         path="file",
     )
+    sample: str | None = param(None, help="VCF sample name.")
     ref: Path | None = ref_param()
     outdir: Path | None = outdir_param()
     threads: int | None = threads_param()
@@ -325,6 +640,8 @@ class VcfImputeParams(Params):
                 "Give either --input (low-coverage reads) or --vcf-input "
                 "(genotype-only VCF) to impute."
             )
+        if self.sample is not None and self.vcf_input is None:
+            raise UsageError("--sample requires --vcf-input.")
 
     def write_folders(self) -> Iterator[Path]:
         if self.outdir is None:
@@ -336,7 +653,7 @@ class VcfImputeParams(Params):
         from wgsextract_cli.api._params import with_config_defaults
         from wgsextract_cli.api._ref_library import _library_named
         from wgsextract_cli.core import imputation_panel
-        from wgsextract_cli.core.reference_assets import (
+        from wgsextract_cli.core.ref_library.assets import (
             resolve_reference_library,
         )
 

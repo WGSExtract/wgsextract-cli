@@ -5,11 +5,14 @@ The input is `vep run --engine vep-rs` output for that gene
 `fastvep sa-build` from tiny source files in tests/fixtures/acmg. Skipped
 without fastVEP (`pixi install -e fastvep`), except the opt-in refusal."""
 
+import gc
 import gzip
 import json
 import os
 import shutil
 import stat
+import warnings
+from io import IOBase
 from pathlib import Path
 
 import pytest
@@ -168,9 +171,41 @@ def test_acmg_classes_go_into_the_vep_rs_vcf_with_the_disclaimer(tmp_path):
     assert summary["transcript_choice"].get("other_transcript", 0) == 0
     assert summary["sources_not_used"] == ["repeatmasker"]
     assert "BP3" in summary["criteria_not_evaluated"]
+    assert summary["gnomad_region_flags_not_evaluated"] == {
+        "lcr": ["1"],
+        "segdup": ["1"],
+    }
+    assert (
+        result.details["gnomad_region_flags_not_evaluated"]
+        == summary["gnomad_region_flags_not_evaluated"]
+    )
+    assert 'GnomadRegionFlagsNotEvaluated="lcr:1;segdup:1"' in text
+    assert "ACMG_GNOMAD_REGION=" not in text
+    assert {"acmg_bp3_not_evaluated", "acmg_gnomad_region_flags_not_evaluated"} <= {
+        w.code for w in result.warnings
+    }
     assert {o.role for o in result.outputs} >= {"annotated_vcf", "acmg_summary"}
     assert "acmg_research_only" in {w.code for w in result.warnings}
     assert result.metrics["acmg_b"] == 1
+
+
+@needs_fastvep
+def test_1630_lowercase_alleles_keep_multiallelic_acmg_classes(tmp_path):
+    text = (FIXTURES / "in_vep.vcf").read_text()
+    # The VEP fixture has no ALLELE_NUM, so transcript selection uses CSQ allele text.
+    edited = text.replace("\tA\tC,G\t", "\ta\tc,g\t")
+    inputs = _inputs(tmp_path, edited)
+    sa = _sa_dir(tmp_path)
+
+    result = api.vcf.acmg(_params(tmp_path, sa, **inputs))
+
+    (output,) = (o for o in result.outputs if o.role == "annotated_vcf")
+    classes = _acmg(Path(output.path))[2500]
+    assert all(c != "." for c in classes["ACMG_CLASS"].split(","))
+    assert classes["ACMG_TRANSCRIPT"] == "ENST00000000001,ENST00000000001"
+    (summary,) = (o for o in result.outputs if o.role == "acmg_summary")
+    choices = json.loads(Path(summary.path).read_text())["transcript_choice"]
+    assert choices.get("other_transcript", 0) == 0
 
 
 @needs_fastvep
@@ -305,7 +340,18 @@ def test_acmg_reports_fastveps_own_error_when_it_cannot_start(tmp_path):
     # Review of #629: a GFF3 fastVEP can't read was reported as "no ACMG column".
     inputs = _inputs(tmp_path)
     inputs["gff3"].write_text("##gff-version 3\nthis is not gff\n")
-    result = api.vcf.acmg(_params(tmp_path, _sa_dir(tmp_path), **inputs), check=False)
+    params = _params(tmp_path, _sa_dir(tmp_path), **inputs)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", ResourceWarning)
+        result = api.vcf.acmg(params, check=False)
+        gc.collect()
+    # #1473: stopping before setup completes must still close both stderr pipes.
+    # #1517: collection can also finalize sockets left by other tests in this worker.
+    assert not [
+        w.message
+        for w in caught
+        if issubclass(w.category, ResourceWarning) and isinstance(w.source, IOBase)
+    ]
     assert result.error is not None
     assert "fastVEP failed before reading the input" in result.error.message
 
@@ -389,8 +435,8 @@ def test_acmg_refuses_to_overwrite_an_input_named_like_its_output(
 ):
     # Review of #988: the classified VCF replaced an input of the same name.
     inputs = _inputs(tmp_path)
-    # Force a real collision, including the default for inputs already in wgse/.
-    destination = tmp_path if explicit_outdir else tmp_path / "wgse"
+    # Force a real collision, including the default for inputs already in WGSEv6/.
+    destination = tmp_path if explicit_outdir else tmp_path / "WGSEv6"
     destination.mkdir(exist_ok=True)
     named = destination / "acmg_annotated.vcf.gz"
     inputs["input"].rename(named)
@@ -428,7 +474,7 @@ def test_1087_acmg_default_output_preserves_same_named_lab_input(tmp_path):
     )
 
     annotated = Path(next(o.path for o in result.outputs if o.role == "annotated_vcf"))
-    assert annotated == tmp_path / "wgse" / named.name
+    assert annotated == tmp_path / "WGSEv6" / named.name
     assert any(info.get("ACMG_CLASS") for info in _acmg(annotated).values())
     assert named.read_bytes() == before
 

@@ -42,6 +42,16 @@ Unix tools assume what Windows doesn't give them. The recipes deal with:
   exact generator, so BWA's random choices match Linux), `getrusage`, `times`,
   anonymous `mmap`, `pread`/`pwrite` and `getline`. The header is
   force-included (`-include wgse_compat.h`) and the object linked into each tool.
+  `pread`/`pwrite` reopen the disk file with the requested access and use an
+  independent handle, so sequential I/O on the descriptor keeps its position.
+  This requires compatible file sharing; an exclusive open returns `EACCES`
+  rather than moving the descriptor's cursor. `pwrite` honors the supplied
+  offset on CRT append descriptors with write access, but rejects native
+  append-only handles.
+  Windows ARM64 uses the same object with its MSVC-ABI adapters in
+  `compat/msvc-arm64/`. The x64 clang-cl aligners use the adapters in
+  `native/windows/`; those supply a different `getopt` and `gettimeofday`
+  implementation from the ARM64 recipes.
 - **No `fork`/`exec`.** bwa and bwa-mem2 lose their `< command` input pipes and
   `bwa shm`; bwa-mem2's launcher starts its CPU-specific build as a child
   process and waits for it, since Windows' `execv` returns immediately.
@@ -114,10 +124,9 @@ compatibility-default CRAM 3.0 are unchanged; only standalone CRAM 3.1 encoding
 passed the [Windows measurement gate](https://github.com/WGSExtract/wgsextract-cli/issues/1123)
 and whole-genome confirmation. Apple Silicon bcftools injection is unchanged.
 
-**Release status:** `windows-tools-9` contains the shared extension kernel,
-buffered SAM reader and bcftools allocator. The separately pinned
-`windows-tools-10` samtools package adds the qualified CRAM allocator variant;
-other package pins remain unchanged.
+**Release status:** All default and shared Windows x86-64 tool pins, the GKL
+pin for GATK, and the bcftools and htslib pins for PharmCAT use
+[`windows-tools-15`](https://github.com/WGSExtract/wgsextract-cli/releases/tag/windows-tools-15).
 See [the Windows performance track](https://github.com/WGSExtract/wgsextract-cli/issues/673)
 for the matched-machine benchmarks and record hashes.
 
@@ -126,8 +135,7 @@ for the matched-machine benchmarks and record hashes.
 ### wgse-bwa (Windows x86-64)
 
 `wgse-bwa` is built from a separate recipe. The default win-64 Pixi environment
-pins `wgse-bwa` from `windows-tools-12`, which enables Segment Heap on Windows,
-without changing the other tool pins.
+pins `wgse-bwa` from `windows-tools-15`. The Windows build enables Segment Heap.
 It uses the MSVC ABI: clang-cl compiles BWA's GNU-style C
 extensions, nvcc uses Visual Studio 2022 `cl.exe` for its host code, and
 lld-link links the executable. It does not use MSYS2. CUDA 13.5 and the
@@ -141,7 +149,7 @@ Install Git for Windows (for Bash during tests) and Visual Studio 2022
 Build Tools with the x64 C++ tools and Windows SDK, then build from the root:
 
 ```powershell
-pixi exec --spec rattler-build==0.77.0 rattler-build build --no-build-id `
+pixi exec --spec rattler-build==0.77.0 rattler-build build --experimental --no-build-id `
     --recipe packaging/windows/recipes/wgse-bwa --channel conda-forge `
     --output-dir out/conda --target-platform win-64
 ```
@@ -153,6 +161,15 @@ supported NVIDIA GPU and driver; no CUDA Toolkit installation is needed.
 [Windows alignment](../../docs/windows.md#wgse-bwa-and-optional-nvidia-cuda)
 documents automatic CUDA selection, how to force CPU, and how to override
 the packaged build.
+
+### wgse-minimap2 (Windows x86-64)
+
+The `wgse-minimap2` recipe uses the same clang-cl, VS 2022 and
+CUDA 13.5 toolchain as `wgse-bwa`. The GPU is not needed to build, install or
+use its CPU backend. Build it by replacing `wgse-bwa` with `wgse-minimap2`
+in the `rattler-build` command above. The default win-64 Pixi environment
+pins `wgse-minimap2` from `windows-tools-15`.
+See [Windows alignment](../../docs/windows.md#wgse-minimap2-for-long-reads).
 
 ### GATK kernels
 
@@ -212,14 +229,21 @@ repository root:
 $env:MSYS2_ROOT = "C:\msys64"   # where MSYS2 is
 $env:PATH = "$env:MSYS2_ROOT\ucrt64\bin;$env:MSYS2_ROOT\usr\bin;$env:PATH"
 $recipes = Get-ChildItem packaging/windows/recipes -Directory |
-    Where-Object { $_.Name -ne 'wgse-bwa' } |
+    Where-Object { $_.Name -notin 'wgse-bwa', 'wgse-minimap2' } |
     ForEach-Object { '--recipe'; $_.FullName }
-pixi exec --spec rattler-build==0.77.0 rattler-build build `
+pixi exec --spec rattler-build==0.77.0 rattler-build build --experimental `
     @recipes --output-dir out/conda --target-platform win-64
 ```
 
-An MSYS2 recipe is `recipe.yaml` (source URL and SHA-256, patches, tests)
+Shared upstream archive URLs, SHA-256 checksums and versions live in
+[`upstream.yaml`](upstream.yaml). The pinned rattler-build uses `--experimental`
+to load that file relative to each recipe. The `hts_124` group serves Samtools,
+the ARM64 HTS recipes and GLIMPSE2; `hts_125` serves x64 HTSlib and BCFtools.
+Keep the matching patch series until every package in the older group has been
+requalified against the newer release.
+
+An MSYS2 recipe is `recipe.yaml` (source, patches, tests)
 plus `build.sh`, which sources [recipes/env.sh](recipes/env.sh) for the shared
-flags. `wgse-bwa` instead uses `build.cmd`. To change a patch, unpack the source
+flags. `wgse-bwa` and `wgse-minimap2` instead use `build.cmd`. To change a patch, unpack the source
 into a git repository, apply the patch, edit, and regenerate it with `git diff`
 (some upstream files are CRLF; `.gitattributes` keeps patches byte-exact).

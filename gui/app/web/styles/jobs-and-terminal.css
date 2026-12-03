@@ -1,0 +1,271 @@
+.terminal-panel {
+  min-height: 0;
+  display: grid;
+  grid-template-rows: auto 1fr;
+  border-top: 1px solid var(--separator);
+  background: var(--panel);
+}
+
+.terminal-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--separator);
+}
+
+.terminal-glyph {
+  font-weight: 700;
+}
+
+.terminal-tabs {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  gap: 6px;
+}
+
+/*
+ * Job tabs, newest first in the DOM. Reversed and wrapped into a strip one tab high, the newest stay in
+ * view next to the copy and hide buttons and the oldest drop out of view on the left, whole, never pushing
+ * those buttons off.
+ */
+.terminal-job-tabs {
+  min-width: 0;
+  flex: 1;
+  height: 26px;
+  display: flex;
+  flex-flow: row-reverse wrap;
+  justify-content: flex-end;
+  align-content: flex-start;
+  gap: 6px;
+  overflow: hidden;
+}
+
+.terminal-tab-wrap {
+  min-height: 26px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 4px 0 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  white-space: nowrap;
+}
+
+.terminal-tab-wrap.active {
+  background: var(--accent-soft);
+}
+
+.terminal-tab-wrap.error {
+  background: color-mix(in srgb, var(--danger) 16%, transparent);
+}
+
+.terminal-tab-wrap.warning {
+  background: color-mix(in srgb, var(--warning) 16%, transparent);
+}
+
+.terminal-tab-wrap.success {
+  background: color-mix(in srgb, var(--success) 14%, transparent);
+}
+
+.terminal-tab {
+  min-height: 26px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 4px 4px 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+}
+
+.terminal-tab-close {
+  min-height: 18px;
+  inline-size: 18px;
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.95rem;
+  line-height: 1;
+}
+
+.terminal-icon-button {
+  min-height: 26px;
+  inline-size: 30px;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+}
+
+.terminal-copy-feedback {
+  color: var(--success);
+  font-size: 0.82rem;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.job-stop-button {
+  min-height: 26px;
+  padding: 2px 8px;
+  font-size: 0.86rem;
+}
+
+.terminal-tab-close:hover,
+.terminal-tab-close:focus-visible,
+.terminal-icon-button:hover,
+.terminal-icon-button:focus-visible {
+  background: color-mix(in srgb, var(--text) 14%, transparent);
+  color: var(--text);
+}
+
+.terminal-status.success {
+  color: var(--success);
+}
+
+.terminal-status.error {
+  color: var(--danger);
+}
+
+.terminal-status.warning {
+  color: var(--warning);
+}
+
+.terminal-status.config {
+  color: var(--accent);
+}
+
+.terminal-status.cancelled {
+  color: var(--muted);
+}
+
+.terminal-panel.collapsed {
+  grid-template-rows: auto;
+}
+
+.terminal-panel.collapsed .terminal-header {
+  border-bottom: 0;
+}
+
+.jobs-list {
+  padding: 8px 12px 12px;
+}
+
+.jobs-table {
+  inline-size: 100%;
+  border-collapse: collapse;
+  font-size: 0.86rem;
+}
+
+.jobs-table th {
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--separator);
+  color: var(--muted);
+  font-weight: 600;
+  text-align: start;
+}
+
+.jobs-table td {
+  padding: 4px 8px;
+  border-bottom: 1px solid color-mix(in srgb, var(--separator) 60%, transparent);
+  vertical-align: middle;
+}
+
+.jobs-tab {
+  gap: 4px;
+  padding: 0 10px 0 8px;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.jobs-started {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.jobs-status,
+.jobs-history-heading {
+  color: var(--muted);
+}
+
+.jobs-history-heading {
+  padding: 8px 8px 4px;
+  font-weight: 600;
+  text-align: start;
+}
+
+.jobs-history-job {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+}
+
+.jobs-status-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: color-mix(in srgb, var(--accent) 70%, var(--text));
+  font: inherit;
+  text-align: start;
+  text-decoration: underline;
+  text-underline-offset: 0.12em;
+  cursor: pointer;
+}
+
+.jobs-file {
+  overflow-wrap: anywhere;
+}
+
+.jobs-empty {
+  margin: 4px 0;
+  color: var(--muted);
+}
+
+.jobs-messages h3 {
+  margin: 14px 0 6px;
+  color: var(--muted);
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.jobs-messages pre {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 0.82rem ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.terminal-log {
+  min-height: 0;
+  overflow: auto;
+  background: var(--terminal-bg);
+}
+
+.terminal-log pre {
+  margin: 0;
+  padding: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 0.86rem ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  unicode-bidi: isolate;
+}
+
+.terminal-log pre > span {
+  display: block;
+}
+
+.terminal-log .terminal-notice {
+  color: var(--muted);
+  font-style: italic;
+}

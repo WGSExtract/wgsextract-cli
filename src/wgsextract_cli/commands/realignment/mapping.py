@@ -17,7 +17,7 @@ from wgsextract_cli.core.native_aligners import (
     on_windows_x64,
 )
 from wgsextract_cli.core.results import current_result
-from wgsextract_cli.core.steps import Decision, Step, StepJournal
+from wgsextract_cli.core.steps import Decision, Step, StepJournal, StepRun
 from wgsextract_cli.core.utils import (
     get_resource_defaults,
 )
@@ -156,20 +156,27 @@ def _index_step(out_path: str) -> Step:
 def _align(
     journal: StepJournal,
     decision: Decision,
-    run: Callable[[], None],
+    run: Callable[[Callable[[], None]], None],
     *,
     keep_partial: bool = False,
 ) -> None:
-    """Run the align step. Aligners index their output as they write it, so
-    that index is then recorded as the index step. ``keep_partial``: the
-    aligner resumes an interrupted attempt's work (a chunked alignment)."""
-    out_path = str(decision.step.outputs[0])
-    aligning = journal.start(decision, keep_partial=keep_partial)
-    run()
+    """Journal alignment only once preflight passes and the mapper is ready."""
+    aligning: StepRun | None = None
+
+    def before_write() -> None:
+        nonlocal aligning
+        aligning = journal.start(decision, keep_partial=keep_partial)
+
+    run(before_write)
+    assert aligning is not None
+    _finish_alignment(journal, aligning)
+
+
+def _finish_alignment(journal: StepJournal, aligning: StepRun) -> None:
     aligning.metrics["aligner"] = current_result().metrics.get("aligner")
     aligning.metrics.update(_native_aligner_metrics(current_result().metrics))
     journal.finish(aligning)
-    index = journal.check(_index_step(out_path))
+    index = journal.check(_index_step(str(aligning.decision.step.outputs[0])))
     journal.finish(journal.start(index, keep_partial=True))
 
 
@@ -184,6 +191,9 @@ def _resume_alignment(
     step is complete, then report the alignment as this run's output."""
     indexing = journal.decide(_index_step(out_path))
     if journal.dry_run:
+        from .stage_plan import reused_alignment
+
+        reused_alignment(decision, indexing, out_path)
         return
     if indexing.run:
         with journal.running(indexing):

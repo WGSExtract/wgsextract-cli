@@ -18,7 +18,6 @@ from __future__ import annotations
 import argparse
 import contextlib
 import dataclasses
-import hashlib
 import json
 import logging
 import os
@@ -30,11 +29,9 @@ import threading
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
 from importlib import resources
 from pathlib import Path
 from typing import Annotated, Any, Final, Literal, TextIO, overload
-from urllib.parse import urlsplit
 
 from wgsextract_cli import __version__
 from wgsextract_cli.core import execution_context
@@ -45,8 +42,36 @@ from wgsextract_cli.core.artifacts import (
     Producer,
     RunRecord,
 )
-from wgsextract_cli.core.errors import CodedError, ErrorKind, ResultError
+from wgsextract_cli.core.certification import CertificationLabel
+from wgsextract_cli.core.docs_links import (
+    DOCUMENTED_WARNINGS,
+    diagnostic_url,
+    with_doc_url,
+)
+from wgsextract_cli.core.errors import ERROR_CODES, CodedError
 from wgsextract_cli.core.output_schema import Constraints
+from wgsextract_cli.core.provenance_records import (
+    Fingerprint as Fingerprint,
+)
+from wgsextract_cli.core.provenance_records import (
+    ReferenceRecord,
+    ResourceRecord,
+)
+from wgsextract_cli.core.result_files import (
+    FINGERPRINT_PREFIX as FINGERPRINT_PREFIX,
+)
+from wgsextract_cli.core.result_files import (
+    FileRecord as FileRecord,
+)
+from wgsextract_cli.core.result_files import (
+    _utc,
+)
+from wgsextract_cli.core.result_files import (
+    file_kind as file_kind,
+)
+from wgsextract_cli.core.result_files import (
+    fingerprint as fingerprint,
+)
 from wgsextract_cli.core.result_warnings import ResultWarning as ResultWarning
 from wgsextract_cli.core.result_warnings import Scalar as Scalar
 from wgsextract_cli.core.result_warnings import add_warning
@@ -55,6 +80,7 @@ from wgsextract_cli.core.tool_versions import tool_version, tools_in_command
 SCHEMA_ID: Final = "wgsextract.result/1"
 SCHEMA_RESOURCE = "assets/schemas/wgsextract.result.1.schema.json"
 MANIFEST_SUFFIX = ".manifest.json"
+MANIFESTS_DIR: Final = "manifests"
 
 EXIT_OK = 0
 EXIT_FAILURE = 1
@@ -62,229 +88,39 @@ EXIT_USAGE = 2
 EXIT_MISSING_DEPENDENCY = 3
 
 Status = Literal["ok", "failed", "cancelled"]
-Fingerprint = Annotated[
-    Annotated[str, Constraints(pattern="^wgse-fp1:[0-9a-f]{64}$")] | None,
-    Constraints(
-        description="wgse-fp1:<sha256 of the size and the first, middle and last MiB>; see docs/result-manifest.md."
-    ),
-]
-
-FINGERPRINT_PREFIX = "wgse-fp1:"
-_FINGERPRINT_BLOCK = 1 << 20  # 1 MiB
-
-# Longest suffixes first so ".vcf.gz" wins over ".gz".
-_KINDS: tuple[tuple[str, str], ...] = (
-    (".vcf.gz", "vcf"),
-    (".vcf.bgz", "vcf"),
-    (".fastq.gz", "fastq"),
-    (".fq.gz", "fastq"),
-    (".fasta.gz", "fasta"),
-    (".fa.gz", "fasta"),
-    (".fna.gz", "fasta"),
-    (".bed.gz", "bed"),
-    (".tsv.gz", "tsv"),
-    (".csv.gz", "csv"),
-    (".txt.gz", "txt"),
-    (".bam", "bam"),
-    (".cram", "cram"),
-    (".sam", "sam"),
-    (".vcf", "vcf"),
-    (".bcf", "bcf"),
-    (".gvcf", "vcf"),
-    (".fasta", "fasta"),
-    (".fa", "fasta"),
-    (".fna", "fasta"),
-    (".fastq", "fastq"),
-    (".fq", "fastq"),
-    (".bed", "bed"),
-    (".tsv", "tsv"),
-    (".csv", "csv"),
-    (".txt", "txt"),
-    (".json", "json"),
-    (".html", "html"),
-    (".pdf", "pdf"),
-    (".zip", "zip"),
-    (".sqlite", "sqlite"),
-    (".parquet", "parquet"),
-    (".gz", "gzip"),
-)
-_INDEX_SUFFIXES = {
-    "bam": (".bai", ".csi"),
-    "cram": (".crai",),
-    "vcf": (".tbi", ".csi"),
-    "bcf": (".csi",),
-    "fasta": (".fai",),
-}
+ErrorKind = Literal["failure", "usage", "missing_dependency", "cancelled"]
 _COMPRESSION_SUFFIXES = (".gz", ".bgz", ".zst", ".bz2", ".xz")
 _SECRET_NAME = re.compile(r"token|secret|password|passwd|credential|api[_-]?key", re.I)
 
 
-def _utc(timestamp: float) -> str:
-    return datetime.fromtimestamp(timestamp, timezone.utc).isoformat()
+def manifest_dir_for(folder: str | os.PathLike[str]) -> Path:
+    """The ``manifests/`` folder inside the output folder ``folder``. It nests
+    even when ``folder`` is itself named ``manifests``: that is then a folder
+    the user chose for outputs, and its manifests go in its own subfolder."""
+    return Path(folder) / MANIFESTS_DIR
 
 
-def file_kind(path: str | os.PathLike[str]) -> str:
-    """The file type a manifest reports, from the name (or ``directory``)."""
-    name = os.fspath(path).lower()
-    if os.path.isdir(name) or os.path.isdir(os.fspath(path)):
-        return "directory"
-    for suffix, kind in _KINDS:
-        if name.endswith(suffix):
-            return kind
-    return "other"
+def manifest_base_dir(manifest: str | os.PathLike[str]) -> Path:
+    """The output folder a manifest describes: its parent's parent when it
+    lives in a ``manifests/`` subfolder, otherwise its parent."""
+    parent = Path(manifest).parent
+    return parent.parent if parent.name == MANIFESTS_DIR else parent
 
 
-def fingerprint(path: str | os.PathLike[str]) -> str | None:
-    """A cheap content fingerprint, ``wgse-fp1:<sha256 hex>``.
-
-    Hashes the size and the first, middle and last MiB (the whole file when it
-    is at most 3 MiB), so a 100 GB BAM costs three reads, not a full pass. It
-    tells files apart and survives copies (mtime isn't hashed), but it isn't an
-    integrity check: an edit confined to unread bytes keeps the fingerprint.
-    Use ``wgsextract sign`` for full-content digests. None for unreadable
-    files and anything but a regular file: opening a FIFO, ``/dev/stdin`` or a
-    process substitution would block or drain the input the command needs.
-    """
-    try:
-        if not stat.S_ISREG(os.stat(path).st_mode):
-            return None
-        with open(path, "rb") as stream:
-            size = os.fstat(stream.fileno()).st_size
-            digest = hashlib.sha256(b"wgse-fp1\0" + str(size).encode() + b"\0")
-            if size <= 3 * _FINGERPRINT_BLOCK:
-                digest.update(stream.read())
-            else:
-                for offset in (
-                    0,
-                    (size - _FINGERPRINT_BLOCK) // 2,
-                    size - _FINGERPRINT_BLOCK,
-                ):
-                    stream.seek(offset)
-                    digest.update(stream.read(_FINGERPRINT_BLOCK))
-    except (OSError, ValueError):
-        return None
-    return FINGERPRINT_PREFIX + digest.hexdigest()
-
-
-def _index_of(path: Path, kind: str) -> str | None:
-    for suffix in _INDEX_SUFFIXES.get(kind, ()):
-        for candidate in (Path(str(path) + suffix), path.with_suffix(suffix)):
-            if candidate != path and candidate.is_file():
-                return str(candidate)
-    return None
-
-
-def manifest_path_for(output: str | os.PathLike[str]) -> Path:
-    """``<output>.manifest.json`` minus a compression suffix:
-    ``s_MT.vcf.gz`` -> ``s_MT.vcf.manifest.json``. The type extension stays, so
-    outputs differing only in type (``s_MT.fasta``) get their own manifest."""
+def manifest_path_for(
+    output: str | os.PathLike[str],
+    outdir: str | os.PathLike[str] | None = None,
+) -> Path:
+    """``<outdir>/manifests/<output>.manifest.json`` minus a compression suffix:
+    ``out/s_MT.vcf.gz`` -> ``out/manifests/s_MT.vcf.manifest.json``. The type
+    extension stays, so outputs differing only in type (``s_MT.fasta``) get
+    their own manifest."""
     path = Path(output)
     name = path.name
     if path.suffix.lower() in _COMPRESSION_SUFFIXES:
         name = name[: -len(path.suffix)]
-    return path.with_name(name + MANIFEST_SUFFIX)
-
-
-@dataclass
-class FileRecord:
-    """A file (or directory) a command read or wrote."""
-
-    path: Annotated[str, Constraints(description="Absolute path.")]
-    kind: Annotated[
-        str,
-        Constraints(
-            description="File type from the name: bam, cram, vcf, fasta, fastq, bed, tsv, ..., directory or other."
-        ),
-    ]
-    role: Annotated[
-        str,
-        Constraints(
-            description="What the file is to this command, e.g. input, snps, combined_kit."
-        ),
-    ]
-    exists: bool = False
-    size_bytes: Annotated[int | None, Constraints(minimum=0)] = None
-    mtime: Annotated[str | None, Constraints(format="date-time")] = None
-    fingerprint: Fingerprint = None
-    index: Annotated[
-        str | None,
-        Constraints(
-            description="Absolute path of the file's index (.bai, .crai, .tbi, .csi, .fai), if any."
-        ),
-    ] = None
-    metrics: dict[str, Scalar] = field(default_factory=dict)
-    artifact: Annotated[
-        ArtifactRecord | None,
-        Constraints(
-            description="What a BAM, CRAM, VCF or BCF is and where it came from; "
-            "absent for other files."
-        ),
-    ] = field(default=None, metadata={"omit_none": True})
-
-    @classmethod
-    def describe(
-        cls,
-        path: str | os.PathLike[str],
-        role: str,
-        *,
-        kind: str | None = None,
-        metrics: Mapping[str, Scalar] | None = None,
-    ) -> FileRecord:
-        from wgsextract_cli.core.remote_input import is_url, remote_file
-
-        if is_url(path):
-            remote = remote_file(os.fspath(path))
-            return cls(
-                path=remote.url,
-                kind=kind or file_kind(Path(urlsplit(remote.url).path)),
-                role=role,
-                exists=True,
-                size_bytes=remote.size,
-                fingerprint=remote.fingerprint,
-                metrics=dict(metrics or {}),
-            )
-        absolute = Path(path).expanduser().absolute()
-        record = cls(
-            path=str(absolute),
-            kind=kind or file_kind(absolute),
-            role=role,
-            metrics=dict(metrics or {}),
-        )
-        record.refresh()
-        return record
-
-    def refresh(self) -> None:
-        """Re-read size, mtime, fingerprint and index from disk.
-
-        Only regular files are opened; a FIFO or device (``/dev/stdin``, a
-        process substitution) is recorded without size or fingerprint. A
-        URL keeps what its HEAD request said."""
-        if "://" in self.path:
-            return
-        path = Path(self.path)
-        try:
-            info = path.stat()
-        except OSError:
-            self.exists, self.size_bytes, self.mtime = False, None, None
-            self.fingerprint = self.index = None
-            return
-        self.exists = True
-        self.mtime = _utc(info.st_mtime)
-        if stat.S_ISDIR(info.st_mode):
-            self.kind = "directory"
-        if not stat.S_ISREG(info.st_mode):
-            self.size_bytes = self.fingerprint = self.index = None
-            return
-        self.size_bytes = info.st_size
-        self.fingerprint = fingerprint(path)
-        self.index = _index_of(path, self.kind)
-
-
-@dataclass
-class ReferenceRecord:
-    path: str
-    build: str | None = None
-    fingerprint: Fingerprint = None
+    base = Path(outdir) if outdir is not None else path.parent
+    return manifest_dir_for(base) / (name + MANIFEST_SUFFIX)
 
 
 @dataclass
@@ -391,6 +227,22 @@ def redact_argv(argv: Sequence[str]) -> list[str]:
 
 
 @dataclass
+class ResultError:
+    kind: ErrorKind
+    message: str
+    code: Annotated[str, Constraints(pattern="^[a-z][a-z0-9_]*$")] | None = field(
+        default=None, metadata={"omit_none": True}
+    )
+    doc_url: str | None = field(init=False, default=None, metadata={"omit_none": True})
+
+    def __post_init__(self) -> None:
+        if self.code in ERROR_CODES:
+            self.doc_url = diagnostic_url(self.code)
+        elif self.code is None and self.kind in ("usage", "missing_dependency"):
+            self.doc_url = diagnostic_url(self.kind)
+
+
+@dataclass
 class CommandResult:
     """What one command read, wrote and found; serialised as wgsextract.result/1."""
 
@@ -413,6 +265,7 @@ class CommandResult:
     outputs: list[FileRecord] = field(default_factory=list)
     metrics: dict[str, Scalar] = field(default_factory=dict)
     warnings: list[ResultWarning] = field(default_factory=list)
+    resources: list[ResourceRecord] = field(default_factory=list)
     details: Annotated[
         dict[str, object] | None,
         Constraints(description="Command-specific structured result, or null."),
@@ -428,12 +281,16 @@ class CommandResult:
         RunRecord,
         Constraints(description="This run's identity in its workflow."),
     ] = field(default_factory=RunRecord)
+    certification: CertificationLabel | None = field(
+        default=None, metadata={"omit_none": True}
+    )
 
     def __post_init__(self) -> None:
         self._lock = threading.Lock()
         self._tools: set[str] = set()
         self._tool_versions: dict[str, str] = {}
         self._manifest_stem: Path | None = None
+        self._manifest_dir: Path | None = None
         self._failed_attempt: Path | None = None
         self._clock = time.monotonic()
         self._text_lock = threading.RLock()
@@ -444,11 +301,15 @@ class CommandResult:
     # --- recording -------------------------------------------------------
 
     def add_input(
-        self, path: str | os.PathLike[str] | None, role: str = "input"
+        self,
+        path: str | os.PathLike[str] | None,
+        role: str = "input",
+        *,
+        probe_remote: bool = True,
     ) -> None:
         if not path:
             return
-        record = FileRecord.describe(path, role)
+        record = FileRecord.describe(path, role, probe_remote=probe_remote)
         with self._lock:
             if not any(r.path == record.path and r.role == role for r in self.inputs):
                 self.inputs.append(record)
@@ -464,18 +325,20 @@ class CommandResult:
         sources: Sequence[str | os.PathLike[str]] | None = None,
         artifact: ArtifactRecord | None = None,
         producer: Producer | None = None,
+        omit_sample_names: bool = False,
     ) -> None:
         """Register an output; it is stat'ed and fingerprinted when finalised.
 
-        A BAM/CRAM/VCF/BCF output is ``final`` and made from every such input
-        unless ``lifecycle`` and ``sources`` (paths of inputs or discarded
-        files) say otherwise; ``artifact`` keeps the record a step wrote, and
-        ``producer`` names the earlier run that wrote a reused step's file."""
+        A genomic output defaults to ``final`` with all genomic inputs as sources.
+        Set ``lifecycle``, ``sources``, or ``artifact`` to override its lineage.
+        ``producer`` identifies an earlier run; ``omit_sample_names`` hides sample names."""
         if not path:
             return
         absolute = str(Path(path).expanduser().absolute())
         with self._lock:
             self.lineage.declare(absolute, lifecycle, sources, artifact, producer)
+            if omit_sample_names:
+                self.lineage.omit_sample_names.add(absolute)
             for record in self.outputs:
                 if record.path == absolute:
                     record.role = role
@@ -511,6 +374,12 @@ class CommandResult:
     def add_metrics(self, **metrics: Scalar) -> None:
         with self._lock:
             self.metrics.update(metrics)
+
+    def add_resource(self, record: ResourceRecord) -> None:
+        """Record a public resource the run used (listed once)."""
+        with self._lock:
+            if record not in self.resources:
+                self.resources.append(record)
 
     def warn(self, code: str, message: str, **details: Scalar) -> bool:
         """Record a structured warning without logging; return whether it was added."""
@@ -553,18 +422,48 @@ class CommandResult:
         )
 
     def set_manifest_stem(self, stem: str | os.PathLike[str]) -> None:
-        """Name the manifest ``<stem>.manifest.json`` instead of after an output."""
+        """Name the manifest ``<stem>.manifest.json`` inside ``manifests/`` instead of after an output."""
         self._manifest_stem = Path(stem).expanduser().absolute()
+
+    def set_manifest_dir(self, outdir: str | os.PathLike[str] | None) -> None:
+        """Output directory whose ``manifests/`` folder receives this run's manifest
+        whenever an output (such as an index) lands in a source/lab folder."""
+        self._manifest_dir = Path(outdir).expanduser().absolute() if outdir else None
+
+    def _lab_input_folders(self) -> set[Path]:
+        from wgsextract_cli.core.output_location import primary_rank
+
+        return {
+            Path(record.path).expanduser().absolute().parent
+            for record in self.inputs
+            if "://" not in record.path and primary_rank(record.path) is not None
+        }
+
+    def _resolve_manifest_dir(self, default_base: Path) -> Path:
+        if self._manifest_dir is not None and default_base in self._lab_input_folders():
+            return manifest_dir_for(self._manifest_dir)
+        return manifest_dir_for(default_base)
+
+    def manifest_path_for_output(self, output: str | os.PathLike[str]) -> Path:
+        """Where this run publishes the manifest named after ``output``:
+        :func:`manifest_path_for`, redirected to the output directory's
+        ``manifests/`` when ``output`` sits in a lab input folder."""
+        output = Path(output).expanduser().absolute()
+        name = manifest_path_for(output).name
+        return self._resolve_manifest_dir(output.parent) / name
 
     def expect_output(self, output: str | os.PathLike[str]) -> None:
         """The run will write ``output``. If it fails before registering any
-        output, its manifest is ``<output>.failed.manifest.json`` (named as
-        :func:`manifest_path_for` does), so the failed attempt is on record
+        output, its manifest is ``<outdir>/manifests/<output>.failed.manifest.json``
+        (named as :func:`manifest_path_for` does), so the failed attempt is on record
         without replacing an earlier run's manifest; the next manifest written
         under the output's own name removes it."""
-        path = manifest_path_for(Path(output).expanduser().absolute())
-        stem = path.name.removesuffix(MANIFEST_SUFFIX)
-        self._failed_attempt = path.with_name(f"{stem}.failed{MANIFEST_SUFFIX}")
+        output = Path(output).expanduser().absolute()
+        stem = manifest_path_for(output).name.removesuffix(MANIFEST_SUFFIX)
+        self._failed_attempt = (
+            self._resolve_manifest_dir(output.parent)
+            / f"{stem}.failed{MANIFEST_SUFFIX}"
+        )
 
     def record_tool_command(self, command: Sequence[str]) -> None:
         tools = tools_in_command(command)
@@ -588,12 +487,15 @@ class CommandResult:
     def manifest_path(self) -> Path | None:
         if self._manifest_stem is not None:
             stem = self._manifest_stem
-            return stem.with_name(stem.name + MANIFEST_SUFFIX)
+            return self._resolve_manifest_dir(stem.parent) / (
+                stem.name + MANIFEST_SUFFIX
+            )
         for record in self.outputs:
             if record.kind != "directory":
-                return manifest_path_for(record.path)
+                return self.manifest_path_for_output(record.path)
         for record in self.outputs:
-            return Path(record.path, Path(record.path).name + MANIFEST_SUFFIX)
+            base = Path(record.path)
+            return self._resolve_manifest_dir(base) / (base.name + MANIFEST_SUFFIX)
         return self._failed_attempt if self.status != "ok" else None
 
     def finalize(self, *, probe_tools: bool = True) -> None:
@@ -617,20 +519,37 @@ class CommandResult:
     def to_dict(self) -> dict[str, object]:
         document: dict[str, object] = {}
         for item in dataclasses.fields(self):
-            document[item.name] = _json_safe_dataclass(getattr(self, item.name))
+            value = getattr(self, item.name)
+            if value is not None or not item.metadata.get("omit_none"):
+                document[item.name] = _json_safe_dataclass(value)
         return document
 
     def to_json(self) -> str:
         return json.dumps(self.to_dict(), indent=2) + "\n"
 
     def write_manifest(self) -> Path | None:
-        """Write the manifest atomically next to the outputs; None if it has none."""
+        """Write the manifest atomically in ``<outdir>/manifests/``; None if it has none."""
+        from wgsextract_cli.core import read_scope
         from wgsextract_cli.core.atomic_output import atomic_output
         from wgsextract_cli.core.run_log import is_run_log_path
 
         path = self.manifest_path()
-        if path is None or not path.parent.is_dir():
+        if path is None:
             return None
+        base = manifest_base_dir(path)
+        if not base.is_dir():
+            if (
+                self._manifest_dir is not None
+                and base == self._manifest_dir
+                and bool(self.outputs)
+                and read_scope.may_follow(path)
+            ):
+                base.mkdir(parents=True, exist_ok=True)
+            else:
+                return None
+        if not read_scope.may_follow(path):
+            return None
+        path.parent.mkdir(parents=True, exist_ok=True)
         if is_run_log_path(path):
             raise FileExistsError(f"{path} is this run's log file; not replacing it.")
         previous, self.manifest = self.manifest, str(path)
@@ -662,17 +581,17 @@ def fail_from_exception(
     )
 
     if isinstance(error, UsageError):
-        logging.error(str(error))
         result.fail("usage", str(error), EXIT_USAGE)
+        _log_error(result, str(error))
     elif isinstance(error, MissingDependencyError):
-        logging.error(str(error))
         result.fail("missing_dependency", str(error), EXIT_MISSING_DEPENDENCY)
+        _log_error(result, str(error))
     elif isinstance(error, CodedError):
-        logging.error(str(error))
         result.fail("failure", str(error), EXIT_FAILURE, code=error.code)
+        _log_error(result, str(error))
     elif isinstance(error, WGSExtractError):
-        logging.error(str(error))
         _fail_unexpected(result, error, str(error))
+        _log_error(result, str(error))
     elif isinstance(error, KeyboardInterrupt):
         logging.error("Interrupted.")
         result.fail("cancelled", "Interrupted.", 128 + signal.SIGINT)
@@ -694,11 +613,16 @@ def fail_from_exception(
             )
             result.fail("usage" if code == EXIT_USAGE else "failure", message, code)
     else:
+        message = f"An unexpected error occurred: {error}"
+        _fail_unexpected(result, error, message)
         if debug:
             logging.error("An unexpected error occurred:", exc_info=error)
         else:
-            logging.error(f"An unexpected error occurred: {error}")
-        _fail_unexpected(result, error, f"An unexpected error occurred: {error}")
+            _log_error(result, message)
+
+
+def _log_error(result: CommandResult, message: str) -> None:
+    logging.error(with_doc_url(message, result.error.doc_url if result.error else None))
 
 
 def _fail_unexpected(result: CommandResult, error: BaseException, message: str) -> None:
@@ -768,7 +692,8 @@ def record_tool_command(command: Sequence[str]) -> None:
 def warn(code: str, message: str, **details: Scalar) -> None:
     """Log a warning and record it on the running command's result."""
     if current_result().warn(code, message, **details):
-        logging.warning(message)
+        url = diagnostic_url(code) if code in DOCUMENTED_WARNINGS else None
+        logging.warning(with_doc_url(message, url))
 
 
 def human_output(*values: object, sep: str = " ", end: str = "\n") -> None:

@@ -2,15 +2,23 @@
 
 import gzip
 import hashlib
+import json
+import os
 import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
 
+from tests.htslib_helpers import bgzip_index, needs_htslib
 from tests.http_server import serving
 from wgsextract_cli import api
-from wgsextract_cli.core import annotation_resources
+from wgsextract_cli.core import annotation_resources, pharmgkb
 from wgsextract_cli.core.annotation_resources import REVEL_URLS
+from wgsextract_cli.core.network_policy import network_options
+from wgsextract_cli.core.ref_library import downloads, processing, segmented
+from wgsextract_cli.core.ref_library.download_manifest import manifest_path
 
 
 @pytest.fixture
@@ -19,6 +27,80 @@ def server(monkeypatch):
     monkeypatch.setattr(sys.stderr, "isatty", lambda: False)
     with serving(None) as srv:
         yield srv
+
+
+@pytest.mark.parametrize("use_segments", [False, True])
+def test_1901_failed_publication_does_not_leave_a_first_use_manifest(
+    server, tmp_path, monkeypatch, use_segments
+):
+    server.files["resource"] = b"data"
+    server.etags = True
+    if use_segments:
+        monkeypatch.setattr(segmented, "SEGMENTED_MIN_SIZE", 1)
+    dest = tmp_path / "resource.gz"
+    dest.mkdir()
+    existing = dest / "keep"
+    existing.write_bytes(b"keep")
+
+    assert not downloads.download_file(server.url_for("resource"), str(dest))
+
+    assert existing.read_bytes() == b"keep"
+    assert not manifest_path(dest).exists()
+    assert Path(f"{dest}.partial").read_bytes() == b"data"
+
+
+def test_1901_failed_archive_manifest_write_restores_previous_destination(
+    server, tmp_path, monkeypatch
+):
+    dest = tmp_path / "resource.gz"
+    dest.write_bytes(b"old")
+    key = tmp_path / "records" / dest.name
+    server.files["resource"] = b"new"
+    replace = os.replace
+
+    def deny_manifest_rename(source, target):
+        if Path(target) == manifest_path(key):
+            raise PermissionError("could not write manifest")
+        return replace(source, target)
+
+    monkeypatch.setattr(os, "replace", deny_manifest_rename)
+    assert not downloads.download_file(
+        server.url_for("resource"), str(dest), manifest_for=key
+    )
+    assert dest.read_bytes() == b"old"
+    assert Path(f"{dest}.partial").read_bytes() == b"new"
+    assert not manifest_path(key).exists()
+
+
+def test_1901_concurrent_download_cannot_rebind_an_active_partial(server, tmp_path):
+    dest = tmp_path / "resource.gz"
+    server.files.update({"first": b"data", "other": b"changed"})
+    writing, release, second_started = (threading.Event() for _ in range(3))
+
+    def pause(*_progress):
+        writing.set()
+        assert release.wait(5)
+
+    def another_source():
+        second_started.set()
+        return downloads.download_file(server.url_for("other"), str(dest))
+
+    with ThreadPoolExecutor(max_workers=2) as threads:
+        first = threads.submit(
+            downloads.download_file, server.url_for("first"), str(dest), pause
+        )
+        try:
+            assert writing.wait(5)
+            second = threads.submit(another_source)
+            assert second_started.wait(5)
+            with pytest.raises(TimeoutError):
+                second.result(timeout=0.25)
+        finally:
+            release.set()
+        assert first.result(timeout=5)
+        assert not second.result(timeout=5)
+    assert dest.read_bytes() == b"data"
+    assert "other" not in server.get_paths
 
 
 def _serve_cadd(server, name: str, data: bytes, index: bytes) -> None:
@@ -76,6 +158,33 @@ def test_1245_cadd_keeps_a_table_that_fails_its_md5_and_fetches_nothing(
     assert not Path(f"{table}.tbi").exists()
 
 
+@pytest.mark.parametrize("corrupt", [False, True])
+def test_1901_cadd_checks_publisher_md5_before_installing(
+    tmp_path, monkeypatch, server, corrupt
+):
+    monkeypatch.setattr(annotation_resources, "CADD_BASE_URL", server.base)
+    indel, snv = "gnomad.genomes-exomes.r4.0.indel.tsv.gz", "whole_genome_SNVs.tsv.gz"
+    _serve_cadd(server, indel, b"indel", b"indel index")
+    _serve_cadd(server, snv, b"snv", b"snv index")
+    if corrupt:
+        server.files[f"GRCh37/{indel}"] = b"corrupt"
+    params = api.RefCaddParams(ref=tmp_path, build="hg19")
+    install = tmp_path / "downloads"
+
+    if corrupt:
+        with pytest.raises(api.CommandFailed):
+            api.ref.cadd(params)
+        assert not [path for path in install.iterdir() if not path.name.startswith(".")]
+    else:
+        api.ref.cadd(params)
+        assert (install / "cadd_indel_hg19.tsv.gz").read_bytes() == b"indel"
+        assert (install / "cadd_hg19.tsv.gz.tbi").read_bytes() == b"snv index"
+        assert not list(install.glob("*.download.json"))
+        requested = list(server.get_paths)
+        api.ref.cadd(params)
+        assert server.get_paths == requested
+
+
 def test_1245_revel_that_differs_from_its_pinned_digest_is_not_installed(
     tmp_path, monkeypatch, server
 ):
@@ -92,3 +201,303 @@ def test_1245_revel_that_differs_from_its_pinned_digest_is_not_installed(
 
     for build in REVEL_URLS:
         assert not (tmp_path / "downloads" / f"revel_{build}.tsv.gz").exists()
+
+
+def _indexed_sites(tmp_path, name, alt="G"):
+    plain = tmp_path / f"{name}.vcf"
+    plain.write_text(
+        "##fileformat=VCFv4.2\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        f"1\t10\t.\tA\t{alt}\t.\tPASS\t.\n"
+    )
+    return Path(bgzip_index(plain))
+
+
+@needs_htslib
+@pytest.mark.parametrize("failure", ["error-page", "truncated-bgzf"])
+def test_1901_spliceai_retry_does_not_pin_a_malformed_download(
+    tmp_path, monkeypatch, server, failure
+):
+    dest = tmp_path / "downloads" / "spliceai_hg38.vcf.gz"
+    monkeypatch.setitem(
+        annotation_resources.SPLICEAI_URLS, "hg38", server.url_for("spliceai.vcf.gz")
+    )
+    source = _indexed_sites(tmp_path, "upstream")
+    data = source.read_bytes()
+    server.files["spliceai.vcf.gz"] = (
+        b"<html>maintenance</html>" if failure == "error-page" else data[:-1]
+    )
+    params = api.RefSpliceaiParams(ref=tmp_path)
+    with pytest.raises(api.CommandFailed):
+        api.ref.spliceai(params)
+    assert not dest.exists()
+    assert not manifest_path(dest).exists()
+
+    server.files["spliceai.vcf.gz"] = data
+    server.files["spliceai.vcf.gz.tbi"] = Path(f"{source}.tbi").read_bytes()
+    api.ref.spliceai(params)
+    assert dest.read_bytes() == source.read_bytes()
+    assert Path(f"{dest}.tbi").is_file()
+
+
+def test_1901_pharmgkb_delete_cannot_remove_an_active_download(
+    tmp_path, monkeypatch, server
+):
+    server.files["clinical.zip"] = b"data"
+    monkeypatch.setattr(pharmgkb, "CLINICAL_URL", server.url_for("clinical.zip"))
+    monkeypatch.setattr(pharmgkb, "VARIANTS_URL", server.url_for("missing.zip"))
+    started, release, cancel = (threading.Event() for _ in range(3))
+    server.body_pauses["clinical.zip"] = (None, started, release)
+    with ThreadPoolExecutor(max_workers=1) as threads:
+        install = threads.submit(pharmgkb.download_pharmgkb, str(tmp_path), cancel)
+        try:
+            assert started.wait(5)
+            with pytest.raises(api.CommandFailed, match="waiting for lock"):
+                api.ref.pharmgkb(api.RefPharmgkbParams(ref=tmp_path, delete=True))
+        finally:
+            cancel.set()
+            release.set()
+        assert not install.result(timeout=5)
+
+
+@needs_htslib
+def test_1901_spliceai_does_not_index_changed_managed_bytes(
+    tmp_path, monkeypatch, server
+):
+    source = _indexed_sites(tmp_path, "upstream")
+    server.files["spliceai.vcf.gz"] = source.read_bytes()
+    server.files["spliceai.vcf.gz.tbi"] = Path(f"{source}.tbi").read_bytes()
+    monkeypatch.setitem(
+        annotation_resources.SPLICEAI_URLS, "hg38", server.url_for("spliceai.vcf.gz")
+    )
+    library = tmp_path / "reflib"
+    params = api.RefSpliceaiParams(ref=library)
+    api.ref.spliceai(params)
+    requested = list(server.get_paths)
+    dest = library / "downloads" / "spliceai_hg38.vcf.gz"
+    index = Path(f"{dest}.tbi")
+    index.unlink()
+    changed = _indexed_sites(tmp_path, "changed", alt="T").read_bytes()
+    dest.write_bytes(changed)
+
+    with network_options("off", allow_large=False), pytest.raises(api.CommandFailed):
+        api.ref.spliceai(params)
+    assert dest.read_bytes() == changed
+    assert not index.exists()
+    assert server.get_paths == requested
+
+    dest.write_bytes(source.read_bytes())
+    with network_options("off", allow_large=False):
+        api.ref.spliceai(params)
+    assert index.is_file()
+    assert server.get_paths == requested
+
+
+@needs_htslib
+@pytest.mark.parametrize("state", ["single", "segmented", "other-url"])
+def test_1901_gnomad_keeps_url_bound_resume_state(tmp_path, monkeypatch, server, state):
+    data = _indexed_sites(tmp_path, "sites").read_bytes()
+    server.files["sites.vcf.bgz"] = data
+    server.etags = True
+    url = server.url_for("sites.vcf.bgz")
+    monkeypatch.setattr(processing, "GNOMAD_URLS", {"hg19": url})
+    folder = tmp_path / "ref"
+    folder.mkdir()
+    dest = folder / "gnomad_hg19.vcf.bgz"
+    partial = Path(f"{dest}.partial")
+    offset = len(data) // 2
+    partial.write_bytes(
+        data[:offset] + bytes(len(data) - offset)
+        if state == "segmented"
+        else data[:offset]
+    )
+    record = {
+        "url_sha256": hashlib.sha256(
+            (server.url_for("other") if state == "other-url" else url).encode()
+        ).hexdigest(),
+        "etag": f'"{hashlib.md5(data, usedforsecurity=False).hexdigest()}"',
+        "size": len(data),
+    }
+    if state == "segmented":
+        record["received"] = {"0": offset}
+    sidecar = Path(f"{partial}.{'segments' if state == 'segmented' else 'source'}")
+    sidecar.write_text(json.dumps(record))
+
+    with network_options("full", allow_large=True):
+        assert processing.download_gnomad(str(tmp_path))
+
+    assert dest.read_bytes() == data
+    assert Path(f"{dest}.tbi").is_file()
+    assert not partial.exists()
+    assert not sidecar.exists()
+    expected_range = (
+        None
+        if state == "other-url"
+        else f"bytes={offset}-{len(data) - 1}"
+        if state == "segmented"
+        else f"bytes={offset}-"
+    )
+    assert [r for verb, r in server.requests if verb == "GET"] == [expected_range]
+
+
+@needs_htslib
+def test_1901_cancelled_gnomad_replacement_keeps_old_install_and_no_new_digest(
+    tmp_path, monkeypatch, server
+):
+    source = _indexed_sites(tmp_path, "old")
+    old_vcf, old_index = source.read_bytes(), Path(f"{source}.tbi").read_bytes()
+    library = tmp_path / "reflib"
+    dest = library / "downloads" / "gnomad_hg19.vcf.bgz"
+    dest.parent.mkdir(parents=True)
+    dest.write_bytes(old_vcf)
+    index = Path(f"{dest}.tbi")
+    index.write_bytes(old_index)
+    server.files["sites.vcf.bgz"] = _indexed_sites(
+        tmp_path, "new", alt="T"
+    ).read_bytes()
+    monkeypatch.setitem(
+        annotation_resources.GNOMAD_URLS, "hg19", server.url_for("sites.vcf.bgz")
+    )
+    monkeypatch.delitem(annotation_resources.GNOMAD_URLS, "hg38")
+    cancel = threading.Event()
+    download = processing.download_file
+
+    def cancel_after_transfer(*args, **kwargs):
+        complete = download(*args, **kwargs)
+        if complete:
+            cancel.set()
+        return complete
+
+    monkeypatch.setattr(processing, "download_file", cancel_after_transfer)
+    with network_options("full", allow_large=True):
+        assert not processing.download_gnomad(str(library), cancel_event=cancel)
+
+    assert server.get_paths == ["sites.vcf.bgz"]
+    assert dest.read_bytes() == old_vcf
+    assert index.read_bytes() == old_index
+    assert not manifest_path(dest).exists()
+    with network_options("off", allow_large=False):
+        api.ref.gnomad(api.RefGnomadParams(ref=library))
+
+
+@needs_htslib
+def test_1901_recompressed_clinvar_manifest_matches_the_installed_vcf(
+    tmp_path, monkeypatch, server
+):
+    source = _indexed_sites(tmp_path, "upstream")
+    raw = gzip.compress(gzip.decompress(source.read_bytes()))
+    for build in annotation_resources.CLINVAR_URLS:
+        name = f"{build}.vcf.gz"
+        server.files[name] = raw
+        monkeypatch.setitem(
+            annotation_resources.CLINVAR_URLS, build, server.url_for(name)
+        )
+
+    api.ref.clinvar(api.RefClinvarParams(ref=tmp_path))
+
+    dest = tmp_path / "downloads/clinvar_hg38.vcf.gz"
+    assert dest.read_bytes() != raw
+    expected = json.loads(manifest_path(dest).read_text())["sha256"]
+    assert expected == hashlib.sha256(dest.read_bytes()).hexdigest()
+
+    api.ref.clinvar(api.RefClinvarParams(ref=tmp_path))
+    assert gzip.decompress(dest.read_bytes()) == gzip.decompress(raw)
+
+
+@needs_htslib
+def test_1901_cancelled_genome_download_does_not_pin_unchecked_source(
+    tmp_path, monkeypatch, server
+):
+    cancel = threading.Event()
+    genome = {
+        "final": "tiny.fa.gz",
+        "label": "tiny",
+        "source": "fixture",
+        "url": server.url_for("tiny.fa.gz"),
+    }
+    server.files["tiny.fa.gz"] = b"unvalidated source"
+    download = processing.download_file
+
+    def cancel_after_transfer(*args, **kwargs):
+        complete = download(*args, **kwargs)
+        if complete:
+            cancel.set()
+        return complete
+
+    with monkeypatch.context() as patch:
+        patch.setattr(processing, "download_file", cancel_after_transfer)
+        assert not processing.download_and_process_genome(
+            genome, str(tmp_path), cancel_event=cancel
+        )
+    assert not list((tmp_path / "manifests").rglob("*.download.json"))
+
+    server.files["tiny.fa.gz"] = gzip.compress(b">chr1\nACGTACGT\n")
+    assert processing.download_and_process_genome(genome, str(tmp_path))
+    assert (tmp_path / "genomes" / "tiny.fa.gz.fai").is_file()
+
+
+@needs_htslib
+def test_1901_gnomad_download_is_checked_on_offline_reuse(
+    tmp_path, monkeypatch, server
+):
+    data = _indexed_sites(tmp_path, "sites").read_bytes()
+    for build in annotation_resources.GNOMAD_URLS:
+        server.files[f"{build}.vcf.bgz"] = data
+        monkeypatch.setitem(
+            annotation_resources.GNOMAD_URLS, build, server.url_for(f"{build}.vcf.bgz")
+        )
+    library = tmp_path / "reflib"
+    dest = library / "downloads" / "gnomad_hg19.vcf.bgz"
+    dest.parent.mkdir(parents=True)
+    dest.write_bytes(data)
+    index = Path(f"{dest}.tbi")
+    index.write_bytes((tmp_path / "sites.vcf.gz.tbi").read_bytes())
+    server.files["hg19.vcf.bgz"] = b"not a VCF"
+    with pytest.raises(api.CommandFailed):
+        api.ref.gnomad(api.RefGnomadParams(ref=library, download=True))
+    assert dest.read_bytes() == data
+    assert index.read_bytes() == (tmp_path / "sites.vcf.gz.tbi").read_bytes()
+    server.files["hg19.vcf.bgz"] = data
+    downloaded = api.ref.gnomad(api.RefGnomadParams(ref=library, download=True))
+    assert any(w.code == "download_trust_on_first_use" for w in downloaded.warnings)
+
+    server.files["hg19.vcf.bgz"] = _indexed_sites(
+        tmp_path, "changed", alt="T"
+    ).read_bytes()
+    with pytest.raises(api.CommandFailed):
+        api.ref.gnomad(api.RefGnomadParams(ref=library, download=True))
+    assert dest.read_bytes() == data
+    requested = list(server.get_paths)
+    with network_options("off", allow_large=False):
+        api.ref.gnomad(api.RefGnomadParams(ref=library))
+        dest.write_bytes(b"x" * len(data))
+        with pytest.raises(api.CommandFailed, match="SHA-256"):
+            api.ref.gnomad(api.RefGnomadParams(ref=library))
+    assert server.get_paths == requested
+
+
+def test_1901_bigwig_download_rejects_another_valid_bigwig_on_reuse(
+    tmp_path, monkeypatch, server
+):
+    pybigwig = pytest.importorskip("pyBigWig")
+    from wgsextract_cli.core.bigwig_resources import PHYLOP_URLS
+
+    def make_bigwig(path, score):
+        track = pybigwig.open(str(path), "w")
+        track.addHeader([("chr1", 100)])
+        track.addEntries("chr1", 0, values=[score], span=1, step=1)
+        track.close()
+
+    source = tmp_path / "source.bw"
+    make_bigwig(source, 1.0)
+    server.files["scores.bw"] = source.read_bytes()
+    monkeypatch.setitem(PHYLOP_URLS, "hg19", server.url_for("scores.bw"))
+    library = tmp_path / "reflib"
+    params = api.RefPhylopParams(ref=library, build="hg19")
+    api.ref.phylop(params)
+    requested = list(server.get_paths)
+    dest = library / "downloads" / "phylop_hg19.bw"
+    make_bigwig(dest, 2.0)
+    with network_options("off", allow_large=False), pytest.raises(api.CommandFailed):
+        api.ref.phylop(params)
+    assert server.get_paths == requested

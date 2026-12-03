@@ -11,6 +11,7 @@ import ast
 import fnmatch
 import os
 from collections import defaultdict
+from collections.abc import Iterator
 from functools import cache
 from pathlib import Path
 from typing import TypeAlias
@@ -19,12 +20,12 @@ ROOT = Path(__file__).resolve().parents[1]
 Value: TypeAlias = Path | str | None
 IGNORED = {".git", ".pixi", "out", "tmp", "scratch", "__pycache__", "node_modules"}
 DOCS_TEST_TARGETS = (
-    "tests/test_api.py::test_api_docs_are_up_to_date",
-    "tests/test_core_cli.py::test_configuration_docs_are_up_to_date",
-    "tests/test_api_cli_parity.py",
+    "tests/test_site_references.py",
     "tests/test_cli_help.py",
+    "tests/test_help_index.py",
     # Real Git/generator checks need only the same Python deps as freshness tests.
     "tests/test_regen.py",
+    "tests/test_text_newlines.py",
     "tests/test_bump_version.py",
     "tests/test_release_notes.py",
     "tests/test_build_mockup_previews.py",
@@ -41,63 +42,74 @@ DOCS_TEST_MODULES = frozenset(
 )
 GENERATED_DOCS = frozenset(
     {
-        "docs/api.md",
-        "docs/commands.md",
-        "docs/configuration.md",
-        # Hand-written generator input also requires configuration freshness.
+        # Hand-written inputs to the generated site references.
         "docs/data/configuration-guide.md",
+        "site_src/api.md",
+        "site_src/certification.md",
         "site_src/cli.md",
-        "tests/fixtures/api_cli_snapshot.json",
-        "src/wgsextract_cli/assets/cli/help-index.json",
+        "site_src/commands.md",
+        "site_src/configuration.md",
+        "site_src/reference.md",
+    }
+)
+SITE_SOURCE_VALIDATORS = frozenset(
+    {
+        "scripts/site_source_validation.py",
+        "scripts/validate_site_sources.py",
+        "gui/scripts/validate_site_sources.py",
     }
 )
 DOCS_TARGET_INPUTS = {
-    "tests/test_api.py::test_api_docs_are_up_to_date": (
-        "src/wgsextract_cli/api/**",
+    "tests/test_site_references.py": (
+        "src/wgsextract_cli/**",
+        "scripts/build_site.py",
         "scripts/gen_api_docs.py",
-        "docs/api.md",
-    ),
-    "tests/test_core_cli.py::test_configuration_docs_are_up_to_date": (
-        "src/wgsextract_cli/core/config.py",
-        "src/wgsextract_cli/core/settings_schema.py",
         "scripts/gen_config_docs.py",
-        "docs/configuration.md",
+        "scripts/site_certification.py",
+        "scripts/site_references.py",
         "docs/data/configuration-guide.md",
-    ),
-    "tests/test_api_cli_parity.py": (
-        "src/wgsextract_cli/**",
-        "tests/cli_snapshot.py",
-        "tests/fixtures/api_cli_snapshot.json",
-    ),
-    "tests/test_cli_help.py": (
-        "src/wgsextract_cli/**",
-        "scripts/gen_command_docs.py",
-        "docs/commands.md",
+        "site_src/api.md",
+        "site_src/certification.md",
         "site_src/cli.md",
+        "site_src/commands.md",
+        "site_src/configuration.md",
+        "site_src/reference.md",
     ),
+    "tests/test_cli_help.py": ("src/wgsextract_cli/**",),
+    "tests/test_help_index.py": ("src/wgsextract_cli/**",),
     "tests/test_regen.py": (
         "scripts/regen*",
-        "scripts/gen_api_docs.py",
-        "scripts/gen_command_docs.py",
-        "scripts/gen_config_docs.py",
-        "docs/data/configuration-guide.md",
-        "tests/cli_snapshot.py",
+        "src/wgsextract_cli/cli/help_index.py",
+        "src/wgsextract_cli/commands/_help_catalog/**",
+        "scripts/gen_server_openapi.py",
         "justfile",
+    ),
+    "tests/test_text_newlines.py": (
+        "scripts/regen.py",
+        "scripts/gen_output_schemas.py",
+        "scripts/gen_report_schema.py",
+        "scripts/gen_server_contracts.py",
+        "scripts/gen_server_openapi.py",
     ),
     "tests/test_bump_version.py": (
         "scripts/bump_version*",
         "gui/scripts/bump-wgsextract-cli.py",
         "justfile",
     ),
-    "tests/test_release_notes.py": ("scripts/release_notes.py",),
+    "tests/test_release_notes.py": (
+        "scripts/release_notes.py",
+        "scripts/maintainer_git.py",
+    ),
     "tests/test_build_mockup_previews.py": (
         "gui/mockups/**",
         "scripts/build_mockup_previews.py",
+        "scripts/maintainer_git.py",
     ),
     "tests/test_ci_changes.py": (
         "scripts/ci_*.py",
         "scripts/pr_checks_ready.py",
         ".github/**",
+        # fnmatchcase's * also matches /, including nested Python paths.
         "tests/*.py",
     ),
     "tests/test_github_actions_policy.py": (
@@ -119,8 +131,10 @@ for _target in ("tests/test_workflow_readiness.py", "tests/test_workflow_paths.p
 DOCS_ONLY_SCRIPTS = frozenset(
     {
         "scripts/gen_api_docs.py",
-        "scripts/gen_command_docs.py",
         "scripts/gen_config_docs.py",
+        "scripts/site_certification.py",
+        "scripts/site_references.py",
+        "scripts/build_site.py",
         "scripts/regen.py",
         "scripts/bump_version.py",
         "gui/scripts/bump-wgsextract-cli.py",
@@ -128,10 +142,61 @@ DOCS_ONLY_SCRIPTS = frozenset(
         "scripts/build_mockup_previews.py",
         "scripts/pr_checks_ready.py",
         "scripts/validate_github_actions.py",
-        "scripts/validate_site_sources.py",
+        *SITE_SOURCE_VALIDATORS,
         "scripts/ci_optional_tools.py",
     }
 )
+EXPLICIT_TEST_INPUTS = {
+    # The driver is imported inside Python source passed to a separate process.
+    "scripts/longrun.py": ("tests/test_longrun.py",),
+    # Keep subprocess builders and indirect parametrized fetch calls visible.
+    "scripts/maintainer_files.py": (
+        "tests/test_build_reference_bootstrap.py",
+        "tests/test_build_yfull_tree.py",
+        "tests/test_maintainer_downloads.py",
+        "tests/test_ystr.py",
+    ),
+    "scripts/maintainer_git.py": (
+        "tests/test_build_yfull_tree.py",
+        "tests/test_ci_changes.py",
+        "tests/test_test_smells.py",
+    ),
+}
+
+# These tests scan source trees, including modules that nothing imports.
+# fnmatchcase's * also matches /, so these patterns cover nested modules.
+STRUCTURAL_TEST_INPUTS = {
+    "src/wgsextract_cli/api/*.py": ("tests/test_import_layers.py",),
+    "src/wgsextract_cli/cli/*.py": ("tests/test_import_layers.py",),
+    "src/wgsextract_cli/commands/*.py": ("tests/test_import_layers.py",),
+    "src/wgsextract_cli/core/*.py": ("tests/test_import_layers.py",),
+    "src/wgsextract_cli/*.py": ("tests/test_text_newlines.py",),
+}
+
+
+def structural_test_targets(paths: list[str], *, repository: Path = ROOT) -> set[str]:
+    """Find source guards for the bounded merge-group smoke suite."""
+    return {
+        test
+        for pattern, tests in STRUCTURAL_TEST_INPUTS.items()
+        for test in tests
+        if (repository / test).is_file()
+        and (test in paths or any(fnmatch.fnmatchcase(path, pattern) for path in paths))
+    }
+
+
+def is_test_filename(name: str) -> bool:
+    return name.endswith(".py") and (
+        name.startswith("test_") or name.endswith("_test.py")
+    )
+
+
+def test_module_paths(root: Path) -> Iterator[Path]:
+    return (
+        path
+        for path in (root / "tests").rglob("*.py")
+        if is_test_filename(path.name) and path.is_file()
+    )
 
 
 def docs_test_targets(
@@ -143,7 +208,8 @@ def docs_test_targets(
     selected = set()
     inputs = test_inputs(repository)
     for path in paths:
-        if path.endswith(".md") and path not in GENERATED_DOCS:
+        generated = path in GENERATED_DOCS
+        if path.endswith(".md") and not generated:
             continue
         # Literal reads complement the declared transitive inputs. Inferred
         # fixture globs (e.g. f"scripts/{generator}") are too broad for this lane.
@@ -152,7 +218,7 @@ def docs_test_targets(
             module = target.split("::")[0]
             # Routing/policy fixtures mention arbitrary paths rather than reading them.
             discovered = (
-                path not in GENERATED_DOCS
+                not generated
                 and module in readers
                 and module
                 not in {
@@ -291,6 +357,11 @@ def test_inputs(root: Path = ROOT) -> dict[str, frozenset[str]]:
     """Map repository paths/globs to the test modules that reference them."""
     root = root.resolve()
     references: defaultdict[str, set[str]] = defaultdict(set)
+    for declarations in (EXPLICIT_TEST_INPUTS, STRUCTURAL_TEST_INPUTS):
+        for relative, readers in declarations.items():
+            for reader in readers:
+                if (root / reader).is_file():
+                    references[relative].add(reader)
 
     def record(
         path: Path, reader: str, *, directory: bool = True, files_only: bool = False

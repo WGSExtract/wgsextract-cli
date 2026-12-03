@@ -6,7 +6,7 @@ import secrets
 import select
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from email.utils import formatdate
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -42,6 +42,7 @@ class RangeServer:
     get_errors[path]: sequence of error statuses to return before serving GETs.
     etags: send each file's ETag (a hash of its content), as S3 does.
     dates: send a Last-Modified date that changes with the content.
+    redirects[path]: send a 302 to this URL instead of serving a body.
     weak_etags: send ETags marked weak (W/"...").
     fixed_date: send it as every reply's Date and, with dates, as the
     Last-Modified of any content: a file rewritten within the second.
@@ -50,8 +51,10 @@ class RangeServer:
     delays[path]: seconds to wait before answering a GET for path.
     body_pauses[path]: (prefix bytes, started, release) to stall a GET;
     None as the prefix size stalls before headers instead.
+    body_pause_timeout: maximum pause duration, or None to wait for release.
     body_disconnects[path]: signal if a client disconnects during the pause.
     headers[path]: extra headers sent with path (as x-goog-hash on GCS).
+    transform_get: alter a response body without changing its reported revision.
     """
 
     def __init__(self, data: bytes | None = b"", files: dict[str, bytes] | None = None):
@@ -65,19 +68,26 @@ class RangeServer:
         self.head_status: int | None = None
         self.bare_416 = False  # leave Content-Range out of 416s, as Ensembl does
         self.statuses: dict[str, int] = {}
+        self.redirects: dict[str, str] = {}
         self.get_errors: dict[str, list[int]] = {}
         self.etags = False
         self.dates = False
         self.ignore_if_range = False
+        self.keep_alive = False
         self.weak_etags = False
         self.fixed_date: str | None = None
         self.delays: dict[str, float] = {}
         self.body_pauses: dict[
             str, tuple[int | None, threading.Event, threading.Event]
         ] = {}
+        self.body_pause_timeout: float | None = 10
         self.body_disconnects: dict[str, threading.Event] = {}
         self.headers: dict[str, dict[str, str]] = {}
+        self.transform_get: Callable[[int, bytes], bytes] | None = None
         self.requests: list[tuple[str, str | None]] = []
+        # (method, request target with any query, headers) of each request.
+        self.raw_requests: list[tuple[str, str, dict[str, str]]] = []
+        self.client_ports: list[int] = []
         self.get_paths: list[str] = []
         # Other software on the host may probe any new listening port (one
         # sent `GET /` with `Range: bytes=0-16383`, #987); only requests under
@@ -88,6 +98,10 @@ class RangeServer:
         server = self
 
         class Handler(BaseHTTPRequestHandler):
+            @property
+            def protocol_version(self) -> str:
+                return "HTTP/1.1" if server.keep_alive else "HTTP/1.0"
+
             def log_message(self, *args):
                 pass
 
@@ -98,10 +112,20 @@ class RangeServer:
                 if not path.startswith(server.prefix):
                     self.send_error(404)
                     return None
+                server.raw_requests.append(
+                    (self.command, self.path, dict(self.headers.items()))
+                )
+                server.client_ports.append(self.client_address[1])
                 return path.removeprefix(server.prefix)
 
             def _body(self, path: str) -> bytes | None:
                 server.paths.append(path)
+                if path in server.redirects:
+                    self.send_response(302)
+                    self.send_header("Location", server.redirects[path])
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return None
                 if path in server.statuses:
                     self.send_error(server.statuses[path])
                     return None
@@ -123,9 +147,12 @@ class RangeServer:
                 self, path: str, started: threading.Event, release: threading.Event
             ) -> None:
                 started.set()
+                timeout = server.body_pause_timeout
                 if disconnected := server.body_disconnects.get(path):
-                    deadline = time.monotonic() + 10
-                    while not release.is_set() and time.monotonic() < deadline:
+                    deadline = None if timeout is None else time.monotonic() + timeout
+                    while not release.is_set() and (
+                        deadline is None or time.monotonic() < deadline
+                    ):
                         readable, _, _ = select.select([self.connection], [], [], 0.05)
                         if readable:
                             try:
@@ -136,7 +163,7 @@ class RangeServer:
                             disconnected.set()
                             break
                 else:
-                    release.wait(10)
+                    release.wait(timeout)
 
             def do_HEAD(self):
                 path = self._own_path()
@@ -144,7 +171,9 @@ class RangeServer:
                     return
                 server.requests.append(("HEAD", None))
                 data = self._body(path)
-                if data is None and path in server.statuses:
+                if data is None and (
+                    path in server.statuses or path in server.redirects
+                ):
                     return
                 if server.head_status or data is None:
                     self.send_error(server.head_status or 404)
@@ -168,7 +197,9 @@ class RangeServer:
                     self.send_error(errors.pop(0))
                     return
                 data = self._body(path)
-                if data is None and path in server.statuses:
+                if data is None and (
+                    path in server.statuses or path in server.redirects
+                ):
                     return
                 if server.get_status or data is None:
                     self.send_error(server.get_status or 404)
@@ -197,6 +228,8 @@ class RangeServer:
                         return
                     end = int(last) + 1 if last else len(data)
                     body, code = data[start:end], 206
+                if server.transform_get is not None:
+                    body = server.transform_get(start, body)
                 cut_path = path in server.drop_paths
                 server.drop_paths.discard(path)
                 cut = (

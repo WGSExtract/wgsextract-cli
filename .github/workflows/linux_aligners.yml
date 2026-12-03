@@ -13,25 +13,6 @@ name: Linux Aligners
 # unavailable rather than failing.
 
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-    branches: [ main ]
-    paths:
-      - native/**
-      - packaging/wgse-bwa/**
-      - packaging/wgse-bwa-mem3/**
-      - packaging/wgse-minimap2/**
-      - .github/workflows/linux_aligners.yml
-      - .github/actions/setup-pixi/**
-      - .github/actions/compiler-cache/**
-      - .github/actions/apt-install/**
-      - "!**/*.md"
-  push:
-    branches: [main]
-    paths-ignore:
-      - "**/*.md"
-  schedule:
-    - cron: "47 6 * * *"
   workflow_dispatch:
     inputs:
       release_tag:
@@ -42,9 +23,12 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: native-linux-aligners-${{ github.ref }}
+  queue: max
+
 jobs:
   test:
-    if: ${{ github.event.pull_request.draft != true }}
     strategy:
       fail-fast: false
       matrix:
@@ -53,6 +37,8 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       # The CPU build's tests, which the packages (built without them) skip: the
       # exact NEON seed extension and reference unpacking against upstream's (NEON on
       # ARM64, SSE2/AVX2 on x86-64), batched mate rescue and seed extension against
@@ -74,11 +60,12 @@ jobs:
 
   # Build the CUDA backends and verify their fallback on a runner without a GPU.
   cuda-build:
-    if: ${{ github.event.pull_request.draft != true }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Pixi
         uses: ./.github/actions/setup-pixi
@@ -103,7 +90,6 @@ jobs:
               out/build-cuda/bwa-mem3/wgse-bwa-mem3 capabilities --json | grep -q "\"cuda_available\":false"'
 
   build:
-    if: ${{ github.event.pull_request.draft != true }}
     strategy:
       fail-fast: false
       matrix:
@@ -124,6 +110,8 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Pixi
         uses: ./.github/actions/setup-pixi
@@ -145,6 +133,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && inputs.release_tag != ''
     needs: [ build, test ]
     runs-on: ubuntu-latest
+    timeout-minutes: 75
     permissions:
       contents: write
     steps:

@@ -4,7 +4,10 @@
 # SC2016: launcher templates use literal $install_dir for runtime expansion.
 set -eu
 
-REPO_URL="${WGSEXTRACT_REPO_URL:-https://github.com/WGSExtract/wgsextract-cli}"
+OFFICIAL_REPO_URL="https://github.com/WGSExtract/wgsextract-cli"
+REPO_URL="${WGSEXTRACT_REPO_URL:-$OFFICIAL_REPO_URL}"
+REPO_URL="${REPO_URL%/}"
+REPO_URL="${REPO_URL%.git}"
 REQUESTED_REF="${WGSEXTRACT_REF:-${WGSEXTRACT_RELEASE_TAG:-latest}}"
 
 log() {
@@ -70,10 +73,14 @@ download_with_retry() {
         return
     fi
 
+    case "$download_url" in
+        https://*) set -- --proto '=https' --proto-redir '=https' ;;
+        *) set -- ;;
+    esac
     if [ -t 2 ]; then
-        curl -fL --progress-bar --retry 5 --retry-delay 2 -o "$download_output" "$download_url"
+        curl "$@" -fL --progress-bar --retry 5 --retry-delay 2 -o "$download_output" -- "$download_url"
     else
-        curl -fL --silent --show-error --retry 5 --retry-delay 2 -o "$download_output" "$download_url"
+        curl "$@" -fL --silent --show-error --retry 5 --retry-delay 2 -o "$download_output" -- "$download_url"
     fi
 }
 
@@ -154,8 +161,12 @@ install_embedded_pixi() {
     [ "${pixi_version#v}" = "0.82.0" ] || fail "No trusted Pixi checksums for $pixi_version; use v0.82.0."
     pixi_repo_url="${PIXI_REPOURL:-https://github.com/prefix-dev/pixi}"
     pixi_home="${WGSEXTRACT_PIXI_HOME:-$INSTALL_DIR/.pixi}"
-    pixi_home="$(expand_home_path "$pixi_home")"
-    pixi_bin_dir="${WGSEXTRACT_PIXI_BIN_DIR:-$pixi_home/bin}"
+    pixi_home="$(absolute_path "$pixi_home")"
+    pixi_bin_dir="$(absolute_path "${WGSEXTRACT_PIXI_BIN_DIR:-$pixi_home/bin}")"
+    if [ "$pixi_bin_dir" = "${HOME%/}/.pixi/bin" ] &&
+        [ ! -e "${HOME%/}/.pixi" ] && [ ! -L "${HOME%/}/.pixi" ]; then
+        CREATED_USER_PIXI_HOME="${HOME%/}/.pixi"
+    fi
     pixi_asset="$(pixi_asset_name)"
     if [ "$pixi_version" = "latest" ]; then
         pixi_url="${PIXI_DOWNLOAD_URL:-${pixi_repo_url%/}/releases/latest/download/$pixi_asset}"
@@ -226,15 +237,19 @@ verify_pixi_download() {
         pixi-riscv64gc-unknown-linux-gnu) expected="e34c641729f54bc32c67bc70c07ba2a3fbdc0fbb5651f0d175ea30b42096d74c" ;;
         *) log "No trusted checksum for Pixi asset $2"; return 1 ;;
     esac
+    verify_sha256 "$1" "$expected"
+}
+
+verify_sha256() {
     if command_exists sha256sum; then
-        actual="$(sha256sum "$1" | awk '{print $1}')"
+        actual="$(sha256sum < "$1" | awk '{print $1}')"
     elif command_exists shasum; then
-        actual="$(shasum -a 256 "$1" | awk '{print $1}')"
+        actual="$(shasum -a 256 < "$1" | awk '{print $1}')"
     else
         log "SHA-256 verification requires sha256sum or shasum."
         return 1
     fi
-    [ "$actual" = "$expected" ]
+    [ "$actual" = "$2" ]
 }
 
 verify_xcode_command_line_tools() {
@@ -266,23 +281,90 @@ EOF
 
 resolve_latest_release_tag() {
     latest_url="$REPO_URL/releases/latest"
-    effective_url="$(curl -fsIL -o /dev/null -w '%{url_effective}' "$latest_url")" || fail "Could not resolve latest release from $latest_url. To bypass latest-release resolution, set WGSEXTRACT_RELEASE_TAG=<tag>, WGSEXTRACT_REF=main, or WGSEXTRACT_ARCHIVE_URL=<url>."
-    latest_tag="${effective_url##*/}"
-    case "$latest_tag" in
-        ""|latest|releases)
+    case "$latest_url" in
+        https://*) set -- --proto '=https' --proto-redir '=https' ;;
+        *) set -- ;;
+    esac
+    effective_url="$(curl "$@" -fsIL --connect-timeout 15 --max-time 60 -o /dev/null -w '%{url_effective}' -- "$latest_url")" || fail "Could not resolve latest release from $latest_url. To bypass latest-release resolution, set WGSEXTRACT_RELEASE_TAG=<tag>, WGSEXTRACT_REF=main, or WGSEXTRACT_ARCHIVE_URL=<url>."
+    case "$effective_url" in
+        "$REPO_URL"/releases/tag/*)
+            latest_tag="${effective_url#"$REPO_URL/releases/tag/"}"
+            is_release_tag "$latest_tag" && printf '%s\n' "$latest_tag" && return 0
+            ;;
+        */latest|*/releases)
             fail "Could not determine latest release tag from $effective_url. To bypass latest-release resolution, set WGSEXTRACT_RELEASE_TAG=<tag>, WGSEXTRACT_REF=main, or WGSEXTRACT_ARCHIVE_URL=<url>."
             ;;
     esac
-    printf '%s\n' "$latest_tag"
+    fail "Could not determine latest release tag from $effective_url."
+}
+
+is_release_tag() {
+    case "$1" in
+        *[!A-Za-z0-9.-]*) return 1 ;;
+    esac
+    printf '%s\n' "$1" | LC_ALL=C grep -Exq 'v[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?'
+}
+
+legacy_archive_sha256() {
+    # Published tags before source assets were attached to releases. These
+    # digests are for the canonical codeload URLs, not git archive output.
+    case "$1" in
+        v0.3.5) echo 6329edee83c70f1932e06aea9b60d4d66864b4b85e11dd6a2f9310140b1b8503 ;;
+        v0.3.7) echo 7afa4cdc461825f95643440e63149ff4b06d4c7a271fb91a1f27a059c06e2540 ;;
+        v0.3.8) echo 2fd46dd896f7f2ab75465810d6a10371d693da3e53132473170d237b9062a354 ;;
+        v0.3.9) echo cdc7758690b0dfea26ab5ab607cf093c553522fc1896d1647182d282e6d37972 ;;
+        v0.3.10) echo 00844ff1df2f0db85b3b8ef53506297394edd06d90a54c504e7bbb82bfcbdf07 ;;
+        v0.3.11) echo 62b81fe4ee9f0add43a4bb90084ace2b852ac8045a7e4685f9784f5bfaf4e9e8 ;;
+        v0.3.12) echo bd414e464ee2dd9d56b0cecd21d39a7af984a63102208497d60c6bb4f3d4cdbc ;;
+        v0.3.13) echo 6a24c66f943a50c579da260a5a507959ed9a617df571b70428865f1373d0c9df ;;
+        v0.4.0) echo 625ad53ff1cbec487385742061f6347677b7354d191d2af0986cfcba084bc6e6 ;;
+        v0.4.1) echo 82299c5675bd3fb0ebb7eda271286ee33439eadf621e45ab8d5b14e467b5377a ;;
+        v0.4.2) echo 5ef012fea7383dc8b2b5d10de785f1a743fe88d5a2313d3c571d5dd7bd90f177 ;;
+        v0.4.3) echo f9a57aea685bf62fdbe4148bdb9ab26052c55992f9d9e3b899ede596c3f123de ;;
+        v0.5.0) echo 4b8e236b5c54af27b8ce82eb03563897a84324991a21f1ba44d27c8b210cdf1a ;;
+        v0.6.0) echo eff30e072bfd54b74c36966cad93b6234273b9a786317a1bb104050818fc5b2d ;;
+        v0.6.1) echo 978fabd0573c01ba28286ba568f75887a8218e57d102f593d0cb70f3d8497a7b ;;
+        v0.6.2) echo cf418f86a152010bd76bc34aa19e1eb58dcd19ef0a7aeb8eab913024491f4210 ;;
+        v0.6.3) echo 2b92f66b213656045740e12ed5b500e61a3778d58c53df5407af43a86f734d8f ;;
+        v0.6.4) echo b26f8b231427f1a3c2b7634cd1b02ae5681a5cef0ebd086b60d226ee239aee12 ;;
+        v0.6.5) echo b04bad060b1924f8ca4c208356bac6fb55f1eda53ad3f7bf9dc5e57fd76d3c60 ;;
+        v0.6.6) echo 4ed95836e0b48886552e0ab3086a8d7715fd656a8de6ba42025d0da072ee1c2d ;;
+        v0.8.5) echo 33bed70cd1437bf918819d80e36b28cc96fcef00ee0db9772b609b5e76202cbf ;;
+        v0.8.6) echo 1e75d07d59359cd500ff2d6223b900a00f8169289b7af3c5356ce44780fd7fff ;;
+        v0.8.7) echo f33543d0e4fb3b0bd08eab346088c63f424f29dee88146c372dc4c58707b7fdb ;;
+        v0.8.8) echo aeb995aff438b176d25f7f0a661abf2be2804c79bde1cb2bc747e329afc56a89 ;;
+        v0.8.9) echo c0412789b4c84aef056fa46b9ee1b4def76cdcc0c24a5fbf0eb17a104ffce426 ;;
+        v0.8.10) echo fbf6e0997f03c6947f0c577633c0f089e9e29ae9068835c532599b3485247e3d ;;
+        v0.9.0) echo cec5d0192bc86b97a7d1244cf6279a731c196cb328ea65d797673d75774da40a ;;
+    esac
+}
+
+download_release_digest() {
+    digest_url="$1"
+    digest_path="$2"
+    log "Downloading trusted source archive SHA-256 from $digest_url"
+    case "$digest_url" in
+        https://*) set -- --proto '=https' --proto-redir '=https' ;;
+        *) set -- ;;
+    esac
+    curl "$@" -fsSL --retry 3 --connect-timeout 15 --max-time 60 --max-filesize 128 \
+        -o "$digest_path" -- "$digest_url" || fail "Could not download the release source SHA-256. For an older release without a published digest, set WGSEXTRACT_ARCHIVE_URL and pass --archive-sha256 with a trusted digest."
+    ARCHIVE_SHA256="$(cat "$digest_path")"
+    case "$ARCHIVE_SHA256" in
+        *[!0-9a-fA-F]*) fail "Invalid release source SHA-256." ;;
+    esac
+    [ "${#ARCHIVE_SHA256}" -eq 64 ] || fail "Invalid release source SHA-256."
+    ARCHIVE_SHA256="$(printf '%s' "$ARCHIVE_SHA256" | tr '[:upper:]' '[:lower:]')"
 }
 
 absolute_path() {
-    case "$1" in
+    expanded_path="$(expand_home_path "$1")"
+    case "$expanded_path" in
         /*)
-            printf '%s\n' "$1"
+            printf '%s\n' "$expanded_path"
             ;;
         *)
-            printf '%s/%s\n' "$(pwd -P)" "$1"
+            printf '%s/%s\n' "$(pwd -P)" "$expanded_path"
             ;;
     esac
 }
@@ -306,6 +388,27 @@ default_install_parent() {
 
     pwd -P
 }
+
+ARCHIVE_SHA256=""
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --archive-sha256)
+            [ "$#" -gt 1 ] || fail "--archive-sha256 requires a trusted SHA-256 digest."
+            ARCHIVE_SHA256="$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')"
+            case "$ARCHIVE_SHA256" in
+                *[!0-9a-f]*) fail "--archive-sha256 requires a 64-digit hexadecimal SHA-256 digest." ;;
+            esac
+            [ "${#ARCHIVE_SHA256}" -eq 64 ] || fail "--archive-sha256 requires a 64-digit hexadecimal SHA-256 digest."
+            shift
+            ;;
+        --help|-h)
+            log "Usage: install.sh [--archive-sha256 TRUSTED_SHA256]"
+            exit 0
+            ;;
+        *) fail "Unknown option: $1. Run install.sh --help for usage." ;;
+    esac
+    shift
+done
 
 DEFAULT_INSTALL_PARENT="$(default_install_parent)"
 INSTALL_DIR="$(absolute_path "${WGSEXTRACT_INSTALL_DIR:-$DEFAULT_INSTALL_PARENT/wgsextract-cli}")"
@@ -491,6 +594,7 @@ command_exists gzip || fail "gzip is required to extract the installer payload."
 verify_xcode_command_line_tools
 
 ARCHIVE_FALLBACK_URL=""
+ARCHIVE_DIGEST_URL=""
 if [ -z "$ARCHIVE_URL" ]; then
     case "$REQUESTED_REF" in
         ""|latest)
@@ -500,8 +604,22 @@ if [ -z "$ARCHIVE_URL" ]; then
             REF="$REQUESTED_REF"
             ;;
     esac
-    ARCHIVE_URL="$REPO_URL/archive/$REF.tar.gz"
-    ARCHIVE_FALLBACK_URL="$(github_codeload_url "$REPO_URL" "$REF" || true)"
+    LEGACY_ARCHIVE_SHA256=""
+    if [ "$REPO_URL" = "$OFFICIAL_REPO_URL" ]; then
+        LEGACY_ARCHIVE_SHA256="$(legacy_archive_sha256 "$REF")"
+    fi
+    if [ -n "$LEGACY_ARCHIVE_SHA256" ]; then
+        ARCHIVE_URL="https://codeload.github.com/WGSExtract/wgsextract-cli/tar.gz/refs/tags/$REF"
+        ARCHIVE_SHA256="${ARCHIVE_SHA256:-$LEGACY_ARCHIVE_SHA256}"
+    elif is_release_tag "$REF"; then
+        ARCHIVE_URL="$REPO_URL/releases/download/$REF/wgsextract-cli-source.tar.gz"
+        if [ -z "$ARCHIVE_SHA256" ]; then
+            ARCHIVE_DIGEST_URL="$ARCHIVE_URL.sha256"
+        fi
+    else
+        ARCHIVE_URL="$REPO_URL/archive/$REF.tar.gz"
+        ARCHIVE_FALLBACK_URL="$(github_codeload_url "$REPO_URL" "$REF" || true)"
+    fi
 else
     REF="${REQUESTED_REF:-custom}"
 fi
@@ -536,6 +654,15 @@ PIXI="${PIXI:-}"
 PIXI_INSTALLED_BY_SETUP=0
 PIXI_INSTALL_ROOT=""
 PIXI_BIN_DIR=""
+CREATED_USER_PIXI_HOME=""
+CREATED_EMPTY_USER_PIXI_HOME=""
+if created_by_install created_empty_user_pixi_home "${HOME%/}/.pixi"; then
+    CREATED_EMPTY_USER_PIXI_HOME="${HOME%/}/.pixi"
+fi
+if created_by_install created_user_pixi_home "${HOME%/}/.pixi" &&
+    [ -d "${HOME%/}/.pixi" ]; then
+    CREATED_USER_PIXI_HOME="${HOME%/}/.pixi"
+fi
 CREATED_PROFILES=""
 WORK_DIR=""
 pixi_work_dir=""
@@ -619,6 +746,7 @@ restore_app() {
 
 SOURCE_DIR=""
 cleanup() {
+    set +e
     if [ "$APP_COMMITTED" -eq 0 ]; then
         keep_work_dir=0
         if [ -n "$LAUNCHER_STAGE" ] &&
@@ -679,8 +807,14 @@ ARCHIVE="$WORK_DIR/wgsextract-cli.tar.gz"
 EXTRACT_DIR="$WORK_DIR/source"
 mkdir -p "$EXTRACT_DIR"
 
+if [ -n "$ARCHIVE_DIGEST_URL" ]; then
+    download_release_digest "$ARCHIVE_DIGEST_URL" "$WORK_DIR/source.sha256"
+fi
 log "Downloading WGS Extract CLI from $ARCHIVE_URL"
 download_source_archive "$ARCHIVE_URL" "$ARCHIVE_FALLBACK_URL" "$ARCHIVE"
+if [ -n "$ARCHIVE_SHA256" ] && ! verify_sha256 "$ARCHIVE" "$ARCHIVE_SHA256"; then
+    fail "WGS Extract CLI source archive SHA-256 verification failed."
+fi
 tar -xzf "$ARCHIVE" -C "$EXTRACT_DIR"
 
 SOURCE_DIR="$(find "$EXTRACT_DIR" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
@@ -736,18 +870,21 @@ if [ -z "$PIXI" ]; then
 fi
 
 if grep -Eq '^[[:space:]]*requires-pixi([[:space:]]|=)' "$SOURCE_DIR/pixi.toml"; then
-    minimum_pixi="$(sed -n 's/^[[:space:]]*requires-pixi[[:space:]]*=[[:space:]]*">=\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)"[[:space:]]*$/\1/p' "$SOURCE_DIR/pixi.toml")"
+    # Pixi enforces the full version range when it loads the manifest.
+    minimum_pixi="$(sed -n 's/^[[:space:]]*requires-pixi[[:space:]]*=[[:space:]]*"[[:space:]]*>=[[:space:]]*\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)[[:space:]]*[,"][^#]*\(#.*\)\{0,1\}$/\1/p' "$SOURCE_DIR/pixi.toml")"
     [ -n "$minimum_pixi" ] || fail "Cannot read the minimum Pixi version from pixi.toml."
     installed_pixi="$("$PIXI" --version)" || fail "Could not run Pixi at $PIXI. Repair this installation and rerun setup."
     if ! printf '%s\n' "$installed_pixi" | awk -v minimum="$minimum_pixi" '
-        /^pixi [0-9]+\.[0-9]+\.[0-9]+$/ {
-            split($2, actual, ".")
+        /^pixi [0-9]+\.[0-9]+\.[0-9]+([-+][[:alnum:].+-]+)?$/ {
+            release = $2
+            sub(/[-+].*$/, "", release)
+            split(release, actual, ".")
             split(minimum, required, ".")
             for (i = 1; i <= 3; i++) {
                 if (actual[i] + 0 > required[i] + 0) exit 0
                 if (actual[i] + 0 < required[i] + 0) exit 1
             }
-            exit 0
+            exit ($2 ~ /^[^-+]+-/)
         }
         { exit 1 }
     '; then
@@ -784,6 +921,7 @@ if [ -e "$APP_DIR" ] || [ -L "$APP_DIR" ]; then
 fi
 mv -- "$SOURCE_DIR" "$APP_DIR"
 mkdir -p "$TMP_DIR" "$PIXI_CACHE_DIR"
+: > "$TMP_DIR/.managed-help-cache"
 
 if [ "$PIXI_ENV_DIR" != "$DEFAULT_PIXI_ENV_DIR" ]; then
     # Pixi reads the environment location from project config, not from env vars.
@@ -799,6 +937,7 @@ export PIXI_CACHE_DIR
 
 log "Checking installation..."
 "$PIXI" run wgsextract --help >/dev/null
+"$PIXI" run wgsextract help --all --json >/dev/null
 "$PIXI" run wgsextract deps check >/dev/null
 
 if [ -n "$DETACHED_BACKUP" ]; then
@@ -850,6 +989,13 @@ if [ "$PIXI_CACHE_DIR_CREATED" -eq 1 ]; then
 fi
 if [ "$PIXI_ENV_DIR_CREATED" -eq 1 ]; then
     printf 'created_pixi_env_dir\t%s\n' "$PIXI_ENV_DIR" >> "$METADATA_DIR/install-layout.txt"
+fi
+if [ -n "$CREATED_USER_PIXI_HOME" ]; then
+    printf 'created_user_pixi_home\t%s\n' "$CREATED_USER_PIXI_HOME" >> "$METADATA_DIR/install-layout.txt"
+fi
+if [ -n "$CREATED_EMPTY_USER_PIXI_HOME" ] && [ -d "$CREATED_EMPTY_USER_PIXI_HOME" ] &&
+    [ ! -L "$CREATED_EMPTY_USER_PIXI_HOME" ]; then
+    printf 'created_empty_user_pixi_home\t%s\n' "$CREATED_EMPTY_USER_PIXI_HOME" >> "$METADATA_DIR/install-layout.txt"
 fi
 
 log "Writing launchers..."

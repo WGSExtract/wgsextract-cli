@@ -8,22 +8,29 @@ from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api.ref import RefStatusParams
+from wgsextract_cli.api._params import with_config_defaults
+from wgsextract_cli.api._ref_genomes import RefStatusParams, resolve_mygenomes_library
+from wgsextract_cli.api._ref_resources import RefGtexParams
 from wgsextract_cli.core import (
     acmg_data,
     ancestry_reference,
     bwa_mem2,
+    dbsnp,
     gnomad_sv,
+    gtex_data,
+    read_scope,
+    regulatory_data,
     sample_workspace,
     somalier_resources,
 )
 from wgsextract_cli.core.aadr_resources import aadr_2m_path
-from wgsextract_cli.core.config import mygenomes_library, settings
+from wgsextract_cli.core.builds import display_build
+from wgsextract_cli.core.config import settings
+from wgsextract_cli.core.constants import BOOTSTRAP_URL, BOOTSTRAP_VERSION
 from wgsextract_cli.core.gene_map import are_gene_maps_installed
 from wgsextract_cli.core.mini_genome import status as test_genome_status
 from wgsextract_cli.core.paths import absolute_path, expand_path
-from wgsextract_cli.core.ref_library.layout import download_dirs
-from wgsextract_cli.core.reference_assets import (
+from wgsextract_cli.core.ref_library.assets import (
     build_hint,
     default_reference_library,
     find_annotation_resource,
@@ -33,8 +40,11 @@ from wgsextract_cli.core.reference_assets import (
     reference_genomes_dir,
     reference_library_of,
 )
+from wgsextract_cli.core.ref_library.layout import download_dirs
+from wgsextract_cli.core.ref_library.processing import bootstrap_installed_version
 from wgsextract_cli.core.reference_processing import bootstrap_has_support_assets
 from wgsextract_cli.core.reference_resolver import ReferenceLibrary
+from wgsextract_cli.core.resource_mirrors import resources as mirror_catalog
 from wgsextract_cli.core.results import current_result, human_output
 from wgsextract_cli.core.utils import WGSExtractError
 
@@ -76,14 +86,9 @@ def build_ref_status(params: RefStatusParams) -> dict[str, Any]:
         return _build_ref_status(params)
 
 
-def mygenomes_library_for(library: Path | None) -> Path:
-    """``library``, else config mygenomes_library, else its default."""
-    return Path(_resolve_mygenomes_library(library))
-
-
 def _build_ref_status(params: RefStatusParams) -> dict[str, Any]:
     reflib = _resolve_reference_library(params.ref)
-    datasets = _resolve_mygenomes_library(params.mygenomes_library)
+    datasets = resolve_mygenomes_library(params.mygenomes_library)
     input_path = fspath(params.input) if params.input else None
     annotation_vcf = fspath(params.annotation_vcf) if params.annotation_vcf else ""
     lib = ReferenceLibrary(reflib, input_path=input_path)
@@ -102,6 +107,13 @@ def _build_ref_status(params: RefStatusParams) -> dict[str, Any]:
     test_genome = test_genome_status(Path(datasets))
     aadr_file = aadr_2m_path(reflib)
     aadr = {"installed": aadr_file.is_file(), "file": str(aadr_file)}
+    screen = regulatory_data.path(reflib)
+    gtex_params = with_config_defaults(RefGtexParams(ref=params.ref), only={"ref"})
+    gtex = gtex_data.path(
+        str(gtex_params.library())
+        if gtex_params.ref is None or read_scope.may_follow(gtex_params.ref)
+        else reflib
+    )
 
     return {
         "referenceLibrary": {
@@ -118,7 +130,7 @@ def _build_ref_status(params: RefStatusParams) -> dict[str, Any]:
         },
         "build": build,
         # The AADR 2M panel is an optional download, not part of the bootstrap.
-        "bootstrap": {"installed": bootstrap_has_support_assets(reflib)},
+        "bootstrap": _bootstrap_status(reflib),
         "aadr": aadr,
         "somalier": {
             "installed": somalier_resources.installed(reflib),
@@ -132,10 +144,17 @@ def _build_ref_status(params: RefStatusParams) -> dict[str, Any]:
             f"{source}_{build}": gnomad_sv.installed(reflib, source, build)
             for source, build in gnomad_sv.CATALOGUES
         },
+        "regulatory": {
+            "installed": regulatory_data.provenance(screen) is not None,
+            "file": str(screen),
+        },
+        "gtex": {"installed": gtex_data.installed(gtex), "file": str(gtex)},
         "ybrowse": _ybrowse_status(reflib),
+        "ybrowseGrch37": _ybrowse_status(reflib, "hg19"),
         "geneMap": {
             "installed": are_gene_maps_installed(reflib),
         },
+        "dbsnp": dbsnp.dbsnp_status(reflib),
         "annotationVcf": {
             "installed": bool(annotation_file),
             "file": annotation_file,
@@ -165,9 +184,29 @@ def _build_ref_status(params: RefStatusParams) -> dict[str, Any]:
     }
 
 
+def _bootstrap_status(reflib: str) -> dict[str, Any]:
+    installed = bootstrap_has_support_assets(reflib)
+    version = bootstrap_installed_version(reflib) if installed else None
+    release = mirror_catalog().get(BOOTSTRAP_URL, {})
+    return {
+        "installed": installed,
+        "installedVersion": version,
+        "availableVersion": BOOTSTRAP_VERSION,
+        "downloadBytes": release.get("upstream_size_at_audit"),
+        "updateAvailable": version is not None
+        and tuple(map(int, version.split(".")))
+        < tuple(map(int, BOOTSTRAP_VERSION.split("."))),
+    }
+
+
 def ref_status_values(status: dict[str, Any]) -> dict[str, str]:
     return {
         "library.geneMapInstalled": _json_bool(status["geneMap"]["installed"]),
+        "library.dbsnpInstalled": _json_bool(
+            any(entry["installed"] for entry in status["dbsnp"].values())
+        ),
+        "library.dbsnpHg19Installed": _json_bool(status["dbsnp"]["hg19"]["installed"]),
+        "library.dbsnpHg38Installed": _json_bool(status["dbsnp"]["hg38"]["installed"]),
         "library.isBootstrapped": _json_bool(status["bootstrap"]["installed"]),
         "library.annotationVcfInstalled": _json_bool(
             status["annotationVcf"]["installed"]
@@ -186,11 +225,16 @@ def ref_status_values(status: dict[str, Any]) -> dict[str, str]:
         "library.aadrInstalled": _json_bool(status["aadr"]["installed"]),
         "library.somalierInstalled": _json_bool(status["somalier"]["installed"]),
         "library.ancestryInstalled": _json_bool(status["ancestry"]["installed"]),
+        "library.regulatoryInstalled": _json_bool(status["regulatory"]["installed"]),
+        "library.gtexInstalled": _json_bool(status["gtex"]["installed"]),
         **{
             f"library.gnomadSv_{key}Installed": _json_bool(value)
             for key, value in status["gnomadSv"].items()
         },
         "library.ybrowseInstalled": _json_bool(status["ybrowse"]["installed"]),
+        "library.ybrowseGrch37Installed": _json_bool(
+            status["ybrowseGrch37"]["installed"]
+        ),
         **{
             f"library.{key}Installed": _json_bool(
                 any(entry["installed"] for entry in builds.values())
@@ -216,16 +260,31 @@ def print_ref_status(status: dict[str, Any]) -> None:
         )
     human_output(f"Bootstrap assets: {_status_label(status['bootstrap']['installed'])}")
     human_output(f"Gene maps: {_status_label(status['geneMap']['installed'])}")
+    dbsnp_builds = [
+        display_build(b) or b
+        for b, entry in status["dbsnp"].items()
+        if entry["installed"]
+    ]
+    human_output(f"dbSNP common rsIDs: {', '.join(dbsnp_builds) or 'not installed'}")
     human_output(f"AADR 2M panel: {_path_status(status['aadr'])}")
     human_output(f"somalier sites/1KG: {_path_status(status['somalier'])}")
     human_output(f"Ancestry reference: {_path_status(status['ancestry'])}")
-    sv_tables = [k for k, v in status["gnomadSv"].items() if v]
+    sv_tables = [
+        f"{k.rsplit('_', 1)[0]} ({display_build(k.rsplit('_', 1)[1]) or k.rsplit('_', 1)[1]})"
+        if "_" in k
+        else k
+        for k, v in status["gnomadSv"].items()
+        if v
+    ]
     human_output(f"gnomAD SV tables: {', '.join(sv_tables) or 'not installed'}")
+    human_output(f"SCREEN cCRE Registry v4: {_path_status(status['regulatory'])}")
+    human_output(f"{gtex_data.LABEL}: {_path_status(status['gtex'])}")
     human_output(f"yBrowse GRCh38: {_path_status(status['ybrowse'])}")
+    human_output(f"yBrowse GRCh37 (lifted): {_path_status(status['ybrowseGrch37'])}")
     human_output(f"Microarray targets: {_path_status(status['annotationVcf'])}")
     human_output(f"Test genome: {status['testGenome']['status']}")
     human_output()
-    human_output(f"{'Annotation data':<16}{'hg19':<14}hg38")
+    human_output(f"{'Annotation data':<16}{'GRCh37':<14}GRCh38")
     labels = {key: label for key, label, _exts, _builds in ANNOTATION_DATA}
     for key, builds in status["annotations"].items():
         cells = [
@@ -247,9 +306,19 @@ def print_ref_status(status: dict[str, Any]) -> None:
             if acmg["installed"]
             else f"unusable: {acmg['problem']}"
             if acmg.get("problem")
-            else "not installed ('wgsextract ref acmg-data')"
+            else "not installed ('wgsextract ref acmg-data --download')"
         )
     )
+    if "repeatMasker" in acmg:
+        human_output(
+            "  RepeatMasker (BP3): "
+            + ("built" if acmg["repeatMasker"] else "not built")
+        )
+        tracks = ", ".join(acmg["gnomadRegionTracks"]) or "none"
+        flagged = _chromosome_span(acmg["gnomadRegionFlagChromosomes"])
+        human_output(
+            f"  gnomAD region tracks: {tracks}; flagged library coverage: {flagged}"
+        )
     vep = status["vepCache"]
     versions = ", ".join(vep["versions"]) or "missing"
     human_output(
@@ -346,24 +415,20 @@ def _chromosome_span(chromosomes: list[str]) -> str:
     return ", ".join(chromosomes) or "no chromosome"
 
 
-def _ybrowse_status(reflib: str) -> dict[str, Any]:
+def _ybrowse_status(reflib: str, build: str = "hg38") -> dict[str, Any]:
     """The snapshot ``current.json`` points at, unverified (``ref ybrowse``
     and the commands that read it check its hashes)."""
-    root = Path(reflib, "ybrowse", "hg38")
-    version: object = None
-    with contextlib.suppress(OSError, ValueError, TypeError, KeyError):
-        version = json.loads((root / "current.json").read_text(encoding="utf-8"))[
-            "version"
-        ]
-    if isinstance(version, str) and re.fullmatch(r"[a-f0-9]{64}", version):
-        directory = root / version
-        if (directory / "manifest.json").is_file():
-            return {"installed": True, "file": str(directory)}
+    from wgsextract_cli.core.ybrowse import current_version
+
+    root = Path(reflib, "ybrowse", build)
+    version = current_version(root)
+    if version and (root / version / "manifest.json").is_file():
+        return {"installed": True, "file": str(root / version)}
     return {"installed": False, "file": ""}
 
 
 def _vep_cache_status(lib: ReferenceLibrary, reflib: str) -> dict[str, Any]:
-    from wgsextract_cli.commands._vep_engines import configured_engine
+    from wgsextract_cli.core.vep_engines import configured_engine
 
     path = lib.vep_cache or str(Path(reflib, "vep"))
     # The cache of the engine `vep run`, `verify` and `delete` would use.
@@ -440,10 +505,6 @@ def _library_of(ref: str | os.PathLike[str]) -> str | None:
     if Path(ref_path).is_file():
         return reference_library_of(ref_path)
     return None
-
-
-def _resolve_mygenomes_library(library: Path | None) -> str:
-    return str(absolute_path(str(library or mygenomes_library())))
 
 
 def _ploidy_status(reflib: str) -> dict[str, Any]:

@@ -11,7 +11,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, NoReturn
 
-from wgsextract_cli.api.panel import PanelCheckParams
+from wgsextract_cli.api._specs.panel import PanelCheckParams
 from wgsextract_cli.core import panel, panel_spec
 from wgsextract_cli.core.errors import CodedError
 from wgsextract_cli.core.panel_presets import PRESETS
@@ -115,9 +115,25 @@ def _groups(
                 "cds_bp": sum(coding),
                 "recessive": list(group.get("recessive", [])),
                 "filters": panel_spec.effective_filters(document, group),
+                **({"dosage": group["dosage"]} if "dosage" in group else {}),
+                **{
+                    key: group[key]
+                    for key in ("deletion_weight", "duplication_weight")
+                    if key in group
+                },
             }
         )
     return records, problems
+
+
+def _excluded_genes(names: list[str], notes: panel.Annotations) -> list[str]:
+    symbols = set()
+    for index, name in enumerate(names):
+        match = panel.match_gene(name, notes)
+        _note_match(match, notes, f"calibration.exclude_genes[{index}]", "calibration")
+        if match.symbol is not None:
+            symbols.add(notes.genes[match.symbol].symbol)
+    return sorted(symbols)
 
 
 def _coding_loci(notes: panel.Annotations) -> dict[str, list[panel.Locus]]:
@@ -201,8 +217,11 @@ def _fail(
     )
 
 
-def run_panel_check(params: PanelCheckParams) -> None:
-    path = Path(params.panel).expanduser()
+def inspect_panel(
+    path: Path, requested_build: str | None
+) -> tuple[Mapping[str, Any], panel.Annotations, dict[str, Any]]:
+    """Validate and resolve a panel for either check or audit."""
+    path = path.expanduser()
     result = current_result()
     result.add_input(path, "panel")
     parsed = panel_spec.read_panel(path)
@@ -220,7 +239,7 @@ def run_panel_check(params: PanelCheckParams) -> None:
     if problems or document is None:
         _fail(details, problems, path)
     declared = document.get("build")
-    build = params.build or panel_spec.PANEL_BUILDS.get(declared or "", "hg38")
+    build = requested_build or panel_spec.PANEL_BUILDS.get(declared or "", "hg38")
     notes = panel.load_annotations(build)
     same_build = declared is None or panel_spec.PANEL_BUILDS[declared] == build
     if not same_build and (document.get("sites") or document.get("haplotypes")):
@@ -246,11 +265,22 @@ def run_panel_check(params: PanelCheckParams) -> None:
         haplotypes=_haplotypes(document, notes),
         calibration=panel_spec.effective_calibration(document),
     )
+    if "exclude_genes" in details["calibration"]:
+        details["calibration_excluded_genes"] = _excluded_genes(
+            details["calibration"]["exclude_genes"], notes
+        )
     if problems:
         _fail(details, problems, path)
     details["valid"] = True
     details["problems"] = []
+    return document, notes, details
+
+
+def run_panel_check(params: PanelCheckParams) -> None:
+    document, notes, details = inspect_panel(params.panel, params.build)
+    result = current_result()
     result.set_details(details)
+    groups = details["groups"]
     genes = sum(g["resolved"] for g in groups)
     unresolved = sum(
         1 for g in groups for gene in g["genes"] if gene.get("symbol") is None
@@ -266,8 +296,8 @@ def run_panel_check(params: PanelCheckParams) -> None:
         f"{document['name']} ({document['id']} {document['version']}): a valid "
         f"{panel_spec.SCHEMA_ID} research panel."
     )
-    human_output(f"SHA-256: {parsed.sha256}")
-    human_output(f"Genes resolved in {build} ({notes.source}):")
+    human_output(f"SHA-256: {details['panel']['sha256']}")
+    human_output(f"Genes resolved in {details['build']} ({notes.source}):")
     for group in groups:
         missing = [g["given"] for g in group["genes"] if g.get("symbol") is None]
         line = (
@@ -280,7 +310,7 @@ def run_panel_check(params: PanelCheckParams) -> None:
     if details["sites"] or details["haplotypes"]:
         human_output(
             f"{len(details['sites'])} site(s) and {len(details['haplotypes'])} "
-            f"haplotype(s) on {declared}."
+            f"haplotype(s) on {document['build']}."
         )
 
 

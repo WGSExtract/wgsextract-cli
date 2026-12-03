@@ -1,0 +1,770 @@
+import base64
+import csv
+import gzip
+import hashlib
+import json
+import os
+import stat
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from jsonschema import Draft202012Validator
+from referencing import Registry, Resource
+
+from tests.home_isolation import state_directory_setting
+from tests.htslib_helpers import bgzip_index, needs_htslib
+from wgsextract_cli.api.cohort import (
+    CohortExportBeaconParams,
+    CohortSummarizeParams,
+    export_beacon,
+    summarize,
+)
+from wgsextract_cli.core.results import fingerprint
+from wgsextract_cli.core.utils import run_command
+
+pytestmark = needs_htslib
+
+
+def _binding(path: Path) -> dict[str, str]:
+    return {"path": path.name, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+
+
+def _vcf(path: Path, name: str, records: str, *, scope: bool = False) -> Path:
+    provenance = (
+        '##wgseReferenceEvidence=<Schema="wgsextract.reference_evidence/1",'
+        'Engine="deepvariant",Version="1",QualityModel="gq",Region="chr1:20-50">\n'
+        if scope
+        else ""
+    )
+    path.write_text(
+        "##fileformat=VCFv4.2\n"
+        "##reference=GRCh38\n"
+        "##contig=<ID=chr1,length=50>\n"
+        "##DeepVariant_version=1.9\n"
+        '##ALT=<ID=NON_REF,Description="Unknown alternate">\n'
+        '##FILTER=<ID=LowQual,Description="Low quality">\n'
+        '##FORMAT=<ID=FT,Number=1,Type=String,Description="Sample filter">\n'
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Depth">\n'
+        '##FORMAT=<ID=MIN_DP,Number=1,Type=Integer,Description="Minimum depth">\n'
+        '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="Genotype quality">\n'
+        '##INFO=<ID=END,Number=1,Type=Integer,Description="End">\n'
+        + provenance
+        + f"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t{name}\n"
+        + records,
+        encoding="utf-8",
+        newline="\n",
+    )
+    return path
+
+
+@pytest.fixture()
+def cohort(tmp_path):
+    ref = tmp_path / "secret-reference.fa"
+    ref.write_text(">chr1\n" + "A" * 50 + "\n", encoding="utf-8", newline="\n")
+    run_command(["samtools", "faidx", ref])
+    manifest = tmp_path / "secret-cohort.json"
+    specs = [
+        (
+            "chr1\t10\tsecret-id\tA\tC,G\t.\tPASS\t.\tGT:DP:GQ\t1|2:20:60\n"
+            "chr1\t20\t.\tAA\tCA,A\t.\tPASS\t.\tGT:DP:GQ\t0/1:20:60\n"
+            "chr1\t30\t.\tA\tG\t.\tLowQual\t.\tGT:DP:GQ\t0/1:20:50\n"
+            "chr1\t30\t.\tA\tG\t.\tPASS\t.\tGT:DP:GQ\t0/1:20:50\n"
+            "chr1\t40\t.\tA\tG\t.\tPASS\t.\tGT:DP:GQ\t1/.:20:60\n",
+            "chr1\t1\t.\tA\t<NON_REF>\t.\tPASS\tEND=9\tGT:MIN_DP:GQ\t0/0:15:50\n"
+            "chr1\t16\t.\tA\t<NON_REF>\t.\tPASS\tEND=19\tGT:MIN_DP:GQ\t0/0:15:50\n",
+        ),
+        (
+            "chr1\t10\t.\tA\tT\t.\tPASS\t.\tGT:DP:GQ\t1:15:50\n"
+            "chr1\t19\t.\tA\tG\t.\tPASS\t.\tGT:DP:GQ\t0/1:20:50\n"
+            "chr1\t20\t.\tA\tC\t.\tPASS\t.\tGT:DP:GQ:FT\t0/0:20:50:LowQual\n",
+            "chr1\t15\t.\tA\t<NON_REF>\t.\tPASS\tEND=25\tGT:MIN_DP:GQ\t0/0:12:60\n",
+        ),
+        (
+            "",
+            "chr1\t6\t.\tA\t<NON_REF>\t.\tPASS\tEND=15\tGT:MIN_DP:GQ\t0/0:20:60\n",
+        ),
+        (
+            "",
+            "chr1\t20\t.\tA\t<NON_REF>\t.\tPASS\tEND=25\tGT:MIN_DP:GQ\t0/0:20:5\n",
+        ),
+    ]
+    rows = []
+    for i, (variants, evidence) in enumerate(specs):
+        name = f"secret-sample-{i}"
+        vcf = _vcf(tmp_path / f"secret-variants-{i}.vcf", name, variants)
+        if i == 1:
+            vcf.write_text(
+                vcf.read_text(encoding="utf-8").replace("chr1", "1"),
+                encoding="utf-8",
+                newline="\n",
+            )
+        gvcf = _vcf(
+            tmp_path / f"secret-evidence-{i}.g.vcf", name, evidence, scope=i == 3
+        )
+        compressed = bgzip_index(gvcf)
+        rows.append(
+            {
+                "id": f"secret-person-{i}",
+                "sample": name,
+                "variants": _binding(vcf),
+                "evidence": _binding(Path(compressed)),
+            }
+        )
+    document = {
+        "schema": "wgsextract.cohort/1",
+        "assembly": "GRCh38",
+        "caller": "deepvariant",
+        "reference": _binding(ref),
+        "reference_index": _binding(ref.with_suffix(".fa.fai")),
+        "participants": rows,
+    }
+    manifest.write_text(json.dumps(document), encoding="utf-8", newline="\n")
+    return manifest, document
+
+
+@pytest.fixture()
+def beacon_cohort(tmp_path):
+    fasta = tmp_path / "secret-beacon.fa"
+    fasta.write_text(">chr1\n" + "A" * 50 + "\n", encoding="ascii", newline="\n")
+    run_command(["samtools", "faidx", fasta])
+    samples = [f"secret-sample-{i}" for i in range(5)]
+    variants = _vcf(
+        tmp_path / "secret-joint.vcf",
+        "\t".join(samples),
+        "chr1\t10\tsecret-variant\tA\tC,G\t.\tPASS\t.\tGT:DP:GQ\t"
+        "1/2:20:60\t1/1:20:60\t0/0:20:60\t0/0:20:60\t./.:.:.\n"
+        "chr1\t11\t.\tA\tG\t.\tPASS\t.\tGT:DP:GQ\t"
+        "1/1:20:60\t1/1:20:60\t0/1:20:60\t0/0:20:60\t./.:.:.\n"
+        "chr1\t12\t.\tA\tT\t.\tPASS\t.\tGT:DP:GQ\t"
+        "1/1:20:60\t0/0:20:60\t0/0:20:60\t0/0:20:60\t./.:.:.\n"
+        "chr1\t13\t.\tA\tT\t.\tPASS\t.\tGT:DP:GQ\t"
+        "0/1:20:60\t0/1:20:60\t0/0:20:60\t./.:.:.\t./.:.:.\n"
+        "chr1\t15\t.\tA\tG\t.\tPASS\t.\tGT:DP:GQ\t"
+        "0/1:20:60\t0/1:20:60\t0/0:20:60\t0/0:20:60\t./.:.:.\n",
+    )
+    evidence = _vcf(
+        tmp_path / "secret-evidence.vcf",
+        "\t".join(samples),
+        "chr1\t1\t.\tA\t<NON_REF>\t.\tPASS\tEND=50\tGT:MIN_DP:GQ\t"
+        + "\t".join(["0/0:20:60"] * len(samples))
+        + "\n",
+    )
+    evidence = Path(bgzip_index(evidence))
+    manifest = tmp_path / "secret-beacon.cohort.json"
+    manifest.write_text(
+        json.dumps(
+            {
+                "schema": "wgsextract.cohort/1",
+                "assembly": "GRCh38",
+                "caller": "deepvariant",
+                "reference": _binding(fasta),
+                "reference_index": _binding(fasta.with_suffix(".fa.fai")),
+                "participants": [
+                    {
+                        "id": f"secret-participant-{i}",
+                        "sample": sample,
+                        "variants": _binding(variants),
+                        "evidence": _binding(evidence),
+                    }
+                    for i, sample in enumerate(samples)
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    return manifest
+
+
+def _validate_beacon(document):
+    fixtures = Path(__file__).parent / "fixtures" / "beacon"
+    pinned = (
+        "https://raw.githubusercontent.com/ga4gh/beacon/"
+        "c6558bf2e6494df3905f7b2df66e903dfe509500/"
+    )
+    sources = {
+        pinned + path.relative_to(fixtures).as_posix(): path
+        for path in fixtures.rglob("*.json")
+    }
+    sources["https://w3id.org/ga4gh/schema/vrs/1.3/vrs.json"] = (
+        fixtures / "vrs" / "vrs.json"
+    )
+    registry = Registry().with_resources(
+        (url, Resource.from_contents(json.loads(path.read_text(encoding="utf-8"))))
+        for url, path in sources.items()
+    )
+    envelope = pinned + "framework/json/responses/beaconResultsetsResponse.json"
+    model = pinned + (
+        "models/json/beacon-v2-default-model/genomicVariations/defaultSchema.json"
+    )
+    assert document["meta"]["returnedSchemas"] == [
+        {"entityType": "genomicVariation", "schema": model}
+    ]
+    Draft202012Validator({"$ref": envelope}, registry=registry).validate(document)
+    records = document["response"]["resultSets"][0]["results"]
+    validator = Draft202012Validator({"$ref": model}, registry=registry)
+    for record in records:
+        validator.validate(record)
+    return records
+
+
+def test_1443_beacon_exports_only_eligible_allele_aggregates(beacon_cohort, tmp_path):
+    dest = tmp_path / "beacon"
+    config = tmp_path / "config.toml"
+    config.write_text(
+        state_directory_setting(tmp_path)
+        + 'network_mode = "off"\ncohort_min_samples = 4\n'
+        "cohort_min_allele_count = 2\ncohort_min_carriers = 2\n",
+        encoding="utf-8",
+    )
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "wgsextract_cli",
+            "--config",
+            str(config),
+            "cohort",
+            "export-beacon",
+            str(beacon_cohort),
+            "--outdir",
+            str(dest),
+            "--json",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    result = json.loads(proc.stdout)
+    output = dest / "cohort.beacon.json"
+    raw = output.read_text(encoding="utf-8")
+    records = _validate_beacon(json.loads(raw))
+    assert [
+        (
+            variant["variation"]["location"]["interval"]["start"]["value"],
+            variant["variation"]["alternateBases"],
+            variant["info"],
+            variant["frequencyInPopulations"][0]["frequencies"][0]["alleleFrequency"],
+        )
+        for variant in records
+    ] == [
+        (9, "C", {"referenceName": "chr1", "alleleCount": 3, "alleleNumber": 8}, 3 / 8),
+        (
+            14,
+            "G",
+            {"referenceName": "chr1", "alleleCount": 2, "alleleNumber": 8},
+            2 / 8,
+        ),
+    ]
+    digest = base64.urlsafe_b64encode(hashlib.sha512(b"A" * 50).digest()[:24]).decode()
+    assert records[0]["variation"]["location"]["sequence_id"] == f"ga4gh:SQ.{digest}"
+    assert result["metrics"]["rows"] == len(records)
+    recorded = Path(result["manifest"]).read_text(encoding="utf-8")
+    assert "secret-" not in raw + proc.stdout + proc.stderr + recorded
+    assert "caseLevelData" not in raw and "genotype" not in raw
+    assert list(dest.glob("cohort.*.json")) == [output]
+    if os.name == "posix":
+        assert stat.S_IMODE(output.stat().st_mode) & 0o077 == 0
+
+
+@pytest.mark.parametrize(
+    ("options", "reason"),
+    [
+        ({}, "cohort size"),
+        (
+            {
+                "min_samples": 4,
+                "min_allele_count": 2,
+                "min_carriers": 2,
+                "region": "chr1:11-13",
+            },
+            "no variants",
+        ),
+    ],
+)
+def test_1443_beacon_refuses_when_no_aggregate_can_be_released(
+    beacon_cohort, tmp_path, options, reason
+):
+    dest = tmp_path / "refused"
+    result = export_beacon(
+        CohortExportBeaconParams(cohort_manifest=beacon_cohort, outdir=dest, **options),
+        check=False,
+    )
+    assert result.error is not None
+    assert reason in result.error.message
+    assert not list(dest.glob("*beacon*.json"))
+    assert not list(dest.glob("*.partial*"))
+
+
+def test_1288_cohort_counts_reference_missing_other_alt_and_partial(cohort, tmp_path):
+    manifest, _ = cohort
+    dest = tmp_path / "result"
+    log = tmp_path / "run.log"
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "wgsextract_cli",
+            "cohort",
+            "summarize",
+            str(manifest),
+            "--outdir",
+            str(dest),
+            "--log-file",
+            str(log),
+            "--json",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    table = dest / "cohort.variants.tsv"
+    with table.open(encoding="utf-8", newline="") as stream:
+        rows = {
+            (row["pos"], row["alt"]): row
+            for row in csv.DictReader(stream, delimiter="\t")
+        }
+    assert list(rows) == [
+        ("10", "C"),
+        ("10", "G"),
+        ("10", "T"),
+        ("19", "G"),
+        ("20", "C"),
+        ("30", "G"),
+        ("40", "G"),
+    ]
+    for alt in ("C", "G", "T"):
+        row = rows["10", alt]
+        assert (row["ac"], row["an"], float(row["af"])) == ("1", "5", 0.2)
+        assert (
+            row["callable_samples"],
+            row["reference_called_samples"],
+            row["not_assessed_samples"],
+        ) == ("3", "1", "1")
+        assert (row["n_het"], row["n_hemi"]) == (
+            ("0", "1") if alt == "T" else ("1", "0")
+        )
+    assert rows["20", "C"]["an"] == "2"
+    assert rows["19", "G"]["an"] == "4"
+    assert rows["19", "G"]["reference_called_samples"] == "1"
+    assert rows["20", "C"]["uncallable_samples"] == "2"
+    assert rows["20", "C"]["not_assessed_samples"] == "1"
+    assert rows["30", "G"]["an"] == "0"
+    assert rows["30", "G"]["af"] == ""
+    assert rows["40", "G"]["ac"] == "0"
+    result = json.loads(proc.stdout)
+    assert result["metrics"]["rows"] == len(rows)
+    assert result["metrics"]["samples"] == 4
+    assert any(
+        warning["code"] == "cohort_sensitive_summary" for warning in result["warnings"]
+    )
+    assert all(row["below_disclosure_threshold"] == "true" for row in rows.values())
+    assert not (dest / "cohort.variants.export.tsv").exists()
+    recorded = Path(result["manifest"]).read_text(encoding="utf-8")
+    assert "secret-" not in proc.stdout + proc.stderr + recorded + table.read_text(
+        encoding="utf-8"
+    )
+    assert "secret-" not in log.read_text(encoding="utf-8") + log.with_suffix(
+        ".log.provenance.json"
+    ).read_text(encoding="utf-8")
+    assert not (dest / "cohort.participants.private.json").exists()
+
+
+def test_1442_small_cells_are_flagged_locally_and_omitted_from_exports(
+    cohort, tmp_path
+):
+    manifest, document = cohort
+    # A homozygote has two ALT copies but is still only one carrier.
+    person = document["participants"][0]
+    variants = tmp_path / person["variants"]["path"]
+    with variants.open("a", encoding="utf-8", newline="\n") as stream:
+        stream.write("chr1\t11\t.\tA\tT\t.\tPASS\t.\tGT:DP:GQ\t1/1:20:60\n")
+    person["variants"] = _binding(variants)
+    manifest.write_text(json.dumps(document), encoding="utf-8")
+    config = tmp_path / "config.toml"
+    config.write_text(
+        state_directory_setting(tmp_path)
+        + "cohort_min_samples = 2\ncohort_min_allele_count = 2\ncohort_min_carriers = 2\n",
+        encoding="utf-8",
+    )
+
+    def run(dest, *options, use_config=False):
+        proc = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "wgsextract_cli",
+                *(["--config", str(config)] if use_config else []),
+                "cohort",
+                "summarize",
+                str(manifest),
+                "--outdir",
+                str(dest),
+                "--export",
+                "--json",
+                *options,
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert proc.returncode == 0, proc.stderr
+        return json.loads(proc.stdout)
+
+    def read_table(path):
+        with path.open(encoding="utf-8", newline="") as stream:
+            return list(csv.DictReader(stream, delimiter="\t"))
+
+    dest = tmp_path / "default"
+    result = run(dest)
+    assert read_table(dest / "cohort.variants.export.tsv") == []
+    assert "cohort_small_cohort" in {w["code"] for w in result["warnings"]}
+
+    dest = tmp_path / "configured"
+    result = run(dest, use_config=True)
+    assert read_table(dest / "cohort.variants.export.tsv") == []
+    assert "cohort_small_cohort" not in {w["code"] for w in result["warnings"]}
+    assert any(
+        row["pos"] == "11"
+        and row["ac"] == "2"
+        and row["below_disclosure_threshold"] == "true"
+        for row in read_table(dest / "cohort.variants.tsv")
+    )
+
+    dest = tmp_path / "override"
+    result = run(dest, "--min-carriers", "1", use_config=True)
+    assert read_table(dest / "cohort.variants.export.tsv") == [
+        {
+            "chrom": "chr1",
+            "pos": "11",
+            "ref": "A",
+            "alt": "T",
+            "carriers": "1",
+        }
+    ]
+    if os.name == "posix":
+        assert (
+            stat.S_IMODE((dest / "cohort.variants.export.tsv").stat().st_mode) & 0o077
+            == 0
+        )
+    warnings = {w["code"]: w for w in result["warnings"]}
+    assert warnings["cohort_low_allele_count"]["details"]["minimum"] == 2
+    assert "cohort_low_callable_samples" in warnings
+    assert "cohort_low_non_carriers" in warnings
+    recorded = json.loads(Path(result["manifest"]).read_text(encoding="utf-8"))
+    assert {
+        key: recorded["metrics"][key]
+        for key in (
+            "min_samples",
+            "min_allele_count",
+            "min_carriers",
+            "disclosure_flagged_rows",
+        )
+    } == {
+        "min_samples": 2,
+        "min_allele_count": 2,
+        "min_carriers": 1,
+        "disclosure_flagged_rows": 7,
+    }
+
+
+@pytest.mark.parametrize("region", ["1:10", "chr1:-10"])
+def test_1895_cohort_scope_uses_common_region_coordinates(cohort, tmp_path, region):
+    manifest, _ = cohort
+    dest = tmp_path / "scoped"
+    summarize(
+        CohortSummarizeParams(cohort_manifest=manifest, outdir=dest, region=region)
+    )
+    with (dest / "cohort.variants.tsv").open(encoding="utf-8", newline="") as stream:
+        rows = list(csv.DictReader(stream, delimiter="\t"))
+    assert {(row["pos"], row["alt"]) for row in rows} == {
+        ("10", "C"),
+        ("10", "G"),
+        ("10", "T"),
+    }
+
+
+def test_1288_cohort_api_bed_parquet_and_opt_in(cohort, tmp_path):
+    parquet = pytest.importorskip("pyarrow.parquet")
+    manifest, document = cohort
+    person = document["participants"][0]
+    source = tmp_path / person["variants"]["path"]
+    ancestry = tmp_path / "secret-ancestry.json"
+    ancestry.write_text(
+        json.dumps(
+            {
+                "command": "qc ancestry",
+                "status": "ok",
+                "inputs": [
+                    {"role": "input", "fingerprint": fingerprint(source)},
+                    {
+                        "role": "ancestry_reference",
+                        "fingerprint": "wgse-fp1:" + "a" * 64,
+                    },
+                ],
+                "metrics": {
+                    "ancestry_build": "hg38",
+                    "ancestry_reference_version": "v-test",
+                    "ancestry_pca_sites_fraction": 0.8,
+                    **{f"ancestry_pc{i}": i / 10 for i in range(1, 11)},
+                },
+            }
+        ),
+        encoding="utf-8",
+        newline="\n",
+    )
+    person["ancestry"] = _binding(ancestry)
+    manifest.write_text(json.dumps(document), encoding="utf-8", newline="\n")
+    bed = tmp_path / "secret-scope.bed"
+    bed.write_text("1\t9\t10\nchr1\t19\t20\n", encoding="utf-8", newline="\n")
+    dest = tmp_path / "scoped"
+    result = summarize(
+        CohortSummarizeParams(
+            cohort_manifest=manifest,
+            bed=bed,
+            outdir=dest,
+            table_format="parquet",
+            include_identifiers=True,
+            export=True,
+            min_samples=2,
+            min_allele_count=1,
+            min_carriers=1,
+        )
+    )
+    data = parquet.read_table(dest / "cohort.variants.parquet")
+    assert data["pos"].to_pylist() == [10, 10, 10, 20]
+    assert data["an"].to_pylist() == [5, 5, 5, 2]
+    assert b"secret-" not in repr(data.schema.metadata).encode()
+    export = parquet.read_table(dest / "cohort.variants.export.parquet")
+    assert export["pos"].to_pylist() == [10, 10, 10]
+    assert "an" not in export.column_names and "n_het" not in export.column_names
+    assert b"secret-" not in repr(export.schema.metadata).encode()
+    if os.name == "posix":
+        assert (
+            stat.S_IMODE((dest / "cohort.variants.export.parquet").stat().st_mode)
+            & 0o077
+            == 0
+        )
+    opted_in = next(
+        item for item in result.outputs if item.role == "private_cohort_participants"
+    )
+    participants = json.loads(Path(opted_in.path).read_text(encoding="utf-8"))[
+        "participants"
+    ]
+    assert participants[0]["sample"] == "secret-sample-0"
+    assert participants[0]["ancestry"]["ancestry_pc10"] == 1.0
+    assert participants[1]["ancestry"] is None
+    assert result.metrics["ancestry_available"] == 1
+
+
+@pytest.mark.parametrize(
+    ("problem", "expected"),
+    [
+        ("build", "reference build"),
+        ("fingerprint", "sha-256 mismatch"),
+        ("duplicate", "duplicate"),
+        ("ancestry", "ancestry result"),
+        ("ref", "reference/build verification"),
+        ("conflict", "conflicting normalized genotype"),
+        ("caller", "mixed or mismatched callers"),
+        ("remote", "must be local"),
+        ("scope", "invalid assessed"),
+    ],
+)
+def test_1288_cohort_refuses_unverifiable_bindings(cohort, tmp_path, problem, expected):
+    manifest, document = cohort
+    rows = document["participants"]
+    if problem == "duplicate":
+        rows[1]["id"] = rows[0]["id"]
+    elif problem == "remote":
+        rows[0]["variants"]["path"] = "https://example.invalid/secret.vcf"
+    elif problem == "scope":
+        path = _vcf(
+            tmp_path / "secret-invalid-interval.vcf",
+            rows[3]["sample"],
+            "chr1\t1\t.\tA\t<NON_REF>\t.\tPASS\tEND=50\tGT:MIN_DP:GQ\t0/0:20:60\n",
+            scope=True,
+        )
+        path.write_text(
+            path.read_text(encoding="utf-8").replace("chr1:20-50", "chr1:20-19"),
+            encoding="utf-8",
+            newline="\n",
+        )
+        rows[3]["evidence"] = _binding(path)
+    elif problem == "ancestry":
+        path = tmp_path / "secret-ancestry.json"
+        path.write_text(
+            json.dumps(
+                {
+                    "command": "qc ancestry",
+                    "status": "ok",
+                    "inputs": [
+                        {
+                            "role": "input",
+                            "fingerprint": fingerprint(
+                                tmp_path / rows[1]["variants"]["path"]
+                            ),
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+            newline="\n",
+        )
+        rows[0]["ancestry"] = _binding(path)
+    else:
+        path = tmp_path / rows[0]["variants"]["path"]
+        raw = path.read_text(encoding="utf-8")
+        if problem == "conflict":
+            raw = (
+                raw.replace("1/.:", "0/1:")
+                + raw.splitlines()[-1].replace("1/.:", "1/1:")
+                + "\n"
+            )
+        elif problem == "ref":
+            raw = raw.replace("\tA\tC,G", "\tT\tC,G")
+        elif problem == "caller":
+            raw = raw.replace("##DeepVariant_version=1.9", "##source=Clair3")
+        else:
+            raw = raw.replace("GRCh38", "GRCh37")
+        path.write_text(
+            raw,
+            encoding="utf-8",
+            newline="\n",
+        )
+        if problem != "fingerprint":
+            rows[0]["variants"] = _binding(path)
+    manifest.write_text(json.dumps(document), encoding="utf-8", newline="\n")
+    dest = tmp_path / "fail"
+    result = summarize(
+        CohortSummarizeParams(cohort_manifest=manifest, outdir=dest), check=False
+    )
+    assert result.exit_code != 0
+    assert result.error is not None
+    assert expected in result.error.message.lower()
+    assert "secret-" not in result.to_json()
+    assert not (dest / "cohort.variants.tsv").exists()
+
+
+def test_1288_cohort_will_not_overwrite_or_retire_a_bound_file(cohort, tmp_path):
+    manifest, _ = cohort
+    dest = tmp_path / "result"
+    dest.mkdir()
+    collision = dest / "cohort.variants.card.html"
+    try:
+        collision.hardlink_to(manifest)
+    except OSError:
+        pytest.skip("Hard links aren't available on this filesystem.")
+    original = manifest.read_bytes()
+    result = summarize(
+        CohortSummarizeParams(cohort_manifest=manifest, outdir=dest), check=False
+    )
+    assert result.exit_code == 2
+    assert result.error is not None and "must not overwrite" in result.error.message
+    assert collision.read_bytes() == manifest.read_bytes() == original
+    assert not (dest / "cohort.variants.tsv").exists()
+
+
+@pytest.mark.parametrize(
+    ("relationship", "estimate", "minimum", "outcome"),
+    [
+        ("same person", 0.99, None, "duplicate"),
+        ("third-degree", 0.10, None, "warning"),
+        ("third-degree", 0.10, 0.2, "no warning"),
+        ("uncertain: a VCF's called sites only", 0.5, None, "no warning"),
+        ("unrelated", float("nan"), None, "no warning"),
+    ],
+)
+def test_1442_cohort_warns_only_for_assessed_relatedness(
+    cohort, tmp_path, relationship, estimate, minimum, outcome
+):
+    manifest, document = cohort
+    a, b = document["participants"][:2]
+    old, b["sample"] = b["sample"], a["sample"]
+    vcf_b = tmp_path / b["variants"]["path"]
+    vcf_b.write_text(
+        vcf_b.read_text(encoding="utf-8").replace(old, b["sample"]),
+        encoding="utf-8",
+        newline="\n",
+    )
+    b["variants"] = _binding(vcf_b)
+    evidence_b = tmp_path / "secret-renamed.g.vcf"
+    with gzip.open(
+        tmp_path / b["evidence"]["path"], "rt", encoding="utf-8", newline=""
+    ) as source:
+        evidence_b.write_text(
+            source.read().replace(old, b["sample"]), encoding="utf-8", newline="\n"
+        )
+    b["evidence"] = _binding(evidence_b)
+    vcf_a = tmp_path / a["variants"]["path"]
+    old_path = tmp_path / "secret-old-alias.vcf"
+    label_a, label_b = f"{old_path.stem}_{a['sample']}", f"{vcf_b.stem}_{b['sample']}"
+    samples = tmp_path / "secret-relate.samples.tsv"
+    samples.write_text(
+        "input\tsample\tsex\tsex_confidence\tcalled_sites_only\n"
+        f"{old_path}\t{label_a}\tUnknown\tlow\tfalse\n"
+        f"{vcf_b}\t{label_b}\tUnknown\tlow\tfalse\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    pairs = tmp_path / "secret-relate.pairs.tsv"
+    pairs.write_text(
+        "sample_a\tsample_b\trelationship\trelatedness\tflagged\n"
+        f"{label_a}\t{label_b}\t{relationship}\t{estimate}\tfalse\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    relate = tmp_path / "secret-relate.manifest.json"
+    relate.write_text(
+        json.dumps(
+            {
+                "command": "qc relate",
+                "status": "ok",
+                "inputs": [
+                    {"role": "input", "path": str(alias), "fingerprint": fingerprint(p)}
+                    for alias, p in ((old_path, vcf_a), (vcf_b, vcf_b))
+                ],
+                "outputs": [
+                    {"role": "relate_samples", "fingerprint": fingerprint(samples)},
+                    {"role": "relate_pairs", "fingerprint": fingerprint(pairs)},
+                ],
+            }
+        ),
+        encoding="utf-8",
+        newline="\n",
+    )
+    document["relatedness"] = {
+        "result": _binding(relate),
+        "samples": _binding(samples),
+        "pairs": _binding(pairs),
+    }
+    manifest.write_text(json.dumps(document), encoding="utf-8", newline="\n")
+    result = summarize(
+        CohortSummarizeParams(
+            cohort_manifest=manifest,
+            outdir=tmp_path / "result",
+            min_relatedness=minimum,
+        ),
+        check=False,
+    )
+    if outcome == "duplicate":
+        assert (
+            result.error is not None
+            and "duplicate participants" in result.error.message
+        )
+    else:
+        assert result.exit_code == 0
+        assert result.metrics["samples"] == len(document["participants"])
+        assert any(w.code == "cohort_relatedness_unassessed" for w in result.warnings)
+        matches = [
+            w for w in result.warnings if w.code == "cohort_related_participants"
+        ]
+        if outcome == "warning":
+            assert len(matches) == 1 and matches[0].details["pairs"] == 1
+        else:
+            assert not matches
+    assert "secret-" not in result.to_json()

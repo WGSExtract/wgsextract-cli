@@ -12,20 +12,20 @@ from unittest.mock import patch
 
 import jsonschema
 import pytest
+import tomli_w
 
 from tests.htslib_helpers import needs_htslib, write_fasta
 from tests.sex_fixtures import distributed_alignment
 from wgsextract_cli import api
 from wgsextract_cli.commands.info import metrics
 from wgsextract_cli.core import genotype_qc, sample_workspace
-from wgsextract_cli.core.results import CommandResult, collecting
+from wgsextract_cli.core.alignment.sequencing import input_platform
 from wgsextract_cli.core.sample_ploidy import sex_samples_args
 from wgsextract_cli.core.sample_workspace import (
     WORKSPACE_FILE,
     SampleWorkspace,
     active_workspace,
 )
-from wgsextract_cli.core.sequencing import input_platform
 from wgsextract_cli.main import main
 
 LENGTHS = {"chr1": 1000, "chr7": 1000, "chrX": 1000, "chrY": 1000}
@@ -165,7 +165,7 @@ def test_info_records_what_later_commands_read(seqs, folder):
     assert facts["sex"]["by"].endswith(" info")
 
     # Without info's own cache, the sex comes from the workspace alone.
-    (folder / "wgse" / "s.bam.wgse_info.json").unlink()
+    (folder / "WGSEv6" / "manifests" / "s.bam.wgse_info.json").unlink()
     assert metrics.sample_sex(bam) == "Male"
     first = genotype_qc.target_depths(bam, str(folder))
     with patch.object(genotype_qc, "_counted_depths", side_effect=AssertionError):
@@ -213,7 +213,9 @@ def test_typed_sample_schema_preserves_version_one_extensions(folder):
     workspace = SampleWorkspace(folder)
     workspace.set_overrides({"platform": "ont"}, reads)
     workspace.record("read_length", reads, 149.5, method="reads", confidence="high")
-    workspace.record_output(folder / "run.manifest.json", "info", "cancelled")
+    workspace.record_output(
+        folder / "manifests" / "run.manifest.json", "info", "cancelled"
+    )
     raw = sample_workspace.tomllib.loads(workspace.path.read_text())
     raw["future_top_level"] = {"nested": [1, "kept"]}
     raw["detected"]["s.bam"]["future_fact"] = {
@@ -221,22 +223,25 @@ def test_typed_sample_schema_preserves_version_one_extensions(folder):
         "value": {"future_value": True},
         "future_metadata": "kept",
     }
-    raw["outputs"]["run.manifest.json"]["future_metadata"] = "kept"
+    raw["outputs"]["manifests/run.manifest.json"]["future_metadata"] = "kept"
     schema = sample_workspace.load_schema()
     jsonschema.validate(raw, schema)
 
     workspace.path.write_text(sample_workspace.render(raw))
-    (folder / "run.manifest.json").write_text("{}")
+    (folder / "manifests").mkdir(exist_ok=True)
+    (folder / "manifests" / "run.manifest.json").write_text("{}")
     workspace.record("sex", reads, "Male", method="reads", confidence="high")
     workspace.set_overrides({"platform": "nanopore"}, reads)
-    workspace.record_output(folder / "next.manifest.json", "info", "ok")
+    workspace.record_output(folder / "manifests" / "next.manifest.json", "info", "ok")
     retained = sample_workspace.tomllib.loads(workspace.path.read_text())
     assert retained["future_top_level"] == raw["future_top_level"]
     assert (
         retained["detected"]["s.bam"]["future_fact"]
         == raw["detected"]["s.bam"]["future_fact"]
     )
-    assert retained["outputs"]["run.manifest.json"]["future_metadata"] == "kept"
+    assert (
+        retained["outputs"]["manifests/run.manifest.json"]["future_metadata"] == "kept"
+    )
     jsonschema.validate(retained, schema)
 
     raw["override"]["s.bam"]["future_override"] = "not an allowed fact"
@@ -424,7 +429,7 @@ def test_an_override_in_a_shared_folder_is_for_that_file_alone(seqs, tmp_path):
     assert set(raw["override"]) == {"mom.bam"}
     jsonschema.validate(raw, sample_workspace.load_schema())
     raw["override"]["sex"] = "Female"
-    (tmp_path / WORKSPACE_FILE).write_text(sample_workspace.tomli_w.dumps(raw))
+    (tmp_path / WORKSPACE_FILE).write_text(tomli_w.dumps(raw))
     assert metrics.sample_sex(dad) == "Male"
 
     # Nor is mom's override, once her file is replaced by other reads.
@@ -440,6 +445,7 @@ def test_a_sex_override_outside_a_genome_folder_needs_the_file(tmp_path):
 
 @needs_htslib
 def test_an_override_the_reads_contradict_is_warned_about(seqs, folder):
+    """#1726: the override and detected sex stay out of the warning log."""
     bam = _bam(seqs, folder / "s.bam", FEMALE)
     api.sample.set_overrides(
         api.SampleSetParams(input=Path(bam), sex="male", platform="ont")
@@ -455,19 +461,39 @@ def test_an_override_the_reads_contradict_is_warned_about(seqs, folder):
         "detected": "Female",
         "override": "Male",
     }
-    manifest = json.loads(next(out.glob("*.manifest.json")).read_text())
+    manifest = json.loads(next(out.glob("manifests/*.manifest.json")).read_text())
     assert "sex_override_differs" in {w["code"] for w in manifest["warnings"]}
 
     # Once detected, the fact is read back, not detected again, but still
     # checked (in a later run).
-    later = CommandResult(command="vcf snp")
-    with (
-        patch.object(sample_workspace, "_checked", set()),
-        collecting(later),
-    ):
-        assert metrics.sample_sex(bam) == "Male"
-        assert input_platform(bam) == "ont"
-    assert {w.code for w in later.warnings} == {
+    later = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """
+import json
+import sys
+from wgsextract_cli.commands.info.metrics import sample_sex
+from wgsextract_cli.core.alignment.sequencing import input_platform
+from wgsextract_cli.core.results import CommandResult, collecting
+
+result = CommandResult(command="vcf snp")
+with collecting(result):
+    sex = sample_sex(sys.argv[1])
+    platform = input_platform(sys.argv[1])
+print(json.dumps([sex, platform, [w.code for w in result.warnings]]))
+""",
+            bam,
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    sex, platform, warnings = json.loads(later.stdout)
+    assert (sex, platform) == ("Male", "ont")
+    assert "reads disagree with a sex override" in later.stderr
+    assert all(value not in later.stderr for value in ("Female", "Male", "s.bam"))
+    assert set(warnings) == {
         "sex_override_differs",
         "platform_override_differs",
     }

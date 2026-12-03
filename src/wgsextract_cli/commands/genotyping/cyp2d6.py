@@ -19,14 +19,21 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 import subprocess
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api.genotyping import TypingCyp2d6Params
+from wgsextract_cli.api._specs.genotyping import TypingCyp2d6Params
+from wgsextract_cli.core.alignment.samtools_commands import (
+    SAMTOOLS_SORT_DEFAULT_MEMORY,
+    check_samtools_merge_fds,
+    samtools_sort_options,
+)
+from wgsextract_cli.core.cyp2d6_calls import (
+    pharmcat_copy_numbers as pharmcat_copy_numbers,
+)
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.results import current_result, warn
@@ -94,21 +101,6 @@ class CyriusCall:
         return None
 
 
-# PharmCAT (after CPIC) bins 3 or more copies of these alleles as x≥3; others,
-# such as *41x3, keep their count.
-_BINNED_AT_3 = ("*1", "*2", "*4")
-
-
-def pharmcat_copy_numbers(genotype: str) -> str:
-    """Cyrius's *1/*2x3 as PharmCAT names it: *1/*2x≥3."""
-
-    def name(match: re.Match[str]) -> str:
-        allele, copies = match.group(1), int(match.group(2))
-        return f"{allele}x≥3" if allele in _BINNED_AT_3 and copies >= 3 else match[0]
-
-    return re.sub(r"(\*\d+)x(\d+)", name, genotype)
-
-
 def _text(value: object) -> str | None:
     return str(value) if value not in (None, "", "None") else None
 
@@ -165,6 +157,10 @@ def rescue_alt_reads(
     chrom = aln.contig("22")
     start, end = RESCUE_WINDOW
     threads = aln.threads
+    check_samtools_merge_fds(2)
+    sort_opts = samtools_sort_options(
+        threads, SAMTOOLS_SORT_DEFAULT_MEMORY, input_bytes=None
+    )
 
     with open(region_bed) as f:
         norm = [
@@ -218,8 +214,7 @@ def rescue_alt_reads(
                 "samtools",
                 "sort",
                 "-u",
-                "-@",
-                threads,
+                *sort_opts,
                 "-T",
                 str(Path(work, "sort")),
                 "-",

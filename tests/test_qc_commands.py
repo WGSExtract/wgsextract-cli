@@ -3,12 +3,14 @@
 import gzip
 import json
 import random
+import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
 
 from tests.htslib_helpers import bgzip_index, needs_tools, run_wgsextract
+from tests.smoke_utils import run_cli
 from wgsextract_cli.core import dependency_checks
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.main import main
@@ -63,7 +65,7 @@ def test_fastp_rejects_a_file_with_no_reads(tmp_path):
 def test_fastp_single_end_writes_to_wgse_beside_its_input(tmp_path):
     r1 = _fastq(tmp_path / "sample.fq", NAMES, 1)
     run_wgsextract("qc", "fastp", "--r1", r1)
-    out = tmp_path / "wgse"
+    out = tmp_path / "WGSEv6"
     assert _names(out / "sample_fp_1.fastq.gz") == NAMES
     assert not (out / "sample_fp_2.fastq.gz").exists()
     assert (out / "sample_fastp.json").is_file()
@@ -86,8 +88,8 @@ def test_1087_cli_fastp_ignores_an_unread_global_input_when_placing_outputs(
     main(["--config", str(config), "--json", "qc", "fastp", "--r1", r1])
 
     assert json.loads(capsys.readouterr().out)["status"] == "ok"
-    assert _names(current / "wgse" / "sample_fp_1.fastq.gz") == NAMES
-    assert not (prior / "wgse").exists()
+    assert _names(current / "WGSEv6" / "sample_fp_1.fastq.gz") == NAMES
+    assert not (prior / "WGSEv6").exists()
 
 
 def test_fastp_requires_r1():
@@ -104,7 +106,7 @@ def test_fastp_reports_a_missing_r2(tmp_path):
 @needs_tools("fastp")
 def test_fastp_failure_is_reported(tmp_path):
     r1 = _fastq(tmp_path / "sample.fq", NAMES, 1)
-    (tmp_path / "wgse" / "sample_fp_1.fastq.gz").mkdir(
+    (tmp_path / "WGSEv6" / "sample_fp_1.fastq.gz").mkdir(
         parents=True
     )  # fastp can't open its output
     with pytest.raises(WGSExtractError, match="fastp failed"):
@@ -163,16 +165,32 @@ def _visible(folder: Path) -> list[str]:
     )
 
 
+@pytest.fixture(scope="module")
+def paired_fastqc(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> tuple[list[str], Path, dict[str, object]]:
+    root = tmp_path_factory.mktemp("paired-fastqc")
+    r1 = _fastq(root / "sample_R1.fastq", NAMES, 1)
+    r2 = _fastq(root / "sample_R2.fastq", NAMES, 2)
+    reports = root / "reports"
+    args = ["--json", "qc", "fastqc", "--input", r1, "--r2", r2, "--threads", "1"]
+    code, stdout, stderr = run_cli([*args, "--outdir", str(reports)])
+    assert code == 0, stderr
+    metrics: dict[str, object] = json.loads(stdout)["metrics"]
+    return args, reports, metrics
+
+
 @needs_tools("fastqc", "multiqc")
-def test_multiqc_combines_mates_without_changing_fastqc_reports(tmp_path, monkeypatch):
+def test_multiqc_combines_mates_without_changing_fastqc_reports(
+    tmp_path, monkeypatch, paired_fastqc
+):
     from hashlib import sha256
 
+    _, prepared, _ = paired_fastqc
     reports = tmp_path / "fastqc reports"
-    for mate in (1, 2):
-        reads = _fastq(tmp_path / f"sample_R{mate}.fastq", NAMES, mate)
-        run_wgsextract(
-            "qc", "fastqc", "--input", reads, "--outdir", str(reports), "--threads", "1"
-        )
+    reports.mkdir()
+    for report in prepared.glob("*_fastqc.*"):
+        shutil.copyfile(report, reports / report.name)
     before = {p.name: sha256(p.read_bytes()).hexdigest() for p in reports.iterdir()}
     home = tmp_path / "multiqc-home"
     home.mkdir()
@@ -203,30 +221,19 @@ def test_multiqc_combines_mates_without_changing_fastqc_reports(tmp_path, monkey
 
 
 @needs_tools("fastqc", "multiqc")
-def test_fastqc_reports_both_mates_and_merges_them_when_asked(tmp_path, capsys):
+def test_fastqc_reports_both_mates_and_merges_them_when_asked(
+    tmp_path, capsys, paired_fastqc
+):
     """#825: the app's FastQC button ran a wrapper for R2 and MultiQC."""
-    r1 = _fastq(tmp_path / "sample_R1.fastq", NAMES, 1)
-    r2 = _fastq(tmp_path / "sample_R2.fastq", NAMES, 2)
-    outdir = tmp_path / "out"
-    argv = [
-        "--json",
-        "qc",
-        "fastqc",
-        "--input",
-        r1,
-        "--r2",
-        r2,
-        "--outdir",
-        str(outdir),
-    ]
-    main([*argv, "--threads", "1"])
-    result = json.loads(capsys.readouterr().out)
-    assert result["metrics"]["total_sequences"] == 10
-    assert result["metrics"]["r2_total_sequences"] == 10
-    assert not (outdir / "multiqc_report.html").exists()  # only when asked
+    argv, reports, metrics = paired_fastqc
+    assert metrics["total_sequences"] == 10
+    assert metrics["r2_total_sequences"] == 10
+    assert not (reports / "multiqc_report.html").exists()  # only when asked
 
+    outdir = tmp_path / "out"
+    outdir.mkdir()
     (outdir / "multiqc_report.html").write_text("an earlier report")
-    main([*argv, "--threads", "1", "--multiqc"])
+    main([*argv, "--outdir", str(outdir), "--multiqc"])
     result = json.loads(capsys.readouterr().out)
     assert sorted(o["role"] for o in result["outputs"]).count("fastqc_report_zip") == 2
     html = (outdir / "multiqc_report.html").read_text()
@@ -274,6 +281,7 @@ def test_multiqc_force_replaces_only_its_report_and_stays_offline(
         assert json.loads(cmd[cmd.index("--cl-config") + 1]) == {
             "ai_summary": False,
             "ai_summary_full": False,
+            "no_version_check": True,
             "output_fn_name": report.name,
         }
         stage = Path(cmd[cmd.index("--outdir") + 1])
@@ -286,6 +294,57 @@ def test_multiqc_force_replaces_only_its_report_and_stays_offline(
     assert report.read_text() == "new"
     assert unrelated.read_text() == "keep"
     assert _visible(tmp_path) == ["keep.txt", report.name]
+
+
+def test_multiqc_legacy_v1_15_omits_unsupported_flags_and_disables_version_check(
+    tmp_path, monkeypatch
+):
+    """Older system MultiQC (v1.15) lacks --no-version-check and --no-ai;
+    omit unsupported flags and still disable version checks via --cl-config."""
+    import sys
+
+    from wgsextract_cli.commands.qc import commands
+    from wgsextract_cli.core.pixi_tools import _join_command
+
+    legacy_multiqc = tmp_path / "legacy_multiqc.py"
+    legacy_multiqc.write_text(
+        "import pathlib, sys\n"
+        "if '--help' in sys.argv:\n"
+        "    print('Usage: multiqc [OPTIONS]\\n--no-megaqc-upload\\n--cl-config')\n"
+        "    raise SystemExit(0)\n"
+        "for bad in ('--no-version-check', '--no-ai'):\n"
+        "    if bad in sys.argv:\n"
+        "        print(f'No such option {bad}', file=sys.stderr)\n"
+        "        raise SystemExit(2)\n"
+        "outdir = pathlib.Path(sys.argv[sys.argv.index('--outdir') + 1])\n"
+        "name = sys.argv[sys.argv.index('--filename') + 1]\n"
+        "(outdir / name).write_text('legacy-report', encoding='utf-8')\n",
+        encoding="utf-8",
+    )
+    launcher = _join_command([sys.executable, str(legacy_multiqc)])
+    commands._supported_multiqc_flags.cache_clear()
+    monkeypatch.setattr(commands, "verify_dependencies", lambda _tools: None)
+    monkeypatch.setattr(commands, "log_dependency_info", lambda _tools: None)
+    monkeypatch.setattr(commands, "get_tool_path", lambda _tool: launcher)
+    seen: list[list[str]] = []
+    real_run = commands.run_command
+
+    def intercept(cmd, **kwargs):
+        seen.append(list(cmd))
+        return real_run(cmd, **kwargs)
+
+    monkeypatch.setattr(commands, "run_command", intercept)
+    out = tmp_path / "out"
+    run_wgsextract("qc", "multiqc", "--input", str(tmp_path), "--outdir", str(out))
+    assert (out / "multiqc_report.html").read_text(encoding="utf-8") == "legacy-report"
+    assert seen
+    assert "--no-version-check" not in seen[0]
+    assert "--no-ai" not in seen[0]
+    assert "--no-megaqc-upload" in seen[0]
+    cfg = json.loads(seen[0][seen[0].index("--cl-config") + 1])
+    assert cfg["no_version_check"] is True
+    assert cfg["ai_summary"] is False
+    commands._supported_multiqc_flags.cache_clear()
 
 
 def test_multiqc_failed_force_preserves_previous_report(tmp_path, multiqc_stub):
@@ -388,7 +447,7 @@ def test_vcf_qc_failure_leaves_no_partial_report(tmp_path):
     with pytest.raises(WGSExtractError):
         run_wgsextract("qc", "vcf", "--input", str(bad))
     assert not (tmp_path / "bad.vcf.vcfstats.txt").exists()
-    assert not (tmp_path / "wgse" / "bad.vcf.vcfstats.txt").exists()
+    assert not (tmp_path / "WGSEv6" / "bad.vcf.vcfstats.txt").exists()
 
 
 @needs_tools("fastqc")

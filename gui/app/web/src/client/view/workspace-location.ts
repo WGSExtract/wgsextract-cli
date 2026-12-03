@@ -1,12 +1,10 @@
 import { escapeAttribute, escapeHTML } from "../dom.js";
-import { formatLabel, renderIconTitle } from "../model.js";
+import { formatLabel } from "../model.js";
 import { state } from "../state.js";
-import { renderCollapsibleCard } from "./collapsible.js";
+import { renderStorageAdvisory } from "./storage-advisory.js";
 
-/** The section ID the users workspace card opens and closes under. */
-export const workspaceLocationSectionID = "users-workspace-location";
-
-export function renderWorkspaceLocationSection() {
+/** The users workspace's own rows, at the top of the section holding the settings file's editor. */
+export function renderWorkspaceLocationRows() {
     const location = state.workspaceLocation;
     if (!location) {
         return "";
@@ -16,9 +14,7 @@ export function renderWorkspaceLocationSection() {
     const label = state.labels.workspaceLocationFolderLabel;
     const draft = state.workspaceLocationDraft ?? location.workspaceRoot;
     const changed = draft.trim() !== "" && draft.trim() !== location.workspaceRoot;
-    return renderCollapsibleCard(workspaceLocationSectionID, "workspace-location-card",
-        renderIconTitle(state.labels.workspaceLocationTitle, "folder", undefined, "📁"), `
-      <div class="controls">
+    return `
         <div class="form-row">
           <span class="row-label">${escapeHTML(state.labels.workspaceLocationCurrentLabel)}</span>
           <code data-workspace-location-current>${escapeHTML(location.workspaceRoot)}</code>
@@ -35,13 +31,12 @@ export function renderWorkspaceLocationSection() {
             <span class="field-note">${escapeHTML(state.labels.workspaceLocationNote)}</span>
           </span>
         </label>
-        ${state.workspaceMove && !state.workspaceMove.setting ? renderWorkspaceMoveStatus() : ""}
-      </div>`);
+        ${state.workspaceMove && !state.workspaceMove.setting && !state.workspaceMove.remainingSource ? renderWorkspaceMoveStatus() : ""}`;
 }
 
 /** Bound folder controls can live on any page, including in Basic mode. */
 export function renderSettingFolderMoveDialog() {
-    if (!state.workspaceMove?.setting) {
+    if (!state.workspaceMove?.setting && !state.workspaceMove?.remainingSource) {
         return "";
     }
     return `<div class="modal-backdrop" role="presentation">
@@ -57,6 +52,11 @@ function renderWorkspaceMoveStatus() {
     if (!move) {
         return "";
     }
+    if (move.remainingSource) {
+        const message = formatLabel(state.labels.workspaceLocationRemainingSourceFormat, { path: move.remainingSource });
+        return `<p class="field-note" role="status">${escapeHTML(message)}</p>
+            <button type="button" class="action-button primary" data-workspace-location-confirm>${escapeHTML(state.labels.prerequisitesContinueButtonTitle)}</button>`;
+    }
     if (move.running) {
         return `<p class="field-note" data-workspace-location-moving>${escapeHTML(formatLabel(state.labels.workspaceLocationMovingFormat, { percent: move.percent }))}</p>`;
     }
@@ -67,6 +67,7 @@ function renderWorkspaceMoveStatus() {
     return `
         <div class="workspace-location-confirm">
           <p class="field-note">${escapeHTML(question)}</p>
+          ${renderStorageAdvisory(move.setting?.key, destination)}
           <span class="input-button-row">
             <button type="button" class="action-button primary" data-workspace-location-confirm>${escapeHTML(state.labels.workspaceLocationMoveTitle)}</button>
             ${move.setting ? `<button type="button" class="secondary-button" data-workspace-location-setting-only>${escapeHTML(state.labels.workspaceLocationSettingOnlyTitle)}</button>` : ""}

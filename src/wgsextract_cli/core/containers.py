@@ -18,9 +18,15 @@ import uuid
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.execution_context import context_thread, current
+from wgsextract_cli.core.process_registry import (
+    close_pipes,
+    run_captured,
+    terminate_trees,
+)
 from wgsextract_cli.core.ref_library.lookup import REF_PATH
 from wgsextract_cli.core.steps import RUN_TAG
 from wgsextract_cli.core.utils import (
@@ -34,8 +40,10 @@ from wgsextract_cli.core.utils import (
 OOM_EVENT_GRACE = 5.0
 # Labels each container with the step run (RUN_TAG) that started it.
 STEP_LABEL = "wgsextract.step"
-# A container's REF_PATH: set and local, so htslib never asks a server.
+# A local REF_PATH avoids older HTSlib's default EBI lookup.
 CONTAINER_REF_PATH = "/tmp/hts-ref/%2s/%2s/%s"
+# Do not pull missing images or let older HTSlib follow CRAM reference URLs.
+LOCAL_RUN_OPTIONS = ("--pull=never", "--network=none")
 
 
 def docker(setup: str) -> str:
@@ -75,25 +83,32 @@ def image_record(image: str) -> dict[str, str]:
     """
     if "@" in image:
         return {"image": image}
-    docker_path = get_tool_path("docker")
-    if not docker_path:
-        return {"image": image}
-    inspected = run_command(
-        [docker_path, "image", "inspect", image], capture_output=True, check=False
-    )
-    try:
-        found = (
-            json.loads(inspected.stdout or "")[0] if inspected.returncode == 0 else {}
-        )
-    except (ValueError, IndexError, TypeError):
-        found = {}
-    image_id = found.get("Id") if isinstance(found, dict) else None
+    found = inspect_image(image) or {}
+    image_id = found.get("Id")
     if not image_id:
         return {"image": image}
     return {
         "image": _pull_reference(image, found.get("RepoDigests") or []),
         "image_id": image_id,
     }
+
+
+def inspect_image(image: str) -> dict[str, Any] | None:
+    """What the local engine knows of ``image`` (``docker image inspect``,
+    which never pulls), or None when Docker or the image isn't there."""
+    docker_path = get_tool_path("docker")
+    if not docker_path:
+        return None
+    inspected = run_command(
+        [docker_path, "image", "inspect", image], capture_output=True, check=False
+    )
+    try:
+        found = (
+            json.loads(inspected.stdout or "")[0] if inspected.returncode == 0 else None
+        )
+    except (ValueError, IndexError, TypeError):
+        return None
+    return found if isinstance(found, dict) else None
 
 
 def _pull_reference(image: str, repo_digests: list[str]) -> str:
@@ -146,12 +161,14 @@ def run_container(
     cpus: int | None = None,
     entrypoint: str | None = None,
     temporary_directory: str | None = None,
-    local_only: bool = False,
+    working_directory: str | None = None,
     oom_error: str | None = None,
     capture_output: bool = False,
 ) -> subprocess.CompletedProcess[str]:
-    """Run ``command`` in ``image``. ``paths`` are the files and directories it
-    reads or writes, and ``command`` names them by host_path; their directories
+    """Run ``command`` in an installed image without network access.
+
+    ``paths`` are the files and directories it reads or writes, and
+    ``command`` names them by host_path; their directories
     are mounted at the same paths in the container. POSIX mount paths with
     both a colon and a comma or double quote require an engine with CSV
     ``--mount`` support (Docker or Podman 4.9 and later).
@@ -160,16 +177,20 @@ def run_container(
     stops it and raises that message, for tools such as DeepVariant whose
     worker pools wait forever on a killed worker. ``capture_output`` returns
     its output instead of showing it. ``cpus`` caps the CPUs the container
-    may use."""
+    may use. ``working_directory`` must be among the mounted directories."""
     mounts = sorted(
         {host_path(p) if Path(p).is_dir() else str(Path(host_path(p)).parent)
          for p in paths if p}
     )  # fmt: skip
-    cmd = [docker(""), "run", "--rm", *(["--gpus", "all"] if gpus else [])]
+    cmd = [
+        docker(""),
+        "run",
+        "--rm",
+        *LOCAL_RUN_OPTIONS,
+        *(["--gpus", "all"] if gpus else []),
+    ]
     if cpus is not None:
         cmd += ["--cpus", str(cpus)]
-    if local_only:
-        cmd += ["--pull=never"]
     if entrypoint is not None:
         cmd += ["--entrypoint", entrypoint]
     # The user has no home in the image; tools that write settings use /tmp.
@@ -191,7 +212,10 @@ def run_container(
     if tag := os.environ.get(RUN_TAG):
         # A rerun finds the container of a step whose wgsextract was killed.
         cmd += ["--label", f"{STEP_LABEL}={tag}"]
-    cmd += [*(["-w", mounts[0]] if mounts else []), image, *command]
+    cwd = (
+        host_path(working_directory) if working_directory else next(iter(mounts), None)
+    )
+    cmd += [*(["-w", cwd] if cwd else []), image, *command]
     token = current().cancel
     interrupted = False
     try:
@@ -219,7 +243,9 @@ def _kill_container(docker_path: str, name: str) -> None:
     # force-removal works. Leave time for both calls before server escalation.
     for args in (["kill"], ["rm", "-f"]):
         try:
-            result = engine_call([docker_path, *args, name], timeout=10)
+            result = run_captured(
+                [docker_path, *args, name], timeout=10, during_cleanup=True
+            )
         except (OSError, subprocess.SubprocessError) as error:
             failures.append(f"{args[0]}: {error}")
             continue
@@ -240,14 +266,7 @@ def engine_call(
 ) -> subprocess.CompletedProcess[str]:
     """A quick container engine query or command, bounded in case the daemon
     hangs. Unlike run_command, it works once the run has been cancelled."""
-    return subprocess.run(
-        cmd,
-        capture_output=True,
-        text=True,
-        errors="replace",
-        timeout=timeout,
-        check=False,
-    )
+    return run_captured(cmd, timeout=timeout)
 
 
 def tagged_containers(tags: Iterable[str]) -> list[str]:
@@ -285,7 +304,8 @@ def _oom_watch(docker_path: str, name: str) -> Iterator[threading.Event]:
         events = popen(
             [docker_path, "events", "--filter", f"container={name}",
              "--filter", "event=oom", "--format", "{{.Action}}"],
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            text=True,
         )  # fmt: skip
     except OSError as error:
         logging.warning(f"Out-of-memory kills won't be detected: {error}")
@@ -307,8 +327,6 @@ def _oom_watch(docker_path: str, name: str) -> Iterator[threading.Event]:
     try:
         yield killed
     finally:
-        events.terminate()
-        try:
-            events.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            events.kill()
+        terminate_trees([events])
+        close_pipes(events)
+        watcher.join(timeout=0.1)

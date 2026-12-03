@@ -8,6 +8,13 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
+from wgsextract_cli.core.benchmark_models import (
+    BenchmarkDataset,
+    BenchmarkDatasetSpec,
+    BenchmarkDerivedAlignment,
+    BenchmarkJob,
+    BenchmarkRemoteFile,
+)
 from wgsextract_cli.core.dev_download_cache import (
     benchmark_dataset_cache_root,
     dev_download_cache_enabled,
@@ -18,18 +25,15 @@ from wgsextract_cli.core.dev_download_cache import (
     store_download_in_dev_cache,
 )
 from wgsextract_cli.core.download_progress import redact_urls, require_http_url
-from wgsextract_cli.core.ref_library.downloads import download_file
+from wgsextract_cli.core.ref_library.download_manifest import verify_if_recorded
+from wgsextract_cli.core.ref_library.downloads import (
+    ChecksumVerifier,
+    DownloadChecksumError,
+    download_file,
+)
 from wgsextract_cli.core.utils import (
     WGSExtractError,
     run_command,
-)
-
-from .models import (
-    BenchmarkDataset,
-    BenchmarkDatasetSpec,
-    BenchmarkDerivedAlignment,
-    BenchmarkJob,
-    BenchmarkRemoteFile,
 )
 
 
@@ -40,6 +44,7 @@ def _download_file(
     sha256: str | None = None,
     use_cache: bool = True,
     resolve_release_digest: bool = True,
+    verify_checksum: ChecksumVerifier | None = None,
 ) -> None:
     require_http_url(url, "benchmark dataset URL")
     logging.info("Downloading benchmark dataset to %s", destination.name)
@@ -50,6 +55,7 @@ def _download_file(
         expected_sha256=normalized_sha256 or None,
         resolve_release_digest=resolve_release_digest and normalized_sha256 != "",
         use_cache=use_cache,
+        verify_checksum=verify_checksum,
     ):
         reason = " (download error or SHA256 mismatch)" if normalized_sha256 else ""
         raise WGSExtractError(
@@ -66,14 +72,17 @@ def _file_digest(path: Path, algorithm: str) -> str:
     return digest.hexdigest()
 
 
-def _verify_digest(path: Path, algorithm: str, expected: str) -> None:
+def _verify_digest(
+    path: Path, algorithm: str, expected: str, destination: Path | None = None
+) -> None:
     normalized = expected.lower().strip()
     if not normalized:
         return
     actual = _file_digest(path, algorithm)
     if actual != normalized:
         raise WGSExtractError(
-            f"{algorithm.upper()} mismatch for {path}: expected {normalized}, got {actual}"
+            f"{algorithm.upper()} mismatch for {destination or path}: "
+            f"expected {normalized}, got {actual}"
         )
 
 
@@ -121,11 +130,14 @@ def _has_current_verified_md5_marker(path: Path, marker_path: Path, md5: str) ->
 
 def _cached_remote_dataset_file(remote: BenchmarkRemoteFile, cache_root: Path) -> Path:
     path = cache_root / remote.filename
+    if not remote.md5:
+        if path.exists():
+            verify_if_recorded(path, url=remote.url)
+        else:
+            _download_file(remote.url, path)
+        return path
     checksum_hint = f"md5:{remote.md5.lower().strip()}" if remote.md5 else None
     verified_path = _verified_checksum_path(path, remote.md5)
-    if path.exists() and remote.md5 is None:
-        store_download_in_dev_cache(remote.url, path, checksum_hint=checksum_hint)
-        return path
     if (
         path.exists()
         and remote.md5
@@ -158,19 +170,20 @@ def _cached_remote_dataset_file(remote: BenchmarkRemoteFile, cache_root: Path) -
             if remote.md5:
                 _write_verified_md5_marker(path, verified_path, remote.md5)
             return path
-        _download_file(
-            remote.url,
-            path,
-            use_cache=not bool(remote.md5),
-            resolve_release_digest=not bool(remote.md5),
-        )
-    if remote.md5:
         try:
-            _verify_digest(path, "md5", remote.md5)
-        except WGSExtractError:
+            _download_file(
+                remote.url,
+                path,
+                verify_checksum=(
+                    (lambda staged: _verify_digest(staged, "md5", expected_md5, path))
+                    if expected_md5
+                    else None
+                ),
+            )
+        except DownloadChecksumError:
             drop_cached_download(remote.url, path, checksum_hint=None)
-            path.unlink(missing_ok=True)
             raise
+    if remote.md5:
         _write_verified_md5_marker(path, verified_path, remote.md5)
     store_download_in_dev_cache(remote.url, path, checksum_hint=checksum_hint)
     return path

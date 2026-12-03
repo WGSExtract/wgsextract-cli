@@ -9,24 +9,6 @@ name: Linux DeepVariant
 # tag such as linux-deepvariant-1.
 
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
-    branches: [ main ]
-    paths:
-      - native/deepvariant/**
-      - native/tests/seeded_random.sh
-      - packaging/wgse-deepvariant/**
-      - .github/workflows/linux_deepvariant.yml
-      - .github/actions/setup-pixi/**
-      - .github/actions/compiler-cache/**
-      - .github/actions/apt-install/**
-      - "!**/*.md"
-  push:
-    branches: [main]
-    paths-ignore:
-      - "**/*.md"
-  schedule:
-    - cron: "47 6 * * *"
   workflow_dispatch:
     inputs:
       release_tag:
@@ -38,9 +20,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}${{ github.event.pull_request.draft && github.event.action != 'converted_to_draft' && '-draft' || '' }}
-  # A newer push supersedes a PR's build; a release run is never cancelled.
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: native-linux-deepvariant-${{ github.ref }}
+  queue: max
 
 env:
   # The image docs/deepvariant-arm64.md checks the Linux ARM64 build's models against.
@@ -48,11 +29,12 @@ env:
 
 jobs:
   weights:
-    if: ${{ github.event.pull_request.draft != true }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Convert the WGS and ONT_R104 models
         run: |
@@ -68,12 +50,13 @@ jobs:
           if-no-files-found: error
 
   build:
-    if: ${{ github.event.pull_request.draft != true }}
     needs: weights
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Pixi
         uses: ./.github/actions/setup-pixi
@@ -126,8 +109,9 @@ jobs:
         run: |
           mkdir -p out/stage
           # Google distributes the models under DeepVariant's BSD-3-Clause licence.
-          curl -fsSL -o out/DeepVariant-LICENSE \
-            https://raw.githubusercontent.com/google/deepvariant/v1.10.0/LICENSE
+          source .github/actions/setup-pixi/fetch-pinned.sh
+          fetch_pinned https://raw.githubusercontent.com/google/deepvariant/v1.10.0/LICENSE \
+            bc1799b64e61b08b4172c4020adf219735ec8c35cfb6f5eea239ab23b78b9b2e out/DeepVariant-LICENSE
           weights=wgse-deepvariant-weights-1.10.0
           mkdir -p "out/stage/$weights"
           cp -R out/weights/. "out/stage/$weights/"

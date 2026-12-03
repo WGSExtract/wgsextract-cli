@@ -16,11 +16,11 @@ on:
       - src/wgsextract_cli/assets/resource_mirrors.json
       - src/wgsextract_cli/assets/report/gene_lists.json
       - src/wgsextract_cli/assets/microarray/chm13/**
-      - src/wgsextract_cli/commands/benchmark/models.py
       - src/wgsextract_cli/commands/benchmark/chip.py
       - src/wgsextract_cli/commands/microarray.py
-      - src/wgsextract_cli/commands/_microarray_*.py
+      - src/wgsextract_cli/commands/_microarray/**
       - src/wgsextract_cli/core/annotation_resources.py
+      - src/wgsextract_cli/core/benchmark_models.py
       - src/wgsextract_cli/core/bigwig_resources.py
       - src/wgsextract_cli/core/constants.py
       - src/wgsextract_cli/core/gene_map.py
@@ -43,7 +43,7 @@ permissions:
 
 # Only pull requests share a group: a new push supersedes the PR's older run.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}${{ github.event.pull_request.draft && github.event.action != 'converted_to_draft' && '-draft' || '' }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}${{ github.event.pull_request.draft && github.event.action != 'converted_to_draft' && '-draft' || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

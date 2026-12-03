@@ -1,18 +1,107 @@
 """The sample's sex for bcftools call's sex-aware ploidy.
 
-`bcftools call --ploidy GRCh38` (or a ploidy file) applies its M lines only to
-samples listed as male in --samples-file; every other sample is called as F,
-so a man's chrY gets ploidy 0 (no calls at all) and his chrX is diploid.
+`bcftools call --ploidy GRCh38` defaults to F without a sample-to-sex
+assignment, so a man's chrY would get ploidy 0 (no calls at all).
 """
 
 import contextlib
-import re
 import subprocess
 import tempfile
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Protocol
 
-from wgsextract_cli.core.utils import UsageError, run_command
+from wgsextract_cli.core.builds import ploidy_preset
+from wgsextract_cli.core.sample_types import is_sex
+from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
+
+
+class _PloidySource(Protocol):
+    @property
+    def confirmed_build(self) -> str | None: ...
+    @property
+    def ploidy_file(self) -> str | None: ...
+
+
+def variant_sex(
+    path: str, override: str | None, *policies: str
+) -> tuple[str | None, str | None]:
+    """Resolve a variant file's sex without scanning reads or borrowing facts."""
+    from wgsextract_cli.core.results import warn
+    from wgsextract_cli.core.sample_context import known
+
+    fact = known("sex", path) if override is None else None
+    codes = {"M": "M", "XY": "M", "F": "F", "XX": "F"}
+    policy_sex = next((value for value in policies if value in codes), None)
+    policy = codes[policy_sex] if policy_sex else None
+    if override is not None:
+        sex, source = override, "override"
+    elif fact is not None and fact.source == "override" and is_sex(fact.value):
+        sex, source = fact.value, "workspace_override"
+    elif policy is not None:
+        return policy, None
+    elif fact is not None and is_sex(fact.value):
+        sex, source = fact.value, "workspace_detected"
+    else:
+        return None, None
+    code = sex[0]
+    if policy is not None and policy != code:
+        warn(
+            "panel_sex_policy_conflict",
+            "The selected sex disagrees with the calling policy; genotypes and "
+            "reference evidence are not rewritten.",
+            sex=sex,
+            policy_sex=policy_sex,
+        )
+    return code, source
+
+
+def ploidy_args(
+    ploidy: str | None,
+    ploidy_file: str | None,
+    lib: _PloidySource,
+    *,
+    options: str | None = "--ploidy or --ploidy-file",
+    assembly_option: bool = False,
+) -> list[str]:
+    """bcftools call's ploidy options, the one policy every caller shares:
+    the explicit choice, else the reference library's ploidy file, else
+    bcftools' GRCh37/GRCh38 preset for a confirmed build. T2T (whose PARs
+    aren't GRCh38's) and unconfirmed builds get no guess, naming ``options``
+    (the command's own ploidy flags, or None when it has none) and the
+    library file that would serve them."""
+    if not ploidy and not ploidy_file:
+        ploidy_file = lib.ploidy_file
+    if ploidy_file:
+        from wgsextract_cli.core.variant_files import verify_paths_exist
+
+        verify_paths_exist({"--ploidy-file": ploidy_file})
+        return ["--ploidy-file", ploidy_file]
+    if ploidy:
+        return ["--ploidy", ploidy]
+    # bcftools' predefined GRCh37/GRCh38 ploidy covers both X and chrX naming.
+    build = lib.confirmed_build
+    if preset := ploidy_preset(build):
+        return ["--ploidy", preset]
+    library_file = f"ploidy_{build}.txt" if build else "ploidy.txt"
+    fix = f"Pass {options}, or add" if options else "Add"
+    reason = (
+        "the build is not confirmed by the input header or reference; "
+        "names and contig counts are not enough. "
+        if not build
+        else "bcftools' presets fit only GRCh37 and GRCh38, whose "
+        "sex-chromosome PARs differ from those of other builds. "
+    )
+    assembly = (
+        " If you know the input is GRCh37 or GRCh38, pass --assembly."
+        if not build and assembly_option
+        else ""
+    )
+    raise WGSExtractError(
+        "Ploidy could not be chosen for this reference (reference build: "
+        f"{build or 'unknown'}): {reason}"
+        f"{fix} {library_file} to the reference library.{assembly}"
+    )
 
 
 def alignment_samples(alignment: str) -> list[str]:
@@ -36,13 +125,18 @@ def _region_contigs(region: str | None) -> set[str] | None:
     """Contigs in a plain bcftools region list; unknown syntax stays sex-aware."""
     if not region:
         return None
-    contigs = set()
-    for part in region.split(","):
-        match = re.fullmatch(r"([A-Za-z0-9_.-]+)(?::[0-9]+(?:-[0-9]*)?)?", part.strip())
-        if match is None:
-            return None
-        contigs.add(match[1])
-    return contigs
+    from wgsextract_cli.core.region_selection import (
+        comma_region_items,
+        region_coordinates,
+    )
+
+    try:
+        return {
+            region_coordinates(part)[0]
+            for part in comma_region_items(region, strict=True)
+        }
+    except ValueError:
+        return None
 
 
 def sex_dependent_ploidy(
@@ -105,6 +199,27 @@ def _sex_aware(ploidy_args: list[str], region: str | None = None) -> bool:
     return sex_dependent_ploidy(ploidy_args, region)
 
 
+def _male_default_ploidy(ploidy_args: list[str]) -> str:
+    option, source = ploidy_args
+    if option == "--ploidy-file":
+        lines = Path(source).read_text(encoding="utf-8").splitlines()
+    else:
+        from wgsextract_cli.core.reference_evidence import ploidy_definitions
+
+        lines = ["\t".join(row) for row in ploidy_definitions(ploidy_args)]
+
+    def is_male_rule(line: str) -> bool:
+        return not line.lstrip().startswith("#") and line.split()[3:4] == ["M"]
+
+    if not any(map(is_male_rule, lines)):
+        raise WGSExtractError(
+            f"bcftools ploidy {source!r} has no rules for male samples."
+        )
+    # Without a sample list bcftools uses the last distinct sex encountered.
+    # Keep other rows: even an interval for another sex can affect defaults.
+    return "".join(f"{line}\n" for line in sorted(lines, key=is_male_rule))
+
+
 @contextlib.contextmanager
 def sex_samples_args(
     alignment: str,
@@ -114,10 +229,10 @@ def sex_samples_args(
     region: str | None = None,
     reference: str | None = None,
 ) -> Iterator[list[str]]:
-    """`--samples-file` listing a male alignment's samples as M (none for a
-    female). Unknown sex refuses sex-dependent calling. Regions whose
-    ploidy is the same for both sexes need no whole-alignment sex scan."""
-    from wgsextract_cli.commands.info.metrics import sample_sex_evidence
+    """Call arguments assigning male ploidy, or no override for female.
+    Unknown sex refuses sex-dependent calling. Regions whose ploidy is the
+    same for both sexes need no whole-alignment sex scan."""
+    from wgsextract_cli.core.alignment.metrics import sample_sex_evidence
     from wgsextract_cli.core.ref_library.models import sequence_lengths
     from wgsextract_cli.core.results import current_result
 
@@ -150,11 +265,23 @@ def sex_samples_args(
     if sex == "Female":
         yield []
         return
+    names = alignment_samples(alignment)
+    # call's samples-file parser splits on whitespace and treats # as a
+    # comment. Set the default for all samples instead of renaming/subsetting.
+    if any(
+        not name or name.startswith("#") or any(c.isspace() for c in name)
+        for name in names
+    ):
+        option, suffix = "--ploidy-file", ".ploidy.txt"
+        text = _male_default_ploidy(ploidy_args)
+    else:
+        option, suffix = "--samples-file", ".samples.txt"
+        text = "".join(f"{name}\tM\n" for name in names)
     with tempfile.NamedTemporaryFile(
-        "w", suffix=".samples.txt", dir=directory, delete=False
+        "w", suffix=suffix, dir=directory, delete=False, encoding="utf-8", newline="\n"
     ) as f:
-        f.writelines(f"{name}\tM\n" for name in alignment_samples(alignment))
+        f.write(text)
     try:
-        yield ["--samples-file", f.name]
+        yield [option, f.name]
     finally:
         Path(f.name).unlink(missing_ok=True)

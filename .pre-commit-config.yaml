@@ -5,23 +5,22 @@ repos:
       - id: trailing-whitespace
         # Vendor headers and UCSC's liftOver README are copied verbatim, trailing
         # spaces included. The app's TOML parser test has a trailing space on purpose.
-        exclude: ^src/wgsextract_cli/assets/microarray/raw_file_templates/head/|^src/wgsextract_cli/ydna/yleaf_native/UCSC-liftOver-README\.txt$|^packaging/(windows/recipes|arm64)/.*\.patch$|^gui/app/tests/rendering\.test\.mjs$
+        exclude: ^src/wgsextract_cli/assets/microarray/raw_file_templates/head/|^src/wgsextract_cli/(ydna/yleaf_native/UCSC-liftOver-README\.txt|assets/resource_terms/ucsc-liftover/hg(18|19)-README\.txt)$|^packaging/(windows/recipes|arm64)/.*\.patch$|^gui/app/tests/rendering\.test\.mjs$
       - id: end-of-file-fixer
         # Upstream patch context and UCSC's README keep their exact whitespace.
-        exclude: ^src/wgsextract_cli/ydna/yleaf_native/UCSC-liftOver-README\.txt$|^packaging/(windows/recipes|arm64)/.*\.patch$
+        exclude: ^src/wgsextract_cli/(ydna/yleaf_native/UCSC-liftOver-README\.txt|assets/resource_terms/ucsc-liftover/hg(18|19)-README\.txt)$|^packaging/(windows/recipes|arm64)/.*\.patch$
       - id: check-yaml
       - id: check-added-large-files
-        # Shipped coordinate data; the CHM13 site-map loader enforces its 7 MiB cap.
+        # Shipped coordinate data; the CHM13 site-map and ref-base loaders enforce size caps.
         # The panel gene spans and target-CNV masks enable offline runs.
-        # The mockup genome viewer: vendored igv.js and its demo data, which
-        # gui/mockups/build_igv_demo.py keeps to about 1.4 MB in all.
         exclude: |
-          (?x)^(src/wgsextract_cli/assets/(
+          (?x)^src/wgsextract_cli/assets/(
             microarray/raw_file_templates/body/|
             microarray/chm13/v2/chm13-sites-v1-[0-9a-f]{16}\.bin\.gz$|
+            microarray/ref_bases/(grch37|grch38)\.bin\.gz$|
             panel/genes_(hg38|t2t|hg19)\.tsv\.gz$|
             target_cnv/(hg38|t2t|hg19)\.mask\.bed\.gz$
-          )|gui/mockups/shared/(vendor/igv/igv\.min\.js|data/igv/[^/]+)$)
+          )
   - repo: https://github.com/gitleaks/gitleaks
     # Same version as .github/workflows/gitleaks.yml; scans staged changes.
     rev: v8.30.1
@@ -60,25 +59,26 @@ repos:
         pass_filenames: false
         files: ^((src|tests|scripts)/.*\.py|scripts/python_size_baseline\.json)$
       - id: validate-github-actions
-        name: validate GitHub Actions versions
+        name: validate GitHub Actions policy
         entry: python scripts/validate_github_actions.py
         language: python
+        additional_dependencies: [PyYAML==6.0.3]
         pass_filenames: false
-        files: ^(\.github/workflows/.*\.ya?ml|scripts/validate_github_actions\.py)$
+        files: ^(\.github/(workflows/[^/]+\.ya?ml|actions/(?:[^/]+/)*action\.ya?ml)|scripts/validate_github_actions\.py)$
       - id: validate-site-sources
         name: validate site sources
         entry: python scripts/validate_site_sources.py
         language: python
         additional_dependencies: [tomli]
         pass_filenames: false
-        files: ^(site_src/.*\.(md|toml)|scripts/(build_site|validate_site_sources)\.py)$
+        files: ^(site_src/.*\.(md|toml)|scripts/(build_site|validate_site_sources|site_source_validation)\.py)$
       - id: mypy
         name: mypy (via pixi)
-        entry: pixi run mypy
+        entry: pixi run typecheck
         language: system
         types: [python]
         pass_filenames: false
-        files: ^src/wgsextract_cli/.*\.py$
+        files: ^(src/wgsextract_cli|scripts)/.*\.py$
       # The desktop app's own checks (typecheck, bundles, locales, duplication);
       # they need its dependencies: `just gui-setup`. Run with the app's uv
       # Python, like `just gui-lint`, so no system `python` is needed.

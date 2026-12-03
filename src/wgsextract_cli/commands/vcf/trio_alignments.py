@@ -24,6 +24,7 @@ from wgsextract_cli.core.paths import append_suffix
 from wgsextract_cli.core.temp_directory import scratch_parent
 from wgsextract_cli.core.utils import WGSExtractError, run_command, run_pipeline
 from wgsextract_cli.core.variant_files import ensure_vcf_indexed
+from wgsextract_cli.core.vcf_output import uppercase_vcf
 
 ALIGNMENT_SUFFIXES = (".bam", ".cram")
 TRIO_SAMPLES = ("PROBAND", "MOTHER", "FATHER")
@@ -79,24 +80,19 @@ def trio_contig_lengths(alignment: str, region: str | None = None) -> dict[str, 
     inheritance doesn't apply), or the contigs --region names (a comma-separated
     list, as bcftools takes)."""
     header = run_command(["samtools", "view", "-H", alignment], capture_output=True)
+    from wgsextract_cli.core.ref_library.models import sequence_lengths
+    from wgsextract_cli.core.region_selection import selected_intervals
+
+    lengths = sequence_lengths(header.stdout)
+    if region:
+        selected = selected_intervals(region, lengths, commas=True, files=False)
+        return {name: length for name, length in lengths.items() if name in selected}
     wanted = {str(n) for n in range(1, 23)} | {"X"}
-    region_contigs = (
-        {part.split(":")[0] for part in region.split(",") if part} if region else None
-    )
-    lengths = {}
-    for line in header.stdout.splitlines():
-        if not line.startswith("@SQ"):
-            continue
-        fields = dict(f.split(":", 1) for f in line.split("\t")[1:] if ":" in f)
-        name = fields.get("SN", "")
-        keep = (
-            name in region_contigs
-            if region_contigs
-            else name.removeprefix("chr") in wanted
-        )
-        if keep and fields.get("LN", "").isdigit():
-            lengths[name] = int(fields["LN"])
-    return lengths
+    return {
+        name: size
+        for name, size in lengths.items()
+        if name.removeprefix("chr") in wanted
+    }
 
 
 def trio_regions(contig_lengths: dict[str, int]) -> list[str]:
@@ -139,9 +135,18 @@ def _call_region(
         [
             ["bcftools", "mpileup", "-r", region, "-T", sites, "-f", ref]
             + [*_MPILEUP_ARGS, "-G", read_groups, "-Ou", *alignments],
-            ["bcftools", "call", "-m", "-v", "--samples-file", samples[1]]
-            + ploidy_args
-            + ["-Oz", "-o", out_vcf],
+            *uppercase_vcf(
+                [
+                    "bcftools",
+                    "call",
+                    "-m",
+                    "-v",
+                    "--samples-file",
+                    samples[1],
+                    *ploidy_args,
+                ],
+                out_vcf,
+            ),  # fmt: skip
         ],
         stdout=subprocess.DEVNULL,
         description=f"Joint trio genotyping over {region}",
@@ -226,7 +231,7 @@ def remove_index(vcf: str) -> None:
 def split_multiallelic(vcf: str, out_vcf: str) -> str:
     """One record per ALT, so genotype classes and AD[:1] refer to one allele."""
     remove_index(out_vcf)
-    run_command(["bcftools", "norm", "-m", "-any", "-Oz", "-o", out_vcf, vcf])
+    run_pipeline(uppercase_vcf(["bcftools", "norm", "-m", "-any"], out_vcf, source=vcf))
     ensure_vcf_indexed(out_vcf)
     return out_vcf
 

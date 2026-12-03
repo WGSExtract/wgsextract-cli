@@ -1,0 +1,136 @@
+import { visiblePages, type UIMode } from "../../../../shared/ui-mode.js";
+import type { BundleManifest, BundlePage, LocalizedOption } from "../../../../shared/types.js";
+import { escapeAttribute, escapeHTML } from "../dom.js";
+import { desktopText } from "../desktop-text.js";
+import { renderIcon, renderTooltip } from "../model.js";
+import { state } from "../state.js";
+import { renderAppVersion } from "./app-version.js";
+import { renderUpdateNavigationItem } from "./update.js";
+
+function requiredManifest(): BundleManifest {
+    if (!state.manifest) {
+        throw new Error(desktopText("desktop.manifestMissing"));
+    }
+    return state.manifest;
+}
+export function renderBundleHeader() {
+    const manifest = requiredManifest();
+    const iconPath = manifest.iconPath ? `/bundle-file?path=${encodeURIComponent(manifest.iconPath)}` : "";
+    const icon = iconPath
+        ? `<img class="bundle-icon" src="${iconPath}" alt="">`
+        : `<div class="bundle-emoji" aria-hidden="true">${renderIcon(manifest.iconName, manifest.textIcon, "🧰")}</div>`;
+    return `
+    <header class="bundle-header">
+      ${icon}
+      <h1>${escapeHTML(manifest.displayName)}${renderTooltip(manifest.summary)}</h1>
+      ${renderAppVersion()}
+      ${renderNetworkOffBadge()}
+    </header>
+  `;
+}
+/** A red badge, shown while Network mode is Off, so the user knows the app makes no network requests. */
+function renderNetworkOffBadge() {
+    if (state.networkSettings.consent === "pending" || state.networkSettings.mode !== "off") {
+        return "";
+    }
+    const tooltip = state.labels.networkOffBadgeTooltip ?? "";
+    return `<p class="network-off-badge" data-network-off-badge role="status" title="${escapeAttribute(tooltip)}">${escapeHTML(state.labels.networkOffBadgeTitle ?? "NETWORK OFF")}</p>`;
+}
+/** The Basic / Advanced switch at the top of the sidebar: a radio group, so exactly one mode is on. */
+export function renderUIModeSwitch() {
+    const modes: { mode: UIMode; label: string; tooltip: string }[] = [
+        { mode: "basic", label: state.labels.uiModeBasicLabel ?? "Basic", tooltip: state.labels.uiModeBasicTooltip ?? "" },
+        { mode: "advanced", label: state.labels.uiModeAdvancedLabel ?? "Advanced", tooltip: state.labels.uiModeAdvancedTooltip ?? "" },
+    ];
+    return `
+    <div class="ui-mode-switch" role="radiogroup" aria-label="${escapeAttribute(state.labels.uiModeLabel ?? "Mode")}">
+      ${modes
+        .map(({ mode, label, tooltip }) => {
+        const active = mode === state.uiMode;
+        return `<button type="button" role="radio" class="ui-mode-option ${active ? "active" : ""}" aria-checked="${active}" tabindex="${active ? 0 : -1}"
+          data-ui-mode="${mode}" title="${escapeAttribute(tooltip)}">${escapeHTML(label)}</button>`;
+    })
+        .join("")}
+    </div>
+  `;
+}
+export function renderLanguagePicker() {
+    return `
+    <label class="language-picker">
+      <span>${escapeHTML(state.labels.languagePickerLabel)}</span>
+      <select data-locale-picker>
+        <option value="__system__" ${state.usingSystemDefaultLocale ? "selected" : ""}>${escapeHTML(systemLanguageOptionLabel())}</option>
+        ${state.localizationOptions
+        .map((option) => `<option value="${escapeAttribute(option.code)}" ${!state.usingSystemDefaultLocale && option.code === state.localizationCode ? "selected" : ""}>${escapeHTML(languageOptionLabel(option))}</option>`)
+        .join("")}
+      </select>
+    </label>
+  `;
+}
+function systemLanguageOptionLabel() {
+    const currentOption = state.localizationOptions.find((option) => option.code === state.localizationCode);
+    const currentName = currentOption ? languageOptionLabel(currentOption) : state.localizationCode;
+    return currentName
+        ? `${state.labels.languageSystemDefaultLabel ?? "Use system default"} — ${currentName}`
+        : state.labels.languageSystemDefaultLabel ?? "Use system default";
+}
+function languageOptionLabel(option: LocalizedOption) {
+    return option.isAITranslated
+        ? `${option.displayName} - ${state.labels.languageAITranslatedLabel ?? "AI translated"}`
+        : option.displayName;
+}
+export function renderNavigation() {
+    const manifest = requiredManifest();
+    const pages = visiblePages(manifest, state.uiMode);
+    const primaryPages = pages.filter((page) => page.sidebarPlacement !== "bottom");
+    const bottomPages = pages.filter((page) => page.sidebarPlacement === "bottom");
+    const updateItem = renderUpdateNavigationItem();
+    const entries: NavigationEntry[] = primaryPages.map((page) => ({ group: String(page.sidebarGroup ?? ""), html: renderPageNavigationItem(page) }));
+    if (manifest.id === "wgs-extract") {
+        entries.splice(viewerNavigationIndex(manifest.pages, primaryPages), 0, {
+            group: viewerNavigationGroup(manifest.pages, entries),
+            html: `
+      <button type="button" class="nav-item" data-genome-viewer-open><span class="nav-icon" aria-hidden="true">${renderIcon("genome-viewer", "🔍", "🔍")}</span><span>${escapeHTML(state.labels.viewerTitle ?? "")}</span></button>
+      <button type="button" class="nav-item" title="${escapeAttribute(state.labels.geneTitle ?? "")}" data-gene-page-open><span class="nav-icon" aria-hidden="true">${renderIcon("gene-page", "🧬", "🧬")}</span><span>${escapeHTML(state.labels.geneTitle ?? "")}</span></button>`,
+        });
+    }
+    return `
+    <div class="nav-primary">${renderNavigationEntries(entries)}</div>
+    ${bottomPages.length || updateItem ? `<div class="nav-bottom">${updateItem}${renderNavigationGroups(bottomPages, false)}</div>` : ""}
+  `;
+}
+type NavigationEntry = { group: string; html: string };
+/**
+ * The built-in Genome Viewer and Gene Page entries go right before the page marked `"viewerNavigationBefore": true`, in its
+ * sidebar group, even while that page is hidden (Gene Region BED in Basic), so the group keeps its heading; otherwise last.
+ */
+function viewerNavigationIndex(allPages: BundlePage[], shownPages: BundlePage[]) {
+    const anchor = allPages.findIndex((page) => page.viewerNavigationBefore === true);
+    if (anchor < 0) {
+        return shownPages.length;
+    }
+    return shownPages.filter((page) => allPages.indexOf(page) < anchor).length;
+}
+function viewerNavigationGroup(allPages: BundlePage[], entries: NavigationEntry[]) {
+    const anchor = allPages.find((page) => page.viewerNavigationBefore === true);
+    return anchor ? String(anchor.sidebarGroup ?? "") : entries.at(-1)?.group ?? "";
+}
+function renderPageNavigationItem(page: BundlePage) {
+    const active = page.id === state.activePageID;
+    const name = page.sidebarGroup ? ` aria-label="${escapeAttribute(`${page.sidebarGroup}: ${page.title}`)}"` : "";
+    return `
+          <button type="button" class="nav-item${active ? " active" : ""}" data-page-id="${escapeAttribute(page.id)}"${name}${active ? ' aria-current="page"' : ""}>
+            <span class="nav-icon" aria-hidden="true">${renderIcon(page.iconName, page.textIcon, "◦")}</span>
+            <span>${escapeHTML(page.title)}</span>
+          </button>`;
+}
+/** Consecutive entries of one sidebar group share a heading. */
+function renderNavigationEntries(entries: NavigationEntry[], showGroupTitles = true) {
+    return entries
+        .map((entry, index) => `${showGroupTitles && entry.group && entry.group !== entries[index - 1]?.group ? `
+      <h2>${escapeHTML(entry.group)}</h2>` : ""}${entry.html}`)
+        .join("");
+}
+export function renderNavigationGroups(pages: BundlePage[], showGroupTitles = true) {
+    return renderNavigationEntries(pages.map((page) => ({ group: String(page.sidebarGroup ?? ""), html: renderPageNavigationItem(page) })), showGroupTitles);
+}

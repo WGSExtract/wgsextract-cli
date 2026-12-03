@@ -8,24 +8,7 @@ from urllib.parse import urlparse
 import tomli_w
 
 from wgsextract_cli.api._runtime import cancel_event, checkpoint
-from wgsextract_cli.api.examples import (
-    ExampleGenomeDownloadParams,
-    ExampleGenomeListParams,
-)
-from wgsextract_cli.cli.registration.examples import register as register
-from wgsextract_cli.core.config import configured_mygenomes_library
-from wgsextract_cli.core.download_progress import curl_progress_args, redact_urls
-from wgsextract_cli.core.genome_library import GENOME_CONFIG_NAME
-from wgsextract_cli.core.ref_library.downloads import download_file
-from wgsextract_cli.core.results import current_result, human_output
-from wgsextract_cli.core.utils import (
-    MissingDependencyError,
-    UsageError,
-    WGSExtractError,
-    run_command,
-)
-
-from ._examples_catalog import (
+from wgsextract_cli.api._specs._examples_catalog import (
     ASPERA_MAX_BANDWIDTH,
     ASPERA_PORT,
     ASPERA_RESUME_PARTIAL,
@@ -40,15 +23,33 @@ from ._examples_catalog import (
     _select_examples,
     _target_root,
 )
+from wgsextract_cli.api._specs.examples import (
+    ExampleGenomeDownloadParams,
+    ExampleGenomeListParams,
+    _download_paths,
+    _filename,
+    _partial_path,
+)
+from wgsextract_cli.cli.registration.examples import register as register
+from wgsextract_cli.core.config import configured_mygenomes_library
+from wgsextract_cli.core.download_progress import redact_urls
+from wgsextract_cli.core.genome_library import GENOME_CONFIG_NAME
+from wgsextract_cli.core.ref_library.download_manifest import (
+    manifest_path,
+    verify_if_recorded,
+)
+from wgsextract_cli.core.ref_library.downloads import download_file
+from wgsextract_cli.core.results import current_result, human_output
+from wgsextract_cli.core.utils import (
+    MissingDependencyError,
+    UsageError,
+    WGSExtractError,
+    run_command,
+)
 
 
 def _resolve_method(method: str, aspera_key: str | None = None) -> str:
     if method in {"auto", "https"}:
-        if shutil.which("curl") is None:
-            raise MissingDependencyError(
-                "HTTPS downloads require 'curl' to be installed. Install curl "
-                "or use --method aspera."
-            )
         return "https"
     if method == "aspera":
         if shutil.which("ascp") is None:
@@ -72,16 +73,6 @@ def _source_for(url_path: str, method: str) -> str:
     return f"{HTTPS_ROOT}/{url_path}"
 
 
-def _filename(url_path: str) -> str:
-    parsed = urlparse(url_path)
-    name = Path(parsed.path if parsed.scheme else url_path).name
-    if not name:
-        raise WGSExtractError(
-            f"URL path must end with a filename: {redact_urls(url_path)}"
-        )
-    return name
-
-
 def _planned_downloads(
     example: GenomeExample, example_dir: Path, method: str
 ) -> list[tuple[str, Path, str, str]]:
@@ -96,45 +87,6 @@ def _planned_downloads(
     ]
 
 
-def _partial_path(destination: Path) -> Path:
-    return destination.with_name(destination.name + ".partial")
-
-
-def _download_paths(destination: Path) -> list[Path]:
-    """A download's file and the sidecars resuming it."""
-    partial = _partial_path(destination)
-    return [
-        destination,
-        partial,
-        Path(str(partial) + ".segments"),
-        Path(str(partial) + ".source"),
-    ]
-
-
-def written_paths(
-    params: ExampleGenomeDownloadParams, collection: Path
-) -> dict[Path, list[Path]]:
-    """Each selected example's folder in ``collection`` and the files a
-    download writes in it; empty when the selection is invalid (the download
-    fails before writing)."""
-    try:
-        selected = _select_examples(params.example_ids, params.all, params.tag)
-    except WGSExtractError:
-        return {}
-    written = {}
-    for example in selected:
-        folder = collection / example.example_id
-        written[folder] = [
-            *(
-                path
-                for file in example.files
-                for path in _download_paths(folder / _filename(file.url_path))
-            ),
-            folder / GENOME_CONFIG_NAME,
-        ]
-    return written
-
-
 def _download_file(
     source: str,
     destination: Path,
@@ -144,11 +96,21 @@ def _download_file(
     force: bool = False,
 ) -> None:
     """Download into <destination>.partial (resuming it if present), then rename."""
+    from wgsextract_cli.core.network_policy import require_network
+
+    shared_http = method != "aspera" and urlparse(source).scheme in {"http", "https"}
+    if not shared_http and method != "aspera":
+        raise WGSExtractError("Example downloads require an HTTP or HTTPS URL.")
+    if force or not shared_http:
+        require_network(destination.name)
+    if force:
+        for path in _download_paths(destination):
+            path.unlink(missing_ok=True)
     partial = _partial_path(destination)
     logging.info(
         "%s %s", "Resuming" if partial.exists() else "Downloading", redact_urls(source)
     )
-    if method != "aspera" and urlparse(source).scheme in {"http", "https"}:
+    if shared_http:
         if not download_file(
             source, str(destination), cancel_event=cancel_event(), use_cache=not force
         ):
@@ -156,50 +118,35 @@ def _download_file(
             raise WGSExtractError(f"Download failed. Re-run to resume from {partial}.")
         return
     try:
-        if method == "aspera":
-            segments = Path(str(partial) + ".segments")
-            if segments.exists():
-                partial.unlink(missing_ok=True)
-                segments.unlink()
-            Path(str(partial) + ".source").unlink(missing_ok=True)
-            key = _resolve_aspera_key(aspera_key)
-            if key is None:
-                raise WGSExtractError("No Aspera private key available.")
-            run_command(
-                [
-                    "ascp",
-                    "-i",
-                    str(key),
-                    "-k",
-                    ASPERA_RESUME_PARTIAL,
-                    # Disable encryption (-T) for compatibility with EBI's
-                    # public endpoint.
-                    "-T",
-                    "-P",
-                    ASPERA_PORT,
-                    "-l",
-                    ASPERA_MAX_BANDWIDTH,
-                    source,
-                    str(partial),
-                ],
-                redact_output_urls=True,
-            )
-        else:
-            run_command(
-                [
-                    "curl",
-                    "--fail",
-                    "--location",
-                    *curl_progress_args(),
-                    "--continue-at",
-                    "-",
-                    "--output",
-                    str(partial),
-                    source,
-                ],
-                redact_output_urls=True,
-            )
+        segments = Path(str(partial) + ".segments")
+        if segments.exists():
+            partial.unlink(missing_ok=True)
+            segments.unlink()
+        Path(str(partial) + ".source").unlink(missing_ok=True)
+        key = _resolve_aspera_key(aspera_key)
+        if key is None:
+            raise WGSExtractError("No Aspera private key available.")
+        run_command(
+            [
+                "ascp",
+                "-i",
+                str(key),
+                "-k",
+                ASPERA_RESUME_PARTIAL,
+                # Disable encryption (-T) for compatibility with EBI's
+                # public endpoint.
+                "-T",
+                "-P",
+                ASPERA_PORT,
+                "-l",
+                ASPERA_MAX_BANDWIDTH,
+                source,
+                str(partial),
+            ],
+            redact_output_urls=True,
+        )
         partial.replace(destination)
+        manifest_path(destination).unlink(missing_ok=True)
     except (OSError, subprocess.SubprocessError, WGSExtractError) as e:
         raise WGSExtractError(
             f"Download failed for {redact_urls(source)}: "
@@ -294,10 +241,8 @@ def run_download(params: ExampleGenomeDownloadParams) -> None:
         example_dir.mkdir(parents=True, exist_ok=True)
         for source, destination, role, transfer_method in planned:
             checkpoint()
-            if params.force:
-                for path in _download_paths(destination):
-                    path.unlink(missing_ok=True)
-            elif destination.exists():
+            if not params.force and destination.exists():
+                verify_if_recorded(destination)
                 logging.info(f"Skipping existing {destination}")
                 current_result().add_output(destination, role)
                 continue

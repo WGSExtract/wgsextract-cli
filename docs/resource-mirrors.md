@@ -1,5 +1,8 @@
 # Download mirrors and source rights
 
+For assets shipped with the CLI, fetched upstream, or built from multiple
+inputs, see the [reference and data source-rights inventory](data-source-rights.md).
+
 Explicit downloads prefer byte-identical GitHub release copies when
 `src/wgsextract_cli/assets/resource_mirrors.json` contains published SHA-256
 pins. Merely inspecting resources does not contact GitHub. Each downloaded
@@ -45,7 +48,9 @@ Public access alone is not permission to redistribute.
 | CADD v1.7 SNVs, indels, indexes, MD5 files | Upstream only | SNVs ~85 GB/build | [CADD downloads](https://cadd.gs.washington.edu/download): non-commercial applications; commercial use requires a licence. Do not copy even the ancillary files into the new release. |
 | PharmGKB / ClinPGx clinical annotations and variants | Upstream only | ZIP snapshots | [ClinPGx policy](https://www.clinpgx.org/page/dataUsagePolicy): CC BY-SA 4.0 **plus research/no-sale restrictions**, not an unrestricted CC grant. Preserve existing download provenance handling. |
 | ACMG SF 3.2 / 3.3 gene lists | No new copying; existing release only | Small TSVs | [Lee et al. source](https://pmc.ncbi.nlm.nih.gov/articles/PMC12318660/); underlying Elsevier/table-expression review remains in #864 (licence and provenance review). Existing GitHub URLs and explicit pins are unchanged, not re-cleared by this audit. |
-| Reference bootstrap | No new copying; existing release only | ~170 MB | Already on GitHub. Mixed component rights (vendor lists, chains, presets) remain under #864 (licence and provenance review); do not duplicate based on the repository code licence. |
+| Ensembl GRCh38->GRCh37 chain | Upstream only, on `--download` | 730 KB | [Ensembl data disclaimer](https://www.ensembl.org/info/about/legal/disclaimer.html): no restrictions on access to, or use of, the data. Used by `ref ybrowse --grch37` (#1186); fetched from the pinned Ensembl URL rather than mirrored, by owner decision. |
+| CPIC database export v1.61.0 (`report --pgx-context`) | Upstream only (CPIC's versioned, SHA-256-pinned export) | ~3.7 MB | [CPIC licence](https://github.com/cpicpgx/cpic-data/blob/v1.61.0/LICENSE.md): CC0 1.0; CPIC asks for attribution (www.clinpgx.org, the guideline publication, the release and access date), which the report gives. Only CPIC content is used, not PharmGKB/ClinPGx annotations (BY-SA plus restrictions). |
+| Reference bootstrap | No new copying; existing release only | ~188 MB | Already on GitHub. Mixed component rights (vendor lists, chains, presets) remain under #864 (licence and provenance review); do not duplicate based on the repository code licence. |
 | Mini benchmark archive | Existing release and SHA-256 only | See inventory | Already on GitHub `v0.1.0`, explicitly pinned. No second archive or expanded source-rights claim. |
 | 1000 Genomes real-1x / NYGC real-30x benchmark alignments, indexes and hs37d5 reference | Mirror, excluding the HLA-containing GRCh38 FASTA below | Small indexes through multi-GB CRAM/reference assets | [1000 Genomes reuse](https://www.internationalgenome.org/1000-genomes-summary/#g1k_data_reuse), [IGSR disclaimer](https://www.internationalgenome.org/IGSR_disclaimer/), [NCBI molecular-data terms](https://www.ncbi.nlm.nih.gov/home/about/policies/). Published, openly consented HG00096 data; acknowledge 1000 Genomes / IGSR and NYGC ERP114329 / ERR3240114; no participant reidentification. The coordinate-only GRCh38 `.fai` remains eligible. |
 | Benchmark real-30x `GRCh38_full_analysis_set_plus_decoy_hla.fa` | Upstream only | ~3.3 GB | Includes IPD-IMGT/HLA sequences under CC BY-ND. [IMGT's licence](https://www.ebi.ac.uk/ipd/imgt/hla/licence/) explicitly asks people **not to mirror** its data and requires permission for modified distributions. Public hosting by 1000 Genomes does not remove that caveat; see the hs38DH note in [reference-genomes.md](reference-genomes.md). |
@@ -55,6 +60,14 @@ Public access alone is not permission to redistribute.
 Retry the upstream download or supply a licensed local copy. WGS Extract does
 not bypass authentication, accept terms on the user's behalf, or install
 download dependencies automatically.
+
+`wgsextract ref gnomad --release 4.1 --download` builds the schema 4
+`gnomad_hg38.tsv.gz` table from the same pinned joint sites VCFs. It appends
+the per-ALT ancestry-group maximum FAF95 (`fafmax_faf95_max_joint`). The
+mirror files and hashes are unchanged. The build resumes from schema 4
+contig parts and replaces an installed table only after indexing the new
+one. Without `--download`, schema 3 remains usable and a missing index is
+recreated offline.
 
 ## Publishing and activating a snapshot
 
@@ -126,7 +139,39 @@ asset SHA-256 and size are compared with local pins without downloading ~1 TB
 each night. Complete byte checks run during publication and every on-demand
 mirror download. PR URL probes compare resolved inventories at base and head
 and visit only added/changed URLs; an unrelated upstream outage cannot block a
-PR. See [CI routing](ci_routing.md).
+PR. The probes retry transient connection failures and HTTP 429/5xx up to
+three total attempts, waiting at least 5 seconds and then 20 seconds (or longer
+if `Retry-After` asks for it). If a server asks for more than 120 seconds, the
+probe reports a failure rather than retrying sooner or blocking the audit.
+The log marks URLs that passed after retries.
+Missing resources and integrity mismatches fail immediately. See
+[CI routing](ci_routing.md).
 Changes to annotation resource code retain live SpliceAI format/score tests;
 changes to gene-list code or manifests retain live gene-list downloads and pin
 checks on PRs, even when their URLs did not change.
+
+## Resource rights outside the mirror catalog
+
+The [source-rights register](https://github.com/WGSExtract/wgsextract-cli/blob/main/src/wgsextract_cli/assets/resource_terms/rights.json)
+records attribution and use conditions for reference builds, tree and model
+checkpoints, templates and other resource families. “Unspecified” means the
+identified source does not establish a grant for the exact material. It does
+not mean unrestricted. The project's software licence does not clear
+third-party data. The register does not change current acquisition or
+distribution.
+
+The published `reference-bootstrap-v0.4.0` archive (SHA-256
+`32d7fc08ec4b727a27d2f4bf5f2129451873afeae44c116535c696639018130c`) contains
+the legacy UCSC-derived `hg38ToHg19.over.chain.gz` and does not contain UCSC's
+liftOver README. The chain differs from the currently pinned UCSC download
+even after decompression.
+UCSC requires that README in the same archive or directory when redistributing
+the chain; its free-use terms apply only to independent researchers and
+nonprofits for noncommercial use. The T2T project chains have separate terms.
+This finding records the existing archive; it does not change the archive.
+
+Clair3's HKU checkpoint catalog and the native DeepVariant releases identify
+model versions and sources. The code licence alone does not establish a grant
+for an exact set of weights. The current Rerio Public License 2.0 limits
+covered contributions to research with Nanopore data; the historical terms
+for the exact HKU-converted files remain unspecified.

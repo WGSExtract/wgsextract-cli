@@ -25,8 +25,9 @@ from tests.htslib_helpers import (
 from tests.test_1052_offline_defaults import blocked_network as blocked_network
 from tests.yleaf_helpers import native_tables as native_tables
 from wgsextract_cli.api import CommandFailed
-from wgsextract_cli.commands._lineage_ydna import _yleaf_build
+from wgsextract_cli.commands._lineage.ydna import _yleaf_build
 from wgsextract_cli.core.ref_library.mitochondrial import (
+    CHM13_CHRM,
     CHM13_CHRM_MD5,
     RCRS_MD5,
     pinned_sequences,
@@ -493,7 +494,7 @@ def test_y_haplogroup_uses_the_vcf_build(tmp_path, monkeypatch):
 def test_y_build_override_cannot_infer_against_an_incompatible_fasta(
     tmp_path, monkeypatch, reference_build, no_inference, mismatch
 ):
-    from wgsextract_cli.commands import _lineage_ydna
+    from wgsextract_cli.commands._lineage import ydna
     from wgsextract_cli.ydna.yleaf_native import analysis
 
     reference = write_fasta(tmp_path / f"{reference_build}.fa", {"chrY": "A" * 400})
@@ -503,7 +504,7 @@ def test_y_build_override_cannot_infer_against_an_incompatible_fasta(
         "chrY\t130\t.\tA\tG\t50\tPASS\t.\tGT\t1\n",
     )
     monkeypatch.setattr(
-        _lineage_ydna,
+        ydna,
         "ReferenceLibrary",
         lambda *a, **k: SimpleNamespace(fasta=str(reference), build="hg19"),
     )
@@ -598,8 +599,8 @@ def test_y_haplogroup_from_cram_decodes_with_the_reference(tmp_path, native_tabl
     run_wgsextract(
         "lineage", "y-haplogroup", "--input", bam, "--ref", str(ref),
     )  # fmt: skip
-    bam_prediction = (tmp_path / "wgse" / "yleaf/hg_prediction.hg").read_text()
-    assert _y_rows(tmp_path / "wgse", "fmf") == []
+    bam_prediction = (tmp_path / "WGSEv6" / "yleaf/hg_prediction.hg").read_text()
+    assert _y_rows(tmp_path / "WGSEv6", "fmf") == []
 
     from wgsextract_cli.core.utils import run_command
 
@@ -609,8 +610,10 @@ def test_y_haplogroup_from_cram_decodes_with_the_reference(tmp_path, native_tabl
     run_wgsextract(
         "lineage", "y-haplogroup", "--input", cram, "--ref", str(ref),
     )  # fmt: skip
-    assert (tmp_path / "wgse" / "yleaf/hg_prediction.hg").read_text() == bam_prediction
-    assert _y_rows(tmp_path / "wgse", "fmf") == []
+    assert (
+        tmp_path / "WGSEv6" / "yleaf/hg_prediction.hg"
+    ).read_text() == bam_prediction
+    assert _y_rows(tmp_path / "WGSEv6", "fmf") == []
 
 
 def test_y_haplogroup_from_cram_without_a_reference_fails(
@@ -1042,8 +1045,8 @@ def _chm13_vcf(path: Path, samples: list[str], refcall: str) -> str:
     ("shape", "error"),
     [
         ("RefCall", "variants only"),
-        ("two samples", "single-sample VCF.*has 2 samples"),
-        ("sites only", "single-sample VCF.*has no samples"),
+        ("two samples", "--sample"),
+        ("sites only", "no samples"),
     ],
 )
 def test_mt_haplogroup_needs_reference_only_records_on_chm13_832(
@@ -1228,7 +1231,10 @@ def test_contamination_check_reports_haplocheck_status(tmp_path, mini_tree):
         assert "haplocheck_no_html" not in warned
     assert roles == expected
     written = sorted(p.name for p in (tmp_path / "o").iterdir())
-    assert written == sorted([*roles, "haplogrep_results.txt.manifest.json"])
+    assert written == sorted([*roles, "manifests"])
+    assert (
+        tmp_path / "o" / "manifests" / "haplogrep_results.txt.manifest.json"
+    ).is_file()
 
 
 @needs_haplogrep3
@@ -1314,6 +1320,9 @@ def test_contamination_check_maps_chm13_heteroplasmies_onto_rcrs_832(
         (tmp_path / "o" / "haplocheck_contamination.raw.txt").open(), delimiter="\t"
     )
     assert row["Overall Homoplasmies"] == "2"  # 750G and 10208C
+    # #1175: the kept mutserve evidence stays in CHM13 positions, and says so.
+    kept = result.details["heteroplasmy"]["mt_reference"]
+    assert (kept["origin"], kept["coordinates"]) == (CHM13_CHRM, "CHM13v2.0 chrM")
 
 
 @needs_haplogrep3

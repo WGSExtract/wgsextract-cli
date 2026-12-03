@@ -10,7 +10,6 @@ import csv
 import gzip
 import io
 import logging
-import re
 import tempfile
 import zlib
 from collections.abc import Collection, Iterable, Mapping
@@ -26,6 +25,15 @@ from wgsextract_cli.core.config import typed_settings
 from wgsextract_cli.core.contamination import warn_if_contaminated
 from wgsextract_cli.core.microarray.templates import GenotypeTally, is_autosome
 from wgsextract_cli.core.paths import PathInput
+from wgsextract_cli.core.region_selection import (
+    Intervals,
+    UnknownRegionContig,
+    comma_region_items,
+    is_bed_selection,
+    literal_region,
+    merge_intervals,
+    region_coordinates,
+)
 from wgsextract_cli.core.results import warn
 from wgsextract_cli.core.temp_directory import configured_temp_directory
 from wgsextract_cli.core.utils import WGSExtractError, run_command
@@ -78,22 +86,25 @@ def contig_target(contig: str) -> str | None:
     return {"X": CHR_X, "Y": CHR_Y, "M": MTDNA, "MT": MTDNA}.get(key)
 
 
-# Regions are separated by whitespace or a comma, but not by a thousands comma.
-_REGION_SEPARATOR = re.compile(r"\s+|,(?!\d{3}(?:[-,\s]|$))")
-
-
-def region_parts(region: str) -> list[str]:
-    """The regions of a `-r` selection: `chr20:1,500,000-1,600,000 chrX` or
-    `chr20,chrY` (contig[:start[-end]] each)."""
-    return [p for p in _REGION_SEPARATOR.split(region.strip()) if p]
-
-
-def region_targets(region: str | None) -> set[str]:
-    """The targets a `-r` region (contig[:start-end][,...]) covers; autosomes
+def region_targets(
+    region: str | None, *, intervals: Intervals | None = None
+) -> set[str]:
+    """QC targets from validated intervals or a textual region; autosomes
     for a whole-genome run."""
+    if intervals is not None:
+        return {target for contig in intervals if (target := contig_target(contig))}
     if not region:
         return {AUTOSOMES}
-    contigs = (part.rpartition(":")[0] or part for part in region_parts(region))
+    if is_bed_selection(region):
+        return set()
+    try:
+        contigs = [
+            region_coordinates(item)[0]
+            for group in region.split()
+            for item in comma_region_items(group)
+        ]
+    except ValueError:
+        return set()
     return {target for contig in contigs if (target := contig_target(contig))}
 
 
@@ -119,7 +130,8 @@ def _aggregate(
 def _cached_depths(
     alignment: str, outdir: str | None, n_basis: str
 ) -> dict[str, float] | None:
-    from wgsextract_cli.commands.info.metrics import SEX_INFERENCE_VERSION, cached_info
+    from wgsextract_cli.core.alignment.info_cache import cached_info
+    from wgsextract_cli.core.alignment.metrics import SEX_INFERENCE_VERSION
 
     info = cached_info(alignment, outdir, "chrom_table_csv")
     # The table hides chrY for a Female, so one from an older infer_sex is
@@ -152,14 +164,14 @@ def _counted_depths(
 ) -> tuple[dict[str, float], str] | None:
     """Depths from CRAM container base totals or BAM index read counts, with
     `info`'s N adjustment."""
-    from wgsextract_cli.commands.info.metrics import (
+    from wgsextract_cli.core.alignment.coverage_sampling import sampled_mapped_bases
+    from wgsextract_cli.core.alignment.metadata import get_bam_header
+    from wgsextract_cli.core.alignment.metrics import (
         LONG_READ_MIN_LEN,
         IdxStat,
         generate_chrom_table,
         parse_idxstats,
     )
-    from wgsextract_cli.commands.info.render import sampled_mapped_bases
-    from wgsextract_cli.core.alignment.metadata import get_bam_header
     from wgsextract_cli.core.builds import build_from_chr1_length
     from wgsextract_cli.core.ref_library.models import sequence_lengths
 
@@ -255,7 +267,8 @@ def _counted_depths(
 def read_length(alignment: str, outdir: str | None = None) -> float:
     """Mean read length: recorded in the sample workspace, else from `info`'s
     cache, else from sampled reads (then recorded). 0.0 when unknown."""
-    from wgsextract_cli.commands.info.metrics import cached_info, run_body_sample
+    from wgsextract_cli.core.alignment.info_cache import cached_info
+    from wgsextract_cli.core.alignment.metrics import run_body_sample
 
     fact = sample_workspace.known("read_length", alignment)
     if fact is not None and isinstance(fact.value, (str, int, float)):
@@ -282,7 +295,7 @@ def target_depths(
     cheaply known. Missing targets are unknown; duplicates are counted, as in
     `info`. Only a map of every target is recorded and reused: a partial one
     (e.g. from a CRAM without its index) is estimated again next time."""
-    from wgsextract_cli.commands.info.ncounts import (
+    from wgsextract_cli.core.alignment.ncounts import (
         alignment_n_lengths,
         n_lengths_digest,
     )
@@ -347,6 +360,7 @@ def _depths_to_judge(
     ref: str | None,
     min_depth: float | None,
     region: str | None,
+    intervals: Intervals | None,
 ) -> tuple[dict[str, float], str, bool | None] | None:
     """Depths over `region`; else the whole-input estimate, with any target it
     finds low measured again over the bases its reads cover. Also whether the
@@ -354,14 +368,18 @@ def _depths_to_judge(
     found = target_depths(alignment, outdir, ref)
     depths, source = (dict(found[0]), found[1]) if found else ({}, "")
     male = _is_male(depths) if CHR_X in depths and CHR_Y in depths else None
-    if region:
-        judged, where = targets, f"in {region}"
+    if region or intervals is not None:
+        judged, where = targets, f"in {region}" if region else "in selected intervals"
     else:
         judged = [t for t, *_ in low_depth_targets(depths, targets, min_depth)]
         where = "with reads"
     try:
         measured = (
-            covered_depths(alignment, judged, region=region, ref=ref) if judged else {}
+            covered_depths(
+                alignment, judged, region=region, ref=ref, selection=intervals
+            )
+            if judged
+            else {}
         )
     except (OSError, ValueError, WGSExtractError) as e:
         logging.debug(f"Could not measure the depth of {alignment}: {e}")
@@ -404,31 +422,10 @@ Interval = tuple[str, int, int]  # contig, 1-based start, inclusive end
 COVERED_WINDOWS = 200
 
 
-def _region_intervals(region: str, lengths: Mapping[str, int]) -> list[Interval]:
-    """The intervals of a `-r` selection on the alignment's contigs, matching
-    chr20 to 20 and so on."""
-    from wgsextract_cli.core.variant_files import chromosome_aliases
-
-    intervals = []
-    for part in region_parts(region):
-        name, _, span = part.rpartition(":") if ":" in part else (part, "", "")
-        contig = next(
-            (a for a in (name, *chromosome_aliases(name)) if a in lengths), None
-        )
-        if contig is None:
-            continue
-        start, _, end = span.replace(",", "").replace("_", "").partition("-")
-        first = max(int(start), 1) if start.isdigit() else 1
-        last = min(int(end), lengths[contig]) if end.isdigit() else lengths[contig]
-        if first <= last:
-            intervals.append((contig, first, last))
-    return intervals
-
-
 def contigs_with_reads(alignment: str, ref: str | None) -> dict[str, int]:
     """Length of each contig the index places mapped reads on."""
-    from wgsextract_cli.commands.info.metrics import parse_idxstats
     from wgsextract_cli.core.alignment.metadata import get_bam_header
+    from wgsextract_cli.core.alignment.metrics import parse_idxstats
     from wgsextract_cli.core.ref_library.models import sequence_lengths
 
     index = alignment_index(alignment)
@@ -477,33 +474,52 @@ def covered_depths(
     *,
     region: str | None = None,
     ref: str | None = None,
+    selection: Intervals | None = None,
 ) -> dict[str, float]:
-    """Mean depth per target: over `region`, or else over the bases its reads
-    cover on the contigs holding them, which is what calling sees in a slice,
-    an `extract` output or a panel (#430).
+    """Mean depth per target over validated `selection` or textual `region`.
+    With neither, measure the bases its reads cover on the contigs holding
+    them, which is what calling sees in a slice, an `extract` output or a
+    panel (#430).
 
     About 200 evenly spaced 1 kb windows are read, spaced widely enough that
     few long reads are decoded twice. Without a region, only bases with reads
     count, and when no window has any, every read on the target's contigs is
     counted. A target with no reads there has depth 0."""
-    from wgsextract_cli.commands.info.render import _sample_windows
+    from wgsextract_cli.core.alignment.coverage_sampling import sample_windows
     from wgsextract_cli.core.alignment.metadata import get_bam_header
     from wgsextract_cli.core.ref_library.models import sequence_lengths
 
     wanted = set(targets)
     if alignment.lower().endswith(".cram") and not (ref and Path(ref).is_file()):
         return {}
-    if region:
+    regional = bool(region) or selection is not None
+    if selection is None and region:
         lengths = sequence_lengths(get_bam_header(alignment, ref))
-        intervals = _region_intervals(region, lengths)
+        try:
+            selection = {}
+            for item in comma_region_items(",".join(region.split())):
+                try:
+                    contig, start, end = literal_region(item, lengths)
+                except UnknownRegionContig:
+                    continue
+                selection.setdefault(contig, []).append((start, end))
+            selection = merge_intervals(selection)
+        except ValueError:
+            return {}
+    if selection is not None:
+        intervals = [
+            (contig, start + 1, end)
+            for contig, ranges in selection.items()
+            for start, end in ranges
+        ]
     else:
         intervals = [(c, 1, n) for c, n in contigs_with_reads(alignment, ref).items()]
     intervals = [i for i in intervals if contig_target(i[0]) in wanted]
     if not intervals:
         return {}
-    windows = [(c, s + 1, e) for c, s, e in _sample_windows(intervals, COVERED_WINDOWS)]
+    windows = [(c, s + 1, e) for c, s, e in sample_windows(intervals, COVERED_WINDOWS)]
     rows = _bedcov(alignment, windows, ref)
-    if not region:
+    if not regional:
         found = {contig_target(c) for (c, *_), _d, covered in rows if covered}
         rows += _bedcov(
             alignment, [i for i in intervals if contig_target(i[0]) not in found], ref
@@ -514,7 +530,7 @@ def covered_depths(
         target = contig_target(contig)
         if target in wanted:
             depth[target] += summed
-            span[target] += end - start + 1 if region else covered
+            span[target] += end - start + 1 if regional else covered
     return {t: depth[t] / span[t] if span[t] else 0.0 for t in wanted}
 
 
@@ -526,18 +542,21 @@ def warn_low_depth(
     ref: str | None = None,
     min_depth: float | None = None,
     region: str | None = None,
+    intervals: Intervals | None = None,
 ) -> dict[str, float] | None:
     """Warn about each of `targets` that low_depth_targets finds too shallow:
-    over `region` when given, else over the whole input, re-checked over the
-    bases its reads cover before warning. Also warn when `qc contamination`
-    recorded the sample as contaminated."""
+    over validated `intervals` or textual `region` when given, else over the
+    whole input, re-checked over the bases its reads cover before warning.
+    Also warn when `qc contamination` recorded the sample as contaminated."""
     targets = [t for t in TARGETS if t in set(targets)]
     if not targets or not alignment.lower().endswith((".bam", ".cram")):
         return None
     warn_if_contaminated(alignment)
     if not any(_depth_thresholds(min_depth)):
         return None
-    found = _depths_to_judge(alignment, targets, outdir, ref, min_depth, region)
+    found = _depths_to_judge(
+        alignment, targets, outdir, ref, min_depth, region, intervals
+    )
     if found is None or not any(t in found[0] for t in targets):
         logging.info(
             f"Mean depth of {Path(alignment).name} isn't known without reading it; "

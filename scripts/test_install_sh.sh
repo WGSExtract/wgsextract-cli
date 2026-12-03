@@ -16,6 +16,7 @@ fake_bin="$work_dir/fake-bin"
 curl_log="$work_dir/curl.log"
 open_log="$work_dir/open.log"
 release_tag="v0.0.0-installer-test"
+source_asset="releases/download/$release_tag/wgsextract-cli-source.tar.gz"
 pixi_path="$(command -v pixi)"
 fake_pixi_source="$work_dir/fake-pixi-src"
 fake_pixi_archive="$work_dir/fake-pixi.tar.gz"
@@ -48,6 +49,10 @@ case "${1:-}" in
         printf 'pixi FAKE_PIXI_VERSION\n'
         ;;
     install)
+        # Reproduce the empty global skeleton seen in the hosted Install Lab.
+        if [ -f "$HOME/.create-pixi-scaffold" ]; then
+            mkdir -p "$HOME/.pixi/bin" "$HOME/.pixi/envs"
+        fi
         mkdir -p .pixi/envs/default/conda-meta
         printf '{}\n' > .pixi/envs/default/conda-meta/pixi
         exit 0
@@ -64,7 +69,7 @@ case "${1:-}" in
         if [ "${1:-}" = "wgsextract" ]; then
             shift
             case "${1:-}" in
-                ""|--help|deps)
+                ""|--help|help|deps)
                     exit 0
                     ;;
             esac
@@ -128,7 +133,14 @@ case "$last_arg" in
         fi
         printf 'https://github.com/WGSExtract/wgsextract-cli/releases/tag/%s' "$tag"
         ;;
-    */archive/"$tag".tar.gz)
+    */releases/download/"$tag"/wgsextract-cli-source.tar.gz.sha256)
+        if command -v sha256sum >/dev/null 2>&1; then
+            sha256sum "$archive" | awk '{print $1}' > "$output_path"
+        else
+            shasum -a 256 "$archive" | awk '{print $1}' > "$output_path"
+        fi
+        ;;
+    */releases/download/"$tag"/wgsextract-cli-source.tar.gz)
         if [ -z "$output_path" ]; then
             printf 'expected curl -o destination for archive download\n' >&2
             exit 2
@@ -172,7 +184,8 @@ WGSEXTRACT_NO_OPEN=1 \
 sh "$test_installer"
 
 grep -F "/releases/latest" "$curl_log" >/dev/null
-grep -F "/archive/$release_tag.tar.gz" "$curl_log" >/dev/null
+grep -Fx "https://github.com/WGSExtract/wgsextract-cli/$source_asset.sha256" "$curl_log" >/dev/null
+grep -Fx "https://github.com/WGSExtract/wgsextract-cli/$source_asset" "$curl_log" >/dev/null
 test -x "$install_dir/wgsextract"
 test -x "$install_dir/uninstall.sh"
 test -f "$install_dir/install-manifest.json"
@@ -224,6 +237,13 @@ test "$(cat "$install_dir/app/reference/genomes/keep.fa")" = "genome"
 grep -Fx "$created_cache_record" "$install_dir/install-layout.txt" >/dev/null
 
 # Uninstall without repeating the custom directories: install-layout.txt has them.
+if HOME="$home_dir" PATH="$fake_bin:$PATH" "$install_dir/uninstall.sh" --yes >"$work_dir/uninstall-data.log" 2>&1; then
+    printf 'uninstall should refuse to delete user data\n' >&2
+    exit 1
+fi
+test "$(cat "$install_dir/app/reference/genomes/keep.fa")" = "genome"
+rm "$install_dir/app/reference/genomes/keep.fa"
+rmdir "$install_dir/app/reference/genomes"
 HOME="$home_dir" PATH="$fake_bin:$PATH" "$install_dir/uninstall.sh" --yes >/dev/null
 test ! -e "$install_dir"
 test ! -e "$pixi_cache_dir"
@@ -238,6 +258,7 @@ embedded_install_dir="$work_dir/embedded-install"
 embedded_home_dir="$work_dir/embedded-home"
 rm -f "$curl_log"
 mkdir -p "$embedded_home_dir"
+touch "$embedded_home_dir/.create-pixi-scaffold"
 
 HOME="$embedded_home_dir" \
 PATH="$fake_bin:/usr/bin:/bin" \
@@ -259,6 +280,9 @@ test -x "$embedded_install_dir/wgsextract"
 grep -F "/pixi-" "$curl_log" >/dev/null
 grep -F "\"path\":\"$embedded_install_dir/.pixi\"" "$embedded_install_dir/install-manifest.json" >/dev/null
 grep -F "\"type\":\"userPathEntry\"" "$embedded_install_dir/install-manifest.json" >/dev/null
+test -d "$embedded_home_dir/.pixi/envs"
+HOME="$embedded_home_dir" "$embedded_install_dir/uninstall.sh" --yes --remove-pixi >/dev/null
+test ! -e "$embedded_home_dir/.pixi"
 
 # A corrupted payload must fail before an executable reaches the install prefix.
 cp "$fake_pixi_archive" "$work_dir/trusted-pixi.tar.gz"

@@ -25,6 +25,7 @@ from wgsextract_cli.commands.benchmark.chip import (
 )
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.microarray.templates import get_template_format
+from wgsextract_cli.core.network_policy import network_options
 from wgsextract_cli.core.utils import run_command
 
 pytestmark = [
@@ -114,6 +115,7 @@ def _score_all_exports(
         assert negative["concordance"] < 0.90, name
 
 
+@network_options("full", False)
 def test_kit_from_hg00096_matches_its_omni_chip(tmp_path: Path) -> None:
     samtools, bcftools = get_tool_path("samtools"), get_tool_path("bcftools")
     cli = [sys.executable, "-m", "wgsextract_cli.main"]

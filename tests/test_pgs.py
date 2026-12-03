@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 
 from wgsextract_cli import api
-from wgsextract_cli.core import ancestry_reference, pgs_reference
+from wgsextract_cli.core import ancestry_reference, pgs_reference, results
 from wgsextract_cli.core.pgs import CURATED
 from wgsextract_cli.main import main
 
@@ -58,7 +58,7 @@ def test_617_missing_site_is_unmatched_never_hom_ref(tmp_path: Path) -> None:
     }
     output = next(Path(f.path) for f in result.outputs if f.role == "pgs")
     assert json.loads(output.read_text())["score_sum"] == pytest.approx(1.0)
-    manifest = json.loads(Path(str(output) + ".manifest.json").read_text())
+    manifest = json.loads(results.manifest_path_for(output).read_text())
     assert manifest["metrics"]["variants_matched"] == 2
     table = next(Path(f.path) for f in result.outputs if f.role == "pgs_table")
     with table.open() as stream:
@@ -344,7 +344,6 @@ def test_617_download_retries_and_records_catalog_licence(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import urllib.error
-    import urllib.request
 
     pgs_id = "PGS999999"
     url = f"https://ftp.ebi.ac.uk/pub/databases/spot/pgs/scores/{pgs_id}/ScoringFiles/Harmonized/test.txt.gz"
@@ -370,7 +369,7 @@ def test_617_download_retries_and_records_catalog_licence(
             io.BytesIO(payload), {"Content-Length": str(len(payload))}, address
         )
 
-    monkeypatch.setattr(urllib.request, "urlopen", response)
+    monkeypatch.setattr("wgsextract_cli.core.pgs.http_response", response)
     monkeypatch.setattr("time.sleep", lambda _: None)
     result = api.score.pgs(
         api.ScorePgsParams(
@@ -389,7 +388,7 @@ def test_617_download_retries_and_records_catalog_licence(
     def offline(*args, **kwargs):
         pytest.fail("#1052: cached PGS scoring must not refresh without --download")
 
-    monkeypatch.setattr(urllib.request, "urlopen", offline)
+    monkeypatch.setattr("wgsextract_cli.core.pgs.http_response", offline)
     cached = api.score.pgs(
         api.ScorePgsParams(
             input=FIXTURES / "sample.vcf",
@@ -446,7 +445,6 @@ def test_617_truncated_catalog_download_retries_before_scoring(
     target: str,
     failure: str,
 ) -> None:
-    import urllib.request
 
     pgs_id, score_url, payloads = catalog_payloads
     bad_url = score_url if target == "weights" else next(iter(payloads))
@@ -481,7 +479,7 @@ def test_617_truncated_catalog_download_retries_before_scoring(
                     body = body[: len(body) // 2]
         return addinfourl(io.BytesIO(body), headers, address)
 
-    monkeypatch.setattr(urllib.request, "urlopen", response)
+    monkeypatch.setattr("wgsextract_cli.core.pgs.http_response", response)
     monkeypatch.setattr("time.sleep", lambda _: None)
     result = api.score.pgs(
         api.ScorePgsParams(
@@ -506,7 +504,6 @@ def test_617_bad_catalog_download_never_replaces_a_good_cached_copy(
     catalog_payloads: tuple[str, str, dict[str, bytes]],
     target: str,
 ) -> None:
-    import urllib.request
 
     pgs_id, score_url, payloads = catalog_payloads
     folder = tmp_path / "pgs_catalog"
@@ -526,7 +523,7 @@ def test_617_bad_catalog_download_never_replaces_a_good_cached_copy(
             body = body[: len(body) // 2]
         return addinfourl(io.BytesIO(body), headers, address)
 
-    monkeypatch.setattr(urllib.request, "urlopen", response)
+    monkeypatch.setattr("wgsextract_cli.core.pgs.http_response", response)
     monkeypatch.setattr("time.sleep", lambda _: None)
     result = api.score.pgs(
         api.ScorePgsParams(

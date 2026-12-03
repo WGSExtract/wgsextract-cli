@@ -16,7 +16,7 @@ from pathlib import Path
 import psutil
 import pytest
 
-from tests.fake_tools import python_tool, require_bare_name_fakes
+from tests.fake_tool_launchers import python_tool, require_bare_name_fakes
 from tests.htslib_helpers import bgzip_index, needs_tools, sam_to_bam
 from wgsextract_cli.core import config
 from wgsextract_cli.core.alignment import bwa_index as bwa_index
@@ -275,11 +275,14 @@ def test_atomic_singleton_extraction_failure_preserves_previous_fastqs(
               "--outdir", str(outdir), "--config", str(tmp_path / "config.toml")])  # fmt: skip
     assert error.value.code != 0
     assert all(path.read_bytes() == b"previous FASTQs" for path in previous)
-    assert {p.name for p in outdir.iterdir()} == {
+    assert {
+        p.name for p in outdir.iterdir() if not p.match(".wgse_publish-*.guard")
+    } == {
         "in_unmapped.bam",
-        "in_unmapped.bam.manifest.json",
+        "manifests",
         *(p.name for p in previous),
     }
+    assert (outdir / "manifests" / "in_unmapped.bam.manifest.json").is_file()
 
 
 def test_live_builder_is_not_evicted_by_a_wait_timeout(tmp_path):

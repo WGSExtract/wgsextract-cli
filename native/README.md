@@ -11,6 +11,9 @@ default Windows x86-64 Pixi environment includes it. When BWA is selected, the
 CLI uses CUDA automatically if `wgse-bwa` reports it available and the run fits
 Windows RAM and commit limits. Use `--no-prefer-native-gpu` or set
 `prefer_native_gpu = false` in `config.toml` to force CPU.
+The Windows x86-64 `wgse-minimap2` recipe provides the same choice for
+[long reads](../docs/windows.md#wgse-minimap2-for-long-reads), and the default
+Windows x86-64 Pixi environment includes it too.
 
 Optional macOS arm64 (macOS 13+) rebuilds of the aligners WGS Extract uses,
 published as `macos-aligners-*` prereleases. `wgsextract align` and `realign`
@@ -1305,9 +1308,10 @@ fills on an NVIDIA GPU as `--metal` does on a Mac, with the same exact-input
 matching. `--backend auto` uses the GPU when it can, and otherwise aligns on
 the CPU.
 
-- **Shared engine:** `ksw_host.cpp` is the engine both GPU builds share. It
-  runs reads as fibers on each `-t` thread (an x86-64 ELF context switch
-  alongside the arm64 one), queues their fills and dispatches the batches.
+- **Shared engine:** `ksw_host.cpp` is the engine both GPU backends share. It
+  runs reads as fibers on each `-t` thread (Win32 fibers on Windows, context
+  switches on x86-64 ELF and Apple arm64), queues their fills and dispatches
+  the batches.
   `ksw_engine.h` is the device interface: Metal (`metal_ksw.mm`) and CUDA
   (`ksw_cuda.cu`).
 - **Kernel:** `ksw_fill.cuh` is the Metal kernel ported to CUDA, one warp per
@@ -1334,6 +1338,60 @@ rounds, means; records identical):
 all but a few hundred of the HiFi set's 3.45M fills (the rest by CPU threads
 with no read left to map), at about 12 G cells/s.
 
+#### ONT chaining and qualification scope
+
+These are **slice mapping measurements**, not whole-genome `realign` timings:
+they load an existing index and exclude CRAM decoding, methylation-tag
+preservation, sorting and output encoding. Do not apply their speedup directly
+to the whole-genome CPU realignment in [docs/ont.md](../docs/ont.md#whole-genome-ont-requirements).
+Whole-genome RTX 3090 qualification remains tracked by
+[#1122 (Linux CUDA long-read alignment)](https://github.com/WGSExtract/wgsextract-cli/issues/1122).
+
+On 2026-11-18, a distributed HG002 ONT slice of 93,328 reads (1.834 Gbp,
+about 1.18% of the whole run's reads) was mapped to hs38 on the Ryzen 5
+5600X. At four threads, native CPU mapping with stage timers took 440.2 s,
+1661 CPU-s and 11.11 GiB peak RSS; unmodified upstream 2.31 took 449.9 s,
+1678 CPU-s and 10.80 GiB. All 6,740,128,893 SAM bytes excluding `@PG` were
+identical (SHA-256 `e17dfcf77c16c880426cdc15ed31c28735a1f56e2ef0f34cd938e89544dce6b2`).
+Native CPU at two threads took 749.2 s, 1451 CPU-s and 10.43 GiB peak RSS,
+with the same complete record digest. These single shared-host runs, one
+instrumented, are not an isolated speedup or thread-scaling benchmark.
+
+CPU-only linker wrappers measured thread CPU time around the unchanged
+functions, subtracting nested calls rather than counting them twice:
+
+| Stage | Share of total CPU time |
+| --- | ---: |
+| Anchor sorting | 26.6% |
+| DP chaining and backtracking, excluding sorts | 19.7% |
+| RMQ rechaining and backtracking, excluding sorts | 17.7% |
+| Base-level dual-affine gap alignment (`ksw_extd2`) | 18.3% |
+| Seed matching | 5.1% |
+| Minimizer sketching | 1.3% |
+| Other, including input/output and untimed mapping work | 11.3% |
+
+Thus chaining and its sorts still account for about 64% of CPU time.
+The gap-fill fraction is an upper bound on the CPU work the current CUDA
+kernels can remove; not every such fill is eligible for offload.
+The existing native tests also passed on the RTX 3090, including real CUDA
+kernel comparisons and synthetic-genome parity with upstream under GPU
+failure and watchdog fallback.
+
+Chaining stays on the CPU deliberately. Our exact CUDA chaining experiment
+reproduced upstream 2.31's records, but interleaved runs on the 47k-read ONT
+slice showed no repeatable gain over CUDA gap fills alone: 101.9/95.1 s
+without GPU chaining, versus 102.4/94.0 s with it. Packing the anchors and
+resuming cache-cold reads offset the faster chain-score fill.
+
+[mm2-gb](https://github.com/Minimap2onGPU/mm2-gb/tree/8a312e92b5e1cd043950b74306ac2727f7040f46)
+is MIT-licensed and supports NVIDIA SM86, but is not a drop-in replacement:
+it is based on minimap2 2.24, supports only one CPU mapping thread, and
+implicitly changes `max-chain-skip` to infinity. Its documented parity is
+against 2.24 with that same changed parameter, not default 2.31. We keep the
+existing exact gap-fill backend rather than change the mapping contract to
+obtain a different chaining benchmark. The evaluated default-branch revision
+is dated 2024-08-21.
+
 ## Building
 
 Requires Xcode command-line tools and CMake 3.24 or later. Upstream sources are
@@ -1359,7 +1417,7 @@ whichever GPU backend the build and machine have. CI's runners have no NVIDIA GP
 `.github/workflows/linux_aligners.yml` compiles the CUDA backends (`cuda-build`)
 but can't run their tests.
 
-On Windows x86-64, `wgse-bwa` alone builds with
+On Windows x86-64, `wgse-bwa` and `wgse-minimap2` build with
 `clang-cl` from a Visual Studio x64 developer prompt, the static C runtime and
 `-DWGSE_CUDA=ON` for the CUDA backend (nvcc with `cl.exe` as its host
 compiler). [windows/](windows/) supplies the POSIX functions MSVC lacks, with
@@ -1381,6 +1439,14 @@ compute 90 PTX for other newer GPUs. Use CUDA 13.5 as in the recipe, or set
 `CMAKE_CUDA_ARCHITECTURES` explicitly for a different toolkit.
 With `-DBUILD_TESTING=ON`, `ctest --test-dir out/native-win --output-on-failure`
 uses Git for Windows' Bash to run the shell-based tests; no WSL is used.
+For minimap2 instead of BWA, pass `-DWGSE_BWA=OFF -DWGSE_MINIMAP2=ON`,
+omit `FETCHCONTENT_SOURCE_DIR_BWA`, and optionally point
+`FETCHCONTENT_SOURCE_DIR_MINIMAP2` at a local copy of minimap2 2.31.
+The Windows CUDA package tests also exercise `--backend auto` with CUDA hidden
+and compare its CPU output to upstream. The Windows build does not enable
+Segment Heap: in an interleaved map-ont test on the RTX 5080, 13,714 HG002 ONT
+reads took 12.92/12.94 s with the classic heap and 12.94/12.91 s with a
+manifest-only Segment Heap change (six threads, chr20 index, SAM discarded).
 
 `-DBUILD_TESTING=OFF` builds the release executables without tests or the
 hidden GPU tuning flags. The public `--dense-sa on|off` switch remains

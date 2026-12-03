@@ -1,8 +1,15 @@
-import { commandContextFromState, configEditorControls, configValueKey, optionTitle } from "../../../shared/rendering.js";
+import { commandContextFromState, configEditorControls, configValueKey, firstPathValue, optionTitle, splitPathList } from "../../../shared/rendering.js";
+import { localizationLabels } from "../../../shared/localization.js";
+import { iconMapSources, resolveIcon } from "../../../shared/icon-map.js";
 import type { CommandContext, ConfigSetting, ControlOption, ControlSpec, RowTagSpec, StateValue, ValueMap } from "../../../shared/types.js";
 import type { WorkspaceRoots } from "../../../shared/workspace-paths.js";
+import { renderTextWithDocLinks } from "../../../shared/docs-links.js";
 import { escapeAttribute, escapeHTML } from "./dom.js";
 import { state } from "./state.js";
+import { wgseIcons } from "./wgse-icons.js";
+
+const fallbackLabels = localizationLabels({});
+
 /** The workspaces the GUI shows paths relative to. */
 export function workspaceRoots(): WorkspaceRoots {
     return { bundle: state.bundleRootPath, users: state.usersWorkspacePath || undefined };
@@ -21,12 +28,20 @@ export function configDataSourceContext(control: ControlSpec): CommandContext {
     }
     return commandContextFromState({ ...state, fieldValues: { ...state.fieldValues, ...settingValues }, configValues: settingValues });
 }
+function assignSharedField(key: string, value: StateValue) {
+    const existing = state.fieldValues[key];
+    // Preserve a multi-file selection in state.json when config.toml matches its primary (first) file.
+    if (splitPathList(existing).length > 1 && firstPathValue(existing) === String(value ?? "").trim()) {
+        return;
+    }
+    state.fieldValues[key] = value;
+}
 export function syncSharedField(setting: ConfigSetting, value: StateValue) {
     if (setting.key && Object.hasOwn(state.fieldValues, setting.key)) {
-        state.fieldValues[setting.key] = value;
+        assignSharedField(setting.key, value);
     }
     if (Object.hasOwn(state.fieldValues, setting.id)) {
-        state.fieldValues[setting.id] = value;
+        assignSharedField(setting.id, value);
     }
 }
 export function boundFieldKey(setting: ConfigSetting): string | undefined {
@@ -49,7 +64,18 @@ export function elements<T extends Element = HTMLElement>(selector: string): T[]
     return [...appRoot.querySelectorAll<T>(selector)];
 }
 export function errorMessage(error: unknown): string {
-    return error instanceof Error ? error.message : String(error);
+    const message = error instanceof Error ? error.message : String(error);
+    switch (message) {
+        case "setupBundleChanged":
+        case "workspaceMoveBusy":
+        case "workspaceMoveInProgress":
+        case "workspaceMoveSettingsLocked":
+        case "workspaceMoveStale":
+        case "workspaceMoveProtectedFolder":
+            return state.labels[message] ?? fallbackLabels[message] ?? message;
+        default:
+            return message;
+    }
 }
 export function findControl(id: string): ControlSpec {
     const control = controlWithID(id);
@@ -83,6 +109,7 @@ export function tagStyle(status: unknown): string {
             return "success";
         case "unindexed":
         case "incomplete":
+        case "update-available":
             return "warning";
         case "missing":
         case "unavailable":
@@ -96,13 +123,18 @@ export function buildTagStyle(build: unknown): string | undefined {
     if (!value) {
         return undefined;
     }
-    if (value.includes("grch37") || value.includes("hg19")) {
+    const is37 = value === "37" || value.includes("grch37") || value.includes("hg19") || value.includes("hg37") || value.includes("1k37") || value.includes("ebi37") || value.includes("ncb37");
+    const is38 = value === "38" || value.includes("grch38") || value.includes("hg38") || value.includes("1k38") || value.includes("ebi38") || value.includes("ncb38");
+    if (is37 && is38) {
+        return "secondary";
+    }
+    if (is37) {
         return "primary";
     }
-    if (value.includes("grch38") || value.includes("hg38")) {
+    if (is38) {
         return "success";
     }
-    if (value.includes("t2t") || value.includes("chm13")) {
+    if (value.includes("t2t") || value.includes("chm13") || value.includes("pr1") || value.includes("hg002")) {
         return "warning";
     }
     return "secondary";
@@ -115,8 +147,13 @@ export function renderTooltip(text: unknown): string {
         ? `<span class="tooltip" tabindex="0" role="button" aria-label="${escapeAttribute(text)}" data-tooltip="${escapeAttribute(text)}">i</span>`
         : "";
 }
-export function renderInlineError(message: unknown, accessory = ""): string {
-    return `<div class="inline-error"><span aria-hidden="true">${renderIcon("exclamationmark.triangle.fill", undefined, "⚠")}</span><span>${escapeHTML(message)}</span>${accessory}</div>`;
+export function renderInlineError(message: unknown, accessory = "", details = ""): string {
+    return `<div class="inline-error"><span aria-hidden="true">${renderIcon("exclamationmark.triangle.fill", undefined, "⚠")}</span><span>${renderTextWithDocLinks(message)}</span>${accessory}</div>${renderErrorDetails(details)}`;
+}
+export function renderErrorDetails(details: string): string {
+    return details.trim()
+        ? `<details class="error-details"><summary>${escapeHTML(state.labels.dataSourceDetailsTitle)}</summary><pre>${escapeHTML(details)}</pre></details>`
+        : "";
 }
 export function renderLoadingInline(message: unknown): string {
     return `<p class="loading-inline"><span class="spinner small" aria-hidden="true"></span>${escapeHTML(message)}</p>`;
@@ -128,8 +165,16 @@ export function renderIconTitle(title: unknown, iconName: unknown, textIcon: unk
     return `<span class="icon-title"><span class="icon-title-icon" aria-hidden="true">${renderIcon(iconName, textIcon, fallback)}</span><span>${escapeHTML(title)}</span></span>`;
 }
 export function renderIcon(iconName: unknown, textIcon: unknown, fallback: string): string {
-    const bootstrap = resolveIcon("bootstrap", iconName);
-    const emoji = resolveIcon("emoji", iconName);
+    const key = String(iconName ?? "");
+    if (state.iconSet === "platform") {
+        const svgName = resolveIcon(state.iconMap, iconMapSources.wgse, key);
+        const svg = svgName && Object.hasOwn(wgseIcons, svgName) ? wgseIcons[svgName] : undefined;
+        if (svg) {
+            return svg;
+        }
+    }
+    const bootstrap = resolveIcon(state.iconMap, iconMapSources.bootstrap, key);
+    const emoji = resolveIcon(state.iconMap, iconMapSources.emoji, key);
     const playIconClass = isPlayIcon(iconName, textIcon, fallback, bootstrap, emoji) ? " play-icon" : "";
     if (state.iconSet === "platform" && bootstrap) {
         return `<i class="bi bi-${escapeAttribute(bootstrap)} web-icon${playIconClass}" aria-hidden="true"></i>`;
@@ -145,12 +190,9 @@ export function renderIcon(iconName: unknown, textIcon: unknown, fallback: strin
     }
     return `<span class="emoji-icon${playIconClass}">${escapeHTML(fallback)}</span>`;
 }
-function resolveIcon(source: string, iconName: unknown): string | undefined {
-    const key = String(iconName ?? "").trim();
-    return key ? state.iconMap?.[source]?.[key] : undefined;
-}
 function isPlayIcon(iconName: unknown, textIcon: unknown, fallback: string, bootstrap: string | undefined, emoji: string | undefined): boolean {
-    return iconName === "play" || iconName === "play.fill" || bootstrap === "play" || bootstrap === "play-fill" || emoji === "▶️" || (!iconName && !textIcon && fallback === "▶");
+    const glyph = textIcon || emoji || (!iconName && fallback);
+    return iconName === "play" || iconName === "play.fill" || bootstrap === "play" || bootstrap === "play-fill" || glyph === "▶️" || glyph === "▶";
 }
 export function resolveText(value: unknown, context: CommandContext): string {
     return String(value ?? "").replace(/\{\{([^}]+)\}\}/g, (_, raw) => {

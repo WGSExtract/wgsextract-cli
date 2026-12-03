@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import argparse
+from collections.abc import Callable
 from typing import Any
 
-from wgsextract_cli.core.resource_policy import parse_thread_count
 from wgsextract_cli.core.steps import (
     DRY_RUN_HELP,
     RESTART_HELP,
@@ -12,8 +13,22 @@ from wgsextract_cli.core.steps import (
     force_step_help,
 )
 from wgsextract_cli.core.table_writer import FORMATS, table_format_type
+from wgsextract_cli.core.thread_count import parse_thread_count
 
 from ._params import param
+
+
+def sample_fact_choice(name: str) -> Callable[[str], str]:
+    from wgsextract_cli.core.sample_facts import FACTS
+
+    def parse(text: str) -> str:
+        try:
+            return FACTS[name].normalize(text)
+        except ValueError as e:
+            raise argparse.ArgumentTypeError(str(e)) from None
+
+    parse.__name__ = name
+    return parse
 
 
 def input_param(
@@ -47,7 +62,7 @@ def ref_param(*, local_only: bool = False) -> Any:
 
 
 def outdir_param(default_text: str = "the input's folder") -> Any:
-    fallback = f"wgse/ beside primary input; otherwise {default_text}"
+    fallback = f"WGSEv6/ beside primary input; otherwise {default_text}"
     if default_text == "the inputs' common folder":
         fallback = default_text
     return param(
@@ -58,6 +73,14 @@ def outdir_param(default_text: str = "the input's folder") -> Any:
         shared=True,
         config_key="output_directory",
         writes=True,
+    )
+
+
+def gtex_pairs_param() -> Any:
+    return param(
+        None,
+        metavar="TISSUE",
+        help="GTEx significant pairs tissue (e.g. Whole_Blood), instead of SuSiE.",
     )
 
 

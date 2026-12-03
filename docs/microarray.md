@@ -17,6 +17,7 @@ export PLINK and EIGENSTRAT instead.
 ```bash
 wgsextract microarray --input sample.cram --formats 23andme_v5
 wgsextract info chip --input raw-data.zip
+wgsextract info chip --input raw-data.zip --detailed
 wgsextract info chip --list
 ```
 
@@ -26,8 +27,18 @@ revisions. Identical markers give confidence 1; otherwise confidence is the
 marker-ID Jaccard similarity to the closest
 [catalogued revision](../src/wgsextract_cli/assets/microarray/revisions/README.md),
 halved for tied revisions. It names the matching `--formats` template, or
-the closest one and added/dropped markers. `--list` lists the catalogue;
-`--json` puts detection or catalogue in manifest `details`.
+the closest one and added/dropped markers. `--detailed` computes formatting and
+coordinate-order integrity counters, per-chromosome call/no-call/zygosity/ploidy
+stats, fully-reference / half-variant / fully-variant rates against packaged
+offline GRCh37 and GRCh38 reference-base tables (falling back to a matching
+indexed local FASTA via `--ref` or the reference library for uncatalogued sites
+or other builds), and an allele distribution table (percentages at or above 1%,
+exact probe counts below 1%); it saves `<stem>_raw_info.html` alongside the
+result card (`--no-html` skips writing the standalone HTML file). `--list` lists
+the catalogue and saves it as `known_chips.html` in the output folder (config
+`output_directory`, else the folder holding `config.toml`; `--no-html` saves
+nothing); `--json` puts detection, detailed summary, or catalogue in manifest
+`details`.
 
 ## Coordinates and targets
 
@@ -103,7 +114,7 @@ uses only single-base alleles; a partially missing SNP genotype is a no-call
 Imputed VCFs without DP/GQ also require explicit threshold overrides; their
 imputation-confidence mask still applies.
 
-Matching top-level [configuration](configuration.md) keys are
+Matching top-level [configuration](https://wgsextract.github.io/wgsextract-cli/configuration.html) keys are
 `microarray_min_gq`, `microarray_min_dp`, `microarray_assume_hom_ref`,
 `microarray_exclude_filtered` and `microarray_call_reasons`.
 Explicit CLI values win, including `--min-gq 0`, `--assume-hom-ref`,
@@ -193,3 +204,95 @@ These are opt-in identity checks, not probe-orientation validation:
   and names later fixing revisions. It infers neither A/T or C/G markers,
   swapped probe alleles nor unconfirmed reports. `corrections.tsv` position
   fixes apply in both modes.
+
+## Comparing two microarray RAW files
+
+`wgsextract microarray compare --input FILE1 --input2 FILE2` compares two
+consumer microarray RAW exports (plain text, `.gz`, or `.zip`; 4-column TSV/CSV
+or 5-column AncestryDNA) and reports file statistics, overlap, exact/partial/
+mismatch concordance, per-chromosome breakdown, identical genotype distribution,
+and discordant SNPs.
+
+- **XY PAR vs non-PAR X:** Vendors report pseudoautosomal (PAR1/PAR2) markers
+  either under a separate chromosome (`25` in AncestryDNA, `XY` in FTDNA) or
+  lumped into `X` (23andMe, MyHeritage, LivingDNA). Both representations are
+  normalized into a dedicated `XY` (PAR) sequence evaluated strictly as
+  **diploid**, while non-PAR `X` is evaluated as **haploid** when either file is
+  male/haploid (treating single-letter `A` and doubled `AA` as equivalent) and
+  diploid for female-vs-female comparisons. `Y` and `MT` are always haploid.
+- **Outputs:** Always writes `<stem1>_vs_<stem2>_mismatches.tsv` and (unless
+  `--no-html`) `<stem1>_vs_<stem2>_compare.html` alongside the Result Card.
+  Mismatched SNPs are shown inline only when fewer than 100; with 100 or more
+  mismatches, the report points to the TSV file.
+- **Differing builds:** Same-build files are matched by normalized coordinate so
+  vendor-specific marker IDs align; files on different builds emit a
+  `raw_compare_build_mismatch` warning and fall back to marker-ID matching.
+
+## Merging microarray RAW files
+
+`wgsextract microarray merge FILE1 FILE2 [FILE3 ... FILE10]` merges 2 to 10
+consumer microarray RAW exports (plain text, `.gz`, or `.zip`; 4-column TSV/CSV
+or 5-column AncestryDNA) on the same reference build into a single 23andMe-style
+4-column superkit (`<first_stem>_merged.txt` by default, or `--output NAME`).
+
+- **Build & ploidy handling:** All input files must share the same reference
+  genome build; mixed-build inputs are rejected so coordinates are never mixed.
+  Explicit XY PAR probes (`25`/`XY`) and PAR probes lumped into `X` are merged
+  together as **diploid** `XY` and written on chromosome `X` in the superkit.
+  Male non-PAR `X`, `Y`, and `MT` are evaluated as **haploid** (`A` and `AA`
+  agree) and canonicalized to 2-letter calls in the superkit so downstream
+  vendor exports work uniformly. Known `strand.tsv` vendor reverse-strand
+  quirks are normalized when they resolve a cross-file disagreement.
+- **Conflict resolution (`--conflict`):**
+  - `nocall` (default): conflicting genotypes across files are written as `--`.
+  - `priority`: the earliest input file's call wins (input order sets priority).
+  - `majority`: with 3+ called files at a site, a strict >50% majority wins;
+    ties fall back to `--`.
+- **Output vendor formats (`--formats`):** Pass any combination of the four
+  common vendor file styles (`23andme`, `ancestry`, `ftdna`, `myheritage`) to
+  write the complete merged superkit in each vendor's native layout (23andMe
+  4-col TSV with single-letter male haploid calls, AncestryDNA 5-col split-allele
+  TSV with chr `23`/`24`/`25`/`26` and `0\t0`, FamilyTreeDNA quoted CSV with
+  `XY` PAR, or MyHeritage quoted CSV). Specific chip templates (such as
+  `23andme_v4,ancestry_v2`) are also supported on the CLI.
+- **Outputs:** Writes `<stem>.txt` (superkit), `<stem>_conflicts.tsv`, optional
+  `<stem>_merge.html` (disable with `--no-html`), optional vendor exports, and
+  the GUI Result Card. Conflicting SNPs appear inline only when fewer than 100.
+
+## Changing the build of a RAW file
+
+`wgsextract microarray liftover --input FILE --target BUILD` lifts one consumer
+microarray RAW export (plain text, `.gz` or `.zip`) to Build 36 (`36`,
+NCBI36), Build 37 (`37`, GRCh37), Build 38 (`38`, GRCh38) or T2T CHM13 v2.0
+(`t2t`), and writes `<stem>_<build>.txt` (or `.csv`) in the usual output
+folder beside the input. The input is never overwritten.
+
+- **Source build:** detected as `microarray compare` and `merge` detect it
+  (the chip revision, then the file header, else GRCh37). Pass
+  `--source-build` when that is wrong.
+- **Chains:** each step uses one pinned liftOver chain: UCSC's `hg18ToHg19`,
+  `hg19ToHg18`, `hg19ToHg38` and `hg38ToHg19`, and the T2T consortium's CHM13
+  v2.0 chains (`hg19-chm13v2`, `chm13v2-hg19`, `grch38-chm13v2`, `chm13v2-grch38`) that
+  `ref bootstrap` installs. A pair without a direct chain goes through GRCh37
+  or GRCh38 (Build 36 to or from GRCh38 or T2T goes through GRCh37). Chains are
+  never inverted: each direction has its own chain. A missing chain
+  is named in the error and downloaded only with `--download`; the genotypes
+  never leave the computer. `--targets` lists the builds the installed chains
+  reach from the input (`--targets --values` prints them for the desktop app).
+- **Dropped markers:** a marker is kept only when every chain places it
+  exactly once on the same primary chromosome and no other marker lands on, or
+  might be at (a marker placed more than once), the same position. The others are left out and counted by reason (`unmapped`,
+  `other_contig`, `ambiguous`, `collision`, `mitochondrial`) in the result
+  manifest's `details` and metrics, with a `raw_liftover_dropped` warning.
+  Mitochondrial markers keep their position between GRCh37 and GRCh38 (both
+  rCRS) and are dropped to or from T2T, whose chrM is not the rCRS.
+- **Strand:** calls in regions the chain inverts between the builds are
+  complemented (`A`/`T`, `C`/`G`) so they stay on the plus strand; no-calls and
+  `I`/`D` calls are unchanged.
+- **Layout:** each line keeps the vendor's delimiter, quoting, chromosome names,
+  column header and line endings; markers are re-sorted by their new position
+  within each chromosome. Header comments naming the source build are rewritten
+  to name the target (any other build named there too, so an overridden source
+  build never survives), and a `# Reference build: ...` line is added after them,
+  so the output reads back on its new build. A file without header comments
+  (FTDNA's CSV) gains none; pass `--source-build` when reading it later.

@@ -81,10 +81,12 @@ def _templates(root: Path) -> None:
     )
 
 
-def _library(root: Path) -> tuple[str, dict[str, str]]:
+def _library(
+    root: Path, *, genome: str = "hg19.fa", assembly: str | None = "GRCh37"
+) -> tuple[str, dict[str, str]]:
     seqs = _genome()
     (root / "genomes").mkdir(parents=True)
-    fasta = write_fasta(root / "genomes" / "hg19.fa", seqs)
+    fasta = write_fasta(root / "genomes" / genome, seqs, assembly=assembly)
     _templates(root)
     return str(fasta), seqs
 
@@ -214,15 +216,6 @@ def test_male_y_markers_are_called(tmp_path, library):
     assert _genotypes(tmp_path / "out" / "male_23andMe_V3.txt")["rsY"] == "T"
 
 
-def _renamed_library(root: Path, genome: str) -> Path:
-    """The library with its genome renamed, which names the build."""
-    _library(root)
-    fasta = root / "genomes" / genome
-    for suffix in ("", ".fai"):
-        (root / "genomes" / f"hg19.fa{suffix}").rename(f"{fasta}{suffix}")
-    return fasta
-
-
 def _target_tab(path: Path) -> str:
     path.write_text("".join(f"{c}\t{p}\t{r}\n" for r, c, p in MARKERS))
     run_command([get_tool_path("bgzip"), "-f", str(path)])
@@ -233,32 +226,32 @@ def _target_tab(path: Path) -> str:
 def test_reference_model_alias_genome_calls_male_x_haploid(tmp_path):
     # An unrecognised build would fall back to all-diploid and call these
     # mixed chrX reads heterozygous; a man's chrX is haploid.
-    fasta = _renamed_library(tmp_path / "reference", "GRCh37.fa")
-    bam = _bam(tmp_path / "male.bam", _genome(), {**MALE, "rsX": "AG"})
+    fasta, seqs = _library(tmp_path / "reference", genome="GRCh37.fa")
+    bam = _bam(tmp_path / "male.bam", seqs, {**MALE, "rsX": "AG"})
 
-    _microarray(bam, str(fasta), tmp_path / "out", "--min-gq", "0")
+    _microarray(bam, fasta, tmp_path / "out", "--min-gq", "0")
 
     assert _genotypes(tmp_path / "out" / "male_23andMe_V3.txt")["rsX"] in ("AA", "GG")
 
 
-def test_unknown_build_calls_every_chromosome_diploid(tmp_path):
-    fasta = _renamed_library(tmp_path / "reference", "custom.fa")
-    bam = _bam(tmp_path / "male.bam", _genome(), {**MALE, "rsX": "AG"})
-    targets = _target_tab(tmp_path / "targets.tab")
-
-    _microarray(bam, str(fasta), tmp_path / "out", "--ref-vcf-tab", targets)
-
-    kit = _genotypes(tmp_path / "out" / "male_CombinedKit.txt")
-    assert (kit["rsHet"], kit["rsX"], kit["rsY"]) == ("AC", "AG", "TT")
+def test_1334_unknown_build_is_refused_not_called_all_diploid(tmp_path):
+    fasta, seqs = _library(tmp_path / "reference", genome="custom.fa", assembly=None)
+    bam = _bam(tmp_path / "male.bam", seqs, {**MALE, "rsX": "AG"})
+    args = (bam, fasta, tmp_path / "o", "--ref-vcf-tab", _target_tab(tmp_path / "t"))
+    with pytest.raises(WGSExtractError, match="build: unknown.*ploidy.txt"):
+        _microarray(*args)  # #1334: called all-diploid, his chrX came out het
+    (tmp_path / "reference" / "ploidy.txt").write_text("chrX 1 5000 M 1\n")
+    _microarray(*args)
+    assert _genotypes(tmp_path / "o" / "male_CombinedKit.txt")["rsX"] in ("AA", "GG")
 
 
 def test_hg38_without_a_liftover_chain_fails_before_calling(tmp_path):
-    fasta = _renamed_library(tmp_path / "reference", "hg38.fa")
-    bam = _bam(tmp_path / "male.bam", _genome(), MALE)
+    fasta, seqs = _library(tmp_path / "reference", genome="hg38.fa", assembly="GRCh38")
+    bam = _bam(tmp_path / "male.bam", seqs, MALE)
     targets = _target_tab(tmp_path / "targets.tab")
 
     with pytest.raises(WGSExtractError, match="liftover chain"):
-        _microarray(bam, str(fasta), tmp_path / "out", "--ref-vcf-tab", targets)
+        _microarray(bam, fasta, tmp_path / "out", "--ref-vcf-tab", targets)
     assert not list(tmp_path.glob("out/*.vcf.gz"))
 
 
@@ -367,11 +360,11 @@ def test_vcf_reason_only_preserves_unsupported_records_and_existing_calls(
 def test_reason_depth_uses_indexed_normalized_regions(
     tmp_path, quality_library, monkeypatch, region, expected
 ):
-    from wgsextract_cli.commands import _microarray_combined
+    from wgsextract_cli.core.microarray import command_output
 
     fasta, seqs = quality_library
     bam = _bam(tmp_path / "male.bam", seqs, MALE)
-    original = _microarray_combined.run_command
+    original = command_output.run_command
     commands = []
 
     def tracked(command, *args, **kwargs):
@@ -379,7 +372,7 @@ def test_reason_depth_uses_indexed_normalized_regions(
             commands.append(command)
         return original(command, *args, **kwargs)
 
-    monkeypatch.setattr(_microarray_combined, "run_command", tracked)
+    monkeypatch.setattr(command_output, "run_command", tracked)
     _microarray(bam, fasta, tmp_path / "out", "--region", region, "--call-reasons")
     assert [
         (command[command.index("-Q") + 1], command[command.index("-r") + 1])
@@ -516,10 +509,10 @@ def test_vcf_legacy_opt_in_fills_absent_targets_with_the_reference(tmp_path, lib
 def test_vcf_with_no_variant_at_any_target_warns(
     tmp_path, library, monkeypatch, caplog
 ):
-    from wgsextract_cli.commands import _microarray_combined
+    from wgsextract_cli.commands._microarray import combined
 
     # A kit this small can be all reference; the warning is for a whole chip's.
-    monkeypatch.setattr(_microarray_combined, "MIN_TARGETS_TO_EXPECT_A_VARIANT", 1)
+    monkeypatch.setattr(combined, "MIN_TARGETS_TO_EXPECT_A_VARIANT", 1)
     fasta, _ = library
     vcf = _vcf(tmp_path / "elsewhere.vcf", ("1",), ["1 1500 . C G 50 PASS . GT 0/1"])
 
@@ -863,7 +856,7 @@ def test_hg38_input_is_lifted_to_the_hg19_templates(tmp_path, monkeypatch):
     seqs = _genome()
     shifted = {c: "N" * 100 + s[:-100] for c, s in seqs.items()}
     (root / "genomes").mkdir(parents=True)
-    fasta = str(write_fasta(root / "genomes" / "hg38.fa", shifted))
+    fasta = str(write_fasta(root / "genomes" / "hg38.fa", shifted, assembly="GRCh38"))
     _templates(root)
     with gzip.open(root / "hg38ToHg19.over.chain.gz", "wt") as chain:
         for i, c in enumerate(CONTIGS, 1):

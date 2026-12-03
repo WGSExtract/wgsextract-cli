@@ -28,7 +28,13 @@ from wgsextract_cli.core.containers import (
 )
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.native_support import require_native_tool
-from wgsextract_cli.core.region_selection import is_region_file, region_items
+from wgsextract_cli.core.process_registry import run_captured
+from wgsextract_cli.core.ref_library.assets import read_fai_lengths
+from wgsextract_cli.core.region_selection import (
+    is_region_file,
+    normalized_region,
+    region_items,
+)
 from wgsextract_cli.core.resource_estimates import (
     GIB,
     GpuMemory,
@@ -79,11 +85,8 @@ def verify_gpu_docker(setup: str) -> None:
             f"No NVIDIA GPU driver found (nvidia-smi). {setup}"
         )
     try:
-        listed = subprocess.run(
+        listed = run_captured(
             [smi, "--query-gpu=index", "--format=csv,noheader"],
-            capture_output=True,
-            text=True,
-            errors="replace",
             check=True,
             timeout=60,
         ).stdout.split()
@@ -111,11 +114,8 @@ def gpu_memory() -> tuple[GpuMemory, ...]:
     smi = get_tool_path("nvidia-smi")
     query = "--query-gpu=index,name,memory.total,memory.free"
     try:
-        out = subprocess.run(
+        out = run_captured(
             [smi or "nvidia-smi", query, "--format=csv,noheader,nounits"],
-            capture_output=True,
-            text=True,
-            errors="replace",
             check=True,
             timeout=60,
         ).stdout
@@ -135,6 +135,23 @@ def gpu_memory() -> tuple[GpuMemory, ...]:
             continue
         gpus.append(GpuMemory(int(index), name.strip(), mib(total), mib(free)))
     return tuple(gpus)
+
+
+def gpu_driver_version() -> str | None:
+    """The NVIDIA driver's version nvidia-smi reports, or None if it can't."""
+    smi = get_tool_path("nvidia-smi")
+    if not smi:
+        return None
+    try:
+        out = run_captured(
+            [smi, "--query-gpu=driver_version", "--format=csv,noheader"],
+            check=True,
+            timeout=60,
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    versions = sorted({line.strip() for line in out.splitlines() if line.strip()})
+    return ", ".join(versions) or None
 
 
 def plan_gpu_memory(
@@ -218,16 +235,21 @@ def call_variants(
     a comma-separated --region becomes one interval each, and a BED file in
     it an --interval-file (pbrun's -L takes only literal intervals)."""
     require_native_tool("parabricks")
-    regions = [
-        host_path(r) if is_region_file(r) else r
-        for r in region_items(region or "", commas=True)
-    ]
-    beds = [r for r in regions if is_region_file(r)]
-    intervals = [
-        arg
-        for r in regions
-        for arg in (("--interval-file", host_path(r)) if r in beds else ("-L", r))
-    ]
+    lengths = (read_fai_lengths(ref) or None) if region else None
+    beds = []
+    intervals: list[str] = []
+    try:
+        items = region_items(region or "", commas=True)
+        if region and not items:
+            raise ValueError("Selection covers no reference bases.")
+        for item in items:
+            if is_region_file(item):
+                beds.append(item)
+                intervals.extend(("--interval-file", host_path(item)))
+            else:
+                intervals.extend(("-L", normalized_region(item, lengths)))
+    except ValueError as exc:
+        raise WGSExtractError(f"Invalid Parabricks region: {exc}") from exc
     with tempfile.TemporaryDirectory(
         dir=str(Path(out_vcf).parent), prefix=".wgse_pb_"
     ) as tmp:

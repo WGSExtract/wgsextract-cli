@@ -2,6 +2,7 @@
 
 import contextlib
 import gzip
+import importlib.util
 import json
 import os
 import shutil
@@ -16,30 +17,196 @@ from typing import Any
 
 import pytest
 
-from tests.test_server import (
-    Client,
-    Mcp,
-    _pharmcat_run,
-    _serve,
-)
-from tests.test_server import (
-    client as client,
-)
-from tests.test_server import (
-    fake_data as fake_data,
-)
-from tests.test_server import (
-    slow_coverage as slow_coverage,
-)
-from tests.test_server import (
-    variant_tables as variant_tables,
-)
-from tests.test_server import (
-    work as work,
-)
+from tests.server_helpers import Client, Mcp, _serve
+from tests.server_helpers import client as client
+from tests.server_helpers import work as work
+from wgsextract_cli.server import queries
+from wgsextract_cli.server.jobs import JobManager
+from wgsextract_cli.server.mcp_server import McpTools
 from wgsextract_cli.server.operations import (
     PathGuard,
 )
+
+
+def test_1711_large_lookup_document_and_nul_path_are_rejected(client, work):
+    manifest = work / "large.manifest.json"
+    with manifest.open("wb") as stream:
+        stream.truncate(16 * 1024 * 1024 + 1)
+    for path, expected in (
+        (str(manifest), (413, "too_large")),
+        (f"{manifest}\0", (400, "usage")),
+    ):
+        status, body = client.request(
+            "GET", "/manifest?" + urllib.parse.urlencode({"path": path})
+        )
+        assert (status, body["error"]["code"]) == expected
+
+
+@pytest.mark.parametrize("bound", ["rows", "time", "sql"])
+def test_1711_sparse_variant_search_stops_at_scan_budget(
+    client, work, monkeypatch, bound
+):
+    params = {"rsid": "rs999"}
+    if bound == "sql":
+        path = work / "variants.sqlite"
+        with contextlib.closing(sqlite3.connect(path)) as db, db:
+            db.execute("CREATE TABLE variants (rsid TEXT)")
+            db.executemany("INSERT INTO variants VALUES (?)", [("rs1",)] * 300)
+        monkeypatch.setattr(queries, "MAX_SQL_STEPS", 1000)
+    else:
+        path = work / "variants.tsv"
+        path.write_text("rsid\n" + "rs1\n" * 10)
+        if bound == "rows":
+            monkeypatch.setattr(queries, "MAX_SCAN_ROWS", 5)
+        else:
+            ticks = iter([100.0, 101.0, 111.0])
+            monkeypatch.setattr(queries, "monotonic", lambda: next(ticks))
+    status, body = client.request(
+        "GET", "/variants?" + urllib.parse.urlencode({"path": str(path), **params})
+    )
+    assert (status, body["error"]["code"]) == (400, "query_limit")
+
+
+def test_1711_unexpected_lookup_errors_do_not_expose_exception_text(
+    work,
+    client,
+    monkeypatch,
+):
+    path = work / "sample.manifest.json"
+    secret = "private operating system detail"
+    realpath = os.path.realpath
+
+    def failing_realpath(value, *args, **kwargs):
+        if os.fspath(value) == str(path):
+            raise RuntimeError(secret)
+        return realpath(value, *args, **kwargs)
+
+    monkeypatch.setattr(os.path, "realpath", failing_realpath)
+    status, body = client.request(
+        "GET", "/manifest?" + urllib.parse.urlencode({"path": str(path)})
+    )
+    assert (status, body["error"]["code"]) == (500, "internal")
+    assert secret not in body["error"]["message"]
+
+    manager = JobManager(work / "jobs", config_path=None)
+    try:
+        tools = McpTools(manager, PathGuard([work]), allow_jobs=False)
+        reply = tools.call("read_manifest", {"path": str(path)})
+        assert (
+            reply["isError"]
+            and reply["structuredContent"]["error"]["code"] == "internal"
+        )
+        assert secret not in json.dumps(reply)
+    finally:
+        manager.shutdown()
+
+
+def _pharmcat_run(sample: Path, folder: Path) -> None:
+    """A `vcf pharmcat` manifest in ``sample`` whose phenotypes are in ``folder``."""
+    phenotypes = {
+        "geneReports": {
+            "CYP2C19": {
+                "recommendationDiplotypes": [
+                    {
+                        "allele1": {"name": "*1"},
+                        "allele2": {"name": "*17"},
+                        "phenotypes": ["Rapid Metabolizer"],
+                    }
+                ]
+            }
+        }
+    }
+    evidence = folder / "HG002.phenotype.json"
+    evidence.write_text(json.dumps(phenotypes))
+    manifest = sample / "HG002.phenotype.manifest.json"
+    manifest.write_text(
+        json.dumps(
+            {
+                "schema": "wgsextract.result/1",
+                "command": "vcf pharmcat",
+                "status": "ok",
+                "exit_code": 0,
+                "inputs": [{"path": str(sample / "HG002.vcf.gz"), "role": "input"}],
+                "outputs": [{"path": str(evidence), "role": "pharmcat_phenotypes"}],
+                "manifest": str(manifest),
+                "provenance": {"finished": "2025-01-01T00:00:00+00:00"},
+            }
+        )
+    )
+
+
+_TABLE_HEADER = """##fileformat=VCFv4.2
+##contig=<ID=chr1,length=1000>
+##contig=<ID=chr2,length=1000>
+##INFO=<ID=CLNSIG,Number=.,Type=String,Description="ClinVar significance">
+##INFO=<ID=WGSE_CONF,Number=A,Type=String,Description="Confidence">
+##INFO=<ID=CSQ,Number=.,Type=String,Description="Consequence annotations from Ensembl VEP. Format: Allele|Consequence|IMPACT|SYMBOL|Feature|Protein_position|DOMAINS">
+##INFO=<ID=GNOMAD_POPMAX_AF,Number=A,Type=Float,Description="Group maximum AF">
+##INFO=<ID=GNOMAD_NHOMALT,Number=A,Type=Integer,Description="Homozygote count">
+##INFO=<ID=GNOMAD_FAF95,Number=A,Type=Float,Description="Group maximum FAF95">
+##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">
+##FORMAT=<ID=PS,Number=1,Type=Integer,Description="Phase set">
+##FORMAT=<ID=AD,Number=R,Type=Integer,Description="Allelic depths">
+#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1
+"""
+# (chrom, pos, id, ref, alt, gene, ClinVar, confidence)
+_TABLE_RECORDS = [
+    ("chr1", 100, "rs1", "A", "G", "GENEA", "Pathogenic", "high"),
+    ("chr1", 200, "rs2", "C", "T", "GENEA", "Likely_pathogenic", "moderate"),
+    ("chr1", 300, "rs22", "G", "A", "GENEB", "Benign", "low"),
+    ("chr1", 400, "rs4", "T", "C", "GENEB", "Pathogenic/Likely_pathogenic", "high"),
+    ("chr2", 50, "rs5", "A", "T", "GENEC", None, "high"),
+]
+
+
+@pytest.fixture
+def variant_tables(work: Path) -> dict[str, Path]:
+    from tests.htslib_helpers import bgzip_index, run_wgsextract
+
+    lines = [
+        "\t".join(
+            [
+                chrom,
+                str(pos),
+                rsid,
+                ref,
+                alt,
+                "50",
+                "PASS",
+                ";".join(
+                    ([f"CLNSIG={clnsig}"] if clnsig else [])
+                    + [
+                        f"WGSE_CONF={conf}",
+                        f"CSQ={alt}|missense_variant|MODERATE|{gene}|"
+                        + ("ENST4|4-5/80|Pfam:PF1" if rsid == "rs4" else ""),
+                    ]
+                    + (
+                        ["GNOMAD_POPMAX_AF=0.125", "GNOMAD_NHOMALT=0", "GNOMAD_FAF95=0"]
+                        if rsid == "rs4"
+                        else []
+                    )
+                ),
+                "GT:PS:AD" if rsid == "rs4" else "GT",
+                "0|1:350:14,6" if rsid == "rs4" else "0/1",
+            ]
+        )  # fmt: skip
+        for chrom, pos, rsid, ref, alt, gene, clnsig, conf in _TABLE_RECORDS
+    ]
+    plain = work / "sample.vcf"
+    plain.write_text(_TABLE_HEADER + "\n".join(lines) + "\n")
+    vcf = bgzip_index(plain)
+    run_wgsextract("vcf", "table", "--vcf-input", vcf, "--outdir", str(work))
+    tables = {
+        "sqlite": work / "sample_variants.sqlite",
+        "tsv": work / "sample_variants.tsv",
+    }
+    if importlib.util.find_spec("pyarrow"):
+        run_wgsextract(
+            "vcf", "table", "--vcf-input", vcf, "--outdir", str(work),
+            "--no-sqlite", "--format", "parquet",
+        )  # fmt: skip
+        tables["parquet"] = work / "sample_variants.parquet"
+    return tables
 
 
 @pytest.mark.parametrize("through_link", [False, True])
@@ -388,7 +555,7 @@ def test_mcp_offers_lookups_without_allow_jobs(work, variant_tables):
     assert mcp.close() == 0
 
 
-def test_1289_variant_quality_and_gnomad_columns_are_queryable(
+def test_1623_variant_faf95_and_other_allele_annotations_are_queryable(
     tmp_path, work, variant_tables
 ):
     expected = {
@@ -397,6 +564,7 @@ def test_1289_variant_quality_and_gnomad_columns_are_queryable(
         "transcript_id": "ENST4",
         "gnomad_popmax_af": 0.125,
         "gnomad_nhomalt": 0,
+        "gnomad_faf95": 0.0,
     }
     path = str(variant_tables["tsv"])
     with _serve(tmp_path, [work]) as http:
@@ -406,6 +574,44 @@ def test_1289_variant_quality_and_gnomad_columns_are_queryable(
         status, answer = http.request("GET", f"/variants?{query}")
         assert status == 200, answer
         assert answer["rows"] == [expected]
+    mcp = Mcp("--allow", str(work))
+    try:
+        result = mcp.call(
+            "query_variants",
+            path=str(variant_tables["sqlite"]),
+            rsid="rs4",
+            columns=list(expected),
+        )
+        assert result["structuredContent"]["rows"] == [expected]
+    finally:
+        assert mcp.close() == 0
+
+
+def test_1622_protein_columns_are_typed_and_older_tables_are_readable(
+    tmp_path, work, variant_tables
+):
+    expected = {
+        "gnomad_faf95": 0.0,
+        "protein_position": 4,
+        "protein_position_end": 5,
+        "domains": "Pfam:PF1",
+    }
+    legacy = work / "legacy_variants.sqlite"
+    with contextlib.closing(sqlite3.connect(legacy)) as db, db:
+        db.execute("CREATE TABLE variants (pos INTEGER)")
+        db.execute("INSERT INTO variants VALUES (400)")
+    columns = ",".join(["pos", *expected])
+    with _serve(tmp_path, [work]) as http:
+        for path in [*variant_tables.values(), legacy]:
+            query = urllib.parse.urlencode({"path": str(path), "columns": columns})
+            status, answer = http.request("GET", f"/variants?{query}")
+            assert status == 200, answer
+            row = next(row for row in answer["rows"] if row["pos"] == 400)
+            assert row == ({"pos": 400} if path == legacy else {"pos": 400, **expected})
+            if path != legacy:
+                assert next(row for row in answer["rows"] if row["pos"] == 100) == {
+                    "pos": 100
+                }
     mcp = Mcp("--allow", str(work))
     try:
         result = mcp.call(

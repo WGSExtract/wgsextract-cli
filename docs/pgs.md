@@ -42,8 +42,10 @@ ID emits `pgs_uncurated_score`. A Catalog score whose authors set their own
 licence emits `pgs_license_restricted` with it, unless the licence only asks
 for attribution (CC BY 4.0). The `bmi` score, PGS005198, is the GIANT
 consortium's multi-ancestry score (Smit et al. 2025, Nat Med), under CC BY 4.0.
-It replaced PGS000027 (Khera et al. 2019), which is only "freely available to
-the academic community for research use"
+It replaced PGS000027 (Khera et al. 2019). That legacy score is
+**academic-research-only** under its
+[author terms](https://www.pgscatalog.org/rest/score/PGS000027/);
+commercial use requires contacting the Broad Institute for permission
 ([#1165](https://github.com/WGSExtract/wgsextract-cli/issues/1165) compares the
 candidates). Review the publication, development ancestry,
 licence and limitations before using a score. A height score in raw score
@@ -76,7 +78,9 @@ or citation is reported explicitly, never guessed.
 ## Inputs and matching
 
 - Choose the **same build** as the VCF. Only GRCh37 and GRCh38 are supported.
-  Known chromosome-1 lengths inconsistent with `--build` are refused.
+  Known chromosome-1 lengths inconsistent with `--build` are refused for the
+  VCF, companion gVCF and `--ref`, including T2T CHM13 lengths. Unknown lengths
+  (such as sliced references) do not verify the build.
 - Select `--sample NAME` for a multi-sample VCF.
 - An explicit diploid genotype can match. Missing records, `./.`, site- or
   sample-filtered (`FILTER` or `FORMAT/FT`) calls, unresolved alleles and
@@ -85,8 +89,9 @@ or citation is reported explicitly, never guessed.
 - Reference evidence: given a gVCF, or a variant VCF whose caller published
   a gVCF beside it (`--reference-evidence gvcf`, found through the caller's
   result manifest), a site is homozygous reference only where the gVCF
-  calls it callable reference: enough depth and, where the gVCF has GQ,
-  genotype quality (the `confidence_*` settings). Sites the gVCF calls
+  provides a diploid reference call with enough depth and, where the gVCF
+  has GQ, genotype quality (the `confidence_*` settings). Haploid and other
+  non-diploid reference calls do not contribute dosage. Sites the gVCF calls
   `uncovered`, `low_quality_reference`, `filtered`, `no_call`, `variant`,
   `excluded_by_policy` or `not_assessed` stay missing, counted under that
   name. Sites the VCF doesn't list need an indexed `--ref` to check their
@@ -120,10 +125,17 @@ denominator, including unsupported or unmapped rows. No matched variants
 produces a null score rather than a misleading zero.
 
 `--plink2-check` optionally validates the **same matched calls' arithmetic**
-with an already-installed `plink2`, without mean-imputation. It is not an
+with `plink2`, without mean-imputation. It is not an
 independent check of the matching policy. The JSON includes the PLINK sum,
 difference and text-rounding bound: PLINK's public score report uses six
 significant digits, so comparison allows that rounding plus `1e-6`.
+
+PLINK 2 is optional. `wgsextract deps install plink2` (the Tools page's
+Install button) gets it: on Linux and macOS from Bioconda into its own Pixi
+environment, `plink2`; on Windows x64 by downloading the author's official
+build, pinned by version and SHA-256, into `plink2` under the managed tools
+folder (`jar_directory`). `wgsextract deps uninstall plink2` removes either.
+A `plink2` already on PATH is used first.
 
 ## Outputs and percentiles
 
@@ -220,7 +232,7 @@ its similarity, the empirical percentile and Z, `z_norm1`, `z_norm2`,
 manifest's metrics add `percentile` and `z_adjusted`; the TSV adds
 `z_adjusted` and `percentile_status`.
 
-**Validation** (#617, on lin-big, 2026-11-14, for version 1's 11 scores; version 2
+**Validation** (#617, on Linux x86-64, 2026-11-14, for version 1's 11 scores; version 2
 copies ten of them unchanged):
 
 - **Same rules as your sample.** For 3 reference samples and all 11 scores,

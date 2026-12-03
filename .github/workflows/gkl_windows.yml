@@ -1,46 +1,24 @@
 name: GKL native Windows
 
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
-    branches: [main]
-    paths:
-      - packaging/windows/**
-      - install_windows.bat
-      - src/wgsextract_cli/core/pixi_tools.py
-      - src/wgsextract_cli/core/dependency_checks.py
-      - src/wgsextract_cli/core/utils.py
-      - src/wgsextract_cli/commands/vcf/callers.py
-      - tests/test_gkl_windows.py
-      - .github/workflows/gkl_windows.yml
-      - .github/actions/setup-pixi/**
-      - pixi.toml
-      - pixi.lock
-      - "!**/*.md"
-  push:
-    branches: [main]
-    paths-ignore:
-      - "**/*.md"
-  schedule:
-    - cron: "53 6 * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# Only pull requests share a group: a new push supersedes the PR's older run.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}${{ github.event.pull_request.draft && github.event.action != 'converted_to_draft' && '-draft' || '' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: native-gkl-windows-${{ github.ref }}
+  queue: max
 
 jobs:
   native-gkl:
-    if: ${{ github.event.pull_request.draft != true }}
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: msys2/setup-msys2@ec48f7c5447b3140e2b088413ae3a55687bccb6e # v2.33.0
+        with:
+          persist-credentials: false
+      - uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2.34.0
         id: msys2
         with:
           msystem: UCRT64

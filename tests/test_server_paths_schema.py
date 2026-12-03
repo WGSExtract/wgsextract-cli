@@ -1,10 +1,11 @@
 """Focused server_paths schema regressions."""
 
 import typing
+from pathlib import Path
 
 import pytest
 
-from tests.test_server import (
+from tests.server_path_cases import (
     _ALIGN_REQUESTS,
     _CALLER_OPS,
     _CALLER_PATHS,
@@ -26,27 +27,32 @@ from tests.test_server import (
     _path_value,
     _RecordingFlavour,
 )
-from tests.test_server import (
-    client as client,
-)
-from tests.test_server import (
-    fake_data as fake_data,
-)
-from tests.test_server import (
-    slow_coverage as slow_coverage,
-)
-from tests.test_server import (
-    variant_tables as variant_tables,
-)
-from tests.test_server import (
-    work as work,
-)
+from wgsextract_cli.core.config import settings
 from wgsextract_cli.server.operations import (
     PathGuard,
     RequestError,
     find,
+    find_tool,
     params_from_json,
 )
+
+
+def test_cohort_1288_manifest_children_are_not_http_or_mcp_inputs():
+    with pytest.raises(RequestError) as refused:
+        find("cohort/summarize")
+    assert refused.value.code == "unknown_op"
+    assert find_tool("cohort_summarize") is None
+
+
+def test_1786_folder_policy_refuses_nul_in_run_and_request_paths(tmp_path):
+    from wgsextract_cli.core import read_scope
+
+    malformed = str(tmp_path / "input") + "\0.bam"
+    with read_scope.limited_to_folders([tmp_path]):
+        assert not read_scope.may_follow(malformed)
+    with pytest.raises(RequestError) as refused:
+        PathGuard([tmp_path]).check_path("input", malformed)
+    assert (refused.value.status, refused.value.code) == (400, "usage")
 
 
 @pytest.mark.parametrize(
@@ -70,6 +76,16 @@ def test_path_guard_covers_every_alignment_path(op, field, value):
     assert refused.value.code in ("usage", "path_not_allowed")
 
 
+def test_1924_server_rejects_an_unsafe_alignment_sample(tmp_path):
+    sample = "sample\tname"
+    with pytest.raises(RequestError) as refused:
+        params_from_json(
+            find("align"), {"r1": str(tmp_path / "reads.fq"), "sample": sample}
+        )
+    assert (refused.value.status, refused.value.code) == (400, "usage")
+    assert repr(sample) in str(refused.value)
+
+
 @pytest.mark.parametrize(
     ("op", "field"),
     [(op, item.name) for op, item in _VCF_PATHS],
@@ -82,12 +98,38 @@ def test_path_guard_covers_every_vcf_path(op, field, value):
     # #346: the VCF-file commands became server operations; each file they
     # read or write must be inside an allowed folder, drive-relative included.
     guard = PathGuard([r"C:\data"], pathmod=_RecordingFlavour())
-    allowed = {"vcf_input": r"C:\data\in.vcf.gz", "outdir": r"C:\data"}
+    allowed = {
+        **_base_request(op),
+        "vcf_input": r"C:\data\in.vcf.gz",
+        "outdir": r"C:\data",
+    }
     guard.check(params_from_json(find(op), allowed))
     item = next(f for f in find(op).fields() if f.name == field)
     bad = [value] if typing.get_origin(item.base_type) is tuple else value
     with pytest.raises(RequestError) as refused:
         guard.check(params_from_json(find(op), {**allowed, field: bad}))
+    assert refused.value.code in ("usage", "path_not_allowed")
+
+
+@pytest.mark.parametrize("field", ["callset", "gvcf"])
+@pytest.mark.parametrize(
+    "path", [r"D:\other\unsafe.vcf", r"D:unsafe.vcf", "unsafe.vcf"]
+)
+def test_compare_1295_path_guard_checks_paths_inside_labelled_values(field, path):
+    guard = PathGuard([r"C:\data"], pathmod=_RecordingFlavour())
+    op = find("vcf/compare")
+    allowed = {
+        "callset": [r"a=C:\data\a.vcf", r"b=C:\data\b.vcf"],
+        "gvcf": [r"b=C:\data\b.g.vcf"],
+        "reference_evidence": "gvcf",
+        "outdir": r"C:\data",
+    }
+    guard.check(params_from_json(op, allowed))
+    bad = [rf"b={path}"]
+    if field == "callset":
+        bad.insert(0, r"a=C:\data\a.vcf")
+    with pytest.raises(RequestError) as refused:
+        guard.check(params_from_json(op, {**allowed, field: bad}))
     assert refused.value.code in ("usage", "path_not_allowed")
 
 
@@ -102,17 +144,31 @@ def test_path_guard_covers_every_vcf_path(op, field, value):
 def test_path_guard_covers_every_ref_path(op, field, value):
     # #346: the ref commands became server operations; each file or library
     # they read or write must be inside an allowed folder.
-    guard = PathGuard([r"C:\data"], allow_destructive=True, pathmod=_RecordingFlavour())
-    paths = [item.name for name, item in _REF_PATHS if name == op]
-    allowed = {name: rf"C:\data\{name}" for name in paths}
-    if op == "ref/library":
-        allowed["install"] = "hg38"
-    if op == "ref/library-delete":
-        allowed["genome"] = "hg38"
+    guard = PathGuard([_DATA], allow_destructive=True, pathmod=_RecordingFlavour())
+    item = next(f for f in find(op).fields() if f.name == field)
+    allowed = {
+        **_base_request(op),
+        **_COMPANIONS.get((op, field), {}),
+        field: _path_value(item, rf"{_DATA}\{field}"),
+    }
     guard.check(params_from_json(find(op), allowed))
+    bad = {**allowed, field: _path_value(item, value)}
     with pytest.raises(RequestError) as refused:
-        guard.check(params_from_json(find(op), {**allowed, field: value}))
+        guard.check(params_from_json(find(op), bad))
     assert refused.value.code in ("usage", "path_not_allowed")
+
+
+@pytest.mark.parametrize("op", ["ref/regulatory", "ref/gtex"])
+def test_fixed_track_checks_configured_unc_ref_before_library_lookup(monkeypatch, op):
+    unc = r"\\host\share\evil.fa"
+    monkeypatch.setitem(settings, "reference_fasta", unc)
+    filesystem = _RecordingFlavour()
+    guard = PathGuard([_DATA], pathmod=filesystem)
+    filesystem.opened.clear()
+    with pytest.raises(RequestError) as refused:
+        guard.check(params_from_json(find(op), {}))
+    assert refused.value.code == "path_not_allowed"
+    assert not filesystem.opened
 
 
 @pytest.mark.parametrize(
@@ -255,12 +311,12 @@ def test_path_guard_covers_every_sign_path(op, field, value):
     # allowed folder, and the signing key is never taken from a request.
     guard = PathGuard([r"C:\data"], pathmod=_RecordingFlavour())
     allowed = _SIGN_REQUESTS[op]
-    guard.check(params_from_json(find(op), allowed))
     if field == "paths":
         value = [r"C:\data\a.bam", value]
     with pytest.raises(RequestError) as refused:
         guard.check(params_from_json(find(op), {**allowed, field: value}))
     assert refused.value.code in ("usage", "path_not_allowed")
+    assert repr(field) in str(refused.value)
 
 
 def test_sign_paths_cover_every_file():
@@ -473,16 +529,74 @@ def test_1293_methylation_regions_server_cannot_download_or_follow_an_external_i
     assert refused.value.code == "path_not_allowed"
 
 
+@pytest.mark.parametrize(
+    ("name", "role"),
+    [
+        ("reads.bam.bai", "alignment_index"),
+        ("reads.csi", "alignment_index"),
+        ("ref.fa.gz.fai", "alignment_reference_index"),
+        ("ref.fa.gz.gzi", "alignment_reference_index"),
+        ("ref.dict", "alignment_reference_dictionary"),
+    ],
+)
+def test_1477_server_rejects_external_pharmcat_alignment_sidecars(
+    tmp_path: Path, name: str, role: str
+) -> None:
+    allowed = tmp_path / "allowed"
+    allowed.mkdir()
+    outside = tmp_path / "outside"
+    outside.touch()
+    try:
+        (allowed / name).symlink_to(outside)
+    except OSError:
+        pytest.skip("can't create symlinks here")
+    op = find("vcf/pharmcat")
+    params = params_from_json(
+        op,
+        {
+            "vcf_input": str(allowed / "sample.vcf"),
+            "alignment": str(allowed / "reads.bam"),
+            "alignment_reference": str(allowed / "ref.fa.gz"),
+        },
+    )
+    with pytest.raises(RequestError, match=role) as refused:
+        PathGuard([str(allowed)]).check(params)
+    assert refused.value.code == "path_not_allowed"
+
+
 @pytest.mark.parametrize(("op", "field"), _EVERY_PATH, ids=map("-".join, _EVERY_PATH))
-def test_every_path_of_every_operation_must_be_inside_an_allowed_folder(op, field):
+def test_every_path_of_every_operation_must_be_inside_an_allowed_folder(
+    op: str, field: str, tmp_path: Path
+) -> None:
     # #351 phase 2: the typed API brought 88 operations to the server with no
     # server code each. Whatever an operation is, a file it names outside the
     # allowed folders is refused before it runs.
-    guard = PathGuard([_DATA], allow_destructive=True, pathmod=_RecordingFlavour())
-    body = {**_base_request(op), **_COMPANIONS.get((op, field), {})}
+    if op == "sign/create":
+        # Signing computes the manifest location with the native filesystem.
+        allowed = tmp_path / "allowed"
+        allowed.mkdir()
+        guard = PathGuard([allowed], allow_destructive=True)
+        body = {"paths": [str(allowed / "sample.bam")], "outdir": str(allowed)}
+        outside_path = str(tmp_path / "outside.vcf.gz")
+    else:
+        guard = PathGuard([_DATA], allow_destructive=True, pathmod=_RecordingFlavour())
+        body = {**_base_request(op), **_COMPANIONS.get((op, field), {})}
+        if (op, field) == ("vcf/pharmcat", "alignment_reference"):
+            body["alignment"] = _DATA + r"\sample.bam"
+        outside_path = (
+            "E:/elsewhere/x.vcf.gz"
+            if op in _ALIGN_REQUESTS
+            else r"E:\elsewhere\x.vcf.gz"
+        )
     guard.check(params_from_json(find(op), body))
     item = next(f for f in find(op).fields() if f.name == field)
-    outside = {**body, field: _path_value(item, r"E:\elsewhere\x.vcf.gz")}
+    base_val = body.get(field)
+    outside_val = (
+        [outside_path, *base_val[1:]]
+        if isinstance(base_val, list) and len(base_val) > 1
+        else _path_value(item, outside_path)
+    )
+    outside = {**body, field: outside_val}
     with pytest.raises(RequestError) as refused:
         guard.check(params_from_json(find(op), outside))
     assert (refused.value.status, refused.value.code) == (403, "path_not_allowed")

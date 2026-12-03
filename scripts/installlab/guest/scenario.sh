@@ -8,7 +8,8 @@
 #   LAB_RESULTS          writable directory the host collects (outside $HOME)
 #   LAB_NONCE            per-run token the host checks in the evidence
 #   LAB_INSTALLER_URL    URL of install.sh to pipe into sh
-#   LAB_ARCHIVE_URL      optional source archive URL (testing an unreleased tree)
+#   LAB_SOURCE_REPO     optional test release repository with archives and digests
+#   LAB_SOURCE_TAG      release tag in the test repository
 #   LAB_DATASET_URL      tar.gz of the mini genome dataset, and its
 #   LAB_DATASET_SHA256   expected SHA-256
 #   LAB_SABOTAGE         optional negative control (see lab.py)
@@ -18,6 +19,7 @@
 #                        a space ("WGS Extract"); default is the README's
 #   LAB_UPDATE_FROM      optional published release tag to install first with
 #                        its own installer, then update to the tree under test
+#   LAB_VERIFY_UPDATE_SOURCE  use this tree's installer to verify that tag
 #
 # Nothing here decides pass/fail; the host's oracle does, from the evidence.
 set -u
@@ -59,22 +61,39 @@ sha256_of() {
     fi
 }
 
+fetch() {
+    curl -fsSL --retry 3 --retry-all-errors --connect-timeout 15 \
+        --max-time 120 --retry-max-time 150 "$@"
+}
+
+run_installer() (
+    url=$1
+    shift
+    installer="$EVIDENCE/.installer-$$.sh"
+    trap 'rm -f "$installer"' 0
+    # Finish the transfer before running any code; a failed curl in a pipe
+    # can otherwise execute half an installer or leave an empty sh exit 0.
+    fetch -o "$installer" "$url" &&
+        env WGSEXTRACT_NO_OPEN=1 "$@" sh < "$installer"
+)
+
 install_cli() {
     if [ "$SABOTAGE" = "noop-installer" ]; then
         return 0
     fi
-    # Exactly the README command, run from the directory the user is in.
+    # The README installer, read on stdin from the user's working directory.
     cd "$HOME" || return 1
-    if [ -n "${LAB_ARCHIVE_URL:-}" ]; then
-        curl -fsSL "$LAB_INSTALLER_URL" | WGSEXTRACT_ARCHIVE_URL="$LAB_ARCHIVE_URL" WGSEXTRACT_NO_OPEN=1 sh
+    if [ -n "${LAB_SOURCE_REPO:-}" ]; then
+        run_installer "$LAB_INSTALLER_URL" "WGSEXTRACT_REPO_URL=$LAB_SOURCE_REPO" \
+            "WGSEXTRACT_RELEASE_TAG=$LAB_SOURCE_TAG"
     else
-        curl -fsSL "$LAB_INSTALLER_URL" | WGSEXTRACT_NO_OPEN=1 sh
+        run_installer "$LAB_INSTALLER_URL"
     fi
 }
 
 fetch_dataset() {
     mkdir -p "$DATA_PARENT" &&
-        curl -fsSL -o "$DATA_PARENT/dataset.tar.gz" "$LAB_DATASET_URL" &&
+        fetch -o "$DATA_PARENT/dataset.tar.gz" "$LAB_DATASET_URL" &&
         actual="$(sha256_of "$DATA_PARENT/dataset.tar.gz")" &&
         echo "sha256 $actual" &&
         [ "$actual" = "$LAB_DATASET_SHA256" ] &&
@@ -123,10 +142,14 @@ if [ "$MODE" = "control" ]; then
 fi
 
 install_release() {
-    # What a user who installed that release ran then: its own installer.
     cd "$HOME" || return 1
-    curl -fsSL "https://raw.githubusercontent.com/WGSExtract/wgsextract-cli/$LAB_UPDATE_FROM/install.sh" |
-        WGSEXTRACT_RELEASE_TAG="$LAB_UPDATE_FROM" WGSEXTRACT_NO_OPEN=1 sh
+    if [ "${LAB_VERIFY_UPDATE_SOURCE:-}" = 1 ]; then
+        release_installer="$LAB_INSTALLER_URL"
+    else
+        # What a user who installed that release ran then: its own installer.
+        release_installer="https://raw.githubusercontent.com/WGSExtract/wgsextract-cli/$LAB_UPDATE_FROM/install.sh"
+    fi
+    run_installer "$release_installer" "WGSEXTRACT_RELEASE_TAG=$LAB_UPDATE_FROM"
 }
 
 mark_user_data() {
@@ -148,7 +171,17 @@ install_optional_tools() {
 
 if [ -n "${LAB_UPDATE_FROM:-}" ]; then
     # Update a real earlier release, then test what the update produced.
+    # Older installs could create an empty global Pixi skeleton without an
+    # ownership record. On this fresh guest, remove only that legacy side
+    # effect so the new uninstaller need not claim pre-existing directories.
+    had_pixi_home=0
+    if [ -e "$HOME/.pixi" ] || [ -L "$HOME/.pixi" ]; then
+        had_pixi_home=1
+    fi
     step install install_release
+    if [ "$had_pixi_home" = 0 ] && [ ! -L "$HOME/.pixi" ]; then
+        rmdir "$HOME/.pixi/envs" "$HOME/.pixi/bin" "$HOME/.pixi" 2>/dev/null || true
+    fi
     mark_user_data
     step update install_cli
     snapshot after_install
@@ -167,6 +200,8 @@ else
     step update install_cli
 fi
 step update_kept_data cat "$INSTALL_DIR/app/reference/lab-marker"
+# The marker is the lab's own fixture, not something the uninstaller should delete.
+rm -f "$INSTALL_DIR/app/reference/lab-marker"
 step post_update_mt "$WGSE" lineage mt-haplogroup --download --input "$DATA/HG00096.hg19-mini.bam" \
     --ref "$DATA/hg19-mini.fa.gz" --outdir "$R/post_update_mt"
 # The workload's library is configured; drop the tree it downloaded into the

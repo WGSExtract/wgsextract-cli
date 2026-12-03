@@ -7,15 +7,18 @@ use std::{
     env, fs,
     net::TcpListener,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicBool, AtomicI32, Ordering},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
     time::Instant,
 };
 
-use app_update::native_dialog::check_for_updates;
+use app_update::native_dialog::gfc_update_check_from_menu;
 use app_update::{
-    env_duration_seconds, env_flag, gfc_update_check, gfc_update_download, gfc_update_install,
-    AUTO_ACCEPT_UPDATE_ENV, AUTO_UPDATE_ACTION_DELAY_SECONDS_ENV, AUTO_UPDATE_DELAY_SECONDS_ENV,
-    AUTO_UPDATE_ENV, E2E_STEP_DELAY_SECONDS_ENV,
+    env_duration_seconds, env_flag, env_flag_or, gfc_update_check, gfc_update_download,
+    gfc_update_install, AUTO_ACCEPT_UPDATE_ENV, AUTO_UPDATE_ACTION_DELAY_SECONDS_ENV,
+    AUTO_UPDATE_DELAY_SECONDS_ENV, AUTO_UPDATE_ENV, E2E_STEP_DELAY_SECONDS_ENV,
 };
 use backend::{BackendLaunch, BackendProcess};
 use tauri::{ipc::CapabilityBuilder, Manager, WebviewUrl, WebviewWindowBuilder};
@@ -27,15 +30,18 @@ mod app_update;
 mod backend;
 mod menu;
 mod native_picker;
+mod native_strings;
+#[cfg(target_os = "macos")]
+mod network_cost;
 mod update_e2e_overlay;
 
 use menu::{
-    app_menu, app_name, request_about, request_load_bundle, ABOUT_MENU_ID,
-    CHECK_FOR_UPDATES_MENU_ID, LOAD_BUNDLE_MENU_ID,
+    app_menu, app_name, request_about, request_check_for_updates, request_load_bundle,
+    ABOUT_MENU_ID, CHECK_FOR_UPDATES_MENU_ID, LOAD_BUNDLE_MENU_ID,
 };
 use native_picker::start_native_picker_listener;
+use native_strings::{gfc_set_native_strings, NativeLocale, NativeStrings};
 
-static NODE_PID: AtomicI32 = AtomicI32::new(0);
 const PORT_FILE_ENV: &str = "GFC_PORT_FILE";
 
 struct StartupClock {
@@ -54,40 +60,45 @@ fn gfc_report_rendered(clock: tauri::State<'_, StartupClock>, page_ms: f64) {
 }
 
 fn main() {
-    #[cfg(unix)]
-    unsafe {
-        libc::signal(
-            libc::SIGTERM,
-            handle_signal as *const () as libc::sighandler_t,
-        );
-        libc::signal(
-            libc::SIGINT,
-            handle_signal as *const () as libc::sighandler_t,
-        );
+    #[cfg(target_os = "macos")]
+    if env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--network-cost")) {
+        network_cost::print_snapshot();
+        return;
     }
+
+    // signal-hook only wakes a listener in the signal handler; Tauri and the
+    // backend are touched from normal threads, never from signal context.
+    #[cfg(unix)]
+    let mut signals = signal_hook::iterator::Signals::new([libc::SIGINT, libc::SIGTERM])
+        .expect("could not register shutdown signals");
 
     let started_at = Instant::now();
 
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             gfc_report_rendered,
+            gfc_set_native_strings,
             gfc_update_check,
             gfc_update_download,
-            gfc_update_install
+            gfc_update_install,
+            gfc_update_check_from_menu
         ])
-        .menu(app_menu)
+        .menu(|app| app_menu(app, &NativeStrings::default(), false))
         .on_menu_event(|app, event| {
             match event.id().as_ref() {
                 ABOUT_MENU_ID => request_about(app),
-                CHECK_FOR_UPDATES_MENU_ID => check_for_updates(app.clone()),
+                CHECK_FOR_UPDATES_MENU_ID => request_check_for_updates(app),
                 LOAD_BUNDLE_MENU_ID => request_load_bundle(app),
+                #[cfg(target_os = "macos")]
+                menu::QUIT_MENU_ID => app.exit(0),
                 app_uninstall::UNINSTALL_MENU_ID => app_uninstall::request_uninstall(app),
                 _ => {}
             }
         })
         .manage(BackendProcess::new())
+        .manage(NativeLocale::default())
         .manage(StartupClock {
             started_at,
             rendered: AtomicBool::new(false),
@@ -95,6 +106,10 @@ fn main() {
         .setup(move |app| {
             print_metric(started_at, "appSetupStarted");
             let paths = AppPaths::resolve(app)?;
+            app.manage(app_update::UpdateNetworkSettingsFile::resolve(
+                app.handle(),
+                &paths,
+            )?);
             app.manage(paths.clone());
             let application_name = app_name(app);
             let application_version = app_version(app);
@@ -109,7 +124,6 @@ fn main() {
                 application_version: &application_version,
                 api_token: &api_token,
             })?;
-            NODE_PID.store(node_pid as i32, Ordering::SeqCst);
             println!("node_pid={node_pid}");
             print_metric(started_at, "nodeProcessStarted");
             print_metric(started_at, "serverRootReady");
@@ -124,12 +138,16 @@ fn main() {
                     .permission("core:event:allow-listen")
                     .permission("core:event:allow-unlisten")
                     .permission("allow-gfc-report-rendered")
+                    .permission("allow-gfc-set-native-strings")
                     .permission("allow-gfc-update-check")
+                    .permission("allow-gfc-update-check-from-menu")
                     .permission("allow-gfc-update-download")
                     .permission("allow-gfc-update-install"),
             )?;
             let overlay_script = update_e2e_overlay::script(&application_name, &application_version);
-            let auto_update = env_flag(AUTO_UPDATE_ENV);
+            // The page applies network consent, the launch setting and Privacy mode. By default
+            // only release builds support checks at startup; this override is for testing.
+            let auto_update = env_flag_or(AUTO_UPDATE_ENV, !cfg!(debug_assertions));
             let auto_accept_update = env_flag(AUTO_ACCEPT_UPDATE_ENV);
             let auto_update_delay_seconds =
                 env_duration_seconds(AUTO_UPDATE_DELAY_SECONDS_ENV).as_secs();
@@ -143,15 +161,15 @@ fn main() {
             let init_script = format!(
                 r##"
                 (() => {{
-                  if (location.origin !== {origin:?}) {{
+                  if (location.origin !== {js_origin}) {{
                     return;
                   }}
                   window.__WGSEXTRACT_GUI_TAURI__ = true;
-                  Object.defineProperty(window, "__GFC_API_TOKEN__", {{ value: {api_token:?}, writable: false, configurable: false }});
-                  window.WGSEXTRACT_GUI_APPLICATION_NAME = {application_name:?};
-                  window.WGSEXTRACT_GUI_APPLICATION_VERSION = {application_version:?};
-                  window.WGSEXTRACT_GUI_AUTO_UPDATE = {auto_update:?};
-                  window.WGSEXTRACT_GUI_AUTO_ACCEPT_UPDATE = {auto_accept_update:?};
+                  Object.defineProperty(window, "__GFC_API_TOKEN__", {{ value: {js_api_token}, writable: false, configurable: false }});
+                  window.WGSEXTRACT_GUI_APPLICATION_NAME = {js_application_name};
+                  window.WGSEXTRACT_GUI_APPLICATION_VERSION = {js_application_version};
+                  window.WGSEXTRACT_GUI_AUTO_UPDATE = {auto_update};
+                  window.WGSEXTRACT_GUI_AUTO_ACCEPT_UPDATE = {auto_accept_update};
                   window.WGSEXTRACT_GUI_AUTO_UPDATE_DELAY_SECONDS = {auto_update_delay_seconds};
                   window.WGSEXTRACT_GUI_AUTO_UPDATE_ACTION_DELAY_SECONDS = {auto_update_action_delay_seconds};
                   const started = performance.now();
@@ -179,19 +197,23 @@ fn main() {
                   window.addEventListener("wgsextract-gui-rendered", notify);
                   document.addEventListener("DOMContentLoaded", notify);
                   window.addEventListener("load", notify);
+                  {overlay_script}
                 }})();
-                {overlay_script}
-                "##
+                "##,
+                js_origin = serde_json::to_string(&origin)?,
+                js_api_token = serde_json::to_string(&api_token)?,
+                js_application_name = serde_json::to_string(&application_name)?,
+                js_application_version = serde_json::to_string(&application_version)?,
             );
-            let url = format!("http://127.0.0.1:{port}/")
-                .parse()
-                .map_err(|error| format!("Invalid WebUI URL: {error}"))?;
+            let url = tauri::Url::parse(&origin)?;
+            let allowed_origin = url.origin();
             let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
                 .title(window_title(&application_name, &application_version))
                 .inner_size(1200.0, 800.0)
                 // Below this the Web UI's narrow layout no longer fits its controls.
                 .min_inner_size(640.0, 480.0)
                 .initialization_script(&init_script)
+                .on_navigation(move |url| url.scheme() == "http" && url.origin() == allowed_origin)
                 .on_document_title_changed(|window, title| {
                     let _ = window.set_title(&title);
                 })
@@ -214,15 +236,46 @@ fn main() {
             );
             Ok(())
         })
-        .on_window_event(|window, event| {
-            if matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
-                let app = window.app_handle();
-                app.state::<BackendProcess>().terminate();
+        .build(tauri::generate_context!())
+        .expect("failed to build WGS Extract GUI Tauri app");
+    #[cfg(unix)]
+    {
+        let app = app.handle().clone();
+        std::thread::spawn(move || {
+            if signals.forever().next().is_some() {
                 app.exit(0);
+                // Keep handling signals until graceful shutdown finishes.
+                for _ in signals.forever() {}
             }
-        })
-        .run(tauri::generate_context!())
-        .expect("failed to run WGS Extract GUI Tauri app");
+        });
+    }
+
+    let shutdown_complete = Arc::new(AtomicBool::new(false));
+    let mut shutting_down = false;
+    app.run(move |app, event| {
+        #[cfg(unix)]
+        if matches!(event, tauri::RunEvent::Exit) {
+            // External OS shutdown can bypass ExitRequested. Never wait here.
+            app.state::<BackendProcess>().signal_group_on_exit();
+        }
+        if let tauri::RunEvent::ExitRequested { api, code, .. } = event {
+            // Tauri cannot defer a restart; the updater stops the backend before requesting it.
+            if code == Some(tauri::RESTART_EXIT_CODE) || shutdown_complete.load(Ordering::Acquire) {
+                return;
+            }
+            api.prevent_exit();
+            if !shutting_down {
+                shutting_down = true;
+                let app = app.clone();
+                let shutdown_complete = Arc::clone(&shutdown_complete);
+                tauri::async_runtime::spawn_blocking(move || {
+                    app.state::<BackendProcess>().terminate();
+                    shutdown_complete.store(true, Ordering::Release);
+                    app.exit(code.unwrap_or(0));
+                });
+            }
+        }
+    });
 }
 
 /// Test harnesses (the Windows lifecycle/update scripts) set GFC_PORT_FILE to learn the backend port.
@@ -254,17 +307,6 @@ fn write_private_file(path: &Path, contents: &str) -> std::io::Result<()> {
     options.open(path)?.write_all(contents.as_bytes())
 }
 
-#[cfg(unix)]
-extern "C" fn handle_signal(_signal: libc::c_int) {
-    let pid = NODE_PID.load(Ordering::SeqCst);
-    if pid > 0 {
-        unsafe {
-            libc::kill(pid, libc::SIGTERM);
-        }
-    }
-    std::process::exit(0);
-}
-
 #[derive(Clone)]
 pub(crate) struct AppPaths {
     pub(crate) repo_root: PathBuf,
@@ -278,8 +320,14 @@ pub(crate) struct AppPaths {
     pub(crate) backend_log: Option<PathBuf>,
 }
 
-/// The backend's default data folder name (paths.ts's defaultAppDataName).
-const APP_DATA_NAME: &str = "WGSExtract-gui";
+/// The backend's data folder name: the installed app's (paths.ts's defaultAppDataName), or for a
+/// debug build (`make tauri`, `tauri dev`) a development run's (devAppDataName), so running a
+/// checkout never touches the installed app's runtime or its copy of the bundle.
+const APP_DATA_NAME: &str = if cfg!(debug_assertions) {
+    "WGSExtract-gui-dev"
+} else {
+    "WGSExtract-gui"
+};
 
 impl AppPaths {
     fn resolve(app: &tauri::App) -> Result<Self, Box<dyn std::error::Error>> {

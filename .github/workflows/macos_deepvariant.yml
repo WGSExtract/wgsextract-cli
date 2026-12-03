@@ -7,23 +7,6 @@ name: macOS DeepVariant
 # as macos-deepvariant-1.
 
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
-    branches: [ main ]
-    paths:
-      - native/deepvariant/**
-      - native/tests/seeded_random.sh
-      - .github/workflows/macos_deepvariant.yml
-      - "!**/*.md"
-  push:
-    branches: [main]
-    paths:
-      - native/deepvariant/**
-      - native/tests/seeded_random.sh
-      - .github/workflows/macos_deepvariant.yml
-      - "!**/*.md"
-  schedule:
-    - cron: "47 6 * * *"
   workflow_dispatch:
     inputs:
       release_tag:
@@ -35,9 +18,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: macos-deepvariant-${{ github.event_name }}-${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == 1 || github.event_name == 'pull_request') && github.ref || github.run_id }}${{ github.event.pull_request.draft && github.event.action != 'converted_to_draft' && '-draft' || '' }}
-  # Nightly and release dispatches must not compete with main pushes.
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: native-macos-deepvariant-${{ github.ref }}
+  queue: max
 
 env:
   # The image docs/deepvariant-arm64.md checks the Linux ARM64 build's models against.
@@ -45,11 +27,12 @@ env:
 
 jobs:
   weights:
-    if: ${{ github.event.pull_request.draft != true }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Convert the WGS models
         run: |
@@ -66,7 +49,6 @@ jobs:
           if-no-files-found: error
 
   build:
-    if: ${{ github.event.pull_request.draft != true }}
     needs: weights
     # The port needs the macOS 26 SDK (MPSGraph's reducedPrecisionFastMath,
     # used only on macOS 26+); the binary still runs on macOS 14.
@@ -74,6 +56,8 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:

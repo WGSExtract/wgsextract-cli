@@ -3,25 +3,39 @@ from __future__ import annotations
 import hashlib
 import logging
 import subprocess
+import tempfile
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from urllib.request import urlopen
 
+from wgsextract_cli.core.atomic_output import publish_output_set
 from wgsextract_cli.core.bgzf import ensure_bgzf, is_bgzf
 from wgsextract_cli.core.bigwig_resources import (
     download_gerp,
     download_phylop,
     open_bigwig,
 )
+from wgsextract_cli.core.cancellable_http import http_response as urlopen
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.download_progress import (
     CancelEvent,
+    DownloadCancelled,
     ProgressCallback,
     format_bytes,
 )
+from wgsextract_cli.core.execution_context import current
+from wgsextract_cli.core.file_lock import exclusive_lock
 from wgsextract_cli.core.gnomad_af import build_gnomad_af
+from wgsextract_cli.core.network_policy import require_network
 from wgsextract_cli.core.pharmgkb import download_pharmgkb
+from wgsextract_cli.core.ref_library.download_manifest import (
+    manifest_path,
+    recorded_sha256,
+    stage_installed_manifest,
+    verify_if_recorded,
+    verify_indexed_download,
+    warn_unpinned,
+)
 from wgsextract_cli.core.ref_library.layout import download_path, downloads_dir
 from wgsextract_cli.core.utils import (
     WGSExtractError,
@@ -182,6 +196,92 @@ def _has_gzip_magic(path: str) -> bool:
         return f.read(2) == b"\x1f\x8b"
 
 
+def annotation_source_key(dest: Path) -> Path:
+    return dest.with_name(f".{dest.name}.source")
+
+
+def _download_and_index(
+    resource: _AnnotationResource,
+    url: str,
+    dest: Path,
+    progress: ProgressCallback | None,
+    cancel: CancelEvent | None,
+) -> bool:
+    source_key = annotation_source_key(dest)
+
+    def checkpoint() -> None:
+        if cancel and cancel.is_set():
+            raise DownloadCancelled(f"{dest.name} installation cancelled.")
+
+    with (
+        exclusive_lock(dest.with_name(f".{dest.name}.install"), checkpoint=checkpoint),
+        tempfile.TemporaryDirectory(dir=dest.parent, prefix=".annotation-") as work,
+    ):
+        staged = Path(work, dest.name)
+        baseline = (
+            dest
+            if not manifest_path(source_key).exists() and manifest_path(dest).exists()
+            else source_key
+        )
+        if not download_file(
+            url, str(staged), progress, cancel,
+            expected_sha256=resource.sha256.get(url),
+            refresh_mutable=resource is _CLINVAR,
+            manifest_for=baseline,
+            stage_for=dest,
+        ):  # fmt: skip
+            return False
+        checkpoint()
+        if not _has_gzip_magic(str(staged)):
+            raise WGSExtractError(f"{dest.name} is not complete gzip data.")
+        bgzf = is_bgzf(str(staged))
+        if bgzf and not _has_bgzf_eof(str(staged)):
+            raise WGSExtractError(f"{dest.name} is missing the BGZF end-of-file block.")
+        changed = not bgzf and resource.tabix_args is not None
+        new_record = recorded_sha256(staged, url=url)
+        source_record = new_record or recorded_sha256(baseline, url=url)
+        if resource is _CLINVAR and new_record is None:
+            from wgsextract_cli.core.resource_mirrors import mirror_for
+
+            if (entry := mirror_for(url)) and entry.get("upstream_mutable"):
+                source_record = None
+        raw_record = manifest_path(staged).with_name("source.download.json")
+        if new_record:
+            manifest_path(staged).replace(raw_record)
+        outputs: dict[Path, Path] = {}
+        retire = [manifest_path(dest), Path(f"{dest}.csi")]
+        if new_record:
+            outputs[raw_record] = manifest_path(source_key)
+        elif source_record is None:
+            retire.append(manifest_path(source_key))
+        elif baseline == dest:
+            raw_record.write_bytes(manifest_path(baseline).read_bytes())
+            outputs[raw_record] = manifest_path(source_key)
+        if resource.tabix_args is not None:
+            if ensure_bgzf(str(staged), None, cancel) is None:
+                return False
+            run_command(
+                ["tabix", "-f", *resource.tabix_args, str(staged)], capture_output=True
+            )
+            outputs[Path(f"{staged}.tbi")] = Path(f"{dest}.tbi")
+            retire.append(manifest_path(Path(f"{dest}.tbi")))
+        retire.append(manifest_path(Path(f"{dest}.csi")))
+        if source_record:
+            donor = staged.with_name("source") if new_record else baseline
+            if changed:
+                stage_installed_manifest(donor, staged, cancel)
+            else:
+                manifest_path(staged).write_bytes(manifest_path(donor).read_bytes())
+            outputs[manifest_path(staged)] = manifest_path(dest)
+        outputs[staged] = dest
+        publish_output_set(
+            outputs, retire=retire, checkpoint=checkpoint, finalize=checkpoint
+        )
+        if new_record:
+            warn_unpinned(source_key, new_record)
+    return True
+
+
 def _download_resource(
     resource: _AnnotationResource,
     reflib_dir: str,
@@ -194,6 +294,8 @@ def _download_resource(
     urls = {b: u for b, u in resource.urls.items() if builds is None or b in builds}
     target_dir = str(downloads_dir(reflib_dir))
     Path(target_dir).mkdir(parents=True, exist_ok=True)
+    if cancel_event is None:
+        cancel_event = current().cancel
 
     def cancelled() -> bool:
         return bool(cancel_event and cancel_event.is_set())
@@ -209,6 +311,8 @@ def _download_resource(
         dest_path = str(
             download_path(reflib_dir, resource.dest_name.format(build=build))
         )
+        manifest = manifest_path(Path(dest_path))
+        had_manifest = manifest.is_file()
 
         if url is None:
             if not Path(dest_path).exists():
@@ -222,9 +326,8 @@ def _download_resource(
             and Path(dest_path).exists()
             and not Path(dest_path + ".tbi").exists()
         ):
-            # A file the user saved here (e.g. Illumina's full set): indexed
-            # locally below, never treated as a partial download and replaced.
-            logging.info(f"Using manually downloaded {label}: {dest_path}")
+            # Keep a local copy in place; verify it below if it was managed.
+            logging.info(f"Rebuilding missing index for {label}: {dest_path}")
         elif resource.published_index:
             if not _download_indexed(
                 label, url, dest_path, progress_callback, cancel_event
@@ -235,33 +338,53 @@ def _download_resource(
             continue
         else:
             logging.info(f"Downloading {label}...")
-            if not download_file(
-                url,
-                dest_path,
-                progress_callback,
-                cancel_event,
-                expected_sha256=resource.sha256.get(url),
-            ):
+            try:
+                if not _download_and_index(
+                    resource, url, Path(dest_path), progress_callback, cancel_event
+                ):
+                    success = False
+            except DownloadCancelled:
+                return False
+            except (OSError, subprocess.SubprocessError, WGSExtractError) as e:
+                logging.error(f"Failed to prepare {label}: {e}")
                 success = False
-                continue
             if cancelled():
                 return False
+            continue
 
         if resource.tabix_args is None:
             continue
         try:
-            if not _has_gzip_magic(dest_path):
+            managed = (url is None or resource.published_index) and verify_if_recorded(
+                Path(dest_path)
+            )
+            malformed = not _has_gzip_magic(dest_path)
+            if managed and is_bgzf(dest_path):
+                malformed = not _has_bgzf_eof(dest_path)
+            if malformed:
+                # Managed bytes reached here only if the digest matched.
                 Path(dest_path).unlink()
+                if managed or not had_manifest:
+                    manifest.unlink(missing_ok=True)
+                raise WGSExtractError(f"{dest_path} is not complete gzip data.")
+            if managed and not is_bgzf(dest_path):
                 raise WGSExtractError(
-                    f"{dest_path} is not gzip data (an error or login page?); removed."
+                    f"{dest_path} is a verified gzip file, not BGZF. Keep the "
+                    "download and its manifest together, and place a copy "
+                    "without the manifest at this path to prepare it manually."
                 )
-            bgzf_path = ensure_bgzf(dest_path, None, cancel_event)
+            bgzf_path = (
+                dest_path if managed else ensure_bgzf(dest_path, None, cancel_event)
+            )
             if bgzf_path is None:
                 return False
             logging.info(f"Indexing {label}...")
             run_command(
                 ["tabix", "-f", *resource.tabix_args, bgzf_path], capture_output=True
             )
+            if resource.published_index:
+                # The locally generated index is not the upstream download.
+                manifest_path(Path(f"{bgzf_path}.tbi")).unlink(missing_ok=True)
         except (OSError, subprocess.SubprocessError, WGSExtractError) as e:
             logging.error(f"Failed to prepare {label}: {e}")
             success = False
@@ -286,6 +409,7 @@ def _download_indexed(
         logging.error(f"Checking {label} needs tabix, which was not found.")
         return False
     downloaded = not (Path(dest).is_file() and Path(dest + ".tbi").is_file())
+    manifests = [manifest_path(Path(dest + suffix)) for suffix in ("", ".tbi")]
     if downloaded:
         # The data before its index, so the index is never older than the data.
         for suffix in ("", ".tbi"):
@@ -294,7 +418,15 @@ def _download_indexed(
                 url + suffix, dest + suffix, progress_callback, cancel_event
             ):
                 return False
+            if not suffix and not (is_bgzf(dest) and _has_bgzf_eof(dest)):
+                logging.error(f"{label} download is not complete BGZF; removing it.")
+                Path(dest).unlink()
+                manifests[0].unlink(missing_ok=True)
+                return False
     try:
+        if not downloaded:
+            verify_if_recorded(Path(dest))
+            verify_if_recorded(Path(dest + ".tbi"))
         _check_indexed(dest)
     except (OSError, subprocess.SubprocessError, WGSExtractError) as e:
         if not downloaded:
@@ -303,18 +435,26 @@ def _download_indexed(
         logging.error(f"{label} failed its check ({e}); removing it to re-download.")
         for suffix in ("", ".tbi"):
             Path(dest + suffix).unlink(missing_ok=True)
+        for path in manifests:
+            path.unlink(missing_ok=True)
         return False
     logging.info(f"{label} is installed: {dest}")
     return True
 
 
+def _has_bgzf_eof(dest: str) -> bool:
+    with open(dest, "rb") as f:
+        if f.seek(0, 2) < len(_BGZF_EOF):
+            return False
+        f.seek(-len(_BGZF_EOF), 2)
+        return f.read() == _BGZF_EOF
+
+
 def _check_indexed(dest: str) -> None:
     """A complete BGZF file whose index matches it: the file ends with the BGZF
     EOF block, and the last contig reads through the index to its end."""
-    with open(dest, "rb") as f:
-        f.seek(-len(_BGZF_EOF), 2)
-        if f.read() != _BGZF_EOF:
-            raise WGSExtractError("it is truncated (no BGZF end-of-file block)")
+    if not _has_bgzf_eof(dest):
+        raise WGSExtractError("it is truncated (no BGZF end-of-file block)")
     contigs = run_command(["tabix", "-l", dest], capture_output=True).stdout.split()
     if not contigs:
         raise WGSExtractError("its index lists no contigs")
@@ -377,16 +517,18 @@ def download_revel(
     return _download_resource(_REVEL, reflib_dir, cancel_event, progress_callback)
 
 
-def _matches_published_md5(path: str, url: str) -> bool:
-    """Whether path matches the <url>.md5 file published next to it."""
+def _check_published_md5(path: Path, url: str, filename: str) -> None:
+    """Verify against the <url>.md5 file published next to the resource."""
+    require_network("CADD checksum lookup", large=False)
     with urlopen(url + ".md5", timeout=60) as response:
-        expected: str = response.read().decode().split()[0].lower()
-    logging.info(f"Verifying MD5 of {Path(path).name}...")
+        fields = response.read(4096).decode().split()
+    logging.info("Verifying MD5 of %s...", filename)
     digest = hashlib.md5(usedforsecurity=False)
     with open(path, "rb") as f:
         while chunk := f.read(8 << 20):
             digest.update(chunk)
-    return digest.hexdigest() == expected
+    if not fields or digest.hexdigest() != fields[0].lower():
+        raise WGSExtractError(f"{filename} does not match the published MD5.")
 
 
 def download_cadd(
@@ -406,6 +548,7 @@ def download_cadd(
     for remote_name, local_name in files:
         dest = str(download_path(reflib_dir, local_name))
         if Path(dest).is_file() and Path(dest + ".tbi").is_file():
+            verify_indexed_download(Path(dest))
             logging.info(f"{local_name} is already installed.")
             continue
         url = f"{CADD_BASE_URL}/{remote_dir}/{remote_name}"
@@ -415,30 +558,28 @@ def download_cadd(
         for suffix in ("", ".tbi"):
             path, label = dest + suffix, f"CADD {build} {remote_name}{suffix}"
             kept = not suffix and Path(dest).is_file()
-            if not kept:
-                logging.info(f"Downloading {label}...")
-                if not download_file(
-                    url + suffix, path, progress_callback, cancel_event
-                ):
-                    return False
+            source_url = url + suffix
+
+            def verify(
+                staged: Path, source: str = source_url, filename: str = Path(path).name
+            ) -> None:
+                _check_published_md5(staged, source, filename)
+
             try:
-                matches = _matches_published_md5(path, url + suffix)
-            except OSError as e:
+                if kept:
+                    verify_if_recorded(Path(path))
+                    verify(Path(path))
+                else:
+                    logging.info(f"Downloading {label}...")
+                    if not download_file(
+                        source_url,
+                        path,
+                        progress_callback,
+                        cancel_event,
+                        verify_checksum=verify,
+                    ):
+                        return False
+            except (OSError, ValueError, WGSExtractError) as e:
                 logging.error(f"{label}: {e}")
                 return False
-            if matches:
-                continue
-            if kept:
-                # Possibly the user's own copy: reported, never removed.
-                logging.error(
-                    f"{label}: {path} does not match the published MD5; "
-                    "remove it and rerun to download it again."
-                )
-            else:
-                Path(path).unlink()
-                logging.error(
-                    f"{label}: {path} failed its MD5 check and was removed; "
-                    "rerun to download it again."
-                )
-            return False
     return True

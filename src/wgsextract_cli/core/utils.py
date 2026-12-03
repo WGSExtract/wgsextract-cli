@@ -6,18 +6,15 @@ import os
 import re
 import shlex
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
 import threading
-import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from os import PathLike
 from pathlib import Path
 from typing import (
     IO,
-    Any,
     Concatenate,
     Literal,
     ParamSpec,
@@ -26,7 +23,8 @@ from typing import (
     overload,
 )
 
-from wgsextract_cli.core import execution_context, live_status
+from wgsextract_cli.core import execution_context, live_status, stop
+from wgsextract_cli.core._managed_popen import ManagedPopen
 from wgsextract_cli.core.alignment.samtools_commands import (
     get_sam_index_cmd as get_sam_index_cmd,
 )
@@ -39,19 +37,21 @@ from wgsextract_cli.core.alignment.samtools_commands import (
 from wgsextract_cli.core.download_progress import CancelEvent, redact_urls
 from wgsextract_cli.core.errors import WGSExtractError as WGSExtractError
 from wgsextract_cli.core.paths import PathInput, command_is_path, expand_path
+from wgsextract_cli.core.pipeline_status import check_pipeline, wait_for_pipeline
 from wgsextract_cli.core.process_registry import (
     cleanup_processes as cleanup_processes,
 )
 from wgsextract_cli.core.process_registry import (
+    close_pipes,
     proc_registry,
     process_group_kwargs,
-    remember_process_group,
     terminate_trees,
 )
 from wgsextract_cli.core.process_registry import (
     wait_with_cancel as wait_with_cancel,
 )
 from wgsextract_cli.core.progress import Heartbeat, Worker, process_cpu_seconds
+from wgsextract_cli.core.ref_library.lookup import restricted_hts_env
 from wgsextract_cli.core.resource_policy import (
     get_resource_defaults as _get_resource_defaults,
 )
@@ -348,10 +348,17 @@ def run_command(
     cwd: PathInput | None = None,
     *,
     redact_output_urls: bool = False,
+    private_arguments: bool = False,
 ) -> subprocess.CompletedProcess[str]:
-    """Helper to run subprocess with logging and registry."""
+    """Run a registered subprocess; private arguments also hide raw errors."""
+    stop.checkpoint()
+    capture_output = capture_output or private_arguments
     cmd_list = _normalize_subprocess_cmd(cmd)
-    display_cmd = [redact_urls(part) for part in cmd_list]
+    display_cmd = (
+        [*cmd_list[:2], "<private arguments>"]
+        if private_arguments
+        else [redact_urls(part) for part in cmd_list]
+    )
     record_command(display_cmd)
 
     cmd_str = " ".join(display_cmd)
@@ -375,16 +382,16 @@ def run_command(
 
     text_mode = capture_output or stdout is None
     try:
-        process = subprocess.Popen(
+        process = proc_registry.spawn(
+            cmd_str,
             cmd_list,
             stdout=proc_stdout,
             stderr=proc_stderr,
             stdin=stdin,
             text=text_mode,
             errors="replace" if text_mode else None,
-            env=env,
+            env=restricted_hts_env(cmd_list, env),
             cwd=cwd,
-            **process_group_kwargs(),
         )
     except OSError as error:
         for fd in (stderr_read, stderr_write):
@@ -403,26 +410,21 @@ def run_command(
             daemon=True,
         )
         stderr_thread.start()
-    proc_registry.register_process(cmd_str, process)
     try:
-        if sys.platform == "win32":
-            # Infinite Windows waits defer Python's main-thread signal handlers.
-            while True:
-                try:
-                    res_stdout, res_stderr = process.communicate(timeout=0.5)
-                    break
-                except subprocess.TimeoutExpired:
-                    pass
-        else:
-            res_stdout, res_stderr = process.communicate()
+        while True:
+            stop.checkpoint()
+            try:
+                res_stdout, res_stderr = process.communicate(timeout=0.1)
+                break
+            except subprocess.TimeoutExpired:
+                pass
         for thread in [stderr_thread, *relay_threads]:
             if thread is None:
                 continue
-            if sys.platform == "win32":
-                while thread.is_alive():
-                    thread.join(timeout=0.5)
-            else:
-                thread.join()
+            while thread.is_alive():
+                stop.checkpoint()
+                thread.join(timeout=0.1)
+        stop.checkpoint()
         if check and process.returncode != 0:
             if stderr_read is not None:
                 res_stderr = "\n".join(
@@ -431,54 +433,26 @@ def run_command(
             raise ToolExecutionError(
                 process.returncode,
                 display_cmd,
-                res_stdout,
-                redact_urls(res_stderr, sources=cmd_list)
-                if isinstance(res_stderr, str)
-                else res_stderr,
+                None if private_arguments else res_stdout,
+                None
+                if private_arguments
+                else (
+                    redact_urls(res_stderr, sources=cmd_list)
+                    if isinstance(res_stderr, str)
+                    else res_stderr
+                ),
             )
         return subprocess.CompletedProcess(
             cmd_list, process.returncode, res_stdout, res_stderr
         )
-    except KeyboardInterrupt:
-        if sys.platform == "win32":
-            # Only this operation's tools: other library calls keep theirs.
-            proc_registry.cleanup(execution_context.current().process_scope)
-        else:
-            # The tool runs in its own session, so Ctrl-C did not reach it.
-            terminate_trees([process])
+    except BaseException:
+        terminate_trees([process])
         raise
     finally:
+        close_pipes(process)
         proc_registry.unregister_process(cmd_str, process)
         if stderr_thread:
             stderr_thread.join(timeout=0.1)
-
-
-class _RelayedPopen(subprocess.Popen[Any]):
-    """A tool whose output to the terminal is relayed by threads: it is not
-    finished, for wait() and poll(), until they have copied all of it."""
-
-    relays: Sequence[threading.Thread] = ()  # noqa: TID251 -- an annotation
-
-    def poll(self) -> int | None:
-        returncode = super().poll()
-        if returncode is None or any(relay.is_alive() for relay in self.relays):
-            return None
-        return returncode
-
-    def wait(self, timeout: float | None = None) -> int:
-        if timeout is None:
-            returncode = super().wait()
-            for relay in self.relays:
-                while relay.is_alive():
-                    relay.join(0.5)  # an endless join defers Ctrl-C on Windows
-            return returncode
-        deadline = time.monotonic() + timeout
-        returncode = super().wait(timeout)
-        for relay in self.relays:
-            relay.join(max(0.0, deadline - time.monotonic()))
-            if relay.is_alive():
-                raise subprocess.TimeoutExpired(self.args, timeout)
-        return returncode
 
 
 @overload
@@ -518,6 +492,7 @@ def popen(
     Start a registered subprocess without waiting for it.
     Default text=False to allow binary pipes (BAM/BCF).
     """
+    stop.checkpoint()
     cmd_list = _normalize_subprocess_cmd(cmd)
     display_cmd = [redact_urls(part) for part in cmd_list]
     record_command(display_cmd)
@@ -528,26 +503,27 @@ def popen(
     relays: list[_Relay] = []
     child_stdout = _relay_if_terminal(_child_stdout(stdout), 1, "stdout", relays)
     child_stderr = _relay_if_terminal(stderr, 2, "stderr", relays)
-    launch = _RelayedPopen if relays else subprocess.Popen
+    interruptible = stop.checkpoints_enabled()
     try:
-        process = launch(
+        process = proc_registry.spawn(
+            cmd_str,
             cmd_list,
+            factory=ManagedPopen if relays or interruptible else None,
             stdout=child_stdout,
             stderr=child_stderr,
             stdin=stdin,
             text=text,
             errors="replace" if text else None,
-            env=env,
+            env=restricted_hts_env(cmd_list, env),
             cwd=cwd,
-            **process_group_kwargs(),
         )
     except OSError as error:
         _start_relays(relays, launched=False)
         raise ToolLaunchError(launch_error_message(cmd_list[0], error)) from error
-    remember_process_group(process)
-    if isinstance(process, _RelayedPopen):
+    if isinstance(process, ManagedPopen):
+        if interruptible:
+            process.make_pipes_interruptible()
         process.relays = _start_relays(relays, launched=True)
-    proc_registry.register_process(cmd_str, process)
 
     def _unregister_finished_process() -> None:
         process.wait()
@@ -557,17 +533,6 @@ def popen(
         target=_unregister_finished_process, daemon=True
     ).start()
     return process
-
-
-def _stderr_tail(stream: IO[bytes], max_lines: int = 20) -> str:
-    stream.seek(0)
-    lines = stream.read().decode(errors="replace").strip().splitlines()
-    return "\n".join(lines[-max_lines:])
-
-
-def _is_sigpipe(returncode: int) -> bool:
-    sigpipe = getattr(signal, "SIGPIPE", None)
-    return sigpipe is not None and returncode in (-sigpipe, 128 + sigpipe)
 
 
 def _running(proc: subprocess.Popen[bytes]) -> bool:
@@ -586,22 +551,29 @@ def run_pipeline(
     heartbeat: bool = False,
     expected_reads: int | None = None,
     estimate: Callable[[], tuple[float, float]] | None = None,
+    keep_stderr: Mapping[int, PathInput] | None = None,
+    fail_fast: bool = False,
 ) -> None:
     """
     Run commands connected stdout-to-stdin, wait for every stage, and raise
-    WGSExtractError naming each stage that failed.
+    WGSExtractError naming the failed stages, omitting secondary pipe errors.
 
     Each stage's stderr is spooled to a temp file so a chatty stage cannot fill
     an unread pipe and deadlock the pipeline; a failing stage's stderr tail is
-    included in the error. An upstream stage killed by SIGPIPE is not a failure
-    when every later stage succeeded (the consumer intentionally stopped early).
+    included in the error. An upstream SIGPIPE is secondary when a downstream
+    stage failed or all downstream stages succeeded and stopped reading early.
     Cancellation kills and reaps every started stage before closing its files.
+    ``fail_fast`` also stops waiting for live stages on a real stage failure,
+    for streams whose upstream may otherwise wait indefinitely for input.
     ``estimate`` returns the shares of the input read and output written,
     which the heartbeat shows until a stage reports its read count.
+    ``keep_stderr`` maps a stage's index to a file that receives its whole
+    stderr and is kept, for callers that read a tool's report.
     """
     if not stages:
         raise ValueError("run_pipeline requires at least one stage")
 
+    kept = {index: os.fspath(path) for index, path in (keep_stderr or {}).items()}
     procs: list[subprocess.Popen[bytes]] = []
     pipeline_step = contextlib.ExitStack()
     stderr_files: list[IO[bytes]] = []
@@ -656,6 +628,7 @@ def run_pipeline(
                     for line in lines:
                         monitor.read_line(line.decode(errors="replace"))
 
+    failed = True
     try:
         upstream: ProcessStream = stdin
         for index, stage in enumerate(stages):
@@ -663,18 +636,12 @@ def run_pipeline(
                 raise WGSExtractError(f"{description} cancelled")
             is_last = index == len(stages) - 1
             err_file: IO[bytes]
-            if heartbeat or active_run_log():
-                err_file = (
-                    tempfile.NamedTemporaryFile(delete=False, dir=stderr_dir)
-                    if stderr_dir is not None
-                    else tempfile.NamedTemporaryFile(delete=False)
-                )
+            if index in kept:
+                err_file = open(kept[index], "w+b")
+            elif heartbeat or active_run_log():
+                err_file = tempfile.NamedTemporaryFile(delete=False, dir=stderr_dir)
             else:
-                err_file = (
-                    tempfile.TemporaryFile(dir=stderr_dir)
-                    if stderr_dir is not None
-                    else tempfile.TemporaryFile()
-                )
+                err_file = tempfile.TemporaryFile(dir=stderr_dir)
             stderr_files.append(err_file)
             if heartbeat or active_run_log():
                 args = progress_args[index]
@@ -741,48 +708,21 @@ def run_pipeline(
                 ),
             )
             monitor.__enter__()
-        returncodes = []
-        for proc in procs:
-            while cancel_event is not None and proc.poll() is None:
-                if cancel_event.is_set():
-                    raise WGSExtractError(f"{description} cancelled")
-                try:
-                    proc.wait(timeout=0.1)
-                except subprocess.TimeoutExpired:
-                    pass
-            returncodes.append(proc.wait())
+        status = wait_for_pipeline(
+            procs, cancel_event, description, fail_fast=fail_fast
+        )
         if monitor:
             monitor.__exit__()
             monitor = None
-        failures: list[str] = []
-        for index, (stage, returncode) in enumerate(
-            zip(stages, returncodes, strict=True)
-        ):
-            # Label from the caller's argv, not the resolved (possibly wrapped) one.
-            args = _caller_args(stage)
-            stage_name = " ".join([Path(args[0]).name, *args[1:2]]) if args else "?"
-            tail = _stderr_tail(stderr_files[index])
-            downstream_ok = all(code == 0 for code in returncodes[index + 1 :])
-            if returncode == 0 or (_is_sigpipe(returncode) and downstream_ok):
-                if tail:
-                    logging.debug(f"{stage_name} stderr:\n{tail}")
-                continue
-            detail = f"{stage_name} (exit {returncode})"
-            if block := blocked_child(tail):
-                detail += f": {block}"
-            elif tail:
-                detail += f":\n{tail}"
-            failures.append(detail)
-        if failures:
-            raise WGSExtractError(f"{description} failed in " + "\n".join(failures))
+        check_pipeline(
+            status, [_caller_args(stage) for stage in stages], stderr_files, description
+        )
+        failed = False
     finally:
-        terminate_trees([proc for proc in procs if proc.poll() is None])
+        if failed or any(proc.poll() is None for proc in procs):
+            terminate_trees(procs)
         for proc in procs:
-            if proc.poll() is None:
-                proc.kill()
-                proc.wait()
-            if proc.stdout:
-                proc.stdout.close()
+            close_pipes(proc)
         if monitor:
             monitor.__exit__()
         pipeline_step.close()
@@ -791,5 +731,5 @@ def run_pipeline(
         for err_file in stderr_files:
             name = err_file.name
             err_file.close()
-            if isinstance(name, str):
+            if isinstance(name, str) and name not in kept.values():
                 Path(name).unlink(missing_ok=True)

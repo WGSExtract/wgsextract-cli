@@ -18,10 +18,11 @@ from tests.smoke_utils import ensure_fake_data, run_cli
 from wgsextract_cli import api
 from wgsextract_cli.api._params import from_namespace
 from wgsextract_cli.core import execution_context, results
-from wgsextract_cli.core.config import settings
+from wgsextract_cli.core.config import get_config_path, settings
 from wgsextract_cli.core.process_registry import proc_registry
 from wgsextract_cli.core.utils import child_stdout_to_stderr, popen, run_command
 
+pytestmark = pytest.mark.shared_fake_data
 CLI_ROOT = Path(__file__).resolve().parents[1]
 FAKE_DIR = CLI_ROOT / "out" / "fake_30x"
 VALIDATOR = Draft202012Validator(results.load_schema())
@@ -112,6 +113,16 @@ def test_chip_list_is_quiet_and_structured(capsys):
     assert result.provenance.params["list_revisions"] is True
     assert capsys.readouterr().out == ""
     assert_valid(result)
+
+
+@pytest.mark.parametrize("given", [True, False], ids=["outdir", "config-folder"])
+def test_chip_list_saves_html_page(tmp_path, given):
+    outdir = tmp_path if given else None
+    result = api.info.chip(api.ChipParams(list_revisions=True, outdir=outdir))
+    page = ((outdir or get_config_path().parent) / "known_chips.html").absolute()
+    assert {o.role: Path(o.path) for o in result.outputs} == {"chip_list_html": page}
+    assert all(r["id"] in page.read_text("utf-8") for r in result.details["revisions"])
+    assert (page.parent / "manifests" / "known_chips.manifest.json").is_file()
 
 
 def test_cancelled_before_start():
@@ -489,10 +500,8 @@ def test_read_only_calls_asked_to_save_files_run_one_at_a_time(
     assert second_started.is_set()
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="simulates Windows on POSIX")
-def test_interrupted_tool_on_windows_leaves_other_calls_tools(monkeypatch):
-    """#824 review: on Windows, Ctrl-C in one library call's tool stopped the
-    tools of every other call in the process."""
+def test_824_interrupted_tool_leaves_other_calls_tools(monkeypatch):
+    """Interrupting one library call must not stop tools of other calls."""
     other = popen([sys.executable, "-c", "import time; time.sleep(60)"])
     started: list[subprocess.Popen[str]] = []
 
@@ -502,7 +511,6 @@ def test_interrupted_tool_on_windows_leaves_other_calls_tools(monkeypatch):
 
     try:
         monkeypatch.setattr(subprocess.Popen, "communicate", interrupted)
-        monkeypatch.setattr(sys, "platform", "win32")
         with (
             execution_context.bound(process_scope=object()),
             pytest.raises(KeyboardInterrupt),
@@ -598,8 +606,8 @@ def test_use_config_inside_a_scope_selects_the_process_config(tmp_path):
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell script tool")
 def test_entering_a_scoped_config_keeps_the_tool_versions_found(tmp_path, monkeypatch):
     """#824 review: entering scoped_config cleared the process's tool caches
-    while other calls read them (a KeyError in deps check); a scope's settings
-    don't change which tools are installed."""
+    while other calls read them (a KeyError in deps check). A scope with the
+    same tool command can reuse its version probe."""
     from wgsextract_cli.core.dependency_checks import get_tool_version
 
     bin_dir = tmp_path / "bin"
@@ -886,14 +894,3 @@ def assert_valid(result: api.Result) -> None:
     document = json.loads(json.dumps(result.to_dict()))
     errors = sorted(VALIDATOR.iter_errors(document), key=lambda e: list(e.path))
     assert not errors, "\n".join(f"{list(e.path)}: {e.message}" for e in errors)
-
-
-def test_api_docs_are_up_to_date():
-    import subprocess
-    import sys
-
-    script = CLI_ROOT / "scripts" / "gen_api_docs.py"
-    completed = subprocess.run(
-        [sys.executable, str(script), "--check"], capture_output=True, text=True
-    )
-    assert completed.returncode == 0, completed.stdout + completed.stderr

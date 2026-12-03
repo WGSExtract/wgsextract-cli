@@ -1,9 +1,11 @@
 # Calling, annotating and typing variants
 
-Use the [command reference](commands.md) for all callers and options.
+Use the [command reference](https://wgsextract.github.io/wgsextract-cli/commands.html) for all callers and options.
 [Confidence labels and caller accuracy](variant-confidence.md) describe what
 the results can establish; research findings require clinical confirmation.
 For long reads, also read [ONT/PacBio support](ont.md).
+To count variants across samples without treating missing calls as reference,
+see [local cohort summaries](cohort.md).
 
 ## bcftools calling and consensus
 
@@ -46,14 +48,37 @@ they do not change output.
 
 ## Trios
 
+For set comparisons across callers or family members instead of an inheritance
+analysis, see [Compare local VCFs](variant-comparison.md).
+
 `vcf trio` accepts the proband's and parents' VCFs or BAM/CRAMs.
 `--proband` wins; otherwise normal `--vcf-input`/`--input` selection applies,
 including explicit `--input` over a configured VCF.
-Mixed chr/no-chr names normalize across primary, random, unplaced and ALT
-contigs; gVCFs follow the resolved reference's naming.
+Trio VCFs must have a common reference assembly, supported by matching
+recognized builds or matching lengths or MD5s on shared contigs. Conflicting
+builds, lengths, or MD5s are rejected before merge, including conflicts with
+the FASTA used for gVCF reference blocks. Mixed chr/no-chr names are normalized
+across primary, random, unplaced and ALT contigs.
 
-A missing parental VCF record or low-GQ reference block cannot prove absence:
-de novo lists can fill with inherited calls, which raises a warning.
+When merging gVCF reference blocks, analyze symbolic structural variants
+that rely on `INFO/END` separately: the block merge would discard their span.
+
+Single-sample VCFs select their only sample automatically. For multi-sample
+VCFs, use `--proband-sample`, `--mother-sample`, and `--father-sample` for the
+respective roles. You can give the same joint-called VCF for all three paths
+if you select a different sample for each role. The manifest records the
+selected names alongside the role paths. A
+[configured sample identity](usage.md#choosing-a-vcf-sample) can identify the
+proband, not either parent.
+
+Sites with a failed `FILTER` are dropped from each source before merging.
+`PASS` and `.` (not filtered) are retained. The main de novo file and count
+require a complete heterozygous child call with GQ ≥20 and no failed
+genotype filter (`FORMAT/FT`). A missing parental record, failed call, or
+low-GQ reference block cannot prove absence. Potential matches without
+confident parental genotypes go in `trio_denovo_inconclusive.vcf.gz`, not
+the main de novo output.
+
 With BAM/CRAMs, the child is called first, then all three are jointly
 genotyped at its positions so parental depth/allele counts are known.
 Samples are role-named even if every input has `SM:WGSE` (WGS Extract v4).
@@ -168,13 +193,99 @@ BED file. Text ranges use 1-based inclusive coordinates and accept thousands
 separators, as in `chr1:1,000-2,000`. If a comma could separate a whole contig
 name rather than group digits, use a BED file to make the selection explicit.
 
+## Preparing a VCF from a provider
+
+VCFs from sequencing services often stop other tools: plain gzip instead of
+BGZF, no or a stale index, unsorted records, `1` where the reference says
+`chr1`, or records on contigs and INFO/FORMAT/FILTER IDs the header never
+declares. `vcf prepare` reads the VCF once, repairs what it finds and writes
+`<stem>_prepared.vcf.gz` with a `.tbi` (`.csi` for contigs over 512 Mb). It
+never changes the input, and checks the prepared record count before
+publishing, so no record is lost.
+
+- `--ref` names, orders and sizes the contigs as the reference does and
+  counts records whose REF differs from it (kept unchanged). A VCF whose
+  contig lengths or positions show another build is refused.
+- `--normalize` (needs `--ref`) splits multiallelic records
+  (`bcftools norm -m -any`, the original in INFO/`OLD_MULTIALLELIC`) and
+  left-aligns indels (the original in INFO/`OLD_VARIANT`). Records on
+  contigs the reference lacks are split too, but neither REF-checked nor
+  left-aligned.
+- Undeclared IDs are declared as `Type=String` so their values stay exactly
+  as written. Legacy FTDNA FILTER expressions such as `DP=1` are refused with
+  a pointer to [`repair ftdna-vcf`](ftdna-vcf-repair.md).
+- An already valid VCF is copied and indexed with no repairs; running it
+  again on its own output repairs nothing.
+
+Each repair is a `vcf_prepare_*` warning in the result manifest with its
+counts: `recompressed`, `index_rebuilt`, `contigs_renamed`,
+`contigs_declared`, `contig_lengths_added`, `contigs_reordered`,
+`ids_declared`, `sorted`, `multiallelics_split` and `left_aligned`. Findings
+it leaves alone are `ref_mismatch`, `not_left_aligned`,
+`contigs_not_in_reference` and `contig_lengths_unknown`. The metrics give
+`records_in`, `records_out`, `input_compression`, `input_index` and the
+number of `repairs`.
+
+## Indexes and gVCFs
+
+`vcf index` indexes a bgzipped VCF in place (`.tbi`, or `.csi` for contigs
+over 512 Mb) or a BCF (`.csi`), replacing any index it has; `vcf unindex`
+deletes them. A plain or gzip VCF can't be indexed. Lab vendors often deliver
+plain gzip, which many tools refuse: `vcf bgzf` recompresses it as BGZF and
+indexes it, changing nothing else (`bgzip` keeps every byte). It writes the
+input's name in the output folder, never over the input; `vcf prepare` also
+repairs what else stops other tools.
+
+`vcf info` says whether a file is a gVCF, with reference (no-variant) blocks
+beside its calls, or a VCF of calls only. It decides as the other gVCF-aware
+commands do: the header lines that declare reference evidence, else blocks
+among the first records (ALT `<NON_REF>` or `<*>`, or ALT `.` with an `END`).
+`vcf gvcf-to-vcf` writes a gVCF's calls as a regular VCF with its index:
+reference blocks and no-calls are dropped, the symbolic alleles and their
+likelihoods trimmed (`bcftools view -a`, which also adds `AC` and `AN`), and
+`END` and the gVCF header lines removed. `sample.g.vcf.gz` gives
+`sample.vcf.gz`; other names `<stem>_variants.vcf.gz`.
+
+`vcf merge` joins one sample's VCFs from different callers or variant types,
+such as one caller's SNPs and another's SVs, into one VCF sorted by position
+(`bcftools concat --allow-overlaps`), with its index:
+
+```bash
+wgsextract vcf merge --vcf-input gatk.vcf.gz --extra-vcf sv.vcf.gz --extra-vcf cnv.vcf.gz
+```
+
+Every record is kept, so a variant two callers found appears twice; use
+`vcf compare` to see where callers agree. Each VCF must hold one sample. A
+part whose sample is named differently (Sniffles names it after the file) is
+renamed to the first VCF's sample, with a `merge_sample_renamed` warning, so
+merge only VCFs of the same person. VCFs whose headers give a chromosome
+different lengths, however they spell it (`1` or `chr1`), were called on
+different reference builds and are refused, as are VCFs that spell one
+chromosome differently: give them the reference's names with `vcf prepare
+--ref` first. The merge
+is `<stem>_merged.vcf.gz`, from the first VCF, unless `--output` names it.
+
 ## Structural variants
 
 `vcf sv` defaults to Delly 2 (`delly sr`); `vcf cnv` uses `delly cnv`,
 which needs no mappability map (`--map` is accepted but ignored).
+On macOS, install Delly with `pixi install --locked -e delly`. WGS Extract
+finds it in that environment; Delly still requires htslib 1.24, while the
+macOS builds of bcftools 1.25 require htslib 1.25.
 ONT detection/`--ont` or `--long-read` selects Sniffles; `--pacbio` supports
 pbsv/Sniffles. Explicit `--caller` wins, but Delly with a long-read flag
 or pbsv with ONT is rejected. See [structural variants](ont.md#structural-variants).
+
+Delly (`vcf sv` and `vcf cnv`) and Sniffles accept a single region, a
+comma-separated list such as `chr1:1-10000,chr1:20000-40000`, or a BED file.
+Text ranges are 1-based and inclusive; BED intervals are 0-based and half-open.
+Low-coverage checks sample the same selected intervals with either format.
+For Delly and Sniffles, `chr1:1000` or `chr1:1000-` runs through the end of
+the contig, and `chr1:-1000` starts at base 1. BEDPE files are not supported.
+Region contigs must be present in both the alignment and the reference. pbsv
+accepts one region only, not a list or BED file. The same limits apply to
+`vcf call --types sv` or `--types cnv`. If SNPs or indels are also requested,
+use text regions: the small-variant stage does not accept a BED file.
 
 ## One gene
 
@@ -200,6 +311,12 @@ each came from), `coverage` (gene, 100 bins and each distinct exon, with
 `below` when any base is under the threshold) and `notices`. A notice names
 what is missing and the command that makes it (`ref gene-map`, `vep run`,
 `vcf clinvar`, `vcf gnomad`, `vcf acmg`, `vcf call`); nothing is downloaded.
+
+`info gene` has no online mode. The desktop's optional
+[gene.iobio hand-off](../gui/docs/gene-page.md#open-in-geneiobio) requires
+separate confirmation and does not share files. gene.iobio is free for
+academic and personal use; any other use (including commercial) requires a
+licence from Frameshift Genomics (info@frameshift.io). Not for clinical use.
 The desktop app's [gene page](../gui/docs/gene-page.md) shows this document.
 
 ## Annotation resources
@@ -214,9 +331,17 @@ Configure `confidence_*`,
 or override `--confidence-depth LOW HIGH` / `--confidence-gq LOW HIGH`.
 See [rules, rationale and validation](variant-confidence.md).
 
-- `ref gnomad --release 4.1` streams native-GRCh38 exome/genome VCFs
-  (~880 GB, hours) into an allele-frequency-only table. Default 2.1.1 is
-  exome-only, lifted to hg38.
+- `ref gnomad --release 4.1 --download` streams the native-GRCh38 joint
+  exome/genome VCFs (~880 GB, hours). For each passing ALT with positive joint
+  frequency, the table keeps the joint frequency, maximum ancestry-group
+  frequency and alternate homozygote count. `vcf gnomad` transfers them to
+  `GNOMAD_AF`, `GNOMAD_POPMAX_AF` and `GNOMAD_NHOMALT`, respectively.
+  Older tables remain readable, but may omit fields or combine multiple ALTs
+  in one row. The same `--download` command rebuilds them in the current
+  per-allele format. Without `--download`, `ref gnomad
+  --release 4.1` checks the local table and can recreate a missing index
+  without fetching data. `ref gnomad --download` installs the default release,
+  2.1.1, which is exome-only and lifted to hg38.
 - `ref cadd` gets CADD v1.7 (~85 GB/build); `ref gerp` gets GERP++ bigWig.
   Annotation adds `CADD_RAW`/`CADD_PHRED` and `GERP`.
 - GERP/PhyloP bigWig lookups reuse bounded per-contig windows (pyBigWig's
@@ -257,6 +382,46 @@ First-use installs share a directory lock. Interrupted or cancelled transfers
 keep their download resume state for the next `--download` run;
 incomplete FASTA indexes are detected and repaired with the same consent.
 
+For a variants-only VCF delivered with its reads, add an indexed, coordinate-sorted
+BAM/CRAM from the **same sample**:
+
+```sh
+wgsextract vcf pharmcat --vcf-input sample.vcf.gz --alignment sample.cram \
+  --ref /path/to/reference-library
+```
+
+By default, the command looks in the configured reference library (or the
+library selected by `--ref`) for one indexed FASTA with the same contig names
+and lengths as the alignment header. This lookup stays offline. If there is
+no match or more than one, pass the original indexed FASTA with
+`--alignment-reference`. PharmCAT's own FASTA is still used for its definitions.
+The BAM/CRAM and its FASTA must use the same contig names. The VCF may use
+standard aliases such as `1` for `chr1`, but the builds must agree. A different
+read-group sample name is an error. When read groups name the sample, only
+reads from its named groups count. If there is no sample name, the command warns.
+
+An explicit `--alignment` replaces any automatically discovered companion gVCF;
+it cannot be combined with `--absent-to-ref`. Only definitions with no overlapping
+VCF record are eligible, so explicit no-calls and existing variants are not
+overwritten. A local `bcftools mpileup` checks only those definitions' reference
+bases, using mapping and base quality ≥20 and excluding reads with unavailable
+quality scores. Every base must meet the lower `--confidence-depth` threshold
+with only reference support. Read-level evidence of an insertion or deletion
+also prevents a reference call. Uncovered sites, insufficient depth,
+non-reference evidence, and sites with at least 10,000 reads before base-quality
+and overlapping-mate filters stay missing.
+This supplies diploid reference evidence, not new alternate genotypes or GQ.
+
+When using an alignment, a companion gVCF, or a WGS Extract depth-only gVCF
+as supplemental evidence, see `<stem>.reference-evidence.json` for the
+source, thresholds, counts and missing definitions (1-based PharmCAT coordinates).
+The result manifest includes the same summary without the missing list.
+
+In `details.pharmcat_genes`, each alternative includes PharmCAT's reported
+`activity_score` as-is (for example `"2.0"` or `"≥3.0"`), or `null` if absent.
+The gene-level `activity_score_consistent` is true only when every alternative
+reports the same usable score. Otherwise the gene-level `activity_score` is `null`.
+
 `typing smn` uses archived SMNCopyNumberCaller 1.1.2 (last Apache-2.0 release)
 for SMN1/SMN2 copy number. One SMN1 copy indicates a carrier, none SMA;
 two can be a “2+0” silent carrier, with associated g.27134T>G reported.
@@ -277,12 +442,85 @@ index FASTA with `--hla-index PATH`. STR typing compares with
 For ONT/PacBio use LongTR (`longtr`) or `--caller strkit` (`strkit`).
 See [repeat expansions](ont.md#repeat-expansions).
 
+### Long-read paralog typing
+
+`typing paraphase` calls copy number and haplotypes for groups of highly
+similar genes, such as SMN1/SMN2, PMS2 and its pseudogene, and STRC. It
+needs an indexed whole-genome PacBio HiFi or ONT BAM/CRAM and the matching
+indexed FASTA without ALT contigs. A BAM's unused decoys don't need to be
+in the FASTA. Paraphase is intended for high-coverage HiFi WGS (roughly
+20–30× or more). Read-group `PL` tags must all name the same platform
+(`PACBIO` or `ONT`). ONT is **experimental and unvalidated**; the result
+warning, manifest and call files mark it accordingly.
+
+```sh
+pixi install --locked -e paraphase
+wgsextract typing paraphase -i sample.cram --ref hs38.fa.gz --genes SMN1,PMS2,STRC -t 4
+```
+
+The optional environment (Linux and macOS) pins Paraphase 3.3.1 under
+[BSD-3-Clause-Clear](https://github.com/PacificBiosciences/paraphase/blob/v3.3.1/LICENSE).
+The command never installs tools or fetches reference data. Omit `--genes`
+to run the engine's full catalog. Version 3.3.1 supports 162 loci on GRCh38,
+11 on GRCh37/hg19, and just `smn1` on T2T-CHM13. GRCh38 and CHM13 use
+`chr`-prefixed chromosome names; GRCh37 also supports unprefixed names.
+Use Paraphase's [locus names](https://github.com/PacificBiosciences/paraphase/blob/v3.3.1/docs/regions.md)
+with `--genes` (case-insensitive).
+
+To use your own compatible Paraphase 3.3.2–4.x executable, pass
+`--pacbio-licensed-executable PATH` locally. This opts in to the
+[PacBio Software License Agreement](https://github.com/PacificBiosciences/paraphase/blob/v4.1.0/LICENSE.md),
+which permits analysis only of data generated on a PacBio instrument. Every
+input read group must be `PL:PACBIO`; the licensed executable is never run
+on ONT, mixed-platform or incompletely tagged inputs. The opt-in scans the
+alignment to check that each read belongs to a declared PacBio read group.
+The command does not install this executable. The selected engine and
+licence are recorded.
+
+The normalized `<stem>.paraphase.tsv` and `<stem>.paraphase.json`
+give one row or object per locus, with `gene`, `total_cn`, `call_status`,
+`experimental` and `gene_fields` (a JSON object in both formats).
+`total_cn` is for the **whole paralog family**, not the main gene;
+`gene_fields.gene_cn` holds the main-gene count when available. `no_call`
+means an undetermined CN (null in JSON, blank in TSV), not zero. SMN uses
+separate `smn1_cn` and `smn2_cn` counts: both reported is `called`, just one
+is `partial`, and neither is `no_call`. Its upstream `total_cn` may remain
+null even when both gene counts are reported. `called` does not mean every
+gene-specific field or haplotype was resolved.
+
+The JSON can also include `gene_copy_numbers`, keyed by gene symbol, and
+`structural_events`, with a `kind` and any reported haplotype, annotation
+or allele number. The TSV columns and `gene_fields` are unchanged. For RCCX,
+structural CYP21A2 and CYP21A1P copy counts can be summarized from complete
+phased allele annotations; a CYP21A1P–CYP21A2 fusion is listed separately.
+TNXB counts are included only when explicitly reported, not inferred from
+RCCX ending haplotypes.
+
+If a HiFi result explicitly supplies an unambiguous CYP2D6 star diplotype,
+`typing paraphase` writes `<stem>.cyp2d6.outside.tsv`. Pass it to
+`wgsextract vcf pharmcat --outside-call <stem>.cyp2d6.outside.tsv`. The file
+contains the diplotype, leaving PharmCAT to determine the phenotype. The
+supported Paraphase engines may report only CYP2D6 copy number, haplotypes
+or fusions, not a star diplotype; those results do not produce this file.
+Inconsistent, unresolved and experimental ONT CYP2D6 results also omit it.
+If CYP2D6-specific CN is known but a hybrid makes it unclear whether the
+diplotype and CN agree, no outside call is written.
+A successful rerun removes an outside call left by an earlier Paraphase
+run at the same output path, but leaves files from other tools alone.
+
+The original JSON (`<stem>.paraphase.raw.json`), haplotagged BAM and index,
+and any per-locus VCFs (`<stem>.paraphase.raw.<locus>.vcf`) are retained.
+In the 3.3.1 VCFs, each resolved haplotype has its own sample column
+with haploid genotypes. The columns preserve phase across variants;
+they are not different people or a single diploid genotype such as `0|1`.
+These results are not a diagnosis.
+
 ### Target copy-number screening
 
 Use `typing target-cnv` to estimate germline copy number over named intervals
 in an indexed short-read WGS BAM or CRAM. Supply a matching indexed FASTA
 and a BED (zero-based start, exclusive end; optional target name in column 4).
-For gene spans, use `panel bed --build BUILD --genes SYMBOLS --pad-kb 0`.
+For exact gene spans, use `panel bed --build BUILD --genes SYMBOLS --no-merge`.
 
 ```sh
 wgsextract typing target-cnv -i sample.cram --ref hs38.fa.gz --bed targets.bed
@@ -290,7 +528,11 @@ wgsextract typing target-cnv -i sample.cram --ref hs38.fa.gz --bed targets.bed
 
 The `<stem>.target-cnv.tsv` report includes mean read depth, GC fraction,
 the GC-matched baseline depth, and a copy-number class (`0`, `1`, `2`, or
-`3+`). The estimate is twice the target-to-autosomal depth ratio. The
+`3+`). It also reports the caller's exact GC and expected-coverage bin IDs;
+these are assigned before rounding the displayed fraction and depth.
+Use the table and its result manifest together for
+[research panel CNV calibration](panel.md#optional-target-cnv-burden).
+The estimate is twice the target-to-autosomal depth ratio. The
 baseline uses roughly 220 distributed 1 kb windows; reads and bases below
 quality 20, duplicates, secondary and supplementary alignments are
 excluded, and overlapping mates are counted once. BED targets cannot
@@ -307,16 +549,22 @@ T2T-CHM13v2.0. They round difficult intervals outward to 1 kb. Add
 `--download` to use the original mask boundaries; this fetches only
 two public BEDs for the assembly into the reference library, never
 sending any target or sample data. Masked intervals are usually withheld as
-`specialist_caller_required`. The exception is an exact whole-gene RefSeq
+`specialist_caller_required`. These rows report `gc_matched_depth` and
+`expected_coverage_bin` when a matching baseline bin exists, but leave
+`copy_number`, `confidence`, and `copy_number_estimate` blank.
+Panel audit excludes these rows from CNV scoring. The exception to
+withholding a call is an exact whole-gene RefSeq
 span for a curated deletion locus: GSTM1, GSTT1, UGT2B17, RHD, LCE3B or
 LCE3C, when present on that reference's primary assembly (for example, GSTT1
 has no primary span in the bundled GRCh38 annotations). BED labels alone do
 not qualify an interval. Relative to GC-matched diploid depth,
 ratios ≤0.15, 0.35–0.65, and 0.85–1.25 give CN 0, 1, and 2 respectively,
 with `medium` confidence and reason `masked_region_curated_call`. Other
-ratios stay withheld. On GRCh37/38, the `specialist` column recommends
-`typing smn`, `typing cyp2d6`, or external [RHtyper](https://github.com/disonchang/RHtyper)
-where applicable. A depth call does not determine RHD alleles or blood type.
+ratios stay withheld. At supported loci, the `specialist` column points to
+`typing smn`, `typing cyp2d6`, long-read `typing paraphase`, or external
+[RHtyper](https://github.com/disonchang/RHtyper). A depth call does not
+determine RHD alleles or blood type. The same recommendations appear in
+[exon callability](exon-callability.md) for known specialist exons.
 
 The existing sex check supplies the expected CN for non-PAR X and Y
 targets. Unknown sex and pseudoautosomal targets are not called; a

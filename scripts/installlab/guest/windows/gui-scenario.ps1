@@ -208,7 +208,7 @@ if ($Mode -eq "control") {
 }
 
 New-Item -ItemType Directory -Force -Path $Downloads | Out-Null
-Step "download_installer" @("curl.exe", "-fsSL", "-o", $Installer, $lab.LAB_GUI_INSTALLER_URL)
+Step "download_installer" @("curl.exe", "-fsSL", "--remove-on-error", "--retry", "3", "--retry-all-errors", "--connect-timeout", "15", "--max-time", "120", "--retry-max-time", "150", "-o", $Installer, $lab.LAB_GUI_INSTALLER_URL)
 # What a browser does to a download; SmartScreen keys off it.
 Set-Content -LiteralPath $Installer -Stream Zone.Identifier -Value "[ZoneTransfer]`r`nZoneId=3`r`nHostUrl=$($lab.LAB_GUI_INSTALLER_URL)"
 
@@ -255,6 +255,9 @@ $InstallDir = if ($app) { $app.InstallLocation.Trim('"') } else { Join-Path $env
 
 PsStep "setup" {
     $events = Join-Path $R "setup-events.ndjson"
+    # This automated setup on a disposable guest explicitly opts into downloads.
+    New-Item -ItemType Directory -Force -Path $AppData | Out-Null
+    Set-Content -LiteralPath (Join-Path $AppData "settings.json") -Encoding Ascii -Value '{"networkConsent":"accepted","networkMode":"full","checkForUpdatesAtLaunch":false}'
     $appEnv = @{
         GUI_FOR_CLI_AUTO_RUN_SETUP = "1"
         GUI_FOR_CLI_SETUP_EVENTS_LOG = $events
@@ -323,7 +326,11 @@ if (-not (Test-Path -LiteralPath (Join-Path $UsersWorkspace ".bundle-workspace")
     (Test-Path -LiteralPath (Join-Path $OldWorkspace ".bundle-workspace"))) {
     $Workspace = $OldWorkspace
 }
-$env:GUI_FOR_CLI_APP_SUPPORT_NAME = $AppIdentifier
+$ReferenceWorkspace = if ($UsersArgs.Count) { $UsersWorkspace } else { $Workspace }
+$Reference = Join-Path $ReferenceWorkspace "reference"
+New-Item -ItemType Directory -Force -Path $Reference | Out-Null
+Copy-Item -LiteralPath (Join-Path (Split-Path $PSScriptRoot) "hg19-mini.ploidy.txt") `
+    -Destination (Join-Path $Reference "ploidy.txt")
 $BundleRunner = Join-Path $InstallDir "app\dist\web\src\server\bundle-test-cli.js"
 # Released apps before the single-app layout use platform/typescript.
 if (-not (Test-Path -LiteralPath $BundleRunner)) {
@@ -334,8 +341,13 @@ $ActionArgs = @((Join-Path $InstallDir "node\node.exe"),
     "--plan", (Join-Path (Split-Path $PSScriptRoot) "gui-plan.json"), "--workspace", $Workspace) + $UsersArgs + @(
     "--report", (Join-Path $R "bundle-report.json"), "--log", (Join-Path $R "bundle-test.log"),
     (Join-Path $InstallDir "examples\EmbeddedBundle"))
-Step "actions" $ActionArgs $InstallDir
-Remove-Item Env:GUI_FOR_CLI_APP_SUPPORT_NAME
+$env:WGSEXTRACT_GUI_APP_DATA_NAME = Split-Path -Leaf $AppData
+$env:GUI_FOR_CLI_APP_SUPPORT_NAME = $AppIdentifier
+try {
+    Step "actions" $ActionArgs $InstallDir
+} finally {
+    Remove-Item Env:WGSEXTRACT_GUI_APP_DATA_NAME, Env:GUI_FOR_CLI_APP_SUPPORT_NAME
+}
 # The oracle reads outputs where the CLI lab keeps them.
 if (Test-Path -LiteralPath (Join-Path $Workspace "lab-output")) {
     Copy-Item -Path (Join-Path $Workspace "lab-output\*") -Destination (Join-Path $R "workload") -Recurse -Force

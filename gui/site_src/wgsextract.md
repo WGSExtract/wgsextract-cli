@@ -1,7 +1,7 @@
 ---
 output: 'wgsextract.html'
 title: 'WGSExtract and GUI-for-CLI'
-description: 'WGSExtract v0.8.9 workflows and how the first real app shaped GUI-for-CLI.'
+description: 'WGSExtract v0.12.0 workflows and how the first real app shaped GUI-for-CLI.'
 eyebrow: 'First real app'
 heading: 'WGS Extract CLI made GUI-for-CLI prove itself.'
 lede: 'The WGSExtract bundle is the first real application built through GUI-for-CLI. It pushed the project beyond demo controls into setup, command execution, data state, localization, and packaged releases.'
@@ -44,7 +44,7 @@ WGSExtract exercises data sources, state-dependent actions, persisted settings, 
 ::: wrap
 ## What the app exposes
 
-The desktop app bundles **WGSExtract CLI v0.8.9**. A **Basic / Advanced** switch in the sidebar keeps everyday controls up front; Advanced mode covers the CLI's remaining user options, and Basic runs commands with the hidden settings at their defaults. Nanopore reads work through the actions already in the app with no settings to change, and opt-in controls cover the rest. They start blank or unchecked, so automatic detection and `config.toml` defaults keep applying.
+The desktop app bundles **WGSExtract CLI v0.12.0**. Basic mode keeps everyday controls up front. Advanced mode shows more options, but experimental bonefish alignment is available only from the CLI. Hidden settings use their defaults in Basic mode. Nanopore reads work through the actions already in the app, and opt-in controls start blank or unchecked so automatic detection and `config.toml` defaults keep applying.
 
 ### Oxford Nanopore in existing actions
 
@@ -65,7 +65,7 @@ Nanopore (ONT) reads are detected from `PL:ONT` read groups or UUID read names.
 
 - **DeepVariant:** a model dropdown that defaults to automatic. Its ONT_R104 choice supports R10.4.1 chemistry only and needs x86-64. DeepVariant does not run on native Windows.
 - **SV Call:** a long-read mode (Nanopore or any long-read data) and an optional tandem-repeat BED. The caller stays automatic, and pbsv is not offered for Nanopore. Sniffles does not run on native Windows.
-- **Clair3:** an optional Nanopore caller with an optional model override, Clair3 2.0.5 on Linux (x86-64, ARM64) and Apple Silicon Macs. It is hidden on Windows, is not available on Intel Macs, and you install it separately.
+- **Clair3:** an optional Nanopore caller with an optional model override, Clair3 2.0.6 on Linux (x86-64, ARM64) and Apple Silicon Macs. It is hidden on Windows, is not available on Intel Macs, and you install it separately.
 - **Methylation Pileup:** a bedMethyl table and summary from MM/ML-tagged reads, with optional context, 5hmC and strand overrides. It is hidden on Windows, and you install modkit separately.
 - **Ancestry:** Y-STR repeat counts with FamilyTreeDNA, PowerPlex Y23 and Yfiler Plus panels.
 - **Annotate:** a variant table as TSV plus an SQLite database to query.
@@ -90,7 +90,7 @@ AADR 2M is excluded from `all`: explicitly install its pinned metadata from Libr
 
 CLI setup is native on Windows, without WSL or MSYS2, and GUI settings save real TOML booleans and numbers, including `false`. Earlier CLI releases also fixed fresh Windows installation, added warnings for invalid configuration values, and improved alignment reproducibility, memory preflight, and native Windows full-genome validation. Tool and platform requirements still vary by workflow.
 
-[Download v0.8.9](index.html), read the [v0.8.9 release notes](https://github.com/WGSExtract/wgsextract-cli/releases/tag/v0.8.9) and [ONT limitations](https://github.com/WGSExtract/wgsextract-cli/blob/v0.8.9/docs/ont.md), or see the [workflow details and prerequisites](https://github.com/WGSExtract/wgsextract-cli/blob/main/gui/docs/wgsextract-post-v063.md).
+[Download v0.12.0](index.html), read the [v0.12.0 release notes](https://github.com/WGSExtract/wgsextract-cli/releases/tag/v0.12.0) and [ONT limitations](../docs/ont.html), or see the [workflow details and prerequisites](devdocs/wgsextract-post-v063.html).
 :::
 :::
 

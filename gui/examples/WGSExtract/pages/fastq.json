@@ -2,7 +2,10 @@
   "id": "fastq",
   "title": "pages.fastq.title",
   "summary": "pages.fastq.summary",
-  "sidebarGroup": "sidebar.groups.convert",
+  "headerTitle": "pages.fastq.header",
+  "sidebarGroup": "sidebar.groups.fastq",
+  "iconName": "fastq",
+  "textIcon": "📄",
   "sections": [
     {
       "id": "fastq-inputs",
@@ -54,6 +57,21 @@
         }
       ],
       "actions": [
+        {
+          "id": "fastq-info",
+          "role": "primary",
+          "resultCard": true,
+          "title": "actions.fastq.fastq-inputs.fastq-info.title",
+          "tooltip": "actions.fastq.fastq-inputs.fastq-info.tooltip",
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "info",
+              "--input",
+              "{{fastq_r1}}"
+            ]
+          }
+        },
         {
           "id": "fastqc",
           "openOutput": ["multiqc_report", "fastqc_report_html"],
@@ -144,6 +162,7 @@
       "actions": [
         {
           "id": "multiqc",
+          "role": "primary",
           "openOutput": ["multiqc_report"],
           "title": "actions.fastq.post-v063.multiqc.title",
           "tooltip": "actions.fastq.post-v063.multiqc.tooltip",
@@ -215,344 +234,6 @@
         }
       ],
       "advancedOnly": true
-    },
-    {
-      "id": "fastq-tools",
-      "title": "sections.cli.fastq-tools.title",
-      "iconName": "convert",
-      "textIcon": "📦",
-      "advancedOnly": true,
-      "controls": [
-        {
-          "id": "ubam_sample",
-          "label": "controls.cli.ubam_sample.label",
-          "kind": "text",
-          "tooltip": "controls.cli.ubam_sample.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "ubam_library",
-          "label": "controls.cli.ubam_library.label",
-          "kind": "text",
-          "tooltip": "controls.cli.ubam_library.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "ubam_platform",
-          "label": "controls.cli.ubam_platform.label",
-          "kind": "dropdown",
-          "options": [
-            {
-              "id": "",
-              "title": "options.cli.default.title"
-            },
-            {
-              "id": "ILLUMINA",
-              "title": "options.cli.value.ILLUMINA.title"
-            },
-            {
-              "id": "DNBSEQ",
-              "title": "options.cli.value.DNBSEQ.title"
-            },
-            {
-              "id": "ELEMENT",
-              "title": "options.cli.value.ELEMENT.title"
-            },
-            {
-              "id": "ULTIMA",
-              "title": "options.cli.value.ULTIMA.title"
-            },
-            {
-              "id": "PACBIO",
-              "title": "options.cli.value.PACBIO.title"
-            },
-            {
-              "id": "ONT",
-              "title": "options.cli.value.ONT.title"
-            },
-            {
-              "id": "IONTORRENT",
-              "title": "options.cli.value.IONTORRENT.title"
-            },
-            {
-              "id": "LS454",
-              "title": "options.cli.value.LS454.title"
-            },
-            {
-              "id": "SOLID",
-              "title": "options.cli.value.SOLID.title"
-            },
-            {
-              "id": "CAPILLARY",
-              "title": "options.cli.value.CAPILLARY.title"
-            }
-          ],
-          "tooltip": "controls.cli.ubam_platform.tooltip",
-          "advancedOnly": true
-        }
-      ],
-      "actions": [
-        {
-          "id": "fastq-to-ubam",
-          "title": "actions.cli.fastq-to-ubam.title",
-          "tooltip": "actions.cli.fastq-to-ubam.tooltip",
-          "advancedOnly": true,
-          "command": {
-            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-            "arguments": [
-              "bam",
-              "to-ubam",
-              "--r1",
-              "{{fastq_r1}}"
-            ],
-            "optionalArguments": [
-              [
-                "--r2",
-                "{{fastq_r2}}"
-              ],
-              [
-                "--sample",
-                "{{ubam_sample}}"
-              ],
-              [
-                "--library",
-                "{{ubam_library}}"
-              ],
-              [
-                "--platform",
-                "{{ubam_platform}}"
-              ],
-              [
-                "--outdir",
-                "{{out_dir}}"
-              ]
-            ]
-          }
-        }
-      ]
-    },
-    {
-      "id": "basecall",
-      "title": "sections.cli.basecall.title",
-      "subtitle": "sections.cli.basecall.subtitle",
-      "iconName": "basecall",
-      "textIcon": "🔬",
-      "advancedOnly": true,
-      "controls": [
-        {
-          "id": "pod5_input",
-          "label": "controls.cli.pod5_input.label",
-          "kind": "path",
-          "pathType": "file",
-          "tooltip": "controls.cli.pod5_input.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "basecall_model",
-          "label": "controls.cli.basecall_model.label",
-          "kind": "text",
-          "tooltip": "controls.cli.basecall_model.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "basecall_modified_bases",
-          "label": "controls.cli.basecall_modified_bases.label",
-          "kind": "text",
-          "tooltip": "controls.cli.basecall_modified_bases.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "basecall_device",
-          "label": "controls.cli.basecall_device.label",
-          "kind": "text",
-          "tooltip": "controls.cli.basecall_device.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "basecall_read_ids",
-          "label": "controls.cli.basecall_read_ids.label",
-          "kind": "path",
-          "pathType": "file",
-          "tooltip": "controls.cli.basecall_read_ids.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "basecall_regions_bed",
-          "label": "controls.cli.basecall_regions_bed.label",
-          "kind": "path",
-          "pathType": "file",
-          "tooltip": "controls.cli.basecall_regions_bed.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "basecall_alignment",
-          "label": "controls.cli.basecall_alignment.label",
-          "kind": "path",
-          "pathType": "file",
-          "tooltip": "controls.cli.basecall_alignment.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "basecall_models_dir",
-          "label": "controls.cli.basecall_models_dir.label",
-          "kind": "path",
-          "pathType": "directory",
-          "tooltip": "controls.cli.basecall_models_dir.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "dorado_path",
-          "label": "controls.cli.dorado_path.label",
-          "kind": "path",
-          "pathType": "file",
-          "tooltip": "controls.cli.dorado_path.tooltip",
-          "advancedOnly": true
-        }
-      ],
-      "actions": [
-        {
-          "id": "basecall",
-          "title": "actions.cli.basecall.title",
-          "tooltip": "actions.cli.basecall.tooltip",
-          "advancedOnly": true,
-          "command": {
-            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-            "arguments": [
-              "basecall",
-              "--input",
-              "{{pod5_input}}"
-            ],
-            "optionalArguments": [
-              [
-                "--model",
-                "{{basecall_model}}"
-              ],
-              [
-                "--modified-bases",
-                "{{basecall_modified_bases}}"
-              ],
-              [
-                "--device",
-                "{{basecall_device}}"
-              ],
-              [
-                "--read-ids",
-                "{{basecall_read_ids}}"
-              ],
-              [
-                "--regions-bed",
-                "{{basecall_regions_bed}}"
-              ],
-              [
-                "--alignment",
-                "{{basecall_alignment}}"
-              ],
-              [
-                "--models-dir",
-                "{{basecall_models_dir}}"
-              ],
-              [
-                "--dorado-path",
-                "{{dorado_path}}"
-              ],
-              [
-                "--outdir",
-                "{{out_dir}}"
-              ]
-            ]
-          }
-        }
-      ]
-    },
-    {
-      "id": "pet-inputs",
-      "title": "sections.pet-analysis.pet-inputs.title",
-      "iconName": "paired-end",
-      "textIcon": "🐾",
-      "controls": [
-        {
-          "id": "pet_species",
-          "label": "controls.pet-analysis.pet-inputs.pet_species.label",
-          "kind": "dropdown",
-          "tooltip": "controls.pet-analysis.pet-inputs.pet_species.tooltip",
-          "value": "dog",
-          "options": [
-            {
-              "id": "dog",
-              "title": "options.pet-analysis.pet-inputs.pet_species.dog.title"
-            },
-            {
-              "id": "cat",
-              "title": "options.pet-analysis.pet-inputs.pet_species.cat.title"
-            }
-          ]
-        },
-        {
-          "id": "pet_fastq_r1",
-          "label": "controls.pet-analysis.pet-inputs.pet_fastq_r1.label",
-          "kind": "path",
-          "defaultDirectory": "{{mygenomes_library}}",
-          "tooltip": "controls.pet-analysis.pet-inputs.pet_fastq_r1.tooltip"
-        },
-        {
-          "id": "pet_fastq_r2",
-          "label": "controls.pet-analysis.pet-inputs.pet_fastq_r2.label",
-          "kind": "path",
-          "defaultDirectory": "{{mygenomes_library}}",
-          "tooltip": "controls.pet-analysis.pet-inputs.pet_fastq_r2.tooltip"
-        },
-        {
-          "id": "pet_output_format",
-          "label": "controls.pet-analysis.pet-inputs.pet_output_format.label",
-          "kind": "dropdown",
-          "tooltip": "controls.pet-analysis.pet-inputs.pet_output_format.tooltip",
-          "value": "BAM",
-          "options": [
-            {
-              "id": "BAM",
-              "title": "options.pet-analysis.pet-inputs.pet_output_format.BAM.title"
-            },
-            {
-              "id": "CRAM",
-              "title": "options.pet-analysis.pet-inputs.pet_output_format.CRAM.title"
-            }
-          ]
-        }
-      ],
-      "actions": [
-        {
-          "id": "pet-align",
-          "title": "actions.pet-analysis.pet-inputs.pet-align.title",
-          "tooltip": "actions.pet-analysis.pet-inputs.pet-align.tooltip",
-          "command": {
-            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-            "arguments": [
-              "pet-align",
-              "--species",
-              "{{pet_species}}",
-              "--r1",
-              "{{pet_fastq_r1}}",
-              "--ref",
-              "{{ref_path}}",
-              "--format",
-              "{{pet_output_format}}"
-            ],
-            "optionalArguments": [
-              [
-                "--outdir",
-                "{{out_dir}}"
-              ],
-              [
-                "--r2",
-                "{{pet_fastq_r2}}"
-              ]
-            ]
-          }
-        }
-      ],
-      "advancedOnly": true
     }
-  ],
-  "iconName": "fastq",
-  "textIcon": "📄"
+  ]
 }

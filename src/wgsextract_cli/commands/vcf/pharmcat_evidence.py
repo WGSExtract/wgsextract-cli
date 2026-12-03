@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from bisect import bisect_left, bisect_right
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -13,19 +13,50 @@ from wgsextract_cli.core import variant_confidence as vc
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 from wgsextract_cli.core.variant_files import chromosome_rename_mapping, vcf_chromosomes
 
+from .pharmcat_alignment import AlignmentPileup, Locus
+
 
 @dataclass
-class GvcfEvidence:
-    """What the gVCF a caller published beside a variant-only input says about
+class ReferenceObservations:
+    """What the reference evidence says about
     PharmCAT's definition bases (in PharmCAT's contig names): each base's
     state (core/reference_evidence) and, where a reference record covers it,
     that record's ploidy and depth and genotype quality."""
 
-    path: str
     states: dict[tuple[str, int], evidence.State] = field(default_factory=dict)
     ploidy: dict[tuple[str, int], int] = field(default_factory=dict)
     depth: dict[tuple[str, int], float] = field(default_factory=dict)
     quality: dict[tuple[str, int], float] = field(default_factory=dict)
+
+
+@dataclass
+class EvidenceReport:
+    source: str
+    thresholds: dict[str, float]
+    made_reference: int = 0
+    missing_positions: list[dict[str, str | int]] = field(default_factory=list)
+
+    def summary(self) -> dict[str, object]:
+        return {
+            "source": self.source,
+            "thresholds": self.thresholds,
+            "made_reference": self.made_reference,
+            "left_missing": len(self.missing_positions),
+        }
+
+    def record(self, fields: list[str]) -> None:
+        state = _info(fields[7])["PGX_STATE"]
+        if state == "reference":
+            self.made_reference += 1
+        else:
+            self.missing_positions.append(
+                {
+                    "chrom": fields[0],
+                    "pos": int(fields[1]),
+                    "ref": fields[3],
+                    "state": state,
+                }
+            )
 
 
 def gvcf_evidence(
@@ -34,15 +65,23 @@ def gvcf_evidence(
     to_gvcf: Mapping[str, str],
     thresholds: vc.Thresholds,
     work: str,
-) -> GvcfEvidence:
+    report: EvidenceReport | None,
+) -> ReferenceObservations:
     """The gVCF's evidence at ``loci`` (PharmCAT names; ``to_gvcf`` renames
     them to the gVCF's)."""
     source = evidence.ReferenceEvidence(gvcf)
+    if report is not None:
+        if source.quality_model == evidence.GQ:
+            report.thresholds["min_gq"] = thresholds.min_gq
+        if source.provenance and source.provenance.min_mapping_quality is not None:
+            report.thresholds["min_mapping_quality"] = (
+                source.provenance.min_mapping_quality
+            )
     back = {name: pharmcat for pharmcat, name in to_gvcf.items()}
     wanted = sorted(
         {(to_gvcf.get(c, c), p) for c, p in loci if to_gvcf.get(c, c) in source.lengths}
     )
-    found = GvcfEvidence(gvcf)
+    found = ReferenceObservations()
     if not wanted:
         return found
     for span in source.spans(thresholds, ((c, p, p) for c, p in wanted)):
@@ -141,13 +180,13 @@ def _support_reasons(supporting: list[vc.CallConfidence]) -> str:
     return "|".join(sorted({reason for call in supporting for reason in call.reasons}))
 
 
-def _from_gvcf(
+def _from_evidence(
     target: list[str],
     loci: list[tuple[str, int]],
     sequence: Mapping[tuple[str, int], str],
-    found: GvcfEvidence,
+    found: ReferenceObservations,
 ) -> list[str]:
-    """The record of a definition the input doesn't list, from the gVCF: its
+    """The record of a definition the input doesn't list: its
     reference where the classifier calls every base callable reference (with
     one ploidy), else a no-call whose PGX_STATE is the worst base's state."""
     worst = evidence.site_state(
@@ -181,80 +220,20 @@ def _from_gvcf(
     ]  # fmt: skip
 
 
-def expand(
-    source: str,
-    directory: str,
-    reference: str,
-    work: str,
+@dataclass
+class _IndexedRecords:
+    records: list[list[str]]
+    observations: dict[Locus, list[int]]
+    calls: dict[int, vc.CallConfidence]
+    reference_records: set[int]
+
+
+def _index_source_records(
+    records: list[list[str]],
     regions: list[tuple[str, int, int]],
     thresholds: vc.Thresholds,
-    gvcf: str | None = None,
-) -> str:
-    """Keep original support in evidence.vcf; mask unsupported reference in expanded.vcf.
-
-    Expand only intersections with gene regions, not whole input blocks. Definition
-    REF spans need exactly one reference observation at every base, a consistent
-    ploidy, and known depth/GQ meeting the minimum across the entire span.
-    With ``gvcf`` (the caller's gVCF beside a variant-only input), a definition the input has no record at takes the gVCF's states:
-    reference only where every base of its span is callable reference.
-    """
-    definitions = next(
-        (
-            p
-            for suffix in (".vcf.bgz", ".vcf.gz", ".vcf")
-            if (p := Path(directory, "pharmcat_positions" + suffix)).is_file()
-        ),
-        None,
-    )
-    if definitions is None:
-        raise WGSExtractError(
-            f"PharmCAT definitions missing from {directory}: pharmcat_positions.vcf.bgz"
-        )
-    text = run_command(["bcftools", "view", source], capture_output=True).stdout
-    header = [
-        line
-        for line in text.splitlines()
-        if line.startswith("#") and not line.startswith("##GVCFBlock")
-    ]
-    columns = header[-1].split("\t")
-    if len(columns) != 10:
-        raise WGSExtractError("PharmCAT requires a single-sample VCF.")
-    records = [
-        line.split("\t") for line in text.splitlines() if not line.startswith("#")
-    ]
-    targets = [
-        line.split("\t")
-        for line in run_command(
-            ["bcftools", "view", "-H", str(definitions)], capture_output=True
-        ).stdout.splitlines()
-    ]
-    definition_loci = {
-        (target[0], pos)
-        for target in targets
-        for pos in range(int(target[1]), int(target[1]) + len(target[3]))
-    }
-    sequence: dict[tuple[str, int], str] = {}
-    for chrom, start, end in regions:
-        fasta = run_command(
-            ["samtools", "faidx", reference, f"{chrom}:{start + 1}-{end}"],
-            capture_output=True,
-        ).stdout
-        bases = "".join(fasta.splitlines()[1:])
-        sequence.update(((chrom, start + i + 1), base) for i, base in enumerate(bases))
-    reference_evidence = None
-    if gvcf is not None:
-        pharmcat_chroms = sorted({target[0] for target in targets})
-        reference_evidence = gvcf_evidence(
-            gvcf,
-            (
-                (target[0], pos)
-                for target in targets
-                for pos in range(int(target[1]), int(target[1]) + len(target[3]))
-            ),
-            dict(chromosome_rename_mapping(pharmcat_chroms, vcf_chromosomes(gvcf))),
-            thresholds,
-            work,
-        )
+    header: list[str],
+) -> tuple[_IndexedRecords, list[list[str]]]:
     observations: dict[tuple[str, int], list[int]] = {}
     calls: dict[int, vc.CallConfidence] = {}
     reference_records: set[int] = set()
@@ -292,6 +271,53 @@ def expand(
             reference_records.add(index)
         else:
             output.append(fields)
+    return _IndexedRecords(records, observations, calls, reference_records), output
+
+
+def _external_reference_evidence(
+    targets: list[list[str]],
+    sequence: Mapping[Locus, str],
+    observations: Mapping[Locus, list[int]],
+    thresholds: vc.Thresholds,
+    work: str,
+    *,
+    alignment: AlignmentPileup | None,
+    gvcf: str | None,
+    report: EvidenceReport | None,
+) -> ReferenceObservations | None:
+    absent_loci: set[Locus] = set()
+    if alignment is not None or gvcf is not None:
+        for target in targets:
+            chrom, start, ref = target[0], int(target[1]), target[3]
+            loci = [(chrom, pos) for pos in range(start, start + len(ref))]
+            if all(locus in sequence and locus not in observations for locus in loci):
+                absent_loci.update(loci)
+    reference_evidence = None
+    if alignment is not None:
+        pileup = alignment.collect(absent_loci, sequence, thresholds, work)
+        reference_evidence = ReferenceObservations(
+            states={locus: state for locus, (state, _) in pileup.items()},
+            ploidy=dict.fromkeys(pileup, 2),
+            depth={locus: depth for locus, (_, depth) in pileup.items()},
+        )
+    elif gvcf is not None:
+        pharmcat_chroms = sorted({chrom for chrom, _ in absent_loci})
+        reference_evidence = gvcf_evidence(
+            gvcf,
+            absent_loci,
+            dict(chromosome_rename_mapping(pharmcat_chroms, vcf_chromosomes(gvcf))),
+            thresholds,
+            work,
+            report,
+        )
+    return reference_evidence
+
+
+def _project_reference_records(
+    indexed: _IndexedRecords, sequence: Mapping[Locus, str]
+) -> Iterator[list[str]]:
+    records, calls = indexed.records, indexed.calls
+    reference_records, observations = indexed.reference_records, indexed.observations
     for locus, indices in observations.items():
         refs = [index for index in indices if index in reference_records]
         if not refs:
@@ -323,11 +349,23 @@ def expand(
             info["PGX_REASONS"] = _support_reasons(supporting)
         info["PGX_STATE"] = state
         fields[7] = ";".join(k + ("=" + v if v else "") for k, v in info.items())
-        output.append(fields)
-    existing = {(f[0], int(f[1]), f[3]) for f in output}
+        yield fields
+
+
+def _fill_definition_records(
+    output: list[list[str]],
+    targets: list[list[str]],
+    indexed: _IndexedRecords,
+    sequence: Mapping[Locus, str],
+    reference_evidence: ReferenceObservations | None,
+    report: EvidenceReport | None,
+) -> None:
+    records, calls = indexed.records, indexed.calls
+    reference_records, observations = indexed.reference_records, indexed.observations
+    existing = {(f[0], int(f[1]), f[3].upper()) for f in output}
     for target in targets:
         chrom, start, ref = target[0], int(target[1]), target[3]
-        if (chrom, start, ref) in existing:
+        if (chrom, start, ref.upper()) in existing:
             continue
         loci = [(chrom, pos) for pos in range(start, start + len(ref))]
         if not all(locus in sequence for locus in loci):
@@ -336,7 +374,10 @@ def expand(
             index for locus in loci for index in observations.get(locus, [])
         }
         if not span_indices and reference_evidence is not None:
-            output.append(_from_gvcf(target, loci, sequence, reference_evidence))
+            fields = _from_evidence(target, loci, sequence, reference_evidence)
+            if report is not None:
+                report.record(fields)
+            output.append(fields)
             existing.add((chrom, start, ref))
             continue
         supporting = [calls[index] for index in span_indices if index in calls]
@@ -408,6 +449,14 @@ def expand(
             ]
         )
         existing.add((chrom, start, ref))
+
+
+def _write_evidence_vcfs(
+    work: str,
+    header: list[str],
+    output: list[list[str]],
+    definition_loci: set[Locus],
+) -> str:
     extra = [
         '##INFO=<ID=PGX_STATE,Number=1,Type=String,Description="Reference evidence state">',
         '##INFO=<ID=PGX_REASONS,Number=1,Type=String,Description="Worst supporting reference reasons">',
@@ -426,6 +475,9 @@ def expand(
         for i, line in enumerate(header)
         if line.startswith("##contig=")
     }
+    for chrom in sorted({f[0] for f in output} - order.keys()):
+        extra.append(f"##contig=<ID={chrom}>")
+        order[chrom] = len(header) + len(extra)
     output.sort(key=lambda f: (order.get(f[0], len(order)), int(f[1]), len(f[3])))
     for name, mask in (("evidence.vcf", False), ("expanded.vcf", True)):
         with Path(work, name).open("w", encoding="utf-8", newline="\n") as stream:
@@ -449,3 +501,84 @@ def expand(
                     fields[9] = ":".join(fmt)
                 stream.write("\t".join(fields) + "\n")
     return str(Path(work, "expanded.vcf"))
+
+
+def expand(
+    source: str,
+    directory: str,
+    reference: str,
+    work: str,
+    regions: list[tuple[str, int, int]],
+    thresholds: vc.Thresholds,
+    gvcf: str | None = None,
+    *,
+    alignment: AlignmentPileup | None = None,
+    report: EvidenceReport | None = None,
+) -> str:
+    """Keep original support in evidence.vcf; mask unsupported reference in expanded.vcf.
+
+    Expand only intersections with gene regions, not whole input blocks. Definition
+    REF spans need exactly one reference observation at every base, a consistent
+    ploidy, and known depth/GQ meeting the minimum across the entire span.
+    With ``gvcf`` (the caller's gVCF beside a variant-only input), a definition the input has no record at takes the gVCF's states:
+    reference only where every base of its span is callable reference.
+    """
+    definitions = next(
+        (
+            p
+            for suffix in (".vcf.bgz", ".vcf.gz", ".vcf")
+            if (p := Path(directory, "pharmcat_positions" + suffix)).is_file()
+        ),
+        None,
+    )
+    if definitions is None:
+        raise WGSExtractError(
+            f"PharmCAT definitions missing from {directory}: pharmcat_positions.vcf.bgz"
+        )
+    text = run_command(["bcftools", "view", source], capture_output=True).stdout
+    header = [
+        line
+        for line in text.splitlines()
+        if line.startswith("#") and not line.startswith("##GVCFBlock")
+    ]
+    columns = header[-1].split("\t")
+    if len(columns) != 10:
+        raise WGSExtractError("PharmCAT requires a single-sample VCF.")
+    records = [
+        line.split("\t") for line in text.splitlines() if not line.startswith("#")
+    ]
+    targets = [
+        line.split("\t")
+        for line in run_command(
+            ["bcftools", "view", "-H", str(definitions)], capture_output=True
+        ).stdout.splitlines()
+    ]
+    definition_loci = {
+        (target[0], pos)
+        for target in targets
+        for pos in range(int(target[1]), int(target[1]) + len(target[3]))
+    }
+    sequence: dict[tuple[str, int], str] = {}
+    for chrom, start, end in regions:
+        fasta = run_command(
+            ["samtools", "faidx", reference, f"{chrom}:{start + 1}-{end}"],
+            capture_output=True,
+        ).stdout
+        bases = "".join(fasta.splitlines()[1:])
+        sequence.update(((chrom, start + i + 1), base) for i, base in enumerate(bases))
+    indexed, output = _index_source_records(records, regions, thresholds, header)
+    reference_evidence = _external_reference_evidence(
+        targets,
+        sequence,
+        indexed.observations,
+        thresholds,
+        work,
+        alignment=alignment,
+        gvcf=gvcf,
+        report=report,
+    )
+    output.extend(_project_reference_records(indexed, sequence))
+    _fill_definition_records(
+        output, targets, indexed, sequence, reference_evidence, report
+    )
+    return _write_evidence_vcfs(work, header, output, definition_loci)

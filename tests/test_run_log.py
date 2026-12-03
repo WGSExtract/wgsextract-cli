@@ -1,4 +1,5 @@
 import argparse
+import io
 import json
 import logging
 import os
@@ -14,6 +15,23 @@ from wgsextract_cli.commands.vcf.gatk_scatter import _run_worker
 from wgsextract_cli.core import dependency_checks, run_log
 from wgsextract_cli.core.run_log import RunLogError, run_logging
 from wgsextract_cli.core.utils import WGSExtractError, run_command
+
+
+def test_797_cli_console_recovers_after_redirected_stderr_is_closed(
+    capsys, monkeypatch
+):
+    root = logging.getLogger()
+    monkeypatch.setattr(root, "handlers", [])
+    monkeypatch.setattr(root, "level", root.level)
+    with io.StringIO() as redirected, monkeypatch.context() as redirect:
+        redirect.setattr(sys, "stderr", redirected)
+        configure_logging()
+
+    logging.warning("next command diagnostic")
+
+    stderr = capsys.readouterr().err
+    assert "next command diagnostic" in stderr
+    assert "Logging error" not in stderr
 
 
 def test_opt_in_log_preserves_stdout_quiet_and_provenance(

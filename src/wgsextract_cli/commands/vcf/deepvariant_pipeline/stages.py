@@ -14,7 +14,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from wgsextract_cli.api.vcf import DEEPVARIANT_STEPS
+from wgsextract_cli.api.vcf_specs.calling import DEEPVARIANT_STEPS
 from wgsextract_cli.core import native_deepvariant
 from wgsextract_cli.core.alignment.cram_reference import (
     clear_cram_reference_caches,
@@ -23,11 +23,12 @@ from wgsextract_cli.core.alignment.cram_reference import (
 from wgsextract_cli.core.alignment.cram_staging import (
     region_intervals,
 )
+from wgsextract_cli.core.atomic_output import output_publication_scope
 from wgsextract_cli.core.containers import (
     host_path,
     run_container,
 )
-from wgsextract_cli.core.reference_assets import read_fai_lengths
+from wgsextract_cli.core.ref_library.assets import read_fai_lengths
 from wgsextract_cli.core.reference_evidence import POLICY_HEADER_KEY, Provenance
 from wgsextract_cli.core.resource_estimates import (
     PostprocessPlan,
@@ -35,8 +36,10 @@ from wgsextract_cli.core.resource_estimates import (
 from wgsextract_cli.core.steps import Decision, Step, StepJournal
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 from wgsextract_cli.core.variant_files import ensure_vcf_indexed
+from wgsextract_cli.core.vcf_output import publish_called_vcf
 
-from ..reference_evidence import publish_gvcf
+from ..caller_ploidy import PloidyInterval, write_intervals
+from ..reference_evidence import publish_callset, publish_gvcf
 from .models import _container_regions, _dv_env
 from .resources import _postprocess_args
 
@@ -45,6 +48,24 @@ _OOM_ERROR = (
     "so the run was stopped rather than left waiting on the killed worker. "
     "Free memory (close other jobs) or lower --threads, then rerun."
 )
+
+
+def _calling_region(
+    region: str | None, ploidy: list[PloidyInterval], work: Path, native: bool
+) -> tuple[str | None, str | None]:
+    """Keep ploidy exclusions off the command line, including on decoy-rich references."""
+    included = [interval for interval in ploidy if interval.ploidy]
+    if not included:
+        raise WGSExtractError("The sex/ploidy policy excludes every requested base.")
+    if len(included) == len(ploidy):
+        return region, None
+    bed = write_intervals(work.parent / ".deepvariant.policy" / "regions.bed", included)
+    # Google's caller splits --regions on whitespace even when the shell
+    # argument is quoted. A relative path keeps whitespace out of the value.
+    directory = (
+        str(Path(bed).parent) if not native and any(c.isspace() for c in bed) else None
+    )
+    return bed, directory
 
 
 def _docker_args(
@@ -60,8 +81,11 @@ def _docker_args(
     postprocess: PostprocessPlan | None,
     threads: int,
     gvcf: str | None = None,
+    region_directory: str | None = None,
 ) -> list[str]:
     """run_deepvariant's options, with the paths an image sees."""
+    if region:
+        region = Path(region).name if region_directory else _container_regions(region)
     args = [
         "--model_type", model_type,
         "--ref", host_path(ref),
@@ -70,7 +94,7 @@ def _docker_args(
         *(["--output_gvcf", host_path(gvcf)] if gvcf else []),
         "--num_shards", str(shards),
         "--intermediate_results_dir", host_path(str(work)),
-        *(["--regions", _container_regions(region)] if region else []),
+        *(["--regions", region] if region else []),
     ]  # fmt: skip
     if checkpoint:
         args += ["--customized_model", host_path(checkpoint)]
@@ -221,6 +245,7 @@ class _Launcher:
         gpu_check: Callable[[], None] | None = None,
         preflight: Callable[[], None] | None = None,
         cram_reference: tuple[str, str] | None = None,
+        working_directory: str | None = None,
     ):
         self.local = local
         self.image = image
@@ -232,6 +257,7 @@ class _Launcher:
         # A check before the first stage that runs.
         self.preflight = preflight
         self.cram_reference = cram_reference
+        self.working_directory = working_directory
 
     def ready(self) -> None:
         """Run the preflight check once, before a stage runs."""
@@ -242,6 +268,8 @@ class _Launcher:
     def launcher(self) -> str:
         if self.cram_reference and self.local:
             return str(Path(self.local).resolve())
+        if self.working_directory and self.local and Path(self.local).is_file():
+            return host_path(self.local)
         return str(self.local) if not self.image else f"{_DV_BIN}/run_deepvariant"
 
     def __call__(
@@ -267,6 +295,10 @@ class _Launcher:
             )
             with reference as cache:
                 env = _dv_env()
+                if self.working_directory and "PATH" in env:
+                    env["PATH"] = os.pathsep.join(
+                        host_path(p) for p in env["PATH"].split(os.pathsep)
+                    )
                 if cache is not None:
                     # The native reader ignores --ref for decoding (#1061).
                     # A relative cache path avoids interpreting ':' and '%s'
@@ -277,7 +309,7 @@ class _Launcher:
                     env=env,
                     stdin=subprocess.DEVNULL,
                     capture_output=capture,
-                    cwd=self.work if cache is not None else None,
+                    cwd=self.work if cache is not None else self.working_directory,
                 )
             return (result.stdout or "") if capture else ""
         if not capture:
@@ -303,11 +335,13 @@ class _Launcher:
             "oom_error": None if capture else _OOM_ERROR,
             "capture_output": capture,
         }
+        if self.working_directory:
+            options["working_directory"] = self.working_directory
         if self.arm64:
             # Bypass community entrypoints that auto-select INT8/BF16.
             result = run_container(
                 self.image, argv[1:], self.paths,
-                entrypoint=argv[0], local_only=True, **options,
+                entrypoint=argv[0], **options,
             )  # fmt: skip
         else:
             result = run_container(self.image, argv, self.paths, **options)
@@ -382,10 +416,9 @@ def _run_stages(
                 work.rmdir()
     commands = _stage_commands(plan)
     staged_vcf = work / Path(out_vcf).name
-    # The gVCF and its index are the final stage's outputs too, so a missing
-    # one reruns it; without --reference-evidence its record is as before.
+    # The gVCF and its index are outputs too, so a missing one reruns the stage.
     final_outputs = [out_vcf]
-    final_params: dict[str, Any] = {}
+    final_params: dict[str, Any] = {"allele_case": "uppercase"}
     if provenance:
         final_params["ploidy_policy"] = hashlib.sha256(
             provenance.header().encode()
@@ -497,22 +530,7 @@ def _run_stages(
                     reads=name == "make_examples",
                 )
             if name == "postprocess_variants":
-                for suffix in ("", ".tbi"):
-                    source = Path(str(staged_vcf) + suffix)
-                    if source.exists():
-                        os.replace(source, out_vcf + suffix)
-                if not Path(out_vcf).exists():
-                    raise WGSExtractError("DeepVariant failed to produce output VCF.")
-                ensure_vcf_indexed(out_vcf)
-                if provenance:
-                    publish_gvcf(
-                        out_vcf, out_vcf, provenance, header_key=POLICY_HEADER_KEY
-                    )
-                if evidence:
-                    staged_gvcf = work / GVCF_NAME
-                    if not staged_gvcf.exists():
-                        raise WGSExtractError("DeepVariant didn't write its gVCF.")
-                    publish_gvcf(str(staged_gvcf), *evidence)
+                _publish_variants(staged_vcf, Path(out_vcf), evidence, provenance)
                 continue
             outputs = _stage_files(work, claimed)
             for path in outputs:
@@ -524,3 +542,35 @@ def _run_stages(
         journal.retire(name)
     shutil.rmtree(work, ignore_errors=True)
     return True
+
+
+def _publish_variants(
+    raw: Path,
+    output: Path,
+    evidence: tuple[str, Provenance] | None,
+    provenance: Provenance | None,
+) -> None:
+    if not raw.is_file():
+        raise WGSExtractError("DeepVariant failed to produce output VCF.")
+
+    def publish_calls(target: Path) -> None:
+        if provenance:
+            publish_gvcf(
+                str(raw), str(target), provenance, header_key=POLICY_HEADER_KEY
+            )
+        else:
+            publish_called_vcf(str(target), source=str(raw))
+
+    if evidence is None:
+        publish_calls(output)
+        return
+    raw_gvcf = raw.with_name(GVCF_NAME)
+    if not raw_gvcf.is_file():
+        raise WGSExtractError("DeepVariant didn't write its gVCF.")
+    gvcf = Path(evidence[0])
+    with tempfile.TemporaryDirectory(dir=output.parent, prefix=".wgse_calls_") as work:
+        staged = Path(work)
+        with output_publication_scope():
+            publish_calls(staged / output.name)
+            publish_gvcf(str(raw_gvcf), str(staged / gvcf.name), evidence[1])
+        publish_callset(staged, output, gvcf)

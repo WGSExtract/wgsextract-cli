@@ -21,13 +21,13 @@ from __future__ import annotations
 
 import gzip
 import statistics
-import subprocess
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 
-from wgsextract_cli.core.reference_evidence import header_declares_gvcf
-from wgsextract_cli.core.utils import WGSExtractError, popen, run_command
+from wgsextract_cli.core.utils import WGSExtractError, run_command, run_pipeline
+from wgsextract_cli.core.vcf_input import is_gvcf
+from wgsextract_cli.core.vcf_output import uppercase_vcf
 
 # Share of the expected non-reference sites a whole-genome sample reaches.
 WGS_MIN_RATIO = 0.8
@@ -75,6 +75,17 @@ def is_sex_contig(contig: str) -> bool:
     return contig.removeprefix("chr") in ("X", "Y")
 
 
+def canonical_sites(path: str, work: Path) -> str:
+    """Somalier itself compares site alleles case-sensitively for alignments."""
+    output = str(work / "custom-sites.vcf.gz")
+    run_pipeline(
+        uppercase_vcf(["bcftools", "view", "--no-version"], output, source=path),
+        description="Normalize custom Somalier sites",
+        stderr_dir=work,
+    )
+    return output
+
+
 def read_sites(path: str) -> list[Site]:
     compressed = path.lower().endswith((".gz", ".bgz"))
     with gzip.open(path, "rt") if compressed else open(path) as f:
@@ -88,33 +99,12 @@ def read_sites(path: str) -> list[Site]:
                 af: float | None = float(info["AF"].split(",")[0])
             except (KeyError, ValueError):
                 af = None
-            sites.append(Site(fields[0], int(fields[1]), fields[3], fields[4], af))
+            sites.append(
+                Site(
+                    fields[0], int(fields[1]), fields[3].upper(), fields[4].upper(), af
+                )
+            )
         return sites
-
-
-def is_gvcf(vcf: str, header: str, records: int = 10_000) -> bool:
-    """Whether the VCF has reference blocks (END, or a symbolic-only ALT such
-    as <*> or <NON_REF>) among its first ``records`` records."""
-    if header_declares_gvcf(header):
-        return True
-    if "##INFO=<ID=END," not in header and "<NON_REF>" not in header:
-        return False
-    end = "%INFO/END" if "##INFO=<ID=END," in header else "."
-    command = ["bcftools", "query", "-f", f"%ALT\t{end}\n", vcf]
-    with popen(
-        command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True
-    ) as proc:
-        assert proc.stdout is not None
-        try:
-            for _, line in zip(range(records), proc.stdout, strict=False):
-                alt, block_end = line.rstrip("\n").split("\t")
-                if block_end not in (".", "") or alt in _REF_ONLY_ALTS[1:]:
-                    return True
-                if alt.endswith(",<NON_REF>") or alt.endswith(",<*>"):
-                    return True
-        finally:
-            proc.kill()
-    return False
 
 
 def _int(text: str) -> int | None:
@@ -220,8 +210,8 @@ def prepare(
     for site in sites:
         best: tuple[list[str], int | None] | None = None
         for fields in records.get((site.contig, site.pos), []):
-            alts = fields[3].split(",")
-            if fields[2] != site.ref:
+            alts = fields[3].upper().split(",")
+            if fields[2].upper() != site.ref:
                 continue
             if site.alt in alts:
                 best = (fields, alts.index(site.alt) + 1)

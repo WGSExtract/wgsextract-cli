@@ -65,7 +65,7 @@
       "actionID": "ref-download",
       "rowID": "hg19-UCSC-hg19.fa.gz",
       "rowValues": {
-        "build": "GRCh37 / hg19",
+        "tag": "hg19h",
         "code": "hg19",
         "final": "hg19.fa.gz",
         "name": "hg19",
@@ -84,7 +84,7 @@
       "actionID": "ref-verify",
       "rowID": "hg19-UCSC-hg19.fa.gz",
       "rowValues": {
-        "build": "GRCh37 / hg19",
+        "tag": "hg19h",
         "code": "hg19",
         "final": "hg19.fa.gz",
         "name": "hg19",
@@ -97,12 +97,12 @@
     {
       "id": "reference-dropdown-fastq",
       "kind": "dataSource",
-      "pageID": "extract",
+      "pageID": "extract-fastq",
       "sectionID": "fastq-align",
       "controlID": "ref_fasta",
       "minimumOptions": 1,
       "requiredOutput": [
-        "hg19 (yoruba"
+        "hg19 (Yoruba"
       ]
     },
     {
@@ -113,30 +113,7 @@
       "controlID": "realign_ref",
       "minimumOptions": 1,
       "requiredOutput": [
-        "hg19 (yoruba"
-      ]
-    },
-    {
-      "id": "reference-dropdown-microarray",
-      "kind": "dataSource",
-      "pageID": "microarray",
-      "sectionID": "microarray-inputs",
-      "controlID": "ref_fasta",
-      "minimumOptions": 1,
-      "requiredOutput": [
-        "hg19 (yoruba"
-      ]
-    },
-    {
-      "id": "reference-dropdown-settings",
-      "kind": "dataSource",
-      "pageID": "settings",
-      "sectionID": "settings-paths",
-      "controlID": "wgs_settings",
-      "settingID": "ref_fasta",
-      "minimumOptions": 1,
-      "requiredOutput": [
-        "hg19 (yoruba"
+        "hg19 (Yoruba"
       ]
     },
     {
@@ -158,7 +135,7 @@
       "actionID": "ref-count-ns",
       "rowID": "hg19-UCSC-hg19.fa.gz",
       "rowValues": {
-        "build": "GRCh37 / hg19",
+        "tag": "hg19h",
         "code": "hg19",
         "final": "hg19.fa.gz",
         "name": "hg19",
@@ -210,7 +187,7 @@
       "id": "coverage-sample",
       "kind": "action",
       "pageID": "info-bam",
-      "sectionID": "info-commands",
+      "sectionID": "coverage",
       "actionID": "coverage-sample",
       "timeoutSeconds": 600
     },
@@ -218,14 +195,14 @@
       "id": "calculate-coverage",
       "kind": "action",
       "pageID": "info-bam",
-      "sectionID": "info-commands",
+      "sectionID": "coverage",
       "actionID": "calculate-coverage",
       "timeoutSeconds": 900
     },
     {
       "id": "bam-to-cram",
       "kind": "action",
-      "pageID": "info-bam",
+      "pageID": "extract",
       "sectionID": "bam-commands",
       "actionID": "bam-to-cram",
       "inputs": {
@@ -239,7 +216,7 @@
     {
       "id": "cram-to-bam",
       "kind": "action",
-      "pageID": "info-bam",
+      "pageID": "extract",
       "sectionID": "bam-commands",
       "actionID": "cram-to-bam",
       "inputs": {
@@ -253,7 +230,7 @@
     {
       "id": "bam-unsort",
       "kind": "action",
-      "pageID": "info-bam",
+      "pageID": "extract",
       "sectionID": "bam-commands",
       "actionID": "bam-unsort",
       "timeoutSeconds": 600
@@ -261,7 +238,7 @@
     {
       "id": "bam-sort",
       "kind": "action",
-      "pageID": "info-bam",
+      "pageID": "extract",
       "sectionID": "bam-commands",
       "actionID": "bam-sort",
       "inputs": {
@@ -275,7 +252,7 @@
     {
       "id": "bam-index",
       "kind": "action",
-      "pageID": "info-bam",
+      "pageID": "extract",
       "sectionID": "bam-commands",
       "actionID": "bam-index",
       "inputs": {
@@ -288,8 +265,8 @@
     {
       "id": "bam-unalign",
       "kind": "action",
-      "pageID": "info-bam",
-      "sectionID": "bam-commands",
+      "pageID": "extract",
+      "sectionID": "realign-commands",
       "actionID": "bam-unalign",
       "timeoutSeconds": 900
     },
@@ -304,7 +281,7 @@
     {
       "id": "align-fastq-from-info-page",
       "kind": "action",
-      "pageID": "extract",
+      "pageID": "extract-fastq",
       "sectionID": "fastq-align",
       "actionID": "align",
       "timeoutSeconds": 1800
@@ -312,7 +289,7 @@
     {
       "id": "align-fastq-page",
       "kind": "action",
-      "pageID": "extract",
+      "pageID": "extract-fastq",
       "sectionID": "fastq-align",
       "actionID": "align",
       "timeoutSeconds": 1800
@@ -421,7 +398,7 @@
     {
       "id": "microarray-from-vcf",
       "kind": "action",
-      "pageID": "microarray",
+      "pageID": "extract",
       "sectionID": "microarray-formats",
       "actionID": "microarray-generate",
       "inputs": {
@@ -448,16 +425,16 @@
       "timeoutSeconds": 1800
     },
     {
-      "id": "vcf-call-sv-cnv",
+      "id": "vcf-call-delly",
       "kind": "action",
       "pageID": "extract",
       "sectionID": "variant-calling",
-      "actionID": "vcf-call",
+      "actionID": "vcf-call-delly",
       "inputs": {
         "fieldValues": {
           "ref_path": "{{usersWorkspace}}/mygenomes/wgsextract-benchmark-hg19-mini/hg19-mini.fa.gz"
         },
-        "checkedOptions": { "vcf_call_types": ["sv", "cnv"] }
+        "checkedOptions": { "vcf_types_delly": ["sv", "cnv"] }
       },
       "timeoutSeconds": 1800
     },
@@ -513,14 +490,14 @@
       "id": "vcf-qc",
       "kind": "action",
       "pageID": "vcf",
-      "sectionID": "vcf-annotation",
+      "sectionID": "vcf-info-commands",
       "actionID": "vcf-qc",
       "timeoutSeconds": 300
     },
     {
       "id": "vcf-trio",
       "kind": "action",
-      "pageID": "annotate",
+      "pageID": "vcf",
       "sectionID": "trio-analysis",
       "actionID": "vcf-trio",
       "timeoutSeconds": 600
@@ -528,7 +505,7 @@
     {
       "id": "haplogrep-from-vcf",
       "kind": "action",
-      "pageID": "ancestry",
+      "pageID": "info-bam",
       "sectionID": "haplogroup-analysis",
       "actionID": "run-haplogrep",
       "inputs": {
@@ -541,7 +518,7 @@
     {
       "id": "bam-unindex",
       "kind": "action",
-      "pageID": "info-bam",
+      "pageID": "extract",
       "sectionID": "bam-commands",
       "actionID": "bam-unindex",
       "inputs": {

@@ -1,24 +1,46 @@
 import { configEditorControls, initialCheckedOptions, initialConfigValues, initialFieldValues } from "../../../shared/rendering.js";
-import { api } from "./api.js";
-import { clamp, escapeAttribute, escapeHTML } from "./dom.js";
+import { api, setWorkspaceMoveRevision } from "./api.js";
+import { escapeAttribute, escapeHTML } from "./dom.js";
 import { normalizeColorTheme, normalizeIconSet } from "./icons.js";
 import { errorMessage, renderIcon } from "./model.js";
 import { effectiveWebUIFont, shouldRenderInPageBundleLoader } from "./platform.js";
-import { setRender } from "./rerender.js";
+import { scheduleRender, setRender } from "./rerender.js";
 import { captureFocus, restoreFocus } from "./focus-state.js";
 import { captureKeyedScrollStates, captureScrollState, restoreKeyedScrollStates, restoreScrollState, type ScrollSnapshot } from "./scroll-state.js";
 import { runSetup } from "./operations-setup.js";
+import { waitForSectionSaves } from "./operations-state.js";
+import { runAction } from "./operations-actions.js";
+import { beginActionPrecheckRender, clearActionPrecheckCache, endActionPrecheckRender } from "./operations-data.js";
+import { finishSplitterDrag, refreshSplitterSizes } from "./splitters.js";
 import { state } from "./state.js";
-import { initializeTauriUpdater } from "./tauri-updater.js";
+import { displayedAppVersion } from "./view/app-version.js";
+import { initializeTauriUpdater, syncNativeStrings } from "./tauri-updater.js";
+import { desktopText } from "./desktop-text.js";
 import { appendTerminal, discardPendingTerminalOutput, ensureMainTerminal, renderTerminalPane, terminalTabs } from "./terminal.js";
 import { applyUIModeTerminalVisibilityIfChanged } from "./terminal-visibility.js";
 import { renderUpdatePopover } from "./view/update.js";
+import { renderAlreadyRunDialog } from "./view/already-run.js";
 import { renderPrerequisitesDialog } from "./view/prerequisites.js";
-import { renderBundleHeader, renderConfirmationDialog, renderNavigation, renderUIModeSwitch, renderPage, renderSetupGlobalStatusBar, renderSetupPromptDialog, setupHasNeverRun, setupNeedsAttention, setupPageID } from "./view.js";
+import { bindConfirmationFocus, renderConfirmationDialog } from "./view/confirmation.js";
+import { renderPage, renderPagePreview } from "./view/page.js";
+import { bindSetupPromptFocus, renderSetupGlobalStatusBar, renderSetupPromptDialog, setupHasNeverRun, setupNeedsAttention, setupPageID } from "./view/setup.js";
+import { renderBundleHeader, renderNavigation, renderUIModeSwitch } from "./view/shell.js";
 import { renderAboutDialog } from "./view/about.js";
 import { revealPathInputEnds } from "./view/path-input.js";
 import type { BundleManifest, ManifestResponse } from "../../../shared/types.js";
 import { normalizeUIMode, visiblePages } from "../../../shared/ui-mode.js";
+import { networkAllowed } from "../../../shared/network-settings.js";
+import { bindNetworkSettings, showNetworkConsent, syncNetworkSettingsControls } from "./network-consent.js";
+import { hideFloatingTooltip } from "./tooltips.js";
+import { bindDiagnosticDocLinks } from "./diagnostic-doc-links.js";
+import { bindActionEvents, setActionInvocations, type ActionInvocations } from "./action-invocations.js";
+import { bindLibraryEvents } from "./library-events.js";
+import { bindFieldEvents } from "./field-events.js";
+import { bindNavigationEvents } from "./navigation-events.js";
+import { bindTerminalEvents } from "./terminal-events.js";
+import { bindUpdateEvents } from "./update-events.js";
+import { bindWorkspaceLocationControls } from "./workspace-location.js";
+import { bindResultEvents } from "./result-events.js";
 const app: HTMLElement = (() => {
     const el = document.querySelector<HTMLElement>("#app");
     if (!el) {
@@ -28,16 +50,55 @@ const app: HTMLElement = (() => {
 })();
 let bindEventsModulePromise: Promise<typeof import("./events.js")> | null = null;
 let renderSerial = 0;
-let autoRunSetupTriggered = false;
+let initialLaunch = true;
+// Declared before the top-level await below: bootstrap() reaches installDevReload().
+let devReloadInstalled = false;
 setRender(render);
-window.addEventListener("resize", () => revealPathInputEnds(app));
+bindDiagnosticDocLinks(app);
+bindActionEvents(app, ({ action, context, reference }, opener) => {
+    void runAction(action, context, reference, { opener });
+});
+bindLibraryEvents(app);
+bindFieldEvents(app);
+bindNavigationEvents(app, bootstrap);
+bindTerminalEvents(app);
+bindUpdateEvents(app);
+bindNetworkSettings(app);
+bindWorkspaceLocationControls(app);
+bindResultEvents(app);
+window.addEventListener("wgsextract-gui-show-about", () => {
+    state.aboutDialogVisible = true;
+    scheduleRender();
+    requestAnimationFrame(() => app.querySelector<HTMLElement>("[data-about-dialog]")?.focus());
+});
+window.addEventListener("resize", () => {
+    refreshSplitterSizes(app);
+    revealPathInputEnds(app);
+});
+window.addEventListener("unhandledrejection", (event) => {
+    console.error("Unhandled desktop UI rejection:", event.reason);
+    event.preventDefault();
+});
+window.addEventListener("error", (event) => {
+    console.error("Unhandled desktop UI error:", event.error ?? event.message);
+    event.preventDefault();
+});
+const initialDevReloadId = document.querySelector<HTMLMetaElement>('meta[name="gfc-dev-reload"]')?.content;
+if (initialDevReloadId) {
+    installDevReload(initialDevReloadId);
+}
 await bootstrap();
 async function bootstrap(locale?: string) {
     try {
+        await waitForSectionSaves();
         const bundle = await api<ManifestResponse>(`/api/manifest${locale ? `?locale=${encodeURIComponent(locale)}` : ""}`);
+        clearActionPrecheckCache();
+        setWorkspaceMoveRevision(bundle.workspaceMoveRevision);
+        state.setupRevision = bundle.setupRevision ?? 0;
         state.manifest = bundle.manifest;
         state.iconMap = bundle.iconMap ?? {};
         state.labels = bundle.labels;
+        void syncNativeStrings().catch((error: unknown) => console.error("Could not localize native menus:", error));
         state.localizationCode = bundle.localizationCode;
         state.localizationOptions = bundle.localizationOptions;
         state.usingSystemDefaultLocale = Boolean(bundle.usingSystemDefaultLocale);
@@ -45,25 +106,34 @@ async function bootstrap(locale?: string) {
         state.colorTheme = normalizeColorTheme(bundle.bundleState?.colorTheme);
         state.webUIFont = bundle.bundleState?.webUIFont === "sfPro" ? "sfPro" : "system";
         state.uiMode = normalizeUIMode(bundle.bundleState?.uiMode);
+        state.networkSettings = bundle.networkSettings;
         // At launch, or when a loaded bundle changes the mode; a reload in the same mode (a language change, say) keeps the pane as it was.
         applyUIModeTerminalVisibilityIfChanged();
         state.setupRun = bundle.bundleState?.setupRun ?? null;
         state.appVersion = bundle.appVersion ?? "";
+        state.appVersionDev = bundle.appVersionDev === true;
         state.workspaceLocation = bundle.workspaceLocation ?? null;
         state.exitCodeReference = new Map((bundle.manifest.exitCodeReference ?? []).map((entry) => [Number(entry.code), entry]));
+        const workspaceChanged = state.bundleRootPath !== bundle.bundleRootPath;
         state.bundleRootPath = bundle.bundleRootPath;
         state.usersWorkspacePath = bundle.usersWorkspacePath ?? "";
+        state.cloudStorageAliases = bundle.cloudStorageAliases ?? null;
         state.sourceRootPath = bundle.sourceRootPath;
         state.lastResultDocumentPaths = bundle.lastResultDocumentPaths ?? {};
+        const previousJobIDs = new Set(state.savedJobHistory.map((job) => job.id));
+        state.savedJobHistory = (bundle.bundleState?.jobHistory ?? []).filter((job) =>
+            workspaceChanged || !state.activePageID || previousJobIDs.has(job.id));
         ensureMainTerminal();
         if (bundle.stateWarning) {
-            appendTerminal("error", "Saved state was reset", bundle.stateWarning);
+            appendTerminal("error", desktopText("desktop.savedStateReset"), bundle.stateWarning);
         }
         if (bundle.configWarnings?.length) {
             appendTerminal("config", state.labels.settingsFileLabel, bundle.configWarnings.join("\n"));
         }
         state.activePageID = validPageID(bundle.bundleState?.selectedPageID, bundle.manifest) ?? state.activePageID ?? bundle.manifest.pages[0]?.id;
+        state.sectionExpansion = bundle.bundleState?.sectionExpansion ?? {};
         state.fieldValues = bundle.fieldValues ?? initialFieldValues(bundle.manifest);
+        state.autoFilledFieldIDs = new Set(bundle.bundleState?.autoFilledFieldIDs);
         state.checkedOptions = Object.fromEntries(Object.entries(bundle.checkedOptions ?? {}).map(([key, value]) => [
             key,
             new Set(Array.isArray(value) ? value : []),
@@ -76,32 +146,49 @@ async function bootstrap(locale?: string) {
             bundle.configFilePaths ??
                 Object.fromEntries(configEditorControls(bundle.manifest)
                     .flatMap((control) => control.configFile ? [[control.id, control.configFile.path]] : []));
-        const shouldAutoRunSetup = Boolean(bundle.autoRunSetup) && setupHasNeverRun() && !autoRunSetupTriggered;
+        const mayStartSetup = networkAllowed(state.networkSettings, "startup-setup");
+        const shouldAutoRunSetup = initialLaunch && Boolean(bundle.autoRunSetup) && mayStartSetup && setupHasNeverRun();
         if (shouldAutoRunSetup) {
             state.setupPromptVisible = false;
             state.setupPromptDismissed = true;
             state.activePageID = setupPageID();
         }
         else {
-            state.setupPromptVisible = setupHasNeverRun() && !state.setupPromptDismissed;
+            state.setupPromptVisible = mayStartSetup && setupHasNeverRun() && !state.setupPromptDismissed;
         }
         render();
-        initializeTauriUpdater();
+        initializeTauriUpdater(initialLaunch && state.networkSettings.consent !== "pending");
+        initialLaunch = false;
+        if (state.networkSettings.consent === "pending") showNetworkConsent(onNetworkChoice);
         if (bundle.devReload) {
-            installDevReload();
+            installDevReload(bundle.devReloadId);
         }
         if (shouldAutoRunSetup) {
-            autoRunSetupTriggered = true;
-            void runAutoSetup();
+            void runStartupSetup(true);
         }
     }
     catch (error) {
         renderError(error);
     }
 }
-async function runAutoSetup() {
+function onNetworkChoice(acceptedHere: boolean) {
+    state.setupPromptDismissed = true;
+    state.activePageID = setupPageID();
+    render();
+    if (!acceptedHere) {
+        const picker = app.querySelector<HTMLElement>("[data-network-setting='mode']");
+        picker?.focus();
+        picker?.scrollIntoView({ block: "center" });
+        return;
+    }
+    initializeTauriUpdater();
+    if (setupHasNeverRun()) {
+        void runStartupSetup(true);
+    }
+}
+async function runStartupSetup(automatic: boolean) {
     try {
-        await runSetup();
+        await runSetup(automatic);
     } catch (error) {
         console.error("auto-run setup failed", error);
     }
@@ -120,7 +207,7 @@ function render() {
     applyDocumentPreferences();
     const manifest = state.manifest;
     if (!manifest) {
-        renderError(new Error("Bundle manifest is not loaded."));
+        renderError(new Error(desktopText("desktop.manifestMissing")));
         return;
     }
     // A page Basic hides opens the first page Basic shows instead.
@@ -129,49 +216,60 @@ function render() {
     state.activePageID = activePage?.id ?? "";
     app.classList.toggle("terminal-hidden", !state.isTerminalVisible);
     app.classList.toggle("sidebar-hidden", !state.isSidebarVisible);
-    app.classList.toggle("bundle-action-visible", shouldRenderInPageBundleLoader());
+    const showBundleLoader = shouldRenderInPageBundleLoader(manifest.hideBundleLoader);
+    app.classList.toggle("bundle-action-visible", showBundleLoader);
     app.classList.toggle("setup-needed", setupNeedsAttention());
-    app.style.setProperty("--sidebar-width", `${clamp(state.sidebarWidth, 160, 420)}px`);
-    app.style.setProperty("--terminal-height", `${clamp(state.terminalHeight, 96, Math.max(96, window.innerHeight - 260))}px`);
     const activeTerminalID = activeTerminalEntryID();
-    app.innerHTML = `
+    hideFloatingTooltip();
+    const invocations: ActionInvocations = new Map();
+    beginActionPrecheckRender();
+    try {
+        app.innerHTML = `
     ${state.isSidebarVisible
         ? `<aside class="sidebar">
       <button type="button" class="sidebar-toggle sidebar-toggle-inside" data-sidebar-toggle title="${escapeAttribute(sidebarToggleTitle())}" aria-label="${escapeAttribute(sidebarToggleTitle())}">${renderIcon("sidebar.left", undefined, "◀")}</button>
       ${renderBundleHeader()}
       ${renderUIModeSwitch()}
-      <nav class="page-nav" aria-label="Pages">${renderNavigation()}</nav>
+      <nav class="page-nav" aria-label="${escapeAttribute(desktopText("desktop.pages"))}">${renderNavigation()}</nav>
     </aside>
-    <div class="sidebar-resizer" data-sidebar-resizer role="separator" aria-orientation="vertical" aria-label="Resize sidebar" tabindex="0"></div>`
+    <div class="sidebar-resizer" data-sidebar-resizer role="separator" aria-orientation="vertical" aria-label="${escapeAttribute(desktopText("desktop.resizeSidebar"))}" tabindex="0"></div>`
         : ""}
     <div class="detail-shell">
-      ${renderBundleActionBar()}
+      ${showBundleLoader ? renderBundleActionBar() : ""}
       ${renderSetupGlobalStatusBar()}
-      <main class="page-panel" data-page-panel-id="${escapeAttribute(activePage?.id ?? "")}">${activePage ? renderPage(activePage) : ""}</main>
-      ${state.isTerminalVisible ? `<div class="terminal-resizer" data-terminal-resizer role="separator" aria-orientation="horizontal" aria-label="Resize command output" tabindex="0"></div>` : ""}
+      <main class="page-panel" data-page-panel-id="${escapeAttribute(activePage?.id ?? "")}">${activePage
+          ? networkAllowed(state.networkSettings, "explicit") ? renderPage(activePage, invocations) : renderPagePreview(activePage)
+          : ""}</main>
+      ${state.isTerminalVisible ? `<div class="terminal-resizer" data-terminal-resizer role="separator" aria-orientation="horizontal" aria-label="${escapeAttribute(desktopText("desktop.resizeTerminal"))}" tabindex="0"></div>` : ""}
       ${renderTerminalPane()}
     </div>
     ${state.isSidebarVisible ? "" : `<button type="button" class="sidebar-toggle sidebar-toggle-floating" data-sidebar-toggle title="${escapeAttribute(sidebarToggleTitle())}" aria-label="${escapeAttribute(sidebarToggleTitle())}">${renderIcon("sidebar.left", undefined, "▶")}</button>`}
     ${renderUpdatePopover()}
     ${state.pendingConfirmation ? renderConfirmationDialog() : ""}
+    ${renderAlreadyRunDialog()}
     ${renderPrerequisitesDialog()}
     ${renderSetupPromptDialog()}
     ${state.aboutDialogVisible ? renderAboutDialog() : ""}
   `;
+        setActionInvocations(app, invocations);
+    } finally {
+        endActionPrecheckRender();
+    }
+    refreshSplitterSizes(app);
     restoreRenderScrollSnapshot(scrollSnapshot, activePage?.id, activeTerminalID);
     restoreFocus(app, focus);
+    bindConfirmationFocus(app);
+    bindSetupPromptFocus(app, focus);
     revealPathInputEnds(app);
+    syncNetworkSettingsControls(app);
     app.dataset.state = "ready";
     window.dispatchEvent(new Event("wgsextract-gui-rendered"));
     bindEventsAfterFirstPaint(serial);
 }
 function renderBundleActionBar() {
-    if (!shouldRenderInPageBundleLoader()) {
-        return "";
-    }
     return `
       <div class="bundle-action-bar">
-        <button type="button" data-load-bundle>Load Bundle...</button>
+        <button type="button" data-load-bundle>${escapeHTML(desktopText("desktop.menu.loadBundle"))}</button>
       </div>
     `;
 }
@@ -226,7 +324,7 @@ function updateDocumentMetadata() {
 function appWindowTitle() {
     const appName = "WGS Extract GUI";
     const bundleName = String(state.manifest?.displayName ?? "").trim();
-    const appVersion = String(state.appVersion ?? "").trim();
+    const appVersion = displayedAppVersion();
     const baseTitle = bundleName ? `${bundleName} - ${appName}` : appName;
     return appVersion ? `${baseTitle} ${appVersion}` : baseTitle;
 }
@@ -244,19 +342,32 @@ function applyDocumentPreferences() {
     document.documentElement.dataset.font = effectiveWebUIFont(state.webUIFont);
 }
 function renderError(error: unknown) {
+    hideFloatingTooltip();
+    finishSplitterDrag();
+    setActionInvocations(app);
     const message = errorMessage(error);
     app.dataset.state = "error";
     app.innerHTML = `<main class="loading-screen"><h1>${escapeHTML(state.labels.loadWebUITitle ?? "Could not load Web UI")}</h1><p class="inline-error">${escapeHTML(message)}</p></main>`;
+    syncNetworkSettingsControls(app);
 }
-let devReloadInstalled = false;
-function installDevReload() {
+function installDevReload(instanceId?: string) {
     if (devReloadInstalled || typeof EventSource === "undefined") {
         return;
     }
     devReloadInstalled = true;
     const events = new EventSource("/dev/reload");
+    let connected = false;
     events.addEventListener("reload", () => window.location.reload());
-    events.addEventListener("error", () => events.close());
+    // EventSource reconnects after the dev server restarts; the new server has a new API token,
+    // so reload to pick it up rather than failing every request with 401. Also reload if the server
+    // already restarted between loading the page and connecting to /dev/reload.
+    events.addEventListener("ready", (event) => {
+        const serverInstanceId = event instanceof MessageEvent ? String(event.data ?? "") : "";
+        if (connected || (instanceId && serverInstanceId && serverInstanceId !== instanceId)) {
+            window.location.reload();
+        }
+        connected = true;
+    });
 }
 function bindEventsAfterFirstPaint(serial: number) {
     requestAnimationFrame(() => {
@@ -265,7 +376,11 @@ function bindEventsAfterFirstPaint(serial: number) {
         }
         bindEventsModulePromise ??= import("./events.js");
         bindEventsModulePromise
-            .then(({ bindEvents }) => bindEvents(bootstrap))
-            .catch((error) => renderError(error));
+            .then(({ bindRenderedEvents }) => {
+                if (serial === renderSerial) bindRenderedEvents(app);
+            })
+            .catch((error) => {
+                if (serial === renderSerial) renderError(error);
+            });
     });
 }

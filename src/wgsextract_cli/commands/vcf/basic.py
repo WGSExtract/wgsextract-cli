@@ -14,16 +14,17 @@ from typing import Literal, Protocol, TypeVar
 
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._params import Params
-from wgsextract_cli.api.vcf import (
-    VcfAnnotateParams,
-    VcfIndelParams,
-    VcfSnpParams,
-    _VcfFileParams,
-)
+from wgsextract_cli.api.vcf_specs.calling import VcfIndelParams, VcfSnpParams
+from wgsextract_cli.api.vcf_specs.files import VcfAnnotateParams
+from wgsextract_cli.api.vcf_specs.shared import _VcfFileParams
 from wgsextract_cli.core import read_scope, ultima
 from wgsextract_cli.core.alignment.health import warn_about_alignment
 from wgsextract_cli.core.alignment.metadata import get_bam_header
-from wgsextract_cli.core.builds import is_hg37_build, is_hg38_build, ploidy_for_build
+from wgsextract_cli.core.alignment.sequencing import (
+    input_platform,
+    warn_mixed_platforms,
+)
+from wgsextract_cli.core.command_messages.vcf import LOG_MESSAGES
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependency_checks import (
     get_tool_version,
@@ -31,19 +32,20 @@ from wgsextract_cli.core.dependency_checks import (
     verify_dependencies,
 )
 from wgsextract_cli.core.genotype_qc import region_targets, warn_low_depth
-from wgsextract_cli.core.messages import LOG_MESSAGES
+from wgsextract_cli.core.messages import LOG_MESSAGES as SHARED_LOG_MESSAGES
 from wgsextract_cli.core.mimalloc import bcftools_environment
 from wgsextract_cli.core.output_checks import vcf_record_count, warn_if_no_variants
 from wgsextract_cli.core.paths import absolute_path
+from wgsextract_cli.core.ref_library.assets import read_fai_lengths
 from wgsextract_cli.core.reference_resolver import ReferenceLibrary
+from wgsextract_cli.core.region_selection import Intervals, normalized_regions
 from wgsextract_cli.core.resource_estimates import (
     estimate_resources,
     preflight_resources,
 )
 from wgsextract_cli.core.results import current_result
-from wgsextract_cli.core.sample_ploidy import sex_samples_args
-from wgsextract_cli.core.sequencing import input_platform, warn_mixed_platforms
-from wgsextract_cli.core.temp_directory import scratch_parent
+from wgsextract_cli.core.sample_ploidy import ploidy_args, sex_samples_args
+from wgsextract_cli.core.temp_directory import scratch_parent, warn_workload_storage
 from wgsextract_cli.core.utils import (
     MissingDependencyError,
     UsageError,
@@ -57,50 +59,28 @@ from wgsextract_cli.core.variant_files import (
     ensure_vcf_prepared,
     verify_paths_exist,
 )
+from wgsextract_cli.core.vcf_input import select_vcf_input, vcf_input_option
 from wgsextract_cli.core.warnings import indexed_read_count, print_warning
 
 from .contig_calling import call_small_variants, calling_contigs, calling_jobs
 
 P = TypeVar("P", bound=Params)
 
-
-def _vcf_input_option(args: argparse.Namespace) -> Literal["vcf_input", "input"] | None:
-    """
-    Pick the VCF a command should read.
-
-    An explicit --vcf-input wins, then an explicit --input; otherwise the
-    genome-selected or configured VCF, then the configured input.
-    """
-    input_path = getattr(args, "input", None)
-    vcf_input = getattr(args, "vcf_input", None)
-    explicit_dests: set[str] = getattr(args, "_explicit_dests", set())
-
-    if vcf_input and "vcf_input" in explicit_dests:
-        return "vcf_input"
-    if "input" in explicit_dests and input_path:
-        return "input"
-    if vcf_input:
-        return "vcf_input"
-    return "input" if input_path else None
-
-
-def _select_vcf_input(args: argparse.Namespace) -> str | None:
-    option = _vcf_input_option(args)
-    return str(getattr(args, option)) if option else None
+_select_vcf_input = select_vcf_input
 
 
 def require_vcf_input(params: _VcfFileParams) -> str:
     """The VCF an operation reads: ``vcf_input``, else ``input``."""
     chosen = params.vcf_input or params.input
     if not chosen:
-        raise UsageError(LOG_MESSAGES["input_required"])
+        raise UsageError(SHARED_LOG_MESSAGES["input_required"])
     return os.fspath(chosen)
 
 
 def resolve_vcf_input(args: argparse.Namespace) -> None:
     """Leave set only the option naming the VCF the command reads, so that
     only it is checked and recorded as an input: ``vcf_input`` (config
-    default_input_vcf when not given) or ``input``, as ``_select_vcf_input``
+    default_input_vcf when not given) or ``input``, as ``select_vcf_input``
     picks; neither when ``vcf trio --proband`` names it. Idempotent."""
     explicit: set[str] = getattr(args, "_explicit_dests", set())
     if getattr(args, "vcf_input", None) is None and "vcf_input" not in explicit:
@@ -108,7 +88,7 @@ def resolve_vcf_input(args: argparse.Namespace) -> None:
     if getattr(args, "proband", None):
         args.input = args.vcf_input = None
         return
-    option = _vcf_input_option(args)
+    option = vcf_input_option(args)
     if option != "vcf_input":
         args.vcf_input = None
     if option != "input":
@@ -141,6 +121,7 @@ class CallerSetup:
     ref: str
     lib: ReferenceLibrary
     platform: str | None
+    intervals: Intervals | None = None
 
 
 def caller_setup(
@@ -152,11 +133,12 @@ def caller_setup(
     region: str | None,
     qc_min_depth: float | None,
     allow_reference_subset: bool = False,
+    resolve_regions: Callable[[str, str, str], Intervals] | None = None,
 ) -> CallerSetup:
     """Resolve threads, output folder and reference FASTA for a BAM/CRAM caller,
     and warn about alignment problems and low depth."""
     if not input_file:
-        raise UsageError(LOG_MESSAGES["input_required"])
+        raise UsageError(SHARED_LOG_MESSAGES["input_required"])
 
     logging.debug(f"Input file: {str(absolute_path(input_file))}")
     thread_count = get_resource_threads(threads, stage="calling")
@@ -176,16 +158,18 @@ def caller_setup(
     verify_paths_exist(paths_to_check)
     if not resolved_ref or not Path(resolved_ref).is_file():
         raise WGSExtractError(
-            LOG_MESSAGES["ref_required_for"].format(task="variant calling")
+            SHARED_LOG_MESSAGES["ref_required_for"].format(task="variant calling")
         )
+    warn_workload_storage(outdir, resolved_ref, library=lib.root)
     from wgsextract_cli.core.artifact_checks import require_consumable
     from wgsextract_cli.core.calling_reference import validate_calling_reference
 
     # A region is read through the index; whole-file calling streams the reads.
     require_consumable([("input", input_file)], need_index=["input"] * bool(region))
-    validate_calling_reference(
+    reference_build = validate_calling_reference(
         input_file, resolved_ref, allow_reference_subset=allow_reference_subset
     )
+    lib.set_validated_fasta_build(reference_build)
     platform = input_platform(input_file, resolved_ref)
     warn_mixed_platforms(
         input_file,
@@ -200,19 +184,25 @@ def caller_setup(
 
     if not resolved_ref or not Path(resolved_ref).is_file():
         raise WGSExtractError(
-            LOG_MESSAGES["ref_required_for"].format(task="variant calling")
+            SHARED_LOG_MESSAGES["ref_required_for"].format(task="variant calling")
         )
     current_result().set_reference(resolved_ref, lib.build)
     warn_about_alignment(input_file, resolved_ref)
+    intervals = (
+        resolve_regions(input_file, resolved_ref, region)
+        if resolve_regions is not None and region is not None
+        else None
+    )
     warn_low_depth(
         input_file,
-        region_targets(region),
+        region_targets(region, intervals=intervals),
         outdir=outdir,
         ref=resolved_ref,
         min_depth=qc_min_depth,
         region=region,
+        intervals=intervals,
     )
-    return CallerSetup(thread_count, outdir, resolved_ref, lib, platform)
+    return CallerSetup(thread_count, outdir, resolved_ref, lib, platform, intervals)
 
 
 class CallerParams(Protocol):
@@ -233,7 +223,10 @@ class CallerParams(Protocol):
 
 
 def setup_caller(
-    params: CallerParams, *, allow_reference_subset: bool = False
+    params: CallerParams,
+    *,
+    allow_reference_subset: bool = False,
+    resolve_regions: Callable[[str, str, str], Intervals] | None = None,
 ) -> CallerSetup:
     """``caller_setup`` for a BAM/CRAM caller's Params."""
     return caller_setup(
@@ -244,54 +237,35 @@ def setup_caller(
         region=params.region,
         qc_min_depth=params.qc_min_depth,
         allow_reference_subset=allow_reference_subset,
-    )
-
-
-def _ploidy_args(args: argparse.Namespace, lib: ReferenceLibrary) -> list[str]:
-    return ploidy_args(
-        getattr(args, "ploidy", None), getattr(args, "ploidy_file", None), lib
-    )
-
-
-def ploidy_args(
-    ploidy: str | None, ploidy_file: str | None, lib: ReferenceLibrary
-) -> list[str]:
-    """bcftools call's ploidy options: the explicit choice, else the library's
-    ploidy file, else the built-in table for GRCh37/GRCh38."""
-    if not ploidy and not ploidy_file:
-        ploidy_file = lib.ploidy_file
-    if ploidy_file:
-        verify_paths_exist({"--ploidy-file": ploidy_file})
-        return ["--ploidy-file", ploidy_file]
-    if ploidy:
-        return ["--ploidy", ploidy]
-    # bcftools' predefined GRCh37/GRCh38 ploidy covers both X and chrX naming.
-    # T2T's sex-chromosome coordinates differ, so it needs a ploidy file.
-    if lib.build and (is_hg37_build(lib.build) or is_hg38_build(lib.build)):
-        return ["--ploidy", ploidy_for_build(lib.build)]
-    raise WGSExtractError(
-        "Ploidy (--ploidy or --ploidy-file) is required and could not be "
-        f"auto-resolved from --ref (reference build: {lib.build or 'unknown'})."
+        resolve_regions=resolve_regions,
     )
 
 
 @contextmanager
-def plain_reference(ref: str, outdir: str) -> Iterator[str]:
+def plain_reference(
+    ref: str,
+    outdir: str,
+    *,
+    compressed: bool | None = None,
+    reuse_sibling: bool = True,
+) -> Iterator[str]:
     """
     Yield an uncompressed, faidx-indexed FASTA for tools that cannot read .fa.gz.
 
-    Uses the uncompressed sibling (ref.fa next to ref.fa.gz) when present, indexing
-    it if needed; otherwise decompresses into a temporary directory under outdir
-    that is removed on exit.
+    The uncompressed sibling can be reused only when compression was inferred
+    from the suffix and the caller has opted into reuse. Otherwise decompress
+    the exact FASTA into a temporary directory under outdir, removed on exit.
     """
-    if not ref.lower().endswith(".gz"):
+    if not (ref.lower().endswith(".gz") if compressed is None else compressed):
         yield ref
         return
-    sibling = ref[:-3]
+    sibling = ref[:-3] if compressed is None and reuse_sibling else None
     # A server job may read only its allowed folders; the sibling or its
     # index can be a link elsewhere.
-    if Path(sibling).is_file() and all(
-        read_scope.may_follow(p) for p in (sibling, f"{sibling}.fai")
+    if (
+        sibling is not None
+        and Path(sibling).is_file()
+        and all(read_scope.may_follow(p) for p in (sibling, f"{sibling}.fai"))
     ):
         if not Path(sibling + ".fai").is_file():
             try:
@@ -304,7 +278,7 @@ def plain_reference(ref: str, outdir: str) -> Iterator[str]:
     with tempfile.TemporaryDirectory(
         dir=scratch_parent(outdir), prefix=".wgse_ref_"
     ) as tmp:
-        target = str(Path(tmp, Path(sibling).name))
+        target = str(Path(tmp, Path(sibling).name if sibling else "reference.fa"))
         logging.info(f"Decompressing reference for this tool to {target}...")
         try:
             with gzip.open(ref, "rb") as src, open(target, "wb") as dst:
@@ -345,8 +319,20 @@ def run_small_variants(
         )
     setup = setup_caller(params)
     threads, outdir, ref = setup.threads, setup.outdir, setup.ref
+    try:
+        region = (
+            ",".join(
+                normalized_regions(
+                    params.region, read_fai_lengths(ref) or None, brace_contigs=True
+                )
+            )
+            if params.region
+            else None
+        )
+    except ValueError as exc:
+        raise UsageError(f"--region: {exc}") from exc
     parallel = int(threads) > 1 if params.parallel is None else params.parallel
-    contigs = calling_contigs(input_file, ref, threads, params.region, parallel)
+    contigs = calling_contigs(input_file, ref, threads, region, parallel)
     preflight_resources(
         lambda: estimate_resources(
             task,
@@ -360,7 +346,7 @@ def run_small_variants(
                 if Path(input_file).suffix.lower() == ".bam"
                 else None
             ),
-            region=params.region,
+            region=region,
             parallel=parallel,
             bcftools_contigs=contigs,
             alignment_header=get_bam_header(input_file),
@@ -392,7 +378,7 @@ def run_small_variants(
     from wgsextract_cli.core.atomic_output import safe_output
 
     with sex_samples_args(
-        input_file, outdir, ploidy, region=params.region, reference=ref
+        input_file, outdir, ploidy, region=region, reference=ref
     ) as sex_args:
         if variants:
             with safe_output(out_vcf) as staged:
@@ -401,7 +387,7 @@ def run_small_variants(
                     ref,
                     staged,
                     threads=threads,
-                    region=params.region,
+                    region=region,
                     profile=profile,
                     call_args=[*ploidy, *sex_args, *prior],
                     indels=indels,
@@ -413,7 +399,7 @@ def run_small_variants(
             record_variants(
                 out_vcf,
                 "indels" if indels else "snps",
-                warn_if_no_variants(out_vcf, ref, params.region),
+                warn_if_no_variants(out_vcf, ref, region),
             )
         if params.reference_evidence == "gvcf":
             from .reference_evidence import write_gvcf
@@ -423,7 +409,7 @@ def run_small_variants(
                 ref,
                 outdir,
                 threads=threads,
-                region=params.region,
+                region=region,
                 profile=profile,
                 ploidy_args=ploidy,
                 sex_args=sex_args,

@@ -22,7 +22,12 @@ from .utils import (
     run_command,
     run_pipeline,
 )
-from .variant_files import ensure_vcf_indexed, vcf_header_chromosomes
+from .variant_files import (
+    ensure_vcf_indexed,
+    is_tabix_order_error,
+    vcf_header_chromosomes,
+)
+from .vcf_samples import COHORT_INFO, sample_file_args
 
 
 def has_sample_input_index(vcf: PathInput) -> bool:
@@ -60,12 +65,31 @@ def indexed_vcf_copy(
     sample: str | None = None,
     *,
     trim_alt_alleles: bool = False,
+    clean_cohort_info: bool = False,
 ) -> str:
     """A bgzipped, indexed copy of ``vcf`` in ``workdir``, of only ``sample``
     when given, whose header declares every contig its records use. Record
     order is kept; unsorted input is sorted stably."""
     copy = Path(workdir, "input.vcf.gz")
-    subset_vcf_sample(vcf, sample, copy, trim_alt_alleles=trim_alt_alleles)
+    if clean_cohort_info:
+        from .clinical_evidence import ORIGIN
+        from .vcf_headers import vcf_header_ids
+
+        header = run_command(
+            ["bcftools", "view", "-h", vcf], capture_output=True
+        ).stdout
+        remove = (COHORT_INFO | {ORIGIN}) & vcf_header_ids(header, "INFO")
+    else:
+        remove = frozenset()
+    subset = Path(workdir, "selected.vcf.gz") if remove else copy
+    subset_vcf_sample(vcf, sample, subset, trim_alt_alleles=trim_alt_alleles)
+    if remove:
+        tags = ",".join(f"INFO/{key}" for key in sorted(remove))
+        run_command(
+            ["bcftools", "annotate", "--no-version", "-x", tags,
+             "-Oz", "-o", copy, subset], capture_output=True
+        )  # fmt: skip
+        subset.unlink()
     ensure_sample_vcf_indexed(copy)
     return str(copy)
 
@@ -118,10 +142,9 @@ def ensure_sample_vcf_indexed(vcf: Path) -> None:
         ensure_vcf_indexed(vcf)
     except WGSExtractError as exc:
         cause = exc.__cause__
-        if not isinstance(cause, subprocess.CalledProcessError) or not any(
-            text in (cause.stderr or "")
-            for text in ("Unsorted positions", "Chromosome blocks not continuous")
-        ):
+        if not isinstance(
+            cause, subprocess.CalledProcessError
+        ) or not is_tabix_order_error(cause.stderr):
             raise
         with scratch_directory(vcf.parent, "SampleSort_") as folder:
             ordered = _sort_sample_vcf(vcf, Path(folder))
@@ -193,7 +216,22 @@ def subset_vcf_sample(
 
     A target selection can be rebuilt with the repaired contig names before retrying.
     """
-    view = ["bcftools", "view", *(["--samples", sample] if sample else [])]
+    with ExitStack() as stack:
+        view = ["bcftools", "view"]
+        if sample:
+            work = stack.enter_context(scratch_directory(out.parent, "SampleNames_"))
+            view += sample_file_args(work, sample)
+        _subset(vcf, out, view, selection, output_type, trim_alt_alleles)
+
+
+def _subset(
+    vcf: PathInput,
+    out: Path,
+    view: list[str],
+    selection: Callable[[list[str] | None], Sequence[str]] | None,
+    output_type: str,
+    trim_alt_alleles: bool,
+) -> None:
     if trim_alt_alleles:
         view.append("--trim-alt-alleles")
     output = [output_type, "-o", out]

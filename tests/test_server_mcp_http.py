@@ -2,6 +2,7 @@
 spoken to with the official MCP SDK's client."""
 
 import contextlib
+import http.client
 import ipaddress
 import json
 import os
@@ -9,21 +10,26 @@ import signal
 import socket
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
+from urllib.parse import urlsplit
 
 import psutil
 import pytest
 
-from tests.fake_tools import python_tool
+from tests.fake_tool_launchers import python_tool
+from tests.server_data import fake_data as fake_data
+from tests.server_helpers import FAKE_DIR, interrupt_serve_announcement
+from tests.server_helpers import work as work
+
+# The loadgroup scheduler recognizes this import for shared fake_30x fixtures.
 from tests.smoke_utils import get_cli_command
-from tests.test_server import FAKE_DIR, interrupt_serve_announcement
-from tests.test_server import fake_data as fake_data
-from tests.test_server import work as work
 from wgsextract_cli.core.last_run import state_directory
 
 pytest.importorskip("mcp", reason="the optional MCP SDK is not installed")
@@ -32,6 +38,8 @@ import anyio  # noqa: E402
 import httpx2  # noqa: E402
 from mcp.client.session import ClientSession  # noqa: E402
 from mcp.client.streamable_http import streamable_http_client  # noqa: E402
+
+pytestmark = pytest.mark.shared_fake_data
 
 INITIALIZE = {
     "jsonrpc": "2.0",
@@ -54,11 +62,39 @@ class Served:
 
 
 @contextlib.contextmanager
-def _serve(*args: str) -> Iterator[Served]:
+def _serve(
+    *args: str,
+    cancel_grace_seconds: float | None = None,
+    transport_limits: tuple[int, int] | None = None,
+    stderr: IO[str] | int = subprocess.DEVNULL,
+    command: list[str] | None = None,
+) -> Iterator[Served]:
+    command = command or get_cli_command()
+    setup = ""
+    if cancel_grace_seconds is not None:
+        # Scale the clock boundary without replacing the worker or process kill.
+        setup += (
+            "from wgsextract_cli.server import jobs; "
+            f"jobs.CANCEL_GRACE_SECONDS = {cancel_grace_seconds!r}; "
+        )
+    if transport_limits is not None:
+        concurrency, idle_timeout = transport_limits
+        setup += (
+            "from wgsextract_cli.server import mcp_http; "
+            f"mcp_http.MAX_CONCURRENCY = {concurrency!r}; "
+            f"mcp_http.KEEP_ALIVE_SECONDS = {idle_timeout!r}; "
+            f"mcp_http.INPUT_TIMEOUT_SECONDS = {idle_timeout!r}; "
+        )
+    if setup:
+        command = [
+            sys.executable,
+            "-c",
+            setup + "from wgsextract_cli.main import main; main()",
+        ]
     proc = subprocess.Popen(
-        [*get_cli_command(), "serve", "--mcp-transport", "http", "--ready-json", *args],
+        [*command, "serve", "--mcp-transport", "http", "--ready-json", *args],
         stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
+        stderr=stderr,
         text=True,
     )
     try:
@@ -68,8 +104,7 @@ def _serve(*args: str) -> Iterator[Served]:
         info = json.loads(line)
         discovery = state_directory() / "server" / "mcp.json"
         assert json.loads(discovery.read_text()) == info
-        # The discovery line precedes uvicorn's startup/signal handlers.
-        # Wait for a real response before a quick test can interrupt startup.
+        # Discovery precedes ASGI startup; verify the endpoint is serving.
         status, _ = _post(
             info["url"], INITIALIZE, {"Authorization": f"Bearer {info['token']}"}
         )
@@ -135,6 +170,247 @@ def test_mcp_http_refuses_requests_without_the_token_or_a_local_host(work):
         assert status == 200
 
 
+@pytest.mark.parametrize(
+    ("headers", "status", "code"),
+    [
+        ([], 401, "unauthorized"),
+        ([("Host", "other")], 403, "bad_host"),
+        ([("Host", "local"), ("Host", "local")], 400, None),
+        ([("Origin", "local"), ("Origin", "local")], 400, "bad_headers"),
+        ([("Authorization", "token")], 413, None),
+    ],
+)
+def test_1961_mcp_http_refuses_post_without_resetting_connection(
+    work: Path, headers: list[tuple[str, str]], status: int, code: str | None
+) -> None:
+    with _serve("--allow", str(work)) as served:
+        url = urlsplit(served.url)
+        body = b"x" * (2 * 1024 * 1024)
+        with contextlib.closing(
+            http.client.HTTPConnection(url.netloc, timeout=5)
+        ) as peer:
+            peer.connect()
+            assert peer.sock is not None
+            # Keep the upload in flight when the server processes the headers.
+            peer.sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 16 * 1024)
+            peer.putrequest(
+                "POST", url.path, skip_host=any(name == "Host" for name, _ in headers)
+            )
+            peer.putheader("Connection", "close")
+            peer.putheader("Content-Length", str(len(body)))
+            peer.putheader("Accept", "application/json, text/event-stream")
+            peer.putheader("Content-Type", "application/json")
+            for name, value in headers:
+                if name == "Host":
+                    value = url.netloc if value == "local" else "other.test"
+                elif name == "Origin":
+                    value = f"http://{url.netloc}"
+                elif name == "Authorization":
+                    value = f"Bearer {served.token}"
+                peer.putheader(name, value)
+            peer.endheaders(body)
+            with peer.getresponse() as reply:
+                assert reply.status == status
+                if code is not None:
+                    assert json.load(reply)["error"]["code"] == code
+                else:
+                    assert reply.read()
+
+
+@pytest.mark.parametrize("expect_continue", [False, True])
+def test_1961_mcp_http_refuses_before_upload_finishes(
+    work: Path, expect_continue: bool
+) -> None:
+    with _serve("--allow", str(work)) as served:
+        url = urlsplit(served.url)
+        assert url.port is not None
+        with socket.create_connection((url.hostname, url.port), timeout=5) as peer:
+            request = (
+                f"POST {url.path} HTTP/1.1\r\nHost: {url.netloc}\r\n"
+                "Content-Length: 100\r\n"
+            )
+            request += (
+                "Expect: 100-continue\r\n\r\n"
+                if expect_continue
+                else "Connection: close\r\n\r\nx"
+            )
+            peer.sendall(request.encode("ascii"))
+            with http.client.HTTPResponse(peer) as reply:
+                reply.begin()
+                assert reply.status == 401
+                assert json.load(reply)["error"]["code"] == "unauthorized"
+                assert reply.getheader("Connection") == "close"
+            if not expect_continue:
+                peer.sendall(b"x" * 99)
+                assert peer.recv(1) == b""
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signal delivery")
+@pytest.mark.parametrize("blocked_io", ["queued-write", "index-read"])
+def test_1735_mcp_http_exits_with_unresponsive_job_storage(
+    work: Path, blocked_io: str
+) -> None:
+    blocked = work / blocked_io
+    code = """
+import json, os, sqlite3, sys, threading
+from pathlib import Path
+from wgsextract_cli.main import main
+from wgsextract_cli.server import jobs
+
+blocked = Path(sys.argv.pop(1))
+replace = os.replace
+connect = sqlite3.connect
+def publish(source, dest, *args, **kwargs):
+    dest = Path(dest)
+    if dest.parent.name.startswith("mcp-") and dest.suffix == ".json":
+        if json.loads(Path(source).read_text())["status"] == "queued":
+            blocked.touch()
+            threading.Event().wait()
+    return replace(source, dest, *args, **kwargs)
+
+def read_index(database, *args, **kwargs):
+    database = Path(database)
+    if database.name == "summaries.sqlite" and database.is_file():
+        blocked.touch()
+        threading.Event().wait()
+    return connect(database, *args, **kwargs)
+
+if blocked.name == "queued-write":
+    os.replace = publish
+else:
+    sqlite3.connect = read_index
+jobs.CANCEL_GRACE_SECONDS = 0.1
+jobs.SHUTDOWN_FLUSH_SECONDS = 0.1
+main()
+"""
+    with (
+        _serve(
+            "--allow",
+            str(work),
+            command=[sys.executable, "-c", code, str(blocked)],
+            stderr=subprocess.PIPE,
+        ) as served,
+        ThreadPoolExecutor(max_workers=1) as threads,
+    ):
+        try:
+            auth = {"Authorization": f"Bearer {served.token}"}
+            status, headers = _post(served.url, INITIALIZE, auth)
+            assert status == 200
+            auth["Mcp-Session-Id"] = headers["Mcp-Session-Id"]
+            status, _ = _post(
+                served.url,
+                {"jsonrpc": "2.0", "method": "notifications/initialized"},
+                auth,
+            )
+            assert status == 202
+            call = (
+                {"name": "list_jobs"}
+                if blocked_io == "index-read"
+                else {
+                    "name": "example_genome_list",
+                    "arguments": {"target_root": str(work)},
+                }
+            )
+            pending = threads.submit(
+                _post,
+                served.url,
+                {
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "tools/call",
+                    "params": call,
+                },
+                auth,
+            )
+            deadline = time.monotonic() + 10
+            while not blocked.exists():
+                assert time.monotonic() < deadline, "MCP job did not reach storage"
+                time.sleep(0.02)
+            served.proc.send_signal(signal.SIGTERM)
+            assert served.proc.wait(timeout=3) == 0
+            assert served.proc.stderr is not None
+            assert "shutdown timed out" in served.proc.stderr.read()
+            assert list(served.discovery.parent.glob("mcp-*/summaries.sqlite"))
+            with contextlib.suppress(OSError):
+                pending.result(timeout=3)
+        finally:
+            if served.proc.poll() is None:
+                served.proc.kill()
+
+
+@pytest.mark.parametrize("name", ["Host", "Origin", "Authorization"])
+def test_1711_mcp_http_refuses_duplicate_security_headers(work, name):
+    with _serve("--allow", str(work)) as served:
+        url = urlsplit(served.url)
+        body = json.dumps(INITIALIZE).encode()
+        with contextlib.closing(
+            http.client.HTTPConnection(url.hostname, url.port, timeout=5)
+        ) as peer:
+            peer.putrequest("POST", url.path, skip_host=True)
+            for key, value in {
+                "Host": url.netloc,
+                "Origin": f"http://{url.netloc}",
+                "Authorization": f"Bearer {served.token}",
+                "Content-Type": "application/json",
+                "Accept": "application/json, text/event-stream",
+                "Content-Length": str(len(body)),
+            }.items():
+                peer.putheader(key, value)
+                if key == name:
+                    peer.putheader(key, value)
+            peer.endheaders(body)
+            with peer.getresponse() as response:
+                assert response.status == 400
+                if (
+                    name != "Host"
+                ):  # uvicorn can refuse duplicate Host before middleware.
+                    assert json.loads(response.read())["error"]["code"] == "bad_headers"
+
+
+def test_1711_mcp_http_bounds_admission_and_expires_idle_keep_alive(work):
+    with _serve("--allow", str(work), transport_limits=(3, 2)) as served:
+        url = urlsplit(served.url)
+        with contextlib.ExitStack() as stack:
+            connections = [
+                stack.enter_context(
+                    contextlib.closing(
+                        http.client.HTTPConnection(url.hostname, url.port, timeout=8)
+                    )
+                )
+                for _ in range(3)
+            ]
+            for connection in connections[:2]:
+                connection.request("GET", url.path)
+                with connection.getresponse() as reply:
+                    assert reply.status == 401
+                    reply.read()
+            rejected = connections[2]
+            rejected.connect()
+            assert rejected.sock is not None
+            rejected.sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 16 * 1024)
+            rejected.request("POST", url.path, body=b"x" * (512 * 1024))
+            with rejected.getresponse() as reply:
+                assert reply.status == 503
+                assert reply.read()
+            idle = connections[0].sock
+            assert idle is not None
+            assert idle.recv(1) == b""
+        assert (
+            _post(served.url, INITIALIZE, {"Authorization": f"Bearer {served.token}"})[
+                0
+            ]
+            == 200
+        )
+
+
+def test_1711_mcp_http_expires_incomplete_request_before_it_gets_a_reply(work):
+    with _serve("--allow", str(work), transport_limits=(3, 2)) as served:
+        url = urlsplit(served.url)
+        with socket.create_connection((url.hostname, url.port), timeout=8) as peer:
+            peer.sendall(f"GET {url.path} HTTP/1.1\r\n".encode("ascii"))
+            assert peer.recv(1) == b""
+
+
 def _accepts(host: str, port: int) -> bool:
     try:
         with socket.create_connection((host, port), timeout=1):
@@ -183,12 +459,68 @@ def test_mcp_http_listens_on_loopback_only_and_cleans_up(work):
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signal delivery")
 @pytest.mark.parametrize("stop_signal", [signal.SIGINT, signal.SIGTERM])
+@pytest.mark.parametrize(
+    "during_mcp_setup", [False, True], ids=["announcement", "app-setup"]
+)
 def test_799_interrupting_discovery_announcement_exits_cleanly(
-    work: Path, stop_signal: int
+    work: Path, stop_signal: int, during_mcp_setup: bool
 ) -> None:
-    proc = interrupt_serve_announcement(work, stop_signal, "--mcp-transport", "http")
+    proc = interrupt_serve_announcement(
+        work, stop_signal, "--mcp-transport", "http", during_mcp_setup=during_mcp_setup
+    )
     assert json.loads(proc.stdout)["url"].startswith("http://127.0.0.1:")
     assert proc.returncode == 0
+    assert not (state_directory() / "server" / "mcp.json").exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signal delivery")
+def test_1766_ctrl_c_interrupts_mcp_http_lifespan_startup(work: Path) -> None:
+    # Stall at the ASGI boundary after Uvicorn has installed its signal handlers.
+    code = """
+import asyncio
+import signal
+import sys
+from contextlib import asynccontextmanager
+from mcp.server.lowlevel import Server
+from wgsextract_cli.main import main
+
+build = Server.streamable_http_app
+
+def build_slow(self, *args, **kwargs):
+    app = build(self, *args, **kwargs)
+    @asynccontextmanager
+    async def slow_start(_app):
+        print("lifespan startup entered", file=sys.stderr, flush=True)
+        signal.raise_signal(signal.SIGINT)
+        await asyncio.sleep(300)
+        yield
+    app.router.lifespan_context = slow_start
+    return app
+
+Server.streamable_http_app = build_slow
+main()
+"""
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            code,
+            "serve",
+            "--mcp-transport",
+            "http",
+            "--ready-json",
+            "--allow",
+            str(work),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert "lifespan startup entered" in proc.stderr
+    assert "CancelledError" not in proc.stderr
+    port = int(json.loads(proc.stdout)["url"].rsplit(":", 1)[1].split("/")[0])
+    assert not _accepts("127.0.0.1", port)
     assert not (state_directory() / "server" / "mcp.json").exists()
 
 
@@ -283,12 +615,25 @@ def test_cancelling_an_mcp_http_call_stops_its_job(
                 tasks.cancel_scope.cancel()
             await _all_cancelled(session, pids)
             jobs = await session.call_tool("list_jobs", {})
-            assert [j["status"] for j in jobs.structured_content["jobs"]] == [
-                "cancelled"
-            ]
+            (job,) = jobs.structured_content["jobs"]
+            assert job["status"] == "cancelled"
+            status = await session.call_tool("job_status", {"job_id": job["id"]})
+            assert status.structured_content["exit_code"] == 130
 
-    with _serve("--allow", str(work), "--allow", str(FAKE_DIR)) as served:
+    log = tmp_path / "server.log"
+    with (
+        log.open("w", encoding="utf-8") as stderr,
+        _serve(
+            "--allow",
+            str(work),
+            "--allow",
+            str(FAKE_DIR),
+            cancel_grace_seconds=1.0,
+            stderr=stderr,
+        ) as served,
+    ):
         anyio.run(cancel, served)
+    assert "killing its worker" in log.read_text(encoding="utf-8")
 
 
 def test_mcp_http_without_the_sdk_says_how_to_get_it(work):

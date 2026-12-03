@@ -4,18 +4,19 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from wgsextract_cli.api.vcf import VcfFilterParams, VcfTrioParams
+from wgsextract_cli.api.vcf_specs.files import VcfFilterParams, VcfTrioParams
 from wgsextract_cli.core.alignment.health import warn_about_alignment
 from wgsextract_cli.core.atomic_output import atomic_outputs_enabled, safe_output
+from wgsextract_cli.core.command_messages.vcf import LOG_MESSAGES
 from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,
     verify_dependencies,
 )
-from wgsextract_cli.core.messages import LOG_MESSAGES
 from wgsextract_cli.core.output_checks import vcf_record_count
 from wgsextract_cli.core.paths import absolute_path
-from wgsextract_cli.core.reference_assets import n_count_paths, read_fai_lengths
+from wgsextract_cli.core.ref_library.assets import n_count_paths
 from wgsextract_cli.core.reference_resolver import ReferenceLibrary
+from wgsextract_cli.core.region_selection import bcftools_region_args
 from wgsextract_cli.core.results import current_result, warn
 from wgsextract_cli.core.temp_directory import scratch_parent
 from wgsextract_cli.core.utils import (
@@ -27,12 +28,10 @@ from wgsextract_cli.core.utils import (
 from wgsextract_cli.core.variant_files import (
     calculate_bam_md5,
     ensure_vcf_indexed,
-    ensure_vcf_prepared,
-    get_vcf_samples,
-    normalize_vcf_chromosomes,
-    vcf_chromosomes,
     verify_paths_exist,
 )
+from wgsextract_cli.core.vcf_headers import vcf_header_ids
+from wgsextract_cli.core.vcf_input import has_spanning_symbolic_variant, is_gvcf
 
 from .._extract_helpers import cleanup_files
 from .basic import record_variants, require_vcf_input, vcf_input_handler
@@ -48,6 +47,7 @@ from .trio_alignments import (
     trio_contig_lengths,
     write_isolated_denovo,
 )
+from .trio_inputs import TrioInput, read_trio_input, verify_trio_inputs
 
 
 def _text(path: Path | None) -> str | None:
@@ -114,9 +114,7 @@ def run_filter(params: VcfFilterParams) -> None:
         region_args = (
             scope.args(work)
             if scope is not None
-            else ["-r", params.region]
-            if params.region
-            else []
+            else bcftools_region_args(params.region, vcf=input_vcf)
         )
         exclude_args = []
         if params.exclude_near_gaps:
@@ -171,9 +169,10 @@ _TRIO_FILTERS = {
 }
 
 
-def _vcf_trio_expressions(
-    mode: str, merged_vcf: str, p_idx: int, m_idx: int, f_idx: int
-) -> tuple[str, str | None]:
+def _vcf_trio_expressions(mode: str, merged_vcf: str) -> tuple[str, str | None]:
+    # Each input was reduced to its selected sample; bcftools merge preserves
+    # input order, even when --force-samples renames duplicate labels.
+    p_idx, m_idx, f_idx = 0, 1, 2
     p, m, f = (f"GT[{i}]" for i in (p_idx, m_idx, f_idx))
     pattern = _TRIO_FILTERS[mode].format(p=p, m=m, f=f)
     if mode == "recessive":
@@ -181,9 +180,10 @@ def _vcf_trio_expressions(
     header = run_command(
         ["bcftools", "view", "-h", merged_vcf], capture_output=True
     ).stdout
+    formats = vcf_header_ids(header, "FORMAT")
 
     def confidence(idx: int) -> tuple[str, str]:
-        if "##FORMAT=<ID=GQ," not in header:
+        if "GQ" not in formats:
             # Valid expressions even without a GQ field.
             return (
                 f'(GT[{idx}]="ref" && GT[{idx}]="het")',
@@ -191,7 +191,7 @@ def _vcf_trio_expressions(
             )
         assessed = f'(GT[{idx}]!~"\\." && GQ[{idx}]!="." && GQ[{idx}]>=20)'
         uncertain = f'(GT[{idx}]~"\\." || GQ[{idx}]="." || GQ[{idx}]<20)'
-        if "##FORMAT=<ID=FT," in header:
+        if "FT" in formats:
             passed = f'(FT[{idx}]="PASS" || FT[{idx}]=".")'
             failed = f'(FT[{idx}]!="PASS" && FT[{idx}]!=".")'
             assessed = f"({assessed} && {passed})"
@@ -203,27 +203,13 @@ def _vcf_trio_expressions(
     uncertain = f"({mu} || {fu})"
     mr, fr = f'({m}="ref" || {mu})', f'({f}="ref" || {fu})'
     if mode == "denovo":
+        child_assessed, _ = confidence(p_idx)
+        confident = f"({child_assessed} && {confident})"
         possible = f'{p}="het" && {mr} && {fr}'
     else:
         mh, fh = f'({m}="het" || {mu})', f'({f}="het" || {fu})'
         possible = f'{p}="het" && (({mh} && {fr}) || ({mr} && {fh}))'
     return f"({pattern}) && {confident}", f"({possible}) && {uncertain}"
-
-
-def trio_sample_indices(p_vcf: str, m_vcf: str, f_vcf: str) -> tuple[int, int, int]:
-    """
-    Column of each role's (first) sample in `bcftools merge p m f` output.
-
-    merge concatenates samples in input-file order, and --force-samples renames
-    duplicates (e.g. "2:sample"), so positions are reliable while names are not.
-    """
-    counts = []
-    for path in (p_vcf, m_vcf, f_vcf):
-        n = len(get_vcf_samples(path))
-        if n == 0:
-            raise WGSExtractError(f"Trio VCF has no samples: {path}")
-        counts.append(n)
-    return 0, counts[0], counts[0] + counts[1]
 
 
 def _summarize_trio_output(mode: str, out_vcf: str) -> None:
@@ -251,22 +237,14 @@ def _summarize_trio_output(mode: str, out_vcf: str) -> None:
     current_result().add_metrics(**{f"{mode}_variants": metrics["variants"]})
 
 
-def _is_gvcf(vcf: str) -> bool:
-    header = run_command(["bcftools", "view", "-h", vcf], capture_output=True).stdout
-    return (
-        "##GVCFBlock" in header
-        or "##ALT=<ID=NON_REF" in header
-        or ("##ALT=<ID=*," in header)
-    )
-
-
-def _gvcf_merge_args(params: VcfTrioParams, vcfs: list[str], proband: str) -> list[str]:
-    """`--gvcf <ref>` when an input is a gVCF: bcftools then fills each sample's
-    reference block in at the other samples' sites. Without it, a parent's
-    block that doesn't start at the child's site reads as missing, and the de
-    novo list fills with variants the parent was checked for."""
-    if not any(_is_gvcf(v) for v in vcfs):
-        return []
+def _gvcf_reference(
+    params: VcfTrioParams, inputs: dict[str, TrioInput], proband: str
+) -> str | None:
+    """Resolve the FASTA for `--gvcf`: bcftools then fills each sample's
+    reference block in at the other samples' sites. Without it, a block
+    that starts before the child's site cannot establish a parental call."""
+    if not any(is_gvcf(item.prepared, item.header) for item in inputs.values()):
+        return None
     ref = ReferenceLibrary(params.ref, None, input_path=proband).fasta
     if not ref:
         warn(
@@ -274,8 +252,7 @@ def _gvcf_merge_args(params: VcfTrioParams, vcfs: list[str], proband: str) -> li
             "The trio includes gVCFs but no reference was found (--ref); their "
             "reference blocks only count where they start at a variant.",
         )
-        return []
-    return ["--gvcf", ref]
+    return ref
 
 
 def run_trio(params: VcfTrioParams) -> None:
@@ -300,7 +277,10 @@ def run_trio(params: VcfTrioParams) -> None:
     modes = [params.mode] if params.mode != "all" else list(_TRIO_FILTERS)
 
     alignments = [is_alignment(p) for p in (proband, mother, father)]
+    selections = (params.proband_sample, params.mother_sample, params.father_sample)
     if all(alignments):
+        if any(s is not None for s in selections):
+            raise UsageError("The trio --*-sample options are only for VCF inputs.")
         _trio_from_alignments(params, [proband, mother, father], outdir, modes)
         return
     if any(alignments):
@@ -308,45 +288,51 @@ def run_trio(params: VcfTrioParams) -> None:
             "Give all three as VCFs or all three as BAM/CRAMs; a trio can't mix them."
         )
 
-    p_vcf = ensure_vcf_prepared(proband)
-    m_vcf = ensure_vcf_prepared(mother)
-    f_vcf = ensure_vcf_prepared(father)
+    roles = ("proband", "mother", "father")
+    sources = (proband, mother, father)
     for mode in modes:
         names = [f"trio_{mode}.vcf.gz"]
         if mode in ("denovo", "comphet"):
             names.append(f"trio_{mode}_inconclusive.vcf.gz")
         for name in names:
             output = Path(outdir, name)
-            if output.exists() and any(
-                output.samefile(path)
-                for path in (proband, mother, father, p_vcf, m_vcf, f_vcf)
-            ):
+            if output.exists() and any(output.samefile(path) for path in sources):
                 raise UsageError(
                     f"vcf trio would overwrite its input {output}; "
                     "choose another --outdir."
                 )
-    p_idx, m_idx, f_idx = trio_sample_indices(p_vcf, m_vcf, f_vcf)
-    region_args = ["-r", params.region] if params.region else []
-    gvcf_args = _gvcf_merge_args(params, [p_vcf, m_vcf, f_vcf], proband)
+    inputs = {
+        role: read_trio_input(path, sample, role)
+        for role, path, sample in zip(roles, sources, selections, strict=True)
+    }
+    reference = _gvcf_reference(params, inputs, proband)
+    mappings, lengths = verify_trio_inputs(inputs, reference)
+    region_args = bcftools_region_args(params.region, lengths=lengths)
+    region = region_args[1] if region_args else None
+    gvcf_args = ["--gvcf", reference] if reference else []
 
     with tempfile.TemporaryDirectory(
         dir=scratch_parent(outdir), prefix=".wgse_trio_"
     ) as work:
-        # gVCF merging fetches reference bases even on parent-only contigs.
-        target_chroms = (
-            list(read_fai_lengths(gvcf_args[1])) if gvcf_args else []
-        ) or vcf_chromosomes(p_vcf)
-        p_norm = normalize_vcf_chromosomes(p_vcf, target_chroms, work)
-        m_norm = normalize_vcf_chromosomes(m_vcf, target_chroms, work)
-        f_norm = normalize_vcf_chromosomes(f_vcf, target_chroms, work)
-
         merged_vcf = str(Path(work, "merged_trio.vcf.gz"))
         try:
+            normalized = [
+                inputs[role].select(work, role, region, mappings[role])
+                for role in roles
+            ]
+            if gvcf_args and any(
+                has_spanning_symbolic_variant(vcf, region) for vcf in normalized
+            ):
+                raise UsageError(
+                    "vcf trio cannot merge gVCF reference blocks with spanning symbolic "
+                    "variants: bcftools would discard their INFO/END. Remove those "
+                    "variants for the gVCF trio and analyze them separately."
+                )
             run_command(
                 ["bcftools", "merge", "--force-samples", *gvcf_args, "-Oz", "-o"]
                 + [merged_vcf]
                 + region_args
-                + [p_norm, m_norm, f_norm],
+                + normalized,
                 capture_output=True,
             )
             ensure_vcf_indexed(merged_vcf)
@@ -363,9 +349,7 @@ def run_trio(params: VcfTrioParams) -> None:
             logging.info(
                 LOG_MESSAGES["vcf_trio_analysis"].format(mode=mode, output=out_vcf)
             )
-            filter_expr, inconclusive_expr = _vcf_trio_expressions(
-                mode, merged_vcf, p_idx, m_idx, f_idx
-            )
+            filter_expr, inconclusive_expr = _vcf_trio_expressions(mode, merged_vcf)
             try:
                 remove_index(out_vcf)
                 run_command(
@@ -409,11 +393,7 @@ cmd_trio = vcf_input_handler(VcfTrioParams, run_trio)
 def _trio_from_alignments(
     params: VcfTrioParams, alignments: list[str], outdir: str, modes: list[str]
 ) -> None:
-    from wgsextract_cli.core.builds import (
-        is_hg37_build,
-        is_hg38_build,
-        ploidy_for_build,
-    )
+    from wgsextract_cli.core.sample_ploidy import ploidy_args, sex_dependent_ploidy
     from wgsextract_cli.core.utils import get_resource_threads
 
     from ..info.metrics import sample_sex
@@ -423,8 +403,15 @@ def _trio_from_alignments(
     # Joint calling compares reads at the same positions: the chromosomes being
     # called must have the same names and lengths in all three (extra decoy or
     # alt contigs don't matter).
+    from wgsextract_cli.core.region_selection import normalized_regions
+
     region = params.region
-    called = [trio_contig_lengths(a, region) for a in alignments]
+    try:
+        called = [trio_contig_lengths(a, region) for a in alignments]
+        if region:
+            region = ",".join(normalized_regions(region, called[0]))
+    except ValueError as exc:
+        raise UsageError(f"--region: {exc}") from exc
     if not called[0]:
         raise WGSExtractError(
             f"{proband} has none of the chromosomes to call "
@@ -451,19 +438,9 @@ def _trio_from_alignments(
         raise WGSExtractError(
             "Reference genome required to genotype the trio's alignments; pass --ref."
         )
-    if lib.ploidy_file:
-        ploidy_args = ["--ploidy-file", lib.ploidy_file]
-    elif lib.build and (is_hg37_build(lib.build) or is_hg38_build(lib.build)):
-        ploidy_args = ["--ploidy", ploidy_for_build(lib.build)]
-    else:
-        # T2T's sex-chromosome coordinates differ: guessed ploidy would be wrong.
-        raise WGSExtractError(
-            f"No ploidy for reference build {lib.build or 'unknown'}: add a ploidy "
-            "file to the reference library (see 'wgsextract ref bootstrap')."
-        )
-    from wgsextract_cli.core.sample_ploidy import sex_dependent_ploidy
+    ploidy = ploidy_args(None, None, lib, options=None)
 
-    sex_dependent = sex_dependent_ploidy(ploidy_args, contigs=set(called[0]))
+    sex_dependent = sex_dependent_ploidy(ploidy, contigs=set(called[0]))
     # An arbitrary sex code is harmless only when all called ploidies agree.
     proband_sex = params.proband_sex
     if not proband_sex and sex_dependent:
@@ -482,9 +459,9 @@ def _trio_from_alignments(
         alignments,
         [proband_sex, "F", "M"],
         lib.fasta,
-        ploidy_args,
+        ploidy,
         str(Path(outdir, "trio_joint.vcf.gz")),
-        params.region,
+        region,
         threads,
     )
     logging.info(f"Joint trio genotypes: {joint}")

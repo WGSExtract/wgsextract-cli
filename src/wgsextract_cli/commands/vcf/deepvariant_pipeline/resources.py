@@ -16,11 +16,12 @@ from wgsextract_cli.core.alignment.cram_staging import (
 )
 from wgsextract_cli.core.alignment.samtools_commands import alignment_index
 from wgsextract_cli.core.containers import (
+    LOCAL_RUN_OPTIONS,
     docker,
     docker_info,
 )
 from wgsextract_cli.core.genotype_qc import contigs_with_reads
-from wgsextract_cli.core.reference_assets import read_fai_lengths
+from wgsextract_cli.core.ref_library.assets import read_fai_lengths
 from wgsextract_cli.core.resource_estimates import (
     GENOME_BASES,
     GIB,
@@ -189,7 +190,7 @@ def _supports_num_partitions(
         if tag:
             return (int(tag.group(1)), int(tag.group(2))) >= (1, 9)
         probe = [
-            docker(setup or ""), "run", "--rm", "--pull=never",
+            docker(setup or ""), "run", "--rm", *LOCAL_RUN_OPTIONS,
             "--entrypoint", "/opt/deepvariant/bin/postprocess_variants",
             image, "--helpfull",
         ]  # fmt: skip

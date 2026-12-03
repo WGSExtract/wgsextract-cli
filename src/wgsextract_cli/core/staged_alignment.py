@@ -7,17 +7,19 @@ import hashlib
 import json
 import os
 import shutil
-import signal
 import stat
 import subprocess
 import sys
+import tempfile
 import threading
+import unicodedata
 import uuid
-from collections.abc import Iterator, Sequence
-from contextlib import contextmanager
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import Any
 
+from wgsextract_cli.core import stop
 from wgsextract_cli.core.alignment.fastq import (
     discarded_read_count,
     warn_discarded_reads,
@@ -26,10 +28,24 @@ from wgsextract_cli.core.alignment.profiles import (
     OUTPUT_PROFILES,
     output_profile_options,
 )
-from wgsextract_cli.core.alignment.samtools_commands import indexed_output, parse_memory
+from wgsextract_cli.core.alignment.samtools_commands import (
+    check_samtools_merge_fds,
+    indexed_output,
+    parse_memory,
+    samtools_merge_budget,
+    samtools_sort_resources,
+)
+from wgsextract_cli.core.atomic_output import recover_atomic_output
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.execution_context import context_thread
+from wgsextract_cli.core.file_lock import exclusive_lock
 from wgsextract_cli.core.paths import expand_path
+from wgsextract_cli.core.pipeline_status import wait_for_pipeline
+from wgsextract_cli.core.process_registry import (
+    managed_process,
+    proc_registry,
+    wait_for_process,
+)
 from wgsextract_cli.core.results import current_result, fingerprint, warn
 from wgsextract_cli.core.step_identity import file_identity
 from wgsextract_cli.core.temp_directory import configured_temp_directory
@@ -156,6 +172,65 @@ def workspace_path(out_path: str) -> Path:
     return parent / f".{Path(out_path).name}.staged-{key}"
 
 
+def _private_directory(path: Path) -> None:
+    if path.is_symlink():
+        raise WGSExtractError(f"Staged workspace must not be a symbolic link: {path}")
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if sys.platform != "win32":
+        info = path.stat()
+        if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) & 0o077:
+            raise WGSExtractError(
+                "Staged workspace must be owned by this user with mode 0700"
+            )
+
+
+@contextmanager
+def staged_output_directory(output: Path) -> Iterator[Path]:
+    """Keep disposable output on the destination volume, separate from checkpoints."""
+    name = unicodedata.normalize("NFC", output.name.casefold())
+    key = hashlib.sha256(os.fsencode(name)).hexdigest()[:32]
+    directory = output.parent / f".wgse_staged_output-{key}"
+    with exclusive_lock(directory, timeout=0):
+        _private_directory(directory)
+        for attempt in directory.glob("attempt-*"):
+            if attempt.is_dir() and not attempt.is_symlink():
+                try:
+                    original = json.loads(
+                        (attempt / "destination").read_text(encoding="ascii")
+                    )
+                except FileNotFoundError:
+                    continue
+                if (
+                    not isinstance(original, str)
+                    or not original
+                    or Path(original).name != original
+                    or unicodedata.normalize("NFC", original.casefold()) != name
+                ):
+                    raise WGSExtractError(
+                        f"Invalid staged output destination in {attempt}"
+                    )
+                recover_atomic_output(output.with_name(original), attempt)
+        # A killed parent may have left an encoder writing its old attempt.
+        # Never reuse the old filename, even after reclaiming its disk space.
+        shutil.rmtree(directory)
+        _private_directory(directory)
+        try:
+            with tempfile.TemporaryDirectory(dir=directory, prefix="attempt-") as work:
+                attempt = Path(work)
+                _save(attempt / "destination", output.name)
+                yield attempt
+        finally:
+            directory.rmdir()
+
+
+def _worker_lock(workspace: Path) -> Path:
+    return workspace.with_name(workspace.name + "-worker")
+
+
+def _worker_ticket_path(workspace: Path) -> Path:
+    return workspace / "worker-ticket"
+
+
 def _contract(
     commands: Sequence[Sequence[object]], memory: str, chunks: int
 ) -> dict[str, Any]:
@@ -242,18 +317,11 @@ def run_staged_alignment(
     output_profile: str = "default",
     dense_sa: Path | None = None,
     discarded_fastq: Path | None = None,
+    before_write: Callable[[], None] | None = None,
 ) -> Path:
     """Keep validated stages on failure. Use Path operands for command input files."""
     workspace = workspace_path(out_path)
-    if workspace.is_symlink():
-        raise WGSExtractError("Staged workspace must not be a symbolic link")
-    workspace.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if sys.platform != "win32":
-        info = workspace.stat()
-        if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) & 0o077:
-            raise WGSExtractError(
-                "Staged workspace must be owned by this user with mode 0700"
-            )
+    _private_directory(workspace)
     amount, unit = parse_memory(memory)
     size = int(amount * (GIB if unit == "G" else 1024**2))
     chunks = chunk_records or max(
@@ -285,6 +353,11 @@ def run_staged_alignment(
         raise WGSExtractError(
             "Staged alignment requires installed samtools and samblaster"
         )
+    with exclusive_lock(_worker_lock(workspace), timeout=0):
+        ticket = uuid.uuid4().hex
+        _worker_ticket_path(workspace).write_text(
+            ticket, encoding="ascii", newline="\n"
+        )
     worker = [
         sys.executable,
         "-m",
@@ -293,6 +366,8 @@ def run_staged_alignment(
         threads,
         "--compression-threads",
         compression_threads,
+        "--worker-ticket",
+        ticket,
     ]
     try:
         with _disk_guard(
@@ -312,6 +387,13 @@ def run_staged_alignment(
             if complete and previous is None:
                 raise WGSExtractError("Staged checkpoint has no alignment contract")
             discarded = previous["discarded_reads"] if previous else 0
+            if complete:
+                assert manifest is not None
+                check_samtools_merge_fds(min(len(manifest["parts"]), 2))
+            else:
+                samtools_sort_resources(threads, memory, input_bytes=None)
+            if before_write is not None:
+                before_write()
             if not complete:
                 if previous:
                     if _identity(raw) != previous["output"]:
@@ -328,6 +410,11 @@ def run_staged_alignment(
                                 "-@",
                                 compression_threads,
                                 "-b",
+                                *(
+                                    ["--output-fmt-option", "level=1"]
+                                    if fmt == "CRAM" and output_profile == "fast"
+                                    else []
+                                ),
                                 "--no-PG",
                                 "-o",
                                 partial,
@@ -429,6 +516,9 @@ def run_staged_alignment(
 
 def _mark(options: argparse.Namespace) -> None:
     samtools = _tool_command_parts(options.samtools)
+    threads, memory = samtools_sort_resources(
+        options.threads, options.memory, input_bytes=None
+    )
     workspace: Path = options.workspace
     parts_dir = workspace / "parts"
     if parts_dir.is_symlink():
@@ -451,9 +541,9 @@ def _mark(options: argparse.Namespace) -> None:
     def seal() -> None:
         assert writer is not None and writer.stdin is not None
         writer.stdin.close()
-        if writer.wait():
+        if wait_for_process(writer):
             raise WGSExtractError("Staged chunk sorter failed")
-        subprocess.run([*samtools, "quickcheck", "-v", path], check=True)
+        _run_staged_tool([*samtools, "quickcheck", "-v", str(path)])
         _sync_file(path)
         _sync_directory(parts_dir)
         manifest["parts"].append(
@@ -472,32 +562,40 @@ def _mark(options: argparse.Namespace) -> None:
             flush=True,
         )
 
-    try:
-        for line in sys.stdin.buffer:
+    with (
+        os.fdopen(os.dup(sys.stdin.fileno()), "rb") as input_stream,
+        ExitStack() as chunk,
+    ):
+        for line in input_stream:
+            if stop.requested():
+                raise KeyboardInterrupt
             if in_header and line.startswith(b"@"):
                 header.append(line)
                 continue
             in_header = False
             if writer is None:
                 path = parts_dir / f"{len(manifest['parts']):06d}.bam"
-                writer = subprocess.Popen(
-                    [
-                        *samtools,
-                        "sort",
-                        "-@",
-                        options.threads,
-                        "-m",
-                        options.memory,
-                        "-l",
-                        "3",
-                        "--no-PG",
-                        "-T",
-                        workspace / "chunk",
-                        "-o",
-                        path,
-                        "-",
-                    ],
-                    stdin=subprocess.PIPE,
+                writer = chunk.enter_context(
+                    managed_process(
+                        [
+                            *samtools,
+                            "sort",
+                            "-@",
+                            threads,
+                            "-m",
+                            memory,
+                            "-l",
+                            "3",
+                            "--no-PG",
+                            "-T",
+                            str(workspace / "chunk"),
+                            "-o",
+                            str(path),
+                            "-",
+                        ],
+                        stdin=subprocess.PIPE,
+                        new_group=False,
+                    )
                 )
                 assert writer.stdin is not None
                 writer.stdin.writelines(header)
@@ -507,15 +605,19 @@ def _mark(options: argparse.Namespace) -> None:
             count += 1
             if count == options.chunk_records:
                 seal()
+                chunk.close()
                 writer = None
         if writer is not None:
             seal()
         if not manifest["parts"]:
             raise WGSExtractError("No records reached staged postprocessing")
-    finally:
-        if writer and writer.poll() is None:
-            writer.terminate()
-            writer.wait()
+
+
+def _run_staged_tool(command: list[str]) -> None:
+    with managed_process(command, new_group=False, stdin=subprocess.DEVNULL) as proc:
+        code = wait_for_process(proc)
+        if code:
+            raise subprocess.CalledProcessError(code, command)
 
 
 def _merge(options: argparse.Namespace) -> None:
@@ -531,6 +633,9 @@ def _merge(options: argparse.Namespace) -> None:
         if stale.name not in referenced:
             stale.unlink()
     fan_in = _FAN_IN
+    if (budget := samtools_merge_budget()) is not None:
+        check_samtools_merge_fds(min(len(parts), 2))
+        fan_in = min(fan_in, budget)
     while len(parts) > fan_in:
         replacement = []
         for start in range(0, len(parts), fan_in):
@@ -542,7 +647,7 @@ def _merge(options: argparse.Namespace) -> None:
                 encoding="utf-8",
                 newline="\n",
             )
-            subprocess.run(
+            _run_staged_tool(
                 [
                     *samtools,
                     "merge",
@@ -554,11 +659,10 @@ def _merge(options: argparse.Namespace) -> None:
                     "-l",
                     "3",
                     "-o",
-                    target,
+                    str(target),
                     "-b",
-                    listing,
+                    str(listing),
                 ],
-                check=True,
             )
             _sync_file(target)
             part = {
@@ -579,24 +683,6 @@ def _merge(options: argparse.Namespace) -> None:
         encoding="utf-8",
         newline="\n",
     )
-    merger = subprocess.Popen(
-        [
-            *samtools,
-            "merge",
-            "-c",
-            "-p",
-            "--no-PG",
-            "-@",
-            options.threads,
-            "-O",
-            "SAM",
-            "-o",
-            "-",
-            "-b",
-            listing,
-        ],
-        stdout=subprocess.PIPE,
-    )
     encoding = (
         ["-O", "BAM,level=3"]
         if options.format == "BAM"
@@ -608,24 +694,48 @@ def _merge(options: argparse.Namespace) -> None:
             *output_profile_options(options.output_profile),
         ]
     )
-    encoder = subprocess.Popen(
-        [
-            *samtools,
-            "view",
-            "--no-PG",
-            "-@",
-            options.compression_threads,
-            *encoding,
-            "--write-index",
-            "-o",
-            indexed_output(options.output),
-            "-",
-        ],
-        stdin=subprocess.PIPE,
-    )
-    assert merger.stdout is not None and encoder.stdin is not None
-    in_header = True
-    try:
+    # Keep POSIX tools in this worker's group so the outer pipeline can
+    # still kill the entire stage if the worker itself does not respond.
+    with (
+        managed_process(
+            [
+                *samtools,
+                "merge",
+                "-c",
+                "-p",
+                "--no-PG",
+                "-@",
+                options.threads,
+                "-O",
+                "SAM",
+                "-o",
+                "-",
+                "-b",
+                str(listing),
+            ],
+            new_group=False,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+        ) as merger,
+        managed_process(
+            [
+                *samtools,
+                "view",
+                "--no-PG",
+                "-@",
+                options.compression_threads,
+                *encoding,
+                "--write-index",
+                "-o",
+                indexed_output(options.output),
+                "-",
+            ],
+            new_group=False,
+            stdin=subprocess.PIPE,
+        ) as encoder,
+    ):
+        assert merger.stdout is not None and encoder.stdin is not None
+        in_header = True
         for line in merger.stdout:
             if in_header and line.startswith(b"@"):
                 encoder.stdin.write(line)
@@ -633,19 +743,19 @@ def _merge(options: argparse.Namespace) -> None:
             in_header = False
             encoder.stdin.write(_restore_rg(line))
         encoder.stdin.close()
-        if encoder.wait() or merger.wait():
+        merger.stdout.close()
+        statuses = wait_for_pipeline(
+            [merger, encoder], None, "Staged merge/encoding", fail_fast=True
+        )
+        if any(code != 0 for code in statuses.codes):
             raise WGSExtractError("Staged merge/encoding failed")
-    finally:
-        for process in (encoder, merger):
-            if process.poll() is None:
-                process.terminate()
-                process.wait()
 
 
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("action", choices=("mark", "merge"))
     parser.add_argument("--workspace", type=Path, required=True)
+    parser.add_argument("--worker-ticket")
     parser.add_argument("--samtools", required=True)
     parser.add_argument("--memory", default="2G")
     parser.add_argument("--threads", default="1")
@@ -658,15 +768,30 @@ def main() -> None:
     options = parser.parse_args()
     options.compression_threads = options.compression_threads or options.threads
 
-    def interrupted(signum: int, frame: Any) -> None:
-        raise KeyboardInterrupt
+    action = _mark if options.action == "mark" else _merge
 
-    signal.signal(signal.SIGTERM, interrupted)
-    signal.signal(signal.SIGINT, interrupted)
-    if options.action == "mark":
-        _mark(options)
-    else:
-        _merge(options)
+    def run_owned_action() -> None:
+        # A stopped worker may still be unwinding I/O after the main
+        # thread's bounded join. Keep ownership with the writer.
+        with exclusive_lock(_worker_lock(options.workspace), timeout=0):
+            if options.worker_ticket and (
+                not (ticket := _worker_ticket_path(options.workspace)).is_file()
+                or ticket.read_text(encoding="ascii") != options.worker_ticket
+            ):
+                raise WGSExtractError(
+                    "Staged checkpoint ownership changed; the worker cannot resume."
+                )
+            action(options)
+
+    with stop.signal_handlers():
+        try:
+            stop.wait_for_io(run_owned_action, unblock=proc_registry.cancel)
+        except KeyboardInterrupt:
+            if stop.signum is not None:
+                raise SystemExit(128 + stop.signum) from None
+            raise
+        finally:
+            proc_registry.accept_new()
 
 
 if __name__ == "__main__":

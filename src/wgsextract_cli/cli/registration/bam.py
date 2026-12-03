@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 
 from wgsextract_cli.api._cli import add_arguments
-from wgsextract_cli.api.bam import (
+from wgsextract_cli.api._specs.bam import (
     BamIdentifyParams,
     BamIndexParams,
     BamMergeParams,
@@ -16,7 +16,82 @@ from wgsextract_cli.api.bam import (
     BamUnsortParams,
 )
 from wgsextract_cli.cli._lazy import command_handler
-from wgsextract_cli.core.messages import CLI_HELP
+from wgsextract_cli.commands._certification import tested
+from wgsextract_cli.commands._command_needs import (
+    _SAM,
+    HOURS,
+    INSTANT,
+    MINUTES,
+    SECONDS,
+    _n,
+)
+from wgsextract_cli.commands._messages.bam import CLI_HELP
+
+_REVIEWED = "2026-11-25"
+CERTIFICATION = {
+    "bam sort": tested(
+        _REVIEWED, "test_bam_commands.py", "Sort order checked on fixture alignments."
+    ),
+    "bam index": tested(
+        _REVIEWED,
+        "test_bam_commands.py",
+        "Index creation checked on fixture alignments.",
+    ),
+    "bam unindex": tested(
+        _REVIEWED,
+        "test_bam_commands.py",
+        "Index removal checked on fixture alignments.",
+    ),
+    "bam unsort": tested(
+        _REVIEWED,
+        "test_bam_commands.py",
+        "BAM and CRAM sort-order headers are relabeled without changing any records.",
+    ),
+    "bam to-cram": tested(
+        _REVIEWED,
+        "test_cram_reference.py",
+        "CRAM conversion and reference handling checked on fixtures.",
+    ),
+    "bam to-bam": tested(
+        _REVIEWED,
+        "test_bam_commands.py",
+        "BAM conversion checked on fixture alignments.",
+    ),
+    "bam unalign": tested(
+        _REVIEWED,
+        "test_bam_unalign_paths.py",
+        "FASTQ output checked on fixture alignments.",
+    ),
+    "bam identify": tested(
+        _REVIEWED,
+        "test_bam_commands.py",
+        "Build identification checked on fixture alignments.",
+    ),
+    "bam merge": tested(
+        _REVIEWED,
+        "test_bam_merge_runs.py",
+        "Merge and publication checked on fixture alignments.",
+    ),
+    "bam to-ubam": tested(
+        _REVIEWED,
+        "test_bam_to_ubam.py",
+        "Unmapped BAM conversion checked on fixture alignments.",
+    ),
+}
+
+NEEDS = {
+    "bam sort": _n(HOURS, *_SAM, optional="bcftools sambamba"),
+    "bam index": _n(MINUTES, *_SAM, optional="bcftools sambamba"),
+    "bam unindex": _n(INSTANT, *_SAM),
+    "bam unsort": _n(HOURS, *_SAM, optional="bcftools"),
+    "bam to-cram": _n(MINUTES, *_SAM, optional="bcftools sambamba"),
+    "bam to-bam": _n(HOURS, *_SAM, optional="bcftools sambamba"),
+    "bam unalign": _n(HOURS, *_SAM, optional="bcftools"),
+    "bam identify": _n(SECONDS, *_SAM, optional="bcftools", scale=""),
+    "bam merge": _n(HOURS, *_SAM, optional="bcftools"),
+    "bam to-ubam": _n(HOURS, *_SAM, optional="bcftools"),
+}
+
 
 cmd_identify = command_handler("wgsextract_cli.commands.bam", "cmd_identify")
 cmd_index = command_handler("wgsextract_cli.commands.bam", "cmd_index")

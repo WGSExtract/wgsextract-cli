@@ -20,10 +20,11 @@ from importlib import resources
 from pathlib import Path
 from typing import Any
 
+from wgsextract_cli.core import resource_releases
 from wgsextract_cli.core.file_lock import build_lock
-from wgsextract_cli.core.network_policy import DownloadRequired
+from wgsextract_cli.core.network_policy import DownloadRequired, NetworkRestricted
+from wgsextract_cli.core.ref_library.assets import resolve_reference_library
 from wgsextract_cli.core.ref_library.downloads import download_file
-from wgsextract_cli.core.reference_assets import resolve_reference_library
 from wgsextract_cli.core.report_documents import ReportGeneListDocument
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
@@ -165,19 +166,22 @@ def load(spec: str | Path | None, library: Path | None = None) -> GeneList:
         try:
             path = ensure_builtin(list_id, library)
             genes = _read_tsv(path.read_text(encoding="utf-8"), path)
-        except (GeneListUnavailable, DownloadRequired):
+        except (GeneListUnavailable, DownloadRequired, NetworkRestricted):
             raise
         except (OSError, WGSExtractError) as error:
             raise GeneListUnavailable(
                 f"Cannot use the {meta['name']} gene list: {error}. Pass a TSV or "
                 "BED file with --gene-list."
             ) from error
+        resource_releases.record_gene_list(list_id, path, meta)
         return GeneList(
             list_id, meta["name"], genes, meta["version"], meta["citation"], meta["url"]
         )
     check(list_id)
     path = Path(list_id).expanduser().absolute()
-    return _load_file(str(path), path.stat().st_mtime_ns)
+    loaded = _load_file(str(path), path.stat().st_mtime_ns)
+    resource_releases.record_gene_list(list_id, path, None)
+    return loaded
 
 
 @cache
@@ -220,6 +224,8 @@ def ensure_builtin(list_id: str, library: Path | None = None) -> Path:
                 expected_sha256=meta["sha256"],
                 resolve_release_digest=False,
             )
+        except NetworkRestricted:
+            raise
         except (OSError, WGSExtractError) as error:
             ok = False
             logging.debug("Gene list download failed: %s", error)

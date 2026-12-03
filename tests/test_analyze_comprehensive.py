@@ -26,6 +26,38 @@ from tests.test_analyze_workflows import ids, write_vcf
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import run_command
 
+pytestmark = pytest.mark.shared_fake_data
+
+
+@needs_htslib
+def test_1900_comprehensive_refuses_another_persons_vcf_column_for_cram(tmp_path):
+    ref = write_fasta(tmp_path / "ref.fa", {"chr1": "A" * 50})
+    bam = sam_to_bam(
+        [
+            "@HD\tVN:1.6\tSO:coordinate", "@SQ\tSN:chr1\tLN:50",
+            "@RG\tID:run\tSM:CHILD",
+            "read\t0\tchr1\t1\t60\t5M\t*\t0\t0\tAAAAA\tIIIII\tRG:Z:run",
+        ],
+        tmp_path / "reads.bam",
+    )  # fmt: skip
+    cram = tmp_path / "reads.cram"
+    run_command(["samtools", "view", "-C", "-T", ref, "-o", cram, bam])
+    vcf = tmp_path / "family.vcf"
+    vcf.write_text(
+        "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=50>\n"
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tCHILD\tMOTHER\n"
+        "chr1\t10\t.\tA\tG\t50\tPASS\t.\tGT\t0/0\t1/1\n"
+    )
+    out = tmp_path / "out"
+    code, _, stderr = run_cli([
+        "analyze", "comprehensive", "--input", str(cram), "--ref", str(ref),
+        "--vcf-inputs", str(vcf), "--sample", "MOTHER", "--outdir", str(out),
+    ])  # fmt: skip
+    assert code != 0
+    assert "MOTHER" in stderr and "CHILD" in stderr
+    assert not (out / "analyze.steps.json").exists()
+
 
 @needs_htslib
 def test_1223_same_named_vcfs_keep_their_own_results_on_resume(tmp_path: Path) -> None:
@@ -67,7 +99,7 @@ def test_1223_same_named_vcfs_keep_their_own_results_on_resume(tmp_path: Path) -
             "--threads", "1", "--vcf-inputs", *vcfs,
         ])  # fmt: skip
         assert code == 0, stderr
-        manifest = json.loads((out / "analyze.manifest.json").read_text())
+        manifest = json.loads((out / "manifests" / "analyze.manifest.json").read_text())
         significant = [
             record
             for record in manifest["outputs"]
@@ -173,9 +205,13 @@ def test_1220_comprehensive_keeps_configured_vcf_out_of_explicit_bam_run(
     expected_inputs = set()
     reference = sample.ref
     if selection != "configured":
-        # Select hg38 ploidy; a non-rCRS chrM skips mitochondrial classification.
+        # A non-rCRS chrM skips mitochondrial classification.
         reference = str(
-            write_fasta(tmp_path / "hg38.fa", {"chr1": sequence, "chrM": "A" * 100})
+            write_fasta(
+                tmp_path / "hg38.fa",
+                {"chr1": sequence, "chrM": "A" * 100},
+                assembly="GRCh38",
+            )
         )
         sam = run_command(
             [get_tool_path("samtools"), "view", "-h", sample.bam],
@@ -200,7 +236,7 @@ def test_1220_comprehensive_keeps_configured_vcf_out_of_explicit_bam_run(
         "--threads", "1", "--outdir", str(outdir), *args,
     ])  # fmt: skip
     assert code == 0, stdout + stderr
-    manifest = json.loads((outdir / "analyze.manifest.json").read_text())
+    manifest = json.loads((outdir / "manifests" / "analyze.manifest.json").read_text())
     assert {(r["role"], r["path"]) for r in manifest["inputs"]} == expected_inputs
     # #1182: an external VCF naming another sample than the reads is warned
     # about, not refused: its sample column may only be named differently.

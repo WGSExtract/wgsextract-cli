@@ -1,7 +1,7 @@
 """CPU DeepVariant: Google's image through Docker, or run_deepvariant on PATH.
 
 The image is too big for CI, so a fake Docker runs fake DeepVariant tools
-(tests/fake_tools.py) that plan, stage and call like the real ones, on real
+(tests/fakes/deepvariant.py) that plan, stage and call like the real ones, on real
 reads with real samtools and bcftools.
 
 Shared fixtures and helpers remain here; focused staging, native, execution,
@@ -21,14 +21,11 @@ from types import SimpleNamespace
 import pytest
 
 from tests.disk_volumes import GIB, Volumes
-from tests.fake_tools import (
-    FakeDeepVariant,
-    FakeDocker,
-    fake_nvidia_smi,
-    python_tool,
-    require_bare_name_fakes,
-    set_gpus,
-)
+from tests.fake_tool_launchers import python_tool, require_bare_name_fakes
+from tests.fakes.deepvariant import FakeDeepVariant
+from tests.fakes.docker import FakeDocker
+from tests.fakes.gpu import fake_nvidia_smi, set_gpus
+from tests.fakes.pixi import fake_pixi as fake_pixi
 from tests.htslib_helpers import (
     require_runnable,
     run_wgsextract,
@@ -131,7 +128,7 @@ def call(dv, *options, reads=None, out=None, threads="4"):
 @pytest.mark.parametrize("contig", ["chrM", "chrY", "chrX"])
 @pytest.mark.parametrize("bounded", [False, True])
 def test_963_par_free_haploid_calls_do_not_pass_an_empty_par_bed(dv, contig, bounded):
-    dv.sample = snp_sample(dv.tmp / "hg38", contig=contig)
+    dv.sample = snp_sample(dv.tmp / "hg38", contig=contig, assembly="GRCh38")
     if contig != "chrM":
         run_wgsextract("sample", "set", "--input", dv.sample.bam, "--sex", "Male")
     call(dv, *(["--region", contig] if bounded else []))
@@ -615,19 +612,25 @@ def evidence_state(gvcf, contig, position):
     return next(iter(spans)).state
 
 
-def woman_sample(dv):
-    """An hg38-named woman with reads on chr1 and chrY, 500-2499."""
+def woman_sample(dv, extra_contigs: tuple[str, ...] = ()):
+    """A synthetic GRCh38 sample with reads on chr1 and chrY, 500-2499."""
     rng = random.Random(863)
     seq = "".join(rng.choice("ACGT") for _ in range(3000))
     root = dv.tmp / "hg38"
     root.mkdir()
-    ref = write_fasta(root / "ref.fa", {"chr1": seq, "chrY": seq})
-    lines = ["@HD\tVN:1.6\tSO:unsorted", "@SQ\tSN:chr1\tLN:3000"]
-    lines += ["@SQ\tSN:chrY\tLN:3000", "@RG\tID:rg\tSM:S"]
+    contigs = {"chr1": seq, "chrY": seq, **dict.fromkeys(extra_contigs, "ACGT")}
+    read_contigs = ["chr1", "chrY"]
+    if extra_contigs:
+        contigs[extra_contigs[-1]] = seq
+        read_contigs.append(extra_contigs[-1])
+    ref = write_fasta(root / "ref.fa", contigs, assembly="GRCh38")
+    lines = ["@HD\tVN:1.6\tSO:unsorted"]
+    lines += [f"@SQ\tSN:{chrom}\tLN:{len(bases)}" for chrom, bases in contigs.items()]
+    lines.append("@RG\tID:rg\tSM:S")
     lines += [
         f"{chrom}{i}\t0\t{chrom}\t{start}\t60\t100M\t*\t0\t0\t"
         f"{seq[start - 1 : start + 99]}\t{'I' * 100}\tRG:Z:rg"
-        for chrom in ("chr1", "chrY")
+        for chrom in read_contigs
         for i, start in enumerate(range(500, 2400, 5))
     ]
     bam = sam_to_bam(lines, root / "woman.bam")

@@ -9,6 +9,20 @@ page says which hardware speeds it up and by how much. Each figure is labelled:
 
 For memory and disk planning, see [resource estimates](resource_estimates.md).
 
+## Where to put large files
+
+| What | Drive to use |
+|---|---|
+| Temporary work (sort spills, realignment, variant calling) | Your fastest local SSD with ample free space. Set `temp_directory` or pass `--tmp-dir`. |
+| Reference genomes and indexes | A fast local SSD; these files are read repeatedly during a run. |
+| Source BAM/CRAM and finished results | A larger, slower external or network drive is fine once temporary work is on a local SSD. |
+
+Keep active work out of OneDrive, iCloud Drive (including Desktop and Documents
+if synced), Dropbox and Google Drive. Sync can slow a run or make a file
+unavailable partway through. Copy finished results there after the run instead.
+See [temporary files and atomic outputs](data/configuration-guide.md#temporary-files-and-atomic-outputs)
+for how to set the paths and what happens if you leave scratch unset.
+
 ## Genotype imputation
 
 GLIMPSE2 in the optional `imputation` environment runs natively on Apple
@@ -58,11 +72,12 @@ with `bam unalign --se`, then `align` the single-end FASTQ.
 ONT, PacBio and Ultima `--platform` paths handle single ends themselves.
 
 Paired short-read realign streams newly extracted reads as interleaved pairs
-(`-p`) into BWA/bwa-mem2 when a collate bucket fits beside alignment, including
+into BWA or minimap2 `sr` when a collate bucket fits beside alignment, including
 30x genomes. It uses extraction's bucket count for identical records and
-preserves paired filtering; the program header truthfully records stdin `-p`.
-Otherwise it extracts to files without changing aligner. `--keep-fastq`,
-supplied/reused FASTQs, minimap2, GPU and long reads retain their file paths.
+preserves paired filtering. Minimap2 also needs an explicit uncompressed FASTA
+that fits in a single index part. Otherwise realign extracts to files without
+changing aligner. `--keep-fastq`, supplied/reused FASTQs, and GPU short-read
+realignment keep using files.
 `--force-extract` with cached FASTQs at the exact output paths also retains
 file handling and success-cleanup/failure-retention rules; fresh forced
 extraction may stream. Collation needs temp disk and one bucket's RAM beside
@@ -88,6 +103,18 @@ convert CRAM with `bam to-bam` first.
 ONT read groups/UUID read names select minimap2 `map-ont`; CPU alignment
 and sorting retain MM/ML. See [ONT](ont.md) for methylation, Sniffles,
 Clair3 basecaller-matched models, phasing and qualification limits.
+
+#### Experimental bonefish
+
+The opt-in CPU `--aligner bonefish` path builds a bonefish index in memory
+from the reference FASTA on each run; it does not reuse a minimap2 `.mmi`.
+It needs a single index part (reference at most 8 billion bases) to stream
+reads. WGSE caps mapping batches at 10 million query bases and uses its
+normal samtools sorter. `--memory` controls sorting, not the mapper's total
+RAM; do not use the minimap2 memory estimate to size a bonefish run.
+Upstream reports under 9 GB for its mapper alone on human DNA at 4 threads
+with `-K 10M`; add room for the OS and samtools, and measure a slice before
+committing to a whole-genome run. See [ONT alignment](ont.md#experimental-cpu-backend-bonefish).
 
 ### Automatic short-read selection
 
@@ -209,6 +236,33 @@ in the same way, ahead of Bioconda's, when it's on `PATH`. It runs
 `cuda_available` (**experimental**: seeding, seed extension and mate rescue),
 otherwise on the CPU, with the same records either way. The manifest records
 `native_aligner` `wgse-bwa-mem3` and `native_aligner_backend` `cuda` or `cpu`.
+
+### Linux x86-64 CPU-specific builds
+
+The [CPU build study (#1128)](https://github.com/WGSExtract/wgsextract-cli/issues/1128)
+compared stock Bioconda packages with tuned builds on a Ryzen 9 9900X3D
+(Zen 5, Ubuntu 24.04 in WSL2). The measured medians are from three runs per
+build on HG002 slices, with pinned CPUs.
+
+| Tool and workload | Stock median wall time | Comparison builds (median wall time) |
+| :--- | ---: | :--- |
+| bwa-mem3 0.16.0, chr21 Illumina pairs against a chr21+22 index | 194.65 s | Forced AVX2: 223.05 s; Zen 5 ThinLTO: 190.74 s |
+| samtools 1.24, chr21 BAM to CRAM | 28.40 s | Best rebuild (x86-64-v4 with LTO): 27.82 s |
+| bcftools 1.24, chr21 pileup and diploid calling | 118.63 s | Best rebuild (x86-64-v4 with LTO): 121.37 s |
+| minimap2 2.31, 91,257 ONT reads against a prebuilt chr20 index | 812.43 s | x86-64-v3: 980.70 s; x86-64-v4: 970.68 s; mm2-fast AVX-512: 501.11 s |
+
+Keep the stock builds. bwa-mem3's existing AVX-512BW dispatch used 12.7%
+less wall time than forced AVX2 with identical ordered SAM records. Its
+best rebuild and the best samtools rebuild saved about 2%, within run
+variation. Stock bcftools was fastest; all samtools and bcftools rebuilds
+matched stock output bytes.
+
+The minimap2 v3 and v4 rebuilds were slower than stock 2.31 and differed in
+ordered SAM records. mm2-fast used 38.3% less wall time on the ONT slice,
+but its ordered SAM records also differed from stock (excluding headers).
+It is the only candidate worth revisiting, and only if it can match
+stock's ordered output exactly. No CPU-specific builds shipped, so no
+whole-genome confirmation was needed.
 
 ### Threads and memory
 
@@ -484,6 +538,40 @@ speedup to other chips, or conclude PairHMM can never remain a bottleneck.
 
 ### Around the aligner
 
+On a four-core Linux HG002 slice, `--output-profile fast` reduced the
+post-alignment time (samblaster, sort and indexed CRAM) by 7.3% while
+increasing CRAM size by 21%. Level-1 BAM was 61.5% faster to encode on its
+own and 12% larger; the fast profile uses it for the raw BAM in staged
+alignment only. Neither timing includes mapping. See the [paired measurements
+and disk allowance](resource_estimates.md#fast-profile-on-a-linux-hg002-slice).
+
+The [whole-genome follow-up](https://github.com/WGSExtract/wgsextract-cli/issues/1130#issuecomment-7304261643)
+used the same 30× HG002 sample on a Ryzen 3 PRO 5350GE with a six-core,
+9 GiB lease and an SSD. Query collation and duplicate marking ran separately
+to fit RAM. Each CRAM arm sorted the same marked BAM with `samtools sort -@ 3`
+and wrote its index inline. The BAM arms re-encoded the original coordinate-sorted
+BAM with `samtools view -@ 5` and wrote their indexes inline. There was one run
+per arm, using samtools/HTSlib 1.24 with libdeflate. Timing excludes mapping,
+the shared preparation, and verification.
+
+| Output and setting | Wall min | Peak RSS GiB | Peak spill GiB / files | Output GiB |
+|---|---:|---:|---:|---:|
+| CRAM 3.1 stock, 256M/thread | 37.52 | 2.14 | 60.20 / 43 | 14.19 |
+| CRAM 3.1, 512M/thread | 32.13 | 2.82 | 56.36 / 37 | 14.20 |
+| CRAM 3.1, `fast` | 29.45 | 2.02 | 60.20 / 43 | 17.22 |
+| CRAM 3.1, `level=1` | 30.61 | 2.01 | 60.20 / 43 | 15.48 |
+| BAM stock | 14.72 | 0.036 | 0 / 0 | 40.31 |
+| BAM `level=1` | 7.72 | 0.034 | 0 / 0 | 44.97 |
+
+RSS is sampled process memory; output sizes omit the indexes. All outputs had
+723,327,664 records. Ordered decoded-record hashes matched within each format,
+including on indexed reads from two test windows; the BAM hashes also matched
+the original. Doubling sort memory saved 14% wall time and cut spill by 3.83 GiB,
+but added 0.68 GiB RSS. This staged run does not establish that the higher
+memory setting is safe alongside mapping. The opt-in `fast` profile saved 21%
+wall time for 21% more CRAM bytes; CRAM level 1 saved 18% for 9% more bytes.
+Level-1 BAM saved 48% wall time for 12% more bytes. Defaults are unchanged.
+
 Short reads stream from the aligner through samblaster into `samtools sort`
 (or through `samtools fixmate`, `sort` and `markdup` for single-end reads or
 when samblaster is missing). The last samtools stage writes the `.bai` or
@@ -683,7 +771,7 @@ Long reads work the same way with `wgse-minimap2` 0.4.0 or later (minimap2
   place of minimap2 for ONT, HiFi and other long reads. Its base-level gap fills
   run on the GPU and the rest on the CPU. Short reads (`sr`) stay entirely on the
   CPU.
-- **Gain (measured):** on the RTX 3090 machine above (8 threads), 40k HiFi reads
+- **Slice gains (measured):** on the RTX 3090 machine above (8 threads), 40k HiFi reads
   took 20.4 s against 32.5 s on its CPU backend and 45.6 s with Bioconda's
   minimap2. 47k ONT reads, which spend most of their time chaining, took 100.7 s
   against 111.6 s.
@@ -691,6 +779,19 @@ Long reads work the same way with `wgse-minimap2` 0.4.0 or later (minimap2
   1 GiB spare) before using the GPU. It needs about 1 GiB more RAM. When only
   that extra RAM wouldn't fit, it runs on the CPU. On a Mac, `wgse-minimap2`
   still runs on the CPU.
+
+On the same Linux host, a streamed whole-genome HG002 ONT `realign` with CUDA
+finished about 8% sooner than upstream CPU minimap2 (15.3 h vs 16.6 h) and
+produced identical sorted decoded-record digests; see
+[whole-genome ONT requirements](resource_estimates.md#whole-genome-ont-requirements)
+for the measured setup, memory, VRAM and disk. The slice gains above are
+mapping-only and exclude input decoding, methylation-tag preservation, sorting
+and output encoding.
+The [native backend notes](../native/README.md#ont-chaining-and-qualification-scope)
+record a newer 93,328-read HG002 ONT CPU profile: sorting and chaining took
+about 64% of CPU time, dual-affine gap alignment 18.3%. Its native CPU records
+matched upstream 2.31 exactly. Real CUDA kernel and synthetic-genome
+failure/fallback tests also passed on the RTX 3090.
 
 On Linux ARM64 (for example Graviton, Ampere or Cobalt), the linux-aarch64
 `wgse-bwa` package has no GPU backend; its CPU backend runs bwa's steps with
@@ -953,12 +1054,12 @@ showed less than 2% wall-time changes. No full-human-genome allocator
 comparison or Linux packaging/default change followed this gate; these
 measurements do not qualify Linux ARM64 or every glibc version.
 
-`vcf clair3` defaults to the CPU on Apple Silicon. Opt-in `--gpu` uses
-PyTorch MPS with the WGSE-built code-only caller, preserving CPU streaming
-and high-depth scaling (gVCF included). It refuses unavailable MPS or a
-missing patched package; no automatic installation or fallback. Package
-publication/Pixi pinning and whole-genome qualification are pending; see
-[docs/ont.md](ont.md#clair3-optional).
+`vcf clair3` defaults to Clair3 2.0.6 on the CPU. On Apple Silicon, opt-in
+`--gpu` uses PyTorch MPS with the WGSE-built Clair3 2.0.5 caller, preserving CPU
+streaming and high-depth scaling (gVCF included). Install it separately with
+`pixi install -e clair3-mps`. The CLI refuses unavailable MPS or a missing
+patched package without installing it or falling back. See
+[ONT calling](ont.md#clair3-optional) for the MPS qualification results.
 
 ### Native Windows CRAM encoding with mimalloc
 

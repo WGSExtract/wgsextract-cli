@@ -1,10 +1,10 @@
-"""``panel bed``: genes and presets to a BED of padded, merged target regions."""
+"""``panel bed``: genes, presets and research panels to BED."""
 
 import hashlib
 import logging
 from pathlib import Path
 
-from wgsextract_cli.api.panel import PanelBedParams
+from wgsextract_cli.api._specs.panel import PanelBedParams
 from wgsextract_cli.cli.registration.panel import register as register
 from wgsextract_cli.core import panel
 from wgsextract_cli.core.atomic_output import safe_output
@@ -71,20 +71,41 @@ def _reference(params: PanelBedParams) -> tuple[dict[str, int], str | None]:
     return lengths, build_from_chr1_length(lengths)
 
 
-def run_panel_bed(params: PanelBedParams) -> None:
-    if params.list_presets:
-        _list_presets()
-        return
-    fai, ref_build = _reference(params)
-    if params.build and ref_build and params.build != ref_build:
-        raise UsageError(f"--ref is {ref_build}, not --build {params.build}.")
-    build = params.build or ref_build or "hg38"
-    notes = panel.load_annotations(build)
+def _panel_genes(
+    params: PanelBedParams, build: str | None
+) -> tuple[panel.Annotations, list[str]]:
+    if params.panel is None:
+        return panel.load_annotations(build or "hg38"), []
+    from wgsextract_cli.commands._panel_check import inspect_panel
+    from wgsextract_cli.core.panel_spec import PANEL_BUILDS
 
+    document, notes, details = inspect_panel(params.panel, build)
+    declared = document.get("build")
+    if (
+        params.control_pool is not None
+        and declared is not None
+        and PANEL_BUILDS[declared] != notes.build
+    ):
+        raise UsageError(
+            f"--control-pool requires the panel's {declared} build, not {notes.build}."
+        )
+    records = [gene for group in details["groups"] for gene in group["genes"]]
+    records += [haplotype["gene"] for haplotype in details["haplotypes"]]
+    return notes, [gene["symbol"] for gene in records if "symbol" in gene]
+
+
+def _resolve_loci(
+    params: PanelBedParams, notes: panel.Annotations, names: list[str]
+) -> tuple[list[panel.Locus], list[str]]:
     loci: list[panel.Locus] = []
     for name in params.presets:
+        if params.no_merge and PRESETS[name].spans:
+            raise UsageError(
+                f"--preset {name} includes a multi-gene region; give individual "
+                "genes with --no-merge."
+            )
         loci += panel.preset_loci(name, notes)
-    names = [g for item in params.genes for g in item.replace(",", " ").split()]
+    names += panel.split_gene_names(params.genes)
     if params.gene_file:
         gene_file = Path(params.gene_file).expanduser()
         current_result().add_input(gene_file, "gene_file")
@@ -100,7 +121,15 @@ def run_panel_bed(params: PanelBedParams) -> None:
         )
     if not loci:
         raise UsageError("No genes to target.")
+    return loci, [*dict.fromkeys(params.presets), *_genes_label(resolved.loci)]
 
+
+def _match_reference(
+    loci: list[panel.Locus],
+    notes: panel.Annotations,
+    fai: dict[str, int],
+    exact: bool,
+) -> tuple[list[panel.Locus], dict[str, int], dict[str, str]]:
     lengths = dict(notes.contigs)
     contig_names = {c: c for c in lengths}
     if fai:
@@ -108,11 +137,13 @@ def run_panel_bed(params: PanelBedParams) -> None:
         wrong = [c for c in differ if c != "chrM"]
         if wrong:
             raise UsageError(
-                f"--ref doesn't match {build}: {', '.join(wrong)} "
+                f"--ref doesn't match {notes.build}: {', '.join(wrong)} "
                 f"{'has' if len(wrong) == 1 else 'have'} other lengths."
             )
         missing = sorted({x.symbol for x in loci if x.chrom not in contig_names})
         if missing:
+            if exact:
+                raise UsageError(f"--ref lacks the contigs of {', '.join(missing)}.")
             warn(
                 "panel_contig_missing",
                 f"--ref lacks the contigs of {', '.join(missing)}; left out.",
@@ -122,6 +153,10 @@ def run_panel_bed(params: PanelBedParams) -> None:
             if not loci:
                 raise UsageError("--ref has none of the targeted contigs.")
         if "chrM" in differ:
+            if exact and any(x.chrom == "chrM" for x in loci):
+                raise UsageError(
+                    "--no-merge requires an rCRS reference for chrM genes."
+                )
             # Not the rCRS (e.g. hg19's Yoruba chrM): target the whole contig.
             lengths["chrM"] = fai[contig_names["chrM"]]
             loci = [
@@ -136,24 +171,47 @@ def run_panel_bed(params: PanelBedParams) -> None:
                     f"--ref's {contig_names['chrM']} is not the rCRS; "
                     "targeting all of it.",
                 )
-    pad = round(params.pad_kb * 1000)
-    targets = panel.build_targets(loci, pad, lengths)
-    target_bases = sum(t.end - t.start for t in targets)
+    return loci, lengths, contig_names
+
+
+def run_panel_bed(params: PanelBedParams) -> None:
+    if params.list_presets:
+        _list_presets()
+        return
+    fai, ref_build = _reference(params)
+    if params.build and ref_build and params.build != ref_build:
+        raise UsageError(f"--ref is {ref_build}, not --build {params.build}.")
+    notes, names = _panel_genes(params, params.build or ref_build)
+    build = notes.build
+    loci, label = _resolve_loci(params, notes, names)
+    loci, lengths, contig_names = _match_reference(loci, notes, fai, params.no_merge)
+    genes = len({x.symbol for x in loci})
+    pad_kb = params.pad_kb
+    pad = round(pad_kb * 1000)
+    tag = f"pad{pad_kb:g}kb".replace(".", "p")
+    if params.no_merge:
+        tag = "exact"
+    if params.control_pool is not None:
+        from wgsextract_cli.commands._panel_bed_controls import select_controls
+
+        seed = params.seed or 0
+        loci += select_controls(loci, notes, contig_names, params.control_pool, seed)
+        tag += f"_controls{params.control_pool}_seed{seed}"
+    merged = panel.build_targets(loci, pad, lengths)
+    targets = panel.exact_targets(loci, lengths) if params.no_merge else merged
+    target_bases = sum(t.end - t.start for t in merged)
     genome = sum(notes.contigs.values())
     fraction = target_bases / genome
 
     outdir = Path(params.outdir or Path.cwd()).expanduser().absolute()
     outdir.mkdir(parents=True, exist_ok=True)
-    label = "_".join([*dict.fromkeys(params.presets), *_genes_label(resolved.loci)])
-    pad_tag = f"{params.pad_kb:g}".replace(".", "p")
-    bed_path = outdir / f"panel_{label}_{build}_pad{pad_tag}kb.bed"
+    bed_path = outdir / f"panel_{'_'.join(label)}_{build}_{tag}.bed"
     with (
         safe_output(bed_path) as staged,
         open(staged, "w", encoding="utf-8", newline="\n") as stream,
     ):
         stream.write(panel.bed_text(targets, contig_names))
 
-    genes = len({x.symbol for x in loci})
     result = current_result()
     metrics: dict[str, Scalar] = {
         "build": build,
@@ -163,17 +221,24 @@ def run_panel_bed(params: PanelBedParams) -> None:
         "genome_fraction": round(fraction, 6),
         "pad_bases": pad,
     }
+    if params.control_pool is not None:
+        metrics.update(control_genes=params.control_pool, seed=params.seed or 0)
     result.add_output(bed_path, "panel_bed", kind="bed", metrics=metrics)
     result.add_metrics(**metrics)
     result.set_manifest_stem(bed_path.with_suffix(""))
 
+    design = f"±{pad_kb:g} kb"
+    if params.no_merge:
+        design = "exact spans"
+        if params.control_pool is not None:
+            design += f", including {params.control_pool} controls"
     human_output(
         f"{genes} {'locus' if genes == 1 else 'loci'} in {len(targets)} "
-        f"region{'s' * (len(targets) != 1)} of {build} (±{params.pad_kb:g} kb): "
+        f"region{'s' * (len(targets) != 1)} of {build} ({design}): "
         f"{target_bases / 1e6:.2f} Mb, {fraction:.2%} of the "
         f"{genome / 1e9:.2f} Gb genome."
     )
-    if fraction > panel.WARN_FRACTION:
+    if not params.no_merge and fraction > panel.WARN_FRACTION:
         warn(
             "panel_too_large",
             f"The panel is {fraction:.1%} of the genome; adaptive sampling "
@@ -181,7 +246,7 @@ def run_panel_bed(params: PanelBedParams) -> None:
             "genes or less padding.",
             genome_fraction=round(fraction, 6),
         )
-    elif fraction > panel.RECOMMENDED_FRACTION:
+    elif not params.no_merge and fraction > panel.RECOMMENDED_FRACTION:
         human_output(
             f"Enrichment is best under {panel.RECOMMENDED_FRACTION:.0%} of the "
             "genome; consider fewer genes or less padding."

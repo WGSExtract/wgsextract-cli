@@ -1,0 +1,91 @@
+# Basic and Advanced mode
+
+The **Basic / Advanced** switch sits at the top of the left sidebar. It controls
+how much of the desktop interface is shown without changing the underlying WGS
+Extract CLI engine.
+
+## Sidebar pages
+
+The sidebar groups the WGS Extract pages by kind of file, as the CLI groups
+its commands (`fastq`, `bam`, `vcf`), then **Explore**:
+
+- **BAM / CRAM**, **FASTQ**, **VCF / gVCF** and **RAW** each have two pages:
+  - **Analyze & Report** describes and reports on a file: quality reports,
+    file information, breadth of coverage, haplogroups, annotation, and
+    identifying a microarray RAW file's chip. Its first button runs the CLI's
+    `info`, which describes any of these files (`info --input <file>`).
+  - **Extract & Transform** makes other files from it: merging, splitting,
+    aligning and basecalling reads; managing, subsetting and realigning
+    BAM/CRAMs; calling variants; generating microarray RAW files and diploid
+    consensus FASTAs (.dfna); repairing VCFs, variant tables and consensus
+    genomes; changing a RAW file's build.
+- **Explore:** **Genome viewer** and **Gene page**, then, in Advanced mode,
+  **Workflows**, which also writes gene-region BEDs.
+
+Each operation sits under the kind of file it reads: variant calling reads a
+BAM/CRAM, so it is on **BAM / CRAM: Extract & Transform** although it writes a
+VCF. Each page's heading names its file type, for example **BAM / CRAM:
+Analyze & Report**.
+
+## Basic mode (default)
+
+New installs start on **BAM / CRAM: Analyze & Report** in **Basic** mode. Basic
+mode is designed for everyday genomics tasks with safe defaults:
+
+- **Focused controls:** Only common inputs, formats, and actions are shown.
+  Rarely needed flags, tuning options, and raw configuration editors are hidden.
+- **Hidden settings cannot surprise you:** When you run an action in Basic mode,
+  any non-path control or checkbox option that is hidden in Basic mode is run at
+  its **default value** — even if you previously changed that option while in
+  Advanced mode. Your saved Advanced value is preserved for when you switch back
+  to Advanced mode, so experimenting in Advanced mode never silently alters a
+  Basic run.
+- **Automatic output folders:** Outputs are written to a `WGSEv6/` folder beside
+  the primary input file (or beside an input already inside a `WGSEv6/` folder),
+  keeping your original lab folder untouched except for standard sidecar indexes
+  (`.bai`, `.crai`, `.tbi`, `.csi`). Machine-readable manifests and info caches
+  go in `WGSEv6/manifests/`.
+- **Expanded sections:** Everyday sections open directly unless a section is
+  explicitly collapsed by default (such as **Report an Issue** on Settings).
+- **Jobs:** The pane opens when your first job starts. If you collapse it, its
+  bar shows how many jobs are running.
+
+## Advanced mode
+
+Switch to **Advanced** mode whenever you need full control over CLI options or
+workspace settings:
+
+- **Every user option exposed:** Reveals advanced-only sections, dropdowns,
+  checkboxes, and fields across pages — for example, aligner index choice on
+  [Reference Genomes](reference-genomes.md), VEP cache mirror/version overrides
+  and custom URL downloads on [Reference Data](reference-data.md), and the
+  **Output Directory** setting under **Users Workspace Settings** on
+  [Settings](settings.md).
+- **Output Directory override:** Only Advanced mode lets you set a custom
+  **Output Directory** override in the GUI. Switching back to Basic mode hides
+  and ignores that GUI override without erasing it. (Note: if you save an
+  `output_directory` in `config.toml`, standalone CLI commands run from a
+  terminal still read `config.toml`.)
+- **Collapsible sections:** Titled sections start collapsed unless they have
+  filled inputs or are configured to open by default, such as **Inputs**. The
+  app remembers which sections you manually open or close. Use **Expand all**
+  to open every section on the current page. Click anywhere on a section header,
+  or focus it and press Enter or Space, to expand or collapse it.
+- **Detailed action titles:** Some actions display a more specific technical
+  title in Advanced mode when one is defined.
+
+Basic shows only **Experimental** certification badges next to actions.
+Advanced shows every badge. In either mode, expand **Command certification
+evidence** below the actions to open evidence with the keyboard, including
+evidence for disabled actions.
+
+## Switching modes
+
+You can switch between **Basic** and **Advanced** at any time from the top of
+the sidebar:
+
+- Your selected mode is saved automatically in the app's settings and restored
+  on next launch.
+- Input file paths and library folder paths are shared between modes.
+- Moving a library folder from the **My Genomes**, **Reference Data**, or
+  **Reference Genomes** pages works in **both** Basic and Advanced mode.

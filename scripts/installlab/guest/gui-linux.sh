@@ -74,7 +74,9 @@ APT_OUTAGE="$R/apt-outage.txt"
 . "$HERE/user-apt.sh"
 
 download_installer() {
-    mkdir -p "$HOME/Downloads" && curl -fsSL -o "$DEB" "$LAB_GUI_INSTALLER_URL"
+    mkdir -p "$HOME/Downloads" &&
+        curl -fsSL --retry 3 --retry-all-errors --connect-timeout 15 \
+            --max-time 120 --retry-max-time 150 -o "$DEB" "$LAB_GUI_INSTALLER_URL"
 }
 
 install_app() {
@@ -85,6 +87,9 @@ install_app() {
 
 app_setup() {
     events="$R/setup-events.ndjson"
+    # This automated setup on a disposable guest explicitly opts into downloads.
+    mkdir -p "$APP_DATA" &&
+        printf '%s\n' '{"networkConsent":"accepted","networkMode":"full","checkForUpdatesAtLaunch":false}' > "$APP_DATA/settings.json" || return 1
     # Opening the app; it runs its own setup.
     env GUI_FOR_CLI_AUTO_RUN_SETUP=1 GUI_FOR_CLI_SETUP_EVENTS_LOG="$events" \
         WGSEXTRACT_GUI_AUTO_RUN_SETUP=1 WGSEXTRACT_GUI_SETUP_EVENTS_LOG="$events" \
@@ -110,12 +115,15 @@ app_actions() {
     elif [ ! -e "$USERS_WORKSPACE/.bundle-workspace" ] && [ -e "$OLD_WORKSPACE/.bundle-workspace" ]; then
         WORKSPACE="$OLD_WORKSPACE"
     fi
+    reference_workspace=${USERS_ARGS:+$USERS_WORKSPACE}
+    install_mini_genome_ploidy "${reference_workspace:-$WORKSPACE}" "$HERE" || return 1
     runner="$APP_DIR/app/dist/web/src/server/bundle-test-cli.js"
     # Released apps before the single-app layout use platform/typescript.
     if [ ! -f "$runner" ]; then
         runner="$APP_DIR/platform/typescript/dist/web/src/server/bundle-test-cli.js"
     fi
-    GUI_FOR_CLI_APP_SUPPORT_NAME="$APP_ID" "$APP_DIR/node/bin/node" \
+    WGSEXTRACT_GUI_APP_DATA_NAME="${APP_DATA##*/}" \
+        GUI_FOR_CLI_APP_SUPPORT_NAME="$APP_ID" "$APP_DIR/node/bin/node" \
         "$runner" \
         --plan "$HERE/gui-plan.json" --workspace "$WORKSPACE" ${USERS_ARGS:+"$USERS_ARGS" "$USERS_WORKSPACE"} \
         --report "$R/bundle-report.json" --log "$R/bundle-test.log" \

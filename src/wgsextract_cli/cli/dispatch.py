@@ -5,13 +5,16 @@ import sys
 from pathlib import Path
 
 from wgsextract_cli.api._runtime import CancelToken
+from wgsextract_cli.commands._certification import record_certification
 from wgsextract_cli.commands._command_needs import COMMAND_NEEDS, HOURS, MINUTES
 from wgsextract_cli.commands.registry import DEPRECATED
-from wgsextract_cli.core import execution_context, live_status
+from wgsextract_cli.core import execution_context, live_status, read_scope, stop
 from wgsextract_cli.core.genome_library import apply_genome_selection
 from wgsextract_cli.core.keep_awake import keep_awake
 from wgsextract_cli.core.last_run import LogTail, record_last_run
+from wgsextract_cli.core.network_policy import network_options
 from wgsextract_cli.core.output_location import remove_if_empty
+from wgsextract_cli.core.process_registry import proc_registry
 from wgsextract_cli.core.ref_library.lookup import local_reference_lookup
 from wgsextract_cli.core.remote_input import check_public, is_url
 from wgsextract_cli.core.results import (
@@ -26,7 +29,7 @@ from wgsextract_cli.core.results import (
 from wgsextract_cli.core.run_log import active_log_path
 from wgsextract_cli.core.sample_workspace import SampleWorkspace, active_workspace
 
-from .bootstrap import received_stop_signal
+from .bootstrap import describe_signal, received_stop_signal
 from .help import deprecation_message
 from .hints import print_next_steps
 from .platform_support import verify_platform_support
@@ -37,7 +40,22 @@ from .platform_support import verify_platform_support
 READ_ONLY_COMMANDS = frozenset(
     {"help", "config", "deps", "report-issue", "sample", "serve"}
 )
-_NO_ALIGNMENT_PREFLIGHT = {*READ_ONLY_COMMANDS, "ref", "benchmark", "sign", "report"}
+
+
+class _SignalCancelToken(CancelToken):
+    @property
+    def cancelled(self) -> bool:
+        return stop.requested() or super().cancelled
+
+
+_NO_ALIGNMENT_PREFLIGHT = {
+    *READ_ONLY_COMMANDS,
+    "ref",
+    "benchmark",
+    "sign",
+    "report",
+    "fastq",
+}
 
 
 def checks_alignment_input(path: str) -> bool:
@@ -64,6 +82,12 @@ INPUT_ARGS = {
 }
 
 
+def input_role(command: str, dest: str) -> str:
+    if command == "fastq restore" and dest == "input":
+        return "fastq_archive"
+    return INPUT_ARGS[dest]
+
+
 def dispatch_command(args: argparse.Namespace, explicit_dests: set[str]) -> None:
     """Run the parsed command and exit with its status code.
 
@@ -81,13 +105,18 @@ def dispatch_command(args: argparse.Namespace, explicit_dests: set[str]) -> None
         command=getattr(args, "_command", None)
         or str(getattr(args, "command", None) or "wgsextract")
     )
-    result.provenance.argv = redact_argv(getattr(args, "_argv", None) or sys.argv[1:])
+    private = getattr(args, "_private_provenance", False)
+    if not private:
+        result.provenance.argv = redact_argv(
+            getattr(args, "_argv", None) or sys.argv[1:]
+        )
     result.run.join(
         getattr(args, "_parent_run", None),
         getattr(args, "_root_run", None),
         getattr(args, "_run_step", None),
     )
-    result.provenance.params = params_from_args(args)
+    if not private:
+        result.provenance.params = params_from_args(args)
     if not as_json:
         result.stream_text(_to_stdout)
     reserved = stdout_reserved() if as_json else contextlib.nullcontext(sys.stdout)
@@ -96,16 +125,19 @@ def dispatch_command(args: argparse.Namespace, explicit_dests: set[str]) -> None
     root.addHandler(tail)
     from wgsextract_cli.core.atomic_output import output_publication_scope
 
-    cancel = (
-        CancelToken()
-        if result.command in {"ref bootstrap", "ref gnomad"}
-        else execution_context.current().cancel
-    )
+    cancel = execution_context.current().cancel or _SignalCancelToken()
     with (
         reserved as stdout,
         collecting(result, as_json=as_json),
-        execution_context.bound(cancel=cancel),
+        execution_context.bound(
+            cancel=cancel,
+            process_scope=execution_context.current().process_scope or object(),
+        ),
+        network_options(
+            getattr(args, "network", None), getattr(args, "allow_large_download", False)
+        ),
         output_publication_scope(),
+        read_scope.from_argument(getattr(args, "_read_scope", None)),
     ):
         try:
             with (
@@ -113,6 +145,7 @@ def dispatch_command(args: argparse.Namespace, explicit_dests: set[str]) -> None
                 _rendering_progress(line),
                 local_reference_lookup(),
             ):
+                record_certification(result, result.command)
                 _run(args, explicit_dests, result)
         finally:
             root.removeHandler(tail)
@@ -215,6 +248,7 @@ def _run(
     args: argparse.Namespace, explicit_dests: set[str], result: CommandResult
 ) -> None:
     try:
+        stop.checkpoint()
         if deprecation := DEPRECATED.get(result.command):
             warn(
                 "deprecated_command",
@@ -223,25 +257,33 @@ def _run(
                 remove_in=deprecation.remove_in,
             )
         verify_platform_support(args)
-        apply_genome_selection(args, set(explicit_dests))
+        private = getattr(args, "_private_provenance", False)
+        if not private:
+            apply_genome_selection(args, set(explicit_dests))
         if getattr(args, "_one_vcf_input", False):
             # Of --input and --vcf-input, only the VCF it reads is an input.
             from wgsextract_cli.commands.vcf.basic import resolve_vcf_input
 
             resolve_vcf_input(args)
-        with active_workspace(
-            getattr(args, "genome_dir", None),
-            (getattr(args, dest, None) for dest in INPUT_ARGS),
+        with (
+            contextlib.nullcontext()
+            if private
+            else active_workspace(
+                getattr(args, "genome_dir", None),
+                (getattr(args, dest, None) for dest in INPUT_ARGS),
+            )
         ):
             _run_command(args, explicit_dests, result)
+        if getattr(args, "command", None) != "serve" and stop.requested():
+            raise KeyboardInterrupt
     except (Exception, KeyboardInterrupt, SystemExit) as e:
-        # An exception during cleanup can replace the handler's SystemExit.
-        # The run's stop request takes precedence over that failure.
         signum = received_stop_signal()
         error: BaseException = e
         if signum is not None:
+            logging.info("Received %s, cleaning up...", describe_signal(signum))
+            proc_registry.cleanup()
             error = SystemExit(128 + signum)
-            if not (isinstance(e, SystemExit) and e.code == error.code):
+            if not isinstance(e, KeyboardInterrupt):
                 logging.debug(
                     "Run was stopped by signal %d; replacing error raised during the stop",
                     signum,
@@ -264,7 +306,7 @@ def _run_command(
         and args.outdir is None
         and "outdir" not in explicit_dests
     ):
-        # Unset, outputs go to wgse/ beside the lab's primary input, never in
+        # Unset, outputs go to WGSEv6/ beside the lab's primary input, never in
         # its folder (core/output_location.py).
         from wgsextract_cli.api._cli import command_params
         from wgsextract_cli.api._params import (
@@ -288,32 +330,49 @@ def _run_command(
         args._default_outdir = args.outdir is not None and not settings.get(
             "output_directory"
         )
-    result.provenance.params = params_from_args(args)
-    for dest, role in INPUT_ARGS.items():
+    private = getattr(args, "_private_provenance", False)
+    offline_preview = result.command == "realign" and getattr(args, "dry_run", False)
+    if not private:
+        result.provenance.params = params_from_args(args)
+    for dest in () if private else INPUT_ARGS:
+        role = input_role(result.command, dest)
         value = getattr(args, dest, None)
         if isinstance(value, str) and value and Path(value).expanduser().exists():
             result.add_input(value, role)
         elif dest == "input" and is_url(value) and command_reads_urls(args):
             check_public(str(value))  # Before a secret in it is recorded.
-            result.add_input(value, role)
-    input_path = getattr(args, "input", None)
+            result.add_input(value, role, probe_remote=not offline_preview)
+    if not private:
+        from wgsextract_cli.core.config import output_directory as configured_outdir
+
+        manifest_outdir = getattr(args, "outdir", None) or configured_outdir(
+            [r.path for r in result.inputs]
+        )
+        if manifest_outdir:
+            result.set_manifest_dir(manifest_outdir)
+    input_path = None if private else getattr(args, "input", None)
     command = getattr(args, "command", None) or ""
     status = reports_status(args)
     if (
         input_path
         and not status
+        and not (offline_preview and is_url(input_path))
         and "input" in explicit_dests
         and checks_alignment_input(f"{command} {getattr(args, 'qc_cmd', '') or ''}")
         and Path(input_path).suffix.lower() in {".bam", ".cram"}
     ):
         from wgsextract_cli.core.alignment.input import validate_alignment_input
 
-        validate_alignment_input(input_path)
+        if command_reads_urls(args) and is_url(input_path):
+            validate_alignment_input(input_path, allow_remote=True)
+        else:
+            validate_alignment_input(input_path)
     from wgsextract_cli.core.output_location import make_output_folder
 
     if (
         args.outdir
         and not status
+        and not private
         and getattr(args, "command", None) not in READ_ONLY_COMMANDS
     ):
         created = make_output_folder(args.outdir)
@@ -326,9 +385,15 @@ def _run_command(
 def _run_handler(args: argparse.Namespace) -> None:
     from wgsextract_cli.core.atomic_output import atomic_output_mode
 
-    with keep_awake(
-        bool(getattr(args, "keep_awake", False))
-        and getattr(args, "command", None) not in READ_ONLY_COMMANDS
+    with (
+        # The parser already applied config. Don't let --threads auto re-read it.
+        execution_context.bound(
+            compression_threads=getattr(args, "threads", None) or "auto"
+        ),
+        keep_awake(
+            bool(getattr(args, "keep_awake", False))
+            and getattr(args, "command", None) not in READ_ONLY_COMMANDS
+        ),
     ):
         from wgsextract_cli.core.temp_directory import run_temporary_directory
 

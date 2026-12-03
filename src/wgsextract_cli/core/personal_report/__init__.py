@@ -18,18 +18,11 @@ describes it.
 
 from __future__ import annotations
 
-import csv as csv
-import gzip as gzip
 import json as json
 import os as os
 import re as re
-import zlib as zlib
 from collections.abc import Callable as Callable
 from collections.abc import Iterable as Iterable
-from collections.abc import Mapping as Mapping
-from collections.abc import Sequence as Sequence
-from dataclasses import dataclass as dataclass
-from dataclasses import field as field
 from datetime import datetime as datetime
 from datetime import timezone as timezone
 from importlib import resources as resources
@@ -42,16 +35,12 @@ from wgsextract_cli import __version__ as __version__
 from wgsextract_cli.core import acmg as acmg
 from wgsextract_cli.core import clinical_evidence as clinical_evidence
 from wgsextract_cli.core import contamination as contamination
+from wgsextract_cli.core import cpic_data as cpic_data
 from wgsextract_cli.core import gene_lists as gene_lists
-from wgsextract_cli.core import read_scope as read_scope
 from wgsextract_cli.core import variant_confidence as variant_confidence
-from wgsextract_cli.core.builds import build_from_chr1_length as build_from_chr1_length
-from wgsextract_cli.core.builds import canonical_build as canonical_build
-from wgsextract_cli.core.builds import is_hg37_build as is_hg37_build
-from wgsextract_cli.core.builds import is_hg38_build as is_hg38_build
-from wgsextract_cli.core.multiqc import find_documents as find_documents
-from wgsextract_cli.core.ref_library.models import sequence_lengths as sequence_lengths
-from wgsextract_cli.core.reference_assets import input_stem as input_stem
+from wgsextract_cli.core.cpic_data import CpicData as CpicData
+from wgsextract_cli.core.pgx_context import PgxContext as PgxContext
+from wgsextract_cli.core.ref_library.assets import input_stem as input_stem
 from wgsextract_cli.core.report_documents import (
     ReportAttemptDocument as ReportAttemptDocument,
 )
@@ -75,6 +64,9 @@ from wgsextract_cli.core.report_documents import (
 )
 from wgsextract_cli.core.report_documents import (
     ReportLinkDocument as ReportLinkDocument,
+)
+from wgsextract_cli.core.report_documents import (
+    ReportMedicationReviewDocument as ReportMedicationReviewDocument,
 )
 from wgsextract_cli.core.report_documents import (
     ReportMetricDocument as ReportMetricDocument,
@@ -103,6 +95,7 @@ from wgsextract_cli.core.table_writer import Value as Value
 from wgsextract_cli.core.utils import UsageError as UsageError
 
 from . import acmg_calls as acmg_calls
+from .callability import _exon_callability as _exon_callability
 from .clinical import (
     GENE_STATUS as GENE_STATUS,
 )
@@ -271,6 +264,12 @@ from .genotyping import (
 from .genotyping import (
     _smn_finding as _smn_finding,
 )
+from .genotyping import (
+    repeat_expansions,
+)
+from .medication_review import load_rules as load_rules
+from .medication_review import medication_review as medication_review
+from .mitochondrial import mitochondrial as mitochondrial
 from .overview import (
     _INFO_FACTS as _INFO_FACTS,
 )
@@ -298,6 +297,7 @@ from .overview import (
 from .overview import (
     _overview as _overview,
 )
+from .panel_audit import panel_audit
 from .rendering import NEWER_ATTEMPT_FAILED as NEWER_ATTEMPT_FAILED
 from .rendering import NOT_DIAGNOSIS as NOT_DIAGNOSIS
 from .rendering import RESEARCH_ONLY as RESEARCH_ONLY
@@ -334,8 +334,9 @@ FINDING_COLUMNS: tuple[Column, ...] = (
     Column(
         "section",
         TEXT,
-        "Report section: lineage, pharmacogenomics, carrier_screening, clinvar, "
-        "acmg_research or structural_variants.",
+        "Report section: lineage, pharmacogenomics, medication_review, "
+        "carrier_screening, repeat_expansions, clinvar, mitochondrial, "
+        "acmg_research, panel_audit or structural_variants.",
     ),
     Column("label", TEXT, "What the finding is, e.g. 'BRCA2 Pathogenic'."),
     Column("value", TEXT, "The result: haplogroup, diplotype or ClinVar class."),
@@ -346,10 +347,18 @@ FINDING_COLUMNS: tuple[Column, ...] = (
     Column("ref", TEXT, "Reference allele."),
     Column("alt", TEXT, "Alternate allele."),
     Column("genotype", TEXT, "The sample's GT."),
-    Column("zygosity", TEXT, "het, hom_alt or hemizygous."),
+    Column(
+        "zygosity",
+        TEXT,
+        "het, hom_alt or hemizygous; homoplasmic or heteroplasmic for mtDNA.",
+    ),
     Column("depth", INTEGER, "Read depth at the call."),
     Column("genotype_quality", INTEGER, "Genotype quality (GQ)."),
-    Column("alt_fraction", REAL, "Fraction of reads carrying the ALT."),
+    Column(
+        "alt_fraction",
+        REAL,
+        "Fraction of reads carrying the ALT (an mtDNA heteroplasmy level).",
+    ),
     Column(
         "confidence", TEXT, "Confidence label: high, moderate, low or not_assessed."
     ),
@@ -359,7 +368,8 @@ FINDING_COLUMNS: tuple[Column, ...] = (
     Column(
         "disclaimer",
         TEXT,
-        "Technical result, not diagnosis (research use only for acmg_research).",
+        "Technical result, not diagnosis (research use only for acmg_research and panel_audit; "
+        "not a prescription for medication_review).",
     ),
     Column("clinvar_id", TEXT, "ClinVar resource record identity."),
     Column("clinvar_review_status", TEXT, "CLNREVSTAT assertion review status."),
@@ -400,8 +410,11 @@ def _path_scrubber(ctx: _Context) -> Callable[[str], str]:
     it, and any other absolute path as its file name alone."""
     prefixes: dict[str, str] = {}
     for source in ctx.sources:
-        here = ctx.rel(source.manifest.parent) or "."
-        for folder in (source.recorded_folder, str(source.manifest.parent)):
+        from wgsextract_cli.core.results import manifest_base_dir
+
+        base = manifest_base_dir(source.manifest)
+        here = ctx.rel(base) or "."
+        for folder in (source.recorded_folder, str(base)):
             if folder:
                 prefixes[folder] = here
     prefixes[str(ctx.folder)] = "."
@@ -431,21 +444,111 @@ def build_report(
     results: Iterable[Path] = (),
     sources: list[Source] | None = None,
     gene_list: str | Path | None = None,
+    sample: str | None = None,
+    pgx_context: PgxContext | None = None,
+    cpic: CpicData | None = None,
 ) -> ReportDocument:
     """The report document (``wgsextract.report/1``) of the sample in ``folder``.
 
     ``gene_list`` is a built-in list's id or a TSV or BED file (core/gene_lists.py);
-    by default the newest ACMG SF list."""
+    by default the newest ACMG SF list. ``pgx_context`` (the person's listed
+    medications) adds the medication review, from ``cpic`` (default: the
+    pinned CPIC release in the reference library, which may need --download)."""
     gene_lists.describe(gene_list)
     folder = Path(os.path.abspath(folder))
     if sources is None:
         sources = sample_sources(folder, input_file, results)
     workspace = SampleWorkspace(folder)
     alignment, vcf = _choose_inputs(folder, input_file, sources, workspace)
+    from wgsextract_cli.core.variant_files import is_vcf_path
+
+    from .subject import (
+        ALIGNMENTS,
+        alignment_matches,
+        alignment_names,
+        infer_alignment_sample,
+        report_vcf_sample,
+        vcf_names,
+        workspace_matches,
+    )
+
+    subject_vcf = input_file if input_file and is_vcf_path(input_file) else None
+    subject_vcf = subject_vcf or (folder / vcf if vcf else None)
+    if input_file is not None and input_file.suffix.lower() in ALIGNMENTS:
+        # A partial header can identify the intended subject without
+        # verifying that the alignment's evidence all belongs to them.
+        names = alignment_names(input_file, sources, require_complete=False)
+        if sample is not None and names and names != [sample]:
+            raise UsageError(f"{input_file} does not identify sample {sample!r}.")
+        if len(names) == 1 and sample is None:
+            sample = names[0]
+            if (
+                subject_vcf
+                and vcf_names(subject_vcf)
+                and sample not in vcf_names(subject_vcf)
+            ):
+                subject_vcf = None
+                vcf = None
+        elif sample is None and any(
+            _inside(path, folder) and vcf_names(path)
+            for source in sources
+            for path in source.sample_files(include_panel_evidence=False)
+        ):
+            raise UsageError(
+                f"{input_file} does not identify one sample; "
+                "choose a named VCF with --input or select its person with --sample."
+            )
+    elif sample is None and (subject_vcf is None or not vcf_names(subject_vcf)):
+        sample = infer_alignment_sample(
+            folder / alignment if alignment else None,
+            sources,
+            (workspace.file_path(key) for key in workspace.describe()["files"]),
+        )
+    sample = report_vcf_sample(subject_vcf, sample)
+    shared = subject_vcf is not None and len(vcf_names(subject_vcf)) > 1
+    if (
+        alignment
+        and sample is not None
+        and not alignment_matches(folder / alignment, sample, sources)
+    ):
+        alignment = None
     main_file = alignment or vcf
-    described = workspace.describe(folder / main_file if main_file else None)
-    ctx = _Context(folder, sources, dict(described), alignment, vcf, gene_list)
-    info = latest(sources, _command("info"))
+    view = workspace.describe(folder / main_file if main_file else None)
+    described = dict(view)
+    if sample is not None:
+        keep_overrides = (
+            view["overrides"]
+            and not shared
+            and workspace_matches(
+                folder,
+                folder / main_file if main_file else None,
+                sample,
+                [*sources, *collect_sources(folder)],
+                (workspace.file_path(key) for key in view["files"]),
+            )
+        )
+        if not keep_overrides:
+            described["overrides"] = {}
+        bound_files = {
+            key: value
+            for key, value in view["files"].items()
+            if (
+                alignment_matches(path, sample, sources)
+                if (path := workspace.file_path(key)).suffix.lower() in ALIGNMENTS
+                else vcf_names(path) == [sample]
+            )
+        }
+        described["files"] = bound_files
+        key = view.get("file")
+        described["effective"] = {
+            name: fact
+            for name, fact in view.get("effective", {}).items()
+            if key is not None and key in bound_files and fact.get("file") == key
+        }
+    ctx = _Context(
+        folder, sources, described, alignment, vcf, gene_list, sample, shared
+    )
+    info = ctx.latest_vcf(_command("info"))
     name = (
         input_stem(alignment or vcf or "")
         or (
@@ -458,13 +561,27 @@ def build_report(
     # Opt-in research: shown only when `vcf acmg` ran, never asked for.
     if research is not None:
         research_section["acmg_research"] = research
+    if audited := panel_audit(ctx):
+        research_section["panel_audit"] = audited
+    pharmacogenomics = _pharmacogenomics(ctx)
+    review: dict[str, ReportMedicationReviewDocument] = {}
+    # Opt-in: only for medications the person lists (--pgx-context).
+    if pgx_context is not None:
+        review["medication_review"] = medication_review(
+            ctx, pgx_context, cpic or cpic_data.load(), load_rules()
+        )
+    clinvar = _clinvar(ctx)
     sections = ReportSectionsDocument(
         overview=_overview(ctx),
         lineage=_lineage(ctx),
         ancestry=_ancestry(ctx),
-        pharmacogenomics=_pharmacogenomics(ctx),
+        pharmacogenomics=pharmacogenomics,
+        **review,  # type: ignore[typeddict-item]
         carrier_screening=_carrier_screening(ctx),
-        clinvar=_clinvar(ctx),
+        repeat_expansions=repeat_expansions(ctx),
+        clinvar=clinvar,
+        exon_callability=_exon_callability(ctx, clinvar),
+        mitochondrial=mitochondrial(ctx),
         **research_section,
         structural_variants=_structural_variants(ctx),
         microarray=_microarray(ctx),

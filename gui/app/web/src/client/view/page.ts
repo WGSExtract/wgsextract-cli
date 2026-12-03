@@ -1,0 +1,163 @@
+import { applyDataSourcePayload, isSectionVisible, withoutDisabledOptions } from "../../../../shared/rendering.js";
+import type { BundlePage, ManifestLocation, PageSection, ValueMap } from "../../../../shared/types.js";
+import { visibleActions, visibleControls, visibleSections } from "../../../../shared/ui-mode.js";
+import type { ActionInvocations } from "../action-invocations.js";
+import { escapeAttribute, escapeHTML } from "../dom.js";
+import { commandContext, renderIconTitle, renderLoadingBox } from "../model.js";
+import { ensureDataSource } from "../operations.js";
+import { isSectionCollapsible, isSectionExpanded, sectionExpansionKey } from "../section-expansion.js";
+import { state } from "../state.js";
+import { isCheckSelectionAction, renderActionRows, renderInlineCheckSelectionActions } from "./actions.js";
+import { renderCertificationDirectory } from "./certification-directory.js";
+import { matrixClaims } from "./checkbox-matrix.js";
+import { renderControls } from "./controls.js";
+import { pageSetupErrors, renderDataSourceError, reportDataSourceSetupError, type ReportSetupRequired } from "./data-source-error.js";
+import { renderDisclosureHeader } from "./section-header.js";
+import { renderSetupStatusSection, renderStandardOptionsAccessory } from "./settings.js";
+import { renderSettingFolderMoveDialog, renderWorkspaceLocationRows } from "./workspace-location.js";
+
+export function renderPage(page: BundlePage, invocations: ActionInvocations = new Map()) {
+    const setupErrors = pageSetupErrors();
+    const sections = renderSections(page, invocations, setupErrors.report);
+    const certification = state.manifest?.id === "wgs-extract"
+        ? renderCertificationDirectory(page.id, [...invocations.values()].filter(({ reference }) => reference.pageID === page.id).map(({ action }) => action))
+        : "";
+    return `
+    <article>
+      ${renderPageHeader(page)}
+      ${page.id === "settings" ? `${renderSetupStatusSection()}${renderStandardOptionsAccessory()}` : ""}
+      <div class="sections">
+        ${setupErrors.render()}
+        ${sections}
+      </div>
+      ${certification}
+      ${renderSettingFolderMoveDialog()}
+    </article>
+  `;
+}
+function renderPageHeader(page: BundlePage) {
+    return `<header class="page-header">
+      <h2>${renderIconTitle(String(page.headerTitle ?? page.title), page.iconName, page.textIcon, "📄")}</h2>
+      <p>${escapeHTML(page.summary)}</p>
+    </header>`;
+}
+
+/** Before consent, show the structure without invoking data sources or command prechecks. */
+export function renderPagePreview(page: BundlePage) {
+    const sections = visibleSections(page, state.uiMode).filter((section) => section.title && section.subsection !== true && !section.visibleWhen?.length);
+    return `<article inert>${renderPageHeader(page)}
+      <div class="sections">${sections.map((section) =>
+        `<section class="card"><header class="section-header"><h3>${renderIconTitle(section.title, section.iconName, section.textIcon, "▦")}</h3></header></section>`
+    ).join("")}</div></article>`;
+}
+function renderSections(page: BundlePage, invocations: ActionInvocations, reportSetupRequired: ReportSetupRequired | undefined): string {
+    const sections = visibleSections(page, state.uiMode);
+    const rendered: string[] = [];
+    for (let index = 0; index < sections.length; index += 1) {
+        const section = sections[index];
+        if (!section) continue;
+        const children: PageSection[] = [];
+        if (section.subsection !== true) {
+            for (const child of sections.slice(index + 1)) {
+                if (child.subsection !== true) break;
+                children.push(child);
+                index += 1;
+            }
+        }
+        rendered.push(renderSection(section, page, invocations, children, reportSetupRequired));
+        const expanded = isSectionExpanded(page, section);
+        for (const child of children) {
+            const html = expanded ? renderSection(child, page, invocations, [], reportSetupRequired) : "";
+            rendered.push(html || (isSectionCollapsible(section) ? hiddenSectionBody(child) : ""));
+        }
+    }
+    const expandAll = state.uiMode === "advanced" && (page.id === "settings" || sections.some(isSectionCollapsible))
+        ? `<div><button type="button" class="secondary-button" data-expand-all-sections>${escapeHTML(state.labels.sectionExpandAllLabel)}</button></div>`
+        : "";
+    return `${expandAll}${rendered.join("")}`;
+}
+function sectionBodyID(section: PageSection): string {
+    return `section-body-${section.id}`;
+}
+function hiddenSectionBody(section: PageSection): string {
+    return `<div id="${escapeAttribute(sectionBodyID(section))}" hidden></div>`;
+}
+/** Each section data source's last values, shown while it reloads. */
+const lastSectionValues = new Map<string, ValueMap>();
+export function renderSection(section: PageSection, page: BundlePage, invocations: ActionInvocations = new Map(), subsections: PageSection[] = [], reportSetupRequired?: ReportSetupRequired) {
+    const key = `section:${section.id}`;
+    const location: ManifestLocation = { pageID: page.id, sectionID: String(section.id ?? "") };
+    if (section.dataSource) {
+        ensureDataSource(key, location, commandContext());
+    }
+    const setupErrorReported = section.dataSource && reportDataSourceSetupError(key, reportSetupRequired);
+    const lastValuesKey = JSON.stringify([state.bundleRootPath, page.id, section.id]);
+    const payloadValues = state.dataSourcePayloads.get(key)?.values;
+    if (payloadValues) {
+        lastSectionValues.set(lastValuesKey, payloadValues);
+    }
+    // While the section's data source reloads (after any field change), keep its last values, so an option
+    // they enable (2M once its panel is installed) isn't dropped from a command run in the meantime.
+    const sectionValues = payloadValues ?? (state.loadingDataSources.has(key) ? lastSectionValues.get(lastValuesKey) : undefined) ?? {};
+    // A checkbox option disabled by the section's values (a missing download) is never passed to its actions,
+    // judged on the options the controls show, including those their own data sources supply.
+    const shownControls = (section.controls ?? []).map((control) => {
+        const payload = control.dataSource ? state.dataSourcePayloads.get(`control:${control.id}`) : undefined;
+        return payload ? applyDataSourcePayload(control, payload) : control;
+    });
+    // Actions can also consume the options shown in the section's continuing subsections.
+    const subsectionControls = subsections.flatMap((child) => visibleControls(child, state.uiMode));
+    const context = withoutDisabledOptions(commandContext({}, sectionValues), [...shownControls, ...subsectionControls]);
+    // Checked after the section's own data source starts, so visibleWhen can read the values it returns.
+    if (!isSectionVisible(section, context)) {
+        return "";
+    }
+    const collapsible = isSectionCollapsible(section);
+    const expanded = isSectionExpanded(page, section, subsectionControls);
+    const titleID = `section-${section.id}`;
+    const bodyID = sectionBodyID(section);
+    const title = section.title ? renderIconTitle(section.title, section.iconName, section.textIcon, "▦") : "";
+    const header = collapsible
+        ? renderDisclosureHeader(titleID, title, [bodyID, ...subsections.map(sectionBodyID)].join(" "), sectionExpansionKey(page, section), expanded, section.subtitle)
+        : title || section.subtitle
+            ? `<header class="section-header">
+              ${title ? `<h3 id="${escapeAttribute(titleID)}">${title}</h3>` : ""}
+              ${section.subtitle ? `<p>${escapeHTML(section.subtitle)}</p>` : ""}
+            </header>`
+            : "";
+    const sectionClass = `card${section.subsection === true ? " subsection" : ""}${expanded ? "" : " collapsed"}`;
+    const labelledBy = title ? ` aria-labelledby="${escapeAttribute(titleID)}"` : "";
+    if (!expanded) return `<section class="${sectionClass}"${labelledBy}>${header}${hiddenSectionBody(section)}</section>`;
+    const controls = visibleControls(section, state.uiMode);
+    // Actions a checkbox matrix shows in its rows aren't repeated below it.
+    const claims = matrixClaims(section.controls ?? []);
+    const matrixActions = claims.actions;
+    const sectionActions = visibleActions(section.actions, state.uiMode).filter((action) => !matrixActions.has(String(action.id ?? "")));
+    const renderedControls = controls.filter((control) => !claims.rows.has(control.id));
+    const endsWithInlineGroup = renderedControls.at(-1)?.kind === "checkboxGroup" && renderedControls.at(-1)?.layout === "inline";
+    const inlineCheckButtons = endsWithInlineGroup && sectionActions.length > 0 && sectionActions.every(isCheckSelectionAction)
+        ? renderInlineCheckSelectionActions(sectionActions, context)
+        : "";
+    const remainingActions = inlineCheckButtons ? [] : sectionActions;
+    // The users workspace heads the section that edits its settings file.
+    const workspaceRows = page.id === "settings" && controls.some((control) => control.kind === "configEditor")
+        ? renderWorkspaceLocationRows() : "";
+    // Empty header and controls blocks would still add their margins: a blank band above the first row.
+    const body = `
+      ${controls.length
+        ? `<div class="controls">
+        ${workspaceRows}
+        ${renderControls(controls, context, location, invocations, reportSetupRequired, inlineCheckButtons)}
+      </div>`
+        : ""}
+      ${state.loadingDataSources.has(key) ? renderLoadingBox(state.labels.loadingTitle) : ""}
+      ${section.dataSource && !setupErrorReported ? renderDataSourceError(key) : ""}
+      ${remainingActions.length ? renderActionRows(remainingActions, context, location, invocations) : ""}
+    `;
+    return `
+    <section class="${sectionClass}"${labelledBy}${collapsible ? "" : ` id="${escapeAttribute(bodyID)}"`}>
+      ${header}
+      ${collapsible ? `<div class="section-body" id="${escapeAttribute(bodyID)}">${body}</div>` : body}
+    </section>
+  `;
+}

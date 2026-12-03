@@ -4,14 +4,14 @@ import tempfile
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 
-from wgsextract_cli.api.vcf import VcfClinvarParams, VcfRevelParams
+from wgsextract_cli.api.vcf_specs.annotations import VcfClinvarParams, VcfRevelParams
 from wgsextract_cli.core import clinical_evidence as ce
 from wgsextract_cli.core import variant_confidence
+from wgsextract_cli.core.command_messages.vcf import LOG_MESSAGES
 from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,
     verify_dependencies,
 )
-from wgsextract_cli.core.messages import LOG_MESSAGES
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 from wgsextract_cli.core.variant_files import ensure_vcf_prepared, is_vcf_path
 
@@ -52,9 +52,22 @@ REVEL_ANNOTATED = "revel_annotated.vcf.gz"
 
 
 def run_clinvar(params: VcfClinvarParams) -> None:
+    from wgsextract_cli.core.results import current_result
+
     verify_dependencies(["bcftools", "tabix"])
     log_dependency_info(["bcftools", "tabix"])
-    input_file, outdir, lib = annotation_context(params, CLINVAR_PATHOGENIC)
+    input_file, outdir, lib = annotation_context(
+        params, CLINVAR_ANNOTATED if params.annotation_only else CLINVAR_PATHOGENIC
+    )
+    sample = params.sample
+    multisample = False
+    if not params.annotation_only:
+        from wgsextract_cli.core.vcf_samples import list_samples, vcf_sample_index
+
+        names = list_samples(input_file)
+        multisample = len(names) > 1
+        index = vcf_sample_index(names, sample, path=input_file, allow_sites_only=True)
+        sample = names[index] if index is not None else None
     logging.info(LOG_MESSAGES["vcf_clinvar_start"].format(input=input_file))
 
     clinvar_vcf = require_annotation_file(
@@ -75,27 +88,82 @@ def run_clinvar(params: VcfClinvarParams) -> None:
     clinvar_vcf = ensure_vcf_prepared(clinvar_source)
     input_vcf = ensure_vcf_prepared(input_file)
     header = _vcf_header(clinvar_vcf)
+    annotate_columns = (*CLINVAR_COLUMNS, ce.GERMLINE)
     columns = [
         c
-        for c in CLINVAR_COLUMNS
-        if f"##INFO=<ID={c}," in header or c in (ce.IDENTITY, ce.STARS, ce.TIER)
+        for c in annotate_columns
+        if f"##INFO=<ID={c}," in header
+        or c in (ce.IDENTITY, ce.STARS, ce.TIER, ce.GERMLINE)
     ]
     ann_out = str(Path(outdir, CLINVAR_ANNOTATED))
-    normalized_clinvar = annotate_vcf(
-        input_vcf,
-        clinvar_vcf,
-        ",".join(columns),
-        ann_out,
-        outdir,
-        "ClinVar",
-        threads=params.threads,
-        reference=lib.fasta,
-        annotation_source=clinvar_source,
-        compose_mnvs=True,
-        compose_thresholds=variant_confidence.thresholds_from(params),
-        remove=tuple(f"INFO/{c}" for c in CLINVAR_COLUMNS),
-    )
+    reference = lib.fasta
 
+    def annotate(source: str, dest: str, work: str) -> str:
+        return annotate_vcf(
+            source,
+            clinvar_vcf,
+            ",".join(columns),
+            dest,
+            work,
+            "ClinVar",
+            threads=params.threads,
+            reference=reference,
+            annotation_source=clinvar_source,
+            compose_mnvs=True,
+            compose_thresholds=variant_confidence.thresholds_from(params),
+            remove=tuple(f"INFO/{c}" for c in annotate_columns),
+        )
+
+    normalized_clinvar = annotate(input_vcf, ann_out, outdir)
+    if params.annotation_only:
+        record_annotated(ann_out)
+        current_result().add_metrics(annotation_only=True)
+        return
+    current_result().add_metrics(vcf_sample=sample, vcf_multisample=multisample)
+    if multisample:
+        from wgsextract_cli.core.variant_sample import indexed_vcf_copy
+
+        assert sample is not None
+        # MNVs are reconstructed from one person's phased calls. Keep the
+        # cohort annotation separate from the confidence VCFs.
+        with tempfile.TemporaryDirectory(prefix=".wgse_sample_", dir=outdir) as work:
+            selected = indexed_vcf_copy(input_vcf, work, sample, clean_cohort_info=True)
+            annotated = str(Path(work, CLINVAR_ANNOTATED))
+            annotate(selected, annotated, work)
+            _confidence_outputs(
+                params,
+                annotated,
+                input_file,
+                outdir,
+                normalized_clinvar,
+                reference,
+                columns,
+                sample,
+            )
+    else:
+        _confidence_outputs(
+            params,
+            ann_out,
+            input_file,
+            outdir,
+            normalized_clinvar,
+            reference,
+            columns,
+            sample,
+        )
+    record_annotated(ann_out)
+
+
+def _confidence_outputs(
+    params: VcfClinvarParams,
+    ann_out: str,
+    input_file: str,
+    outdir: str,
+    normalized_clinvar: str,
+    reference: str,
+    columns: list[str],
+    sample: str | None,
+) -> None:
     path_out = str(Path(outdir, CLINVAR_PATHOGENIC))
     logging.info(LOG_MESSAGES["vcf_clinvar_filtering"].format(output=path_out))
     # Substring match also covers Pathogenic/Likely_pathogenic combinations.
@@ -110,6 +178,7 @@ def run_clinvar(params: VcfClinvarParams) -> None:
             include=include,
             summary_columns=CLINVAR_TABLE_COLUMNS,
             samples=(input_file,),
+            sample=sample,
         )
         with tempfile.TemporaryDirectory(prefix=".wgse_evidence_", dir=outdir) as work:
             variant_confidence.add_reference_evidence(
@@ -117,7 +186,7 @@ def run_clinvar(params: VcfClinvarParams) -> None:
                 input_file,
                 work,
                 clinvar_sites=_read_pathogenic_sites(normalized_clinvar, include),
-                reference=lib.fasta,
+                reference=reference,
             )
     except (OSError, subprocess.SubprocessError) as e:
         raise WGSExtractError(f"ClinVar filtering failed: {e}") from e
@@ -136,7 +205,6 @@ def run_clinvar(params: VcfClinvarParams) -> None:
         table=table,
         clinical=summary.carried,
     )
-    record_annotated(ann_out)
     from wgsextract_cli.core.results import current_result
 
     conflicts = str(Path(outdir, "clinvar_conflicts.vcf.gz"))
@@ -150,6 +218,7 @@ def run_clinvar(params: VcfClinvarParams) -> None:
         include=conflict_expr,
         summary_columns=CLINVAR_TABLE_COLUMNS,
         samples=(input_file,),
+        sample=sample,
     )
     conflict_table = str(Path(outdir, "clinvar_conflicts.confidence.tsv"))
     variant_confidence.write_table(

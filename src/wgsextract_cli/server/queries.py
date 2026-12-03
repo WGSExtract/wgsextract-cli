@@ -16,9 +16,12 @@ import zlib
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from time import monotonic
 from typing import Any, Generic, TypeGuard, TypeVar
 
 from wgsextract_cli.core import acmg, personal_report
+from wgsextract_cli.core.paths import sqlite_readonly_uri
+from wgsextract_cli.core.region_selection import region_coordinates
 from wgsextract_cli.core.results import MANIFEST_SUFFIX
 from wgsextract_cli.core.results import SCHEMA_ID as RESULT_SCHEMA
 from wgsextract_cli.core.utils import WGSExtractError
@@ -36,14 +39,17 @@ from .transport import VariantPage
 
 _FAR = 2**62
 _TYPES = {c.name: c.type for c in COLUMNS}
-_REGION = re.compile(
-    r"(?P<chrom>[^:\s]+)(?::(?P<start>\d[\d,]*)(?:-(?P<end>\d[\d,]*))?)?"
-)
 _RSID = re.compile(r"rs\d+")
 _TRUE = ("1", "true", "yes")
 _FALSE = ("0", "false", "no")
 _SIGNIFICANCE_SPLIT = re.compile(r"[/|,]")
 _ACMG_COLUMNS = tuple(name for name in COLUMN_NAMES if name.startswith("acmg_"))
+MAX_JSON_BYTES = 16 * 1024 * 1024
+MAX_SCAN_ROWS = 1_000_000
+MAX_SCAN_SECONDS = 10.0
+MAX_SQL_STEPS = 20_000_000
+_SQL_PROGRESS_INTERVAL = 1000
+_MAX_TSV_LINE = 1024 * 1024
 InputT = TypeVar("InputT", bound=LookupInputs)
 
 
@@ -111,9 +117,15 @@ def _path(guard: PathGuard, arguments: LookupInputs) -> Path:
 
 def _read_json(path: Path) -> object:
     try:
-        value: object = json.loads(path.read_text(encoding="utf-8"))
+        if not path.is_file():
+            raise OSError("Not a regular file.")
+        with path.open("rb") as stream:
+            data = stream.read(MAX_JSON_BYTES + 1)
+        if len(data) > MAX_JSON_BYTES:
+            raise RequestError(413, "too_large", "JSON files are limited to 16 MiB.")
+        value: object = json.loads(data.decode("utf-8"))
         return value
-    except (OSError, ValueError) as e:
+    except (OSError, ValueError, RecursionError) as e:
         raise RequestError(404, "unreadable", f"Can't read {path}: {e}") from None
 
 
@@ -142,17 +154,12 @@ def read_manifest(guard: PathGuard, arguments: ManifestInputs) -> dict[str, obje
 
 
 def _region(text: str) -> tuple[str, int, int]:
-    match = _REGION.fullmatch(text.strip())
-    if not match:
-        raise RequestError(400, "usage", f"region {text!r} isn't chrom[:start[-end]].")
+    try:
+        chrom, start, end = region_coordinates(text)
+    except ValueError as exc:
+        raise RequestError(400, "usage", f"Invalid region {text!r}: {exc}") from exc
     # Beyond any chromosome, and within SQLite's integers.
-    start = min(int((match["start"] or "1").replace(",", "")), _FAR)
-    end = min(int((match["end"] or str(_FAR)).replace(",", "")), _FAR)
-    if match["start"] and not match["end"]:
-        end = start
-    if start > end:
-        raise RequestError(400, "usage", f"region {text!r} ends before it starts.")
-    return match["chrom"], start, end
+    return chrom, min(start, _FAR), min(end if end is not None else _FAR, _FAR)
 
 
 def _typed(name: str, text: str) -> str | int | float | None:
@@ -169,6 +176,15 @@ def _typed(name: str, text: str) -> str | int | float | None:
     return text
 
 
+def _query_limit() -> RequestError:
+    return RequestError(
+        400,
+        "query_limit",
+        "Variant query exceeded its scan budget. Try an indexed gene or region "
+        "filter on the SQLite variant table.",
+    )
+
+
 def _tsv_rows(path: Path) -> Iterator[tuple[int, dict[str, Any]]]:
     stream = (
         gzip.open(path, "rt", encoding="utf-8", newline="")
@@ -176,7 +192,14 @@ def _tsv_rows(path: Path) -> Iterator[tuple[int, dict[str, Any]]]:
         else open(path, encoding="utf-8", newline="")  # noqa: SIM115
     )
     with stream:
-        reader = csv.reader(stream, delimiter="\t", quoting=csv.QUOTE_NONE)
+
+        def lines() -> Iterator[str]:
+            while line := stream.readline(_MAX_TSV_LINE + 1):
+                if len(line) > _MAX_TSV_LINE:
+                    raise _query_limit()
+                yield line
+
+        reader = csv.reader(lines(), delimiter="\t", quoting=csv.QUOTE_NONE)
         header = next(reader, [])
         for number, values in enumerate(reader, 1):
             yield (
@@ -200,7 +223,9 @@ def _parquet_rows(
     try:
         with pq.ParquetFile(path) as parquet:
             present = [name for name in parquet.schema_arrow.names if name in columns]
-            for batch in parquet.iter_batches(columns=present):
+            for batch in parquet.iter_batches(
+                batch_size=1024, columns=present, use_threads=False
+            ):
                 for row in batch.to_pylist():
                     number += 1
                     yield number, row
@@ -219,13 +244,23 @@ def _json_value(value: Any) -> Any:
 
 
 def _sqlite_rows(
-    path: Path, after: int, where: list[str], values: list[Any]
+    path: Path, after: int, where: list[str], values: list[Any], deadline: float
 ) -> Iterator[tuple[int, dict[str, Any]]]:
     try:
-        db = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
+        db = sqlite3.connect(sqlite_readonly_uri(path.resolve()), uri=True, timeout=1)
     except sqlite3.Error as e:
         raise RequestError(400, "usage", f"Can't open {path}: {e}") from None
+    steps = 0
+    stopped = False
+
+    def interrupt() -> int:
+        nonlocal steps, stopped
+        steps += _SQL_PROGRESS_INTERVAL
+        stopped = steps >= MAX_SQL_STEPS or monotonic() >= deadline
+        return int(stopped)
+
     try:
+        db.set_progress_handler(interrupt, _SQL_PROGRESS_INTERVAL)
         db.row_factory = sqlite3.Row
         sql = " AND ".join(["rowid > ?", *where])
         for row in db.execute(
@@ -235,6 +270,8 @@ def _sqlite_rows(
             values_ = {k: _json_value(v) for k, v in dict(row).items()}
             yield values_.pop("rowid"), values_
     except sqlite3.Error as e:
+        if stopped:
+            raise _query_limit() from None
         raise RequestError(
             400, "usage", f"{path} isn't a variant database: {e}"
         ) from None
@@ -243,6 +280,7 @@ def _sqlite_rows(
 
 
 def query_variants(guard: PathGuard, arguments: VariantInputs) -> VariantPage:
+    deadline = monotonic() + MAX_SCAN_SECONDS
     path = _path(guard, arguments)
     if not path.is_file():
         raise RequestError(404, "not_found", f"No variant table {path}.")
@@ -256,7 +294,7 @@ def query_variants(guard: PathGuard, arguments: VariantInputs) -> VariantPage:
     limit = arguments.limit or 50
     cursor = arguments.cursor or "0"
     # ASCII digits only (str.isdigit accepts "²"), within SQLite's integers.
-    if not re.fullmatch(r"[0-9]+", cursor) or int(cursor) > _FAR:
+    if not re.fullmatch(r"[0-9]{1,19}", cursor) or int(cursor) > _FAR:
         raise RequestError(400, "usage", "cursor must be a next_cursor value.")
     after = int(cursor)
 
@@ -297,7 +335,7 @@ def query_variants(guard: PathGuard, arguments: VariantInputs) -> VariantPage:
         if region is not None:
             where.append("chrom = ? AND pos BETWEEN ? AND ?")
             values.extend(region)
-        rows = _sqlite_rows(path, after, where, values)
+        rows = _sqlite_rows(path, after, where, values, deadline)
     elif name.endswith(".parquet"):
         columns = set(wanted)
         if gene is not None:
@@ -323,7 +361,9 @@ def query_variants(guard: PathGuard, arguments: VariantInputs) -> VariantPage:
     next_cursor = None
     last = after
     try:
-        for number, row in rows:
+        for scanned, (number, row) in enumerate(rows, 1):
+            if scanned > MAX_SCAN_ROWS or monotonic() >= deadline:
+                raise _query_limit()
             if number <= after or not keep(row):
                 continue
             if len(found) == limit:
@@ -331,6 +371,8 @@ def query_variants(guard: PathGuard, arguments: VariantInputs) -> VariantPage:
                 break
             found.append({k: row[k] for k in wanted if row.get(k) not in (None, "")})
             last = number
+        if monotonic() >= deadline:
+            raise _query_limit()
     except (OSError, EOFError, ValueError, csv.Error, zlib.error) as e:
         raise RequestError(400, "usage", f"Can't read {path}: {e}") from None
     finally:

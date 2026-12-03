@@ -25,6 +25,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+from wgsextract_cli.core.bgzf import bgzip_command
 from wgsextract_cli.core.builds import canonical_build
 from wgsextract_cli.core.errors import CodedError
 from wgsextract_cli.core.file_lock import build_lock
@@ -35,6 +36,7 @@ from wgsextract_cli.core.roh_regions import bare
 from wgsextract_cli.core.step_documents import FileIdentity
 from wgsextract_cli.core.step_identity import file_drift, file_identity
 from wgsextract_cli.core.utils import popen, run_command
+from wgsextract_cli.core.variant_files import is_tabix_order_error
 
 GUIDE = "docs/roh.md"
 CACHE_FOLDER = "roh"
@@ -205,7 +207,9 @@ def _write_table(
     written = 0
     with (
         open(dest, "wb") as out,
-        popen(["bgzip", "-c"], stdin=subprocess.PIPE, stdout=out, text=True) as bgzip,
+        popen(
+            bgzip_command("-c"), stdin=subprocess.PIPE, stdout=out, text=True
+        ) as bgzip,
     ):
         assert bgzip.stdin is not None
         for chrom, pos, alleles, af in rows:
@@ -230,10 +234,17 @@ def _write_table(
         check=False,
     )
     if done.returncode:
+        detail = done.stderr.strip() or f"no error output (exit {done.returncode})"
+        if is_tabix_order_error(done.stderr):
+            raise CodedError(
+                "roh_af_unsorted",
+                f"{source.path.name} must have consecutive rows for each contig "
+                f"and positions in order (tabix: {detail}); sort it first.",
+            )
         raise CodedError(
-            "roh_af_unsorted",
-            f"{source.path.name} isn't sorted by position within each contig "
-            f"(tabix: {done.stderr.strip()[-300:]}); sort it first.",
+            "roh_af_index_failed",
+            f"tabix couldn't index the prepared allele frequencies from "
+            f"{source.path.name}: {detail}",
         )
     return written
 

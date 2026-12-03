@@ -48,7 +48,7 @@ def test_markers_are_the_union_of_the_grch37_templates(tmp_path):
 
 def test_unplaced_export_markers_are_not_genotyping_targets(tmp_path):
     templates = _templates(tmp_path)
-    (templates / "raw_file_templates/body/Ancestry_V2_2021.txt").write_text(
+    (templates / "raw_file_templates/body/Ancestry_V2cd.txt").write_text(
         "rs77\t20\t0\nrs78\t20\t12345\n"
     )
     markers = mt.collect_template_markers([str(templates)])
@@ -61,14 +61,13 @@ def test_issue_1329_target_keeps_corrections_scoped_to_their_template(
 ) -> None:
     templates = _templates(tmp_path)
     body = templates / "raw_file_templates/body"
-    (body / "23andMe_V4_1.txt").write_text("rs397507452\tMT\t7444\n")
-    (body / "23andMe_V4_2.txt").write_text("# No additional markers.\n")
-    (body / "Ancestry_V2_2021.txt").write_text(
+    (body / "23andMe_V4.txt").write_text("rs397507452\tMT\t7444\n")
+    (body / "Ancestry_V2cd.txt").write_text(
         "rs397507452\t26\t7444\nrsLater\tchrM\t7443\n"
     )
 
     assert mt.collect_template_markers(
-        [str(templates)], formats=["23andMe_V4", "Ancestry_V2_2021"]
+        [str(templates)], formats=["23andMe_V4", "Ancestry_V2cd"]
     ) == {("chrM", 7443): "rs397507452", ("chrM", 7444): "rs397507452"}
 
 
@@ -180,10 +179,10 @@ def test_version2_target_adds_new_layouts_without_changing_existing_ids(
             mt, "_VERSION_LINE", "##wgsextract_microarray_target_version=2\n"
         )
         target = mt.build_genome_wide_target(str(tmp_path), "hg19", [str(templates)])
-    (templates / "raw_file_templates/body/MyHeritage_GSA_2025.csv").write_text(
+    (templates / "raw_file_templates/body/MyHeritage_V3.csv").write_text(
         "rs77\t4\t12345\n"
     )
-    (templates / "raw_file_templates/body/Ancestry_V2_2021.txt").write_text(
+    (templates / "raw_file_templates/body/Ancestry_V2cd.txt").write_text(
         "rs78\t26\t73\n"
     )
     mt.build_genome_wide_target(str(tmp_path), "hg19", [str(templates)])
@@ -441,6 +440,7 @@ def chain_servers(monkeypatch):
     """A primary (UCSC) and a mirror server for the hg19ToHg38 chain, each
     serving the genuine bytes until a test breaks one of them."""
     import hashlib
+    from dataclasses import replace
 
     from tests.http_server import RangeServer
     from wgsextract_cli.core.ref_library import downloads
@@ -449,15 +449,14 @@ def chain_servers(monkeypatch):
     name = mt.HG19_TO_HG38_CHAIN.name
     primary = RangeServer(None, {name: data})
     mirror = RangeServer(None, {name: data})
-    monkeypatch.setattr(downloads, "curl_progress_args", lambda: ["--silent"])
     monkeypatch.setattr(downloads.time, "sleep", lambda s: None)
     monkeypatch.setattr(
         mt,
         "HG19_TO_HG38_CHAIN",
-        mt.ChainSource(
-            name,
-            (primary.url_for(name), mirror.url_for(name)),
-            hashlib.sha256(data).hexdigest(),
+        replace(
+            mt.HG19_TO_HG38_CHAIN,
+            urls=(primary.url_for(name), mirror.url_for(name)),
+            sha256=hashlib.sha256(data).hexdigest(),
         ),
     )
     yield primary, mirror, data
@@ -482,6 +481,16 @@ def test_issue_667_chain_falls_back_to_the_mirror_when_ucsc_fails(
     chain = mt.hg19_to_hg38_chain(str(tmp_path))
     assert Path(chain).read_bytes() == data
     assert mirror.gets()
+
+
+def test_864_chain_notice_stays_beside_downloaded_chain(tmp_path, chain_servers):
+    primary, _mirror, _data = chain_servers
+    primary.statuses[mt.HG19_TO_HG38_CHAIN.name] = 503
+    chain = Path(mt.hg19_to_hg38_chain(str(tmp_path)))
+    notice = chain.with_name(f"{chain.name}.UCSC-liftOver-README.txt").read_bytes()
+    assert b"Regents of the University of California" in notice
+    assert b"same archive or directory" in notice
+    assert b"goldenPath/hg19/liftOver/" in notice
 
 
 def test_issue_1043_concurrent_missing_chain_acquisition(tmp_path, chain_servers):
@@ -516,7 +525,7 @@ def test_no_chain_is_installed_when_no_source_has_the_pinned_checksum(
     primary.files[name] = mirror.files[name] = gzip.compress(b"tampered\n")
     with pytest.raises(mt.WGSExtractError, match="Could not download"):
         mt.hg19_to_hg38_chain(str(tmp_path))
-    assert sorted(p.name for p in tmp_path.iterdir()) == [name + ".lock.guard"]
+    assert not [p for p in tmp_path.iterdir() if p.suffix != ".guard"]
 
 
 def test_the_pinned_chain_wins_over_an_earlier_same_named_copy(tmp_path, chain_servers):
@@ -559,9 +568,9 @@ def test_a_mirror_download_leaves_no_staging_files(tmp_path, chain_servers):
     chain = mt.hg19_to_hg38_chain(str(tmp_path))
     assert Path(chain).read_bytes() == data
     assert mirror.gets() == [None]
-    assert {p.name for p in tmp_path.iterdir()} == {
+    assert {p.name for p in tmp_path.iterdir() if p.suffix != ".guard"} == {
         mt.HG19_TO_HG38_CHAIN.name,
-        mt.HG19_TO_HG38_CHAIN.name + ".lock.guard",
+        mt.HG19_TO_HG38_CHAIN.name + ".UCSC-liftOver-README.txt",
     }
 
 
@@ -582,9 +591,9 @@ def test_each_source_keeps_its_own_resumable_partial(tmp_path, chain_servers):
     assert Path(mt.hg19_to_hg38_chain(str(tmp_path))).read_bytes() == data
     assert primary.gets() == [f"bytes={kept}-"]
     assert not mirror.requests
-    assert {p.name for p in tmp_path.iterdir()} == {
+    assert {p.name for p in tmp_path.iterdir() if p.suffix != ".guard"} == {
         mt.HG19_TO_HG38_CHAIN.name,
-        mt.HG19_TO_HG38_CHAIN.name + ".lock.guard",
+        mt.HG19_TO_HG38_CHAIN.name + ".UCSC-liftOver-README.txt",
     }
 
 

@@ -29,10 +29,15 @@ import tempfile
 from pathlib import Path
 
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api.vcf import VcfImputeParams
+from wgsextract_cli.api.vcf_specs.files import VcfImputeParams
 from wgsextract_cli.core import imputation_panel
 from wgsextract_cli.core.alignment.memory import available_memory
 from wgsextract_cli.core.alignment.metadata import get_bam_header
+from wgsextract_cli.core.alignment.samtools_commands import (
+    alignment_index,
+    parse_memory,
+)
+from wgsextract_cli.core.artifact_facts import index_paths
 from wgsextract_cli.core.atomic_output import safe_output
 from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,
@@ -55,7 +60,6 @@ from wgsextract_cli.core.resource_estimates import (
     preflight_resources,
 )
 from wgsextract_cli.core.results import Scalar, current_result, warn
-from wgsextract_cli.core.samtools_commands import alignment_index, parse_memory
 from wgsextract_cli.core.temp_directory import scratch_parent
 from wgsextract_cli.core.ultima import read_groups
 from wgsextract_cli.core.utils import (
@@ -240,13 +244,9 @@ def _glimpse(
         )
 
     def ligate(panel: imputation_panel.ChromosomePanel) -> None:
+        phased = [work / f"{panel.chrom}.{i}.bcf" for i in range(len(panel.chunks))]
         listing = work / f"{panel.chrom}.chunks.txt"
-        listing.write_text(
-            "".join(
-                f"{work / f'{panel.chrom}.{i}.bcf'}\n" for i in range(len(panel.chunks))
-            ),
-            newline="\n",
-        )
+        listing.write_text("".join(f"{path}\n" for path in phased), newline="\n")
         ligated = work / f"{panel.chrom}.bcf"
         # GLIMPSE2_ligate has no --log: its report goes there instead.
         _glimpse_tool(
@@ -254,8 +254,12 @@ def _glimpse(
              "--threads", "1"],
             work / f"{panel.chrom}.ligate.log", panel.chrom, report_to_log=True,
         )  # fmt: skip
-        if not ligated.is_file():
+        if not ligated.is_file() or not ligated.stat().st_size:
             raise WGSExtractError(f"GLIMPSE2_ligate wrote no {panel.chrom} output.")
+        # Only the ligated chromosome is needed by the final concat.
+        for path in phased:
+            path.unlink()
+            path.with_suffix(".bcf.csi").unlink(missing_ok=True)
 
     chunks = [
         Job(
@@ -314,18 +318,9 @@ def beagle_command(prefix: Path) -> list[str]:
     return [str(java), "-jar", str(jars[-1])]
 
 
-def _vcf_sample(vcf: str) -> str:
-    out = run_command(["bcftools", "query", "-l", vcf], capture_output=True).stdout
-    samples = [s for s in out.splitlines() if s]
-    if len(samples) != 1:
-        raise UsageError(
-            f"{vcf} has {len(samples)} samples; imputation takes one sample's VCF."
-        )
-    return samples[0]
-
-
 def _beagle(
     params: VcfImputeParams,
+    sample: str,
     panels: list[imputation_panel.ChromosomePanel],
     threads: str,
     memory: str,
@@ -341,7 +336,9 @@ def _beagle(
             f"`pixi install -e {ENV}`."
         )
     beagle = beagle_command(prefix)
-    sample = _vcf_sample(vcf)
+    from wgsextract_cli.core.vcf_samples import sample_file_args
+
+    sample_args = sample_file_args(work, sample)
     header = run_command(["bcftools", "view", "-h", vcf], capture_output=True).stdout
     lengths = sequence_lengths(header)
     names = set(re.findall(r"^##contig=<ID=([^,>]+)", header, re.MULTILINE))
@@ -376,7 +373,7 @@ def _beagle(
         # Beagle wants one sample's biallelic genotypes and nothing else.
         run_pipeline(
             [
-                ["bcftools", "view", "-t", bare, "-s", sample, "-Ou", vcf],
+                ["bcftools", "view", "-t", bare, *sample_args, "-Ou", vcf],
                 *([["bcftools", "annotate", "--rename-chrs", str(rename), "-Ou"]]
                   if rename else []),
                 ["bcftools", "norm", "-m", "-any", "-Ou"],
@@ -402,15 +399,20 @@ def _beagle(
         contig.write_text(
             f"##contig=<ID={panel.chrom},length={length}>\n", newline="\n"
         )
-        ensure_vcf_indexed(f"{out}.vcf.gz")
+        imputed = Path(f"{out}.vcf.gz")
+        ensure_vcf_indexed(imputed)
+        gt.unlink()
         part = work / f"{panel.chrom}.vcf.gz"
         run_command(
             ["bcftools", "annotate", "-h", contig,
              "-a", panel.panel,
              "-c", "INFO/WGSE_PANEL_AC:=INFO/AC,INFO/WGSE_PANEL_AN:=INFO/AN",
              "-Oz", "-o", part,
-             f"{out}.vcf.gz"]
+             imputed]
         )  # fmt: skip
+        for index in index_paths(imputed, "vcf"):
+            Path(index).unlink()
+        imputed.unlink()
         parts.append(part)
     return parts, {"sample": sample}
 
@@ -513,6 +515,9 @@ def run_impute(params: VcfImputeParams) -> None:
         )
     reads_mode = params.input is not None
     verify_dependencies(["bcftools", "bgzip", "tabix"])
+    from wgsextract_cli.core.vcf_samples import select_sample
+
+    sample = select_sample(source, params.sample) if not reads_mode else None
     if reads_mode:
         verify_dependencies(
             ["GLIMPSE2_phase", "GLIMPSE2_ligate"], ["GLIMPSE2_phase", "GLIMPSE2_ligate"]
@@ -556,8 +561,8 @@ def run_impute(params: VcfImputeParams) -> None:
                 params, panels, int(threads), budget, outdir, work
             )
         else:
-            assert memory is not None
-            parts, metrics = _beagle(params, panels, threads, memory, work)
+            assert memory is not None and sample is not None
+            parts, metrics = _beagle(params, sample, panels, threads, memory, work)
         with safe_output(out_vcf) as staged:
             _label(parts, tool, version, params, work, staged)
     ensure_vcf_indexed(out_vcf)

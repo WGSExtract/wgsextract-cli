@@ -1,6 +1,5 @@
 import contextlib
 import hashlib
-import itertools
 import logging
 import os
 import re
@@ -8,13 +7,19 @@ import shutil
 import stat
 import subprocess
 import tempfile
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from os import fspath
 from pathlib import Path
 
 from wgsextract_cli.core.alignment.metadata import get_bam_header as get_bam_header
+from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.messages import LOG_MESSAGES
-from wgsextract_cli.core.paths import PathInput, append_suffix, expand_path
+from wgsextract_cli.core.paths import (
+    PathInput,
+    append_suffix,
+    expand_path,
+    file_generation,
+)
 from wgsextract_cli.core.ref_library.resolver import (
     ReferenceLibrary,
     header_contig_lengths,
@@ -27,6 +32,7 @@ from .utils import (
     WGSExtractError,
     run_command,
 )
+from .variant_index_paths import short_index_sibling
 
 VCF_SUFFIXES = (".vcf", ".vcf.gz", ".vcf.bgz")
 
@@ -73,15 +79,17 @@ def verify_paths_exist(paths_dict: Mapping[str, PathInput | None]) -> None:
         raise WGSExtractError("\n".join(problems))
 
 
-def _short_index_sibling(vcf: Path) -> Path | None:
-    """Another bgzipped VCF (``x.vcf.gz`` beside ``x.vcf.bgz``, in any case)
-    that HTSlib would pair with ``vcf``'s short index name ``x.vcf.csi``."""
-    for ext in ("gz", "bgz"):
-        for letters in itertools.product(*((c, c.upper()) for c in ext)):
-            candidate = vcf.with_suffix("." + "".join(letters))
-            if candidate.is_file() and not candidate.samefile(vcf):
-                return candidate
-    return None
+def is_tabix_order_error(stderr: str | None) -> bool:
+    """Whether HTSlib reported a position or contig ordering error."""
+    return any(
+        line.startswith(
+            (
+                "[E::hts_idx_push] Unsorted positions",
+                "[E::hts_idx_push] Chromosome blocks not continuous",
+            )
+        )
+        for line in (stderr or "").splitlines()
+    )
 
 
 def ensure_vcf_indexed(vcf_path: PathInput) -> None:
@@ -101,7 +109,9 @@ def ensure_vcf_indexed(vcf_path: PathInput) -> None:
                 mtime = index.stat().st_mtime_ns
             except FileNotFoundError:
                 continue
-            if index == vcf.with_suffix(ext) and (sibling := _short_index_sibling(vcf)):
+            if index == vcf.with_suffix(ext) and (
+                sibling := short_index_sibling(vcf, index)
+            ):
                 raise WGSExtractError(
                     f"{vcf} and {sibling} share the index name {index}. "
                     "Copy the intended VCF without its indexes to a separate "
@@ -143,7 +153,7 @@ def ensure_vcf_indexed(vcf_path: PathInput) -> None:
             )
             if need_csi:
                 run_command([tabix, "-f", "-C", "-p", "vcf", staged_vcf])
-            if _vcf_index_generation(vcf) != generation:
+            if file_generation(vcf) != generation:
                 raise WGSExtractError(f"VCF changed while indexing {vcf}; retry.")
             published: dict[Path, os.stat_result] = {}
             if need_csi and all(index.suffix != ".csi" for index in destinations):
@@ -161,17 +171,17 @@ def ensure_vcf_indexed(vcf_path: PathInput) -> None:
     except MissingDependencyError:
         raise
     except (OSError, subprocess.SubprocessError) as exc:
+        order_hint = (
+            " The VCF must be coordinate-sorted; sort it and retry."
+            if isinstance(exc, subprocess.CalledProcessError)
+            and is_tabix_order_error(exc.stderr)
+            else ""
+        )
         raise WGSExtractError(
-            f"Could not index VCF {vcf}: {exc}. "
-            "Check that the VCF is coordinate-sorted and BGZF-compressed; "
-            "if the index cannot be written, copy the VCF without its indexes "
+            f"Could not index VCF {vcf}: {exc}.{order_hint} "
+            "If the index cannot be written, copy the VCF without its indexes "
             "to a writable directory and retry."
         ) from exc
-
-
-def _vcf_index_generation(path: Path) -> tuple[int, int, int, int, int]:
-    info = path.stat()
-    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
 
 def _stage_vcf_for_indexing(
@@ -185,10 +195,10 @@ def _stage_vcf_for_indexing(
         try:
             os.link(source, staged)
         except OSError:
-            generation = _vcf_index_generation(source)
+            generation = file_generation(source)
             shutil.copyfile(source, staged)
             return generation
-    return _vcf_index_generation(staged)
+    return file_generation(staged)
 
 
 def _publish_vcf_index(source: Path, destination: Path, vcf: Path) -> os.stat_result:
@@ -213,7 +223,7 @@ def _check_published_indexes(
     published: Mapping[Path, os.stat_result],
 ) -> None:
     with contextlib.suppress(FileNotFoundError):
-        if _vcf_index_generation(vcf) == generation:
+        if file_generation(vcf) == generation:
             return
     # A replacement can retain an older mtime, so the next run must not
     # treat any index we just published as current.
@@ -224,15 +234,89 @@ def _check_published_indexes(
     raise WGSExtractError(f"VCF changed while indexing {vcf}; retry.")
 
 
+def publish_indexed_vcf(
+    staged: Path, final: Path, verify: Callable[[Path], None] | None = None
+) -> Path:
+    """Index ``staged``, run ``verify`` on it, and publish it with its index as
+    ``final``, retiring indexes a reader could pick up instead; returns the
+    published index."""
+    from wgsextract_cli.core.atomic_output import publish_output_set
+    from wgsextract_cli.core.operation_signals import checkpoint
+
+    # Let the indexer see restrictions the publisher will preserve.
+    if final.is_file():
+        staged.chmod(staged.stat().st_mode & final.stat().st_mode & 0o777)
+    ensure_vcf_indexed(staged)
+    if verify is not None:
+        verify(staged)
+    outputs, obsolete = indexed_vcf_publication(staged, final)
+    published = next(iter(outputs.values()))
+    publish_output_set(outputs, retire=obsolete, checkpoint=checkpoint)
+    return published
+
+
+def indexed_vcf_publication(
+    staged: Path, final: Path
+) -> tuple[dict[Path, Path], list[Path]]:
+    """Map an indexed VCF into an output set, including obsolete index names."""
+    outputs = {}
+    obsolete = []
+    final_mode = stat.S_IMODE(final.stat().st_mode) if final.is_file() else None
+    aliases = [
+        alias
+        for ext in (".tbi", ".csi")
+        if (alias := final.with_suffix(ext)).exists() or alias.is_symlink()
+    ]
+    for alias in aliases:
+        if sibling := short_index_sibling(final, alias):
+            raise WGSExtractError(
+                f"Cannot replace {final}: {sibling.name} shares {alias}."
+            )
+    for ext in (".tbi", ".csi"):
+        index = Path(f"{staged}{ext}")
+        destination = Path(f"{final}{ext}")
+        if index.is_file():
+            # The publisher keeps existing modes. New indexes must not reveal
+            # positions from a more restrictive VCF they will now describe.
+            if not destination.is_file():
+                mode = stat.S_IMODE(index.stat().st_mode)
+                if final_mode is not None:
+                    mode &= final_mode
+                for previous in [*aliases, Path(f"{final}.csi"), Path(f"{final}.tbi")]:
+                    if previous.is_file():
+                        mode &= stat.S_IMODE(previous.stat().st_mode)
+                index.chmod(mode)
+            outputs[index] = destination
+        else:
+            obsolete.append(destination)
+    if not outputs:
+        raise WGSExtractError(f"Indexing did not produce an index for {final}.")
+    outputs[staged] = final
+    return outputs, [*obsolete, *aliases]
+
+
+def vcf_text_path(source: str, staged: Path) -> str:
+    """Return a VCF text path, decoding BCF to a private BGZF VCF if needed."""
+    if not source.lower().endswith(".bcf"):
+        return source
+    _convert_bcf(Path(expand_path(source)).absolute(), staged)
+    return str(staged)
+
+
+def _convert_bcf(source: Path, staged: Path) -> None:
+    run_command(
+        ["bcftools", "view", "--no-version", "-Oz", "-o", staged, source],
+        capture_output=True,
+    )
+
+
 def ensure_vcf_prepared(
     vcf_path: PathInput | None, workdir: PathInput | None = None
 ) -> str:
-    """Ensure VCF is bgzipped and indexed, returns path to compressed file.
-    A bgzipped VCF needs indexes beside it; a plain one is
-    bgzipped into the run's temporary work (see input_scratch_directory)."""
+    """Return an indexed BGZF VCF. Convert plain VCF or BCF in run scratch."""
     if not vcf_path:
         raise UsageError("VCF input path is required.")
-    vcf_path = fspath(vcf_path)
+    vcf_path = expand_path(vcf_path)
 
     # If it's a BAM or CRAM, don't try to prepare it as a VCF
     if vcf_path.lower().endswith((".bam", ".cram")):
@@ -242,47 +326,46 @@ def ensure_vcf_prepared(
         ensure_vcf_indexed(vcf_path)
         return vcf_path
 
-    # Need to bgzip: a working copy, never written beside the user's input.
-
     source = Path(vcf_path).resolve()
-    key = hashlib.sha256(str(source).encode("utf-8", "surrogateescape")).hexdigest()
+    name = Path(vcf_path).name
+    bcf = name.lower().endswith(".bcf")
+    key = hashlib.sha256(os.fsencode(source) + b"\0" + os.fsencode(name)).hexdigest()
     copies = Path(input_scratch_directory(workdir), f"vcf-{key[:16]}")
     copies.mkdir(exist_ok=True)
-    gz_path = copies / f"{Path(vcf_path).name}.gz"
-    if gz_path.exists() and gz_path.stat().st_mtime > Path(vcf_path).stat().st_mtime:
-        ensure_vcf_indexed(gz_path)
-        return str(gz_path)
+    filename = f"{name[:-4]}.vcf.gz" if bcf else f"{name}.gz"
+    with build_lock(str(copies / ".prepare.lock")):
+        generation = file_generation(source)
+        revision = hashlib.sha256(repr(generation).encode("ascii")).hexdigest()[:16]
+        destination = copies / revision
+        gz_path = destination / filename
+        if gz_path.is_file():
+            ensure_vcf_indexed(gz_path)
+            return str(gz_path)
 
-    from wgsextract_cli.core.dependencies import get_tool_path
+        with tempfile.TemporaryDirectory(dir=copies, prefix=".prepare-") as work:
+            ready = Path(work, "ready")
+            ready.mkdir()
+            staged = ready / filename
+            if bcf:
+                logging.info("Converting BCF to VCF: %s", vcf_path)
+                _convert_bcf(source, staged)
+            else:
+                from wgsextract_cli.core.dependencies import get_tool_path
 
-    bgzip = get_tool_path("bgzip")
-    if bgzip is None:
-        raise MissingDependencyError(
-            "bgzip dependency is required to compress VCF files."
-        )
-    logging.info(f"Compressing VCF: {vcf_path}")
-    # Write to a temp name so an interrupted run never leaves a truncated .gz
-    # that looks newer than the source and gets reused next time.
-    tmp_path = append_suffix(gz_path, ".tmp")
-    try:
-        with tmp_path.open("wb") as f_out:
-            run_command([bgzip, "-c", vcf_path], stdout=f_out)
-        tmp_path.replace(gz_path)
-    finally:
-        if tmp_path.exists():
-            tmp_path.unlink()
-    ensure_vcf_indexed(gz_path)
+                bgzip = get_tool_path("bgzip")
+                if bgzip is None:
+                    raise MissingDependencyError(
+                        "bgzip dependency is required to compress VCF files."
+                    )
+                logging.info("Compressing VCF: %s", vcf_path)
+                with staged.open("wb") as stream:
+                    run_command([bgzip, "-c", source], stdout=stream)
+            ensure_vcf_indexed(staged)
+            if file_generation(vcf_path) != generation:
+                raise WGSExtractError(f"VCF changed while preparing {vcf_path}; retry.")
+            # Readers of an earlier generation keep the matching data and index.
+            ready.rename(destination)
     return str(gz_path)
-
-
-def get_vcf_samples(vcf_path: PathInput) -> list[str]:
-    """Retrieve sample names from VCF header."""
-    try:
-        res = run_command(["bcftools", "query", "-l", vcf_path], capture_output=True)
-        stdout = str(res.stdout)
-        return stdout.strip().split("\n") if stdout.strip() else []
-    except (OSError, subprocess.SubprocessError, WGSExtractError):
-        return []
 
 
 def chromosome_aliases(chrom: str) -> tuple[str, ...]:
@@ -316,10 +399,16 @@ def check_vcf_build(
     vcf_path: PathInput, lengths: Mapping[str, int], against: str
 ) -> None:
     """Fail when the VCF's ##contig lengths show a build other than ``against``'s."""
+    check_header_build(get_bam_header(vcf_path), lengths, against)
+
+
+def check_header_build(header: str, lengths: Mapping[str, int], against: str) -> None:
+    """Fail when a VCF header's ##contig lengths show a build other than
+    ``against``'s."""
     contigs = list(lengths)
     mismatched = [
         f"{name} ({length:,} vs {lengths[other]:,})"
-        for name, length in header_contig_lengths(get_bam_header(vcf_path)).items()
+        for name, length in header_contig_lengths(header).items()
         if (other := match_chromosome_name(name, contigs)) and lengths[other] != length
     ]
     if mismatched:
@@ -367,6 +456,33 @@ def vcf_index_chromosomes(vcf_path: PathInput) -> list[str]:
     ]
 
 
+def header_attributes(body: str) -> dict[str, str]:
+    """``key=value`` pairs of a structured header line's ``<...>`` body, in
+    any order; commas and ``=`` inside quoted values don't split it."""
+    pairs: dict[str, str] = {}
+    key, value, quoted, escaped, in_value = "", "", False, False, False
+    for char in body + ",":
+        if escaped:
+            value += char
+            escaped = False
+        elif quoted and char == "\\":
+            value += char
+            escaped = True
+        elif char == '"':
+            quoted = not quoted
+            value += char
+        elif char == "," and not quoted:
+            pairs.setdefault(key.strip(), value.strip())
+            key, value, in_value = "", "", False
+        elif char == "=" and not in_value:
+            in_value = True
+        elif in_value:
+            value += char
+        else:
+            key += char
+    return pairs
+
+
 def vcf_header_chromosomes(header: str) -> list[str]:
     """Declared contig IDs, whether or not their lengths are known."""
     return [
@@ -405,8 +521,15 @@ def normalize_vcf_chromosomes(
     if not v_chroms:
         logging.warning(f"Chromosome normalization skipped for {vcf_path}.")
         return vcf_path
+    return rename_vcf_chromosomes(
+        vcf_path, chromosome_rename_mapping(v_chroms, target_chroms), workdir
+    )
 
-    mapping = chromosome_rename_mapping(v_chroms, target_chroms)
+
+def rename_vcf_chromosomes(
+    vcf_path: str, mapping: Sequence[tuple[str, str]], workdir: PathInput | None = None
+) -> str:
+    """Apply a caller-supplied contig mapping to a temporary VCF."""
     if not mapping:
         return vcf_path
 
@@ -516,6 +639,12 @@ def calculate_bam_md5(
         if sn and ln:
             bamsq_header[sn] = ln
 
+    if not bamsq_header:
+        from wgsextract_cli.core.ref_library.models import sequence_lengths
+
+        for name, length in sequence_lengths(header).items():
+            bamsq_header[name.upper()] = str(length)
+
     pseudo_header = ""
     for key in sorted(bamsq_header.keys()):
         pseudo_header += f"SN:{key}\tLN:{bamsq_header[key]}\n"
@@ -534,11 +663,84 @@ def is_sorted(
         header = get_bam_header(bam_path, cram_opt)
     if not header:
         return False
+    return header_sort_order(header) == "coordinate"
+
+
+def header_sort_order(header: str) -> str | None:
+    """The @HD line's SO: value (coordinate, queryname, unsorted, unknown), or
+    None when the header declares none."""
     for line in header.splitlines():
-        if line.startswith("@HD"):
-            if "SO:coordinate" in line:
-                return True
-    return False
+        if line.startswith("@HD\t"):
+            for field in line.split("\t")[1:]:
+                if field.startswith("SO:"):
+                    return field[3:]
+    return None
+
+
+# Records is_unaligned reads when the header alone can't tell. A file that
+# ends within them is decided by them; a longer one only by its index.
+UNALIGNED_SAMPLE_RECORDS = 1000
+
+
+def is_unaligned(
+    bam_path: PathInput,
+    cram_opt: Sequence[str] | PathInput | None = None,
+    header: str | None = None,
+) -> bool:
+    """Whether the input is an unaligned BAM (uBAM): reads with no alignment,
+    queryname-sorted or unsorted with mates interleaved, every record RNAME *
+    and POS 0, as GATK's pipelines start from. No file extension says so.
+
+    A header without @SQ lines has no reference to align to. One that kept
+    them counts only when it isn't coordinate-sorted and no record is mapped:
+    all of them, when the file ends within ``UNALIGNED_SAMPLE_RECORDS``, else
+    by its index's counts. An aligned file can start with many unmapped
+    reads, so a longer unindexed one is taken as aligned. A coordinate-sorted
+    file is a regular BAM, even one holding only unmapped reads (extract
+    unmapped). An unreadable header says nothing.
+    """
+    if header is None:
+        header = get_bam_header(bam_path, cram_opt)
+    if not header:
+        return False
+    if not any(line.startswith("@SQ\t") for line in header.splitlines()):
+        return True
+    if header_sort_order(header) == "coordinate":
+        return False
+    if isinstance(cram_opt, (str, os.PathLike)):
+        cram_opt = ["-T", fspath(cram_opt)]
+    head = run_command(
+        ["samtools", "head", "-h", "0", "-n", str(UNALIGNED_SAMPLE_RECORDS + 1)]
+        + list(cram_opt or [])
+        + [fspath(bam_path)],
+        capture_output=True,
+        check=False,
+    )
+    if head.returncode != 0:
+        return False
+    records = [line.split("\t", 4) for line in str(head.stdout).splitlines() if line]
+    if not records or not all(
+        len(r) > 3 and r[2] == "*" and int(r[1]) & 4 for r in records
+    ):
+        return False
+    if len(records) <= UNALIGNED_SAMPLE_RECORDS:
+        return True  # the whole file was read
+    return _index_counts_no_mapped(bam_path)
+
+
+def _index_counts_no_mapped(bam_path: PathInput) -> bool:
+    """Whether the alignment's index counts no mapped record; False without one."""
+    from wgsextract_cli.core.alignment.samtools_commands import alignment_index
+
+    if alignment_index(bam_path) is None:
+        return False
+    stats = run_command(
+        ["samtools", "idxstats", fspath(bam_path)], capture_output=True, check=False
+    )
+    if stats.returncode != 0:
+        return False
+    mapped = [line.split("\t")[2] for line in str(stats.stdout).splitlines() if line]
+    return all(count == "0" for count in mapped)
 
 
 def get_file_version(filepath: PathInput) -> str:

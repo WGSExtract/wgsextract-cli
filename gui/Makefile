@@ -5,7 +5,7 @@ TASKS := $(PYTHON) tools/tasks.py
 
 export BUNDLE PORT RELEASE_DIR
 
-.PHONY: help setup precheck lint test ci build build-tauri run dev tauri package package-windows-cross clean \
+.PHONY: help setup precheck lint test tauri-check ci build build-tauri run dev browser tauri package package-windows-cross clean \
 	dup dup-ci cloc site mockups
 
 ##@ General
@@ -28,6 +28,9 @@ run: ## Build and serve the Web UI in a browser (BUNDLE, PORT).
 dev: ## Serve the Web UI with TypeScript watch and server reload (BUNDLE, PORT).
 	$(TASKS) run dev
 
+browser: ## Open the Web UI in a browser with live reload (BUNDLE, PORT).
+	$(TASKS) run browser
+
 tauri: ## Run the Tauri desktop app in dev mode.
 	$(TASKS) run tauri
 
@@ -42,13 +45,16 @@ mockups: ## Serve the UI redesign mockups and save review notes (mockups/README.
 
 ##@ Quality
 
-lint: ## Typecheck, validate bundles, lint locales, compile Python tooling, check duplication.
+lint: ## Typecheck, validate bundles, lint locales and Python, check duplication.
 	$(TASKS) lint
 
 test: ## Run TypeScript and Python tooling tests.
 	$(TASKS) test
 
-ci: ## Run lint and tests (mirrors CI).
+tauri-check: ## Run Tauri unit tests and Clippy (requires the native build prerequisites).
+	$(TASKS) tauri-check
+
+ci: ## Run lint, tests and Tauri checks.
 	$(TASKS) ci
 
 dup: ## Duplication report with HTML output in out/jscpd/.

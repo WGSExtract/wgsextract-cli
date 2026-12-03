@@ -62,14 +62,16 @@ _MICROARRAY_ROLES = ("combined_kit", "vendor_kit", "aadr")
 
 
 def _overview(ctx: _Context) -> ReportOverviewDocument:
-    info = ctx.latest(_command("info"))
+    info = ctx.latest_vcf(_command("info"))
     run = ctx.latest(_command("qc contamination"))
     run = run if run is not None and run.status == "ok" else None
     repeat_run = ctx.latest(_command("typing str"))
     repeat_run = (
         repeat_run if repeat_run is not None and repeat_run.status == "ok" else None
     )
-    trio = ctx.latest(_command("vcf trio"))
+    trio = ctx.latest_vcf(
+        _command("vcf trio"), lambda s: s.metrics.get("proband_sample")
+    )
     trio = trio if trio is not None and trio.status == "ok" else None
     section = ReportOverviewDocument(
         **_section("overview", [info, run, trio, repeat_run], ctx), facts=[], qc=[]
@@ -169,10 +171,10 @@ def _overview(ctx: _Context) -> ReportOverviewDocument:
 
 
 def _lineage(ctx: _Context) -> ReportSectionDocument:
-    y = ctx.latest(_command("lineage y-haplogroup"))
-    mt = ctx.latest(_command("lineage mt-haplogroup"))
+    y = ctx.latest_vcf(_command("lineage y-haplogroup"))
+    mt = ctx.latest_vcf(_command("lineage mt-haplogroup"))
     section = _section("lineage", [y, mt], ctx)
-    from wgsextract_cli.commands._lineage_links import tree_links
+    from wgsextract_cli.core.lineage_links import tree_links
 
     sex = ctx.fact("sex")
     female = bool(sex and str(sex.get("value")) == "Female")
@@ -234,7 +236,7 @@ ANCESTRY_NOTE = (
 
 
 def _ancestry(ctx: _Context) -> ReportAncestryDocument:
-    source = ctx.latest(_command("qc ancestry"))
+    source = ctx.latest_vcf(_command("qc ancestry"))
     section: ReportAncestryDocument = {
         **_section("ancestry", [source], ctx),
         **ReportAncestryFields(),
@@ -284,7 +286,7 @@ def _ancestry(ctx: _Context) -> ReportAncestryDocument:
 
 
 def _microarray(ctx: _Context) -> ReportMicroarrayDocument:
-    source = ctx.latest(_command("microarray"))
+    source = ctx.latest_vcf(_command("microarray"))
     section: ReportMicroarrayDocument = {
         **_section("microarray", [source], ctx),
         **ReportMicroarrayFields(),

@@ -30,7 +30,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api.qc import QcRohParams
+from wgsextract_cli.api._specs.qc import QcRohParams
 from wgsextract_cli.core import roh_af, roh_document, roh_regions
 from wgsextract_cli.core.atomic_output import atomic_output
 from wgsextract_cli.core.builds import canonical_build
@@ -47,8 +47,12 @@ from wgsextract_cli.core.temp_directory import scratch_parent
 from wgsextract_cli.core.tool_versions import tool_version
 from wgsextract_cli.core.utils import UsageError, popen, run_command, run_pipeline
 from wgsextract_cli.core.variant_files import verify_paths_exist
-
-from ._relate_vcf import is_gvcf
+from wgsextract_cli.core.vcf_input import is_gvcf
+from wgsextract_cli.core.vcf_samples import (
+    header_samples,
+    sample_file_args,
+    vcf_sample_index,
+)
 
 GUIDE = roh_af.GUIDE
 # bcftools roh's model: genotype error rate as a phred score for --GTs-only,
@@ -73,7 +77,6 @@ VARIANTS_ONLY = (
     "hom-alt calls only; their ends are less precise."
 )
 ACROCENTRIC = frozenset({"13", "14", "15", "21", "22"})
-_RANGE = re.compile(r"^(?:chr)?([0-9]+)(?::([0-9_]+)-([0-9_]+))?$", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -96,24 +99,6 @@ class RohSegment:
     length: int
     markers: int
     quality: float
-
-
-def _sample(vcf: str, wanted: str | None) -> str:
-    names = run_command(["bcftools", "query", "-l", vcf], capture_output=True)
-    samples = names.stdout.splitlines()
-    if wanted:
-        if wanted not in samples:
-            raise UsageError(
-                f"{Path(vcf).name} has no sample {wanted!r} (it has: "
-                f"{', '.join(samples[:10])})."
-            )
-        return wanted
-    if len(samples) != 1:
-        raise UsageError(
-            f"{Path(vcf).name} has {len(samples)} samples; choose one with "
-            f"--sample ({', '.join(samples[:10])})."
-        )
-    return samples[0]
 
 
 def _chr_prefix(vcf: str, header_contigs: list[str]) -> bool:
@@ -159,28 +144,29 @@ def _build(params: QcRohParams, lengths: dict[str, int], vcf: str) -> str:
 def parse_scope(text: str | None, header: list[str], build: str) -> list[Region]:
     """The assessed regions: ``text`` (autosomes or ranges, 1-based), else
     every autosome the header lists (all 22 when it lists none)."""
-    lengths = {bare(k): v for k, v in load_annotations(build).contigs.items()}
+    lengths = {
+        bare(k): v
+        for k, v in load_annotations(build).contigs.items()
+        if bare(k) in roh_af.AUTOSOMES
+    }
     if not text:
         listed = {bare(c) for c in header}
         contigs = [c for c in roh_af.AUTOSOMES if c in listed] or list(roh_af.AUTOSOMES)
         return [Region(c, 1, lengths[c], True) for c in contigs]
     regions: list[Region] = []
-    for item in filter(None, (part.strip() for part in text.split(","))):
-        found = _RANGE.match(item)
-        contig = found[1] if found else None
-        if found is None or contig not in roh_af.AUTOSOMES:
+    from wgsextract_cli.core.region_selection import comma_region_items, literal_region
+
+    # `--regions` originally allowed underscores between position digits.
+    for item in comma_region_items(re.sub(r"(?<=\d)_(?=\d)", "", text)):
+        try:
+            contig, start0, end = literal_region(item.lower(), lengths)
+        except ValueError as exc:
             raise UsageError(
                 f"--regions {item!r}: qc roh assesses autosomes (1-22), as a "
-                "whole (chr20) or a range (chr20:1000000-9000000)."
-            )
-        length = lengths[contig]
-        start = int(found[2].replace("_", "")) if found[2] else 1
-        end = int(found[3].replace("_", "")) if found[3] else length
-        if not 1 <= start <= end <= length:
-            raise UsageError(
-                f"--regions {item!r}: {build} chr{contig} is {length:,} bp long."
-            )
-        region = Region(contig, start, end, start == 1 and end == length)
+                f"whole or a range: {exc}"
+            ) from exc
+        start = start0 + 1
+        region = Region(contig, start, end, start == 1 and end == lengths[contig])
         if any(
             r.contig == contig and r.start <= end and start <= r.end for r in regions
         ):
@@ -221,8 +207,7 @@ def _select_markers(
             [
                 "bcftools",
                 "view",
-                "-s",
-                sample,
+                *sample_file_args(work, sample),
                 "-m2",
                 "-M2",
                 "-v",
@@ -437,7 +422,8 @@ def run_roh(params: QcRohParams) -> None:
             f"{Path(vcf).name} is a gVCF; give the VCF of its calls (its reference "
             "blocks aren't markers bcftools roh can use).",
         )
-    sample = _sample(vcf, params.sample)
+    samples = header_samples(header)
+    sample = samples[vcf_sample_index(samples, params.sample, path=vcf)]
     lengths = header_contig_lengths(header)
     contigs = roh_af.header_contig_ids(header)
     build = _build(params, lengths, vcf)

@@ -80,6 +80,47 @@ def test_repair_bam_replaces_spaces_in_read_names_only(tmp_path):
     assert _tool("samtools", "view", "-c", "-f", "1", out).strip() == "2"
 
 
+@pytest.mark.parametrize(
+    ("source_name", "output_name", "indexed"),
+    [("sample.bam", "sample.bam.fixed", True), ("sample.bai", "sample", False)],
+)
+def test_1896_repair_bam_guards_companions_of_nonstandard_output_names(
+    tmp_path: Path, source_name: str, output_name: str, indexed: bool
+) -> None:
+    source = Path(_ftdna_bam(tmp_path / source_name))
+    protected = source
+    if indexed:
+        _tool("samtools", "index", str(source))
+        protected = Path(f"{source}.bai")
+    before = protected.read_bytes()
+    output = tmp_path / output_name
+
+    with pytest.raises(WGSExtractError, match="overwrite.*input"):
+        run_wgsextract(
+            "repair", "ftdna-bam", "--input", str(source), "--output", str(output)
+        )
+
+    assert protected.read_bytes() == before
+    assert not output.exists()
+
+
+def test_1896_repair_does_not_remove_neighboring_bam_index(tmp_path: Path) -> None:
+    source = _ftdna_bam(tmp_path / "source.bam")
+    neighbor = _ftdna_bam(tmp_path / "sample.bam")
+    index = tmp_path / "sample.bai"
+    _tool("samtools", "index", neighbor, str(index))
+    before = index.read_bytes()
+    output = tmp_path / "sample.fixed"
+
+    with pytest.raises(WGSExtractError, match="may share"):
+        run_wgsextract(
+            "repair", "ftdna-bam", "--input", source, "--output", str(output)
+        )
+
+    assert index.read_bytes() == before
+    assert not output.exists()
+
+
 def test_repair_bam_reads_cram_with_reference(tmp_path):
     ref = write_fasta(tmp_path / "ref.fa", {"chrY": _GENOME})
     cram = _ftdna_bam(tmp_path / "bigy.cram", "-C", ref)
@@ -202,7 +243,7 @@ def test_1185_uninterpretable_filter_is_not_guessed_into_a_declared_id(
     if suffix == ".vcf.gz":
         src = Path(bgzip_index(src))
     run_wgsextract("repair", "ftdna-vcf", "--input", str(src))
-    out = tmp_path / "wgse" / "kit_repaired.vcf"
+    out = tmp_path / "WGSEv6" / "kit_repaired.vcf"
     assert _filters(out) == ["101 PASS 7 1", "105 FTDNA_UNKNOWN 2 1"]
     assert out.read_text().splitlines()[:7] == _VCF.splitlines()[:7]
 
@@ -408,7 +449,7 @@ def test_repair_cram_finds_the_reference_beside_it(tmp_path, monkeypatch):
     (tmp_path / "library").mkdir()
     monkeypatch.setitem(settings, "reference_library", str(tmp_path / "library"))
     run_wgsextract("repair", "ftdna-bam", "--input", cram)
-    assert _records(str(kit / "wgse" / "bigy_repaired.bam"))[0][0] == "FTDNA:read:7"
+    assert _records(str(kit / "WGSEv6" / "bigy_repaired.bam"))[0][0] == "FTDNA:read:7"
 
 
 _CORPUS = Path(__file__).parent / "fixtures" / "ftdna_vcf" / "legacy_filters.vcf"

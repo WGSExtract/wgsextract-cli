@@ -1,13 +1,15 @@
 import { mkdtemp, readFile, rm, stat, statfs } from "node:fs/promises";
 import { homedir, platform, tmpdir } from "node:os";
 import path from "node:path";
-import { commandLine, evaluateNumeric, interpolate, renderedCommand } from "../../../shared/rendering.js";
+import { commandLine, evaluateNumeric, firstPathValue, interpolate, renderedCommand } from "../../../shared/rendering.js";
 import { commandWithResultArguments, parseResultDocumentText, resultDocumentInFile, type ResultDocument, type ResultDocumentSpec } from "../../../shared/result-document.js";
-import type { ActionSpec, BundleManifest, CommandContext, DataSourcePayload, Labels, LastResultDocumentPaths, LooseRecord, ProcessResult, RunProcess, StringMap, ValueMap } from "../../../shared/types.js";
+import type { ActionSpec, BundleManifest, CommandContext, DataSourceError, DataSourcePayload, Labels, LastResultDocumentPaths, LooseRecord, ProcessResult, RunProcess, StringMap, ValueMap } from "../../../shared/types.js";
 import { decodeXML, environmentKey, formatGB, resolveBundlePath, resolveUserPath, bundleEnvironment } from "./paths.js";
 import { platformCommand } from "./platform-command.js";
 import { isPlatformScriptReference, resolvePlatformScriptPath } from "./platform-scripts.js";
 import { errnoCode, errorMessage } from "./errors.js";
+import { alignmentHeaderState, isIndexedAlignment } from "./alignment-state.js";
+import { isBgzfVariantFile, isGvcfFile, isIndexedVariantFile, variantFileKind } from "./variant-state.js";
 import { dataSourceTransform, transformedPayload, type DataSourceTransform } from "./data-source-transform.js";
 
 const dataSourceTimeoutMs = 15_000;
@@ -24,7 +26,7 @@ export type ActionRunResult = ProcessResult & {
 
 export type ActionEvent =
     | { type: "submission-pending"; jobID: string | null }
-    | { type: "start"; command: string; startedAt: string }
+    | { type: "start"; command: string; startedAt: string; jobID?: string }
     | { type: "output"; stream: "stdout" | "stderr"; text: string }
     | { type: "complete"; result: ActionRunResult };
 
@@ -59,6 +61,7 @@ export async function runAction(
     runProcess: RunProcess,
     emit: ActionEmit = () => { },
     resultSpec?: ResultDocumentSpec,
+    extraEnv?: StringMap,
 ): Promise<ActionRunResult> {
     if (!action?.command) {
         throw new Error("Missing action command.");
@@ -78,7 +81,7 @@ export async function runAction(
         const documentOnStdout = resultSpec && !documentDirectory;
         const result = await runProcess(executable, rendered.arguments ?? [], {
             cwd: bundleRoot,
-            env: { ...process.env, ...bundleEnvironment(bundleRoot) },
+            env: { ...process.env, ...bundleEnvironment(bundleRoot), ...extraEnv },
             ...(signal ? { signal } : {}),
             ...(documentOnStdout ? {} : { onStdout: (text: string) => void emit({ type: "output", stream: "stdout", text }) }),
             onStderr: (text) => void emit({ type: "output", stream: "stderr", text }),
@@ -165,6 +168,22 @@ export async function runDataSource(dataSourceValue: LooseRecord | undefined, co
     }
 }
 
+export class DataSourceProcessError extends Error {
+    readonly diagnostic: DataSourceError;
+
+    constructor(sourcePath: string, exitCode: number | null, stderr: string) {
+        super(`Data source ${sourcePath} exited ${exitCode}: ${stderr || "no stderr"}`);
+        // The bundle launchers check for an installed runtime before running the requested command.
+        // Exit 127 alone can also mean an unrelated command is missing.
+        const missingRuntime = /^(?:Error: )?(?:WGS Extract (?:bundle )?runtime is not installed at |WGS Extract CLI setup has not finished[: (]|WGS Extract's tools are missing from |Cannot activate WGS Extract's runtime: .*\. Run Setup again\.)/m.test(stderr)
+            || /(?:^|: )Pixi was not found\. Run the WGS Extract setup action again\.\s*$/m.test(stderr);
+        this.diagnostic = {
+            code: missingRuntime ? "setup-required" : exitCode === 127 ? "command-unavailable" : "load-failed",
+            details: stderr.trim() ? stderr : this.message,
+        };
+    }
+}
+
 /** Runs a data source's script and returns what it printed, unparsed, with the transform that maps it. */
 export async function runDataSourceScript(
     dataSourceValue: LooseRecord | undefined,
@@ -195,7 +214,7 @@ export async function runDataSourceScript(
     }
     const result = await runProcess(executable, args, { cwd: workingDirectory, env, timeoutMs: timeoutMs ?? dataSource.timeoutMs ?? dataSourceTimeoutMs });
     if (result.exitCode !== 0) {
-        throw new Error(`Data source ${dataSource.path} exited ${result.exitCode}: ${result.stderr || "no stderr"}`);
+        throw new DataSourceProcessError(dataSource.path, result.exitCode, result.stderr);
     }
     return { path: dataSource.path, stdout: result.stdout, ...(dataSource.transform ? { transform: dataSource.transform } : {}) };
 }
@@ -215,11 +234,14 @@ export async function fileStateValues(context: CommandContext, bundleRoot: strin
     return values;
 }
 async function fileStateForPath(id: string, rawPath: unknown, bundleRoot: string): Promise<StringMap> {
-    const pathText = String(rawPath ?? "").trim();
+    const pathText = firstPathValue(rawPath);
     const values: StringMap = {
         [`${id}.pathExtension`]: "",
         [`${id}.isIndexed`]: "false",
         [`${id}.isSorted`]: "false",
+        [`${id}.isUnaligned`]: "false",
+        [`${id}.isGvcf`]: "false",
+        [`${id}.isBgzf`]: "false",
         [`${id}.exists`]: "false",
         [`${id}.fileSize`]: "",
         [`${id}.fileSizeGB`]: "",
@@ -231,14 +253,21 @@ async function fileStateForPath(id: string, rawPath: unknown, bundleRoot: string
     const resolvedPath = resolveUserPath(pathText, bundleRoot);
     values[`${id}.pathExtension`] = path.extname(resolvedPath).replace(/^\./, "").toLowerCase();
     values[`${id}.parentDir`] = path.dirname(resolvedPath);
-    values[`${id}.isIndexed`] = String(await isIndexedAlignment(resolvedPath));
-    values[`${id}.isSorted`] = String(await isSortedAlignment(resolvedPath));
     try {
         const info = await stat(resolvedPath);
         values[`${id}.exists`] = "true";
         if (info.isFile()) {
             values[`${id}.fileSize`] = String(info.size);
             values[`${id}.fileSizeGB`] = (Number(info.size) / 1_073_741_824).toFixed(2);
+            const variantFile = variantFileKind(resolvedPath) !== null;
+            values[`${id}.isIndexed`] = String(
+                variantFile ? await isIndexedVariantFile(resolvedPath) : await isIndexedAlignment(resolvedPath),
+            );
+            values[`${id}.isGvcf`] = String(variantFile && (await isGvcfFile(resolvedPath)));
+            values[`${id}.isBgzf`] = String(variantFile && (await isBgzfVariantFile(resolvedPath)));
+            const header = await alignmentHeaderState(resolvedPath);
+            values[`${id}.isSorted`] = String(header.sorted);
+            values[`${id}.isUnaligned`] = String(header.unaligned);
         }
     }
     catch (error) {
@@ -247,43 +276,6 @@ async function fileStateForPath(id: string, rawPath: unknown, bundleRoot: string
         }
     }
     return values;
-}
-async function isIndexedAlignment(resolvedPath: string): Promise<boolean> {
-    const parsed = path.parse(resolvedPath);
-    const withoutExtension = path.join(parsed.dir, parsed.name);
-    const indexPaths = [
-        `${resolvedPath}.bai`,
-        `${resolvedPath}.crai`,
-        `${resolvedPath}.csi`,
-        `${withoutExtension}.bai`,
-        `${withoutExtension}.crai`,
-        `${withoutExtension}.csi`,
-    ];
-    return (await Promise.all(indexPaths.map((candidate) => pathExists(candidate)))).some(Boolean);
-}
-async function isSortedAlignment(resolvedPath: string): Promise<boolean> {
-    if (await isIndexedAlignment(resolvedPath)) {
-        return true;
-    }
-    const filename = path.basename(resolvedPath).toLowerCase();
-    return (filename.includes(".sorted.") ||
-        filename.includes("_sorted.") ||
-        filename.endsWith(".sorted.bam") ||
-        filename.endsWith(".sorted.cram") ||
-        filename.includes(".sort.") ||
-        filename.includes("_sort."));
-}
-async function pathExists(filePath: string): Promise<boolean> {
-    try {
-        await stat(filePath);
-        return true;
-    }
-    catch (error) {
-        if (errnoCode(error) === "ENOENT" || errnoCode(error) === "ENOTDIR") {
-            return false;
-        }
-        throw error;
-    }
 }
 export async function evaluatePrecheck(
     precheck: LooseRecord | undefined,
@@ -380,7 +372,7 @@ async function precheckContextValue(context: CommandContext, placeholder: string
     if (separator > 0 && separator < placeholder.length - 1) {
         const fieldID = placeholder.slice(0, separator);
         const property = placeholder.slice(separator + 1);
-        const rawPath = context.fieldValues?.[fieldID] ?? context.configValues?.[fieldID];
+        const rawPath = firstPathValue(context.fieldValues?.[fieldID] ?? context.configValues?.[fieldID]);
         if (property === "fileSizeGB" || property === "fileSize") {
             const bytes = await fileSizeBytes(rawPath, bundleRoot);
             if (!Number.isFinite(bytes)) {

@@ -8,16 +8,23 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from wgsextract_cli.api._params import param_fields
-from wgsextract_cli.api.vcf import _VcfFileParams
-from wgsextract_cli.core.bgzf import is_bgzf
+from wgsextract_cli.api.vcf_specs.shared import _VcfFileParams
+from wgsextract_cli.core import resource_releases
+from wgsextract_cli.core.bgzf import bgzip_command, is_bgzf
+from wgsextract_cli.core.command_messages.vcf import LOG_MESSAGES
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
-from wgsextract_cli.core.messages import LOG_MESSAGES
+from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.output_checks import (
     vcf_record_count,
     warn_if_nothing_annotated,
 )
-from wgsextract_cli.core.paths import absolute_path, expand_path
+from wgsextract_cli.core.paths import (
+    absolute_path,
+    append_suffix,
+    expand_path,
+    file_generation,
+)
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 from wgsextract_cli.core.results import current_result
 from wgsextract_cli.core.temp_directory import (
@@ -30,6 +37,7 @@ from wgsextract_cli.core.utils import (
     WGSExtractError,
     get_resource_threads,
     run_command,
+    run_pipeline,
 )
 from wgsextract_cli.core.variant_confidence import SPLIT_TAG, Thresholds
 from wgsextract_cli.core.variant_depths import ad_total_header, with_ad_totals
@@ -40,8 +48,10 @@ from wgsextract_cli.core.variant_files import (
     normalize_vcf_chromosomes,
     vcf_chromosomes,
     vcf_index_chromosomes,
+    vcf_text_path,
 )
 from wgsextract_cli.core.variant_table import parse_header
+from wgsextract_cli.core.vcf_output import uppercase_vcf
 
 from .basic import record_variants, require_vcf_input
 
@@ -87,13 +97,22 @@ def resource(params: _VcfFileParams, field: str, default: str | None) -> str | N
     return path
 
 
-def require_annotation_file(file_path: str | None, message_key: str, ann: str) -> str:
+def require_annotation_file(
+    file_path: str | None, message_key: str, resource_id: str, *, install_args: str = ""
+) -> str:
     """Return the resolved annotation resource or raise with a fix-it hint."""
     if not file_path:
-        msg = LOG_MESSAGES.get(message_key, f"Missing data file for {ann}")
+        msg = LOG_MESSAGES.get(message_key, f"Missing data file for {resource_id}")
+        install = " ".join(part for part in (resource_id, install_args) if part)
         raise WGSExtractError(
-            f"REQUIRED DATA MISSING: {msg}\nTo fix this, run: wgsextract ref {ann}"
+            f"REQUIRED DATA MISSING: {msg}\nTo fix this, run: wgsextract ref {install}"
         )
+    from wgsextract_cli.core.ref_library.download_manifest import (
+        verify_indexed_download,
+    )
+
+    verify_indexed_download(Path(file_path))
+    resource_releases.record(resource_id, file_path)
     return str(file_path)
 
 
@@ -117,6 +136,35 @@ def _move_into_place(path: str, final: str) -> None:
         Path(index).unlink(missing_ok=True)
 
 
+def _prepare_plain_annotation(source: Path, prepared: Path, label: str) -> None:
+    marker = append_suffix(prepared, ".source")
+    generation = file_generation(source)
+    fingerprint = f"{generation}\n".encode("ascii")
+    try:
+        if prepared.is_file() and marker.read_bytes() == fingerprint:
+            return
+    except FileNotFoundError:
+        pass
+
+    logging.info("Compressing %s annotation resource: %s", label, source)
+    with tempfile.TemporaryDirectory(dir=prepared.parent, prefix=".prepare-") as work:
+        staged = Path(work, "table.gz")
+        with staged.open("wb") as stream:
+            run_command(bgzip_command("-c", str(source)), stdout=stream)
+        if file_generation(source) != generation:
+            raise WGSExtractError(
+                f"Annotation resource changed while compressing {source}; retry."
+            )
+        staged_marker = Path(work, "source")
+        staged_marker.write_bytes(fingerprint)
+        # A stopped rebuild must not leave previous metadata or indexes on new data.
+        marker.unlink(missing_ok=True)
+        for suffix in (".tbi", ".csi"):
+            append_suffix(prepared, suffix).unlink(missing_ok=True)
+        staged.replace(prepared)
+        staged_marker.replace(marker)
+
+
 def prepare_tabix_annotation(
     annotation_path: str,
     label: str,
@@ -129,26 +177,26 @@ def prepare_tabix_annotation(
 
         return str(ensure_vcf_prepared(annotation_path))
 
-    prepared_path = annotation_path
-    if not annotation_path.lower().endswith((".gz", ".bgz")):
-        key = hashlib.sha256(str(Path(annotation_path).resolve()).encode()).hexdigest()[
-            :16
-        ]
-        copies = Path(input_scratch_directory(), f"annotation-{key}")
-        copies.mkdir(exist_ok=True)
-        prepared_path = str(copies / (Path(annotation_path).name + ".gz"))
-        if (
-            not Path(prepared_path).exists()
-            or Path(prepared_path).stat().st_mtime
-            <= Path(annotation_path).stat().st_mtime
-        ):
-            bgzip = get_tool_path("bgzip")
-            logging.info(
-                "Compressing %s annotation resource: %s", label, annotation_path
-            )
-            with _staged_output(prepared_path) as tmp, open(tmp, "wb") as f_out:
-                run_command([bgzip, "-c", annotation_path], stdout=f_out)
+    if annotation_path.lower().endswith((".gz", ".bgz")):
+        return _index_tabix_annotation(
+            annotation_path, label, seq_col, begin_col, end_col
+        )
 
+    source = Path(annotation_path).absolute()
+    key = hashlib.sha256(str(source.resolve()).encode()).hexdigest()[:16]
+    copies = Path(input_scratch_directory(), f"annotation-{key}")
+    copies.mkdir(exist_ok=True)
+    prepared = copies / f"{source.name}.gz"
+    with build_lock(str(copies / ".prepare.lock")):
+        _prepare_plain_annotation(source, prepared, label)
+        return _index_tabix_annotation(
+            str(prepared), label, seq_col, begin_col, end_col
+        )
+
+
+def _index_tabix_annotation(
+    prepared_path: str, label: str, seq_col: str, begin_col: str, end_col: str
+) -> str:
     if not is_bgzf(prepared_path):
         raise WGSExtractError(
             f"{label} resource {prepared_path} is plain gzip, not BGZF, so it cannot "
@@ -236,8 +284,9 @@ def _run_annotate(cmd: list[str], vcf: str, out: str, work: str, threads: int) -
 
 def _with_original_ad(vcf: str, work: str) -> str:
     """Save complete multi-ALT AD totals before the no-reference split."""
-    opener = gzip.open if vcf.lower().endswith((".gz", ".bgz")) else open
-    with opener(vcf, "rt", encoding="utf-8") as source:
+    path = vcf_text_path(vcf, Path(work, "ad-input.vcf.gz"))
+    opener = gzip.open if path.lower().endswith((".gz", ".bgz")) else open
+    with opener(path, "rt", encoding="utf-8") as source:
         header = []
         for line in source:
             header.append(line)
@@ -273,6 +322,7 @@ def annotate_vcf(
     compose_thresholds: Thresholds | None = None,
     annotation_source: str | None = None,
     keep_existing: bool = False,
+    mark_matches: str | None = None,
 ) -> str:
     """Refresh imported INFO fields, except when merging passes of one annotator.
 
@@ -290,6 +340,9 @@ def annotate_vcf(
         dir=scratch_parent(outdir), prefix=".wgse_annotate_"
     ) as work:
         cmd = ["bcftools", "annotate", "-a", annotation, "-c", columns]
+        if mark_matches:
+            cmd += ["--mark-sites", f"+{mark_matches}"]
+            remove = (*remove, f"INFO/{mark_matches}")
         # No resource value can apply to gVCF reference blocks, and looking up
         # every resource line under their END spans makes whole genomes ~25x
         # slower; pass those records through untouched.
@@ -322,15 +375,19 @@ def annotate_vcf(
                     header_lines,
                     label in {"CADD", "REVEL", "AlphaMissense"},
                     annotation_source,
+                    prepare_table=label == "gnomAD",
                 )
                 cmd[cmd.index("-a") + 1] = annotation
                 cmd[cmd.index("-c") + 1] = columns
             else:
                 input_vcf = _with_original_ad(input_vcf, work)
-            run_command(
-                ["bcftools", "norm", "-m", "-any", "--old-rec-tag", SPLIT_TAG,
-                 "-Oz", "-o", split, input_vcf],
-                capture_output=True,
+            run_pipeline(
+                uppercase_vcf(
+                    ["bcftools", "norm", "-m", "-any", "--old-rec-tag", SPLIT_TAG],
+                    split,
+                    source=input_vcf,
+                ),
+                description="Split VCF for allele annotation",
             )  # fmt: skip
             ensure_vcf_indexed(split)
             normalized = normalize_vcf_chromosomes(

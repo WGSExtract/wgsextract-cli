@@ -1,5 +1,8 @@
 import { scheduleRender } from "./rerender.js";
 import { state } from "./state.js";
+import { networkAllowed } from "../../../shared/network-settings.js";
+import { fetchNetworkSettings } from "./network-consent.js";
+import { isTauriRuntime } from "./platform.js";
 
 type TauriInvoke = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
 type TauriListen = <T>(
@@ -21,6 +24,8 @@ type UpdateCheckResponse = {
     body?: string | null;
 };
 
+type UpdateCheckError = { code: string; detail: string };
+
 type UpdateDownloadResponse = {
     bytesRid: number;
 };
@@ -34,10 +39,14 @@ type UpdateProgressEvent = {
 };
 
 let initialized = false;
+let startupRequested = false;
+let startupScheduled = false;
 let checkPromise: Promise<void> | null = null;
 
-export function initializeTauriUpdater() {
+export function initializeTauriUpdater(checkAtLaunch = true) {
+    startupRequested ||= checkAtLaunch;
     if (initialized) {
+        scheduleStartupUpdate();
         return;
     }
     initialized = true;
@@ -54,15 +63,41 @@ async function initializeTauriUpdaterWhenReady() {
         applyProgressEvent(payload);
         scheduleRender();
     });
-    if (state.autoUpdate) {
-        const delay = Math.max(0, Number(state.autoUpdateDelaySeconds) || 0);
-        window.setTimeout(() => {
-            void checkForUpdates({
-                revealOnAvailable: true,
-                autoDownloadAndInstall: Boolean(state.autoAcceptUpdate),
-            });
-        }, delay * 1000);
+    void tauri.event.listen<UpdateMenuCheckEvent>("gfc-update-menu-check", ({ payload }) => {
+        applyMenuCheckResult(payload);
+        scheduleRender();
+    });
+    window.addEventListener("wgsextract-gui-check-for-updates", () => {
+        void fetchNetworkSettings().then((settings) => {
+            if (networkAllowed(settings, "external")) return tauri.core.invoke("gfc_update_check_from_menu");
+        }).catch(console.error);
+    });
+    scheduleStartupUpdate();
+}
+
+export async function syncNativeStrings() {
+    if (!isTauriRuntime(window as TauriGlobal)) return;
+    const strings = state.labels.desktopStrings;
+    const manifest = state.manifest;
+    if (!strings) return;
+    const tauri = await waitForTauriAPI();
+    if (tauri && state.labels.desktopStrings === strings && state.manifest === manifest) {
+        await tauri.core.invoke("gfc_set_native_strings", { strings, allowBundleLoader: manifest?.hideBundleLoader !== true });
     }
+}
+
+function scheduleStartupUpdate() {
+    if (!startupRequested || startupScheduled || !state.update.supported || !state.autoUpdate) return;
+    startupScheduled = true;
+    const delay = Math.max(0, Number(state.autoUpdateDelaySeconds) || 0);
+    window.setTimeout(() => {
+        void checkForUpdates({
+            activity: "startup-update",
+            revealOnAvailable: true,
+            autoDownloadAndInstall: Boolean(state.autoAcceptUpdate),
+            quietOnError: true,
+        });
+    }, delay * 1000);
 }
 
 export function isUpdateButtonVisible() {
@@ -83,7 +118,40 @@ export function dismissUpdatePopover() {
     scheduleRender();
 }
 
-export async function checkForUpdates(options: { revealOnAvailable?: boolean; autoDownloadAndInstall?: boolean } = {}) {
+type UpdateMenuCheckEvent = { currentVersion?: string; availableVersion?: string };
+
+/**
+ * File > Check for Updates runs in the native app and shows its own dialogs. Its result still sets the version the
+ * sidebar compares against, so declining a found update leaves the version red, and finding none clears a stale one.
+ * An update this window is already handling keeps its state.
+ */
+export function applyMenuCheckResult(payload: UpdateMenuCheckEvent) {
+    if (payload.currentVersion) state.update.currentVersion = payload.currentVersion;
+    if (updateInProgressOrCached() || state.update.status === "available") return;
+    state.update.checked = true;
+    state.update.availableVersion = payload.availableVersion ?? "";
+    state.update.status = payload.availableVersion ? state.update.status : "none";
+}
+
+type UpdateCheckOptions = {
+    activity?: "startup-update";
+    revealOnAvailable?: boolean;
+    autoDownloadAndInstall?: boolean;
+    /** Setup is not an explicit check: honor the preference again after its confirmation. */
+    requireEnabled?: boolean;
+    /** A startup check nobody asked for: when it fails (offline, say), leave no error button behind. */
+    quietOnError?: boolean;
+};
+
+/**
+ * An update is being downloaded or installed, or its downloaded bytes are kept for a retry. A new check would close
+ * those resources and download again, so Rerun Setup leaves the update as it is.
+ */
+export function updateInProgressOrCached(): boolean {
+    return state.update.bytesRid != null || ["downloading", "downloaded", "installing"].includes(state.update.status);
+}
+
+export async function checkForUpdates(options: UpdateCheckOptions = {}) {
     if (checkPromise) {
         return checkPromise;
     }
@@ -93,7 +161,10 @@ export async function checkForUpdates(options: { revealOnAvailable?: boolean; au
     return checkPromise;
 }
 
-async function runUpdateCheck(options: { revealOnAvailable?: boolean; autoDownloadAndInstall?: boolean }) {
+async function runUpdateCheck(options: UpdateCheckOptions) {
+    const freshSettings = await fetchNetworkSettings().catch(() => undefined);
+    if (!freshSettings || (options.requireEnabled && !freshSettings.allowUpdateChecks)
+        || !networkAllowed(freshSettings, options.activity ?? "external")) return;
     const tauri = tauriAPI();
     if (!tauri) {
         state.update.supported = false;
@@ -102,7 +173,7 @@ async function runUpdateCheck(options: { revealOnAvailable?: boolean; autoDownlo
     state.update.supported = true;
     state.update.checked = true;
     state.update.status = "checking";
-    state.update.message = "Checking for updates...";
+    state.update.errorDetail = "";
     scheduleRender();
     try {
         const priorUpdateRid = state.update.updateRid ?? null;
@@ -121,32 +192,38 @@ async function runUpdateCheck(options: { revealOnAvailable?: boolean; autoDownlo
         state.update.percent = null;
         if (result.availableVersion && result.updateRid != null) {
             state.update.status = "available";
-            state.update.message = `Version ${result.availableVersion} is ready to download.`;
             state.update.popoverVisible = Boolean(options.revealOnAvailable);
             scheduleRender();
             if (options.autoDownloadAndInstall) {
                 await waitForAutoActionDelay();
-                await downloadUpdate("auto");
-                await waitForAutoActionDelay();
-                await installUpdate();
+                if (await downloadUpdate("auto")) {
+                    await waitForAutoActionDelay();
+                    await installUpdate();
+                }
             }
             return;
         }
         state.update.status = "none";
-        state.update.message = "You are already running the latest version.";
         state.update.popoverVisible = false;
     } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        if (message.startsWith("This build is not configured for updates")) {
+        const failure = updateCheckError(error);
+        const message = failure?.detail ?? updateErrorDetail(error);
+        if (failure?.code === "not-configured") {
             state.update.supported = false;
             state.update.status = "none";
-            state.update.message = "";
             state.update.popoverVisible = false;
             console.info("Updater disabled:", message);
             return;
         }
+        if (options.quietOnError) {
+            state.update.status = "idle";
+            state.update.popoverVisible = false;
+            console.warn("Startup update check failed:", message);
+            return;
+        }
         state.update.status = "error";
-        state.update.message = message;
+        state.update.failure = "check";
+        state.update.errorDetail = message;
         state.update.popoverVisible = Boolean(options.revealOnAvailable);
         console.error("Update check failed:", error);
     } finally {
@@ -155,6 +232,11 @@ async function runUpdateCheck(options: { revealOnAvailable?: boolean; autoDownlo
 }
 
 export async function downloadUpdate(acceptedBy = "user") {
+    const activity = acceptedBy === "auto" ? "startup-download" : "external";
+    if (state.update.updateRid == null || state.update.bytesRid != null || state.update.status === "downloading") return;
+    // The connection can change while the update check (or auto-install delay) runs.
+    const freshSettings = await fetchNetworkSettings().catch(() => undefined);
+    if (!freshSettings || !networkAllowed(freshSettings, activity)) return;
     const tauri = tauriAPI();
     if (!tauri || state.update.updateRid == null || state.update.status === "downloading") {
         return;
@@ -165,8 +247,10 @@ export async function downloadUpdate(acceptedBy = "user") {
         return;
     }
     state.update.status = "downloading";
-    state.update.message = "Downloading update...";
-    state.update.percent = state.update.percent ?? 0;
+    state.update.errorDetail = "";
+    state.update.downloadedBytes = 0;
+    state.update.contentLength = null;
+    state.update.percent = null;
     state.update.popoverVisible = true;
     scheduleRender();
     try {
@@ -177,10 +261,11 @@ export async function downloadUpdate(acceptedBy = "user") {
         state.update.bytesRid = result.bytesRid;
         state.update.status = "downloaded";
         state.update.percent = 100;
-        state.update.message = "Download complete. Ready to install.";
+        return true;
     } catch (error) {
         state.update.status = "error";
-        state.update.message = error instanceof Error ? error.message : String(error);
+        state.update.failure = "download";
+        state.update.errorDetail = updateErrorDetail(error);
         console.error("Update download failed:", error);
     } finally {
         scheduleRender();
@@ -189,11 +274,11 @@ export async function downloadUpdate(acceptedBy = "user") {
 
 export async function installUpdate() {
     const tauri = tauriAPI();
-    if (!tauri || state.update.updateRid == null || state.update.bytesRid == null) {
+    if (!tauri || state.update.status === "installing" || state.update.updateRid == null || state.update.bytesRid == null) {
         return;
     }
     state.update.status = "installing";
-    state.update.message = "Starting installer. The app may close while the update is installed.";
+    state.update.errorDetail = "";
     state.update.popoverVisible = true;
     scheduleRender();
     try {
@@ -203,7 +288,8 @@ export async function installUpdate() {
         });
     } catch (error) {
         state.update.status = "error";
-        state.update.message = error instanceof Error ? error.message : String(error);
+        state.update.failure = "install";
+        state.update.errorDetail = updateErrorDetail(error);
         console.error("Update install failed:", error);
         scheduleRender();
     }
@@ -222,10 +308,18 @@ function applyProgressEvent(event: UpdateProgressEvent) {
     }
     if (event.event === "finished") {
         state.update.percent = 100;
-        state.update.message = "Download complete. Ready to install.";
-    } else if (state.update.status === "downloading") {
-        state.update.message = "Downloading update...";
     }
+}
+
+function updateCheckError(error: unknown): UpdateCheckError | undefined {
+    if (error && typeof error === "object" && "code" in error && "detail" in error
+        && typeof error.code === "string" && typeof error.detail === "string") {
+        return { code: error.code, detail: error.detail };
+    }
+}
+
+function updateErrorDetail(error: unknown) {
+    return error instanceof Error ? error.message : String(error);
 }
 
 function tauriAPI() {
@@ -240,6 +334,7 @@ function tauriAPI() {
 }
 
 async function waitForTauriAPI() {
+    if (!isTauriRuntime(window as TauriGlobal)) return null;
     const deadline = Date.now() + 10_000;
     let tauri = tauriAPI();
     while (!tauri && Date.now() < deadline) {

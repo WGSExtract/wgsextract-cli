@@ -19,7 +19,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from macos_policy import standard_policy
+from scripts.installlab.macos_policy import standard_policy
 
 # HG00096's mtDNA haplogroup as published by 1000 Genomes / PhyloTree.
 HG00096_MT_HAPLOGROUP = "H16a1"
@@ -230,11 +230,13 @@ class Oracle:
 
     def _info(self) -> None:
         info = json.loads(
-            self.output("info", "HG00096.hg19-mini.bam.wgse_info.json").read_text()
+            self.output(
+                "info", "manifests", "HG00096.hg19-mini.bam.wgse_info.json"
+            ).read_text()
         )
         cram = json.loads(
             self.output(
-                "info_cram", "HG00096.hg19-mini.cram.wgse_info.json"
+                "info_cram", "manifests", "HG00096.hg19-mini.cram.wgse_info.json"
             ).read_text()
         )
         chr20 = next(
@@ -244,7 +246,7 @@ class Oracle:
         )
         depth = float(chr20[5])
         ok = (
-            info["ref_model_str"].startswith("hg19")
+            info["ref_model_str"].startswith(("GRCh37", "hg19"))
             and info["avg_read_len"] == 100.0
             and info["is_paired"]
             and 3 <= depth <= 8

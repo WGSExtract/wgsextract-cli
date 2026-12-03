@@ -8,6 +8,7 @@ import shlex
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -15,6 +16,7 @@ from tests.http_server import RangeServer, serving
 from wgsextract_cli import api
 from wgsextract_cli.api.ref import RefCytobandsParams
 from wgsextract_cli.core import cytobands
+from wgsextract_cli.core.ref_library import downloads
 from wgsextract_cli.main import main
 
 
@@ -69,7 +71,7 @@ def test_1148_cytobands_require_explicit_download_and_reuse_offline(
         assert target.read_bytes() == body
         assert any(output.role == "reference_resource" for output in result.outputs)
         server.requests.clear()
-        manifest = Path(str(target) + ".manifest.json")
+        manifest = target.parent / "manifests" / f"{target.name}.manifest.json"
         record = manifest.read_bytes()
         reused = api.ref.cytobands(params)
         assert not reused.outputs
@@ -78,6 +80,35 @@ def test_1148_cytobands_require_explicit_download_and_reuse_offline(
         assert server.requests == []
         assert not list(target.parent.glob("*.partial*"))
         assert not list(target.parent.glob("*.txt.gz"))
+
+
+def test_1591_cytoband_network_mode_does_not_replace_download_consent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    body = table("hg38")
+    with serving(data=None) as server:
+        source(monkeypatch, server, "hg38", gzip.compress(body, mtime=0))
+        with pytest.raises(api.CommandFailed, match="--download"):
+            api.ref.cytobands(
+                RefCytobandsParams(
+                    ref=tmp_path, network="low", allow_large_download=True
+                )
+            )
+        with pytest.raises(api.CommandFailed, match="--network off"):
+            api.ref.cytobands(
+                RefCytobandsParams(
+                    ref=tmp_path,
+                    network="off",
+                    download=True,
+                    allow_large_download=True,
+                )
+            )
+        assert not server.requests
+        api.ref.cytobands(
+            RefCytobandsParams(ref=tmp_path, network="low", download=True)
+        )
+        assert (tmp_path / "downloads/cytobands_hg38.tsv").read_bytes() == body
+        assert "cytoBand.txt.gz" in server.get_paths
 
 
 @pytest.mark.parametrize(
@@ -144,6 +175,8 @@ def test_1148_truncated_gzip_and_checksum_mismatch_preserve_installed_bytes(
 def test_1148_cytobands_resume_partial_and_changed_url_cannot_mix_sources(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # Keep real retry requests, but don't wait out their exponential backoff.
+    monkeypatch.setattr(downloads, "time", SimpleNamespace(sleep=lambda _: None))
     compressed = gzip.compress(table("hg38"), mtime=0)
     with serving(data=None) as server:
         source(monkeypatch, server, "hg38", compressed, "first.gz")
@@ -171,6 +204,10 @@ def test_1153_install_preserves_user_archive_and_public_permissions(
     sibling = archive.parent / "ordinary-public-file"
     sibling.write_bytes(b"public")
     with serving(data=None) as server:
+        server.files["user-archive"] = b"user archive"
+        api.ref.download(
+            api.RefDownloadParams(url=server.url_for("user-archive"), out=archive)
+        )
         source(monkeypatch, server, "hg38", gzip.compress(table("hg38"), mtime=0))
         result = api.ref.cytobands(RefCytobandsParams(ref=tmp_path, download=True))
     target = tmp_path / "downloads" / "cytobands_hg38.tsv"
@@ -251,7 +288,7 @@ def test_1153_default_library_ignores_configured_external_fasta(
         )
         assert not (fasta.parent / "downloads").exists()
         target = library / "downloads" / "cytobands_hg38.tsv"
-        manifest = Path(str(target) + ".manifest.json")
+        manifest = target.parent / "manifests" / f"{target.name}.manifest.json"
         record = manifest.read_bytes()
         main(["--config", str(config), "ref", "cytobands"])
         assert str(target) in capsys.readouterr().out

@@ -1,0 +1,127 @@
+"""Resolve the folders a job uses for write conflict checks."""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Mapping
+from typing import Any
+
+from wgsextract_cli.core.ref_library.assets import reference_genomes_dir
+
+from .operations import Operation, RequestError, is_network_path, params_from_json
+
+# In precedence order: a trio's proband overrides its other inputs.
+INPUT_NAMES = ("proband", "vcf_input", "input", "inputs", "r1")
+
+
+def folder_key(folder: str) -> str:
+    folder = os.path.expanduser(folder)
+    # Requests were checked, but never open a network path (see PathGuard).
+    if not is_network_path(folder):
+        folder = os.path.realpath(folder)
+    return os.path.normcase(folder)
+
+
+def beside_folder(op: Operation, params: Mapping[str, Any]) -> str:
+    """The folder an operation writes in beside its ``WRITES_BESIDE`` path:
+    the path's own when it is a folder."""
+    value = beside_path(op, params)
+    return value if is_local_folder(value) else os.path.dirname(value)
+
+
+def beside_path(op: Operation, params: Mapping[str, Any]) -> str:
+    """An operation's ``WRITES_BESIDE`` path: the request's, else the
+    configured one."""
+    from wgsextract_cli.core.config import settings
+
+    name = op.params.WRITES_BESIDE
+    value = params.get(name)
+    if not value:
+        item = next((f for f in op.fields() if f.name == name), None)
+        key = item.spec.config_key if item else None
+        value = settings.get(key) if key else None
+    return value if isinstance(value, str) else ""
+
+
+def is_local_folder(value: str) -> bool:
+    return (
+        bool(value)
+        and not is_network_path(value)
+        and os.path.isdir(os.path.expanduser(value))
+    )
+
+
+def first_input(params: Mapping[str, Any]) -> str:
+    """The input a job's outputs go beside when it names no folder."""
+    for name in INPUT_NAMES:
+        value = params.get(name)
+        if isinstance(value, list) and value:
+            value = value[0]
+        if isinstance(value, str) and value:
+            return value
+    return ""
+
+
+def output_folder(
+    op: Operation, params: Mapping[str, Any], default_outdir: str | None
+) -> str:
+    """Where the operation writes with or without an explicit outdir."""
+    folder = params.get("outdir")
+    if not folder and op.params.WRITES_BESIDE:
+        folder = beside_folder(op, params)
+    elif not folder:
+        folder = default_outdir or os.path.dirname(first_input(params))
+    return folder_key(folder) if folder else ""
+
+
+def require_output_folder(
+    op: Operation, params: Mapping[str, Any], default_outdir: str | None
+) -> None:
+    names = {f.name for f in op.fields()}
+    # With no input to save beside, outputs would go to the working folder.
+    if op.params.SAVES_IN_WORKING_FOLDER:
+        in_working_folder = not (params.get("outdir") or default_outdir)
+    else:
+        in_working_folder = (
+            not names & set(INPUT_NAMES)
+            and not op.params.WRITES_BESIDE
+            and not output_folder(op, params, default_outdir)
+        )
+    if op.kind != "query" and "outdir" in names and in_working_folder:
+        raise RequestError(
+            400,
+            "usage",
+            "'outdir' is required: with no configured output folder, this "
+            "job would save into the server's working folder.",
+        )
+
+
+def write_folders(
+    op: Operation, params: Mapping[str, Any], default_outdir: str | None
+) -> frozenset[str]:
+    """All folders the operation may write to, including beside its inputs."""
+    folders = {output_folder(op, params, default_outdir)}
+    try:
+        typed_params = params_from_json(op, params)
+    except RequestError:
+        typed_params = None
+    if typed_params is not None:
+        folders.update(folder_key(os.fspath(f)) for f in typed_params.write_folders())
+    if op.params.WRITES_BESIDE and not params.get("outdir"):
+        # A library folder given as the FASTA resolves to its genomes folder.
+        beside = beside_path(op, params)
+        if is_local_folder(beside):
+            folders.add(folder_key(reference_genomes_dir(beside)))
+    for item in op.fields():
+        value = params.get(item.name)
+        if not isinstance(value, str) or not value:
+            continue
+        if item.spec.may_name_file and os.path.dirname(value):
+            folders.add(folder_key(os.path.dirname(value)))
+        elif (
+            item.name in INPUT_NAMES
+            and not is_network_path(value)
+            and os.path.isdir(value)
+        ):
+            folders.add(folder_key(value))
+    return frozenset(folders)

@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api.info import (
+from wgsextract_cli.api._specs.info import (
     CalculateCoverageParams,
     CoverageSampleParams,
     InfoParams,
@@ -22,26 +22,26 @@ from wgsextract_cli.core.builds import (
     build_from_chr1_length,
     build_from_path,
 )
+from wgsextract_cli.core.command_messages.info import LOG_MESSAGES
 from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,
     verify_dependencies,
 )
-from wgsextract_cli.core.messages import LOG_MESSAGES
 from wgsextract_cli.core.paths import absolute_path
+from wgsextract_cli.core.ref_library.assets import is_fasta_path
 from wgsextract_cli.core.ref_library.models import identify_reference, sequence_lengths
-from wgsextract_cli.core.reference_assets import is_fasta_path
-from wgsextract_cli.core.results import current_result, human_output, warn
+from wgsextract_cli.core.results import current_result, warn
 from wgsextract_cli.core.table_writer import (
     check_format,
     provenance,
-    table_path,
-    write_table,
 )
 from wgsextract_cli.core.temp_directory import configured_temp_directory
-from wgsextract_cli.core.utils import UsageError, WGSExtractError
+from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
 from wgsextract_cli.core.variant_files import (
     calculate_bam_md5,
+    header_sort_order,
     is_sorted,
+    is_unaligned,
     verify_paths_exist,
 )
 
@@ -51,19 +51,15 @@ from ._reporting import reference_model_name as reference_model_name
 from ._tables import CHROMOSOME_TABLE as CHROMOSOME_TABLE
 from ._tables import QC_TABLE as QC_TABLE
 from ._tables import _export_tables
+from .cache import info_cache_path, input_signature, legacy_cache_folders
+from .detailed import CHROMOSOME_CSV_COLUMNS, _detailed_metrics
 from .metrics import (
-    DEPTH_COUNTED,
-    DEPTH_SAMPLED,
     LONG_READ_MIN_LEN,
     SEX_INFERENCE_VERSION,
     SEX_MEASUREMENT_UNAVAILABLE,
     IdxStat,
-    contig_key,
     determine_sequencer,
-    generate_chrom_table,
     get_file_stats,
-    infer_sex_call,
-    input_signature,
     is_long_read_library,
     long_read_lengths,
     long_read_mapped_pct,
@@ -71,6 +67,7 @@ from .metrics import (
     run_body_sample,
 )
 from .ncounts import n_lengths_digest, reference_n_lengths
+from .regional import report_region
 from .render import (
     MAPPING_UNAVAILABLE,
     exact_mapped_read_pct,
@@ -78,6 +75,7 @@ from .render import (
     sampled_mapped_bases,
     sampled_primary_share,
 )
+from .unaligned import UNALIGNED_REFERENCE
 
 COVERAGE_COMMANDS = ("calculate-coverage", "coverage-sample")
 
@@ -87,7 +85,9 @@ def _load_cache(path: str, signature: dict[str, int | str] | None) -> dict[str, 
 
     Caches written before input signatures were recorded are treated as stale.
     """
-    if signature is None:
+    from wgsextract_cli.core import read_scope
+
+    if signature is None or not read_scope.may_follow(path):
         return {}
     try:
         with open(path) as f:
@@ -111,7 +111,19 @@ def _load_cache(path: str, signature: dict[str, int | str] | None) -> dict[str, 
 
 
 def _save_cache(path: str, data: dict[str, Any]) -> bool:
+    from wgsextract_cli.core import read_scope
+    from wgsextract_cli.core.results import MANIFESTS_DIR
+
+    if not read_scope.may_follow(path):
+        logging.debug(f"Not writing metrics cache {path}: outside the allowed folders")
+        return False
     try:
+        cache_path = Path(path)
+        if (
+            cache_path.parent.name == MANIFESTS_DIR
+            and cache_path.parent.parent.is_dir()
+        ):
+            cache_path.parent.mkdir(exist_ok=True)
         # Atomic: concurrent info calls may read the cache while one writes it.
         # Readable like the plain write it replaced: other users and tools
         # (Install Lab's oracle) read this cache.
@@ -131,9 +143,11 @@ def _guess_ref_model(
     A FASTA name counts as evidence only when the user named that FASTA; one a
     library search picked says nothing about the input.
     """
+    num_sns = len(sequence_lengths(header))
+    if num_sns == 0:
+        return UNALIGNED_REFERENCE, ""
     model = identify_reference(header, md5_sig, user_fasta)
     if model is None:
-        num_sns = len(sequence_lengths(header))
         return f"Unknown, {num_sns} SNs", ""
     logging.debug(f"Reference identified as {model.name} by {model.evidence}")
     return model.describe(), model.fasta
@@ -145,6 +159,7 @@ def _fast_metrics(
     md5_sig: str | None,
     resolved_ref: str | None,
     ref_model: tuple[str, str],
+    unaligned: bool = False,
 ) -> dict[str, Any]:
     from wgsextract_cli.core.variant_files import get_file_version
 
@@ -173,6 +188,8 @@ def _fast_metrics(
         "md5_signature": md5_sig,
         "file_stats": {
             "sorted": sorted_status,
+            "sort_order": header_sort_order(header),
+            "unaligned": unaligned,
             "indexed": indexed,
             "size_gb": size_gb,
             "version": get_file_version(input_p),
@@ -182,120 +199,18 @@ def _fast_metrics(
         "avg_read_len": avg_len,
         "std_read_len": None if unread else sample.std_len,
         "is_paired": None if unread else sample.is_paired,
-        "avg_insert_size": None if unread else sample.avg_tlen,
-        "std_insert_size": None if unread else sample.std_tlen,
+        # Unaligned reads have no template length to measure.
+        "avg_insert_size": None if unread or unaligned else sample.avg_tlen,
+        "std_insert_size": None if unread or unaligned else sample.std_tlen,
         "read_lengths": long_read_lengths(sample)
         if not unread and is_long_read_library(avg_len, header, first_qname)
         else None,
         "sequencer": None if unread and sequencer == "Unknown" else sequencer,
         "read_sample_error": sample.error if unread else None,
         "first_qname": first_qname,
-        "alignment_health": alignment_health(
-            input_p, cram_opt[1] if cram_opt else None
-        ),
-    }
-
-
-def _detailed_metrics(
-    data: dict[str, Any],
-    idx_stats: list[Any],
-    total_unmapped: int,
-    coverage_map: dict[str, str],
-    n_lengths: dict[str, int],
-    mapped_bases: dict[str, float] | None = None,
-    input_file: str | None = None,
-    reference: str | None = None,
-) -> dict[str, Any]:
-    total_reads = sum(s["mapped"] + s["unmapped"] for s in idx_stats)
-    avg_len = data["avg_read_len"]
-    ref_model_str = data["ref_model_str"]
-    ref_model_name = reference_model_name(ref_model_str)
-
-    mapped_by_key: dict[str, int] = {}
-    for s in idx_stats:
-        if s["name"] != "*":
-            key = contig_key(s["name"])
-            mapped_by_key[key] = mapped_by_key.get(key, 0) + s["mapped"]
-    call = infer_sex_call(idx_stats, alignment=input_file, reference=reference)
-    gender = call.sex
-
-    chrom_table = generate_chrom_table(
-        idx_stats,
-        avg_len,
-        gender,
-        ref_model_name,
-        coverage_map,
-        n_counts=n_lengths,
-        mapped_bases=mapped_bases,
-    )
-    total_row = next(r for r in chrom_table if r[1] == "Total")
-    other_row = next((r for r in chrom_table if r[1] == "Other"), None)
-    mapped_segs = total_row[4] + (other_row[4] if other_row else 0)
-    total_bases = total_row[8] + (other_row[8] if other_row else 0)
-    eff_len = total_row[2] - total_row[3] + 0.0001
-    # Measured mapped bases exclude soft clips, so the unmapped reads are added
-    # to them, rather than every record counted at the mean read length.
-    raw_bases = (
-        total_bases + total_unmapped * avg_len
-        if mapped_bases is not None
-        else total_reads * avg_len
-    )
-
-    present = {k for k, v in mapped_by_key.items() if v > 0}
-    content = {
-        "Auto": any(k.isdigit() for k in present),
-        "X": "X" in present,
-        "Y": "Y" in present,
-        "Mito": "M" in present,
-        "Other": any(not k.isdigit() and k not in {"X", "Y", "M"} for k in present),
-        "Unmap": total_unmapped > 0,
-    }
-
-    si = io.StringIO()
-    cw = csv.writer(si)
-    cw.writerow(
-        [
-            "Seq Name",
-            "Model Len",
-            "Model N Len",
-            "# Segs Map",
-            "Map Gbases",
-            "Map ARD",
-            "Breadth Coverage",
-        ]
-    )
-    for row in chrom_table:
-        cw.writerow(
-            [row[1], row[2], row[3], row[4], f"{row[5]:.2f}", f"{row[6]:.0f}", row[7]]
-        )
-
-    return {
-        "gender": gender,
-        "sex_call": list(call),
-        "sex_inference_version": SEX_INFERENCE_VERSION,
-        "refined_ns": bool(n_lengths),
-        # The N counts depth and breadth left out; new ones recompute the table.
-        "n_lengths_digest": n_lengths_digest(n_lengths),
-        "file_content": ", ".join(k for k, v in content.items() if v),
-        "depth_method": DEPTH_SAMPLED if mapped_bases is not None else DEPTH_COUNTED,
-        # Marks the depths current; left out when long reads couldn't be
-        # sampled, so the next run (or genotype QC) tries again.
-        "contig_bases": {row[1]: round(row[8]) for row in chrom_table}
-        if mapped_bases is not None or avg_len <= LONG_READ_MIN_LEN
-        else None,
-        "metrics": {
-            "ard_mapped": total_row[8] / eff_len,
-            "ard_raw": raw_bases / eff_len,
-            "gbases_mapped": total_bases / (10**9),
-            "gbases_raw": raw_bases / (10**9),
-            "reads_mapped_m": mapped_segs / 1_000_000,
-            "reads_raw_m": total_reads / 1_000_000,
-            "reads_mapped_pct": (mapped_segs / total_reads * 100)
-            if total_reads > 0
-            else 0,
-            "reads_raw_pct": 100.0,
-        },
-        "chrom_table_csv": si.getvalue(),
+        "alignment_health": {}
+        if unaligned
+        else alignment_health(input_p, cram_opt[1] if cram_opt else None),
     }
 
 
@@ -344,6 +259,162 @@ def _mapped_reads(
     }
 
 
+def _current_cached_metrics(
+    input_file: str,
+    header: str,
+    resolved_ref: str | None,
+    model_description: str,
+    outdir: str,
+    json_cache: str,
+    signature: dict[str, int | str] | None,
+    *,
+    unaligned: bool,
+    save_upgrades: bool,
+) -> tuple[dict[str, Any], bool]:
+    data = _load_cache(json_cache, signature)
+    # Earlier releases cached beside the output folder's files, or, without
+    # --outdir, beside the input or in the wgse/ folder beside it.
+    for folder in (outdir, *legacy_cache_folders(input_file)):
+        if data:
+            break
+        data = _load_cache(
+            str(Path(folder, f"{Path(input_file).name}.wgse_info.json")), signature
+        )
+    call = data.get("sex_call")
+    sex_unavailable = (
+        isinstance(call, list)
+        and len(call) == 3
+        and call[1] == SEX_MEASUREMENT_UNAVAILABLE
+    )
+    # Classifying the header is cheap, so it is redone every run. A cache made
+    # when it said otherwise (older detection, or a different --ref) is stale,
+    # including its chromosome table, which depends on the build.
+    if data and data.get("ref_model_str") != model_description:
+        logging.debug(
+            f"Ignoring cache {json_cache}: it was made for reference "
+            f"{data.get('ref_model_str')!r}, not {model_description!r}"
+        )
+        data = {}
+    # Older caches are assumed aligned. Discard a cache for the other file
+    # kind before running the aligned-only cache migrations below.
+    cached_unaligned = (data.get("file_stats") or {}).get("unaligned") is True
+    if data and cached_unaligned != unaligned:
+        logging.debug(
+            f"Ignoring cache {json_cache}: it was made for an "
+            f"{'unaligned' if cached_unaligned else 'aligned'} file"
+        )
+        data = {}
+    # Long reads' length QC is part of the fast metrics since #338.
+    if (
+        data.get("avg_read_len")
+        and is_long_read_library(data["avg_read_len"], header, data.get("first_qname"))
+        and not data.get("read_lengths")
+    ):
+        logging.debug(f"Ignoring cache {json_cache}: it has no read-length QC")
+        data = {}
+    # Likewise the sequencer, from the cached first read name and the header.
+    if data.get("avg_read_len"):
+        data["sequencer"] = determine_sequencer(data.get("first_qname"), header)
+    # Single-end caches written before insert size fell back to read length
+    # stored 0 bp (SD=0 bp); refresh them from the cached read-length stats.
+    if (
+        not unaligned
+        and data.get("avg_read_len")
+        and data.get("is_paired") is False
+        and not data.get("avg_insert_size")
+    ):
+        data["avg_insert_size"] = data["avg_read_len"]
+        data["std_insert_size"] = data.get("std_read_len", 0)
+        if save_upgrades:
+            _save_cache(json_cache, data)
+
+    if not unaligned and data.get("avg_read_len") and "alignment_health" not in data:
+        # A cache from before these checks existed.
+        cram_ref = (
+            resolved_ref if resolved_ref and Path(resolved_ref).is_file() else None
+        )
+        data["alignment_health"] = alignment_health(input_file, cram_ref)
+        if save_upgrades:
+            _save_cache(json_cache, data)
+
+    return data, sex_unavailable
+
+
+def _unaligned_info(
+    data: dict[str, Any],
+    input_file: str,
+    header: str,
+    md5_sig: str | None,
+    resolved_ref: str | None,
+    ref_model: tuple[str, str],
+    *,
+    detailed: bool,
+    as_csv: bool,
+    ignored_tables: bool,
+) -> None:
+    """Report an unaligned BAM (uBAM): its reads, sequencer and file state.
+    With no alignments there is no chromosome table, depth, sex or coverage;
+    detailed info adds the read count, from the whole file, and its CSV is
+    the table's header with no rows. ``data`` is the cache, updated in place."""
+    if not data.get("avg_read_len") or not data["file_stats"].get("unaligned"):
+        data.clear()
+        data.update(
+            _fast_metrics(
+                input_file, header, md5_sig, resolved_ref, ref_model, unaligned=True
+            )
+        )
+    # The cache migrations above fill these for aligned reads (a single-end
+    # insert size from the read length); unaligned reads have none.
+    data.update(avg_insert_size=None, std_insert_size=None, alignment_health={})
+    if ignored_tables:
+        logging.warning(
+            f"{Path(input_file).name} is an unaligned BAM (uBAM), which has no "
+            "chromosome table to write."
+        )
+    if detailed and data.get("unaligned_reads") is None:
+        cram_opt = (
+            ["-T", resolved_ref]
+            if resolved_ref and Path(resolved_ref).is_file()
+            else []
+        )
+        count = run_command(
+            ["samtools", "view", "-c", *cram_opt, input_file], capture_output=True
+        )
+        data["unaligned_reads"] = int(str(count.stdout).strip() or 0)
+    if detailed and as_csv:
+        # The same columns as an aligned file's, and no reference sequences.
+        stream = io.StringIO()
+        csv.writer(stream).writerow(CHROMOSOME_CSV_COLUMNS)
+        data["chrom_table_csv"] = stream.getvalue()
+    if detailed:
+        _print_detailed(data, as_csv, (input_file, header))
+    else:
+        _print_fast(data, (input_file, header))
+
+
+_KIND_COMMANDS = {
+    "fastq": "fastq info",
+    "vcf": "vcf info",
+    "microarray": "info chip",
+    "fasta": "ref verify",
+}
+
+
+def _require_alignment(params: InfoLikeParams) -> None:
+    """The CLI's `info` hands other kinds of file to their own command
+    (cli/info_routing.py); here (the API) one names the command to call."""
+    from wgsextract_cli.core.input_kinds import input_kind
+
+    if params.input is None or not Path(params.input).is_file():
+        return
+    kind = input_kind(params.input)
+    if kind != "alignment":
+        raise UsageError(
+            f"{Path(params.input).name} isn't a BAM/CRAM; describe it with "
+            f"'{_KIND_COMMANDS[kind]}'."
+        )
+
+
 def run_info(params: InfoLikeParams, *, as_csv: bool = False) -> None:
     """``info`` and its coverage subcommands; ``as_csv`` prints the detailed
     table as CSV (CLI only)."""
@@ -353,6 +424,7 @@ def run_info(params: InfoLikeParams, *, as_csv: bool = False) -> None:
     if isinstance(params, CalculateCoverageParams) and params.status:
         reports.coverage_status(params)
         return
+    _require_alignment(params)
     start_time = time.time()
     verify_dependencies(["samtools"])
     log_dependency_info(["samtools"])
@@ -392,7 +464,22 @@ def run_info(params: InfoLikeParams, *, as_csv: bool = False) -> None:
         )
     logging.debug(f"Header fetch took {time.time() - t0:.3f}s")
 
-    md5_sig = calculate_bam_md5(input_file, header=header)
+    unaligned = is_unaligned(
+        input_file, ["-T", initial_ref] if initial_ref else None, header
+    )
+    if unaligned and info_cmd is not None:
+        raise UsageError(
+            f"{Path(input_file).name} is an unaligned BAM (uBAM): its reads have no "
+            "coordinates, so it has no coverage. Align it first ('wgsextract "
+            "realign')."
+        )
+
+    # A header without sequences has no reference to sign.
+    md5_sig = (
+        calculate_bam_md5(input_file, header=header)
+        if sequence_lengths(header)
+        else None
+    )
     user_fasta = ref if ref and is_fasta_path(ref) else None
     resolved_ref = resolve_reference(ref, md5_sig)
     # resolve_reference hands back a --ref folder as is when no FASTA in it
@@ -471,121 +558,70 @@ def run_info(params: InfoLikeParams, *, as_csv: bool = False) -> None:
     if detailed and input_file.lower().endswith(".cram") and not resolved_ref:
         raise UsageError("--ref required for detailed mode with CRAM.")
 
-    outdir = outdir_arg or str(absolute_path(input_file).parent)
-    if outdir_arg and (cache or detailed):
+    from wgsextract_cli.core.config import output_directory as configured_outdir
+
+    default_outdir = None if outdir_arg else configured_outdir([input_file])
+    outdir = outdir_arg or default_outdir or str(absolute_path(input_file).parent)
+    if (outdir_arg or default_outdir) and (cache or detailed):
         Path(outdir).mkdir(parents=True, exist_ok=True)
     logging.debug(f"Output directory: {str(absolute_path(outdir))}")
 
     if region:
-        # Header lengths are enough to choose sampled windows. Regional work
-        # must not gather global read counts, sex, or first-record QC.
-        stats = [
-            IdxStat(name=name, length=length, mapped=0, unmapped=0)
-            for name, length in sequence_lengths(header).items()
-        ]
-        coverage = reports.coverage_map(
-            info_cmd,
+        report_region(
             input_file,
             resolved_ref,
-            stats,
+            header,
             outdir,
             region,
             n_lengths,
+            metadata,
+            info_cmd=info_cmd,
+            table_format=table_format,
+            as_csv=as_csv,
+            with_bins=isinstance(params, CalculateCoverageParams) and params.with_bins,
         )
-        current_result().set_details({"region": region, "breadth": coverage})
-        with_bins = isinstance(params, CalculateCoverageParams) and params.with_bins
-        if as_csv and not with_bins:  # with bins, their CSV is the one stream
-            stream = io.StringIO(newline="")
-            writer = csv.writer(stream, lineterminator="\n")
-            writer.writerow(["Seq Name", "Breadth Coverage"])
-            writer.writerows(coverage.items())
-            human_output(stream.getvalue(), end="")
-        elif not as_csv:
-            human_output(
-                f"Region: {region}\nSeq Name\tBreadth Coverage\n"
-                + "".join(f"{name}\t{breadth}\n" for name, breadth in coverage.items())
-            )
-        if table_format:
-            path = table_path(
-                Path(
-                    outdir, Path(input_file).name + region_file_tag(region) + "_breadth"
-                ),
-                table_format,
-            )
-            write_table(
-                path,
-                [CHROMOSOME_TABLE[0], CHROMOSOME_TABLE[-1]],
-                [
-                    (name, float(value.lstrip("~").rstrip("% ").strip()))
-                    for name, value in coverage.items()
-                ],
-                table_format,
-                metadata={
-                    **metadata,
-                    "breadth": "sampled estimate (coverage-sample)"
-                    if info_cmd == "coverage-sample"
-                    else "exact (calculate-coverage)",
-                },
-            )
-            current_result().add_output(path, "coverage_table")
-        if with_bins:
-            from .bins import run_depth_bins
-
-            bins_path = run_depth_bins(
-                input_file,
-                resolved_ref,
-                sequence_lengths(header),
-                outdir,
-                region,
-                "tsv",
-                metadata,
-                reuse=True,
-                n_lengths=n_lengths,
-                display="csv" if as_csv else "table",
-            )
-            current_result().add_output(bins_path, "coverage_bins")
         return
 
-    json_cache = str(Path(outdir, f"{Path(input_file).name}.wgse_info.json"))
+    json_cache = str(info_cache_path(input_file, outdir))
     table_stem = Path(outdir, Path(input_file).name + region_file_tag(region))
     signature = input_signature(input_file)
     cache = cache and signature is not None
-    data = _load_cache(json_cache, signature)
-    call = data.get("sex_call")
-    sex_unavailable = (
-        isinstance(call, list)
-        and len(call) == 3
-        and call[1] == SEX_MEASUREMENT_UNAVAILABLE
+    data, sex_unavailable = _current_cached_metrics(
+        input_file,
+        header,
+        resolved_ref,
+        ref_model[0],
+        outdir,
+        json_cache,
+        signature,
+        unaligned=unaligned,
+        save_upgrades=cache,
     )
-    # Classifying the header is cheap, so it is redone every run. A cache made
-    # when it said otherwise (older detection, or a different --ref) is stale,
-    # including its chromosome table, which depends on the build.
-    if data and data.get("ref_model_str") != ref_model[0]:
-        logging.debug(
-            f"Ignoring cache {json_cache}: it was made for reference "
-            f"{data.get('ref_model_str')!r}, not {ref_model[0]!r}"
-        )
-        data = {}
-    # Long reads' length QC is part of the fast metrics since #338.
-    if (
-        data.get("avg_read_len")
-        and is_long_read_library(data["avg_read_len"], header, data.get("first_qname"))
-        and not data.get("read_lengths")
-    ):
-        logging.debug(f"Ignoring cache {json_cache}: it has no read-length QC")
-        data = {}
-    # Likewise the sequencer, from the cached first read name and the header.
-    if data.get("avg_read_len"):
-        data["sequencer"] = determine_sequencer(data.get("first_qname"), header)
 
-    if data.get("avg_read_len") and "alignment_health" not in data:
-        # A cache from before these checks existed.
-        cram_ref = (
-            resolved_ref if resolved_ref and Path(resolved_ref).is_file() else None
+    if data.get("file_stats"):
+        # Older caches lack these; both come from the header, so are cheap.
+        data["file_stats"]["sort_order"] = header_sort_order(header)
+        data["file_stats"]["unaligned"] = unaligned
+
+    if unaligned:
+        cached = json.dumps(data, sort_keys=True, default=str)
+        _unaligned_info(
+            data,
+            input_file,
+            header,
+            md5_sig,
+            resolved_ref,
+            ref_model,
+            detailed=detailed,
+            as_csv=as_csv,
+            ignored_tables=bool(table_format),
         )
-        data["alignment_health"] = alignment_health(input_file, cram_ref)
-        if cache:
+        data["input_signature"] = signature
+        # Rewritten only when something changed, so a rerun reuses it (#440).
+        if cache and json.dumps(data, sort_keys=True, default=str) != cached:
             _save_cache(json_cache, data)
+        logging.debug(f"Total info time: {time.time() - start_time:.3f}s")
+        return
 
     if info_cmd is None:
         if not detailed and data.get("avg_read_len"):

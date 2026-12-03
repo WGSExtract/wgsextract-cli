@@ -8,23 +8,34 @@ from pathlib import Path
 
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.errors import WGSExtractError
+from wgsextract_cli.core.file_limits import open_file_limit_hint, raise_nofile_limit
 from wgsextract_cli.core.paths import PathInput, append_suffix
+
+
+def alignment_index_candidates(path: PathInput) -> list[Path]:
+    """Local sidecar names for a BAM/CRAM index."""
+    file = Path(path)
+    suffixes = (".bai", ".csi", ".crai")
+    return [append_suffix(file, ext) for ext in suffixes] + [
+        file.with_suffix(ext) for ext in suffixes
+    ]
 
 
 def alignment_index(path: PathInput) -> str | None:
     """The index of a BAM/CRAM (x.bam.bai, x.bai, x.cram.crai, ...), if any."""
-    file = Path(path)
-    candidates = [append_suffix(file, ext) for ext in (".bai", ".csi", ".crai")]
-    candidates += [file.with_suffix(".bai"), file.with_suffix(".crai")]
-    return next((str(index) for index in candidates if index.exists()), None)
+    return next(
+        (str(index) for index in alignment_index_candidates(path) if index.exists()),
+        None,
+    )
 
 
-def written_index(path: PathInput) -> str:
+def written_index(path: PathInput, *, fmt: str | None = None) -> str:
     """The index ``--write-index`` writes beside a BAM or CRAM: x.bam.bai or
     x.cram.crai. Unnamed, samtools would write a CSI for BAM, which htsjdk
     tools such as GATK can't read."""
     file = fspath(path)
-    return file + (".crai" if file.lower().endswith(".cram") else ".bai")
+    cram = fmt == "cram" if fmt else file.lower().endswith(".cram")
+    return file + (".crai" if cram else ".bai")
 
 
 def indexed_output(path: PathInput) -> str:
@@ -55,6 +66,147 @@ SORT_RAM_FRACTION = 0.5
 # The least an input-filled buffer is lowered to: buffers this small only hold
 # inputs smaller than they are.
 _MIN_SORT_MIB = 16
+_FD_HEADROOM = 16  # stdio, output/index, reference and library/runtime descriptors
+_SORT_MAX_SPILLS = 64  # samtools >= 1.17 consolidates as it writes
+SAMTOOLS_SORT_DEFAULT_MEMORY = "768M"
+
+
+class SamtoolsSortLimitError(WGSExtractError):
+    """The input cannot be safely sorted under the active descriptor limit."""
+
+
+def estimated_sort_spills(
+    decoded_bytes: int, threads: int, per_thread_bytes: int, *, consolidates: bool
+) -> int:
+    """Estimate peak on-disk runs, excluding the final in-memory batch.
+
+    Since 1.17 samtools writes one file per full buffer and consolidates at
+    64 files. Earlier versions write one file per worker per full buffer.
+    Round the buffer count up because decoded input size is itself an estimate.
+    """
+    workers = max(1, threads)
+    capacity = workers * per_thread_bytes
+    batches = (decoded_bytes + capacity - 1) // capacity
+    return min(batches, _SORT_MAX_SPILLS) if consolidates else batches * workers
+
+
+def _sort_consolidates() -> bool:
+    from wgsextract_cli.core.dependency_checks import get_tool_version
+
+    match = re.match(r"samtools\s+(\d+)\.(\d+)", get_tool_version("samtools") or "")
+    return match is not None and tuple(map(int, match.groups())) >= (1, 17)
+
+
+def samtools_sort_resources(
+    threads: str,
+    memory: str,
+    *,
+    input_bytes: int | None,
+    decoded_bytes: int | None = None,
+) -> tuple[str, str]:
+    """Keep estimated sort spills within the child's open-file budget."""
+    limit = raise_nofile_limit()
+    if limit is None:
+        return threads, memory
+    budget = limit - _FD_HEADROOM
+    if decoded_bytes is None:
+        if budget >= _SORT_MAX_SPILLS and _sort_consolidates():
+            return threads, memory
+        if budget < _SORT_MAX_SPILLS:
+            raise SamtoolsSortLimitError(
+                f"Cannot bound samtools sort spill files with an open-file "
+                f"limit of {limit} and no decoded-size bound. "
+                f"{open_file_limit_hint(_SORT_MAX_SPILLS + _FD_HEADROOM)}"
+            )
+        if input_bytes is None:
+            logging.warning(
+                "Cannot estimate spill files for an unsized stream. If samtools sort "
+                "hits the open-file limit of %d, raise it or upgrade to samtools 1.17 or newer.",
+                limit,
+            )
+            return threads, memory
+        # Legacy samtools has no fixed cap. Use an estimate when only encoded
+        # input size is available, not as proof when the limit is very low.
+        decoded_bytes = input_bytes * DECODED_BYTES_PER_INPUT_BYTE
+
+    count = max(1, int(threads))
+    amount, unit = parse_memory(memory)
+    per_thread = int(amount * (1024**3 if unit == "G" else _MIB))
+    if per_thread < _MIB:
+        raise WGSExtractError("samtools sort needs at least 1 MiB per thread.")
+    total = count * per_thread
+    spills = estimated_sort_spills(decoded_bytes, count, per_thread, consolidates=False)
+    if budget >= 0 and spills <= budget:
+        return threads, memory
+    consolidates = _sort_consolidates()
+    spills = estimated_sort_spills(
+        decoded_bytes, count, per_thread, consolidates=consolidates
+    )
+    if budget >= 0 and spills <= budget:
+        return threads, memory
+
+    # Older samtools spills more files with more workers. Concentrate the same
+    # RAM in one worker rather than exceeding the caller's memory budget.
+    serial_mib = total // _MIB
+    if (
+        not consolidates
+        and serial_mib >= 1
+        and estimated_sort_spills(
+            decoded_bytes, 1, serial_mib * _MIB, consolidates=False
+        )
+        <= budget
+    ):
+        logging.info(
+            "Using one samtools sort thread with %dM to stay within the open-file limit of %d.",
+            serial_mib,
+            limit,
+        )
+        return "1", f"{serial_mib}M"
+
+    upgrade = (
+        ""
+        if consolidates
+        else " Upgrade to samtools 1.17 or newer to consolidate spills."
+    )
+    memory_hint = (
+        " Increasing --memory within available RAM can also reduce spills."
+        if budget > 0
+        else ""
+    )
+    raise SamtoolsSortLimitError(
+        f"samtools sort may need {spills} spill files with {threads} threads and {memory} "
+        f"per thread, but the open-file limit of {limit} leaves room for "
+        f"{max(0, budget)} after reserving {_FD_HEADROOM} descriptors. "
+        f"{open_file_limit_hint(spills + _FD_HEADROOM)}{upgrade}{memory_hint}"
+    )
+
+
+def samtools_merge_budget() -> int | None:
+    limit = raise_nofile_limit()
+    return None if limit is None else limit - _FD_HEADROOM
+
+
+def check_samtools_merge_fds(inputs: int) -> None:
+    budget = samtools_merge_budget()
+    if budget is not None and inputs > budget:
+        raise WGSExtractError(
+            f"samtools merge needs to open {inputs} input files together, but the "
+            f"open-file limit of {budget + _FD_HEADROOM} leaves room for {max(0, budget)}. "
+            f"{open_file_limit_hint(inputs + _FD_HEADROOM)} Alternatively, merge fewer inputs at a time."
+        )
+
+
+def samtools_sort_options(
+    threads: str,
+    memory: str,
+    *,
+    input_bytes: int | None,
+    decoded_bytes: int | None = None,
+) -> list[str]:
+    threads, memory = samtools_sort_resources(
+        threads, memory, input_bytes=input_bytes, decoded_bytes=decoded_bytes
+    )
+    return ["-@", threads, "-m", memory]
 
 
 def regular_files_bytes(paths: Iterable[PathInput]) -> int | None:
@@ -125,6 +277,9 @@ def get_sam_sort_cmd(
     temp_dir: PathInput | None = None,
     sam_input: bool = False,
     write_index: bool = False,
+    *,
+    input_bytes: int | None = None,
+    decoded_bytes: int | None = None,
 ) -> list[str]:
     """
     Return a command list for sorting BAM/CRAM read from stdin.
@@ -163,7 +318,10 @@ def get_sam_sort_cmd(
     if write_index and (name_sort or fmt not in ("BAM", "CRAM")):
         raise ValueError("Only a coordinate-sorted BAM or CRAM can be indexed")
     out = indexed_output(out_file) if write_index else fspath(out_file)
-    cmd = ["samtools", "sort", "-@", threads, "-m", memory, "-o", out]
+    sort_options = samtools_sort_options(
+        threads, memory, input_bytes=input_bytes, decoded_bytes=decoded_bytes
+    )
+    cmd = ["samtools", "sort", *sort_options, "-o", out]
     if write_index:
         cmd.append("--write-index")
     if name_sort:

@@ -12,7 +12,7 @@ on:
       - .github/actions/setup-pixi/**
       - "!**/*.md"
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     paths:
       - .github/workflows/copilot-setup-steps.yml
       - .github/actions/apt-install/**
@@ -20,6 +20,13 @@ on:
       - .github/actions/setup-gui/**
       - .github/actions/setup-pixi/**
       - "!**/*.md"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: copilot-setup-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}${{ github.event.pull_request.draft && github.event.action != 'converted_to_draft' && '-draft' || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   WGSEXTRACT_TOOL_RUNTIME: native
@@ -33,6 +40,8 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Set up Pixi and the project environment
         uses: ./.github/actions/setup-pixi
         with:

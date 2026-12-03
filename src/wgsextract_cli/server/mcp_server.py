@@ -14,15 +14,19 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import sys
 import threading
 from collections.abc import Callable, Mapping
 from dataclasses import replace
-from typing import Any, TextIO
+from typing import Any, BinaryIO, TextIO
 
 from wgsextract_cli import __version__
 
-from .http_api import MAX_WAIT_SECONDS
-from .jobs import Job, JobManager
+from .http_api import INTERNAL_ERROR, MAX_WAIT_SECONDS
+from .http_request import MAX_BODY_BYTES
+from .job_record import JobSnapshot
+from .jobs import JobManager
 from .operations import (
     Operation,
     PathGuard,
@@ -41,6 +45,9 @@ PARSE_ERROR = -32700
 INVALID_REQUEST = -32600
 METHOD_NOT_FOUND = -32601
 INVALID_PARAMS = -32602
+INTERNAL_ERROR_CODE = -32603
+SERVER_BUSY = -32000
+MAX_TOOL_THREADS = 16
 
 INSTRUCTIONS = (
     "WGS Extract analyses a person's whole-genome BAM/CRAM/VCF on this "
@@ -122,7 +129,9 @@ class McpTools:
                     "; waits for the result)"
                     if op.kind == "query"
                     else "; starts a background job, follow it with job_status)"
-                ),
+                )
+                + " "
+                + op.certification.describe(),
                 op.schema(read_only=read_only),
                 read_only=read_only,
                 destructive=op.may_delete and self.guard.allow_destructive,
@@ -190,15 +199,18 @@ class McpTools:
             payload, failed = e.to_dict(), True
         except InvalidParams:
             raise
-        except Exception as e:
+        except Exception:
             logging.exception("MCP tool call failed")
-            payload, failed = {"error": {"code": "internal", "message": str(e)}}, True
+            payload, failed = (
+                {"error": {"code": "internal", "message": INTERNAL_ERROR}},
+                True,
+            )
         try:
             text = json.dumps(payload, separators=(",", ":"))
-        except (TypeError, ValueError) as e:
+        except (TypeError, ValueError, RecursionError):
             # Every call gets a response, even one whose result can't be sent.
             logging.exception("MCP tool result is not JSON")
-            payload = {"error": {"code": "internal", "message": str(e)}}
+            payload = {"error": {"code": "internal", "message": INTERNAL_ERROR}}
             text, failed = json.dumps(payload, separators=(",", ":")), True
         return {
             "content": [{"type": "text", "text": text}],
@@ -254,17 +266,16 @@ class McpTools:
                 job = self.manager.wait(job.id, float(wait)) or job
             return job.view(), False
         if name == "cancel_job" and self.allow_jobs:
-            job = self._job(arguments)
-            if job.done:
-                raise RequestError(409, "finished", f"Job {job.id} already finished.")
-            return (self.manager.cancel(job.id) or job).view(), False
+            cancelled = self.manager.cancel(str(arguments.get("job_id")), strict=True)
+            assert cancelled is not None
+            return cancelled.view(), False
         raise InvalidParams(f"Unknown tool {name!r}.")
 
-    def _follow(self, job: Job, progress: Progress | None) -> Job:
+    def _follow(self, job: JobSnapshot, progress: Progress | None) -> JobSnapshot:
         """Wait for a job, relaying its events to ``progress``."""
         after = 0
         while True:
-            events, finished = self.manager.events(job, after, 15.0)
+            events, finished = self.manager.events(job.id, after, 15.0)
             for event in events:
                 after = event["seq"]
                 if progress is not None:
@@ -273,7 +284,7 @@ class McpTools:
             if finished:
                 return self.manager.get(job.id) or job
 
-    def _job(self, arguments: dict[str, Any]) -> Job:
+    def _job(self, arguments: dict[str, Any]) -> JobSnapshot:
         job_id = arguments.get("job_id")
         job = self.manager.get(str(job_id))
         if job is None:
@@ -290,7 +301,7 @@ class McpServer:
         guard: PathGuard,
         *,
         allow_jobs: bool,
-        stdout: TextIO,
+        stdout: TextIO | None = None,
     ) -> None:
         self.manager = manager
         self.tools = McpTools(manager, guard, allow_jobs=allow_jobs)
@@ -301,24 +312,52 @@ class McpServer:
         self._cancelled: set[object] = set()
         self._threads: list[threading.Thread] = []
         self._calls_lock = threading.Lock()
+        self._closing = False
 
     # Transport -------------------------------------------------------------
 
-    def serve(self, stdin: TextIO) -> None:
+    def serve(self, stdin: BinaryIO) -> None:
         """Answer messages from ``stdin`` until it closes; then stop the jobs
         (the client has gone) and let the tool calls in progress end."""
-        for line in stdin:
-            if line.strip():
-                self.handle_line(line)
-        self.manager.shutdown()
-        for thread in self._threads:
-            thread.join()
+        try:
+            while line := stdin.readline(MAX_BODY_BYTES + 1):
+                if len(line) > MAX_BODY_BYTES:
+                    self._error(None, INVALID_REQUEST, "MCP message is too large.")
+                    break  # Don't parse the remainder of an oversized line as a request.
+                if line.strip():
+                    try:
+                        text = line.decode("utf-8")
+                    except UnicodeDecodeError:
+                        self._error(None, PARSE_ERROR, "MCP messages must be UTF-8.")
+                        continue
+                    self.handle_line(text)
+        finally:
+            self.shutdown()
+
+    def shutdown(self) -> None:
+        with self._calls_lock:
+            self._closing = True
+            threads = tuple(self._threads)
+
+        def join_calls() -> None:
+            for thread in threads:
+                thread.join()
+
+        self.manager.shutdown(wait_for_clients=join_calls)
 
     def _send(self, message: dict[str, Any]) -> None:
-        text = json.dumps({"jsonrpc": "2.0", **message}, separators=(",", ":"))
+        text = json.dumps({"jsonrpc": "2.0", **message}, separators=(",", ":")) + "\n"
         with self._write_lock:
-            self._out.write(text + "\n")
-            self._out.flush()
+            if self._out is not None:
+                self._out.write(text)
+                self._out.flush()
+            else:
+                # A blocked client must not hold CPython's buffered stdout lock
+                # when the daemon call thread outlives the shutdown deadline.
+                fd = sys.stdout.fileno()
+                output = memoryview(text.encode("ascii"))
+                while output:
+                    output = output[os.write(fd, output) :]
 
     def _reply(self, request_id: object, result: dict[str, Any]) -> None:
         self._send({"id": request_id, "result": result})
@@ -329,7 +368,7 @@ class McpServer:
     def handle_line(self, line: str) -> None:
         try:
             message = json.loads(line)
-        except ValueError as e:
+        except (ValueError, RecursionError) as e:
             self._error(None, PARSE_ERROR, f"Parse error: {e}")
             return
         if not isinstance(message, dict) or not isinstance(message.get("method"), str):
@@ -344,7 +383,9 @@ class McpServer:
             )
             return
         method: str = message["method"]
-        params = message.get("params") or {}
+        params = message.get("params")
+        if params is None:
+            params = {}
         if "id" not in message:
             if isinstance(params, dict):
                 self._notification(method, params)
@@ -359,19 +400,9 @@ class McpServer:
             if isinstance(request_id, bool) or not isinstance(request_id, (str, int)):
                 self._error(None, INVALID_REQUEST, "Invalid request ID.")
                 return
-            with self._calls_lock:
-                duplicate = request_id in self._calls
-                if not duplicate:
-                    self._calls[request_id] = None
-            if duplicate:
-                self._error(request_id, INVALID_REQUEST, "Request ID already in use.")
-                return
-            # Tools can take minutes, so each runs on its own thread.
-            thread = threading.Thread(
-                target=self._call_tool, args=(request_id, params), daemon=True
-            )
-            self._threads = [t for t in self._threads if t.is_alive()] + [thread]
-            thread.start()
+            error = self._start_call(request_id, params)
+            if error is not None:
+                self._error(request_id, *error)
             return
         handler = self._methods().get(method)
         if handler is None:
@@ -381,9 +412,33 @@ class McpServer:
             self._reply(request_id, handler(params))
         except InvalidParams as e:
             self._error(request_id, INVALID_PARAMS, str(e))
-        except Exception as e:
+        except Exception:
             logging.exception("MCP request failed")
-            self._error(request_id, -32603, f"Internal error: {e}")
+            self._error(request_id, INTERNAL_ERROR_CODE, INTERNAL_ERROR)
+
+    def _start_call(
+        self, request_id: str | int, params: dict[str, Any]
+    ) -> tuple[int, str] | None:
+        with self._calls_lock:
+            if self._closing:
+                return SERVER_BUSY, "Server is shutting down."
+            if request_id in self._calls:
+                return INVALID_REQUEST, "Request ID already in use."
+            self._threads = [t for t in self._threads if t.is_alive()]
+            if len(self._threads) >= MAX_TOOL_THREADS:
+                return SERVER_BUSY, "Too many active tool calls."
+            self._calls[request_id] = None
+            thread = threading.Thread(
+                target=self._call_tool, args=(request_id, params), daemon=True
+            )
+            try:
+                thread.start()
+            except RuntimeError:
+                self._calls.pop(request_id)
+                logging.exception("Could not start MCP tool thread")
+                return INTERNAL_ERROR_CODE, INTERNAL_ERROR
+            self._threads.append(thread)
+        return None
 
     def _methods(self) -> dict[str, Callable[[dict[str, Any]], dict[str, Any]]]:
         return {
@@ -407,7 +462,9 @@ class McpServer:
 
     def _call_tool(self, request_id: object, params: dict[str, Any]) -> None:
         name = params.get("name")
-        arguments = params.get("arguments") or {}
+        arguments = params.get("arguments")
+        if arguments is None:
+            arguments = {}
         progress_token = (params.get("_meta") or {}).get("progressToken")
         error: str | None = None
         try:

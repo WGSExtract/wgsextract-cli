@@ -13,6 +13,26 @@ you downloaded the CLI to (or alone, in an empty folder: it then downloads the
 latest release there first). It installs Pixi for your user if it is missing,
 installs the Pixi environment and checks the tools with `wgsextract deps check`.
 
+The installer retries if Pixi rejects a downloaded Conda package because of a
+ZIP or digest error. Each attempt uses the same lockfile and pinned digests.
+New installations use Pixi 0.84.1 and start a fresh setup cache, which later
+upgrades can reuse. If setup finds an older supported Pixi version, it keeps
+downloads separate by lockfile so it can't mistake an older package with the
+same filename for the newly pinned package.
+
+The standalone download verifies the source ZIP before extracting it. If the
+installer is killed or Windows restarts during source publication, rerun it in
+the same folder with the same archive or release selection. Leave
+`.wgse-bootstrap` in place so the installer can resume
+without downloading the ZIP again. If a destination has been replaced or
+already holds an unrelated file, the installer stops and names the conflict
+instead of overwriting it.
+
+For standalone source publication, use a local NTFS or ReFS folder outside
+OneDrive or other synced or redirected locations. In other locations, verify
+and extract the source ZIP yourself before running the installer from the
+extracted directory.
+
 If Pixi was installed for the first time, close and reopen PowerShell or the
 command prompt before running `pixi`, so the new window picks up the updated
 user PATH.
@@ -22,13 +42,19 @@ user PATH.
 pixi run wgsextract --help
 ```
 
-The folder can be anywhere: another drive (`D:\WGSE`), or a path with spaces,
+The folder can be on another drive (`D:\WGSE`) or in a path with spaces,
 parentheses or `&` in it. Pixi goes in `%USERPROFILE%\.pixi`, or under
 `PIXI_HOME` if you have set Pixi's own `PIXI_HOME`; the installers and the CLI
 look for it there even when it is not on PATH.
 
-`uninstall_windows.bat` removes the environments and clears old runtime
-settings from `config.toml`; `--remove-prerequisites` also removes Pixi.
+`uninstall_windows.bat` removes this project's Pixi environments from the
+location recorded at install time, removes its installer-created cache,
+and clears old runtime settings from `config.toml`. It keeps a pre-existing
+cache and other projects' environments, including in custom locations set by
+`PIXI_CACHE_DIR` or `PIXI_PROJECT_ENVIRONMENT_DIR`. `--remove-prerequisites`
+can also remove Pixi installed by this script. If Pixi shares its `bin`
+directory with other tools, the uninstaller keeps the directory and its
+`PATH` entry. It does not delete the source folder.
 Installers before this one set up MSYS2 (by default at `C:\msys64`) for their
 tools. Nothing uses it now; `uninstall_windows.bat --remove-msys2` removes it if
 you have no other use for it.
@@ -231,6 +257,19 @@ before processing inputs or creating output folders, naming the unavailable
 tool. PhyloP TSV/VCF resources remain supported. Parabricks `--gpu` modes
 require Linux with an NVIDIA GPU.
 
+### Experimental Clair3 inference on Windows x64
+
+`vcf clair3-onnx` runs the Clair3 neural network on precomputed tensors with
+ONNX Runtime CPU. It does not take a BAM or produce a VCF. Clair3's CFFI
+pileup and full-alignment tensor generation, phasing, and the complete caller
+still need Linux or WSL. DeepVariant is unchanged.
+
+Install the optional runtime yourself with `pixi install --locked -e onnx`.
+Then use graphs exported locally on Linux x64 from the pinned Clair3
+checkpoints. See [Clair3 split inference](ont.md#clair3-split-inference) for
+the export command and tensor formats. Neither command installs software,
+downloads checkpoints, or uploads sample data.
+
 ## PharmCAT on native Windows
 
 `vcf pharmcat` runs natively. The `pharmcat` Pixi environment supplies Python,
@@ -323,9 +362,10 @@ the bwa-mem2 index for your reference, run:
 pixi run wgsextract ref index --aligner bwa-mem2 --ref C:\path\to\reference.fa
 ```
 
-Native full-human index construction is supported with the pinned
-`windows-tools-8` bwa-mem2 `2.3-wgse_2` package. It fixes the large-transfer
-and 64-bit-offset corruption tracked in [#264](https://github.com/WGSExtract/wgsextract-cli/issues/264).
+The pinned bwa-mem2 `2.3-wgse_2` package from `windows-tools-15` supports
+native full-human index construction. It includes the fixes for large-transfer
+and 64-bit-offset corruption tracked in [#264](https://github.com/WGSExtract/wgsextract-cli/issues/264),
+first verified with `windows-tools-8`.
 All five index files for the 3,217,346,917-base GRCh38 reference were verified
 byte-identical to a Linux-built index. Building it needs roughly 80 GB of RAM;
 the CLI checks its build-memory estimate before starting. Existing indexes and
@@ -343,7 +383,7 @@ estimate before choosing it. `--aligner bwa` selects the lower-memory option;
 ### wgse-bwa and optional NVIDIA CUDA
 
 The default Pixi environment on Windows x86-64 includes `wgse-bwa` from
-[`windows-tools-12`](https://github.com/WGSExtract/wgsextract-cli/releases/tag/windows-tools-12).
+[`windows-tools-15`](https://github.com/WGSExtract/wgsextract-cli/releases/tag/windows-tools-15).
 When BWA is selected, `align` and `realign` use the validated `wgse-bwa.exe`
 from the environment. No manual PATH or configuration changes are needed.
 Run `pixi run wgsextract deps check --tool wgse-bwa` to see the installed path.
@@ -380,6 +420,56 @@ On the same host, `wgsextract realign` on a local HG002 BAM subset
 with automatic CUDA and 344 s with forced CPU. Both runs used
 `windows-tools-12`, 16 threads, and fresh output directories. Both produced
 identical decoded BAM records: 99.81% mapped and 99.12% properly paired.
+
+### wgse-minimap2 for long reads
+
+The default Pixi environment on Windows x86-64 includes `wgse-minimap2` from
+[`windows-tools-15`](https://github.com/WGSExtract/wgsextract-cli/releases/tag/windows-tools-15).
+With `native_aligners = "auto"`, `align` and `realign` use it instead of
+stock minimap2 for long reads. No manual PATH or configuration changes are
+needed. Run `pixi run wgsextract deps check --tool wgse-minimap2` to see the
+installed path.
+
+The `map-ont`, `map-hifi` and `map-pb` presets can run their gap fills on
+CUDA. Check the driver, device and device-memory preflight with
+`wgse-minimap2 capabilities --json`. The CLI also checks available RAM and
+Windows commit; it uses the native CPU backend if CUDA is unavailable, the
+memory checks fail, or you pass `--no-prefer-native-gpu` (or set
+`prefer_native_gpu = false`). A failed or timed-out GPU batch is recomputed
+on the CPU. `--native-aligners off` uses stock minimap2. Short reads stay on
+the CPU. The CPU backend does not need the NVIDIA driver or CUDA Toolkit.
+
+On a Windows host with a Ryzen 9 9900X3D and RTX 5080, eight-thread `realign` to hs38
+produced the same 118,687 decoded records with upstream minimap2 2.31 and
+automatic CUDA; both retained all 86,935 primary read payloads including
+MM/ML. The test read 23 windows of 1.5 Mb from the public HG002 ONT CRAM
+(chr1–22 and X, BED start 20,000,000) and wrote indexed CRAMs with
+`--chunk-size 512M --memory 256M`. Outputs and temporary files were on a
+trusted ReFS Dev Drive with the Defender filter attached.
+
+| Backend | Wall | Peak working set (process tree) | Peak VRAM above idle | Peak run-directory disk |
+| --- | ---: | ---: | ---: | ---: |
+| Upstream CPU | 612 s | 11.8 GiB | 0 MiB | 9.63 GiB |
+| Automatic CUDA | 539 s | 12.9 GiB | 925 MiB | 9.77 GiB |
+
+The slice CUDA run was 12% shorter; its index build was also faster (29 s
+vs 47 s), and both runs spent time encoding and merging CRAM. A
+[same-input check](https://github.com/WGSExtract/wgsextract-cli/issues/1121#issuecomment-7106665157)
+also matched all 118,687 decoded SAM records between Windows CUDA and Linux
+CUDA under WSL2.
+
+On the same host, the full HG002 ONT CRAM took **17.66 h upstream CPU**
+(minimap2 2.31-r1302) and **15.25 h on CUDA** (`wgse-minimap2` 0.4.1).
+Both outputs passed `samtools quickcheck`, matched the input count of
+7,931,564 primary records, and produced the same sorted digest of
+11,847,832 decoded alignment records. The compressed CRAM files were not
+byte-identical.
+
+These are single runs. Full-run storage was local NTFS, not the slice's ReFS
+Dev Drive. Neither benchmark isolates filesystem, pipe or Defender overhead.
+WDDM VRAM is measured device-wide above idle. See
+[whole-genome ONT requirements](resource_estimates.md#whole-genome-ont-requirements)
+for the measured memory and disk peaks.
 
 ## Upgrading from a WSL or MSYS2 setup
 

@@ -2,10 +2,15 @@ import { escapeAttribute, escapeHTML } from "../dom.js";
 import { renderIcon, renderIconTitle } from "../model.js";
 import { state } from "../state.js";
 import { setupToolSummary } from "./setup-tool-summary.js";
+import { renderAppUpdateStepStatus } from "./setup-app-update.js";
+import { renderSetupNetworkControls } from "./setup-network.js";
+import { renderDisclosureHeader } from "./section-header.js";
+import { explicitSectionExpansion } from "../section-expansion.js";
 import { formatDurationMs } from "../../../../shared/rendering.js";
 import { setupStepsForPlatform } from "../../../../shared/setup-platforms.js";
 import { isSetupStepKind, setupStepKindLabelKeys } from "../../../../shared/setup-step-kinds.js";
 import type { LocalizedOption, SetupRun, SetupStep, SetupStepResult } from "../../../../shared/types.js";
+import { effectiveNetworkMode } from "../../../../shared/network-settings.js";
 
 export function renderSetupStatusSection() {
   const steps = setupStepsForPlatform(state.manifest?.setup?.steps ?? []);
@@ -31,13 +36,13 @@ export function renderSetupStatusSection() {
       <div class="setup-status-header">
         <div>
           <h3>${escapeHTML(state.labels.setupTitle ?? "Setup")}</h3>
-          <p class="muted">${escapeHTML(hasSteps ? setupStatusSummary(setupRun) : state.labels.setupNoStepsTitle ?? "No setup steps are defined for this bundle.")}</p>
+          <p class="muted">${escapeHTML(hasSteps ? setupStatusSummary(setupRun) : state.labels.setupNoStepsTitle ?? "No setup steps are needed.")}</p>
           ${toolSummary ? `<p class="setup-header-tool">${escapeHTML(toolSummary)}</p>` : ""}
         </div>
         <div class="setup-actions">
-          <button type="button" class="action-button secondary" data-open-bundle-workspace title="${escapeAttribute(state.labels.openBundleWorkspaceTooltip ?? "")}">${renderIcon("folder", undefined, "📁")}${escapeHTML(state.labels.openBundleWorkspaceTitle ?? "Open Bundle Workspace")}</button>
+          <button type="button" class="action-button secondary" data-open-bundle-workspace title="${escapeAttribute(state.labels.openBundleWorkspaceTooltip ?? "")}">${renderIcon("folder", undefined, "📁")}${escapeHTML(state.labels.openBundleWorkspaceTitle ?? "Open App Data Folder")}</button>
         ${hasSteps
-          ? `<button type="button" class="action-button primary" data-run-setup ${isRunning ? "disabled" : ""}>${isRunning ? `<span class="mini-spinner" aria-hidden="true"></span>` : renderIcon("play.fill", undefined, "▶")}${escapeHTML(isRunning ? state.labels.setupRunningTitle ?? "Running setup..." : runButtonTitle)}</button>`
+          ? `<button type="button" class="action-button primary" data-run-setup ${isRunning || effectiveNetworkMode(state.networkSettings) === "off" ? "disabled" : ""}>${isRunning ? `<span class="mini-spinner" aria-hidden="true"></span>` : renderIcon("play.fill", undefined, "▶")}${escapeHTML(isRunning ? state.labels.setupRunningTitle ?? "Running setup..." : runButtonTitle)}</button>`
           : ""}
         ${isRunning
           ? `<button type="button" class="action-button secondary" data-cancel-setup>${escapeHTML(state.labels.terminalCancelButtonTitle ?? "Cancel")}</button>`
@@ -47,9 +52,11 @@ export function renderSetupStatusSection() {
       </div>
       ${expanded
         ? `<ol class="setup-step-list">
+          ${renderAppUpdateStepStatus()}
           ${steps.map((step) => renderSetupStepStatus(step, resultsByID.get(step.id), setupRun.currentStepID === step.id)).join("")}
         </ol>`
         : ""}
+      ${renderSetupNetworkControls()}
     </section>
   `;
 }
@@ -91,7 +98,7 @@ function setupStatusSummary(setupRun: SetupRun) {
     case "failed":
       return state.labels.setupStatusFailedTitle ?? "Setup failed. Review command output for details.";
     default:
-      return state.labels.setupStatusReadyTitle ?? "Review and run this bundle's setup steps.";
+      return state.labels.setupStatusReadyTitle ?? "Review and run the setup steps.";
   }
 }
 
@@ -125,17 +132,28 @@ function setupStatusGlyph(status: string) {
   }
 }
 
+/** Standard UI Options starts collapsed; the key, once toggled, holds it open like a bundle section's. */
+const standardOptionsToggleKey = "settings/standard-ui-options";
+
 export function renderStandardOptionsAccessory() {
+  const expanded = explicitSectionExpansion(standardOptionsToggleKey) === true;
+  const title = state.labels.standardOptionsSectionTitle ?? "";
+  const header = renderDisclosureHeader("standard-options-title", renderIconTitle(title, "slider.horizontal.3", undefined, "⚙️"), "standard-options-body", standardOptionsToggleKey, expanded);
+  return `
+    <section class="card standard-options-card${expanded ? "" : " collapsed"}" aria-labelledby="standard-options-title">
+      ${header}
+      <div id="standard-options-body"${expanded ? "" : " hidden"}>${expanded ? renderStandardOptionsControls() : ""}</div>
+    </section>
+  `;
+}
+
+function renderStandardOptionsControls() {
   const currentOption = state.localizationOptions.find((option) => option.code === state.localizationCode);
   const currentName = currentOption ? languageOptionLabel(currentOption) : state.localizationCode;
   const systemLabel = currentName
     ? `${state.labels.languageSystemDefaultLabel ?? "Use system default"} — ${currentName}`
     : state.labels.languageSystemDefaultLabel ?? "Use system default";
   return `
-    <section class="card standard-options-card">
-      <header class="section-header">
-        <h3>${renderIconTitle(state.labels.standardOptionsSectionTitle, "slider.horizontal.3", undefined, "⚙️")}</h3>
-      </header>
       <div class="controls">
         ${state.localizationOptions.length > 1
           ? `<label class="form-row">
@@ -170,10 +188,9 @@ export function renderStandardOptionsAccessory() {
             <option value="sfPro" ${state.webUIFont === "sfPro" ? "selected" : ""}>${escapeHTML(state.labels.webUIFontSFProLabel ?? "SF Pro when available")}</option>
           </select>
         </label>
-      </div>
-    </section>
-  `;
+      </div>`;
 }
+
 function languageOptionLabel(option: LocalizedOption) {
   return option.isAITranslated
     ? `${option.displayName} - ${state.labels.languageAITranslatedLabel ?? "AI translated"}`

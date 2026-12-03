@@ -1,9 +1,11 @@
 import gzip
 import logging
 import os
+import pickle
 import shutil
 import sys
 import tarfile
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -12,8 +14,22 @@ from tests.htslib_helpers import needs_tools, run_wgsextract
 from tests.http_server import serving
 from wgsextract_cli import api
 from wgsextract_cli.api.vep import VepDownloadParams, VepVerifyParams
-from wgsextract_cli.commands._vep_resources import preprocess_vcf_chr_prefix
+from wgsextract_cli.commands._vep_resources import (
+    calculate_bsd_sum,
+    preprocess_vcf_chr_prefix,
+)
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
+
+
+def _cache_contents(cache: Path) -> list[str]:
+    return sorted(p.name for p in cache.iterdir() if p.suffix != ".guard")
+
+
+def test_1718_vep_engine_pickled_before_module_move_still_loads() -> None:
+    fixture = Path(__file__).with_name("fixtures") / "vep_engine_pre_split.pickle"
+    legacy = pickle.loads(fixture.read_text(encoding="ascii").encode("ascii"))
+    current = VepDownloadParams(engine="ensembl").resolved_engine()
+    assert legacy == replace(current, cache_tools=("curl", "tar"))
 
 
 def test_preprocess_vcf_chr_prefix_keeps_mito_header_and_records_consistent(tmp_path):
@@ -70,14 +86,14 @@ def _ensembl_engine(monkeypatch):
 
 
 # --- vep download / verify ------------------------------------------------------
-# The cache downloads for real (download_file, curl, tar) from a local HTTP
+# The cache downloads for real (download_file, tar) from a local HTTP
 # server; only the mirror table is pointed at it.
 
 _CACHE_FILE = "homo_sapiens_vep_116_GRCh38.tar.gz"
 _CACHE_PATH = f"release-116/variation/indexed_vep_cache/{_CACHE_FILE}"
 _CHECKSUMS_PATH = "release-116/variation/indexed_vep_cache/CHECKSUMS"
 
-needs_curl_tar = needs_tools("curl", "tar")
+needs_curl_tar = needs_tools("tar")
 
 
 def _cache_tarball(path: Path, chroms=("1", "MT"), version="116_GRCh38") -> bytes:
@@ -103,14 +119,18 @@ def ensembl(tmp_path_factory, monkeypatch):
 
     tarball = tmp_path_factory.mktemp("ensembl") / "served.tar.gz"
     data = _cache_tarball(tarball)
-    total, blocks = vr.calculate_bsd_sum(str(tarball))
     monkeypatch.setattr(sys.stderr, "isatty", lambda: False)
     with serving(None) as srv:
         srv.files[_CACHE_PATH] = data
-        srv.files[_CHECKSUMS_PATH] = f"{total:05d} {blocks} {_CACHE_FILE}\n".encode()
+        srv.files[_CHECKSUMS_PATH] = _checksum_listing(tarball)
         for mirror in vr.VEP_MIRRORS:
             monkeypatch.setitem(vr.VEP_MIRRORS, mirror, srv.base)
         yield srv
+
+
+def _checksum_listing(tarball: Path) -> bytes:
+    total, blocks = calculate_bsd_sum(str(tarball))
+    return f"{total:05d} {blocks} {_CACHE_FILE}\n".encode()
 
 
 @needs_curl_tar
@@ -124,15 +144,19 @@ def test_download_fetches_verifies_and_extracts_cache(tmp_path, ensembl):
     assert sorted(p.name for p in version_dir.iterdir()) == ["1", "MT", "info.txt"]
     assert [o.path for o in result.outputs] == [str(version_dir)]
     # The tarball is gone; the manifest is the only thing beside the cache.
-    assert [p.name for p in cache.iterdir()] == ["homo_sapiens"]
+    assert _cache_contents(cache) == ["homo_sapiens"]
     assert sorted(p.name for p in version_dir.parent.iterdir()) == [
         "116_GRCh38",
-        "116_GRCh38.manifest.json",
+        "manifests",
     ]
+    assert (version_dir.parent / "manifests" / "116_GRCh38.manifest.json").is_file()
 
 
 @needs_curl_tar
 def test_download_asks_the_mirror_for_the_release_and_assembly(tmp_path, ensembl):
+    ensembl.files["release-110/variation/indexed_vep_cache/CHECKSUMS"] = (
+        b"12345 1 mus_musculus_vep_110_GRCh37.tar.gz\n"
+    )
     result = api.vep.download(
         VepDownloadParams(
             vep_cache=tmp_path, species="mus_musculus", assembly="GRCh37",
@@ -150,13 +174,16 @@ def test_download_asks_the_mirror_for_the_release_and_assembly(tmp_path, ensembl
 
 @needs_curl_tar
 def test_download_keeps_tarball_it_cannot_extract(tmp_path, ensembl):
-    ensembl.files[_CACHE_PATH] = b"not a tarball"
-    del ensembl.files[_CHECKSUMS_PATH]
+    served = tmp_path / "served"
+    served.write_bytes(b"not a tarball")
+    ensembl.files[_CACHE_PATH] = served.read_bytes()
+    ensembl.files[_CHECKSUMS_PATH] = _checksum_listing(served)
+    served.unlink()
 
     result = api.vep.download(VepDownloadParams(vep_cache=tmp_path), check=False)
 
     assert result.error is not None and "Failed to extract" in result.error.message
-    assert sorted(p.name for p in tmp_path.iterdir()) == [_CACHE_FILE]
+    assert _cache_contents(tmp_path) == [_CACHE_FILE]
 
 
 @needs_curl_tar
@@ -167,25 +194,35 @@ def test_download_checksum_mismatch_deletes_tarball(tmp_path, ensembl):
 
     assert result.error is not None
     assert "Checksum verification FAILED" in result.error.message
-    assert list(tmp_path.iterdir()) == []
+    assert not _cache_contents(tmp_path)
 
 
 @needs_curl_tar
-@pytest.mark.parametrize("checksums", [f"1 1 other_{_CACHE_FILE}\n".encode(), None])
-def test_download_without_a_checksum_still_extracts(
-    tmp_path, ensembl, checksums, caplog
+@pytest.mark.parametrize(
+    "checksums",
+    [
+        f"1 1 other_{_CACHE_FILE}\n".encode(),
+        None,
+        f"invalid 1 {_CACHE_FILE}\n".encode(),
+        f"65536 1 {_CACHE_FILE}\n".encode(),
+        f"12345 -1 {_CACHE_FILE}\n".encode(),
+    ],
+)
+def test_1712_download_without_a_usable_checksum_preserves_existing_cache(
+    tmp_path, ensembl, checksums
 ):
     if checksums is None:
         del ensembl.files[_CHECKSUMS_PATH]
     else:
         ensembl.files[_CHECKSUMS_PATH] = checksums
     cache = tmp_path / "c"
+    old = _version_dir(cache, ["1", "2"])
+    result = api.vep.download(VepDownloadParams(vep_cache=cache), check=False)
 
-    api.vep.download(VepDownloadParams(vep_cache=cache))
-
-    assert (cache / "homo_sapiens" / "116_GRCh38" / "info.txt").exists()
-    assert not list(cache.glob("*.CHECKSUMS"))
-    assert "not verified" in caplog.text or "could not be completed" in caplog.text
+    assert result.error is not None and "VEP checksum" in result.error.message
+    assert _CACHE_PATH not in ensembl.get_paths
+    assert sorted(p.name for p in old.iterdir()) == ["1", "2", "info.txt"]
+    assert _cache_contents(cache) == ["homo_sapiens"]
 
 
 def _cancel_at(tool: str, token: api.CancelToken):
@@ -197,24 +234,23 @@ def _cancel_at(tool: str, token: api.CancelToken):
 
 
 @needs_curl_tar
-@pytest.mark.parametrize("tool", ["curl", "tar"])
 def test_cancelled_download_removes_the_tarball_and_keeps_the_old_cache(
-    tmp_path, ensembl, tool
+    tmp_path, ensembl
 ):
-    """Cancelled while checking the checksum or unpacking: no tarball, no
+    """Cancelled while unpacking: no tarball, no
     half-unpacked cache, and the release's old cache untouched."""
     old = _version_dir(tmp_path, ["1", "2"])
     token = api.CancelToken()
 
     result = api.vep.download(
         VepDownloadParams(vep_cache=tmp_path),
-        progress=_cancel_at(tool, token),
+        progress=_cancel_at("tar", token),
         cancel=token,
         check=False,
     )
 
     assert result.status == "cancelled"
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["homo_sapiens"]
+    assert _cache_contents(tmp_path) == ["homo_sapiens"]
     assert sorted(p.name for p in old.iterdir()) == ["1", "2", "info.txt"]
 
 
@@ -325,7 +361,7 @@ def test_download_that_fails_partway_puts_the_old_cache_back(tmp_path, ensembl):
         for top in ("homo_sapiens", "zz_species"):
             tar.add(src / top, arcname=top)
     ensembl.files[_CACHE_PATH] = served.read_bytes()
-    del ensembl.files[_CHECKSUMS_PATH]
+    ensembl.files[_CHECKSUMS_PATH] = _checksum_listing(served)
     cache = tmp_path / "cache"
     old = _version_dir(cache, ["1", "2"])
     locked = _version_dir(cache, ["1"], species="zz_species").parent
@@ -337,9 +373,7 @@ def test_download_that_fails_partway_puts_the_old_cache_back(tmp_path, ensembl):
 
     assert result.status == "failed"
     assert sorted(p.name for p in old.iterdir()) == ["1", "2", "info.txt"]
-    assert sorted(p.name for p in cache.iterdir()) == sorted(
-        [_CACHE_FILE, "homo_sapiens", "zz_species"]
-    )
+    assert _cache_contents(cache) == sorted([_CACHE_FILE, "homo_sapiens", "zz_species"])
 
 
 @needs_curl_tar

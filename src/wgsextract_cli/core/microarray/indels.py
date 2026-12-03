@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 import tempfile
 from collections import Counter, defaultdict
 from dataclasses import replace
@@ -21,7 +20,12 @@ from wgsextract_cli.core.microarray.indel_probes import (
     match_indel_reference,
     read_indel_manifest,
 )
-from wgsextract_cli.core.microarray.quality import quality_policy
+from wgsextract_cli.core.microarray.options import (
+    CallOptions,
+    IndelOptions,
+    ManifestOptions,
+)
+from wgsextract_cli.core.microarray.quality import MicroarrayQuality, quality_policy
 from wgsextract_cli.core.microarray.templates import (
     _haploid_letter,
     _resolve_templates_for_format,
@@ -42,7 +46,6 @@ from wgsextract_cli.core.variant_sample import indexed_vcf_copy
 if TYPE_CHECKING:
     from pyliftover import LiftOver
 
-    from wgsextract_cli.api.microarray import MicroarrayParams
 
 IndelCalls = dict[str, dict[tuple[str, str, str], str]]
 
@@ -54,7 +57,7 @@ def prepare_indel_vcf(source: str, outdir: str) -> str:
     return indexed_vcf_copy(source, tempfile.mkdtemp(prefix="IndelInput_", dir=outdir))
 
 
-def indel_manifest_bindings(params: MicroarrayParams) -> dict[str, str]:
+def indel_manifest_bindings(params: ManifestOptions) -> dict[str, str]:
     bindings = {}
     selected = {
         resolve_format_key(value)
@@ -197,7 +200,11 @@ def _normalize_sites(
                 continue
             chrom, position, key, ref, alt = line.split("\t")[:5]
             result[key] = replace(
-                sites[key], chrom=chrom, position=int(position), ref=ref, alt=alt
+                sites[key],
+                chrom=chrom,
+                position=int(position),
+                ref=ref.upper(),
+                alt=alt.upper(),
             )
     alleles: dict[tuple[str, int], set[tuple[str, str]]] = defaultdict(set)
     for site in result.values():
@@ -212,16 +219,17 @@ def _normalize_sites(
 def _calls_from_vcf(
     vcf: str,
     sites: dict[str, IndelSite],
-    params: MicroarrayParams,
+    params: CallOptions,
     workdir: str,
     marker_ids: dict[str, str] | None = None,
     *,
+    quality: MicroarrayQuality | None = None,
     reference_qual: bool = False,
 ) -> dict[str, str]:
     samples = _query_lines(["bcftools", "query", "-l", vcf], workdir)
     if len(samples) != 1:
         raise WGSExtractError("Indel calling requires a single-sample VCF.")
-    policy = quality_policy(params)
+    policy = quality if quality is not None else quality_policy(params)
     identity = identity_policy(params)
     by_position: dict[tuple[str, int], list[str]] = defaultdict(list)
     for key, site in sites.items():
@@ -276,7 +284,7 @@ def call_manifest_indels(
     bindings: dict[str, str],
     template_roots: list[str],
     *,
-    params: MicroarrayParams,
+    params: IndelOptions,
     lib: ReferenceLibrary,
     outdir: str,
     ploidy_args: list[str],
@@ -333,14 +341,22 @@ def call_manifest_indels(
             "No manifest probes match the selected reference unambiguously."
         )
     if params.region:
+        from wgsextract_cli.core.region_selection import (
+            comma_region_items,
+            region_coordinates,
+        )
+
+        names = {site.chrom for site in sites.values()}
         intervals = []
-        for region in params.region.split(","):
-            match = re.fullmatch(r"([^:]+)(?::(\d+)(?:-(\d+))?)?", region)
-            if not match:
-                raise WGSExtractError("Indel regions must be CHROM or CHROM:START-END.")
-            name, first, last = match.groups()
-            chrom_name = match_chromosome_name(name, {s.chrom for s in sites.values()})
-            intervals.append((chrom_name, int(first or 1), int(last or first or 2**63)))
+        for region in comma_region_items(params.region):
+            try:
+                name, first, last = (
+                    (region, 1, None) if region in names else region_coordinates(region)
+                )
+            except ValueError as exc:
+                raise WGSExtractError(f"Invalid indel region: {exc}") from exc
+            chrom_name = match_chromosome_name(name, names)
+            intervals.append((chrom_name, first, last if last is not None else 2**63))
         sites = {
             key: site
             for key, site in sites.items()

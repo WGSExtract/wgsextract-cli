@@ -1,6 +1,12 @@
 import { api } from "./api.js";
+import { networkAllowed } from "../../../shared/network-settings.js";
 import { bundlePickerDefaultPath, rememberBundlePickerPath } from "./bundle-picker-memory.js";
+import { desktopText } from "./desktop-text.js";
 import { errorMessage } from "./model.js";
+import { clearActionPrecheckCache, clearDataSourceCache, clearFileStateCache } from "./operations-data.js";
+import { blockSetupDuringContextChange } from "./operations-setup.js";
+import { clearSetupPreflight } from "./operations-setup-preflight.js";
+import { waitForSectionSaves } from "./operations-state.js";
 import { chooseLocalPath } from "./path-picker.js";
 import { scheduleRender } from "./rerender.js";
 import { state } from "./state.js";
@@ -23,15 +29,16 @@ export function installGlobalBundleLoadHandler(bootstrap: Bootstrap) {
 }
 
 export async function loadBundleFromPicker(bootstrap: Bootstrap) {
-    if (bundleLoadInFlight) {
+    if (bundleLoadInFlight || !networkAllowed(state.networkSettings, "explicit")) {
         return;
     }
     bundleLoadInFlight = true;
+    let unblockSetup: (() => void) | undefined;
     try {
         const selectedPath = await chooseLocalPath(
             {
                 id: "bundle_root",
-                label: "Bundle",
+                label: desktopText("desktop.picker.bundle"),
                 pathKind: "bundle",
                 defaultDirectory: bundlePickerDefaultPath(state.sourceRootPath || state.bundleRootPath || ""),
             },
@@ -40,6 +47,8 @@ export async function loadBundleFromPicker(bootstrap: Bootstrap) {
         if (!selectedPath) {
             return;
         }
+        unblockSetup = blockSetupDuringContextChange();
+        await waitForSectionSaves();
         await api<void>("/api/bundle/load", {
             method: "POST",
             body: { path: selectedPath },
@@ -47,38 +56,35 @@ export async function loadBundleFromPicker(bootstrap: Bootstrap) {
         rememberBundlePickerPath(selectedPath);
         resetBundleClientState();
         await bootstrap();
-        appendTerminal("config", `[bundle] Loaded ${state.manifest?.displayName ?? "bundle"}`, state.sourceRootPath);
+        appendTerminal("config", desktopText("desktop.bundleLoaded", {
+            name: state.manifest?.displayName ?? desktopText("desktop.picker.bundle"),
+        }), state.sourceRootPath);
         scheduleRender();
     }
     catch (error) {
-        appendTerminal("error", "Could not load bundle", errorMessage(error));
+        appendTerminal("error", desktopText("desktop.bundleLoadFailed"), errorMessage(error));
         scheduleRender();
     }
     finally {
+        unblockSetup?.();
         bundleLoadInFlight = false;
     }
 }
 
 function resetBundleClientState() {
     state.activePageID = "";
-    state.dataSourcePayloads.clear();
-    state.dataSourceErrors.clear();
-    state.loadingDataSources.clear();
-    state.fileStateValues.clear();
-    state.loadingFileStates.clear();
-    state.actionPrechecks.clear();
-    state.actionPrecheckErrors.clear();
+    state.autoExpandedSections.clear();
+    clearDataSourceCache();
+    clearFileStateCache();
+    clearActionPrecheckCache();
     state.actionResultNotices.clear();
-    state.loadingActionPrechecks.clear();
     state.setupRun = null;
-    state.setupPreflight = null;
-    state.setupPreflightError = "";
-    state.setupPreflightKey = "";
-    state.loadingSetupPreflight = false;
+    clearSetupPreflight();
     state.setupPromptVisible = false;
     state.setupPromptDismissed = false;
     state.aboutDialogVisible = false;
     state.pendingConfirmation = null;
     state.pendingPrerequisites = null;
+    state.pendingAlreadyRun = null;
     resetTerminalEntries();
 }

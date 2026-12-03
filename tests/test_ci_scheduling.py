@@ -1,11 +1,24 @@
+import io
+import json
 import os
+import zipfile
 from pathlib import Path
 
 import pytest
 
+from scripts.ci_impact_results import file_results
+from scripts.ci_shard_receipt import combine
+from scripts.ci_test_shards import Shard, artifact_durations, plan, suite_files
+
 pytest_plugins = ["pytester"]
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture
+def pytester(pytester: pytest.Pytester) -> pytest.Pytester:
+    pytester.makeini("[pytest]\naddopts = --disable-plugin-autoload")
+    return pytester
 
 
 @pytest.fixture(autouse=True)
@@ -22,17 +35,27 @@ def test_shared_smoke_modules_run_on_one_xdist_worker(
 ) -> None:
     # #515: pytest 9.2 broke xdist's loadgroup, spreading these over workers.
     pytester.makeconftest("from tests.conftest import pytest_xdist_make_scheduler")
+    # #1857: concurrent appends to one file can overwrite records on Windows.
     test = """
 from pathlib import Path
-from tests.smoke_utils import ensure_fake_data
 
 def test_worker(request):
-    with Path("workers.txt").open("a") as output:
-        output.write(request.config.workerinput["workerid"] + "\\n")
+    worker = request.config.workerinput["workerid"]
+    Path(__file__).with_suffix(".worker").write_text(worker, encoding="utf-8")
 """
-    pytester.makepyfile(test_first=test, test_second=test)
+    mark = "import pytest\npytestmark = pytest.mark.shared_fake_data\n"
+    pytester.makeini(
+        "[pytest]\naddopts = --disable-plugin-autoload\nmarkers = shared_fake_data"
+    )
+    pytester.makepyfile(
+        test_first=mark + test, test_second=mark + test, test_other=test
+    )
+    # Without grouping, the first two modules should start on different workers.
+    modules = ("test_first", "test_second", "test_other")
     (pytester.path / "out").mkdir()
     result = pytester.runpytest_subprocess(
+        "-p",
+        "xdist.plugin",
         "-n",
         "2",
         "--dist",
@@ -40,11 +63,59 @@ def test_worker(request):
         "-vv",
         "--basetemp",
         str(pytester.path / "out" / "pytest"),
+        *(f"{module}.py" for module in modules),
     )
 
-    result.assert_outcomes(passed=2)
-    workers = (pytester.path / "workers.txt").read_text().splitlines()
-    assert len(workers) == 2 and len(set(workers)) == 1
+    result.assert_outcomes(passed=3)
+    first, second, other = (
+        (pytester.path / f"{module}.worker").read_text(encoding="utf-8")
+        for module in modules
+    )
+    assert first == second != other
+
+
+def test_1831_linux_arm64_powershell_tests_do_not_overlap(
+    pytester: pytest.Pytester,
+) -> None:
+    pytester.makeconftest("""
+from unittest.mock import patch
+from tests.conftest import pytest_xdist_make_scheduler as make_scheduler
+
+def pytest_xdist_make_scheduler(config, log):
+    with patch("sys.platform", "linux"), patch("platform.machine", return_value="aarch64"):
+        return make_scheduler(config, log)
+""")
+    test = """
+from pathlib import Path
+
+def test_worker(request):
+    worker = request.config.workerinput["workerid"]
+    Path(__name__ + ".worker").write_text(worker)
+"""
+    pytester.makepyfile(
+        test_windows_native_optional_deps=test,
+        test_windows_source_archive=test,
+        test_other=test,
+    )
+    (pytester.path / "out").mkdir()
+    result = pytester.runpytest_subprocess(
+        "-p",
+        "xdist.plugin",
+        "-n",
+        "2",
+        "--dist",
+        "loadgroup",
+        "--basetemp",
+        str(pytester.path / "out" / "pytest"),
+    )
+
+    result.assert_outcomes(passed=3)
+    worker = {path.stem: path.read_text() for path in pytester.path.glob("*.worker")}
+    assert (
+        worker["test_windows_native_optional_deps"]
+        == worker["test_windows_source_archive"]
+        != worker["test_other"]
+    )
 
 
 def test_explicit_config_override_does_not_leak_between_tests(
@@ -94,27 +165,53 @@ def test_second():
     result.assert_outcomes(passed=2)
 
 
+def test_1705_single_file_collection_does_not_read_unselected_tests(
+    pytester: pytest.Pytester,
+) -> None:
+    # Check the unwanted file reads without a wall-clock assertion.
+    pytester.makeconftest(
+        f"""
+import sys
+from pathlib import Path
+
+repo_tests = Path({str(REPO_ROOT / "tests")!r})
+
+def audit(event, args):
+    if event == "open" and isinstance(args[0], str):
+        path = Path(args[0])
+        if path.parent == repo_tests and path.match("test_*.py"):
+            raise RuntimeError(f"Single-file collection read unrelated test {{path}}")
+
+sys.addaudithook(audit)
+from tests.conftest import pytest_addoption, pytest_collection_modifyitems
+"""
+    )
+    pytester.makepyfile(test_only="def test_selected(): pass")
+    result = pytester.runpytest_subprocess(
+        "--collect-only",
+        "-q",
+        "--basetemp",
+        str(pytester.path / "out" / "pytest"),
+        "test_only.py",
+    )
+    assert result.ret == pytest.ExitCode.OK
+    result.stdout.fnmatch_lines(["test_only.py::test_selected", "*1 test collected*"])
+
+
 @pytest.mark.parametrize(
-    ("tier", "skip", "passed", "deselected"),
+    ("tier", "passed", "deselected"),
     [
-        ("all", False, 3, 0),
-        ("core", False, 2, 1),
-        ("integration", False, 1, 2),
-        ("all", True, 3, 0),
-        ("core", True, 2, 1),
+        ("all", 3, 0),
+        ("core", 2, 1),
+        ("integration", 1, 2),
     ],
 )
 def test_761_ci_tiers_preserve_every_test_including_new_modules(
-    pytester: pytest.Pytester, tier: str, skip: bool, passed: int, deselected: int
+    pytester: pytest.Pytester, tier: str, passed: int, deselected: int
 ) -> None:
     pytester.makeconftest(
         """
-from tests.conftest import pytest_collection_modifyitems
-
-def pytest_addoption(parser):
-    parser.addoption("--ci-tier", default="all")
-    parser.addoption("--ci-skip-independent", action="store_true")
-    parser.addoption("--ci-shard", default="all")
+from tests.conftest import pytest_addoption, pytest_collection_modifyitems
 """
     )
     pytester.makepyfile(
@@ -122,30 +219,23 @@ def pytest_addoption(parser):
         test_genotyping="def test_genotype(): pass",
         test_new_feature="def test_new_feature(): pass",
     )
-    flags = ["--ci-skip-independent"] if skip else []
     result = pytester.runpytest_subprocess(
         "--ci-tier",
         tier,
-        *flags,
         "--basetemp",
         str(pytester.path / "out" / "pytest"),
     )
     result.assert_outcomes(passed=passed, deselected=deselected)
 
 
-def test_761_core_shards_run_every_module_once_with_shared_fixtures(
+def test_1492_n_way_hash_fallback_runs_each_module_fixture_once(
     pytester: pytest.Pytester,
 ) -> None:
     pytester.makeconftest(
         """
 from pathlib import Path
 import pytest
-from tests.conftest import pytest_collection_modifyitems
-
-def pytest_addoption(parser):
-    parser.addoption("--ci-tier", default="core")
-    parser.addoption("--ci-skip-independent", action="store_true")
-    parser.addoption("--ci-shard", default="all")
+from tests.conftest import pytest_addoption, pytest_collection_modifyitems
 
 @pytest.fixture(scope="module", autouse=True)
 def prepared_module(request):
@@ -166,20 +256,242 @@ def test_second():
 """
     names = ("test_new_feature", "test_sample", "test_other_feature", "test_another")
     pytester.makepyfile(**dict.fromkeys(names, source))
-    for shard in ("0/2", "1/2"):
+    for shard in ("0/3", "1/3", "2/3"):
         result = pytester.runpytest_subprocess(
+            "--ci-tier",
+            "core",
             "--ci-shard",
             shard,
             "--basetemp",
             str(pytester.path / "out" / shard.replace("/", "-")),
         )
-        assert result.ret == 0
+        assert result.ret in {0, pytest.ExitCode.NO_TESTS_COLLECTED}
     assert sorted((pytester.path / "prepared.txt").read_text().splitlines()) == sorted(
         names
     )
     assert sorted((pytester.path / "ran.txt").read_text().splitlines()) == sorted(
         f"{name}::{case}" for name in names for case in ("first", "second")
     )
+
+
+def test_1492_balance_three_jobs_without_splitting_shared_fixtures(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    test_dir = Path("tests")
+    test_dir.mkdir()
+    files = [f"tests/test_shard_example_{i}.py" for i in range(25)]
+    for path in files:
+        Path(path).touch()
+    for path in files[:2]:
+        Path(path).write_text(
+            "pytestmark = pytest.mark.shared_fake_data\n", encoding="utf-8"
+        )
+    durations = dict.fromkeys(files[:-1], 1200)
+    durations.update({files[0]: 700, files[1]: 500})
+    selection = json.dumps(files)
+    shards = plan("ubuntu", selection, durations)
+    contents = [set(json.loads(shard["selection"])) for shard in shards]
+    assert len(shards) == 3
+    assert len(set.union(*contents)) == sum(map(len, contents)) == len(files)
+    assert any(set(files[:2]) <= group for group in contents)
+    times = [shard["seconds"] for shard in shards]
+    assert max(times) <= 1.2 * sum(times) / len(times)
+    assert shards == plan("ubuntu", json.dumps(files[::-1]), durations)
+    for timing in (durations, {}):
+        assert len(plan("ubuntu", json.dumps(files[:2]), timing)) == 1
+    one_file = json.dumps([files[0]])
+    [small] = plan("ubuntu", one_file, durations, gate="symbol")
+    assert json.loads(small["selection"]) == [files[0]]
+    assert small["gate"] == "symbol"
+
+
+@pytest.mark.parametrize(("seconds_per_module", "pr_job_count"), [(610, 1), (3000, 2)])
+def test_1492_ubuntu_pr_budget_includes_selector_and_receipt(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    seconds_per_module: int,
+    pr_job_count: int,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    Path("tests").mkdir()
+    files = [f"tests/test_budget_{i}.py" for i in range(8)]
+    for path in files:
+        Path(path).touch()
+    durations = dict.fromkeys(files, float(seconds_per_module))
+    selection = json.dumps(files)
+
+    assert len(plan("ubuntu", selection, durations)) == 2
+    assert (
+        len(
+            plan(
+                "ubuntu",
+                selection,
+                durations,
+                pull_request=True,
+            )
+        )
+        == pr_job_count
+    )
+
+
+def test_1492_partial_nightly_artifacts_do_not_seed_shard_estimates() -> None:
+    def report(module: str, duration: float) -> bytes:
+        stream = io.BytesIO()
+        with zipfile.ZipFile(stream, "w") as archive:
+            archive.writestr("shard-count", "2")
+            archive.writestr(
+                "pytest.xml",
+                f'<testsuite><testcase classname="tests.{module}" name="test_case" '
+                f'time="{duration}"/></testsuite>',
+            )
+        return stream.getvalue()
+
+    evidence = {"all": report("test_first", 4), "shard-2": report("test_second", 9)}
+    files = {"tests/test_first.py", "tests/test_second.py"}
+    assert artifact_durations(evidence, files) == {
+        "tests/test_first.py": 4,
+        "tests/test_second.py": 9,
+    }
+    with pytest.raises(ValueError, match="incomplete timing run"):
+        artifact_durations({"all": evidence["all"]}, files)
+
+
+def test_1492_cross_module_xdist_group_stays_on_one_runner(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    Path("tests").mkdir()
+    files = [f"tests/test_worker_{index}.py" for index in range(9)]
+    for path in files:
+        Path(path).touch()
+    for path in files[:2]:
+        Path(path).write_text(
+            'import pytest\npytestmark = pytest.mark.xdist_group("fixture")\n',
+            encoding="utf-8",
+        )
+    durations = dict.fromkeys(files, 350)
+    durations.update({files[0]: 175, files[1]: 175})
+    shards = plan("windows", json.dumps(files), durations)
+    assert len(shards) == 2
+    assert any(
+        set(files[:2]) <= set(json.loads(shard["selection"])) for shard in shards
+    )
+
+
+def test_1492_bad_fixture_marker_does_not_hide_pytest_collection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    Path("tests").mkdir()
+    files = [f"tests/test_worker_{index}.py" for index in range(12)]
+    for path in files:
+        Path(path).touch()
+    Path(files[0]).write_text("pytest.mark.xdist_group(", encoding="utf-8")
+    shards = plan("macos", json.dumps(files), dict.fromkeys(files, 900))
+    assert len(shards) == 2
+    assert {path for shard in shards for path in json.loads(shard["selection"])} == set(
+        files
+    )
+
+
+def test_1492_does_not_split_modules_already_running_concurrently(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    Path("tests").mkdir()
+    files = ["tests/test_slow_a.py", "tests/test_slow_b.py"]
+    for path in files:
+        Path(path).touch()
+    [shard] = plan(
+        "ubuntu",
+        json.dumps(files),
+        dict(zip(files, [2500, 2300], strict=True)),
+    )
+    assert shard["seconds"] == 2500
+
+
+def test_1492_imputation_shard_owns_tool_setup_and_suffix_tests_are_collected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    Path("tests/nested").mkdir(parents=True)
+    files = [
+        "tests/test_imputation.py",
+        "tests/nested/workflow_test.py",
+        "tests/nested/test_helpers.py",
+    ]
+    for path in files:
+        Path(path).touch()
+    shards = plan("macos", "all", dict.fromkeys(files, 3000))
+    assert set(suite_files()) == set(files)
+    assert len(shards) == 1  # Two bins cannot meet the imbalance limit.
+    for index in range(9):
+        path = f"tests/test_more_{index}.py"
+        Path(path).touch()
+        files.append(path)
+    shards = plan("macos", "all", dict.fromkeys(files, 900))
+    assert len(shards) == 2
+    assert "tests/test_imputation.py" in json.loads(shards[0]["selection"])
+    assert {path for shard in shards for path in json.loads(shard["selection"])} == set(
+        files
+    )
+
+
+def test_1492_sharded_linux_shadow_keeps_nonlead_failures(tmp_path: Path) -> None:
+    reports = tmp_path / "reports"
+    output = tmp_path / "shadow"
+    for label, module, status in (
+        ("all", "test_first", 0),
+        ("shard-2", "test_second", 1),
+    ):
+        shard_dir = reports / f"tests-ubuntu-{label}"
+        shard_dir.mkdir(parents=True)
+        (shard_dir / "shard-exit-status").write_text(f"{status}\n", encoding="utf-8")
+        failure = '<failure message="regression"/>' if status else ""
+        (shard_dir / "pytest.xml").write_text(
+            f'<testsuites><testsuite><testcase classname="tests.{module}" '
+            f'name="test_case" time="1">{failure}</testcase></testsuite></testsuites>',
+            encoding="utf-8",
+        )
+    shards: list[Shard] = [
+        {
+            "label": "all",
+            "selection": '["tests/test_first.py"]',
+            "gate": "universal-full",
+            "seconds": 1,
+        },
+        {
+            "label": "shard-2",
+            "selection": '["tests/test_second.py"]',
+            "gate": "universal-full",
+            "seconds": 1,
+        },
+    ]
+    combine(shards, reports, output)
+    observed, unmapped = file_results(
+        output / "pytest.xml", {"tests/test_first.py", "tests/test_second.py"}
+    )
+    assert unmapped == 0
+    assert observed["tests/test_first.py"]["passed"] == 1
+    assert observed["tests/test_second.py"]["failed"] == 1
+    assert (output / "outcome").read_text().strip() == "failure"
+    decision = json.loads((output / "gate.json").read_text())
+    assert decision == {
+        "mode": "universal-full",
+        "selection": ["tests/test_first.py", "tests/test_second.py"],
+    }
+    rerun = reports / "tests-ubuntu-shard-2"
+    (rerun / "shard-exit-status").write_text("0\n", encoding="utf-8")
+    (rerun / "pytest.xml").write_text(
+        '<testsuite><testcase classname="tests.test_second" name="test_case" time="1"/></testsuite>',
+        encoding="utf-8",
+    )
+    combine(shards, reports, output)
+    observed, _ = file_results(output / "pytest.xml", set(observed))
+    assert observed["tests/test_first.py"]["passed"] == 1
+    assert observed["tests/test_second.py"]["passed"] == 1
+    assert (output / "outcome").read_text().strip() == "success"
 
 
 @pytest.mark.parametrize("required", [False, True])

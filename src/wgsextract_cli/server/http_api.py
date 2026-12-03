@@ -7,7 +7,6 @@ another origin are refused, and so are POST bodies that aren't JSON.
 
 from __future__ import annotations
 
-import hmac
 import ipaddress
 import json
 import logging
@@ -15,31 +14,33 @@ import math
 import re
 import socket
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from http import HTTPStatus
+from threading import BoundedSemaphore
 from typing import Any
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import SplitResult, parse_qs, urlsplit
 
 from wgsextract_cli import __version__
 
 from .http_limits import LimitedHandler, LimitedHTTPServer
+from .http_request import body_length, check_http_singletons, require_json
 from .job_logs import read_job_log
-from .jobs import Job, JobManager
-from .listener import exact_headers, parse_listener
+from .job_record import JobSnapshot
+from .jobs import JobManager
+from .listener import check_headers, exact_headers, local_hosts, parse_listener
 from .operations import PathGuard, RequestError, find, operations, params_from_json
 from .queries import QUERIES
 from .transport import Health, Index, Jobs, OperationDescription, Operations
 from .transport import Job as JobView
 
-MAX_BODY_BYTES = 1 << 20
 BODY_TIMEOUT_SECONDS = 10.0
 MAX_WAIT_SECONDS = 600.0
 SSE_KEEPALIVE_SECONDS = 15.0
+INTERNAL_ERROR = "Internal server error."
 
 
 class Server(LimitedHTTPServer):
-    daemon_threads = True
-
     def __init__(
         self,
         port: int,
@@ -112,11 +113,24 @@ class Server(LimitedHTTPServer):
         self.token = token
         self.manager = manager
         self.guard = guard
+        self._wait_slots = BoundedSemaphore(max(1, max_connections // 2))
+
+    @contextmanager
+    def wait_slot(self, *, needed: bool = True) -> Iterator[None]:
+        if not needed:
+            yield
+            return
+        if not self._wait_slots.acquire(blocking=False):
+            raise RequestError(503, "busy", "Too many active job streams or waits.")
+        try:
+            yield
+        finally:
+            self._wait_slots.release()
 
     def handle_error(self, request: Any, client_address: Any) -> None:
         # A client that drops its connection (Windows resets idle keep-alive
         # connections) isn't a server error worth a traceback.
-        if isinstance(sys.exc_info()[1], ConnectionError):
+        if isinstance(sys.exc_info()[1], (ConnectionError, TimeoutError)):
             return
         super().handle_error(request, client_address)
 
@@ -139,7 +153,7 @@ class Server(LimitedHTTPServer):
         )
 
 
-def job_view(job: Job, query: dict[str, list[str]]) -> JobView:
+def job_view(job: JobSnapshot, query: dict[str, list[str]]) -> JobView:
     return job.view(full=_flag(query, "full"))
 
 
@@ -155,45 +169,6 @@ def _wait(query: dict[str, list[str]]) -> float:
     except ValueError:
         raise RequestError(400, "usage", "wait must be a number of seconds.") from None
     return min(max(seconds, 0.0), MAX_WAIT_SECONDS)
-
-
-def check_headers(
-    header: Callable[[str], str | None],
-    hosts: frozenset[str],
-    token: str | None,
-    discovery: str,
-    origins: frozenset[str] | None = None,
-) -> None:
-    """Refuse a request naming another host (DNS rebinding), sent from a web
-    page of another origin, or, unless ``token`` is None, without the bearer
-    token ``wgsextract serve`` printed and saved in ``discovery``."""
-    if (header("Host") or "") not in hosts:
-        raise RequestError(403, "bad_host", "Unexpected Host header.")
-    origin = header("Origin")
-    accepted_origins = (
-        origins
-        if origins is not None
-        else frozenset(f"http://{host}" for host in hosts)
-    )
-    if origin and origin not in accepted_origins:
-        raise RequestError(403, "bad_origin", "Cross-origin requests are refused.")
-    if token is None:
-        return
-    scheme, _, sent = (header("Authorization") or "").partition(" ")
-    if scheme.lower() != "bearer" or not hmac.compare_digest(
-        sent.strip().encode(), token.encode()
-    ):
-        raise RequestError(
-            401,
-            "unauthorized",
-            "Send 'Authorization: Bearer <token>'; `wgsextract serve` "
-            f"printed the token and saved it in its {discovery}.",
-        )
-
-
-def local_hosts(port: int) -> frozenset[str]:
-    """The Host headers a server on 127.0.0.1:``port`` answers."""
-    return frozenset({f"127.0.0.1:{port}", f"localhost:{port}"})
 
 
 Route = Callable[["Handler", re.Match[str], dict[str, list[str]]], None]
@@ -251,6 +226,7 @@ class Handler(LimitedHandler):
             and self.server.viewer_files
             and self.headers.get("Host") in self.server.hosts
             and origin in self.server.allowed_origins
+            and len(self.headers.get_all("Host", [])) == 1
             and len(self.headers.get_all("Origin", [])) == 1
             and origin is not None
         ):
@@ -260,42 +236,27 @@ class Handler(LimitedHandler):
             headers["WWW_Authenticate"] = "Bearer"
         self._send_json(error.status, error.to_dict(), **headers)
 
-    def _check_request(self, path: str) -> None:
-        for name in ("Host", "Origin", "Authorization", "Range", "X-WGSE-Job-ID"):
-            if len(self.headers.get_all(name, [])) > 1:
-                raise RequestError(
-                    400, "bad_headers", "Duplicate request headers are refused."
-                )
+    def _check_request(self, path: str, *, preflight: bool = False) -> None:
+        check_http_singletons(self.headers)
         viewer = path == "/v1/viewer-file"
         check_headers(
             self.headers.get,
             self.server.hosts,
             None
-            if path == "/v1/health" and self.server.loopback
+            if preflight or (path == "/v1/health" and self.server.loopback)
             else self.server.token,
             "server.json",
             self.server.allowed_origins if viewer or not self.server.loopback else None,
         )
+        if self.command != "POST":
+            self._require_empty_body()
+
+    def _require_empty_body(self) -> None:
+        if body_length(self.headers, required=False):
+            raise RequestError(400, "bad_length", "This route does not accept a body.")
 
     def _read_body(self) -> bytes:
-        if "Transfer-Encoding" in self.headers:
-            raise RequestError(400, "bad_length", "Transfer-Encoding is not supported.")
-        lengths = self.headers.get_all("Content-Length", [])
-        if not lengths:
-            raise RequestError(411, "bad_length", "Content-Length is required.")
-        value = lengths[0].strip(" \t")
-        try:
-            length = (
-                int(value)
-                if len(lengths) == 1 and re.fullmatch(r"[0-9]+", value)
-                else -1
-            )
-        except ValueError:
-            length = -1
-        if length < 0:
-            raise RequestError(400, "bad_length", "Invalid Content-Length.")
-        if length > MAX_BODY_BYTES:
-            raise RequestError(413, "too_large", "The request body is too large.")
+        length = body_length(self.headers)
         raw = self.read_body(length, timeout=BODY_TIMEOUT_SECONDS) if length else b""
         if len(raw) != length:
             raise RequestError(400, "bad_length", "Incomplete request body.")
@@ -304,21 +265,39 @@ class Handler(LimitedHandler):
     def _decode_body(self, raw: bytes) -> object:
         if not raw:
             return {}
-        content_type = self.headers.get("Content-Type", "")
-        if content_type.split(";")[0].strip().lower() != "application/json":
-            raise RequestError(
-                415, "not_json", "Send the parameters as application/json."
-            )
+        require_json(self.headers)
         try:
             return json.loads(raw)
-        except ValueError as e:
+        except (ValueError, RecursionError) as e:
             raise RequestError(400, "bad_json", f"Invalid JSON: {e}") from None
 
+    def _request_url(self) -> SplitResult:
+        try:
+            return urlsplit(self.path)
+        except ValueError:
+            raise RequestError(400, "usage", "Invalid request URL.") from None
+
+    def handle_expect_100(self) -> bool:
+        try:
+            path = self._request_url().path
+            self._check_request(path)
+            for method, pattern, route in ROUTES:
+                if method == self.command and pattern.fullmatch(path):
+                    if route is Handler.run_op and body_length(self.headers):
+                        require_json(self.headers)
+                    elif route is Handler.rerun_job:
+                        self._require_empty_body()
+                    return super().handle_expect_100()
+            raise RequestError(404, "not_found", "No matching route.")
+        except RequestError as error:
+            self._send_error(error)
+        return False
+
     def _dispatch(self, method: str) -> None:
-        url = urlsplit(self.path)
-        query = parse_qs(url.query)
         try:
             try:
+                url = self._request_url()
+                query = parse_qs(url.query)
                 self._check_request(url.path)
                 for route_method, pattern, route in ROUTES:
                     match = pattern.fullmatch(url.path)
@@ -328,12 +307,12 @@ class Handler(LimitedHandler):
                 raise RequestError(404, "not_found", f"No route {method} {url.path}.")
             except RequestError as e:
                 self._send_error(e)
-            except ConnectionError:
+            except (ConnectionError, TimeoutError):
                 raise
-            except Exception as e:
-                logging.exception(f"{method} {url.path} failed")
-                self._send_error(RequestError(500, "internal", f"Internal error: {e}"))
-        except ConnectionError:
+            except Exception:
+                logging.exception("%s request failed", method)
+                self._send_error(RequestError(500, "internal", INTERNAL_ERROR))
+        except (ConnectionError, TimeoutError):
             # The client went away (closed, reset or aborted); nobody to answer.
             self.close_connection = True
 
@@ -417,17 +396,18 @@ class Handler(LimitedHandler):
         params = params_from_json(op, self._decode_body(raw))
         params = self.server.guard.check(params)
         card = _flag(query, "card") if "card" in query else None
-        job = self.server.manager.submit(
-            op,
-            op.request_values(params),
-            card=card,
-            job_id=job_id,
-        )
-        if wait:
-            job = self.server.manager.wait(job.id, wait) or job
+        with self.server.wait_slot(needed=bool(wait)):
+            job = self.server.manager.submit(
+                op,
+                op.request_values(params),
+                card=card,
+                job_id=job_id,
+            )
+            if wait:
+                job = self.server.manager.wait(job.id, wait) or job
         self._send_json(200 if job.done else 202, job_view(job, query))
 
-    def _job(self, match: re.Match[str]) -> Job:
+    def _job(self, match: re.Match[str]) -> JobSnapshot:
         job = self.server.manager.get(match["id"])
         if job is None:
             raise RequestError(404, "unknown_job", f"No job {match['id']!r}.")
@@ -440,20 +420,18 @@ class Handler(LimitedHandler):
     def get_job(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
         job = self._job(match)
         wait = _wait(query)
-        if wait:
-            job = self.server.manager.wait(job.id, wait) or job
+        if wait and not job.done:
+            with self.server.wait_slot():
+                job = self.server.manager.wait(job.id, wait) or job
         self._send_json(200, job_view(job, query))
 
     def cancel_job(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
-        job = self._job(match)
-        if job.done:
-            raise RequestError(
-                409, "finished", f"Job {job.id} already finished ({job.status})."
-            )
-        job = self.server.manager.cancel(job.id) or job
+        job = self.server.manager.cancel(match["id"], strict=True)
+        assert job is not None
         self._send_json(200 if job.done else 202, job_view(job, query))
 
     def rerun_job(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
+        self._require_empty_body()
         job = self._job(match)
         op = find(job.op)
         params = self.server.guard.check(params_from_json(op, job.params))
@@ -483,6 +461,10 @@ class Handler(LimitedHandler):
         """Server-sent events: each event's ``id`` is its ``seq``; the stream
         ends after the job's final status. ``Last-Event-ID`` resumes."""
         job = self._job(match)
+        with self.server.wait_slot():
+            self._stream_events(job)
+
+    def _stream_events(self, job: JobSnapshot) -> None:
         try:
             after = int(self.headers.get("Last-Event-ID") or 0)
         except ValueError:
@@ -495,7 +477,7 @@ class Handler(LimitedHandler):
         self.close_connection = True
         while True:
             events, finished = self.server.manager.events(
-                job, after, SSE_KEEPALIVE_SECONDS
+                job.id, after, SSE_KEEPALIVE_SECONDS
             )
             for event in events:
                 after = event["seq"]
@@ -548,7 +530,14 @@ def _response(description: str, schema: str) -> dict[str, Any]:
 
 
 def _errors(*codes: int) -> dict[str, Any]:
-    return {str(code): _response(HTTPStatus(code).phrase, "Error") for code in codes}
+    # Python 3.13 renamed the HTTP 413 phrase. Keep the published OpenAPI
+    # description identical across the Python versions that build or serve it.
+    return {
+        str(code): _response(
+            "Content Too Large" if code == 413 else HTTPStatus(code).phrase, "Error"
+        )
+        for code in codes
+    }
 
 
 _WAIT = {
@@ -606,8 +595,7 @@ def openapi_document(
             "post": {
                 "operationId": op.tool_name,
                 "summary": op.summary,
-                "description": f"Runs `wgsextract {op.command}` as a {op.kind}."
-                + (_DELETES if op.may_delete else ""),
+                "description": op.describe_run() + (_DELETES if op.may_delete else ""),
                 "parameters": [
                     _WAIT,
                     _FULL,
@@ -631,7 +619,7 @@ def openapi_document(
                 "responses": {
                     "200": _response("Finished within ?wait", "Job"),
                     "202": _response("Queued or running", "Job"),
-                    **_errors(400, 401, 403, 404, 409, 411, 413, 415),
+                    **_errors(400, 401, 403, 404, 409, 411, 413, 415, 503),
                 },
             },
         }
@@ -663,6 +651,7 @@ def openapi_document(
                         }
                     ),
                     **_errors(400, 401, 403, 404),
+                    **(_errors(413) if lookup.name != "query_variants" else {}),
                 },
             }
         }
@@ -686,7 +675,7 @@ def openapi_document(
                     "parameters": [_WAIT, _FULL],
                     "responses": {
                         "200": _response("The job", "Job"),
-                        **_errors(401, 404),
+                        **_errors(400, 401, 404, 503),
                     },
                 },
                 "delete": {
@@ -706,10 +695,11 @@ def openapi_document(
                     "operationId": "rerun_job",
                     "summary": "Run a job's params again; long workflows resume "
                     "from their completed steps",
+                    "description": "Send an empty request body.",
                     "parameters": [_FULL],
                     "responses": {
                         "202": _response("The new job", "Job"),
-                        **_errors(401, 403, 404),
+                        **_errors(400, 401, 403, 404, 413),
                     },
                 },
             },
@@ -728,9 +718,10 @@ def openapi_document(
                                     "x-event-schema": {
                                         "$ref": "#/components/schemas/JobEvent"
                                     },
-                                }
+                                },
                             },
-                        }
+                        },
+                        **_errors(400, 401, 404, 503),
                     },
                 },
             },
@@ -779,7 +770,8 @@ def openapi_document(
         "info": {
             "title": "WGS Extract",
             "version": __version__,
-            "description": "The typed WGS Extract API (docs/api.md) over local "
+            "description": "The [typed WGS Extract API]"
+            "(https://wgsextract.github.io/wgsextract-cli/api.html) over local "
             "HTTP: operations run as jobs. See docs/server.md.",
         },
         "servers": [{"url": server_url}],

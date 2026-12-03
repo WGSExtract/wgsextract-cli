@@ -3,14 +3,17 @@ import platform
 import sys
 from typing import Any
 
-from wgsextract_cli.api.deps import (
+from wgsextract_cli.api._specs.deps import (
     DepsCheckParams,
     DepsInstallParams,
     DepsListParams,
+    DepsReadyParams,
     DepsUninstallParams,
 )
+from wgsextract_cli.commands._command_needs import tool_users
 from wgsextract_cli.core import optional_tools
 from wgsextract_cli.core.dependency_checks import check_all_dependencies
+from wgsextract_cli.core.issue_report.environment import host_details
 from wgsextract_cli.core.native_support import require_native_tool
 from wgsextract_cli.core.pixi_tools import pixi_install_command
 from wgsextract_cli.core.results import current_result, human_output
@@ -106,17 +109,80 @@ def run_list(params: DepsListParams) -> None:
     _report()
 
 
+def run_ready(params: DepsReadyParams) -> None:
+    """``deps ready``: each prerequisite of a command line and whether it
+    can run here offline; fails (exit 3) when it can't."""
+    import shlex
+
+    from wgsextract_cli.commands._readiness import inspect_command
+
+    argv = list(params.command_line)
+    if argv[:1] == ["--"]:
+        argv = argv[1:]
+    report = inspect_command(argv)
+    details = report.as_dict()
+    current_result().set_details(details)
+    human_output(f"Readiness: wgsextract {shlex.join(details['command_line'])}")
+    host = details["host"]
+    human_output(f"Host: {host['os']} {host['machine']}\n")
+    for item in details["items"]:
+        version = f" [{item['version']}]" if item["version"] else ""
+        note = "" if item["required"] else " (advisory)"
+        human_output(
+            f"{item['status']:<12} {item['kind']:<10} {item['name']}{version}{note}"
+        )
+        if item["detail"]:
+            human_output(f"{'':<24}{item['detail']}")
+        licence = (item["evidence"].get("terms") or {}).get("licence")
+        if licence:
+            human_output(f"{'':<24}licence: {licence}")
+        if item["status"] in ("missing", "stale", "incompatible") and (
+            item["fix_arguments"] or item["fix_text"]
+        ):
+            fix = (
+                f"wgsextract {shlex.join(item['fix_arguments'])}"
+                if item["fix_arguments"]
+                else item["fix_text"]
+            )
+            human_output(f"{'':<24}fix: {fix}")
+    human_output("")
+    for notice in details["notices"]:
+        human_output(notice)
+    if details["ready"]:
+        human_output(
+            "Ready to run offline"
+            + (
+                " (some items are unverified)."
+                if details["status"] == "ready_unverified"
+                else "."
+            )
+        )
+        return
+    raise MissingDependencyError(
+        "Not ready to run offline; blocked by: " + ", ".join(details["blocking"])
+    )
+
+
 def run_install(params: DepsInstallParams) -> None:
     """``deps install``."""
-    details = optional_tools.install(params.tool)
+    details = optional_tools.install(params.tool, accept_license=params.accept_license)
     current_result().set_details(details)
     human_output(f"Installed {params.tool} ({details['path']}).")
+    if license := details.get("license"):
+        human_output(
+            f"{params.tool} is licensed under the {license['name']}: "
+            f"{license['terms']} ({license['url']})."
+        )
 
 
 def run_uninstall(params: DepsUninstallParams) -> None:
     """``deps uninstall``."""
     details = optional_tools.uninstall(params.tool)
     current_result().set_details(details)
+    if details["environment"] == "jartools":
+        removed = details.get("jar_path") or details["path"]
+        human_output(f"Removed {params.tool} ({removed}).")
+        return
     human_output(
         f"Removed the Pixi environment '{details['environment']}' "
         f"({', '.join(details['tools'])})."
@@ -135,9 +201,13 @@ def _report() -> dict[str, list[dict[str, Any]]]:
         for group in ("mandatory", "optional")
         for tool in results[group]
     ] + [optional_tools.unavailable_row(tool) for tool in unavailable]
+    users = tool_users()
+    for row in tools:
+        row["used_by"] = users.get(str(row["name"]), [])
     current_result().set_details(
         {group: [_row(tool) for tool in results[group]] for group in results}
         | {"unavailable_on_platform": unavailable, "tools": tools}
+        | {"host": host_details()}
     )
 
     human_output("\nMandatory Tools:")

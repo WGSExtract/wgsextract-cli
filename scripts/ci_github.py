@@ -1,16 +1,88 @@
-"""GitHub API boundary for the CI failure observer (stdlib + installed gh only)."""
+"""GitHub CLI helpers for CI scripts (stdlib + installed gh only)."""
 
 from __future__ import annotations
 
 import json
 import re
 import subprocess
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
+from time import monotonic, sleep
 from typing import Any
 from urllib.parse import urlencode
 
 TRUSTED = {"github-actions[bot]", "theontho"}
+ArtifactApi = Callable[[str], bytes]
+TRANSIENT_READ = re.compile(
+    r"\bHTTP (?:408|429|5\d\d)\b|rate limit exceeded|"
+    r"connection (?:reset|refused)|timed? out|timeout|unexpected EOF|"
+    r"temporary failure in name resolution",
+    re.I,
+)
+
+
+class GhApiError(subprocess.SubprocessError):
+    """A gh API read failed before returning a response."""
+
+
+def gh_api_bytes(
+    path: str,
+    *,
+    timeout: float = 120,
+    retry: bool = False,
+    deadline: float | None = None,
+) -> bytes:
+    """Fetch a binary API response, optionally retrying transient failures."""
+    for delay in (1, 2, 0) if retry else (0,):
+        remaining = deadline - monotonic() if deadline is not None else timeout
+        if remaining <= 0:
+            raise GhApiError(
+                f"gh api {path} skipped: artifact download deadline reached"
+            )
+        attempt_timeout = min(timeout, remaining)
+        try:
+            return subprocess.run(
+                ["gh", "api", path],
+                check=True,
+                capture_output=True,
+                timeout=attempt_timeout,
+            ).stdout
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+            detail = (error.stderr or b"").decode("utf-8", errors="replace").strip()
+            timed_out = isinstance(error, subprocess.TimeoutExpired)
+            if (
+                not delay
+                or not (timed_out or TRANSIENT_READ.search(detail))
+                or (deadline is not None and monotonic() + delay >= deadline)
+            ):
+                # Transport diagnostics can contain signed artifact redirect URLs.
+                detail = re.sub(
+                    r"(https?://[^\s\"'?]+)\?[^\s\"']+", r"\1?[redacted]", detail
+                )
+                status = (
+                    f"timed out after {attempt_timeout:g}s"
+                    if isinstance(error, subprocess.TimeoutExpired)
+                    else f"exit {error.returncode}"
+                )
+                raise GhApiError(
+                    f"gh api {path} failed ({status})"
+                    + (f": {detail}" if detail else "")
+                ) from None
+            sleep(delay)
+    raise AssertionError("unreachable")
+
+
+def gh_api_object(api: ArtifactApi, path: str) -> dict[str, Any]:
+    data = json.loads(api(path))
+    if not isinstance(data, dict):
+        raise ValueError(f"Unexpected response from {path}")
+    return data
+
+
+def gh_json(*args: str) -> Any:
+    return json.loads(subprocess.check_output(["gh", *args], text=True))
 
 
 @dataclass(frozen=True)
@@ -25,6 +97,16 @@ class GitHub:
             raise ValueError("Expected owner/repository")
         self.repository = repository
         self._evidence: dict[int, Evidence] = {}
+        self._request_deadline: float | None = None
+
+    @contextmanager
+    def request_deadline(self, deadline: float | None) -> Iterator[None]:
+        previous = self._request_deadline
+        self._request_deadline = deadline
+        try:
+            yield
+        finally:
+            self._request_deadline = previous
 
     def request(
         self, method: str, path: str, data: dict[str, Any] | None = None
@@ -32,12 +114,18 @@ class GitHub:
         command = ["gh", "api", "--method", method, path]
         if data is not None:
             command += ["--input", "-"]
+        timeout = None
+        if self._request_deadline is not None:
+            timeout = self._request_deadline - monotonic()
+            if timeout <= 0:
+                raise subprocess.TimeoutExpired(command, timeout)
         result = subprocess.run(
             command,
             input=json.dumps(data) if data is not None else None,
             capture_output=True,
             text=True,
             check=True,
+            timeout=timeout,
         )
         return json.loads(result.stdout) if result.stdout.strip() else None
 
@@ -106,16 +194,24 @@ class GitHub:
             else ""
         )
 
-    def runs_between(self, start: datetime, end: datetime) -> list[dict[str, Any]]:
+    def runs_between(
+        self, start: datetime, end: datetime, *, workflow: str = "", status: str = ""
+    ) -> list[dict[str, Any]]:
         """Date-filtered run searches cap at 1,000; split before paginating."""
         interval = f"{start:%Y-%m-%dT%H:%M:%SZ}..{end:%Y-%m-%dT%H:%M:%SZ}"
-        path = f"actions/runs?{urlencode({'created': interval})}&per_page=100"
+        endpoint = f"actions/workflows/{workflow}/runs" if workflow else "actions/runs"
+        filters = {"created": interval}
+        if status:
+            filters["status"] = status
+        path = f"{endpoint}?{urlencode(filters)}&per_page=100"
         first = self.api("GET", path + "&page=1")
         if first["total_count"] >= 1000:
             if (end - start).total_seconds() <= 1:
                 raise RuntimeError("Run search remains capped at one-second resolution")
             middle = start + (end - start) / 2
-            return self.runs_between(start, middle) + self.runs_between(middle, end)
+            return self.runs_between(
+                start, middle, workflow=workflow, status=status
+            ) + self.runs_between(middle, end, workflow=workflow, status=status)
         runs: list[dict[str, Any]] = first["workflow_runs"]
         for page in range(2, (first["total_count"] + 99) // 100 + 1):
             runs.extend(self.api("GET", path + f"&page={page}")["workflow_runs"])

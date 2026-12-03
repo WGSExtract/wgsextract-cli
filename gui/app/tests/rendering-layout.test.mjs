@@ -1,31 +1,68 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { parseIconMapToml } from "../dist/shared/icon-map.js";
 import { parseJsonWithComments } from "../dist/shared/json-comments.js";
+import { localizationLabels, localizeManifest, parseTomlStrings } from "../dist/shared/localization.js";
+import { visibleActions } from "../dist/shared/ui-mode.js";
+import { loadManifestFromRoot } from "../dist/web/src/server/bundle-loader.js";
 
 async function clientView() {
   globalThis.localStorage = { getItem() { return null; }, setItem() {} };
   globalThis.window = { innerHeight: 900 };
   const { createInitialState, state } = await import("../dist/web/src/client/state.js");
   Object.assign(state, createInitialState(), { labels: { chooseButtonTitle: "Choose..." } });
-  return { state, ...(await import("../dist/web/src/client/view.js")), ...(await import("../dist/web/src/client/terminal.js")) };
+  return {
+    state,
+    ...(await import("../dist/web/src/client/view/actions.js")),
+    ...(await import("../dist/web/src/client/view/checkbox-group.js")),
+    ...(await import("../dist/web/src/client/view/controls.js")),
+    ...(await import("../dist/web/src/client/view/library-list.js")),
+    ...(await import("../dist/web/src/client/view/page.js")),
+    ...(await import("../dist/web/src/client/view/settings.js")),
+    ...(await import("../dist/web/src/client/view/shell.js")),
+    ...(await import("../dist/web/src/client/terminal.js")),
+  };
 }
 
-test("every WGSExtract page and titled section has a Bootstrap icon", () => {
-  // UI audit: Workflows and several Advanced sections fell back to emoji while the app showed Bootstrap Icons.
+test("every WGSExtract page and titled section has a platform-mode icon", () => {
+  // UI audit: Workflows and several Advanced sections unexpectedly fell back to emoji.
   const bundle = new URL("../../examples/WGSExtract/", import.meta.url);
-  const bootstrap = parseIconMapToml(readFileSync(new URL("iconmap.toml", bundle), "utf8")).bootstrap;
+  const { bootstrap, wgse } = parseIconMapToml(readFileSync(new URL("iconmap.toml", bundle), "utf8"));
   const missing = [];
   for (const file of readdirSync(new URL("pages/", bundle))) {
     const page = parseJsonWithComments(readFileSync(new URL(`pages/${file}`, bundle), "utf8"));
     for (const item of [page, ...(page.sections ?? []).filter((section) => section.title)]) {
-      if (!bootstrap[item.iconName]) {
+      if (!wgse[item.iconName] && !bootstrap[item.iconName]) {
         missing.push(`${page.id}/${item.id}`);
       }
     }
   }
   assert.deepEqual(missing, []);
+});
+
+test("domain icons use the shipped SVG in platform mode without replacing generic icons or emoji", async () => {
+  const { state, renderCheckboxGroup } = await clientView();
+  const { renderIcon } = await import("../dist/web/src/client/model.js");
+  state.iconMap = parseIconMapToml(`
+[wgse]
+cnv = "cnv"
+external = "<script>not an icon</script>"
+[bootstrap]
+settings = "gear"
+external = "file-text"
+[emoji]
+cnv = "📊"
+`);
+  const control = { id: "calls", kind: "checkboxGroup", options: [{ id: "cnv", title: "Copy number", iconName: "cnv" }] };
+  const rendered = renderCheckboxGroup(control);
+  assert.match(rendered, /<svg[^>]+aria-hidden="true"[^>]*>.*<\/svg><\/span><span>Copy number<\/span>/);
+  assert.match(renderIcon("settings", null, ""), /bi-gear/);
+  assert.match(renderIcon("external", null, ""), /bi-file-text/);
+  state.iconSet = "emoji";
+  assert.match(renderCheckboxGroup(control), /emoji-icon[^>]*>📊<\/span>/);
+  assert.doesNotMatch(renderCheckboxGroup(control), /<svg/);
 });
 
 test("a section with only actions has no blank header or controls band", async () => {
@@ -40,6 +77,62 @@ test("a section with only actions has no blank header or controls band", async (
   assert.match(commands, /data-action-id="run"/);
   assert.doesNotMatch(commands, /class="controls"/);
   assert.doesNotMatch(renderSection(untitled, page), /section-header/);
+});
+
+test("#1974: action estimates show units and speak the approximate duration in the app language", async () => {
+  const { state, renderActions } = await clientView();
+  for (const [locale, minutes, visible, spoken] of [
+    ["en", 30, "≈ 30 min", "Estimated time: about 30 minutes"],
+    ["en", 120, "≈ 2 h", "Estimated time: about 2 hours"],
+    ["fr", 90, "≈ 1 h 30 min", "Durée estimée : environ 1 heure et 30 minutes"],
+  ]) {
+    state.localizationCode = locale;
+    state.labels = localizationLabels(parseTomlStrings(readFileSync(new URL(`../../resources/BuiltinStrings/strings.${locale}.toml`, import.meta.url), "utf8")));
+    const html = renderActions([{ id: "run", title: "Run", estimatedDurationMinutes: minutes }], {}, { pageID: "page", sectionID: "commands" });
+    assert.ok(html.replaceAll(/\u00a0|\u202f/g, " ").includes(`aria-label="${spoken}"`), html);
+    assert.ok(html.includes(`<span>${visible}</span>`), html);
+  }
+});
+
+test("#1974: Basic names goals, Advanced names tools, and Haplogroup Analysis has one primary button", async () => {
+  const { renderActions } = await clientView();
+  const root = new URL("../../examples/WGSExtract/", import.meta.url);
+  const table = parseTomlStrings(readFileSync(new URL("strings/strings.en.toml", root), "utf8"));
+  const manifest = localizeManifest(await loadManifestFromRoot(fileURLToPath(root)), table);
+  const haplogroups = manifest.pages.find(({ id }) => id === "info-bam").sections.find(({ id }) => id === "haplogroup-analysis");
+  const microarray = manifest.pages.find(({ id }) => id === "extract").sections.find(({ id }) => id === "microarray-formats");
+  for (const [mode, y, mt, dnaFiles] of [
+    ["basic", "Find Y haplogroup", "Find mtDNA haplogroup", "Make files for DNA-testing sites (GEDmatch, MyHeritage, FTDNA…)"],
+    ["advanced", "Run Yleaf", "Run Mito Haplogrep", "Generate Microarray Target Formats"],
+  ]) {
+    const ancestry = renderActions(visibleActions(haplogroups.actions, mode), {}, { pageID: "info-bam", sectionID: haplogroups.id });
+    const formats = renderActions(visibleActions(microarray.actions, mode), {}, { pageID: "extract", sectionID: microarray.id });
+    assert.match(ancestry, /class="action-button primary[^"]*" data-action-id="run-yleaf"/);
+    assert.match(ancestry, /class="action-button secondary[^"]*" data-action-id="run-haplogrep"/);
+    assert.ok(ancestry.includes(`<span>${y}</span>`));
+    assert.ok(ancestry.includes(`<span>${mt}</span>`));
+    assert.ok(formats.includes(`<span>${dnaFiles}</span>`));
+  }
+});
+
+test("#1974: the primary Example Datasets button follows the requested download", async () => {
+  const { renderActions } = await clientView();
+  const root = new URL("../../examples/WGSExtract/", import.meta.url);
+  const manifest = await loadManifestFromRoot(fileURLToPath(root));
+  const section = manifest.pages.find(({ id }) => id === "datasets").sections.find(({ id }) => id === "example-datasets");
+  const actions = visibleActions(section.actions, "advanced");
+  for (const [tag, all, expected] of [
+    ["", false, "example-download"],
+    ["cram", false, "example-download-large-tag"],
+    ["cram", true, "example-download-all"],
+  ]) {
+    const html = renderActions(actions, {
+      fieldValues: { example_tag: tag },
+      checkedOptions: { example_all: all ? "--all" : "" },
+    }, { pageID: "datasets", sectionID: section.id });
+    const primary = [...html.matchAll(/class="action-button primary[^"]*" data-action-id="([^"]+)"/g)];
+    assert.deepEqual(primary.map(([, id]) => id), [expected]);
+  }
 });
 
 test("a rows checkbox group without a group name does not indent its options", async () => {
@@ -128,8 +221,9 @@ test("an action without a disk estimate shows no empty precheck banner", async (
   const { actionPrecheckKey, contextWithFileState } = await import("../dist/web/src/client/operations.js");
   const action = { id: "realign", title: "Realign", precheck: { diskSpaceGB: "10" }, command: { executable: "tool" } };
   const context = { fieldValues: {}, checkedOptions: {}, configValues: {}, rowValues: {} };
-  const key = actionPrecheckKey(action, contextWithFileState(context));
-  const render = () => renderActions([action], context, { pageID: "extract", sectionID: "realign" });
+  const owner = { pageID: "extract", sectionID: "realign" };
+  const key = actionPrecheckKey(action, contextWithFileState(context), { ...owner, actionID: action.id });
+  const render = () => renderActions([action], context, owner);
 
   state.actionPrechecks.set(key, {});
   assert.doesNotMatch(render(), /precheck-banner/);
@@ -157,6 +251,30 @@ test("a path field shows its full path on hover", async () => {
   assert.doesNotMatch(renderTextControl({ id: "bam_path", kind: "path", label: "BAM/CRAM" }), /title=/);
 });
 
+test("Reference Data Path shows the resolved folder without rewriting its workspace template", async () => {
+  const { state, renderTextControl } = await clientView();
+  const page = parseJsonWithComments(readFileSync(new URL("../../examples/WGSExtract/pages/library.json", import.meta.url), "utf8"));
+  const control = page.sections.flatMap((section) => section.controls ?? []).find(({ id }) => id === "ref_path");
+  state.bundleRootPath = "/application/bundle";
+  state.usersWorkspacePath = "/volumes/large disk/wgs-extract";
+  state.fieldValues = { ref_path: "{{usersWorkspace}}/reference" };
+  assert.match(renderTextControl(control), /value="\/volumes\/large disk\/wgs-extract\/reference"/);
+  assert.equal(state.fieldValues.ref_path, "{{usersWorkspace}}/reference");
+
+  state.usersWorkspacePath = "D:\\large disk\\wgs-extract";
+  assert.match(renderTextControl(control), /value="D:\\large disk\\wgs-extract\\reference"/);
+  state.fieldValues.ref_path = "{{bundleWorkspace}}/reference";
+  assert.match(renderTextControl(control), /value="\/application\/bundle\/reference"/);
+  state.dataSourcePayloads.set("control:reference_data", { displayPaths: { ref_path: "/home/owner/reference" } });
+  for (const configured of ["~/reference", "reference"]) {
+    state.fieldValues.ref_path = configured;
+    assert.match(renderTextControl(control), /value="\/home\/owner\/reference"/);
+    assert.equal(state.fieldValues.ref_path, configured);
+  }
+  state.fieldValues.ref_path = "/custom/reference";
+  assert.match(renderTextControl(control), /value="\/custom\/reference"/);
+});
+
 test("setup steps name their kind in words, never the manifest id", async () => {
   // Owner request: Settings showed internal step kinds such as "setupScript" and "pathTool".
   const { setupStepKinds } = await import("../dist/shared/setup-step-kinds.js");
@@ -169,13 +287,106 @@ test("setup steps name their kind in words, never the manifest id", async () => 
       id: "demo", pages: [],
       setup: { steps: [...setupStepKinds, "futureKind"].map((kind) => ({ id: kind, kind, label: kind, value: "x" })) },
     };
-    const kinds = [...renderSetupStatusSection().matchAll(/class="setup-step-kind">([^<]*)</g)].map((match) => match[1]);
+    const [appUpdater, ...kinds] = [...renderSetupStatusSection().matchAll(/class="setup-step-kind">([^<]*)</g)].map((match) => match[1]);
+    assert.equal(appUpdater, state.labels.setupStepKindAppUpdateLabel, "the app's own update check comes first");
     assert.equal(kinds.length, setupStepKinds.length + 1);
     assert.equal(kinds.at(-1), "", "an unknown kind shows nothing");
     for (const [index, kind] of setupStepKinds.entries()) {
       assert.ok(kinds[index] && kinds[index] !== kind, `${locale}: ${kind} shows "${kinds[index]}"`);
     }
   }
+});
+
+test("setup's first step reports the app's own update check", async () => {
+  // Owner request: rerunning setup also shows whether the app itself needs an update.
+  const { state, renderSetupStatusSection } = await clientView();
+  state.labels = {};
+  state.manifest = { id: "demo", pages: [], setup: { steps: [{ id: "tool", kind: "pathTool", label: "Tool", value: "x" }] } };
+  state.networkSettings = { consent: "accepted", allowUpdateChecks: true, mode: "full", detectedCost: "unknown" };
+  const appRow = () => {
+    const html = renderSetupStatusSection();
+    const row = /<li class="setup-step (\w+)" data-setup-app-update>[\s\S]*?class="setup-step-label">([^<]*)</.exec(html);
+    assert.ok(row, "the app update row renders");
+    assert.ok(html.indexOf("data-setup-app-update") < html.indexOf(">Tool<"), "it is the first step");
+    return [row[1], row[2]];
+  };
+  Object.assign(state.update, { supported: false, checked: false, status: "idle" });
+  assert.deepEqual(appRow(), ["pending", "Unavailable"]);
+  Object.assign(state.update, { supported: true, status: "checking" });
+  assert.deepEqual(appRow(), ["running", "Running"]);
+  Object.assign(state.update, { checked: true, status: "none" });
+  assert.deepEqual(appRow(), ["ok", "OK"]);
+  Object.assign(state.update, { status: "available" });
+  assert.deepEqual(appRow(), ["warning", "Update available"]);
+  Object.assign(state.update, { status: "error" });
+  assert.deepEqual(appRow(), ["failed", "Failed"]);
+  // A failed startup check is quiet in the sidebar, but Setup reports it.
+  Object.assign(state.update, { checked: true, status: "idle" });
+  assert.deepEqual(appRow(), ["failed", "Failed"]);
+  // A found update stays reported after its download fails.
+  Object.assign(state.update, { status: "error", availableVersion: "0.9.1" });
+  assert.deepEqual(appRow(), ["warning", "Update available"]);
+  Object.assign(state.update, { status: "none", availableVersion: "" });
+  state.networkSettings.allowUpdateChecks = false;
+  assert.deepEqual(appRow(), ["pending", "Off"]);
+  Object.assign(state.networkSettings, { allowUpdateChecks: true, mode: "off" });
+  assert.deepEqual(appRow(), ["pending", "Off"]);
+});
+
+test("Setup ends with Network mode and Allow check for updates, greyed out and unchecked while Off", async () => {
+  // Owner request: Network mode sits at the bottom of Setup, with a separate update-check checkbox.
+  const { state, renderSetupStatusSection } = await clientView();
+  state.labels = { networkMode: "Network mode" };
+  state.manifest = { id: "demo", pages: [], setup: { steps: [{ id: "tool", kind: "pathTool", label: "Tool", value: "x" }] } };
+  state.setupRun = { status: "ok", results: [] };
+  state.setupExpanded = false;
+  const checkbox = () => /<input type="checkbox" data-network-setting="allowUpdateChecks"[^>]*>/.exec(renderSetupStatusSection())?.[0] ?? "";
+  state.networkSettings = { consent: "accepted", allowUpdateChecks: true, mode: "low", detectedCost: "unknown" };
+  const html = renderSetupStatusSection();
+  assert.match(html, /id="network-mode-picker"/, "visible even with the steps collapsed");
+  assert.ok(html.indexOf("network-mode-picker") < html.indexOf("allowUpdateChecks"), "the checkbox is below Network mode");
+  assert.match(checkbox(), / checked/);
+  assert.doesNotMatch(checkbox(), /disabled/);
+  state.networkSettings.allowUpdateChecks = false;
+  assert.doesNotMatch(checkbox(), / checked/);
+  Object.assign(state.networkSettings, { allowUpdateChecks: true, mode: "off" });
+  assert.doesNotMatch(checkbox(), / checked/);
+  assert.match(checkbox(), /disabled/);
+});
+
+test("the app version turns red when out of date, and a development run always is", async () => {
+  // Owner request: an out-of-date version shows in red; Dev mode is out of date by definition.
+  const { state, renderBundleHeader } = await clientView();
+  state.labels = { setupVersionLabel: "Version", appVersionDevLabel: "Dev" };
+  state.manifest = { id: "demo", displayName: "Demo", pages: [] };
+  const version = () => /<p class="app-version([^"]*)"[^>]*>([^<]*)</.exec(renderBundleHeader())?.slice(1, 3);
+  Object.assign(state, { appVersion: "0.9.0", appVersionDev: false });
+  Object.assign(state.update, { status: "none" });
+  assert.deepEqual(version(), ["", "Version 0.9.0"]);
+  state.update.status = "available";
+  assert.deepEqual(version(), [" out-of-date", "Version 0.9.0"]);
+  // A failed download or install, or checking again, keeps the version the check found.
+  Object.assign(state.update, { status: "error", availableVersion: "0.9.1" });
+  assert.deepEqual(version(), [" out-of-date", "Version 0.9.0"]);
+  Object.assign(state.update, { status: "checking" });
+  assert.deepEqual(version(), [" out-of-date", "Version 0.9.0"]);
+  Object.assign(state.update, { status: "none", availableVersion: "" });
+  Object.assign(state, { appVersionDev: true });
+  state.update.status = "none";
+  assert.deepEqual(version(), [" out-of-date", "Version 0.9.0 Dev"]);
+});
+
+test("Standard UI Options starts collapsed and opens with its toggle", async () => {
+  // Owner request: Standard UI Options is collapsible, collapsed by default.
+  const { state, renderStandardOptionsAccessory } = await clientView();
+  state.labels = { standardOptionsSectionTitle: "Standard UI Options", networkMode: "Network mode" };
+  const html = () => renderStandardOptionsAccessory();
+  assert.match(html(), /data-section-toggle="settings\/standard-ui-options" aria-expanded="false"/);
+  assert.doesNotMatch(html(), /data-locale-picker|data-icon-set-picker/);
+  state.toggledSections.add("settings/standard-ui-options");
+  assert.match(html(), /aria-expanded="true"/);
+  assert.match(html(), /data-icon-set-picker/);
+  assert.doesNotMatch(html(), /network-mode-picker/, "Network mode lives in Setup");
 });
 
 test("a long library table scrolls under a header row that stays in view", async () => {
@@ -188,11 +399,65 @@ test("a long library table scrolls under a header row that stays in view", async
     { pageID: "genomes", sectionID: "list", controlID: "genomes" },
   );
   // The table is its own scroll area: keyboard-scrollable, named, and keyed so a re-render keeps its place.
-  assert.match(html, /class="table-wrap" data-scroll-key="control:genomes" tabindex="0" role="region" aria-label="Genomes"><table>\s*<thead><tr>\s*<th>Name<\/th>/);
+  assert.match(html, /class="table-wrap" data-scroll-key="control:genomes" tabindex="0" role="region" aria-label="Genomes"><table>\s*<thead><tr>\s*<th aria-sort="none"><button type="button" class="column-sort" data-library-sort="control:genomes" data-library-sort-column="name"[^>]*>Name</);
 
   const css = readFileSync(new URL("../web/styles.css", import.meta.url), "utf8");
   assert.match(css, /\.table-wrap \{[^}]*max-height:[^}]*overflow: auto;/);
   assert.match(css, /\.table-wrap thead th \{[^}]*position: sticky;[^}]*top: 0;/);
+});
+
+test("library table headings sort ascending, then descending, and Default Sort restores the original order", async () => {
+  // Owner request: sortable column headings on Reference Data, Reference Genomes and Tools, and a Default Sort button.
+  const { state, renderLibraryList } = await clientView();
+  const { nextLibrarySort } = await import("../dist/web/src/client/view/library-sort.js");
+  state.labels = { actionsColumnTitle: "Actions", librarySortDefaultTitle: "Default Sort", libraryFilterLabel: "Filter" };
+  const control = {
+    id: "genomes", kind: "libraryList", label: "Genomes",
+    columns: [{ id: "name", title: "Name" }, { id: "size", title: "Size" }],
+    rowTemplate: { id: "{{id}}", title: "{{id}}", values: { size: "{{size}}" } },
+    items: [{ id: "hs38", size: "3.1 GB" }, { id: "T2T v10", size: "" }, { id: "hg19", size: "900 MB" }, { id: "T2T v9", size: "12 GB" }],
+  };
+  const render = () => renderLibraryList(control, { fieldValues: {}, checkedOptions: {}, configValues: {}, rowValues: {} }, { pageID: "genomes", sectionID: "list", controlID: "genomes" });
+  // A cell's text: the text runs between its tags, read out rather than stripping tags from the markup.
+  const cellText = (html) => [...html.matchAll(/(?:^|>)([^<]*)/g)].map(([, text]) => text).join("").trim();
+  const cells = (index) => [...render().matchAll(/<tr data-filter-text=[^>]*>([\s\S]*?)<\/tr>/g)]
+    .map((row) => cellText([...row[1].matchAll(/<td>([\s\S]*?)<\/td>/g)][index]?.[1] ?? ""));
+  const sort = (column) => state.librarySorts.set("control:genomes", nextLibrarySort(state.librarySorts.get("control:genomes"), column));
+  const resetButton = () => /<button[^>]*data-library-sort-reset="control:genomes"[^>]*>/.exec(render())?.[0] ?? "";
+  const original = cells(0);
+  assert.deepEqual(original, ["hs38", "T2T v10", "hg19", "T2T v9"]);
+  assert.match(resetButton(), /disabled/, "nothing to reset before a column is chosen");
+
+  sort("size");
+  assert.deepEqual(cells(1), ["900 MB", "3.1 GB", "12 GB", ""], "sizes compare by bytes, ascending first; an empty cell stays last");
+  assert.match(render(), /<th aria-sort="ascending"><button[^>]*data-library-sort-column="size"[^>]*>Size<span class="column-sort-arrow" aria-hidden="true">▲</);
+  assert.doesNotMatch(resetButton(), /disabled/);
+
+  sort("size");
+  assert.deepEqual(cells(1), ["12 GB", "3.1 GB", "900 MB", ""], "a second click reverses; an empty cell still stays last");
+  assert.match(render(), /<th aria-sort="descending"><button[^>]*data-library-sort-column="size"[^>]*>Size<span class="column-sort-arrow" aria-hidden="true">▼</);
+
+  sort("name");
+  assert.deepEqual(cells(0), ["hg19", "hs38", "T2T v9", "T2T v10"], "another column starts ascending, in natural order");
+
+  state.librarySorts.delete("control:genomes");
+  assert.deepEqual(cells(0), original, "Default Sort restores the data source's order");
+  assert.match(resetButton(), /disabled/);
+});
+
+test("Size sorting reads Reference Data's estimated, annotated and range sizes", async () => {
+  // Review of #1701: Reference Data shows sizes such as "~40 KB", "~25 MB (built)", "~85 GB / build" and "~12–20 GB".
+  const { sizeInBytes, sortedRows } = await import("../dist/web/src/client/view/library-sort.js");
+  assert.equal(sizeInBytes("~40 KB"), 40e3);
+  assert.equal(sizeInBytes("~25 MB (built)"), 25e6);
+  assert.equal(sizeInBytes("~85 GB / build"), 85e9);
+  assert.equal(sizeInBytes("~12–20 GB"), 12e9, "a range sorts by its low end");
+  assert.equal(sizeInBytes("1.4 GB"), 1.4e9);
+  assert.equal(sizeInBytes("v2.1.1"), undefined);
+  const sizes = ["~1.5 GB", "~40 KB", "~12–20 GB", "~25 MB (built)", "1.4 GB", "~85 GB / build", "~2 MB", "~10 GB (v2.1.1)"];
+  const rows = sizes.map((size, index) => ({ id: String(index), title: String(index), values: { size } }));
+  const sorted = sortedRows(rows, [{ id: "size", title: "Size" }], { column: "size", descending: false }).map((row) => row.values.size);
+  assert.deepEqual(sorted, ["~40 KB", "~2 MB", "~25 MB (built)", "1.4 GB", "~1.5 GB", "~10 GB (v2.1.1)", "~12–20 GB", "~85 GB / build"]);
 });
 
 test("re-rendering keeps a scrolled table where it was", async () => {
@@ -209,4 +474,226 @@ test("re-rendering keeps a scrolled table where it was", async () => {
 
   assert.equal(genomes.scrollTop, 640);
   assert.equal(other.scrollTop, 0, "a table that wasn't there before starts at the top");
+});
+
+test("a checkbox matrix shows each tool's row, offers only its types, and greys out a tool that isn't installed", async () => {
+  const { state, renderSection } = await clientView();
+  const matrix = {
+    id: "callers", kind: "checkboxMatrix", label: "Callers", rowHeader: "Tool",
+    unavailableTooltip: "%{tool} can't run here. %{note}", installTooltip: "%{tool} isn't installed.",
+    columns: [{ id: "snp", title: "SNP" }, { id: "sv", title: "SV", advancedOnly: true }],
+    matrixRows: ["types_fast", "types_sv"],
+    dataSource: { path: "deps.sh" },
+  };
+  const fast = { id: "types_fast", kind: "checkboxGroup", label: "Fast", tools: ["fast"], action: "run-fast", options: [{ id: "snp", title: "SNP", selected: true }] };
+  const sv = { id: "types_sv", kind: "checkboxGroup", label: "SVer", tools: ["sver"], action: "run-sv", advancedOnly: true,
+    options: [{ id: "sv", title: "SV", fixed: true, selected: true, disabledTooltip: "Always SVs." }] };
+  const run = (id) => ({ id, title: id, command: { executable: "tool", arguments: [id] } });
+  const section = { id: "calling", title: "Calling", collapsible: false, controls: [matrix, fast, sv], actions: [run("run-fast"), run("run-sv"), run("other")] };
+  const page = { id: "page", title: "Page", sections: [section] };
+  state.manifest = { id: "demo", pages: [page] };
+  state.uiMode = "advanced";
+  state.dataSourcePayloads.set("control:callers", { tools: {
+    fast: { status: "installed", canInstall: false, note: "" },
+    sver: { status: "unavailable", canInstall: false, note: "Linux only." },
+  } });
+  const html = renderSection(section, page);
+  const rows = html.match(/<tr[\s\S]*?<\/tr>/g).slice(1);
+  assert.equal(rows.length, 2);
+  // Each row runs its own action; the section doesn't repeat those below the matrix.
+  assert.match(rows[0], /data-action-id="run-fast"/);
+  assert.equal(html.match(/data-action-id="run-fast"/g).length, 1);
+  assert.match(html, /data-action-id="other"/);
+  // The installed tool's types are choices; it has no SV cell.
+  assert.match(rows[0], /data-check-group="types_fast" value="snp"[^>]* checked/);
+  assert.equal(rows[0].match(/type="checkbox"/g).length, 1);
+  // The tool that can't run here is greyed out: its button is disabled and says why.
+  assert.match(rows[1], /class="disabled"/);
+  assert.match(rows[1], /SVer can('|&#39;)t run here\. Linux only\./);
+  assert.match(rows[1], /<button[^>]*data-action-id="run-sv"[\s\S]*?disabled>/);
+  // Basic mode leaves out the Advanced row and column.
+  state.uiMode = "basic";
+  const basic = renderSection(section, page);
+  assert.doesNotMatch(basic, /run-sv|>SV</);
+  assert.match(basic, /data-action-id="run-fast"/);
+  // (AI): a caller the CLI can also run in Docker stays usable while its host tool is merely missing,
+  // and is greyed out only when it can't run on this computer at all.
+  state.uiMode = "advanced";
+  fast.containerFallback = true;
+  const fallback = (status) => {
+    state.dataSourcePayloads.set("control:callers", { tools: {
+      fast: { status, canInstall: true, note: "" },
+      sver: { status: "unavailable", canInstall: false, note: "Linux only." },
+    } });
+    return renderSection(section, page).match(/<tr[\s\S]*?<\/tr>/g)[1];
+  };
+  assert.doesNotMatch(fallback("missing"), /class="disabled"/);
+  assert.match(fallback("unavailable"), /class="disabled"/);
+});
+
+test("a checkbox group's Select all, Deselect all and Recommended buttons check every shown option, none, or the defaults", async () => {
+  const { renderActions } = await clientView();
+  const { bulkSelection } = await import("../dist/shared/rendering.js");
+  const control = {
+    id: "formats", kind: "checkboxGroup", label: "Formats",
+    options: [{ id: "v5", title: "v5", selected: true }, { id: "v3", title: "v3" }, { id: "aadr", title: "AADR", advancedOnly: true }],
+  };
+  const select = (kind) => ({ id: kind, title: kind, checkSelection: { control: "formats", kind } });
+  const html = renderActions(
+    [{ id: "generate", title: "Generate", command: { executable: "tool" } }, select("all"), select("none"), select("recommended")],
+    {}, { pageID: "page", sectionID: "formats" },
+  );
+  // The buttons share the Generate button's line.
+  const stacks = html.split('class="action-stack').slice(1);
+  assert.equal(stacks.length, 1);
+  const line = stacks[0].slice(stacks[0].indexOf('class="action-button-line"'));
+  assert.match(line, /data-action-id="generate"[\s\S]*data-bulk="all"/);
+  assert.deepEqual([...line.matchAll(/data-bulk="(\w+)"/g)].map((match) => match[1]), ["all", "none", "recommended"]);
+  assert.deepEqual([...bulkSelection(control, "all", [], "advanced")].sort(), ["aadr", "v3", "v5"]);
+  // Basic mode's buttons leave alone the choices it hides.
+  assert.deepEqual([...bulkSelection(control, "all", ["aadr"], "basic")].sort(), ["aadr", "v3", "v5"]);
+  assert.deepEqual([...bulkSelection(control, "none", ["v3", "aadr"], "basic")], ["aadr"]);
+  assert.deepEqual([...bulkSelection(control, "recommended", ["v3", "aadr"], "advanced")], ["v5"]);
+});
+
+test("checkbox options marked with a footnote get its number, and the group lists the notes it uses", async () => {
+  const { renderCheckboxGroup } = await clientView();
+  const html = renderCheckboxGroup({
+    id: "formats", kind: "checkboxGroup", label: "Formats",
+    footnotes: [{ id: "build36", text: "In Build 36." }, { id: "build38", text: "In Build 38." }],
+    options: [{ id: "a", title: "A" }, { id: "b", title: "B", footnote: "build38" }],
+  });
+  // Build 38 keeps its number 2 though Build 36 isn't used here.
+  assert.match(html, /B<sup class="footnote-ref"[^>]*>2<\/sup>/);
+  assert.match(html, /<ol class="footnotes"><li[^>]*><sup[^>]*>2<\/sup> In Build 38\.<\/li><\/ol>/);
+  assert.doesNotMatch(html, /In Build 36/);
+});
+
+test("Variant Calling places Select All and Deselect All inline beside Merged and Realign hoists its disk estimate above one button row", async () => {
+  const { state, renderSection, renderActionRows } = await clientView();
+  const { actionPrecheckKey, contextWithFileState } = await import("../dist/web/src/client/operations.js");
+  const matrix = {
+    id: "callers", kind: "checkboxMatrix", label: "Callers", rowHeader: "Tool",
+    columns: [{ id: "snp", title: "SNP" }], matrixRows: ["types_fast"],
+  };
+  const fast = { id: "types_fast", kind: "checkboxGroup", label: "Fast", action: "run-fast", options: [{ id: "snp", title: "SNP", selected: true }] };
+  const merge = { id: "vcf_merge", kind: "checkboxGroup", label: "Merged", layout: "inline", options: [{ id: "--merge", title: "Merged" }] };
+  const section = {
+    id: "calling", title: "Calling", collapsible: false,
+    controls: [matrix, fast, merge],
+    actions: [
+      { id: "run-fast", title: "Fast", command: { executable: "tool" } },
+      { id: "sel-all", title: "Select All", advancedOnly: true, checkSelection: { control: "callers", kind: "all" } },
+      { id: "sel-none", title: "Deselect All", advancedOnly: true, checkSelection: { control: "callers", kind: "none" } },
+    ],
+  };
+  const page = { id: "extract", title: "Extract", sections: [section] };
+  state.manifest = { id: "demo", pages: [page] };
+  state.uiMode = "advanced";
+  const advHtml = renderSection(section, page);
+  assert.match(advHtml, /class="control-row"[\s\S]*Merged[\s\S]*class="control-row-actions"[\s\S]*data-check-bulk="callers" data-bulk="all"[\s\S]*data-bulk="none"/);
+  state.uiMode = "basic";
+  assert.doesNotMatch(renderSection(section, page), /data-check-bulk="callers"/);
+
+  const realign = { id: "realign", title: "Realign", precheck: { diskSpaceGB: "10" }, command: { executable: "tool" } };
+  const unalign = { id: "unalign", title: "Unalign", command: { executable: "tool" } };
+  const context = { fieldValues: {}, checkedOptions: {}, configValues: {}, rowValues: {} };
+  const owner = { pageID: "extract", sectionID: "realign-commands" };
+  const key = actionPrecheckKey(realign, contextWithFileState(context), { ...owner, actionID: realign.id });
+  state.actionPrechecks.set(key, { severity: "info", title: "Disk space estimate", message: "Estimated 10 GB needed." });
+  const rowHtml = renderActionRows([realign, unalign], context, owner, new Map());
+  assert.match(rowHtml, /class="action-row"><div class="action-row-prechecks">[\s\S]*Estimated 10 GB needed\.[\s\S]*<\/div>\s*<span class="action-stack"[\s\S]*data-action-id="realign"[\s\S]*data-action-id="unalign"/);
+});
+
+test("checkboxMatrix serializes overlapping bulk updates and keeps installed fixed cells clickable", async () => {
+  const { state, renderSection } = await clientView();
+  const { checkedOptionGroupsChanged } = await import("../dist/web/src/client/operations.js");
+  const { readFileSync } = await import("node:fs");
+  const matrix = {
+    id: "callers", kind: "checkboxMatrix", label: "Callers", rowHeader: "Tool",
+    installTooltip: "%{tool} isn't installed.",
+    columns: [{ id: "snp", title: "SNP" }, { id: "indel", title: "Indel" }],
+    matrixRows: ["types_fixed", "types_missing"],
+    dataSource: { path: "deps.sh" },
+  };
+  const fixedRow = {
+    id: "types_fixed", kind: "checkboxGroup", label: "FixedCaller", tools: ["fixed"], action: "run-fixed",
+    options: [{ id: "snp", title: "SNP", fixed: true, selected: true }, { id: "indel", title: "Indel", fixed: true, selected: true }],
+  };
+  const missingRow = {
+    id: "types_missing", kind: "checkboxGroup", label: "MissingCaller", tools: ["missing"], action: "run-missing",
+    options: [{ id: "snp", title: "SNP", fixed: true, selected: true }],
+  };
+  const run = (id, rowID) => ({
+    id, title: id, command: { executable: "tool", arguments: [id] },
+    disabledWhen: [{ placeholder: rowID, exists: false }],
+  });
+  const section = { id: "calling", title: "Calling", collapsible: false, controls: [matrix, fixedRow, missingRow], actions: [run("run-fixed", "types_fixed"), run("run-missing", "types_missing")] };
+  const page = { id: "page", title: "Page", sections: [section] };
+  state.manifest = { id: "demo", pages: [page] };
+  state.uiMode = "advanced";
+  state.dataSourcePayloads.set("control:callers", { tools: {
+    fixed: { status: "installed", canInstall: false, note: "" },
+    missing: { status: "missing", canInstall: true, note: "" },
+  } });
+
+  // Installed fixed cells stay clickable (with data-check-fixed="true") while unavailable ones stay disabled.
+  state.checkedOptions = { types_fixed: new Set(), types_missing: new Set() };
+  const html = renderSection(section, page);
+  const rows = html.match(/<tr[\s\S]*?<\/tr>/g).slice(1);
+  assert.match(rows[0], /data-check-group="types_fixed" value="snp" data-check-fixed="true"[^>]*>(?!.*disabled)/);
+  assert.doesNotMatch(rows[0], /data-check-group="types_fixed"[^>]*disabled/);
+  assert.match(rows[0], /<button[^>]*data-action-id="run-fixed"[\s\S]*?disabled>/);
+  assert.match(rows[1], /data-check-group="types_missing"[^>]*disabled/);
+
+  // Overlapping bulk updates (Select All immediately followed by Deselect All) persist strictly in click order.
+  const originalFetch = globalThis.fetch;
+  const savedBodies = [];
+  let markFirstStarted;
+  let releaseFirst;
+  const firstStarted = new Promise((resolve) => { markFirstStarted = resolve; });
+  const firstHold = new Promise((resolve) => { releaseFirst = resolve; });
+  globalThis.fetch = async (_url, init) => {
+    const body = JSON.parse(init.body);
+    savedBodies.push(body.state.checkedOptions);
+    if (savedBodies.length === 1) {
+      markFirstStarted();
+      await firstHold;
+    }
+    return new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } });
+  };
+  try {
+    const first = checkedOptionGroupsChanged([
+      { control: fixedRow, selectedIDs: new Set(["snp", "indel"]) },
+      { control: missingRow, selectedIDs: new Set(["snp"]) },
+    ]);
+    await firstStarted;
+    const second = checkedOptionGroupsChanged([
+      { control: fixedRow, selectedIDs: new Set() },
+      { control: missingRow, selectedIDs: new Set() },
+    ]);
+    await Promise.resolve();
+    assert.equal(savedBodies.length, 1);
+    releaseFirst();
+    await Promise.all([first, second]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  assert.equal(savedBodies.length, 2);
+  assert.deepEqual(savedBodies[0].types_fixed, ["indel", "snp"]);
+  assert.deepEqual(savedBodies[0].types_missing, ["snp"]);
+  assert.deepEqual(savedBodies[1].types_fixed, []);
+  assert.deepEqual(savedBodies[1].types_missing, []);
+
+  // WGSExtract extract.json leaves GATK and DeepVariant without containerFallback and gates all callers via disabledWhen.
+  const extractPage = JSON.parse(readFileSync(new URL("../../examples/WGSExtract/pages/extract.json", import.meta.url), "utf8"));
+  const vc = extractPage.sections.find((entry) => entry.id === "variant-calling");
+  const byControl = new Map(vc.controls.map((c) => [c.id, c]));
+  assert.equal(byControl.get("vcf_types_gatk").containerFallback, undefined);
+  assert.equal(byControl.get("vcf_types_deepvariant").containerFallback, undefined);
+  const callerActions = vc.actions.filter((a) => !a.checkSelection);
+  assert.ok(callerActions.length >= 8);
+  for (const action of callerActions) {
+    assert.ok(Array.isArray(action.disabledWhen) && action.disabledWhen.length > 0, `${action.id} should declare disabledWhen`);
+  }
 });

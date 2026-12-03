@@ -8,15 +8,17 @@ import dataclasses
 import sys
 import textwrap
 
-from wgsextract_cli.api import support
 from wgsextract_cli.api._params import from_namespace
+from wgsextract_cli.api._specs.support import ReportIssueParams
 from wgsextract_cli.cli.registration.report_issue import register as register
 from wgsextract_cli.core.issue_report import IssueReport
 from wgsextract_cli.core.results import current_result, human_output, json_mode
 
 
 def run(args: argparse.Namespace) -> None:
-    params = from_namespace(support.ReportIssueParams, args)
+    import wgsextract_cli.api.support as support
+
+    params = from_namespace(ReportIssueParams, args)
     if "outdir" not in getattr(args, "_explicit_dests", set()):
         # Not the configured output_directory: reports go to the data folder.
         params = dataclasses.replace(params, outdir=None)
@@ -71,7 +73,9 @@ def _confirmed() -> bool:
     if json_mode() or not (sys.stdin.isatty() and sys.stdout.isatty()):
         return False
     try:
-        answer = input("Open this report on GitHub in your browser? [y/N] ")
+        from wgsextract_cli.core._interruptible_pipe import prompt
+
+        answer = prompt("Open this report on GitHub in your browser? [y/N] ")
     except EOFError:
         return False
     return answer.strip().lower() in ("y", "yes")

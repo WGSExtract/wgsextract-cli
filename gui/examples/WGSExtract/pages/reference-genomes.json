@@ -22,34 +22,6 @@
     {
       "id": "genome-management",
       "title": "sections.library.genome-management.title",
-      "actions": [
-        {
-          "id": "ref-lookup-sizes",
-          "title": "actions.reference-genomes.lookup-sizes.title",
-          "tooltip": "actions.reference-genomes.lookup-sizes.tooltip",
-          "command": {
-            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-            "arguments": [
-              "ref",
-              "library",
-              "--list",
-              "--remote-sizes"
-            ],
-            "optionalArguments": [
-              [
-                "--ref",
-                "{{ref_path}}"
-              ]
-            ]
-          },
-          "confirm": {
-            "title": "actions.reference-genomes.lookup-sizes.title",
-            "message": "actions.reference-genomes.lookup-sizes.tooltip",
-            "confirmButtonTitle": "actions.reference-genomes.lookup-sizes.title",
-            "cancelButtonTitle": "actions.library.genome-management.ref-delete.confirm.cancelButtonTitle"
-          }
-        }
-      ],
       "controls": [
         {
           "id": "reference_genomes",
@@ -85,8 +57,8 @@
               "title": "columns.library.genome-management.reference_genomes.code.title"
             },
             {
-              "id": "build",
-              "title": "columns.library.genome-management.reference_genomes.build.title"
+              "id": "tag",
+              "title": "columns.library.genome-management.reference_genomes.tag.title"
             },
             {
               "id": "source",
@@ -95,10 +67,6 @@
             {
               "id": "sn",
               "title": "columns.library.genome-management.reference_genomes.sn.title"
-            },
-            {
-              "id": "size",
-              "title": "columns.library.genome-management.reference_genomes.size.title"
             }
           ],
           "rowActions": [
@@ -129,6 +97,7 @@
             },
             {
               "id": "ref-index",
+              "primaryInput": "row.ref",
               "title": "actions.library.genome-management.ref-index.title",
               "tooltip": "actions.library.genome-management.ref-index.tooltip",
               "command": {
@@ -158,6 +127,7 @@
             },
             {
               "id": "ref-verify",
+              "primaryInput": "row.ref",
               "title": "actions.library.genome-management.ref-verify.title",
               "tooltip": "actions.library.genome-management.ref-verify.tooltip",
               "command": {
@@ -184,6 +154,7 @@
             },
             {
               "id": "ref-count-ns",
+              "primaryInput": "row.ref",
               "title": "actions.library.genome-management.ref-count-ns.title",
               "tooltip": "actions.library.genome-management.ref-count-ns.tooltip",
               "command": {
@@ -210,6 +181,7 @@
             },
             {
               "id": "ref-delete",
+              "primaryInput": "row.final",
               "title": "actions.library.genome-management.ref-delete.title",
               "role": "destructive",
               "tooltip": "actions.library.genome-management.ref-delete.tooltip",
@@ -280,9 +252,8 @@
             "status": "{{status}}",
             "values": {
               "name": "{{name}}",
-              "build": "{{build}}",
+              "tag": "{{tag}}",
               "source": "{{source}}",
-              "size": "{{size}}",
               "code": "{{code}}",
               "final": "{{final}}",
               "ref": "{{ref}}",
@@ -319,10 +290,10 @@
           "advancedOnly": true
         }
       ],
-      "iconName": "library",
+      "iconName": "reference-genome",
       "textIcon": "📚"
     }
   ],
-  "iconName": "index-reference",
+  "iconName": "reference-genome",
   "textIcon": "🧬"
 }

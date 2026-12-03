@@ -12,10 +12,10 @@ from pathlib import Path
 import pytest
 
 from tests.home_isolation import state_directory_setting
+from wgsextract_cli.api._specs._examples_catalog import EXAMPLES
 from wgsextract_cli.cli import help as cli_help
 from wgsextract_cli.cli import hints, parser
 from wgsextract_cli.commands._advanced_options import ADVANCED_OPTIONS, COMMON_ADVANCED
-from wgsextract_cli.commands._examples_catalog import EXAMPLES
 from wgsextract_cli.commands._help_catalog import COMMAND_HELP
 from wgsextract_cli.commands._help_topics import HELP_TOPICS
 from wgsextract_cli.commands._next_steps import NEXT_STEPS
@@ -54,6 +54,26 @@ def root() -> parser.argparse.ArgumentParser:
 @pytest.fixture(scope="module")
 def entries(root) -> list[cli_help.CommandEntry]:
     return cli_help.command_index(root)
+
+
+def test_1537_root_help_does_not_load_command_registration_modules():
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys; from wgsextract_cli.main import main\n"
+            "try:\n"
+            "    main(['--help'])\n"
+            "except SystemExit as exc:\n"
+            "    assert exc.code == 0\n"
+            "assert not any(name.startswith('wgsextract_cli.cli.registration.') "
+            "for name in sys.modules)\n",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
 
 
 def _usage_error(argv: list[str], capsys) -> str:
@@ -99,19 +119,20 @@ def test_every_group_and_command_renders_its_help(root):
 
 
 def test_every_example_parses_to_its_own_command(entries):
+    root, base = parser.build_parser()
     for entry in entries:
         assert entry.help is not None
         for example in entry.help.examples:
             words = shlex.split(example)
             assert words[0] == "wgsextract", example
-            args, _ = parser.parse_args(*parser.build_parser(), words[1:])
+            args, _ = parser.parse_args(root, base, words[1:])
             assert args._command == entry.path, example
 
 
 def test_example_genome_examples_name_catalog_entries():
     ids = {example.example_id for example in EXAMPLES}
     tags = {tag for example in EXAMPLES for tag in example.tags}
-    assert cli_help.COMMAND_HELP["example-genome download"].examples
+    assert COMMAND_HELP["example-genome download"].examples
     for path in ("example-genome download", "example-genome list"):
         for example in COMMAND_HELP[path].examples:
             words = shlex.split(example)[3:]
@@ -137,7 +158,13 @@ def test_top_level_help_starts_with_the_core_journey(capsys):
 def test_help_all_prints_one_line_per_runnable_command(capsys, entries):
     main(["help", "--all"])
 
-    lines = [line for line in capsys.readouterr().out.splitlines() if line[:2] == "  "]
+    output = capsys.readouterr().out
+    assert "Certification" in output
+    lines = [
+        line
+        for line in output.splitlines()
+        if line.startswith("  ") and not line.startswith("  Path ")
+    ]
     listed = sorted(entries, key=lambda e: e.deprecation is not None)
     assert [line.split("  ")[1] for line in lines] == [e.path for e in listed]
     assert all(len(line) <= cli_help.INDEX_WIDTH for line in lines)
@@ -170,6 +197,7 @@ def test_help_all_json_is_a_versioned_command_index(capsys, entries):
         ["--help"],
         ["--version"],
         ["help", "--all", "--json"],
+        ["info", "--help"],
         ["serve", "--help"],
         ["help", "serve"],
         ["qc", "ancestry", "--help"],
@@ -177,8 +205,12 @@ def test_help_all_json_is_a_versioned_command_index(capsys, entries):
         ["vcf", "impute", "--help"],
     ],
 )
-def test_startup_regression_help_does_not_import_analysis_libraries(argv):
-    """CLI startup regression: help and version must not load analysis code."""
+def test_startup_regression_help_does_not_import_analysis_libraries(
+    argv: list[str] | None, tmp_path: Path
+) -> None:
+    """#1506: discovery must not load analysis, serving, or unrelated API groups."""
+    config_path = tmp_path / "config.toml"
+    config_path.touch()
     code = f"""
 import contextlib
 import io
@@ -186,13 +218,14 @@ import json
 import runpy
 import sys
 
+preloaded = set(sys.modules)
 argv = {argv!r}
 with contextlib.redirect_stdout(io.StringIO()):
     if argv is None:
         from wgsextract_cli.cli.parser import build_parser
         build_parser()[0].format_help()
     else:
-        sys.argv = ["wgsextract", *argv]
+        sys.argv = ["wgsextract", "--config", {str(config_path)!r}, *argv]
         try:
             runpy.run_module("wgsextract_cli", run_name="__main__")
         except SystemExit as error:
@@ -205,17 +238,48 @@ implementations = {{
     "wgsextract_cli.commands.score",
     "wgsextract_cli.core.pgs",
     "wgsextract_cli.commands.vcf.imputation",
+    "wgsextract_cli.server",
 }}
 if argv in (
     ["--help"], ["--version"], ["help", "--all", "--json"],
     ["serve", "--help"], ["help", "serve"],
 ):
     implementations.add("wgsextract_cli.api")
+if argv in (["--help"], ["--version"], ["help", "--all", "--json"]):
+    implementations.update({{
+        "importlib.metadata",
+        "wgsextract_cli.core.settings_schema",
+        "wgsextract_cli.core.resource_policy",
+        "wgsextract_cli.commands._help_catalog",
+        "wgsextract_cli.commands._help_topics",
+        "wgsextract_cli.core.dependencies",
+        "wgsextract_cli.core.run_log",
+        "wgsextract_cli.core.utils",
+        "concurrent.futures.thread",
+    }})
+if argv == ["--version"]:
+    implementations.update({{
+        "argparse", "wgsextract_cli.cli.parser", "wgsextract_cli.cli.help", "dataclasses",
+    }})
+if argv in (["--help"], ["--version"]):
+    implementations.update({{
+        "wgsextract_cli.cli.bootstrap", "wgsextract_cli.core.output_schema", "logging",
+        "wgsextract_cli.core.execution_context",
+    }})
+if argv == ["info", "--help"]:
+    implementations.update({{"wgsextract_cli.api.vcf", "wgsextract_cli.api._public"}})
 print(json.dumps(sorted(
-    name for name in sys.modules
+    name for name in sys.modules.keys() - preloaded
     if name.split(".")[0] in heavy or name in implementations
 )))
 """
+    if argv == ["help", "--all", "--json"]:
+        # Source installs materialize discovery on first use. Check warm startup.
+        subprocess.run(
+            [sys.executable, "-m", "wgsextract_cli.cli.help_index"],
+            cwd=ROOT,
+            check=True,
+        )
     completed = subprocess.run(
         [sys.executable, "-c", code],
         cwd=ROOT,
@@ -224,6 +288,26 @@ print(json.dumps(sorted(
         check=True,
     )
     assert json.loads(completed.stdout) == []
+
+
+@pytest.mark.parametrize("joined", [False, True])
+def test_1506_version_prints_with_desktop_config_and_keeps_warnings(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
+    joined: bool,
+) -> None:
+    from wgsextract_cli import __version__
+
+    path = tmp_path / "desktop config.toml"
+    path.write_text('cpu_threads = "many"\n', encoding="utf-8")
+    options = [f"--config={path}"] if joined else ["--config", str(path)]
+    with pytest.raises(SystemExit) as exc:
+        main([*options, "--version"])
+    assert exc.value.code == 0
+    assert capsys.readouterr().out.strip() == f"wgsextract {__version__}"
+    assert "Ignoring invalid cpu_threads" in caplog.text
+    assert str(path) in caplog.text
 
 
 def test_startup_regression_fast_index_matches_live_help(capsys):
@@ -384,17 +468,6 @@ def test_help_index_has_no_settings_from_the_users_config(tmp_path):
 def test_first_sentence_keeps_abbreviations():
     text = "Download maps (e.g. GENCODE) for genes. More detail."
     assert cli_help.first_sentence(text) == "Download maps (e.g. GENCODE) for genes."
-
-
-def test_command_reference_doc_and_site_cards_are_current(root):
-    doc = (ROOT / "docs" / "commands.md").read_text(encoding="utf-8")
-    assert doc == cli_help.render_markdown(root), "run 'pixi run gen-command-docs'"
-    site = (ROOT / "site_src" / "cli.md").read_text(encoding="utf-8")
-    start = site.index(cli_help.SITE_BLOCK_START)
-    end = site.index(cli_help.SITE_BLOCK_END) + len(cli_help.SITE_BLOCK_END) + 1
-    assert site[start:end] == cli_help.render_site_commands(), (
-        "run 'pixi run gen-command-docs'"
-    )
 
 
 def test_journey_steps_and_deprecation_replacements_are_runnable_commands():
@@ -596,6 +669,7 @@ def test_an_agent_can_go_from_help_json_to_valid_invocations(capsys):
         "23andme_v5",
     )
 
+    root, base = parser.build_parser()
     for entry in doc["commands"]:
         main(["help", *entry["path"].split(), "--json"])
         details = json.loads(capsys.readouterr().out)
@@ -610,7 +684,8 @@ def test_an_agent_can_go_from_help_json_to_valid_invocations(capsys):
                 words.append(option["flags"][0])
                 if option["type"] != "flag":
                     words.append(_value(option))
-        assert _parse(words)._command == command["path"], words
+        args, _ = parser.parse_args(root, base, words)
+        assert args._command == command["path"], words
 
 
 def test_help_stays_token_efficient(capsys, record_property):

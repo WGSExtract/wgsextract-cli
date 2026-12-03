@@ -18,28 +18,20 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import os
-import threading
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from concurrent.futures import Future, ThreadPoolExecutor  # noqa: TID251
-from dataclasses import dataclass, field, replace
-from pathlib import Path
-from typing import TYPE_CHECKING, Any, TypeVar
+from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING, Any
+
+from wgsextract_cli.core._context_state import ConfigState, execution
 
 if TYPE_CHECKING:
-    from wgsextract_cli.api._runtime import CancelToken, ProgressCallback
+    import threading
+
+    from wgsextract_cli.core._context_executor import (
+        ContextThreadPoolExecutor as ContextThreadPoolExecutor,
+    )
+    from wgsextract_cli.core.operation_signals import CancelToken, ProgressCallback
     from wgsextract_cli.core.results import CommandResult
-
-T = TypeVar("T")
-
-
-@dataclass(eq=False)
-class ConfigState:
-    """One configuration: the config.toml it is read from (None: the user's)
-    and the settings read from it."""
-
-    path: Path | None = None
-    values: dict[str, Any] = field(default_factory=dict)
-    loaded: bool = False
 
 
 @dataclass(frozen=True)
@@ -59,37 +51,38 @@ class ExecutionContext:
     config: ConfigState | None = None
     process_scope: object | None = None
     allow_downloads: bool | None = None
+    network_mode: str | None = None
+    allow_large_download: bool = False
     result_card: bool | None = None  # None: config.toml's result_card
+    compression_threads: int | str | None = None  # None inherits config
+    server_job: bool = False
 
 
 _EMPTY = ExecutionContext()  # frozen, so a safe shared default
-_CURRENT: contextvars.ContextVar[ExecutionContext] = contextvars.ContextVar(
-    "wgsextract_execution_context", default=_EMPTY
-)
 
 
 def current() -> ExecutionContext:
     """The running operation's context (an empty one outside any)."""
-    return _CURRENT.get()
+    return execution.get() or _EMPTY
 
 
 @contextlib.contextmanager
 def bound(**changes: Any) -> Iterator[ExecutionContext]:
     """Run the block with these fields of the current context replaced."""
-    context = replace(_CURRENT.get(), **changes)
-    token = _CURRENT.set(context)
+    context = replace(current(), **changes)
+    token = execution.set(context)
     try:
         yield context
     finally:
-        _CURRENT.reset(token)
+        execution.reset(token)
 
 
 def _reset_in_child() -> None:
     # A forked worker (a process pool) must not call the caller's progress
     # callback or cancel a copy of its token; the parent does both.
-    context = _CURRENT.get()
+    context = current()
     if context.progress is not None or context.cancel is not None:
-        _CURRENT.set(replace(context, progress=None, cancel=None))
+        execution.set(replace(context, progress=None, cancel=None))
 
 
 if hasattr(os, "register_at_fork"):
@@ -106,6 +99,8 @@ def context_thread(
 ) -> threading.Thread:  # noqa: TID251
     """A ``threading.Thread`` (not started) running ``target`` in a copy of
     the calling thread's context."""
+    import threading
+
     context = contextvars.copy_context()
     return threading.Thread(  # noqa: TID251
         target=context.run,
@@ -116,24 +111,10 @@ def context_thread(
     )
 
 
-class _ContextFuture(Future[T]):
-    """A future whose done-callbacks run in a copy of the context they were
-    added in, whichever thread completes or cancels it (or adds them to a
-    future already done)."""
+def __getattr__(name: str) -> object:
+    # Reading the current config does not need an executor or its worker setup.
+    if name == "ContextThreadPoolExecutor":
+        from wgsextract_cli.core._context_executor import ContextThreadPoolExecutor
 
-    def add_done_callback(self, fn: Callable[[Future[T]], object]) -> None:
-        context = contextvars.copy_context()
-        super().add_done_callback(lambda future: context.run(fn, future))
-
-
-class ContextThreadPoolExecutor(ThreadPoolExecutor):
-    """A ``ThreadPoolExecutor`` whose tasks each run in a copy of the context
-    of the thread that submitted them, and whose futures' done-callbacks run
-    in a copy of the context they were added in."""
-
-    def submit(self, fn: Callable[..., T], /, *args: Any, **kwargs: Any) -> Future[T]:
-        future = super().submit(contextvars.copy_context().run, fn, *args, **kwargs)
-        # The executor makes a plain Future; give it context-bound callbacks
-        # before anyone can add one.
-        future.__class__ = _ContextFuture
-        return future
+        return ContextThreadPoolExecutor
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

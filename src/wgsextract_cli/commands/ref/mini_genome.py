@@ -4,14 +4,12 @@ dataset library."""
 import argparse
 
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api.ref import RefTestGenomeParams
+from wgsextract_cli.api._ref_genomes import RefTestGenomeParams, mygenomes_library_for
 from wgsextract_cli.core import mini_genome, read_scope
 from wgsextract_cli.core.download_progress import format_bytes
 from wgsextract_cli.core.ref_library import removal as library_removal
 from wgsextract_cli.core.results import current_result, human_output
 from wgsextract_cli.core.utils import WGSExtractError
-
-from .status import mygenomes_library_for
 
 
 def run_test_genome(params: RefTestGenomeParams) -> None:

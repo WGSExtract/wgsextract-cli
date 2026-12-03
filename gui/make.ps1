@@ -18,13 +18,15 @@ Usage: powershell -ExecutionPolicy Bypass -File .\make.ps1 <target> [NAME=value 
   precheck           Verify development tools and repository setup.
   run                Build and serve the Web UI (BUNDLE=path PORT=port).
   dev                Serve the Web UI with watch and reload.
+  browser            Open the Web UI in a browser with watch and reload.
   tauri              Run the Tauri desktop app.
   mockups            Serve the UI redesign mockups (mockups/README.md).
   build              Compile the Web UI.
   build-tauri        Build the Tauri desktop app.
-  lint               Typecheck, validate bundles/locales, check duplication.
+  lint               Typecheck, validate bundles/locales, lint Python, check duplication.
   test               Run TypeScript and Python tests.
-  ci                 Run lint and tests.
+  tauri-check        Run Tauri unit tests and Clippy.
+  ci                 Run lint, tests and Tauri checks.
   package            Build the Tauri NSIS installer.
   clean              Remove build outputs.
 "@
@@ -51,11 +53,13 @@ function Invoke-PythonTool {
 $targets = @{
     "run" = @("run", "web")
     "dev" = @("run", "dev")
+    "browser" = @("run", "browser")
     "tauri" = @("run", "tauri")
     "build" = @("build", "web")
     "build-tauri" = @("build", "tauri")
     "lint" = @("lint")
     "test" = @("test")
+    "tauri-check" = @("tauri-check")
     "ci" = @("ci")
     "package" = @("package", "tauri")
     "clean" = @("clean")

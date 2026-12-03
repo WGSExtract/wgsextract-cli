@@ -1,7 +1,9 @@
 """``panel check`` and the ``wgsextract.panel/1`` research panel format (#1287)."""
 
 import copy
+import gzip
 import json
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -10,9 +12,14 @@ import jsonschema
 import pytest
 import tomli_w
 
+from tests.htslib_helpers import bgzip_index, needs_htslib
 from wgsextract_cli import api
-from wgsextract_cli.core.config import tomllib
 from wgsextract_cli.core.errors import CodedError
+
+if sys.version_info >= (3, 11):
+    import tomllib
+else:
+    import tomli as tomllib
 
 FIXTURES = Path(__file__).parent / "fixtures" / "panel"
 SCHEMA = json.loads(
@@ -235,6 +242,546 @@ def test_the_cli_fails_an_invalid_panel_with_its_problems(tmp_path):
         run_wgsextract("panel", "check", "--panel", str(path))
     run_wgsextract("panel", "check", "--panel", str(FIXTURES / "research_panel.toml"))
     assert not [p for p in tmp_path.iterdir() if p != path]
+
+
+def _audit_inputs(
+    tmp_path: Path,
+    *,
+    phase_set: str,
+    second_gt: str = "0|1",
+    undeclared_deepvariant: bool = False,
+    delayed_reference: bool = False,
+) -> tuple[Path, Path, Path]:
+    panel = {
+        "schema": "wgsextract.panel/1",
+        "id": "test-panel",
+        "name": "Synthetic assay",
+        "version": "1",
+        "build": "GRCh38",
+        "defaults": {
+            "max_af": 0.01,
+            "qualify": [
+                {"impacts": ["HIGH"]},
+                {"impacts": ["MODERATE"], "min_revel": 0.5, "min_cadd_phred": 20},
+            ],
+        },
+        "groups": [{"id": "group", "genes": ["MTHFR"], "recessive": ["MTHFR"]}],
+        "sites": [
+            {"id": "reference", "locus": "GRCh38:chr1:11796325:G>A"},
+            {"id": "gap", "locus": "GRCh38:chr1:11796340:G>A"},
+            {"id": "low", "locus": "GRCh38:chr1:11796335:C>A"},
+        ],
+        "haplotypes": [
+            {
+                "id": "phase",
+                "gene": "MTHFR",
+                "sites": ["GRCh38:chr1:11796321:G", "GRCh38:chr1:11796322:C"],
+                "alleles": {"left": ["A", "C"], "right": ["G", "T"]},
+            }
+        ],
+    }
+    header = """##fileformat=VCFv4.2
+##contig=<ID=chr1,length=248956422>
+##INFO=<ID=CSQ,Number=.,Type=String,Description="Format: Allele|Consequence|IMPACT|SYMBOL">
+##INFO=<ID=GNOMAD_AF,Number=A,Type=Float,Description="Frequency">
+##INFO=<ID=REVEL,Number=A,Type=Float,Description="REVEL">
+##INFO=<ID=CADD_PHRED,Number=A,Type=Float,Description="CADD">
+##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">
+##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="Quality">
+##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Depth">
+##FORMAT=<ID=MIN_DP,Number=1,Type=Integer,Description="Minimum depth">
+##FORMAT=<ID=AD,Number=R,Type=Integer,Description="Allelic depths">
+##FORMAT=<ID=PS,Number=1,Type=Integer,Description="Phase Set">
+"""
+    end_header = '##INFO=<ID=END,Number=1,Type=Integer,Description="Block end">\n'
+    if undeclared_deepvariant:
+        header += "##DeepVariant_version=1.5.0\n" + end_header
+        gheader = header
+        symbolic = "<*>"
+    else:
+        gheader = header + '##ALT=<ID=NON_REF,Description="Any ALT">\n' + end_header
+        symbolic = "<NON_REF>"
+    columns = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tTEST\n"
+    records = [
+        "11796321 . G A 50 PASS CSQ=A|stop_gained|HIGH|MTHFR;GNOMAD_AF=nan GT:DP:GQ:AD:PS 1|0:30:60:15,15:1",
+        "11796322 . C T 50 PASS CSQ=T|missense_variant|MODERATE|MTHFR;REVEL=0.9;CADD_PHRED=25;GNOMAD_AF=0.001 GT:DP:GQ:AD:PS "
+        + f"{second_gt}:30:60:15,15:{phase_set}",
+        "11796323 . A T 50 PASS CSQ=T|missense_variant|MODERATE|MTHFR;CADD_PHRED=25 GT:DP:GQ 1/1:30:60",
+        "11796324 . C T 50 PASS CSQ=T|missense_variant|MODERATE|MTHFR;CADD_PHRED=1 GT:DP:GQ 1/1:30:60",
+        "11796331 . G T 50 PASS CSQ=T|stop_gained|HIGH|MTHFR;GNOMAD_AF=0.1 GT:DP:GQ 1/1:30:60",
+    ]
+    calls = "".join("chr1\t" + record.replace(" ", "\t") + "\n" for record in records)
+    vcf = tmp_path / "audit.vcf"
+    vcf.write_text(header + columns + calls, encoding="utf-8")
+    gvcf = tmp_path / "audit.g.vcf"
+    preceding_variants = (
+        "".join(
+            f"chr1\t{pos}\t.\tA\tC,<*>\t30\tPASS\t.\tGT:DP:GQ\t0/1:30:50\n"
+            for pos in range(1, 10_001)
+        )
+        if delayed_reference
+        else ""
+    )
+    gvcf.write_text(
+        gheader
+        + columns
+        + preceding_variants
+        + f"chr1\t11796325\t.\tG\t{symbolic}\t.\tPASS\tEND=11796330\tGT:DP:GQ:MIN_DP\t0/0:30:60:30\n"
+        + f"chr1\t11796335\t.\tC\tA,{symbolic}\t.\tPASS\t.\tGT:DP:GQ:AD\t0/1:2:5:1,1,0\n",
+        encoding="utf-8",
+    )
+    return _write(tmp_path, panel, ".json"), Path(bgzip_index(vcf)), gvcf
+
+
+@needs_htslib
+def test_1287_audit_never_overwrites_its_panel(tmp_path: Path) -> None:
+    panel, vcf, _ = _audit_inputs(tmp_path, phase_set="1")
+    original = panel.read_bytes()
+    panel = panel.rename(tmp_path / "audit.panel_audit.json")
+    result = api.panel.audit(
+        api.PanelAuditParams(
+            panel=panel,
+            vcf_input=vcf,
+            research_panel=True,
+            outdir=tmp_path,
+        ),
+        check=False,
+    )
+    assert result.exit_code == 2
+    assert panel.read_bytes() == original
+    assert not panel.with_suffix(".tsv").exists()
+
+
+@needs_htslib
+def test_1287_one_complete_unphased_heterozygote_is_one_copy(tmp_path: Path) -> None:
+    panel, vcf, _ = _audit_inputs(tmp_path, phase_set="1")
+    document = json.loads(panel.read_text(encoding="utf-8"))
+    document["defaults"]["qualify"] = [{"impacts": ["HIGH"]}]
+    del document["sites"], document["haplotypes"]
+    _write(tmp_path, document, ".json")
+    sample = tmp_path / "unphased.vcf"
+    with gzip.open(vcf, "rt", encoding="utf-8") as stream:
+        sample.write_text(stream.read().replace("1|0:30:", "1/0:30:"), encoding="utf-8")
+    result = api.panel.audit(
+        api.PanelAuditParams(panel=panel, vcf_input=sample, research_panel=True)
+    )
+    report = next(o for o in result.outputs if o.role == "panel_audit")
+    details = json.loads(Path(report.path).read_text(encoding="utf-8"))
+    (gene,) = details["groups"][0]["genes"]
+    assert gene["qualifying_allele_copies"] == 1 and gene["phase"] is None
+    assert gene["biallelic_state"] == "one_copy"
+
+
+@needs_htslib
+@pytest.mark.parametrize(("ref", "alts"), [("G", "A,T"), ("g", "a,t")])
+def test_1287_and_1630_split_watch_preserves_both_alleles(
+    tmp_path: Path, ref: str, alts: str
+) -> None:
+    from wgsextract_cli.core.utils import run_command
+
+    panel, _, _ = _audit_inputs(tmp_path, phase_set="1")
+    document = json.loads(panel.read_text(encoding="utf-8"))
+    document["sites"] = [{"id": "target", "locus": "GRCh38:chr1:11796321:G>A"}]
+    del document["haplotypes"]
+    panel = _write(tmp_path, document, ".json")
+    raw = tmp_path / "multi.vcf"
+    raw.write_text(
+        f"""##fileformat=VCFv4.2
+##contig=<ID=chr1,length=248956422>
+##INFO=<ID=CSQ,Number=A,Type=String,Description="Format: Allele|Consequence|IMPACT|SYMBOL">
+##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">
+##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Depth">
+##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="Quality">
+##FORMAT=<ID=AD,Number=R,Type=Integer,Description="Allelic depths">
+#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tTEST
+chr1\t11796321\t.\t{ref}\t{alts}\t50\tPASS\tCSQ=A|stop_gained|HIGH|MTHFR,T|stop_gained|HIGH|MTHFR\tGT:DP:GQ:AD\t1/2:40:60:0,20,20
+""",
+        encoding="utf-8",
+    )
+    split = tmp_path / "split.vcf.gz"
+    run_command(
+        [
+            "bcftools",
+            "norm",
+            "-m",
+            "-any",
+            "--keep-sum",
+            "AD",
+            "--old-rec-tag",
+            "OLD_MULTIALLELIC",
+            "-Oz",
+            "-o",
+            str(split),
+            str(raw),
+        ]
+    )
+    run_command(["bcftools", "index", str(split)])
+    result = api.panel.audit(
+        api.PanelAuditParams(panel=panel, vcf_input=split, research_panel=True)
+    )
+    report = next(o for o in result.outputs if o.role == "panel_audit")
+    details = json.loads(Path(report.path).read_text(encoding="utf-8"))
+    (watch,) = details["sites"]
+    assert (watch["status"], watch["genotype"], watch["query_allele_copies"]) == (
+        "confident_call",
+        "1/2",
+        1,
+    )
+    (gene,) = details["groups"][0]["genes"]
+    assert gene["phase"] == "trans"
+
+
+def test_1287_audit_requires_explicit_research_opt_in() -> None:
+    from wgsextract_cli.core.utils import UsageError
+
+    with pytest.raises(UsageError, match="--research-panel"):
+        api.PanelAuditParams(panel=Path("panel.toml"), vcf_input=Path("sample.vcf.gz"))
+
+
+@needs_htslib
+@pytest.mark.parametrize("weighted", [False, True])
+def test_1287_1617_null_applies_the_same_filters_to_callable_panel_and_controls(
+    tmp_path: Path,
+    weighted: bool,
+) -> None:
+    panel, vcf, gvcf = _audit_inputs(tmp_path, phase_set="1")
+    header = ""
+    observed = []
+    with gzip.open(vcf, "rt") as stream:
+        for line in stream:
+            if line.startswith("#"):
+                header += line
+            else:
+                observed.append(line)
+    control = [
+        "chr1\t923930\t.\tC\tG\t50\tPASS\tCSQ=G|stop_gained|HIGH|SAMD11\tGT:DP:GQ\t1/1:30:60\n",
+        "chr1\t944210\t.\tA\tT\t50\tPASS\tCSQ=T|stop_gained|HIGH|NOC2L\tGT:DP:GQ\t1/1:30:60\n",
+    ]
+    if weighted:
+        # The target's trans hits (0.1 + 0.2) × 0.5 tie one control exactly.
+        # The other control shares the presentation bin but has zero burden.
+        control[1] = control[1].replace(
+            "CSQ=T|stop_gained|HIGH|NOC2L\tGT:DP:GQ\t1/1",
+            "CSQ=T|synonymous_variant|LOW|NOC2L\tGT:DP:GQ\t0/1",
+        )
+        document = json.loads(panel.read_text(encoding="utf-8"))
+        document["defaults"]["qualify"] = [
+            {"impacts": ["HIGH"], "weight": 0.1},
+            {"impacts": ["MODERATE"], "min_revel": 0.75, "weight": 0.2},
+            {"impacts": ["LOW"], "weight": 0.3},
+        ]
+        document["groups"][0]["dosage"] = {"trans": 0.5, "het": 0.5}
+        panel.write_text(json.dumps(document), encoding="utf-8")
+    counts = tmp_path / "combined.vcf"
+    counts.write_text(header + "".join(control + observed), encoding="utf-8")
+    indexed = Path(bgzip_index(counts))
+    gheader = gvcf.read_text(encoding="utf-8").split("#CHROM")[0]
+    blocks = [
+        (923931, 923939, 30, 60),
+        (944211, 944219, 30, 60),
+        (1013500, 1013509, 30, 60),
+        (1020125, 1020134, 2, 3),
+        (11796325, 11796330, 30, 60),
+    ]
+    grows = (
+        control
+        + observed[:4]
+        + [
+            f"chr1\t{start}\t.\tA\t<NON_REF>\t.\tPASS\tEND={end}\tGT:DP:GQ:MIN_DP\t0/0:{dp}:{gq}:{dp}\n"
+            for start, end, dp, gq in blocks
+        ]
+    )
+    gvcf.write_text(
+        gheader
+        + "#CHROM"
+        + header.split("#CHROM")[1]
+        + "".join(sorted(grows, key=lambda row: int(row.split("\t")[1]))),
+        encoding="utf-8",
+    )
+    model = tmp_path / "exons.tsv"
+    model.write_text(
+        "#contig\tchr1\t248956422\n"
+        "gene\ttranscript\ttag\tstrand\texon\texons\tchrom\tstart\tend\tcds_start\tcds_end\tlimitations\n"
+        + "".join(
+            f"{gene}\tNM_{gene}\tMANE Select\t+\t1\t1\tchr1\t{start}\t{start + 9}\t"
+            f"{start}\t{start + 9}\t{mask}\n"
+            for gene, start, mask in (
+                ("MTHFR", 11796321, ""),
+                ("NOC2L", 944210, ""),
+                ("ISG15", 1013500, ""),
+                ("AGRN", 1020125, ""),
+                ("SAMD11", 923930, "segmental_duplication:923930-923934"),
+            )
+        ),
+        encoding="utf-8",
+    )
+
+    def audit(
+        directory: str, reference: Path | None
+    ) -> tuple[dict[str, Any], set[str]]:
+        result = api.panel.audit(
+            api.PanelAuditParams(
+                panel=panel,
+                vcf_input=indexed,
+                gvcf=reference,
+                exons=model,
+                research_panel=True,
+                null_sets=100,
+                seed=7,
+                outdir=tmp_path / directory,
+            )
+        )
+        report = next(o for o in result.outputs if o.role == "panel_audit")
+        return json.loads(Path(report.path).read_text(encoding="utf-8")), {
+            warning.code for warning in result.warnings
+        }
+
+    calibrated, warnings = audit("first", gvcf)
+    repeated, _ = audit("repeat", gvcf)
+    null = calibrated["groups"][0]["calibration"]
+    assert repeated["groups"][0]["calibration"] == null
+    assert null["basis"] == "callable_cds_bp"
+    assert null["observed_allele_copies"] == 2
+    assert null["observed_matched_bp"] == null["null_mean_matched_bp"] == 10
+    assert null["control_genes"] == 2
+    histogram = null["null_histogram"]
+    if weighted:
+        assert null["observed_weighted_allele_copies"] == 0.15
+        assert null["statistic"] == "weighted_allele_copies"
+        assert histogram == {"0": 100}
+        assert null["null_mean"] == pytest.approx(
+            0.15 * null["null_mean_allele_copies"]
+        )
+        ties = round(null["null_mean_allele_copies"] * 100)
+        assert 0 < ties < 100
+        assert null["upper_tail_p"] == pytest.approx((ties + 1) / 101)
+        assert null["percentile"] == pytest.approx(100 - ties / 2)
+    else:
+        assert set(histogram) == {"0", "2"} and sum(histogram.values()) == 100
+        assert null["upper_tail_p"] == pytest.approx((histogram["2"] + 1) / 101)
+    assert "panel_calibration_underpowered" in warnings
+    assert calibrated["calibration_universe"]["segmental_duplication_exclusions"] == [
+        "SAMD11"
+    ]
+    fallback, _ = audit("fallback", None)
+    assert fallback["groups"][0]["calibration"]["basis"] == "cds_bp"
+    assert fallback["groups"][0]["calibration"]["control_genes"] == 3
+    original = model.read_text(encoding="utf-8")
+    model.write_text(
+        original.replace("1013509", "1013511").replace("11796330", "11796331"),
+        encoding="utf-8",
+    )
+    in_support, _ = audit("between-control-lengths", None)
+    assert in_support["groups"][0]["calibration"]["state"] == "calibrated"
+    model.write_text(
+        original.replace("11796330", "11796420"),
+        encoding="utf-8",
+    )
+    unmatched, warnings = audit("outside-support", None)
+    null = unmatched["groups"][0]["calibration"]
+    assert null["reason"] == "outside_control_cds_range"
+    assert null["unmatched_targets"] == ["MTHFR"]
+    assert "upper_tail_p" not in null
+    assert "panel_calibration_underpowered" in warnings
+
+
+@needs_htslib
+@pytest.mark.parametrize(
+    ("sex", "nonpar_gt"), [("XY", "1"), ("XY", "1/1"), ("XX", "1/1"), ("", "1/1")]
+)
+def test_1287_null_matches_x_controls_and_counts_haploid_evidence(
+    tmp_path: Path, sex: str, nonpar_gt: str
+) -> None:
+    from wgsextract_cli.core.reference_evidence import Provenance
+
+    panel, _, gvcf = _audit_inputs(tmp_path, phase_set="1")
+    spec = json.loads(panel.read_text(encoding="utf-8"))
+    del spec["sites"], spec["haplotypes"]
+    spec["groups"] = [
+        {"id": "x", "genes": ["PLCXD1", "G6PD"]},
+        {"id": "boundary", "genes": ["XG"]},
+    ]
+    _write(tmp_path, spec, ".json")
+    header, remaining = gvcf.read_text(encoding="utf-8").split("#CHROM", 1)
+    columns = "#CHROM" + remaining.splitlines()[0] + "\n"
+    # Use the same annotated variants in the VCF and the reference evidence.
+    header += "##contig=<ID=chrX,length=156040895>\n"
+    policy = Provenance(
+        "bcftools",
+        "1.23",
+        "gq",
+        ploidy="chrX:2781480-155701382=1" if sex == "XY" else "",
+        sex=sex,
+    )
+    header += policy.header() + "\n"
+    coding = [
+        ("PLCXD1", 276360, ["1/1"]),
+        ("GTPBP6", 304760, ["1/1"]),
+        ("XG", 2781475, []),
+        ("MECP2", 154021580, ["1/1"]),
+        ("G6PD", 154531390, [nonpar_gt, "0/1"]),
+    ]
+    variants = []
+    blocks = []
+    for gene, start, calls in coding:
+        for pos, gt in enumerate(calls, start):
+            variants.append(
+                f"chrX\t{pos}\t.\tA\tT\t50\tPASS\tCSQ=T|stop_gained|HIGH|{gene}"
+                f"\tGT:DP:GQ:AD\t{gt}:30:60:{'15,15' if gt == '0/1' else '0,30'}\n"
+            )
+        # DP 6 is below the diploid floor but above the biological haploid
+        # floor. The diploid-encoded block must still contribute all its bases.
+        depth = 6 if sex == "XY" and gene in {"MECP2", "G6PD"} else 30
+        blocks.append(
+            f"chrX\t{start + len(calls)}\t.\tA\t<NON_REF>\t.\tPASS\tEND={start + 9}"
+            f"\tGT:DP:GQ:MIN_DP\t0/0:{depth}:60:{depth}\n"
+        )
+    vcf = tmp_path / "x-calls.vcf"
+    vcf.write_text(
+        "".join(
+            line
+            for line in header.splitlines(keepends=True)
+            if not line.startswith("##ALT=")
+        )
+        + columns
+        + "".join(variants),
+        encoding="utf-8",
+    )
+    # #1886: a companion with unspecified sex must not hide the VCF policy.
+    if sex == "XY" and nonpar_gt == "1/1":
+        header = header.replace('Sex="XY"', 'Sex=""')
+    gvcf.write_text(
+        header
+        + columns
+        + "".join(sorted(variants + blocks, key=lambda row: int(row.split("\t")[1]))),
+        encoding="utf-8",
+    )
+    model = tmp_path / "x-exons.tsv"
+    model.write_text(
+        "#contig\tchrX\t156040895\n"
+        "gene\ttranscript\ttag\tstrand\texon\texons\tchrom\tstart\tend\tcds_start\tcds_end\tlimitations\n"
+        + "".join(
+            f"{gene}\tNM_{gene}\tMANE Select\t+\t1\t1\tchrX\t{start}\t{start + 9}\t"
+            f"{start}\t{start + 9}\t\n"
+            for gene, start, _ in coding
+        ),
+        encoding="utf-8",
+    )
+    result = api.panel.audit(
+        api.PanelAuditParams(
+            panel=panel,
+            vcf_input=Path(bgzip_index(vcf)),
+            gvcf=gvcf,
+            exons=model,
+            research_panel=True,
+            null_sets=100,
+        )
+    )
+    report = next(o for o in result.outputs if o.role == "panel_audit")
+    groups = json.loads(Path(report.path).read_text(encoding="utf-8"))["groups"]
+    null, boundary = (group["calibration"] for group in groups)
+    if not sex:
+        assert null["reason"] == "no_eligible_target_genes"
+        assert null["excluded_targets"] == {
+            "PLCXD1": "chromosome_out_of_scope",
+            "G6PD": "chromosome_out_of_scope",
+        }
+        return
+    assert null["observed_matched_bp"] == null["null_mean_matched_bp"] == 20
+    strata = {
+        row["chromosome_class"]: (row["target_genes"], row["control_genes"])
+        for row in null["strata"]
+    }
+    if sex == "XY":
+        assert strata == {"X_diploid": (1, 1), "X_haploid": (1, 1)}
+        assert null["observed_allele_copies"] == 3
+        assert null["null_histogram"] == {"3": 100}
+        assert boundary["excluded_targets"] == {"XG": "mixed_x_ploidy"}
+    else:
+        assert strata == {"X_diploid": (2, 2)}
+        assert null["observed_allele_copies"] == 5
+        assert null["null_histogram"] == {"4": 100}
+        assert boundary["observed_matched_bp"] == 10
+
+
+@needs_htslib
+@pytest.mark.parametrize("end", [11796331, 248956422])
+def test_1287_only_incomplete_called_regions_block_null_calibration(
+    tmp_path: Path,
+    end: int,
+) -> None:
+    from wgsextract_cli.core.reference_evidence import Provenance
+
+    panel, vcf, _ = _audit_inputs(tmp_path, phase_set="1")
+    with gzip.open(vcf, "rt", encoding="utf-8") as stream:
+        header, body = stream.read().split("#CHROM", 1)
+    start = 1 if end == 248956422 else 11796321
+    region = f"chr1:{start}-{end}"
+    policy = Provenance("bcftools", "1.23", "gq", region=region)
+    restricted = tmp_path / "restricted.vcf"
+    restricted.write_text(
+        header + policy.header() + "\n#CHROM" + body, encoding="utf-8"
+    )
+    model = tmp_path / "exons.tsv"
+    model.write_text(
+        "#contig\tchr1\t248956422\n"
+        "gene\ttranscript\ttag\tstrand\texon\texons\tchrom\tstart\tend\tcds_start\tcds_end\tlimitations\n"
+        "MTHFR\tNM_005957.5\tMANE Select\t+\t1\t1\tchr1\t11796321\t11796330\t11796321\t11796330\t\n",
+        encoding="utf-8",
+    )
+    result = api.panel.audit(
+        api.PanelAuditParams(
+            panel=panel,
+            vcf_input=restricted,
+            research_panel=True,
+            null_sets=100,
+            exons=model,
+            outdir=tmp_path / "regional",
+        ),
+        check=False,
+    )
+    if start == 1:
+        assert result.exit_code == 0 and result.outputs
+    else:
+        assert result.exit_code == 2
+        assert result.error and region in result.error.message
+        assert not result.outputs
+
+
+@needs_htslib
+def test_1287_missing_mane_reference_requires_explicit_download(tmp_path: Path) -> None:
+    panel, vcf, _ = _audit_inputs(tmp_path, phase_set="1")
+    library = tmp_path / "library"
+    library.mkdir()
+    result = api.panel.audit(
+        api.PanelAuditParams(
+            panel=panel,
+            vcf_input=vcf,
+            ref=library,
+            research_panel=True,
+            null_sets=100,
+            outdir=tmp_path / "local",
+        ),
+        check=False,
+    )
+    assert result.exit_code == 2
+    assert result.error and "mane-grch38-v1.tsv.gz" in result.error.message
+    assert "--download" in result.error.message
+    assert not list(library.iterdir())
+
+
+def test_1429_expected_counts_cannot_replace_callable_cds(tmp_path: Path) -> None:
+    document = _panel()
+    document["calibration"]["match_on"] = ["gnomad_expected_syn"]
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(document, SCHEMA)
+    result = _check(_write(tmp_path, document, ".json"))
+    assert result.exit_code == 1
+    assert result.details is not None
+    assert any(
+        issue["location"] == "calibration.match_on"
+        for issue in result.details["problems"]
+    )
 
 
 def test_panel_bed_accepts_hgnc_ids(tmp_path):

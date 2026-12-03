@@ -1,7 +1,7 @@
 [workspace]
 requires-pixi = ">=0.82.0"
 name = "wgsextract-cli"
-version = "0.8.9"
+version = "0.12.0"
 description = "A modern, standalone Command-Line Interface for WGS Extract."
 authors = ["WGS Extract Contributors"]
 channels = ["conda-forge", "bioconda"]
@@ -25,6 +25,10 @@ curl = ">=8.21,<9"
 [target.win-64.activation.env]
 PYTHONUTF8 = "1"
 
+# Standalone Java 17 runtime for Java tools built for Java 17 (e.g. DISCVRSeq VariantQC).
+[feature.java17.dependencies]
+openjdk = "17.*"
+
 # GATK4's Bioconda package requires Python 3.10, so it gets its own environment;
 # the CLI runs `gatk` through it automatically. GATK 4.6 is built for Java 17.
 [feature.gatk.dependencies]
@@ -36,12 +40,12 @@ gatk4 = ">=4.6.2.0,<5"
 # The sidecar implements GKL 0.8.11's JNI ABI bundled with this GATK version.
 gatk4 = "==4.6.2.0"
 # gatk-windows-tools-begin
-gkl = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-9/gkl-0.8.11-wgse_1.conda", sha256 = "1ea538cb6e08b31a7bd37def0195ccd417634f221477a76f7e5e5aeb147ff6b2" }
+gkl = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/gkl-0.8.11-wgse_1.conda", sha256 = "74ae99a6e9762ff80a8696396b556da10d9a866b125fe813a0c4aab67e5e653b" }
 # gatk-windows-tools-end
 
 # PharmCAT's pipeline is a release download the user extracts (see
 # `vcf pharmcat`); it needs Python with these packages, Java 17 and
-# bcftools/bgzip 1.18. On Windows, bcftools and htslib are the Windows Tools
+# bcftools/bgzip 1.18 or later. On Windows, bcftools and htslib are the Windows Tools
 # builds the default environment uses (pin.py keeps both blocks in step).
 [feature.pharmcat]
 platforms = ["linux-64", "osx-64", "osx-arm64", "win-64"]
@@ -54,8 +58,13 @@ packaging = ">=24.1"
 openjdk = "17.*"
 
 [feature.pharmcat.target.unix.dependencies]
-bcftools = ">=1.18"
-htslib = ">=1.18"
+bcftools = "==1.25"
+htslib = ">=1.24,<2"
+
+[feature.pharmcat.target.linux-64.dependencies]
+# Match the Linux caller environment's htslib 1.24-compatible build.
+bcftools = { version = "==1.25", build = "*_0" }
+htslib = ">=1.24,<1.25"
 
 [feature.pharmcat.target.osx.dependencies]
 # Keep the isolated PharmCAT bcftools off OpenMP-backed CBLAS too (#1257).
@@ -63,13 +72,14 @@ libcblas = { build = "*_accelerate" }
 
 [feature.pharmcat.target.win-64.dependencies]
 # pharmcat-windows-tools-begin
-bcftools = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-9/bcftools-1.24-wgse_4.conda", sha256 = "5b462dffdec0d1f38fd6c07010b74554f1e6b484e3cbc8987a5488cfcc80b799" }
-htslib = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-9/htslib-1.24-wgse_2.conda", sha256 = "cf4d42c7c0a3b0867394485bed2511296b84e819deac1577cb132971a686c4f9" }
+bcftools = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/bcftools-1.25-wgse_0.conda", sha256 = "a70b5c29d321ba882df490f6f72fb6c2b9a560942f0555788454eecdae880602" }
+htslib = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/htslib-1.25-wgse_0.conda", sha256 = "279e3edda518516657111c70f1a142a073f9c767204cdc528d5a0005d035ac70" }
 # pharmcat-windows-tools-end
 
 [feature.bio-tools.target.unix.dependencies]
 samtools = ">=1.24,<2"
-bcftools = ">=1.24,<2"
+# bcftools 1.25 writes fractional INFO/MQ (#1555).
+bcftools = "==1.25"
 htslib = ">=1.24,<2"
 bwa = ">=0.7.19,<0.8"
 # bwa-mem2 aligns short reads in about 3/4 of bwa's time, with the same output.
@@ -82,20 +92,20 @@ fastqc = ">=0.13,<0.14"
 # CLI runs directly. Haplogrep 3.3 is not on Bioconda yet.
 haplogrep3 = "==3.2.2"
 haplocheck = "==1.3.3"
-delly = ">=2.7,<3"
 samblaster = ">=0.1.26,<0.2"
 # Reads GERP bigWig scores for `vcf gerp`; Bioconda builds Linux and macOS.
 pybigwig = ">=0.3.24,<0.4"
+
+[feature.bio-tools.target.linux.dependencies]
+# Build 0 links htslib 1.24, which the current Delly builds still require.
+bcftools = { version = "==1.25", build = "*_0" }
+delly = ">=2.7,<3"
 
 [feature.bio-tools.target.linux-64.dependencies]
 wget = ">=1.25,<2"
 # Only Linux uses sambamba (macOS sorts with samtools); its osx-arm64 build
 # segfaults even on --version.
 sambamba = ">=1.0.1,<2"
-
-[feature.bio-tools.target.linux-aarch64.dependencies]
-# Match the qualified x64 calling version; do not introduce architecture drift.
-bcftools = "==1.24"
 
 [feature.bio-tools.target.osx.dependencies]
 # bcftools loads CBLAS through GSL. OpenMP-backed BLAS can abort on stale PID
@@ -115,27 +125,34 @@ haplocheck = "==1.3.3"
 # `python packaging/windows/pin.py <tag>`, then `pixi lock`. For partial releases,
 # update only the selected URL/SHA-256 entries by hand; never use pin.py.
 # windows-tools-begin
-bcftools = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-9/bcftools-1.24-wgse_4.conda", sha256 = "5b462dffdec0d1f38fd6c07010b74554f1e6b484e3cbc8987a5488cfcc80b799" }
-bwa = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-9/bwa-0.7.19-wgse_3.conda", sha256 = "f1afc4d1048aa99912510b42a8f1e037b80c151ab6e56052fed9df953d34fd80" }
-bwa-mem2 = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-9/bwa-mem2-2.3-wgse_2.conda", sha256 = "5e73e9d98f91f5a595bf71d7e9028c140d2e3a000042fd3f1ce0ee1214d68e63" }
-fastp = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-9/fastp-1.4.0-wgse_1.conda", sha256 = "5eb220baf09497eff42cf175f4cdc8a3d85de88e0e37987c2b4815e3e32e6bed" }
-htslib = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-9/htslib-1.24-wgse_2.conda", sha256 = "cf4d42c7c0a3b0867394485bed2511296b84e819deac1577cb132971a686c4f9" }
-minimap2 = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-9/minimap2-2.31-wgse_1.conda", sha256 = "1cd0e2770487968abf684a04fbe591f1f81d23d60b2edd30c5207a19fe547bbf" }
-samblaster = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-9/samblaster-0.1.26-wgse_2.conda", sha256 = "195387af307f978dee16cac77ad332c7943a118a6c2c66c20d3fa5afd27b1003" }
-samtools = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-10/samtools-1.24-wgse_4.conda", sha256 = "91d89b823a9f91359d2e7f10897b482f502bce9699dae5a11792a55bfc7ae851" }
-wgse-bwa = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-12/wgse-bwa-0.14.1-win64_wgse_0.conda", sha256 = "3ea3b80a46b2fc6c59539a9a07604709c2de9d465889fb287871e22a12b9fde0" }
+bcftools = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/bcftools-1.25-wgse_0.conda", sha256 = "a70b5c29d321ba882df490f6f72fb6c2b9a560942f0555788454eecdae880602" }
+bwa = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/bwa-0.7.19-wgse_3.conda", sha256 = "0eb2d6f9f782f9f0a96755f5cc9d3912ea5ac754958245a33b8914d308c4d6c8" }
+bwa-mem2 = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/bwa-mem2-2.3-wgse_2.conda", sha256 = "3cb40fe2d70384e95001fc98f2836ae76d3cc324ee0f3185f8fa91489780eddf" }
+fastp = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/fastp-1.4.0-wgse_1.conda", sha256 = "cfb6abb6a98905074213c61b33ebe4a9b5a3eaa769cdeff1cd97afe57b29f500" }
+htslib = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/htslib-1.25-wgse_0.conda", sha256 = "279e3edda518516657111c70f1a142a073f9c767204cdc528d5a0005d035ac70" }
+minimap2 = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/minimap2-2.31-wgse_1.conda", sha256 = "d2e199e8564eb6b326b7f8cc930ac01600c149013d51c3cda566a84f92d31323" }
+samblaster = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/samblaster-0.1.26-wgse_2.conda", sha256 = "bbb54b871425d816aab7aae9ee0d4e906c8fad88741a8d5dea05b6c8be41d581" }
+samtools = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/samtools-1.24-wgse_4.conda", sha256 = "40e6965e866766eef7ca2d9d3accff98be35c62f58e96b973c9fe45fce1e5072" }
+wgse-bwa = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/wgse-bwa-0.14.1-win64_wgse_0.conda", sha256 = "0b94dba5c15dc56cb51fa5c464e165ff1dc634cbf283f63483fcbfe9f00aadf7" }
+wgse-minimap2 = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/wgse-minimap2-0.4.1-win64_wgse_0.conda", sha256 = "ca0704334f357e56a8f02a72777b1957fd85418893a3a6399ebdecdd269168dd" }
 # windows-tools-end
 
-# FreeBayes' only osx-arm64 build pins htslib 1.21, which conflicts with the
-# htslib 1.24 that Delly 2 needs, so it gets its own environment; the CLI runs
-# it there automatically. Fold it back into bio-tools once that is rebuilt.
+# macOS bcftools 1.25 requires htslib 1.25; Delly still requires 1.24.
+[feature.delly]
+platforms = ["osx-64", "osx-arm64"]
+
+[feature.delly.dependencies]
+delly = ">=2.7,<3"
+
+# FreeBayes' only osx-arm64 build pins htslib 1.21, so the CLI runs it in
+# its own environment.
 [feature.freebayes.target.unix.dependencies]
 freebayes = ">=1.3.10,<2"
 
 # Bioconda's bwa-mem3 writes bwa's or bwa-mem2's exact records (--compat)
 # several times faster (#672). Its builds need htslib 1.25, which conflicts with
-# the qualified samtools/bcftools 1.24, so it gets its own environment (#591);
-# the CLI runs it there automatically. 0.16 is the release checked for parity.
+# Delly's htslib 1.24, so it gets its own environment (#591); the CLI runs it
+# there automatically. 0.16 is the release checked for parity.
 [feature.bwa-mem3]
 platforms = ["linux-64", "linux-aarch64", "osx-64", "osx-arm64"]
 
@@ -192,17 +209,41 @@ sniffles = ">=2.8.1,<3"
 
 # Clair3 calls Nanopore small variants (`vcf clair3`). It pins Python 3.11 and
 # PyTorch, so it gets its own opt-in environment (`pixi install -e clair3`) that
-# the CLI runs automatically. Bioconda builds 2.0.5+ for Linux (x86-64, ARM64)
+# the CLI runs automatically. Bioconda builds it for Linux (x86-64, ARM64)
 # and Apple Silicon macOS; Linux builds use CPU-only PyTorch.
 [feature.clair3]
 platforms = ["linux-64", "linux-aarch64", "osx-arm64"]
 
 [feature.clair3.dependencies]
-clair3 = ">=2.0.5,<3"
+clair3 = ">=2.0.6,<3"
 
-[feature.clair3.target.osx-arm64.dependencies]
-# Code-only Clair3 caller with Apple MPS for `vcf clair3 --gpu` (native/clair3/README.md).
+# The patched caller still needs the Clair3 2.0.5 native library.
+[feature.clair3-mps]
+platforms = ["osx-arm64"]
+
+[feature.clair3-mps.dependencies]
 wgse-clair3 = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/macos-clair3-2/wgse-clair3-0.1.0-py311_osxarm64_wgse_2.conda", sha256 = "c7235628d6f74acf547df475f7996211c8bb9cec8f9d015a61df9b2f39ced674" }
+
+# Experimental, offline Clair3 model export (Linux) and inference (Linux/Windows).
+# Keep this separate from Clair3 and the default environment; nothing installs it
+# unless requested. Pin the export stack because the generated graphs are hashed.
+[feature.onnx]
+platforms = ["linux-64", "win-64"]
+
+[feature.onnx.dependencies]
+python = "3.11.*"
+numpy = "==2.4.6"
+libblas = { build = "*_openblas" }
+
+[feature.onnx.pypi-dependencies]
+onnx = "==1.17.0"
+onnxruntime = "==1.23.2"
+protobuf = "==5.29.5"
+
+[feature.onnx.target.linux-64.dependencies]
+clair3 = "==2.0.5"
+# The MKL build produces a different full-alignment graph.
+pytorch-cpu = { version = "==2.14.1", build = "cpu_generic_h6ea6555_2" }
 
 # wgse-deepvariant (`vcf deepvariant`; native/deepvariant/README.md):
 # DeepVariant 1.10.0's WGS and ONT_R104 models without Docker, with
@@ -236,6 +277,16 @@ platforms = ["linux-64", "linux-aarch64", "osx-64", "osx-arm64"]
 
 [feature.somalier.dependencies]
 somalier = ">=0.3.7,<0.4"
+
+# PLINK 2 cross-checks a PGS Catalog score's matched-set sum
+# (`score pgs --plink2-check`). Opt-in environment (`pixi install -e plink2`);
+# Bioconda builds it for Linux and macOS, not Windows, where
+# `wgsextract deps install plink2` downloads the official build instead.
+[feature.plink2]
+platforms = ["linux-64", "linux-aarch64", "osx-64", "osx-arm64"]
+
+[feature.plink2.dependencies]
+plink2 = ">=2.0.0b1.post4,<2.1"
 
 # fastVEP classifies variants by ACMG/AMP criteria for the opt-in, research-only
 # `vcf acmg`. Opt-in environment (`pixi install -e fastvep`), on all five
@@ -384,6 +435,33 @@ smncopynumbercaller = "==1.1.2"
 numpy = ">=2"
 pysam = ">=0.23"
 
+# Paraphase 3.3.1 is the last BSD-3-Clause-Clear release.
+[feature.paraphase]
+platforms = ["linux-64", "linux-aarch64", "osx-64", "osx-arm64"]
+
+[feature.paraphase.dependencies]
+python = "3.11.*"
+paraphase = "==3.3.1"
+samtools = ">=1.24,<2"
+minimap2 = ">=2.31,<3"
+
+# granite-suite (`granite qcVCF`) for VCF quality control (`vcf granite-qc`).
+# Needs pysam and pytabix (Unix only; no native Windows builds).
+[feature.granite]
+platforms = ["linux-64", "linux-aarch64", "osx-64", "osx-arm64"]
+
+[feature.granite.dependencies]
+python = "3.11.*"
+numpy = ">=1.26.4,<2.0.0"
+h5py = ">=3.11.0,<4.0.0"
+matplotlib = ">=3.9.0,<4.0.0"
+bitarray = ">=2.9.2,<3.0.0"
+pysam = ">=0.22.1,<0.23.0"
+pytabix = ">=0.1,<0.2"
+
+[feature.granite.pypi-dependencies]
+granite-suite = "==0.5.1"
+
 # Optional report aggregation; never installed by command invocation.
 [feature.multiqc.pypi-dependencies]
 multiqc = ">=1.32,<2"
@@ -412,20 +490,40 @@ python = "3.13.*"
 ruff = ">=0.17.1,<0.18"
 mypy = ">=2.3.1,<3"
 actionlint = ">=1.7.12,<2"
+pyyaml = ">=6.0.3,<7"
 
 [feature.lint.pypi-dependencies]
 # Mypy targets Python 3.10, so it needs the typed tomllib fallback.
 tomli = ">=2.0.1"
+types-pyyaml = ">=6.0.12,<7"
 
-[feature.dev.dependencies]
+[feature.lint.tasks]
+# Longrun and the resource-usage benchmarks require Unix. Check the real
+# system APIs where each tool can run.
+typecheck-platforms = """
+mypy --platform linux --cache-dir .mypy_cache/linux &&
+mypy --platform darwin --cache-dir .mypy_cache/darwin &&
+mypy --platform win32 --cache-dir .mypy_cache/win32 --exclude '^scripts/(longrun|fastq_archive_bench|benchmark_microarray_parallel)[.]py$'
+"""
+
+[feature.ci-policy.dependencies]
 pytest = ">=9.1.1,<10"
 pytest-cov = ">=6,<9"
 pytest-xdist = ">=3.8,<4"
+jsonschema = ">=4.23,<5"
+markdown-it-py = ">=3,<5"
+
+[feature.ci-policy-build.dependencies]
+# Install the build backend from the lock before building the editable CLI.
+hatchling = ">=1.27,<2"
+
+[feature.ci-policy-build.pypi-options]
+no-build-isolation = ["wgsextract-cli"]
+
+[feature.dev.dependencies]
 pre-commit = ">=4.6.2,<5"
 uv = ">=0.13.1,<0.14"
 nodejs = ">=24"
-jsonschema = ">=4.23,<5"
-markdown-it-py = ">=3,<5"
 
 [feature.dev.tasks]
 pytest = "pytest"
@@ -443,12 +541,11 @@ actionlint = "actionlint"
 validate-actions = "python scripts/validate_github_actions.py"
 lint = "ruff check . && python scripts/check_python_size.py && python scripts/validate_site_sources.py && actionlint && python scripts/validate_github_actions.py"
 format = "ruff format ."
-typecheck = "mypy src/wgsextract_cli && mypy --platform darwin src/wgsextract_cli && mypy --platform win32 src/wgsextract_cli"
+typecheck = "pixi run --no-install -e dev typecheck-platforms"
 test-smells = { cmd = "python scripts/test_smells.py", description = "Advisory: flag change-detector patterns in test lines added since origin/main." }
 package-smoke = "python scripts/package_smoke.py"
 jscpd = "npx --yes jscpd@5.4.2 src/wgsextract_cli --reporters console,json --output out/jscpd --min-lines 5 --min-tokens 50 --ignore '**/__pycache__/**' --ignore '**/.mypy_cache/**'"
 site-build = "python scripts/build_site.py"
-gen-command-docs = { cmd = "python scripts/gen_command_docs.py", description = "Regenerate docs/commands.md and the site CLI page's command cards from the command metadata." }
 stats = "python scripts/project_stats.py"
 stats-report = "python scripts/project_stats.py out/project_stats.txt"
 benchmark-dataset = { cmd = "python scripts/build_benchmark_dataset.py", description = "Rebuild the release-backed hg19 mini-genome benchmark dataset archive." }
@@ -467,13 +564,16 @@ platforms = ["osx-arm64", "osx-64", "linux-64", "linux-aarch64", "win-64"]
 
 [environments]
 default = { features = ["standard-platforms", "bio-tools", "pysam"], solve-group = "default" }
-dev = { features = ["standard-platforms", "bio-tools", "pysam", "dev", "lint", "multiqc", "parquet", "mcp"], solve-group = "default" }
+dev = { features = ["standard-platforms", "bio-tools", "pysam", "dev", "lint", "ci-policy", "multiqc", "parquet", "mcp"], solve-group = "default" }
 lint = { features = ["standard-platforms", "lint"], no-default-feature = true }
+ci-policy = { features = ["standard-platforms", "lint", "ci-policy", "ci-policy-build"], solve-group = "default" }
 multiqc = { features = ["standard-platforms", "multiqc"], solve-group = "default" }
 parquet = { features = ["standard-platforms", "bio-tools", "pysam", "parquet"], solve-group = "default" }
 mcp = { features = ["standard-platforms", "bio-tools", "pysam", "mcp"], solve-group = "default" }
 gatk = { features = ["standard-platforms", "gatk"], no-default-feature = true }
+java17 = { features = ["standard-platforms", "java17"], no-default-feature = true }
 freebayes = { features = ["standard-platforms", "freebayes"], no-default-feature = true }
+delly = { features = ["delly"], no-default-feature = true }
 bwa-mem3 = { features = ["standard-platforms", "bwa-mem3"], no-default-feature = true }
 t1k = { features = ["standard-platforms", "t1k"], no-default-feature = true }
 expansionhunter = { features = ["standard-platforms", "expansionhunter"], no-default-feature = true }
@@ -485,14 +585,19 @@ vep-rs = { features = ["standard-platforms", "vep-rs"], no-default-feature = tru
 pharmcat = { features = ["standard-platforms", "pharmcat"], no-default-feature = true }
 cyrius = { features = ["standard-platforms", "cyrius"], no-default-feature = true }
 clair3 = { features = ["standard-platforms", "clair3"], no-default-feature = true }
+clair3-mps = { features = ["standard-platforms", "clair3-mps"], no-default-feature = true }
+onnx = { features = ["onnx"], no-default-feature = true }
 deepvariant = { features = ["deepvariant"], no-default-feature = true }
 modkit = { features = ["standard-platforms", "modkit"], no-default-feature = true }
 verifybamid2 = { features = ["standard-platforms", "verifybamid2"], no-default-feature = true }
 somalier = { features = ["standard-platforms", "somalier"], no-default-feature = true }
+plink2 = { features = ["standard-platforms", "plink2"], no-default-feature = true }
 fastvep = { features = ["standard-platforms", "fastvep"], no-default-feature = true }
 phasing = { features = ["standard-platforms", "phasing"], no-default-feature = true }
 smn = { features = ["standard-platforms", "smn"], no-default-feature = true }
+paraphase = { features = ["standard-platforms", "paraphase"], no-default-feature = true }
 imputation = { features = ["standard-platforms", "imputation"], no-default-feature = true }
+granite = { features = ["standard-platforms", "granite"], no-default-feature = true }
 
 [pypi-dependencies]
 # pysam is platform-specific (no native Windows build); see feature.pysam.

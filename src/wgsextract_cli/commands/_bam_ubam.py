@@ -10,15 +10,29 @@ from os import fspath
 from pathlib import Path
 
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api.bam import BamToUbamParams
+from wgsextract_cli.api._specs.bam import BamToUbamParams
 from wgsextract_cli.core import ultima
+from wgsextract_cli.core.alignment.publication import (
+    guard_alignment_output,
+    staged_alignment_output,
+)
+from wgsextract_cli.core.alignment.read_group_values import validate_read_group_value
+from wgsextract_cli.core.alignment.samtools_commands import (
+    regular_files_bytes,
+    samtools_sort_resources,
+    sort_memory,
+)
 from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,
     verify_dependencies,
 )
+from wgsextract_cli.core.fastq_reads import (
+    ILLUMINA_NAME,
+    MGI_NAME,
+    OLD_ILLUMINA_NAME,
+)
 from wgsextract_cli.core.paths import PathInput, absolute_path
 from wgsextract_cli.core.results import current_result
-from wgsextract_cli.core.samtools_commands import regular_files_bytes, sort_memory
 from wgsextract_cli.core.temp_directory import scratch_parent
 from wgsextract_cli.core.utils import (
     UsageError,
@@ -30,6 +44,7 @@ from wgsextract_cli.core.utils import (
 from wgsextract_cli.core.variant_files import (
     calculate_bam_md5,
     get_bam_header,
+    is_unaligned,
     resolve_reference,
     verify_paths_exist,
 )
@@ -39,7 +54,6 @@ from wgsextract_cli.core.warnings import (
     indexed_read_count,
 )
 
-from ._extract_helpers import cleanup_files
 from .info.metrics import determine_sequencer
 
 # Tags that describe the raw read rather than an alignment (GATK RevertSam keeps
@@ -48,16 +62,6 @@ from .info.metrics import determine_sequencer
 KEEP_TAGS = ",".join(
     ["RG", "BC", "QT", "RX", "QX", "OQ", "BI", "BD", "MI", *ultima.READ_TAGS]
 )
-
-# Casava 1.8+: instrument:run:flowcell:lane:tile:x:y; earlier Illumina names
-# are instrument:lane:tile:x:y and carry no flowcell.
-_ILLUMINA_NAME = re.compile(
-    r"^[^:\s]+:\d+:(?P<flowcell>[^:\s]+):(?P<lane>\d+):\d+:\d+:\d+(?=$|[\s#/])"
-)
-_OLD_ILLUMINA_NAME = re.compile(
-    r"^(?P<flowcell>[^:\s]+):(?P<lane>\d+):\d+:\d+:\d+(?=$|[\s#/])"
-)
-_MGI_NAME = re.compile(r"(?:^|_)(?P<flowcell>[A-Z0-9]+?)L(?P<lane>\d)C\d{3}R\d{3}")
 
 
 def read_group_from_name(qname: str) -> tuple[str | None, str | None]:
@@ -76,9 +80,9 @@ def read_group_from_name(qname: str) -> tuple[str | None, str | None]:
         platform = ultima.PLATFORM
 
     match = (
-        _ILLUMINA_NAME.match(qname)
-        or _OLD_ILLUMINA_NAME.match(qname)
-        or _MGI_NAME.search(qname)
+        ILLUMINA_NAME.match(qname)
+        or OLD_ILLUMINA_NAME.match(qname)
+        or MGI_NAME.search(qname)
     )
     unit = f"{match['flowcell']}.{match['lane']}" if match else None
     return unit, platform
@@ -110,6 +114,8 @@ def _new_read_group(params: BamToUbamParams, qname: str | None, stem: str) -> li
     unit, platform = read_group_from_name(qname) if qname else (None, None)
     platform = params.platform or platform
     sample = params.sample or stem
+    validate_read_group_value("Read group sample", sample)
+    validate_read_group_value("Read group platform unit", unit)
     fields = [f"ID:{unit or sample}", f"SM:{sample}", f"LB:{params.library}"]
     if unit:
         fields.append(f"PU:{unit}")
@@ -224,18 +230,21 @@ def run_to_ubam(params: BamToUbamParams) -> None:
         result.add_input(r2, "fastq_r2")
     if input_path and not input_path.lower().endswith((".bam", ".cram")):
         raise WGSExtractError("--input must be a BAM or CRAM file.")
+    if input_path and is_unaligned(input_path):
+        raise UsageError(f"{Path(input_path).name} is an unaligned BAM (uBAM) already.")
     verify_dependencies(["samtools"])
     log_dependency_info(["samtools"])
 
     threads, memory = get_resource_defaults(params.threads, params.memory)
-    memory = sort_memory(
-        threads, memory, input_bytes=regular_files_bytes(p for p in (source, r2) if p)
+    input_bytes = regular_files_bytes(p for p in (source, r2) if p)
+    memory = sort_memory(threads, memory, input_bytes=input_bytes)
+    sort_threads, sort_mem = samtools_sort_resources(
+        threads, memory, input_bytes=input_bytes
     )
     outdir = Path(params.outdir) if params.outdir else absolute_path(source).parent
-    outdir.mkdir(parents=True, exist_ok=True)
     out_file = outdir / f"{_input_stem(source)}_unaligned.bam"
-    if out_file.resolve() == Path(source).resolve():
-        raise WGSExtractError(f"Output {out_file} would overwrite the input.")
+    guard_alignment_output(out_file, *(p for p in (source, r2, params.ref) if p))
+    outdir.mkdir(parents=True, exist_ok=True)
 
     size = sum(Path(p).stat().st_size for p in (source, r2) if p)
     temp_gb, final_gb = get_free_space_needed(
@@ -264,10 +273,10 @@ def run_to_ubam(params: BamToUbamParams) -> None:
             if input_path
             else _fastq_stages(params, source, r2, threads)
         )
-        stages.append(_sort_cmd(out_file, threads, memory, temp_dir))
         logging.info(f"Writing unaligned BAM {out_file}...")
         try:
-            with cleanup_files(on_failure=[out_file]):
+            with staged_alignment_output(out_file, indexed=False) as staged:
+                stages.append(_sort_cmd(Path(staged), sort_threads, sort_mem, temp_dir))
                 run_pipeline(stages, description="Unaligned BAM creation")
         except (OSError, subprocess.SubprocessError) as e:
             raise WGSExtractError(f"Unaligned BAM creation failed: {e}") from e

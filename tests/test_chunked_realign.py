@@ -31,7 +31,7 @@ COMP = str.maketrans("ACGT", "TGCA")
 MODS = "MM:Z:C+m?,0,1;\tML:B:C,250,10"
 MAPPING = r"^minimap2 .*\.mmi -$"
 GROUP_SORT = r"^samtools sort .*group-[0-9]+\.sort"
-INDEXING = r"^(samtools|sambamba) index .*x_aligned\.bam$"
+INDEXING = r"^(samtools|sambamba) index .*assembly\.bam$"
 CONTIGS = {"chr1": 2_400_000, "chr2": 300_000, "chr3": 60_000}
 
 
@@ -58,7 +58,7 @@ def ont(tmp_path_factory):
         cigar = cigar or f"{len(seq)}M"
         records.append(
             (contig, pos, f"{name}\t{flag}\t{contig}\t{pos}\t60\t{cigar}\t*\t0\t0"
-             f"\t{stored}\t{'5' * len(seq)}\tRG:Z:r\t{MODS}")
+             f"\t{stored}\t{'5' * len(seq)}\tRG:Z:r\t{MODS}\tMN:i:{len(seq)}")
         )  # fmt: skip
         return name
 
@@ -86,7 +86,7 @@ def ont(tmp_path_factory):
     records.sort(key=lambda r: (names.index(r[0]), r[1]))
     unmapped = [
         f"{uuid.UUID(int=rng.getrandbits(128))}\t4\t*\t0\t0\t*\t*\t0\t0\t{s}"
-        f"\t{'5' * len(s)}\tRG:Z:r\t{MODS}"
+        f"\t{'5' * len(s)}\tRG:Z:r\t{MODS}\tMN:i:{len(s)}"
         for s in ("".join(rng.choices("ACGT", k=1500)) for _ in range(6))
     ]
     header = [
@@ -163,7 +163,7 @@ def test_chunked_realign_writes_the_records_of_a_single_pass(
 
 
 @needs_tools("samtools", "minimap2")
-@pytest.mark.parametrize("profile", ["archive", "calling"])
+@pytest.mark.parametrize("profile", ["archive", "calling", "fast"])
 def test_691_chunked_profiles_keep_supplementary_sequence_qualities_and_modifications(
     tmp_path, ont, profile
 ):
@@ -173,7 +173,7 @@ def test_691_chunked_profiles_keep_supplementary_sequence_qualities_and_modifica
     _realign(source, ref, tmp_path / profile, "--output-profile", profile,
              "--chunk-size", _chunk_size(source))  # fmt: skip
     output = tmp_path / profile / "x_aligned.cram"
-    assert cram_version(str(output)) == (3, 1 if profile == "archive" else 0)
+    assert cram_version(str(output)) == (3, 0 if profile == "calling" else 1)
 
     def records(path):
         return [
@@ -424,7 +424,7 @@ def _realign_cli(tmp_path, shims, argv, die, cwd=None):
         (MAPPING, 3),
         # Killed sorting the second output group, after appending the first.
         (GROUP_SORT, 2),
-        # Killed indexing the finished output, before the step is recorded.
+        # Killed indexing the completed assembly, before publication.
         (INDEXING, 1),
     ],
     ids=["mid-chunk", "mid-assembly", "mid-index"],
@@ -453,8 +453,7 @@ def test_a_killed_chunked_realign_resumes_with_identical_output(
     assert killed.returncode != 0
     workdir = out / "x_aligned.bam.chunks"
     assembly = workdir / "assembly.bam"
-    if assembly.is_file():
-        # As a run killed while appending a group would leave it.
+    if assembly.is_file() and die != INDEXING:
         with open(assembly, "ab") as handle:
             handle.write(os.urandom(5000))
 
@@ -470,9 +469,10 @@ def test_a_killed_chunked_realign_resumes_with_identical_output(
     )
     if die != MAPPING:
         assert not [c for c in calls if re.search(MAPPING, c)]
-    bam = str(out / "x_aligned.bam")
-    assert _records(bam, ref) == _records(str(tmp_path / "clean/x_aligned.bam"), ref)
-    clean_bam = str(tmp_path / "clean/x_aligned.bam")
+    bam, clean_bam = (
+        str(folder / "x_aligned.bam") for folder in (out, tmp_path / "clean")
+    )
+    assert _records(bam, ref) == _records(clean_bam, ref)
     assert _view("idxstats", bam) == _view("idxstats", clean_bam)
     assert not workdir.exists()
 
@@ -641,11 +641,11 @@ def test_a_url_realigns_in_chunks_like_the_local_file(tmp_path, ont, source):
     assert _records(str(work / "x_aligned.bam"), ont["ref"]) == _records(
         str(tmp_path / "local" / "x_aligned.bam"), ont["ref"]
     )
-    manifest = json.loads((work / "x_aligned.bam.manifest.json").read_text())
+    manifest = json.loads((work / "manifests/x_aligned.bam.manifest.json").read_text())
     assert [i["path"] for i in manifest["inputs"] if i["role"] == "input"] == [url]
-    assert sorted(p.name for p in work.iterdir() if not p.name.startswith(".x_")) == [
-        "x_aligned.bam", "x_aligned.bam.bai", "x_aligned.bam.manifest.json",
-        "x_aligned.bam.steps.json",
+    names = (p.name for p in work.iterdir() if not p.name.startswith((".x_", ".wgse_publish-")))  # fmt: skip
+    assert sorted(names) == [
+        "manifests", "x_aligned.bam", "x_aligned.bam.bai", "x_aligned.bam.steps.json",
     ]  # fmt: skip
 
 
@@ -842,7 +842,7 @@ def test_a_resumed_chunked_realign_keeps_chunks_when_the_gpu_comes_back(
     """#752 review: wgse-minimap2 --backend auto writes the CPU's records, so
     a GPU that was busy when the run was killed and is free when it resumes
     (or the reverse) must not discard the finished chunks."""
-    from tests.fake_tools import python_tool
+    from tests.fake_tool_launchers import python_tool
     from wgsextract_cli.commands.alignment import backends
     from wgsextract_cli.core import native_aligners
 

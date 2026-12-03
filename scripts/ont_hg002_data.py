@@ -25,6 +25,15 @@ import json
 import subprocess
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from pysam import AlignedSegment
+
+if TYPE_CHECKING or __package__:
+    from scripts.maintainer_files import sha256_file as _sha256
+else:
+    from maintainer_files import sha256_file as _sha256
 
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "docs" / "data" / "ont_hg002_manifest.json"
@@ -49,14 +58,6 @@ MIN_READ = 500
 SV_INFO = ("SVTYPE", "SVLEN")
 
 
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for block in iter(lambda: handle.read(1 << 20), b""):
-            digest.update(block)
-    return digest.hexdigest()
-
-
 def fetch(outdir: Path, names: list[str]) -> None:
     from wgsextract_cli.core.ref_library.downloads import download_file
 
@@ -74,11 +75,15 @@ def fetch(outdir: Path, names: list[str]) -> None:
         print(f"{dest}: downloaded and verified")
 
 
-def _modification_tags(read, start: int, end: int) -> list[str]:
+def _modification_tags(
+    read: AlignedSegment, seq: str, start: int, end: int
+) -> list[str]:
     """MM/ML for bases [start, end) of the read as sequenced."""
-    seq = read.get_forward_sequence()[start:end]
+    modified = read.modified_bases_forward
+    if modified is None:
+        raise ValueError(f"{read.query_name}: invalid base modification tags")
     mm, ml = [], []
-    for (base, strand, code), calls in sorted(read.modified_bases_forward.items()):
+    for (base, strand, code), calls in sorted(modified.items()):
         if strand != 0:
             raise ValueError(f"{read.query_name}: unexpected {base}-{code} strand")
         kept = sorted((p - start, q) for p, q in calls if start <= p < end)
@@ -107,7 +112,10 @@ def _trimmed_reads(
         for read in alignments.fetch(CONTIG, lo, hi):
             if read.is_secondary or read.is_supplementary or read.is_unmapped:
                 continue
-            if int(hashlib.sha256(read.query_name.encode()).hexdigest(), 16) % 2:
+            name = read.query_name
+            if name is None:
+                raise ValueError("Mapped read has no query name")
+            if int(hashlib.sha256(name.encode()).hexdigest(), 16) % 2:
                 continue
             inside = [
                 q for q, r in read.get_aligned_pairs(matches_only=True) if lo <= r < hi
@@ -120,10 +128,14 @@ def _trimmed_reads(
                 first, last = length - last, length - first
             if last - first < MIN_READ:
                 continue
-            seq = read.get_forward_sequence()[first:last]
-            qual = read.get_forward_qualities()[first:last]
-            tags = _modification_tags(read, first, last) if modifications else []
-            header = "\t".join([f"@{read.query_name}", *tags])
+            forward_seq = read.get_forward_sequence()
+            forward_qual = read.get_forward_qualities()
+            if forward_seq is None or forward_qual is None:
+                raise ValueError(f"{name}: mapped read has no sequence or qualities")
+            seq = forward_seq[first:last]
+            qual = forward_qual[first:last]
+            tags = _modification_tags(read, seq, first, last) if modifications else []
+            header = "\t".join([f"@{name}", *tags])
             quals = "".join(chr(q + 33) for q in qual)
             records.append(f"{header}\n{seq}\n+\n{quals}\n")
     return sorted(records)
@@ -172,7 +184,7 @@ def _window_files(
         handle.write("".join(reads).encode())
 
 
-def _write_provenance(outdir: Path, provenance: dict) -> None:
+def _write_provenance(outdir: Path, provenance: dict[str, object]) -> None:
     files = sorted(p for p in outdir.iterdir() if p.name != "provenance.json")
     provenance["sha256"] = {p.name: _sha256(p) for p in files}
     (outdir / "provenance.json").write_text(json.dumps(provenance, indent=2) + "\n")
@@ -180,10 +192,12 @@ def _write_provenance(outdir: Path, provenance: dict) -> None:
         print(f"{p}: {p.stat().st_size} bytes")
 
 
-def _read_provenance(selection: str) -> dict:
+def _read_provenance(selection: str) -> dict[str, object]:
     return {
         "url": CRAM_URL,
-        "license": "CC BY 4.0 (Oxford Nanopore Technologies open data)",
+        "license": "CC BY-NC 4.0 in the current ONT registry; historical giab_2023.05 grant unspecified",
+        "license_url": "https://registry.opendata.aws/ont-open-data/",
+        "attribution": "Oxford Nanopore Technologies Open Data, GIAB HG002 (giab_2023.05)",
         "basecaller": "dna_r10.4.1_e8.2_400bps_sup@v4.0.0",
         "selection": "primary alignments overlapping the window, trimmed to "
         "their aligned span inside it, reads whose SHA-256 of the name is "

@@ -10,7 +10,9 @@ from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
 
+from wgsextract_cli.commands._readiness_tools import command_tools
 from wgsextract_cli.core import sample_workspace
+from wgsextract_cli.core.managed_binaries import license_required
 from wgsextract_cli.core.optional_tools import installable, missing_tools
 from wgsextract_cli.core.ref_library.needs import MissingReference, missing_references
 from wgsextract_cli.core.results import current_result, human_output
@@ -58,37 +60,59 @@ def check_command(argv: list[str]) -> list[MissingReference]:
             return []
         with sample_workspace.recording_paused():
             missing = missing_references(parsed)
-        missing += [_missing_tool(tool, parsed) for tool in missing_tools(parsed)]
+        missing += [
+            _missing_tool(tool, parsed)
+            for tool in missing_tools(parsed, command_tools(parsed))
+        ]
     return [_with_config(item, config) for item in missing]
 
 
 def _missing_tool(tool: str, args: argparse.Namespace) -> MissingReference:
     """A missing optional tool, installed by ``deps install`` when it can be;
-    otherwise the user installs it."""
+    otherwise the user installs it. A tool whose licence must be accepted is
+    never installed for the user here (the Tools page asks first)."""
+    automatic = installable(tool) and not license_required(tool)
     return MissingReference(
         id=tool,
         kind="tool",
         name=tool,
         reason=str(getattr(args, "_command", "")),
-        install_arguments=["deps", "install", tool] if installable(tool) else None,
+        install_arguments=["deps", "install", tool] if automatic else None,
     )
 
 
 def parse_command(argv: list[str]) -> argparse.Namespace | None:
     """``argv`` parsed as the CLI would parse it, or None when it wouldn't
     parse (running it reports that usage error itself)."""
+    try:
+        return parse_command_line(argv)
+    except UsageError:
+        return None
+
+
+def parse_command_line(
+    argv: list[str], *, persist_genome: bool = True
+) -> argparse.Namespace:
+    """``argv`` parsed as the CLI would parse it; a usage error with
+    argparse's own message when it wouldn't parse or names no command.
+    Without ``persist_genome``, resolving ``--genome`` saves nothing in the
+    genome's folder."""
     from wgsextract_cli.cli.parser import build_parser, parse_args
     from wgsextract_cli.core.genome_library import apply_genome_selection
 
     parser, base_parser = build_parser()
+    errors = io.StringIO()
     try:
-        with contextlib.redirect_stderr(io.StringIO()):
+        with contextlib.redirect_stderr(errors), contextlib.redirect_stdout(errors):
             args, explicit = parse_args(parser, base_parser, argv)
-    except SystemExit:
-        return None
+    except SystemExit as error:
+        lines = errors.getvalue().strip().splitlines()
+        raise UsageError(
+            lines[-1] if lines else f"{shlex.join(argv)} doesn't parse"
+        ) from error
     if not hasattr(args, "func"):
-        return None
-    apply_genome_selection(args, set(explicit))
+        raise UsageError(f"{shlex.join(argv)} names no command to run.")
+    apply_genome_selection(args, set(explicit), persist=persist_genome)
     return args
 
 

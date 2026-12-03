@@ -7,12 +7,37 @@ import logging
 import os
 import threading
 from collections.abc import Callable, Collection, Iterator, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from pathlib import Path
-from typing import Protocol, TypeVar
+from typing import Any, TypeVar
 
 from wgsextract_cli.core import execution_context
-from wgsextract_cli.core.execution_context import ConfigState
+from wgsextract_cli.core._context_state import ConfigState
+from wgsextract_cli.core.network_policy import network_options
+from wgsextract_cli.core.operation_signals import (
+    EXIT_CANCELLED as EXIT_CANCELLED,
+)
+from wgsextract_cli.core.operation_signals import (
+    Cancelled as Cancelled,
+)
+from wgsextract_cli.core.operation_signals import (
+    CancelToken as CancelToken,
+)
+from wgsextract_cli.core.operation_signals import (
+    ProgressCallback as ProgressCallback,
+)
+from wgsextract_cli.core.operation_signals import (
+    ProgressEvent as ProgressEvent,
+)
+from wgsextract_cli.core.operation_signals import (
+    cancel_event as cancel_event,
+)
+from wgsextract_cli.core.operation_signals import (
+    checkpoint as checkpoint,
+)
+from wgsextract_cli.core.operation_signals import (
+    report as report,
+)
 from wgsextract_cli.core.remote_input import check_public, is_url
 from wgsextract_cli.core.results import (
     CommandResult,
@@ -23,90 +48,6 @@ from wgsextract_cli.core.results import (
 from ._params import Params, param_fields, with_config_defaults
 
 P = TypeVar("P", bound=Params)
-
-# Exit code of a cancelled operation, as for a CLI run stopped with Ctrl-C.
-EXIT_CANCELLED = 130
-
-
-@dataclass(frozen=True)
-class ProgressEvent:
-    """One progress report: a stage name, a message and, when known, how far
-    through the operation is (0.0 to 1.0).
-
-    Stages so far: ``start`` and ``finish`` (the command name, 0.0 and
-    1.0), ``tool`` (an external tool is starting), ``step`` (a resumable
-    workflow runs or skips one of its steps, and why), ``heartbeat`` (a
-    periodic count from a long tool run, such as ``"1,200/5,000 reads"``, with
-    the fraction of that run done when the total is known) and ``contig`` (a
-    per-contig worker finished, such as ``"chr2 (3/25 contigs)"``, with the
-    fraction of the contigs' bases done so far, or of the contigs when their
-    lengths are not known, as in ``microarray``). More stages may be added."""
-
-    stage: str
-    message: str = ""
-    fraction: float | None = None
-
-
-class ProgressCallback(Protocol):
-    """Receives progress events, from the calling thread or a worker thread."""
-
-    def __call__(self, event: ProgressEvent, /) -> None: ...
-
-
-class CancelToken:
-    """Cooperative cancellation of a running operation.
-
-    ``cancel()`` may be called from any thread. It stops the operation's
-    external tools at once and makes the operation fail as cancelled at its
-    next checkpoint. A token belongs to one operation.
-    """
-
-    def __init__(self) -> None:
-        self._event = threading.Event()
-        self._lock = threading.Lock()
-        self._callbacks: list[Callable[[], None]] = []
-
-    def cancel(self) -> None:
-        with self._lock:
-            if self._event.is_set():
-                return
-            self._event.set()
-            callbacks = list(self._callbacks)
-        for callback in callbacks:
-            try:
-                callback()
-            except Exception:
-                logging.debug("Cancel callback failed.", exc_info=True)
-
-    @property
-    def cancelled(self) -> bool:
-        return self._event.is_set()
-
-    def is_set(self) -> bool:
-        """Alias of ``cancelled``, so a token works where a ``threading.Event`` does."""
-        return self._event.is_set()
-
-    def raise_if_cancelled(self) -> None:
-        if self._event.is_set():
-            raise Cancelled("Cancelled.")
-
-    def on_cancel(self, callback: Callable[[], None]) -> Callable[[], None]:
-        """Call ``callback`` on cancellation (at once if already cancelled);
-        returns a function that unregisters it."""
-        with self._lock:
-            if not self._event.is_set():
-                self._callbacks.append(callback)
-                return lambda: self._remove(callback)
-        callback()
-        return lambda: None
-
-    def _remove(self, callback: Callable[[], None]) -> None:
-        with self._lock, contextlib.suppress(ValueError):
-            self._callbacks.remove(callback)
-
-
-class Cancelled(Exception):
-    """Raised inside an operation when its ``CancelToken`` was cancelled."""
 
 
 class CommandFailed(Exception):
@@ -131,9 +72,13 @@ READ_ONLY_COMMANDS = frozenset(
     {
         "info",
         "info chip",
+        "fastq info",
+        "lookup",
         "sample show",
         "ref status",
+        "ref recheck",
         "ref library-list",
+        "report-delta",
         "example-genome list",
         "deps check",
         "deps list",
@@ -156,34 +101,11 @@ def _runs_concurrently(params: Params) -> bool:
     )
 
 
-def report(stage: str, message: str = "", fraction: float | None = None) -> None:
-    """Send a progress event to the running operation's callback, if any."""
-    callback = execution_context.current().progress
-    if callback is None:
-        return
-    try:
-        callback(ProgressEvent(stage, message, fraction))
-    except Exception:
-        logging.debug("Progress callback failed.", exc_info=True)
-
-
-def checkpoint() -> None:
-    """Raise ``Cancelled`` if the running operation was cancelled."""
-    token = execution_context.current().cancel
-    if token is not None:
-        token.raise_if_cancelled()
-
-
 def _before_tool(command: Sequence[str]) -> None:
     checkpoint()
     if command:
         report("tool", f"Running {Path(command[0]).name}.")
         checkpoint()  # the callback may have cancelled
-
-
-def cancel_event() -> CancelToken | None:
-    """The running operation's token, for ``run_pipeline(cancel_event=...)``."""
-    return execution_context.current().cancel
 
 
 def run_inline(
@@ -199,7 +121,7 @@ def run_inline(
     filled = with_config_defaults(params, keep=explicit)
     outdir = getattr(filled, "outdir", None)
     # The command creates its default output folder; a run that leaves it
-    # empty (it failed, or wrote nothing) doesn't leave an empty wgse/ behind.
+    # empty (it failed, or wrote nothing) doesn't leave an empty WGSEv6/ behind.
     # A folder the user named stays, even empty.
     default = getattr(params, "outdir", None) is None and not settings.get(
         "output_directory"
@@ -210,7 +132,10 @@ def run_inline(
         else None
     )
     try:
-        with execution_context.bound(allow_downloads=_allows_downloads(filled)):
+        with (
+            network_options(filled.network, filled.allow_large_download),
+            execution_context.bound(allow_downloads=_allows_downloads(filled)),
+        ):
             impl(filled)
     finally:
         remove_if_empty(fresh)
@@ -231,6 +156,7 @@ def _allows_downloads(params: Params) -> bool:
             "ref test-genome",
             "ref gene-map",
             "ref clinvar",
+            "ref dbsnp",
             "ref revel",
             "ref phylop",
             "ref gnomad",
@@ -241,7 +167,7 @@ def _allows_downloads(params: Params) -> bool:
             "ref gerp",
             "ref acmg-data",
             "ref bootstrap",
-            "ref microarray-targets",
+            "deps install",
             "vep download",
             "example-genome download",
         }
@@ -353,6 +279,7 @@ def _run(
     """Run ``impl`` in a context of its own; the result, what failed it, and
     the default output folder it created (to remove if the run left it empty)
     and, with ``card``, where its result card goes."""
+    from wgsextract_cli.commands._certification import record_certification
     from wgsextract_cli.core.atomic_output import atomic_output_mode
     from wgsextract_cli.core.config import (
         ensure_settings_loaded,
@@ -386,12 +313,15 @@ def _run(
             process_scope=scope,
         ),
         local_reference_lookup(),
+        network_options(params.network, params.allow_large_download),
     ):
+        record_certification(result, params.certification_path())
         default_outdir = getattr(params, "outdir", None) is None and not settings.get(
             "output_directory"
         )
         params = _one_vcf_input(with_config_defaults(params))
-        result.provenance.params = redact_params(params.to_dict())
+        if not params.PRIVATE_PROVENANCE:
+            result.provenance.params = redact_params(params.to_dict())
         unregister = (
             cancel.on_cancel(lambda: proc_registry.cancel(scope)) if cancel else None
         )
@@ -403,7 +333,10 @@ def _run(
             with (
                 atomic_output_mode(bool(settings.get("atomic_outputs", False))),
                 run_temporary_directory(None, fallback=getattr(params, "outdir", None)),
-                execution_context.bound(allow_downloads=_allows_downloads(params)),
+                execution_context.bound(
+                    allow_downloads=_allows_downloads(params),
+                    compression_threads=getattr(params, "threads", None),
+                ),
             ):
                 impl(params)
             checkpoint()
@@ -439,7 +372,7 @@ def _one_vcf_input(params: P) -> P:
     same inputs and params."""
     if not params.VCF_INPUT_OVERRIDES_INPUT:
         return params
-    unread: dict[str, None] = {"input": None}
+    unread: dict[str, Any] = {"input": None}
     if getattr(params, "proband", None) is not None:
         unread["vcf_input"] = None
     elif getattr(params, "vcf_input", None) is None:
@@ -460,6 +393,7 @@ def _prepare(params: Params, result: CommandResult) -> Path | None:
     from wgsextract_cli.cli.dispatch import (
         INPUT_ARGS,
         checks_alignment_input,
+        input_role,
         reports_status,
     )
 
@@ -469,11 +403,25 @@ def _prepare(params: Params, result: CommandResult) -> Path | None:
     input_path = getattr(params, "input", None)
     if isinstance(input_path, str) and is_url(input_path):
         check_public(input_path)  # Before a secret in it is recorded.
-        result.add_input(input_path, "input")
-    for name, role in INPUT_ARGS.items():
+        result.add_input(
+            input_path,
+            "input",
+            probe_remote=not (
+                params.COMMAND == "realign" and getattr(params, "dry_run", False)
+            ),
+        )
+    for name in () if params.PRIVATE_PROVENANCE else INPUT_ARGS:
         path = getattr(params, name, None)
         if isinstance(path, Path) and path.expanduser().exists():
-            result.add_input(path.expanduser(), role)
+            result.add_input(path.expanduser(), input_role(params.COMMAND, name))
+    if not params.PRIVATE_PROVENANCE:
+        from wgsextract_cli.core.config import output_directory as configured_outdir
+
+        manifest_outdir = getattr(params, "outdir", None) or configured_outdir(
+            [r.path for r in result.inputs]
+        )
+        if manifest_outdir:
+            result.set_manifest_dir(manifest_outdir)
     if isinstance(input_path, Path):
         input_path = input_path.expanduser()
         if input_path.suffix.lower() in {".bam", ".cram"} and checks_alignment_input(
@@ -483,7 +431,7 @@ def _prepare(params: Params, result: CommandResult) -> Path | None:
 
             validate_alignment_input(input_path)
     outdir = getattr(params, "outdir", None)
-    if isinstance(outdir, Path):
+    if not params.PRIVATE_PROVENANCE and isinstance(outdir, Path):
         from wgsextract_cli.core.output_location import make_output_folder
 
         return make_output_folder(outdir)

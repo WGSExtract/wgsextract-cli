@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.fakes.pixi import fake_pixi as fake_pixi
 from tests.test_alignment_commands import _samtools
 from tests.test_native_aligners import (
     _CRASHING_BWA_MEM3,

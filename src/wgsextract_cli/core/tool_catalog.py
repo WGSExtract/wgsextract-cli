@@ -1,5 +1,6 @@
 """The external tools the CLI uses, and where Pixi provides them."""
 
+import functools
 import platform
 import sys
 from collections.abc import Callable
@@ -19,6 +20,7 @@ OPTIONAL_TOOLS = [
     "bwa-mem2",
     "bwa-mem3",
     "minimap2",
+    "bonefish",
     "pbmm2",
     "pbsv",
     "sniffles",
@@ -54,21 +56,31 @@ OPTIONAL_TOOLS = [
     "htsfile",
     "pharmcat_python",
     "cyrius",
+    "paraphase",
     "smn_caller.py",
     "run-t1k",
     "ExpansionHunter",
     "LongTR",
     "strkit",
     "dorado",
+    "java17",
+    "discvrseq",
+    "granite",
 ]
 
 # Optional tools users install themselves (no Pixi environment): how to.
 INSTALL_HINTS = {
+    "bonefish": "Install bonefish 0.5.2 or later from "
+    "https://github.com/DylanCosto/bonefish/releases/tag/v0.5.2 and put it on PATH, "
+    "or use --aligner minimap2.",
     "plink2": "Download PLINK 2 for your system from "
     "https://www.cog-genomics.org/plink/2.0/ and put plink2 on PATH. "
     "It is optional, used only by score pgs --plink2-check.",
-    "dorado": "Dorado is ONT's basecaller and isn't installed with WGS Extract: "
-    "download the release for your system from "
+    "dorado": "Dorado is ONT's basecaller, licensed under the Oxford Nanopore "
+    "Technologies PLC. Public License Version 2.0 for research use only. "
+    "On Linux x64 or ARM64, Apple silicon Macs and Windows x64, install it "
+    "from the Tools page or with 'wgsextract deps install dorado "
+    "--accept-license'. Elsewhere, download the release for your system from "
     "https://github.com/nanoporetech/dorado#installation, unpack it and put its "
     "bin folder on PATH, or set dorado_executable in config.toml (or pass "
     "basecall --dorado-path).",
@@ -76,6 +88,18 @@ INSTALL_HINTS = {
     "Linux `pixi install -e deepvariant` (NVIDIA driver) or the CPU-only "
     "linux-deepvariant package on PATH, on a Mac a macos-deepvariant release on "
     "PATH; set deepvariant_weights in config.toml (native/deepvariant/README.md).",
+    "java17": "Install Java 17 with 'wgsextract deps install java17' (or "
+    "install OpenJDK 17 yourself and put it on PATH or set java17_executable "
+    "in config.toml). Required by vcf variantqc (DISCVRSeq).",
+    "discvrseq": "Install with 'wgsextract deps install discvrseq' (or download "
+    "DISCVRSeq.jar from https://github.com/BimberLab/DISCVRSeq/releases into "
+    "jartools, set discvrseq_jar in config.toml, or pass vcf variantqc "
+    "--discvrseq-jar). Requires Java 17 (java17); optional, used by vcf variantqc.",
+    "granite": "Install with 'wgsextract deps install granite' (or install "
+    "granite-suite from https://github.com/dbmi-bgm/granite with "
+    "'pip install granite-suite' and put granite on PATH, or set "
+    "granite_executable in config.toml / pass vcf granite-qc --granite-path). "
+    "Optional, used by vcf granite-qc.",
 }
 # What a tool still needs after its Pixi environment is installed.
 PIXI_SETUP_HINTS = {
@@ -91,12 +115,104 @@ def required_dependency_tools(include_python: bool = True) -> list[str]:
     return [tool for tool in MANDATORY_TOOLS if tool != "python3"]
 
 
+@functools.cache
+def host_is_arm64() -> bool:
+    """Whether the computer's CPU is ARM64, not this process's: x64 Python runs
+    emulated on Windows ARM64, and under Rosetta on Apple silicon."""
+    if sys.platform == "win32":
+        from wgsextract_cli.core.windows_arm64 import (
+            IMAGE_FILE_MACHINE_ARM64,
+            windows_native_machine,
+        )
+
+        if (native := windows_native_machine()) is not None:
+            return native == IMAGE_FILE_MACHINE_ARM64
+    elif sys.platform == "darwin":
+        from wgsextract_cli.core.native_support import _apple_silicon
+
+        return _apple_silicon()
+    return platform.machine().lower() in {"arm64", "aarch64"}
+
+
+def host_architecture() -> str:
+    """ "ARM64" or "x64": WGS Extract runs on 64-bit computers only."""
+    return "ARM64" if host_is_arm64() else "x64"
+
+
+def host_label() -> str:
+    """This computer's OS and CPU as people say them: "Windows", "macOS on
+    Apple silicon", "Linux ARM64". Never "win32": WGS Extract is 64-bit only."""
+    arm = host_is_arm64()
+    if sys.platform == "win32":
+        return "Windows ARM64" if arm else "Windows"
+    if sys.platform == "darwin":
+        return "macOS on Apple silicon" if arm else "macOS on Intel"
+    if sys.platform.startswith("linux"):
+        return "Linux ARM64" if arm else "Linux x64"
+    return f"{sys.platform} {platform.machine()}"
+
+
+_BIOCONDA_ONLY = "Bioconda, its package source, builds it for Linux and macOS only"
+_NEEDS_PYSAM = (
+    "it needs pysam, the Python binding to htslib, which has no Windows build"
+)
+_GLIMPSE2 = "GLIMPSE2 is built for x64 computers and for Linux and macOS on ARM64"
+
+# Why an optional tool has no build for some computers, shown after "isn't
+# available on <computer>" in `deps list` and the GUI's Tools page.
+UNAVAILABLE_WHY = {
+    "bwa-mem3": f"{_BIOCONDA_ONLY}; bwa-mem2 aligns instead",
+    "sambamba": "only Linux uses it, since its Apple silicon build crashes on "
+    "start and Bioconda has no Windows build; samtools sorts instead",
+    "bonefish": "it has no native Windows release; run it under WSL, or align "
+    "with minimap2",
+    "cyrius": _NEEDS_PYSAM,
+    "smn_caller.py": _NEEDS_PYSAM,
+    "paraphase": f"{_BIOCONDA_ONLY}, and {_NEEDS_PYSAM}",
+    "whatshap": _NEEDS_PYSAM,
+    "granite": "it loads pysam and pytabix (Python bindings to htslib) at "
+    "startup, and neither has a Windows build, though its qcVCF doesn't use them",
+    "longphase": "Bioconda builds it for Linux and Apple silicon Macs only",
+    "run-t1k": _BIOCONDA_ONLY,
+    "ExpansionHunter": _BIOCONDA_ONLY,
+    "LongTR": _BIOCONDA_ONLY,
+    "strkit": "its Rust extension is built for Linux and macOS only",
+    "modkit": _BIOCONDA_ONLY,
+    "verifybamid2": _BIOCONDA_ONLY,
+    "somalier": _BIOCONDA_ONLY,
+    "delly": _BIOCONDA_ONLY,
+    "freebayes": _BIOCONDA_ONLY,
+    "pbmm2": "PacBio publishes it on Bioconda for Linux x64 only",
+    "pbsv": "PacBio publishes it on Bioconda for Linux x64 only",
+    "sniffles": _BIOCONDA_ONLY,
+    "run_clair3.sh": "Bioconda builds Clair3 2.0.5+ for Linux and Apple silicon "
+    "Macs only",
+    "run_deepvariant": "Google's DeepVariant image is x86-64 only; Apple "
+    "silicon Macs use WGS Extract's native wgse-deepvariant instead",
+    "wgse-deepvariant": "DeepVariant builds only on Linux, so WGS Extract's "
+    "native build is for Linux x64 and Apple silicon Macs",
+    "GLIMPSE2_phase": _GLIMPSE2,
+    "GLIMPSE2_ligate": _GLIMPSE2,
+    "GLIMPSE2_chunk": _GLIMPSE2,
+    "GLIMPSE2_split_reference": _GLIMPSE2,
+}
+
+
+def unavailable_message(tool: str) -> str:
+    """Why ``tool`` isn't available on this computer, as a sentence."""
+    why = UNAVAILABLE_WHY.get(tool)
+    where = f"{tool} isn't available on {host_label()}"
+    return f"{where}: {why}." if why else f"{where}."
+
+
 # Optional tools the CLI only uses on some platforms (sys.platform prefixes).
 PLATFORM_ONLY_TOOLS = {
     "bwa-mem2": ("linux", "darwin", "win32"),
     "bwa-mem3": ("linux", "darwin"),
+    "bonefish": ("linux", "darwin"),
     "sambamba": ("linux",),
     "cyrius": ("linux", "darwin"),
+    "paraphase": ("linux", "darwin"),
     "smn_caller.py": ("linux", "darwin"),
     "run-t1k": ("linux", "darwin"),
     "ExpansionHunter": ("linux", "darwin"),
@@ -111,6 +227,7 @@ PLATFORM_ONLY_TOOLS = {
     "GLIMPSE2_ligate": ("linux", "darwin", "win32"),
     "GLIMPSE2_chunk": ("linux", "darwin", "win32"),
     "GLIMPSE2_split_reference": ("linux", "darwin", "win32"),
+    "granite": ("linux", "darwin"),
 }
 
 
@@ -199,13 +316,14 @@ PIXI_TOOL_ENVS = {
     "haplogrep3": "default",
     "haplocheck": "default",
     "gatk": "gatk",
-    "delly": "default",
+    "delly": "delly" if sys.platform == "darwin" else "default",
     "freebayes": "freebayes",
     "samtools": "default",
     "bcftools": "default",
     "bgzip": "default",
     "tabix": "default",
     "java": "default",
+    "java17": "java17",
     "sambamba": "default",
     "samblaster": "default",
     "bwa": "default",
@@ -217,6 +335,7 @@ PIXI_TOOL_ENVS = {
     "sniffles": "pacbio",
     "htsfile": "default",
     "cyrius": "cyrius",
+    "paraphase": "paraphase",
     "smn_caller.py": "smn",
     "run-t1k": "t1k",
     "t1k-build.pl": "t1k",
@@ -224,31 +343,34 @@ PIXI_TOOL_ENVS = {
     "LongTR": "longtr",
     "strkit": "strkit",
     "run_clair3.sh": "clair3",
-    "wgse-clair3": "clair3",
+    "wgse-clair3": "clair3-mps",
     "wgse-deepvariant": "deepvariant",
     "modkit": "modkit",
     "verifybamid2": "verifybamid2",
     "somalier": "somalier",
+    "plink2": "plink2",
     "whatshap": "phasing",
     "longphase": "phasing",
     "GLIMPSE2_phase": "imputation",
     "GLIMPSE2_ligate": "imputation",
     "GLIMPSE2_chunk": "imputation",
     "GLIMPSE2_split_reference": "imputation",
+    "granite": "granite",
     # Only through their own environments (never a `python` on PATH): pixi_env_tool.
     "pharmcat_python": "pharmcat",
     "cyrius_python": "cyrius",
 }
 # Environments without a Python of their own: their tools are probed from here.
-PIXI_ENVS_WITHOUT_PYTHON = frozenset({"deepvariant"})
+PIXI_ENVS_WITHOUT_PYTHON = frozenset({"deepvariant", "delly", "java17", "plink2"})
 
 
 # Interpreters only their own Pixi environment provides (its packages matter).
-ENV_ONLY_TOOLS = frozenset({"pharmcat_python", "cyrius_python"})
+ENV_ONLY_TOOLS = frozenset({"pharmcat_python", "cyrius_python", "java17"})
 
 TOOL_EXECUTABLE_ALIASES = {
     "pharmcat_python": ("python",),
     "cyrius_python": ("python",),
+    "java17": ("java",),
 }
 
 
@@ -265,6 +387,7 @@ WINDOWS_PIXI_SCRIPT_LAUNCHERS = {
 # Conda package that provides a tool in its Pixi environment, when the names differ.
 PIXI_TOOL_PACKAGES = {
     "gatk": "gatk4",
+    "java17": "openjdk",
     "vep": "ensembl-vep",
     "vep-cache-builder": "vep-rs",
     "pharmcat_python": "pandas",
@@ -280,6 +403,7 @@ PIXI_TOOL_PACKAGES = {
     "GLIMPSE2_ligate": "glimpse-bio",
     "GLIMPSE2_chunk": "glimpse-bio",
     "GLIMPSE2_split_reference": "glimpse-bio",
+    "granite": "granite_suite",
 }
 
 

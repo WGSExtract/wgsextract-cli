@@ -13,16 +13,13 @@ from types import SimpleNamespace
 import pytest
 
 from tests.disk_volumes import GIB, Volumes
-from tests.fake_tool_launchers import expose_tool_fakes
-from tests.fake_tools import (
-    FakeClair3,
-    FakeDocker,
-    fake_image_torch,
-    fake_nvidia_smi,
-    require_bare_name_fakes,
-    set_gpus,
-)
+from tests.fake_tool_launchers import expose_tool_fakes, require_bare_name_fakes
+from tests.fakes.clair3 import FakeClair3
+from tests.fakes.docker import FakeDocker
+from tests.fakes.gpu import fake_image_torch, fake_nvidia_smi, set_gpus
+from tests.fakes.pixi import fake_pixi as fake_pixi
 from tests.htslib_helpers import (
+    caller_output_names,
     needs_tools,
     require_runnable,
     run_wgsextract,
@@ -31,7 +28,7 @@ from tests.htslib_helpers import (
 )
 from wgsextract_cli.cli.parser import build_parser
 from wgsextract_cli.cli.platform_support import verify_platform_support
-from wgsextract_cli.commands.vcf import clair3
+from wgsextract_cli.commands.vcf import clair3, clair3_models
 from wgsextract_cli.core.dependencies import clear_tool_caches
 from wgsextract_cli.core.resource_estimates import estimate_clair3
 from wgsextract_cli.core.utils import (
@@ -41,7 +38,9 @@ from wgsextract_cli.core.utils import (
 )
 
 # Found before fake_pixi replaces PATH.
-CORE_TOOLS = {tool: shutil.which(tool) for tool in ("samtools", "bcftools", "tabix")}
+CORE_TOOLS = {
+    tool: shutil.which(tool) for tool in ("samtools", "bcftools", "bgzip", "tabix")
+}
 DORADO_V500 = "@RG\tID:run_dna_r10.4.1_e8.2_400bps_sup@v5.0.0\tDS:basecall_model=dna_r10.4.1_e8.2_400bps_sup@v5.0.0\n"
 
 
@@ -201,7 +200,7 @@ def test_model_checksums_are_verified(tmp_path, monkeypatch, caplog):
             "files": dict.fromkeys(clair3.MODEL_FILES, good),
         }
     }
-    monkeypatch.setattr(clair3, "pinned_models", lambda: pins)
+    monkeypatch.setattr(clair3_models, "pinned_models", lambda: pins)
 
     clair3.verify_model(make_model(tmp_path / "ok", "pinned"))
     with pytest.raises(WGSExtractError, match="pinned SHA-256.*example.org/pinned"):
@@ -253,10 +252,7 @@ def test_clair3_calls_the_region_for_the_reads_sample(
     assert vcf_calls(vcf) == reads.calls[:1]
     samples = run_command(["bcftools", "query", "-l", str(vcf)], capture_output=True)
     assert samples.stdout.split() == ["HG002"]
-    assert sorted(p.name for p in outdir.iterdir()) == [
-        "clair3.vcf.gz",
-        "clair3.vcf.gz.tbi",
-    ]
+    assert caller_output_names(outdir) == ["clair3.vcf.gz", "clair3.vcf.gz.tbi"]
     (run,) = fake_clair3.runs()
     assert run["bed"] == "chr1\t899\t1100\n"
     # contract: Nanopore reads called with the chosen model.
@@ -307,7 +303,7 @@ def test_clair3_reads_cram_31(
     assert run["cram_version"] == ([3, 0] if staged else [3, int(version[-1])])
     assert ("Transcoding CRAM" in caplog.text) == staged
     assert vcf_calls(outdir / "clair3.vcf.gz") == reads.calls[:1]
-    assert sorted(p.name for p in outdir.iterdir()) == [
+    assert caller_output_names(outdir) == [
         "clair3.vcf.gz",
         "clair3.vcf.gz.tbi",
     ]
@@ -337,7 +333,7 @@ def test_clair3_calls_from_paths_with_spaces(
     )  # fmt: skip
 
     assert vcf_calls(outdir / "clair3.vcf.gz") == reads.calls[:1]
-    assert sorted(p.name for p in outdir.iterdir()) == [
+    assert caller_output_names(outdir) == [
         "clair3.vcf.gz",
         "clair3.vcf.gz.tbi",
     ]
@@ -539,15 +535,16 @@ def test_intel_macos_is_refused(monkeypatch):
 
 
 @pytest.fixture
-def clair3_gpu(request, tmp_path, monkeypatch, linux_x86):
+def clair3_gpu(request, tmp_path, monkeypatch):
     """A GPU host: an RTX 3090 with nothing else on it, Docker's NVIDIA runtime
-    and HKU's Clair3 GPU image, whose /opt/bin holds FakeClair3 (2.0.5, or the
+    and HKU's Clair3 GPU image, whose /opt/bin holds FakeClair3 (2.0.6, or the
     version given by indirect parametrization) and whose PyTorch has CUDA; no
     Clair3 on PATH."""
     require_bare_name_fakes()
+    monkeypatch.setattr(clair3, "verify_gpu", clair3.verify_cuda)
     require_runnable("samtools", "bcftools", "tabix")
     image_bin = tmp_path / "image" / "bin"
-    version = getattr(request, "param", "2.0.5")
+    version = getattr(request, "param", "2.0.6")
     fake = FakeClair3(image_bin, CORE_TOOLS["bcftools"] or "bcftools", version)
     fake_image_torch(image_bin)
     docker = FakeDocker(tmp_path / "docker" / "bin", image_bin)
@@ -596,7 +593,7 @@ def test_gpu_calls_in_hkus_gpu_image_from_paths_with_spaces(tmp_path, clair3_gpu
 
     outdir = clair3_gpu.out
     assert vcf_calls(outdir / "clair3.vcf.gz") == reads.calls[:1]
-    assert sorted(p.name for p in outdir.iterdir()) == [
+    assert caller_output_names(outdir) == [
         "clair3.vcf.gz",
         "clair3.vcf.gz.tbi",
     ]
@@ -664,7 +661,7 @@ def test_gpu_skips_gpus_that_report_no_free_memory(tmp_path, clair3_gpu):
     ("setup", "error", "message"),
     [
         pytest.param(lambda gpu: gpu.docker.set(images={}), MissingDependencyError,
-                     r"docker pull hkubal/clair3:v2\.0\.5_gpu@sha256:", id="no-image"),
+                     r"docker pull hkubal/clair3:v2\.0\.6_gpu@sha256:", id="no-image"),
         pytest.param(lambda gpu: set_gpus(gpu.gpus, (24_576, 18_000)), WGSExtractError,
                      r"7\.8 GiB free on \(GPU 0: 6\.4 GiB free\)", id="gpu-busy"),
         pytest.param(lambda gpu: set_gpus(gpu.gpus, None), WGSExtractError,

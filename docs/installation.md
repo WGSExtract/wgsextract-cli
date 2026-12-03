@@ -38,10 +38,25 @@ On Windows, clone or download the repository and run `install_windows.bat`
 from PowerShell. It installs Pixi if missing, then the CLI and WGS Extract's
 native builds of samtools, bcftools, BWA, bwa-mem2, minimap2, fastp and
 samblaster into Pixi. The standalone installer checks the downloaded source
-archive in a private staging directory before copying it into the install
-directory. No WSL or MSYS2 is needed. See [Windows](windows.md).
+archive in a private staging directory before publishing it into the install
+directory, without overwriting existing files. Rerun it in the same folder
+if source publication is interrupted. No WSL or MSYS2 is needed. See
+[Windows](windows.md).
 
 ## Installer options
+
+The standalone installers verify the source archive before extracting it when
+installing the latest release or a versioned release tag. The new release
+archives and their `.sha256` files come from the same GitHub release. The
+installers carry digests for existing releases through v0.9.0, whose archives
+come from GitHub's source archive service. A missing or mismatched digest
+stops installation.
+
+An explicit development ref (such as `WGSEXTRACT_REF=main`) or a custom
+`WGSEXTRACT_ARCHIVE_URL` does not use a release digest. For those inputs,
+pass a trusted 64-digit digest with `sh install.sh --archive-sha256 HASH`
+(or `sh -s -- --archive-sha256 HASH` when piping to `sh`). The standalone
+Windows installer accepts the same option for ZIPs.
 
 These are installer inputs, not runtime CLI configuration. Set them before
 running `install.sh`:
@@ -51,7 +66,7 @@ running `install.sh`:
 | `WGSEXTRACT_INSTALL_DIR` | `wgsextract-cli` next to `install.sh`, or `./wgsextract-cli` for `curl \| sh` | Install location |
 | `WGSEXTRACT_RELEASE_TAG` | latest GitHub release | Release tag, or `latest` |
 | `WGSEXTRACT_REF` | `WGSEXTRACT_RELEASE_TAG` | Git ref, or `latest` |
-| `WGSEXTRACT_ARCHIVE_URL` | GitHub source archive for `WGSEXTRACT_REF` | Exact source archive URL |
+| `WGSEXTRACT_ARCHIVE_URL` | Verified release archive for `WGSEXTRACT_REF` | Exact source archive URL or local path |
 | `WGSEXTRACT_BIN_DIR` | `$WGSEXTRACT_INSTALL_DIR` | CLI launcher directory |
 | `WGSEXTRACT_PIXI_HOME` | `$WGSEXTRACT_INSTALL_DIR/.pixi` when Pixi is missing | Install SHA-256-verified pinned Pixi here; an existing Pixi on `PATH` or in `~/.pixi` is reused |
 | `WGSEXTRACT_PIXI_CACHE_DIR` | `$WGSEXTRACT_INSTALL_DIR/.pixi/cache` | Pixi package cache |
@@ -105,16 +120,20 @@ does not sweep the system temporary directory during normal use.
 ./wgsextract-cli/uninstall.sh --yes
 ```
 
-This removes the installation, launcher, Pixi environments and cache under
-it, **including reference data in the default `app/reference/` location**.
-Updating by rerunning the installer instead keeps `app/reference/`,
-`app/genomes/` and Pixi environments.
+This removes the installation, launcher, Pixi environments and cache under it.
+If `app/reference/`, `app/genomes/` or `app/jartools/` contain files, move them
+outside the install directory before uninstalling. The uninstaller refuses to
+remove those files or an unexpected top-level entry. Updating by rerunning the
+installer keeps the data in those directories.
 
-Configuration is kept unless `--remove-config` is given. Interactive runs
-ask whether to remove Pixi from `~/.pixi`; `--yes` keeps it unless you add
-`--remove-pixi`. That also removes Pixi's `PATH` line from shell profiles,
-and deletes a profile such as `~/.zshrc` only if installation created it and
-nothing else was added.
+Configuration is kept unless `--remove-config` is given. If the installer
+created `~/.pixi` and it is not shared, interactive runs ask whether to remove
+it; `--yes` keeps it unless you add `--remove-pixi`. That also removes Pixi's
+entries from simple shell `PATH` assignments without changing the profile's
+permissions or other entries. It deletes a profile only if installation
+created it and nothing else was added.
+The uninstaller also cleans up empty Pixi directories that installation
+created, without removing environments or a pre-existing Pixi home.
 
 Custom `WGSEXTRACT_BIN_DIR`, `WGSEXTRACT_PIXI_CACHE_DIR` and
 `WGSEXTRACT_PIXI_ENV_DIR` locations are recorded at install time.
@@ -123,9 +142,10 @@ Other Pixi projects may share those directories, so outside the installation
 the uninstaller deletes only this installation's environment folder from the
 environment directory (and the directory itself if the installer created it
 and it is now empty), and deletes the cache directory only if the installer
-created it and it holds no Pixi environments. Before asking to
-continue, it lists exactly what it will delete, including config files and
-Pixi when `--remove-config` and `--remove-pixi` are given.
+created it and it holds no Pixi environments. Protected system directories are
+refused as uninstall targets even if they do not exist on the current system.
+Before asking to continue, it lists exactly what it will delete, including
+config files and Pixi when `--remove-config` and `--remove-pixi` are given.
 Use `--keep-pixi-cache` and `--keep-pixi-envs` to keep this installation's
 external cache and environments; these flags do not preserve files inside the
 installation being removed.

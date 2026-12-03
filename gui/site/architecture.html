@@ -26,14 +26,10 @@
     <link rel="stylesheet" href="assets/site.css" />
   </head>
   <body>
-    <details class="ai-written-banner">
-      <summary class="ai-written-banner-text">AI written</summary>
-      <div class="ai-written-tooltip" id="ai-written-tooltip">I'm tired and bad at writing things, help appreciated - <a href="https://github.com/WGSExtract/wgsextract-cli/issues/new" target="_blank" rel="noopener noreferrer">file an issue</a> or <a href="https://github.com/WGSExtract/wgsextract-cli/pulls" target="_blank" rel="noopener noreferrer">PR on GitHub</a>.</div>
-    </details>
     <nav class="nav" aria-label="Primary navigation">
       <div class="wrap nav-inner">
         <a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true"></span><span>WGS Extract GUI</span></a>
-        <div class="nav-links"><a href="index.html">Home</a><a class="active" href="architecture.html">GUI Architecture</a><a href="wgsextract.html">WGSExtract</a><a href="docs.html">Docs</a><a href="https://wgsextract.github.io/wgsextract-cli/">WGSExtract CLI</a><a href="whats-different.html">What's Different</a><a href="https://github.com/WGSExtract/wgsextract-cli" target="_blank" rel="noopener noreferrer">GitHub</a></div>
+        <div class="nav-links"><a href="index.html">Home</a><a class="active" href="architecture.html">GUI Architecture</a><a href="wgsextract.html">WGSExtract</a><a href="docs.html">Docs</a><a href="https://wgsextract.github.io/wgsextract-cli/">WGSExtract CLI</a><a href="whats-different.html">What's Different</a><a href="mockups/preview/v2/index.html">UI mockups</a><a href="https://github.com/WGSExtract/wgsextract-cli" target="_blank" rel="noopener noreferrer">GitHub</a></div>
       </div>
     </nav>
     <main>
@@ -77,7 +73,18 @@
 <li><code>app/web/packagers/tauri</code> supplies the Rust desktop shell. Installers take their app name and version from the embedded bundle; the WGSExtract app's version is the release tag of the CLI it bundles.</li>
 </ul>
 <p>Tagged releases build on Windows, macOS, and Linux with a signed Tauri updater feed. macOS has separate signed, notarized Apple Silicon and Intel builds, not a universal DMG. Windows and Linux packages are x64; native ARM64 packaging for those platforms is still a follow-up.</p>
-<p><a href="https://github.com/WGSExtract/wgsextract-cli/blob/main/gui/docs/distribution.md">Distribution details</a> cover packaging, signing, updates, and uninstall hooks. Earlier SwiftUI, Sparkle, and Electron implementations are not part of the current app.</p>
+<p><a href="devdocs/distribution.html">Distribution details</a> cover packaging, signing, updates, and uninstall hooks. Earlier SwiftUI, Sparkle, and Electron implementations are not part of the current app.</p>
+</div>
+</section>
+<section>
+<div class="wrap">
+<h2>Privacy and network boundary</h2>
+<p>WGS Extract separates two different user needs across two layers:</p>
+<ul>
+<li><strong>CLI back-end (<code>wgsextract</code>):</strong> Strictly offline by default. Ordinary analysis, inspection, and reporting commands never initiate network traffic, never check for updates, and never install tools or reference files silently. Network access happens only through explicit install/download subcommands or explicit opt-in flags (<code>--download</code>, <code>--online</code>, <code>--remote-sizes</code>, or <code>allow_reference_downloads = true</code>).</li>
+<li><strong>Desktop GUI front-end:</strong> Makes no outbound requests before the first-launch network choice. <strong>OK</strong> starts setup if needed in <strong>Full</strong> mode and enables <strong>Check for updates at launch</strong>, which is off by default. <strong>Not now</strong> opens <strong>Settings → Network &amp; Privacy</strong> without connecting. <strong>Low</strong> defers large automatic downloads, <strong>Off</strong> blocks outbound operations, and <strong>Privacy mode</strong> pauses automatic connections. Missing public data can be installed from a prompt or an explicit download action; remote features that send sample-derived data, such as the remote Genome Viewer, require separate per-action consent.</li>
+</ul>
+<p>Read the full contract in <a href="devdocs/architecture.html#privacy-and-network-boundary">GUI Architecture (privacy boundary)</a> and the user-facing <a href="docs/privacy.html">Desktop App Privacy guide</a>.</p>
 </div>
 </section>
 <section>
@@ -87,7 +94,7 @@
 make run      # Web UI in a browser
 make tauri    # desktop app in dev mode
 make package  # installers for this host</code></pre>
-<p>On Windows, use <code>powershell -ExecutionPolicy Bypass -File .\make.ps1 &lt;target&gt;</code> with the same target names. Setup never elevates or installs system packages; see <a href="https://github.com/WGSExtract/wgsextract-cli/blob/main/gui/docs/developer_setup.md">developer setup</a> for OS prerequisites.</p>
+<p>On Windows, use <code>powershell -ExecutionPolicy Bypass -File .\make.ps1 &lt;target&gt;</code> with the same target names. Setup never elevates or installs system packages; see <a href="devdocs/developer_setup.html">developer setup</a> for OS prerequisites.</p>
 </div>
 </section>
 <section>

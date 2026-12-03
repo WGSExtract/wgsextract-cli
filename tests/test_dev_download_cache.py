@@ -3,10 +3,14 @@ import os
 import time
 from pathlib import Path
 
+import pytest
+
+from tests.http_server import serving
 from wgsextract_cli.commands.benchmark.datasets import _real_dataset_cache_dir
-from wgsextract_cli.commands.benchmark.models import BenchmarkJob
 from wgsextract_cli.core import dev_download_cache, ref_library
+from wgsextract_cli.core.benchmark_models import BenchmarkJob
 from wgsextract_cli.core.config import settings
+from wgsextract_cli.core.network_policy import NetworkRestricted, network_options
 
 
 def test_dev_download_cache_round_trip(tmp_path, monkeypatch):
@@ -86,26 +90,25 @@ def test_ref_library_download_file_uses_dev_cache(tmp_path, monkeypatch):
         ref_library.downloads, "resolve_github_release_asset_sha256", lambda url: None
     )
 
-    def fail_run_command(*_args, **_kwargs):
-        raise AssertionError(
-            "curl should not run when the dev cache satisfies download"
-        )
-
     def fail_urlopen(*_args, **_kwargs):
         raise AssertionError(
             "urlopen should not run when the dev cache satisfies download"
         )
 
-    monkeypatch.setattr(ref_library.downloads, "run_command", fail_run_command)
     monkeypatch.setattr(ref_library.downloads, "urlopen", fail_urlopen)
 
     source = tmp_path / "source.fa.gz"
     source.write_bytes(b"cached reference")
     url = "https://example.test/source.fa.gz"
-    dev_download_cache.store_download_in_dev_cache(url, source)
+    sha256 = hashlib.sha256(source.read_bytes()).hexdigest()
+    dev_download_cache.store_download_in_dev_cache(
+        url, source, checksum_hint=f"sha256:{sha256}"
+    )
 
     destination = tmp_path / "downloads" / "source.fa.gz"
-    assert ref_library.downloads.download_file(url, str(destination))
+    assert ref_library.downloads.download_file(
+        url, str(destination), expected_sha256=sha256
+    )
     assert destination.read_bytes() == b"cached reference"
 
 
@@ -167,3 +170,42 @@ def test_download_file_verifies_a_cache_restore_before_dest_exists(
     assert downloads.download_file(url, str(destination), expected_sha256=sha256)
     assert visible == [False]
     assert destination.read_bytes() == b"cached reference"
+
+
+@pytest.mark.parametrize(
+    ("mode", "corrupt"), [("off", False), ("low", False), ("off", True)]
+)
+def test_1591_only_verified_cache_reuse_bypasses_network_restrictions(
+    tmp_path, monkeypatch, mode, corrupt
+):
+    monkeypatch.setitem(settings, "dev", {"download_cache": True})
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg-cache"))
+    data = b"cached reference"
+    sha256 = hashlib.sha256(data).hexdigest()
+    destination = tmp_path / "local" / "reference.fa"
+    destination.parent.mkdir()
+    with serving(data=data) as http:
+        url = http.url_for("reference.fa")
+        assert ref_library.downloads.download_file(
+            url, str(destination), expected_sha256=sha256
+        )
+        destination.unlink()
+        http.requests.clear()
+        if corrupt:
+            cached = dev_download_cache.cached_download_path(
+                url, destination, checksum_hint=f"sha256:{sha256}"
+            )
+            cached.write_bytes(b"bad cached data")
+        with network_options(mode, False):
+            if corrupt:
+                with pytest.raises(NetworkRestricted, match="--network off"):
+                    ref_library.downloads.download_file(
+                        url, str(destination), expected_sha256=sha256
+                    )
+                assert not destination.exists()
+            else:
+                assert ref_library.downloads.download_file(
+                    url, str(destination), expected_sha256=sha256
+                )
+                assert destination.read_bytes() == data
+        assert not http.requests

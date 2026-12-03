@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.api._runtime import cancel_event, report
-from wgsextract_cli.api.score import ScorePgsParams
+from wgsextract_cli.api._specs.score import ScorePgsParams
 from wgsextract_cli.cli.registration.score import register as register
 from wgsextract_cli.core import (
     ancestry_reference,
@@ -21,7 +21,7 @@ from wgsextract_cli.core import reference_evidence as evidence
 from wgsextract_cli.core.atomic_output import atomic_output
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.network_policy import DownloadRequired
-from wgsextract_cli.core.reference_assets import input_stem
+from wgsextract_cli.core.ref_library.assets import input_stem
 from wgsextract_cli.core.results import current_result, human_output, warn
 from wgsextract_cli.core.temp_directory import scratch_parent
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
@@ -257,6 +257,7 @@ def _reference_evidence(
         ((v.chrom, v.pos) for v in scoring.variants() if v.supported),
         variant_confidence.thresholds_from(None),
         reference,
+        build=params.build,
     )
     states.path = gvcf
     return states, origin, gvcf_read
@@ -310,6 +311,7 @@ class _Calibration:
                 confident=confident,
                 evidence=gvcf,
                 reference_fasta=str(params.ref) if params.ref else None,
+                required_reference_ploidy=2,
             )
             self.evidence = genotypes.reference_evidence
             self.pcs, self.pca_sites = pca_projection(genotypes, ancestry)

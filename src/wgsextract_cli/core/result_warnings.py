@@ -4,10 +4,13 @@ import os
 from dataclasses import dataclass, field
 from typing import Annotated
 
+from wgsextract_cli.core.docs_links import DOCUMENTED_WARNINGS, diagnostic_url
 from wgsextract_cli.core.output_schema import Constraints
 
 Scalar = str | int | float | bool | None
 RESOURCE_REF_MISMATCH_EXCLUDED = "annotation_ref_mismatch_excluded"
+CLOUD_SYNCED_STORAGE = "cloud_synced_storage"
+NETWORK_STORAGE = "network_storage"
 
 
 @dataclass
@@ -17,6 +20,11 @@ class ResultWarning:
     code: Annotated[str, Constraints(pattern="^[a-z][a-z0-9_]*$")]
     message: str
     details: dict[str, Scalar] = field(default_factory=dict)
+    doc_url: str | None = field(init=False, default=None, metadata={"omit_none": True})
+
+    def __post_init__(self) -> None:
+        if self.code in DOCUMENTED_WARNINGS:
+            self.doc_url = diagnostic_url(self.code)
 
 
 def _same_resource(a: dict[str, Scalar], b: dict[str, Scalar]) -> bool:
@@ -30,7 +38,9 @@ def _same_resource(a: dict[str, Scalar], b: dict[str, Scalar]) -> bool:
 
 
 def add_warning(warnings: list[ResultWarning], warning: ResultWarning) -> bool:
-    """Record a warning unless that resource's REF check was already reported."""
+    """Record a warning unless an advisory for that same condition is present."""
+    if warning.code in {CLOUD_SYNCED_STORAGE, NETWORK_STORAGE} and warning in warnings:
+        return False
     if warning.code == RESOURCE_REF_MISMATCH_EXCLUDED and any(
         existing.code == warning.code
         and _same_resource(existing.details, warning.details)

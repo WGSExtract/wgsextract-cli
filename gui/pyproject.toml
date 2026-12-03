@@ -3,10 +3,29 @@ name = "wgsextract-gui-dev-tools"
 version = "0.1.0"
 description = "Python development tooling for WGS Extract GUI"
 requires-python = ">=3.11"
-dependencies = []
+# The OpenAPI generator uses the checkout's Python sources, not an installed
+# CLI, and imports the same dependencies as the root Hatch build hook.
+dependencies = ["platformdirs", "pyliftover", "tomli-w"]
 
 [dependency-groups]
-dev = []
+# GUI/CLI lock interoperability tests exercise the CLI's PID checks.
+dev = ["psutil", {include-group = "lint"}]
+lint = ["ruff==0.17.6"]
+
+[tool.ruff]
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]
+
+[tool.ruff.lint.per-file-ignores]
+# The site entry point also re-exports helpers for importing callers.
+"scripts/build_site.py" = ["F401"]
+# Scripts and tests that locate imports relative to the checkout.
+"tests/wgsextract/test_bundle_cli_args.py" = ["E402"]
+"tests/wgsextract/test_viewer_region.py" = ["E402"]
+"tools/packaging/embedded_branding.py" = ["E402"]
+"tools/packaging/posix/common.py" = ["E402"]
 
 [tool.uv]
 package = false

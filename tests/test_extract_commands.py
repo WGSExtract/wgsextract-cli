@@ -230,13 +230,16 @@ def test_custom_long_region_list_is_not_file_name_too_long_977(genome, tmp_path)
     assert _names(out) == _on("chr1")
 
 
-def test_custom_distinct_long_region_lists_keep_distinct_bams_977(genome, tmp_path):
-    # PR #978 review: with an 8-hex-digit digest these two lists both became
-    # "13regions-2ee86e87", so the second extraction replaced the first's BAM.
+def test_custom_distinct_long_region_lists_keep_distinct_bams_977(tmp_path):
+    # PR #978 review: an eight-hex-digit digest collides for these two lists.
+    bam = sam_to_bam(
+        ["@SQ\tSN:chr1\tLN:80000", "read\t0\tchr1\t1\t60\t1M\t*\t0\t0\tA\tI"],
+        tmp_path / "source.bam",
+    )
     head = ",".join(f"chr1:{s}-{s}" for s in range(1, 13))
     for last in ("chr1:25281-25281", "chr1:77215-77215"):
-        _extract("custom", genome["male"], tmp_path, "-r", f"{head},{last}")
-    assert len(list(tmp_path.glob("*.bam"))) == 2
+        _extract("custom", bam, tmp_path, "-r", f"{head},{last}")
+    assert len(list(tmp_path.glob("source_*regions-*.bam"))) == 2
 
 
 def test_custom_extracts_bed_regions(genome, tmp_path):
@@ -274,8 +277,12 @@ def test_haploid_calling_finds_the_planted_snp(genome, tmp_path, cmd, contig, ou
     assert vcf_calls(tmp_path / out) == [
         (contig, str(SNP_POS), ref_base, _alt(ref_base), "1")
     ]
-    # The temporary contig BAM is removed; the indexed VCF is all that's left.
-    assert sorted(p.name for p in tmp_path.iterdir()) == [out, f"{out}.tbi"]
+    # Only the indexed VCF is user-visible; no temporary contig BAM survives.
+    assert sorted(p.name for p in tmp_path.iterdir() if not p.name.startswith(".")) == [
+        out,
+        f"{out}.tbi",
+    ]
+    assert not list(tmp_path.rglob("*.bam"))
 
 
 def test_mito_fasta_is_the_reference_with_the_planted_snp(genome, tmp_path):
@@ -373,7 +380,7 @@ def test_api_custom_without_a_region_is_a_usage_error(genome, tmp_path):
     [
         ("chr1:201-210", "chr1:201-210", {"chr1_201", "chr1_209"}),
         ("chrM", "chrM:1-1000", _on("chrM")),
-        ("chr1:300", "chr1:300-1000", _on("chr1")),
+        ("chr1:300-", "chr1:300-1000", _on("chr1")),
         (
             "chr1:201-210,chrM:380-388",
             None,
@@ -403,8 +410,8 @@ def test_custom_result_preserves_single_locus_for_viewer_1149(
 @pytest.mark.parametrize(
     ("region", "locus", "names"),
     [
-        ("chr1:500", "chr1:500-1000", {"late"}),
-        ("chr1:500-500", "chr1:500-500", set()),
+        ("chr1:500-", "chr1:500-1000", {"late"}),
+        ("chr1:500", "chr1:500-500", set()),
     ],
 )
 def test_viewer_locus_matches_samtools_open_ended_region_1149(

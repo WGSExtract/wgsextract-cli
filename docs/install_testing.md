@@ -15,6 +15,7 @@ python3 scripts/installlab/lab.py run windows                    # fresh Windows
 python3 scripts/installlab/lab.py selftest linux                 # negative controls must fail
 python3 scripts/installlab/lab.py run linux --install-dir "WGS Extract"   # a path with a space
 python3 scripts/installlab/lab.py run linux --update-from v0.4.0        # update a real release
+python3 scripts/installlab/lab.py run linux --update-from v0.8.10 --verify-update-source
 python3 scripts/installlab/lab.py judge out/installlab/runs/<run>/results
 python3 scripts/installlab/lab.py run macos --gui-repo gui                 # the macOS app
 python3 scripts/installlab/lab.py prepare windows-gui            # once: WebView2 + a desktop
@@ -74,21 +75,21 @@ of failed tests only (`tmp_path_retention_policy = "failed"`).
 | Failure mode | Defence |
 | --- | --- |
 | Leftover state from earlier runs or the developer's own setup (`~/.pixi`, Homebrew tools on `PATH`, caches, `config.toml`, reference data) masks a missing dependency | Every run uses a **new machine cloned from a clean image** and destroys it afterwards: a Tart VM from Cirrus Labs' *vanilla* macOS image (no Homebrew, no tools), or a fresh `ubuntu:24.04` container. Nothing survives between runs, so cleanup on the host is never needed. |
-| Tests fake the expensive parts (fake `pixi`, stub `wgsextract`, `--dry-run`, mocked downloads) | The guest runs the **README command** (`curl -fsSL …/install.sh \| sh`) with the real Pixi bootstrap and real package downloads. Only the source archive and dataset come from the host, over HTTP, so the tree under test is installed exactly like a release. |
+| Tests fake the expensive parts (fake `pixi`, stub `wgsextract`, `--dry-run`, mocked downloads) | The guest runs the **README installer** on stdin with the real Pixi bootstrap and real package downloads. It downloads the script completely before starting the shell, so a transient HTTP failure cannot execute a partial installer. The host serves the source archive and its `.sha256` at release URLs, and the installer verifies the archive without a checksum flag. The dataset also comes from the host. |
 | "It exited 0" counted as success; a command that does nothing passes | The guest never judges. It records exit codes, logs and outputs; the **host oracle** checks the outputs against values that come from biology, not from a previous run: HG00096's published mtDNA haplogroup (H16a1), recall and precision against its 1000 Genomes genotypes, read and mapping counts measured with the host's own samtools/bcftools. |
 | Steps silently skipped | The oracle **fails closed**: every required step must leave evidence, and a missing step fails the run. A per-run nonce ties the evidence to this run. |
 | Uninstall leaves files, rc edits, caches or config behind | The guest snapshots the machine (home, `/Applications`, `/usr/local`, `/opt`, launch agents, shell rc contents, `PATH`) **before install, after install and after uninstall**. The host diffs them: after uninstall the machine must match the baseline. The after-install snapshot must show the install, which proves the snapshots can see it. |
 | The lab machine's policy differs from a normal Mac (the vanilla macOS image disables both Gatekeeper and its Developer ID rules) | `prepare` restores the normal policy through authenticated Settings input. Every macOS clone verifies the master switch, Developer ID and notarized Developer ID before running the product; the oracle checks the recorded policy as well as the actual artifact assessment. |
 | OS background activity makes state diffs flaky, tempting broad ignore lists | `--mode control` runs the same timeline **without installing** and prints what the OS changed by itself. Only those measured paths go in `noise/<target>.txt`, so ignore rules are evidence-based and reviewable. |
 | The test harness itself is broken and passes everything | **Negative controls**: `--sabotage` deliberately breaks a run (installer does nothing, launcher returns 0 without working, samtools deleted, a file left behind, uninstall skipped). `selftest` runs them all; each must make the verdict FAIL on the expected checks. A harness that can't fail is caught. |
-| Testing the developer build instead of what users get | Runs install the archive of the tree under test. The same scenario can point at a published release by leaving `LAB_ARCHIVE_URL` unset, so the installer resolves `releases/latest` like a user. |
+| Testing the developer build instead of what users get | Runs install the archive of the tree under test. The same CLI scenario can point at the published release by leaving `LAB_SOURCE_REPO` unset, so the installer resolves `releases/latest` like a user. |
 
 ## What one run covers
 
 1. Baseline snapshot of a machine with only the documented prerequisites (macOS:
    Xcode Command Line Tools, baked into the base image by `prepare`; Ubuntu:
    `curl`, `ca-certificates`).
-2. `curl -fsSL <installer> | sh` from the user's home directory, as a normal user.
+2. Fetch the installer with bounded retries, then run `sh` with the script on stdin from the user's home directory, as a normal user. Only the download is retried; the installer runs once.
 3. The workload (`guest/workload.sh`) on the HG00096 mini genome: `--help`,
    `deps check`, `ref bootstrap` (a real GitHub release download with digest
    verification), `info` on BAM and CRAM, `extract mt-bam` / `mito-vcf`,
@@ -100,10 +101,20 @@ of failed tests only (`tmp_path_retention_policy = "failed"`).
    and the CLI must still work. With `--update-from <tag>` the run instead
    installs that published release with its own installer (and the
    prerequisites it had, e.g. git before 0.4.1), updates it to the tree under
-   test, and runs the workload on the result. `--install-dir` installs into
-   another folder under `$HOME`, such as one whose path has a space. CI runs
-   both on Linux, updating from the latest release.
+   test, and runs the workload on the result. On a fresh guest, the scenario
+   removes empty global Pixi directories left by that old installer before
+   upgrading; the new installer cannot establish ownership of those paths.
+   Add `--verify-update-source` to install a compatible earlier pin with this
+   tree's installer and check its source digest. Very old releases may require
+   their own installer for compatibility with the final checks. `--install-dir`
+   installs into another folder under `$HOME`, such as one whose path has a
+   space. CI runs both on Linux, updating from the latest release.
 5. `uninstall.sh --yes --remove-config --remove-pixi`, then the final snapshot.
+
+The Windows CLI scenario kills the first installer process after it publishes
+part of the source and before it publishes `pixi.toml`. The standard install
+step then reruns the batch file in the same folder and must succeed on the
+clean host.
 
 Explicit config removal includes the owned default visible users workspace's config
 and, only when otherwise empty, its ownership marker and directory. Workspaces
@@ -115,6 +126,12 @@ sex through `sample set` before running the analyses. This rebased mini genome
 has no informative chrX assay, so coverage-based inference correctly returns
 Unknown; the lab must not bypass the product's unknown-sex ploidy safeguard.
 
+Its truncated, rebased contigs also cannot confirm the full hg19 assembly.
+The CLI workload passes the fixture's ploidy explicitly for microarray; the
+app workload puts the same file in its test reference library for SNP and
+microarray calling, whether Setup installs the current tree or the CLI pinned
+by the app. The file uses mini-genome coordinates.
+
 The mini genome has **5x coverage**, below microarray's default DP ≥10/GQ ≥20
 evidence gates. The scenario keeps those real-user defaults and requests
 `--call-reasons`; it does not disable filtering to make the fixture pass.
@@ -125,11 +142,6 @@ no-calls, and their reason table must agree. At least 1,500 truth sites must be
 represented and some callable sites must remain; an all-no-call kit cannot
 pass. At least 95% of the **callable** genotypes must match 1000 Genomes. No-calls
 at weak sites are expected, not genotype disagreements.
-
-The mini genome has no chrX reads, so its sex reads as Unknown and microarray
-refuses sex-dependent ploidy. HG00096 is male, so the workload declares it with
-`sample set --sex Male` first, as the refusal tells a user to, and the app's
-plan does the same with its Sample overrides action.
 
 ## The macOS app
 
@@ -147,7 +159,10 @@ be what passes. In the VM:
    `--cli-from-tree`.
 3. The real actions run on the HG00096 mini genome through the same
    GUIForCLICore runner the app uses (`gui-for-cli bundle test`) with the
-   installed app's bundle and workspace. Clicking isn't simulated; everything
+   installed app's bundle and workspace. On macOS, Linux, and Windows, the
+   packaged Node runner uses the same app-data identity as setup so it finds
+   the installed CLI runtime, rather than looking in a development directory.
+   Clicking isn't simulated; everything
    the click would start is. The reference-genome dropdowns' data sources are
    loaded the same way (`dataSource` steps): each script must resolve for the
    platform, run on the app's own runtime and print its list (gui-for-cli#140
@@ -415,21 +430,20 @@ and judged (and mutated) by a separate Linux job.
 
 ## In CI
 
-`.github/workflows/install_lab.yml` runs on every push to `main` and nightly.
-On PRs, `pr_ci.yml` calls it only for installer, packaging, Pixi, CLI entry-point
-or shipped app-bundle changes; the `run-install-lab` label forces it.
+`.github/workflows/install_lab.yml` runs on manual dispatch and at release
+preflight. It does not run on push, on PRs or on a nightly schedule.
 See [CI routing and cache budget](ci_routing.md) for the routes and coverage.
 Within an hour of a new app release,
-`app_release_watch.yml` also starts the nightly run's full matrix on `main` for
+`app_release_watch.yml` also dispatches the full matrix on `main` for
 that release (`-f app_release=<tag>`; the run is named after it):
 
 | Job | Machine | What runs |
 | --- | --- | --- |
-| `linux` | a fresh `ubuntu:24.04` container on `ubuntu-latest` | the CLI; again into a folder with a space; an update from the latest release; nightly, `selftest` |
+| `linux` | a fresh `ubuntu:24.04` container on `ubuntu-latest` | the CLI; again into a folder with a space; an update from the latest release; `selftest` |
 | `linux-app` | the same | the app's `.deb`: the latest release, or built from the tree (see below) |
-| `macos` | a new account on `macos-latest` | the CLI; nightly, `selftest` |
+| `macos` | a new account on `macos-latest` | the CLI; `selftest` |
 | `macos-app` | the runner's signed-in account | the app's DMG, chosen the same way |
-| `windows` | a new standard user on `windows-latest` | the CLI; nightly, each sabotage on its own runner |
+| `windows` | a new standard user on `windows-latest` | the CLI; each sabotage on its own runner |
 | `windows-app` | a new standard user's desktop on `windows-latest` | the app's installer, chosen the same way |
 | `windows-judge` | `ubuntu-latest` | judges every Windows job's evidence |
 
@@ -443,8 +457,10 @@ builds the app unsigned from this commit for Linux, macOS arm64 and Windows
 (about 14–24 extra runner minutes), and the tree jobs test that build. The judge
 still requires the platform's signature check to refuse it. A plan step the app
 lacks fails as "the test plan expects action X, which this app version doesn't
-have". Nightly `pinned` jobs also test the release with the CLI release it pins,
-exactly as on a user's machine. They check out the same immutable release
+have". The `pinned` jobs test the published app with the CLI release it pins,
+exactly as on a user's machine. Preflight instead takes the candidate's
+distribution run ID and runs only the `tree` app jobs, since the pinned
+release isn't public yet. The pinned jobs check out the same immutable release
 revision used to select the installer and use its Install Lab plan and app
 step/report expectations, not the current tree's action names or workspace
 tokens. The judge and mutation checks use that trusted checkout too, never a
@@ -463,9 +479,21 @@ breaks.
 The `linux` jobs' container installs its prerequisites (`curl`,
 `ca-certificates` and, for the app, `sudo`, Xvfb and the rest) with
 `.github/actions/apt-install/apt-install.sh`: official Ubuntu mirrors in turn,
-bounded time, and an `Upstream package mirror unreachable` failure if none
-answers, rather than apt's misleading "Unable to locate package curl". The
-container's apt then uses the same mirrors for the app's own `.deb`.
+with bounded time. The lab bind-mounts an apt cache under
+`out/installlab-apt/`, split by Ubuntu image, architecture and package set.
+It can install prerequisites from cached lists and packages after verifying
+them against Ubuntu's signed archive metadata. It saves the cache after
+prerequisite setup; the installer under test cannot write to the saved copy.
+If neither the mirrors nor the cache can supply the prerequisites, the lab
+reports `Upstream package mirror unreachable`.
+The app's own `.deb` install still uses the normal guest apt and can need the
+network for other dependencies.
+
+The hosted Linux jobs restore that cache and refresh it weekly from `main`;
+PR jobs never save it. Local GUI builds and Windows VM media preparation also
+use a host cache for their container prerequisites. To test today's mirrors
+without reading or writing that cache, add `--no-apt-cache` to `lab.py run`,
+`prepare` or `selftest`, or set `no_apt_cache=true` on a manual Install Lab run.
 
 To try an app fix before releasing it, run the *GUI distribution* workflow
 (`gui-distribution.yml`) on its branch, then this workflow on the **same commit**:

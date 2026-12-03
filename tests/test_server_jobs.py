@@ -5,44 +5,46 @@ import shutil
 import subprocess
 import sys
 import threading
+from pathlib import Path
 
 import pytest
+from jsonschema import Draft202012Validator
 
 from tests.htslib_helpers import needs_htslib, vcf_calls
-
-# The loadgroup scheduler recognizes this import for shared fake_30x fixtures.
-from tests.smoke_utils import ensure_fake_data as ensure_fake_data
-from tests.test_server import (
-    FAKE_DIR,
-    JOB_VALIDATOR,
-    VALIDATOR,
-    _serve,
-)
-from tests.test_server import (
-    client as client,
-)
-from tests.test_server import (
-    fake_data as fake_data,
-)
-from tests.test_server import (
-    slow_coverage as slow_coverage,
-)
-from tests.test_server import (
-    variant_tables as variant_tables,
-)
-from tests.test_server import (
-    work as work,
-)
+from tests.server_data import fake_data as fake_data
+from tests.server_data import slow_coverage as slow_coverage
+from tests.server_helpers import FAKE_DIR, _serve
+from tests.server_helpers import client as client
+from tests.server_helpers import work as work
 from tests.test_vep_run import _vcf, ensembl_test_cache
 from tests.test_vep_run import fake_vep as fake_vep
 from wgsextract_cli.core import results
 from wgsextract_cli.core.utils import WGSExtractError
+from wgsextract_cli.core.workspace_activity import desktop_data_dir
 from wgsextract_cli.server.jobs import JobManager
 from wgsextract_cli.server.operations import (
     PathGuard,
     RequestError,
     find,
     params_from_json,
+)
+
+pytestmark = pytest.mark.shared_fake_data
+
+CLI_ROOT = Path(__file__).resolve().parents[1]
+
+
+VALIDATOR = Draft202012Validator(results.load_schema())
+JOB_VALIDATOR = Draft202012Validator(
+    {
+        **json.loads(
+            (
+                CLI_ROOT
+                / "src/wgsextract_cli/assets/schemas/wgsextract.server.responses.1.schema.json"
+            ).read_text(encoding="utf-8")
+        ),
+        "$ref": "#/$defs/Job",
+    }
 )
 
 
@@ -62,7 +64,9 @@ def test_1209_cancel_wins_when_worker_exits_before_cancel_thread(tmp_path, monke
         worker_command=[
             sys.executable,
             "-c",
-            "import sys; sys.stdin.readline(); sys.stdin.readline()",
+            "import sys; sys.stdin.readline(); "
+            'print(\'{"event":"progress","stage":"ready"}\', flush=True); '
+            "sys.stdin.readline()",
         ],
     )
     delayed = []
@@ -75,6 +79,8 @@ def test_1209_cancel_wins_when_worker_exits_before_cancel_thread(tmp_path, monke
         job = manager.submit(
             find("example-genome/list"), {"target_root": str(tmp_path)}
         )
+        events, _ = manager.events(job.id, 2, 10)
+        assert events and events[0]["stage"] == "ready"
         # Delay scheduling the stop thread while the real worker exits without a result.
         with monkeypatch.context() as schedule:
             schedule.setattr(threading.Thread, "start", postpone)
@@ -87,6 +93,24 @@ def test_1209_cancel_wins_when_worker_exits_before_cancel_thread(tmp_path, monke
         for thread in delayed:
             start(thread)
             thread.join(timeout=10)
+        manager.shutdown()
+
+
+def test_1322_failed_worker_start_does_not_keep_workspace_busy(tmp_path):
+    (desktop_data_dir() / "workspace-activity").mkdir(parents=True)
+    manager = JobManager(tmp_path / "jobs", config_path=None)
+    job_id = "86f82f25-86e5-423f-acec-1c996d97e259"
+    manager.log_path(job_id).mkdir()  # An OS error when opening the log.
+    try:
+        job = manager.submit(
+            find("example-genome/list"), {"target_root": str(tmp_path)}, job_id=job_id
+        )
+        job = manager.wait(job.id, 10)
+        assert job is not None
+        assert job.status == "failed"
+        assert job.error and "job log" in job.error["message"]
+        assert not list((desktop_data_dir() / "workspace-activity").iterdir())
+    finally:
         manager.shutdown()
 
 
@@ -145,7 +169,7 @@ def test_1087_inferred_and_explicit_wgse_outputs_share_a_job_lock(
         status, second = client.request(
             "POST",
             "/ops/info/calculate-coverage",
-            {**params, "outdir": str(bam.parent / "wgse")},
+            {**params, "outdir": str(bam.parent / "WGSEv6")},
         )
         assert status == 202, second
         assert (first["status"], second["status"]) == ("running", "queued")
@@ -166,119 +190,6 @@ def test_1087_server_transport_keeps_explicit_bam_over_configured_archive_profil
     checked = PathGuard([tmp_path]).check(params)
     worker = with_config_defaults(params_from_json(op, op.request_values(checked)))
     assert AlignJob.of(worker).format == "BAM"
-
-
-@pytest.mark.parametrize(
-    ("op", "into_work"),
-    [
-        (
-            "bam/merge",
-            lambda work, bam: {
-                "inputs": [str(bam), str(bam)],
-                "output": str(work / "m.bam"),
-            },
-        ),
-        ("qc/multiqc", lambda work, bam: {"input": str(work)}),
-    ],
-    ids=["named-output", "folder-input"],
-)
-def test_a_job_writing_into_a_busy_folder_waits(
-    tmp_path, work, fake_data, slow_coverage, op, into_work
-):
-    # PR #445 review: only the outdir was serialised, so a job that writes into
-    # a busy folder by an output path or a folder input ran at the same time.
-    bam, ref = fake_data
-    other = tmp_path / "other"
-    other.mkdir()
-    with _serve(tmp_path, [work, other, FAKE_DIR], max_jobs=2) as client:
-        busy = {"input": str(bam), "ref": str(ref), "outdir": str(work)}
-        first = client.request("POST", "/ops/info/calculate-coverage", busy)[1]
-        status, second = client.request(
-            "POST", f"/ops/{op}", {**into_work(work, bam), "outdir": str(other)}
-        )
-        assert status == 202, second
-        assert (first["status"], second["status"]) == ("running", "queued")
-
-
-def test_a_home_relative_folder_input_locks_the_folder_it_names(
-    tmp_path, work, fake_data, slow_coverage, monkeypatch
-):
-    # PR #458 re-review: the lock read `~/reports` unexpanded, so it locked
-    # the folder above, not the reports folder the job writes into.
-    for name in ("HOME", "USERPROFILE"):
-        monkeypatch.setenv(name, str(work.parent))
-    bam, ref = fake_data
-    other = tmp_path / "other"
-    other.mkdir()
-    with _serve(tmp_path, [work, other, FAKE_DIR], max_jobs=2) as client:
-        busy = {"input": str(bam), "ref": str(ref), "outdir": str(work)}
-        first = client.request("POST", "/ops/info/calculate-coverage", busy)[1]
-        status, second = client.request(
-            "POST",
-            "/ops/qc/multiqc",
-            {"input": f"~/{work.name}", "outdir": str(other)},
-        )
-        assert status == 202, second
-        assert (first["status"], second["status"]) == ("running", "queued")
-
-
-@pytest.mark.parametrize(
-    ("op", "into_work"),
-    [
-        (
-            "analyze/comprehensive",
-            lambda work, other: {
-                "vcf_inputs": [str(work / "x.vcf")],
-                "outdir": str(other),
-            },
-        ),
-        (
-            "analyze/batch-gen",
-            lambda work, other: {
-                "directory": str(other),
-                "output": str(work / "b.csv"),
-            },
-        ),
-    ],
-    ids=["vcf-prepared-beside", "batch-file"],
-)
-def test_an_analyze_job_writing_into_a_busy_folder_waits(
-    tmp_path, work, fake_data, slow_coverage, op, into_work
-):
-    # PR #463 review: comprehensive compresses and indexes a plain VCF beside
-    # itself, and batch-gen writes its batch file, yet only outdir was locked.
-    bam, ref = fake_data
-    other = tmp_path / "other"
-    other.mkdir()
-    with _serve(tmp_path, [work, other, FAKE_DIR], max_jobs=2) as client:
-        busy = {"input": str(bam), "ref": str(ref), "outdir": str(work)}
-        first = client.request("POST", "/ops/info/calculate-coverage", busy)[1]
-        status, second = client.request("POST", f"/ops/{op}", into_work(work, other))
-        assert status == 202, second
-        assert (first["status"], second["status"]) == ("running", "queued")
-
-
-def test_a_repair_writing_its_output_into_a_busy_folder_waits(
-    tmp_path, work, fake_data, slow_coverage
-):
-    # #478: a repair's --output may name a file outside its outdir.
-    bam, ref = fake_data
-    other = tmp_path / "other"
-    other.mkdir()
-    with _serve(tmp_path, [work, other, FAKE_DIR], max_jobs=2) as client:
-        busy = {"input": str(bam), "ref": str(ref), "outdir": str(work)}
-        first = client.request("POST", "/ops/info/calculate-coverage", busy)[1]
-        status, second = client.request(
-            "POST",
-            "/ops/repair/ftdna-vcf",
-            {
-                "input": str(FAKE_DIR / "fake.vcf.gz"),
-                "output": str(work / "r.vcf"),
-                "outdir": str(other),
-            },
-        )
-        assert status == 202, second
-        assert (first["status"], second["status"]) == ("running", "queued")
 
 
 def test_an_example_download_into_a_busy_library_waits(
@@ -593,7 +504,7 @@ def test_a_trio_saving_beside_its_proband_waits_for_that_folder(
     # its child ran alongside a job writing the same folder.
     bam, ref = fake_data
     with _serve(tmp_path, [work, FAKE_DIR], max_jobs=2) as client:
-        busy = {"input": str(bam), "ref": str(ref), "outdir": str(work / "wgse")}
+        busy = {"input": str(bam), "ref": str(ref), "outdir": str(work / "WGSEv6")}
         first = client.request("POST", "/ops/info/calculate-coverage", busy)[1]
         family = {r: str(work / f"{r}.vcf.gz") for r in ("proband", "mother", "father")}
         status, trio = client.request("POST", "/ops/vcf/trio", family)
@@ -630,7 +541,7 @@ def test_a_phase_job_saving_beside_its_reads_waits_for_that_folder(
     calls = calls_dir / "calls.vcf.gz"
     calls.write_bytes(b"")
     with _serve(tmp_path, [work, calls_dir, FAKE_DIR], max_jobs=2) as client:
-        busy = {"input": str(bam), "ref": str(ref), "outdir": str(work / "wgse")}
+        busy = {"input": str(bam), "ref": str(ref), "outdir": str(work / "WGSEv6")}
         first = client.request("POST", "/ops/info/calculate-coverage", busy)[1]
         status, phase = client.request(
             "POST",

@@ -15,9 +15,10 @@ export function isShownInUIMode(item: object | null | undefined, mode: UIMode): 
     return mode === "advanced" || (item as { advancedOnly?: unknown } | null | undefined)?.advancedOnly !== true;
 }
 
-/** Pages Basic shows: not marked advancedOnly, and with something left to show. */
+/** Pages Basic shows: not marked advancedOnly, and with something left to show unless marked `"showWhenEmpty": true`. */
 export function visiblePages(manifest: BundleManifest, mode: UIMode): BundlePage[] {
-    return manifest.pages.filter((page) => isShownInUIMode(page, mode) && (!(page.sections ?? []).length || visibleSections(page, mode).length > 0));
+    return manifest.pages.filter((page) => isShownInUIMode(page, mode)
+        && (page.showWhenEmpty === true || !(page.sections ?? []).length || visibleSections(page, mode).length > 0));
 }
 
 /** Sections Basic shows: not marked advancedOnly, and not left empty by hiding all their controls and actions. */
@@ -51,6 +52,54 @@ export function visibleOptions(options: ControlOption[] | undefined, mode: UIMod
 
 export function visibleRows(rows: RowSpec[] | undefined, mode: UIMode): RowSpec[] {
     return (rows ?? []).filter((row) => isShownInUIMode(row, mode));
+}
+
+/** The leading words of a command an action runs; `open` when a placeholder there can name any subcommand. */
+export interface CommandPrefix {
+    words: string[];
+    open: boolean;
+}
+
+/** An action's command words: its arguments from the first word up to the first option or placeholder. */
+export function commandPrefix(args: readonly string[] = []): CommandPrefix {
+    const words: string[] = [];
+    for (const arg of args) {
+        if (arg.includes("{{")) {
+            return { words, open: true };
+        }
+        if (arg.startsWith("-")) {
+            if (words.length) {
+                break;
+            }
+            continue;
+        }
+        words.push(arg);
+    }
+    return { words, open: false };
+}
+
+/** The commands Basic mode's actions run, leaving out those of `except` (a list's own row actions). */
+export function basicCommandPrefixes(manifest: BundleManifest, except?: ControlSpec): CommandPrefix[] {
+    const actions: ActionSpec[] = [];
+    for (const page of visiblePages(manifest, "basic")) {
+        for (const section of visibleSections(page, "basic")) {
+            actions.push(...visibleActions(section.actions, "basic"));
+            for (const control of visibleControls(section, "basic")) {
+                actions.push(...visibleActions(control.actions, "basic"));
+                if (control !== except && control.id !== except?.id) {
+                    actions.push(...visibleActions(control.rowActions, "basic"));
+                }
+            }
+        }
+    }
+    return actions.map((action) => commandPrefix(action.command?.arguments)).filter((prefix) => prefix.words.length || prefix.open);
+}
+
+/** Whether command `path` ("vcf variantqc") is one some prefix runs. */
+export function commandRunBy(path: string, prefixes: readonly CommandPrefix[]): boolean {
+    const words = path.split(/\s+/).filter(Boolean);
+    const startsWith = (whole: string[], start: string[]) => start.every((word, index) => whole[index] === word);
+    return prefixes.some((prefix) => startsWith(prefix.words, words) || (prefix.open && startsWith(words, prefix.words)));
 }
 
 /**

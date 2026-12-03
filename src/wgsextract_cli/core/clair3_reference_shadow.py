@@ -7,6 +7,7 @@ from pathlib import Path
 
 from wgsextract_cli.core.reference_evidence_records import (
     _RANK,
+    _STRICT_RANK,
     Classified,
     Interval,
     Span,
@@ -18,6 +19,7 @@ from wgsextract_cli.core.reference_evidence_records import (
     _sweep,
     record_state,
     reference_depth,
+    restrict_reference_ploidy,
 )
 from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.core.variant_confidence import Thresholds
@@ -43,14 +45,25 @@ def classify_spans(
     deletion_shadow: bool = False,
     record_ploidy: Callable[[str, int, int], int | None] | None = None,
     missing_state: State = State.UNCOVERED,
+    check_variant_quality: bool = False,
+    required_reference_ploidy: int | None = None,
 ) -> Iterator[Span]:
     """Resolve sorted records, including overlaps and caller-specific shadows."""
     order = {contig: index for index, (contig, _, _) in enumerate(wanted)}
     yield from _sweep(
         _merge(wanted, order),
-        classified_records(records, model, thresholds, deletion_shadow, record_ploidy),
+        classified_records(
+            records,
+            model,
+            thresholds,
+            deletion_shadow,
+            record_ploidy,
+            check_variant_quality=check_variant_quality,
+            required_reference_ploidy=required_reference_ploidy,
+        ),
         order,
         missing_state=missing_state,
+        check_variant_quality=check_variant_quality,
     )
 
 
@@ -113,6 +126,9 @@ def classified_records(
     thresholds: Thresholds,
     deletion_shadow: bool,
     record_ploidy: Callable[[str, int, int], int | None] | None = None,
+    *,
+    check_variant_quality: bool = False,
+    required_reference_ploidy: int | None = None,
 ) -> Iterator[Classified]:
     """Each record's bases (contig, start, end) and state. With
     ``deletion_shadow`` (Clair3), reference bases directly after a no-call or
@@ -121,25 +137,30 @@ def classified_records(
     reads delete them, which Clair3's reference GQ doesn't see (#1028)."""
     if not deletion_shadow:
         for fields in records:
+            contig, start, end = fields[0], int(fields[1]), _record_end(fields)
+            ploidy = record_ploidy(contig, start, end) if record_ploidy else None
+            state = record_state(
+                fields,
+                model,
+                thresholds,
+                ploidy,
+                check_variant_quality=check_variant_quality,
+            )
             yield (
-                fields[0],
-                int(fields[1]),
-                _record_end(fields),
-                record_state(
-                    fields,
-                    model,
-                    thresholds,
-                    record_ploidy(fields[0], int(fields[1]), _record_end(fields))
-                    if record_ploidy
-                    else None,
+                contig,
+                start,
+                end,
+                restrict_reference_ploidy(
+                    fields, state, ploidy, required_reference_ploidy
                 ),
             )
         return
     references = (State.CALLABLE_REFERENCE, State.LOW_QUALITY_REFERENCE)
+    rank_state = (_STRICT_RANK if check_variant_quality else _RANK).__getitem__
     pending = next(records, None)
     # Keep only overlapping records. Evaluate their tails after later anchors
     # arrive, so block splitting and overlapping calls cannot change evidence.
-    active: list[tuple[int, State, int]] = []
+    active: list[tuple[int, State, int | None]] = []
     contig, cursor = "", 0
     anchor_end, anchor_depth, shadow = 0, 0, False
     while pending is not None or active:
@@ -148,11 +169,13 @@ def classified_records(
             anchor_end, anchor_depth, shadow = 0, 0, False
         while pending is not None and (pending[0], int(pending[1])) == (contig, cursor):
             end = _record_end(pending)
+            ploidy = record_ploidy(contig, cursor, end) if record_ploidy else None
             state = record_state(
                 pending,
                 model,
                 thresholds,
-                record_ploidy(contig, cursor, end) if record_ploidy else None,
+                ploidy,
+                check_variant_quality=check_variant_quality,
             )
             info = _info(pending[7])
             depth = (
@@ -161,7 +184,11 @@ def classified_records(
                 )
                 or 0
             )
-            active.append((end, state, depth))
+            span_state = restrict_reference_ploidy(
+                pending, state, ploidy, required_reference_ploidy
+            )
+            # Ploidy limits scoring, not the read-depth evidence for a shadow.
+            active.append((end, span_state, depth if state in references else None))
             if state in (State.NO_CALL, State.FILTERED):
                 if cursor <= anchor_end + 1:
                     anchor_end = max(anchor_end, end)
@@ -181,9 +208,9 @@ def classified_records(
             )
             stop = min(stop, boundary + 1) if cursor <= boundary else stop
         if active:
-            state = min((state for _, state, _ in active), key=_RANK.__getitem__)
+            state = min((state for _, state, _ in active), key=rank_state)
             if shadow and cursor > anchor_end:
-                depths = [d for _, s, d in active if s in references]
+                depths = [d for _, _, d in active if d is not None]
                 if cursor <= anchor_end + CLAIR3_DELETION_SPAN and any(
                     d < CLAIR3_DELETION_DEPTH * anchor_depth for d in depths
                 ):

@@ -4,6 +4,8 @@ microarray file, against the pinned ancestry reference."""
 from __future__ import annotations
 
 import csv
+import gzip
+import hashlib
 import json
 import os
 import shutil
@@ -12,6 +14,7 @@ from pathlib import Path
 import jsonschema
 import numpy as np
 import pytest
+import tomli_w
 
 from tests.ancestry_helpers import build, calls_vcf, raw_23andme, reads_bam
 from tests.fake_tool_launchers import python_tool, require_bare_name_fakes
@@ -23,13 +26,15 @@ from wgsextract_cli.core import (
     personal_report,
     sample_workspace,
 )
+from wgsextract_cli.core.config import read_toml
 
 TRUTH = [0.6, 0.3, 0.1, 0.0, 0.0, 0.0, 0.0]
 
 
 @pytest.fixture(scope="module")
 def sample(tmp_path_factory):
-    return build(tmp_path_factory.mktemp("ancestry"), TRUTH)
+    # Leave enough sites for RAW projection after dropping palindromic probes.
+    return build(tmp_path_factory.mktemp("ancestry"), TRUTH, sites_per_contig=1100)
 
 
 @pytest.fixture(autouse=True)
@@ -93,13 +98,13 @@ def test_bam_reads_give_the_proportions_and_record_a_fact(tmp_path, sample):
     bam = reads_bam(sample, folder / "s.bam", depth=10)
     result = _run(sample, bam)
     assert result.exit_code == 0, result.error
-    table = folder / "wgse" / "s.ancestry.tsv"
+    table = folder / "WGSEv6" / "s.ancestry.tsv"
     k7 = _k7(table)
     _close_to_truth(k7, 0.05)
     value, low, high = k7["Component 1 of 7"]
     assert low <= TRUTH[0] <= high
     manifest = json.loads(Path(result.manifest).read_text())
-    assert manifest["metrics"]["ancestry_sites"] == 3000
+    assert manifest["metrics"]["ancestry_sites"] == len(sample["sites"])
     assert manifest["metrics"]["ancestry_k7_component_1_of_7"] == pytest.approx(
         value, abs=1e-4
     )
@@ -155,15 +160,15 @@ def test_1247_ancestry_finishes_when_tools_fill_stderr(
         assert "query diagnostic" in str(result.error)
     else:
         assert result.exit_code == 0, result.error
-        assert result.metrics["ancestry_sites"] == 3000
+        assert result.metrics["ancestry_sites"] == len(sample["sites"])
 
 
 @needs_htslib
 def test_low_coverage_widens_the_intervals_without_bias(tmp_path, sample):
     deep = _run(sample, reads_bam(sample, tmp_path / "deep.bam", depth=10))
     shallow = _run(sample, reads_bam(sample, tmp_path / "shallow.bam", depth=2))
-    k_deep = _k7(tmp_path / "wgse" / "deep.ancestry.tsv")
-    k_shallow = _k7(tmp_path / "wgse" / "shallow.ancestry.tsv")
+    k_deep = _k7(tmp_path / "WGSEv6" / "deep.ancestry.tsv")
+    k_shallow = _k7(tmp_path / "WGSEv6" / "shallow.ancestry.tsv")
     assert deep.exit_code == shallow.exit_code == 0
     _close_to_truth(k_shallow, 0.1)
     name = "Component 1 of 7"
@@ -178,7 +183,7 @@ def test_all_sites_vcf_and_microarray_file(tmp_path, sample):
     vcf = calls_vcf(sample, tmp_path / "s.vcf.gz", variants_only=False)
     result = _run(sample, vcf)
     assert result.exit_code == 0, result.error
-    _close_to_truth(_k7(tmp_path / "wgse" / "s.ancestry.tsv"), 0.05)
+    _close_to_truth(_k7(tmp_path / "WGSEv6" / "s.ancestry.tsv"), 0.05)
     # #617: the PCA projection polygenic scores use, from every site.
     assert result.metrics["ancestry_pca_sites_fraction"] == 1.0
     assert "ancestry_pc1" in result.metrics
@@ -188,7 +193,110 @@ def test_all_sites_vcf_and_microarray_file(tmp_path, sample):
     result = _run(sample, raw, build=None, ref=sample["reflib"])
     assert result.exit_code == 0, result.error
     assert result.metrics["ancestry_build"] == "hg38"
-    _close_to_truth(_k7(tmp_path / "wgse" / "kit.ancestry.tsv"), 0.05)
+    _close_to_truth(_k7(tmp_path / "WGSEv6" / "kit.ancestry.tsv"), 0.05)
+
+
+@needs_htslib
+def test_1903_raw_ancestry_uses_declared_build(tmp_path, sample):
+    raw = raw_23andme(sample, tmp_path / "kit.txt")
+    raw.write_text("# reference genome build 36\n" + raw.read_text())
+
+    result = _run(sample, raw, build=None, bootstrap=0)
+
+    assert result.exit_code == 1
+    assert "NCBI36" in result.error.message
+    assert "microarray liftover" in result.error.message
+
+    corrected = _run(sample, raw, build="hg38", bootstrap=0)
+
+    assert corrected.exit_code == 0, corrected.error
+    assert corrected.metrics["ancestry_build"] == "hg38"
+    assert "ancestry_raw_build_mismatch" in {w.code for w in corrected.warnings}
+
+
+@needs_htslib
+def test_1903_raw_ancestry_facts_from_before_the_fix_are_not_reused(tmp_path, sample):
+    folder = _genome(tmp_path)
+    raw = raw_23andme(sample, folder / "kit.txt")
+    assert _run(sample, raw, build=None, bootstrap=0).exit_code == 0
+    workspace = sample_workspace.SampleWorkspace(folder)
+    assert workspace.detected("ancestry", raw) is not None
+
+    toml = folder / sample_workspace.WORKSPACE_FILE
+    document = read_toml(toml)
+    document["detected"][workspace.key(raw)]["ancestry"]["version"] = 1
+    toml.write_text(tomli_w.dumps(document), encoding="utf-8")
+
+    assert workspace.detected("ancestry", raw) is None
+
+
+@needs_htslib
+def test_1903_raw_ancestry_masks_all_palindromic_sites_and_n(tmp_path, sample):
+    raw = tmp_path / "kit.txt"
+    lines = ["# genome build 38"]
+    expected_sites = 0
+    for i, ((chrom, pos, ref, alt), dosage) in enumerate(
+        zip(sample["sites"], sample["genotypes"], strict=True)
+    ):
+        gt = (ref * 2, ref + alt, alt * 2)[dosage]
+        if i < 2:
+            gt = ("NN", ref + "N")[i]
+        elif {ref, alt} not in ({"A", "T"}, {"C", "G"}):
+            expected_sites += 1
+        lines.append(f"rs{i}\t{chrom}\t{pos}\t{gt}")
+    raw.write_text("\n".join(lines) + "\n")
+
+    result = _run(sample, raw, build=None, bootstrap=0)
+
+    assert result.exit_code == 0, result.error
+    assert result.metrics["ancestry_sites"] == expected_sites
+    assert "ancestry_raw_strand_ambiguous" in {w.code for w in result.warnings}
+
+
+@needs_htslib
+@pytest.mark.parametrize("shifted", [False, True], ids=["exact", "marker-only"])
+def test_1903_raw_ancestry_matches_chip_coordinates_not_just_marker_ids(
+    tmp_path, sample, monkeypatch, shifted
+):
+    from wgsextract_cli.core.microarray.templates import _PACKAGED_TEMPLATES
+
+    # Real template coordinates identify the revision without relying on a
+    # guessed chip label or mocking the strand-quirk lookup.
+    template = _PACKAGED_TEMPLATES / "body" / "23andMe_V2.txt.gz"
+    raw = tmp_path / "v2.txt"
+    with gzip.open(template, "rt", encoding="utf-8") as body, raw.open("w") as out:
+        out.write("# This data file generated by 23andMe\n")
+        if not shifted:
+            # A stale header must not override an exact coordinate fingerprint.
+            out.write("# genome build 38\n")
+        for line in body:
+            rsid, chrom, pos = line.rstrip().split("\t")
+            call = "TT" if shifted else "AA"
+            gt = call if rsid == "rs1799883" else "--"
+            out.write(f"{rsid}\t{chrom}\t{int(pos) + shifted}\t{gt}\n")
+
+    library = tmp_path / "reference"
+    panel = ancestry_reference.path(str(library))
+    panel.parent.mkdir(parents=True)
+    with np.load(ancestry_reference.path(str(sample["reflib"]))) as original:
+        arrays = dict(original)
+    arrays["pos_GRCh38"][:] = 0
+    target_build = "GRCh38" if shifted else "GRCh37"
+    arrays[f"chrom_{target_build}"][0] = 4
+    arrays[f"pos_{target_build}"][0] = 120241902 + shifted
+    arrays["ref"][0], arrays["alt"][0] = b"C", b"T"
+    np.savez_compressed(panel, **arrays)
+    monkeypatch.setattr(
+        ancestry_reference, "SHA256", hashlib.sha256(panel.read_bytes()).hexdigest()
+    )
+
+    result = _run(sample, raw, ref=library, build=None, bootstrap=0)
+
+    assert result.exit_code == 1
+    assert "Only 1 of the 1 ancestry sites" in result.error.message
+    assert ("ancestry_raw_build_mismatch" in {w.code for w in result.warnings}) == (
+        not shifted
+    )
 
 
 @needs_htslib
@@ -200,7 +308,7 @@ def test_partial_variants_only_vcf_is_refused(tmp_path, sample):
     assert result.exit_code == 1
     assert "lists only variants" in result.error.message
     assert not (tmp_path / "v.ancestry.tsv").exists()
-    assert not (tmp_path / "wgse" / "v.ancestry.tsv").exists()
+    assert not (tmp_path / "WGSEv6" / "v.ancestry.tsv").exists()
 
 
 @needs_htslib
@@ -210,7 +318,7 @@ def test_too_few_sites_are_refused(tmp_path, sample):
     assert result.exit_code == 1
     assert "1,500" in result.error.message
     assert not (tmp_path / "few.ancestry.tsv").exists()
-    assert not (tmp_path / "wgse" / "few.ancestry.tsv").exists()
+    assert not (tmp_path / "WGSEv6" / "few.ancestry.tsv").exists()
 
 
 @needs_htslib
@@ -276,7 +384,8 @@ def test_863_partial_variants_only_vcf_uses_its_gvcf_for_reference_sites(
     a site it lacks may be hom-ref or never looked at. With the gVCF its
     caller published beside it, a missing site is hom-ref only where the gVCF
     calls it callable reference; the sites no read covered stay missing."""
-    bam = reads_bam(sample, tmp_path / "s.bam", depth=20, sites=2400)
+    covered = 2400
+    bam = reads_bam(sample, tmp_path / "s.bam", depth=20, sites=covered)
     called = api.vcf.snp(
         api.VcfSnpParams(
             input=bam, ref=sample["fasta"], outdir=tmp_path / "calls", threads=2,
@@ -288,10 +397,13 @@ def test_863_partial_variants_only_vcf_uses_its_gvcf_for_reference_sites(
     result = _run(sample, vcf)
     assert result.exit_code == 0, result.error
     # The 2,400 covered sites: their variants called, the rest from the gVCF.
-    assert result.metrics["ancestry_sites"] == 2400
-    hom_ref = int((sample["genotypes"][:2400] == 0).sum())
+    assert result.metrics["ancestry_sites"] == covered
+    hom_ref = int((sample["genotypes"][:covered] == 0).sum())
     assert result.metrics["ancestry_missing_sites_callable_reference"] == hom_ref
-    assert result.metrics["ancestry_missing_sites_uncovered"] == 600
+    assert (
+        result.metrics["ancestry_missing_sites_uncovered"]
+        == len(sample["sites"]) - covered
+    )
     table = next(o.path for o in result.outputs if o.role == "ancestry_table")
     _close_to_truth(_k7(Path(table)), 0.1)
 

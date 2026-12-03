@@ -17,6 +17,8 @@ import hashlib
 import logging
 import os
 import re
+import threading
+import weakref
 from collections.abc import Iterable
 from datetime import datetime
 from html import escape
@@ -25,6 +27,8 @@ from typing import Final
 from urllib.parse import urlsplit
 
 from wgsextract_cli.core.atomic_output import atomic_output
+from wgsextract_cli.core.builds import display_build
+from wgsextract_cli.core.constants import MODEL_TAGS_BY_CODE, REF_GENOME_FILENAMES
 from wgsextract_cli.core.download_progress import format_bytes
 from wgsextract_cli.core.file_lock import exclusive_lock
 from wgsextract_cli.core.read_scope import may_follow
@@ -33,6 +37,8 @@ from wgsextract_cli.core.results import (
     MANIFEST_SUFFIX,
     CommandResult,
     FileRecord,
+    manifest_base_dir,
+    manifest_dir_for,
 )
 from wgsextract_cli.core.utils import WGSExtractError
 
@@ -48,21 +54,49 @@ _PATH_START = re.compile(r"(?<![\w:/.~])(?:[A-Za-z]:)?[\\/](?=[^\s/\\])")
 _PATH_ENDS = frozenset(" \t'\"<>|,;:)")
 _URL = re.compile(r"[A-Za-z][\w+.-]*://[^\s'\"<>]+")
 _STATUS_LABEL = {"ok": "Completed", "failed": "Failed", "cancelled": "Cancelled"}
+_CARD_HTML_LOCK = threading.Lock()
+_CARD_HTML: dict[int, str] = {}
+
+
+def _drop_card_html(key: int) -> None:
+    with _CARD_HTML_LOCK:
+        _CARD_HTML.pop(key, None)
+
+
+def set_card_html(result: CommandResult, html_fragment: str) -> None:
+    """Attach rich static HTML body for ``result``'s card (not serialized to JSON).
+
+    Callers must HTML-escape all dynamic values, omit scripts/external loads
+    (matching the card CSP), and use basenames rather than local directory paths.
+    """
+    key = id(result)
+    with _CARD_HTML_LOCK:
+        is_new = key not in _CARD_HTML
+        _CARD_HTML[key] = html_fragment
+    if is_new:
+        weakref.finalize(result, _drop_card_html, key)
+
+
+def get_card_html(result: CommandResult) -> str:
+    with _CARD_HTML_LOCK:
+        return _CARD_HTML.get(id(result), "")
 
 
 def card_path(
     result: CommandResult, outdir: str | os.PathLike[str] | None
 ) -> Path | None:
-    """Where this run's card goes: beside its manifest, with the same stem.
+    """Where this run's card goes: in the output directory with the same stem
+    as its manifest (which lives in ``manifests/``).
 
     A report-only run that reads a sample (``info``) writes no manifest of its
     own; it gets one named after its input and command, so the card always
-    has its full-path record beside it, in ``outdir`` or, when the command has
-    none, where outputs go by default: config.toml's output_directory, else
-    ``wgse/`` beside the input. A failed run whose input was missing names it
-    after the input it was given. A report-only run without an input (``ref
-    status``) is about no sample and gets no card. Neither is a server job's
-    card outside the folders the server may use. None when there is none."""
+    has its full-path record in ``manifests/``, in ``outdir`` or, when the
+    command has none, where outputs go by default: config.toml's
+    output_directory, else ``WGSEv6/`` beside the input. A failed run whose
+    input was missing names it after the input it was given. A report-only run
+    without an input (``ref status``) is about no sample and gets no card.
+    Neither is a server job's card outside the folders the server may use. None
+    when there is none."""
     manifest = result.manifest_path()
     if manifest is None:
         from wgsextract_cli.core.config import output_directory
@@ -78,10 +112,19 @@ def card_path(
         if not folder:
             return None
         name = f"{_input_name(local[0])}_{'_'.join(result.command.split()) or 'wgsextract'}"
-        manifest = Path(folder).expanduser().absolute() / (name + MANIFEST_SUFFIX)
-    stem = manifest.with_name(manifest.name.removesuffix(MANIFEST_SUFFIX))
-    card = stem.with_name(stem.name + CARD_SUFFIX)
+        if result.provenance.params.get("detailed") is True:
+            name += "_detailed"
+        base = Path(folder).expanduser().absolute()
+        manifest = manifest_dir_for(base) / (name + MANIFEST_SUFFIX)
+    else:
+        base = manifest_base_dir(manifest)
+        name = manifest.name.removesuffix(MANIFEST_SUFFIX)
+    stem = base / name
+    card = base / (name + CARD_SUFFIX)
     if not (may_follow(card) and may_follow(manifest)):
+        return None
+    if _is_result_data(result, card) or _is_result_data(result, manifest):
+        logging.warning("Skipping result card: its path or manifest names a data file.")
         return None
     # Pinned: once the card is an output, it mustn't become the manifest's namesake.
     result.set_manifest_stem(stem)
@@ -118,8 +161,30 @@ def publish(result: CommandResult, card: Path | None) -> Path | None:
         manifest = result.write_manifest()
     if manifest is not None and not manifest.name.endswith(FAILED_MANIFEST):
         stem = manifest.name.removesuffix(MANIFEST_SUFFIX)
-        manifest.with_name(f"{stem}.failed{CARD_SUFFIX}").unlink(missing_ok=True)
+        old_card = manifest_base_dir(manifest) / f"{stem}.failed{CARD_SUFFIX}"
+        if not _is_result_data(result, old_card):
+            old_card.unlink(missing_ok=True)
     return manifest
+
+
+def _is_result_data(result: CommandResult, path: Path) -> bool:
+    try:
+        if not path.exists() and not path.is_symlink():
+            return False
+        resolved = path.resolve()
+        for record in (*result.inputs, *result.outputs):
+            if "://" in record.path:
+                continue
+            candidate = Path(record.path)
+            if candidate.resolve() == resolved:
+                return True
+            with contextlib.suppress(OSError):
+                if candidate.samefile(path):
+                    return True
+    except (OSError, RuntimeError):
+        # If identity cannot be established, leave the potentially aliased file alone.
+        return True
+    return False
 
 
 def write_card(result: CommandResult, path: Path) -> None:
@@ -150,12 +215,11 @@ def render_card(result: CommandResult, *, manifest_name: str | None = None) -> s
         facts.append((_role_label(record.role), _file_fact(record)))
     if (reference := provenance.reference) is not None:
         name = Path(reference.path).name
+        badge = _reference_badge(name, reference.build)
         facts.append(
             (
                 "Reference",
-                f"{escape(name)}{_muted(reference.build)}"
-                if reference.build
-                else escape(name),
+                f"{escape(name)}{_muted(badge)}" if badge else escape(name),
             )
         )
     facts.append(("WGS Extract", escape(provenance.version)))
@@ -168,19 +232,25 @@ def render_card(result: CommandResult, *, manifest_name: str | None = None) -> s
 
     body: list[str] = []
     if result.error is not None:
+        code = f"<code>{escape(result.error.code)}</code> " if result.error.code else ""
         body.append(
-            f'<section class="error"><h2>Error</h2><p>{escape(_private(result.error.message, result))}</p></section>'
+            f'<section class="error"><h2>Error</h2><p>{code}{escape(_private(result.error.message, result))}'
+            f"{_doc_link(result.error.doc_url)}</p></section>"
         )
     if result.warnings:
         items = "".join(
-            f"<li><code>{escape(w.code)}</code> {escape(_private(w.message, result))}</li>"
+            f"<li><code>{escape(w.code)}</code> {escape(_private(w.message, result))}"
+            f"{_doc_link(w.doc_url)}</li>"
             for w in result.warnings
         )
         body.append(
             f'<section class="warnings"><h2>Warnings</h2><ul>{items}</ul></section>'
         )
+    card_html = get_card_html(result)
     text = _private(_ANSI.sub("", result.text), result).strip("\n")
-    if text:
+    if card_html:
+        body.append(card_html)
+    elif text:
         body.append(f"<section><h2>Result</h2><pre>{escape(text)}</pre></section>")
     if result.metrics:
         rows = _rows(
@@ -190,7 +260,7 @@ def render_card(result: CommandResult, *, manifest_name: str | None = None) -> s
         # Printed results usually show the headline numbers already.
         body.append(
             f"<details><summary>Metrics</summary>{table}</details>"
-            if text
+            if (text or card_html)
             else f"<section><h2>Metrics</h2>{table}</section>"
         )
     outputs = [r for r in result.outputs if r.role != CARD_ROLE]
@@ -220,6 +290,22 @@ def render_card(result: CommandResult, *, manifest_name: str | None = None) -> s
         body="\n".join(body),
         footer=footer,
     )
+
+
+def _doc_link(url: str | None) -> str:
+    if not url:
+        return ""
+    safe = escape(url)
+    return f' <a data-diagnostic-doc href="{safe}" target="_blank" rel="noopener noreferrer">Troubleshooting guide</a>'
+
+
+def _reference_badge(filename: str, build: str | None) -> str | None:
+    """Model code + tag when the reference matches a known catalog FASTA, else Major Build."""
+    code = next((c for c, f in REF_GENOME_FILENAMES.items() if f == filename), None)
+    if code:
+        tag = MODEL_TAGS_BY_CODE.get(code, "")
+        return f"{code} [{tag}]" if tag else code
+    return display_build(build)
 
 
 def _input_name(path: str) -> str:
@@ -393,14 +479,14 @@ _PAGE: Final = """<!doctype html>
 <style>
 :root {{
   --bg: #f4f5f7; --card: #ffffff; --ink: #1d2330; --muted: #5d6677;
-  --line: #dde1e8; --accent: #2457a6; --code-bg: #f6f7f9;
+  --line: #dde1e8; --accent: #2457a6; --code-bg: #f6f7f9; --row-alt: #f8f9fb; --total-bg: #eef3fb;
   --ok: #1f7a4a; --failed: #b42318; --cancelled: #8a6100;
   --warn-bg: #fff7e0; --warn-line: #e8c76a; --error-bg: #fdecea; --error-line: #f1a39b;
 }}
 @media (prefers-color-scheme: dark) {{
   :root {{
     --bg: #14171c; --card: #1d2128; --ink: #e6e9ef; --muted: #9aa3b2;
-    --line: #333a45; --accent: #7aa7f0; --code-bg: #171a20;
+    --line: #333a45; --accent: #7aa7f0; --code-bg: #171a20; --row-alt: #222730; --total-bg: #222d40;
     --ok: #5cc98d; --failed: #ff8a80; --cancelled: #e5b94e;
     --warn-bg: #2e2714; --warn-line: #6b5a24; --error-bg: #34191a; --error-line: #7a3530;
   }}
@@ -411,7 +497,7 @@ body {{
   font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
 }}
 main {{
-  max-width: 860px; margin: 0 auto; background: var(--card);
+  max-width: 980px; margin: 0 auto; background: var(--card);
   border: 1px solid var(--line); border-radius: 10px; overflow: hidden;
 }}
 header {{
@@ -432,7 +518,29 @@ th {{ font-weight: 500; color: var(--muted); width: 9.5em; padding-right: 12px; 
 .files td {{ padding-right: 12px; overflow-wrap: anywhere; }}
 .num {{ text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }}
 .facts td {{ overflow-wrap: anywhere; }}
+.raw-summary-facts th {{ width: 22em; }}
 .muted {{ color: var(--muted); }}
+.muted-note {{ margin: 0 0 8px; font-size: 12px; color: var(--muted); }}
+.table-wrap {{ overflow-x: auto; }}
+.data-table {{ font-size: 13px; }}
+.data-table th, .data-table td {{
+  width: auto; padding: 5px 8px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap;
+}}
+.data-table th.num, .data-table td.num {{ text-align: right; }}
+.data-table th {{ font-weight: 600; color: var(--muted); background: var(--code-bg); }}
+.data-table tbody tr:nth-child(even) {{ background: var(--row-alt); }}
+.data-table tbody tr.total-row {{ background: var(--total-bg); font-weight: 600; }}
+.allele-code code {{ font-weight: 600; background: var(--code-bg); padding: 1px 5px; border-radius: 4px; }}
+.allele-grid td:nth-child(2n):not(:last-child),
+.allele-grid th:nth-child(2n):not(:last-child) {{
+  border-right: 1px solid var(--line); padding-right: 14px;
+}}
+a[data-diagnostic-doc], button.doc-link {{
+  color: var(--accent); text-decoration: underline; text-underline-offset: 2px;
+}}
+button.doc-link {{
+  border: 0; background: none; font: inherit; padding: 0; cursor: pointer; text-align: inherit;
+}}
 code, pre {{ font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; }}
 pre {{
   margin: 0; padding: 12px 14px; background: var(--code-bg); border: 1px solid var(--line);

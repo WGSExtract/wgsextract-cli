@@ -1,18 +1,17 @@
-use std::{
-    env, fs,
-    io::{self, Write},
-    path::PathBuf,
-    process, thread,
-    time::{Duration, SystemTime, UNIX_EPOCH},
-};
+use std::{env, fs, io::Write, path::PathBuf, time::Duration};
 
 use serde::Serialize;
-use tauri::{Emitter, Manager, Resource, ResourceId, Webview};
+use tauri::{Emitter, Manager, ResourceId, Webview};
 use tauri_plugin_updater::UpdaterExt;
 
 use crate::{update_e2e_overlay, BackendProcess};
 
+mod cache;
 pub(super) mod native_dialog;
+mod network;
+use cache::DownloadedUpdate;
+use network::require_update_network;
+pub(crate) use network::UpdateNetworkSettingsFile;
 
 pub(crate) const AUTO_UPDATE_ENV: &str = "GFC_TAURI_AUTO_UPDATE";
 pub(crate) const AUTO_ACCEPT_UPDATE_ENV: &str = "GFC_TAURI_AUTO_ACCEPT_UPDATE";
@@ -21,25 +20,6 @@ pub(crate) const AUTO_UPDATE_ACTION_DELAY_SECONDS_ENV: &str =
     "GFC_TAURI_AUTO_UPDATE_ACTION_DELAY_SECONDS";
 pub(crate) const E2E_STEP_DELAY_SECONDS_ENV: &str = "GFC_TAURI_E2E_STEP_DELAY_SECONDS";
 const UPDATE_STATUS_FILE_ENV: &str = "GFC_TAURI_UPDATE_STATUS_FILE";
-
-struct DownloadedUpdate {
-    path: PathBuf,
-}
-
-impl Resource for DownloadedUpdate {}
-
-impl Drop for DownloadedUpdate {
-    fn drop(&mut self) {
-        match fs::remove_file(&self.path) {
-            Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => eprintln!(
-                "Could not remove cached update file {}: {error}",
-                self.path.display()
-            ),
-        }
-    }
-}
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -66,13 +46,23 @@ struct UpdateProgressEvent {
     percent: Option<f64>,
 }
 
+#[derive(Serialize)]
+pub(crate) struct UpdateCheckError {
+    code: &'static str,
+    detail: String,
+}
+
 #[tauri::command]
 pub(crate) async fn gfc_update_check<R: tauri::Runtime>(
     webview: Webview<R>,
     prior_update_rid: Option<ResourceId>,
     prior_bytes_rid: Option<ResourceId>,
-) -> Result<UpdateCheckResponse, String> {
+) -> Result<UpdateCheckResponse, UpdateCheckError> {
     let app = webview.app_handle().clone();
+    require_update_network(&app).map_err(|detail| UpdateCheckError {
+        code: "network-not-allowed",
+        detail: detail.into(),
+    })?;
     let current_version = app.package_info().version.to_string();
     write_update_status("checking");
     update_e2e_overlay::update(
@@ -87,11 +77,17 @@ pub(crate) async fn gfc_update_check<R: tauri::Runtime>(
         .build()
         .map_err(|error| {
             write_update_status(&format!("not-configured:{error}"));
-            format!("This build is not configured for updates: {error}")
+            UpdateCheckError {
+                code: "not-configured",
+                detail: error.to_string(),
+            }
         })?;
     let update = updater.check().await.map_err(|error| {
         write_update_status(&format!("check-failed:{error}"));
-        format!("Could not check for updates: {error}")
+        UpdateCheckError {
+            code: "check-failed",
+            detail: error.to_string(),
+        }
     })?;
 
     close_prior_update_resources(&webview, prior_update_rid, prior_bytes_rid);
@@ -153,16 +149,22 @@ pub(crate) async fn gfc_update_download<R: tauri::Runtime>(
     accepted_by: Option<String>,
 ) -> Result<UpdateDownloadResponse, String> {
     let app = webview.app_handle().clone();
+    require_update_network(&app)?;
     let update = webview
         .resources_table()
         .get::<tauri_plugin_updater::Update>(update_rid)
-        .map_err(|error| format!("Could not find the pending update: {error}"))?;
+        .map_err(|error| error.to_string())?;
     let update = (*update).clone();
     let version = update.version.clone();
     let accepted_by = accepted_by.unwrap_or_else(|| "user".to_string());
-    write_update_status(&format!("accepted:{accepted_by}"));
-    write_update_status("downloading");
-    update_e2e_overlay::pause_for_review();
+    blocking(move || {
+        write_update_status(&format!("accepted:{accepted_by}"));
+        write_update_status("downloading");
+        update_e2e_overlay::pause_for_review();
+        Ok(())
+    })
+    .await?;
+    require_update_network(&app)?;
     update_e2e_overlay::update(
         &app,
         "Downloading update",
@@ -171,7 +173,6 @@ pub(crate) async fn gfc_update_download<R: tauri::Runtime>(
 
     let progress_app = app.clone();
     let progress_version = version.clone();
-    let mut visible_progress_steps = 0_u8;
     let mut downloaded_bytes = 0_u64;
     let bytes = update
         .download(
@@ -196,45 +197,44 @@ pub(crate) async fn gfc_update_download<R: tauri::Runtime>(
                     &format!("Downloading version {progress_version}"),
                     percent,
                 );
-                if update_e2e_overlay::enabled() && visible_progress_steps < 12 {
-                    visible_progress_steps += 1;
-                    thread::sleep(Duration::from_millis(500));
-                }
             },
-            {
-                let app = app.clone();
-                let version = version.clone();
-                move || {
-                    write_update_status("downloaded");
-                    emit_update_progress(
-                        &app,
-                        UpdateProgressEvent {
-                            event: "finished".into(),
-                            version: version.clone(),
-                            downloaded_bytes: 0,
-                            content_length: None,
-                            percent: Some(100.0),
-                        },
-                    );
-                    update_e2e_overlay::update(
-                        &app,
-                        "Download complete",
-                        &format!("Ready to install version {version}"),
-                    );
-                    update_e2e_overlay::pause_for_review();
-                }
-            },
+            || {},
         )
         .await
         .map_err(|error| {
             write_update_status(&format!("download-failed:{error}"));
-            format!("Could not download the update: {error}")
+            error.to_string()
         })?;
 
-    let downloaded_update = write_downloaded_update(&bytes).map_err(|error| {
-        write_update_status(&format!("download-failed:{error}"));
-        error
-    })?;
+    let downloaded_update = blocking(move || {
+        let downloaded_update = app
+            .path()
+            .app_cache_dir()
+            .map_err(|error| error.to_string())
+            .and_then(|directory| {
+                DownloadedUpdate::write(&directory, &bytes).map_err(|error| error.to_string())
+            })
+            .inspect_err(|error| write_update_status(&format!("download-failed:{error}")))?;
+        write_update_status("downloaded");
+        emit_update_progress(
+            &app,
+            UpdateProgressEvent {
+                event: "finished".into(),
+                version: version.clone(),
+                downloaded_bytes: 0,
+                content_length: None,
+                percent: Some(100.0),
+            },
+        );
+        update_e2e_overlay::update(
+            &app,
+            "Download complete",
+            &format!("Ready to install version {version}"),
+        );
+        update_e2e_overlay::pause_for_review();
+        Ok(downloaded_update)
+    })
+    .await?;
 
     Ok(UpdateDownloadResponse {
         bytes_rid: webview.resources_table().add(downloaded_update),
@@ -251,33 +251,52 @@ pub(crate) async fn gfc_update_install<R: tauri::Runtime>(
     let update = webview
         .resources_table()
         .get::<tauri_plugin_updater::Update>(update_rid)
-        .map_err(|error| format!("Could not find the pending update: {error}"))?;
+        .map_err(|error| error.to_string())?;
     let downloaded_update = webview
         .resources_table()
         .get::<DownloadedUpdate>(bytes_rid)
-        .map_err(|error| format!("Could not find the downloaded update: {error}"))?;
-    let downloaded_update_path = downloaded_update.path.clone();
-    drop(downloaded_update);
-    let bytes = fs::read(&downloaded_update_path).map_err(|error| {
-        let message = format!("Could not read the downloaded update: {error}");
-        write_update_status(&format!("install-failed:{message}"));
-        message
-    })?;
-    write_update_status("installing");
-    update_e2e_overlay::update(
-        &app,
-        "Starting installer",
-        &format!("Installing version {}", update.version),
-    );
-    update_e2e_overlay::pause_for_review();
-    update.install(&bytes).map_err(|error| {
-        write_update_status(&format!("install-failed:{error}"));
-        format!("Could not install the update: {error}")
-    })?;
+        .map_err(|error| error.to_string())?;
+    let install_app = app.clone();
+    blocking(move || {
+        let bytes = downloaded_update
+            .read_verified()
+            .map_err(|error| error.to_string())
+            .inspect_err(|error| write_update_status(&format!("install-failed:{error}")))?;
+        write_update_status("installing");
+        update_e2e_overlay::update(
+            &install_app,
+            "Starting installer",
+            &format!("Installing version {}", update.version),
+        );
+        update_e2e_overlay::pause_for_review();
+        install_and_stop_backend(&install_app, &update, &bytes)
+            .inspect_err(|error| write_update_status(&format!("install-failed:{error}")))
+    })
+    .await?;
     let _ = webview.resources_table().close(update_rid);
     let _ = webview.resources_table().close(bytes_rid);
-    write_update_status("installed:requesting-restart");
     app.request_restart();
+    Ok(())
+}
+
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+fn install_and_stop_backend<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    update: &tauri_plugin_updater::Update,
+    bytes: &[u8],
+) -> Result<(), String> {
+    // The pinned updater verifies the release signature against these exact
+    // bytes before touching the installation. Windows exits via the hook.
+    update.install(bytes).map_err(|error| error.to_string())?;
+    app.state::<BackendProcess>().terminate();
+    write_update_status("installed:requesting-restart");
     Ok(())
 }
 
@@ -303,49 +322,21 @@ fn emit_update_progress<R: tauri::Runtime>(app: &tauri::AppHandle<R>, event: Upd
     }
 }
 
-fn write_downloaded_update(bytes: &[u8]) -> Result<DownloadedUpdate, String> {
-    let directory = env::temp_dir().join("wgsextract-gui-updates");
-    fs::create_dir_all(&directory)
-        .map_err(|error| format!("Could not create update download cache: {error}"))?;
-    let timestamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_nanos())
-        .unwrap_or(0);
-
-    for attempt in 0..100 {
-        let path = directory.join(format!(
-            "update-{}-{timestamp}-{attempt}.bin",
-            process::id()
-        ));
-        match fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-        {
-            Ok(mut file) => {
-                if let Err(error) = file.write_all(bytes) {
-                    let _ = fs::remove_file(&path);
-                    return Err(format!("Could not write downloaded update: {error}"));
-                }
-                return Ok(DownloadedUpdate { path });
-            }
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(format!("Could not create downloaded update file: {error}")),
-        }
-    }
-
-    Err("Could not create a unique downloaded update file.".into())
+pub(crate) fn env_flag(name: &str) -> bool {
+    env_flag_or(name, false)
 }
 
-pub(crate) fn env_flag(name: &str) -> bool {
-    matches!(
-        env::var(name)
-            .unwrap_or_default()
-            .trim()
-            .to_ascii_lowercase()
-            .as_str(),
-        "1" | "true" | "yes" | "on"
-    )
+/// Reads a yes/no variable, or `default` when it is unset or says neither.
+pub(crate) fn env_flag_or(name: &str, default: bool) -> bool {
+    parse_flag(&env::var(name).unwrap_or_default()).unwrap_or(default)
+}
+
+fn parse_flag(value: &str) -> Option<bool> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "yes" | "on" => Some(true),
+        "0" | "false" | "no" | "off" => Some(false),
+        _ => None,
+    }
 }
 
 pub(crate) fn env_duration_seconds(name: &str) -> Duration {
@@ -379,5 +370,75 @@ fn write_update_status(event: &str) {
             "Could not open update status file {}: {error}",
             path.display()
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        gfc_update_check, gfc_update_download, native_dialog::gfc_update_check_from_menu,
+        parse_flag, UpdateNetworkSettingsFile,
+    };
+
+    #[test]
+    fn issue_1905_native_updaters_refuse_without_network_consent() {
+        let directory = tempfile::tempdir().unwrap();
+        let settings_path = directory.path().join("settings.json");
+        let app = tauri::test::mock_builder()
+            .manage(UpdateNetworkSettingsFile(settings_path.clone()))
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        let window = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .unwrap();
+        let webview = AsRef::<tauri::Webview<_>>::as_ref(&window);
+
+        for saved in [
+            None,
+            Some("{"),
+            Some(r#"{"networkMode":"full"}"#),
+            Some(r#"{"networkConsent":"accepted","networkMode":"off"}"#),
+        ] {
+            if let Some(saved) = saved {
+                std::fs::write(&settings_path, saved).unwrap();
+            }
+            let result =
+                tauri::async_runtime::block_on(gfc_update_check(webview.clone(), None, None));
+            assert!(
+                matches!(result, Err(error) if error.code == "network-not-allowed"),
+                "{saved:?}"
+            );
+            let download =
+                tauri::async_runtime::block_on(gfc_update_download(webview.clone(), 0, None));
+            let menu = gfc_update_check_from_menu(app.handle().clone());
+            assert!(
+                matches!(download, Err(detail) if menu.as_ref().err() == Some(&detail)),
+                "{saved:?}"
+            );
+        }
+
+        // An explicit download may proceed after "Not now"; reaching the missing resource
+        // checks that the guard re-reads the saved choice without contacting an update server.
+        std::fs::write(
+            &settings_path,
+            r#"{"networkConsent":"deferred","networkMode":"low","checkForUpdatesAtLaunch":false}"#,
+        )
+        .unwrap();
+        let download =
+            tauri::async_runtime::block_on(gfc_update_download(webview.clone(), 0, None));
+        assert!(matches!(download, Err(detail) if detail.contains("resource")));
+    }
+
+    #[test]
+    fn startup_update_check_flag_turns_off_only_when_said_so() {
+        // GFC_TAURI_AUTO_UPDATE unset or unreadable keeps the default (on); tests pass 0 to stay offline.
+        assert_eq!(parse_flag(""), None);
+        assert_eq!(parse_flag("maybe"), None);
+        for off in ["0", "false", " No ", "OFF"] {
+            assert_eq!(parse_flag(off), Some(false), "{off}");
+        }
+        for on in ["1", "true", "Yes", "on"] {
+            assert_eq!(parse_flag(on), Some(true), "{on}");
+        }
     }
 }

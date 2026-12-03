@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
-import { parseIconMapToml } from "../dist/shared/icon-map.js";
-import { parseTomlStrings, parseTomlStringValue } from "../dist/shared/localization.js";
+import { mergeIconMaps, parseIconMapToml } from "../dist/shared/icon-map.js";
+import { wgseIcons } from "../dist/web/src/client/wgse-icons.js";
+import { localizationLabels, parseTomlStrings, parseTomlStringValue } from "../dist/shared/localization.js";
 import {
   conditionMatches,
   displayCommand,
@@ -13,6 +14,8 @@ import {
   parseFlatToml,
   serializeFlatToml,
 } from "../dist/shared/rendering.js";
+
+const englishCatalog = parseTomlStrings(readFileSync(new URL("../../resources/BuiltinStrings/strings.en.toml", import.meta.url), "utf8"));
 
 test("parses flat localization TOML with comments and multiline values", () => {
   const table = parseTomlStrings(`
@@ -63,6 +66,33 @@ test("critical Bootstrap Icons stylesheet covers every WebUI and shipped bundle 
 
   for (const iconName of iconNames) {
     assert.match(criticalCSS, new RegExp(`\\.bi-${iconName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}::before`));
+  }
+});
+
+test("the bundle overrides a WGSE key without losing the other icons or emoji assignments", () => {
+  const base = parseIconMapToml('[wgse]\nreads = "fastq"\nvariants = "vcf"\n[emoji]\nreads = "📄"');
+  const bundle = parseIconMapToml('[wgse]\nreads = "basecall"');
+  assert.deepEqual(mergeIconMaps(base, bundle), {
+    wgse: { reads: "basecall", variants: "vcf" }, emoji: { reads: "📄" },
+  });
+});
+
+test("all shipped WGSE icon mappings resolve to built SVGs and have an emoji fallback", () => {
+  const sources = new URL("../../resources/BuiltinIcons/wgse/", import.meta.url);
+  const files = readdirSync(sources).filter((name) => name.endsWith(".svg")).map((name) => name.slice(0, -4));
+  assert.deepEqual(Object.keys(wgseIcons).sort(), files.sort());
+  for (const file of ["../../resources/BuiltinIconMap/iconmap.toml", "../../examples/WGSExtract/iconmap.toml"]) {
+    const map = parseIconMapToml(readFileSync(new URL(file, import.meta.url), "utf8"));
+    for (const [key, name] of Object.entries(map.wgse ?? {})) {
+      assert.ok(Object.hasOwn(wgseIcons, name), `${file}: ${key} points to missing ${name}.svg`);
+      assert.ok(map.emoji?.[key], `${file}: ${key} has no emoji mapping`);
+    }
+  }
+  for (const [name, svg] of Object.entries(wgseIcons)) {
+    assert.match(svg, /^<svg\b[^>]*viewBox="0 0 24 24"[^>]*stroke="currentColor"/, `${name}: invalid themed SVG root`);
+    for (const [, paint] of svg.matchAll(/\b(?:fill|stroke)="([^"]+)"/g)) {
+      assert.ok(paint === "none" || paint === "currentColor", `${name}: hard-coded ${paint}`);
+    }
   }
 });
 
@@ -159,7 +189,8 @@ test("renders setup status for settings bundles with and without setup steps", a
   globalThis.window = { innerHeight: 900 };
 
   const { createInitialState, state } = await import("../dist/web/src/client/state.js");
-  const { renderSetupGlobalStatusBar, renderSetupPromptDialog, renderSetupStatusSection, setupNeedsAttention } = await import("../dist/web/src/client/view.js");
+  const { renderSetupStatusSection } = await import("../dist/web/src/client/view/settings.js");
+  const { renderSetupGlobalStatusBar, renderSetupPromptDialog, setupNeedsAttention } = await import("../dist/web/src/client/view/setup.js");
   Object.assign(state, createInitialState(), {
     manifest: {
       displayName: "WGSExtract",
@@ -303,6 +334,7 @@ test("renders sidebar update button with persistent download progress", async ()
   Object.assign(state, nextState, {
     applicationName: "WGSExtract",
     applicationVersion: "0.1.9",
+    labels: localizationLabels(englishCatalog),
     update: {
       ...nextState.update,
       supported: true,
@@ -311,14 +343,13 @@ test("renders sidebar update button with persistent download progress", async ()
       currentVersion: "0.1.9",
       availableVersion: "0.1.10",
       percent: 42,
-      message: "Downloading update...",
     },
   });
 
   const html = renderUpdateNavigationItem();
   assert.match(html, /data-update-toggle/);
   assert.match(html, /aria-controls="update-popover"/);
-  assert.match(html, /Downloading update/);
+  assert.ok(html.includes(englishCatalog["app.update.downloadingTitle"]));
   assert.match(html, /42%/);
   assert.doesNotMatch(html, /data-update-popover/);
 
@@ -332,7 +363,7 @@ test("renders sidebar update button with persistent download progress", async ()
   assert.match(popoverHTML, /width: 42%/);
 });
 
-test("keeps update navigation visible while checking", async () => {
+test("#1793 renders a catalog English fallback even before a localized manifest loads", async () => {
   globalThis.localStorage = {
     getItem() {
       return null;
@@ -349,13 +380,12 @@ test("keeps update navigation visible while checking", async () => {
       ...nextState.update,
       supported: true,
       status: "checking",
-      message: "Checking for updates...",
     },
   });
 
   const html = renderUpdateNavigationItem();
   assert.match(html, /data-update-toggle/);
-  assert.match(html, /Checking for updates/);
+  assert.ok(html.includes(englishCatalog["app.update.checkingTitle"]));
 });
 
 test("labels update check failures distinctly from available updates", async () => {
@@ -371,22 +401,23 @@ test("labels update check failures distinctly from available updates", async () 
   const { renderUpdateNavigationItem, renderUpdatePopover } = await import("../dist/web/src/client/view/update.js");
   const nextState = createInitialState();
   Object.assign(state, nextState, {
+    labels: localizationLabels(englishCatalog),
     update: {
       ...nextState.update,
       supported: true,
       status: "error",
       popoverVisible: true,
       currentVersion: "0.3.5",
-      message: "Command gfc_update_check not allowed by ACL",
+      errorDetail: "Command gfc_update_check not allowed by ACL",
     },
   });
 
   const html = renderUpdateNavigationItem();
-  assert.match(html, /Update check failed/);
+  assert.ok(html.includes(englishCatalog["app.update.checkFailed"]));
   assert.doesNotMatch(html, /Update available/);
 
   const popoverHTML = renderUpdatePopover();
-  assert.match(popoverHTML, /Update check failed/);
+  assert.ok(popoverHTML.includes(englishCatalog["app.update.checkFailed"]));
   assert.doesNotMatch(popoverHTML, /Update available/);
   // Version list should be suppressed when no available version is known.
   assert.doesNotMatch(popoverHTML, /update-version-list/);
@@ -403,7 +434,7 @@ test("disabled action tooltips use localized missing input labels and keep actio
   globalThis.window = { innerHeight: 900 };
 
   const { createInitialState, state } = await import("../dist/web/src/client/state.js");
-  const { renderActions } = await import("../dist/web/src/client/view.js");
+  const { renderActions } = await import("../dist/web/src/client/view/actions.js");
   Object.assign(state, createInitialState(), {
     manifest: {
       pages: [
@@ -458,7 +489,7 @@ test("disabled action tooltips use localized missing input labels and keep actio
   assert.doesNotMatch(html, /Missing: realign_bam/);
 });
 
-test("icon-only action buttons omit empty title spans so icons stay centered", async () => {
+test("#1791: an icon-only action exposes its localized title without adding visible text", async () => {
   globalThis.localStorage = {
     getItem() {
       return null;
@@ -468,7 +499,7 @@ test("icon-only action buttons omit empty title spans so icons stay centered", a
   globalThis.window = { innerHeight: 900 };
 
   const { createInitialState, state } = await import("../dist/web/src/client/state.js");
-  const { renderActions } = await import("../dist/web/src/client/view.js");
+  const { renderActions } = await import("../dist/web/src/client/view/actions.js");
   Object.assign(state, createInitialState(), {
     manifest: { pages: [] },
     labels: {
@@ -477,11 +508,13 @@ test("icon-only action buttons omit empty title spans so icons stay centered", a
     },
   });
 
+  const invocations = new Map();
   const html = renderActions(
     [
       {
         id: "delete",
-        title: "Delete",
+        title: 'Supprimer "ce fichier"',
+        role: "primary",
         iconOnly: true,
         textIcon: "X",
         command: {
@@ -493,12 +526,99 @@ test("icon-only action buttons omit empty title spans so icons stay centered", a
     { fieldValues: {}, checkedOptions: {}, configValues: {}, rowValues: {} },
     { pageID: "library", sectionID: "genomes", controlID: "genome_table" },
     true,
+    invocations,
   );
 
   assert.match(html, /action-button primary compact icon-only/);
-  assert.match(html, /data-action-ref="\{&quot;pageID&quot;:&quot;library&quot;,&quot;sectionID&quot;:&quot;genomes&quot;,&quot;controlID&quot;:&quot;genome_table&quot;,&quot;actionID&quot;:&quot;delete&quot;\}"/);
+  assert.match(html, /aria-label="Supprimer &quot;ce fichier&quot;"/);
+  const key = html.match(/data-action-key="([^"]+)"/)?.[1];
+  assert.deepEqual(invocations.get(key)?.reference, {
+    pageID: "library", sectionID: "genomes", controlID: "genome_table", actionID: "delete",
+  });
+  assert.doesNotMatch(html, /\bdata-action(?:-ref|-context)?=/);
   assert.match(html, /<span class="action-icon" aria-hidden="true">/);
+  assert.doesNotMatch(html, />Supprimer/);
   assert.doesNotMatch(html, /<span><\/span>/);
+});
+
+test("a library list hides rows only Advanced uses in Basic, and tagged rows while its hide box is checked", async () => {
+  globalThis.localStorage = { getItem() { return null; }, setItem() {} };
+  globalThis.window = { innerHeight: 900 };
+  const { hiddenRowTags, modeRows } = await import("../dist/web/src/client/view/library-list.js");
+  const control = {
+    id: "tools",
+    kind: "libraryList",
+    rowCommandsValue: "usedBy",
+    hideRows: { label: "Hide built-in", tags: ["mandatory"] },
+    rows: [
+      { id: "samtools", values: { usedBy: "vcf info" }, tags: [{ id: "mandatory" }] },
+      { id: "deepvariant", values: { usedBy: "vcf deepvariant" } },
+      { id: "plain", values: { usedBy: "" } },
+    ],
+  };
+  const manifest = { pages: [{ id: "vcf", sections: [{ id: "s", actions: [{ id: "info", command: { executable: "x", arguments: ["vcf", "info"] } }] }] }] };
+
+  assert.deepEqual(modeRows(control, manifest, "basic").map((row) => row.id), ["samtools", "plain"]);
+  assert.deepEqual(modeRows(control, manifest, "advanced").map((row) => row.id), ["samtools", "deepvariant", "plain"]);
+  assert.deepEqual(hiddenRowTags(control, undefined), ["mandatory"]);
+  assert.deepEqual(hiddenRowTags(control, false), []);
+  assert.deepEqual(hiddenRowTags({ ...control, hideRows: { ...control.hideRows, checked: false } }, undefined), []);
+});
+
+test("an action keeps other pages' library lists cached unless it is in their command family", async () => {
+  globalThis.localStorage = { getItem() { return null; }, setItem() {} };
+  globalThis.window = { innerHeight: 900 };
+  const { createInitialState, state } = await import("../dist/web/src/client/state.js");
+  const { commandFamily, invalidateAfterAction, invalidateAfterFieldChange } = await import("../dist/web/src/client/list-cache.js");
+  const list = (id, args) => ({ id, kind: "libraryList", dataSource: { path: "run.sh", arguments: args } });
+  const reset = () => {
+    Object.assign(state, createInitialState(), {
+      manifest: {
+        pages: [
+          { id: "tools", sections: [{ id: "s", controls: [list("tools", ["--json", "deps", "list"])] }] },
+          { id: "genomes", sections: [{ id: "s", controls: [list("genomes", ["--json", "ref", "library", "--list", "{{ref_path}}"])] }] },
+          { id: "vcf", sections: [{ id: "s", controls: [{ id: "callers", kind: "dropdown", dataSource: { path: "x" } }] }] },
+        ],
+      },
+    });
+    for (const key of ["control:tools", "control:genomes", "control:callers"]) state.dataSourcePayloads.set(key, {});
+  };
+  const cached = () => [...state.dataSourcePayloads.keys()].sort();
+
+  assert.equal(commandFamily(["--json", "deps", "list"]), "deps");
+  reset();
+  invalidateAfterAction({ id: "call", command: { executable: "x", arguments: ["vcf", "call"] } }, "vcf");
+  assert.deepEqual(cached(), ["control:genomes", "control:tools"]);
+  reset();
+  invalidateAfterAction({ id: "install", command: { executable: "x", arguments: ["deps", "install", "gatk"] } }, "vcf");
+  assert.deepEqual(cached(), ["control:genomes"]);
+  reset();
+  invalidateAfterAction({ id: "index", command: { executable: "x", arguments: ["ref", "index"] } }, "tools");
+  assert.deepEqual(cached(), []);
+  reset();
+  invalidateAfterAction({ id: "chip", command: { executable: "x", arguments: ["microarray", "--ref", "r"], optionalArguments: [["--download"]] } }, "vcf");
+  assert.deepEqual(cached(), []);
+  // Microarray's Downloads checkbox puts --download in through a placeholder: ticked, it drops every list.
+  const chip = { id: "chip", command: { executable: "x", arguments: ["microarray"], optionalArguments: [["{{microarray_download}}"]] } };
+  reset();
+  invalidateAfterAction(chip, "vcf", { checkedOptions: { microarray_download: "--download" } });
+  assert.deepEqual(cached(), []);
+  reset();
+  invalidateAfterAction(chip, "vcf", { checkedOptions: { microarray_download: "" } });
+  assert.deepEqual(cached(), ["control:genomes", "control:tools"]);
+  reset();
+  invalidateAfterFieldChange(["ref_path"]);
+  assert.deepEqual(cached(), ["control:tools"]);
+  // Placeholders are read as interpolation reads them: spaces and a config. prefix still name the field.
+  for (const placeholder of ["{{ ref_path }}", "{{config.ref_path}}", "{{ref_path.all}}"]) {
+    reset();
+    state.manifest.pages[1].sections[0].controls[0].dataSource.arguments = ["--json", "ref", "library", "--list", placeholder];
+    invalidateAfterFieldChange(["ref_path"]);
+    assert.deepEqual(cached(), ["control:tools"], placeholder);
+  }
+  reset();
+  invalidateAfterFieldChange(["ref"]);
+  assert.deepEqual(cached(), ["control:genomes", "control:tools"]);
 });
 
 test("renders genome build values as colorful library table pills", async () => {
@@ -511,20 +631,40 @@ test("renders genome build values as colorful library table pills", async () => 
   globalThis.window = { innerHeight: 900 };
 
   const { createInitialState, state } = await import("../dist/web/src/client/state.js");
-  const { renderRowCell } = await import("../dist/web/src/client/view.js");
+  const { renderRowCell } = await import("../dist/web/src/client/view/library-list.js");
   Object.assign(state, createInitialState(), { labels: {} });
 
   assert.match(
-    renderRowCell({ id: "hg19", values: { build: "GRCh37 / hg19" } }, { id: "build", title: "Build" }),
-    /<span class="pill build primary">GRCh37 \/ hg19<\/span>/,
+    renderRowCell({ id: "hg19", values: { build: "37" } }, { id: "build", title: "Build" }),
+    /<span class="pill build primary">37<\/span>/,
   );
   assert.match(
-    renderRowCell({ id: "hg38", values: { build: "GRCh38 / hg38" } }, { id: "build", title: "Build" }),
-    /<span class="pill build success">GRCh38 \/ hg38<\/span>/,
+    renderRowCell({ id: "hg38", values: { build: "38" } }, { id: "build", title: "Build" }),
+    /<span class="pill build success">38<\/span>/,
   );
   assert.match(
-    renderRowCell({ id: "t2t", values: { build: "T2T / CHM13" } }, { id: "build", title: "Build" }),
-    /<span class="pill build warning">T2T \/ CHM13<\/span>/,
+    renderRowCell({ id: "both", values: { build: "37 / 38" } }, { id: "build", title: "Build" }),
+    /<span class="pill build secondary">37 \/ 38<\/span>/,
+  );
+  assert.match(
+    renderRowCell({ id: "hs37d5", values: { tag: "1K37g" } }, { id: "tag", title: "Tag" }),
+    /<span class="pill build primary">1K37g<\/span>/,
+  );
+  assert.match(
+    renderRowCell({ id: "hs38", values: { tag: "1K38h" } }, { id: "tag", title: "Tag" }),
+    /<span class="pill build success">1K38h<\/span>/,
+  );
+  assert.match(
+    renderRowCell({ id: "t2t", values: { tag: "T2T CHM13" } }, { id: "tag", title: "Tag" }),
+    /<span class="pill build warning">T2T CHM13<\/span>/,
+  );
+  assert.match(
+    renderRowCell({ id: "pr1", values: { tag: "T2T PR1" } }, { id: "tag", title: "Tag" }),
+    /<span class="pill build warning">T2T PR1<\/span>/,
+  );
+  assert.match(
+    renderRowCell({ id: "hg002", values: { tag: "T2T HG002" } }, { id: "tag", title: "Tag" }),
+    /<span class="pill build warning">T2T HG002<\/span>/,
   );
   assert.match(
     renderRowCell({ id: "custom", values: { build: "MyBuild42" } }, { id: "build", title: "Build" }),
@@ -534,6 +674,17 @@ test("renders genome build values as colorful library table pills", async () => 
     renderRowCell({ id: "empty", values: { build: "   " } }, { id: "build", title: "Build" }),
     "<div></div>",
   );
+  const namedWithTooltip = renderRowCell(
+    { id: "ybrowse", title: "yBrowse Y-SNPs", status: "installed", tooltip: "Source: https://ybrowse.org/\nLicense: CC BY-SA" },
+    { id: "name", title: "Resource" },
+  );
+  assert.match(namedWithTooltip, /class="row-name-tooltip" tabindex="0" data-tooltip="Source: https:\/\/ybrowse\.org\/&#10;|Source: https:\/\/ybrowse\.org\//);
+  assert.match(namedWithTooltip, />yBrowse Y-SNPs<\/span>/);
+  const namedWithoutTooltip = renderRowCell(
+    { id: "plain", title: "Plain Item" },
+    { id: "name", title: "Resource" },
+  );
+  assert.equal(namedWithoutTooltip, "<div>Plain Item</div>");
 });
 
 test("path text fields stay left-to-right in RTL locales", async () => {
@@ -546,7 +697,8 @@ test("path text fields stay left-to-right in RTL locales", async () => {
   globalThis.window = { innerHeight: 900 };
 
   const { createInitialState, state } = await import("../dist/web/src/client/state.js");
-  const { renderConfigEditor, renderTextControl } = await import("../dist/web/src/client/view.js");
+  const { renderConfigEditor } = await import("../dist/web/src/client/view/config-editor.js");
+  const { renderTextControl } = await import("../dist/web/src/client/view/controls.js");
   Object.assign(state, createInitialState(), {
     labels: {
       layoutDirection: "rtl",
@@ -585,7 +737,7 @@ test("config editor names its settings file once, with the control's label", asy
   globalThis.window = { innerHeight: 900 };
 
   const { createInitialState, state } = await import("../dist/web/src/client/state.js");
-  const { renderConfigEditor } = await import("../dist/web/src/client/view.js");
+  const { renderConfigEditor } = await import("../dist/web/src/client/view/config-editor.js");
   Object.assign(state, createInitialState(), {
     labels: { loadButtonTitle: "Load", saveButtonTitle: "Save", settingsFileLabel: "Settings File" },
   });
@@ -610,7 +762,7 @@ test("a lone checkbox named like its group shows its name once", async () => {
   globalThis.window = { innerHeight: 900 };
 
   const { createInitialState, state } = await import("../dist/web/src/client/state.js");
-  const { renderCheckboxGroup } = await import("../dist/web/src/client/view.js");
+  const { renderCheckboxGroup } = await import("../dist/web/src/client/view/checkbox-group.js");
   Object.assign(state, createInitialState());
   const visibleText = (html) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
 
@@ -641,7 +793,7 @@ test("a checkbox option disabled by its section's status keeps its choice while 
   globalThis.window = { innerHeight: 900 };
 
   const { createInitialState, state } = await import("../dist/web/src/client/state.js");
-  const { renderSection } = await import("../dist/web/src/client/view.js");
+  const { renderSection } = await import("../dist/web/src/client/view/page.js");
   const option = (id) => ({
     id, title: id, disabledWhen: [{ placeholder: "library.aadrInstalled", notEquals: "true" }], disabledTooltip: "Install it first.",
   });
@@ -660,25 +812,67 @@ test("a checkbox option disabled by its section's status keeps its choice while 
     checkedOptions: { formats: new Set(["a", "b"]), extra: new Set(["c"]) },
   });
   state.dataSourcePayloads.set("control:extra", { options: [option("c")] });
-  const runFormats = (html) => {
-    const encoded = html.match(/data-action-context="([^"]*)"/)?.[1] ?? "";
-    const context = JSON.parse(encoded.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&"));
-    return [context.checkedOptions.formats, context.checkedOptions.extra];
+  const render = () => {
+    const invocations = new Map();
+    const html = renderSection(section, page, invocations);
+    const key = html.match(/data-action-key="([^"]+)"/)?.[1];
+    const { checkedOptions } = invocations.get(key).context;
+    return { html, formats: [checkedOptions.formats, checkedOptions.extra] };
   };
 
   state.loadingDataSources.add("section:formats-section");
-  let html = renderSection(section, page);
-  assert.deepEqual(runFormats(html), ["a", ""], "unknown status: b and the data source's c are disabled");
+  const { html, formats } = render();
+  assert.deepEqual(formats, ["a", ""], "unknown status: b and the data source's c are disabled");
   assert.match(html, /class="disabled" data-tooltip="Install it first\." tabindex="0"/);
 
   state.loadingDataSources.delete("section:formats-section");
   state.dataSourcePayloads.set("section:formats-section", { values: { "library.aadrInstalled": "true" } });
-  assert.deepEqual(runFormats(renderSection(section, page)), ["a,b", "c"]);
+  assert.deepEqual(render().formats, ["a,b", "c"]);
 
   state.dataSourcePayloads.delete("section:formats-section");
   state.loadingDataSources.add("section:formats-section");
-  assert.deepEqual(runFormats(renderSection(section, page)), ["a,b", "c"], "a reload keeps the last status");
+  assert.deepEqual(render().formats, ["a,b", "c"], "a reload keeps the last status");
   state.loadingDataSources.clear();
+  state.dataSourcePayloads.clear();
+});
+
+test("a dropdown option its section's values rule out is greyed out with the reason", async () => {
+  // Extract: RAW's target build: a build no installed liftOver chain reaches can't be chosen, and says why.
+  globalThis.localStorage = { getItem() { return null; }, setItem() {} };
+  globalThis.window = { innerHeight: 900 };
+
+  const { createInitialState, state } = await import("../dist/web/src/client/state.js");
+  const { renderSection } = await import("../dist/web/src/client/view/page.js");
+  const target = (id) => ({
+    id, title: `Build ${id}`, disabledWhen: [{ placeholder: `liftover.${id}Available`, equals: "false" }], disabledTooltip: "No chain here.",
+  });
+  const section = {
+    id: "liftover-section",
+    dataSource: { path: "scripts/targets.sh" },
+    controls: [{ id: "target", kind: "dropdown", label: "Target", value: "38", options: [target("36"), target("38")] }],
+    actions: [{ id: "run", title: "Run", command: { executable: "tool", arguments: ["--target", "{{target}}"] } }],
+  };
+  const page = { id: "page", title: "Page", sections: [section] };
+  Object.assign(state, createInitialState(), { labels: {}, manifest: { id: "demo", pages: [page] } });
+
+  // Before the values load, every option stays available.
+  state.loadingDataSources.add("section:liftover-section");
+  assert.doesNotMatch(renderSection(section, page), /disabled/);
+
+  state.loadingDataSources.delete("section:liftover-section");
+  state.dataSourcePayloads.set("section:liftover-section", { values: { "liftover.36Available": "false", "liftover.38Available": "true" } });
+  const html = renderSection(section, page);
+  assert.match(html, /<option value="36"\s+disabled title="No chain here\.">Build 36<\/option>/);
+  assert.match(html, /<option value="38" selected>Build 38<\/option>/);
+
+  // Review of #1866: a chosen build that becomes disabled (the input is already on it) is replaced, on screen and in
+  // the command, by the first one still enabled.
+  state.dataSourcePayloads.set("section:liftover-section", { values: { "liftover.36Available": "true", "liftover.38Available": "false" } });
+  const invocations = new Map();
+  const replaced = renderSection(section, page, invocations);
+  assert.match(replaced, /<option value="36" selected>Build 36<\/option>/);
+  const key = replaced.match(/data-action-key="([^"]+)"/)?.[1];
+  assert.equal(invocations.get(key).context.fieldValues.target, "36");
   state.dataSourcePayloads.clear();
 });
 
@@ -688,7 +882,8 @@ test("a control's help shows only in its info tooltip, not also as a native titl
   globalThis.window = { innerHeight: 900 };
 
   const { createInitialState, state } = await import("../dist/web/src/client/state.js");
-  const { renderBundleHeader, renderControl } = await import("../dist/web/src/client/view.js");
+  const { renderControl } = await import("../dist/web/src/client/view/controls.js");
+  const { renderBundleHeader } = await import("../dist/web/src/client/view/shell.js");
   Object.assign(state, createInitialState(), {
     labels: { chooseButtonTitle: "Choose..." },
     manifest: { id: "demo", displayName: "Demo", summary: "Demo bundle summary.", pages: [] },
@@ -713,7 +908,8 @@ test("path fields show workspace paths as {{bundleWorkspace}}", async () => {
 
   const workspace = "/home/me/wgsextract-gui/BundleWorkspaces/wgs-extract";
   const { createInitialState, state } = await import("../dist/web/src/client/state.js");
-  const { renderConfigEditor, renderTextControl } = await import("../dist/web/src/client/view.js");
+  const { renderConfigEditor } = await import("../dist/web/src/client/view/config-editor.js");
+  const { renderTextControl } = await import("../dist/web/src/client/view/controls.js");
   Object.assign(state, createInitialState(), {
     bundleRootPath: workspace,
     labels: { chooseButtonTitle: "Choose...", loadButtonTitle: "Load", saveButtonTitle: "Save" },
@@ -745,7 +941,7 @@ test("renders the Basic / Advanced switch as a radio group with only the current
   globalThis.localStorage = { getItem() { return null; }, setItem() {} };
   globalThis.window = { innerHeight: 900 };
   const { createInitialState, state } = await import("../dist/web/src/client/state.js");
-  const { renderUIModeSwitch } = await import("../dist/web/src/client/view.js");
+  const { renderUIModeSwitch } = await import("../dist/web/src/client/view/shell.js");
   Object.assign(state, createInitialState(), { labels: { uiModeBasicLabel: "Basic", uiModeAdvancedLabel: "Advanced" } });
 
   assert.equal(state.uiMode, "basic");
@@ -765,7 +961,8 @@ test("renders a rows-layout checkbox group under category headings, with advance
   globalThis.localStorage = { getItem() { return null; }, setItem() {} };
   globalThis.window = { innerHeight: 900 };
   const { createInitialState, state } = await import("../dist/web/src/client/state.js");
-  const { renderCheckboxGroup, renderDropdownControl } = await import("../dist/web/src/client/view.js");
+  const { renderCheckboxGroup } = await import("../dist/web/src/client/view/checkbox-group.js");
+  const { renderDropdownControl } = await import("../dist/web/src/client/view/controls.js");
   Object.assign(state, createInitialState(), { labels: {} });
   const control = {
     id: "formats",
@@ -782,7 +979,7 @@ test("renders a rows-layout checkbox group under category headings, with advance
 
   let html = renderCheckboxGroup(control);
   assert.match(html, /<h4>WGSE<\/h4>[\s\S]*option-row-title">Combined<[\s\S]*<h4>Consumer Tests<\/h4>[\s\S]*option-row-title">23andMe</);
-  assert.match(html, /value="all" checked/);
+  assert.match(html, /value="all"[^>]* checked/);
   assert.match(html, /value="23andme_api"/);
   assert.doesNotMatch(html, /myheritage_gsa|MyHeritage/);
 
@@ -798,7 +995,7 @@ test("rows-layout category and group headings show the tooltips their options gi
   globalThis.localStorage = { getItem() { return null; }, setItem() {} };
   globalThis.window = { innerHeight: 900 };
   const { createInitialState, state } = await import("../dist/web/src/client/state.js");
-  const { renderCheckboxGroup } = await import("../dist/web/src/client/view.js");
+  const { renderCheckboxGroup } = await import("../dist/web/src/client/view/checkbox-group.js");
   Object.assign(state, createInitialState(), { labels: {} });
   const options = [
     { id: "23andme_v3", title: "v3", group: "23andMe", category: "Consumer Tests", categoryTooltip: "Generate RAW files." },
@@ -817,38 +1014,42 @@ test("rows-layout category and group headings show the tooltips their options gi
   assert.match(html, /<h4>23andMe<\/h4>/);
 });
 
-test("unmarked sections collapse only in Advanced, \"open\" ones starting open; toggles flip the default", async () => {
+test("#1975 Advanced opens sections with filled inputs unless explicitly collapsed", async () => {
   globalThis.localStorage = { getItem() { return null; }, setItem() {} };
   globalThis.window = { innerHeight: 900 };
   const { createInitialState, state } = await import("../dist/web/src/client/state.js");
-  const { isSectionCollapsible, isSectionExpanded } = await import("../dist/web/src/client/view.js");
+  const { isSectionExpanded } = await import("../dist/web/src/client/section-expansion.js");
+  const { selectDefaultDataSourceOption } = await import("../dist/web/src/client/operations-data.js");
   Object.assign(state, createInitialState());
-  const page = { id: "p", title: "P" };
-  const plain = { id: "plain", title: "Plain" };
+  const plain = { id: "plain", title: "Plain", controls: [{ kind: "dropdown", id: "reference" }] };
   const inputs = { id: "inputs", title: "Inputs", collapsible: false };
   const open = { id: "open", title: "Open", collapsible: "open" };
+  const child = { id: "child", subsection: true, controls: [{ kind: "text", id: "sample", value: "Default sample" }] };
+  const page = { id: "p", title: "P", sections: [plain, child, inputs, open] };
 
   state.uiMode = "basic";
-  assert.equal(isSectionCollapsible(plain), false);
-  assert.equal(isSectionCollapsible(open), false);
-  assert.equal(isSectionExpanded(page, open), true);
+  assert.equal(isSectionExpanded(page, plain), true);
 
   state.uiMode = "advanced";
-  assert.equal(isSectionCollapsible(open), true);
+  state.fieldValues.sample = "Default sample";
+  selectDefaultDataSourceOption("control:reference", { options: [{ id: "First available", selected: true }] });
   assert.equal(isSectionExpanded(page, plain), false);
   assert.equal(isSectionExpanded(page, inputs), true);
   assert.equal(isSectionExpanded(page, open), true);
-  state.toggledSections.add("p/plain");
-  state.toggledSections.add("p/open");
+
+  state.fieldValues.sample = "My sample";
   assert.equal(isSectionExpanded(page, plain), true);
-  assert.equal(isSectionExpanded(page, open), false);
+  state.fieldValues.sample = "";
+  assert.equal(isSectionExpanded(page, plain), true, "clearing an input does not close its section mid-edit");
+  state.sectionExpansion["p/plain"] = false;
+  assert.equal(isSectionExpanded(page, plain), false);
 });
 
 test("workspace split's collapsed settings sections reopen with the shared section toggle", async () => {
   globalThis.localStorage = { getItem() { return null; }, setItem() {} };
   globalThis.window = { innerHeight: 900 };
   const { createInitialState, state } = await import("../dist/web/src/client/state.js");
-  const { renderSection } = await import("../dist/web/src/client/view.js");
+  const { renderSection } = await import("../dist/web/src/client/view/page.js");
   const section = {
     id: "dependency-checks", title: "Dependency Checks", collapsed: true,
     controls: [{ id: "probe", kind: "text", label: "Probe setting" }],
@@ -861,6 +1062,7 @@ test("workspace split's collapsed settings sections reopen with the shared secti
   assert.match(closed, /aria-expanded="false"/);
   assert.doesNotMatch(closed, /Probe setting/);
   state.toggledSections.add("settings/dependency-checks");
+  state.sectionExpansion["settings/dependency-checks"] = true;
   for (const mode of ["basic", "advanced"]) {
     state.uiMode = mode;
     const opened = renderSection(section, page);

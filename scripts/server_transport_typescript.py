@@ -1,4 +1,4 @@
-"""Emit raw server transport and canonical result/report writer contracts."""
+"""Emit canonical result/report writer contracts."""
 
 from __future__ import annotations
 
@@ -23,16 +23,15 @@ from wgsextract_cli.core.output_schema import (
     _dataclass_hints,
     _dataclass_required,
 )
+from wgsextract_cli.core.provenance_records import ReferenceRecord
 from wgsextract_cli.core.report_documents import ReportDocument
 from wgsextract_cli.core.results import (
     CommandResult,
     FileRecord,
     Provenance,
-    ReferenceRecord,
     ResultError,
     ResultWarning,
 )
-from wgsextract_cli.server import transport
 
 
 class _Keys(Protocol):
@@ -137,16 +136,6 @@ def typescript_records(
             lines.append(f"    {key}{optional}: {describe(tp)};")
         lines.extend(["}", ""])
     return "\n".join(lines)
-
-
-def typescript() -> str:
-    return typescript_records(
-        {
-            model: name
-            for name, model in vars(transport).items()
-            if is_typeddict(model) and not name.endswith("Required")
-        }
-    )
 
 
 def result_typescript() -> str:

@@ -1,15 +1,21 @@
 import { apiStream, api } from "./api.js";
 import { errorMessage } from "./model.js";
+import { blockSetupDuringContextChange } from "./operations-setup.js";
 import { formatLinkedMoveFolder } from "../../../shared/workspace-move-message.js";
 import { scheduleRender } from "./rerender.js";
 import { state } from "./state.js";
 import { appendTerminal } from "./terminal.js";
 import type { PathPickResponse } from "../../../shared/types.js";
 import { createModalFocusBinder } from "./modal-focus.js";
+import { delegateControls } from "./delegated-controls.js";
 
 const bindSettingMoveFocus = createModalFocusBinder("[data-setting-move-dialog]", "[data-workspace-location-confirm]", false);
 
 function cancelSettingMove() {
+    if (state.workspaceMove?.remainingSource) {
+        window.location.reload();
+        return;
+    }
     if (state.workspaceMove?.running) {
         return;
     }
@@ -20,26 +26,27 @@ function cancelSettingMove() {
 
 type WorkspaceMoveEvent =
     | { type: "progress"; percent: number }
-    | { type: "complete" }
+    | { type: "complete"; remainingSource?: string }
     | { type: "error"; error: string; linkedFolder?: { link: string; target: string | null } };
 
 /** What the setting-only button does: save the new folder without moving what is in the old one. */
 let saveSettingOnly: (() => Promise<void>) | null = null;
 
-export function bindWorkspaceLocationEvents(app: HTMLElement) {
-    app.querySelector<HTMLInputElement>("[data-workspace-location-input]")?.addEventListener("change", (event) => {
-        state.workspaceLocationDraft = (event.currentTarget as HTMLInputElement).value.trim();
-        scheduleRender();
+export function bindWorkspaceLocationControls(app: HTMLElement) {
+    delegateControls<"change", HTMLInputElement>(app, "change", {
+        "input[data-workspace-location-input]": (input) => {
+            state.workspaceLocationDraft = input.value.trim();
+            scheduleRender();
+        },
     });
-    app.querySelector("[data-workspace-location-choose]")?.addEventListener("click", async () => {
-        await chooseWorkspaceLocation();
+    delegateControls(app, "click", {
+        "[data-workspace-location-choose]": () => chooseWorkspaceLocation(),
+        "[data-workspace-location-move]": () => askToMoveWorkspace(state.workspaceLocationDraft ?? ""),
+        "[data-workspace-location-reset]": () => askToMoveWorkspace(null),
     });
-    app.querySelector("[data-workspace-location-move]")?.addEventListener("click", () => {
-        askToMoveWorkspace(state.workspaceLocationDraft ?? "");
-    });
-    app.querySelector("[data-workspace-location-reset]")?.addEventListener("click", () => {
-        askToMoveWorkspace(null);
-    });
+}
+
+export function bindWorkspaceLocationDialog(app: HTMLElement) {
     app.querySelectorAll("[data-workspace-location-cancel]").forEach((button) => button.addEventListener("click", () => {
         cancelSettingMove();
     }));
@@ -78,7 +85,7 @@ async function chooseWorkspaceLocation() {
 }
 
 function askToMoveWorkspace(folder: string | null) {
-    if (folder !== "") {
+    if (folder !== "" && !moveInProgress()) {
         state.workspaceMove = { folder, running: false, percent: 0 };
         scheduleRender();
     }
@@ -89,9 +96,14 @@ function askToMoveWorkspace(folder: string | null) {
  * answer, the setting keeps its value. `save` saves the new folder alone.
  */
 export function askToMoveSettingFolder(controlID: string, key: string, from: string, folder: string, save: () => Promise<void>) {
+    if (moveInProgress()) return;
     state.workspaceMove = { folder, setting: { controlID, key, from }, running: false, percent: 0 };
     saveSettingOnly = save;
     scheduleRender();
+}
+
+function moveInProgress() {
+    return state.workspaceMove?.running || state.workspaceMove?.remainingSource;
 }
 
 async function moveWorkspace() {
@@ -99,11 +111,18 @@ async function moveWorkspace() {
     if (!move) {
         return;
     }
+    if (move.remainingSource) {
+        window.location.reload();
+        return;
+    }
+    if (move.running) return;
     move.running = true;
     scheduleRender();
     let failure: string | null = null;
     const body = move.setting ? { folder: move.folder, controlID: move.setting.controlID, key: move.setting.key } : { folder: move.folder };
+    const unblockSetup = blockSetupDuringContextChange();
     try {
+        // The server can reject a busy workspace without making the modal wait behind running jobs.
         await apiStream<WorkspaceMoveEvent>("/api/workspace-location/move", body, (event) => {
             if (event.type === "progress") {
                 move.percent = event.percent;
@@ -114,14 +133,25 @@ async function moveWorkspace() {
                     event.linkedFolder, state.labels.workspaceLocationLinkedFolderFormat, state.labels.workspaceLocationLinkTargetUnavailable,
                 ) : event.error;
             }
-        }, { label: "Workspace move" });
+            else if (event.type === "complete" && event.remainingSource) {
+                move.remainingSource = event.remainingSource;
+            }
+        }, { label: "Workspace move", useReservedConnection: true });
         // Everything the page holds (paths, settings, setup status) came from the old location.
-        window.location.reload();
+        if (move.remainingSource) {
+            move.running = false;
+            scheduleRender();
+        } else {
+            window.location.reload();
+        }
     }
     catch (error) {
         state.workspaceMove = null;
         saveSettingOnly = null;
-        reportFailure(failure ?? errorMessage(error));
+        reportFailure(errorMessage(failure ?? error));
+    }
+    finally {
+        unblockSetup();
     }
 }
 

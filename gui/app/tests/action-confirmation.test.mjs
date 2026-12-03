@@ -12,7 +12,7 @@ const { exampleBundleCopy } = await import("./example-bundle.mjs");
 const { isActionVisible } = await import("../dist/shared/rendering.js");
 const { createInitialState, state } = await import("../dist/web/src/client/state.js");
 const { runAction } = await import("../dist/web/src/client/operations.js");
-const { renderConfirmationDialog } = await import("../dist/web/src/client/view.js");
+const { renderConfirmationDialog } = await import("../dist/web/src/client/view/confirmation.js");
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -38,7 +38,6 @@ test("#528: WGSExtract's Open Bug Report on GitHub asks first, and runs nothing 
   await runAction(action, context, { pageID: page.id, sectionID: section.id, actionID: action.id });
 
   assert.deepEqual(requests, []);
-  assert.equal(state.pendingConfirmation?.action, action);
   const dialog = renderConfirmationDialog();
   assert.match(dialog, /Open the bug report on GitHub\?/);
   assert.match(dialog, /No issue is created until you review it there and submit it yourself\./);

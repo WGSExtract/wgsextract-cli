@@ -13,11 +13,12 @@ const { createJobServer } = await import("../dist/web/src/server/job-server.js")
 const { runActionPreferringServer } = await import("../dist/web/src/server/job-server-action.js");
 const { startJob } = await import("../dist/web/src/server/job-server-client.js");
 
-// A job server speaking the protocol in docs/job-server.md. `slow` runs until cancelled;
+// A job server speaking the protocol in devdocs/job-server.md. `slow` runs until cancelled;
 // `quick` finishes at once and logs the parameters it received, `noisy` the same with a 2 MiB log;
 // anything else is refused. With --parent-pid PID it writes its own PID to server.pid and
 // exits when PID does; with --refuse it prints an error line instead of starting.
 const fakeServer = String.raw`
+import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { appendFileSync, writeFileSync } from "node:fs";
 const parentPid = process.argv.includes("--parent-pid") ? Number(process.argv[process.argv.indexOf("--parent-pid") + 1]) : undefined;
@@ -31,9 +32,12 @@ if (parentPid !== undefined) {
   writeFileSync("server.pid", String(process.pid));
   setInterval(watch, 100);
 }
-const token = "secret-" + process.pid;
+const token = randomUUID();
+const apiPath = "/" + randomUUID() + "/v1";
 const jobs = new Map();
 const watchers = new Map();
+let droppedReads = process.argv.includes("--drop-job-reads") ? 2 : 0;
+let dropNextCancel = process.argv.includes("--drop-cancel");
 function send(job, type, data) {
   job.events.push({ type, data });
   for (const response of watchers.get(job.id) ?? []) {
@@ -54,7 +58,12 @@ const server = createServer(async (request, response) => {
   }
   let body = "";
   for await (const chunk of request) body += chunk;
-  const [, kind, ...rest] = new URL(request.url, "http://x").pathname.replace(/^\/v1/, "").split("/");
+  const url = new URL(request.url, "http://x");
+  if (!url.pathname.startsWith(apiPath + "/")) {
+    response.writeHead(404).end();
+    return;
+  }
+  const [, kind, ...rest] = url.pathname.slice(apiPath.length).split("/");
   if (request.method === "POST" && kind === "ops") {
     const operation = rest.join("/");
     if (!["slow", "quick", "noisy", "malformed", "missing", "lost", "gateway-error", "unconfirmed", "cancel-recovered"].includes(operation)) {
@@ -62,7 +71,7 @@ const server = createServer(async (request, response) => {
       response.end(JSON.stringify({ error: { code: "path_not_allowed", message: "not allowed" } }));
       return;
     }
-    const query = new URL(request.url, "http://x").search;
+    const query = url.search;
     const id = request.headers["x-wgse-job-id"] ?? "job_" + (jobs.size + 1);
     const job = { id, status: "running", events: [], log: "params " + body + (query ? " query " + query : "") + "\n" };
     jobs.set(job.id, job);
@@ -75,7 +84,8 @@ const server = createServer(async (request, response) => {
     }
     if (operation === "unconfirmed") job.hideFromLookup = true;
     send(job, "status", { status: "running" });
-    send(job, "progress", { stage: "reading", message: "chr1", fraction: 0.5 });
+    job.progress = { stage: "reading", message: "chr1", fraction: 0.5 };
+    send(job, "progress", job.progress);
     if (operation === "noisy") job.log = "x".repeat(2 * 1024 * 1024) + "\nlast line\n";
     if (operation !== "slow" && operation !== "cancel-recovered") setTimeout(() => finish(job, "succeeded", 0), 50);
     return;
@@ -88,9 +98,22 @@ const server = createServer(async (request, response) => {
   if (kind !== "jobs" || !job || job.hideFromLookup) {
     response.writeHead(404).end();
   } else if (request.method === "DELETE") {
+    if (job.status !== "running") {
+      response.writeHead(409).end();
+      return;
+    }
+    if (dropNextCancel) {
+      dropNextCancel = false;
+      request.socket.destroy();
+      return;
+    }
     response.writeHead(202).end();
-    setTimeout(() => finish(job, "cancelled", null), 50);
+    if (!process.argv.includes("--stall-cancel")) setTimeout(() => finish(job, "cancelled", null), 50);
   } else if (rest[1] === "events") {
+    if (process.argv.includes("--events-busy")) {
+      response.writeHead(503, { "content-type": "application/json" }).end(JSON.stringify({ error: { code: "busy" } }));
+      return;
+    }
     response.writeHead(200, { "content-type": "text/event-stream" });
     response.write(": keepalive\n\n");
     watchers.set(job.id, [...(watchers.get(job.id) ?? []), response]);
@@ -98,6 +121,9 @@ const server = createServer(async (request, response) => {
     if (job.status !== "running") response.end();
   } else if (rest[1] === "log") {
     response.writeHead(200).end(job.log);
+  } else if (droppedReads > 0) {
+    droppedReads--;
+    request.socket.destroy();
   } else {
     const { events, ...record } = job;
     response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(record));
@@ -105,7 +131,7 @@ const server = createServer(async (request, response) => {
 });
 server.listen(0, "127.0.0.1", () => {
   console.log("starting up");
-  console.log(JSON.stringify({ url: "http://127.0.0.1:" + server.address().port + "/v1/", token, client_job_ids: !process.argv.includes("--server-ids") }));
+  console.log(JSON.stringify({ url: "http://127.0.0.1:" + server.address().port + apiPath + "/", token, client_job_ids: !process.argv.includes("--server-ids") }));
 });
 `;
 
@@ -173,13 +199,13 @@ function action(operation, parameters = {}) {
   };
 }
 
-async function run(bundle, spec, jobServer, signal, resultSpec, onEvent) {
+async function run(bundle, spec, jobServer, signal, resultSpec, onEvent, registerStop) {
   const events = [];
   const context = { fieldValues: { bam: "/data/sample.bam", ref: "" } };
   const result = await runActionPreferringServer(spec, context, signal, bundle.bundleRoot, bundle.manager.runProcess, jobServer, (event) => {
     events.push(event);
     onEvent?.(event);
-  }, resultSpec);
+  }, resultSpec, registerStop);
   return { result, events, output: events.filter((event) => event.type === "output").map((event) => event.text).join("") };
 }
 
@@ -195,6 +221,26 @@ test("an action with a serverOperation runs as a job, with its progress in the o
   // An empty placeholder leaves its parameter out; non-string values are sent as written.
   assert.match(output, /params \{"input":"\/data\/sample\.bam","bins":true\}/);
   assert.doesNotMatch(output, /ran the command/);
+});
+
+test("#1591 a running CLI job server applies a changed network mode to the next job", async (t) => {
+  const bundle = await withBundle(t);
+  const script = path.join(bundle.bundleRoot, "run-wgsextract.sh");
+  await writeFile(script, 'exec "$@"\n');
+  await writeFile(path.join(bundle.bundleRoot, "run-wgsextract.ps1"), "$node, $rest = $args\n& $node @rest\nexit $LASTEXITCODE\n");
+  let mode = "full";
+  const jobServer = createJobServer({
+    command: { executable: script, arguments: [process.execPath, "{{bundleRoot}}/server.mjs"] },
+    startupTimeoutSeconds: 10,
+  }, bundle.bundleRoot, bundle.manager.runProcess, async () => mode);
+  const first = await run(bundle, action("quick", {}), jobServer);
+  const address = await jobServer.address();
+  mode = "low";
+  const second = await run(bundle, action("quick", {}), jobServer);
+
+  assert.match(first.output, /"network":"full"/);
+  assert.match(second.output, /"network":"low"/);
+  assert.equal(await jobServer.address(), address);
 });
 
 test("an action with resultCard asks the job server for the job's card; others don't", async (t) => {
@@ -273,6 +319,87 @@ test("cancelling a server action cancels its job", async (t) => {
 
   await assert.rejects(running, /Process cancelled\./);
   const address = await jobServer.address();
+  const { jobs } = await (await fetch(`${address.url}/jobs`, { headers: { authorization: `Bearer ${address.token}` } })).json();
+  assert.deepEqual(jobs.map((job) => job.status), ["cancelled"]);
+});
+
+test("#1970: a late Stop and missing final log don't override a confirmed success", async (t) => {
+  const bundle = await withBundle(t);
+  const fetchJob = globalThis.fetch;
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    if (new URL(url).pathname.endsWith("/log")) throw new TypeError("log connection failed");
+    return fetchJob(url, options);
+  });
+  let stop, stopResult;
+  const { result, output } = await run(bundle, action("quick"), bundle.startServer(), undefined, undefined, (event) => {
+    if (event.type === "output" && event.text.includes("[job] succeeded")) stopResult = stop();
+  }, (handler) => { stop = handler; });
+  await stopResult;
+  assert.equal(result.exitCode, 0);
+  assert.match(output, /\[job\] succeeded/);
+});
+
+test("#1970: a rejected Stop does not drop the running job and can be retried", async (t) => {
+  const bundle = await withBundle(t);
+  const fetchJob = globalThis.fetch;
+  let rejectNextStop = true;
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    if (options?.method === "DELETE" && rejectNextStop) {
+      rejectNextStop = false;
+      return new Response(null, { status: 500 });
+    }
+    return fetchJob(url, options);
+  });
+  const ready = Promise.withResolvers();
+  const running = run(bundle, action("slow"), bundle.startServer(), undefined, undefined, undefined, ready.resolve);
+  const stop = await ready.promise;
+  await assert.rejects(stop(), /HTTP 500/);
+  await stop();
+  await assert.rejects(running, /Process cancelled\./);
+});
+
+test("#1970: an accepted Stop that stalls is bounded and keeps the server recovery ID", async (t) => {
+  const bundle = await withBundle(t);
+  const server = bundle.startServer(["{{bundleRoot}}/server.mjs", "--stall-cancel"]);
+  const ready = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  const running = run(bundle, action("slow"), server, undefined, undefined, (event) => {
+    if (event.type === "output" && event.text.includes("[job] running")) started.resolve();
+  }, ready.resolve);
+  const stop = await ready.promise;
+  await started.promise;
+  const address = await server.address();
+  const { jobs: [job] } = await (await fetch(`${address.url}/jobs`, { headers: { authorization: `Bearer ${address.token}` } })).json();
+  const outcome = assert.rejects(running, (error) => error.jobID === job.id);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    await stop();
+    t.mock.timers.tick(60_000);
+    await outcome;
+  } finally {
+    t.mock.timers.reset();
+  }
+});
+
+test("#1711: busy event streams and transient poll failures keep following the original job", async (t) => {
+  const bundle = await withBundle(t);
+  const server = bundle.startServer(["{{bundleRoot}}/server.mjs", "--events-busy", "--drop-job-reads"]);
+  const { result, output } = await run(bundle, action("quick"), server);
+  assert.equal(result.exitCode, 0);
+  assert.match(output, /\[progress\] reading: chr1 \(50%\)/);
+  assert.match(output, /\[job\] succeeded/);
+  assert.equal(await readFile(path.join(bundle.bundleRoot, "executions"), "utf8"), "server\n");
+});
+
+test("#1711: cancelling an action while polling still cancels its job", async (t) => {
+  const bundle = await withBundle(t);
+  const server = bundle.startServer(["{{bundleRoot}}/server.mjs", "--events-busy", "--drop-cancel"]);
+  const controller = new AbortController();
+  const running = run(bundle, action("slow"), server, controller.signal, undefined, (event) => {
+    if (event.type === "output" && event.text.includes("[job] running")) controller.abort();
+  });
+  await assert.rejects(running, /Process cancelled\./);
+  const address = await server.address();
   const { jobs } = await (await fetch(`${address.url}/jobs`, { headers: { authorization: `Bearer ${address.token}` } })).json();
   assert.deepEqual(jobs.map((job) => job.status), ["cancelled"]);
 });
@@ -357,14 +484,18 @@ function isAlive(pid) {
   }
 }
 
-test("a job server stopped with the other processes starts again on next use", async (t) => {
+test("#1459: the next job succeeds on a new server immediately after terminate-all", async (t) => {
   const bundle = await withBundle(t);
   const jobServer = bundle.startServer();
   const first = await jobServer.address();
+  assert.ok(first);
   await bundle.manager.terminateAllProcesses();
 
-  const { result, output } = await run(bundle, action("quick"), jobServer);
+  const { result, events, output } = await run(bundle, action("quick"), jobServer);
   assert.equal(result.exitCode, 0);
   assert.match(output, /\[job\] succeeded/);
-  assert.notEqual((await jobServer.address()).url, first.url);
+  assert.equal(events.filter((event) => event.type === "submission-pending").length, 1, "no retry against a stale address");
+  const replacement = await jobServer.address();
+  assert.ok(replacement);
+  assert.notEqual(replacement.token, first.token);
 });

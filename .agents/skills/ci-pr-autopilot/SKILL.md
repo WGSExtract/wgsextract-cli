@@ -11,6 +11,13 @@ Use this skill when the user wants an autonomous PR babysitter: watch GitHub CI 
 
 The loop is intentionally conservative. Prefer stopping and reporting over guessing on risky, destructive, security-sensitive, or product-significant changes.
 
+For human collaborator PRs, the **Collaborator PRs** section of `AGENTS.md`
+overrides the steps below. Never ready, push to, or review-fix their PRs.
+`hands-off` forbids all action. `land-asap` authorizes owner-account agents
+to rerun lost or cancelled jobs and enqueue a passing PR at the front.
+Without that label, only move a passing PR's existing queue entry after the
+author enabled auto-merge or enqueued it themselves.
+
 ## Requirements
 
 - Work inside the PR branch checkout.
@@ -55,9 +62,10 @@ The loop is intentionally conservative. Prefer stopping and reporting over guess
 
 ## Review Comment Policy
 
-Before opening the draft, obtain an independent local review, fix its
-findings, run `pixi run lint` and relevant tests/type checks, and self-review
-against AGENTS.md. Copilot reviews the draft, not the ready PR: ruleset
+Before opening the draft, follow the scoped local gate in AGENTS.md.
+Trivial site/docs PRs need one review; obtain an independent review as well
+as Copilot for policy, generated contracts and product changes. Copilot
+reviews the draft, not the ready PR: ruleset
 `15885247` reviews PRs, drafts included, when opened, but not later pushes
 (checked 2026-11-21). After pushing to a draft, request a fresh review with
 `gh pr edit <number> --add-reviewer @copilot`, wait for it, and handle all its
@@ -66,15 +74,21 @@ this skill created, run `gh pr ready` once that gate passes and the review
 threads are handled, unless the user explicitly requires it to remain draft.
 For an existing draft, obtain authorization before marking ready. Readiness
 starts area-selected full CI; do not land using the old draft-run checks.
-Certify macOS (and Windows where a host exists) on the exact head before
-ready. Immediately before `gh pr ready`, run `python scripts/ci_capacity.py
---wait` in a background watcher and proceed only on exit 0 (3 = hold:
-merge-queue jobs wait for runners or too many ready matrices are in flight).
+Certify only when review is settled on the exact head. Use the ready router
+and immediate native slots per AGENTS.md; leave unavailable layers to hosted
+CI. Immediately before `gh pr ready`, run `python scripts/ci_capacity.py
+--wait --pr N` in a background watcher and proceed only on exit 0.
+Priority PRs skip this gate. Other PRs reserve capacity while a priority PR's
+CI can still schedule jobs or its queue entry still needs checks, even if no
+job is queued yet. Any merge-group job waiting for a runner also blocks
+admission, in addition to the usual capacity limits.
 Admit one PR at a time per supervisor: start the next check only after the
 previously admitted PR's ready area run is visible.
 
 A DIRTY PR is never enqueued by auto-merge; the `auto-merge-blocked` label
-marks one. Merge the base branch, resolve the conflicts and push.
+marks one. Dequeue if needed and convert to draft before pushing a fix or
+required refresh. Settle review on the new head before certifying or marking
+ready again.
 
 Collect all open threads before editing and push one locally verified batch
 per review round. Notify the responsible agent on new threads; handle them
@@ -111,8 +125,8 @@ For every failing check:
 2. Reproduce locally when feasible.
 3. Fix root causes, not symptoms.
 4. Run the narrowest relevant local verification first, then the comprehensive local suite before merge.
-5. Push a normal commit.
-6. Wait for CI to rerun and finish.
+5. Convert to draft before pushing a fix, then repeat the exact-head review and readiness gate.
+6. Wait for the new ready CI to finish.
 
 Stop and report instead of continuing when:
 
@@ -181,7 +195,7 @@ more than five). Use `gh pr checks "$PR" --json bucket,name,workflow,link` with
 and passing `changes` job from the **same run**, with draft-fast absent
 or skipped there and no failing, pending, cancelled or unknown checks. On PRs,
 `required` consumes the existing area-gate verdict, so auto-merge cannot bypass
-a failing selected OS, smoke or Install Lab job. The area gate runs only
+a failing selected OS job. The area gate runs only
 after all area-selected checks finish on a non-draft, non-label event.
 Area checks are evaluated only from that selected run; cancelled/failed older
 draft runs cannot block it. For every other Actions workflow represented in the
@@ -202,7 +216,8 @@ head SHA immediately before merging; use `--match-head-commit` with that SHA.
 Recheck review threads separately.
 This is PR validation before enqueueing, not a gate for merge-group commits:
 the queue retests only its smaller `required` set and skips the PR-only area gate.
-Documentation-only PRs deliberately skip the OS matrix and Install Lab.
+Documentation-only PRs deliberately skip the OS matrix. Install Lab and
+package/benchmark smoke gate releases, not PRs.
 
 Repeat until complete or blocked:
 

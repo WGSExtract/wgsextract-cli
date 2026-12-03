@@ -2,22 +2,31 @@
 
 A lab delivers primary files: a BAM or CRAM, FASTQs, VCFs or a raw microarray
 file, maybe with their indexes. The folder holding them is the lab's results
-and is treated as immutable: outputs go to a ``wgse/`` folder inside it, so the
-original folder and its ``wgse/`` together are the person's genome file set.
-An input already in a ``wgse/`` folder was made by this tool, and further
-outputs go beside it.
+and is treated as immutable: outputs go to a ``WGSEv6/`` folder inside it, so
+the original folder and its ``WGSEv6/`` together are the person's genome file
+set. An input already in a ``WGSEv6/`` folder (or the ``wgse/`` folder of
+releases up to v0.8.8) was made by this tool, and further outputs go beside it.
 
 Only an index that must sit beside its file (.bai, .crai, .tbi, ...) is ever
-written in the lab's folder, unless the user points output_directory there."""
+written in the lab's folder, unless the user points output_directory there.
+Machine-readable metadata (``*.manifest.json`` and ``*.wgse_info.json``) goes
+into a ``manifests/`` subfolder of the output directory: when a run writes an
+index into the lab's folder, its manifest goes to the output directory's
+``manifests/``. (``sign create`` writes beside its inputs by design.)"""
 
+import stat
 from collections.abc import Iterable
 from os import PathLike, fspath
 from pathlib import Path
 from zipfile import BadZipFile, ZipFile
 
-from wgsextract_cli.core.paths import absolute_path, expand_path
+from wgsextract_cli.core.paths import PathInput, absolute_path, expand_path
 
-OUTPUT_FOLDER = "wgse"
+OUTPUT_FOLDER = "WGSEv6"
+# Folders this tool made, compared case-insensitively: ``wgse`` is the name
+# releases up to v0.8.8 used, so their outputs don't get a nested ``WGSEv6/``.
+LEGACY_OUTPUT_FOLDER = "wgse"
+_OUTPUT_FOLDERS = frozenset({OUTPUT_FOLDER.lower(), LEGACY_OUTPUT_FOLDER})
 # Commands whose outputs belong beside the files they describe, as an index
 # does: a checksum manifest (and its signature) lists the files around it.
 BESIDE_INPUT_COMMANDS = frozenset({"sign create"})
@@ -30,7 +39,7 @@ _KINDS: tuple[tuple[str, ...], ...] = (
     (".bam", ".cram", ".sam"),
     (".fastq", ".fq", ".ora"),
     (".vcf", ".bcf", ".gvcf"),
-    (".txt", ".csv", ".tsv"),
+    (".txt", ".csv", ".tsv", ".dfna"),
 )
 
 
@@ -85,14 +94,14 @@ def primary_input(values: Iterable[object]) -> Path | None:
 
 
 def default_output_directory(values: Iterable[object]) -> Path | None:
-    """``wgse/`` beside the primary input, or the input's own folder when that
-    already is a ``wgse/`` folder; None when the command reads no primary file
-    (it then keeps its own default)."""
+    """``WGSEv6/`` beside the primary input, or the input's own folder when it
+    already is an output folder (``WGSEv6/``, or an older ``wgse/``); None when
+    the command reads no primary file (it then keeps its own default)."""
     source = primary_input(values)
     if source is None:
         return None
     folder = source.parent
-    return folder if folder.name.lower() == OUTPUT_FOLDER else folder / OUTPUT_FOLDER
+    return folder if folder.name.lower() in _OUTPUT_FOLDERS else folder / OUTPUT_FOLDER
 
 
 def primary_overwrite_warning(
@@ -130,7 +139,7 @@ def make_output_folder(folder: str | PathLike[str]) -> Path | None:
 
 def remove_if_empty(folder: Path | None) -> None:
     """Remove an output folder a run created and left empty (it failed, or
-    wrote nothing), so no empty wgse/ is left beside the lab's files."""
+    wrote nothing), so no empty WGSEv6/ is left beside the lab's files."""
     if folder is None:
         return
     try:
@@ -145,3 +154,30 @@ def _flatten(values: Iterable[object]) -> Iterable[str | PathLike[str]]:
             yield from _flatten(value)
         elif isinstance(value, (str, PathLike)) and fspath(value):
             yield value
+
+
+def single_output_path(
+    input_path: PathInput, output: PathInput | None, outdir: PathInput | None, name: str
+) -> str:
+    """``output``, else ``<outdir>/<name>`` (outdir defaults to the input's
+    folder), refusing a path that is the input itself or not a regular file."""
+    from wgsextract_cli.core.utils import WGSExtractError
+
+    if output:
+        target = absolute_path(expand_path(fspath(output)))
+    else:
+        folder = expand_path(fspath(outdir)) if outdir else None
+        parent = folder or absolute_path(expand_path(fspath(input_path))).parent
+        target = absolute_path(Path(parent, name))
+    try:
+        aliases_input = target.samefile(expand_path(fspath(input_path)))
+    except FileNotFoundError:
+        aliases_input = False
+    if aliases_input:
+        raise WGSExtractError(f"Output {target} would overwrite the input.")
+    try:
+        if not stat.S_ISREG(target.lstat().st_mode):
+            raise WGSExtractError(f"Output {target} is not a regular file.")
+    except FileNotFoundError:
+        pass
+    return str(target)

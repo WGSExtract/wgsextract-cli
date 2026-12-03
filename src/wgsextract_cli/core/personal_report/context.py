@@ -11,6 +11,7 @@ from typing import Any
 
 from wgsextract_cli.core import (
     contamination,
+    mt_heteroplasmy,
     read_scope,
     variant_confidence,
 )
@@ -31,10 +32,17 @@ from wgsextract_cli.core.report_documents import (
 from wgsextract_cli.core.sample_workspace import SampleWorkspace
 from wgsextract_cli.core.utils import UsageError
 
+from .pgx_state import PgxGene
 from .rendering import (
     NEWER_ATTEMPT_FAILED,
     NOT_DIAGNOSIS,
     _number,
+)
+from .subject import (
+    alignment_matches,
+    outside_calls_match,
+    source_reads_match,
+    source_vcf_matches,
 )
 
 COMMAND = "report"
@@ -65,6 +73,15 @@ REASONS = {
     "aligner_not_calibrated": "the input's aligner isn't one the caller is "
     "calibrated on (bwa-like)",
     "below_target_depth": "median depth is below the ~30x the caller is calibrated on",
+    **mt_heteroplasmy.REASONS,
+    "outside_call_unverified": "PharmCAT took this gene from an outside call "
+    "whose caller's run isn't in this report, so its evidence wasn't assessed",
+    "outside_call_mismatch": "PharmCAT's outside call differs from the newest "
+    "call of the caller that makes it; rerun vcf pharmcat with its current call",
+    "alternatives_differ": "the call's alternatives (or a weak call's possible "
+    "results) lead to different CPIC recommendations, or CPIC has none for some",
+    "calls_truncated": "only some of the run's labelled calls are listed (its "
+    "confidence table is missing), so unlisted calls may be weaker",
 }
 SECTIONS = {
     "overview": "Sample overview",
@@ -72,9 +89,14 @@ SECTIONS = {
     "ancestry": "Ancestry proportions",
     "pharmacogenomics": "Pharmacogenomics",
     "carrier_screening": "Carrier screening by copy number",
+    "repeat_expansions": "Repeat Expansions",
     "clinvar": "ClinVar pathogenic / likely pathogenic in {gene_list} genes",
+    "mitochondrial": "Mitochondrial DNA: heteroplasmy at reviewed variants",
     "acmg_research": "Automated ACMG classes in {gene_list} genes (research only)",
+    "panel_audit": "Gene panel audit (research only)",
+    "exon_callability": "Exon callability of {gene_list} genes",
     "structural_variants": "Rare structural variants",
+    "medication_review": "Medication review (CPIC guidance; not a prescription)",
     "microarray": "Microarray export",
 }
 _ALIGNMENT_SUFFIXES = (".bam", ".cram")
@@ -130,39 +152,50 @@ class Source:
                         return path
         return None
 
-    def files(self, kind: str) -> list[Path]:
+    def files(self, kind: str, *, exclude_role: str | None = None) -> list[Path]:
         return [
-            self.locate(str(r["path"])) for r in self.records(kind) if r.get("path")
+            self.locate(str(r["path"]))
+            for r in self.records(kind)
+            if r.get("path") and (exclude_role is None or r.get("role") != exclude_role)
         ]
 
     def locate(self, recorded: str) -> Path:
         """A path the manifest recorded; when the folder has been moved or
-        copied since, the same file relative to the manifest's new place
-        (if it is there), so a copy reports on its own files."""
+        copied since, the same file relative to the manifest's new output
+        folder (if it is there), so a copy reports on its own files."""
+        from wgsextract_cli.core.results import manifest_base_dir
+
         path = Path(recorded)
         original = self.document.get("manifest")
         if isinstance(original, str):
             try:
-                relative = path.relative_to(Path(original).parent)
+                relative = path.relative_to(manifest_base_dir(original))
             except ValueError:
                 return path
-            moved = self.manifest.parent / relative
+            moved = manifest_base_dir(self.manifest) / relative
             if read_scope.may_follow(moved) and moved.exists():
                 return moved
         return path
 
     @property
     def recorded_folder(self) -> str | None:
-        """The folder the manifest was written in, as it recorded it."""
-        original = self.document.get("manifest")
-        return str(Path(original).parent) if isinstance(original, str) else None
+        """The output folder the manifest describes, as it recorded it."""
+        from wgsextract_cli.core.results import manifest_base_dir
 
-    def sample_files(self) -> list[Path]:
+        original = self.document.get("manifest")
+        return str(manifest_base_dir(original)) if isinstance(original, str) else None
+
+    def sample_files(self, *, include_panel_evidence: bool = True) -> list[Path]:
         """The sample files the run read (not references or resources)."""
+        roles = (
+            (*SAMPLE_ROLES, "reference_evidence")
+            if include_panel_evidence and self.command == "panel audit"
+            else SAMPLE_ROLES
+        )
         return [
             self.locate(str(r["path"]))
             for r in self.records("inputs")
-            if r.get("role") in SAMPLE_ROLES and r.get("path")
+            if r.get("role") in roles and r.get("path")
         ]
 
     def warnings(self) -> list[ReportWarningDocument]:
@@ -207,7 +240,13 @@ def collect_sources(folder: Path, extra: Iterable[Path] = ()) -> list[Source]:
             for key, source in candidates.items()
             if any(
                 _inside(p, folder) or _key(p) in produced
-                for p in source.files("inputs")
+                for p in (
+                    # A shared panel or exon model does not connect two samples.
+                    source.sample_files()
+                    if source.command == "panel audit"
+                    # The catalog selects what to size, not whose sample it is.
+                    else source.files("inputs", exclude_role="repeat_catalog")
+                )
             )
         ]
         if not kept:
@@ -350,14 +389,49 @@ class _Context:
     alignment: str | None
     vcf: str | None
     gene_list: str | Path | None = None
+    sample: str | None = None
+    shared_vcf: bool = False
     # A selected run's manifest -> the newer attempt that failed (or was
     # cancelled) after it.
     superseded: dict[str, Source] = field(default_factory=dict)
+    # Each PharmCAT gene's result and evidence, from the pharmacogenomics section.
+    pgx_genes: dict[str, PgxGene] = field(default_factory=dict)
+
+    def matches_alignment(self, path: Path) -> bool:
+        return self.sample is None or alignment_matches(path, self.sample, self.sources)
+
+    def matches_source_reads(self, source: Source) -> bool:
+        return source_reads_match(source, self.sample, self.sources)
+
+    def matches_vcf_sample(self, source: Source, bound: str | None) -> bool:
+        return source_vcf_matches(source, self.sample, bound, self.shared_vcf)
+
+    def latest_vcf(
+        self,
+        match: Callable[[Source], bool],
+        binding: Callable[[Source], object] | None = None,
+    ) -> Source | None:
+        def matches(source: Source) -> bool:
+            if not match(source):
+                return False
+            if self.sample is not None and not outside_calls_match(
+                source,
+                self.sources,
+                self.matches_source_reads,
+                require_producer=self.shared_vcf,
+            ):
+                return False
+            value = binding(source) if binding else source.metrics.get("vcf_sample")
+            return self.matches_vcf_sample(
+                source, value if isinstance(value, str) else None
+            )
+
+        return self.latest(matches)
 
     def latest(self, match: Callable[[Source], bool]) -> Source | None:
         """:func:`latest` of this sample's runs, remembering the newest
         attempt when it ended unsuccessfully after the successful run chosen."""
-        hits = [s for s in self.sources if match(s)]
+        hits = [s for s in self.sources if match(s) and self.matches_source_reads(s)]
         chosen = latest(hits, lambda _: True)
         newest = max(hits, key=lambda s: s.finished, default=None)
         if (
@@ -449,7 +523,11 @@ def _finding(
 
 
 def _section(
-    name: str, sources: Sequence[Source | None], ctx: _Context
+    name: str,
+    sources: Sequence[Source | None],
+    ctx: _Context,
+    *,
+    newer_attempt_matches: Callable[[Source], bool] | None = None,
 ) -> ReportSectionDocument:
     used = [s for s in sources if s is not None]
     failed = [s for s in used if s.status != "ok"]
@@ -464,6 +542,12 @@ def _section(
     )
     for s in used:
         newer = ctx.superseded.get(_key(s.manifest))
+        if (
+            newer is not None
+            and newer_attempt_matches
+            and not newer_attempt_matches(newer)
+        ):
+            newer = None
         section["sources"].append(
             ReportSourceDocument(
                 command=s.command,
@@ -538,6 +622,10 @@ def _contaminated(ctx: _Context, inputs: Iterable[Path]) -> float | None:
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         threshold = contamination.max_contamination()
         return float(value) if threshold and value >= threshold else None
+    if ctx.sample is not None:
+        return (
+            None  # The legacy file fallback can borrow another person's workspace fact.
+        )
     for file in inputs:
         if (found := contamination.contaminated(file)) is not None:
             return found
@@ -549,7 +637,14 @@ def _contamination_fact(ctx: _Context, run: Source | None) -> ReportFactDocument
     workspace (only that file's, or the genome folder's), else from its
     newest successful `qc contamination` run."""
     path = ctx.folder / ctx.alignment if ctx.alignment else None
-    fact = contamination.sample_contamination(path) if path else None
+    if path and ctx.sample is None:
+        fact = contamination.sample_contamination(path)
+    elif path and ctx.matches_alignment(path):
+        from wgsextract_cli.core.sample_context import known
+
+        fact = known("contamination", path)
+    else:
+        fact = None
     if fact is not None:
         found = fact.to_dict()
         value = found.get("value")
@@ -649,11 +744,7 @@ def _choose_inputs(
     if input_file is not None:
         candidates.append(input_file)
     for source in reversed(sources):
-        candidates.extend(
-            source.locate(str(r["path"]))
-            for r in source.records("inputs")
-            if r.get("role") in SAMPLE_ROLES and r.get("path")
-        )
+        candidates.extend(source.sample_files(include_panel_evidence=False))
     if input_file is None:
         keys = (workspace.describe().get("files") or {}).keys()
         candidates.extend(folder / key for key in keys)

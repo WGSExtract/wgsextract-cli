@@ -13,8 +13,8 @@ ADMIXTURE allele frequencies at K=7 and K=12 (core/ancestry.py). Inputs:
   evidence (a gVCF input, or the gVCF its caller published beside it), a
   missing site is hom-ref only where the gVCF calls it callable reference;
 - microarray raw data (23andMe, AncestryDNA, FTDNA, MyHeritage...): the
-  genotypes at the chip's markers that are reference sites, on the forward
-  strand of whichever of GRCh37 or GRCh38 they match.
+  genotypes at the chip's markers that are reference sites, with known
+  reverse-strand calls corrected and strand-ambiguous dosages omitted.
 
 See docs/ancestry.md.
 """
@@ -39,7 +39,7 @@ if TYPE_CHECKING:
 
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._runtime import cancel_event
-from wgsextract_cli.api.qc import QcAncestryParams
+from wgsextract_cli.api._specs.qc import QcAncestryParams
 from wgsextract_cli.core import (
     ancestry,
     ancestry_reference,
@@ -51,9 +51,15 @@ from wgsextract_cli.core.atomic_output import atomic_output
 from wgsextract_cli.core.builds import build_from_chr1_length, canonical_build
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
-from wgsextract_cli.core.microarray.revisions import decode_text, read_raw_bytes
+from wgsextract_cli.core.microarray.raw_parse import (
+    COMPLEMENT,
+    SNV_BASES,
+    normalize_genotype,
+    normalize_strand_for_ref,
+    parse_raw_file,
+)
 from wgsextract_cli.core.paths import absolute_path, expand_path
-from wgsextract_cli.core.reference_assets import (
+from wgsextract_cli.core.ref_library.assets import (
     input_stem,
 )
 from wgsextract_cli.core.reference_resolver import (
@@ -73,14 +79,21 @@ from wgsextract_cli.core.variant_files import (
     vcf_header_chromosomes,
     verify_paths_exist,
 )
+from wgsextract_cli.core.vcf_input import is_gvcf
+from wgsextract_cli.core.vcf_samples import (
+    header_samples,
+    sample_file_args,
+    vcf_sample_index,
+)
 
 from ..genotyping.common import open_alignment
+from ..microarray_compare import _template_roots
+from ._ancestry_raw_build import select_raw_build
 from ._relate_vcf import (
     VARIANTS_ONLY_MAX_REF_RECORDS,
     WGS_MIN_AUTOSOMES,
     WGS_MIN_DENSITY,
     WGS_MIN_RATIO,
-    is_gvcf,
     record_density,
 )
 
@@ -92,6 +105,7 @@ MIN_SITES = 2_000
 WARN_SITES = 10_000
 _PASSING = (".", "PASS")
 _SLUG = re.compile(r"[^a-z0-9]+")
+_AUTOSOMES = frozenset(str(c) for c in range(1, 23))
 
 
 @dataclass(frozen=True)
@@ -225,7 +239,7 @@ def _alignment_genotypes(
     def one(contig: str) -> list[tuple[int, int, int]]:
         found = []
         for pos, ref, alts, ad in _pileup(aln.path, fasta, regions[contig], contig):
-            names = alts.split(",")
+            names = alts.upper().split(",")
             for i in lookup.get((contig, pos), ()):
                 if ref.upper() != sites.ref[i]:
                     continue
@@ -262,24 +276,6 @@ def _alignment_genotypes(
 # --- VCF ------------------------------------------------------------------------
 
 
-def _vcf_sample(vcf: str, wanted: str | None) -> str:
-    names = run_command(
-        ["bcftools", "query", "-l", vcf], capture_output=True
-    ).stdout.splitlines()
-    if wanted:
-        if wanted not in names:
-            raise WGSExtractError(
-                f"{vcf} has no sample {wanted!r} (it has: {', '.join(names[:10])})."
-            )
-        return wanted
-    if len(names) != 1:
-        raise WGSExtractError(
-            f"{vcf} has {len(names)} samples; choose one with --sample "
-            f"({', '.join(names[:10])})."
-        )
-    return names[0]
-
-
 def _dosage(gt: str, k: int | None) -> int | None:
     """Copies of ALT allele ``k`` (None: a reference-only record) in a call
     made only of REF and that allele."""
@@ -296,8 +292,10 @@ def _vcf_genotypes(
     work: Path,
 ) -> tuple[Genotypes, str, str | None]:
     vcf = expand_path(params.input)
-    sample = _vcf_sample(vcf, params.sample)
     header = run_command(["bcftools", "view", "-h", vcf], capture_output=True).stdout
+    names = header_samples(header)
+    sample = names[vcf_sample_index(names, params.sample, path=vcf)]
+    current_result().add_metrics(vcf_sample=sample, vcf_multisample=len(names) > 1)
     # The input when it is a gVCF, else the gVCF its caller published beside it.
     gvcf = vcf if is_gvcf(vcf, header) else reference_evidence.companion(vcf)
     read = reference_evidence.readable(gvcf, sample, work) if gvcf else None
@@ -335,6 +333,7 @@ def vcf_genotypes(
     confident: IntervalIndex | None = None,
     evidence: str | None = None,
     reference_fasta: str | None = None,
+    required_reference_ploidy: int | None = None,
 ) -> Genotypes:
     """A VCF sample's genotypes at the reference sites (also used by `score
     pgs` for its PCA projection). With ``evidence``, an indexed gVCF whose
@@ -358,7 +357,8 @@ def vcf_genotypes(
             f"{Path(vcf).name} is a gVCF; its no-call blocks can't be told from "
             "reference blocks. Give the BAM/CRAM, or a VCF called from it."
         )
-    sample = _vcf_sample(vcf, sample)
+    names = header_samples(header)
+    sample = names[vcf_sample_index(names, sample, path=vcf)]
     sites = reference.sites(build)
     contigs = vcf_header_chromosomes(header)
     chr_prefix = "chr1" in contigs or "1" not in contigs
@@ -372,7 +372,7 @@ def vcf_genotypes(
         ((_contig(int(c), chr_prefix), int(p)), i)
         for i, (c, p) in enumerate(zip(sites.chrom, sites.pos, strict=True))
     )
-    query = ["bcftools", "query", "--allow-undef-tags", "-T", str(regions), "-s", sample,
+    query = ["bcftools", "query", "--allow-undef-tags", "-T", str(regions), *sample_file_args(work, sample),
              "-f", "%CHROM\t%POS\t%REF\t%ALT\t%FILTER[\t%GT\t%FT\t%DP\t%GQ]\n", vcf]  # fmt: skip
     thresholds = variant_confidence.thresholds_from(None)
     source = reference_evidence.ReferenceEvidence(evidence) if evidence else None
@@ -381,7 +381,7 @@ def vcf_genotypes(
     ref_only = passing = 0
     for line in run_command(query, capture_output=True).stdout.splitlines():
         contig, pos, ref, alts, filt, gt, sample_filter, dp, gq = line.split("\t")
-        names = alts.split(",")
+        names = alts.upper().split(",")
         for i in lookup.get((contig, int(pos)), ()):
             if ref.upper() != sites.ref[i] or i in called:
                 continue
@@ -439,7 +439,9 @@ def vcf_genotypes(
                 f"chr{contig.removeprefix('chr')}",
             )
         }
-        source = reference_evidence.ReferenceEvidence(evidence, known)
+        source = reference_evidence.ReferenceEvidence(
+            evidence, known, required_reference_ploidy=required_reference_ploidy
+        )
         located = _index(
             ((_contig(int(sites.chrom[i]), chr_prefix), int(sites.pos[i])), i)
             for i in absent
@@ -526,70 +528,71 @@ def vcf_genotypes(
 # --- Microarray raw data -------------------------------------------------------------
 
 
-def _raw_calls(path: str) -> list[tuple[str, int, str]]:
-    """(chromosome, position, genotype letters) of each called marker."""
-    try:
-        text = decode_text(read_raw_bytes(Path(path)))
-    except (OSError, EOFError, UnicodeDecodeError, ValueError) as e:
-        raise WGSExtractError(f"Cannot read microarray file {path}: {e}") from e
-    calls = []
-    for line in io.StringIO(text):
-        if not line.strip() or line.startswith("#"):
-            continue
-        fields = [f.strip().strip('"') for f in re.split(r"[\t,]", line.rstrip("\r\n"))]
-        if len(fields) < 4 or not fields[2].isdigit():
-            continue
-        genotype = fields[3] if len(fields) == 4 else fields[3] + fields[4]
-        chrom = fields[1].removeprefix("chr")
-        if (
-            chrom.isdigit()
-            and 1 <= int(chrom) <= 22
-            and re.fullmatch("[ACGT]{2}", genotype)
-        ):
-            calls.append((chrom, int(fields[2]), genotype))
-    if not calls:
-        raise WGSExtractError(
-            f"{Path(path).name} has no autosomal genotype calls in a microarray "
-            "raw-data layout (ID, chromosome, position, genotype)."
-        )
-    return calls
-
-
 def _microarray_genotypes(
     params: QcAncestryParams,
     reference: ancestry_reference.AncestryReference,
-    work: Path,
 ) -> tuple[Genotypes, str, str | None]:
     path = expand_path(params.input)
-    calls = _raw_calls(path)
-    best: tuple[int, str, dict[int, int], int] | None = None
-    given = _given_build(params)
-    for build in (given,) if given else ("hg19", "hg38"):
+    raw = parse_raw_file(
+        path, template_roots=_template_roots(str(reference.path.parent.parent))
+    )
+    selected = select_raw_build(raw, _given_build(params))
+    calls = [
+        (rsid, chrom, pos, gt)
+        for rsid, _, chrom, pos, allele in raw.rows
+        if chrom in _AUTOSOMES
+        and len(gt := normalize_genotype(allele)[0]) == 2
+        and set(gt) <= SNV_BASES
+    ]
+    if not calls:
+        raise WGSExtractError(f"{raw.filename} has no autosomal genotype calls.")
+
+    best: tuple[int, Genotypes, int] | None = None
+    for build in (selected,) if selected else ("hg19", "hg38"):
         sites = reference.sites(build)
         lookup = _index(
             ((str(c), int(p)), i)
             for i, (c, p) in enumerate(zip(sites.chrom, sites.pos, strict=True))
         )
+        quirks = (
+            raw.strand_quirks if build == "hg19" and not raw.detection.ambiguous else {}
+        )
         dosages: dict[int, int] = {}
-        for chrom, pos, genotype in calls:
+        ambiguous: set[int] = set()
+        for rsid, chrom, pos, gt in calls:
+            genotype = normalize_strand_for_ref(gt, quirks.get((rsid, chrom, pos)))
             for i in lookup.get((chrom, pos), ()):
-                if set(genotype) <= {sites.ref[i], sites.alt[i]}:
-                    dosages[i] = genotype.count(sites.alt[i])
-        if best is None or len(dosages) > best[0]:
-            best = (len(dosages), build, dosages, len(sites.pos))
+                ref, alt = sites.ref[i], sites.alt[i]
+                if not set(genotype) <= {ref, alt}:
+                    continue
+                # The quirk catalogue cannot establish strand for palindromic
+                # pairs. Drop the whole site; keeping only heterozygotes biases
+                # the fit toward populations with intermediate allele frequencies.
+                if ref.translate(COMPLEMENT) == alt:
+                    ambiguous.add(i)
+                else:
+                    dosages[i] = genotype.count(alt)
+        if best is not None and len(dosages) <= best[0]:
+            continue
+        order = sorted(dosages)
+        genotypes = Genotypes(
+            rows=sites.index[order],
+            likelihoods=ancestry.hard_call_likelihoods(
+                np.array([dosages[i] for i in order], dtype=np.int64)
+            ),
+            build=build,
+            method=f"microarray genotype calls ({len(calls):,} autosomal markers, positions on {ancestry_reference.BUILDS[build]})",
+            sites_available=len(sites.pos),
+        )
+        best = (len(dosages), genotypes, len(ambiguous))
     assert best is not None
-    _, build, dosages, available = best
-    sites = reference.sites(build)
-    order = sorted(dosages)
-    genotypes = Genotypes(
-        rows=sites.index[order],
-        likelihoods=ancestry.hard_call_likelihoods(
-            np.array([dosages[i] for i in order], dtype=np.int64)
-        ),
-        build=build,
-        method=f"microarray genotype calls ({len(calls):,} autosomal markers, positions on {ancestry_reference.BUILDS[build]})",
-        sites_available=available,
-    )
+    _, genotypes, masked = best
+    if masked:
+        warn(
+            "ancestry_raw_strand_ambiguous",
+            f"Skipped {masked:,} A/T or C/G ancestry sites whose "
+            "strand cannot be verified from the microarray calls.",
+        )
     return genotypes, path, None
 
 
@@ -639,7 +642,7 @@ def run_ancestry(params: QcAncestryParams) -> None:
         elif kind == "vcf":
             genotypes, source, fasta = _vcf_genotypes(params, reference, work)
         else:
-            genotypes, source, fasta = _microarray_genotypes(params, reference, work)
+            genotypes, source, fasta = _microarray_genotypes(params, reference)
     result.add_input(source, "input")
     result.add_input(reference.path, "ancestry_reference")
     if fasta:
@@ -713,14 +716,15 @@ def run_ancestry(params: QcAncestryParams) -> None:
         for c, q in zip(reference.components(7), k7.proportions, strict=True)
         if q >= 0.005
     }
-    sample_workspace.record(
-        FACT,
-        source,
-        value,
-        method=f"ADMIXTURE-model projection, K=7, HGDP+1KG reference v{reference.version}, "
-        f"{n:,} sites, {genotypes.method}",
-        confidence=confidence,
-    )
+    if not result.metrics.get("vcf_multisample"):
+        sample_workspace.record(
+            FACT,
+            source,
+            value,
+            method=f"ADMIXTURE-model projection, K=7, HGDP+1KG reference v{reference.version}, "
+            f"{n:,} sites, {genotypes.method}",
+            confidence=confidence,
+        )
     if n < WARN_SITES:
         warn(
             "ancestry_few_sites",

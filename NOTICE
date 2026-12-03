@@ -37,6 +37,16 @@ SHA-256 and fetches it only on request. Source rights for the data this
 project ships are tracked in issue #864.
 
 
+Optional gene.iobio website hand-off
+===================================
+
+The desktop Gene page can open the separately licensed gene.iobio website
+only after consent. WGS Extract does not bundle or install gene.iobio or GRU.
+gene.iobio is free for academic and personal use; any other use (including
+commercial) requires a licence from Frameshift Genomics (info@frameshift.io).
+Not for clinical use.
+
+
 Yleaf-derived Y-DNA analysis
 ==========================
 
@@ -64,8 +74,8 @@ independent researchers and nonprofit organizations only; UCSC's liftOver
 README, which must accompany them, is
 src/wgsextract_cli/ydna/yleaf_native/UCSC-liftOver-README.txt and is installed
 beside each chain. The packs' FamilyTreeDNA and ISOGG tree tables come from
-Yleaf's data release; neither source publishes a licence for them (see
-trees.json "terms").
+Yleaf's data release. An onward distribution grant has not been established
+for either source (see trees.json "terms").
 
 The default YFull Y tree is not part of WGS Extract either. It is downloaded
 on demand as two separately licensed data modules (release tags:
@@ -73,6 +83,15 @@ yleaf-yfull-v<VERSION>): yfull-tree (YFull YTree, CC-BY-4.0) and
 yfull-ybrowse-positions (marker positions derived from YBrowse, CC-BY-SA
 Thomas Krahn YSEQ (2022), no CC-BY-SA version stated). Each module carries its own licence file and
 SHA-256 pins; neither licence applies to this program.
+
+`typing paraphase` invokes the optional Paraphase 3.3.1 package from
+Pacific Biosciences, licensed BSD-3-Clause-Clear:
+https://github.com/PacificBiosciences/paraphase/blob/v3.3.1/LICENSE
+The CLI's locus-name list comes from that release's public locus catalog.
+Paraphase 3.3.2 and later instead use the PacBio Software License Agreement;
+WGS Extract does not package those versions. A user-supplied executable under
+that agreement is an explicit opt-in for PacBio-instrument data only:
+https://github.com/PacificBiosciences/paraphase/blob/v4.1.0/LICENSE.md
 
 Please cite:
 Ralf A, Montiel González D, Zhong K, Kayser M. Yleaf: Software for Human
@@ -86,3 +105,85 @@ verified lazy data downloads, deterministic marker presentation and result
 provenance. Prediction rules and marker/QC filtering derive from upstream.
 These modifications were made by WGS Extract contributors on 2026-11-01.
 This project is independent and is not endorsed by the Yleaf authors.
+
+Reviewed mtDNA variant table
+============================
+
+src/wgsextract_cli/assets/report/mt_variants.json is a factual table of
+mtDNA variants (positions, alleles, identifiers, classifications, review
+statuses and condition names) that scripts/build_report_mt_variants.py
+selects by rule from:
+
+- ClinVar, National Center for Biotechnology Information, U.S. National
+  Library of Medicine: the GRCh38 VCF release of 2026-11-15
+  (clinvar_20261115.vcf.gz, MD5 8aa64cd0c6b40a0fbed10f99bb51a9d7), and
+  NCBI's NC_012920.1 feature table for gene spans. NCBI places no
+  restrictions on the use or distribution of these data
+  (https://www.ncbi.nlm.nih.gov/home/about/policies/).
+- CPIC (Clinical Pharmacogenetics Implementation Consortium): the MT-RNR1
+  increased-risk alleles of McDermott JH et al., Clin Pharmacol Ther
+  2022;111(2):366-372, PMID 34032273. CPIC content is available under CC0 1.0
+  (https://github.com/cpicpgx/cpic-data/blob/5ee5faf059211ff4636573aedda0eafc94deb1fc/LICENSE.md);
+  CPIC asks for attribution. CPIC guidelines are subject to updates; see
+  https://cpicpgx.org. CPIC is a registered service mark of the U.S.
+  Department of Health & Human Services.
+
+No MITOMAP data are used. Neither source endorses WGS Extract.
+
+CPIC content
+============
+
+src/wgsextract_cli/assets/report/pgx_context_rules.json quotes recommendation
+text from the Clinical Pharmacogenetics Implementation Consortium (CPIC®)
+database, release v1.61.0, which CPIC dedicates to the public domain under
+CC0 1.0 (https://github.com/cpicpgx/cpic-data/blob/v1.61.0/LICENSE.md). The
+database itself is not distributed with WGS Extract: `report --pgx-context
+--download` fetches the SHA-256-pinned export from files.cpicpgx.org. As CPIC
+requests, the report credits CPIC (primary source www.clinpgx.org), cites each
+guideline's publication and the release, and notes that CPIC guidelines are
+updated over time. CPIC® is a registered service mark of the US Department of
+Health & Human Services; WGS Extract is not endorsed by CPIC.
+
+Disease STR catalogues
+======================
+
+src/wgsextract_cli/commands/genotyping/str_catalog/ contains BED files derived
+from Illumina's ExpansionHunter v5.0.0 (Apache License 2.0) and STRchive
+v2.28.0 (MIT, Copyright (c) 2023 Harriet Dashnow). The original licence
+texts are included beside them as ExpansionHunter-LICENSE.txt and
+STRchive-LICENSE.txt. See provenance.json there for pinned upstream file
+URLs and digests. WGS Extract converted the source loci to caller-specific
+BED formats, selecting and merging loci for hg19 and hg38.
+
+Please cite Dolzhenko et al., Bioinformatics 35(22):4754–4756 (2019), and
+Hiatt et al., Genome Medicine 17:29 (2025), https://strchive.org.
+These notices do not clear Y-STR Kit or other separate input data.
+
+Reference and annotation data
+=============================
+
+Reference assemblies, bundled annotation data, and optional runtime downloads
+have their own terms. See src/wgsextract_cli/assets/resource_terms/rights.json
+for the source-rights register and docs/data-source-rights.md for the inventory
+and known gaps. In installed Python distributions the register is under
+wgsextract_cli/assets/resource_terms/. A source URL or prior mirror does not
+establish that a file may be redistributed.
+
+The pinned UCSC chains fetched for microarray liftover come from the UCSC
+Genome Browser (The Regents of the University of California) and retain
+UCSC's directory README beside each new downloaded chain. Do not copy the
+chain without its README; see https://genome.ucsc.edu/license/EULA.pdf for
+use restrictions. The T2T consortium's own CHM13 v2.0 chains are separate
+CC0 1.0 data, https://github.com/marbl/CHM13#data-reuse-and-license.
+
+Bundled RefSeq genes, exon coordinates, promoter and assembly metadata, and
+dbSNP identifier relationships draw on NCBI molecular data
+(https://www.ncbi.nlm.nih.gov/home/about/policies/). Credit NCBI RefSeq/dbSNP,
+the original submitters and assembly contributors. That policy does not cover
+separate GIAB or UCSC inputs selected by the generators.
+
+The GRCh38 imprinted DMR BED is adapted from Mackay, Bliek, Kagami et al.,
+Clinical Epigenetics 14:143 (2022), https://doi.org/10.1186/s13148-022-01358-9.
+Copyright The Author(s) 2022, CC BY 4.0
+(https://creativecommons.org/licenses/by/4.0/). The BED header gives the
+coordinate source and describes the row selection and coordinate conversion.

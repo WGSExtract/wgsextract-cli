@@ -22,10 +22,12 @@ from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from functools import cache, lru_cache
+from importlib.resources import files
 from pathlib import Path
 
 from pyliftover import LiftOver
 
+from wgsextract_cli.core.bgzf import bgzip_command
 from wgsextract_cli.core.builds import canonical_build
 from wgsextract_cli.core.file_lock import build_lock as _build_lock
 from wgsextract_cli.core.microarray.coordinates import sole_placement
@@ -35,13 +37,14 @@ from wgsextract_cli.core.microarray.templates import (
     _PACKAGED_TEMPLATES,
     _chrom_for_liftover,
     _resolve_templates_roots,
-    _template_body_paths,
+    _select_template_root,
     chr_to_int,
     delta_bases,
     get_template_format,
     lift_to_grch37,
     template_rows,
 )
+from wgsextract_cli.core.network_policy import require_download
 from wgsextract_cli.core.ref_library.downloads import download_file
 from wgsextract_cli.core.ref_library.layout import DOWNLOAD_DIRS
 from wgsextract_cli.core.utils import WGSExtractError, run_command
@@ -55,6 +58,7 @@ class ChainSource:
     name: str
     urls: tuple[str, ...]
     sha256: str
+    notice: str = ""
 
 
 # UCSC chain files are free only for non-commercial use by independent researchers
@@ -72,6 +76,7 @@ HG19_TO_HG38_CHAIN = ChainSource(
         _MIRROR.format("hg19ToHg38.over.chain.gz"),
     ),
     "5c0598e500ceb5a78c73086929e8ef993aec309bcafb595139b53d440b125a1d",
+    "assets/resource_terms/ucsc-liftover/hg19-README.txt",
 )
 HG18_TO_HG19_CHAIN = ChainSource(
     "hg18ToHg19.over.chain.gz",
@@ -80,11 +85,20 @@ HG18_TO_HG19_CHAIN = ChainSource(
         _MIRROR.format("hg18ToHg19.over.chain.gz"),
     ),
     "f1e57673d8f306ea4ed1553ea5fc2001b3cc3d149eef501fc97305b3b3e2a9d6",
+    "assets/resource_terms/ucsc-liftover/hg18-README.txt",
+)
+# Only microarray liftover lifts to NCBI36; no mirror carries this chain.
+HG19_TO_HG18_CHAIN = ChainSource(
+    "hg19ToHg18.over.chain.gz",
+    (_UCSC_LIFTOVER.format("hg19", "hg19ToHg18.over.chain.gz"),),
+    "fc312e924e970dee936a69972768c6f84591d3a6daddbe598e49321c5fb1d253",
+    "assets/resource_terms/ucsc-liftover/hg19-README.txt",
 )
 HG38_TO_HG19_CHAIN = ChainSource(
     "hg38ToHg19.over.chain.gz",
     (_UCSC_LIFTOVER.format("hg38", "hg38ToHg19.over.chain.gz"),),
     "14a712e8e147d9fc8e9d87d51977b46f6f8ddb93efbe5d0843d86b6205f587b1",
+    "ydna/yleaf_native/UCSC-liftOver-README.txt",
 )
 # The chain lifting a template's build to GRCh37.
 _CHAINS_TO_GRCH37 = {"NCBI36": HG18_TO_HG19_CHAIN, "GRCh38": HG38_TO_HG19_CHAIN}
@@ -93,8 +107,10 @@ _CHAINS_TO_GRCH37 = {"NCBI36": HG18_TO_HG19_CHAIN, "GRCh38": HG38_TO_HG19_CHAIN}
 # writes one of them (see chain_to_grch37), not to every target build.
 _OPTIONAL_CHAINS = {"GRCh38"}
 # Bump when the builder's output changes, so libraries rebuild their target.
-# 5 is CombinedKit v5: the letter-named chip variants and third-tier vendors.
-TARGET_VERSION = 5
+# 6 updates CombinedKit v5's target union for merged 23andMe_V4 (v4a-c) and
+# FTDNA_V2 (v2a-d) alongside frozen v3 templates; the public CombinedKit v5
+# name stays unchanged.
+TARGET_VERSION = 6
 _VERSION_LINE = f"##wgsextract_microarray_target_version={TARGET_VERSION}\n"
 # In order of precedence for a position's ID.
 _FORMATS = [
@@ -102,13 +118,13 @@ _FORMATS = [
     "23andMe_V3",
     "23andMe_V35",
     "23andMe_V4",
+    "23andMe_V4_v3",
     "23andMe_V5",
-    "23andMe_V5_2025",
     "23andMe_SNPs_API",
     "Ancestry_V1",
     "Ancestry_V2",
-    "Ancestry_V2_2024",
     "FTDNA_V2",
+    "FTDNA_V2_v3",
     "FTDNA_V3",
     "LDNA_V1",
     "LDNA_V2",
@@ -116,9 +132,6 @@ _FORMATS = [
     "MyHeritage_V2",
     "Nucleus_V1",
     "FTDNA_V1_Affy",
-    "Ancestry_V2_2021",
-    "MyHeritage_GSA_2025",
-    "MyHeritage_GSA_2025_609424",
 ]
 _FORMATS += [
     "Ancestry_V2ab",
@@ -191,17 +204,15 @@ def _template_paths(
     roots: list[str], formats: Sequence[str] = ()
 ) -> Iterator[tuple[str, str | None, list[str]]]:
     """(format, the build of its positions when not GRCh37, body paths) of each
-    template found (of formats, by default every chip's), from the first root
-    holding all of its parts."""
+    template found (of formats, by default every chip's), from the first usable
+    root holding all of its parts."""
     for name in formats or _FORMATS:
         fmt = get_template_format(name)
         if not fmt:
             continue
-        for root in roots:
-            paths = _template_body_paths(root, name, fmt)
-            if all(Path(p).exists() for p in paths):
-                yield name, fmt.get("build"), paths
-                break
+        selected = _select_template_root(roots, name, fmt)
+        if selected is not None:
+            yield name, fmt.get("build"), selected[1]
 
 
 def collect_template_markers(
@@ -416,6 +427,17 @@ def chain_to_grch37(reflib_dir: str, build: str, search: Sequence[str] = ()) -> 
     return _chain(reflib_dir, _CHAINS_TO_GRCH37[build], search)
 
 
+def installed_lifted_chain(
+    reflib_dir: str | None, build: str, search: Sequence[str] = ()
+) -> str | None:
+    """An already-installed chain from ``build`` to GRCh37, without downloading."""
+    source = _CHAINS_TO_GRCH37.get(build)
+    if source is None:
+        return None
+    dirs = [*search, *([reflib_dir] if reflib_dir else [])]
+    return _installed_chain(reflib_dir or "", source, dirs) if dirs else None
+
+
 def lifted_chain(
     reflib_dir: str | None, build: str, search: Sequence[str] = ()
 ) -> str | None:
@@ -468,12 +490,26 @@ def download_chain(source: ChainSource, dest: str) -> bool:
     with its SHA-256. Each URL stages into its own file, so while dest is
     missing, trying one source never discards another's resumable partial
     download; once dest is in place, every source's staging files are removed."""
+    require_download(source.name)
+    notice = (
+        files("wgsextract_cli").joinpath(*source.notice.split("/")).read_bytes()
+        if source.notice
+        else None
+    )
     staged = {
         url: f"{dest}.{hashlib.sha256(url.encode()).hexdigest()[:12]}"
         for url in source.urls
     }
     for url, stage in staged.items():
         if download_file(url, stage, expected_sha256=source.sha256):
+            if notice is not None:
+                # Publish terms before the chain becomes visible to other readers.
+                with tempfile.TemporaryDirectory(
+                    dir=Path(dest).parent, prefix=".chain-notice-"
+                ) as work:
+                    notice_stage = Path(work, "README.txt")
+                    notice_stage.write_bytes(notice)
+                    notice_stage.replace(f"{dest}.UCSC-liftOver-README.txt")
             Path(stage).replace(dest)
             for leftover in staged.values():
                 for suffix in ("", ".partial", ".partial.source", ".partial.segments"):
@@ -563,7 +599,7 @@ def _write_target(markers: dict[tuple[str, int], str], out: str) -> None:
             ):
                 f.write(f"{chrom}\t{pos}\t{rsid}\n")
         with open(staged, "wb") as gz:
-            run_command(["bgzip", "-c", plain], stdout=gz)
+            run_command(bgzip_command("-c", plain), stdout=gz)
         run_command(["tabix", "-f", "-s", "1", "-b", "2", "-e", "2", staged])
         Path(staged).replace(out)
         Path(staged + ".tbi").replace(out + ".tbi")

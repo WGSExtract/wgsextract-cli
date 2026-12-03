@@ -3,7 +3,7 @@ scientific tool starts, with a stable ``code`` on the error (#1182)."""
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 from wgsextract_cli.core.artifact_facts import (
@@ -12,7 +12,7 @@ from wgsextract_cli.core.artifact_facts import (
     file_facts,
 )
 from wgsextract_cli.core.artifacts import recorded_producer
-from wgsextract_cli.core.errors import CodedError
+from wgsextract_cli.core.errors import CodedError, ErrorCode
 
 
 class ArtifactIncompatible(CodedError):
@@ -24,6 +24,10 @@ _FIXES = {
     "mismatched": "it doesn't describe this file's sequences (an index of "
     "another file?). Rebuild it ({tool}) or remove it",
     "missing": "this run needs one. Create it ({tool})",
+}
+_INDEX_CODES: dict[str, ErrorCode] = {
+    "missing": "index_missing",
+    "stale": "index_stale",
 }
 
 
@@ -39,6 +43,7 @@ def require_consumable(
     need_index: Iterable[str] = (),
     refresh_vcf_index: bool = True,
     same_sample: bool = False,
+    selected_samples: Mapping[str, str] | None = None,
 ) -> None:
     """Refuse inputs a consumer can't use before it runs.
 
@@ -63,6 +68,15 @@ def require_consumable(
         facts.append((role, path, kind, found))
         if kind in ("bam", "cram"):
             reads_samples.update(found.samples)
+        if same_sample and selected_samples and kind == "cram":
+            from wgsextract_cli.core.alignment.metadata import get_bam_header
+            from wgsextract_cli.core.ultima import read_groups
+
+            reads_samples.update(
+                group["SM"]
+                for group in read_groups(get_bam_header(path, reference))
+                if group.get("SM")
+            )
         index = found.index
         if index is None or index.state == "ready":
             continue
@@ -71,9 +85,7 @@ def require_consumable(
             continue
         if vcf and refresh_vcf_index and index.state in ("missing", "stale"):
             continue
-        code = {"missing": "index_missing", "stale": "index_stale"}.get(
-            index.state, "index_mismatch"
-        )
+        code = _INDEX_CODES.get(index.state, "index_mismatch")
         where = index.path or "no index"
         raise ArtifactIncompatible(
             code,
@@ -84,6 +96,13 @@ def require_consumable(
     _require_same_assembly(facts, reference)
     if same_sample and reads_samples:
         for role, path, kind, found in facts:
+            selected = (selected_samples or {}).get(path)
+            if selected is not None and reads_samples != {selected}:
+                raise ArtifactIncompatible(
+                    "sample_mismatch",
+                    f"{path} selects {selected!r}, but the reads name "
+                    f"{', '.join(sorted(reads_samples))}. Use matching inputs.",
+                )
             if kind in ("vcf", "bcf") and found.samples:
                 if not reads_samples & set(found.samples):
                     _sample_mismatch(role, path, found.samples, reads_samples)
@@ -92,10 +111,11 @@ def require_consumable(
 def _sample_mismatch(
     role: str, path: str, samples: Sequence[str], reads: set[str]
 ) -> None:
-    """Refuse a VCF wgsextract called from reads, whose sample column is
-    their @RG SM, naming another sample than these reads; only warn for any
-    other VCF (external, or derived from a VCF), whose sample may just be
-    named differently (a lab ID, a caller that names it after the file)."""
+    """Refuse a VCF wgsextract called from reads (``called_from``: directly,
+    or filtered or annotated from such calls with their samples kept), whose
+    sample column is their @RG SM, naming another sample than these reads;
+    only warn for any other VCF, whose sample may just be named differently
+    (a lab ID, a caller that names it after the file)."""
     from wgsextract_cli.core.results import FileRecord, warn
 
     message = (
@@ -103,7 +123,7 @@ def _sample_mismatch(
         f"are {', '.join(sorted(reads))}"
     )
     recorded = recorded_producer(FileRecord.describe(path, role))
-    if recorded is not None and recorded.from_reads:
+    if recorded is not None and recorded.called_from:
         raise ArtifactIncompatible(
             "sample_mismatch",
             message + ": they were called from another individual's reads. "

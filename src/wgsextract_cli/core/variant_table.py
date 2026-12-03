@@ -26,28 +26,47 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from functools import partial
 from typing import TypeVar
 from urllib.parse import unquote
 
+from wgsextract_cli.core import _variant_table_protein as protein
 from wgsextract_cli.core import acmg
 from wgsextract_cli.core import clinical_evidence as ce
+from wgsextract_cli.core import variant_scores as scores
+from wgsextract_cli.core._variant_table_fields import NHOMALT_INFO as _NHOMALT_INFO
+from wgsextract_cli.core._variant_table_fields import POPMAX_INFO as _POPMAX_INFO
 from wgsextract_cli.core._variant_table_fields import csq_frequency as _csq_frequency
 from wgsextract_cli.core._variant_table_fields import fraction as _fraction
 from wgsextract_cli.core._variant_table_fields import per_allele as _per_allele
 from wgsextract_cli.core._variant_table_fields import to_float as _to_float
 from wgsextract_cli.core._variant_table_fields import to_int as _to_int
 from wgsextract_cli.core._variant_table_fields import value as _value
+from wgsextract_cli.core._variant_table_header import VcfHeader as VcfHeader
+from wgsextract_cli.core._variant_table_header import parse_header as parse_header
+from wgsextract_cli.core.csq_alleles import (
+    allele_entries,
+    ann_for_allele,
+    csq_entries,
+    csq_for_allele,
+    split_origin,
+)
+from wgsextract_cli.core.gnomad_fields import (
+    GNOMAD_FAF95,
+    gnomad_native_faf95,
+)
 from wgsextract_cli.core.imputed_vcf import IMPUTED_TAG
+from wgsextract_cli.core.regulatory_overlap import CCRE_CLASS
 from wgsextract_cli.core.table_writer import Column
 from wgsextract_cli.core.variant_confidence import SPLIT_TAG
 from wgsextract_cli.core.variant_depths import AD_TOTAL, allele_depths, count
+from wgsextract_cli.core.vcf_alleles import allele_key
 
 TEXT, INTEGER, REAL = "TEXT", "INTEGER", "REAL"
 
-# The table's schema, in column order. Add a column by appending it here and
-# filling it in ``variant_rows``; the writers and docs read this list.
-COLUMNS: tuple[Column, ...] = (
+# The panel audit export uses this fixed prefix. Append new variant table
+# columns to COLUMNS and their values to indexed_variant_rows.
+PANEL_AUDIT_COLUMNS: tuple[Column, ...] = (
     Column("chrom", TEXT, "Chromosome, as named in the VCF (chr1 or 1)."),
     Column("pos", INTEGER, "1-based position of REF."),
     Column("ref", TEXT, "Reference allele."),
@@ -214,6 +233,45 @@ COLUMNS: tuple[Column, ...] = (
         "has (gnomAD and 1000 Genomes in Ensembl VEP's cache; 1000 Genomes only "
         "in a vep-rs cache from `vep download`).",
     ),
+    Column(
+        "ad_ref",
+        INTEGER,
+        "The sample's reads supporting REF (FORMAT/AD); empty when AD is "
+        "missing or incomplete.",
+    ),
+    Column(
+        "ad_alt",
+        INTEGER,
+        "The sample's reads supporting this ALT (FORMAT/AD); empty when AD is "
+        "missing or incomplete.",
+    ),
+    *scores.SCORE_COLUMNS,
+    Column(
+        "gnomad_faf95",
+        REAL,
+        "Maximum gnomAD ancestry-group filtering allele frequency at 95% confidence "
+        "for this ALT (joint or the supplied standalone callset).",
+    ),
+)
+_CCRE_COLUMN = Column(
+    "ccre_class", TEXT, "Research only: SCREEN cCRE classes for this ALT."
+)
+COLUMNS = (
+    *PANEL_AUDIT_COLUMNS,
+    *protein.COLUMNS,
+    _CCRE_COLUMN,
+    Column(
+        "clinvar_source",
+        TEXT,
+        "Source of clinvar_significance: vcf_clinvar_alt (allele-matched germline), "
+        "info_clnsig (no confirmed germline match), or vep_csq. Empty if missing.",
+    ),
+    Column(
+        "split_multiallelic",
+        INTEGER,
+        "1 if OLD_MULTIALLELIC identifies this ALT as split from a multi-ALT "
+        "record, else 0.",
+    ),
 )
 COLUMN_NAMES = tuple(column.name for column in COLUMNS)
 Row = tuple[str | int | float | None, ...]
@@ -252,8 +310,6 @@ _UNRANKED = len(_SEVERITY)
 # VEP gnomAD frequency fields, preferred first: genomes (whole-genome
 # sequencing, like ours), then exomes, then the pre-v4 combined field.
 VEP_GNOMAD_AF = ("gnomADg_AF", "gnomADe_AF", "gnomAD_AF")
-_POPMAX_INFO = ("GNOMAD_POPMAX_AF", "AF_grpmax_joint", "AF_grpmax", "AF_popmax")
-_NHOMALT_INFO = ("GNOMAD_NHOMALT", "nhomalt_joint", "nhomalt")
 _POPMAX_CSQ = ("gnomAD_AF_grpmax_joint", "AF_grpmax_joint") + tuple(
     f"{source}_{field}"
     for source in ("gnomADg", "gnomADe", "gnomAD")
@@ -268,79 +324,7 @@ _NHOMALT_CSQ = (
 )
 _PHARMGKB_LEVELS = ("1A", "1B", "2A", "2B", "3", "4")
 
-_FIELD_LINE = re.compile(r"^##(INFO|FORMAT)=<(.*)>$")
-_ATTRIBUTE = re.compile(r'([^,=\s]+)=("(?:[^"\\]|\\.)*"|[^,]*)')
-_FORMAT_LIST = re.compile(r"Format:\s*(.+)$")
 _GT_SPLIT = re.compile(r"[/|]")
-
-
-@dataclass
-class VcfHeader:
-    """What the table needs from a VCF header."""
-
-    info_number: dict[str, str] = field(default_factory=dict)
-    format_number: dict[str, str] = field(default_factory=dict)
-    csq_fields: list[str] | None = None
-    ann_fields: list[str] | None = None
-    samples: list[str] = field(default_factory=list)
-    lines: list[str] = field(default_factory=list)
-
-    @property
-    def annotations(self) -> list[str]:
-        """The annotation sources present, for provenance and the manifest."""
-        found = []
-        if self.csq_fields:
-            found.append("vep")
-        if self.ann_fields:
-            found.append("snpeff")
-        for name, keys in (
-            ("clinvar", ("CLNSIG",)),
-            ("gnomad", ("GNOMAD_AF", *_POPMAX_INFO, *_NHOMALT_INFO)),
-            ("pharmgkb", ("PHARMGKB",)),
-            ("confidence", ("WGSE_CONF",)),
-            ("sv_freq", ("SV_FREQ",)),
-            ("acmg", (acmg.CLASS,)),
-        ):
-            if any(key in self.info_number for key in keys):
-                found.append(name)
-        return found
-
-
-def _subfield_names(description: str) -> list[str]:
-    """VEP's 'Format: Allele|Consequence|...' or SnpEff's
-    "Functional annotations: 'Allele | Annotation | ...'" as a list of names."""
-    match = _FORMAT_LIST.search(description)
-    names = match.group(1) if match else description.partition(":")[2]
-    return [name.strip(" '\"") for name in names.split("|")]
-
-
-def parse_header(lines: Iterable[str]) -> VcfHeader:
-    """Parse ``##`` header lines and the ``#CHROM`` line."""
-    header = VcfHeader()
-    for line in lines:
-        line = line.rstrip("\r\n")
-        header.lines.append(line)
-        if line.startswith("#CHROM"):
-            header.samples = line.split("\t")[9:]
-            continue
-        match = _FIELD_LINE.match(line)
-        if not match:
-            continue
-        kind, body = match.groups()
-        attributes = dict(_ATTRIBUTE.findall(body))
-        key, number = attributes.get("ID"), attributes.get("Number")
-        if key is None or number is None:
-            continue
-        if kind == "FORMAT":
-            header.format_number[key] = number
-            continue
-        header.info_number[key] = number
-        description = attributes.get("Description", "").strip('"')
-        if key == "CSQ":
-            header.csq_fields = _subfield_names(description)
-        elif key == "ANN":
-            header.ann_fields = _subfield_names(description)
-    return header
 
 
 def _format_fraction(
@@ -405,30 +389,6 @@ def _transcript_id(
     return None
 
 
-# Ensembl VEP's test for a structural-variant ALT (<DEL>, breakends), which it
-# names differently; <*> doesn't match it (Parser/VCF.pm, release 113).
-_SV_ALT = re.compile(r"[<\[\]][^*]+[>\]\[]|^\.\w+|\w+\.$")
-_BASES = re.compile(r"[ACGT]+")
-
-
-def vep_allele(ref: str, alts: Sequence[str], alt: str) -> str:
-    """How VEP names ``alt`` in CSQ, following its VCF parser: an indel record
-    loses its shared padding base ('-' when nothing is left). A multi-allelic
-    record is trimmed when every allele without a '*' (spanning deletions,
-    ``<*>``) starts with the same base, and those '*' alleles keep theirs."""
-    if not _BASES.fullmatch(ref + "".join(alts)) and _SV_ALT.search(",".join(alts)):
-        return alt
-    if all(len(a) == len(ref) for a in alts):
-        return alt
-    if len(alts) > 1:
-        first_bases = {a[:1] for a in (ref, *alts) if "*" not in a}
-        if len(first_bases) != 1 or "*" in alt:
-            return alt
-    elif ref[:1] != alt[:1]:
-        return alt
-    return alt[1:] or "-"
-
-
 def _severity(consequence: str) -> int:
     return min(
         (_SEVERITY.get(term, _UNRANKED) for term in consequence.split("&")),
@@ -454,78 +414,6 @@ def pick_csq(entries: Sequence[Mapping[str, str]]) -> Mapping[str, str] | None:
             _severity(e.get("Consequence", "")),
         ),
     )
-
-
-def csq_entries(raw: str | None, names: Sequence[str]) -> list[dict[str, str]]:
-    if not raw:
-        return []
-    return [
-        dict(zip(names, entry.split("|"), strict=False)) for entry in raw.split(",")
-    ]
-
-
-def _for_allele(
-    entries: list[dict[str, str]],
-    allele_key: str,
-    candidates: Sequence[str],
-    alt_index: int,
-    n_alts: int,
-    *,
-    split: bool = False,
-) -> list[dict[str, str]]:
-    """The entries describing one ALT. ``candidates`` are its possible
-    spellings, most specific first: the first that matches anything wins, so
-    VEP's trimmed spelling of one insertion can't also pick up another's.
-
-    A record split from a multi-allelic one (``split``: ``vcf clinvar``/
-    ``gnomad`` split them) may keep every original allele's entries, so it is
-    matched by its original ALLELE_NUM (``alt_index``) or spelling, never
-    given entries just because they all name one allele."""
-    if not entries:
-        return []
-    if "ALLELE_NUM" in entries[0] and (
-        n_alts > 1 or (split and {e.get("ALLELE_NUM") for e in entries} != {"1"})
-    ):
-        return [e for e in entries if e.get("ALLELE_NUM") == str(alt_index)]
-    if n_alts == 1 and not split and len({e.get(allele_key) for e in entries}) == 1:
-        return entries
-    for spelling in dict.fromkeys(candidates):
-        matches = [e for e in entries if e.get(allele_key) == spelling]
-        if matches:
-            return matches
-    return []
-
-
-def csq_for_allele(
-    entries: list[dict[str, str]],
-    ref: str,
-    alts: Sequence[str],
-    alt_index: int,
-    origin: tuple[str, list[str], int] | None = None,
-) -> list[dict[str, str]]:
-    """The CSQ entries of ALT number ``alt_index`` (1-based) of a record;
-    ``origin`` is :func:`split_origin` of its INFO, for a record split from a
-    multi-allelic one. ``pick_csq`` of them is the variant table's choice."""
-    alt = alts[alt_index - 1]
-    spellings: tuple[str, ...] = (vep_allele(ref, alts, alt), alt)
-    index, n_alts = alt_index, len(alts)
-    split = origin is not None and n_alts == 1
-    if origin is not None and split:
-        o_ref, o_alts, index = origin
-        o_alt = o_alts[index - 1]
-        spellings = (vep_allele(o_ref, o_alts, o_alt), *spellings, o_alt)
-    return _for_allele(entries, "Allele", spellings, index, n_alts, split=split)
-
-
-def split_origin(raw: str | None) -> tuple[str, list[str], int] | None:
-    """REF, ALTs and this ALT's 1-based index of the record a biallelic one
-    was split from (bcftools norm ``--old-rec-tag``: CHR|POS|REF|ALT|IDX)."""
-    parts = (raw or "").split("|")
-    if len(parts) != 5 or not parts[4].isdigit():
-        return None
-    alts = parts[3].split(",")
-    index = int(parts[4])
-    return (parts[2], alts, index) if 1 <= index <= len(alts) else None
 
 
 def zygosity(gt: str | None, alt_index: int) -> str | None:
@@ -611,11 +499,39 @@ def variant_rows(
     sample doesn't carry (0/0 calls, the other ALT of a 0/1 multi-allelic
     site, no-calls) are left out.
     """
+    for row, _, _, _, _, _ in indexed_variant_rows(
+        records,
+        header,
+        sample_index=sample_index,
+        carried_only=carried_only,
+        pharmcat=pharmcat,
+    ):
+        yield row
+
+
+def indexed_variant_rows(
+    records: Iterable[str],
+    header: VcfHeader,
+    *,
+    sample_index: int | None = 0,
+    carried_only: bool = True,
+    pharmcat: Mapping[str, tuple[str, str]] | None = None,
+) -> Iterator[tuple[Row, int, int, str | None, str | None, bool]]:
+    """Rows with record/ALT indexes, split provenance and annotation evidence."""
     numbers = header.info_number
+    faf95_key = (
+        GNOMAD_FAF95 if GNOMAD_FAF95 in numbers else gnomad_native_faf95(numbers)
+    )
+    if faf95_key and numbers.get(faf95_key) != "A":
+        faf95_key = None
     csq_names = header.csq_fields or []
     ann_names = header.ann_fields or []
+    scored = bool(scores.NAMES & set(header.annotations))
+    csq_scores = scores.CsqScores.of(header.csq_fields)
+    pipe_formats = {**scores.PIPE_FORMATS, **header.info_formats}
+    unscored = (None,) * len(scores.SCORE_COLUMNS)
     pharmcat = pharmcat or {}
-    for line in records:
+    for record_index, line in enumerate(records):
         fields = line.rstrip("\r\n").split("\t")
         if len(fields) < 8:
             continue
@@ -623,6 +539,7 @@ def variant_rows(
         alts = alt_text.split(",")
         if all(a in _NON_VARIANT_ALTS for a in alts):
             continue
+        variant_alts = sum(a not in _NON_VARIANT_ALTS for a in alts) if scored else 0
         info = _info(info_text)
         gt = sample_depth = gq = gp = phase_set = ad_total = None
         sample: dict[str, str] = {}
@@ -653,7 +570,8 @@ def variant_rows(
         filter_value = _value(filt)
         csq_all = csq_entries(info.get("CSQ"), csq_names)
         ann_all = csq_entries(info.get("ANN"), ann_names)
-        origin = split_origin(info.get(SPLIT_TAG))
+        origin_tag = info.get(SPLIT_TAG)
+        origin = split_origin(origin_tag)
         split_index = (
             (origin[2], len(origin[1]))
             if origin and len(alts) == 1 and len(origin[1]) > 1
@@ -661,6 +579,19 @@ def variant_rows(
         )
         if split_index:
             ad_total = count(sample.get(AD_TOTAL))
+        # bcftools atomization tags even unchanged alleles with an ALT index.
+        # Only a changed allele could have inherited another allele's marker.
+        atomized = (
+            origin_tag is not None
+            and origin_tag.count("|") == 4
+            and origin is not None
+            and len(origin[1]) == 1
+            and (
+                origin_tag.split("|", 2)[1] != pos_text
+                or allele_key(origin[0]) != allele_key(ref)
+                or allele_key(origin[1][0]) != allele_key(alt_text)
+            )
+        )
 
         for alt_index, alt in enumerate(alts, start=1):
             if alt in _NON_VARIANT_ALTS:
@@ -681,16 +612,23 @@ def variant_rows(
                 )
             split = origin is not None and n_alts == 1
             if origin is not None and split:
-                o_ref, o_alts, index = origin
-                ann_spellings = (alt, o_alts[index - 1])
-            csq = pick_csq(csq_for_allele(csq_all, ref, alts, alt_index, origin))
-            ann_matches = _for_allele(
-                ann_all, "Allele", ann_spellings, index, n_alts, split=split
-            )
+                _, o_alts, index = origin
+                original_alt = o_alts[index - 1]
+                # ANN has no provenance to distinguish a fresh annotation from
+                # a retained sibling's entry if they have the same spelling.
+                ann_spellings = (
+                    (original_alt,)
+                    if allele_key(alt) in map(allele_key, o_alts)
+                    else (original_alt, alt)
+                )
+            csq_matches = csq_for_allele(csq_all, ref, alts, alt_index, origin)
+            csq = pick_csq(csq_matches)
+            ann_matches = ann_for_allele(ann_all, ann_spellings)
             # SnpEff lists an allele's effects most severe first.
             ann = ann_matches[0] if ann_matches else {}
             picked = csq or {}
             csq_consequence = _value(picked.get("Consequence"))
+            ann_consequence = _value(ann.get("Annotation"))
             pgx = _per_allele(info.get("PHARMGKB"), numbers.get("PHARMGKB"), alt_index)
             pgx_gene, pgx_level, pgx_drugs = _pharmgkb(pgx)
             gene = (
@@ -701,7 +639,10 @@ def variant_rows(
             )
             if gnomad is None:
                 gnomad = _csq_frequency(csq, *VEP_GNOMAD_AF)
-            clnsig = _per_allele(info.get("CLNSIG"), numbers.get("CLNSIG"), alt_index)
+            direct_clnsig = _per_allele(
+                info.get("CLNSIG"), numbers.get("CLNSIG"), alt_index
+            )
+            clnsig = direct_clnsig
             if clnsig is None and csq:
                 clnsig = _value(csq.get("CLIN_SIG"))
             hgvs_p = _value(picked.get("HGVSp")) or _value(ann.get("HGVS.p"))
@@ -712,14 +653,28 @@ def variant_rows(
             }
             clinical["CLNSIG"] = clnsig
             review = ce.review_evidence(clinical)
-            yield (
+            aggregate = (
+                ce.matched_germline_aggregate(
+                    info, numbers, n_alts, alt_index, clinical, direct_clnsig
+                )
+                if direct_clnsig is not None
+                else None
+            )
+            clinvar_source = None
+            if aggregate is not None and not atomized:
+                clinvar_source = "vcf_clinvar_alt"
+            elif direct_clnsig is not None:
+                clinvar_source = "info_clnsig"
+            elif clnsig is not None:
+                clinvar_source = "vep_csq"
+            row: Row = (
                 chrom,
                 pos,
                 ref,
                 alt,
                 _rsids(vcf_id, csq, pgx),
                 gene,
-                csq_consequence or _value(ann.get("Annotation")),
+                csq_consequence or ann_consequence,
                 _value(picked.get("IMPACT")) or _value(ann.get("Annotation_Impact")),
                 _value(picked.get("HGVSc")) or _value(ann.get("HGVS.c")),
                 unquote(hgvs_p) if hgvs_p else None,  # VEP writes '=' as %3D
@@ -768,4 +723,47 @@ def variant_rows(
                 ),
                 _csq_frequency(csq, "AF"),
                 _csq_frequency(csq, "MAX_AF"),
+                # A record split from a multi-ALT one keeps REF and its own ALT.
+                ad[0] if len(ad) == n_alts + 1 else None,
+                ad[alt_index] if len(ad) == n_alts + 1 else None,
+                *(
+                    scores.allele_scores(
+                        csq_scores,
+                        info,
+                        numbers,
+                        alt_index,
+                        variant_alts,
+                        csq,
+                        csq_matches,
+                        partial(
+                            allele_entries,
+                            info,
+                            pipe_formats,
+                            ann_spellings,
+                            refreshed=(scores.SPLICEAI, alt)
+                            if split and scores.SPLICEAI_MATCH in info
+                            else None,
+                        ),
+                        gene,
+                    )
+                    if scored
+                    else unscored
+                ),
+                _fraction(_per_allele(info.get(faf95_key), "A", alt_index))
+                if faf95_key
+                else None,
+                *protein.protein_fields(picked, ann, csq_consequence, ann_consequence),
+                _per_allele(info.get(CCRE_CLASS), numbers.get(CCRE_CLASS), alt_index),
+                clinvar_source,
+                int(split_index is not None),
+            )
+            yield (
+                row,
+                record_index,
+                alt_index,
+                origin_tag if split else None,
+                aggregate if clinical["CLNREVSTAT"] else None,
+                "SVTYPE" in info
+                and _per_allele(info["SVTYPE"], numbers.get("SVTYPE"), alt_index)
+                is not None,
             )

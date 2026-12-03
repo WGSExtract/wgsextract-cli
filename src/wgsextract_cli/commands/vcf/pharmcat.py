@@ -23,28 +23,26 @@ import shutil
 import subprocess
 import tempfile
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict
 from pathlib import Path
 
-from wgsextract_cli.api.vcf import VcfPharmcatParams
+from wgsextract_cli.api.vcf_specs.annotations import VcfPharmcatParams
 from wgsextract_cli.core import reference_evidence, runtime, variant_confidence
-from wgsextract_cli.core.builds import (
-    build_from_chr1_length,
-    build_from_reference_header,
-)
+from wgsextract_cli.core.alignment.metadata import get_vcf_build
+from wgsextract_cli.core.atomic_output import atomic_output, publication_lock
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.paths import absolute_path
+from wgsextract_cli.core.pharmcat_calls import GeneCall as GeneCall
+from wgsextract_cli.core.pharmcat_calls import summarize as summarize
 from wgsextract_cli.core.pharmcat_resources import REFERENCE_FASTA as REFERENCE_FASTA
 from wgsextract_cli.core.pharmcat_resources import ensure_reference
 from wgsextract_cli.core.pixi_tools import pixi_env_tool
-from wgsextract_cli.core.reference_resolver import (
-    ReferenceLibrary,
-    header_contig_lengths,
-)
+from wgsextract_cli.core.reference_evidence_records import bcftools_gvcf_header
+from wgsextract_cli.core.reference_resolver import ReferenceLibrary
 from wgsextract_cli.core.results import current_result, warn
 from wgsextract_cli.core.temp_directory import move_file, scratch_parent
 from wgsextract_cli.core.tool_commands import _tool_command_parts
-from wgsextract_cli.core.utils import WGSExtractError, run_command
+from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
 from wgsextract_cli.core.variant_files import (
     chromosome_rename_mapping,
     ensure_vcf_indexed,
@@ -54,7 +52,8 @@ from wgsextract_cli.core.variant_files import (
 )
 
 from .basic import require_vcf_input, vcf_input_handler
-from .pharmcat_evidence import expand
+from .pharmcat_alignment import MAX_PILEUP_DEPTH, MIN_BASE_QUALITY, AlignmentPileup
+from .pharmcat_evidence import EvidenceReport, expand
 
 RELEASES_URL = "https://github.com/PharmGKB/PharmCAT/releases"
 PIPELINE_FILES = ("pharmcat_pipeline", "pharmcat.jar", "pharmcat_regions.bed")
@@ -99,11 +98,11 @@ def prepare_input(
     work: str,
     params: VcfPharmcatParams | None = None,
     gvcf: str | None = None,
+    *,
+    alignment: AlignmentPileup | None = None,
+    evidence_report: EvidenceReport | None = None,
 ) -> str:
-    """input_vcf cut to PharmCAT's regions, in its contig names, with gVCF
-    blocks expanded to positions and only GT kept. ``gvcf``, the gVCF the
-    caller of a variant-only input_vcf published beside it, decides the
-    definitions input_vcf doesn't list (pharmcat_evidence.expand)."""
+    """Subset and rename the input, expand reference evidence, and keep only GT."""
     regions = str(Path(directory, "pharmcat_regions.bed"))
     with open(regions) as f:
         bed_lines = [line.split("\t") for line in f if line.strip()]
@@ -147,6 +146,8 @@ def prepare_input(
         [(f[0], int(f[1]), int(f[2])) for f in bed_lines],
         variant_confidence.thresholds_from(params),
         gvcf,
+        alignment=alignment,
+        report=evidence_report,
     )
     # GATK/DRAGEN gVCFs keep ##GVCFBlock lines after expansion, and PharmCAT's
     # pipeline refuses any VCF that has them as a gVCF.
@@ -167,7 +168,12 @@ def prepare_input(
 
 
 def label_pgx_calls(
-    input_vcf: str, work: str, params: VcfPharmcatParams
+    input_vcf: str,
+    work: str,
+    params: VcfPharmcatParams,
+    *,
+    alignment: str | None = None,
+    cohort_input: bool = False,
 ) -> variant_confidence.ConfidenceSummary:
     """Confidence labels for the input's calls in PharmCAT's gene regions
     (written by prepare_input to work/regions.bed, in the input's names): a
@@ -194,7 +200,8 @@ def label_pgx_calls(
         region_names=[(mapping.get(c, c), s, e, n) for c, s, e, n in named],
         summary_columns=("PGX_STATE",),
         include_reference=True,
-        samples=(input_vcf,),
+        samples=(input_vcf, alignment),
+        cohort_input=cohort_input,
         suppress_rare_imputed=False,
     )
 
@@ -225,89 +232,6 @@ def merge_outside_calls(paths: Sequence[str | Path], merged: str) -> str:
     return merged
 
 
-@dataclass
-class GeneCall:
-    gene: str
-    status: str
-    alternatives: list[dict[str, str]]
-    phenotype_consistent: bool
-
-    @property
-    def diplotype(self) -> str:
-        values = " OR ".join(a["diplotype"] for a in self.alternatives)
-        return (
-            f"Ambiguous: {values}"
-            if self.status == "ambiguous"
-            else values or "No call"
-        )
-
-    @property
-    def phenotype(self) -> str:
-        if self.status == "no_call":
-            return "No call; no definitive guidance."
-        if self.phenotype_consistent:
-            return self.alternatives[0]["phenotype"]
-        return (
-            "Conflicting or unknown phenotypes; no definitive guidance. "
-            + "; ".join(
-                f"{a['diplotype']}: {a['phenotype']}" for a in self.alternatives
-            )
-        )
-
-
-def summarize(phenotype_json: str) -> list[GeneCall]:
-    """One gene result, preserving alternative diplotypes and explicit no-calls."""
-    with open(phenotype_json) as f:
-        reports = json.load(f).get("geneReports", {})
-    rows: list[GeneCall] = []
-    for gene, report in sorted(reports.items()):
-        alternatives: list[dict[str, str]] = []
-        unknown = False
-        for diplotype in report.get("recommendationDiplotypes") or []:
-            alleles = [(diplotype.get("allele1") or {}).get("name") or "?"]
-            if (second := diplotype.get("allele2")) is not None:
-                alleles.append(second.get("name") or "?")
-            unknown |= any(
-                a.lower() in {"unknown", "?", "no call", "no-call"} for a in alleles
-            )
-            phenotype = ", ".join(diplotype.get("phenotypes") or []) or "-"
-            alternative = {"diplotype": "/".join(alleles), "phenotype": phenotype}
-            if alternative not in alternatives:
-                alternatives.append(alternative)
-        status = (
-            "ambiguous"
-            if len(alternatives) > 1
-            else "no_call"
-            if unknown or not alternatives
-            else "resolved"
-        )
-        consistent = (
-            bool(alternatives)
-            and not unknown
-            and (
-                len({a["phenotype"] for a in alternatives}) == 1
-                and alternatives[0]["phenotype"].lower()
-                not in {"-", "unknown", "no call", "n/a"}
-            )
-        )
-        rows.append(GeneCall(gene, status, alternatives, consistent))
-    return rows
-
-
-def _vcf_build(vcf: str) -> str | None:
-    try:
-        header = run_command(["bcftools", "view", "-h", vcf], capture_output=True)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    by_length = build_from_chr1_length(header_contig_lengths(header.stdout))
-    if by_length:
-        return by_length
-    for line in header.stdout.splitlines():
-        if line.startswith("##reference="):
-            return build_from_reference_header(line.partition("=")[2])
-    return None
-
-
 def _depth_only_gvcf(vcf: str) -> bool:
     """Whether ``vcf`` is a WGS Extract gVCF whose reference blocks carry
     depth but no genotype quality (bcftools'), which the direct-input path,
@@ -330,24 +254,41 @@ def _variant_records(vcf: str, work: str) -> str:
 
 
 def run_pharmcat(params: VcfPharmcatParams) -> None:
+    from wgsextract_cli.core.variant_sample import indexed_vcf_copy
+    from wgsextract_cli.core.vcf_samples import list_samples, vcf_sample_index
+
     verify_dependencies(["bcftools", "tabix", "samtools"])
     input_vcf = require_vcf_input(params)
+    original_vcf = input_vcf
+    samples = list_samples(input_vcf)
+    sample = samples[vcf_sample_index(samples, params.sample, path=input_vcf)]
+    current_result().add_metrics(vcf_sample=sample, vcf_multisample=len(samples) > 1)
     outdir = str(absolute_path(params.outdir or Path(input_vcf).parent))
     Path(outdir).mkdir(parents=True, exist_ok=True)
     lib = ReferenceLibrary(params.ref, None, input_path=input_vcf)
     # The library knows the build only when there is one; the VCF's contigs
     # tell it either way.
-    build = lib.build or _vcf_build(input_vcf)
+    build = get_vcf_build(input_vcf) or lib.build
     if build and "38" not in build:
         raise WGSExtractError(f"PharmCAT needs a GRCh38 VCF; {input_vcf} is {build}.")
     directory = pharmcat_directory(params, lib)
     python = _python(directory)
-    gvcf = reference_evidence.companion(input_vcf)
+    if params.alignment is not None:
+        header = run_command(
+            ["bcftools", "view", "-h", input_vcf], capture_output=True
+        ).stdout
+        if reference_evidence.header_declares_gvcf(header) or bcftools_gvcf_header(
+            header
+        ):
+            raise UsageError("--alignment needs a variants-only VCF, not a gVCF.")
+    gvcf = reference_evidence.companion(input_vcf) if params.alignment is None else None
+    evidence_source = "companion_gvcf" if gvcf is not None else None
     if gvcf is not None:
         current_result().add_input(gvcf, reference_evidence.ROLE)
         logging.info(f"Reference evidence for absent PharmCAT sites: {gvcf}")
     input_vcf = ensure_vcf_prepared(input_vcf)  # bgzipped and indexed
     reference = ensure_reference(directory)
+    thresholds = {"min_depth": variant_confidence.thresholds_from(params).min_depth}
     stem = re.sub(r"\.(vcf(\.b?gz)?|bcf)$", "", Path(input_vcf).name, flags=re.I)
 
     with tempfile.TemporaryDirectory(
@@ -355,15 +296,58 @@ def run_pharmcat(params: VcfPharmcatParams) -> None:
     ) as work:
         logging.info("Preparing the VCF for PharmCAT (its gene regions only)...")
         calls = input_vcf
-        if gvcf is None and _depth_only_gvcf(input_vcf):
+        if len(samples) > 1:
+            calls = indexed_vcf_copy(calls, work, sample, clean_cohort_info=True)
+        if gvcf is not None:
+            gvcf = reference_evidence.readable(gvcf, sample, Path(work))
+            if gvcf is None:
+                raise UsageError(
+                    f"The companion gVCF does not contain sample {sample!r}."
+                )
+        alignment = None
+        if params.alignment is not None:
+            alignment = AlignmentPileup.checked(
+                params.alignment, params.alignment_reference, calls, reference, lib
+            )
+            current_result().add_input(alignment.path, "alignment")
+            current_result().add_input(alignment.reference, "alignment_reference")
+            evidence_source = "alignment"
+            thresholds.update(
+                min_mapping_quality=reference_evidence.BCFTOOLS_MIN_MAPPING_QUALITY,
+                min_base_quality=MIN_BASE_QUALITY,
+                max_pileup_depth=MAX_PILEUP_DEPTH,
+                max_non_reference_reads=0,
+            )
+            logging.info(
+                f"Reference evidence for absent PharmCAT sites: {alignment.path}"
+            )
+        if alignment is None and gvcf is None and _depth_only_gvcf(calls):
             # vcf call --reference-evidence gvcf writes SNPs and indels only
             # as this gVCF: read its variants as the calls, and its depth-only
             # blocks as their reference evidence, as for a companion gVCF.
             logging.info(f"{input_vcf} is a depth-only gVCF: using its blocks as "
                          "the reference evidence for absent PharmCAT sites.")  # fmt: skip
-            gvcf, calls = input_vcf, _variant_records(input_vcf, work)
-        prepared = prepare_input(calls, directory, reference, work, params, gvcf)
-        confidence = label_pgx_calls(calls, work, params)
+            gvcf, calls = calls, _variant_records(calls, work)
+            evidence_source = "input_gvcf"
+        evidence_report = (
+            EvidenceReport(evidence_source, thresholds) if evidence_source else None
+        )
+        prepared = prepare_input(
+            calls, directory, reference, work, params, gvcf,
+            alignment=alignment, evidence_report=evidence_report,
+        )  # fmt: skip
+        cohort_input = len(samples) > 1
+        confidence = label_pgx_calls(
+            original_vcf,
+            work,
+            params,
+            # Keep the existing singleton lookup; in a cohort the alignment
+            # must be checked and FREEMIX must be exact for that file.
+            alignment=alignment.path
+            if alignment is not None and cohort_input
+            else None,
+            cohort_input=cohort_input,
+        )
         run_out = Path(work, "outputs")
         run_out.mkdir()
         command = [
@@ -402,6 +386,10 @@ def run_pharmcat(params: VcfPharmcatParams) -> None:
             target = Path(outdir, path.name)
             if path.is_dir():
                 shutil.copytree(path, target, dirs_exist_ok=True)
+            elif path.name == f"{stem}.outside.tsv":
+                # This basename can also be a typing paraphase outside call.
+                with publication_lock(target):
+                    move_file(path, target)
             else:
                 move_file(path, target)
         if used_outside_calls:
@@ -426,9 +414,26 @@ def run_pharmcat(params: VcfPharmcatParams) -> None:
         table=table,
     )  # fmt: skip
     result = current_result()
-    result.set_details(
-        {**(result.details or {}), "pharmcat_genes": [asdict(row) for row in rows]}
-    )
+    details = {
+        **(result.details or {}),
+        "pharmcat_genes": [asdict(row) for row in rows],
+    }
+    if evidence_report is not None:
+        summary = evidence_report.summary()
+        evidence_path = Path(outdir, f"{stem}.reference-evidence.json")
+        with atomic_output(evidence_path) as staged:
+            Path(staged).write_text(
+                json.dumps(
+                    {**summary, "missing_positions": evidence_report.missing_positions},
+                    indent=2,
+                )
+                + "\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+        result.add_output(evidence_path, "pharmcat_reference_evidence")
+        details["pharmcat_reference_evidence"] = summary
+    result.set_details(details)
     for status in ("resolved", "ambiguous", "no_call"):
         current_result().metrics[f"pharmcat_genes_{status}"] = sum(
             row.status == status for row in rows

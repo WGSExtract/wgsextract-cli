@@ -8,18 +8,18 @@ from pathlib import Path
 
 import pytest
 
-from tests.fake_tools import python_tool
+from tests.fake_tool_launchers import python_tool
 from tests.htslib_helpers import run_wgsextract, vcf_calls
 from wgsextract_cli import api
 from wgsextract_cli.api.vcf import VcfClair3Params
 from wgsextract_cli.core.dependencies import clear_tool_caches
 
 ROOT = Path(__file__).resolve().parents[1]
-PREFIX = ROOT / ".pixi/envs/clair3"
+PREFIX = ROOT / ".pixi/envs/clair3-mps"
 LAUNCHER = PREFIX / "bin/wgse-clair3"
 pytestmark = pytest.mark.skipif(
     sys.platform != "darwin" or not LAUNCHER.is_file(),
-    reason="requires the optional osx-arm64 wgse-clair3 package",
+    reason="requires the optional osx-arm64 clair3-mps Pixi environment",
 )
 
 

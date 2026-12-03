@@ -31,13 +31,9 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import functools
 import getpass
-import hashlib
-import http.server
 import json
 import os
-import plistlib
 import secrets
 import shlex
 import shutil
@@ -45,29 +41,39 @@ import signal
 import subprocess
 import sys
 import tarfile
-import threading
 import time
 import zipfile
-from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import Any
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
-sys.path.insert(0, str(HERE))
-import app_contract  # noqa: E402
-import gui_oracle  # noqa: E402
-import housekeeping  # noqa: E402
-import macos_policy  # noqa: E402
-import windows_gui_vm  # noqa: E402
-import windows_vm  # noqa: E402
-from gui_build import (  # noqa: E402
+if not __package__:
+    sys.path.insert(0, str(REPO))
+
+from scripts.installlab import (  # noqa: E402
+    app_contract,
+    apt_cache,
+    evidence_mutations,
+    housekeeping,
+    macos_policy,
+    windows_gui_vm,
+    windows_vm,
+)
+from scripts.installlab.docker_machine import DockerMachine, Machine  # noqa: E402
+from scripts.installlab.gui_build import (  # noqa: E402
     build_gui_artifacts,
     build_linux_gui_package,
     build_windows_gui_installer,
     pe_has_signature,
 )
-from oracle import Oracle, find_tools  # noqa: E402
+from scripts.installlab.oracle import Oracle, find_tools  # noqa: E402
+from scripts.installlab.source_artifacts import (  # noqa: E402
+    LAB_RELEASE_TAG,
+    build_artifacts,
+    http_server,
+    sha256,
+    stage_cli_release,
+)
 
 DATASET_URL = (
     "https://github.com/WGSExtract/wgsextract-cli/releases/download/v0.1.0/"
@@ -76,7 +82,6 @@ DATASET_URL = (
 DATASET_SHA256 = "ad0f8070dc5ca35c4a6de540493a81df082d160417f747ae68d9c098c110a9f6"
 MACOS_VANILLA = "ghcr.io/cirruslabs/macos-tahoe-vanilla:latest"
 MACOS_BASE = "wgse-lab-macos-base"
-LINUX_IMAGE = "ubuntu:24.04"
 SABOTAGES = {
     # name: checks that must fail when the sabotage is applied
     # The installer "succeeds" without doing anything, so step.install passes;
@@ -106,42 +111,7 @@ def run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
     return result
 
 
-def sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
 # --- artifacts ------------------------------------------------------------------
-
-
-def build_artifacts(work: Path) -> dict[str, Path]:
-    """install.sh, a source archive of this tree, the guest scripts and the dataset."""
-    serve = work / "serve"
-    serve.mkdir(parents=True)
-    shutil.copy2(REPO / "install.sh", serve / "install.sh")
-
-    # The tree under test, as a release archive would contain it.
-    listed = run(
-        ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"],
-        cwd=REPO,
-        capture_output=True,
-    ).stdout.split("\0")
-    with tarfile.open(serve / "wgsextract-cli.tar.gz", "w:gz") as tar:
-        for rel in filter(None, listed):
-            source = REPO / rel
-            if source.exists() or source.is_symlink():
-                tar.add(source, arcname=f"wgsextract-cli-lab/{rel}", recursive=False)
-
-    dataset = fetch_dataset(housekeeping.LAB / "cache")
-    shutil.copy2(dataset, serve / "dataset.tar.gz")
-
-    guest = work / "guest"
-    shutil.copytree(HERE / "guest", guest)
-    shutil.copy2(app_contract.plan_path, guest / "gui-plan.json")
-    return {"serve": serve, "guest": guest, "dataset": dataset}
 
 
 def fetch_dataset(cache: Path) -> Path:
@@ -155,7 +125,25 @@ def fetch_dataset(cache: Path) -> Path:
     zipped = cache / "wgsextract-benchmark-hg19-mini.zip"
     if not zipped.exists() or sha256(zipped) != DATASET_SHA256:
         log("Downloading the HG00096 mini genome dataset...")
-        run(["curl", "-fsSL", "-o", str(zipped), DATASET_URL])
+        run(
+            [
+                "curl",
+                "-fsSL",
+                "--remove-on-error",
+                "--retry",
+                "3",
+                "--retry-all-errors",
+                "--connect-timeout",
+                "15",
+                "--max-time",
+                "120",
+                "--retry-max-time",
+                "150",
+                "-o",
+                str(zipped),
+                DATASET_URL,
+            ]
+        )
     if sha256(zipped) != DATASET_SHA256:
         raise SystemExit(f"Dataset checksum mismatch for {zipped}")
     unpacked = cache / "unpacked"
@@ -172,54 +160,7 @@ def dataset_dir() -> Path:
     return housekeeping.LAB / "cache" / "unpacked" / "hg19-mini-hg00096"
 
 
-class _QuietHandler(http.server.SimpleHTTPRequestHandler):
-    def log_message(self, format: str, *args: object) -> None:
-        pass
-
-
-@contextlib.contextmanager
-def http_server(directory: Path, host: str) -> Iterator[int]:
-    """Serve the artifacts over HTTP, so the guest downloads them like a user."""
-    handler = functools.partial(_QuietHandler, directory=str(directory))
-    server = http.server.ThreadingHTTPServer((host, 0), handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    try:
-        yield server.server_address[1]
-    finally:
-        server.shutdown()
-
-
 # --- machines -------------------------------------------------------------------
-
-
-class Machine:
-    """A disposable machine: created clean, destroyed after the run."""
-
-    serve_host = "127.0.0.1"  # where the host's artifact server listens
-    guest_host = "127.0.0.1"  # how the guest reaches it
-    results_in_guest = ""
-    guest_scripts_in_guest = ""
-    # Packages beyond the documented prerequisites, e.g. what an earlier
-    # release required of the user it is being updated from.
-    prerequisites: tuple[str, ...] = ()
-
-    def __init__(self, name: str, results: Path, guest: Path) -> None:
-        self.name, self.results, self.guest = name, results, guest
-
-    def __enter__(self) -> Machine:
-        self.create()
-        return self
-
-    def __exit__(self, *exc: object) -> None:
-        if os.environ.get("LAB_KEEP"):
-            log(f"Keeping machine {self.name} (LAB_KEEP set)")
-            return
-        self.destroy()
-
-    def create(self) -> None: ...
-    def destroy(self) -> None: ...
-    def exec(self, env: dict[str, str], command: str) -> int:
-        raise NotImplementedError
 
 
 SSH_KEY = housekeeping.LAB / "ssh" / "id_ed25519"
@@ -375,115 +316,6 @@ class TartMachine(Machine):
         return subprocess.run(["ssh", *SSH_OPTS, f"admin@{self.ip}", remote]).returncode
 
 
-class DockerMachine(Machine):
-    serve_host = "127.0.0.1"
-    guest_host = "host.docker.internal"
-    results_in_guest = "/results"
-    guest_scripts_in_guest = "/guest"
-
-    def __init__(self, name: str, results: Path, guest: Path) -> None:
-        super().__init__(name, results, guest)
-        self.docker = shutil.which("docker") or (
-            "/Applications/OrbStack.app/Contents/MacOS/xbin/docker"
-        )
-
-    def create(self) -> None:
-        housekeeping.mark_used(f"docker:{LINUX_IMAGE}")
-        if sys.platform.startswith("linux"):
-            # Docker Desktop and OrbStack forward host.docker.internal to the
-            # host's loopback; plain Linux Docker maps it to the bridge gateway,
-            # so serve there (reachable from containers, not from the network).
-            self.serve_host = subprocess.run(
-                [self.docker, "network", "inspect", "bridge", "--format",
-                 "{{(index .IPAM.Config 0).Gateway}}"],
-                capture_output=True, text=True, check=True,
-            ).stdout.strip()  # fmt: skip
-        run(
-            [
-                self.docker,
-                "run",
-                "-d",
-                "--name",
-                self.name,
-                "--platform",
-                "linux/amd64",
-                "--add-host",
-                "host.docker.internal:host-gateway",
-                "-v",
-                f"{self.results}:/results",
-                "-v",
-                f"{self.guest}:/guest:ro",
-                LINUX_IMAGE,
-                "sleep",
-                "infinity",
-            ],  # fmt: skip
-            stdout=subprocess.DEVNULL,
-        )
-        # The documented prerequisites a fresh Ubuntu user must install, with
-        # mirror fallback and a clear failure if no Ubuntu mirror answers.
-        with windows_vm.APT_INSTALL.open() as script:
-            apt = subprocess.run(
-                [self.docker, "exec", "-i", self.name, "bash", "-s", "--",
-                 "curl", "ca-certificates", *self.prerequisites],
-                stdin=script, capture_output=True, text=True,
-            )  # fmt: skip
-        if apt.returncode:
-            print(apt.stdout + apt.stderr, flush=True)
-            raise SystemExit(f"Installing the prerequisites failed ({apt.returncode}).")
-        # A normal (non-root) user account to install as.
-        run(
-            [
-                self.docker,
-                "exec",
-                self.name,
-                "sh",
-                "-c",
-                "useradd -m -s /bin/bash tester && chown tester /results"
-                + (
-                    # An Ubuntu desktop's first user, who may install packages.
-                    " && echo 'tester ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/tester"
-                    " && chmod 440 /etc/sudoers.d/tester"
-                    if "sudo" in self.prerequisites
-                    else ""
-                ),
-            ]  # fmt: skip
-        )
-
-    def destroy(self) -> None:
-        try:
-            if sys.platform.startswith("linux"):
-                # The container's users own what they wrote to /results; give
-                # it back to the host user (Docker Desktop and OrbStack map
-                # ownership), or the host can't write its verdict there.
-                chown = subprocess.run(
-                    [self.docker, "exec", self.name, "chown", "-R",
-                     f"{os.getuid()}:{os.getgid()}", "/results"],
-                    capture_output=True, text=True,
-                )  # fmt: skip
-                if chown.returncode:
-                    log(f"could not take back /results: {chown.stderr.strip()}")
-        finally:
-            subprocess.run([self.docker, "rm", "-f", self.name], capture_output=True)
-
-    def exec(self, env: dict[str, str], command: str) -> int:
-        flags = [f"--env={k}={v}" for k, v in env.items()]
-        return subprocess.run(
-            [
-                self.docker,
-                "exec",
-                "-u",
-                "tester",
-                "-w",
-                "/home/tester",
-                *flags,
-                self.name,
-                "bash",
-                "-lc",
-                command,
-            ]  # fmt: skip
-        ).returncode
-
-
 # What a GitHub macOS runner adds that a user's Mac doesn't have. The image's
 # Homebrew and JDKs reach every account (/etc/paths.d, the /usr/bin/java stub);
 # moved aside on the throwaway runner, the oracle's tool survey still fails the
@@ -541,6 +373,8 @@ class HostMachine(Machine):
 
     def share_results(self) -> None:
         """The results folder must be writable by the user; nothing else is shared."""
+        if sys.platform == "win32":
+            raise OSError("Sharing native runner results requires a Unix host")
         os.chmod(self.results, 0o777)
         for parent in self.results.parents:
             mode = os.stat(parent).st_mode
@@ -733,6 +567,9 @@ def run_scenario(
     gui: argparse.Namespace | None = None,
     install_dir: str | None = None,
     update_from: str | None = None,
+    *,
+    verify_update_source: bool = False,
+    use_apt_cache: bool = True,
 ) -> Path:
     stamp = time.strftime("%Y%m%d-%H%M%S")
     product = "gui" if gui else "cli"
@@ -744,16 +581,23 @@ def run_scenario(
     )
     results = work / "results"
     results.mkdir(parents=True)
-    artifacts = build_artifacts(work)
+    artifacts = build_artifacts(
+        work, REPO, fetch_dataset(housekeeping.LAB / "cache"), app_contract.plan_path
+    )
     meta: dict[str, object] = {"product": product}
     if install_dir:
         meta["install_dir"] = install_dir
     if update_from:
         meta["update_from"] = update_from
+    windows_target = target.startswith("windows")
+    interrupt = windows_target and not gui and mode == "install" and not sabotage
     if gui and target == "linux":
         if mode != "control":
             meta["installer"] = build_linux_gui_package(
-                gui.gui_repo, gui.gui_installer, artifacts["serve"]
+                gui.gui_repo,
+                gui.gui_installer,
+                artifacts["serve"],
+                use_apt_cache=use_apt_cache,
             )
             meta["installer_sha256"] = sha256(
                 artifacts["serve"] / str(meta["installer"])
@@ -764,7 +608,10 @@ def run_scenario(
     elif gui and target.startswith("windows"):
         if mode != "control":
             installer, meta["signed"] = build_windows_gui_installer(
-                gui.gui_repo, gui.gui_installer, artifacts["serve"]
+                gui.gui_repo,
+                gui.gui_installer,
+                artifacts["serve"],
+                use_apt_cache=use_apt_cache,
             )
             meta["installer"] = installer
             meta["installer_sha256"] = sha256(artifacts["serve"] / installer)
@@ -806,14 +653,22 @@ def run_scenario(
         )
     )
     # The machine first: a VM's host-side bridge address only exists once it runs.
-    if isinstance(machine, DockerMachine) and update_from in RELEASES_NEEDING_GIT:
-        machine.prerequisites = ("git",)
-    if isinstance(machine, DockerMachine) and gui:
-        # An Ubuntu desktop: its user may use sudo, it has Python and fontconfig
-        # (whose setup makes /usr/local/share/fonts), and Xvfb stands in for its
-        # display.
-        machine.prerequisites = ("sudo", "python3", "fontconfig", "xvfb", "xauth")
+    if isinstance(machine, DockerMachine):
+        machine.use_apt_cache = use_apt_cache
+        if gui:
+            # A desktop user may use sudo; Xvfb stands in for their display.
+            machine.apt_profile = "linux-app"
+            machine.prerequisites = apt_cache.LINUX_APP_PACKAGES
+        elif update_from in RELEASES_NEEDING_GIT:
+            machine.apt_profile = "linux/legacy-update"
+            machine.prerequisites = apt_cache.LINUX_UPDATE_PACKAGES
     with machine:
+        if not gui:
+            stage_cli_release(
+                artifacts["serve"],
+                "zip" if windows_target else "tar.gz",
+                interrupt=interrupt,
+            )
         if gui and gui.test_sign:
             assert isinstance(machine, windows_gui_vm.QemuWindowsGuiMachine)
             installer_path = artifacts["serve"] / str(meta["installer"])
@@ -842,6 +697,12 @@ def run_scenario(
                 env["LAB_INSTALL_DIR"] = install_dir
             if update_from:
                 env["LAB_UPDATE_FROM"] = update_from
+                if verify_update_source:
+                    env["LAB_VERIFY_UPDATE_SOURCE"] = "1"
+            if not gui:
+                del env["LAB_ARCHIVE_URL"]
+                env["LAB_SOURCE_REPO"] = base
+                env["LAB_SOURCE_TAG"] = LAB_RELEASE_TAG
             if gui:
                 env["LAB_DMG_URL"] = f"{base}/WGSExtract.dmg"
                 env["LAB_RUNNER_URL"] = f"{base}/gui-runner.tar.gz"
@@ -871,9 +732,10 @@ def run_scenario(
                 log(f"Running the app {mode} scenario on {target} machine {name}...")
                 machine.exec(env, "gui-scenario.ps1")
                 return results
-            if target.startswith("windows"):
+            if windows_target:
                 env["LAB_INSTALLER_URL"] = f"{base}/install_windows.bat"
-                env["LAB_ARCHIVE_URL"] = f"{base}/wgsextract-cli.zip"
+                if interrupt:
+                    env["LAB_INTERRUPT_SOURCE_PUBLICATION"] = "1"
                 log(f"Running the {mode} scenario on {target} machine {name}...")
                 machine.exec(env, "scenario.ps1")
                 return results
@@ -899,7 +761,7 @@ def cmd_prepare(args: argparse.Namespace) -> None:
     if args.repair_policy and args.target != "macos":
         raise SystemExit("--repair-policy is only supported for macos.")
     if args.target == "windows":
-        windows_vm.prepare()
+        windows_vm.prepare(use_apt_cache=not args.no_apt_cache)
         return
     if args.target == "windows-gui":
         windows_gui_vm.prepare_gui()
@@ -973,6 +835,13 @@ def cmd_prepare(args: argparse.Namespace) -> None:
 
 def cmd_run(args: argparse.Namespace) -> None:
     gui = args.gui_repo or args.gui_installer
+    verify_update_source = getattr(args, "verify_update_source", False)
+    if verify_update_source and (
+        not args.update_from or gui or args.target.startswith("windows")
+    ):
+        raise SystemExit(
+            "--verify-update-source requires --update-from for a POSIX CLI install."
+        )
     if gui and args.target not in ("macos", "windows", "linux", "host", "windows-host"):
         raise SystemExit("The app is tested on the macos, windows and linux targets.")
     if gui and args.target == "host" and sys.platform != "darwin":
@@ -994,6 +863,8 @@ def cmd_run(args: argparse.Namespace) -> None:
         args if gui else None,
         install_dir=args.install_dir,
         update_from=args.update_from,
+        verify_update_source=verify_update_source,
+        use_apt_cache=not args.no_apt_cache,
     )
     if args.no_judge:
         log(f"Evidence collected (judge it elsewhere): {results}")
@@ -1022,7 +893,9 @@ def judged_as_expected(results: Path, target: str) -> bool:
 def cmd_selftest(args: argparse.Namespace) -> None:
     missed = []
     for sabotage, expected in SABOTAGES.items():
-        results = run_scenario(args.target, "install", sabotage, None)
+        results = run_scenario(
+            args.target, "install", sabotage, None, use_apt_cache=not args.no_apt_cache
+        )
         judge(results, args.target)
         verdict = json.loads((results / "verdict.json").read_text())
         failed = {c["name"] for c in verdict["checks"] if not c["ok"]}
@@ -1035,233 +908,16 @@ def cmd_selftest(args: argparse.Namespace) -> None:
     sys.exit(1 if missed else 0)
 
 
-# Corruptions of a passing run's evidence, each of which the oracle must catch.
-MUTATIONS = {
-    "wrong-nonce": lambda r: (r / "nonce").write_text("0" * 32),
-    "missing-step": lambda r: (r / "evidence" / "uninstall.rc").unlink(),
-    "failed-step": lambda r: (r / "workload" / "evidence" / "snp.rc").write_text("1"),
-    "wrong-haplogroup": lambda r: _rewrite(
-        r / "workload" / "mt_haplo" / "haplogrep_results.txt", "H16a1", "H1"
-    ),
-    "missing-output": lambda r: shutil.rmtree(r / "workload" / "align"),
-    "empty-calls": lambda r: (r / "workload" / "snp" / "snps.vcf.gz").write_bytes(b""),
-    "leftover-state": lambda r: _append(
-        r / "inventory-after_uninstall.txt", f"dir\t{_planted(r)['leftover']}"
-    ),
-    "invisible-install": lambda r: shutil.copy2(
-        r / "inventory-baseline.txt", r / "inventory-after_install.txt"
-    ),
-    "contaminated-baseline": lambda r: _append(
-        r / "preexisting-tools.txt", f"samtools\t{_planted(r)['tool']}"
-    ),
-    "silent-y-failure": lambda r: (
-        r / "workload" / "evidence" / "y_haplo.log"
-    ).write_text(""),
-}
-
-
-def _json_edit(path: Path, edit: Callable[[Any], None]) -> None:
-    data = json.loads(path.read_text())
-    edit(data)
-    path.write_text(json.dumps(data))
-
-
-def _fail_action(report: Any) -> None:
-    action = json.loads(app_contract.plan_path.read_text())["steps"][0]["id"]
-    for step in report["steps"]:
-        if step.get("id") == action:
-            step["status"] = "failed"
-
-
-def _flip_signature(r: Path, step: str, app: gui_oracle.AppPlatform) -> None:
-    """The opposite of what the signature check saw: a local build accepted, or
-    a signed release refused (CI tests releases); either must fail the run."""
-    signed = json.loads((r / "lab-run.json").read_text())["signed"]
-    (r / "evidence" / f"{step}.rc").write_text("1" if signed else "0")
-    text = app.unsigned_text if signed else app.signed_text
-    (r / "evidence" / f"{step}.log").write_text(text + "\n")
-
-
-def _gui_platform(results: Path) -> gui_oracle.AppPlatform:
-    return gui_oracle.app_platform(json.loads((results / "lab-run.json").read_text()))
-
-
-def _preferences_left(r: Path, saved: dict[str, object] | None) -> None:
-    """The app's preferences file left behind, holding `saved` (None: no copy
-    saved). Only an empty one is excused (AppPlatform.emptied_preferences)."""
-    _append(
-        r / "inventory-after_uninstall.txt",
-        f"file\t{_planted(r)['home']}{_gui_platform(r).emptied_preferences}",
-    )
-    copy = r / "uninstall-preferences.plist"
-    copy.unlink(missing_ok=True)
-    if saved is not None:
-        copy.write_bytes(plistlib.dumps(saved, fmt=plistlib.FMT_BINARY))
-
-
-# The app reports its own setup, actions and uninstall; corrupting what it
-# reports must fail the run as surely as corrupting the outputs.
-GUI_MUTATIONS: dict[str, Callable[[Path], object]] = {
-    "wrong-nonce": MUTATIONS["wrong-nonce"],
-    "missing-step": MUTATIONS["missing-step"],
-    "wrong-haplogroup": MUTATIONS["wrong-haplogroup"],
-    "missing-output": MUTATIONS["missing-output"],
-    "empty-calls": MUTATIONS["empty-calls"],
-    "leftover-state": lambda r: _append(
-        r / "inventory-after_uninstall.txt",
-        f"dir\t{_planted(r)['home']}/Library/Application Support/dev.guiforcli.embed.wgsextract",
-    ),
-    "invisible-install": MUTATIONS["invisible-install"],
-    "contaminated-baseline": MUTATIONS["contaminated-baseline"],
-    "setup-failed": lambda r: _json_edit(
-        r / "setup-result.json", lambda d: d.update(status="failed")
-    ),
-    "action-failed": lambda r: _json_edit(r / "bundle-report.json", _fail_action),
-    "action-missing": lambda r: _json_edit(
-        r / "bundle-report.json", lambda d: d.update(steps=d["steps"][:-1])
-    ),
-    "uninstall-failed": lambda r: _json_edit(
-        r / "uninstall-result.json", lambda d: d.update(status="failed")
-    ),
-    "signature-flipped": lambda r: _flip_signature(r, "gatekeeper", gui_oracle.MACOS),
-    "gatekeeper-off": lambda r: (r / "gatekeeper-status.txt").write_text(
-        "assessments disabled\n"
-    ),
-    "no-window": lambda r: (r / _gui_platform(r).window_file).write_text(""),
-    "preferences-kept": lambda r: _preferences_left(r, {"NSWindow Frame main": "x"}),
-    "preferences-unsaved": lambda r: _preferences_left(r, None),
-    # The #448 race: a later step started while the app was still running setup.
-    "step-beside-setup": lambda r: _step_beside_setup(r / "timeline.tsv"),
-}
-_WIN_HOME = "C:/Users/lab user"
-_WIN_COMMON = [
-    "wrong-nonce",
-    "missing-step",
-    "wrong-haplogroup",
-    "missing-output",
-    "empty-calls",
-    "invisible-install",
-    "contaminated-baseline",
-    "setup-failed",
-    "action-failed",
-    "action-missing",
-    "uninstall-failed",
-    "step-beside-setup",
-]
-# The Windows app: the same, plus what a Windows uninstall can leave behind.
-WINDOWS_GUI_MUTATIONS: dict[str, Callable[[Path], object]] = {
-    **{name: GUI_MUTATIONS[name] for name in _WIN_COMMON},
-    "leftover-state": lambda r: _append(
-        r / "inventory-after_uninstall.txt",
-        f"dir\t{_WIN_HOME}/AppData/Local/WGSExtract-gui",
-    ),
-    "apps-entry-left": lambda r: _append(
-        r / "inventory-after_uninstall.txt",
-        "regkey\tHKEY_CURRENT_USER/Software/Microsoft/Windows/CurrentVersion/Uninstall/WGSExtract",
-    ),
-    "shortcut-left": lambda r: _append(
-        r / "inventory-after_uninstall.txt",
-        f"file\t{_WIN_HOME}/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/WGSExtract.lnk",
-    ),
-    "user-path-left": lambda r: _append(
-        r / "inventory-after_uninstall.txt",
-        f"reg\tHKCU:/Environment/Path\tExpandString:{_WIN_HOME}/.pixi/bin",
-    ),
-    "app-still-running": lambda r: _append(
-        r / "inventory-after_uninstall.txt",
-        f"proc\t{_WIN_HOME}/AppData/Local/WGSExtract/node/node.exe",
-    ),
-    "signature-flipped": lambda r: _flip_signature(r, "signature", gui_oracle.WINDOWS),
-    "no-window": lambda r: (r / "app-stdout.txt").write_text(""),
-}
-# The Linux app: the same, plus what removing a package can leave behind.
-LINUX_GUI_MUTATIONS: dict[str, Callable[[Path], object]] = {
-    **{name: GUI_MUTATIONS[name] for name in _WIN_COMMON},
-    "leftover-state": lambda r: _append(
-        r / "inventory-after_uninstall.txt",
-        "dir\t/home/tester/.local/share/WGSExtract-gui",
-    ),
-    "pixi-left": lambda r: _append(
-        r / "inventory-after_uninstall.txt", "dir\t/home/tester/.pixi"
-    ),
-    "desktop-entry-left": lambda r: _append(
-        r / "inventory-after_uninstall.txt",
-        "file\t/usr/share/applications/WGSExtract.desktop",
-    ),
-    "no-window": lambda r: (r / "app-stdout.txt").write_text(""),
-}
-
-
-def _step_beside_setup(timeline: Path) -> None:
-    rows = timeline.read_text().splitlines()
-    ms = next(r.split("\t")[0] for r in rows if "\tapp-launched " in r)
-    _append(timeline, f"{int(ms) + 1}\tstep-start uninstall")
-
-
-def _planted(results: Path) -> dict[str, str]:
-    """Paths the mutations plant, in the form the run's own machine records."""
-    meta = json.loads((results / "lab-run.json").read_text())
-    target = meta["target"]
-    if target.startswith("windows"):
-        return {
-            "home": "C:/Users/lab user",
-            "leftover": "C:/Users/lab user/.pixi",
-            "tool": "c:/msys64/ucrt64/bin/samtools.exe",
-        }
-    # host_platform is where lab.py ran; only for `host` is that the machine.
-    if target == "macos" or (
-        target == "host" and meta.get("host_platform") == "darwin"
-    ):
-        home = meta.get("home", "/Users/admin")
-        return {
-            "home": home,
-            "leftover": f"{home}/.pixi",
-            "tool": "/opt/homebrew/bin/samtools",
-        }
-    home = meta.get("home", "/home/tester")
-    return {
-        "home": home,
-        "leftover": f"{home}/.pixi",
-        "tool": "/usr/local/bin/samtools",
-    }
-
-
-def _rewrite(path: Path, old: str, new: str) -> None:
-    path.write_text(path.read_text().replace(old, new))
-
-
-def _append(path: Path, line: str) -> None:
-    path.write_text(path.read_text() + line + "\n")
-
-
-def copy_mutation_evidence(source: Path, destination: Path) -> None:
-    """Copy the whole results tree for mutation, excluding coordination files."""
-    shutil.copytree(
-        source,
-        destination,
-        symlinks=True,
-        ignore=shutil.ignore_patterns("*.lock", "*.guard"),
-    )
-
-
 def cmd_mutate(args: argparse.Namespace) -> None:
     """Corrupt copies of a passing run; the oracle must fail every one."""
     meta = json.loads((args.results / "lab-run.json").read_text())
     if not judge(args.results, meta["target"]):
         raise SystemExit("mutate needs a passing run to start from.")
     missed = []
-    if meta.get("product") != "gui":
-        mutations = MUTATIONS
-    elif meta["target"].startswith("windows"):
-        mutations = WINDOWS_GUI_MUTATIONS
-    elif meta["target"] == "linux":
-        mutations = LINUX_GUI_MUTATIONS
-    else:
-        mutations = GUI_MUTATIONS
-    for name, mutate in mutations.items():
+    for name, mutate in evidence_mutations.for_run(meta).items():
         copy = args.results.parent / f"mutant-{name}"
         shutil.rmtree(copy, ignore_errors=True)
-        copy_mutation_evidence(args.results, copy)
+        evidence_mutations.copy_mutation_evidence(args.results, copy)
         mutate(copy)
         print(f"\n--- mutation {name}")
         if judge(copy, meta["target"]):
@@ -1280,8 +936,18 @@ def main() -> None:
     # Stopping the lab (kill, Ctrl-C) still destroys its machines.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    apt_options = argparse.ArgumentParser(add_help=False)
+    apt_options.add_argument(
+        "--no-apt-cache",
+        action="store_true",
+        help="Install container prerequisites from today's Ubuntu mirrors without a cache.",
+    )
     sub = parser.add_subparsers(required=True)
-    p = sub.add_parser("prepare", help="Build the clean base image for a target.")
+    p = sub.add_parser(
+        "prepare",
+        parents=[apt_options],
+        help="Build the clean base image for a target.",
+    )
     p.add_argument("target", choices=["macos", "windows", "windows-gui"])
     p.add_argument(
         "--repair-policy",
@@ -1289,7 +955,11 @@ def main() -> None:
         help="Repair normal Gatekeeper policy in an existing macOS base, without rebuilding.",
     )
     p.set_defaults(func=cmd_prepare)
-    p = sub.add_parser("run", help="Run one scenario on a fresh machine and judge it.")
+    p = sub.add_parser(
+        "run",
+        parents=[apt_options],
+        help="Run one scenario on a fresh machine and judge it.",
+    )
     p.add_argument("target", choices=sorted(MACHINES))
     p.add_argument("--mode", choices=["install", "control"], default="install")
     p.add_argument("--sabotage", choices=sorted(SABOTAGES))
@@ -1332,8 +1002,17 @@ def main() -> None:
         metavar="TAG",
         help="Install this published release first, then update it to this tree.",
     )
+    p.add_argument(
+        "--verify-update-source",
+        action="store_true",
+        help="With --update-from, install that pin with this tree's POSIX installer.",
+    )
     p.set_defaults(func=cmd_run)
-    p = sub.add_parser("selftest", help="Every sabotage must make the verdict FAIL.")
+    p = sub.add_parser(
+        "selftest",
+        parents=[apt_options],
+        help="Every sabotage must make the verdict FAIL.",
+    )
     p.add_argument("target", choices=sorted(MACHINES))
     p.set_defaults(func=cmd_selftest)
     p = sub.add_parser("mutate", help="Corrupted copies of a passing run must FAIL.")

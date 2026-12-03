@@ -1,0 +1,186 @@
+"""Job records, bounded event histories and detached client snapshots."""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import logging
+import os
+import tempfile
+from collections import deque
+from collections.abc import Mapping
+from copy import deepcopy
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from .transport import Job as JobView
+from .transport import JobError, JobEvent, JobProgress, JobSummary, Kind, Status
+
+FINISHED = frozenset({"succeeded", "failed", "cancelled", "interrupted"})
+RECORD_SCHEMA = "wgsextract.job/1"
+MAX_JOB_EVENTS = 1024
+_VERBOSE_RESULT_FIELDS = ("provenance", "schema")
+
+
+def job_timestamp() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+@dataclass
+class Job:
+    id: str
+    op: str
+    kind: Kind
+    params: dict[str, Any]
+    status: Status = "queued"
+    created: str = field(default_factory=job_timestamp)
+    started: str | None = None
+    finished: str | None = None
+    exit_code: int | None = None
+    error: JobError | None = None
+    progress: JobProgress | None = None
+    result: dict[str, Any] | None = None
+    cancel_requested: str | None = None
+    card: bool | None = (
+        None  # its result card, as the request asked; None: the server's default
+    )
+    server_pid: int = field(default_factory=os.getpid)
+    events: deque[JobEvent] = field(
+        default_factory=lambda: deque(maxlen=MAX_JOB_EVENTS), repr=False
+    )
+
+    @property
+    def done(self) -> bool:
+        return self.status in FINISHED
+
+    def record(self) -> dict[str, Any]:
+        """What is saved: everything but the event history."""
+        data = {k: v for k, v in vars(self).items() if k != "events"}
+        return {"schema": RECORD_SCHEMA, **data}
+
+    def summary(self) -> JobSummary:
+        data: JobSummary = {
+            "id": self.id,
+            "op": self.op,
+            "status": self.status,
+            "created": self.created,
+        }
+        if self.finished is not None:
+            data["finished"] = self.finished
+        return data
+
+    def view(self, *, full: bool = False) -> JobView:
+        """The job as a client sees it: unset fields left out and, unless
+        ``full``, the result without its provenance."""
+        data: JobView = {
+            "id": self.id,
+            "op": self.op,
+            "kind": self.kind,
+            "status": self.status,
+            "created": self.created,
+        }
+        if full:
+            data["params"] = self.params
+        if self.started is not None:
+            data["started"] = self.started
+        if self.finished is not None:
+            data["finished"] = self.finished
+        if self.exit_code is not None:
+            data["exit_code"] = self.exit_code
+        if self.error is not None:
+            data["error"] = self.error
+        if self.progress is not None:
+            data["progress"] = self.progress
+        if self.cancel_requested is not None:
+            data["cancel_requested"] = self.cancel_requested
+        if self.result is not None:
+            data["result"] = self.result
+        return data if full else _compact_view(data)
+
+    def snapshot(self) -> JobSnapshot:
+        return JobSnapshot(deepcopy(self.view(full=True)), self.card)
+
+
+@dataclass(frozen=True)
+class JobSnapshot:
+    """A point-in-time job view; client-owned copies of nested data."""
+
+    _data: JobView = field(repr=False)
+    card: bool | None
+
+    @property
+    def id(self) -> str:
+        return self._data["id"]
+
+    @property
+    def op(self) -> str:
+        return self._data["op"]
+
+    @property
+    def status(self) -> Status:
+        return self._data["status"]
+
+    @property
+    def done(self) -> bool:
+        return self.status in FINISHED
+
+    @property
+    def params(self) -> dict[str, Any]:
+        return deepcopy(self._data.get("params", {}))
+
+    @property
+    def error(self) -> JobError | None:
+        return deepcopy(self._data.get("error"))
+
+    @property
+    def exit_code(self) -> int | None:
+        return self._data.get("exit_code")
+
+    def view(self, *, full: bool = False) -> JobView:
+        return deepcopy(self._data if full else _compact_view(self._data))
+
+
+def _compact_view(data: JobView) -> JobView:
+    data = data.copy()
+    data.pop("params", None)
+    if "result" in data:
+        data["result"] = {
+            k: v
+            for k, v in data["result"].items()
+            if k not in _VERBOSE_RESULT_FIELDS and v not in (None, [], {})
+        }
+    return data
+
+
+def read_record(path: Path) -> Job | None:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data.pop("schema", None)
+        return Job(**data)
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, TypeError, AttributeError) as e:
+        logging.warning(f"Ignoring unreadable job record {path}: {e}")
+        return None
+
+
+def save_record(directory: Path, record: Mapping[str, Any]) -> None:
+    path = directory / f"{record['id']}.json"
+    staged = path.with_suffix(".json.tmp")
+    staged.write_text(json.dumps(record, indent=1), encoding="utf-8", newline="\n")
+    os.replace(staged, path)
+
+
+def write_private_json(path: Path, data: Mapping[str, Any]) -> None:
+    """Atomically publish ``data`` readable by this user only."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(data, f, indent=1)
+        os.replace(temporary, path)
+    finally:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(temporary)

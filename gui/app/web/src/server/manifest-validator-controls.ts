@@ -18,8 +18,25 @@ export function validateAction(action: ActionSpec, basePath: string): void {
         requireNonEmpty(action.advancedTitle, `${basePath}.advancedTitle`);
     }
     validateTextIcon(action.textIcon, `${basePath}.textIcon`);
-    if (typeof action.command?.executable !== "string" || !action.command.executable.trim()) {
-        throw new BundleValidationError(`Action '${action.id}' must define a command executable.`);
+    const hasCommand = typeof action.command?.executable === "string" && action.command.executable.trim().length > 0;
+    const hasViewerInput = typeof action.viewerInput === "string" && action.viewerInput.trim().length > 0;
+    if (action.viewerInput != null && !hasViewerInput) {
+        throw new BundleValidationError(`Invalid ${basePath}.viewerInput: expected a non-empty control id.`);
+    }
+    const selection = action.checkSelection as { control?: unknown; kind?: unknown } | undefined;
+    const hasSelection = selection != null;
+    if (hasSelection && (typeof selection.control !== "string" || !selection.control.trim()
+        || !["all", "none", "recommended"].includes(String(selection.kind)))) {
+        throw new BundleValidationError(`Invalid ${basePath}.checkSelection: expected a control id and a kind of all, none or recommended.`);
+    }
+    if ([hasCommand, hasViewerInput, hasSelection].filter(Boolean).length > 1) {
+        throw new BundleValidationError(`Action '${action.id}' can define only one of command, viewerInput and checkSelection.`);
+    }
+    if (!hasCommand && !hasViewerInput && !hasSelection) {
+        throw new BundleValidationError(`Action '${action.id}' must define a command executable, viewerInput or checkSelection.`);
+    }
+    if (action.row != null && (typeof action.row !== "number" || !Number.isInteger(action.row) || action.row < 1)) {
+        throw new BundleValidationError(`Invalid ${basePath}.row: expected a positive integer.`);
     }
     validateConditions(action.visibleWhen, `${basePath}.visibleWhen`);
     validateConditions(action.disabledWhen, `${basePath}.disabledWhen`);

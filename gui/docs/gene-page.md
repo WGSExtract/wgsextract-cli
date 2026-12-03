@@ -2,9 +2,9 @@
 
 **Gene page**, in the WGS Extract sidebar below **Genome viewer**, shows one
 gene from your own files: its transcripts and exons, your variants in it with
-their annotations, and how well your reads cover each exon. Everything is read
-on this computer by the WGS Extract CLI (`wgsextract info gene`); nothing is
-downloaded, and nothing about your genome is sent anywhere.
+their annotations, and how well your reads cover each exon. **Show gene** reads
+files on this computer with `wgsextract info gene`. It does not download data
+or send information about your genome.
 
 ## Opening a gene
 
@@ -34,7 +34,7 @@ Enter a gene symbol or alias (NCBI RefSeq, such as `BRCA1`) and, optionally:
   export apply the same rules. **Where each annotation comes from** lists the
   VCF header lines (tool versions, the files annotated from) behind each column.
 - **Export TSV** writes the shown rows with `info gene --export` as
-  `<vcf stem>_<GENE>_<filter>_variants.tsv`, in the `wgse/` folder beside your
+  `<vcf stem>_<GENE>_<filter>_variants.tsv`, in the `WGSEv6/` folder beside your
   files or your output folder, and **Show in folder** reveals it.
 - **Open in genome viewer** opens the [genome viewer](genome-viewer.md) at the
   gene with your reads or variants, its gene span and the RefSeq transcripts
@@ -42,6 +42,40 @@ Enter a gene symbol or alias (NCBI RefSeq, such as `BRCA1`) and, optionally:
 
 ACMG classes are fastVEP's automated classification, for research only and
 not a diagnosis.
+
+## Open in gene.iobio
+
+For GRCh37 or GRCh38, choose **gene.iobio licence and privacy…** on a gene
+result. Read the notice and choose **Accept and open gene.iobio** to open
+`gene.iobio.io` in your default browser. WGS Extract does not bundle or install
+gene.iobio or its backend. The CLI has no external hand-off.
+
+gene.iobio is free for academic and personal use; any other use (including
+commercial) requires a licence from Frameshift Genomics (info@frameshift.io).
+Not for clinical use.
+
+The browser sends only the selected gene symbol and reference build in the
+link, along with ordinary browser request metadata. The gene and build may
+themselves be sensitive. WGS Extract does not send reads, variants, filenames,
+paths or sample IDs. The notice shows the local paths used for the current
+result. On gene.iobio, choose **Load** → **Specify files** and select each file
+with its matching index: BAM + BAI, CRAM + CRAI, or `.vcf.gz` + TBI or CSI.
+The notice marks filenames the picker does not accept, such as `.vcf.bgz`.
+Selecting local files on the website can expose them to iobio's servers through
+`waygate.iobio.io`; do not assume access is limited to the selected gene.
+Each launch requires fresh confirmation. The app records the last
+acceptance time and notice version locally, without recording the gene or
+build in the receipt.
+
+The desktop Gene page accepts local inputs, not remote URLs. gene.iobio's
+file URL parameters are for files its hosted backend can reach; they cannot
+load files from your computer. In a Chromium test against the live site
+(2026-11-26), the site annotated BRCA1 variants from a public VCF and index.
+With a synthetic loopback VCF and index, the browser sent those URLs to
+`backend.iobio.io/variantHeader`, which could not open them. There were no
+requests to the loopback file server. The site sent the page URL to Google
+Analytics both with the test file parameters and with just the gene and build.
+WGS Extract does not start a file server or add file parameters to the link.
 
 ## Missing data
 
@@ -57,7 +91,12 @@ command that provides it:
 | Research-only ACMG classes | `wgsextract vcf acmg --vcf-input VCF` |
 | A VCF | `wgsextract vcf call --input BAM` |
 
-The page never runs these itself: downloads happen only when you run them.
+When required reference files are missing (such as **Gene Maps** from
+`wgsextract ref gene-map` or the CRAM reference genome), **Show gene** stops
+before running and offers **Cancel**, **Continue** (if you installed them
+elsewhere), or **Install and Continue** — matching other desktop commands.
+Missing VCF annotation columns (VEP, ClinVar, gnomAD, ACMG) are listed under
+**Missing data** without blocking the page or prompting to download anything.
 T2T references have gene spans but no transcript models.
 
 ## Checking it

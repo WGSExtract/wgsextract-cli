@@ -38,6 +38,12 @@ import urllib.request
 from pathlib import Path
 
 OUT = Path("src/wgsextract_cli/commands/genotyping/str_catalog")
+CHANGE_NOTICE = (
+    "# Modified by WGS Extract from Illumina ExpansionHunter v5.0.0 (Apache-2.0)\n"
+    "# and STRchive v2.28.0 (MIT, Copyright (c) 2023 Harriet Dashnow).\n"
+    "# Selected loci and merged motifs, then converted to caller-specific BED.\n"
+    "# See provenance.json, ExpansionHunter-LICENSE.txt and STRchive-LICENSE.txt.\n"
+)
 _EH = "https://raw.githubusercontent.com/Illumina/ExpansionHunter/9f5db1d4ab72016b2d93330b9792842d71582622/variant_catalog"
 _STRCHIVE = "https://raw.githubusercontent.com/dashnowlab/STRchive/e964fa88df3b2189ee478cbd6eaad15bb28e3a0a/data/catalogs"
 
@@ -118,8 +124,8 @@ def build(build_name: str, cache: Path) -> list[tuple[str, int, int, list[str], 
     catalog = json.loads(fetch(f"expansionhunter_{build_name}", cache))
     strchive = {}
     for line in fetch(f"strchive_{build_name}", cache).decode().splitlines():
-        _chrom, _start, _end, motifs, name = line.split("\t")
-        strchive[name.split("_", 1)[1]] = motifs.split(",")
+        _chrom, _start, _end, motif_list, name = line.split("\t")
+        strchive[name.split("_", 1)[1]] = motif_list.split(",")
     rows = []
     for locus in catalog:
         ids = locus.get("VariantId") or [locus["LocusId"]]
@@ -154,9 +160,11 @@ def main() -> None:
     for build_name in ("hg38", "hg19"):
         rows = build(build_name, args.cache)
         with open(OUT / f"{build_name}.longtr.bed", "w", newline="\n") as f:
+            f.write(CHANGE_NOTICE)
             for chrom, start, end, motifs, name in rows:
                 f.write(f"{chrom}\t{start + 1}\t{end}\t{','.join(motifs)}\t{name}\n")
         with open(OUT / f"{build_name}.strkit.bed", "w", newline="\n") as f:
+            f.write(CHANGE_NOTICE)
             for chrom, start, end, motifs, name in rows:
                 f.write(f"{chrom}\t{start}\t{end}\tID={name};MOTIF={iupac(motifs)}\n")
     provenance = {

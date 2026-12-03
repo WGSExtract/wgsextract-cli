@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.fake_tools import FakeParabricks
+from tests.fakes.parabricks import FakeParabricks
 from tests.htslib_helpers import needs_tools, sam_to_bam, write_fasta
 from tests.test_realign import (
     _args as _args,
@@ -26,6 +26,9 @@ from tests.test_realign import (
     _visible as _visible,
 )
 from tests.test_realign import (
+    _write_realign_reference as _write_realign_reference,
+)
+from tests.test_realign import (
     genome_and_ref as genome_and_ref,
 )
 from tests.test_realign import (
@@ -39,6 +42,7 @@ from wgsextract_cli.commands.alignment import common, preparation, short_reads
 from wgsextract_cli.commands.realignment import steps as realign_steps
 from wgsextract_cli.core import parabricks
 from wgsextract_cli.core.alignment import memory as alignment_memory
+from wgsextract_cli.core.atomic_output import atomic_output_mode
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 
 
@@ -148,20 +152,13 @@ def test_stream_failure_leaves_no_fastqs_or_collate_spills(monkeypatch, source, 
     assert list(source.parent.glob(".collate_*")) == []
 
 
-@needs_tools("bwa", "samtools")
-@pytest.mark.parametrize("cram", [False, True], ids=["bam", "cram"])
-@pytest.mark.parametrize("markdup", [False, True], ids=["auto-marker", "markdup"])
-@pytest.mark.parametrize("aligner", ["bwa", "bwa-mem2"])
-def test_paired_stream_body_matches_files_including_discarded_reads(
-    tmp_path, genome_and_ref, monkeypatch, cram, markdup, aligner
-):
-    if realign.align_cmd.get_tool_path(aligner) is None:
-        pytest.skip(f"{aligner} unavailable")
-    monkeypatch.setattr(alignment_memory, "available_memory", lambda: 8 * 1024**3)
-    for module in (realign.align_cmd, preparation, short_reads):
-        monkeypatch.setattr(module, "streaming_mapping_fits", lambda *_a, **_kw: True)
-    genome, ref = genome_and_ref
-    source, pairs = _old_alignment(tmp_path, genome)
+@pytest.fixture(scope="module")
+def filtered_alignments(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> tuple[str, str, str, str, int]:
+    root = tmp_path_factory.mktemp("filtered-alignments")
+    genome, ref = _write_realign_reference(root)
+    source, pairs = _old_alignment(root, genome)
     records = _view("view", source).splitlines()
     extra = []
     for flag in (0x100, 0x800):
@@ -171,17 +168,33 @@ def test_paired_stream_body_matches_files_including_discarded_reads(
     extra.append(
         f"singleton\t73\told1\t1\t60\t100M\t*\t0\t0\t{genome[:100]}\t{'I' * 100}"
     )
-    source = sam_to_bam(
+    tie = records[0].split("\t")
+    tie[10] = "!" * len(tie[10])
+    extra.append("\t".join(tie))
+    bam = sam_to_bam(
         [*_view("view", "-H", source).splitlines(), *records, *extra],
-        tmp_path / "old" / "filtered.bam",
+        root / "old" / "filtered.bam",
     )
-    input_ref = None
-    if cram:
-        input_ref = str(write_fasta(tmp_path / "old" / "encode.fa", {"old1": genome}))
-        encoded = tmp_path / "old" / "filtered.cram"
-        run_command(["samtools", "view", "-C", "-T", input_ref, "-o", encoded, source])
-        run_command(["samtools", "index", encoded])
-        source = str(encoded)
+    input_ref = str(write_fasta(root / "old" / "encode.fa", {"old1": genome}))
+    cram = root / "old" / "filtered.cram"
+    run_command(["samtools", "view", "-C", "-T", input_ref, "-o", cram, bam])
+    run_command(["samtools", "index", cram])
+    return bam, str(cram), ref, input_ref, pairs
+
+
+@needs_tools("samtools")
+@pytest.mark.parametrize("cram", [False, True], ids=["bam", "cram"])
+@pytest.mark.parametrize("markdup", [False, True], ids=["auto-marker", "markdup"])
+@pytest.mark.parametrize("aligner", ["bwa", "bwa-mem2", "minimap2"])
+def test_paired_stream_body_matches_files_including_discarded_reads(
+    tmp_path, filtered_alignments, monkeypatch, ram, cram, markdup, aligner
+):
+    if realign.align_cmd.get_tool_path(aligner) is None:
+        pytest.skip(f"{aligner} unavailable")
+    # Exercise both streaming memory checks even on runners with little free RAM.
+    ram(16 * 1024**3)
+    bam, encoded, ref, input_ref, pairs = filtered_alignments
+    source = encoded if cram else bam
     if markdup:
         original = realign.align_cmd.get_tool_path
         for module in (realign.align_cmd, common, preparation, short_reads):
@@ -195,10 +208,11 @@ def test_paired_stream_body_matches_files_including_discarded_reads(
             _args(
                 source,
                 ref=ref,
-                input_ref=input_ref,
+                input_ref=input_ref if cram else None,
                 aligner=aligner,
                 outdir=str(tmp_path / mode),
                 keep_fastq=mode == "files",
+                **({"native_aligners": "off"} if aligner == "minimap2" else {}),
             )
         )
     files = tmp_path / "files" / "filtered_aligned.bam"
@@ -207,10 +221,100 @@ def test_paired_stream_body_matches_files_including_discarded_reads(
     assert body == _view("view", files)
     assert len(body.splitlines()) == pairs * 2
     assert "singleton" not in body
-    assert "-p " in _view("view", "-H", stream)
+    header = _view("view", "-H", stream)
+    if aligner == "minimap2":
+        # #1125: the default run never extracted a seekable mate pair.
+        assert ".fastq.gz" not in header
+    else:
+        assert "-p " in header
     assert ".fastq.gz" in _view("view", "-H", files)
     assert not list((tmp_path / "stream").glob("*.fastq.gz"))
     assert not list((tmp_path / "stream").glob(".collate_*"))
+
+
+@needs_tools("minimap2", "samtools")
+def test_1125_minimap2_memory_fallback_keeps_extraction_step(
+    tmp_path, genome_and_ref, monkeypatch, caplog
+):
+    genome, ref = genome_and_ref
+    source, pairs = _old_alignment(tmp_path, genome)
+    monkeypatch.setattr(realign_steps, "available_memory", lambda: 256 * 1024**2)
+    with caplog.at_level(logging.INFO):
+        realign.run(
+            _args(
+                source,
+                ref=ref,
+                aligner="minimap2",
+                outdir=tmp_path / "fallback",
+                native_aligners="off",
+            )
+        )
+    alignment = tmp_path / "fallback" / "x_aligned.bam"
+    assert len(_view("view", alignment).splitlines()) == pairs * 2
+    assert ".fastq.gz" in _view("view", "-H", alignment)
+    assert "does not fit available RAM" in caplog.text
+
+
+@needs_tools("minimap2", "samtools")
+def test_1125_forced_minimap2_extract_replaces_cached_mates(tmp_path, genome_and_ref):
+    genome, ref = genome_and_ref
+    source, pairs = _old_alignment(tmp_path, genome)
+    outdir = tmp_path / "out"
+    options = {
+        "ref": ref,
+        "aligner": "minimap2",
+        "outdir": outdir,
+        "native_aligners": "off",
+    }
+    realign.run(_args(source, **options, keep_fastq=True))
+    for path in outdir.glob("*.fastq.gz"):
+        path.write_bytes(b"stale FASTQ")
+    realign.run(_args(source, **options, force_steps=("extract",)))
+    assert not list(outdir.glob("*.fastq.gz"))
+    assert len(_view("view", outdir / "x_aligned.bam").splitlines()) == pairs * 2
+
+
+@needs_tools("minimap2", "samtools")
+def test_1125_failed_late_memory_fallback_keeps_previous_alignment(
+    tmp_path, genome_and_ref, monkeypatch, caplog
+):
+    genome, ref = genome_and_ref
+    source, _ = _old_alignment(tmp_path, genome)
+    outdir = tmp_path / "out"
+    output = outdir / "x_aligned.bam"
+    options = {
+        "ref": ref,
+        "aligner": "minimap2",
+        "outdir": outdir,
+        "native_aligners": "off",
+    }
+    with atomic_output_mode(True):
+        realign.run(_args(source, **options))
+        original = output.read_bytes()
+        monkeypatch.setattr(realign_steps, "available_memory", lambda: 8 * 1024**3)
+        monkeypatch.setattr(short_reads, "available_memory", lambda: 256 * 1024**2)
+        replace_file = os.replace
+        blocked_path = outdir / "x_R1.fastq.gz"
+
+        def refuse_publish(src, dst, **kwargs):
+            if Path(dst) == blocked_path:
+                raise PermissionError(f"could not publish {blocked_path.name}")
+            return replace_file(src, dst, **kwargs)
+
+        monkeypatch.setattr(os, "replace", refuse_publish)
+        with pytest.raises(PermissionError, match="could not publish x_R1"):
+            realign.run(_args(source, **options, sample="new-sample"))
+        assert output.read_bytes() == original
+
+        blocked_path = output
+        with (
+            caplog.at_level(logging.INFO),
+            pytest.raises(WGSExtractError, match="could not publish x_aligned"),
+        ):
+            realign.run(_args(source, **options, sample="new-sample"))
+    assert "Available RAM changed before streaming started" in caplog.text
+    assert output.read_bytes() == original
+    _view("quickcheck", output)
 
 
 @needs_tools("bwa", "samtools")
@@ -295,8 +399,8 @@ def test_cleanup_problem_does_not_fail_a_finished_realign(
     monkeypatch.setenv("PATH", f"{host.bin}{os.pathsep}{os.environ['PATH']}")
     fakes = _Fakes(monkeypatch)
 
-    def align(args):
-        fakes.align(args)
+    def align(args, *, before_write):
+        fakes.align(args, before_write=before_write)
         Path(args.r1).unlink()
 
     monkeypatch.setattr(realign.align_cmd, "run", align)

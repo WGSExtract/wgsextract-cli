@@ -1,38 +1,31 @@
 name: GUI CI
 
 # Lint and test the WGS Extract desktop app in gui/. It only runs when the app
-# (or its workflows) change; CLI-only changes skip it. CI Ubuntu, which lints
-# every workflow, skips app-only changes, so this lints the app's workflows.
+# (or its build inputs) change. CI Ubuntu, which lints every workflow,
+# skips app-only changes, so this lints the app's workflows.
 on:
-  push:
-    branches: [ main ]
-    paths:
-      - "gui/**"
-      - ".github/workflows/gui-*.yml"
-      - ".github/actions/**"
-      - "!gui/mockups/**"
-      - "!gui/site_src/**"
-      - "!gui/site/**"
-      - "!gui/scripts/*site*.py"
-      - "!**/*.md"
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     branches: [ main ]
     paths:
       - "gui/**"
+      - "scripts/gen_server_openapi.py"
+      - "scripts/installlab/gui/wgsextract-plan.json"
+      - "src/wgsextract_cli/server/http_api.py"
+      - "src/wgsextract_cli/server/transport*.py"
+      - "src/wgsextract_cli/core/output_schema.py"
       - ".github/workflows/gui-*.yml"
       - ".github/actions/**"
       - "!gui/mockups/**"
       - "!gui/site_src/**"
       - "!gui/site/**"
-      - "!gui/scripts/*site*.py"
       - "!**/*.md"
   schedule:
     - cron: "31 6 * * *"
   workflow_dispatch:
 
 concurrency:
-  group: gui-ci-${{ github.event_name }}-${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == 1 || github.event_name == 'pull_request') && github.ref || github.run_id }}${{ github.event.pull_request.draft && github.event.action != 'converted_to_draft' && '-draft' || '' }}
+  group: gui-ci-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}${{ github.event.pull_request.draft && github.event.action != 'converted_to_draft' && '-draft' || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -54,6 +47,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Set up lint-only Pixi environment
         uses: ./.github/actions/setup-pixi
         with:
@@ -72,6 +67,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # tests/wgsextract parses every bundle command with this checkout's CLI
       # parser (gui/../src), which needs the CLI's Python dependencies.
@@ -105,8 +102,13 @@ jobs:
           path: ~/.cache/ms-playwright
           key: viewer-chromium-${{ runner.os }}-${{ hashFiles('gui/app/package-lock.json') }}
 
+      - name: Install GUI Python lint tools
+        run: python3 -m pip install --group './pyproject.toml:lint'
+
       - name: Lint and test
-        run: python3 tools/tasks.py ci
+        run: |
+          python3 tools/tasks.py lint
+          python3 tools/tasks.py test
 
       # Direct invocation cannot silently skip if tool/browser provisioning breaks.
       - name: Require the offline viewer memory regression
@@ -125,12 +127,14 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up the app toolchain
         uses: ./.github/actions/setup-gui
         with:
           npm-install: ci-ignore-scripts
-          cli-python: ${{ runner.os != 'Windows' }}
+          cli-python: "true"
 
       - name: Run tests
         env:

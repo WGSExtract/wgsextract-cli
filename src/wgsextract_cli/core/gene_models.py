@@ -17,6 +17,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from wgsextract_cli.core.bgzf import bgzip_command
 from wgsextract_cli.core.ref_library.layout import download_dirs
 from wgsextract_cli.core.utils import WGSExtractError, popen, run_command
 
@@ -116,7 +117,7 @@ def write_transcripts(
     partial = path.with_name(path.name + ".tmp.gz")
     try:
         with open(partial, "wb") as out:
-            proc = popen(["bgzip", "-c"], stdin=subprocess.PIPE, stdout=out)
+            proc = popen(bgzip_command("-c"), stdin=subprocess.PIPE, stdout=out)
             assert proc.stdin is not None
             with proc.stdin as stdin:
                 for line in header:
@@ -150,14 +151,17 @@ def transcripts_path(reflib: str | None, build: str) -> Path | None:
 
 def delete_transcripts(reflib: str, build: str) -> list[Path]:
     """Remove ``build``'s transcript models; return those that remain."""
+    from wgsextract_cli.core.ref_library.download_manifest import manifest_path
+
     name = TRANSCRIPTS_NAME.format(build=build)
     left = []
     for folder in download_dirs(reflib):
         for path in (folder / name, folder / f"{name}.tbi"):
-            try:
-                path.unlink(missing_ok=True)
-            except OSError:
-                left.append(path)
+            for entry in (path, manifest_path(path)):
+                try:
+                    entry.unlink(missing_ok=True)
+                except OSError:
+                    left.append(entry)
     return left
 
 
@@ -177,6 +181,11 @@ def read_transcripts(
 ) -> list[Transcript]:
     """``symbol``'s transcripts overlapping chrom:start-end (0-based,
     half-open), read through the tabix index."""
+    from wgsextract_cli.core.ref_library.download_manifest import (
+        verify_indexed_download,
+    )
+
+    verify_indexed_download(path)
     result = run_command(
         ["tabix", str(path), f"{chrom}:{start + 1}-{end}"], capture_output=True
     )

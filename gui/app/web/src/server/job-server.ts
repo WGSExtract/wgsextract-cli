@@ -6,6 +6,8 @@ import type { JobServerAddress } from "./job-server-client.js";
 import { bundleEnvironment } from "./paths.js";
 import { isPlatformScriptReference, resolvePlatformScriptPath } from "./platform-scripts.js";
 import { localJobServerURL } from "./local-job-server-url.js";
+import type { NetworkMode } from "../../../shared/network-settings.js";
+import { cliNetworkArguments, isLegacyBundledCli, isWgsExtractCli } from "./cli-network-policy.js";
 
 const defaultStartupTimeoutSeconds = 60;
 
@@ -14,6 +16,8 @@ export interface JobServer {
     address: () => Promise<JobServerAddress | undefined>;
     /** Stops the server; the next `address()` starts a new one. */
     stop: (onlyAddress?: JobServerAddress) => void;
+    /** The current desktop mode for a new WGS Extract job, independent of the listener's lifetime. */
+    networkMode?: () => Promise<NetworkMode>;
 }
 
 /**
@@ -21,12 +25,13 @@ export interface JobServer {
  * reloads terminate it with every other process. A server that exits is started again
  * on next use.
  */
-export function createJobServer(spec: JobServerSpec, bundleRoot: string, runProcess: RunProcess): JobServer {
+export function createJobServer(spec: JobServerSpec, bundleRoot: string, runProcess: RunProcess, readMode?: () => Promise<NetworkMode>): JobServer {
+    const networkMode = isWgsExtractCli(spec.command.executable, spec.command.arguments) ? readMode : undefined;
     let starting: Promise<JobServerAddress | undefined> | undefined;
     let stopper: AbortController | undefined;
     let currentAddress: JobServerAddress | undefined;
 
-    async function start(): Promise<JobServerAddress | undefined> {
+    async function start(env: NodeJS.ProcessEnv): Promise<JobServerAddress | undefined> {
         const controller = new AbortController();
         stopper = controller;
         // {{appPid}} lets the server exit when the app dies, even when it is killed.
@@ -38,6 +43,13 @@ export function createJobServer(spec: JobServerSpec, bundleRoot: string, runProc
         return new Promise((resolve) => {
             let pending = "";
             let announced = false;
+            const clearCurrent = () => {
+                if (stopper === controller) {
+                    starting = undefined;
+                    stopper = undefined;
+                    currentAddress = undefined;
+                }
+            };
             const fail = (reason: string) => {
                 clearTimeout(timer);
                 if (!announced) {
@@ -49,7 +61,7 @@ export function createJobServer(spec: JobServerSpec, bundleRoot: string, runProc
             };
             const timer = setTimeout(() => fail(`no ready line within ${timeoutMs / 1000} seconds`), timeoutMs);
             const onStdout = (text: string) => {
-                if (announced) {
+                if (announced || stopper !== controller) {
                     return;
                 }
                 // Wrapper scripts may print other lines first.
@@ -71,28 +83,37 @@ export function createJobServer(spec: JobServerSpec, bundleRoot: string, runProc
                     }
                 }
             };
-            runProcess(executable, rendered.arguments ?? [], {
+            const args = rendered.arguments ?? [];
+            // The listener never transfers data. Its floor must allow all modes so
+            // new jobs can tighten or relax their own policy without restarting it.
+            runProcess(executable, networkMode ? cliNetworkArguments(args, "full") : args, {
                 cwd: bundleRoot,
-                env: { ...process.env, ...bundleEnvironment(bundleRoot) },
+                env,
                 signal: controller.signal,
                 maxOutputBytes: 64 * 1024,
                 onStdout,
+                onTerminated: () => {
+                    announced = true;
+                    clearTimeout(timer);
+                    clearCurrent();
+                    resolve(undefined);
+                },
             })
                 .then((result) => fail(`exited with code ${result.exitCode ?? result.signal}: ${result.stderr.trim().slice(-500)}`))
                 .catch((error: unknown) => fail(errorMessage(error)))
-                .finally(() => {
-                    if (stopper === controller) {
-                        starting = undefined;
-                        stopper = undefined;
-                        currentAddress = undefined;
-                    }
-                });
+                .finally(clearCurrent);
         });
     }
 
     return {
+        ...(networkMode ? { networkMode } : {}),
         address: () => {
-            starting ??= start();
+            const env = { ...process.env, ...bundleEnvironment(bundleRoot) };
+            // This CLI cannot apply per-job network modes. Use the guarded command fallback.
+            if (networkMode && isLegacyBundledCli(spec.command.executable, spec.command.arguments ?? [], env, bundleRoot)) {
+                return Promise.resolve(undefined);
+            }
+            starting ??= start(env);
             return starting;
         },
         stop: (onlyAddress) => {

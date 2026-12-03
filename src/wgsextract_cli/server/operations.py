@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import functools
 import inspect
-import ntpath
 import os
 import re
 import typing
@@ -26,6 +25,9 @@ from wgsextract_cli.api._params import (
     with_config_defaults,
 )
 from wgsextract_cli.api._runtime import READ_ONLY_COMMANDS
+from wgsextract_cli.commands._certification import Certification, command_certification
+from wgsextract_cli.core.folder_scope import FolderScope
+from wgsextract_cli.core.folder_scope import is_network_path as is_network_path
 from wgsextract_cli.core.remote_input import is_url
 from wgsextract_cli.core.results import CommandResult
 from wgsextract_cli.core.utils import UsageError
@@ -40,7 +42,7 @@ QUERIES = READ_ONLY_COMMANDS
 
 # What follows the contig of an interval (chr1:1-100, X:1,000-): a drive
 # letter followed by it on Windows is still a region, not a file path.
-_INTERVAL_END = re.compile(r"\d[\d,]*(-[\d,]*)?")
+_INTERVAL_END = re.compile(r"(?:\d[\d,]*(-[\d,]*)?|-\d[\d,]*)")
 
 
 class RequestError(Exception):
@@ -68,6 +70,13 @@ class Operation:
     @property
     def command(self) -> str:
         return self.params.COMMAND
+
+    @property
+    def certification(self) -> Certification:
+        return command_certification(self.params.certification_path())
+
+    def describe_run(self) -> str:
+        return f"Runs `wgsextract {self.command}` as a {self.kind}. {self.certification.describe()}"
 
     @property
     def tool_name(self) -> str:
@@ -131,6 +140,7 @@ class Operation:
             "op": self.name,
             "kind": self.kind,
             "summary": self.summary,
+            "certification": self.certification.level.value,
         }
         if self.may_delete:
             out["destructive"] = True
@@ -303,28 +313,8 @@ def _type_error(item: ParamField, expected: str) -> RequestError:
     return RequestError(400, "usage", f"{item.name!r} must be {expected}.")
 
 
-def is_network_path(text: str) -> bool:
-    """Whether Windows would reach ``text`` over the network or as a device:
-    a UNC (``\\\\host\\share``), ``\\\\?\\`` or ``\\\\.\\`` path, with either slash.
-    Opening one sends this user's NTLM credentials to the host, so it is
-    refused on every OS before anything touches the filesystem."""
-    head = text[:4].replace("/", "\\")
-    return (
-        head.startswith("\\\\")
-        or head == "\\??\\"
-        or ntpath.splitdrive(text)[0].startswith("\\\\")
-    )
-
-
-class PathGuard:
-    """What requests may do: the folders they may name, and whether they may
-    delete data an operation didn't make (``allow_destructive``). A path is
-    allowed when it is one of the folders or inside one, both as written and
-    with symbolic links resolved.
-
-    ``pathmod`` is the path flavour (``os.path``); everything before the
-    final ``realpath`` is lexical, so a refused path is never opened.
-    """
+class PathGuard(FolderScope):
+    """Apply the shared path policy to typed server requests."""
 
     def __init__(
         self,
@@ -333,57 +323,26 @@ class PathGuard:
         allow_destructive: bool = False,
         pathmod: Any = os.path,
     ) -> None:
+        super().__init__(roots, pathmod=pathmod)
         self.allow_destructive = allow_destructive
-        self.pathmod = pathmod
-        unique: dict[str, None] = {}
-        lexical: dict[str, None] = {}
-        for root in roots:
-            text = pathmod.expanduser(os.fspath(root))
-            unique[pathmod.realpath(text)] = None
-            lexical[self._lexical(text)] = None
-        self.roots = tuple(Path(r) for r in unique)
-        self._real_roots = tuple(unique)
-        # A root named through a symbolic link is allowed as written, too.
-        self._lexical_roots = tuple({**lexical, **unique})
-
-    def _lexical(self, text: str) -> str:
-        return str(self.pathmod.normpath(self.pathmod.abspath(text)))
-
-    def _inside(self, path: str, roots: tuple[str, ...]) -> bool:
-        case, sep = self.pathmod.normcase, self.pathmod.sep
-        path = case(path)
-        for root in map(case, roots):
-            if path == root or path.startswith(root.rstrip(sep) + sep):
-                return True
-        return False
-
-    def allows(self, path: str | os.PathLike[str]) -> bool:
-        """Whether a request may name ``path``."""
-        try:
-            self.check_path("path", path)
-        except RequestError:
-            return False
-        return True
 
     def check_path(self, name: str, value: str | os.PathLike[str]) -> None:
         text = os.fspath(value)
-        refused = RequestError(
-            403,
-            "path_not_allowed",
-            f"{name!r}: {text} is outside the folders this server may use "
-            "(serve --allow DIR, or config server_allowed_paths).",
-        )
-        text = self.pathmod.expanduser(text)
-        if is_network_path(os.fspath(value)) or is_network_path(text):
-            raise refused
-        if not self.pathmod.isabs(text):
+        refusal = self.refusal(text)
+        if refusal == "nul":
+            raise RequestError(400, "usage", f"{name!r} contains a NUL character.")
+        if refusal == "relative":
+            expanded = self.pathmod.expanduser(text)
             raise RequestError(
-                400, "usage", f"{name!r} must be an absolute path, not {text!r}."
+                400, "usage", f"{name!r} must be an absolute path, not {expanded!r}."
             )
-        if not self._inside(self._lexical(text), self._lexical_roots):
-            raise refused
-        if not self._inside(self.pathmod.realpath(text), self._real_roots):
-            raise refused
+        if refusal == "outside":
+            raise RequestError(
+                403,
+                "path_not_allowed",
+                f"{name!r}: {text} is outside the folders this server may use "
+                "(serve --allow DIR, or config server_allowed_paths).",
+            )
 
     def check(self, params: Params) -> Params:
         if params.deletes_data() and not self.allow_destructive:
@@ -396,6 +355,8 @@ class PathGuard:
         self._check_paths(params)
         params = with_config_defaults(params, only={"outdir"})
         self._check_paths(params)
+        for name, path in params.implied_paths():
+            self.check_path(name, path)
         return params
 
     def _check_paths(self, params: Params) -> None:
@@ -416,8 +377,6 @@ class PathGuard:
                         f"{item.name!r}: a server request can't read a file "
                         "with an @FILE operand.",
                     )
-        for name, path in params.implied_paths():
-            self.check_path(name, path)
 
     def _check_text(self, name: str, text: str) -> None:
         """A text value that names a file when one exists there (a BED file

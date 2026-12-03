@@ -2,7 +2,7 @@
 
 ``Settings`` (and its ``[dev]`` table, ``DevSettings``) is the one place a
 setting is declared. Loading, ``wgsextract config``, bug reports and
-docs/configuration.md all read it, so they cannot drift apart. Add a setting as
+the published configuration reference all read it. Add a setting as
 a field with ``setting(default, help, ...)``; its type annotation decides how
 config.toml values are checked.
 """
@@ -16,7 +16,9 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Final, Literal, cast, get_type_hints
 
+from wgsextract_cli.core.network_options import NETWORK_MODES
 from wgsextract_cli.core.paths import expand_path
+from wgsextract_cli.core.thread_count import parse_thread_count
 
 Kind = Literal["bool", "int", "float", "str", "paths", "table", "threads"]
 
@@ -119,18 +121,46 @@ class ServerSettings:
 class Settings:
     """Every config.toml setting, checked and with its default filled in."""
 
+    certification_notices: bool = setting(
+        True, "Log a notice when running commands at the Tested or Experimental level"
+    )
     allow_reference_downloads: bool = setting(
         False,
         "Allow first-use public reference/model downloads for commands with "
         "--download (hosts and request data: docs/privacy.md); no sample uploads",
+    )
+    network_mode: str = setting(
+        "full",
+        "Outbound network mode: full keeps existing opt-ins, low also requires "
+        "--allow-large-download for bulk transfers, off refuses network access",
+        choices=NETWORK_MODES,
+    )
+    cohort_min_samples: int = setting(
+        21,
+        "Cohort disclosure minimum for cohort size and callable participants",
+        minimum=1,
+    )
+    cohort_min_allele_count: int = setting(
+        10, "Cohort disclosure minimum for called ALT copies", minimum=1
+    )
+    cohort_min_carriers: int = setting(
+        10,
+        "Cohort disclosure minimum for both carriers and callable non-carriers",
+        minimum=1,
+    )
+    cohort_min_relatedness: float = setting(
+        0.09,
+        "Cohort warning cutoff on the qc relate scale (twice kinship)",
+        minimum=0.0,
+        maximum=1.0,
     )
     input_path: str | None = setting(
         None, "Default input BAM/CRAM or FASTQ file", path=True
     )
     output_directory: str | None = setting(
         None,
-        "Default output directory (default: wgse/ beside the primary input BAM, "
-        "CRAM, FASTQ, VCF or microarray file, or that folder if already wgse/)",
+        "Default output directory (default: WGSEv6/ beside the primary input BAM, "
+        "CRAM, FASTQ, VCF or microarray file, or that folder if already WGSEv6/)",
         path=True,
     )
     temp_directory: str | None = setting(
@@ -231,12 +261,23 @@ class Settings:
     dorado_executable: str | None = setting(
         None, "Path to ONT's dorado executable for `basecall`", path=True
     )
+    discvrseq_jar: str | None = setting(
+        None, "Path to DISCVRseq.jar for `vcf variantqc`", path=True
+    )
+    java17_executable: str | None = setting(
+        None,
+        "Path to a Java 17 binary for tools requiring Java 17 (such as `vcf variantqc`)",
+        path=True,
+    )
+    granite_executable: str | None = setting(
+        None, "Path to the granite executable for `vcf granite-qc`", path=True
+    )
     native_aligners: str | None = setting(
         None,
         "Apple Silicon: `align`/`realign` use wgse-bwa, wgse-bwa-mem2, "
         "wgse-bwa-mem3 and wgse-minimap2 when on PATH (auto, the default) or "
         "never (off); Linux: Bioconda's bwa-mem3 in place of bwa/bwa-mem2; "
-        "Windows x86-64: use wgse-bwa when installed",
+        "Windows x86-64: use wgse-bwa and wgse-minimap2 when installed",
         choices=AUTO_OFF,
         fold_case=True,
     )
@@ -246,12 +287,13 @@ class Settings:
     output_profile: str = setting(
         "default",
         "`align`/`realign`: default keeps --format; archive selects lossless "
-        "CRAM 3.1 (GATK 4.7+); calling selects compatible CRAM 3.0",
-        choices=("default", "archive", "calling"),
+        "CRAM 3.1 (GATK 4.7+); calling selects compatible CRAM 3.0; "
+        "fast selects faster, larger CRAM 3.1",
+        choices=("default", "archive", "calling", "fast"),
     )
     prefer_native_gpu: bool | None = setting(
         None,
-        "`align`/`realign`: on Windows, CUDA BWA is automatic when it fits; "
+        "`align`/`realign`: on Windows, native CUDA is automatic when it fits; "
         "set false to force CPU. Elsewhere, set true to prefer "
         "wgse-bwa's native GPU even above the RAM "
         "budget after normal sort step-down; retain explicit memory, otherwise "
@@ -370,7 +412,7 @@ class Settings:
     clair3_gpu_image: str | None = setting(
         None,
         "Clair3 GPU Docker image for `vcf clair3 --gpu` (default "
-        "hkubal/clair3:v2.0.5_gpu, pinned by digest)",
+        "hkubal/clair3:v2.0.6_gpu, pinned by digest)",
     )
     methylation_context: str = setting(
         "cpg",
@@ -384,6 +426,7 @@ class Settings:
         True, "`methylation pileup`: sum both strands of each CpG into one row"
     )
     default_input_vcf: str | None = setting(None, "Default input VCF file", path=True)
+    vcf_sample: str | None = setting(None, "Sample name for multi-sample VCFs")
     microarray_min_gq: int = setting(
         20, "Microarray minimum sample GQ (0 disables filtering)", minimum=0
     )
@@ -592,8 +635,6 @@ class SettingField:
         elif kind == "threads":
             ok = type(value) is int or isinstance(value, str)
             if ok:
-                from wgsextract_cli.core.resource_policy import parse_thread_count
-
                 try:
                     parse_thread_count(value)
                 except ValueError:
@@ -679,6 +720,10 @@ def _schema(cls: type) -> Mapping[str, SettingField]:
 SETTINGS: Final = _schema(Settings)
 DEV_SETTINGS: Final = _schema(DevSettings)
 SERVER_SETTINGS: Final = _schema(ServerSettings)
+PATH_SETTINGS = frozenset(name for name, item in SETTINGS.items() if item.info.path)
+DEV_PATH_SETTINGS = frozenset(
+    name for name, item in DEV_SETTINGS.items() if item.info.path
+)
 DEV_TABLE: Final = "dev"
 # Dev settings were top-level keys before the [dev] table; name the new place.
 MOVED_TO_DEV: Final = MappingProxyType(

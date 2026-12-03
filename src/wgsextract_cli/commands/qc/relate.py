@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from wgsextract_cli.api._runtime import checkpoint
-from wgsextract_cli.api.qc import RelateParams
+from wgsextract_cli.api._specs.qc import RelateParams
 from wgsextract_cli.commands.qc import _relate_vcf
 from wgsextract_cli.commands.vcf.basic import plain_reference
 from wgsextract_cli.core import sample_workspace, somalier_resources
@@ -306,7 +306,12 @@ def _extract(item: Input, sites: str, ref: str | None, work: Path) -> list[Path]
 
 
 def _sketch_inputs(
-    items: list[Input], params: RelateParams, reflib: str, work: Path, threads: int
+    items: list[Input],
+    params: RelateParams,
+    reflib: str,
+    work: Path,
+    threads: int,
+    custom_sites: str | None,
 ) -> None:
     prepared: dict[str, str] = {}
     with contextlib.ExitStack() as stack:
@@ -315,11 +320,7 @@ def _sketch_inputs(
             if item.kind == "sketch":
                 item.sketches = [Path(item.path)]
                 continue
-            sites = (
-                expand_path(params.sites)
-                if params.sites
-                else str(_sites_for(item, reflib))
-            )
+            sites = custom_sites or str(_sites_for(item, reflib))
             ref = _reference(item, params.ref, str(work), stack, prepared)
             jobs.append((item, sites, ref))
         if not jobs:
@@ -568,11 +569,8 @@ def _recorded_sex(item: Input) -> str | None:
     cached call is used."""
     if item.kind != "alignment":
         return None
-    from wgsextract_cli.commands.info.metrics import (
-        SEX_INFERENCE_VERSION,
-        cached_info,
-        sample_sex,
-    )
+    from wgsextract_cli.commands.info.cache import cached_info
+    from wgsextract_cli.commands.info.metrics import SEX_INFERENCE_VERSION, sample_sex
 
     if item.path.lower().endswith(".cram"):
         fact = sample_workspace.known("sex", item.path)
@@ -614,9 +612,9 @@ def _check_sample(sample: Sample, ped_sex: str | None) -> None:
     if sample.recorded_sex and sample.recorded_sex != sample.sex:
         warn(
             "sex_mismatch",
-            f"somalier finds {sample.name} {sample.sex}, but its recorded sex is "
-            f"{sample.recorded_sex}: check that {Path(sample.input.path).name} is "
-            "the right person's, or correct it with 'wgsextract sample set --sex'.",
+            "Somalier's inferred sex disagrees with a sample's recorded sex. "
+            "See the warning details in the result. Check that the input belongs "
+            "to the right person, or correct it with 'wgsextract sample set --sex'.",
             sample=sample.name,
             file=sample.input.path,
             inferred=sample.sex,
@@ -625,8 +623,8 @@ def _check_sample(sample: Sample, ped_sex: str | None) -> None:
     if ped_sex and ped_sex != sample.sex:
         warn(
             "ped_sex_mismatch",
-            f"{sample.name} is {ped_sex} in the pedigree, but its reads look "
-            f"{sample.sex}: the file may be someone else's.",
+            "Somalier's inferred sex disagrees with a sample's pedigree entry. "
+            "See the warning details; the file may belong to someone else.",
             sample=sample.name,
             expected=ped_sex,
             inferred=sample.sex,
@@ -764,7 +762,9 @@ def run_relate(params: RelateParams) -> None:
         dir=scratch_parent(outdir), prefix=".wgse_somalier_"
     ) as tmp:
         work = Path(tmp)
-        _sketch_inputs(items, params, reflib, work, threads)
+        if sites is not None:
+            sites = _relate_vcf.canonical_sites(sites, work)
+        _sketch_inputs(items, params, reflib, work, threads, sites)
         _warn_partial_vcfs(items)
         published = _publish(items, outdir / "somalier")
         # Every build's sites file lists the same SNPs and allele frequencies.

@@ -36,7 +36,12 @@ import xml.etree.ElementTree as ET
 import zipfile
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING or __package__:
+    from scripts.maintainer_files import sha256_file as sha256
+else:
+    from maintainer_files import sha256_file as sha256
 
 ROOT = Path(__file__).resolve().parent.parent
 CORPUS = ROOT / "tests" / "fixtures" / "v4_differential" / "corpus.json"
@@ -51,14 +56,6 @@ class CorpusError(RuntimeError):
 def load_corpus() -> dict[str, Any]:
     corpus: dict[str, Any] = json.loads(CORPUS.read_text())
     return corpus
-
-
-def sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1 << 20), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def tool(name: str) -> str:
@@ -127,6 +124,7 @@ def synthetic(outdir: Path) -> int:
     corpus = load_corpus()
     nodes = sorted({c["evidence"] for c in corpus["cases"] if c["evidence"]})
     nodes += sorted({f["evidence"] for f in corpus["completed_fixes"]} - set(nodes))
+    outdir.mkdir(parents=True, exist_ok=True)
     work = outdir / "synthetic"
     if work.exists():
         shutil.rmtree(work)

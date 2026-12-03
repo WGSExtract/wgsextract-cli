@@ -62,12 +62,31 @@ left out of its key. You can therefore resume with a different `--threads`.
 `vcf chain-annotate` keeps intermediate VCFs on failure and removes them
 after success unless you pass `--keep-intermediates`. Rerun after a failure
 with the same output folder to reuse completed annotations. Use
-`--force-step clinvar` to rerun every ClinVar step and the steps that depend
+`--force-step clinvar` to rerun ClinVar and the steps that depend
 on it, or `--force` (`--restart`) to rerun the chain. With `--region` or
 `--bed`, the chain reads only relevant contigs for steps that can move a
 variant during normalization or compose one from neighboring records. It
 then trims to the requested intervals, so those variants are not lost at
 interval boundaries.
+
+For best-effort offline annotation, add `--continue-on-error`. An unavailable
+or failed track leaves the last good VCF unchanged, and the remaining tracks
+still run. If at least one requested annotation succeeds, the chain publishes
+the result and exits 0. Check the manifest for `annotation_skipped` and
+`annotation_failed` warnings and the `annotations_applied`, `annotations_skipped`,
+and `annotations_failed` metrics. If none succeed, the run fails without
+publishing a replacement VCF. Partial runs keep their intermediates so a rerun
+in the same output folder can reuse completed steps after you fix or install
+the missing track. If requested GTEx processing fails or is skipped, the chain
+removes the previous GTEx sidecar only if its manifest contains a matching
+whole-file fingerprint. It warns if a sidecar remains but is not part of the
+current run. Cancelling an annotation stops the whole chain. The flag never
+downloads resources or bypasses path checks.
+
+Use `--dry-run` to see which steps would run or be reused, including
+publication and any requested table export. It writes the plan to
+`chain_annotate.plan.manifest.json` without running the steps or changing
+the resume journal or the published outputs.
 
 With `--tmp-dir` or `temp_directory`, a failed `realign` retains completed
 FASTQs in its run workspace. Rerunning the same command reuses those files
@@ -212,7 +231,7 @@ Each of the three commands takes these options:
 |---|---|
 | `--force` (alias `--no-resume`) | Rerun every step, ignoring the journal. |
 | `--force-step STEP` | Rerun `STEP` and the steps that use its outputs. Repeatable. For `analyze comprehensive`, `annotate` and `discovery` force the step for every VCF. |
-| `--dry-run` | Print each step, whether it would run or be skipped, and why. Runs nothing. |
+| `--dry-run` | Print each step, whether it would run or be skipped, and why. Realign also estimates disk space by stage and filesystem. |
 
 ```console
 $ wgsextract realign --input sample_hg19.bam --ref hs38.fa --dry-run
@@ -225,7 +244,47 @@ realign plan (sample_hg19_aligned.bam.steps.json):
 The plan is also in the run's [result manifest](result-manifest.md) as
 `details.steps`, along with the metrics `steps_run` and `steps_skipped`.
 Library users see each decision as a `step` progress event (see the
-[API](api.md)).
+[API](https://wgsextract.github.io/wgsextract-cli/api.html)).
+
+### Plan a realignment across two volumes
+
+Put collation and sort spills on a fast SSD with `--tmp-dir`, and keep the
+source and `--outdir` on another filesystem with room for the result. Two
+folders on one filesystem still share the same free space. Use reliable
+mounts and keep the output directory and its journal together; realign does
+not move your source or relocate checkpoints across volumes for you.
+
+```sh
+wgsextract realign --input /data/source.bam --ref /references/hs38.fa \
+  --outdir /data/realigned --tmp-dir /scratch/wgse \
+  --format CRAM --dry-run
+```
+
+Look at **remaining / free** for each stage and filesystem. The plan shows
+the bytes read, kept, used as scratch and written as new results. Existing
+files already occupy disk space. When a result is replaced atomically,
+the previous copy stays in place while the new one is written. Only the
+new copy counts against free space. Reused journal steps do not need to
+write their output again.
+Add `--json` or `--result-file PATH` to read the same estimates under
+`details.stage_plan`. The plan's top-level `volumes` show the maximum
+remaining requirement per filesystem, not the sum of stage estimates.
+`null` means a size or comparison is unknown. An offline preview of a remote input needs
+`--platform`; it leaves remote sizes and reuse unverified.
+
+Eligible paired short reads stream extraction into mapping and sorting, so
+there is no separate extraction checkpoint. If concurrent RAM is too low,
+realign can extract to files instead. ONT and PacBio normally stream tagged
+reads and use resumable chunks when eligible. `--keep-fastq` retains the
+extraction beside the result and takes the file path. Choose direct
+`--format CRAM` when the exact target FASTA is available to downstream
+readers; this reduces output size, not sort spill.
+
+For the [measured 30× HG002 restart](resource_estimates.md#realign-on-two-filesystems),
+budget about **56 GiB of SSD scratch** if the **48 GiB of FASTQs** are kept
+beside the result, or **104 GiB of SSD scratch** if the FASTQs are staged
+there. The BAM was about **31 GiB**, separate from the source. These are
+planning examples; use your own dry run before removing `--dry-run`.
 
 ## One run at a time
 
@@ -247,6 +306,15 @@ A killed analyze comprehensive run's tools are still writing out: bcftools (pid 
 ```
 
 Wait for them to exit, or stop them (`kill PID`, `docker stop NAME`), then rerun.
+
+On Linux and macOS, CLI shutdown also looks for tools that started a new
+session and outlived their launcher. This check depends on the tool
+retaining an inherited ownership marker and the OS letting the CLI read
+its environment. It cannot catch tools that re-exec with a clean environment
+or run under another account whose environment is not readable. Interrupt
+the CLI if a detached tool keeps an output pipe open and prevents it from
+reaching normal shutdown. On Windows, the CLI uses job objects, which do not
+depend on the tool's environment.
 
 ## Limits
 

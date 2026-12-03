@@ -23,6 +23,11 @@ SUITES = {
         "test_real_modkit_gives_the_same_calls_from_cram_as_from_bam or "
         "test_cram_without_region_matches_bam_and_skips_empty_contigs",
     ),
+    "tests/test_methylation_regions.py": (
+        "modkit",
+        "haplotypes_use_common_cpgs or cram_parquet_preserves_absent_haplotype or "
+        "phase_ambiguity_withholds_delta or untagged_alignment_names_the_missing_hp_tags",
+    ),
     "tests/test_genotyping_commands.py": (
         "ExpansionHunter",
         "test_str_on_hg19_says_notch2nlc_is_unavailable",
@@ -76,10 +81,14 @@ def main() -> None:
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--selection", default="all")
+    parser.add_argument("--output", type=Path, default=Path("out/optional-tools"))
     args = parser.parse_args()
-    out = Path("out/optional-tools")
+    out = args.output
     out.mkdir(parents=True, exist_ok=True)
-    for test in selected_suites(args.selection):
+    tests = selected_suites(args.selection)
+    for test in tests:
+        (out / f"{Path(test).stem}.xml").unlink(missing_ok=True)
+    for test in tests:
         tool, expression = SUITES[test]
         command = get_tool_path(tool)
         if not command:

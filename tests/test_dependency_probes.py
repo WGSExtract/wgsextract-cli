@@ -1,8 +1,9 @@
 """Version probes, dependency verification and the `deps check` report, run
 against small fake tools on the host's PATH and the fake pixi from
-tests/fake_tools.py."""
+tests/fakes/pixi.py."""
 
 import io
+import json
 import logging
 import os
 import platform
@@ -12,10 +13,13 @@ from pathlib import Path
 
 import pytest
 
-from tests.fake_tools import FakePixi, python_tool
+from tests.fake_tool_launchers import python_tool
+from tests.fakes.pixi import FakePixi
+from tests.fakes.pixi import fake_pixi as fake_pixi
 from wgsextract_cli import api
 from wgsextract_cli.cli.parser import build_parser
 from wgsextract_cli.core import dependency_checks, pixi_tools, windows_arm64
+from wgsextract_cli.core.config import scoped_config
 from wgsextract_cli.core.dependencies import clear_tool_caches, get_tool_path
 from wgsextract_cli.core.dependency_checks import (
     check_all_dependencies,
@@ -144,6 +148,10 @@ def test_version_probe_reads_each_tools_way_of_reporting(host, tool, body, expec
     _tool(host, tool, body)
 
     assert get_tool_version(tool) == expected
+    if tool == "bcftools":
+        assert get_tool_version(tool, full_banner=True) == (
+            "bcftools 1.21\nUsing htslib 1.21"
+        )
 
 
 def test_version_probe_without_the_tool(host):
@@ -248,7 +256,9 @@ def test_a_timed_out_probe_is_retried_with_a_longer_limit(host, tmp_path, monkey
     second, every time."""
     log = tmp_path / "runs.log"
     _tool(
-        host, "samtools", _logging_runs(log) + 'time.sleep(4); print("samtools 1.21")'
+        host,
+        "samtools",
+        _logging_runs(log) + 'time.sleep(2.25); print("samtools 1.21")',
     )
     # The clock: the real limits are a minute, then three.
     monkeypatch.setattr(dependency_checks, "VERSION_PROBE_TIMEOUT", 2)
@@ -321,6 +331,7 @@ def test_a_probe_never_installs_an_environment(host, fake_pixi, tmp_path, change
         fake_pixi.uninstall("pacbio")
     else:
         fake_pixi.set(info_stdout="WARN pixi is updating")
+        pixi_tools.clear_pixi_caches()
 
     version = get_tool_version("sniffles")
 
@@ -329,6 +340,60 @@ def test_a_probe_never_installs_an_environment(host, fake_pixi, tmp_path, change
     assert "install --locked" in version and version.endswith("-e pacbio")
     assert _runs(log) == 0
     assert fake_pixi.installed("pacbio") == (change != "uninstalled")
+
+
+@posix_pixi
+def test_1723_probe_version_changes_after_optional_environment_reinstall(
+    host, fake_pixi
+):
+    prefix = fake_pixi.env("pacbio", locked=("sniffles",))
+    python_tool(prefix / "bin", "sniffles", 'print("Sniffles2 2.6.3")')
+    assert get_tool_version("sniffles") == "Sniffles2 2.6.3"
+
+    fake_pixi.uninstall("pacbio")
+    python_tool(prefix / "bin", "sniffles", 'print("Sniffles2 2.7.0")')
+    fake_pixi.install("pacbio")
+
+    assert get_tool_version("sniffles") == "Sniffles2 2.7.0"
+
+
+def test_1723_parallel_probes_preserve_order_and_scoped_config(host, tmp_path):
+    marker = tmp_path / "granite-started"
+    _tool(
+        host,
+        "samtools",
+        f"""
+for _ in range(500):
+    if os.path.isfile({str(marker)!r}):
+        break
+    time.sleep(0.02)
+else:
+    sys.exit(127)
+print("samtools 1.21")
+""",
+    )
+    granite = _tool(
+        tmp_path / "configured",
+        "granite",
+        f'open({str(marker)!r}, "w").close(); print("granite (0.5.0)")',
+    )
+    config = tmp_path / "config.toml"
+    config.write_text(f"granite_executable = {json.dumps(granite)}\n", encoding="utf-8")
+
+    with scoped_config(config):
+        results = check_all_dependencies(["samtools", "granite"], [])
+        assert _same_path(get_tool_path("granite"), granite)
+
+    assert get_tool_path("granite") is None
+    requested = [
+        (row["name"], row["version"])
+        for row in results["mandatory"]
+        if row["name"] not in {"WGSExtract-cli", "Python Runtime"}
+    ]
+    assert requested == [
+        ("samtools", "samtools 1.21"),
+        ("granite", "granite (0.5.0)"),
+    ]
 
 
 # Verifying dependencies.
@@ -375,6 +440,7 @@ def test_check_all_dependencies_marks_crashing_tools_missing(host):
 
     by_name = {r["name"]: r for r in results["mandatory"] + results["optional"]}
     assert list(by_name) == [
+        "WGSExtract-cli",
         "Python Runtime",
         "samtools",
         "bcftools",
@@ -432,11 +498,11 @@ def test_a_slow_lockfile_query_still_gives_the_install_hint(
     slow = python_tool(
         tmp_path / "slow-pixi",
         "pixi",
-        _logging_runs(log) + "import subprocess, sys, time\ntime.sleep(4)\n"
+        _logging_runs(log) + "import subprocess, sys, time\ntime.sleep(2.25)\n"
         f"sys.exit(subprocess.call([{str(fake_pixi.exe)!r}, *sys.argv[1:]]))\n",
     )
     monkeypatch.setenv("PIXI_EXE", str(slow))
-    # The clock: only the first limit shrinks, below the 4 s stall; the
+    # The clock: only the first limit shrinks, below the 2.25 s stall; the
     # retry keeps its real budget so a slow runner can't fail this test.
     retry = pixi_tools.PIXI_QUERY_TIMEOUTS[-1]
     monkeypatch.setattr(pixi_tools, "PIXI_QUERY_TIMEOUTS", (2, retry))

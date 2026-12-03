@@ -6,6 +6,7 @@ import gzip
 import hashlib
 import json
 import platform
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -22,6 +23,36 @@ def _git(root: Path, *args: str) -> str:
     return subprocess.check_output(["git", "-C", str(root), *args], text=True).strip()
 
 
+def _stage_impact_scripts(root: Path) -> None:
+    """Keep the real scripts' repository-relative discovery in the fixture."""
+    scripts = root / "scripts"
+    scripts.mkdir()
+    names = (
+        "ci_check_moves",
+        "ci_impact_diff",
+        "ci_impact_gate",
+        "ci_impact_import_smoke",
+        "ci_impact_lines",
+        "ci_impact_observations",
+        "ci_impact_results",
+        "ci_impact_scopes",
+        "ci_impact_shadow",
+        "ci_impact_static",
+        "ci_impact_symbols",
+        "ci_impact_wide",
+        "ci_run_tests",
+        "ci_select_tests",
+        "ci_test_cache",
+        "ci_test_dependencies",
+        "ci_test_tiers",
+        "maintainer_git",
+    )
+    for name in names:
+        file = f"{name}.py"
+        shutil.copyfile(ROOT / "scripts" / file, scripts / file)
+    shutil.copyfile(ROOT / "pixi.toml", root / "pixi.toml")
+
+
 @pytest.mark.parametrize(
     "gate_receipt",
     [None, '{"mode": "symbol",', '{"mode": "symbol", "selection": {"bad": true}}'],
@@ -34,20 +65,24 @@ def test_shadow_reports_source_scans_and_base_only_failures(
     _git(tmp_path, "config", "user.email", "test@example.test")
     _git(tmp_path, "config", "user.name", "Test")
     _git(tmp_path, "config", "commit.gpgsign", "false")
+    _git(tmp_path, "config", "core.autocrlf", "false")
     cmd_path = "src/wgsextract_cli/commands/writer.py"
+    # tmp_path keeps the stand-in tests in the platform lane.
     fixture_files = {
         cmd_path: "def write(path):\n    path.write_text('ok\\n')\n",
-        "pixi.lock": "lock\n",
-        "tests/test_text_newlines.py": "def test_newline():\n    assert False\n",
-        "tests/test_command_needs.py": "def test_needs():\n    pass\n",
-        "tests/test_writer.py": "def test_writer():\n    pass\n",
-        "tests/test_unrun.py": "def test_unrun():\n    pass\n",
-        "tests/test_qualify_30x.py": "def test_qualify():\n    pass\n",
+        "tests/test_import_layers.py": "def test_layers(tmp_path): pass\n",
+        "tests/test_text_newlines.py": "def test_newline(tmp_path):\n    assert False\n",
+        "tests/test_command_needs.py": "def test_needs(tmp_path): pass\n",
+        "tests/test_writer.py": "def test_writer(tmp_path): pass\n",
+        "tests/test_unrun.py": "def test_unrun(tmp_path): pass\n",
+        "tests/test_qualify_30x.py": "def test_qualify(tmp_path): pass\n",
     }
     for file, contents in fixture_files.items():
         target = tmp_path / file
         target.parent.mkdir(exist_ok=True, parents=True)
         target.write_text(contents)
+    # #1515: the observation hash describes the Git blob, not host text newlines.
+    (tmp_path / "pixi.lock").write_bytes(b"lock\n")
     _git(tmp_path, "add", ".")
     _git(tmp_path, "commit", "-m", "Common base")
     _git(tmp_path, "switch", "-c", "pr")
@@ -56,11 +91,12 @@ def test_shadow_reports_source_scans_and_base_only_failures(
     pr_head = _git(tmp_path, "rev-parse", "HEAD")
     _git(tmp_path, "switch", "main")
     (tmp_path / "tests/test_qualify_30x.py").write_text(
-        "def test_qualify():\n    assert False\n"
+        "def test_qualify(tmp_path):\n    assert False\n"
     )
     _git(tmp_path, "commit", "-am", "Introduce base-only failure")
     base = _git(tmp_path, "rev-parse", "HEAD")
     _git(tmp_path, "merge", "--no-ff", "-m", "Synthetic PR test tree", "pr")
+    _stage_impact_scripts(tmp_path)
 
     output = tmp_path / "out"
     output.mkdir()
@@ -113,54 +149,251 @@ def test_shadow_reports_source_scans_and_base_only_failures(
     gate = output / "gate.json"
     if gate_receipt is not None:
         gate.write_text(gate_receipt)
-    cli = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            "import sys; sys.path.insert(0, sys.argv.pop(1)); "
-            "from scripts.ci_impact_shadow import main; main()",
-            str(ROOT),
-            "--selection",
-            "all",
-            "--outcome",
-            "failure",
-            "--observations",
-            str(evidence),
-            "--junit",
-            str(xml),
-            "--summary",
-            str(output / "summary.md"),
-            "--output",
-            str(output / "report.json"),
-            "--run-id",
-            "1",
-            "--attempt",
-            "1",
-            "--gate-decision",
-            str(gate),
-        ],
-        cwd=tmp_path,
-        capture_output=True,
-        text=True,
+    _impact_script(
+        tmp_path,
+        "shadow",
+        "--selection",
+        "all",
+        "--outcome",
+        "failure",
+        "--observations",
+        str(evidence),
+        "--junit",
+        str(xml),
+        "--summary",
+        str(output / "summary.md"),
+        "--output",
+        str(output / "report.json"),
+        "--run-id",
+        "1",
+        "--attempt",
+        "1",
+        "--gate-decision",
+        str(gate),
     )
-    assert cli.returncode == 0, cli.stdout + cli.stderr
     report = json.loads((output / "report.json").read_text())
     assert report["tested_base"] == base
     assert report["pr_head"] == pr_head
+    assert report["observation_gap"] is None, report["observation_gap"]
     if gate_receipt is None:
         assert report["comparable"]
     else:
         assert not report["comparable"]
         assert report["gate_mode"] == "unknown-invalid-decision"
     assert "tests/test_unrun.py" not in report["actual_results"]
-    assert len(report["variants"]) == 4
+    line = report["variants"].pop("line")
+    assert line["status"] == "no-paired-map"
+    assert line["selected"] == report["effective_selected"]
+    assert line["nightly_recall"] is None
     for variant in report["variants"].values():
-        assert {"tests/test_text_newlines.py", "tests/test_command_needs.py"} <= set(
-            variant["selected"]
-        )
+        assert {
+            "tests/test_import_layers.py",
+            "tests/test_text_newlines.py",
+            "tests/test_command_needs.py",
+        } <= set(variant["selected"])
         assert variant["observed_omitted_failures"] == ["tests/test_qualify_30x.py"]
         assert variant["estimated_test_minutes"] == 0.1
     assert "not proof of PR origin" in (output / "summary.md").read_text()
+
+
+BRANCHY_SOURCE = "src/wgsextract_cli/branchy.py"
+BRANCHY_TESTS = tuple(
+    f"tests/test_{name}.py" for name in ("left", "also_left", "right", "branchy")
+)
+
+
+def _run(root: Path, *args: str) -> str:
+    result = subprocess.run(
+        [sys.executable, *args],
+        cwd=root,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    return result.stdout
+
+
+def _impact_script(root: Path, name: str, *args: str) -> str:
+    return _run(root, "-m", f"scripts.ci_impact_{name}", *args)
+
+
+@pytest.fixture(scope="module")
+def nightly_line_checkout(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    base = tmp_path_factory.mktemp("nightly-line-checkout")
+    _git(base, "init", "-b", "main")
+    _git(base, "config", "user.email", "test@example.test")
+    _git(base, "config", "user.name", "Test")
+    _git(base, "config", "commit.gpgsign", "false")
+    test_a, test_b, test_c, contract = BRANCHY_TESTS
+    files = {
+        BRANCHY_SOURCE: "def branchy(left):\n    if left:\n        return 1\n    return 2\n",
+        "pytest.ini": "[pytest]\npythonpath = src/wgsextract_cli\n",
+        "pixi.lock": "lock\n",
+        "test-data/frozen.txt": "fixture",
+        "tests/test_text_newlines.py": "def test_newlines(tmp_path): pass\n",
+        contract: "def test_contract(tmp_path): pass\n",
+        **{
+            test: "from branchy import branchy\n\ndef test_branch():\n"
+            f"    assert branchy({arg}) == {expected}\n"
+            for test, arg, expected in (
+                (test_a, True, 1),
+                (test_b, True, 1),
+                (test_c, False, 2),
+            )
+        },
+    }
+    for path, contents in files.items():
+        target = base / path
+        target.parent.mkdir(exist_ok=True, parents=True)
+        target.write_text(contents)
+    _git(base, "add", ".")
+    _git(base, "commit", "-m", "Nightly tested base")
+    _stage_impact_scripts(base)
+
+    (base / "out").mkdir()
+    # The lean merge-queue policy lane installs coverage, not pytest-cov.
+    _run(
+        base,
+        "-c",
+        """
+import sys
+import pytest
+from coverage import Coverage
+
+cov = Coverage(config_file=False, data_file="out/.coverage",
+               include=["*/src/wgsextract_cli/*"])
+cov.set_option("run:core", "ctrace")
+
+class Contexts:
+    @pytest.hookimpl(hookwrapper=True)
+    def pytest_runtest_call(self, item):
+        cov.switch_context(item.nodeid + "|run")
+        try:
+            yield
+        finally:
+            cov.switch_context("")
+
+with cov.collect():
+    status = pytest.main(sys.argv[1:], plugins=[Contexts()])
+cov.save()
+sys.exit(status)
+""",
+        "-q",
+        "--rootdir=.",
+        "-p",
+        "no:pytest_cov",
+        "-o",
+        "addopts=",
+        "-c",
+        "pytest.ini",
+        "--basetemp=out/pytest",
+        "--junitxml=out/nightly.xml",
+    )
+    metadata = ("--coverage-file", "out/.coverage", "--run-id", "1", "--attempt", "1")
+    _impact_script(
+        base,
+        "observations",
+        *metadata,
+        "--junit",
+        "out/nightly.xml",
+        "--output",
+        "out/map.gz",
+    )
+    assert "bytes" in _impact_script(
+        base, "lines", *metadata, "--output", "out/lines.gz"
+    )
+    return base
+
+
+@pytest.mark.skipif(
+    platform.system() != "Linux" or platform.machine() != "x86_64",
+    reason="trusted Linux x64 coverage profile",
+)
+@pytest.mark.parametrize(
+    "change", ["replacement", "fixture-drift", "insertion", "corrupt-cache"]
+)
+def test_1452_line_shadow_uses_prior_base_contexts_without_deduplicating_tests(
+    tmp_path: Path,
+    nightly_line_checkout: Path,
+    change: str,
+) -> None:
+    shutil.copytree(nightly_line_checkout, tmp_path, dirs_exist_ok=True)
+    test_a, test_b, test_c, contract = BRANCHY_TESTS
+    source = tmp_path / BRANCHY_SOURCE
+    original = source.read_text()
+    if change == "corrupt-cache":
+        # A gzip header followed by the reserved DEFLATE block type.
+        (tmp_path / "out/lines.gz").write_bytes(b"\x1f\x8b\x08\x00\0\0\0\0\0\xff\x07")
+    if change == "fixture-drift":
+        (tmp_path / "test-data/frozen.txt").write_text("different fixture")
+        _git(tmp_path, "commit", "-am", "Change an input outside tests")
+    _git(tmp_path, "switch", "-c", "pr")
+    changed = (
+        original.replace("    return 2", "    left = False\n    return 2")
+        if change == "insertion"
+        else original.replace("return 1", "return 10")
+    )
+    source.write_text(changed)
+    _git(tmp_path, "commit", "-am", "Edit one body")
+    _git(tmp_path, "switch", "main")
+    _git(tmp_path, "merge", "--no-ff", "-m", "Synthetic PR tree", "pr")
+    _impact_script(
+        tmp_path,
+        "gate",
+        "--event",
+        "pull_request",
+        "--base",
+        "HEAD^1",
+        "--legacy",
+        "all",
+        "--observations",
+        "out/map.gz",
+        "--output",
+        "out/gate.json",
+    )
+    _impact_script(
+        tmp_path,
+        "shadow",
+        "--observations",
+        "out/map.gz",
+        "--line-map",
+        "out/lines.gz",
+        "--junit",
+        "out/not-run.xml",
+        "--summary",
+        "out/summary.md",
+        "--output",
+        "out/report.json",
+        "--selection",
+        "all",
+        "--outcome",
+        "skipped",
+        "--run-id",
+        "2",
+        "--attempt",
+        "1",
+        "--gate-decision",
+        "out/gate.json",
+    )
+    report = json.loads((tmp_path / "out/report.json").read_text())
+    line = report["variants"]["line"]
+    if change == "replacement":
+        assert report["gate_mode"] == "symbol"
+        assert {test_a, test_b, test_c, contract} <= set(report["effective_selected"])
+        assert line["status"] == "eligible"
+        assert set(line["selected"]) == set(report["effective_selected"]) - {test_c}
+        assert line["estimated_test_minutes"] is not None
+    else:
+        assert (
+            line["status"]
+            == {
+                "fixture-drift": "input-drift",
+                "insertion": "unanchored-edit",
+                "corrupt-cache": "invalid-or-unavailable-map",
+            }[change]
+        )
+        assert line["selected"] == report["effective_selected"]
 
 
 def test_foreign_observation_map_is_not_comparable(tmp_path: Path) -> None:

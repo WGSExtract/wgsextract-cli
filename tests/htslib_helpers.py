@@ -1,10 +1,13 @@
 """Skip markers and tiny indexed files for tests that run samtools/bcftools/htslib."""
 
 import gzip
+import hashlib
+import json
 import random
 import subprocess
 from argparse import Namespace
 from collections.abc import Iterable, Mapping
+from functools import cache
 from pathlib import Path
 
 import pytest
@@ -34,26 +37,55 @@ def bgzip_index(plain_vcf: str | Path, out: str | Path | None = None) -> str:
     return out
 
 
-def write_fasta(path: Path, seqs: Mapping[str, str]) -> Path:
-    """Write a FASTA, one line per sequence, and faidx it."""
+def write_fasta(
+    path: Path, seqs: Mapping[str, str], *, assembly: str | None = None
+) -> Path:
+    """Write and index a FASTA, optionally declaring its assembly in a .dict."""
     content = "".join(f">{name}\n{seq}\n" for name, seq in seqs.items()).encode()
     samtools = get_tool_path("samtools")
     assert samtools is not None
-    if not cacheable_tool(samtools):
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(content)
-        run_command([samtools, "faidx", str(path)])
-        return path
 
-    def build(root: Path) -> None:
-        fasta = root / "ref.fa"
+    def write(fasta: Path) -> None:
         fasta.write_bytes(content)
         run_command([samtools, "faidx", str(fasta)])
+        if assembly:
+            run_command(
+                [
+                    samtools,
+                    "dict",
+                    "-a",
+                    assembly,
+                    "-o",
+                    str(fasta.with_suffix(".dict")),
+                    str(fasta),
+                ]
+            )
 
-    root = prepared_files(content, samtools, ("ref.fa", "ref.fa.fai"), build)
-    copy_prepared(root / "ref.fa", path)
-    copy_prepared(root / "ref.fa.fai", Path(str(path) + ".fai"))
+    if not cacheable_tool(samtools):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        write(path)
+    else:
+
+        def build(root: Path) -> None:
+            write(root / "ref.fa")
+
+        names = (
+            ("ref.fa", "ref.fa.fai", "ref.dict")
+            if assembly
+            else ("ref.fa", "ref.fa.fai")
+        )
+        key = content + b"\0" + assembly.encode() if assembly else content
+        root = prepared_files(key, samtools, names, build)
+        copy_prepared(root / "ref.fa", path)
+        copy_prepared(root / "ref.fa.fai", Path(str(path) + ".fai"))
+        if assembly:
+            copy_prepared(root / "ref.dict", path.with_suffix(".dict"))
     return path
+
+
+@cache
+def _executable_digest(path: str) -> bytes:
+    return hashlib.sha256(Path(path).read_bytes()).digest()
 
 
 def reference_for_vcf(path: Path, vcf: str | Path, *resources: str | Path) -> Path:
@@ -81,33 +113,71 @@ def reference_for_vcf(path: Path, vcf: str | Path, *resources: str | Path) -> Pa
                 chrom = match_chromosome_name(chrom, lengths) or chrom
                 for offset, base in enumerate(ref):
                     edits[chrom][int(pos) - 1 + offset] = base
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("wb") as output:
-        process = subprocess.Popen(
-            [get_tool_path("bgzip"), "-c"], stdin=subprocess.PIPE, stdout=output
-        )
-        assert process.stdin is not None
-        try:
-            for chrom, length in lengths.items():
-                process.stdin.write(f">{chrom}\n".encode())
-                positions = sorted(edits[chrom].items())
-                index = 0
-                for start in range(0, length, 1_000_000):
-                    chunk = bytearray(b"A" * min(1_000_000, length - start))
-                    while index < len(positions) and positions[index][0] < start + len(
-                        chunk
-                    ):
-                        pos, base = positions[index]
-                        chunk[pos - start] = ord(base)
-                        index += 1
-                    process.stdin.write(chunk)
-                process.stdin.write(b"\n")
-        finally:
-            process.stdin.close()
-            if process.wait():
-                raise RuntimeError("bgzip failed creating the synthetic reference")
-    run_command(["samtools", "faidx", str(path)], capture_output=True)
+    bgzip = get_tool_path("bgzip")
+    samtools = get_tool_path("samtools")
+    assert bgzip is not None and samtools is not None
+    contigs = [
+        (chrom, length, sorted(edits[chrom].items()))
+        for chrom, length in lengths.items()
+    ]
+
+    def build(root: Path, name: str = "ref.fa.gz") -> None:
+        fasta = root / name
+        with fasta.open("wb") as output:
+            process = subprocess.Popen(
+                [bgzip, "-c"], stdin=subprocess.PIPE, stdout=output
+            )
+            assert process.stdin is not None
+            try:
+                for chrom, length, positions in contigs:
+                    process.stdin.write(f">{chrom}\n".encode())
+                    index = 0
+                    for start in range(0, length, 1_000_000):
+                        chunk = bytearray(b"A" * min(1_000_000, length - start))
+                        while index < len(positions) and positions[index][0] < (
+                            start + len(chunk)
+                        ):
+                            pos, base = positions[index]
+                            chunk[pos - start] = ord(base)
+                            index += 1
+                        process.stdin.write(chunk)
+                    process.stdin.write(b"\n")
+            finally:
+                process.stdin.close()
+                if process.wait():
+                    raise RuntimeError("bgzip failed creating the synthetic reference")
+        run_command([samtools, "faidx", str(fasta)], capture_output=True)
+
+    if not (cacheable_tool(bgzip) and cacheable_tool(samtools)):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        build(path.parent, path.name)
+        return path
+
+    key = _executable_digest(bgzip) + json.dumps(contigs).encode()
+    names = ("ref.fa.gz", "ref.fa.gz.fai", "ref.fa.gz.gzi")
+    prepared = prepared_files(key, samtools, names, build)
+    for name, suffix in zip(names, ("", ".fai", ".gzi"), strict=True):
+        copy_prepared(prepared / name, Path(f"{path}{suffix}"))
     return path
+
+
+T2T_CONTIGS = {"chr1": 248387328, "chrX": 154259566, "chrY": 62460029, "chrM": 16569}
+
+
+def t2t_stand_in(directory: Path, *names: str) -> tuple[str, list[str]]:
+    """A FASTA indexed with T2T-CHM13v2.0's lengths (its sequence is a
+    stand-in) and read-less BAMs whose headers list those contigs, one per
+    name: inputs a command recognises as T2T without a real genome."""
+    fasta = directory / "chm13_stand_in.fa"
+    fasta.write_text("".join(f">{name}\nA\n" for name in T2T_CONTIGS))
+    Path(f"{fasta}.fai").write_text(
+        "".join(f"{name}\t{length}\t0\t1\t2\n" for name, length in T2T_CONTIGS.items())
+    )
+    header = ["@HD\tVN:1.6\tSO:coordinate"] + [
+        f"@SQ\tSN:{name}\tLN:{length}" for name, length in T2T_CONTIGS.items()
+    ]
+    bams = [sam_to_bam(header, directory / f"{name}.bam") for name in names]
+    return str(fasta), bams
 
 
 def sam_to_bam(lines: Iterable[str], bam_path: Path) -> str:
@@ -140,6 +210,8 @@ def snp_sample(
     snps: Iterable[int] = (1000, 1550),
     tags: str = "",
     contig: str = "chr1",
+    *,
+    assembly: str | None = None,
 ) -> Namespace:
     """A 3 kb ``contig`` (chr1) and a sample homozygous for SNPs at 1-based ``snps``, as a
     BAM and a CRAM with 20x single-end coverage over 500-2500 in the read group
@@ -151,7 +223,7 @@ def snp_sample(
     for pos in snps:
         sample[pos - 1] = {"A": "C", "C": "G", "G": "T", "T": "A"}[ref[pos - 1]]
         calls.append((contig, str(pos), ref[pos - 1], sample[pos - 1], "1/1"))
-    fasta = write_fasta(work / "ref.fa", {contig: ref})
+    fasta = write_fasta(work / "ref.fa", {contig: ref}, assembly=assembly)
     lines = ["@HD\tVN:1.6\tSO:unsorted", f"@SQ\tSN:{contig}\tLN:3000", read_group]
     for i, start in enumerate(range(500, 2400, 5)):
         lines.append(
@@ -164,6 +236,28 @@ def snp_sample(
     run_command([samtools, "view", "-C", "-T", str(fasta), "-o", cram, bam])
     run_command([samtools, "index", cram])
     return Namespace(ref=str(fasta), bam=bam, cram=cram, calls=calls)
+
+
+def soft_mask_reference(reference: str, path: Path, start: int, end: int) -> str:
+    """Copy a tiny fixture FASTA, masking the 1-based inclusive interval."""
+    sequences = {}
+    for entry in Path(reference).read_text().split(">")[1:]:
+        name, *lines = entry.splitlines()
+        seq = "".join(lines)
+        sequences[name] = seq[: start - 1] + seq[start - 1 : end].lower() + seq[end:]
+    return str(write_fasta(path, sequences))
+
+
+def vcf_body(path: str | Path) -> bytes:
+    with gzip.open(path, "rb") as stream:
+        return b"".join(line for line in stream if not line.startswith(b"#"))
+
+
+def caller_output_names(directory: Path) -> list[str]:
+    """Include leftover scratch files, but exclude persistent publisher locks."""
+    return sorted(
+        p.name for p in directory.iterdir() if not p.match(".wgse_publish-*.guard")
+    )
 
 
 def vcf_calls(vcf: str | Path, region: str | None = None) -> list[tuple[str, ...]]:
@@ -181,7 +275,7 @@ def run_wgsextract(*argv: str) -> None:
     its WGSExtractError propagate instead of exiting."""
     from wgsextract_cli.cli.parser import build_parser, parse_args
 
-    args, _ = parse_args(*build_parser(), list(argv))
+    args, _ = parse_args(*build_parser(lazy=True), list(argv))
     args.func(args)
 
 

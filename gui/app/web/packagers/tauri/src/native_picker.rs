@@ -14,9 +14,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+use tauri::Manager;
 use tauri_plugin_dialog::DialogExt;
 
-use crate::child_process_path;
+use crate::{child_process_path, native_strings::NativeStrings};
 
 const MAX_REQUEST_BYTES: usize = 16 * 1024;
 const MAX_CONNECTIONS: usize = 8;
@@ -109,13 +110,18 @@ fn handle_native_picker_request<R: tauri::Runtime>(
     };
     let values = parse_query(query);
     let kind = values.get("kind").map(String::as_str).unwrap_or("file");
+    let strings = NativeStrings::for_app(app);
+    let multiple = values.get("multiple").map(String::as_str) == Some("true");
     let title = values
         .get("title")
         .map(String::as_str)
-        .unwrap_or(if kind == "directory" {
-            "Choose directory"
-        } else {
-            "Choose file"
+        .filter(|title| !title.is_empty())
+        .unwrap_or_else(|| {
+            strings.text(match kind {
+                "directory" | "folder" => "app.desktop.picker.directory",
+                "file" if multiple => "app.desktop.picker.files",
+                _ => "app.desktop.picker.file",
+            })
         });
     let default_path = values.get("defaultPath").map(String::as_str).unwrap_or("");
     if !valid_dialog_options(title, default_path) {
@@ -127,15 +133,60 @@ fn handle_native_picker_request<R: tauri::Runtime>(
         return;
     }
     let mut dialog = app.dialog().file().set_title(title);
+    // Owned by the app window, the dialog stays in front of it and the app ignores clicks until it
+    // closes; unowned, it can open behind the window, and another Choose click opens a second one.
+    if let Some(window) = app.get_webview_window("main") {
+        dialog = dialog.set_parent(&window);
+    }
     if !default_path.is_empty() {
         dialog = dialog.set_directory(default_path);
+    }
+    if kind == "file" && multiple {
+        match dialog.blocking_pick_files() {
+            Some(files) => {
+                let mut paths = Vec::with_capacity(files.len());
+                for file in files {
+                    match file.into_path() {
+                        Ok(path) => paths.push(child_process_path(&path)),
+                        Err(error) => {
+                            write_json_response(
+                                &mut stream,
+                                400,
+                                serde_json::json!({"error": error.to_string()}),
+                            );
+                            return;
+                        }
+                    }
+                }
+                if paths.is_empty() {
+                    write_json_response(
+                        &mut stream,
+                        200,
+                        serde_json::json!({"kind": kind, "cancelled": true}),
+                    );
+                } else {
+                    let joined = paths.join("\n");
+                    write_json_response(
+                        &mut stream,
+                        200,
+                        serde_json::json!({"path": joined, "paths": paths, "kind": kind, "cancelled": false}),
+                    );
+                }
+            }
+            None => write_json_response(
+                &mut stream,
+                200,
+                serde_json::json!({"kind": kind, "cancelled": true}),
+            ),
+        }
+        return;
     }
     // Blocking picks are fine here: this runs on a per-request thread, never the main thread.
     let picked = match kind {
         "directory" | "folder" => dialog.blocking_pick_folder(),
         "file" => dialog.blocking_pick_file(),
         "bundle" => dialog
-            .add_filter("Bundle", BUNDLE_EXTENSIONS)
+            .add_filter(strings.text("app.desktop.picker.bundle"), BUNDLE_EXTENSIONS)
             .blocking_pick_file(),
         _ => {
             write_json_response(

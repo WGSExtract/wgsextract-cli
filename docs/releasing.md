@@ -1,14 +1,19 @@
 # Releasing
 
+`pixi run package-smoke` builds a source distribution and a wheel from it,
+checks that both contain the compact CLI help index, and runs discovery from
+the installed wheel. Builds generate the index without changing the checkout.
+
 One `vX.Y.Z` release ships both the CLI and the WGS Extract desktop app
 (`gui/`), which bundles that same CLI release. Most of it is automated; this is
 the whole sequence, with what to check at each step.
 
+Release versions match the GitHub milestone they complete (milestone `vX.Y.0` becomes release `vX.Y.0`), starting with `v0.12.0`, which skips `v0.10.x` and `v0.11.x`.
+
 ## 1. The release
 
-Merging the release PR is the whole CLI release: nobody has to push a tag or
-run `gh release`, so an agent session that can only open and merge PRs can do
-it.
+Merging the release PR starts the release. The workflow creates the tag and
+publishes only after preflight passes.
 
 1. **Bump the version** on a branch named `release-X.Y.Z`:
 
@@ -20,15 +25,15 @@ it.
    `src/wgsextract_cli/__init__.py`, and points the app's bundle at the same
    release with `gui/scripts/bump-wgsextract-cli.py vX.Y.Z` (the tag file
    `gui/examples/WGSExtract/scripts/wgsextract-release-tag.txt`, the bundle
-   version that names the installers, and an entry in `gui/docs/CHANGELOG.md`).
+   version that names the installers).
    The release workflow checks all four versions against the tag. It also
    moves the [CLI site](https://wgsextract.github.io/wgsextract-cli/)'s
    current release (`site_src/index.md` and `install.md`) to the new version,
    and the same script points the [app site](https://wgsextract.github.io/wgsextract-cli/app/)
    (`gui/site_src/index.md`, `docs.md` and `wgsextract.md`) at the new
    release's installers and rebuilds `gui/site/`. The site deploys when the
-   release PR merges, so its download links fail until the release's app
-   build (below) adds the installers. Those pages say what the release adds only through the
+   release PR merges, so its download links fail until preflight passes and
+   the release is public. Those pages say what the release adds only through the
    release notes link, so they need no other edit. The v6 row of
    [wgsextract.github.io](https://wgsextract.github.io/), which sends new
    users to the app site, moves to the release on its own within the hour
@@ -37,23 +42,27 @@ it.
 
 2. **Write the release notes** in `docs/release-notes/vX.Y.Z.md`, in the same
    PR: what users get, under `## Changed`, `## New` and `## Fixes`, plus
-   `## Deprecated` when commands are deprecated, and the app's changes
-   (`gui/docs/CHANGELOG.md`'s Unreleased section), ending with a compare
-   link (`.../compare/vPREVIOUS...vX.Y.Z`). PRs record their entries as they
-   land, each in its own fragment under `docs/release-notes/unreleased/`
-   (deprecations must be announced there; see its README). Start with
+   `## Deprecated` when commands are deprecated, and `## Desktop app` for
+   app changes, ending with a compare link (`.../compare/vPREVIOUS...vX.Y.Z`).
+   PRs record CLI changes under `docs/release-notes/unreleased/` (deprecations
+   must be announced there) and app changes under
+   [`gui/docs/changelog/unreleased/`](../gui/docs/changelog/unreleased/README.md).
+   Assemble both sets of fragments with
 
    ```bash
    python scripts/release_notes.py assemble X.Y.Z
    ```
 
    which writes the notes file from the fragments, grouped by section, with
-   the title and a compare link from the newest older release tag, and deletes
-   the fragments. Then add a short summary under the title and the app's
-   changes under `## Desktop app`. If a fragment lands on main before the
-   release PR merges, the PR's checks fail: move its entries into the notes
-   file and delete it; a version bump that leaves fragments fails the same
-   way. The deprecated commands are also listed in
+   the title and a compare link from the newest older release tag. It also
+   adds a dated release to `gui/docs/CHANGELOG.md`, records the new CLI
+   installer target there, and deletes the fragments. Then add a short
+   summary under the title. If a fragment lands on main before the release
+   PR merges, the PR's checks fail: move its entries into the notes file
+   (and the dated changelog entry for a GUI fragment) and delete it. A
+   version bump that leaves fragments or has no dated desktop changelog
+   entry fails the same way. Run assembly even for a release with no fragments.
+   The deprecated commands are also listed in
    `DEPRECATIONS` in
    `src/wgsextract_cli/commands/registry.py`. A command deprecated in one minor
    release is removed in the next, so a release that reaches a deprecation's
@@ -62,28 +71,91 @@ it.
 
 3. **Open a PR** titled `Release X.Y.Z` and merge it once CI is green.
 
-   On the merge, `release.yml` sees the new version, runs lint, type checks,
-   tests and the package smoke test on the merge commit, then creates the
-   `vX.Y.Z` tag and publishes the release as the latest with the notes file.
-   `install.sh` installs the latest published release. Its last job then calls
-   `gui-distribution.yml`, which builds the app at the tagged commit on Linux,
-   macOS (Apple Silicon and Intel) and Windows, signs and notarizes the macOS
-   app, and adds the installers and the updater feed (`latest.json`) to the
-   same release; installed apps update from the latest release's
-   `latest.json`. The app's version is the tag's. The native Windows
+   On the merge, `release.yml` runs lint, type checks, tests and the package
+   smoke test on the merge commit. It then creates the protected `vX.Y.Z` tag
+   to pin the exact candidate while main keeps moving.
+
+   To use the MacBook certification host for a manual Release dispatch, certify
+   the existing tag before dispatching `release.yml` from `main`. In a clean,
+   prepared checkout on the native macOS ARM64 host:
+
+   ```sh
+   git fetch origin tag vX.Y.Z
+   git switch --detach vX.Y.Z
+   just certify --release-tag vX.Y.Z
+   ```
+
+   Prepare the locked environments and reference inputs as in
+   [Certifying a PR](ci_routing.md#certifying-a-pr). The tag command runs the
+   full macOS suite, package smoke, and real-data benchmark and tests. The
+   benchmark uses the public release-backed dataset and may download it.
+   The full suite also needs the prepared `imputation` environment.
+   Wait for `local-ci/macos-arm64` to succeed on the tagged commit before
+   dispatching. A PR certification does not count: it may have run only selected
+   tests. The automatic Release run after merge does not wait for certification:
+   if it finds no valid status when preflight selects gates, it uses hosted
+   macOS. Leave that run alone; if a retry is needed, certify the tag before
+   dispatching the retry. Tags predating `--release-tag` use hosted macOS.
+
+   Release dispatches the following workflows against that tag and checks
+   the returned run IDs and commit SHA. All dispatched gates must finish
+   successfully. A current, successful certification from an authorized
+   repository writer covers `macos_ci.yml` and the macOS leg of `cli_smoke.yml`
+   only. Linux and Windows smoke and all artifact builds and Install Lab
+   remain hosted. Missing, invalid or unsuccessful certification uses the
+   full hosted gates. To avoid competing for hosted macOS runners, Release
+   starts with CLI smoke
+   and dispatches the other macOS-using workflows one at a time as each
+   succeeds. Workflows without macOS jobs run in parallel. On retry it
+   waits for any still-running macOS gates on that tag. It can reuse a
+   successful CLI smoke dispatch on the exact tag and commit if it covers
+   the required platforms. Before publishing, Release verifies that the
+   smoke attempt has not changed and rechecks the local status if it was used.
+   The other workflows run fresh. If GitHub confirms that the only unsuccessful
+   job in a macOS gate was cancelled before a hosted runner was assigned, Release
+   retries that job once in the same run. The preflight controller has a
+   six-hour limit:
+
+   - `ubuntu_ci.yml`, `windows_ci.yml`, `macos_ci.yml`, and `linux_arm64.yml`
+     (full test suites; these workflows also run nightly on `main`).
+   - `linux_aligners.yml`, `macos_aligners.yml`, `linux_deepvariant.yml`,
+     `macos_deepvariant.yml`, and `macos_clair3.yml` (build/test only; no
+     native tool releases).
+   - `gui-tauri-installer.yml` (Windows install/uninstall lifecycle) and
+     `gui-distribution.yml` (signed installers and `latest.json` as artifacts).
+   - `pharmcat_e2e.yml`, `gkl_windows.yml`, `gatk_windows.yml`, and
+     `cli_smoke.yml` (package and real-data benchmark smoke).
+   - `install_lab.yml`, after GUI distribution succeeds. It receives the
+     distribution run ID and exercises those installers against the
+     candidate CLI from the tree, with Windows negative controls. The
+     publicly pinned CLI install is tested after publication (section 3).
+
+   These workflows also accept manual dispatches for targeted diagnosis.
+   The release-only checks do not run on PRs, in the merge queue, or on a
+   nightly timer. The [nightly OS suites](ci_routing.md#setup-checks-on-prs-and-the-daily-backstop)
+   continue to report regressions on main.
+
+   Once preflight passes, Release creates the draft, uploads the validated
+   distribution's exact artifact, and publishes the installers and updater feed
+   together. It also uploads `wgsextract-cli-source.tar.gz` and
+   `wgsextract-cli-source.zip` built from the tagged commit, with one `.sha256`
+   file per archive. The standalone installers use those digests before
+   extraction. To verify an asset independently, hash it with `sha256sum`
+   (or `Get-FileHash -Algorithm SHA256` on Windows) and compare with its
+   `.sha256` file. Installed apps use the release's `latest.json`. The native Windows
    tools aren't part of it: `pixi.toml` pins their own packages (see
    [packaging/windows/README.md](../packaging/windows/README.md)).
 
-   Check the *Release* run on the merge commit. The tag isn't created until
-   the checks pass. If the run fails, fix the cause and retry from main with
-   *Run workflow* on the Release workflow (`gh workflow run release.yml`): it
-   picks up where it stopped, publishing from the existing tag if one was
-   already created. A release only becomes the latest if no newer version
-   is already published; if GitHub can't list the releases after a few
-   retries, the run fails without publishing rather than guess, so rerun it.
-   If only the app's build failed, rerun the failed jobs, or add
-   the app to the existing release with
-   `gh workflow run gui-distribution.yml -f tag=vX.Y.Z`.
+   Check the *Release* run on the merge commit and its linked preflight runs.
+   If a check fails or times out, the candidate stays unpublished. For a transient
+   failure, rerun the failed jobs on **Release** to start a new preflight, or
+   dispatch `release.yml` from `main` to retry the current version's existing
+   tag. A fresh dispatch uses the release controller from `main` but
+   still requires every gate to pass on the unchanged tag. If the tagged
+   code is wrong, leave that tag unpublished; fix the code and cut a fresh
+   version. Do not move a release tag. A release only
+   becomes latest if no newer version is already published; if GitHub can't
+   confirm that, the run stops without publishing.
 
    The "Protect release tags" ruleset lets only admins, maintainers and
    deploy keys create `v*` tags, so the workflow pushes the tag with a deploy
@@ -93,12 +165,11 @@ it.
    (`gh secret set RELEASE_TAG_DEPLOY_KEY --env release-tag < key`), then
    delete the old deploy key.
 
-Without a notes file the release is left as a **draft** with generated notes.
-Edit and publish it on the release's GitHub page (**Edit**, then **Publish
-release**), or with
-`gh release edit vX.Y.Z --notes-file notes.md --draft=false --latest`.
-Pushing a `vX.Y.Z` tag by hand still works too, and also uses the notes file
-if the tagged commit has one.
+Without a notes file, even a green Release run leaves the draft with generated
+notes. **Wait for the entire Release run to pass** before editing and publishing
+it on GitHub. Don't mark an older version as latest. Do not push release tags
+by hand: old commits still have the workflow that published on tag pushes
+before preflight was introduced. Start or retry Release from `main`.
 
 4. **Pin the output-contract baseline** once the tag exists, in a follow-up
    PR: `git fetch origin tag vX.Y.Z`, then
@@ -117,8 +188,9 @@ if the tagged commit has one.
   `APPLE_TEAM_ID`), the updater signing key (`TAURI_SIGNING_PRIVATE_KEY`,
   optional `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`) and the
   `TAURI_UPDATER_PUBKEY` variable. A release's macOS build fails without the
-  Apple secrets, and without the updater key the release has no `latest.json`.
-  See [gui/docs/distribution.md](../gui/docs/distribution.md).
+  Apple secrets. App publishing fails before uploading assets if any expected
+  platform lacks a uniquely matched updater artifact with a nonempty signature.
+  See [gui/devdocs/distribution.md](../gui/devdocs/distribution.md).
 - **Trying a change first.** *Run workflow* on *GUI distribution* (or
   `gh workflow run gui-distribution.yml --ref BRANCH`) builds unsigned
   installers as run artifacts without releasing anything; the Install Lab can

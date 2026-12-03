@@ -138,6 +138,7 @@ public:
             return false;
         injected_ = false;
         entry.started = uptime_ns();
+        entry.abandoned = true;
         ++unsettled_; // it never completes
         return true;
     }
@@ -176,11 +177,11 @@ private:
                                                       : (now - entry->committed) * 1e-9 / 2;
                     if (age <= limit) continue;
                     char reason[200];
+                    const char *label = entry->command.label.UTF8String;
                     snprintf(reason, sizeof reason,
                         "GPU watchdog: a Metal command (%s) did not finish in %.0f s; "
                         "the GPU is not used for the rest of the run",
-                        entry->command.label.length ? entry->command.label.UTF8String
-                                                    : "unlabelled", limit);
+                        label && *label ? label : "unlabelled", limit);
                     disabled_reason_ = reason;
                     break;
                 }
@@ -255,8 +256,8 @@ std::string Runtime::hang() {
 }
 
 std::string Runtime::describe(id<MTLCommandBuffer> command) {
-    if (command.status == MTLCommandBufferStatusError && command.error)
-        return command.error.localizedDescription.UTF8String;
+    if (command.status == MTLCommandBufferStatusError)
+        if (const char *detail = command.error.localizedDescription.UTF8String) return detail;
     std::string reason = hang();
     return reason.empty() ? "Metal command failed" : reason;
 }
@@ -308,7 +309,7 @@ std::string Runtime::failure() const {
 
 void Runtime::fail(const std::string &reason) {
     std::lock_guard<std::mutex> lock(mutex_);
-    failure_ = reason;
+    if (failure_.empty()) failure_ = reason;
 }
 
 Runtime::Runtime() {
@@ -331,7 +332,10 @@ id<MTLLibrary> Runtime::library(const char *source) {
     NSError *error = nil;
     id<MTLLibrary> library = [device_ newLibraryWithSource:
         [NSString stringWithUTF8String:source] options:nil error:&error];
-    if (!library) fail(error.localizedDescription.UTF8String);
+    if (!library) {
+        const char *detail = error.localizedDescription.UTF8String;
+        fail(detail && *detail ? detail : "Metal library compilation failed");
+    }
     return library;
 }
 
@@ -345,7 +349,8 @@ id<MTLComputePipelineState> Runtime::pipeline(id<MTLLibrary> library, const char
         : [library newFunctionWithName:name];
     if (!function) {
         std::string reason = std::string("Metal kernel missing: ") + entry;
-        if (error) reason += std::string(": ") + error.localizedDescription.UTF8String;
+        if (const char *detail = error.localizedDescription.UTF8String; detail && *detail)
+            reason += std::string(": ") + detail;
         fail(reason);
         return nil;
     }
@@ -355,7 +360,10 @@ id<MTLComputePipelineState> Runtime::pipeline(id<MTLLibrary> library, const char
     descriptor.label = function.name;
     id<MTLComputePipelineState> pipeline = [device_ newComputePipelineStateWithDescriptor:descriptor
         options:MTLPipelineOptionNone reflection:nil error:&error];
-    if (!pipeline) fail(error.localizedDescription.UTF8String);
+    if (!pipeline) {
+        const char *detail = error.localizedDescription.UTF8String;
+        fail(detail && *detail ? detail : "Metal pipeline creation failed");
+    }
     return pipeline;
 }
 

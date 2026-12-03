@@ -34,7 +34,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}${{ github.event.pull_request.draft && github.event.action != 'converted_to_draft' && '-draft' || '' }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}${{ github.event.pull_request.draft && github.event.action != 'converted_to_draft' && '-draft' || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -44,10 +44,12 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up MSYS2 UCRT64
         id: msys2
-        uses: msys2/setup-msys2@ec48f7c5447b3140e2b088413ae3a55687bccb6e # v2.33.0
+        uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2.34.0
         with:
           msystem: UCRT64
           update: true
@@ -78,7 +80,7 @@ jobs:
         env:
           MSYS2_ROOT: ${{ steps.msys2.outputs.msys2-location }}
         run: |
-          pixi exec --spec rattler-build==0.77.0 rattler-build build --no-build-id --recipe-dir packaging/glimpse2 `
+          pixi exec --spec rattler-build==0.77.0 rattler-build build --experimental --no-build-id --recipe-dir packaging/glimpse2 `
             --output-dir out/conda --target-platform win-64
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Move-Item out/msys2-packages-used.txt out/conda/win-64/
@@ -149,6 +151,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Set up Pixi
         uses: ./.github/actions/setup-pixi
         with:
@@ -157,7 +161,7 @@ jobs:
         env:
           TARGET: ${{ matrix.platform }}
         run: |
-          pixi exec --spec rattler-build==0.77.0 -- rattler-build build \
+          pixi exec --spec rattler-build==0.77.0 -- rattler-build build --experimental \
             --no-build-id -c conda-forge -c bioconda \
             --recipe-dir packaging/glimpse2-arm64 --target-platform "$TARGET" \
             --output-dir out/conda

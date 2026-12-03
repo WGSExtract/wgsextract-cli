@@ -2,11 +2,13 @@
 the help and config commands."""
 
 import argparse
+import os
+import signal
+import subprocess
 import sys
 from argparse import Namespace
 from collections.abc import Iterator
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 import tomllib
@@ -34,12 +36,14 @@ def _parse(argv: list[str]) -> tuple[Namespace, set[str]]:
 @pytest.mark.parametrize("flag", ["--assembly", "--vep-assembly"])
 def test_vep_run_assembly_aliases_preserve_the_runtime_destination(flag, caplog):
     from wgsextract_cli.commands._vep_run import _apply_forced_assembly
+    from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 
     args, explicit = _parse(["vep", "run", flag, "GRCh37"])
     assert args.vep_assembly == "GRCh37"
     assert "vep_assembly" in explicit
-    lib = SimpleNamespace(build="hg38", fasta="/lib/GRCh38.fa")
-    _apply_forced_assembly(lib, args.vep_assembly)  # type: ignore[arg-type]
+    lib = ReferenceLibrary(None)
+    lib.fasta = "/lib/GRCh38.fa"
+    _apply_forced_assembly(lib, args.vep_assembly)
     assert lib.build == "hg19" and lib.fasta is None
     assert "--assembly GRCh37" in caplog.text
     assert "--vep-assembly" not in caplog.text
@@ -169,6 +173,43 @@ def test_config_bootstrap_survives_a_closed_stdin(monkeypatch, capsys, tmp_path)
 
     assert "Bootstrap cancelled." in capsys.readouterr().out
     assert not (tmp_path / "cfg").exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX terminal and signal")
+def test_1746_interrupt_config_prompt_without_enter(tmp_path):
+    import pty
+    import select
+
+    config_path = tmp_path / "missing.toml"
+    master, terminal = pty.openpty()
+    try:
+        with subprocess.Popen(
+            [
+                sys.executable,
+                "-m",
+                "wgsextract_cli.main",
+                "--config",
+                str(config_path),
+                "config",
+            ],
+            stdin=terminal,
+            stdout=terminal,
+            stderr=subprocess.DEVNULL,
+        ) as process:
+            try:
+                output = b""
+                while b"Would you like to bootstrap" not in output:
+                    assert select.select([master], [], [], 5)[0]
+                    output += os.read(master, 8192)
+                process.send_signal(signal.SIGINT)
+                assert process.wait(timeout=5) == 130
+                assert not config_path.exists()
+            finally:
+                if process.poll() is None:
+                    process.kill()
+    finally:
+        os.close(terminal)
+        os.close(master)
 
 
 def test_1230_config_bootstrap_keeps_a_config_saved_while_it_prompted(

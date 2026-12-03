@@ -1,25 +1,51 @@
+from __future__ import annotations
+
 import atexit
 import logging
 import os
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import weakref
-from typing import Any
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import AbstractContextManager, contextmanager, nullcontext, suppress
+from contextvars import ContextVar
+from typing import TYPE_CHECKING, Any
 
+from wgsextract_cli.core import stop
+from wgsextract_cli.core._windows_job import WindowsJob
 from wgsextract_cli.core.download_progress import CancelEvent
 
+if TYPE_CHECKING:
+    import psutil
+
+    from wgsextract_cli.core._posix_process_run import PosixProcessRun
+
+_Popen = subprocess.Popen
+_getpgid: Callable[[int], int] | None = getattr(os, "getpgid", None)
+_killpg: Callable[[int, int], None] | None = getattr(os, "killpg", None)
+_sigkill: int | None = getattr(signal, "SIGKILL", None)
 _owned_groups: weakref.WeakKeyDictionary[subprocess.Popen[Any], int] = (
+    weakref.WeakKeyDictionary()
+)
+_owned_jobs: weakref.WeakKeyDictionary[subprocess.Popen[Any], WindowsJob] = (
     weakref.WeakKeyDictionary()
 )
 
 
 def remember_process_group(process: subprocess.Popen[Any]) -> None:
     """Record the POSIX group of a tool launched with process_group_kwargs."""
-    if sys.platform != "win32":
+    if not uses_windows_processes():
         _owned_groups[process] = process.pid
+
+
+def uses_windows_processes() -> bool:
+    # This is the OS executing Popen, not the platform selected for tool
+    # discovery (which can be substituted in cross-platform tests).
+    return os.name == "nt"
 
 
 class ProcessRegistry:
@@ -33,11 +59,34 @@ class ProcessRegistry:
         self._scopes: weakref.WeakKeyDictionary[subprocess.Popen[Any], object] = (
             weakref.WeakKeyDictionary()
         )
-        # Reentrant: signal handlers run cleanup() on the main thread, possibly
-        # while that thread is already inside register/unregister.
-        self._lock = threading.RLock()
+        self._lock = threading.Lock()
         self._refusing_all = False
         self._refusing: set[object] = set()
+        self._posix_run: PosixProcessRun | None = None
+        self._spawn_owner: ContextVar[PosixProcessRun | None] = ContextVar(
+            "process_spawn_owner", default=None
+        )
+
+    @contextmanager
+    def track_detached_tools(self) -> Iterator[None]:
+        """Track tools across launcher exit for the duration of a CLI run."""
+        if uses_windows_processes():
+            yield
+            return
+        from wgsextract_cli.core._posix_process_run import PosixProcessRun
+
+        previous = self._posix_run
+        run = self._posix_run = PosixProcessRun()
+        token = self._spawn_owner.set(run)
+        try:
+            yield
+        finally:
+            try:
+                run.close_admission()
+                run.cleanup()
+            finally:
+                self._spawn_owner.reset(token)
+                self._posix_run = previous
 
     def register_process(self, key: str, process: subprocess.Popen[Any]) -> None:
         from wgsextract_cli.core.execution_context import current
@@ -46,22 +95,177 @@ class ProcessRegistry:
         with self._lock:
             self.processes.setdefault(key, set()).add(process)
             self._scopes[process] = scope
+            if uses_windows_processes():
+                # Popen closes the primary thread handle before returning. Assign
+                # immediately, but the launcher may have already spawned a child.
+                handle = getattr(process, "_handle", None)
+                if isinstance(handle, int) and process not in _owned_jobs:
+                    try:
+                        _owned_jobs[process] = WindowsJob(handle)
+                    except OSError:
+                        if process.returncode is None and process.poll() is None:
+                            logging.warning(
+                                "Could not assign process %s to a Windows job; "
+                                "falling back to taskkill.",
+                                process.pid,
+                                exc_info=True,
+                            )
             refusing = self._refusing_all or (
                 scope is not None and scope in self._refusing
             )
         if refusing:
             # Started after cancel(): it raced the cleanup, so stop it now.
             terminate_trees([process])
+            if (run := self._spawn_owner.get()) is not None:
+                run.cleanup(scope, rescan=True)
 
-    def unregister_process(self, key: str, process: subprocess.Popen[Any]) -> None:
+    def spawn(
+        self,
+        key: str,
+        command: Sequence[str],
+        *,
+        new_group: bool = True,
+        factory: Callable[..., subprocess.Popen[Any]] | None = None,
+        **kwargs: Any,
+    ) -> subprocess.Popen[Any]:
+        """Start and register a tool before a Windows launcher can spawn children."""
+        if (
+            not uses_windows_processes()
+            or threading.current_thread() is not threading.main_thread()
+        ):
+            return self._spawn(key, command, new_group, factory, **kwargs)
+
+        from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
+
+        started: list[subprocess.Popen[Any]] = []
+
+        def launch() -> subprocess.Popen[Any]:
+            process = self._spawn(key, command, new_group, factory, **kwargs)
+            started.append(process)
+            return process
+
+        # A main-thread signal can run between CreateProcess and registration.
+        # Let the worker complete ownership before unwinding an interrupted launch.
+        try:
+            pool = ContextThreadPoolExecutor(max_workers=1)
+            try:
+                # Have a tracked worker before submitting a launch that owns a handle.
+                pool.submit(lambda: None).result()
+                return pool.submit(launch).result()
+            finally:
+                # The launch may not have registered yet. Finish the handoff
+                # before its exception path can terminate and reap the child.
+                pool.finish_launch()
+        except (KeyboardInterrupt, SystemExit):
+            if started:
+                terminate_trees(started)
+                close_pipes(started[0])
+                self._unregister_process(key, started[0])
+            raise
+
+    def _spawn(
+        self,
+        key: str,
+        command: Sequence[str],
+        new_group: bool,
+        factory: Callable[..., subprocess.Popen[Any]] | None,
+        **kwargs: Any,
+    ) -> subprocess.Popen[Any]:
+        flags = process_group_kwargs() if new_group else {}
+        ownership: AbstractContextManager[dict[str | bytes, str | bytes] | None] = (
+            nullcontext()
+        )
+        if uses_windows_processes():
+            flags["creationflags"] = (
+                flags.get("creationflags", 0) | 0x4
+            )  # CREATE_SUSPENDED
+        elif (run := self._spawn_owner.get()) is not None:
+            from wgsextract_cli.core.execution_context import current
+
+            ownership = run.launch_environment(
+                current().process_scope, kwargs.get("env")
+            )
+        launch = factory or subprocess.Popen
+        process: subprocess.Popen[Any] | None = None
+        try:
+            with ownership as env:
+                if env is not None:
+                    kwargs["env"] = env
+                process = launch(command, **flags, **kwargs)
+                if new_group:
+                    remember_process_group(process)
+                self.register_process(key, process)
+            if uses_windows_processes() and process.poll() is None:
+                # Popen closes the primary thread handle; psutil can resume by PID.
+                import psutil
+
+                try:
+                    psutil.Process(process.pid).resume()
+                except psutil.NoSuchProcess:
+                    pass  # Cancellation can terminate the suspended launcher.
+        except BaseException:
+            if process is not None:
+                terminate_trees([process])
+                close_pipes(process)
+                self.unregister_process(key, process)
+            raise
+        return process
+
+    def wait_for_descendants(
+        self,
+        process: subprocess.Popen[Any],
+        checkpoint: Callable[[], None],
+        *,
+        timeout: float | None = None,
+    ) -> bool:
+        """Wait for a Windows job to finish before consuming or removing its logs."""
+        deadline = None if timeout is None else time.monotonic() + timeout
+        while self.has_live_windows_job(process):
+            stop.checkpoint()
+            checkpoint()
+            if deadline is not None and time.monotonic() >= deadline:
+                return False
+            time.sleep(0.05)
+        return True
+
+    def has_live_windows_job(self, process: subprocess.Popen[Any]) -> bool:
+        if uses_windows_processes() and (job := _owned_jobs.get(process)):
+            return job.has_processes()
+        return False
+
+    def unregister_process(
+        self, key: str, process: subprocess.Popen[Any], *, wait_for_tree: bool = True
+    ) -> None:
+        def tree_alive() -> bool:
+            if uses_windows_processes():
+                return self.has_live_windows_job(process)
+            group = _owned_groups.get(process)
+            return group is not None and _group_has_live_members(group)
+
+        if wait_for_tree and tree_alive():
+            from wgsextract_cli.core.execution_context import context_thread
+
+            # Returning from the launcher is not a request to stop its tools.
+            def unregister_after_tree() -> None:
+                while tree_alive():
+                    time.sleep(0.1)
+                self._unregister_process(key, process)
+
+            context_thread(unregister_after_tree, daemon=True).start()
+            return
+        self._unregister_process(key, process)
+
+    def _unregister_process(self, key: str, process: subprocess.Popen[Any]) -> None:
         with self._lock:
             processes = self.processes.get(key)
-            if not processes:
-                return
-            processes.discard(process)
-            self._scopes.pop(process, None)
-            if not processes:
-                del self.processes[key]
+            if processes:
+                processes.discard(process)
+                self._scopes.pop(process, None)
+                if not processes:
+                    del self.processes[key]
+        if uses_windows_processes() and (job := _owned_jobs.get(process)):
+            job.close()
+        _owned_groups.pop(process, None)
 
     def cancel(self, scope: object | None = None) -> None:
         """Terminate the registered processes of ``scope`` (every process when
@@ -100,6 +304,14 @@ class ProcessRegistry:
             for process in stopped:
                 self._scopes.pop(process, None)
         terminate_trees(stopped)
+        if (run := self._posix_run) is not None:
+            run.cleanup(scope)
+
+    def shutdown(self) -> None:
+        """Stop admitting POSIX launches before cleaning up the whole CLI."""
+        if (run := self._posix_run) is not None:
+            run.close_admission()
+        self.cleanup()
 
 
 def wait_with_cancel(
@@ -107,94 +319,447 @@ def wait_with_cancel(
 ) -> bool:
     """Wait for a process, terminating its tree and reaping it on cancellation."""
     while True:
+        stop.checkpoint()
         if cancel_event and cancel_event.is_set():
             logging.info("Terminating process %s due to cancellation.", process.pid)
             terminate_trees([process])
-            try:
-                process.wait(timeout=2)
-            except subprocess.TimeoutExpired:
-                logging.warning(
-                    "Timed out waiting for cancelled process %s.", process.pid
-                )
             return False
         if process.poll() is not None:
             return process.returncode == 0
         time.sleep(0.1)
 
 
-def terminate_trees(processes: list[subprocess.Popen[Any]]) -> None:
-    """Terminate these processes' trees, escalating Unix groups to SIGKILL."""
-    if not processes:
+def is_sigpipe(returncode: int) -> bool:
+    sigpipe = getattr(signal, "SIGPIPE", None)
+    return sigpipe is not None and returncode in (-sigpipe, 128 + sigpipe)
+
+
+def _terminate_windows_trees(processes: list[subprocess.Popen[Any]]) -> None:
+    unowned = []
+    owned = []
+    for proc in processes:
+        if job := _owned_jobs.get(proc):
+            job.terminate()
+            owned.append((proc, job))
+        else:
+            unowned.append(proc)
+
+    _terminate_unowned_windows_trees(unowned)
+    deadline = time.monotonic() + 2
+    _reap(unowned, deadline)
+    for proc, job in owned:
+        try:
+            # Wait for the launcher itself, not any pipe relays in _RelayedPopen.
+            _Popen.wait(proc, timeout=max(0.0, deadline - time.monotonic()))
+            while job.has_processes():
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    logging.warning("Timed out waiting for job %s to empty.", proc.pid)
+                    break
+                time.sleep(min(remaining, 0.01))
+        except subprocess.TimeoutExpired:
+            logging.warning("Timed out waiting for cancelled process %s.", proc.pid)
+        finally:
+            if not job.has_processes():
+                job.close()
+
+
+def _terminate_unowned_windows_trees(
+    processes: list[subprocess.Popen[Any]],
+) -> None:
+    command = ["taskkill", "/F", "/T"]
+    pids = [str(proc.pid) for proc in processes if proc.poll() is None]
+    if not pids:
         return
-
-    groups: set[int] = set()
+    for pid in pids:
+        command.extend(("/PID", pid))
+    label = ", ".join(pids)
+    try:
+        # Only for unowned processes. Batch PIDs for a single bounded launch.
+        result = subprocess.run(
+            command,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=10,
+            check=False,
+        )
+        if result.returncode:
+            logging.warning(
+                "Process tree %s could not be terminated (taskkill exit %s).",
+                label,
+                result.returncode,
+            )
+    except (OSError, subprocess.TimeoutExpired):
+        logging.warning("Process %s could not be terminated.", label, exc_info=True)
     for proc in processes:
-        owned_group = _owned_groups.get(proc)
-        if proc.poll() is None or owned_group is not None:
+        if proc.poll() is None:
             try:
-                if sys.platform == "win32":
-                    # CTRL_BREAK can exit the launcher while Java descendants
-                    # keep running, losing the root needed by taskkill /T.
-                    result = subprocess.run(
-                        ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
-                        capture_output=True,
-                        timeout=10,
-                        check=False,
-                    )
-                    if result.returncode:
-                        logging.warning(
-                            "Process tree %s could not be terminated "
-                            "(taskkill exit %s).",
-                            proc.pid,
-                            result.returncode,
-                        )
-                else:
-                    pgid = owned_group
-                    if pgid is None:
-                        pgid = os.getpgid(proc.pid)
-                    if pgid == proc.pid:
-                        groups.add(pgid)
-                        os.killpg(pgid, signal.SIGTERM)
-                    else:
-                        proc.terminate()
-            except (OSError, subprocess.TimeoutExpired):
-                log = logging.warning if sys.platform == "win32" else logging.debug
-                log("Process %s could not be terminated.", proc.pid, exc_info=True)
-
-    time.sleep(0.5)
-
-    # The launcher can exit on SIGTERM while a descendant ignores it.
-    if sys.platform != "win32":
-        for pgid in groups:
-            try:
-                os.killpg(pgid, signal.SIGKILL)
-            except OSError:
-                logging.debug(
-                    "Process group %s could not be killed.", pgid, exc_info=True
-                )
-    for proc in processes:
-        if proc.pid not in groups and proc.poll() is None:
-            try:
-                if _owned_groups.get(proc) is None or proc.returncode is None:
-                    proc.kill()
+                proc.kill()
             except OSError:
                 logging.debug(
                     "Process %s could not be killed.", proc.pid, exc_info=True
                 )
 
 
+def _reap(processes: Sequence[subprocess.Popen[Any]], deadline: float) -> None:
+    for proc in processes:
+        try:
+            # A relay may be blocked on its destination, not on this child.
+            if isinstance(proc, _Popen):
+                _Popen.wait(proc, timeout=max(0.0, deadline - time.monotonic()))
+            else:
+                proc.wait(timeout=max(0.0, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            logging.warning("Timed out reaping process %s.", proc.pid)
+
+
+def _group_has_live_members(pgid: int) -> bool:
+    if _killpg is not None and _getpgid is not None:
+        try:
+            _killpg(pgid, 0)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            return True
+        # A dead launcher may leave a running descendant, or only zombies
+        # waiting for their new parent to reap them. killpg(0) sees both.
+        import psutil
+
+        for pid in psutil.pids():
+            try:
+                if (
+                    _getpgid(pid) == pgid
+                    and psutil.Process(pid).status() != psutil.STATUS_ZOMBIE
+                ):
+                    return True
+            except (ProcessLookupError, psutil.NoSuchProcess):
+                continue
+            except (PermissionError, psutil.AccessDenied):
+                return True
+    return False
+
+
+def _outside_group(pid: int, pgid: int | None) -> set[psutil.Process]:
+    """Snapshot descendants (such as a nested CLI's tools) before signalling."""
+    import psutil
+
+    outside: set[psutil.Process] = set()
+    if _getpgid is not None:
+        with suppress(psutil.Error):
+            for child in psutil.Process(pid).children(recursive=True):
+                with suppress(ProcessLookupError, PermissionError):
+                    if pgid is None or _getpgid(child.pid) != pgid:
+                        outside.add(child)
+    return outside
+
+
+def _live(process: psutil.Process) -> bool:
+    import psutil
+
+    try:
+        return bool(process.is_running() and process.status() != psutil.STATUS_ZOMBIE)
+    except psutil.NoSuchProcess:
+        return False
+    except psutil.AccessDenied:
+        return True
+
+
+def terminate_trees(processes: Sequence[subprocess.Popen[Any]]) -> None:
+    """Terminate these processes' trees and reap their direct children."""
+    if not processes:
+        return
+    if uses_windows_processes():
+        _terminate_windows_trees(list(processes))
+        return
+    assert _getpgid is not None and _killpg is not None and _sigkill is not None
+    import psutil
+
+    groups: set[int] = set()
+    direct = []
+    outside: set[psutil.Process] = set()
+    for proc in processes:
+        pgid = _owned_groups.get(proc)
+        launcher_alive = _Popen.poll(proc) is None
+        if pgid is None and not launcher_alive:
+            continue
+        try:
+            if pgid is None:
+                pgid = _getpgid(proc.pid)
+            if launcher_alive:
+                outside.update(
+                    _outside_group(proc.pid, pgid if pgid == proc.pid else None)
+                )
+            if pgid == proc.pid:
+                _killpg(pgid, signal.SIGTERM)
+                groups.add(pgid)
+            else:
+                proc.terminate()
+                direct.append(proc)
+        except OSError:
+            logging.debug(
+                "Process %s could not be terminated.", proc.pid, exc_info=True
+            )
+
+    for child in outside:
+        with suppress(psutil.Error):
+            child.terminate()
+    deadline = time.monotonic() + 0.5
+    while groups or direct or outside:
+        # Reap the leaders before testing group existence: a zombie leader
+        # alone would otherwise keep killpg(0) succeeding.
+        for proc in processes:
+            _Popen.poll(proc)
+        live_leaders = {proc.pid for proc in processes if proc.returncode is None}
+        groups = {
+            pgid
+            for pgid in groups
+            if pgid in live_leaders or _group_has_live_members(pgid)
+        }
+        direct = [proc for proc in direct if proc.returncode is None]
+        outside = {child for child in outside if _live(child)}
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or not (groups or direct or outside):
+            break
+        time.sleep(min(remaining, 0.01))
+
+    for pgid in groups:
+        with suppress(ProcessLookupError):
+            try:
+                _killpg(pgid, _sigkill)
+            except PermissionError:
+                logging.debug(
+                    "Process group %s could not be killed.", pgid, exc_info=True
+                )
+    for proc in processes:
+        if proc.pid not in groups and proc.returncode is None:
+            with suppress(OSError):
+                proc.kill()
+    for child in outside:
+        with suppress(psutil.Error):
+            child.kill()
+    _reap(processes, time.monotonic() + 2)
+
+
+def close_pipes(process: subprocess.Popen[Any]) -> None:
+    for stream in (process.stdin, process.stdout, process.stderr):
+        if stream is not None:
+            with suppress(OSError):
+                stream.close()
+
+
+@contextmanager
+def managed_process(
+    command: Sequence[str],
+    *,
+    new_group: bool = True,
+    registry: ProcessRegistry | None = None,
+    **kwargs: Any,
+) -> Iterator[subprocess.Popen[Any]]:
+    """Own a direct tool and its streams even if its caller stops early."""
+    from wgsextract_cli.core.ref_library.lookup import restricted_hts_env
+
+    env = restricted_hts_env(command, kwargs.pop("env", None))
+    if env is not None:
+        kwargs["env"] = env
+    registry = registry or proc_registry
+    key = str(command[0])
+    process = registry.spawn(key, command, new_group=new_group, **kwargs)
+    try:
+        yield process
+    finally:
+        try:
+            terminate_trees([process])
+        finally:
+            close_pipes(process)
+            registry.unregister_process(key, process, wait_for_tree=False)
+
+
+def wait_for_process(
+    process: subprocess.Popen[Any],
+    timeout: float | None = None,
+    *,
+    checkpoint: Callable[[], None] | None = stop.checkpoint,
+) -> int:
+    deadline = None if timeout is None else time.monotonic() + timeout
+    while True:
+        if checkpoint is not None:
+            checkpoint()
+        remaining = 0.1 if deadline is None else max(0.0, deadline - time.monotonic())
+        try:
+            code = process.wait(timeout=min(remaining, 0.1))
+        except subprocess.TimeoutExpired:
+            if (
+                timeout is not None
+                and deadline is not None
+                and time.monotonic() >= deadline
+            ):
+                raise subprocess.TimeoutExpired(process.args, timeout) from None
+        else:
+            if checkpoint is not None:
+                checkpoint()
+            return code
+
+
+def run_captured(
+    command: Sequence[str],
+    *,
+    timeout: float,
+    stdin: Any = subprocess.DEVNULL,
+    cwd: str | None = None,
+    env: dict[str, str] | None = None,
+    check: bool = False,
+    checkpoint: Callable[[], None] = stop.checkpoint,
+    during_cleanup: bool = False,
+) -> subprocess.CompletedProcess[str]:
+    """Run a bounded tool query without inheritable pipes blocking teardown."""
+    if not during_cleanup:
+        checkpoint()
+    with (
+        tempfile.TemporaryFile(mode="w+t", errors="replace") as stdout,
+        tempfile.TemporaryFile(mode="w+t", errors="replace") as stderr,
+    ):
+        try:
+            with managed_process(
+                command,
+                stdin=stdin,
+                stdout=stdout,
+                stderr=stderr,
+                cwd=cwd,
+                env=env,
+                # The cancelled operation refuses new tools, but a bounded
+                # cleanup tool still has to run to release external resources.
+                registry=ProcessRegistry() if during_cleanup else None,
+            ) as process:
+                code = wait_for_process(
+                    process, timeout, checkpoint=None if during_cleanup else checkpoint
+                )
+        except subprocess.TimeoutExpired as error:
+            stdout.seek(0)
+            stderr.seek(0)
+            error.output = stdout.read().encode()
+            error.stderr = stderr.read().encode()
+            raise
+        stdout.seek(0)
+        stderr.seek(0)
+        result = subprocess.CompletedProcess(
+            command, code, stdout.read(), stderr.read()
+        )
+    if check:
+        result.check_returncode()
+    return result
+
+
+def run_captured_pipes(
+    command: Sequence[str],
+    *,
+    timeout: float,
+    checkpoint: Callable[[], None],
+    cwd: str | None = None,
+) -> subprocess.CompletedProcess[str]:
+    """Capture a bounded probe whose wrapper may exit before closing its pipes."""
+    checkpoint()
+    try:
+        with managed_process(
+            command,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            errors="replace",
+            cwd=cwd,
+        ) as process:
+            deadline = time.monotonic() + timeout
+            if sys.platform == "win32":
+                stdout, stderr = _read_windows_probe_pipes(
+                    process, deadline, checkpoint
+                )
+                code = wait_for_process(
+                    process,
+                    max(0.0, deadline - time.monotonic()),
+                    checkpoint=checkpoint,
+                )
+            else:
+                while True:
+                    checkpoint()
+                    remaining = max(0.0, deadline - time.monotonic())
+                    try:
+                        stdout, stderr = process.communicate(
+                            timeout=min(remaining, 0.1)
+                        )
+                        break
+                    except subprocess.TimeoutExpired:
+                        if time.monotonic() >= deadline:
+                            raise
+                code = process.returncode
+    except subprocess.TimeoutExpired as error:
+        checkpoint()
+        error.timeout = timeout
+        raise
+    except (OSError, subprocess.SubprocessError):
+        checkpoint()
+        raise
+    checkpoint()
+    assert code is not None
+    return subprocess.CompletedProcess(command, code, stdout, stderr)
+
+
+if sys.platform == "win32":
+
+    def _read_windows_probe_pipes(
+        process: subprocess.Popen[str], deadline: float, checkpoint: Callable[[], None]
+    ) -> tuple[str, str]:
+        import _winapi
+        import io
+        import msvcrt
+
+        # communicate() would leave blocked reader threads on Windows if an
+        # untracked child still owns a writer. Read only bytes already available.
+        assert isinstance(process.stdout, io.TextIOWrapper)
+        assert isinstance(process.stderr, io.TextIOWrapper)
+        streams = (process.stdout, process.stderr)
+        buffers = [bytearray(), bytearray()]
+        pending = {stream.fileno(): i for i, stream in enumerate(streams)}
+        while pending:
+            checkpoint()
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(process.args, 0)
+            read = False
+            for fd, index in tuple(pending.items()):
+                try:
+                    available = _winapi.PeekNamedPipe(msvcrt.get_osfhandle(fd))[0]
+                except OSError as error:
+                    if error.winerror != _winapi.ERROR_BROKEN_PIPE:
+                        raise
+                    del pending[fd]
+                    continue
+                assert isinstance(available, int)
+                if available:
+                    buffers[index].extend(os.read(fd, min(available, 65536)))
+                    read = True
+            if pending and not read:
+                time.sleep(min(remaining, 0.05))
+        out, err = (
+            buf.decode(stream.encoding, errors="replace")
+            .replace("\r\n", "\n")
+            .replace("\r", "\n")
+            for buf, stream in zip(buffers, streams, strict=True)
+        )
+        return out, err
+
+
 proc_registry = ProcessRegistry()
 
 
 def cleanup_processes() -> None:
-    """Entry point for atexit and signal handlers."""
-    proc_registry.cleanup()
+    """Entry point for atexit and normal CLI shutdown."""
+    proc_registry.shutdown()
 
 
 atexit.register(cleanup_processes)
 
 
 def process_group_kwargs() -> dict[str, Any]:
-    if sys.platform == "win32":
+    if uses_windows_processes():
         return {"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)}
     return {"start_new_session": True}

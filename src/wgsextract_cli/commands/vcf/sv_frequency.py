@@ -6,10 +6,11 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from wgsextract_cli.api.vcf import VcfSvFreqParams
+from wgsextract_cli.api.vcf_specs.annotations import VcfSvFreqParams
 from wgsextract_cli.core import gnomad_sv
 from wgsextract_cli.core import sv_frequency as svf
 from wgsextract_cli.core.atomic_output import safe_output
+from wgsextract_cli.core.bgzf import bgzip_command
 from wgsextract_cli.core.builds import canonical_build
 from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,
@@ -70,9 +71,16 @@ def _tables(
 
 
 def run_sv_freq(params: VcfSvFreqParams) -> None:
+    from wgsextract_cli.core.vcf_samples import list_samples, vcf_sample_index
+
     verify_dependencies(["bcftools", "tabix", "bgzip"])
     log_dependency_info(["bcftools", "tabix", "bgzip"])
     input_file, outdir, lib = annotation_context(params, SV_FREQ_ANNOTATED)
+    samples = list_samples(input_file)
+    index = vcf_sample_index(
+        samples, params.sample, path=input_file, allow_sites_only=True
+    )
+    sample = samples[index] if index is not None else None
     build = canonical_build(lib.build)
     tables = _tables(params, lib.root, build)
     rule = svf.MatchRule(
@@ -84,27 +92,19 @@ def run_sv_freq(params: VcfSvFreqParams) -> None:
     out_vcf = Path(outdir, SV_FREQ_ANNOTATED)
     summary = svf.Summary()
     with tempfile.TemporaryFile() as err, safe_output(out_vcf) as staged:
-        with open(staged, "wb") as sink:
-            reader = popen(
-                ["bcftools", "view", input_file], stdout=subprocess.PIPE,
-                stderr=err, text=True,
-            )  # fmt: skip
-            writer = popen(["bgzip", "-c"], stdin=subprocess.PIPE, stdout=sink)
+        with (
+            open(staged, "wb") as sink,
+            popen(["bcftools", "view", input_file], stdout=subprocess.PIPE,
+                  stderr=err, text=True) as reader,
+            popen(bgzip_command("-c"), stdin=subprocess.PIPE, stdout=sink) as writer,
+        ):  # fmt: skip
             assert reader.stdout is not None and writer.stdin is not None
-            try:
-                for line in svf.annotate_lines(
-                    reader.stdout,
-                    tables,
-                    rule,
-                    params.common_af,
-                    params.rare_af,
-                    summary,
-                ):
-                    writer.stdin.write(line.encode())
-            finally:
-                writer.stdin.close()
-            read_ok, write_ok = reader.wait() == 0, writer.wait() == 0
-        if not (read_ok and write_ok):
+            for line in svf.annotate_lines(
+                reader.stdout, tables, rule, params.common_af, params.rare_af,
+                summary, sample=sample, source=input_file,
+            ):  # fmt: skip
+                writer.stdin.write(line.encode())
+        if reader.returncode or writer.returncode:
             err.seek(0)
             detail = err.read().decode(errors="replace").strip()[-500:]
             raise WGSExtractError(f"Reading {input_file} failed: {detail}")
@@ -115,13 +115,17 @@ def run_sv_freq(params: VcfSvFreqParams) -> None:
         table,
         svf.TABLE,
         summary.rows,
-        metadata=provenance([input_file], reference_build=build),
+        metadata=provenance([input_file], reference_build=build, sample=summary.sample),
     )
     counts = {f"sv_{label}": summary.classes[label] for label in svf.CLASSES}
     fraction = summary.matched / summary.annotatable if summary.annotatable else 0.0
     result = current_result()
     result.add_output(out_vcf, "annotated_vcf", metrics={"variants": summary.records})
-    result.add_output(table, "sv_frequencies", metrics={"svs": summary.annotatable})
+    result.add_output(
+        table,
+        "sv_frequencies",
+        metrics={"svs": summary.annotatable, "sample": summary.sample},
+    )
     result.add_metrics(
         svs=summary.annotatable,
         sv_matched=summary.matched,
@@ -129,6 +133,8 @@ def run_sv_freq(params: VcfSvFreqParams) -> None:
         sources=",".join(t.source for t in tables),
         common_af=params.common_af,
         rare_af=params.rare_af,
+        sample=summary.sample,
+        vcf_multisample=summary.multisample,
         **counts,
     )
     if summary.records and not summary.annotatable:

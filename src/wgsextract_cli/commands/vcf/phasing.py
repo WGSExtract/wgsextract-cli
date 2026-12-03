@@ -18,15 +18,19 @@ import sys
 import tempfile
 from collections import defaultdict
 from collections.abc import Sequence
-from concurrent.futures import as_completed
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from threading import Event
 
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api.vcf import VcfPhaseParams
+from wgsextract_cli.api.vcf_specs.calling import VcfPhaseParams
 from wgsextract_cli.core.alignment.metadata import get_bam_header
+from wgsextract_cli.core.alignment.publication import (
+    guard_alignment_output,
+    staged_alignment_output,
+)
+from wgsextract_cli.core.alignment.samtools_commands import alignment_index
 from wgsextract_cli.core.atomic_output import safe_output
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.dependency_checks import (
@@ -35,7 +39,6 @@ from wgsextract_cli.core.dependency_checks import (
 )
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
 from wgsextract_cli.core.results import Scalar, current_result, warn
-from wgsextract_cli.core.samtools_commands import alignment_index
 from wgsextract_cli.core.space_free_paths import (
     READS_INDEXES,
     REFERENCE_INDEXES,
@@ -44,6 +47,7 @@ from wgsextract_cli.core.space_free_paths import (
     restore_vcf_paths,
     space_free_paths,
 )
+from wgsextract_cli.core.stop import completed
 from wgsextract_cli.core.temp_directory import move_file, scratch_parent
 from wgsextract_cli.core.ultima import read_groups
 from wgsextract_cli.core.utils import (
@@ -94,16 +98,11 @@ def choose_phaser(choice: str | None, platform: str | None) -> str:
     return "whatshap"
 
 
-def vcf_samples(vcf: str) -> list[str]:
-    out = run_command(["bcftools", "query", "-l", vcf], capture_output=True).stdout
-    return [line for line in out.splitlines() if line]
+def phase_sample(vcf: str, header: str, selected: str | None) -> str:
+    """Resolve the VCF sample and reject a known mismatch with the reads."""
+    from wgsextract_cli.core.vcf_samples import list_samples, vcf_sample_index
 
-
-def phase_sample(vcf: str, header: str) -> str:
-    """The VCF sample to phase: its only one, else the reads' @RG SM."""
-    samples = vcf_samples(vcf)
-    if not samples:
-        raise UsageError(f"{vcf} has no samples (genotypes) to phase.")
+    samples = list_samples(vcf)
     names = {group["SM"] for group in read_groups(header) if group.get("SM")}
     # The phasers use every read (their @RG SM may not match the VCF's name),
     # so another individual's reads would be phased in.
@@ -113,15 +112,13 @@ def phase_sample(vcf: str, header: str) -> str:
             "phasing needs one sample's reads. Extract that sample's read "
             "groups first, e.g. `samtools view -r GROUP`."
         )
-    if len(samples) == 1:
-        return samples[0]
-    matches = [s for s in samples if s in names]
-    if len(matches) == 1:
-        return matches[0]
-    raise UsageError(
-        f"{vcf} has samples {', '.join(samples)}; the reads' @RG SM "
-        f"({', '.join(sorted(names)) or 'none'}) must name exactly one of them."
-    )
+    sample = samples[vcf_sample_index(samples, selected, path=vcf)]
+    if len(samples) > 1 and names and names != {sample}:
+        raise UsageError(
+            f"Selected VCF sample {sample!r} does not match the reads' @RG SM "
+            f"({', '.join(names)})."
+        )
+    return sample
 
 
 def _tool_env() -> dict[str, str]:
@@ -139,14 +136,27 @@ def _has_index(vcf: str) -> bool:
 def prepare_vcf(vcf: str, sample: str, region: str | None, out: str) -> None:
     """The sample's records (in ``region``), without any previous phasing,
     bgzipped and indexed."""
+    from wgsextract_cli.core.vcf_samples import sample_file_args
+
     select = []
     if region:
-        select = ["-r" if _has_index(vcf) else "-t", region]
+        from wgsextract_cli.core.region_selection import bcftools_region_args
+
+        select = bcftools_region_args(
+            region, vcf=vcf, option="-r" if _has_index(vcf) else "-t"
+        )
     # Old phase sets go: WhatsHap refuses GIAB's string PS, and either tool
     # would leave stale ones on the variants it doesn't phase.
     run_pipeline(
         [
-            ["bcftools", "view", "-s", sample, *select, "-Ou", vcf],
+            [
+                "bcftools",
+                "view",
+                *sample_file_args(Path(out).parent, sample),
+                *select,
+                "-Ou",
+                vcf,
+            ],
             ["bcftools", "annotate", "-x", "FORMAT/PS", "-Oz", "-o", out],
         ],
         description="Preparing the VCF to phase",
@@ -225,7 +235,7 @@ def run_whatshap(
     with ContextThreadPoolExecutor(max_workers=len(parts)) as pool:
         futures = [pool.submit(phase, part) for part in parts]
         try:
-            for future in as_completed(futures):
+            for future in completed(futures):
                 future.result()
         except BaseException:
             cancelled.set()
@@ -410,6 +420,9 @@ def run_phase(params: VcfPhaseParams) -> None:
     setup = setup_caller(params)
     threads, outdir, ref = int(setup.threads), setup.outdir, setup.ref
     reads, region = str(params.input), params.region
+    tagged = _haplotagged_output(reads, outdir) if params.haplotag else None
+    if tagged:
+        guard_alignment_output(tagged, reads, vcf, ref)
     if not alignment_index(reads):
         raise UsageError(
             f"{reads} has no index; phasing reads it by region. Index it with "
@@ -426,7 +439,7 @@ def run_phase(params: VcfPhaseParams) -> None:
         )
     phaser = choose_phaser(params.phaser, platform)
     log_dependency_info([phaser])
-    sample = phase_sample(vcf, get_bam_header(reads, ref))
+    sample = phase_sample(vcf, get_bam_header(reads, ref), params.sample)
 
     out_vcf = str(Path(outdir, "phased.vcf.gz"))
     logging.info(f"Phasing {sample} in {vcf} with {phaser} into {out_vcf}")
@@ -471,8 +484,8 @@ def run_phase(params: VcfPhaseParams) -> None:
             "VCF are the same sample on the same reference.",
             heterozygous_variants=stats.heterozygous,
         )
-    if params.haplotag:
-        haplotag(phaser, out_vcf, reads, ref, sample, threads, outdir, region)
+    if tagged:
+        haplotag(phaser, out_vcf, reads, ref, sample, threads, tagged, region)
 
 
 def _missing_contig_lines(vcf: str, header: str) -> list[str]:
@@ -493,17 +506,28 @@ def _missing_contig_lines(vcf: str, header: str) -> list[str]:
     return lines
 
 
+def _haplotagged_output(reads: str, outdir: str) -> str:
+    suffix = ".cram" if reads.lower().endswith(".cram") else ".bam"
+    return str(Path(outdir, f"haplotagged{suffix}"))
+
+
 def haplotag(
     phaser: str, vcf: str, reads: str, ref: str, sample: str, threads: int,
-    outdir: str, region: str | None,
+    output: str, region: str | None,
 ) -> None:  # fmt: skip
     """Tag the reads with HP (haplotype) and PS (phase block)."""
-    suffix = ".cram" if reads.lower().endswith(".cram") else ".bam"
-    output = str(Path(outdir, f"haplotagged{suffix}"))
-    regions = [r.strip() for r in (region or "").split(",") if r.strip()]
+    suffix = Path(output).suffix
+    from wgsextract_cli.core.ref_library.models import sequence_lengths
+    from wgsextract_cli.core.region_selection import normalized_regions
+
+    try:
+        lengths = sequence_lengths(get_bam_header(reads, ref)) if region else None
+        regions = normalized_regions(region or "", lengths)
+    except ValueError as exc:
+        raise UsageError(f"--region: {exc}") from exc
     logging.info(f"Tagging reads by haplotype with {phaser} into {output}")
     with tempfile.TemporaryDirectory(
-        dir=scratch_parent(outdir), prefix=".wgse_haplotag_"
+        dir=scratch_parent(Path(output).parent), prefix=".wgse_haplotag_"
     ) as work:
         # GT and PS only: LongPhase 2.1 takes a FORMAT field such as GIAB's IPS
         # for PS and aborts. Every read contig is declared, as WhatsHap fails on
@@ -559,9 +583,9 @@ def haplotag(
         # BAM can't be reheadered without rewriting every read, so it is left.
         if suffix == ".cram":
             restore_cram_paths(staged, real_paths(links, paths), work)
-        with safe_output(output) as final:
-            move_file(staged, final)
-    run_command(["samtools", "index", output])
+        with staged_alignment_output(output) as candidate:
+            move_file(staged, candidate)
+            run_command(["samtools", "index", candidate])
     current_result().add_output(output, "haplotagged_alignments")
 
 

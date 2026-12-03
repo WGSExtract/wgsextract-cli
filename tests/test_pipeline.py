@@ -1,10 +1,18 @@
 import os
+import shlex
+import signal
+import socket
+import subprocess
 import sys
+from contextlib import suppress
+from pathlib import Path
 from threading import Event
 
 import pytest
 
+from tests.htslib_helpers import needs_htslib, snp_sample
 from wgsextract_cli.core import utils
+from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import WGSExtractError, run_pipeline
 from wgsextract_cli.core.variant_files import verify_paths_exist
 
@@ -40,6 +48,181 @@ def test_run_pipeline_reports_failed_upstream_stage_with_stderr():
     assert "bad input" in message
 
 
+@needs_htslib
+def test_1865_pipeline_reports_failed_producer_not_empty_stdin_cascade(
+    tmp_path: Path,
+) -> None:
+    missing = tmp_path / "missing.bcf"
+    with pytest.raises(WGSExtractError) as error:
+        run_pipeline(
+            [
+                ["bcftools", "view", "-Ou", missing],
+                ["bcftools", "annotate", "-x", "INFO", "-Ou"],
+                ["bcftools", "view", "-o", tmp_path / "out.vcf"],
+            ]
+        )
+    assert "failed in bcftools view" in str(error.value)
+    assert "missing.bcf" in str(error.value)
+    assert "unknown file type" not in str(error.value)
+
+
+def _bcftools_without_sigpipe(tmp_path: Path, *, prelude: str = "") -> Path:
+    executable = get_tool_path("bcftools")
+    assert executable is not None
+    argv = [executable] if Path(executable).is_file() else shlex.split(executable)
+    launcher = tmp_path / "bcftools"
+    launcher.write_text(
+        f"#!/bin/sh\ntrap '' PIPE\n{prelude}exec {shlex.join(argv)} \"$@\"\n",
+        encoding="utf-8",
+    )
+    launcher.chmod(0o700)
+    return launcher
+
+
+@needs_htslib
+@pytest.mark.parametrize(
+    "ignore_sigpipe",
+    [
+        False,
+        pytest.param(
+            True,
+            marks=pytest.mark.skipif(
+                sys.platform == "win32", reason="POSIX signal handling"
+            ),
+        ),  # fmt: skip
+    ],
+)
+def test_1865_call_failure_leads_instead_of_upstream_write_error(
+    tmp_path: Path, ignore_sigpipe: bool
+) -> None:
+    sample = snp_sample(tmp_path / "input")
+    producer = "bcftools"
+    if ignore_sigpipe:
+        # Exercise the tool's normal write-error path even on POSIX.
+        producer = str(_bcftools_without_sigpipe(tmp_path))
+    missing = tmp_path / "missing.ploidy"
+    with pytest.raises(WGSExtractError) as error:
+        run_pipeline(
+            [
+                [producer, "mpileup", "-Ou", "-f", sample.ref, sample.cram],
+                ["bcftools", "call", "-mv", "--ploidy-file", missing],
+                ["bcftools", "norm", "-m", "-any"],
+            ]
+        )
+    assert "failed in bcftools call" in str(error.value)
+    assert "missing.ploidy" in str(error.value)
+    assert "unknown file type" not in str(error.value)
+
+
+@needs_htslib
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signal handling")
+def test_1865_consumer_input_error_leads_when_producer_only_failed_writing(
+    tmp_path: Path,
+) -> None:
+    sample = snp_sample(tmp_path / "input")
+    launcher = _bcftools_without_sigpipe(
+        tmp_path, prelude="printf 'invalid input\\n'\n"
+    )
+
+    with pytest.raises(WGSExtractError) as error:
+        run_pipeline(
+            [
+                [launcher, "mpileup", "-Ov", "-f", sample.ref, sample.cram],
+                ["bcftools", "view", "-Ou"],
+            ]
+        )
+
+    assert "failed in bcftools view" in str(error.value)
+    assert "unknown file type" in str(error.value)
+
+
+@pytest.mark.parametrize(
+    "producer_failure", ["after_consumer", "first", "before_cleanup"]
+)
+def test_1955_non_signal_pipeline_failures_follow_causal_exit_order(
+    producer_failure: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with socket.socket() as gate:
+        gate.bind(("127.0.0.1", 0))
+        gate.listen()
+        gate.settimeout(10)
+        wait_for_gate = (
+            "import socket\n"
+            f"with socket.create_connection({gate.getsockname()!r}, timeout=10) as gate:\n"
+            "    assert gate.recv(1) == b'x'\n"
+        )
+        if producer_failure == "after_consumer":
+            producer = (
+                wait_for_gate
+                + """
+import errno, os, sys
+try:
+    os.write(1, b"x")
+except OSError as error:
+    if error.errno not in (errno.EPIPE, errno.EINVAL):
+        raise
+    sys.exit(3)
+sys.exit("the downstream pipe was still open")
+"""
+            )
+            consumer = "import sys; sys.stderr.write('consumer failed\\n'); sys.exit(5)"
+            expected, exit_code = "consumer failed", 5
+        else:
+            producer = (
+                "import os,sys; print('upstream failed', file=sys.stderr, flush=True)\n"
+            )
+            if producer_failure == "before_cleanup":
+                producer += "os.write(1, b'x'); os.close(1)\n" + wait_for_gate
+                consumer = "import sys; sys.stdin.buffer.read(1); sys.exit(5)"
+            else:
+                consumer = (
+                    "import sys; sys.stdin.buffer.read()\n"
+                    + wait_for_gate
+                    + "sys.exit(5)"
+                )
+            producer += "sys.exit(3)"
+            expected, exit_code = "upstream failed", 3
+
+        first, later, first_code = (
+            (producer, consumer, 3)
+            if producer_failure == "first"
+            else (consumer, producer, 5)
+        )
+        first_exited = False
+        live_polls = 0
+        released = False
+        original_poll = subprocess.Popen.poll
+
+        # Keep the second child alive through the first observation and its
+        # confirmation poll, then let it exit without a time-based delay.
+        def poll(proc: subprocess.Popen[bytes]) -> int | None:
+            nonlocal first_exited, live_polls, released
+            code = original_poll(proc)
+            args = proc.args
+            if not isinstance(args, (list, tuple)) or not args:
+                return code
+            if args[-1] == first and code == first_code:
+                first_exited = True
+            if args[-1] == later and code is None and first_exited and not released:
+                live_polls += 1
+                if live_polls == 2:
+                    with gate.accept()[0] as child:
+                        child.sendall(b"x")
+                    released = True
+            return code
+
+        monkeypatch.setattr(subprocess.Popen, "poll", poll)
+        with pytest.raises(WGSExtractError) as error:
+            run_pipeline([[PY, "-c", producer], [PY, "-c", consumer]])
+
+    message = str(error.value)
+    assert released, message
+    assert message.splitlines()[0].endswith(f"(exit {exit_code}):"), message
+    assert message.splitlines()[1] == expected, message
+    assert "(exit 3)" in message, message
+    assert "(exit 5)" in message, message
+
+
 @pytest.mark.parametrize("heartbeat", [False, True])
 def test_run_pipeline_does_not_deadlock_on_chatty_stderr(heartbeat):
     # Far more stderr than a pipe buffer holds, from a stage nobody reads.
@@ -62,9 +245,71 @@ def test_run_pipeline_tolerates_sigpipe_when_consumer_succeeds():
         )
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="SIGPIPE is POSIX-only")
+def test_1746_last_stage_sigpipe_does_not_leave_upstream_alive(tmp_path):
+    ready = tmp_path / "upstream.pid"
+    try:
+        upstream = [
+            PY,
+            "-c",
+            "import os,sys,time; from pathlib import Path; "
+            "p=Path(sys.argv[1]); q=p.with_suffix('.new'); "
+            "q.write_text(str(os.getpid())); q.replace(p); time.sleep(60)",
+            ready,
+        ]
+        downstream = [
+            PY,
+            "-c",
+            "import os,signal,sys,time; from pathlib import Path\n"
+            "while not Path(sys.argv[1]).exists(): time.sleep(.01)\n"
+            "signal.signal(signal.SIGPIPE, signal.SIG_DFL)\n"
+            "os.kill(os.getpid(), signal.SIGPIPE)",
+            ready,
+        ]
+        with pytest.raises(WGSExtractError, match="failed in"):
+            run_pipeline([upstream, downstream], fail_fast=True)
+        with pytest.raises(ProcessLookupError):
+            os.kill(int(ready.read_text()), 0)
+    finally:
+        if ready.exists():
+            with suppress(ProcessLookupError):
+                os.kill(int(ready.read_text()), signal.SIGKILL)
+
+
 def test_run_pipeline_requires_a_stage():
     with pytest.raises(ValueError):
         run_pipeline([])
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows waits defer Ctrl-C")
+def test_1251_windows_pipeline_interrupts_before_stage_finishes(tmp_path: Path) -> None:
+    script = """
+import _thread
+import sys
+import threading
+import time
+from pathlib import Path
+from wgsextract_cli.core.utils import run_pipeline
+
+root = Path(sys.argv[1])
+def interrupt_after_start():
+    while not (root / "started").exists():
+        time.sleep(0.01)
+    _thread.interrupt_main()
+
+stage = (
+    "from pathlib import Path; import sys, time; root = Path(sys.argv[1]); "
+    "(root / 'started').touch(); time.sleep(5); (root / 'finished').touch()"
+)
+threading.Thread(target=interrupt_after_start, daemon=True).start()
+try:
+    run_pipeline([[sys.executable, "-c", stage, str(root)]])
+except KeyboardInterrupt:
+    pass
+"""
+    subprocess.run([PY, "-c", script, str(tmp_path)], check=True, timeout=25)
+    assert (tmp_path / "started").is_file()
+    assert not (tmp_path / "finished").exists()
 
 
 @pytest.mark.parametrize("heartbeat", [False, True])

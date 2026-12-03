@@ -13,6 +13,7 @@ from pathlib import Path
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from scripts.ci_certifications import PLATFORMS, required_layers  # noqa: E402
 from scripts.ci_moves import select_moves  # noqa: E402
 from scripts.ci_optional_tools import routed_suites  # noqa: E402
 from scripts.ci_select_tests import (  # noqa: E402
@@ -20,6 +21,7 @@ from scripts.ci_select_tests import (  # noqa: E402
     ci_path,
     ci_test_targets,
     os_selection,
+    ready_test_selection,
     select_tests,
 )
 from scripts.ci_test_dependencies import (  # noqa: E402
@@ -27,27 +29,21 @@ from scripts.ci_test_dependencies import (  # noqa: E402
     DOCS_TEST_MODULES,
     GENERATED_DOCS,
     ROOT,
+    SITE_SOURCE_VALIDATORS,
     docs_test_targets,
+    structural_test_targets,
     test_inputs,
 )
-from scripts.ci_test_tiers import SINGLE_OS_MODULES  # noqa: E402
+from scripts.ci_test_tiers import QUEUE_SMOKE_TESTS  # noqa: E402
 
+HELP_BUDGET_TEST = "tests/test_cli_help.py::test_help_stays_token_efficient"
 SITE_PREFIXES = ("site/", "site_src/", "gui/site_src/", "gui/mockups/")
 SITE_SCRIPTS = (
     "scripts/build_site.py",
-    "scripts/validate_site_sources.py",
+    "scripts/build_docs_html.py",
     "scripts/build_mockup_previews.py",
     "gui/scripts/build_site.py",
-    "gui/scripts/validate_site_sources.py",
-)
-INSTALL_PREFIXES = (
-    ".github/actions/",
-    "packaging/",
-    "scripts/installlab/",
-    "src/wgsextract_cli/cli/",
-    "gui/app/web/packagers/",
-    "gui/tools/packaging/",
-    "gui/examples/WGSExtract/",
+    *SITE_SOURCE_VALIDATORS,
 )
 INSTALL_FILES = {
     "pixi.toml",
@@ -58,6 +54,11 @@ INSTALL_FILES = {
     "uninstall.sh",
     "uninstall_windows.bat",
     "scripts/bootstrap_windows_prereqs.ps1",
+    "scripts/windows_install_layout.ps1",
+    "scripts/windows_pixi_install.ps1",
+    "scripts/build_package_artifacts.py",
+    "scripts/gen_server_openapi.py",
+    "scripts/package_smoke.py",
     "src/wgsextract_cli/main.py",
     "src/wgsextract_cli/__main__.py",
     "gui/tools/tasks.py",
@@ -94,15 +95,44 @@ def queue_windows_required(paths: list[str]) -> bool:
         and path not in GENERATED_DOCS
         and path not in DOCS_ONLY_SCRIPTS
         and path not in DOCS_TEST_MODULES
+        and not path.startswith(("gui/", "native/", "site/", "site_src/"))
         for path in paths
+    )
+
+
+def queue_runners(
+    paths: list[str], lanes: dict[str, list[str] | str], *, cli: bool
+) -> list[str]:
+    """Keep the queue's broad merge checks to Linux and relevant Windows code."""
+    runtime = cli or queue_windows_required(paths)
+    return [
+        runner
+        for lane, runner in (("ubuntu", "ubuntu-latest"), ("windows", "windows-latest"))
+        if runtime or lanes[lane]
+    ]
+
+
+def queue_test_targets(paths: list[str]) -> list[str]:
+    tests = set(QUEUE_SMOKE_TESTS) | structural_test_targets(paths)
+    if any(
+        (path.startswith("src/wgsextract_cli/") and path.endswith(".py"))
+        or path == HELP_BUDGET_TEST.split("::")[0]
+        for path in paths
+    ):
+        tests.add(HELP_BUDGET_TEST)
+    return sorted(tests)
+
+
+def ready_optional_tests(paths: list[str], affected: list[str] | str) -> list[str]:
+    return routed_suites(
+        paths, select_tests(paths, known_only=True) if affected == "all" else affected
     )
 
 
 def site_validation(paths: list[str]) -> bool:
     return any(
         path.startswith(("site_src/", "gui/site_src/"))
-        or path
-        in {"scripts/validate_site_sources.py", "gui/scripts/validate_site_sources.py"}
+        or path in SITE_SOURCE_VALIDATORS
         for path in paths
     )
 
@@ -119,14 +149,13 @@ def documentation_targets(
 def routes(
     paths: list[str],
     *,
-    force_install_lab: bool = False,
     draft: bool = False,
     repository: Path = ROOT,
 ) -> dict[str, bool]:
     result = dict.fromkeys(
-        ("cli", "docs", "native", "site", "install", "fast", "draft_cli"), False
+        ("cli", "docs", "native", "site", "fast", "draft_cli"), False
     )
-    result["install"] = force_install_lab
+    policy_tests = set(ci_test_targets(paths, repository=repository))
     for path in paths:
         if ci_path(path):
             continue
@@ -145,11 +174,7 @@ def routes(
             )
         )
         # Non-Markdown test inputs still take precedence over area exclusions.
-        uncovered = readers - DOCS_TEST_MODULES
-        if path == "scripts/gen_api_docs.py":
-            uncovered.discard("tests/test_api.py")
-        if path == "scripts/gen_config_docs.py":
-            uncovered.discard("tests/test_core_cli.py")
+        uncovered = readers - DOCS_TEST_MODULES - policy_tests
         if uncovered or (path.endswith(".py") and not docs_python):
             result["cli"] = True
         if (
@@ -164,8 +189,6 @@ def routes(
         if path.startswith("native/"):
             result["native"] = True
             continue
-        if path.startswith(INSTALL_PREFIXES) or path in INSTALL_FILES:
-            result["install"] = True
         if path.startswith("gui/"):
             continue
         if path.startswith(".github/workflows/gui-"):
@@ -173,7 +196,7 @@ def routes(
         # Unknown paths deliberately fail open to the full CLI matrix.
         result["cli"] = True
     tests = select_tests(paths, repository=repository)
-    covered = set(ci_test_targets(paths, repository=repository)) | {
+    covered = policy_tests | {
         target.split("::")[0]
         for target in documentation_targets(paths, tests, repository=repository)
     }
@@ -182,10 +205,10 @@ def routes(
     )
     if draft:
         result["fast"] = bool(paths) and any(
-            result[area] for area in ("cli", "native", "site", "install")
+            result[area] for area in ("cli", "native", "site")
         )
         result["draft_cli"] = result["cli"]
-        for area in ("cli", "native", "site", "install"):
+        for area in ("cli", "native", "site"):
             result[area] = False
     result["docs"] = bool(
         documentation_targets(paths, tests, repository=repository)
@@ -199,9 +222,13 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", required=True)
     parser.add_argument("--head", required=True)
-    parser.add_argument("--force-install-lab", action="store_true")
     parser.add_argument("--draft", action="store_true")
-    parser.add_argument("--full-suite", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--ready", action="store_true")
+    mode.add_argument("--queue", action="store_true")
+    parser.add_argument(
+        "--certified", nargs="*", choices=(*PLATFORMS, "generic"), default=[]
+    )
     parser.add_argument(
         "--print-tests",
         action="store_true",
@@ -221,29 +248,29 @@ def main() -> None:
         ]
     )
     paths = changed.decode().rstrip("\0").split("\0") if changed else []
-    selected = routes(paths, force_install_lab=args.force_install_lab, draft=args.draft)
-    queue_windows = queue_windows_required(paths)
+    selected = routes(paths, draft=args.draft)
     affected_tests = select_tests(paths)
-    tests = "all" if args.full_suite else affected_tests
-    moves = None if args.full_suite else select_moves(args.base, args.head)
+    tests = affected_tests
+    moves = None if args.queue else select_moves(args.base, args.head)
     if moves is not None:
         tests = moves.tests
-    if args.full_suite:
-        selected["cli"] = True
+    if args.ready:
+        tests = ready_test_selection(paths, tests)
     if args.print_tests:
         print(tests if isinstance(tests, str) else json.dumps(tests))
         return
     ci_tests = ci_test_targets(paths)
     output = "".join(f"{key}={str(value).lower()}\n" for key, value in selected.items())
-    output += (
-        f"setup_checks={str(setup_checks(paths) or args.force_install_lab).lower()}\n"
-    )
+    output += f"setup_checks={str(setup_checks(paths)).lower()}\n"
     output += "move_modules=" + json.dumps(moves.modules if moves else []) + "\n"
-    output += (
-        "optional_tests="
-        + json.dumps([] if args.draft else routed_suites(paths, affected_tests))
-        + "\n"
-    )
+    optional = []
+    if not args.draft and not args.queue:
+        optional = (
+            ready_optional_tests(paths, affected_tests)
+            if args.ready
+            else routed_suites(paths, affected_tests)
+        )
+    output += f"optional_tests={json.dumps(optional)}\n"
     output += (
         "docs_tests="
         + json.dumps(
@@ -259,26 +286,20 @@ def main() -> None:
         + f"site_validation={str(site_validation(paths) and not selected['site']).lower()}\n"
     )
     output += "tests=" + (tests if isinstance(tests, str) else json.dumps(tests)) + "\n"
-    output += (
-        "generic_tests="
-        + json.dumps(
-            [
-                target
-                for target in (
-                    sorted(path.as_posix() for path in Path("tests").glob("test_*.py"))
-                    if tests == "all"
-                    else tests
-                )
-                if Path(target).name in SINGLE_OS_MODULES
-            ]
-        )
-        + "\n"
-    )
-    for os, targets in os_selection(paths, tests, cli=selected["cli"]).items():
+    lanes = os_selection(paths, tests, cli=selected["cli"])
+    runners = queue_runners(paths, lanes, cli=selected["cli"]) if args.queue else []
+    output += f"queue_runners={json.dumps(runners)}\n"
+    queue_tests = queue_test_targets(paths) if runners else []
+    output += f"queue_tests={json.dumps(queue_tests)}\n"
+    coverage = required_layers(lanes, optional_tools=bool(optional))
+    certified = set(args.certified) if args.ready and moves is None else set()
+    output += f"test_certified={str(coverage <= certified).lower()}\n"
+    output += f"required_layers={json.dumps(sorted(coverage))}\n"
+    for os, targets in lanes.items():
         if moves is not None and targets == []:
             # Import/collection validation still needs a runner when no test imports it.
             targets = list(SMOKE_TESTS)
-        if args.full_suite and os == "windows" and not queue_windows:
+        if args.queue:
             targets = []
         output += (
             f"{os}_tests="
@@ -286,7 +307,8 @@ def main() -> None:
             + "\n"
         )
         output += f"{os}_smoke={str(not selected['cli'] and bool(targets)).lower()}\n"
-    output += f"ci={str(any(ci_path(path) for path in paths)).lower()}\n"
+    ci = bool(ci_tests) or any(ci_path(path) for path in paths)
+    output += f"ci={str(ci).lower()}\n"
     output += "ci_tests=" + json.dumps(ci_tests) + "\n"
     output += (
         "python_files="

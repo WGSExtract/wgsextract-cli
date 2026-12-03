@@ -20,10 +20,15 @@ from __future__ import annotations
 
 import argparse
 import gzip
-import hashlib
 import sys
 from collections.abc import Iterable, Iterator
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING or __package__:
+    from scripts.maintainer_files import sha256_file as sha256
+else:
+    from maintainer_files import sha256_file as sha256
 
 POZ = Path(__file__).resolve().parents[1] / "src/wgsextract_cli/assets/reference/poz"
 CHAIN_URL = (
@@ -34,10 +39,6 @@ CHRY_LENGTHS = {"hg38": 57_227_415, "t2t": 62_460_029}
 
 Interval = tuple[int, int]
 Block = tuple[int, int, int, bool]
-
-
-def sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def chain_blocks(path: Path) -> Iterator[Block]:

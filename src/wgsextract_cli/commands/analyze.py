@@ -9,7 +9,10 @@ from pathlib import Path
 from typing import TypedDict
 
 from wgsextract_cli.api._params import job_values
-from wgsextract_cli.api.analyze import AnalyzeBatchGenParams, AnalyzeComprehensiveParams
+from wgsextract_cli.api._specs.analyze import (
+    AnalyzeBatchGenParams,
+    AnalyzeComprehensiveParams,
+)
 from wgsextract_cli.cli.registration.analyze import register as register
 from wgsextract_cli.core.artifact_checks import require_consumable
 from wgsextract_cli.core.config import typed_settings
@@ -105,6 +108,7 @@ def cmd_comprehensive(job: AnalyzeJob) -> None:
         paths_to_verify[f"vcf-input-{i}"] = v
 
     verify_paths_exist(paths_to_verify)
+    sample_bindings = _bind_vcf_samples(vcf_inputs, job.sample)
     # Before any step: an index of another file, another build or another
     # person's calls would only surface as wrong results (#1182).
     require_consumable(
@@ -112,7 +116,9 @@ def cmd_comprehensive(job: AnalyzeJob) -> None:
         + [("vcf_input", vcf) for vcf in vcf_inputs],
         reference=job.ref if job.ref and Path(job.ref).is_file() else None,
         same_sample=True,
+        selected_samples=sample_bindings,
     )
+    job = replace(job, sample_bindings=sample_bindings)
 
     outdir = str(absolute_path(job.outdir or os.getcwd()))
     vcf_plan = _plan_vcf_workflows(vcf_inputs, outdir, input_file)
@@ -142,6 +148,24 @@ def cmd_comprehensive(job: AnalyzeJob) -> None:
             vcfs_analyzed=len(results),
             significant_variants=sum(r["count"] for r in results),
         )
+
+
+def _bind_vcf_samples(vcfs: Sequence[str], requested: str | None) -> dict[str, str]:
+    from wgsextract_cli.core.vcf_samples import list_samples, vcf_sample_index
+
+    selected, singleton = {}, set()
+    for path in vcfs:
+        names = list_samples(path)
+        if len(names) == 1:
+            singleton.update(names)
+        elif names:
+            selected[path] = names[vcf_sample_index(names, requested, path=path)]
+    if selected and len(set(selected.values()) | singleton) > 1:
+        raise UsageError(
+            "The resolved sample must have the same name across VCFs in a "
+            "single comprehensive analysis when any input has multiple samples."
+        )
+    return selected
 
 
 def _plan_vcf_workflows(

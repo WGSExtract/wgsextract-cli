@@ -1,9 +1,9 @@
-import ast
-import functools
 import itertools
 import os
+import platform
 import shutil
 import signal
+import socket
 import sys
 import tempfile
 from collections.abc import Callable, Iterator
@@ -12,47 +12,79 @@ from typing import Any
 
 import pytest
 
-from tests.fake_tools import FakePixi
 from tests.home_isolation import isolate_home, state_directory_setting
 from tests.macos_openmp import sweep_unwritten_openmp_registrations
 from tests.path_budget import utf16_len
 from wgsextract_cli.core import config as config_module
 from wgsextract_cli.core.config import get_config_path, reload_settings, settings
 from wgsextract_cli.core.dependencies import clear_tool_caches
-from wgsextract_cli.core.runtime import repo_root, source_checkout_root
+from wgsextract_cli.core.runtime import repo_root
+
+_POWERSHELL_TEST_MODULES = frozenset(
+    {
+        "test_dev_setup.py",
+        "test_lab_gui_collection.py",
+        "test_qualify_30x.py",
+        "test_windows_native_optional_deps.py",
+        "test_windows_source_archive.py",
+        "test_windows_uninstall.py",
+    }
+)
 
 
-@functools.cache
-def _uses_shared_fake_data(module_path: Path) -> bool:
-    """Whether a test module imports the shared synthetic-data generator."""
-    try:
-        tree = ast.parse(module_path.read_bytes(), str(module_path))
-    except (OSError, SyntaxError):
-        return False
-    return any(
-        isinstance(node, ast.ImportFrom)
-        and (node.module, node.level) in {("tests.smoke_utils", 0), ("smoke_utils", 1)}
-        and any(alias.name == "ensure_fake_data" for alias in node.names)
-        for node in tree.body
-    )
+@pytest.fixture(params=["native", "windows-polling"])
+def cancellable_socket_mode(monkeypatch, request) -> None:
+    if request.param == "windows-polling":
+        from wgsextract_cli.core import cancellable_http
+
+        shutdown = socket.socket.shutdown
+
+        def delayed_shutdown(sock, how):
+            if how != socket.SHUT_RDWR:
+                shutdown(sock, how)
+
+        monkeypatch.setattr(cancellable_http, "is_windows_host", lambda: True)
+        # Winsock need not wake a thread blocked in a socket read on shutdown.
+        monkeypatch.setattr(socket.socket, "shutdown", delayed_shutdown)
+
+
+def _parse_ci_shard(value: str) -> tuple[int, int] | None:
+    if value == "all":
+        return None
+    index, sep, count = value.partition("/")
+    if not sep or not index.isascii() or not count.isascii():
+        raise ValueError("expected an index/count shard or 'all'")
+    if not index.isdecimal() or not count.isdecimal() or int(index) >= int(count):
+        raise ValueError("expected 0 <= shard index < shard count")
+    return int(index), int(count)
 
 
 @pytest.hookimpl(optionalhook=True, tryfirst=True)
 def pytest_xdist_make_scheduler(config: pytest.Config, log: Any) -> Any:
-    """Under loadgroup, serialize each module, and all ensure_fake_data users together.
+    """Keep modules with shared resources on the same xdist worker.
 
-    Those modules share out/fake_30x. The xdist controller sees only node IDs,
-    so the group is derived from the module path. xdist's own loadgroup stopped working with pytest 9.2 (#515,
+    The xdist controller sees only node IDs, so groups are derived from the
+    module path. xdist's own loadgroup stopped working with pytest 9.2 (#515,
     pytest-dev/pytest-xdist#1386), which this does not depend on.
     """
     if config.getvalue("dist") != "loadgroup":
         return None
     from xdist.scheduler import LoadScopeScheduling
 
+    from scripts.ci_test_tiers import shared_fake_data
+
+    linux_arm64 = sys.platform == "linux" and platform.machine().lower() in {
+        "aarch64",
+        "arm64",
+    }
+
     class ModuleGroupScheduling(LoadScopeScheduling):  # type: ignore[misc]
         def _split_scope(self, nodeid: str) -> str:
             path = nodeid.split("::", 1)[0]
-            if _uses_shared_fake_data(config.rootpath / path):
+            # #1831: avoid concurrent pwsh startups on hosted Linux ARM64.
+            if linux_arm64 and Path(path).name in _POWERSHELL_TEST_MODULES:
+                return "powershell"
+            if shared_fake_data(config.rootpath / path):
                 return "shared-smoke"
             return path
 
@@ -68,15 +100,10 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         help="Partition CI suites without changing the default local collection.",
     )
     group.addoption(
-        "--ci-skip-independent",
-        action="store_true",
-        help="Leave reviewed OS-independent tests to Ubuntu x64 CI.",
-    )
-    group.addoption(
         "--ci-shard",
-        choices=("all", "0/2", "1/2"),
-        default="all",
-        help="Split the core tier by stable module hash, retaining module fixtures.",
+        type=_parse_ci_shard,
+        default=None,
+        help="Fallback local partition index/count when no duration plan is supplied.",
     )
     group.addoption(
         "--ci-require-real-data",
@@ -134,20 +161,20 @@ def pytest_addoption(parser: pytest.Parser) -> None:
 def pytest_collection_modifyitems(
     config: pytest.Config, items: list[pytest.Item]
 ) -> None:
-    from scripts.ci_test_tiers import SINGLE_OS_MODULES, module_shard, test_tier
-
     tier = config.getoption("--ci-tier")
-    skip_independent = config.getoption("--ci-skip-independent")
     shard = config.getoption("--ci-shard")
-    if tier == "all" and not skip_independent and shard == "all":
+    if tier == "all" and shard is None:
         return
-    selected, deselected = [], []
+    from scripts.ci_test_tiers import module_shard, shared_fake_data, test_tier
+
+    selected: list[pytest.Item] = []
+    deselected: list[pytest.Item] = []
     for item in items:
-        keep = (tier == "all" or test_tier(str(item.path)) == tier) and not (
-            skip_independent and item.path.name in SINGLE_OS_MODULES
-        )
-        if shard != "all":
-            keep = keep and module_shard(str(item.path)) == int(shard[0])
+        keep = tier == "all" or test_tier(str(item.path)) == tier
+        if shard is not None and keep:
+            index, count = shard
+            group = "shared-smoke" if shared_fake_data(item.path) else str(item.path)
+            keep = module_shard(group, count) == index
         (selected if keep else deselected).append(item)
     items[:] = selected
     config.hook.pytest_deselected(items=deselected)
@@ -317,19 +344,6 @@ def short_tmp_path() -> Iterator[Path]:
         f"{tempfile.gettempdir()} is too long to build 175-character paths "
         "under; point TMPDIR (TEMP on Windows) at a shorter folder."
     )
-
-
-@pytest.fixture
-def fake_pixi(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakePixi:
-    """The pixi running the CLI (as `pixi run` exports PIXI_EXE), outside any
-    of its environments, for this checkout's workspace. PATH holds only
-    ``host_bin``: the host's own programs."""
-    root = source_checkout_root()
-    pixi = FakePixi(tmp_path / "pixi", root / "pixi.toml" if root else None)
-    monkeypatch.setenv("PIXI_EXE", str(pixi.exe))
-    monkeypatch.setenv("PATH", str(pixi.host_bin))
-    monkeypatch.delenv("PIXI_ENVIRONMENT_NAME", raising=False)
-    return pixi
 
 
 @pytest.fixture

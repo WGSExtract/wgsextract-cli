@@ -22,6 +22,29 @@ Above about 8x, call the reads directly (`vcf snp`, `vcf deepvariant`):
 imputation adds little there and can only find variants the panel holds.
 `vcf impute` warns (`high_depth_imputation`) when the reads are deeper.
 
+## Low-pass autosomal workflow
+
+Start with your GRCh38 BAM or CRAM. Try `chr20` using the commands above,
+then use `--chromosomes chr1-22` in both commands for all autosomes.
+`ref imputation --install` downloads public panel data; your reads stay local.
+
+For a [chip export](microarray.md), disable the read depth and genotype
+quality thresholds because GLIMPSE2 does not supply those fields:
+
+```sh
+wgsextract microarray --input imputed.vcf.gz --min-dp 0 --min-gq 0
+```
+
+The imputation-confidence filter still applies. Run [`report`](personal-report.md)
+on the sample folder or workspace to summarize the analyses you ran.
+Expect no-calls at chip sites outside the panel or below the genotype
+confidence cutoff. Imputation tends to work better for common variants
+and for samples whose ancestry the panel represents. Confirm any important
+finding with direct sequencing or a targeted test.
+
+Use your original alignment for [mtDNA and Y-DNA placement](lineage.md#low-pass-wgs);
+the autosomal panel covers neither.
+
 ## The reference panel
 
 `ref imputation --install --chromosomes chr20` (or `chr1-22`, or `all`)
@@ -162,7 +185,8 @@ accuracy guarantee for other ancestries or arrays.
 
 ### Resources
 
-Measured on lin-big with four threads, before chunks ran side by side:
+Measured on a Linux x86-64 host with 62 GB of RAM and four threads, before
+chunks ran side by side:
 
 | Step | chr20 wall time | Peak RSS |
 |---|---|---|
@@ -214,7 +238,7 @@ The Phase 0 scripts, per-bin JSON, time.tsv and logs are retained in
 ### Product-command validation
 
 The actual `ref imputation --install --chromosomes chr20` and `vcf impute`
-commands were run on lin-big against the same 1x BAM, under an agent-coord
+commands were run on the same Linux host against the same 1x BAM, under an agent-coord
 four-core/8 GiB lease (nominal 1x input; product depth estimate 1.15x).
 The installer reused and SHA-256-verified the original
 download on that host, then prepared its own panel and binary chunks.
@@ -229,8 +253,7 @@ again. The product wrote 1,430,673 labelled sites (9,785 `ImpLowConf`),
 with the provenance header and a result manifest. Panel preparation took
 7 min 34 s; imputation and labelling took 7 min 3 s, peaking at 2.7 GB RSS.
 Evidence (`comparison.json`, GIAB evaluation, header, timings and command
-log) is retained in `out/621/product/`. The large output stays on lin-big,
-under `/mnt/models/wgse-621/out/621/product/output/`.
+log) is retained in `out/621/product/` in the validation checkout.
 
 The corrected **Beagle** product command was also run end to end on chr20,
 with the same chip VCF and product panel, under a four-core/
@@ -246,8 +269,7 @@ filter and the GP-only rule. The header records `MinGP=0.95` without a
 
 The product wrote 1,416,853 imputed sites (27,740 `ImpLowConf`), took
 2 min 34 s including input preparation/labelling, and peaked at 2.2 GB RSS.
-Evidence is in `out/621/product-beagle/`; its large VCF remains at
-`/mnt/models/wgse-621/out/621/product-beagle/output/`.
+Evidence is in `out/621/product-beagle/` in the validation checkout.
 
 The no-call fixture probe at chr20:10,008,603 is filled as `1|1`, GP=1,
 DR2=0, **PASS and IMP**, and its exported table row has `imputed=1`.

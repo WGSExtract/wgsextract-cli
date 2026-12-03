@@ -16,14 +16,19 @@ from pathlib import Path, PureWindowsPath
 
 from wgsextract_cli.core import mini_genome
 from wgsextract_cli.core.aadr_resources import aadr_2m_path
-from wgsextract_cli.core.file_lock import exclusive_lock, held
+from wgsextract_cli.core.file_lock import exclusive_lock, held, shared_file_lock
 from wgsextract_cli.core.ref_library.assets import (
     GENOME_SIDECARS,
     annotation_vcf_names,
+    genome_restart_dir,
     reference_dict_path,
 )
-from wgsextract_cli.core.ref_library.layout import download_dirs
-from wgsextract_cli.core.results import manifest_path_for
+from wgsextract_cli.core.ref_library.download_manifest import (
+    genome_source_manifest_folder,
+    manifest_path,
+)
+from wgsextract_cli.core.ref_library.layout import download_dirs, downloads_dir
+from wgsextract_cli.core.results import MANIFEST_SUFFIX, manifest_path_for
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
 _INDEXES = (".tbi", ".csi")
@@ -38,12 +43,24 @@ _RESOURCE_EXTENSIONS = {
 }
 
 
+def _manifests(path: Path) -> list[Path]:
+    """``path``'s run manifest in its folder's ``manifests/`` and, as earlier
+    releases wrote it, beside it. A ``manifests/`` that is a link isn't
+    followed: deleting through it could reach outside the library."""
+    manifest = manifest_path_for(path)
+    legacy = path.with_name(manifest.name)
+    return [legacy] if manifest.parent.is_symlink() else [manifest, legacy]
+
+
 def _with_sidecars(path: Path) -> Iterator[Path]:
-    """``path``, its indexes, its run manifest and download leftovers."""
+    """``path``, its indexes, its run manifests and download leftovers."""
     yield path
+    yield manifest_path(path)
     for suffix in (*_INDEXES, *_DOWNLOAD_LEFTOVERS):
         yield Path(f"{path}{suffix}")
-    yield manifest_path_for(path)
+    for suffix in _INDEXES:
+        yield manifest_path(Path(f"{path}{suffix}"))
+    yield from _manifests(path)
 
 
 def aadr_paths(reflib: str) -> list[Path]:
@@ -51,21 +68,112 @@ def aadr_paths(reflib: str) -> list[Path]:
 
 
 def ybrowse_paths(reflib: str) -> list[Path]:
-    """Every installed snapshot, with the pointer to the current one."""
-    return [Path(reflib, "ybrowse", "hg38")]
+    """Every installed snapshot, with the pointer to the current one, the
+    GRCh37 sites lifted from them and the chain they were lifted with."""
+    from wgsextract_cli.core.ybrowse_grch37 import chain_staging_paths, library_chain
+
+    root = Path(reflib, "ybrowse")
+    return [
+        root / "hg38",
+        root / "hg19",
+        library_chain(Path(reflib)),
+        *chain_staging_paths(Path(reflib)),
+    ]
 
 
 def annotation_resource_paths(reflib: str, key: str) -> list[Path]:
+    from wgsextract_cli.core.annotation_resources import annotation_source_key
+
     extensions = _RESOURCE_EXTENSIONS[key]
+    directories = [p for p in (Path(reflib), *download_dirs(reflib)) if p.is_dir()]
     found = {
-        path
-        for directory in (Path(reflib), *download_dirs(reflib))
-        if directory.is_dir()
+        directory / path.name.removesuffix(".download.json")
+        for directory in directories
         for extension in extensions
-        for path in directory.glob(f"{key}*{extension}")
-        if path.is_file()
+        for pattern in (f"{key}*{extension}", f"{key}*{extension}.download.json")
+        for path in directory.glob(pattern)
+        if path.is_file() or path.is_symlink()
     }
-    return [sidecar for path in sorted(found) for sidecar in _with_sidecars(path)]
+    paths = [sidecar for path in sorted(found) for sidecar in _with_sidecars(path)]
+    paths.extend(
+        path
+        for directory in directories
+        for extension in extensions
+        for path in sorted(
+            directory.glob(
+                manifest_path(
+                    annotation_source_key(directory / f"{key}*{extension}")
+                ).name
+            )
+        )
+    )
+    if key == "pharmgkb":
+        from wgsextract_cli.core.pharmgkb import source_manifest_keys
+
+        paths.extend(
+            sidecar
+            for directory in directories
+            for path in source_manifest_keys(directory).values()
+            for sidecar in (
+                manifest_path(path),
+                *(Path(f"{path}{s}") for s in _DOWNLOAD_LEFTOVERS),
+            )
+        )
+    return [path for path in paths if not path.is_dir() or path.is_symlink()]
+
+
+def remove_pharmgkb(reflib: str) -> list[Path]:
+    from wgsextract_cli.core.pharmgkb import download_lock_path
+
+    directory = downloads_dir(reflib)
+    if directory.is_dir():
+        with exclusive_lock(download_lock_path(directory), timeout=1):
+            return remove(annotation_resource_paths(reflib, "pharmgkb"))
+    return remove(annotation_resource_paths(reflib, "pharmgkb"))
+
+
+def dbsnp_paths(reflib: str, builds: Iterable[str] = ("hg38", "hg19")) -> list[Path]:
+    """dbSNP common rsID VCFs, tabix indexes, SQLite lookup DBs and leftovers."""
+    directories = (Path(reflib), *download_dirs(reflib))
+    paths: list[Path] = []
+    for directory in directories:
+        for build in builds:
+            vcf = directory / f"dbsnp_common_{build}.vcf.gz"
+            sqlite_db = directory / f"dbsnp_common_{build}.rsid.sqlite"
+            paths.extend(
+                (
+                    *_with_sidecars(vcf),
+                    *_with_sidecars(sqlite_db),
+                    Path(f"{sqlite_db}-journal"),
+                    Path(f"{sqlite_db}-wal"),
+                    Path(f"{sqlite_db}-shm"),
+                )
+            )
+    return paths
+
+
+def remove_dbsnp(reflib: str, builds: Iterable[str] = ("hg38", "hg19")) -> list[Path]:
+    """Delete installed dbSNP resources after coordinating with active installers."""
+    build_list = tuple(builds)
+    directories = [d for d in (Path(reflib), *download_dirs(reflib)) if d.is_dir()]
+    locks = [
+        directory / f"dbsnp_common_{build}.vcf.gz.lock"
+        for directory in directories
+        for build in build_list
+    ]
+    with contextlib.ExitStack() as stack:
+        for lock in locks:
+            stack.enter_context(exclusive_lock(lock, timeout=10))
+            if held(str(lock)):
+                raise WGSExtractError(
+                    f"Another run is installing {lock.name.removesuffix('.lock')} "
+                    f"({lock}); delete dbSNP once it has finished."
+                )
+        found = [
+            p for p in dbsnp_paths(reflib, build_list) if p.exists() or p.is_symlink()
+        ]
+        removed = remove([*found, *locks])
+    return [path for path in removed if path not in locks]
 
 
 def microarray_target_paths(reflib: str) -> list[Path]:
@@ -111,8 +219,8 @@ _GENOME_BUILD_LOCKS = (".bwa-index.lock", ".dense-sa.lock")
 def genome_paths(fasta: Path) -> list[Path]:
     """What a genome leaves beside its FASTA: the FASTA, a partial download,
     its indexes (samtools, bwa, bwa-mem2 and wgse-bwa's dense suffix arrays),
-    its sequence dictionary and their run manifests, and an interrupted index
-    build's staging folders. Not its N counts, which the library bootstrap
+    its sequence dictionary and their run manifests, and staging from an
+    interrupted replacement or index build. Not its N counts, which the library bootstrap
     ships for every catalog genome."""
     made = [
         fasta,
@@ -120,13 +228,24 @@ def genome_paths(fasta: Path) -> list[Path]:
         Path(reference_dict_path(fasta)),
     ]
     name = escape(fasta.name)
+    arrays = sorted(
+        p
+        for p in fasta.parent.glob(f"{name}.wgse-sa*")
+        if not p.name.endswith(MANIFEST_SUFFIX)
+    )
     return list(
         dict.fromkeys(
             [
                 *made,
-                *map(manifest_path_for, made),
+                *(
+                    m
+                    for target in (*made, *arrays)
+                    for m in (manifest_path(target), *_manifests(target))
+                ),
+                *arrays,
                 *sorted(fasta.parent.glob(f"{name}.wgse-sa*")),
                 *_staging_folders(fasta),
+                genome_restart_dir(fasta),
             ]
         )
     )
@@ -156,25 +275,34 @@ def _size(path: Path) -> int:
     return path.stat().st_size
 
 
-def remove_genome(folder: Path, name: str) -> dict[Path, int]:
+def remove_genome(
+    folder: Path, name: str, *, library: Path | None = None
+) -> dict[Path, int]:
     """Delete genome file ``name`` and what it left in the genomes ``folder``
     (``genome_paths``); return each deleted path with the bytes it freed.
 
     Only entries of ``folder`` itself are deleted, a link as the link. A
-    folder among them other than an index build's staging folder, or an index
-    another run is building, is refused before anything is deleted."""
+    folder among them other than recognized staging, or a reference another
+    run is replacing or indexing, is refused before anything is deleted."""
     plain = name == Path(name).name == PureWindowsPath(name).name
     if not plain or name in ("", ".", ".."):
         raise UsageError(f"{name!r} is not a genome file name.")
     if not folder.is_dir():
         return {}
     fasta = Path(os.path.realpath(folder), name)
+    replacement = genome_restart_dir(fasta)
+    if library is None:
+        library = folder.parent
+    sources = genome_source_manifest_folder(library.resolve(), name)
     locks = [Path(f"{fasta}{suffix}") for suffix in _GENOME_BUILD_LOCKS]
     guards = [Path(f"{lock}.guard") for lock in locks]
     ours = [guard for guard in guards if not guard.exists()]
     deleted = False
     try:
         with contextlib.ExitStack() as stack:
+            stack.enter_context(
+                shared_file_lock(replacement, timeout=10, follow_symlinks=False)
+            )
             # Holding each lock's guard keeps a builder from starting meanwhile.
             for lock in locks:
                 stack.enter_context(exclusive_lock(lock, timeout=10))
@@ -184,7 +312,10 @@ def remove_genome(folder: Path, name: str) -> dict[Path, int]:
                         f" ({lock}); delete {name} once it has finished."
                     )
             found = [p for p in genome_paths(fasta) if p.exists() or p.is_symlink()]
-            staging = set(_staging_folders(fasta))
+            staging = {*_staging_folders(fasta), replacement}
+            if sources.resolve() == sources and sources.is_dir():
+                found.append(sources)
+                staging.add(sources)
             for path in found:
                 if path.is_dir() and not path.is_symlink() and path not in staging:
                     raise WGSExtractError(f"{path} is a folder; not deleting {name}.")

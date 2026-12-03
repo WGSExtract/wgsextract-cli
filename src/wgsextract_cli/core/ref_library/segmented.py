@@ -19,7 +19,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable
-from concurrent.futures import FIRST_EXCEPTION, Future, wait
+from concurrent.futures import FIRST_EXCEPTION, Future
 from dataclasses import dataclass, field
 from email.message import Message
 from email.utils import parsedate_to_datetime
@@ -27,9 +27,10 @@ from http.client import HTTPException, IncompleteRead
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
-from urllib.request import Request, urlopen
+from urllib.request import Request
 
 from wgsextract_cli.core.cancellable_http import cancellable_http
+from wgsextract_cli.core.cancellable_http import open_http as urlopen
 from wgsextract_cli.core.download_progress import (
     CancelEvent,
     DownloadCancelled,
@@ -41,6 +42,7 @@ from wgsextract_cli.core.download_progress import (
     retryable_http_status,
 )
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
+from wgsextract_cli.core.stop import wait_for_futures
 
 CONNECTIONS = 8
 SEGMENTED_MIN_SIZE = 1024**3
@@ -294,10 +296,13 @@ def download_segmented(
     cancel_event: CancelEvent | None = None,
     *,
     verify: Callable[[str], bool] | None = None,
+    partial: str | None = None,
+    commit: Callable[[str], bool] | None = None,
 ) -> bool:
-    """Fetch remote (a version with a size and validator) into dest.partial,
+    """Fetch remote (a version with a size and validator) into a partial file,
     then verify and atomically replace dest.
 
+    A caller-supplied commit function takes over verification and publication.
     Interruptions retain partial/state; failed verification discards them.
     Raises RangesUnsupported if the server ignores byte ranges after all, and
     RemoteChanged if a piece comes from another version of the file.
@@ -305,7 +310,7 @@ def download_segmented(
     if remote.size is None or not remote.validator:
         raise ValueError("a segmented download needs the file's size and validator")
     size = remote.size
-    partial = dest + ".partial"
+    partial = partial or dest + ".partial"
     state_path = partial + ".segments"
     url_digest = hashlib.sha256(url.encode()).hexdigest()
     location = redact_url(url)
@@ -419,7 +424,9 @@ def download_segmented(
         try:
             pending = futures
             while pending:
-                done, pending = wait(pending, timeout=2, return_when=FIRST_EXCEPTION)
+                done, pending = wait_for_futures(
+                    pending, timeout=2, return_when=FIRST_EXCEPTION
+                )
                 for future in done:
                     future.result()  # raises the piece's error
                 if cancel_event and cancel_event.is_set():
@@ -432,22 +439,27 @@ def download_segmented(
                     save_state()
         except BaseException:
             stop.set()
-            pool.shutdown(wait=True, cancel_futures=True)
             try:
-                save_state()
-            except OSError as error:
-                logging.warning(
-                    "Could not save download progress for %s: %s", label, error
-                )
+                pool.shutdown(wait=True, cancel_futures=True)
+            finally:
+                try:
+                    save_state()
+                except OSError as error:
+                    logging.warning(
+                        "Could not save download progress for %s: %s", label, error
+                    )
             raise
     save_state()
 
     if sum(received.values()) != size:
         raise DownloadIncomplete(f"{label}: {sum(received.values())} of {size} bytes")
-    if verify is not None and not verify(partial):
+    if (verify is not None and not verify(partial)) or (
+        commit is not None and not commit(partial)
+    ):
         Path(partial).unlink(missing_ok=True)
         Path(state_path).unlink(missing_ok=True)
         return False
-    Path(partial).replace(dest)
+    if commit is None:
+        Path(partial).replace(dest)
     Path(state_path).unlink()
     return True

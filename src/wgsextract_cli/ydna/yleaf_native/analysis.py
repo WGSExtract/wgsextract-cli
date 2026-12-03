@@ -15,6 +15,7 @@ import subprocess
 import tempfile
 from collections import Counter
 from pathlib import Path
+from statistics import median
 
 from wgsextract_cli.core.alignment.metadata import get_bam_header
 from wgsextract_cli.core.ref_library.models import sequence_lengths
@@ -44,6 +45,7 @@ CREDIT = (
     "doi:10.1093/molbev/msy032)"
 )
 Y_NAMES = ("Y", "chrY")
+LOW_PASS_Y_MARKER_READS = 4
 
 
 def _reference_sequence(reference: Path) -> str:
@@ -122,6 +124,7 @@ def analyze(
     ancient: bool = False,
     no_ref_inference: bool = False,
     assume_reference: bool = False,
+    vcf_sample: str | None = None,
 ) -> Path:
     """Write .out/.fmf/.info, hg_prediction.hg and run.json; never delete user data.
 
@@ -138,6 +141,8 @@ def analyze(
             "Invalid Yleaf read/quality/majority/prediction threshold."
         )
     is_vcf = is_vcf_path(input_path)
+    if vcf_sample is not None and not is_vcf:
+        raise WGSExtractError("--sample requires VCF input.")
     if assume_reference and (no_ref_inference or not is_vcf):
         raise WGSExtractError(
             "--assume-reference requires VCF input and cannot be combined with "
@@ -174,6 +179,9 @@ def analyze(
     )
     marker_file = pos_file or selected.positions(build, ancient)
     panel_source = "custom" if pos_file else selected.origin
+    suggest_ancient = (
+        not ancient and pos_file is None and selected.has_distinct_ancient_panel(build)
+    )
     polarity = None
     if not pos_file and selected.polarity_file is not None:
         from .polarity import correct_polarity
@@ -211,7 +219,7 @@ def analyze(
                 if not no_ref_inference:
                     assert reference is not None
                     reference_sequence = _reference_sequence(reference)
-                calls, has_reference_evidence = _query_vcf(
+                calls, has_reference_evidence, marker_depths = _query_vcf(
                     input_path,
                     positions={m.pos for m in markers},
                     reference_sequence=reference_sequence,
@@ -219,6 +227,8 @@ def analyze(
                     min_reads=min_reads,
                     majority=majority,
                     work=Path(temp),
+                    measure_marker_depth=suggest_ancient,
+                    sample=vcf_sample,
                 )
                 if not has_reference_evidence:
                     warn(
@@ -249,6 +259,22 @@ def analyze(
             else:
                 calls, total_reads = _alignment_calls(
                     input_path, {m.pos for m in markers}, Path(temp), reference, quality
+                )
+                marker_depths = (
+                    {pos: call.reads for pos, call in calls.items() if call.reads > 0}
+                    if suggest_ancient
+                    else {}
+                )
+            if (
+                marker_depths
+                and (depth := median(marker_depths.values())) < LOW_PASS_Y_MARKER_READS
+            ):
+                warn(
+                    "y_low_pass",
+                    f"Low Y marker depth (median {depth:g} reads at covered markers). "
+                    "For placement on the current tree, try --ancient and review --min-reads. "
+                    "Low-pass Y calls are not suitable for finding new branches.",
+                    median_marker_reads=depth,
                 )
             passing, failed = match_markers(
                 markers,

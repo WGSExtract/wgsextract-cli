@@ -3,20 +3,25 @@
 import subprocess
 
 from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.ref_library.lookup import restricted_hts_env
 from wgsextract_cli.core.tool_commands import _tool_command_parts
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
-OUTPUT_PROFILES = ("default", "archive", "calling")
+_CRAM_PROFILES = {
+    "archive": (("archive", "version=3.1"), (3, 1)),
+    "calling": (("version=3.0",), (3, 0)),
+    "fast": (("version=3.1", "fast"), (3, 1)),
+}
+OUTPUT_PROFILES = ("default", *_CRAM_PROFILES)
 
 
 def output_profile_options(profile: str) -> list[str]:
-    if profile not in OUTPUT_PROFILES:
-        raise UsageError(f"Unknown output profile: {profile!r}.")
-    options = {
-        "default": (),
-        "archive": ("archive", "version=3.1"),
-        "calling": ("version=3.0",),
-    }[profile]
+    if profile == "default":
+        return []
+    try:
+        options, _ = _CRAM_PROFILES[profile]
+    except KeyError:
+        raise UsageError(f"Unknown output profile: {profile!r}.") from None
     return [arg for option in options for arg in ("--output-fmt-option", option)]
 
 
@@ -25,26 +30,36 @@ def validate_output_profile(profile: str) -> None:
     options = output_profile_options(profile)
     if not options:
         return
-    tool = get_tool_path("samtools")
-    if not tool:
-        raise WGSExtractError("samtools is required for --output-profile.")
     try:
-        result = subprocess.run(
-            [*_tool_command_parts(tool), "view", "-C", *options, "-o", "-", "-"],
-            input=b"@HD\tVN:1.6\n",
-            capture_output=True,
-            check=True,
-            timeout=30,
-        )
+        version = probe_cram_output_version(options)
     except (OSError, subprocess.SubprocessError) as error:
         raise WGSExtractError(
             f"Installed samtools cannot write the {profile} output profile. "
             "Use --output-profile default or install a samtools supporting "
             "the requested CRAM options."
         ) from error
-    version = b"\x03\x01" if profile == "archive" else b"\x03\x00"
-    if result.stdout[:6] != b"CRAM" + version:
+    _, expected = _CRAM_PROFILES[profile]
+    if version != expected:
         raise WGSExtractError(
             f"Installed samtools did not write the CRAM version required by "
             f"the {profile} output profile."
         )
+
+
+def probe_cram_output_version(options: list[str]) -> tuple[int, int] | None:
+    """Return the CRAM version actually emitted by the configured samtools."""
+    tool = get_tool_path("samtools")
+    if not tool:
+        raise WGSExtractError("samtools is required for CRAM output.")
+    command = [*_tool_command_parts(tool), "view", "-C", *options, "-o", "-", "-"]
+    output = subprocess.run(
+        command,
+        input=b"@HD\tVN:1.6\n",
+        capture_output=True,
+        check=True,
+        timeout=30,
+        env=restricted_hts_env(command, None),
+    ).stdout
+    if len(output) >= 6 and output[:4] == b"CRAM":
+        return output[4], output[5]
+    return None

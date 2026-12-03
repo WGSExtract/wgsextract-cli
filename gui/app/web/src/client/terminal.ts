@@ -1,4 +1,5 @@
 import { escapeAttribute, escapeHTML } from "./dom.js";
+import { maxSessionJobs } from "../../../shared/job-history.js";
 import type { TerminalEntry, TerminalStatus } from "../../../shared/types.js";
 import { formatLabel, renderIcon } from "./model.js";
 import { state } from "./state.js";
@@ -6,12 +7,10 @@ import { jobsListText, renderJobsList } from "./jobs-list.js";
 import { renderResultSummary } from "./result-view.js";
 import { renderTerminalTabLabel } from "./terminal-tab-label.js";
 import { renderTerminalText } from "./terminal-output.js";
+import { renderStopJob, runningJobControls } from "./job-controls.js";
+import { revealFirstBasicJob } from "./terminal-visibility.js";
 export { appendTerminalOutput, discardPendingTerminalOutput } from "./terminal-output.js";
-/** Cancels the run streaming into a terminal tab (actions and setup) when the tab is closed. */
-export const runningActionControllers = new Map<string, AbortController>();
 
-/** Keeps a session's job list bounded; older jobs drop off the Jobs tab. */
-const maxJobHistory = 200;
 const maxTerminalTabs = 40;
 
 function activeTerminalEntry(): TerminalEntry | undefined {
@@ -29,6 +28,11 @@ export function renderTerminalPane() {
         ? []
         : tabs.map((tab, index) => ({ tab, index })).slice(1).reverse();
     const copyLabel = state.labels.terminalCopyTextLabel ?? "Copy terminal text";
+    const collapsedBasic = !state.isTerminalVisible && state.uiMode === "basic";
+    const runningCount = collapsedBasic ? state.jobHistory.filter((job) => job.kind === "command" && !job.waitingForStream).length : 0;
+    const jobsTitle = runningCount > 0
+        ? formatLabel(state.labels.terminalRunningCountFormat, { title: state.labels.terminalMainTabTitle, count: runningCount })
+        : undefined;
     const textDirection = terminalTextDirection();
     // Collapsed, only the tab row shows: skip building output that can run to a million characters.
     const output = () => entry?.kind === "main"
@@ -39,11 +43,12 @@ export function renderTerminalPane() {
       <header class="terminal-header">
         <span class="terminal-glyph" aria-hidden="true">${renderIcon("terminal", undefined, ">_")}</span>
         <div class="terminal-tabs">
-          ${tabs[0] ? renderTerminalTab(tabs[0], 0) : ""}
+          ${tabs[0] ? renderTerminalTab(tabs[0], 0, jobsTitle) : ""}
           <div class="terminal-job-tabs">
             ${jobTabs.map(({ tab, index }) => renderTerminalTab(tab, index)).join("")}
           </div>
         </div>
+        ${state.isTerminalVisible ? renderStopJob(entry) : ""}
         <button type="button" class="terminal-icon-button" data-terminal-copy title="${escapeAttribute(copyLabel)}" aria-label="${escapeAttribute(copyLabel)}">
           <i class="bi bi-copy" aria-hidden="true"></i>
         </button>
@@ -60,14 +65,14 @@ export function renderTerminalPane() {
  * One tab chip. Job tabs are rendered newest first into a row-reverse strip one tab high, so the newest
  * sit at the right end and the oldest wrap out of view on the left, whole; the Jobs list still lists them.
  */
-function renderTerminalTab(tab: TerminalEntry, index: number): string {
+function renderTerminalTab(tab: TerminalEntry, index: number, title?: string): string {
     const close = tab.kind === "main"
         ? ""
-        : `<button type="button" class="terminal-tab-close" data-terminal-tab-close="${index}" aria-label="${escapeAttribute(formatLabel(state.labels.terminalCloseTabLabelFormat, { title: tab.title }))}">×</button>`;
+        : `<button type="button" class="terminal-tab-close" data-terminal-tab-close="${index}" aria-label="${escapeAttribute(formatLabel(state.labels.terminalCloseTabLabelFormat ?? "Close log for %{title}", { title: tab.title }))}">×</button>`;
     return `
       <span class="terminal-tab-wrap ${index === state.activeTerminalIndex ? "active" : ""} ${escapeAttribute(tab.kind)}">
         <button type="button" class="terminal-tab" data-terminal-tab="${index}" ${tab.status ? `data-tooltip="${escapeAttribute(terminalStatusTooltip(tab.status))}"` : ""}>
-          ${renderTerminalTabLabel(tab)}
+          ${title === undefined ? renderTerminalTabLabel(tab) : escapeHTML(title)}
         </button>
         ${close}
       </span>`;
@@ -83,14 +88,15 @@ export function openJob(id: string) {
     if (!job) {
         return;
     }
-    state.terminalEntries = [...state.terminalEntries.filter((entry) => entry.id !== id), job];
+    const [main, ...rest] = terminalTabs();
+    state.terminalEntries = main ? [main, ...capTabs([...rest.filter((entry) => entry.id !== id), job])] : [job];
     state.activeTerminalIndex = state.terminalEntries.length - 1;
 }
 export function terminalTextDirection() {
     return state.manifest?.terminalTextDirection === "rtl" ? "rtl" : "ltr";
 }
 /** Opens a terminal tab. A "command" tab is a job: it is timestamped and listed on the Jobs tab. */
-export function appendTerminal(kind: string, title: unknown, body = "", command = "", details: Pick<TerminalEntry, "primaryFile" | "pendingJobID"> = {}): string {
+export function appendTerminal(kind: string, title: unknown, body = "", command = "", details: Pick<TerminalEntry, "primaryFile" | "waitingForStream"> = {}): string {
     ensureMainTerminal();
     if (kind === "config") {
         const main = state.terminalEntries[0];
@@ -104,8 +110,14 @@ export function appendTerminal(kind: string, title: unknown, body = "", command 
     const id = crypto.randomUUID();
     const entry: TerminalEntry = { id, kind, title: String(title ?? ""), body, command, ...details };
     if (kind === "command") {
+        revealFirstBasicJob();
         entry.startedAt = Date.now();
-        state.jobHistory = [...state.jobHistory, entry].slice(-maxJobHistory);
+        const history = [...state.jobHistory, entry];
+        // Trim older finished jobs without losing reopenable logs or recovery IDs.
+        let excess = history.length - maxSessionJobs;
+        state.jobHistory = excess > 0
+            ? history.filter((job) => job.kind === "command" || job.kind === "unknown" || excess-- <= 0)
+            : history;
     }
     const [main, ...rest] = state.terminalEntries;
     state.terminalEntries = main ? [main, ...capTabs([...rest, entry])] : [entry];
@@ -126,10 +138,10 @@ function capTabs(tabs: TerminalEntry[]): TerminalEntry[] {
     return kept;
 }
 export function resetTerminalEntries() {
-    for (const controller of runningActionControllers.values()) {
+    for (const { controller } of runningJobControls.values()) {
         controller.abort();
     }
-    runningActionControllers.clear();
+    runningJobControls.clear();
     state.terminalEntries = [];
     state.jobHistory = [];
     state.activeTerminalIndex = 0;
@@ -159,20 +171,6 @@ export function closeTerminalTab(index: number) {
     if (index <= 0 || index >= state.terminalEntries.length) {
         return;
     }
-    const tab = state.terminalEntries[index];
-    if (!tab) {
-        return;
-    }
-    runningActionControllers.get(tab.id)?.abort();
-    runningActionControllers.delete(tab.id);
-    if (tab.kind === "command" && tab.pendingJobID !== undefined) {
-        const message = jobSubmissionUnknownMessage(tab.pendingJobID);
-        tab.kind = "error";
-        tab.body = [tab.body, message].filter(Boolean).join("\n");
-        tab.status = terminalProcessErrorStatus(tab.command ?? "", message);
-    } else if (tab.kind === "command") {
-        tab.kind = "cancelled";
-    }
     state.terminalEntries.splice(index, 1);
     if (state.activeTerminalIndex === index) {
         state.activeTerminalIndex = Math.max(0, index - 1);
@@ -181,10 +179,6 @@ export function closeTerminalTab(index: number) {
         state.activeTerminalIndex -= 1;
     }
     state.activeTerminalIndex = Math.min(state.activeTerminalIndex, state.terminalEntries.length - 1);
-}
-
-export function jobSubmissionUnknownMessage(jobID: string | null): string {
-    return [state.labels.terminalJobSubmissionUnknown, jobID].filter(Boolean).join("\n");
 }
 
 /** Collapses the pane to its row of tabs (down arrow) or expands it again (up arrow). */

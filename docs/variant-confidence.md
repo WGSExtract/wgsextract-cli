@@ -137,8 +137,10 @@ fully phased calls restricted to one haplotype retain carrier status.
 Only calls the sample carries are labelled. A ClinVar site where the sample is
 homozygous reference (DeepVariant writes these as `RefCall` records with
 genotype `0/0`) is counted as `not_carried` and is not a finding. Multi-sample
-VCFs are judged by their first sample, with a `confidence_first_sample_only`
-warning.
+VCFs require `--sample` or a
+[matching configured sample identity](usage.md#choosing-a-vcf-sample).
+Confidence-labelled VCFs contain only the selected sample. Site annotation
+outputs keep all samples.
 
 ## Rules
 
@@ -170,6 +172,11 @@ reason makes it `moderate`; otherwise it is `high`.
 | Quality by depth (INFO/QD, GATK calls only) | below 2 | | `low_qd` |
 | A measure missing from the VCF | no depth, GQ or allele counts at all (`no_call_metrics`) | any one missing | `depth_unknown`, `gq_unknown`, `allele_balance_unknown` |
 | Sample contamination ([`qc contamination`](contamination.md) FREEMIX) | | at or above `qc_max_contamination` (3%) | `sample_contaminated` |
+
+Zero-sum `FORMAT/AD`, or AD with a missing count and no `FORMAT/DP`, does not
+measure allele balance. The confidence label falls back to the caller's
+`FORMAT/VAF` or `FORMAT/AF`, then to `INFO/DP4` for an unsplit, biallelic
+single-sample call. Without those, it reports `allele_balance_unknown`.
 
 An imputed genotype (`INFO/IMP`, from [`vcf impute`](imputation.md)) has no
 reads behind it to judge, so it is always `low`, reason `imputed` (with

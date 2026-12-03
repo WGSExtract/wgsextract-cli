@@ -10,13 +10,20 @@ import { TailBuffer } from "./tail-buffer.js";
 
 /** How long a cancelled job may take to finish before the run stops waiting for it. */
 const cancelWaitMs = 60_000;
+const jobRequestTimeoutMs = 15_000;
 
 /** The result keeps the end of a job's output, as it does for a command; all of it is still streamed. */
 const maxOutputBytes = 1_048_576;
 
-export class JobSubmissionUnknown extends Error {
+export class JobStatusUnknown extends Error {
     constructor(readonly jobID: string | null) {
-        super(jobID ? `Job submission could not be confirmed: ${jobID}` : "Job submission could not be confirmed");
+        super(jobID ? `Job status could not be confirmed: ${jobID}` : "Job status could not be confirmed");
+    }
+}
+
+export class JobCancelled extends Error {
+    constructor() {
+        super("Process cancelled.");
     }
 }
 
@@ -35,13 +42,14 @@ export async function runActionPreferringServer(
     jobServer: JobServer | undefined,
     emit: ActionEmit = () => { },
     resultSpec?: ResultDocumentSpec,
+    registerStop?: (stop: () => Promise<void>) => void,
 ): Promise<ActionRunResult> {
     const operation = action.serverOperation;
     if (operation && jobServer && !signal?.aborted) {
         const parameters = renderedParameters(operation, await contextWithFileState(context, bundleRoot));
         const job = await startServerJob(jobServer, operation.operation, parameters, action.resultCard === true, emit, signal);
         if (job) {
-            return runJob(job.address, job.id, `${operation.operation} ${JSON.stringify(parameters)}`, signal, emit, resultSpec);
+            return runJob(job.address, job.id, `${operation.operation} ${JSON.stringify(parameters)}`, signal, emit, resultSpec, registerStop);
         }
     }
     return runAction(action, context, signal, bundleRoot, runProcess, emit, resultSpec);
@@ -55,12 +63,13 @@ async function startServerJob(jobServer: JobServer, operation: string, parameter
         if (!address || signal?.aborted) return undefined;
         const jobID = address.clientJobIDs ? id : null;
         await emit({ type: "submission-pending", jobID });
+        const network = await jobServer.networkMode?.();
         if (signal?.aborted) return undefined;
-        const started = await startJob(address, jobID, operation, parameters, card);
+        const started = await startJob(address, jobID, operation, network ? { ...parameters, network } : parameters, card);
         if (started.kind === "accepted") return { address, id: started.job.id };
         if (started.kind === "indeterminate") {
             console.warn(`Could not confirm submission for '${operation}': ${started.reason}`);
-            throw new JobSubmissionUnknown(jobID);
+            throw new JobStatusUnknown(jobID);
         }
         console.warn(`Job server did not accept '${operation}': ${started.reason}`);
         if (started.kind === "rejected") return undefined;
@@ -92,6 +101,7 @@ async function runJob(
     signal: AbortSignal | undefined,
     emit: ActionEmit,
     resultSpec: ResultDocumentSpec | undefined,
+    registerStop: ((stop: () => Promise<void>) => void) | undefined,
 ): Promise<ActionRunResult> {
     const startedAt = new Date().toISOString();
     const stdout = new TailBuffer(maxOutputBytes);
@@ -100,15 +110,20 @@ async function runJob(
         void emit({ type: "output", stream: "stdout", text });
     };
     const stopFollowing = new AbortController();
-    let cancelled = false;
+    let stopRequested = false;
+    let following = true;
     let cancelTimer: NodeJS.Timeout | undefined;
+    const requestStop = async () => {
+        await cancelJob(address, id, AbortSignal.timeout(jobRequestTimeoutMs));
+        if (following) cancelTimer ??= setTimeout(() => stopFollowing.abort(), cancelWaitMs);
+    };
+    registerStop?.(requestStop);
     const onAbort = () => {
-        cancelled = true;
-        cancelJob(address, id).catch((error: unknown) => {
+        stopRequested = true;
+        requestStop().catch((error: unknown) => {
             console.warn(`Could not cancel job ${id}: ${errorMessage(error)}`);
             stopFollowing.abort();
         });
-        cancelTimer = setTimeout(() => stopFollowing.abort(), cancelWaitMs);
     };
     if (signal?.aborted) {
         onAbort();
@@ -117,27 +132,30 @@ async function runJob(
         signal?.addEventListener("abort", onAbort, { once: true });
     }
     try {
-        if (!cancelled) await emit({ type: "start", command, startedAt });
+        if (!stopRequested) await emit({ type: "start", command, startedAt, jobID: id });
         await followJob(address, id, (event) => {
             const line = eventLine(event);
             if (line) {
                 write(`${line}\n`);
             }
-        }, stopFollowing.signal).catch((error: unknown) => {
-            if (!stopFollowing.signal.aborted) {
-                throw error;
-            }
-        });
+        }, stopFollowing.signal).catch(() => undefined);
     }
     finally {
+        following = false;
         signal?.removeEventListener("abort", onAbort);
         clearTimeout(cancelTimer);
     }
-    if (cancelled) {
-        throw new Error("Process cancelled.");
-    }
-    const job = await getJob(address, id);
-    const log = await jobLog(address, id);
+    // A disconnected events stream or a stop request doesn't tell us how the job ended.
+    const job = await getJob(address, id, AbortSignal.timeout(jobRequestTimeoutMs)).catch(() => {
+        throw new JobStatusUnknown(id);
+    });
+    if (job.status === "cancelled") throw new JobCancelled();
+    if (!["succeeded", "failed", "interrupted"].includes(job.status)) throw new JobStatusUnknown(id);
+    // The log is useful, but a failed download cannot change the confirmed result.
+    const log = await jobLog(address, id, AbortSignal.timeout(jobRequestTimeoutMs)).catch((error: unknown) => {
+        console.warn(`Could not read log for job ${id}: ${errorMessage(error)}`);
+        return "";
+    });
     if (log) {
         write(log.endsWith("\n") ? log : `${log}\n`);
     }

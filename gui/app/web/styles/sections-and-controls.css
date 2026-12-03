@@ -1,0 +1,476 @@
+.section-header {
+  margin-bottom: var(--space-3);
+}
+
+.card.collapsed .section-header {
+  margin-bottom: 0;
+}
+
+.section-toggle {
+  min-height: 26px;
+  inline-size: 30px;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+}
+
+.section-toggle.section-disclosure {
+  inline-size: 100%;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: 4px 6px;
+  color: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.section-toggle:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text) 14%, transparent);
+  color: var(--text);
+}
+
+.section-chevron {
+  flex: none;
+  color: var(--muted);
+}
+
+.section-subtitle {
+  display: block;
+  margin-block-start: var(--space-1);
+  color: var(--muted);
+  font-size: 0.84rem;
+  font-weight: 400;
+  line-height: 1.4;
+}
+
+.section-header h3 {
+  margin: 0;
+  font-size: 0.96rem;
+  font-weight: 650;
+}
+
+.section-header p {
+  margin: var(--space-1) 0 0;
+  line-height: 1.4;
+}
+
+.controls {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.control {
+  min-width: 0;
+}
+
+.control-group-heading {
+  margin: var(--space-2) 0 0;
+}
+
+.controls > .control:first-child > .control-group-heading {
+  margin-block-start: 0;
+}
+
+.form-row,
+.toggle-row {
+  display: grid;
+  grid-template-columns: var(--label-column) minmax(220px, 1fr);
+  align-items: first baseline;
+  gap: var(--space-4);
+  width: 100%;
+}
+
+.form-row.stacked {
+  grid-template-columns: 1fr;
+  gap: 6px;
+}
+
+.language-picker span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 650;
+  line-height: 1.25;
+}
+
+/* Labels flow as text, so a label that wraps keeps its info button right after its last word. */
+.row-label,
+.control-label,
+.checkbox-group legend {
+  display: block;
+  padding: 0;
+  font-weight: 650;
+  line-height: 1.25;
+}
+
+:is(.row-label, .control-label, .checkbox-group legend, .option-group h4, .option-category h4, .option-row-title) > .tooltip {
+  margin-inline-start: 6px;
+  vertical-align: text-bottom;
+}
+
+input[type="text"],
+select {
+  width: 100%;
+  min-height: var(--control-height);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--text);
+  padding: 4px 8px;
+}
+
+.path-input {
+  direction: ltr;
+  text-align: left;
+}
+
+input[type="checkbox"] {
+  inline-size: 16px;
+  block-size: 16px;
+  margin: 0;
+}
+
+.input-button-row {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.input-button-row-multi {
+  grid-template-columns: minmax(180px, 1fr) auto auto;
+}
+
+.path-control-stack {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.multi-path-list {
+  list-style: none;
+  margin: 0;
+  padding: 6px 8px;
+  display: grid;
+  gap: 4px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 0.84rem;
+}
+
+.multi-path-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.multi-path-index {
+  opacity: 0.65;
+  flex: 0 0 auto;
+}
+
+.multi-path-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1 1 auto;
+}
+
+.multi-path-badge {
+  font-size: 0.72rem;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(88, 166, 255, 0.16);
+  color: #8cc4ff;
+  flex: 0 0 auto;
+}
+
+.multi-path-remove {
+  border: none;
+  background: transparent;
+  color: inherit;
+  opacity: 0.65;
+  cursor: pointer;
+  padding: 0 4px;
+  font-size: 0.95rem;
+  line-height: 1;
+  flex: 0 0 auto;
+}
+
+.multi-path-remove:hover {
+  opacity: 1;
+}
+
+[data-workspace-location-current] {
+  font-size: 0.86rem;
+  overflow-wrap: anywhere;
+}
+
+.workspace-location-row {
+  grid-template-columns: minmax(180px, 1fr) auto auto auto;
+}
+
+.secondary-button {
+  white-space: nowrap;
+}
+
+.checkbox-group {
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+
+.option-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 8px;
+}
+
+.option-grid.option-grid-2 {
+  grid-template-columns: repeat(2, minmax(150px, 220px));
+  gap: 8px 24px;
+}
+
+.option-group {
+  margin-top: 12px;
+}
+
+.checkbox-group > .option-group:first-child {
+  margin-top: 0;
+}
+
+.option-group h4 + .option-grid {
+  margin-top: 8px;
+}
+
+.option-group h4 {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+
+.option-category {
+  margin-top: 12px;
+}
+
+.option-category h4 {
+  margin: 0 0 4px;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+
+.option-row {
+  display: grid;
+  /* Same label column as the form rows, so checkboxes line up with the fields above them. */
+  grid-template-columns: var(--label-column) minmax(0, 1fr);
+  gap: var(--space-2) var(--space-4);
+  align-items: start;
+  padding: 4px 0;
+}
+
+.option-row.untitled {
+  grid-template-columns: 1fr;
+}
+
+.option-row-title {
+  font-weight: 600;
+  padding-top: 1px;
+}
+
+.option-row-options {
+  display: grid;
+  gap: 4px;
+}
+
+/* Fixed-width columns, so the versions of every row line up. */
+.option-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, 5.5rem);
+  gap: 4px 8px;
+}
+
+/* Inline layout: a group's options side by side, and consecutive inline groups on one row. */
+.control-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-5);
+}
+
+.control-row-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.option-inline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px var(--space-4);
+}
+
+.option-inline label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.option-columns.wide {
+  grid-template-columns: repeat(auto-fill, 14rem);
+}
+
+.option-columns label,
+.option-grid label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* An option waiting on something (a download) reads as unavailable; its label carries the tooltip. */
+.checkbox-group label.disabled {
+  color: var(--muted);
+  cursor: help;
+}
+
+/* Footnotes: a superscript number beside an option, explained in a list under its group. */
+.footnote-ref {
+  margin-inline-start: 2px;
+  color: var(--muted);
+  font-size: 0.7em;
+  cursor: help;
+}
+
+.checkbox-group .footnotes {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.checkbox-group .footnotes sup {
+  font-size: 0.75em;
+}
+
+/* Checkbox matrix: a row per tool, its button first, then a column per type. A greyed row's button says why on hover. */
+.checkbox-matrix {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.checkbox-matrix legend {
+  display: block;
+  padding: 0;
+  font-weight: 650;
+  line-height: 1.25;
+}
+
+.checkbox-matrix legend > .tooltip,
+.checkbox-matrix-table th > .tooltip {
+  margin-inline-start: 6px;
+  vertical-align: text-bottom;
+}
+
+.checkbox-matrix-table {
+  border-collapse: collapse;
+  margin-top: 8px;
+}
+
+.checkbox-matrix-table th,
+.checkbox-matrix-table td {
+  padding: 4px 12px 4px 0;
+  vertical-align: middle;
+}
+
+.checkbox-matrix-table thead th {
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.checkbox-matrix-table thead th:first-child,
+.checkbox-matrix-table tbody th {
+  text-align: start;
+}
+
+.checkbox-matrix-table tbody th {
+  font-weight: 600;
+  white-space: nowrap;
+  min-width: var(--label-column);
+}
+
+.checkbox-matrix-table tbody td {
+  text-align: center;
+  min-width: 4.5rem;
+}
+
+.checkbox-matrix-table label {
+  display: inline-flex;
+  padding: 4px;
+}
+
+/* A row's button, certification badge and time estimate on one line, so every row keeps the same height. */
+.checkbox-matrix-table .action-stack {
+  grid-auto-flow: column;
+  grid-template-columns: 9rem;
+  justify-content: start;
+  align-items: center;
+  gap: 8px;
+}
+
+.checkbox-matrix-table .action-stack > .action-button {
+  width: 100%;
+}
+
+.checkbox-matrix-table tr.disabled td {
+  color: var(--muted);
+  opacity: 0.5;
+}
+
+.checkbox-matrix-table label.fixed.disabled {
+  cursor: help;
+}
+
+.option-grid label > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.info-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.info-grid div,
+.empty,
+.loading-box {
+  border-radius: 8px;
+  background: var(--panel-subtle);
+  padding: 12px;
+}

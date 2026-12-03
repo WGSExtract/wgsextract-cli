@@ -7,16 +7,20 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from wgsextract_cli.api._network import DownloadParams
-from wgsextract_cli.api._params import param
+from wgsextract_cli.api._params import param, with_config_defaults
 from wgsextract_cli.api._shared import (
     check_confidence,
     confidence_depth_param,
     confidence_gq_param,
+    dry_run_param,
     force_steps_param,
+    gtex_pairs_param,
     ref_param,
     restart_param,
     threads_param,
 )
+from wgsextract_cli.core.acmg import require_opt_in
+from wgsextract_cli.core.paths import absolute_path, append_suffix
 from wgsextract_cli.core.utils import UsageError
 
 from .shared import (
@@ -44,11 +48,17 @@ class VcfClinvarParams(_AnnotatorParams):
     clinvar_file: Path | None = _resource_param(
         "Path to ClinVar VCF data file.", "clinvar_vcf_path"
     )
+    sample: str | None = param(None, help="VCF sample for confidence outputs.")
+    annotation_only: bool = param(
+        False, help="Skip sample confidence outputs.", action="store_true"
+    )
     confidence_depth: tuple[float, float] | None = confidence_depth_param()
     confidence_gq: tuple[float, float] | None = confidence_gq_param()
 
     def __post_init__(self) -> None:
         super().__post_init__()
+        if self.annotation_only and self.sample is not None:
+            raise UsageError("--sample cannot be used with --annotation-only.")
         check_confidence(self)
 
 
@@ -109,13 +119,14 @@ class VcfGerpParams(_AnnotatorParams):
 
 @dataclass(frozen=True, kw_only=True)
 class VcfGnomadParams(_AnnotatorParams):
-    """gnomAD allele frequencies (GNOMAD_AF) as ``gnomad_annotated.vcf.gz``."""
+    """gnomAD allele frequencies, available ancestry-group maximum FAF95 and homozygote counts as
+    ``gnomad_annotated.vcf.gz``."""
 
     COMMAND = "vcf gnomad"
 
     gnomad_file: Path | None = _resource_param(
         "Path to gnomAD data: a sites VCF, or the allele-frequency table "
-        "from 'ref gnomad --release 4.1'.",
+        "from 'ref gnomad --release 4.1 --download'.",
         "gnomad_vcf_path",
     )
     max_af: float | None = param(
@@ -124,11 +135,14 @@ class VcfGnomadParams(_AnnotatorParams):
         doc="Also write the calls rarer than this gnomAD allele frequency "
         "(or absent from gnomAD), with confidence labels.",
     )
+    sample: str | None = param(None, help="VCF sample for --max-af outputs.")
     confidence_depth: tuple[float, float] | None = confidence_depth_param()
     confidence_gq: tuple[float, float] | None = confidence_gq_param()
 
     def __post_init__(self) -> None:
         super().__post_init__()
+        if self.sample is not None and self.max_af is None:
+            raise UsageError("--sample requires --max-af.")
         check_confidence(self)
 
 
@@ -146,6 +160,7 @@ class VcfSvFreqParams(_AnnotatorParams):
 
     COMMAND = "vcf sv-freq"
 
+    sample: str | None = param(None, help="VCF sample for the genotype table.")
     gnomad_sv_file: Path | None = _resource_param(
         "gnomAD-SV table (default: the library's, from 'ref gnomad-sv').",
         "gnomad_sv_path",
@@ -236,8 +251,6 @@ class VcfAcmgParams(_AnnotatorParams):
     )
 
     def preflight(self) -> None:
-        from wgsextract_cli.commands.vcf.acmg import require_opt_in
-
         require_opt_in(self.research_acmg)
 
     def _acmg_inputs(self) -> Iterator[tuple[str, Path]]:
@@ -324,6 +337,42 @@ class VcfAlphamissenseParams(_AnnotatorParams):
 
 
 @dataclass(frozen=True, kw_only=True)
+class VcfGtexParams(_VcfFileParams):
+    """Write exact-ALT GTEx v10 matches to ``gtex_eqtl.tsv`` (SuSiE) or
+    ``gtex_eqtl_pairs.tsv`` (significant pairs for a selected tissue)."""
+
+    COMMAND = "vcf gtex"
+
+    ref: Path | None = ref_param()
+    pairs: str | None = gtex_pairs_param()
+
+    def __post_init__(self) -> None:
+        from wgsextract_cli.core.gtex_pairs import validate_tissue
+
+        super().__post_init__()
+        validate_tissue(self.pairs)
+
+    def implied_paths(self) -> Iterator[tuple[str, Path]]:
+        from wgsextract_cli.core import gtex_data
+
+        filled = with_config_defaults(self, only={"ref"})
+        yield from gtex_data.guarded_paths(filled.ref, filled.pairs)
+
+
+@dataclass(frozen=True, kw_only=True)
+class VcfRegulatoryParams(_AnnotatorParams):
+    """Research-only SCREEN cCRE overlap per ALT in ``regulatory_annotated.vcf.gz``."""
+
+    COMMAND = "vcf regulatory"
+
+    def implied_paths(self) -> Iterator[tuple[str, Path]]:
+        from wgsextract_cli.core import regulatory_data
+
+        filled = with_config_defaults(self, only={"ref"})
+        yield from regulatory_data.guarded_paths(filled.ref)
+
+
+@dataclass(frozen=True, kw_only=True)
 class VcfPharmgkbParams(_AnnotatorParams):
     """PharmGKB drug-response annotations as ``pharmgkb_annotated.vcf.gz``
     (GRCh38 only)."""
@@ -344,6 +393,7 @@ class VcfPharmcatParams(_VcfFileParams, DownloadParams):
 
     COMMAND = "vcf pharmcat"
 
+    sample: str | None = param(None, help="VCF sample name.")
     # Local only: <ref>/pharmcat holds the pipeline it runs.
     ref: Path | None = ref_param(local_only=True)
     pharmcat_dir: Path | None = param(
@@ -357,8 +407,22 @@ class VcfPharmcatParams(_VcfFileParams, DownloadParams):
     absent_to_ref: bool = param(
         False,
         help="Treat positions absent from the VCF as reference. Only for a "
-        "whole-genome VCF that lists variants only (not a gVCF).",
+        "whole-genome variants-only VCF. Incompatible with --alignment.",
         action="store_true",
+    )
+    alignment: Path | None = param(
+        None,
+        help="Indexed BAM/CRAM of the same sample, for reference evidence at absent "
+        "PharmCAT sites. Overrides any companion gVCF.",
+        path="file",
+        metavar="BAM/CRAM",
+    )
+    alignment_reference: Path | None = param(
+        None,
+        help="Indexed GRCh38 FASTA used for --alignment (default: the unique local "
+        "reference-library FASTA matching its contig names and lengths).",
+        path="file",
+        metavar="FASTA",
     )
     outside_call: tuple[Path, ...] | None = param(
         None,
@@ -374,13 +438,44 @@ class VcfPharmcatParams(_VcfFileParams, DownloadParams):
     def __post_init__(self) -> None:
         super().__post_init__()
         check_confidence(self)
+        if self.alignment is not None and self.absent_to_ref:
+            raise UsageError("--alignment and --absent-to-ref cannot be used together.")
+        if self.alignment_reference is not None and self.alignment is None:
+            raise UsageError("--alignment-reference requires --alignment.")
+        if self.alignment is not None and "##idx##" in str(self.alignment):
+            raise UsageError(
+                "--alignment requires a BAM/CRAM path without an inline index."
+            )
+
+    def implied_paths(self) -> Iterator[tuple[str, Path]]:
+        from wgsextract_cli.core.alignment.samtools_commands import (
+            alignment_index_candidates,
+        )
+        from wgsextract_cli.core.ref_library.assets import reference_dict_path
+
+        yield from super().implied_paths()
+        if self.alignment is not None:
+            path = self.alignment
+            if ".." in path.parts:
+                path = absolute_path(path)
+                yield "alignment", path
+            for index in alignment_index_candidates(path):
+                yield "alignment_index", index
+        if self.alignment_reference is not None:
+            path = self.alignment_reference
+            if ".." in path.parts:
+                path = absolute_path(path)
+                yield "alignment_reference", path
+            for suffix in (".fai", ".gzi"):
+                yield "alignment_reference_index", append_suffix(path, suffix)
+            yield "alignment_reference_dictionary", Path(reference_dict_path(path))
 
 
 @dataclass(frozen=True, kw_only=True)
 class VcfChainAnnotateParams(_VcfFileParams):
-    """Several annotations applied in turn, as ``chain_annotated.vcf.gz``;
-    steps whose tool or data is missing are skipped with a warning. A step
-    journal lets interrupted chains resume from their last completed step."""
+    """Apply tracks in order to ``chain_annotated.vcf.gz``. A journal supports
+    resuming. Missing tracks warn except SCREEN and GTEx, which fail by default.
+    Set ``continue_on_error`` to warn and skip missing or failed tracks."""
 
     COMMAND = "vcf chain-annotate"
 
@@ -388,42 +483,71 @@ class VcfChainAnnotateParams(_VcfFileParams):
     threads: int | None = threads_param()
     annotations: str = param(
         "clinvar,revel,phylop,gnomad,vep",
-        help="Comma-separated list of annotations to apply in order (default: "
-        "clinvar,revel,phylop,gnomad,vep).",
+        help="Distinct comma-separated tracks; gtex writes a separate TSV.",
+    )
+    pairs: str | None = gtex_pairs_param()
+    continue_on_error: bool = param(
+        False,
+        help="Warn and skip failed or missing tracks.",
+        action="store_true",
     )
     keep_intermediates: bool = param(
         False,
-        help="Keep intermediate VCFs after success so later runs can reuse them.",
+        help="Keep intermediate VCFs for reuse after success.",
         action="store_true",
     )
     region: str | None = _region_param(
-        "Only annotate this region (e.g. chr22:1000-2000) or comma-separated regions."
+        "Comma-separated regions (e.g. chr22:1000-2000)."
     )
     bed: Path | None = param(
         None,
-        help="Only annotate regions in this 0-based BED or BED.gz file.",
+        help="0-based BED or BED.gz regions, clipped to known contig lengths.",
         path="file",
     )
     restart: bool = restart_param(aliases=("--restart",))
     force_steps: tuple[str, ...] | None = force_steps_param(
         (
             "select", "clinvar", "revel", "phylop", "cadd", "gerp", "gnomad",
-            "spliceai", "alphamissense", "pharmgkb", "vep", "trim",
+            "spliceai", "alphamissense", "pharmgkb", "regulatory", "vep", "trim", "gtex",
         ),
         aliases=("--force-steps",),
     )  # fmt: skip
+    dry_run: bool = dry_run_param()
     to_table: bool = param(
         False,
         help="Also export a variant table and SQLite database.",
         action="store_true",
     )
+    sample: str | None = param(None, help="VCF sample for --to-table.")
     table_format: str | None = param(
         None, help="Format with --to-table (default: tsv).", choices=("tsv", "parquet")
     )
 
+    def implied_paths(self) -> Iterator[tuple[str, Path]]:
+        names = {ann.strip().lower() for ann in self.annotations.split(",")}
+        if "regulatory" in names:
+            from wgsextract_cli.core import regulatory_data
+
+            filled = with_config_defaults(self, only={"ref"})
+            yield from regulatory_data.guarded_paths(filled.ref)
+        if "gtex" in names:
+            from wgsextract_cli.core import gtex_data
+
+            filled = with_config_defaults(self, only={"ref"})
+            yield from gtex_data.guarded_paths(filled.ref, filled.pairs)
+
     def __post_init__(self) -> None:
+        from wgsextract_cli.core.gtex_pairs import validate_tissue
+
         super().__post_init__()
         if self.region is not None and self.bed is not None:
             raise UsageError("--region and --bed cannot be used together.")
         if self.table_format is not None and not self.to_table:
             raise UsageError("--table-format requires --to-table.")
+        if self.sample is not None and not self.to_table:
+            raise UsageError("--sample requires --to-table.")
+        validate_tissue(self.pairs)
+        if self.pairs is not None and "gtex" not in {
+            ann.strip().lower() for ann in self.annotations.split(",")
+        }:
+            raise UsageError("--pairs requires gtex in --annotations.")

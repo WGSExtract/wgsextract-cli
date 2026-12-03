@@ -16,9 +16,10 @@ from unittest.mock import patch
 
 import pytest
 
-from tests.htslib_helpers import needs_htslib, sam_to_bam, write_fasta
+from tests.htslib_helpers import needs_htslib, run_wgsextract, sam_to_bam, write_fasta
+from wgsextract_cli import api
 from wgsextract_cli.commands.info import metrics, render, runner
-from wgsextract_cli.core.utils import WGSExtractError, run_command
+from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
 from wgsextract_cli.core.variant_files import calculate_bam_md5
 from wgsextract_cli.main import main
 
@@ -120,7 +121,7 @@ def test_fast_info_reports_reads_and_file_state(genome, tmp_path):
     assert _field(text, "MD5 Signature") == calculate_bam_md5(bam)
     # Fast mode doesn't count reads per contig, so it states no sex.
     assert "Bio Gender" not in text
-    assert json.loads((tmp_path / "m.bam.wgse_info.json").read_text())[
+    assert json.loads((tmp_path / "manifests" / "m.bam.wgse_info.json").read_text())[
         "avg_read_len"
     ] == pytest.approx(50)
 
@@ -205,13 +206,112 @@ def test_unindexed_bam_still_gets_detailed_counts(genome, tmp_path):
 
 
 @needs_htslib
-def test_name_sorted_bam_is_reported_unsorted(genome, tmp_path):
+def test_name_sorted_bam_is_reported_name_sorted(genome, tmp_path):
     bam = _sample(genome, tmp_path / "m.bam", MALE)
     named = tmp_path / "n.bam"
     run_command(["samtools", "sort", "-n", "-o", str(named), bam])
     text = _info(named)
-    assert _field(text, "File Stats") == "Unsorted, Unindexed, 0.0 GBs"
+    assert _field(text, "File Stats") == "Name sorted, Unindexed, 0.0 GBs"
     assert _field(text, "Avg Insert Size") == "250 bp (SD=0 bp)"
+    assert "Alignment" not in text  # aligned, just not by coordinate
+
+
+def _ubam(genome, tmp_path: Path) -> Path:
+    """An unaligned BAM as GATK's pipelines start from: alignments reset (which
+    drops the @SQ lines), queryname-sorted, mates interleaved."""
+    bam = _sample(genome, tmp_path / "m.bam", MALE)
+    reset = tmp_path / "r.bam"
+    run_command(["samtools", "reset", "-o", str(reset), bam])
+    ubam = tmp_path / "u.bam"
+    run_command(["samtools", "sort", "-N", "-o", str(ubam), str(reset)])
+    return ubam
+
+
+@needs_htslib
+@pytest.mark.parametrize("detailed", [False, True], ids=["basic", "detailed"])
+def test_unaligned_bam_is_identified_on_the_info_card(genome, tmp_path, detailed):
+    ubam = _ubam(genome, tmp_path)
+    text = _info(ubam, *(["--detailed"] if detailed else []))
+    assert _field(text, "Alignment").startswith("Unaligned BAM (uBAM)")
+    assert _field(text, "Reference Genome") == "None"
+    assert _field(text, "File Stats") == "Unaligned, Name sorted, Unindexed, 0.0 GBs"
+    assert _field(text, "Avg Read Length").endswith("Paired-end, mates interleaved")
+    # Nothing that needs an alignment: no insert size, depth, sex or signature.
+    for absent in ("Avg Insert Size", "Avg Read Depth", "Bio Gender", "MD5"):
+        assert absent not in text
+    # 35 pairs plus the unmapped pair; the read count is a detailed metric.
+    assert ("Read Segs" in text) == detailed
+    if detailed:
+        assert _field(text, "Read Segs") == "0.0 M"
+
+
+@needs_htslib
+def test_unaligned_bam_that_kept_its_sequences_is_identified(genome, tmp_path):
+    ubam = _ubam(genome, tmp_path)
+    kept = tmp_path / "kept.bam"
+    header = "".join(f"@SQ\tSN:{c}\tLN:{n}\n" for c, n in LENGTHS.items())
+    reads = run_command(["samtools", "view", str(ubam)], capture_output=True).stdout
+    sam = tmp_path / "kept.sam"
+    sam.write_text("@HD\tVN:1.6\tSO:unsorted\n" + header + reads, newline="\n")
+    run_command(["samtools", "view", "-b", "-o", str(kept), str(sam)])
+    result = api.info.info(api.InfoParams(input=kept, outdir=tmp_path / "o"))
+    assert result.metrics["unaligned"] is True
+    assert result.metrics["sort_order"] == "unsorted"
+    assert "Unaligned, Unsorted, Unindexed" in _info(kept)
+
+
+@needs_htslib
+def test_unaligned_bam_has_no_coverage_to_calculate(genome, tmp_path):
+    ubam = _ubam(genome, tmp_path)
+    with pytest.raises(UsageError, match=r"unaligned BAM \(uBAM\)"):
+        run_wgsextract("info", "calculate-coverage", "--input", str(ubam))
+
+
+def _unsorted_bam(path: Path, records: list[str]) -> Path:
+    sam = path.with_suffix(".sam")
+    header = "".join(f"@SQ\tSN:{c}\tLN:{n}\n" for c, n in LENGTHS.items())
+    text = "@HD\tVN:1.6\tSO:unsorted\n" + header + "\n".join(records) + "\n"
+    sam.write_text(text, newline="\n")
+    run_command(["samtools", "view", "-b", "-o", str(path), str(sam)])
+    return path
+
+
+@needs_htslib
+def test_aligned_bam_starting_with_many_unmapped_reads_is_not_a_ubam(genome, tmp_path):
+    # PR #1740 review: 1,000 unmapped first records don't make a uBAM when a
+    # mapped one follows.
+    unmapped = [
+        f"u{i}\t4\t*\t0\t0\t*\t*\t0\t0\t{'A' * 50}\t{QUAL}" for i in range(1001)
+    ]
+    mapped = _pairs("chr1", 1, genome["seqs"]["chr1"])
+    text = _info(_unsorted_bam(tmp_path / "late.bam", unmapped + mapped))
+    assert "Alignment" not in text
+    assert _field(text, "File Stats") == "Unsorted, Unindexed, 0.0 GBs"
+
+
+@needs_htslib
+def test_ubam_cache_never_reports_alignment_metrics(genome, tmp_path):
+    # PR #1740 review: a second run, and a cache from before uBAMs were told
+    # apart, must not bring back an insert size.
+    single = [r for r in run_command(
+        ["samtools", "view", str(_ubam(genome, tmp_path))], capture_output=True
+    ).stdout.splitlines() if int(r.split("\t")[1]) & 64]  # fmt: skip
+    ubam = _unsorted_bam(
+        tmp_path / "se.bam", [r.replace("\t77\t", "\t4\t") for r in single]
+    )
+    out = tmp_path / "o"
+    for _ in range(2):
+        result = api.info.info(api.InfoParams(input=ubam, outdir=out))
+        assert result.metrics["unaligned"] is True
+        assert result.metrics["avg_insert_size"] is None
+    cache = out / "manifests" / "se.bam.wgse_info.json"
+    stale = json.loads(cache.read_text())
+    del stale["file_stats"]["unaligned"]
+    stale.update(avg_insert_size=50.0, alignment_health={"duplicates_marked": False})
+    cache.write_text(json.dumps(stale))
+    result = api.info.info(api.InfoParams(input=ubam, outdir=out))
+    assert result.metrics["avg_insert_size"] is None
+    assert result.metrics["duplicates_marked"] is None
 
 
 def _cram_without_reference(genome, tmp_path: Path) -> Path:
@@ -255,12 +355,17 @@ def test_cram_with_reference(genome, tmp_path, no_remote_refs):
 
 
 @needs_htslib
-def test_sample_sex_from_idxstats_and_from_the_info_cache(genome, tmp_path):
+def test_1786_sample_sex_uses_the_current_info_cache(genome, tmp_path):
     bam = _sample(genome, tmp_path / "m.bam", MALE)
     assert metrics.sample_sex(bam) == "Unknown"
     _info(bam, "--detailed")
-    with patch.object(metrics, "parse_idxstats", side_effect=AssertionError):
-        assert metrics.sample_sex(bam) == "Unknown"
+    cache = tmp_path / "manifests" / "m.bam.wgse_info.json"
+    data = json.loads(cache.read_text())
+    # Distinguish a cache hit from an independent measurement of the toy BAM.
+    data["gender"] = "Female"
+    data["sex_call"] = ["Female", "non-PAR depth", "medium"]
+    cache.write_text(json.dumps(data))
+    assert metrics.sample_sex(bam) == "Female"
 
 
 @needs_htslib
@@ -287,7 +392,7 @@ def test_sample_sex_ignores_the_cache_of_a_replaced_file(genome, tmp_path):
 def test_info_cache_from_an_older_infer_sex_is_recomputed(genome, tmp_path):
     bam = _sample(genome, tmp_path / "m.bam", MALE)
     _info(bam, "--detailed")
-    cache = Path(f"{bam}.wgse_info.json")
+    cache = Path(bam).parent / "manifests" / f"{Path(bam).name}.wgse_info.json"
     # As written before the version stamp, with a sex call it no longer makes
     old = json.loads(cache.read_text())
     del old["sex_inference_version"]
@@ -435,7 +540,7 @@ def test_cached_unknown_sequencer_is_redetected(tmp_path):
     bam = sam_to_bam([*header, *reads], tmp_path / "mh.bam")
     assert _field(_info(bam), "Sequencer") == "Ultima Genomics UG 100"
     # A cache from before MyHeritage's read names were known.
-    cache = tmp_path / "mh.bam.wgse_info.json"
+    cache = tmp_path / "manifests" / "mh.bam.wgse_info.json"
     data = json.loads(cache.read_text())
     data["sequencer"] = "Unknown"
     cache.write_text(json.dumps(data))
@@ -528,7 +633,9 @@ def test_info_cache_is_readable_by_other_users_pr1001(genome, tmp_path):
         _info(bam)
     finally:
         os.umask(old)
-    mode = stat.S_IMODE((tmp_path / "m.bam.wgse_info.json").stat().st_mode)
+    mode = stat.S_IMODE(
+        (tmp_path / "manifests" / "m.bam.wgse_info.json").stat().st_mode
+    )
     assert mode == 0o644
 
 
@@ -541,7 +648,7 @@ def test_cache_write_failure_is_only_a_warning(tmp_path, caplog):
 def test_cache_from_before_health_checks_gets_them_added(genome, tmp_path):
     bam = _sample(genome, tmp_path / "m.bam", MALE)
     _info(bam)
-    cache = tmp_path / "m.bam.wgse_info.json"
+    cache = tmp_path / "manifests" / "m.bam.wgse_info.json"
     data = json.loads(cache.read_text())
     del data["alignment_health"]
     cache.write_text(json.dumps(data))
@@ -559,7 +666,38 @@ def test_long_reads_are_warned_about(tmp_path, capsys):
     bam = sam_to_bam(["@SQ\tSN:chr1\tLN:1000", *reads], tmp_path / "long.bam")
     text = _info(bam, "--detailed")
     assert _field(text, "Avg Read Length") == "500 bp (SD=0 bp), Single-end"
+    assert _field(text, "Avg Insert Size") == "500 bp (SD=0 bp)"
     assert "long-read sequencer" in capsys.readouterr().err
+
+
+@needs_htslib
+def test_single_end_insert_size_uses_read_length_mean_and_sd(tmp_path):
+    lengths = (200, 300, 400)
+    reads = [
+        f"se{i}\t0\tchr1\t{1 + i * 10}\t60\t{length}M\t*\t0\t0\t{'A' * length}\t{'I' * length}"
+        for i, length in enumerate(lengths)
+    ]
+    bam = sam_to_bam(["@SQ\tSN:chr1\tLN:2000", *reads], tmp_path / "se.bam")
+    text = _info(bam)
+    # mean = 300, population SD = sqrt(((100^2 + 0 + 100^2) / 3)) ~= 81.65 -> 82 bp
+    assert _field(text, "Avg Read Length") == "300 bp (SD=82 bp), Single-end"
+    assert _field(text, "Avg Insert Size") == "300 bp (SD=82 bp)"
+
+    cache = tmp_path / "manifests" / "se.bam.wgse_info.json"
+    cached = json.loads(cache.read_text())
+    assert cached["is_paired"] is False
+    assert cached["avg_insert_size"] == pytest.approx(cached["avg_read_len"])
+    assert cached["std_insert_size"] == pytest.approx(cached["std_read_len"])
+
+    # Older single-end caches that stored 0 bp insert size are upgraded on load.
+    cached["avg_insert_size"] = 0
+    cached["std_insert_size"] = 0
+    cache.write_text(json.dumps(cached))
+    upgraded_text = _info(bam)
+    assert _field(upgraded_text, "Avg Insert Size") == "300 bp (SD=82 bp)"
+    upgraded = json.loads(cache.read_text())
+    assert upgraded["avg_insert_size"] == pytest.approx(300.0)
+    assert upgraded["std_insert_size"] == pytest.approx(cached["std_read_len"])
 
 
 # --- render -------------------------------------------------------------------

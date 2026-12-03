@@ -1,0 +1,319 @@
+"""``vcf index``, ``vcf unindex``, ``vcf bgzf`` and ``vcf gvcf-to-vcf``: a
+VCF's index and compression, and a regular VCF of a gVCF's variant calls."""
+
+from __future__ import annotations
+
+import logging
+import subprocess
+import tempfile
+from pathlib import Path
+
+from wgsextract_cli.api.vcf_specs.files import (
+    VcfBgzfParams,
+    VcfGvcfToVcfParams,
+    VcfIndexParams,
+    VcfUnindexParams,
+)
+from wgsextract_cli.core.dependency_checks import verify_dependencies
+from wgsextract_cli.core.output_location import single_output_path
+from wgsextract_cli.core.paths import append_suffix
+from wgsextract_cli.core.ref_library.assets import input_stem
+from wgsextract_cli.core.reference_evidence_records import HEADER_KEY
+from wgsextract_cli.core.results import current_result, human_output, warn
+from wgsextract_cli.core.temp_directory import move_file, scratch_directory
+from wgsextract_cli.core.utils import (
+    UsageError,
+    WGSExtractError,
+    popen,
+    run_command,
+    run_pipeline,
+)
+from wgsextract_cli.core.variant_files import (
+    ensure_vcf_indexed,
+    publish_indexed_vcf,
+    verify_paths_exist,
+)
+from wgsextract_cli.core.variant_index_paths import short_index_sibling
+from wgsextract_cli.core.vcf_input import is_gvcf
+
+from .basic import require_vcf_input, vcf_input_handler
+from .prepare import input_compression
+
+_INDEX_SUFFIXES = (".tbi", ".csi")
+
+
+def _index_files(vcf: Path) -> list[Path]:
+    """Every index name htslib looks for: s.vcf.gz.tbi, s.vcf.tbi, and .csi."""
+    return [
+        *(append_suffix(vcf, ext) for ext in _INDEX_SUFFIXES),
+        *(vcf.with_suffix(ext) for ext in _INDEX_SUFFIXES),
+    ]
+
+
+def _owned_index_files(vcf: Path) -> list[Path]:
+    """``_index_files`` that belong to ``vcf`` alone; refuses where an existing
+    short name (s.vcf.csi) is one another compressed VCF beside it would read
+    too, before anything changes."""
+    for ext in _INDEX_SUFFIXES:
+        short = vcf.with_suffix(ext)
+        if short.is_file() and (sibling := short_index_sibling(vcf, short)):
+            raise WGSExtractError(
+                f"{vcf.name} and {sibling.name} share the index name {short.name}. "
+                "Copy the intended VCF without its indexes to a separate folder "
+                "and retry."
+            )
+    return _index_files(vcf)
+
+
+def _input(
+    params: VcfIndexParams | VcfUnindexParams | VcfBgzfParams | VcfGvcfToVcfParams,
+) -> Path:
+    vcf = require_vcf_input(params)
+    verify_paths_exist({"--vcf-input": vcf})
+    return Path(vcf)
+
+
+def run_vcf_index(params: VcfIndexParams) -> None:
+    verify_dependencies(["bcftools"])
+    vcf = _input(params)
+    compression = input_compression(str(vcf))
+    if compression in ("plain", "gzip"):
+        kind = "uncompressed" if compression == "plain" else "gzip, not BGZF"
+        raise UsageError(
+            f"{vcf.name} is {kind}, so it can't be indexed: 'wgsextract vcf "
+            "bgzf' recompresses it as BGZF and indexes it."
+        )
+    owned = _owned_index_files(vcf)
+    # A tabix index can't hold a contig over 512 Mb; a CSI can, and is a
+    # BCF's only kind.
+    kinds = ["-c"] if compression == "bcf" else ["-t", "-c"]
+    error = ""
+    for kind in kinds:
+        done = run_command(
+            ["bcftools", "index", "-f", kind, str(vcf)],
+            capture_output=True,
+            check=False,
+        )
+        if done.returncode == 0:
+            break
+        error = (done.stderr or done.stdout or "").strip()
+    else:
+        raise WGSExtractError(f"Indexing {vcf.name} failed: {error}")
+    index = append_suffix(vcf, ".tbi" if kind == "-t" else ".csi")
+    # A reader could pick up the other kind, left from an older index.
+    for stale in owned:
+        if stale != index and stale.suffix != index.suffix:
+            stale.unlink(missing_ok=True)
+    current_result().add_output(index, "vcf_index")
+    human_output(f"Indexed {vcf.name}: {index.name}")
+
+
+def run_vcf_unindex(params: VcfUnindexParams) -> None:
+    vcf = _input(params)
+    removed = 0
+    for index in _owned_index_files(vcf):
+        if index.is_file():
+            index.unlink()
+            removed += 1
+            logging.info(f"Deleted {index.name}")
+    current_result().add_metrics(removed_indexes=removed)
+    human_output(
+        f"Deleted {removed} index file{'s' if removed != 1 else ''} of {vcf.name}."
+    )
+
+
+def _bgzf_output(vcf: Path, params: VcfBgzfParams) -> Path:
+    """The input's name (plus .gz when uncompressed) in the output folder; where
+    that is the input itself, <stem>_bgzf.vcf.gz beside it."""
+    lower = vcf.name.lower()
+    name = vcf.name if lower.endswith((".gz", ".bgz")) else f"{vcf.name}.gz"
+    if params.output is None:
+        folder = Path(params.outdir) if params.outdir else vcf.parent
+        if (folder / name).resolve() == vcf.resolve():
+            name = f"{input_stem(str(vcf))}_bgzf.vcf.gz"
+    return Path(single_output_path(vcf, params.output, params.outdir, name))
+
+
+def run_vcf_bgzf(params: VcfBgzfParams) -> None:
+    verify_dependencies(["bgzip", "bcftools"])
+    vcf = _input(params)
+    compression = input_compression(str(vcf))
+    if compression == "bgzf":
+        raise UsageError(f"{vcf.name} is BGZF already.")
+    if compression == "bcf":
+        raise UsageError(f"{vcf.name} is a BCF, which is BGZF already.")
+    final = _bgzf_output(vcf, params)
+    final.parent.mkdir(parents=True, exist_ok=True)
+    result = current_result()
+    result.expect_output(str(final))
+
+    with tempfile.TemporaryDirectory(
+        dir=final.parent, prefix=".wgse_publish_"
+    ) as staging:
+        staged = Path(staging, "bgzf.vcf.gz")
+        logging.info(f"Recompressing {vcf.name} as BGZF...")
+        # bgzip keeps every byte of the VCF; only the compression changes.
+        with open(staged, "wb") as out:
+            if compression == "gzip":
+                run_pipeline(
+                    [["bgzip", "-dc", str(vcf)], ["bgzip", "-c"]],
+                    stdout=out,
+                    description="Recompress as BGZF",
+                )
+            else:
+                run_command(["bgzip", "-c", str(vcf)], stdout=out)
+        # A shared short index name is refused here, not downgraded below.
+        stale = _owned_index_files(final)
+        try:
+            ensure_vcf_indexed(staged)
+            failure = None
+        except (OSError, subprocess.SubprocessError, WGSExtractError) as e:
+            failure = e
+        index: Path | None = None
+        if failure is None:
+            index = publish_indexed_vcf(staged, final)
+        else:
+            # Still BGZF, but unsorted (say). An index left from an earlier
+            # output would describe other offsets.
+            for old in stale:
+                old.unlink(missing_ok=True)
+            move_file(staged, final)
+            warn(
+                "vcf_bgzf_unindexed",
+                f"{final.name} is BGZF but couldn't be indexed ({failure}); "
+                "'wgsextract vcf prepare' sorts and indexes it.",
+            )
+
+    result.add_output(final, "bgzf_vcf")
+    if index is not None:
+        result.add_output(index, "bgzf_vcf_index")
+    human_output(f"Wrote {final} (BGZF{', indexed' if index is not None else ''}).")
+
+
+# gVCF suffixes whose plain-VCF name drops the "g".
+_GVCF_SUFFIXES = (".g.vcf.gz", ".g.vcf.bgz", ".gvcf.gz", ".g.vcf", ".gvcf", ".g.bcf")
+
+
+def _default_name(vcf: Path) -> str:
+    """sample.g.vcf.gz gives sample.vcf.gz; other names <stem>_variants.vcf.gz."""
+    for suffix in _GVCF_SUFFIXES:
+        if vcf.name.lower().endswith(suffix):
+            return vcf.name[: -len(suffix)] + ".vcf.gz"
+    return f"{input_stem(str(vcf))}_variants.vcf.gz"
+
+
+def _is_gvcf_header_line(line: str, keep_end: bool) -> bool:
+    """Header lines that describe reference blocks, which the VCF no longer
+    has; END's definition stays while symbolic calls still use it."""
+    if line.startswith("##INFO=<ID=END,"):
+        return not keep_end
+    return line.startswith(
+        (
+            "##GVCFBlock",
+            f"##{HEADER_KEY}=",
+            "##ALT=<ID=NON_REF,",
+            "##ALT=<ID=*,",
+            "##ALT=<ID=X,",
+        )
+    )
+
+
+def _has_symbolic_call(vcf: Path) -> bool:
+    """Whether any record still has a symbolic ALT (<DEL>, <DUP>, ...), whose
+    END gives its span."""
+    proc = popen(
+        ["bcftools", "view", "-H", "-i", 'ALT~"<"', str(vcf)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+    )
+    assert proc.stdout is not None
+    try:
+        return bool(proc.stdout.readline())
+    finally:
+        proc.kill()
+        proc.wait()
+
+
+def run_gvcf_to_vcf(params: VcfGvcfToVcfParams) -> None:
+    verify_dependencies(["bcftools", "tabix"])
+    vcf = _input(params)
+    header = run_command(
+        ["bcftools", "view", "-h", "--no-version", str(vcf)], capture_output=True
+    ).stdout
+    if not is_gvcf(str(vcf), header):
+        raise UsageError(
+            f"{vcf.name} is not a gVCF: it has no reference blocks to drop."
+        )
+    output = single_output_path(vcf, params.output, params.outdir, _default_name(vcf))
+    if not output.lower().endswith((".vcf.gz", ".vcf.bgz")):
+        raise UsageError(f"--output {output} must end in .vcf.gz: it is BGZF VCF.")
+    final = Path(output)
+    final.parent.mkdir(parents=True, exist_ok=True)
+    result = current_result()
+    result.expect_output(output)
+
+    with (
+        scratch_directory(final.parent, ".wgse_gvcf_to_vcf_") as work_dir,
+        tempfile.TemporaryDirectory(
+            dir=final.parent, prefix=".wgse_publish_"
+        ) as staging,
+    ):
+        work = Path(work_dir)
+        calls = work / "calls.bcf"
+        trimmed = work / "trimmed.vcf.gz"
+        logging.info(f"Writing the variant calls of {vcf.name}...")
+        run_pipeline(
+            [
+                # Alleles no genotype carries go: <NON_REF>, <*>, and the ALT
+                # of a reference block or a no-call, leaving it ".".
+                ["bcftools", "view", "--no-version", "-a", "-Ou", str(vcf)],
+                ["bcftools", "view", "--no-version", "-e", 'ALT="."']
+                + ["-Ob", "-o", str(calls), "-"],
+            ],
+            description="gVCF to VCF",
+        )
+        # END marked the blocks' spans; a symbolic call's span needs it still.
+        keep_end = _has_symbolic_call(calls)
+        drop_end = [] if keep_end else ["annotate", "-x", "INFO/END"]
+        run_command(
+            ["bcftools", *(drop_end or ["view"]), "--no-version"]
+            + ["-Oz", "-o", str(trimmed), str(calls)]
+        )
+        lines = run_command(
+            ["bcftools", "view", "-h", "--no-version", str(trimmed)],
+            capture_output=True,
+        ).stdout.splitlines()
+        new_header = work / "header.vcf"
+        new_header.write_text(
+            "\n".join(
+                line for line in lines if not _is_gvcf_header_line(line, keep_end)
+            )
+            + "\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        staged = Path(staging, "variants.vcf.gz")
+        run_command(
+            ["bcftools", "reheader", "-h", str(new_header)]
+            + ["-o", str(staged), str(trimmed)]
+        )
+        counted: list[int] = []
+
+        def count(indexed: Path) -> None:
+            records = run_command(
+                ["bcftools", "index", "-n", str(indexed)], capture_output=True
+            ).stdout
+            counted.append(int(records.strip() or 0))
+
+        final_index = publish_indexed_vcf(staged, final, count)
+
+    result.add_output(final, "variant_vcf", metrics={"records": counted[0]})
+    result.add_output(final_index, "variant_vcf_index")
+    human_output(f"Wrote {final}: {counted[0]:,} variant records.")
+
+
+cmd_vcf_index = vcf_input_handler(VcfIndexParams, run_vcf_index)
+cmd_vcf_unindex = vcf_input_handler(VcfUnindexParams, run_vcf_unindex)
+cmd_vcf_bgzf = vcf_input_handler(VcfBgzfParams, run_vcf_bgzf)
+cmd_gvcf_to_vcf = vcf_input_handler(VcfGvcfToVcfParams, run_gvcf_to_vcf)

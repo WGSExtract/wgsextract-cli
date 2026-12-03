@@ -1,4 +1,4 @@
-"""Writer status trust and conservative generic classification regressions."""
+"""Writer status trust and certification regressions."""
 
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ from typing import Any
 
 import pytest
 
+from scripts import ci_certify
 from scripts.ci_certifications import (
     CertificationTestFailure,
     certifications,
@@ -33,9 +34,24 @@ from scripts.ci_certify_inputs import (
     locked_packages,
     validate_bootstrap,
 )
+from scripts.ci_certify_remote import acquire_host_lock
 from scripts.ci_certify_setup import prepare_wheels
-from scripts.ci_test_tiers import generic_test
 from scripts.pr_checks_ready import checks_ready
+from tests.ci_certify_helpers import ReleaseCheckout
+from tests.ci_routing_helpers import run_router
+
+
+def test_1576_remote_host_lock_is_bound_to_controller_pid(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def coordinator(command: list[str], **kwargs: Any) -> None:
+        assert command[:3] == ["agent-coord", "lock", "test-host"]
+        # contract: stale host locks must die with the controller
+        assert "--pid" in command
+        assert command[command.index("--pid") + 1] == str(os.getpid())
+
+    monkeypatch.setattr(subprocess, "run", coordinator)
+    acquire_host_lock("test-host")
 
 
 def attestations(
@@ -119,50 +135,42 @@ def test_923_merge_group_never_uses_certifications() -> None:
     assert certifications("owner/repo", {"merge_group": {"head_sha": "abc"}}) == set()
 
 
-@pytest.mark.parametrize(
-    "source",
-    [
-        "import subprocess\ndef test_run(): subprocess.run(['true'])",
-        "import platform\ndef test_os(): assert platform.system()",
-        "def test_permissions(tmp_path): tmp_path.chmod(0o600)",
-        "def test_link(tmp_path): tmp_path.symlink_to('a')",
-        "def test_lines(): assert '\\r\\n' != '\\n'",
-        "def test_signal(): import signal",
-        "def test_unknown(shell_fixture): assert shell_fixture",
-        "def test_hidden(request): request.getfixturevalue('fixture')",
-        "from tests.helpers import data\ndef test_data(): assert data",
-        "from wgsextract_cli.core.utils import run_command\ndef test_command(): run_command(['true'])",
-        "import urllib.request\ndef test_network(): assert urllib.request.urlopen('x')",
-        "import pytest\n@pytest.mark.parametrize('cache', [1], indirect=True)\ndef test_cache(cache): assert cache",
-        "def test_cache(*, cache): assert cache",
-        "from pytest import fixture as f\n@f\ndef tmp_path(): return launch_external_program()\ndef test_cache(tmp_path): assert tmp_path",
-        "from pathlib import Path\ndef test_path(): assert str(Path('a') / 'b') == 'a/b'",
-        "def test_fixture_path(tmp_path): assert str(tmp_path / 'b').endswith('/b')",
-    ],
-)
-def test_923_sensitive_or_uncertain_tests_remain_multiplatform(
-    tmp_path: Path,
-    source: str,
+@pytest.mark.parametrize("missing", [None, "generic", "linux-x64", "windows-x64"])
+def test_ready_certification_requires_generic_and_every_routed_os(
+    tmp_path: Path, missing: str | None
 ) -> None:
-    path = tmp_path / "test_example.py"
-    path.write_text(source)
-    assert not generic_test(path)
+    def git(*args: str) -> str:
+        return subprocess.check_output(
+            ["git", "-c", "user.name=CI", "-c", "user.email=ci@example.invalid", *args],
+            cwd=tmp_path,
+            text=True,
+        ).strip()
 
-
-def test_923_pure_parsing_test_runs_once(tmp_path: Path) -> None:
-    path = tmp_path / "test_example.py"
-    path.write_text("import json\ndef test_parse(): assert json.loads('1') == 1")
-    assert generic_test(path)
-
-
-def test_923_unknown_autouse_fixture_cannot_hide_shell_out(tmp_path: Path) -> None:
-    path = tmp_path / "test_example.py"
-    path.write_text("def test_parse(): assert 1 == 1")
-    (tmp_path / "conftest.py").write_text(
-        "import pytest\n@pytest.fixture(autouse=True)\n"
-        "def bootstrap(): return launch_external_program()"
+    git("init", "-q")
+    policy_test = "tests/test_github_actions_policy.py"
+    (tmp_path / "tests").mkdir()
+    (tmp_path / policy_test).write_text("def test_policy(tmp_path): pass\n")
+    git("add", policy_test)
+    git("commit", "-qm", "base")
+    base = git("rev-parse", "HEAD")
+    workflows = tmp_path / ".github" / "workflows"
+    workflows.mkdir(parents=True)
+    for name in ("optional_tools.yml", "windows_ci.yml"):
+        (workflows / name).write_text("name: CI\n")
+    git("add", ".")
+    git("commit", "-qm", "workflow diff")
+    layers = ["generic", "linux-x64", "windows-x64"]
+    output = run_router(
+        tmp_path,
+        base,
+        "--ready",
+        "--certified",
+        *(layer for layer in layers if layer != missing),
     )
-    assert not generic_test(path)
+    selected = dict(line.split("=", 1) for line in output.splitlines())
+    assert policy_test in json.loads(selected["ci_tests"])
+    assert json.loads(selected["required_layers"]) == layers
+    assert (selected["test_certified"] == "true") is (missing is None)
 
 
 def test_923_dirty_checkout_refuses_before_any_status(
@@ -626,6 +634,107 @@ def test_951_only_executed_test_failures_post_failure(
         publish_certification("owner/repo", "sha", "linux-x64", operation, post)
     assert isinstance(caught.value, CertificationTestFailure) == (expected == "failure")
     assert states == ["pending", expected]
+
+
+@pytest.mark.parametrize("reason", ["dirty", "pushed release tag", "ARM64"])
+def test_1874_invalid_release_checkout_cannot_publish(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reason: str
+) -> None:
+    release = ReleaseCheckout(tmp_path, monkeypatch)
+    if reason == "dirty":
+        (tmp_path / "untracked").touch()
+    elif reason == "pushed release tag":
+        release.git("checkout", "--detach", "HEAD^")
+    else:
+        monkeypatch.setattr("platform.machine", lambda: "x86_64")
+    with pytest.raises(ValueError, match=reason):
+        ci_certify.main()
+    assert not release.statuses
+
+
+@pytest.mark.parametrize("outcome", ["success", "command failed", "tag moved"])
+def test_1874_only_completed_and_revalidated_release_can_publish_success(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, outcome: str
+) -> None:
+    release = ReleaseCheckout(tmp_path, monkeypatch)
+    release.prepare_commands(outcome)
+    if outcome == "success":
+        ci_certify.main()
+        assert release.events == ["tag", "pending", "tag after smoke", "success"]
+        assert release.statuses[-1]["context"] == "local-ci/macos-arm64"
+        assert release.statuses[-1]["description"].startswith(f"release {release.tag}:")
+    elif outcome == "tag moved":
+        with pytest.raises(ValueError, match="pushed release tag"):
+            ci_certify.main()
+        assert release.events == ["tag", "pending", "tag after smoke", "error"]
+    else:
+        with pytest.raises(CertificationTestFailure):
+            ci_certify.main()
+        assert release.events == ["tag", "pending", "failure"]
+
+
+def test_1874_host_pytest_selection_cannot_hide_a_release_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PYTEST_ADDOPTS", "-k passing")
+    (tmp_path / "test_release.py").write_text(
+        "def test_passing(): pass\n\ndef test_failing(): assert False\n"
+    )
+    with pytest.raises(CertificationTestFailure):
+        run_layer(
+            "macos-arm64",
+            [[sys.executable, "-m", "pytest", "test_release.py"]],
+            "release-sha",
+            1,
+            clean_pytest_env=True,
+        )
+
+
+@pytest.mark.parametrize("source", ["assert False", "raise SystemExit(2)"])
+def test_optional_certification_uses_fresh_test_failures(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: str
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    (scripts / "ci_optional_tools.py").write_text(
+        "import sys\nfrom pathlib import Path\n"
+        "out = Path(sys.argv[sys.argv.index('--output') + 1])\n"
+        "assert not (out / 'test_contamination.xml').exists()\n"
+        + (
+            "out.mkdir(parents=True, exist_ok=True)\n"
+            "(out / 'test_contamination.xml').write_text("
+            "'<testsuite><testcase><failure/></testcase></testsuite>')\n"
+            if source == "assert False"
+            else ""
+        )
+        + source
+    )
+    stale = Path("out/certify/optional/linux-x64/optional-0/test_contamination.xml")
+    stale.parent.mkdir(parents=True)
+    stale.write_text("<testsuite><testcase><failure/></testcase></testsuite>")
+    command = [
+        "pixi",
+        "run",
+        "--no-install",
+        "python",
+        "scripts/ci_optional_tools.py",
+        "--selection",
+        '["tests/test_contamination.py"]',
+    ]
+    # Use the active test interpreter at the process boundary.
+    run = subprocess.run
+
+    def invoke(args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[Any]:
+        return run([sys.executable, *args[4:]], **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", invoke)
+    with pytest.raises(subprocess.CalledProcessError) as caught:
+        run_layer("linux-x64", [command], "optional", 1)
+    assert isinstance(caught.value, CertificationTestFailure) == (
+        source == "assert False"
+    )
 
 
 def test_certify_keeps_windows_test_paths_under_the_tool_path_limit(

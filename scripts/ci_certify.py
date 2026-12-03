@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import platform
+import re
 import subprocess
 import sys
 import tempfile
@@ -19,13 +20,23 @@ if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from scripts.ci_certifications import (  # noqa: E402
+    RELEASE_MACOS,
+    RELEASE_TAG_PATTERN,
     WRITERS,
     CertificationTestFailure,
     gh_api,
+    macos_release_description,
     publish_certification,
 )
 from scripts.ci_certify_inputs import validate_environments  # noqa: E402
-from scripts.ci_changes import documentation_targets, routes, site_validation  # noqa: E402
+from scripts.ci_changes import (  # noqa: E402
+    documentation_targets,
+    ready_optional_tests,
+    routes,
+    setup_checks,
+    site_validation,
+)
+from scripts.ci_optional_tools import SUITES, selected_suites  # noqa: E402
 from scripts.ci_select_tests import ci_test_targets, os_selection, select_tests  # noqa: E402
 
 
@@ -62,7 +73,7 @@ def validate_head(pr: dict[str, Any], sha: str, repository: str) -> None:
         raise ValueError("Origin branch does not match HEAD")
 
 
-def pr_head() -> tuple[str, dict[str, Any], str]:
+def certification_repository() -> str:
     remote = json.loads(
         subprocess.check_output(
             ["gh", "repo", "view", "--json", "nameWithOwner,isFork"], text=True
@@ -70,19 +81,28 @@ def pr_head() -> tuple[str, dict[str, Any], str]:
     )
     if remote["isFork"]:
         raise ValueError("Refusing fork repository")
-    repository = remote["nameWithOwner"]
-    number = json.loads(
-        subprocess.check_output(["gh", "pr", "view", "--json", "number"], text=True)
-    )["number"]
-    pr = gh_api(f"repos/{repository}/pulls/{number}")
-    sha = git("rev-parse", "HEAD")
-    validate_head(pr, sha, repository)
+    repository: str = remote["nameWithOwner"]
+    return repository
+
+
+def require_writer(repository: str) -> None:
     user = gh_api("user")["login"]
     if (
         gh_api(f"repos/{repository}/collaborators/{user}/permission").get("permission")
         not in WRITERS
     ):
         raise ValueError("Certification requires repository write permission")
+
+
+def pr_head() -> tuple[str, dict[str, Any], str]:
+    repository = certification_repository()
+    number = json.loads(
+        subprocess.check_output(["gh", "pr", "view", "--json", "number"], text=True)
+    )["number"]
+    pr = gh_api(f"repos/{repository}/pulls/{number}")
+    sha = git("rev-parse", "HEAD")
+    validate_head(pr, sha, repository)
+    require_writer(repository)
     return repository, pr, sha
 
 
@@ -108,6 +128,7 @@ def run_layer(
     workers: int,
     *,
     stream_output: bool = False,
+    clean_pytest_env: bool = False,
 ) -> tuple[str, str]:
     directory = Path("out/certify") / sha / name
     directory.mkdir(parents=True, exist_ok=True)
@@ -118,6 +139,24 @@ def run_layer(
         stream.write(f"{sha} {name} {platform.node()}\n")
         for index, command in enumerate(commands):
             xml = directory / f"tests-{index}.xml"
+            optional_reports: list[Path] = []
+            if command[:5] == [
+                "pixi",
+                "run",
+                "--no-install",
+                "python",
+                "scripts/ci_optional_tools.py",
+            ]:
+                reports = directory / f"optional-{index}"
+                optional_reports = [
+                    reports / f"{Path(test).stem}.xml"
+                    for test in selected_suites(
+                        command[command.index("--selection") + 1]
+                    )
+                ]
+                for report in optional_reports:
+                    report.unlink(missing_ok=True)
+                command = [*command, "--output", str(reports)]
             pytest_command = (
                 command[1:3] == ["-m", "pytest"]
                 or command[:4]
@@ -161,14 +200,17 @@ def run_layer(
             stream.write(f"\n$ {json.dumps(command)} (cwd={cwd or '.'})\n")
             stream.flush()
             print(f"{name}: {' '.join(command[:7])}", flush=True)
-            env = None
+            env = os.environ.copy() if clean_pytest_env else None
+            if env is not None:
+                env.pop("PYTEST_ADDOPTS", None)
             if (
                 name in {"macos-arm64", "linux-arm64"}
                 and "tests/test_imputation.py" in command
             ):
                 # Imputation must use the verified package, not a GLIMPSE2
                 # already on the certifier's PATH (possibly under Rosetta).
-                env = os.environ.copy()
+                if env is None:
+                    env = os.environ.copy()
                 prefix = Path(".pixi/envs/imputation/bin").resolve()
                 env["PATH"] = f"{prefix}{os.pathsep}{env.get('PATH', '')}"
             try:
@@ -201,15 +243,19 @@ def run_layer(
                         check=True,
                     )
             except subprocess.CalledProcessError as error:
-                if pytest_command and xml.is_file():
-                    if any(
-                        case.find("failure") is not None
-                        for case in ET.parse(xml).iter("testcase")
-                    ):
-                        raise CertificationTestFailure(
-                            error.returncode, error.cmd
-                        ) from error
+                failed_reports = [*optional_reports, *([xml] if pytest_command else [])]
+                if any(
+                    case.find("failure") is not None
+                    for report in failed_reports
+                    if report.is_file()
+                    for case in ET.parse(report).iter("testcase")
+                ):
+                    raise CertificationTestFailure(
+                        error.returncode, error.cmd
+                    ) from error
                 raise
+            for report in optional_reports:
+                count += sum(1 for _ in ET.parse(report).iter("testcase"))
             if xml.exists():
                 cases = list(ET.parse(xml).iter("testcase"))
                 count += sum(case.find("skipped") is None for case in cases)
@@ -236,18 +282,33 @@ def run_layer(
 
 
 def platform_commands(
-    host: str, targets: list[str] | str, smoke: bool
+    host: str,
+    targets: list[str] | str,
+    smoke: bool,
+    *,
+    optional_tests: tuple[str, ...] = (),
+    setup_selected: bool = False,
 ) -> list[list[str]]:
     selection = targets if isinstance(targets, str) else json.dumps(targets)
     pixi = ["pixi", "run", "--no-install"]
     commands: list[list[str]] = []
+    if host == "linux-x64" and optional_tests:
+        commands.append(
+            [
+                *pixi,
+                "python",
+                "scripts/ci_optional_tools.py",
+                "--selection",
+                json.dumps(optional_tests),
+            ]
+        )
     if not targets:
         return commands
     if not smoke:
         environments = {
             "linux-x64": ["default", "dev", "vep-rs", "fastvep"],
-            "macos-arm64": ["default", "dev", "vep-rs", "fastvep"],
-            "macos-x64": ["default", "dev", "vep-rs", "fastvep"],
+            "macos-arm64": ["default", "dev", "vep-rs", "fastvep", "delly"],
+            "macos-x64": ["default", "dev", "vep-rs", "fastvep", "delly"],
             "windows-x64": ["default", "dev", "gatk", "vep-rs", "fastvep"],
             "linux-arm64": ["default", "dev", "vep", "fastvep"],
         }[host]
@@ -310,7 +371,6 @@ def platform_commands(
             "scripts/ci_run_tests.py",
             "--selection",
             selection,
-            *([] if smoke else ["--platform-only"]),
             "--",
             "--ci-tier",
             "all",
@@ -346,7 +406,9 @@ def platform_commands(
                     "-rs",
                 ]
             )
-    if host == "linux-x64" and (all_tests or "tests/test_cli_parser.py" in targets):
+    if host == "linux-x64" and (
+        setup_selected or all_tests or "tests/test_cli_parser.py" in targets
+    ):
         commands.append(
             [
                 *pixi,
@@ -380,7 +442,7 @@ def generic_commands(paths: list[str], targets: list[str] | str) -> list[list[st
     pixi = ["pixi", "run", "--no-install"]
     commands = [
         [*pixi, "ruff", "check", "."],
-        [*pixi, "mypy", "src/wgsextract_cli"],
+        [*pixi, "typecheck"],
         [*pixi, "python", "scripts/check_python_size.py"],
         [*pixi, "actionlint"],
         [*pixi, "python", "scripts/validate_github_actions.py"],
@@ -433,8 +495,8 @@ def generic_commands(paths: list[str], targets: list[str] | str) -> list[list[st
     if site_validation(paths) or routes(paths)["site"]:
         commands.append([*pixi, "python", "gui/scripts/validate_site_sources.py"])
     if routes(paths)["site"]:
-        for script in ("scripts/build_site.py", "gui/scripts/build_site.py"):
-            commands.append([*pixi, "python", script])
+        commands.append([*pixi, "-e", "dev", "python", "scripts/build_site.py"])
+        commands.append([*pixi, "python", "gui/scripts/build_site.py"])
         commands.append(
             [
                 *pixi,
@@ -443,17 +505,6 @@ def generic_commands(paths: list[str], targets: list[str] | str) -> list[list[st
                 "from pathlib import Path; assert Path('gui/mockups').is_dir()",
             ]
         )
-    commands.append(
-        [
-            *pixi,
-            "python",
-            "scripts/ci_run_tests.py",
-            "--generic-only",
-            "--selection",
-            targets if isinstance(targets, str) else json.dumps(targets),
-            "--",
-        ]
-    )
     return commands
 
 
@@ -479,12 +530,21 @@ def selection(paths: list[str], host: str) -> tuple[bool, list[str] | str]:
 
 
 def required_environments(
-    name: str, host: str, cli: bool, targets: list[str] | str
+    name: str,
+    host: str,
+    cli: bool,
+    targets: list[str] | str,
+    *,
+    optional_tests: tuple[str, ...] = (),
 ) -> list[str]:
     environments = ["default", "dev"]
+    if name == "linux-x64" and host == "linux-x64":
+        environments += sorted({SUITES[test][0].lower() for test in optional_tests})
     if name == "generic" or not cli or not targets:
         return environments
     environments += ["vep" if host == "linux-arm64" else "vep-rs", "fastvep"]
+    if host in {"macos-arm64", "macos-x64"}:
+        environments.append("delly")
     if host == "windows-x64":
         environments.append("gatk")
     if targets == "all" or "tests/test_imputation.py" in targets:
@@ -504,14 +564,84 @@ def required_environments(
     return environments
 
 
+def validate_release_tag(repository: str, tag: str, sha: str) -> None:
+    if git("status", "--porcelain", "--untracked-files=all"):
+        raise ValueError("Refusing dirty tree")
+    ref = gh_api(f"repos/{repository}/git/ref/tags/{tag}")["object"]
+    if ref["type"] == "tag":
+        ref = gh_api(f"repos/{repository}/git/tags/{ref['sha']}")["object"]
+    if ref["type"] != "commit" or ref["sha"] != sha or git("rev-parse", "HEAD") != sha:
+        raise ValueError(f"Checkout must match the pushed release tag {tag}")
+
+
+def certify_release_tag(tag: str, workers: int) -> None:
+    if not re.fullmatch(RELEASE_TAG_PATTERN, tag):
+        raise ValueError("Expected a release tag vX.Y.Z")
+    if host_platform() != RELEASE_MACOS:
+        raise ValueError("Release tag certification requires native macOS ARM64")
+    repository = certification_repository()
+    sha = git("rev-parse", "HEAD")
+    validate_release_tag(repository, tag, sha)
+    require_writer(repository)
+
+    def operation() -> tuple[str, str]:
+        validate_environments(
+            required_environments(RELEASE_MACOS, RELEASE_MACOS, True, "all")
+        )
+        pixi = ["pixi", "run", "--no-install"]
+        commands = [
+            *platform_commands(RELEASE_MACOS, "all", False),
+            [*pixi, "package-smoke"],
+            [
+                *pixi,
+                "wgsextract",
+                "benchmark",
+                "--dataset",
+                "real",
+                "--profile",
+                "smoke",
+            ],
+            [
+                *pixi,
+                "pytest",
+                "tests/test_smoke_real_full.py",
+                "--ci-require-real-data",
+            ],
+        ]
+        summary, log = run_layer(
+            RELEASE_MACOS, commands, sha, workers, clean_pytest_env=True
+        )
+        validate_release_tag(repository, tag, sha)
+        return macos_release_description(tag, summary), log
+
+    summary, log = publish_certification(repository, sha, RELEASE_MACOS, operation)
+    print(f"{RELEASE_MACOS}: {summary} (log {log})")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--platform-only", action="store_true")
     mode.add_argument("--generic-only", action="store_true")
-    parser.add_argument("--remote", choices=["randy-mini"])
+    mode.add_argument(
+        "--release-tag",
+        metavar="vX.Y.Z",
+        help="Certify this release tag on native macOS ARM64.",
+    )
+    parser.add_argument("--remote", metavar="ALIAS_OR_PLATFORM")
+    parser.add_argument("--remote-config", type=Path, default=Path("config.toml"))
+    parser.add_argument(
+        "--prepared-only",
+        action="store_true",
+        help="For a remote run, refuse missing prepared inputs instead of provisioning.",
+    )
     parser.add_argument("--workers", type=int, choices=range(1, 5), default=4)
     args = parser.parse_args()
+    if args.release_tag:
+        if args.remote or args.prepared_only:
+            parser.error("--release-tag runs on the local macOS certification host")
+        certify_release_tag(args.release_tag, args.workers)
+        return
     repository, pr, sha = pr_head()
     if args.remote:
         from scripts.ci_certify_remote import certify_remote
@@ -522,10 +652,17 @@ def main() -> None:
     subprocess.run(["git", "fetch", "origin", pr["base"]["sha"]], check=True)
     paths = changed_paths(pr["base"]["sha"], sha)
     targets = select_tests(paths)
+    optional_tests = tuple(ready_optional_tests(paths, targets))
     cli, platform_targets = selection(paths, host)
     layers = {}
     if not args.generic_only:
-        layers[host] = platform_commands(host, platform_targets, not cli)
+        layers[host] = platform_commands(
+            host,
+            platform_targets,
+            not cli,
+            optional_tests=optional_tests,
+            setup_selected=setup_checks(paths),
+        )
     if not args.platform_only:
         layers["generic"] = generic_commands(paths, targets)
     summaries = []
@@ -536,7 +673,9 @@ def main() -> None:
             commands: list[list[str]] = commands,
         ) -> tuple[str, str]:
             validate_environments(
-                required_environments(name, host, cli, platform_targets)
+                required_environments(
+                    name, host, cli, platform_targets, optional_tests=optional_tests
+                )
             )
             summary, log = run_layer(name, commands, sha, args.workers)
             validate_head(

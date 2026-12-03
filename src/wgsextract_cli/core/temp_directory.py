@@ -11,9 +11,11 @@ from collections.abc import Iterator
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
+from threading import Lock
 
 from wgsextract_cli.core.atomic_output import publication_lock
 from wgsextract_cli.core.paths import PathInput, absolute_path, expand_path
+from wgsextract_cli.core.storage_placement import StorageInspector, warn_storage
 from wgsextract_cli.core.utils import WGSExtractError
 
 
@@ -58,6 +60,34 @@ def scratch_parent(fallback: PathInput) -> str:
     return configured_temp_directory() or str(fallback)
 
 
+def warn_workload_storage(
+    outdir: PathInput, reference: str | None = None, *, library: str | None = None
+) -> None:
+    """Advise on the effective storage locations before a large workload."""
+    storage = StorageInspector()
+    workspace = _workspace.get()
+    configured = (
+        Path(workspace.directory).parent if workspace else configured_temp_directory()
+    )
+    if configured is None:
+        warn_storage(storage, outdir, "scratch", scratch_fallback=True)
+    else:
+        warn_storage(storage, configured, "scratch")
+        if absolute_path(outdir) != absolute_path(configured):
+            warn_storage(storage, outdir, "output")
+
+    reference_dir = absolute_path(expand_path(reference)).parent if reference else None
+    library_dir = absolute_path(expand_path(library)) if library else None
+    if reference_dir is not None:
+        warn_storage(storage, reference_dir, "reference")
+    if library_dir and (
+        reference_dir is None
+        or not reference_dir.is_relative_to(library_dir)
+        or storage.classify(library_dir) != storage.classify(reference_dir)
+    ):
+        warn_storage(storage, library_dir, "reference")
+
+
 @contextlib.contextmanager
 def scratch_directory(fallback: PathInput, prefix: str) -> Iterator[str]:
     """A new folder for a command's temporary work under ``scratch_parent``,
@@ -79,6 +109,7 @@ _inputs: ContextVar[_InputWorkspace | None] = ContextVar(
     "input_workspace", default=None
 )
 _process_scratch: dict[str | None, str] = {}
+_input_scratch_lock = Lock()
 
 
 def input_scratch_directory(fallback: PathInput | None = None) -> str:
@@ -93,16 +124,17 @@ def input_scratch_directory(fallback: PathInput | None = None) -> str:
     parent = absolute_path(expand_path(parent)) if parent else None
     key = str(parent) if parent else None
     directories = workspace.directories if workspace else _process_scratch
-    if key not in directories:
-        if workspace:
-            directory = workspace.cleanup.enter_context(
-                tempfile.TemporaryDirectory(dir=parent, prefix=".wgse_inputs_")
-            )
-        else:
-            directory = tempfile.mkdtemp(dir=parent, prefix=".wgse_inputs_")
-            atexit.register(shutil.rmtree, directory, ignore_errors=True)
-        directories[key] = directory
-    return directories[key]
+    with _input_scratch_lock:
+        if key not in directories:
+            if workspace:
+                directory = workspace.cleanup.enter_context(
+                    tempfile.TemporaryDirectory(dir=parent, prefix=".wgse_inputs_")
+                )
+            else:
+                directory = tempfile.mkdtemp(dir=parent, prefix=".wgse_inputs_")
+                atexit.register(shutil.rmtree, directory, ignore_errors=True)
+            directories[key] = directory
+        return directories[key]
 
 
 def move_file(

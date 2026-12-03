@@ -1,5 +1,4 @@
 import argparse
-import logging
 import sys
 import textwrap
 from collections.abc import Callable, Iterator, Sequence
@@ -8,7 +7,6 @@ from contextvars import ContextVar
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
-from wgsextract_cli import __version__
 from wgsextract_cli.commands.registry import (
     COMMAND_MODULES,
     COMMAND_TIERS,
@@ -16,15 +14,17 @@ from wgsextract_cli.commands.registry import (
 )
 from wgsextract_cli.core.config import get_config_path, settings
 from wgsextract_cli.core.messages import CLI_HELP
-from wgsextract_cli.core.resource_policy import parse_thread_count
-from wgsextract_cli.core.users_workspace import write_initial_config
+from wgsextract_cli.core.network_options import NETWORK_MODES
+from wgsextract_cli.core.thread_count import parse_thread_count
 
-from .config_view import configuration_rows
+from .argv import config_path_from_argv as config_path_from_argv
+from .argv import register_version
+from .config_view import configuration_rows, configured_thread_count
 from .help import (
     advanced_note,
     apply_help_metadata,
+    command_contract,
     command_map,
-    contract_text,
     did_you_mean,
     resolve_command,
     run_help,
@@ -39,7 +39,7 @@ DEFAULT_CONFIG = """# WGS Extract Configuration
 # --- Path Configuration ---
 # Default input and output paths
 # input = "~/my_genome.bam"
-# outdir = "~/wgs-extract/output"  # otherwise: wgse/ beside the lab input
+# outdir = "~/wgs-extract/output"  # otherwise: WGSEv6/ beside the lab input
 
 # Path to a specific reference genome FASTA
 # ref = "~/my_genome.fa"
@@ -70,7 +70,7 @@ DEFAULT_CONFIG = """# WGS Extract Configuration
 # native_aligners = "auto"
 # Windows x86-64: optional path to a local wgse-bwa build
 # wgse_bwa_path = 'C:\\tools\\wgse-bwa.exe'
-# prefer_native_gpu = false  # Force CPU for wgse-bwa on Windows
+# prefer_native_gpu = false  # Force CPU for native aligners on Windows
 # wgse-bwa reads the dense suffix-array file `ref dense-sa` builds (opt-in)
 # dense_suffix_array = false
 # Apple Silicon: bcftools calls variants with wgse-mimalloc when installed: "auto" or "off"
@@ -151,11 +151,14 @@ class WgsArgumentParser(argparse.ArgumentParser):
             text = super().format_help()
         if self.advanced_actions and not self.show_advanced:
             text += "\n" + advanced_note(self.prog, len(self.advanced_actions))
-        command_help = getattr(self, "command_help", None)
-        if command_help is not None:
-            needs = getattr(self, "command_needs", None)
-            deprecation = getattr(self, "deprecation", None)
-            text += "\n" + contract_text(command_help, use_color(), needs, deprecation)
+        if path := self.get_default("_command"):
+            from wgsextract_cli.commands._certification import find_certification
+
+            if certification := find_certification(path):
+                text += f"\n{certification.describe()}\n"
+                if certification.links:
+                    text += "\n".join(certification.links) + "\n"
+            text += command_contract(path, getattr(self, "deprecation", None))
         return text
 
     def format_usage(self) -> str:
@@ -427,12 +430,6 @@ def build_parser(
         description=CLI_HELP["description"],
         parents=[base_parser],
     )
-    try:
-        default_threads = parse_thread_count(settings.get("cpu_threads"))
-    except ValueError as e:
-        # Don't block every command (even --threads N) on a bad config value.
-        logging.warning(f"Ignoring invalid cpu_threads in {get_config_path()}: {e}")
-        default_threads = None
     parser.set_defaults(
         debug=settings.get("debug_mode", False),
         quiet=settings.get("quiet_mode", False),
@@ -440,7 +437,7 @@ def build_parser(
         outdir=settings.get("output_directory"),
         genome=None,
         ref=settings.get("reference_fasta"),
-        threads=default_threads,
+        threads=configured_thread_count(),
         memory=settings.get("memory_limit"),
         tmp_dir=settings.get("temp_directory"),
         atomic_output=settings.get("atomic_outputs", False),
@@ -450,9 +447,7 @@ def build_parser(
         keep_awake=settings.get("keep_awake", False),
         json=False,
     )
-    parser.add_argument(
-        "--version", action="version", version=f"wgsextract {__version__}"
-    )
+    register_version(parser)
     parser.add_argument(
         "--full-help",
         "--help-all",
@@ -642,15 +637,24 @@ def add_shared_arguments(
         metavar="FILE",
         help="Read and save settings in this config.toml instead of the per-user one.",
     )
-    # Write the result document to PATH, keeping human output on stdout
-    # (docs/result-manifest.md). analyze reads its steps' results this way,
-    # and so does the desktop app. Hidden from help like other caller flags.
+    add(
+        "--network",
+        choices=NETWORK_MODES,
+        help="Override config.toml network_mode: full keeps existing opt-ins, "
+        "low requires confirmation for bulk transfers, off blocks outbound access.",
+    )
+    add(
+        "--allow-large-download",
+        action="store_true",
+        help="Confirm bulk transfers in low network mode; does not replace other opt-ins.",
+    )
+    # Internal flags let workflows and the desktop app read result documents
+    # without changing stdout, link child runs and carry server read scope.
     add("--result-file", dest="_result_file", metavar="PATH", help=argparse.SUPPRESS)
-    # A workflow (analyze) starting this run as one of its steps names its own
-    # run, its root run and the step, so the manifests link (#1182).
     add("--parent-run", dest="_parent_run", metavar="ID", help=argparse.SUPPRESS)
     add("--root-run", dest="_root_run", metavar="ID", help=argparse.SUPPRESS)
     add("--run-step", dest="_run_step", metavar="STEP", help=argparse.SUPPRESS)
+    add("--read-scope", dest="_read_scope", metavar="JSON", help=argparse.SUPPRESS)
     add(
         "--parent-pid",
         type=int,
@@ -669,22 +673,6 @@ def add_shared_arguments(
             "before or after the command; 'wgsextract --help' lists them all.",
             width=76,
         )
-
-
-def config_path_from_argv(argv: Sequence[str]) -> str | None:
-    """The --config value, read before the parser is built (it reads defaults
-    from the config). Conflicting occurrences fail later, in parse_args; the
-    last one is used until then."""
-    found = None
-    tokens = list(argv)
-    for index, token in enumerate(tokens):
-        if token == "--":
-            break
-        if token == "--config" and index + 1 < len(tokens):
-            found = tokens[index + 1]
-        elif token.startswith("--config="):
-            found = token.split("=", 1)[1]
-    return found
 
 
 def _thread_count_arg(value: str) -> int | None:
@@ -727,6 +715,9 @@ def _display_config_value(key: str, value: object) -> str:
 
 
 def bootstrap_default_config(config_path: Path) -> None:
+    from wgsextract_cli.core._interruptible_pipe import prompt
+    from wgsextract_cli.core.users_workspace import write_initial_config
+
     print("\nConfig file does not exist yet.")
     try:
         interactive = sys.stdin.isatty()
@@ -738,12 +729,8 @@ def bootstrap_default_config(config_path: Path) -> None:
         )
         return
     try:
-        choice = (
-            input("Would you like to bootstrap a default config.toml? [y/N]: ")
-            .strip()
-            .lower()
-        )
-        if choice != "y":
+        answer = prompt("Would you like to bootstrap a default config.toml? [y/N]: ")
+        if answer.strip().lower() != "y":
             print("\nSkipping bootstrap.")
         elif write_initial_config(config_path, DEFAULT_CONFIG):
             print(f"\n✅ Created default config at {config_path}")
@@ -779,6 +766,9 @@ def parse_args(
 
     # Commands read this to tell user-supplied options from config defaults.
     args._explicit_dests = set(explicit_dests)
+    from wgsextract_cli.cli.info_routing import route_info
+
+    route_info(args, parser)
     return args, explicit_dests
 
 

@@ -56,8 +56,25 @@ ADVANCED_OPTIONS: dict[str, tuple[str, ...]] = {
         "--assume-reference",
     ),
     "lineage y-str": ("--min-reads", "--min-fraction", "--min-mapq"),
+    "lineage y-private": (
+        "--build",
+        "--min-af",
+        "--min-alt-reads",
+        "--min-qual",
+        "--min-mapq",
+        "--base-quality",
+    ),
     "vep run": _VEP,
+    "vcf call": (
+        "--cnv-ploidy",
+        "--pacbio",
+        "--ont",
+        "--long-read",
+        "--ccs",
+        "--tandem-repeats",
+    ),
     "vcf gatk": ("--no-gpu-memory-check",),
+    "vcf trio": ("--min-depth", "--proband-sex"),
     "vcf deepvariant": (
         "--checkpoint",
         "--batch-size",
@@ -79,5 +96,17 @@ ADVANCED_OPTIONS: dict[str, tuple[str, ...]] = {
         "--min-gq",
         "--flag-terminal-mb",
         "--flag-interstitial-mb",
+    ),
+    "raw to-fasta": (
+        "--uncalled",
+        "--min-dp",
+        "--min-gq",
+        "--include-filtered",
+        "--mask",
+        "--reference-code",
+    ),
+    "raw from-fasta": (
+        "--emit-nocall-blocks",
+        "--no-verify-md5",
     ),
 }

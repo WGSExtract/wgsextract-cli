@@ -117,6 +117,34 @@
             "drop"
           ]
         },
+        "missing_confidence": {
+          "enum": [
+            "keep",
+            "drop"
+          ]
+        },
+        "missing_filter": {
+          "enum": [
+            "keep",
+            "drop"
+          ]
+        },
+        "score_order": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "revel",
+              "cadd_phred",
+              "alphamissense",
+              "spliceai"
+            ]
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "exclude_clinvar_benign": {
+          "type": "boolean"
+        },
         "qualify": {
           "type": "array",
           "items": {
@@ -174,9 +202,14 @@
           "type": "number",
           "minimum": 0,
           "maximum": 1
+        },
+        "weight": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
         }
       },
-      "description": "A variant passes a clause when it passes every key in it.",
+      "description": "A variant passes a clause when it passes every condition in it.",
       "additionalProperties": false
     },
     "group": {
@@ -214,12 +247,63 @@
         },
         "overrides": {
           "$ref": "#/$defs/filters"
+        },
+        "dosage": {
+          "$ref": "#/$defs/dosage",
+          "minProperties": 1
+        },
+        "deletion_weight": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "duplication_weight": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
         }
       },
       "required": [
         "id",
         "genes"
       ],
+      "additionalProperties": false
+    },
+    "dosage": {
+      "type": "object",
+      "properties": {
+        "het": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "hom": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "cis": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "trans": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "phase_unknown": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "max_gene_weight": {
+          "type": "number",
+          "description": "Cap on total small-variant weight per gene.",
+          "minimum": 0
+        }
+      },
+      "description": "Per-copy genotype multipliers.",
       "additionalProperties": false
     },
     "site": {
@@ -310,6 +394,12 @@
         "match_on": {
           "type": "array",
           "items": {
+            "enum": [
+              "callable_cds_bp",
+              "gnomad_expected_syn"
+            ]
+          },
+          "contains": {
             "const": "callable_cds_bp"
           },
           "minItems": 1,
@@ -324,6 +414,15 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 9007199254740992
+        },
+        "exclude_genes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "description": "An HGNC symbol, a unique synonym, or an HGNC ID (HGNC:613).",
+            "pattern": "^[^\\s,]+$"
+          },
+          "description": "Genes never drawn as matched controls."
         }
       },
       "additionalProperties": false

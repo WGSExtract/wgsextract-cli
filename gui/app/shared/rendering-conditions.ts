@@ -33,23 +33,42 @@ export function optionDisabledReason(option: ControlOption, context: CommandCont
     }
     return option.disabledTooltip ? interpolate(option.disabledTooltip, context) : fallback;
 }
-/** The context with the disabled options of these checkbox groups unchecked, so no command passes one. */
+/**
+ * The context with the disabled options of these controls dropped, so no command passes one: a checkbox group's are
+ * unchecked, and a dropdown whose choice is disabled takes its first enabled option instead (none: empty).
+ */
 export function withoutDisabledOptions(context: CommandContext, controls: ControlSpec[]): CommandContext {
     const original = context.checkedOptions ?? {};
     let checkedOptions = original;
+    const originalFields = context.fieldValues ?? {};
+    let fieldValues = originalFields;
     for (const control of controls) {
-        if (control.kind !== "checkboxGroup") {
+        if (control.kind !== "checkboxGroup" && control.kind !== "dropdown") {
             continue;
         }
         const disabled = new Set((control.options ?? [])
             .filter((option) => optionDisabledReason(option, context) != null)
             .map((option) => option.id));
+        if (disabled.size === 0) {
+            continue;
+        }
+        if (control.kind === "dropdown") {
+            const options = control.options ?? [];
+            const chosen = String(fieldValues[control.id] ?? control.value ?? options.find((option) => option.selected)?.id ?? "");
+            if (disabled.has(chosen)) {
+                fieldValues = { ...fieldValues, [control.id]: options.find((option) => !disabled.has(option.id))?.id ?? "" };
+            }
+            continue;
+        }
         const selected = String(checkedOptions[control.id] ?? "").split(",").filter(Boolean);
         if (selected.some((id) => disabled.has(id))) {
             checkedOptions = { ...checkedOptions, [control.id]: selected.filter((id) => !disabled.has(id)).join(",") };
         }
     }
-    return checkedOptions === original ? context : { ...context, checkedOptions };
+    if (checkedOptions === original && fieldValues === originalFields) {
+        return context;
+    }
+    return { ...context, checkedOptions, fieldValues, configValues: { ...context.configValues, ...fieldValues } };
 }
 export function conditionMatches(condition: ConditionSpec, context: CommandContext): boolean {
     const rawValue = contextValue(context, condition.placeholder) ?? "";

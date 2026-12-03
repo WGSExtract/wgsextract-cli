@@ -3,7 +3,6 @@ import gzip
 import io
 import logging
 import os
-import stat
 import subprocess
 import sys
 import tempfile
@@ -14,11 +13,20 @@ from typing import IO, TextIO
 
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._runtime import checkpoint
-from wgsextract_cli.api.repair import RepairFtdnaBamParams, RepairFtdnaVcfParams
+from wgsextract_cli.api._specs.repair import (
+    RepairFtdnaBamParams,
+    RepairFtdnaVcfParams,
+)
 from wgsextract_cli.cli.registration.repair import register as register
+from wgsextract_cli.commands._messages.repair import LOG_MESSAGES
+from wgsextract_cli.core.alignment.publication import (
+    guard_alignment_output,
+    publish_alignment,
+)
 from wgsextract_cli.core.dependency_checks import verify_dependencies
-from wgsextract_cli.core.messages import LOG_MESSAGES
-from wgsextract_cli.core.paths import absolute_path, expand_path
+from wgsextract_cli.core.output_location import single_output_path
+from wgsextract_cli.core.paths import expand_path
+from wgsextract_cli.core.process_registry import is_sigpipe
 from wgsextract_cli.core.ref_library.assets import input_stem
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 from wgsextract_cli.core.results import current_result, json_mode
@@ -26,7 +34,6 @@ from wgsextract_cli.core.temp_directory import input_scratch_directory, scratch_
 from wgsextract_cli.core.utils import (
     UsageError,
     WGSExtractError,
-    _is_sigpipe,
     popen,
     run_command,
 )
@@ -65,6 +72,7 @@ def repair_bam_file(params: RepairFtdnaBamParams) -> None:
         raise WGSExtractError(f"Input BAM/CRAM does not exist: {input_path}")
     verify_dependencies(["samtools"])
     output_path = _repair_output_path(params, ".bam")
+    guard_alignment_output(output_path, input_path, fmt="bam")
 
     cram_opt: list[str] = []
     if input_path.lower().endswith(".cram"):
@@ -76,6 +84,7 @@ def repair_bam_file(params: RepairFtdnaBamParams) -> None:
                 f"No reference FASTA for {input_path}"
                 + (f" at {ref_arg}" if ref_arg else "; pass --ref.")
             )
+        guard_alignment_output(output_path, ref, fmt="bam")
         cram_opt = ["-T", ref]
 
     with (
@@ -116,7 +125,7 @@ def repair_bam_file(params: RepairFtdnaBamParams) -> None:
         if write_code or read_code:
             # A failed reader leaves the writer an empty or truncated stream,
             # and a failed writer kills the reader with SIGPIPE; report the cause.
-            reader_failed = read_code and not _is_sigpipe(read_code)
+            reader_failed = read_code and not is_sigpipe(read_code)
             label, code, err = (
                 ("samtools view -h", read_code, read_err)
                 if reader_failed or not write_code
@@ -209,25 +218,8 @@ def _repair_output_path(
     params: RepairFtdnaBamParams | RepairFtdnaVcfParams, extension: str
 ) -> str:
     input_path = expand_path(params.input)
-    if params.output:
-        output = str(absolute_path(expand_path(params.output)))
-    else:
-        outdir = expand_path(params.outdir or absolute_path(input_path).parent)
-        name = f"{input_stem(input_path)}_repaired{extension}"
-        output = str(absolute_path(Path(outdir, name)))
-    destination = Path(output)
-    try:
-        aliases_input = destination.samefile(input_path)
-    except FileNotFoundError:
-        aliases_input = False
-    if aliases_input:
-        raise WGSExtractError(f"Output {output} would overwrite the input.")
-    try:
-        if not stat.S_ISREG(destination.lstat().st_mode):
-            raise WGSExtractError(f"Output {output} is not a regular file.")
-    except FileNotFoundError:
-        pass
-    return output
+    name = f"{input_stem(input_path)}_repaired{extension}"
+    return single_output_path(input_path, params.output, params.outdir, name)
 
 
 @contextmanager
@@ -255,7 +247,12 @@ def _stage_repair(output: str, extension: str) -> Iterator[IO[bytes]]:
         checkpoint()
         if not os.path.samestat(staged.lstat(), identity):
             raise WGSExtractError(f"Staging file changed for repaired output {output}.")
-        staged.replace(output)
+        if extension == ".bam":
+            publish_alignment(
+                staged, Path(output), indexed=False, preserve_permissions=False
+            )
+        else:
+            staged.replace(output)
     finally:
         try:
             if identity is None or os.path.samestat(staged.lstat(), identity):

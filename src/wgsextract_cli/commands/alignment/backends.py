@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import subprocess
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -18,27 +18,31 @@ from wgsextract_cli.core.alignment.memory import (
     available_memory,
     check_mapping_memory,
     estimate_mapping_memory,
+    windows_available_commit,
 )
 from wgsextract_cli.core.alignment.metadata import get_bam_header
 from wgsextract_cli.core.alignment.profiles import (
     output_profile_options,
 )
+from wgsextract_cli.core.alignment.publication import retired_alignment_indexes
 from wgsextract_cli.core.alignment.read_counts import fastq_input_statistics
+from wgsextract_cli.core.alignment.read_group_values import validate_read_group_value
 from wgsextract_cli.core.alignment.samtools_commands import regular_files_bytes
 from wgsextract_cli.core.atomic_output import (
     atomic_outputs_enabled,
     safe_output,
 )
 from wgsextract_cli.core.chunked_alignment import ChunkedAlignment
+from wgsextract_cli.core.command_messages.align import LOG_MESSAGES
 from wgsextract_cli.core.dependencies import get_tool_path
-from wgsextract_cli.core.messages import LOG_MESSAGES
 from wgsextract_cli.core.native_aligners import (
     AlignerCommand,
     find_native_aligner,
+    native_gpu_preference,
+    on_windows_x64,
 )
 from wgsextract_cli.core.native_support import require_native_tool
 from wgsextract_cli.core.paths import java_local_path
-from wgsextract_cli.core.ref_library.assets import is_fasta_path
 from wgsextract_cli.core.resource_estimates import (
     estimate_resources,
     preflight_resources,
@@ -59,17 +63,12 @@ from .output import (
     record_alignment,
     run_streamed_alignment,
 )
-from .read_groups import (
-    _ultima_read_group,
-    read_group,
-    read_group_descriptions,
-    ultima_read_groups,
-)
+from .read_groups import _ultima_read_group, read_group, ultima_read_groups
 from .reads import (
     LONG_READ_TAGS,
     _is_alignment_file,
     _long_read_length,
-    long_read_fastq_command,
+    long_read_mapper_input,
 )
 from .selection import (
     _PBMM2_PRESETS,
@@ -83,6 +82,7 @@ if TYPE_CHECKING:
 from .common import (
     BWA_BATCH_BASES,
     AlignJob,
+    StreamingMemoryUnavailable,
     _AlignSetup,
     duplicate_marker,
 )
@@ -92,6 +92,7 @@ from .preparation import (
 )
 from .short_reads import (
     aligner_gpu_bytes,
+    streaming_mapping_fits,
 )
 
 # Ultima's duplicate marking (Picard MarkDuplicates in flow mode, as in Ultima's
@@ -105,7 +106,12 @@ ULTIMA_DUPLICATE_ARGS = [
 ]  # fmt: skip
 
 
-def align_ultima(job: AlignJob, cram_opt: list[str] | None = None) -> None:
+def align_ultima(
+    job: AlignJob,
+    cram_opt: list[str] | None = None,
+    *,
+    before_write: Callable[[], None] | None = None,
+) -> None:
     """Align Ultima reads (FASTQ, or a BAM/CRAM: unaligned from the sequencer,
     or aligned, to realign) with BWA-MEM as Ultima's pipeline does. The flow
     tags travel through the FASTQ comment (-C) in each read's own orientation;
@@ -175,6 +181,8 @@ def align_ultima(job: AlignJob, cram_opt: list[str] | None = None) -> None:
                 output_profile=job.output_profile or "default",
                 expected_reads=job.read_count,
                 exact_reads=job.exact_reads,
+                input_bytes=regular_files_bytes([reads]),
+                before_write=before_write,
             )
         except (OSError, subprocess.SubprocessError, WGSExtractError) as e:
             raise WGSExtractError(f"{aligner.binary} alignment failed: {e}") from e
@@ -191,6 +199,8 @@ def _sort_and_mark_ultima(
     expected_reads: int | None = None,
     exact_reads: int | None = None,
     output_profile: str = "default",
+    input_bytes: int | None = None,
+    before_write: Callable[[], None] | None = None,
 ) -> None:
     """Sort the aligner's output, mark duplicates with Picard's flow mode (GATK),
     or samtools markdup when GATK is missing, then index."""
@@ -213,14 +223,26 @@ def _sort_and_mark_ultima(
             expected_reads=expected_reads,
             exact_reads=exact_reads,
             output_profile=output_profile,
+            input_bytes=input_bytes,
+            before_write=before_write,
         )
         return
     sorted_bam = str(Path(tmp, "sorted.bam"))
     metrics = str(Path(setup.outdir, f"{setup.stem}_duplicate_metrics.txt"))
     sort = get_sam_sort_cmd(
-        sorted_bam, setup.threads, setup.sort_budget, sam_input=True, temp_dir=tmp
+        sorted_bam,
+        setup.threads,
+        setup.sort_budget,
+        sam_input=True,
+        temp_dir=tmp,
+        input_bytes=input_bytes,
     )
+    if before_write is not None:
+        before_write()
     partial = [out_path, out_path + ".bai", out_path + ".crai"]
+    if not atomic_outputs_enabled():
+        for index in retired_alignment_indexes(Path(out_path)):
+            index.unlink(missing_ok=True)
     with cleanup_files(on_failure=partial, preserve_outputs=atomic_outputs_enabled()):
         with safe_output(out_path) as staged:
             marked = staged if fmt == "BAM" else str(Path(tmp, "marked.bam"))
@@ -265,8 +287,8 @@ def _sort_and_mark_ultima(
                 )
             if exact_reads is not None:
                 check_primary_reads(staged, exact_reads, setup.ref)
-        logging.info(LOG_MESSAGES["indexing_output"])
-        _index_output(out_path, threads=setup.threads)
+            logging.info(LOG_MESSAGES["indexing_output"])
+            _index_output(staged, threads=setup.threads)
 
 
 def _minimap2_command(
@@ -281,13 +303,16 @@ def _minimap2_command(
     read_length: float | None,
     input_bytes: int | None,
 ) -> AlignerCommand:
-    """minimap2, or wgse-minimap2 in its place (find_native_aligner). Long
-    reads' gap fills run on its NVIDIA GPU (--backend auto, from wgse-minimap2
-    0.4.0 on Linux) unless the GPU's extra RAM alone would make the pipeline
-    exceed the RAM available; sr keeps them on the CPU."""
+    """Use native CUDA gap fills for long reads when the backend fits."""
     native = find_native_aligner("minimap2", job.native_aligners)
     aligner = AlignerCommand("minimap2", native)
     if native is None or not native.minimap2_gpu or preset == "sr":
+        return aligner
+    windows = on_windows_x64()
+    if windows and (
+        not native.cuda_available
+        or native_gpu_preference(job.prefer_native_gpu) is False
+    ):
         return aligner
     gpu = AlignerCommand("minimap2", native, gpu=True)
     gpu_bytes = aligner_gpu_bytes(gpu, ref, reads)
@@ -313,7 +338,23 @@ def _minimap2_command(
     # Long reads' estimates add headroom to the GPU's RAM too: compare both.
     with_gpu, cpu_only = needed(gpu_bytes), needed(0)
     available = available_memory()
-    if with_gpu > available >= cpu_only:
+    commit = windows_available_commit() if windows else None
+    if windows and commit is None:
+        logging.info(
+            "Running %s on the CPU: available Windows commit could not be measured.",
+            native.binary,
+        )
+        return aligner
+    if commit is not None and with_gpu > commit:
+        logging.info(
+            "Running %s on the CPU: CUDA needs %.1f GiB of host memory, "
+            "more than the %.1f GiB of Windows commit available.",
+            native.binary,
+            with_gpu / 1024**3,
+            commit / 1024**3,
+        )
+        return aligner
+    if with_gpu > available and (windows or available >= cpu_only):
         logging.info(
             f"Running {native.binary} on the CPU: its GPU backend needs "
             f"{gpu_bytes / 1024**3:.1f} GiB more RAM, and the alignment would "
@@ -324,27 +365,43 @@ def _minimap2_command(
     return gpu
 
 
-def align_minimap2(job: AlignJob) -> None:
+def align_minimap2(
+    job: AlignJob,
+    *,
+    upstream: Sequence[Sequence[object]] = (),
+    discarded_fastq: Path | None = None,
+    read_paths: list[str] | None = None,
+    additional_ram_bytes: int = 0,
+    before_write: Callable[[], None] | None = None,
+) -> None:
     if is_long_read(job) and job.r2:
         raise UsageError("Long reads are single-end: drop --r2.")
     preset = _minimap2_preset(job)
-    setup = _prepare_alignment(job, ["minimap2", "samtools"], "Minimap2 alignment")
+    setup = _prepare_alignment(
+        job,
+        ["minimap2", "samtools"],
+        "Minimap2 alignment",
+        read_paths=read_paths,
+        validate_reads=not upstream,
+    )
 
     ext = ".cram" if job.format == "CRAM" else ".bam"
     out_bam = str(Path(setup.outdir, f"{setup.stem}_aligned{ext}"))
 
     logging.info(
         LOG_MESSAGES["aligning_reads"].format(
-            input=job.r1, output=out_bam, tool="Minimap2"
+            input=read_paths[0] if read_paths else job.r1,
+            output=out_bam,
+            tool="Minimap2",
         )
     )
-    logging.info("Using minimap2 preset %s for %s reads.", preset, job.platform)
+    logging.info("Using minimap2 preset %s.", preset)
     duplicates = duplicate_marker(paired=bool(job.r2)) if preset == "sr" else None
-    read_files = [path for path in (job.r1, job.r2) if path]
+    read_files = read_paths or [path for path in (job.r1, job.r2) if path]
     # Pipes and devices report no size; only regular files bound the batches.
-    input_bytes = regular_files_bytes(read_files)
+    input_bytes = None if upstream else regular_files_bytes(read_files)
     read_count = job.read_count
-    if read_count is None and duplicates == "samblaster":
+    if not upstream and read_count is None and duplicates == "samblaster":
         statistics = fastq_input_statistics(setup.r1, job.r2)
         read_count = statistics.reads if statistics is not None else None
     read_length = job.input_reads.read_length if job.input_reads else None
@@ -366,7 +423,7 @@ def align_minimap2(job: AlignJob) -> None:
     setup = setup._replace(alignment_threads=str(plan.alignment))
     gpu_bytes = aligner_gpu_bytes(aligner, setup.ref, read_count)
     # realign checked a chunked alignment's disk space, chunk by chunk.
-    if not job.chunks:
+    if not job.chunks and not upstream:
         preflight_resources(
             lambda: estimate_resources(
                 "align",
@@ -387,6 +444,20 @@ def align_minimap2(job: AlignJob) -> None:
                 gpu_bytes=gpu_bytes,
             )
         )
+    if upstream and not streaming_mapping_fits(
+        setup.ref,
+        "minimap2",
+        threads=setup.threads,
+        alignment_threads=setup.alignment_threads,
+        memory=setup.sort_budget,
+        samblaster=duplicates == "samblaster",
+        reads=read_count,
+        platform=job.platform,
+        read_length=read_length,
+        preset=preset,
+        additional_ram_bytes=additional_ram_bytes,
+    ):
+        raise StreamingMemoryUnavailable("Collation exceeds available alignment RAM")
     check_mapping_memory(
         setup.ref,
         "minimap2",
@@ -399,30 +470,20 @@ def align_minimap2(job: AlignJob) -> None:
         read_length=read_length,
         preset=preset,
         input_bytes=input_bytes,
+        additional_ram_bytes=additional_ram_bytes,
         gpu_bytes=gpu_bytes,
     )
     aligner.announce()
     aligner.record()
     align_cmd = [*aligner.argv(), "-ax", preset, "-t", str(plan.alignment)]
-    upstream: list[Sequence[object]] = []
-    reads = setup.r1
-    # realign --keep-fastq aligns a FASTQ, so it passes its BAM/CRAM's.
+    reads = "-" if upstream else setup.r1
     description = job.read_group_description
     if is_long_read(job):
-        if job.r2:
-            raise UsageError("Long reads are single-end: drop --r2.")
         # Soft clipping keeps SEQ and the modification coordinates consistent.
         align_cmd += ["-Y"]
-        if _is_alignment_file(reads):
-            upstream = [long_read_fastq_command(reads, job.input_cram_opt or [])]
-            description = read_group_descriptions(reads, job.input_ref)
-        elif not is_fasta_path(reads):
-            # FASTQ comments can mix ONT runid/ch metadata with SAM tags;
-            # minimap2 -y alone would emit invalid SAM for those comments.
-            upstream = [
-                ["samtools", "import", "-u", "-T", LONG_READ_TAGS, "-0", reads],
-                ["samtools", "fastq", "-n", "-T", LONG_READ_TAGS, "-"],
-            ]
+        read_stages, description = long_read_mapper_input(job, reads)
+        if read_stages:
+            upstream = read_stages
         # FASTA has no qualities (samtools would invent them) and no tags.
         if upstream:
             align_cmd += ["-y"]
@@ -457,8 +518,7 @@ def align_minimap2(job: AlignJob) -> None:
                 reads=["samtools", "fastq", "-n", "-T", LONG_READ_TAGS, "-"],
                 decode=job.input_cram_opt or [],
                 resume=job.resume_chunks,
-            ).run()
-            _index_output(out_bam, threads=setup.threads)
+            ).run(before_write=before_write)
         except (OSError, subprocess.SubprocessError, WGSExtractError) as e:
             raise WGSExtractError(f"{aligner.binary} alignment failed: {e}") from e
         record_alignment(out_bam, "minimap2", setup.ref)
@@ -466,7 +526,7 @@ def align_minimap2(job: AlignJob) -> None:
     align_cmd += [setup.ref, reads]
     try:
         run_streamed_alignment(
-            align_cmd + ([job.r2] if job.r2 else []),
+            align_cmd + ([job.r2] if job.r2 and not upstream else []),
             out_bam,
             threads=setup.threads,
             memory=setup.sort_budget,
@@ -474,8 +534,12 @@ def align_minimap2(job: AlignJob) -> None:
             output_profile=job.output_profile or "default",
             ref=setup.ref,
             duplicates=duplicates,
-            upstream=upstream or None,
+            upstream=list(upstream) or None,
+            discarded_fastq=discarded_fastq,
+            expected_reads=read_count if upstream else None,
             exact_reads=job.exact_reads,
+            before_write=before_write,
+            input_bytes=regular_files_bytes(read_files) if upstream else input_bytes,
         )
     except (OSError, subprocess.SubprocessError, WGSExtractError) as e:
         raise WGSExtractError(f"{aligner.binary} alignment failed: {e}") from e
@@ -507,6 +571,8 @@ def align_pbmm2(job: AlignJob) -> None:
 
     out_bam = str(Path(setup.outdir, f"{setup.stem}_aligned.bam"))
     sample = job.sample or setup.stem.split(".")[0]
+    validate_read_group_value("Read group file stem", setup.stem)
+    validate_read_group_value("--sample", sample)
 
     logging.info(
         LOG_MESSAGES["aligning_reads"].format(
@@ -529,13 +595,16 @@ def align_pbmm2(job: AlignJob) -> None:
     if setup.r1.lower().endswith((".fastq", ".fastq.gz", ".fq", ".fq.gz")):
         cmd.extend(["--rg", f"@RG\\tID:{setup.stem}\\tSM:{sample}"])
     try:
+        if not atomic_outputs_enabled():
+            for index in retired_alignment_indexes(Path(out_bam)):
+                index.unlink(missing_ok=True)
         with safe_output(out_bam) as staged:
             cmd[4] = staged
             run_command(cmd)
             if job.exact_reads is not None:
                 check_primary_reads(staged, job.exact_reads, setup.ref)
-        logging.info(LOG_MESSAGES["indexing_output"])
-        _index_output(out_bam, threads=setup.threads)
+            logging.info(LOG_MESSAGES["indexing_output"])
+            _index_output(staged, threads=setup.threads)
     except (OSError, subprocess.SubprocessError) as e:
         raise WGSExtractError(f"PacBio alignment failed: {e}") from e
     record_alignment(out_bam, "pbmm2", setup.ref)

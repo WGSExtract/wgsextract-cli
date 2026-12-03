@@ -5,6 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import { fileURLToPath } from "node:url";
+import { isolateWorkspaceEnvironment } from "./workspace-fixture.mjs";
 
 test("a failed preload that no request uses does not become an unhandled rejection", async (t) => {
   // An unhandled rejection ends the server; the app's window then only shows "Failed to fetch".
@@ -199,6 +200,9 @@ test("bundle loader merges built-in and bundle icon maps", async () => {
 
 [bootstrap]
 "fasta" = "diagram-3"
+
+[wgse]
+"fasta" = "fasta"
 `
     );
 
@@ -209,6 +213,7 @@ test("bundle loader merges built-in and bundle icon maps", async () => {
     assert.equal(bundle.manifest.version, "2.3.4");
     assert.equal(bundle.iconMap.bootstrap.fasta, "diagram-3");
     assert.equal(bundle.iconMap.bootstrap.terminal, "terminal");
+    assert.equal(bundle.iconMap.wgse.fasta, "fasta");
   } finally {
     await rm(directory, { force: true, recursive: true });
   }
@@ -448,7 +453,7 @@ test("bundle loader rejects non-boolean setup admin flags", async () => {
   }
 });
 
-test("bundle loader localizes language options and marks AI-translated bundle strings", async () => {
+test("bundle loader localizes language options without letting bundle strings override #1793 desktop prompts", async () => {
   const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
   const directory = await mkdtemp(path.join(tmpdir(), "wgsextract-gui-locales-"));
   try {
@@ -467,6 +472,7 @@ test("bundle loader localizes language options and marks AI-translated bundle st
       path.join(directory, "strings", "strings.fr.toml"),
       `"language.aiTranslated" = "true"
 "language.name" = "Français"
+"app.desktop.uninstall.action" = "Not an uninstall"
 `
     );
 
@@ -478,6 +484,9 @@ test("bundle loader localizes language options and marks AI-translated bundle st
     assert.equal(english.displayName, "English (Anglais)");
     assert.equal(french.displayName, "Français (Français)");
     assert.equal(french.isAITranslated, true);
+    const { parseTomlStrings } = await import("../dist/shared/localization.js");
+    const builtins = parseTomlStrings(await readFile(path.join(repoRoot, "resources/BuiltinStrings/strings.fr.toml"), "utf8"));
+    assert.equal(bundle.labels.desktopStrings["app.desktop.uninstall.action"], builtins["app.desktop.uninstall.action"]);
   } finally {
     await rm(directory, { force: true, recursive: true });
   }
@@ -693,9 +702,11 @@ printf '{"values":{"secondary":"script"}}\\n'
   }
 });
 
-async function loadWithPreviousConfig(prepare) {
+async function loadWithPreviousConfig(t, prepare) {
   const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
   const directory = await mkdtemp(path.join(tmpdir(), "wgsextract-gui-config-previous-"));
+  isolateWorkspaceEnvironment(t, directory);
+  t.after(() => rm(directory, { force: true, recursive: true }));
   await writeFile(
     path.join(directory, "manifest.json"),
     JSON.stringify({
@@ -736,30 +747,22 @@ async function loadWithPreviousConfig(prepare) {
   return { directory, bundle };
 }
 
-test("a settings file at a previous path moves to the declared path", async () => {
-  const { directory, bundle } = await loadWithPreviousConfig();
-  try {
-    assert.equal(await readFile(path.join(directory, "config.toml"), "utf8"), 'primary = "saved"\n');
-    assert.equal(bundle.configValues["tool-settings.primary"], "saved");
-    assert.equal(bundle.configFilePaths["tool-settings"], "{{bundleWorkspace}}/config.toml");
-    // The emptied folder goes too.
-    await assert.rejects(readFile(path.join(directory, "settings", "config.toml")), { code: "ENOENT" });
-    await assert.rejects(rm(path.join(directory, "settings")), { code: "ENOENT" });
-  } finally {
-    await rm(directory, { force: true, recursive: true });
-  }
+test("a settings file at a previous path moves to the declared path", async (t) => {
+  const { directory, bundle } = await loadWithPreviousConfig(t);
+  assert.equal(await readFile(path.join(directory, "config.toml"), "utf8"), 'primary = "saved"\n');
+  assert.equal(bundle.configValues["tool-settings.primary"], "saved");
+  assert.equal(bundle.configFilePaths["tool-settings"], "{{bundleWorkspace}}/config.toml");
+  // The emptied folder goes too.
+  await assert.rejects(readFile(path.join(directory, "settings", "config.toml")), { code: "ENOENT" });
+  await assert.rejects(rm(path.join(directory, "settings")), { code: "ENOENT" });
 });
 
-test("a previous settings folder with other files in it stays, and an existing file is not replaced", async () => {
-  const { directory, bundle } = await loadWithPreviousConfig(async (root) => {
+test("a previous settings folder with other files in it stays, and an existing file is not replaced", async (t) => {
+  const { directory, bundle } = await loadWithPreviousConfig(t, async (root) => {
     await writeFile(path.join(root, "settings", "mytree.json"), "{}\n");
     await writeFile(path.join(root, "config.toml"), 'primary = "current"\n');
   });
-  try {
-    assert.equal(bundle.configValues["tool-settings.primary"], "current");
-    assert.equal(await readFile(path.join(directory, "settings", "config.toml"), "utf8"), 'primary = "saved"\n');
-    assert.equal(await readFile(path.join(directory, "settings", "mytree.json"), "utf8"), "{}\n");
-  } finally {
-    await rm(directory, { force: true, recursive: true });
-  }
+  assert.equal(bundle.configValues["tool-settings.primary"], "current");
+  assert.equal(await readFile(path.join(directory, "settings", "config.toml"), "utf8"), 'primary = "saved"\n');
+  assert.equal(await readFile(path.join(directory, "settings", "mytree.json"), "utf8"), "{}\n");
 });

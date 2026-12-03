@@ -1,5 +1,11 @@
 # WGS Extract GUI
 
+> **End users:** Looking for how to use the WGS Extract desktop app? Start with
+> the **[User Documentation](docs/README.md)**
+> ([rendered web docs](https://wgse.bio/wgsextract-cli/app/docs/index.html)).
+> This README and [`devdocs/`](devdocs/README.md) are oriented toward developers,
+> bundle authors and packagers.
+
 WGS Extract GUI turns a portable CLI-tool bundle into an installable desktop app for Windows, macOS, and Linux. It is one TypeScript app: a Web UI and a local Node backend, packaged as a native desktop app with [Tauri](https://tauri.app).
 
 ![WGS Extract GUI running the WGS Extract example bundle (Extract page, dark mode)](docs/readme-screenshot.png)
@@ -25,7 +31,8 @@ the desktop backend; it retains the server token and proxies selected file range
 | `app/web/packagers/tauri` | Tauri desktop shell (Rust): window, menus, native pickers, updater. |
 | `examples/` | Example bundles. |
 | `resources/` | Built-in localized strings and icon map. |
-| `docs/schema/` | JSON Schemas for `manifest.json` and pages. |
+| `docs/` | End-user guides ([user README](docs/README.md)), privacy guide, genome viewer, gene page, and changelog. |
+| `devdocs/` | Developer documentation ([developer index](devdocs/README.md)): architecture, setup, distribution, job server, prerequisites, result documents, and JSON Schemas (`devdocs/schema/`). |
 | `tools/`, `scripts/` | Python repo tooling: task runner, packaging, localization lint, site builder. |
 | `mockups/` | Redesign mockups, design system and icons for review (`make mockups`); not part of the app. See `mockups/README.md`. |
 
@@ -38,7 +45,7 @@ the desktop backend; it retains the server token and proxies selected file range
 `make setup` (Windows: `powershell -ExecutionPolicy Bypass -File .\make.ps1 setup`)
 bootstraps missing user-level tools, installs locked dependencies, and
 runs a quick Web UI smoke test. It never elevates or installs system packages.
-See [developer setup](docs/developer_setup.md) for manual OS prerequisites,
+See [developer setup](devdocs/developer_setup.md) for manual OS prerequisites,
 the change-to-PR loop, and an AI-agent walkthrough.
 
 ## Getting started
@@ -49,6 +56,12 @@ make precheck   # verify the toolchain
 make run        # serve the Web UI at http://127.0.0.1:8787 with examples/WGSExtract
 make tauri      # run the desktop app in dev mode
 ```
+
+From the repository root, `just gui-web` opens the app in your default browser
+with TypeScript, stylesheet and bundle watching plus live reload. It runs the
+same local Node backend without compiling Rust or downloading the Tauri Node
+runtime. Native desktop integration still needs `just gui-tauri`.
+Like `make dev`, it accepts `BUNDLE=<path>` and `PORT=<port>` before the command.
 
 On Windows, use `powershell -ExecutionPolicy Bypass -File .\make.ps1 <target>`
 with the same target names; no machine execution-policy change is needed.
@@ -67,8 +80,9 @@ make dev BUNDLE=examples/GitHelper PORT=9000
 | `make dev` | Serve the Web UI with TypeScript watch and server reload. |
 | `make tauri` | Run the Tauri desktop app in dev mode. |
 | `make build` / `make build-tauri` | Compile the Web UI / build the desktop app. |
-| `make lint` | Typecheck, validate example bundles, lint locales, compile Python tooling, check duplication. |
+| `make lint` | Typecheck, validate example bundles, lint locales and Python tooling, check duplication. |
 | `make test` | Run TypeScript and Python tooling tests. |
+| `make tauri-check` | Run Tauri unit tests and Clippy without packaging the app. |
 | `make ci` | Lint and test, as CI does. |
 | `make package` | Build Tauri distributables for this host into `out/release/tauri/`. |
 | `make package-windows-cross` | Cross-build the Windows installer from macOS or Linux. |
@@ -80,15 +94,15 @@ Development targets run through `tools/tasks.py`, so `uv run python tools/tasks.
 
 A bundle is a folder containing `manifest.json`, page files, scripts, and assets. Pass its path with `BUNDLE=<path>`; it defaults to `examples/WGSExtract`. The path can also be a `manifest.json` file or a `.zip`, `.tar`, `.tar.gz`/`.tgz` archive whose root, or single top-level folder, holds `manifest.json` (a gzipped `manifest.json.gz` works too). Archives are extracted to a cache under the system temp folder.
 
-Every load checks the manifest and pages against the rules in `docs/schema`, the setup steps' platform script folders, and tool version files. Check bundles without starting the app:
+Every load checks the manifest and pages against the rules in `devdocs/schema`, the setup steps' platform script folders, and tool version files. Check bundles without starting the app:
 
 ```bash
 npm --prefix app run bundle:validate -- examples/WGSExtract path/to/bundle.zip
 ```
 
-Bundles can include `strings.toml` and `strings.<language-code>.toml` localization tables next to `manifest.json`. Schema files live in `docs/schema/manifest.schema.json` and `docs/schema/page.schema.json`.
+Bundles can include `strings.toml` and `strings.<language-code>.toml` localization tables next to `manifest.json`. Schema files live in `devdocs/schema/manifest.schema.json` and `devdocs/schema/page.schema.json`.
 
-Actions can also run as cancellable jobs on a local server that the bundle declares; see [job servers](docs/job-server.md). Commands that describe their run in a JSON result document get their outputs, warnings and metrics shown from it; see [result documents](docs/result-documents.md). A bundle can check, before an action runs, for data it needs that isn't installed and offer to install it; see [prerequisites](docs/prerequisites.md). A data source can map what a command prints to the payload it shows with a module in the bundle; see [data sources](docs/data-sources.md).
+Actions can also run as cancellable jobs on a local server that the bundle declares; see [job servers](devdocs/job-server.md). Commands that describe their run in a JSON result document get their outputs, warnings and metrics shown from it; see [result documents](devdocs/result-documents.md). A bundle can check, before an action runs, for data it needs that isn't installed and offer to install it; see [prerequisites](devdocs/prerequisites.md). A data source can map what a command prints to the payload it shows with a module in the bundle; see [data sources](devdocs/data-sources.md).
 
 Run a bundle's action test plans with:
 
@@ -98,7 +112,7 @@ npm --prefix app run bundle:test -- --help
 
 ## Configuration
 
-The app keeps its own data in a `WGSExtract-gui` folder in the platform Application Support directory: `~/Library/Application Support/WGSExtract-gui` on macOS, `%LOCALAPPDATA%\WGSExtract-gui` on Windows, `~/.local/share/WGSExtract-gui` (or under `$XDG_DATA_HOME`) on Linux. Bundles reach it as `{{appData}}`, and their scripts as `$WGSEXTRACT_GUI_APP_DATA`. It holds the app's `settings.json` and the WGS Extract CLI that setup installs (`runtime/wgsextract-cli`, with its `bin/wgsextract` launcher). The CLI stays there wherever the app itself is installed, since the app's install folder is replaced on every update and often isn't writable. Set `WGSEXTRACT_GUI_APP_DATA_NAME` to use a different folder name for isolated tests or scripts. The desktop app's webview data and logs are in a separate folder named for its identifier, `dev.wgsextract-gui`.
+The app keeps its own data in a `WGSExtract-gui` folder in the platform Application Support directory: `~/Library/Application Support/WGSExtract-gui` on macOS, `%LOCALAPPDATA%\WGSExtract-gui` on Windows, `~/.local/share/WGSExtract-gui` (or under `$XDG_DATA_HOME`) on Linux. Bundles reach it as `{{appData}}`, and their scripts as `$WGSEXTRACT_GUI_APP_DATA`. It holds the app's `settings.json` and the WGS Extract CLI that setup installs (`runtime/wgsextract-cli`, with its `bin/wgsextract` launcher). The CLI stays there wherever the app itself is installed, since the app's install folder is replaced on every update and often isn't writable. A development run (`make run`, `make tauri`, `npm run dev`, or any server not started by the installed app) uses a `WGSExtract-gui-dev` folder instead, with its own runtime, bundle workspace and settings, so running a checkout never replaces the installed app's copy of the bundle or its CLI. It also keeps its own users workspace, `~/wgs-extract-dev`, so the two never share a settings file, reference library or outputs. Set `WGSEXTRACT_GUI_APP_DATA_NAME` to use a different folder name for isolated tests or scripts. The desktop app's webview data and logs are in a separate folder named for its identifier, `dev.wgsextract-gui` (`dev.wgsextract-gui.dev` under `make tauri`).
 
 Apps up to 0.8.6 kept their settings in a `dev.guiforcli.web.embed.wgsextract` folder and the CLI in the workspace's `runtime` folder. On its first launch, a newer app moves the settings over, removes that folder, and offers setup again. Once setup has installed the CLI in the new place, it deletes the copy in the workspace.
 
@@ -119,9 +133,9 @@ On Windows, setup installs WGS Extract's tools (its Pixi environments) for the c
 
 The app never takes over a folder of yours. If `~/wgs-extract` already exists and isn't a WGS Extract workspace (or is a file, or a folder the app can't read), the app uses `~/wgs-extract-2` instead, or the next free name. It records that folder in its `settings.json`, so the users workspace stays there. If the folder chosen in Settings holds such a folder, the app doesn't start. It reports the folder: move that folder away, or remove it from `usersWorkspaces` in the app's `settings.json` to go back to the default location.
 
-To move the users workspace, for example to a larger or faster drive, choose a **Users Workspace Folder** under **Users Workspace Location** on the Settings page and click **Move**. Everything in it moves with it, and paths shown under `{{usersWorkspace}}` follow, while folders you set elsewhere stay where they are. Changing one folder under **Users Workspace Settings** (a library, the temporary or run log folder, or an Output Directory) asks whether to move what is in it too, so you can put each on the disk that suits it.
+To move the users workspace, for example to a larger or faster drive, choose a folder for **Change {{usersWorkspace}}** at the top of **Users Workspace Settings** on the Settings page and click **Move**. Everything in it moves with it, and paths shown under `{{usersWorkspace}}` follow, while folders you set elsewhere stay where they are. Changing one folder under **Users Workspace Settings** (a library, the temporary or run log folder, or an Output Directory) asks whether to move what is in it too, so you can put each on the disk that suits it.
 
-A setting-folder move cannot move the users workspace, the bundle or its source, or a folder containing any settings editor's config file. Use **Users Workspace Location** to move the workspace as a whole; **Change Setting Only** never moves or deletes existing contents.
+A setting-folder move cannot move the users workspace, the bundle or its source, or a folder containing any settings editor's config file. Use **Change {{usersWorkspace}}** to move the workspace as a whole; **Change Setting Only** never moves or deletes existing contents.
 
 Changing a bound library folder on My Genomes or Library opens the same Move / Change Setting Only / Cancel dialog on that page, in Basic and Advanced; it never requires opening the Settings editor.
 
@@ -133,4 +147,4 @@ Uninstalling removes the bundle workspace with the app, but asks before deleting
 
 `make package` builds the macOS `.app`/`.dmg`, the Linux `.deb`/`.rpm`/`.pkg.tar.zst`/`.AppImage`, or the Windows NSIS installer, depending on the host. Packaging defaults to the bundled WGSExtract app; set `packaging.embedded_bundle_path` and `packaging.app_name` in `.devconfig.toml` to package a different bundle.
 
-Tagged releases build on all three OSes in GitHub Actions, sign and notarize the macOS app, and publish a Tauri updater feed. See [`docs/distribution.md`](docs/distribution.md) for signing, notarization, and self-updates.
+Tagged releases build on all three OSes in GitHub Actions, sign and notarize the macOS app, and publish a Tauri updater feed. See [`devdocs/distribution.md`](devdocs/distribution.md) for signing, notarization, and self-updates.

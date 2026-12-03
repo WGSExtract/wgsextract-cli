@@ -33,6 +33,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from wgsextract_cli.core.bgzf import bgzip_command
 from wgsextract_cli.core.download_progress import CancelEvent, ProgressCallback
 from wgsextract_cli.core.ref_library.assets import resolve_reference_library
 from wgsextract_cli.core.ref_library.downloads import download_file
@@ -315,7 +316,7 @@ def convert_vcf(
             stderr=err,
             text=True,
         )
-        compress = popen(["bgzip", "-c"], stdin=subprocess.PIPE, stdout=sink)
+        compress = popen(bgzip_command("-c"), stdin=subprocess.PIPE, stdout=sink)
         assert query.stdout is not None and compress.stdin is not None
         try:
             for line in query.stdout:
@@ -438,8 +439,11 @@ def delete(reflib: str | None, cat: Catalogue) -> list[Path]:
         Path(f"{table}.tbi"),
         _marker(table),
         table.parent / f".{cat.table}.parts",
-        table.parent / f"{stem}.tsv.manifest.json",
+        table.parent / f"{stem}.tsv.manifest.json",  # as earlier releases wrote it
     ]
+    # Not through a linked manifests/ folder, which could lead outside the library.
+    if not (manifests := table.parent / "manifests").is_symlink():
+        paths.append(manifests / f"{stem}.tsv.manifest.json")
     return [p for p in paths if p.exists()]
 
 

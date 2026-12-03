@@ -35,6 +35,7 @@ from wgsextract_cli.core import personal_report as pr
 from wgsextract_cli.core.config import get_config_path as get_config_path
 from wgsextract_cli.core.config import reload_settings as reload_settings
 from wgsextract_cli.core.config import settings as settings
+from wgsextract_cli.core.results import manifest_path_for
 from wgsextract_cli.core.sample_workspace import SampleWorkspace as SampleWorkspace
 from wgsextract_cli.core.utils import UsageError as UsageError
 from wgsextract_cli.core.utils import run_command as run_command
@@ -133,7 +134,8 @@ def _manifest(
     finished: str = "2025-01-01T00:00:00+00:00",
     error: str = "tool crashed",
 ) -> Path:
-    path = folder / f"{name}.manifest.json"
+    path = manifest_path_for(folder / name)
+    path.parent.mkdir(exist_ok=True)
     document = {
         "schema": "wgsextract.result/1",
         "command": command,
@@ -273,7 +275,10 @@ def test_sections_follow_the_runs_and_missing_ones_say_how_to_run(sample):
         "ancestry": "not_run",
         "pharmacogenomics": "ok",
         "carrier_screening": "not_run",
+        "repeat_expansions": "not_run",
         "clinvar": "ok",
+        "exon_callability": "not_run",
+        "mitochondrial": "not_run",  # mt-haplogroup ran without --contamination
         "structural_variants": "not_run",
         "microarray": "not_run",
     }
@@ -288,8 +293,16 @@ def test_sections_follow_the_runs_and_missing_ones_say_how_to_run(sample):
         "wgsextract typing hla -i HG002.cram",
     ]
     assert hints["carrier_screening"] == ["wgsextract typing smn -i HG002.cram"]
+    assert hints["repeat_expansions"] == ["wgsextract typing str -i HG002.cram"]
     assert hints["microarray"] == ["wgsextract microarray -i HG002.cram"]
     assert hints["clinvar"] == []
+    assert hints["exon_callability"] == [  # #1177
+        "wgsextract vcf snp -i HG002.cram --reference-evidence gvcf",
+        "wgsextract vcf callability --vcf-input HG002.vcf.gz",
+    ]
+    assert hints["mitochondrial"] == [  # #1175
+        "wgsextract lineage mt-haplogroup -i HG002.cram --contamination"
+    ]
     assert hints["structural_variants"] == [  # #618
         "wgsextract vcf sv -i HG002.cram, then "
         "wgsextract vcf sv-freq --vcf-input sv.vcf.gz"
@@ -323,7 +336,7 @@ def test_clinvar_lists_gene_list_hits_with_their_call_confidence(sample):
     assert hits["MUTYH"]["evidence"] == {
         "file": "clinvar_pathogenic.vcf.gz",
         "region": f"{chrom}:{pos}",
-        "manifest": "clinvar_pathogenic.vcf.manifest.json",
+        "manifest": "manifests/clinvar_pathogenic.vcf.manifest.json",
     }
     # Conflicting classifications are not P/LP; chr1:1000 is outside the list.
     assert clinvar["counts"] == {
@@ -435,7 +448,7 @@ def _phased_mutyh_report(
                      "--outdir", str(results), "--ref", str(reference))  # fmt: skip
     assert code == 0, log
     if calls_from != "table":
-        (manifest,) = results.glob("clinvar_pathogenic*.manifest.json")
+        (manifest,) = results.glob("manifests/clinvar_pathogenic*.manifest.json")
         document = json.loads(manifest.read_text())
         document["outputs"] = [
             o for o in document["outputs"] if o["role"] != "confidence_table"
@@ -541,12 +554,16 @@ def _overview_contamination(report: dict) -> tuple[Any, set[str]]:
 
 
 def _acmg_run(
-    folder: Path, *, samples: tuple[str, ...] = ("S",), mutyh_info: str = ""
+    folder: Path,
+    *,
+    samples: tuple[str, ...] = ("S",),
+    mutyh_info: str = "",
+    hom_ref_samples: frozenset[str] = frozenset(),
 ) -> Path:
     """A `vcf acmg` run (issue 629) on the sample's VEP VCF: a carried LP in
     MUTYH and P elsewhere, a carried VUS, and an LP the sample doesn't carry.
-    Every sample has the same genotypes; ``mutyh_info`` is added to the MUTYH
-    LP's INFO. Returns the classified VCF."""
+    ``hom_ref_samples`` do not carry the listed alleles. ``mutyh_info`` is
+    added to the MUTYH LP's INFO. Returns the classified VCF."""
     brca2, mutyh = _mid("BRCA2"), _mid("MUTYH")
     csq = "Allele|Consequence|IMPACT|SYMBOL|HGVSc|HGVSp|CANONICAL"
     lines = [
@@ -581,7 +598,10 @@ def _acmg_run(
             info += f";{mutyh_info}"
         lines.append(
             f"{chrom}\t{pos}\t.\t{ref}\t{alt}\t50\tPASS\t{info}\tGT:AD:DP:GQ\t"
-            + "\t".join([sample_fields] * len(samples))
+            + "\t".join(
+                "0/0:40,0:40:99" if name in hom_ref_samples else sample_fields
+                for name in samples
+            )
         )
     plain = folder / "acmg_annotated.vcf"
     plain.write_text("\n".join(lines) + "\n")

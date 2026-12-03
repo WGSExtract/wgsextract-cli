@@ -56,7 +56,7 @@ def test_1093_api_annotation_expands_tilde_before_creating_input_scratch(
     assert result.status == "ok"
     assert (expected / "gnomad_annotated.vcf.gz").is_file()
     assert any(
-        path.is_relative_to(expected) and path.name.endswith(".vcf.gz.tmp")
+        path.is_relative_to(expected) and path.name == "sample.vcf.gz"
         for path in written
     )
     assert not any(path.is_relative_to(literal) for path in written)
@@ -123,7 +123,7 @@ def test_1093_plain_vcf_copy_uses_owned_output_fallback_and_leaves_inputs_untouc
     assert sorted(p.name for p in output.iterdir()) == [
         "filtered.vcf.gz",
         "filtered.vcf.gz.tbi",
-        "filtered.vcf.manifest.json",
+        "manifests",
     ]
     queried = run_command(
         ["bcftools", "query", "-f", "%ID\n", str(output / "filtered.vcf.gz")],
@@ -137,24 +137,70 @@ def test_1093_plain_vcf_copy_uses_owned_output_fallback_and_leaves_inputs_untouc
     assert list(scratch.iterdir()) == []
 
 
-def test_1093_plain_table_preparation_is_reused_without_writing_beside_input(tmp_path):
-    plain = tmp_path / "revel.tsv"
-    header = "#Chr\tStart\tEnd\tRef\tAlt\tREVEL"
-    plain.write_text(f"{header}\n1\t100\t100\tC\tT\t0.5\n")
-    prepared = prepare_tabix_annotation(str(plain), "REVEL")
-    assert Path(prepared).name == f"{plain.name}.gz"
-    assert not Path(prepared).is_relative_to(tmp_path)
+@pytest.mark.parametrize(
+    "filename, equal_mtimes",
+    [
+        pytest.param("revel.tsv", False, id="immediate"),
+        pytest.param("revel.tsv", True, id="equal-mtimes"),
+        pytest.param(
+            "a" * 226 + ".tsv",
+            False,
+            id="long-filename",
+            marks=pytest.mark.skipif(os.name == "nt", reason="Windows path limit"),
+        ),
+    ],
+)
+def test_1093_plain_table_preparation_is_reused_without_writing_beside_input(
+    tmp_path: Path, filename: str, equal_mtimes: bool
+) -> None:
+    plain = tmp_path / filename
+    _write_revel(plain, "1\t100\t100\tC\tT\t0.5")
+    if equal_mtimes:
+        os.utime(plain, (946684800, 946684800))
+    prepared = Path(prepare_tabix_annotation(str(plain), "REVEL"))
+    assert prepared.name == f"{plain.name}.gz"
+    assert not prepared.is_relative_to(tmp_path)
     assert list(tmp_path.iterdir()) == [plain]
-    assert gzip.open(prepared, "rt").read().endswith("0.5\n")
-    first = Path(prepared).stat().st_mtime_ns
+    with gzip.open(prepared, "rt") as table:
+        assert table.read().endswith("0.5\n")
+    if equal_mtimes:
+        source = plain.stat()
+        os.utime(prepared, ns=(source.st_atime_ns, source.st_mtime_ns))
+    before = prepared.stat()
+    assert prepare_tabix_annotation(str(plain), "REVEL") == str(prepared)
+    after = prepared.stat()
+    assert after.st_mtime_ns == before.st_mtime_ns
+    assert os.path.samestat(before, after)
+
+
+@pytest.mark.parametrize("change", ["size", "mtime", "replacement"])
+def test_1747_plain_table_preparation_refreshes_changed_input(
+    tmp_path: Path, change: str
+) -> None:
+    plain = tmp_path / "revel.tsv"
+    _write_revel(plain, "1\t100\t100\tC\tT\t0.5")
+    os.utime(plain, (946684800, 946684800))
+    source = plain.stat()
+    prepared = prepare_tabix_annotation(str(plain), "REVEL")
+
+    updated = plain.with_suffix(".new") if change == "replacement" else plain
+    row = "1\t200\t200\tC\tT\t" + ("0.75" if change == "size" else "0.7")
+    _write_revel(updated, row)
+    if change != "mtime":
+        os.utime(updated, ns=(source.st_atime_ns, source.st_mtime_ns))
+    if change == "replacement":
+        updated.replace(plain)
+
     assert prepare_tabix_annotation(str(plain), "REVEL") == prepared
-    assert Path(prepared).stat().st_mtime_ns == first
-    plain.write_text(f"{header}\n1\t100\t100\tC\tT\t0.75\n")
-    os.utime(plain, ns=(first + 10**9, first + 10**9))
-    prepare_tabix_annotation(str(plain), "REVEL")
-    assert gzip.open(prepared, "rt").read().endswith("0.75\n")
-    index = Path(f"{prepared}.tbi")
-    assert index.stat().st_mtime_ns >= Path(prepared).stat().st_mtime_ns
+    result = run_command(
+        ["tabix", prepared, "1:200-200"],
+        capture_output=True,
+    )
+    assert result.stdout.splitlines() == [row]
+
+
+def _write_revel(path: Path, row: str) -> None:
+    path.write_text(f"#Chr\tStart\tEnd\tRef\tAlt\tREVEL\n{row}\n", newline="\n")
 
 
 def _plain_vcf(path: Path, *, frequency: bool = False) -> Path:
@@ -194,7 +240,7 @@ def test_1093_region_table_keeps_original_name_provenance_and_default_outputs(
         capsys, "vcf", "table", "--vcf-input", str(source), "--region", "chr1:1-20"
     )
     assert result["status"] == "ok", result["error"]
-    output = source.parent / "wgse"
+    output = source.parent / "WGSEv6"
     assert (output / "sample_variants.tsv").is_file()
     with sqlite3.connect(output / "sample_variants.sqlite") as db:
         assert db.execute("SELECT pos FROM variants").fetchall() == [(10,)]
@@ -203,7 +249,7 @@ def test_1093_region_table_keeps_original_name_provenance_and_default_outputs(
     assert metadata["source_sha256"] == hashlib.sha256(original).hexdigest()
     assert source.read_bytes() == original
     assert not any(p.name.startswith(".wgse") for p in output.iterdir())
-    assert sorted(p.name for p in source.parent.iterdir()) == ["sample.vcf", "wgse"]
+    assert sorted(p.name for p in source.parent.iterdir()) == ["WGSEv6", "sample.vcf"]
 
 
 def test_1093_annotation_manifest_keeps_the_supplied_plain_resource_path(
@@ -307,7 +353,7 @@ def test_1093_resource_cache_survives_run_cleanup_and_temporary_copy_identities(
         assert sorted(p.name for p in output.iterdir()) == [
             "gnomad_annotated.vcf.gz",
             "gnomad_annotated.vcf.gz.tbi",
-            "gnomad_annotated.vcf.manifest.json",
+            "manifests",
         ]
     assert list(source.parent.iterdir()) == [source]
     assert list(annotation.parent.iterdir()) == [annotation]

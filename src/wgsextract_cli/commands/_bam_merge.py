@@ -16,7 +16,16 @@ from dataclasses import dataclass, field
 from os import fspath
 from pathlib import Path
 
-from wgsextract_cli.api.bam import BamMergeParams
+from wgsextract_cli.api._specs.bam import BamMergeParams
+from wgsextract_cli.core.alignment.publication import (
+    guard_alignment_output,
+    staged_alignment_output,
+)
+from wgsextract_cli.core.alignment.read_group_values import validate_read_group_value
+from wgsextract_cli.core.alignment.samtools_commands import (
+    check_samtools_merge_fds,
+    indexed_output,
+)
 from wgsextract_cli.core.alignment.sequencing import platform_from_metadata
 from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,
@@ -44,7 +53,7 @@ from wgsextract_cli.core.variant_files import (
 )
 from wgsextract_cli.core.warnings import check_free_space
 
-from ._extract_helpers import cleanup_files, named_output_path
+from ._extract_helpers import named_output_path
 
 # Primary alignments read from the start of each input to look for reads that
 # two inputs share and for modified-base tags.
@@ -328,6 +337,7 @@ def _tag_by_file(inputs: Sequence[_Input], attach_rg: bool) -> bool:
     stems: dict[str, str] = {}
     for x in inputs:
         stem = _samtools_stem(Path(x.path).as_posix())
+        validate_read_group_value("Read group file stem", stem)
         if stem in stems:
             raise UsageError(
                 f"{stems[stem]} and {x.path} would both get read group {stem!r}, "
@@ -359,6 +369,7 @@ def _merged_header(
 
 def _with_sample(header: str, sample: str, platform: str | None) -> str:
     """The header with every read group's SM, and PL where missing, set."""
+    validate_read_group_value("Read group sample", sample)
     lines = []
     for line in header.splitlines():
         if line.startswith("@RG\t"):
@@ -448,7 +459,12 @@ def run_merge(params: BamMergeParams) -> None:
     paths = [fspath(p) for p in params.inputs]
     if len(paths) < 2:
         raise UsageError("bam merge needs at least two input files.")
+    check_samtools_merge_fds(len(paths))
     verify_paths_exist({f"input {i}": path for i, path in enumerate(paths, 1)})
+    outdir = fspath(params.outdir or absolute_path(paths[0]).parent)
+    out_file = _merge_output_path(params, outdir)
+    guard_alignment_output(out_file, *paths, *([params.ref] if params.ref else []))
+    outdir = str(Path(out_file).parent)
     for path in paths:
         current_result().add_input(path)
     if len({str(Path(p).resolve()) for p in paths}) != len(paths):
@@ -471,11 +487,7 @@ def run_merge(params: BamMergeParams) -> None:
         )
 
     threads = get_resource_threads(params.threads)
-    outdir = fspath(params.outdir or absolute_path(paths[0]).parent)
     Path(outdir).mkdir(parents=True, exist_ok=True)
-    out_file = _merge_output_path(params, outdir)
-    if any(Path(out_file).resolve() == Path(p).resolve() for p in paths):
-        raise WGSExtractError(f"Output {out_file} would overwrite an input file.")
 
     ref = None
     if params.cram or any(_is_cram(p) for p in paths):
@@ -488,6 +500,7 @@ def run_merge(params: BamMergeParams) -> None:
             raise WGSExtractError(
                 LOG_MESSAGES["ref_required_for"].format(task="merging CRAM files")
             )
+        guard_alignment_output(out_file, ref)
 
     for x in inputs:
         x.probe = _probe(samtools, x.path, ref)
@@ -557,10 +570,6 @@ def run_merge(params: BamMergeParams) -> None:
     if not (by_file or conflicting or unnamed):
         flags.append("-c")
 
-    # Name the index explicitly: samtools would otherwise write .csi for BAM,
-    # which GATK/htsjdk tools cannot read.
-    index = out_file + (".crai" if params.cram else ".bai")
-    target = f"{out_file}##idx##{index}"
     out_format = "CRAM" if params.cram else "BAM"
     ref_opts = ["--reference", ref] if ref else []
     logging.info(f"Merging {len(paths)} files into {out_file}...")
@@ -570,11 +579,11 @@ def run_merge(params: BamMergeParams) -> None:
         try:
             merged = _merged_header(samtools, inputs, flags, scratch)
             header = _with_sample(merged, sample, platform)
-            with cleanup_files(on_failure=[out_file, index]):
+            with staged_alignment_output(out_file) as staged:
+                target = indexed_output(staged)
                 if header == merged:
-                    # -f: replace an earlier result like the other commands do.
                     run_command(
-                        [samtools, "merge", "-f", "-@", threads, "--write-index"]
+                        [samtools, "merge", "-@", threads, "--write-index"]
                         + ["-O", out_format, "-o", target, *ref_opts, *flags, *paths],
                         capture_output=True,
                     )
@@ -592,7 +601,8 @@ def run_merge(params: BamMergeParams) -> None:
                         description="Merging",
                         stderr_dir=scratch,
                     )
-                _check_read_groups(samtools, out_file, ref)
+                run_command([samtools, "quickcheck", "-v", staged], capture_output=True)
+                _check_read_groups(samtools, staged, ref)
         except (OSError, subprocess.SubprocessError) as e:
             stderr = getattr(e, "stderr", None)
             raise WGSExtractError(

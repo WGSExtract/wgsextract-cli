@@ -21,18 +21,18 @@ import logging
 import re
 import signal
 import subprocess
-from collections import Counter, deque
+from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
-from typing import IO, Any
+from typing import Any
 
 from wgsextract_cli.core import clinical_evidence
 from wgsextract_cli.core.atomic_output import atomic_output
-from wgsextract_cli.core.execution_context import context_thread
 from wgsextract_cli.core.imputed_vcf import IMPUTED_TAG
 from wgsextract_cli.core.paths import PathInput
+from wgsextract_cli.core.process_output import start_with_stderr_tail
 from wgsextract_cli.core.results import Scalar, current_result, warn
-from wgsextract_cli.core.utils import WGSExtractError, popen
+from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.variant_confidence_header import detect_caller as detect_caller
 from wgsextract_cli.core.variant_confidence_header import (
     mapping_quality_kind as mapping_quality_kind,
@@ -125,6 +125,7 @@ from ._confidence_rules import (
 from ._confidence_rules import (
     thresholds_from as thresholds_from,
 )
+from ._confidence_sink import OutputError, bgzip_labels, collect_labels
 
 CONF_TAG, REASONS_TAG = "WGSE_CONF", "WGSE_CONF_REASONS"
 # Imputed rarer than this in the panel is never listed as a finding: imputation
@@ -238,12 +239,9 @@ _OWN_HEADER = re.compile(
 )
 
 
-def _strip_own_info(info: str) -> str:
-    kept = [
-        item
-        for item in info.split(";")
-        if item.partition("=")[0] not in {CONF_TAG, REASONS_TAG}
-    ]
+def _strip_own_info(info: str, extra: frozenset[str] = frozenset()) -> str:
+    removed = {CONF_TAG, REASONS_TAG} | extra
+    kept = [item for item in info.split(";") if item.partition("=")[0] not in removed]
     return ";".join(kept) or "."
 
 
@@ -267,6 +265,9 @@ def label_records(
     suppress_rare_imputed: bool = True,
     contamination: float | None = None,
     include_reference: bool = False,
+    sample: str | None = None,
+    sample_input: PathInput | None = None,
+    cohort: bool = False,
 ) -> Iterator[str | ConfidenceSummary]:
     """Label VCF text lines; yields output lines, then the summary last.
 
@@ -277,11 +278,13 @@ def label_records(
     are (chrom, start0, end, name) intervals naming a finding's ``gene``.
     """
     from wgsextract_cli.core.reference_evidence import parse_provenance
+    from wgsextract_cli.core.vcf_samples import COHORT_INFO, vcf_sample_index
 
     provenance = None
     header: list[str] = []
     summary: ConfidenceSummary | None = None
     mq_kind = "rms"
+    column: int | None = None
     for line in lines:
         line = line.rstrip("\r\n")
         if line.startswith("##"):
@@ -291,12 +294,16 @@ def label_records(
             continue
         if line.startswith("#"):
             columns = line.split("\t")
+            index = vcf_sample_index(
+                columns[9:], sample, path=sample_input, allow_sites_only=True
+            )
+            column = 9 + index if index is not None else None
             caller = detect_caller(header)
             mq_kind = mapping_quality_kind(header)
             summary = ConfidenceSummary(
                 caller,
                 thresholds,
-                sample=columns[9] if len(columns) > 9 else None,
+                sample=columns[column] if column is not None else None,
                 contamination=contamination,
             )
             if caller == "mutect2" and not any(
@@ -312,18 +319,15 @@ def label_records(
                     caller=caller,
                     policy="unsupported_somatic",
                 )
-            if len(columns) > 10:
-                warn(
-                    "confidence_first_sample_only",
-                    f"Confidence labels judge only the first sample "
-                    f"({columns[9]}) of this {len(columns) - 9}-sample VCF.",
-                    sample=columns[9],
-                )
             yield from header
             yield from _header_lines(
                 thresholds, caller, contamination, include_reference=include_reference
             )
-            yield line
+            yield (
+                "\t".join([*columns[:9], columns[column]])
+                if column is not None
+                else line
+            )
             continue
         if summary is None:
             raise WGSExtractError("VCF records before the #CHROM header line.")
@@ -331,10 +335,16 @@ def label_records(
         fields = line.split("\t")
         alts = fields[4].split(",")
         info = _parse_info(fields[7])
+        extra: frozenset[str] = frozenset()
+        if cohort or len(fields) > 10:
+            extra = COHORT_INFO | {clinical_evidence.ORIGIN}
+            info.pop(clinical_evidence.ORIGIN, None)
         fmt: dict[str, str] = {}
         alleles: list[str] = []
-        if len(fields) > 9:
-            fmt = dict(zip(fields[8].split(":"), fields[9].split(":"), strict=False))
+        if column is not None:
+            fmt = dict(
+                zip(fields[8].split(":"), fields[column].split(":"), strict=False)
+            )
             alleles = re.split(r"[/|]", fmt.get("GT", "."))
         labels: list[str] = []
         reasons: list[str] = []
@@ -363,7 +373,7 @@ def label_records(
                     thresholds=thresholds,
                     mq_kind=mq_kind,
                     caller=summary.caller,
-                    samples=max(len(fields) - 9, 1),
+                    samples=2 if extra else 1,
                     contaminated=contamination is not None,
                     reference=reference_record,
                     ploidy=(
@@ -442,7 +452,7 @@ def label_records(
                         "" if fmt.get("PS", ".") == "." else fmt["PS"],
                     )
                 )
-        fields[7] = _strip_own_info(fields[7])
+        fields[7] = _strip_own_info(fields[7], extra)
         if any(label != "." for label in labels):
             if reference_record:
                 # Count one reference call, but emit both INFO tags per ALT.
@@ -450,38 +460,12 @@ def label_records(
                 reasons *= len(alts)
             tags = f"{CONF_TAG}={','.join(labels)};{REASONS_TAG}={','.join(reasons)}"
             fields[7] = tags if fields[7] == "." else f"{fields[7]};{tags}"
+        if column is not None and len(fields) > 10:
+            fields = [*fields[:9], fields[column]]
         yield "\t".join(fields)
     if summary is None:
         raise WGSExtractError("The VCF has no #CHROM header line.")
     yield summary
-
-
-class _Stderr:
-    """Drain a process's stderr in the background, so a chatty tool never
-    blocks on a full pipe, keeping its tail for error messages."""
-
-    def __init__(self, process: subprocess.Popen[str]) -> None:
-        self.lines: deque[str] = deque(maxlen=20)
-        self._thread = context_thread(
-            target=self._drain, args=(process.stderr,), daemon=True
-        )
-        self._thread.start()
-
-    def _drain(self, stream: IO[str] | None) -> None:
-        if stream is not None:
-            for line in stream:
-                self.lines.append(line.rstrip())
-
-    def tail(self) -> str:
-        self._thread.join(timeout=5)
-        return "\n".join(self.lines)
-
-
-def _start(
-    command: Sequence[str], **kwargs: Any
-) -> tuple[subprocess.Popen[str], _Stderr]:
-    process = popen(command, stderr=subprocess.PIPE, text=True, **kwargs)
-    return process, _Stderr(process)
 
 
 def label_vcf(
@@ -497,6 +481,8 @@ def label_vcf(
     suppress_rare_imputed: bool = True,
     samples: Sequence[PathInput | None] = (),
     include_reference: bool = False,
+    sample: str | None = None,
+    cohort_input: bool = False,
 ) -> ConfidenceSummary:
     """Write source_vcf's records (those matching the bcftools ``include``
     expression, within ``regions_file``) with confidence labels to out_vcf,
@@ -504,20 +490,40 @@ def label_vcf(
     that `qc contamination` found contaminated caps every label at moderate:
     its estimate is looked up for ``samples`` (the sample's own input files,
     as source_vcf may be an intermediate written elsewhere), then source_vcf
-    and out_vcf."""
-    from wgsextract_cli.core.contamination import contaminated, warn_if_contaminated
+    and out_vcf. Set ``cohort_input`` when source_vcf is a single-sample
+    derivative of a joint callset; only a verified alignment can supply
+    FREEMIX in this case."""
+    from wgsextract_cli.core.contamination import confidence_contamination
+    from wgsextract_cli.core.vcf_samples import (
+        list_samples,
+        sample_view_args,
+        vcf_sample_index,
+    )
 
-    freemix = None
-    for file in (*samples, source_vcf, out_vcf):
-        if file is not None and (freemix := contaminated(file)) is not None:
-            warn_if_contaminated(file, "the calls labelled")
-            break
+    sample_input = next((path for path in samples if path is not None), source_vcf)
+    names = list_samples(source_vcf)
+    index = vcf_sample_index(names, sample, path=sample_input, allow_sites_only=True)
+    sample = names[index] if index is not None else None
+
+    freemix = confidence_contamination(
+        (*samples, source_vcf, out_vcf), sample, cohort=cohort_input or len(names) > 1
+    )
     view = ["bcftools", "view"]
     if include:
         view += ["-i", include]
     if regions_file:
         view += ["-R", str(regions_file)]
-    reader, reader_errors = _start([*view, str(source_vcf)], stdout=subprocess.PIPE)
+    with contextlib.ExitStack() as startup:
+        args = startup.enter_context(
+            sample_view_args(
+                sample if len(names) > 1 else None,
+                fallback=Path(out_vcf).parent if out_vcf is not None else None,
+            )
+        )
+        reader, reader_errors = start_with_stderr_tail(
+            [*view, *args, str(source_vcf)], stdout=subprocess.PIPE
+        )
+        stack = startup.pop_all()
     assert reader.stdout is not None
     labelled = label_records(
         reader.stdout,
@@ -528,6 +534,9 @@ def label_vcf(
         suppress_rare_imputed=suppress_rare_imputed,
         contamination=freemix,
         include_reference=include_reference,
+        sample=sample,
+        sample_input=sample_input,
+        cohort=len(names) > 1,
     )
 
     def reader_failed() -> bool:
@@ -540,12 +549,12 @@ def label_vcf(
 
     try:
         if out_vcf is None:
-            summary = _write(labelled, None)
+            summary = collect_labels(labelled)
             if reader_failed():
                 raise reader_error()
         else:
             with atomic_output(out_vcf) as staged, open(staged, "wb") as sink:
-                summary = _write_bgzipped(labelled, sink, out_vcf)
+                summary = bgzip_labels(labelled, sink, out_vcf)
                 if reader_failed():
                     raise reader_error()
     except BaseException as error:
@@ -555,11 +564,14 @@ def label_vcf(
         reader.stdout.close()
         status = reader.wait()
         if status not in (0, -_SIGPIPE) and not isinstance(
-            error, (_OutputError, _ReaderError, KeyboardInterrupt)
+            error, (OutputError, _ReaderError, KeyboardInterrupt)
         ):
             raise reader_error() from error
         raise
-    reader.stdout.close()
+    finally:
+        reader_errors.join()
+        reader.stdout.close()
+        stack.close()
     if out_vcf is not None:
         ensure_vcf_indexed(out_vcf)
     return summary
@@ -568,43 +580,8 @@ def label_vcf(
 _SIGPIPE = getattr(signal, "SIGPIPE", 13)
 
 
-class _OutputError(WGSExtractError):
-    """bgzip, not the reading bcftools, failed."""
-
-
 class _ReaderError(WGSExtractError):
     """The reading bcftools failed."""
-
-
-def _write_bgzipped(
-    labelled: Iterable[str | ConfidenceSummary], sink: IO[bytes], out_vcf: PathInput
-) -> ConfidenceSummary:
-    writer, writer_errors = _start(["bgzip", "-c"], stdin=subprocess.PIPE, stdout=sink)
-    assert writer.stdin is not None
-    stopped = False
-    try:
-        summary = _write(labelled, writer.stdin)
-    except OSError:
-        stopped = True  # bgzip stopped reading: its status and stderr say why
-    finally:
-        with contextlib.suppress(OSError):
-            writer.stdin.close()
-        if writer.wait() != 0 or stopped:
-            raise _OutputError(
-                f"bgzip failed writing {out_vcf}: {writer_errors.tail()}"
-            )
-    return summary
-
-
-def _write(
-    labelled: Iterable[str | ConfidenceSummary], sink: IO[str] | None
-) -> ConfidenceSummary:
-    for item in labelled:
-        if isinstance(item, ConfidenceSummary):
-            return item
-        if sink is not None:
-            sink.write(item + "\n")
-    raise WGSExtractError("Labelling produced no summary.")
 
 
 def _counts_text(summary: ConfidenceSummary) -> str:

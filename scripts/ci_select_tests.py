@@ -4,30 +4,41 @@ from __future__ import annotations
 
 import ast
 import fnmatch
+from collections.abc import Callable
 from dataclasses import dataclass
 from functools import cache
+from importlib.util import resolve_name
 from pathlib import Path
 
 from scripts.ci_test_dependencies import (
+    EXPLICIT_TEST_INPUTS,
     GENERATED_DOCS,
     ROOT,
+    SITE_SOURCE_VALIDATORS,
     docs_test_targets,
+    is_test_filename,
     test_inputs,
 )
 
+SITE_SOURCE_TEST = "tests/test_ci_site_sources.py"
 CI_TESTS = (
     "tests/test_ci_changes.py",
     "tests/test_ci_landing.py",
     "tests/test_ci_required.py",
     "tests/test_ci_selection.py",
     "tests/test_github_actions_policy.py",
+    "tests/test_ci_installlab_apt.py",
     "tests/test_ci_codeql_scope_policy.py",
     "tests/test_ci_main_dedupe_policy.py",
     "tests/test_workflow_readiness.py",
     "tests/test_workflow_paths.py",
+    SITE_SOURCE_TEST,
     "tests/test_python_size.py",
+    "tests/test_test_smells.py",
+    "tests/test_mypy_policy.py",
     "tests/test_ci_certify.py",
     "tests/test_ci_certify_remote.py",
+    "tests/test_ci_reference_store.py",
     "tests/test_ci_scheduling.py",
     "tests/test_ci_moves.py",
     "tests/test_ci_impact_scopes.py",
@@ -35,12 +46,38 @@ CI_TESTS = (
     "tests/test_ci_impact_symbols.py",
     "tests/test_ci_impact_wide.py",
     "tests/test_ci_impact_gate.py",
-    "tests/test_ci_nightly.py",
+    "tests/test_ci_impact_fetch.py",
     "tests/test_ci_auto_merge_watch.py",
     "tests/test_ci_release_latest.py",
+    "tests/test_ci_release_gate.py",
     "tests/test_ci_capacity.py",
+    "tests/test_ci_cache_prune.py",
+    "tests/test_ci_efficiency_report.py",
+    "tests/test_ci_test_usefulness.py",
+    "tests/test_ci_test_budget.py",
+    "tests/test_check_remote_resources.py",
+    "tests/test_maintainer_downloads.py",
 )
+CI_TEST_HELPERS = frozenset({"tests/ci_certify_helpers.py"})
 SMOKE_TESTS = ("tests/test_microarray_vendor_formats.py", "tests/test_table_writer.py")
+# These helpers replaced imports from test_server.py. Their consumers still
+# import them explicitly, so the import graph can select the affected tests.
+SERVER_TEST_HELPERS = frozenset(
+    {
+        "tests/server_data.py",
+        "tests/server_helpers.py",
+        "tests/server_path_cases.py",
+    }
+)
+REMOTE_CERTIFICATION_TEST = "tests/test_ci_certify_remote.py"
+REMOTE_CERTIFICATION_INPUTS = {
+    REMOTE_CERTIFICATION_TEST,
+    "scripts/ci_certify.py",
+    "scripts/ci_certify_hosts.py",
+    "scripts/ci_certify_remote.py",
+    "scripts/ci_certify_remote_worker.py",
+    "scripts/ci_certify_ssh.py",
+}
 OS_WORKFLOWS = {
     "ubuntu": ".github/workflows/ubuntu_ci.yml",
     "macos": ".github/workflows/macos_ci.yml",
@@ -62,18 +99,62 @@ REGISTRATION_PREFIX = APP_PREFIX + "cli.registration."
 def ci_path(path: str) -> bool:
     return not path.endswith(".md") and (
         path in CI_TESTS
-        or path in {"scripts/check_python_size.py", "scripts/python_size_baseline.json"}
+        or path in CI_TEST_HELPERS
+        or path
+        in {
+            "scripts/check_remote_resources.py",
+            "scripts/check_python_size.py",
+            "scripts/python_size_baseline.json",
+            "scripts/test_smells.py",
+            "scripts/ci_test_budget_baseline.json",
+        }
         or path.startswith(".github/")
         or (path.startswith("scripts/ci_") and path.endswith(".py"))
     )
 
 
+def _call_argument(call: ast.Call, index: int, keyword: str) -> ast.AST | None:
+    if index < len(call.args):
+        return call.args[index]
+    return next((arg.value for arg in call.keywords if arg.arg == keyword), None)
+
+
 class ImportGraph:
     """Module edges include package initializers and literal lazy registries."""
 
-    def __init__(self, root: Path) -> None:
+    def __init__(
+        self,
+        root: Path,
+        *,
+        files: dict[str, Path] | None = None,
+        parse: Callable[[Path], ast.Module] | None = None,
+    ) -> None:
         self.root = root
-        self.files: dict[str, Path] = {}
+        self.files = self.checkout_files(root) if files is None else files
+        self.edges: dict[str, set[str]] = {}
+        self.import_edges: dict[str, set[str]] = {}
+        self.fixture_cache: dict[tuple[Path, bool], set[str]] = {}
+        self.reach_cache: dict[tuple[str, bool], frozenset[str]] = {}
+        self.unsafe: set[str] = set()
+        for name, file in self.files.items():
+            try:
+                tree = (
+                    parse(file)
+                    if parse
+                    else ast.parse(file.read_text(encoding="utf-8"))
+                )
+                imports, references = self.imports(name, tree)
+                self.import_edges[name] = imports
+                self.edges[name] = imports | references
+            except (SyntaxError, ValueError, OSError):
+                self.edges[name] = set()
+                self.unsafe.add(name)
+
+    @staticmethod
+    def checkout_files(root: Path) -> dict[str, Path]:
+        files = {}
+        if (conftest := root / "conftest.py").is_file():
+            files["conftest"] = conftest
         for base in (root / "src", root):
             directories = (
                 ("wgsextract_cli",) if base.name == "src" else ("tests", "scripts")
@@ -82,21 +163,14 @@ class ImportGraph:
                 for file in (base / directory).rglob("*.py"):
                     parts = file.relative_to(base).with_suffix("").parts
                     name = ".".join(parts[:-1] if parts[-1] == "__init__" else parts)
-                    self.files[name] = file
-        self.edges: dict[str, set[str]] = {}
-        self.fixture_cache: dict[Path, set[str]] = {}
-        self.reach_cache: dict[str, frozenset[str]] = {}
-        self.unsafe: set[str] = set()
-        for name, file in self.files.items():
-            try:
-                tree = ast.parse(file.read_text(encoding="utf-8"))
-                self.edges[name] = self.imports(name, tree)
-            except (SyntaxError, UnicodeError, OSError):
-                self.edges[name] = set()
-                self.unsafe.add(name)
+                    files[name] = file
+        return files
 
     def module(self, name: str) -> set[str]:
-        if name.split(".")[0].startswith("test_") and f"tests.{name}" in self.files:
+        if (
+            is_test_filename(f"{name.split('.', 1)[0]}.py")
+            and f"tests.{name}" in self.files
+        ):
             name = f"tests.{name}"
         parts = name.split(".")
         return {
@@ -105,15 +179,17 @@ class ImportGraph:
             if ".".join(parts[:length]) in self.files
         }
 
-    def imports(self, name: str, tree: ast.Module) -> set[str]:
+    def imports(self, name: str, tree: ast.Module) -> tuple[set[str], set[str]]:
         file = self.files[name]
         package = name if file.name == "__init__.py" else name.rpartition(".")[0]
         result = self.module(package) - {name}
+        references: set[str] = set()
         nodes = list(ast.walk(tree))
         parents = {
             child: node for node in nodes for child in ast.iter_child_nodes(node)
         }
-        dynamic_names = {"__import__"}
+        builtin_names = {"__import__"}
+        dynamic_names: set[str] = set()
         lazy_names = {"command_handler"}
         for node in nodes:
             if isinstance(node, ast.ImportFrom) and node.module == "importlib":
@@ -121,6 +197,12 @@ class ImportGraph:
                     alias.asname or alias.name
                     for alias in node.names
                     if alias.name == "import_module"
+                )
+            if isinstance(node, ast.ImportFrom) and node.module == "builtins":
+                builtin_names.update(
+                    alias.asname or alias.name
+                    for alias in node.names
+                    if alias.name == "__import__"
                 )
             if isinstance(node, ast.ImportFrom) and node.module == LAZY_LOADER:
                 lazy_names.update(
@@ -143,9 +225,9 @@ class ImportGraph:
                 for alias in node.names:
                     result.update(self.module(f"{prefix}.{alias.name}"))
             elif isinstance(node, ast.Constant) and isinstance(node.value, str):
-                # Includes patch targets, subprocess -m and literal import_module.
+                # Patch targets and subprocess -m are useful, but not proof of an import.
                 if node.value.startswith(APP_PREFIX):
-                    result.update(self.module(node.value))
+                    references.update(self.module(node.value))
                 if (
                     name.startswith("tests.")
                     and node.value
@@ -156,36 +238,69 @@ class ImportGraph:
                     }
                     and isinstance(parents.get(node), (ast.List, ast.Tuple))
                 ):
-                    result.update(self.module(CLI_MAIN))
+                    references.update(self.module(CLI_MAIN))
             elif isinstance(node, ast.Call):
                 func = node.func
-                dynamic = (isinstance(func, ast.Name) and func.id in dynamic_names) or (
-                    isinstance(func, ast.Attribute) and func.attr == "import_module"
+                builtin = (isinstance(func, ast.Name) and func.id in builtin_names) or (
+                    isinstance(func, ast.Attribute) and func.attr == "__import__"
+                )
+                dynamic = (
+                    builtin
+                    or (isinstance(func, ast.Name) and func.id in dynamic_names)
+                    or (
+                        isinstance(func, ast.Attribute) and func.attr == "import_module"
+                    )
                 )
                 lazy = isinstance(func, ast.Name) and func.id in lazy_names
                 if not (dynamic or lazy):
                     continue
-                argument = node.args[0] if node.args else None
+                if builtin and (level := _call_argument(node, 4, "level")) is not None:
+                    if not (isinstance(level, ast.Constant) and level.value == 0):
+                        self.unsafe.add(name)
+                        continue
+                argument = _call_argument(node, 0, "module" if lazy else "name")
                 if isinstance(argument, ast.Constant) and isinstance(
                     argument.value, str
                 ):
+                    target = argument.value
                     if argument.value.startswith("."):
-                        anchor = package
-                        if len(node.args) > 1:
-                            supplied = node.args[1]
-                            if not isinstance(supplied, ast.Constant) or not isinstance(
-                                supplied.value, str
-                            ):
-                                self.unsafe.add(name)
-                                continue
+                        supplied = _call_argument(node, 1, "package")
+                        if isinstance(supplied, ast.Constant) and isinstance(
+                            supplied.value, str
+                        ):
                             anchor = supplied.value
-                        dots = len(argument.value) - len(argument.value.lstrip("."))
-                        prefix = ".".join(
-                            anchor.split(".")[: len(anchor.split(".")) - dots + 1]
-                        )
-                        result.update(self.module(prefix + "." + argument.value[dots:]))
-                    else:
-                        result.update(self.module(argument.value))
+                        elif (
+                            isinstance(supplied, ast.Name)
+                            and supplied.id == "__package__"
+                        ):
+                            anchor = package
+                        else:
+                            self.unsafe.add(name)
+                            continue
+                        try:
+                            target = resolve_name(target, anchor)
+                        except ImportError:
+                            self.unsafe.add(name)
+                            continue
+                    result.update(self.module(target))
+                    if (
+                        builtin
+                        and (names := _call_argument(node, 3, "fromlist")) is not None
+                    ):
+                        if isinstance(names, ast.Constant) and names.value is None:
+                            continue
+                        if not isinstance(names, (ast.List, ast.Tuple)):
+                            self.unsafe.add(name)
+                            continue
+                        for item in names.elts:
+                            if (
+                                isinstance(item, ast.Constant)
+                                and isinstance(item.value, str)
+                                and item.value != "*"
+                            ):
+                                result.update(self.module(f"{target}.{item.value}"))
+                            else:
+                                self.unsafe.add(name)
                 elif name == LAZY_LOADER:
                     # Resolved at command_handler call sites, not on this shared
                     # execution wrapper (which must not depend on every command).
@@ -204,7 +319,7 @@ class ImportGraph:
                         result.update(targets)
                 else:
                     self.unsafe.add(name)
-        return result
+        return result, references
 
     def registry_targets(
         self, tree: ast.Module, argument: ast.AST | None
@@ -253,9 +368,11 @@ class ImportGraph:
             return targets
         return None
 
-    def reaches(self, name: str) -> frozenset[str]:
-        if name in self.reach_cache:
-            return self.reach_cache[name]
+    def reaches(self, name: str, *, imports_only: bool = False) -> frozenset[str]:
+        key = (name, imports_only)
+        if key in self.reach_cache:
+            return self.reach_cache[key]
+        edges = self.import_edges if imports_only else self.edges
         seen: set[str] = set()
         pending = [name]
         while pending:
@@ -263,24 +380,27 @@ class ImportGraph:
             if current in seen:
                 continue
             seen.add(current)
-            pending.extend(self.edges.get(current, set()) - seen)
-        self.reach_cache[name] = frozenset(seen)
-        return self.reach_cache[name]
+            pending.extend(edges.get(current, set()) - seen)
+        self.reach_cache[key] = frozenset(seen)
+        return self.reach_cache[key]
 
-    def fixture_dependencies(self, directory: Path) -> set[str]:
+    def fixture_dependencies(
+        self, directory: Path, *, imports_only: bool = False
+    ) -> set[str]:
         """Tests implicitly import conftest and its shared helper dependencies."""
-        if directory in self.fixture_cache:
-            return self.fixture_cache[directory]
+        key = (directory, imports_only)
+        if key in self.fixture_cache:
+            return self.fixture_cache[key]
         dependencies: set[str] = set()
 
         for parent in (directory, *directory.parents):
             if not parent.is_relative_to(self.root):
                 break
             conftest = parent / "conftest.py"
-            if conftest.is_file():
-                name = ".".join(conftest.relative_to(self.root).with_suffix("").parts)
-                dependencies.update(self.reaches(name))
-        self.fixture_cache[directory] = dependencies
+            name = ".".join(conftest.relative_to(self.root).with_suffix("").parts)
+            if name in self.files:
+                dependencies.update(self.reaches(name, imports_only=imports_only))
+        self.fixture_cache[key] = dependencies
         return dependencies
 
 
@@ -304,7 +424,7 @@ def selection_context(root: Path) -> SelectionContext:
     tests = {
         file.relative_to(root).as_posix(): name
         for name, file in graph.files.items()
-        if name.startswith("tests.") and file.name.startswith("test_")
+        if name.startswith("tests.") and is_test_filename(file.name)
     }
     direct_closures = {test: graph.reaches(name) for test, name in tests.items()}
     return SelectionContext(
@@ -322,8 +442,10 @@ def selection_context(root: Path) -> SelectionContext:
     )
 
 
-def select_tests(paths: list[str], *, repository: Path = ROOT) -> list[str] | str:
-    """Return sorted existing test files, or 'all' for an uncertain dependency."""
+def select_tests(
+    paths: list[str], *, repository: Path = ROOT, known_only: bool = False
+) -> list[str] | str:
+    """Return affected files, or 'all' for uncertainty unless collecting known users."""
     root = repository.resolve()
     graph = import_graph(root)
     context = selection_context(root)
@@ -340,23 +462,25 @@ def select_tests(paths: list[str], *, repository: Path = ROOT) -> list[str] | st
     direct_closures = context.direct_closures
     closures = context.closures
     for path in paths:
-        if path.endswith(".md") and path not in GENERATED_DOCS:
-            continue
-        if path in GENERATED_DOCS:
+        if path.endswith(".md") or path in GENERATED_DOCS:
             continue
         if ci_path(path):
             selected.update(test for test in CI_TESTS if test in tests)
-        if path in {"pyproject.toml", "pixi.toml", "pixi.lock"}:
-            return "all"
-        if path.startswith("src/wgsextract_cli/") and not path.endswith(".py"):
-            # Runtime resource readers are not yet part of the literal-input
-            # scanner. A direct test reader must not hide indirect consumers.
-            return "all"
-        if path.startswith("tests/") and (
-            Path(path).name == "conftest.py"
-            or "helper" in path
-            or path.startswith(("tests/fixtures/", "tests/data/"))
-            or path not in tests
+        if not known_only and (
+            path in {"pyproject.toml", "pixi.toml", "pixi.lock"}
+            or (path.startswith("src/wgsextract_cli/") and not path.endswith(".py"))
+            or (
+                path.startswith("tests/")
+                and path not in CI_TEST_HELPERS
+                and path not in SERVER_TEST_HELPERS
+                and not (path.startswith("tests/fakes/") and path in by_path)
+                and (
+                    Path(path).name == "conftest.py"
+                    or "helper" in path
+                    or path.startswith(("tests/fixtures/", "tests/data/"))
+                    or path not in tests
+                )
+            )
         ):
             return "all"
         readers = {
@@ -364,7 +488,9 @@ def select_tests(paths: list[str], *, repository: Path = ROOT) -> list[str] | st
             for pattern, modules in inputs.items()
             if path == pattern or fnmatch.fnmatchcase(path, pattern)
             for test in modules
-            if ci_path(path) or test not in CI_TESTS
+            if ci_path(path)
+            or test not in CI_TESTS
+            or test in EXPLICIT_TEST_INPUTS.get(path, ())
         }
         selected.update(readers & tests.keys())
         reader_modules = {by_path[reader] for reader in readers if reader in by_path}
@@ -378,22 +504,19 @@ def select_tests(paths: list[str], *, repository: Path = ROOT) -> list[str] | st
             selected.add(path)
         if path in by_path:
             (ci_modules if ci_path(path) else changed_modules).add(by_path[path])
-        elif path.endswith(".py") and not readers and not ci_path(path):
-            return "all"
-        elif path.startswith("src/wgsextract_cli/") and path.endswith(".py"):
-            return "all"
-        elif (
-            not readers
-            and not ci_path(path)
-            and not (
-                path.endswith(".md")
-                or path.startswith(("gui/", "native/", "site/", "site_src/"))
-            )
-        ):
-            return "all"
+        elif not known_only:
+            if path.startswith("src/wgsextract_cli/") or (
+                not readers
+                and not ci_path(path)
+                and (
+                    path.endswith(".py")
+                    or not path.startswith(("gui/", "native/", "site/", "site_src/"))
+                )
+            ):
+                return "all"
     if changed_modules:
         for test, reached in closures.items():
-            if reached & graph.unsafe:
+            if not known_only and reached & graph.unsafe:
                 if CLI_MAIN in reached or CLI_PARSER in reached:
                     return "all"
                 selected.add(test)
@@ -405,17 +528,37 @@ def select_tests(paths: list[str], *, repository: Path = ROOT) -> list[str] | st
     return sorted(selected)
 
 
+def ready_test_selection(
+    paths: list[str], selection: list[str] | str, *, repository: Path = ROOT
+) -> list[str]:
+    """Omit measured slow modules only from broad, unproven fallback coverage."""
+    if isinstance(selection, list):
+        return selection
+    from scripts.ci_test_tiers import fast_test
+
+    known = select_tests(paths, repository=repository, known_only=True)
+    assert isinstance(known, list)
+    return sorted(
+        set(known)
+        | {test for test in selection_context(repository).tests if fast_test(test)}
+    )
+
+
 def os_selection(
     paths: list[str], selection: list[str] | str, *, cli: bool
 ) -> dict[str, list[str] | str]:
-    return {
-        os: selection
-        if cli
-        else list(SMOKE_TESTS)
-        if workflow in paths or ".github/workflows/os_tests.yml" in paths
-        else []
-        for os, workflow in OS_WORKFLOWS.items()
-    }
+    if cli:
+        return dict.fromkeys(OS_WORKFLOWS, selection)
+    remote = bool(REMOTE_CERTIFICATION_INPUTS.intersection(paths))
+    result: dict[str, list[str] | str] = {}
+    for os, workflow in OS_WORKFLOWS.items():
+        smoke = workflow in paths or ".github/workflows/os_tests.yml" in paths
+        # The supervisor exercises native Windows jobs and POSIX process groups.
+        result[os] = [
+            *(SMOKE_TESTS if smoke else ()),
+            *([REMOTE_CERTIFICATION_TEST] if remote else []),
+        ]
+    return result
 
 
 def ci_test_targets(paths: list[str], *, repository: Path = ROOT) -> list[str]:
@@ -423,4 +566,11 @@ def ci_test_targets(paths: list[str], *, repository: Path = ROOT) -> list[str]:
     selected = select_tests(
         [path for path in paths if ci_path(path)], repository=repository
     )
-    return list(CI_TESTS) if selected == "all" else list(selected)
+    if isinstance(selected, str):
+        return list(CI_TESTS)
+    if (
+        SITE_SOURCE_VALIDATORS.intersection(paths)
+        and (repository / SITE_SOURCE_TEST).is_file()
+    ):
+        return sorted({*selected, SITE_SOURCE_TEST})
+    return selected

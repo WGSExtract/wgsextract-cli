@@ -10,7 +10,8 @@ from typing import Any
 
 import pytest
 
-from tests.fake_tools import FakePixi, python_tool
+from tests.fake_tool_launchers import python_tool
+from tests.fakes.pixi import FakePixi
 from tests.htslib_helpers import needs_htslib
 from tests.test_bam_commands import genome as genome
 from tests.test_bam_commands import no_remote_refs as no_remote_refs
@@ -32,6 +33,7 @@ def _body(output: Path, reference: str) -> str:
 def _fixture_executable(
     directory: Path, name: str, real: str, mode: str, state: Path | None = None
 ) -> Path:
+    # Mismatch the allocator's HTSlib, not the command's minimum samtools version.
     source = f"""
 import json, os, subprocess, sys
 mode = {mode!r}
@@ -40,7 +42,13 @@ if state:
     mode = json.load(open(state))["mode"]
 if sys.argv[1:] == ["--version"]:
     version = subprocess.run([{real!r}, "--version"], capture_output=True, text=True)
-    print("samtools 0.1\\nUsing htslib 0.1" if mode == "mismatch" else version.stdout, end="")
+    banner = version.stdout
+    if mode == "mismatch":
+        banner = "\\n".join(
+            "Using htslib 0.1" if line.startswith("Using htslib ") else line
+            for line in banner.splitlines()
+        ) + "\\n"
+    print(banner, end="")
     if mode != "missing_stats":
         print("subproc 0\\nprocess: peak commit: fixture", file=sys.stderr)
     sys.exit(7 if mode == "nonzero" else 0)

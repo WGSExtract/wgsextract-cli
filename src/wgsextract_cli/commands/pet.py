@@ -5,8 +5,9 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from wgsextract_cli.api.pet import PetAlignParams
+from wgsextract_cli.api._specs.pet import PetAlignParams
 from wgsextract_cli.cli.registration.pet import register as register
+from wgsextract_cli.commands._messages.pet import LOG_MESSAGES
 from wgsextract_cli.core.alignment.memory import check_mapping_memory
 from wgsextract_cli.core.alignment.read_counts import fastq_input_reads
 from wgsextract_cli.core.alignment.samtools_commands import (
@@ -18,7 +19,7 @@ from wgsextract_cli.core.dependency_checks import (
     verify_dependencies,
 )
 from wgsextract_cli.core.genome_library import pair_stem
-from wgsextract_cli.core.messages import LOG_MESSAGES
+from wgsextract_cli.core.messages import LOG_MESSAGES as SHARED_LOG_MESSAGES
 from wgsextract_cli.core.output_checks import warn_if_no_variants
 from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.ref_library.assets import is_fasta_path, reference_genomes_dir
@@ -31,6 +32,7 @@ from wgsextract_cli.core.utils import (
     run_pipeline,
 )
 from wgsextract_cli.core.variant_files import verify_paths_exist
+from wgsextract_cli.core.vcf_output import uppercase_vcf
 from wgsextract_cli.core.warnings import warn_alignment_sort_space
 
 from ._extract_helpers import cleanup_files
@@ -83,7 +85,7 @@ def run(job: PetJob) -> None:
     )
 
     if not job.ref:
-        raise UsageError(LOG_MESSAGES["ref_required"])
+        raise UsageError(SHARED_LOG_MESSAGES["ref_required"])
     # A FASTA path is used as given; anything else is a reference library.
     if is_fasta_path(job.ref):
         ref_file = job.ref
@@ -151,6 +153,7 @@ def run(job: PetJob) -> None:
             fmt=job.format,
             ref=ref_file,
             duplicates=duplicate_marker(paired=bool(job.r2)),
+            input_bytes=regular_files_bytes(paths_to_check.values()),
         )
     except (OSError, subprocess.SubprocessError) as e:
         raise WGSExtractError(f"Alignment error: {e}") from e
@@ -163,8 +166,11 @@ def run(job: PetJob) -> None:
                 [
                     ["bcftools", "mpileup", "--threads", threads, "-Ou", "-f", ref_file]
                     + [out_bam],
-                    ["bcftools", "call", "--threads", threads, "-mv", "-Oz"]
-                    + ["-o", out_vcf],
+                    *uppercase_vcf(
+                        ["bcftools", "call", "--threads", threads, "-mv"],
+                        out_vcf,
+                        threads=threads,
+                    ),
                 ],
                 description="Variant calling",
             )

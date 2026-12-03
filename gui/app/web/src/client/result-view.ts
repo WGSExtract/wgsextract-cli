@@ -1,3 +1,4 @@
+import { renderDiagnosticMessage } from "../../../shared/docs-links.js";
 import { resultCardRole, type ResultDocument, type ResultFile, type ResultNotice, type ResultScalar } from "../../../shared/result-document.js";
 import type { ActionReference, CommandContext } from "../../../shared/types.js";
 import { displayWorkspacePath } from "../../../shared/workspace-paths.js";
@@ -22,11 +23,11 @@ export function renderResultSummary(document: ResultDocument | undefined): strin
     return `
     <section class="result-summary ${escapeAttribute(document.status)}" aria-label="${escapeAttribute(labels.resultTitle ?? "Result")}">
       <h3>${escapeHTML(labels.resultTitle ?? "Result")}: ${escapeHTML(statusLabel(document.status))}</h3>
-      ${document.error?.message ? `<p class="result-error">${escapeHTML(document.error.message)}</p>` : ""}
+      ${document.error?.message ? `<p class="result-error">${diagnosticCode(document.error.code)}${diagnosticMessage(document.error)}</p>` : ""}
       ${document.warnings.length ? `
         <h4>${escapeHTML(labels.resultWarningsTitle ?? "Warnings")}</h4>
         <ul class="result-warnings">
-          ${document.warnings.map((warning) => `<li><span aria-hidden="true">⚠️</span> <code>${escapeHTML(warning.code)}</code> ${escapeHTML(warning.message)}</li>`).join("")}
+          ${document.warnings.map((warning) => `<li><span aria-hidden="true">⚠️</span> <code>${escapeHTML(warning.code)}</code> ${diagnosticMessage(warning)}</li>`).join("")}
         </ul>` : ""}
       ${metrics.length ? `
         <h4>${escapeHTML(labels.resultMetricsTitle ?? "Key metrics")}</h4>
@@ -52,17 +53,25 @@ export function renderResultNotice(notice: ResultNotice | undefined): string {
         return "";
     }
     const labels = state.labels;
-    const title = notice.kind === "usage"
-        ? labels.resultUsageTitle ?? "Check the selected options"
-        : labels.resultMissingDependencyTitle ?? "A required tool is not installed";
+    const title = notice.kind === "missing_dependency"
+        ? labels.resultMissingDependencyTitle ?? "A required tool is not installed"
+        : notice.kind === "usage" ? labels.resultUsageTitle ?? "Check the selected options" : statusLabel("failed");
     const setupButton = notice.kind === "missing_dependency"
         ? `<button type="button" class="action-button secondary compact" data-result-open-setup>${escapeHTML(labels.resultOpenSetupTitle ?? "Open Setup")}</button>`
         : "";
     return `
     <span class="precheck-banner warning result-notice" role="alert">
       <span aria-hidden="true">⚠️</span>
-      <span><strong>${escapeHTML(title)}</strong><span>${escapeHTML(notice.message)}</span>${setupButton}</span>
+      <span><strong>${escapeHTML(title)}</strong><span>${diagnosticCode(notice.code)}${diagnosticMessage(notice)}</span>${setupButton}</span>
     </span>`;
+}
+
+function diagnosticCode(code: string | undefined): string {
+    return code ? `<code>${escapeHTML(code)}</code> ` : "";
+}
+
+function diagnosticMessage(message: { message: string; docUrl?: string }): string {
+    return renderDiagnosticMessage(message.message, message.docUrl, state.labels.resultTroubleshootingTitle ?? "Troubleshooting guide");
 }
 
 function renderOutput(output: ResultFile, document: ResultDocument): string {

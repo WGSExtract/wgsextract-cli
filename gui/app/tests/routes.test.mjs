@@ -1,15 +1,21 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { createServer, request as httpRequest } from "node:http";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { dataEnvironment } from "./workspace-fixture.mjs";
 
 const { createRequestHandler } = await import("../dist/web/src/server/routes.js");
+const { loadLocalizedBundle } = await import("../dist/web/src/server/bundle-loader.js");
 const { streamNDJSON } = await import("../dist/web/src/server/ndjson.js");
 const { takeApiToken } = await import("../dist/web/src/server/request-guard.js");
+const { recordWorkspaceMove } = await import("../dist/web/src/server/users-workspace.js");
+const { appSettingsPath } = await import("../dist/web/src/server/workspace-location.js");
+const { systemNetworkCost } = await import("../dist/web/src/server/network-cost/detector.js");
 
 const apiToken = "test-token-0123456789abcdefghijklmnopqrstuvwxyz";
 
@@ -49,12 +55,25 @@ function testManifest() {
   };
 }
 
-async function withTestServer(t, overrides = {}) {
+async function withTestServer(t, overrides = {}, { fresh = false, onRequestSettled, detectedCost = "unconstrained" } = {}) {
+  t.mock.method(systemNetworkCost, "detect", async () => detectedCost);
   const tempRoot = await mkdtemp(path.join(tmpdir(), "wgsextract-gui-routes-"));
+  for (const [key, value] of Object.entries(dataEnvironment(tempRoot))) {
+      const original = process.env[key];
+      process.env[key] = value;
+      t.after(() => {
+          if (original === undefined) delete process.env[key];
+          else process.env[key] = original;
+      });
+  }
   t.after(async () => {
     await rm(tempRoot, { force: true, recursive: true });
   });
   await writeFile(path.join(tempRoot, "index.html"), '<!doctype html><head><meta name="gfc-api-token" content=""></head>\n');
+  if (!fresh) {
+    await mkdir(path.dirname(appSettingsPath()), { recursive: true });
+    await writeFile(appSettingsPath(), JSON.stringify({ networkConsent: "deferred" }));
+  }
 
   const calls = { loadBundle: [], localizedLoads: [], runProcess: [], shutdown: [] };
   const manifest = testManifest();
@@ -93,7 +112,14 @@ async function withTestServer(t, overrides = {}) {
     ...overrides,
   };
 
-  const server = createServer(createRequestHandler(context));
+  const handle = createRequestHandler(context);
+  const server = createServer(onRequestSettled ? async (request, response) => {
+    try {
+      await handle(request, response);
+    } finally {
+      onRequestSettled(request.url);
+    }
+  } : handle);
   t.after(async () => {
     server.closeAllConnections();
     await new Promise((resolve) => server.close(resolve));
@@ -104,6 +130,7 @@ async function withTestServer(t, overrides = {}) {
 }
 
 function apiFetch(baseURL, route, { body, headers = {}, method } = {}) {
+  if (route === "/api/setup/stream" && body && typeof body === "object") body = { setupRevision: 0, ...body };
   return fetch(`${baseURL}${route}`, {
     method: method ?? (body === undefined ? "GET" : "POST"),
     headers: {
@@ -115,19 +142,90 @@ function apiFetch(baseURL, route, { body, headers = {}, method } = {}) {
   });
 }
 
-test("#1090: opening viewer library files uses API authentication and cannot grant arbitrary paths", async (t) => {
+test("#1113: gene.iobio hand-off needs fresh consent and passes only gene and build to the browser", async (t) => {
+  const launched = [];
+  const { baseURL } = await withTestServer(t, { openBrowser: async (url) => { launched.push(url); } });
+  const route = "/api/gene/iobio/open";
+  const choice = { gene: "BRCA1", build: "hg38" };
+  const consent = { ...choice, consentVersion: 2 };
+  assert.equal((await apiFetch(baseURL, route, { body: consent, headers: { "x-gfc-token": "" } })).status, 401);
+  assert.equal((await apiFetch(baseURL, route, { body: choice })).status, 403);
+  assert.equal((await apiFetch(baseURL, route, { body: { ...choice, consentVersion: 1 } })).status, 403, "The old notice does not authorize a new launch.");
+  assert.equal((await apiFetch(baseURL, route, { body: { ...consent, build: "t2t" } })).status, 400);
+  assert.equal((await apiFetch(baseURL, route, { body: { ...consent, gene: "BRCA1&sample0=test" } })).status, 400);
+  assert.deepEqual(launched, []);
+
+  // Capture the system browser launch, not a live request to the service.
+  const result = await apiFetch(baseURL, route, { body: {
+    ...consent, vcf: "/private/local.vcf.gz", sample: "private-sample", url: "https://example.org",
+  } });
+  assert.equal(result.status, 200);
+  assert.deepEqual(await result.json(), { ok: true });
+  assert.equal(launched.length, 1);
+  const [url] = launched;
+  assert.equal(`${url.origin}${url.pathname}`, "https://gene.iobio.io/");
+  assert.deepEqual(Object.fromEntries(url.searchParams), { gene: "BRCA1", build: "GRCh38" });
+
+  const { geneIobioConsent: receipt } = JSON.parse(await readFile(appSettingsPath(), "utf8"));
+  assert.ok(Number.isFinite(Date.parse(receipt.acceptedAt)));
+  assert.deepEqual(Object.keys(receipt).sort(), ["acceptedAt", "version"]);
+  assert.equal((await apiFetch(baseURL, route, { body: choice })).status, 403, "A stored receipt cannot open another gene.");
+  assert.equal(launched.length, 1);
+});
+
+test("#1596: desktop evidence opens only a known command on the published certification page", async (t) => {
+  const launched = [];
+  const { baseURL } = await withTestServer(t, { openBrowser: async (url) => { launched.push(url.href); } });
+  const route = "/api/certification/open";
+  const body = { command: "qc fastqc" };
+  assert.equal((await apiFetch(baseURL, route, { body, headers: { "x-gfc-token": "" } })).status, 401);
+  assert.equal((await apiFetch(baseURL, route, { body: { command: "https://example.org/" } })).status, 404);
+  assert.deepEqual(launched, []);
+
+  const result = await apiFetch(baseURL, route, { body: { ...body, url: "https://example.org/" } });
+  assert.equal(result.status, 200);
+  assert.deepEqual(launched, ["https://wgse.bio/wgsextract-cli/certification.html#command-qc-fastqc"]);
+});
+
+test("#1726: troubleshooting opens only a public guide in the system browser after network consent", async (t) => {
+  const opened = [];
+  const { baseURL } = await withTestServer(t, { openBrowser: async (url) => { opened.push(url.href); } }, { fresh: true });
+  const route = "/api/docs/open";
+  const page = "https://wgse.bio/wgsextract-cli/docs/error-codes.html";
+  const url = `${page}#fastq_input_missing`;
+  assert.equal((await apiFetch(baseURL, route, { body: { url } })).status, 403);
+  assert.equal((await apiFetch(baseURL, "/api/network-settings", { body: { consent: "accepted" } })).status, 200);
+  assert.equal((await apiFetch(baseURL, route, { body: { url }, headers: { "x-gfc-token": "" } })).status, 401);
+  for (const invalid of ["https://example.org/", `${page}?sample=private#usage`, `${page}#usage%20sample`]) {
+    assert.equal((await apiFetch(baseURL, route, { body: { url: invalid } })).status, 400);
+  }
+  assert.deepEqual(opened, []);
+
+  const result = await apiFetch(baseURL, route, { body: { url } });
+  assert.equal(result.status, 200);
+  assert.deepEqual(opened, [url]);
+  assert.equal((await apiFetch(baseURL, "/api/network-settings", { body: { mode: "off" } })).status, 200);
+  assert.equal((await apiFetch(baseURL, route, { body: { url } })).status, 403);
+  assert.deepEqual(opened, [url]);
+});
+
+test("#1090: opening viewer files uses API authentication and rejects traversal or non-local paths", async (t) => {
   const manifest = testManifest();
   manifest.id = "wgs-extract";
   manifest.pages[0].sections[0].controls[1].id = "wgs_settings";
   const { baseURL, tempRoot } = await withTestServer(t, { manifest });
   const outside = path.join(tempRoot, "outside.bam");
-  await writeFile(outside, "not a library file");
+  await writeFile(outside, "not indexed yet");
   for (const route of ["/api/viewer/open", "/api/viewer/close"]) {
     const response = await apiFetch(baseURL, route, { body: { path: outside, id: "unknown" }, headers: { "x-gfc-token": "" } });
     assert.equal(response.status, 401);
   }
   const response = await apiFetch(baseURL, "/api/viewer/open", { body: { path: outside } });
-  assert.equal(response.status, 403);
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { problem: "indexMissing", fileName: "outside.bam" });
+  for (const badPath of [`${tempRoot}/sub/../outside.bam`, "relative.bam", "https://example.com/outside.bam"]) {
+    assert.equal((await apiFetch(baseURL, "/api/viewer/open", { body: { path: badPath } })).status, 403);
+  }
 });
 
 /** fetch() cannot spoof Host, so attacks that rely on it go through http.request. */
@@ -221,7 +319,7 @@ test("audit regression: cross-origin simple requests and DNS rebinding cannot ru
     { "content-type": "application/json", host: `127.0.0.1:${port}`, origin: `http://127.0.0.1:${port}` },
   ];
   for (const headers of attempts) {
-    for (const route of ["/api/run", "/api/run/stream", "/api/config/save", "/api/bundle/load", "/api/setup/stream"]) {
+    for (const route of ["/api/run", "/api/run/stream", "/api/run/stop", "/api/config/save", "/api/bundle/load", "/api/setup/stream"]) {
       const response = await rawRequest(port, route, { headers, body: attack });
       assert.ok([401, 403].includes(response.status), `${route} with ${JSON.stringify(headers)} returned ${response.status}`);
     }
@@ -285,6 +383,15 @@ test("index.html leaves the token out when the launcher injects it", async (t) =
 
   assert.match(html, /<meta name="gfc-api-token" content="">/);
   assert.doesNotMatch(html, new RegExp(apiToken));
+  assert.doesNotMatch(html, /gfc-dev-reload/);
+});
+
+test("index.html embeds the dev-reload instance id only when dev reload is enabled", async (t) => {
+  const { baseURL } = await withTestServer(t, { enableDevReload: true, devReloadId: "dev-instance-123" });
+
+  const html = await (await fetch(`${baseURL}/`)).text();
+
+  assert.match(html, /<meta name="gfc-dev-reload" content="dev-instance-123">/);
 });
 
 test("launcher tokens are taken out of the environment and validated", () => {
@@ -332,6 +439,30 @@ test("POST /api/run/stream renders the referenced manifest action server-side", 
   assert.equal(events[2].result.exitCode, 0);
   assert.match(events[2].result.command, /tool HG001$/);
   assert.deepEqual(calls.runProcess.map((call) => [call.executable, call.args]), [["tool", ["HG001"]]]);
+});
+
+test("#1970: an authenticated Stop reports cancellation in the open stream and saved Jobs history", async (t) => {
+  const started = Promise.withResolvers();
+  const { baseURL, tempRoot } = await withTestServer(t, {
+    runProcess(_executable, _args, { signal }) {
+      return new Promise((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(new Error("Process cancelled.")), { once: true });
+        started.resolve();
+      });
+    },
+  });
+  const runID = "synthetic-run";
+  const response = await apiFetch(baseURL, "/api/run/stream", {
+    body: { runID, action: { pageID: "main", sectionID: "run", actionID: "run" }, context: runContext },
+  });
+  await started.promise;
+  const stop = await apiFetch(baseURL, "/api/run/stop", { body: { runID } });
+  assert.equal(stop.status, 200);
+  const events = await readNDJSON(response);
+  assert.equal(events.at(-1)?.type, "cancelled");
+  const { loadBundleState } = await import("../dist/web/src/server/bundle-state.js");
+  const { jobHistory } = await loadBundleState(tempRoot);
+  assert.deepEqual(jobHistory.map(({ title, kind }) => ({ title, kind })), [{ title: "Run", kind: "cancelled" }]);
 });
 
 test("a declared result document is read from stdout, and only its files can be opened", async (t) => {
@@ -392,6 +523,112 @@ test("only result cards listed in a result document can be shown, as text for a 
   assert.deepEqual(await shown.json(), { path: card, name: "sample_info.card.html", html: "<!doctype html><title>info</title><pre>Avg Read Length</pre>" });
   assert.equal(notCard.status, 403);
   assert.equal(unlisted.status, 403);
+});
+
+function cardPublicationFingerprint(html) {
+  return `wgse-fp1:${createHash("sha256").update(`wgse-fp1\0${Buffer.byteLength(html)}\0${html}`).digest("hex")}`;
+}
+
+test("#1971: a fresh manifest load restores the run summary and card, not the terminal transcript", async (t) => {
+  const { baseURL, context, tempRoot } = await withTestServer(t);
+  const card = path.join(tempRoot, "sample.card.html");
+  const manifestPath = path.join(tempRoot, "sample.run.json");
+  const originalCard = "<p>Original card</p>";
+  await writeFile(card, originalCard);
+  const fingerprint = cardPublicationFingerprint(originalCard);
+  context.manifest.resultDocument = { format: "wgsextract.result/1", executables: ["tool"] };
+  const [page] = context.manifest.pages;
+  const [section] = page.sections;
+  section.actions[0].primaryInput = "sample";
+  await writeFile(path.join(tempRoot, "manifest.json"), JSON.stringify({
+    ...context.manifest, summary: "Tests the action run history.",
+    pages: [{ ...page, summary: "Main.", sections: [{ id: section.id, actions: section.actions }] }],
+  }));
+  context.localizedBundleLoader.load = (locale) => loadLocalizedBundle(locale, context.repoRoot, tempRoot, tempRoot);
+  context.runProcess = async () => ({
+    exitCode: 0,
+    stdout: JSON.stringify({
+      schema: "wgsextract.result/1", status: "ok", manifest: manifestPath,
+      outputs: [{ path: card, role: "result_card", fingerprint }],
+      warnings: [{ code: "reads_unavailable" }, { code: "coverage_unavailable" }],
+    }),
+    stderr: "private terminal transcript",
+  });
+  const action = { pageID: "main", sectionID: "run", actionID: "run" };
+  const events = await readNDJSON(await apiFetch(baseURL, "/api/run/stream", { body: { action, context: runContext } }));
+  assert.equal(events.at(-1).type, "complete");
+  const response = await apiFetch(baseURL, "/api/manifest");
+  const body = await response.json();
+  assert.equal(response.status, 200, body.error);
+  const { bundleState: { jobHistory } } = body;
+  assert.equal(jobHistory.length, 1);
+  const [job] = jobHistory;
+  assert.equal(events.at(-1).result.historyCardID, job.id);
+  assert.equal(job.resultCard.path, card);
+  assert.deepEqual([job.title, job.primaryFile, job.kind, job.warningCount, job.resultDocumentPath], ["Run", "HG001", "warning", 2, manifestPath]);
+  assert.ok(job.startedAt > 0 && job.finishedAt >= job.startedAt);
+  assert.doesNotMatch(await readFile(path.join(tempRoot, "state.json"), "utf8"), /private terminal transcript/);
+
+  // An unchanged card copied or restored onto a new inode is still the same result.
+  await rename(card, `${card}.backup`);
+  await cp(`${card}.backup`, card);
+  const persistedCard = await apiFetch(baseURL, "/api/jobs/result-card", { body: { id: job.id } });
+  assert.equal((await persistedCard.json()).html, originalCard);
+  await writeFile(card, "<p>Replaced by a different run</p>");
+  assert.equal((await apiFetch(baseURL, "/api/jobs/result-card", { body: { id: job.id } })).status, 404);
+  const raced = await readNDJSON(await apiFetch(baseURL, "/api/run/stream", { body: { action, context: runContext } }));
+  assert.equal(raced.at(-1).type, "complete");
+  assert.equal(raced.at(-1).result.historyCardID, undefined);
+});
+
+test("#1971: disk history is bounded and a late completion cannot evict a visible live card", async (t) => {
+  const { baseURL, context, tempRoot } = await withTestServer(t);
+  context.manifest.pages[0].sections[0].actions[0].primaryInput = "sample";
+  context.manifest.resultDocument = { format: "wgsextract.result/1", executables: ["tool"] };
+  const card = path.join(tempRoot, "first.card.html");
+  const html = "<p>A warning from the first run</p>";
+  await writeFile(card, html);
+  const output = { path: card, role: "result_card", fingerprint: cardPublicationFingerprint(html) };
+  const slowStarted = Promise.withResolvers();
+  const finishSlow = Promise.withResolvers();
+  t.after(finishSlow.resolve);
+  context.runProcess = async (_command, [input]) => {
+    if (input === "slow.bam") {
+      slowStarted.resolve();
+      await finishSlow.promise;
+    }
+    return {
+      exitCode: 0,
+      stdout: JSON.stringify({
+        schema: "wgsextract.result/1", status: "ok", outputs: [output], warnings: [{ code: "reads_unavailable" }],
+      }),
+      stderr: "",
+    };
+  };
+  const action = { pageID: "main", sectionID: "run", actionID: "run" };
+  const run = (sample) => apiFetch(baseURL, "/api/run/stream", {
+    body: { action, context: { ...runContext, fieldValues: { sample } } },
+  }).then(readNDJSON);
+  const delayed = run("slow.bam");
+  await slowStarted.promise;
+  let firstCardID;
+  for (let index = 0; index < 200; index += 1) {
+    const events = await run(`sample-${index}.bam`);
+    if (index === 0) firstCardID = events.at(-1).result.historyCardID;
+  }
+  finishSlow.resolve();
+  await delayed;
+  const saved = await apiFetch(baseURL, "/api/state/save", { body: { state: { uiMode: "advanced" } } });
+  assert.equal(saved.status, 200);
+  const { jobHistory } = JSON.parse(await readFile(path.join(tempRoot, "state.json"), "utf8"));
+  assert.deepEqual(jobHistory.map(({ primaryFile }) => primaryFile), [
+    ...Array.from({ length: 49 }, (_, index) => `sample-${index + 151}.bam`), "slow.bam",
+  ]);
+  assert.ok(firstCardID);
+  assert.ok(jobHistory.every((job) => job.id !== firstCardID));
+  const firstCard = await apiFetch(baseURL, "/api/jobs/result-card", { body: { id: firstCardID } });
+  assert.equal(firstCard.status, 200);
+  assert.equal((await firstCard.json()).html, html);
 });
 
 test("PR #530 review: a bug report reads the last action run in the app, not the CLI's last run", async (t) => {
@@ -484,6 +721,30 @@ test("POST /api/run/stream rejects command bodies and unknown actions without ru
   assert.deepEqual(calls.runProcess, []);
 });
 
+test("#1973: data source failures distinguish the missing runtime from an unrelated exit 127", async (t) => {
+  const diagnostics = [
+    [127, { code: "setup-required", details: "Error: WGS Extract bundle runtime is not installed at /app/runtime.\nRun setup.\n" }],
+    [1, { code: "setup-required", details: "Cannot activate WGS Extract's runtime: invalid activation variable. Run Setup again.\n" }],
+    [1, { code: "setup-required", details: "run-wgsextract-env.ps1 : Pixi was not found. Run the WGS Extract setup action again.\r\n" }],
+    [127, { code: "command-unavailable", details: "scripts/list.sh: a-different-command: command not found\n" }],
+    [2, { code: "load-failed", details: "Invalid index: /data/WGS Extract runtime is not installed.bai\n" }],
+  ];
+  const { baseURL } = await withTestServer(t, {
+    async runProcess(_script, [sample]) {
+      const [exitCode, diagnostic] = diagnostics[Number(sample)];
+      return { exitCode, stdout: "", stderr: diagnostic.details };
+    },
+  });
+  const source = { pageID: "main", sectionID: "run", controlID: "library" };
+  for (const [index, [, diagnostic]] of diagnostics.entries()) {
+    const response = await apiFetch(baseURL, "/api/datasource", {
+      body: { source, context: { ...runContext, fieldValues: { sample: String(index) } } },
+    });
+    assert.equal(response.status, 500);
+    assert.deepEqual((await response.json()).dataSourceError, diagnostic);
+  }
+});
+
 test("data source row actions replace the declared ones for that control", async (t) => {
   const processCalls = [];
   const { baseURL } = await withTestServer(t, {
@@ -541,6 +802,29 @@ test("POST /api/setup/stream emits setup completion", async (t) => {
   assert.equal(calls.runProcess.length, 1);
 });
 
+for (const timing of ["during", "after"]) {
+  test(`#1715 submitted Setup consent cannot run ${timing} bundle replacement`, async (t) => {
+    const { baseURL, calls, context } = await withTestServer(t);
+    const { setupRevision } = await (await apiFetch(baseURL, "/api/manifest")).json();
+    const checking = Promise.withResolvers();
+    const changed = Promise.withResolvers();
+    t.mock.method(systemNetworkCost, "detect", async () => {
+      checking.resolve();
+      await changed.promise;
+      return "constrained";
+    });
+    const pending = apiFetch(baseURL, "/api/setup/stream", { body: { setupRevision, allowLargeDownload: true } });
+    await checking.promise;
+    if (timing === "during") context.setupContextChanging = true;
+    else context.setupRevision = setupRevision + 1;
+    changed.resolve();
+    const result = await pending;
+    assert.equal(result.status, 409);
+    assert.equal((await result.json()).error, "setupBundleChanged");
+    assert.equal(calls.runProcess.length, 0);
+  });
+}
+
 test("PR #531 review: nothing starts or writes while the workspace moves, so no change is lost with the old copy", async (t) => {
   let finishMove;
   const moving = new Promise((resolve) => {
@@ -561,14 +845,46 @@ test("PR #531 review: nothing starts or writes while the workspace moves, so no 
   await moveStarted;
   const blocked = await apiFetch(baseURL, "/api/setup/stream", { body: { locale: "en" } });
   assert.equal(blocked.status, 409);
-  assert.match((await blocked.json()).error, /being moved/);
+  assert.equal((await blocked.json()).error, "workspaceMoveInProgress");
+  const save = () => apiFetch(baseURL, "/api/config/save", { body: { controlID: "settings", values: { threads: "8" } } });
+  assert.equal((await save()).status, 409);
   assert.equal(calls.runProcess.length, 0);
 
   finishMove();
   assert.equal((await readNDJSON(await move)).at(-1).type, "complete");
+  assert.equal((await save()).status, 200);
   const after = await apiFetch(baseURL, "/api/setup/stream", { body: { locale: "en" } });
   assert.equal((await readNDJSON(after)).at(-1).type, "complete");
   assert.equal(calls.runProcess.length, 1);
+});
+
+test("#1322: another tab's older settings cannot undo a completed folder move", async (t) => {
+  const { baseURL, context, tempRoot } = await withTestServer(t, {
+    workspaceMoveRevision: "0",
+    async moveWorkspace() {
+      await writeFile(path.join(tempRoot, "config.toml"), 'threads = "9"\n');
+      await recordWorkspaceMove(context.manifest);
+    },
+  });
+  const manifest = async () => {
+    const response = await apiFetch(baseURL, "/api/manifest");
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const before = (await manifest()).workspaceMoveRevision;
+  const move = await readNDJSON(await apiFetch(baseURL, "/api/workspace-location/move", { body: { folder: "/elsewhere" } }));
+  assert.equal(move.at(-1).type, "complete");
+
+  const save = (revision) => apiFetch(baseURL, "/api/config/save", {
+    headers: { "x-wgse-workspace-revision": revision },
+    body: { controlID: "settings", values: { threads: "5" } },
+  });
+  const blocked = await save(before);
+  assert.equal(blocked.status, 409);
+  assert.equal((await blocked.json()).error, "workspaceMoveStale");
+  assert.match(await readFile(path.join(tempRoot, "config.toml"), "utf8"), /"9"/);
+  assert.equal((await save((await manifest()).workspaceMoveRevision)).status, 200);
+  assert.match(await readFile(path.join(tempRoot, "config.toml"), "utf8"), /"5"/);
 });
 
 test("disconnecting a setup stream cancels the running step and frees the workspace", async (t) => {
@@ -604,29 +920,36 @@ test("disconnecting a setup stream cancels the running step and frees the worksp
   assert.equal(runs.length, 2);
 });
 
+test("#1922: a move with leftover files completes and reports the old folder", async (t) => {
+  const { baseURL } = await withTestServer(t, {
+    async moveWorkspace() {
+      return "/old-workspace";
+    },
+  });
+  const response = await apiFetch(baseURL, "/api/workspace-location/move", { body: { folder: "/new-workspace" } });
+  assert.deepEqual((await readNDJSON(response)).at(-1), { type: "complete", remainingSource: "/old-workspace" });
+});
+
 test("#1234: a client that stops reading and disconnects mid-move releases the workspace lock", async (t) => {
   let blocked;
   const moveBlocked = new Promise((resolve) => {
     blocked = resolve;
   });
-  let settled;
-  const moveSettled = new Promise((resolve) => {
-    settled = resolve;
-  });
+  const moveSettled = Promise.withResolvers();
   const progress = { type: "progress", text: "x".repeat(256 * 1024) };
   const { baseURL, port } = await withTestServer(t, {
     async moveWorkspace(_target, emit, signal) {
-      try {
-        while (!signal.aborted) {
-          const written = emit(progress);
-          const waiting = await Promise.race([written.then(() => false), new Promise((resolve) => setTimeout(resolve, 50, true))]);
-          if (waiting) blocked();
-          await written;
-        }
+      while (!signal.aborted) {
+        const written = emit(progress);
+        const waiting = await Promise.race([written.then(() => false), new Promise((resolve) => setTimeout(resolve, 50, true))]);
+        if (waiting) blocked();
+        await written;
       }
-      finally {
-        settled();
-      }
+    },
+  }, {
+    onRequestSettled(url) {
+      // Callback completion alone does not mean the outer route has released the move lease.
+      if (url === "/api/workspace-location/move") moveSettled.resolve();
     },
   });
 
@@ -644,7 +967,7 @@ test("#1234: a client that stops reading and disconnects mid-move releases the w
     client.destroy();
   }
 
-  await within(moveSettled, 5000, "the move");
+  await within(moveSettled.promise, 5000, "the move");
   const after = await apiFetch(baseURL, "/api/setup/stream", { body: { locale: "en" } });
   assert.equal(after.status, 200);
   assert.equal((await readNDJSON(after)).at(-1).type, "complete");
@@ -785,4 +1108,50 @@ test("the prerequisite routes check the referenced action and install only what 
     ["tool", ["needs", "HG001"]],
     ["tool", ["install", "hs37d5"]],
   ]);
+});
+
+test("#1591 a fresh desktop blocks downloads until a choice, persists it, and preserves other settings", async (t) => {
+  const { baseURL } = await withTestServer(t, {}, { fresh: true });
+  const settingsPath = appSettingsPath();
+  await mkdir(path.dirname(settingsPath), { recursive: true });
+  await writeFile(settingsPath, JSON.stringify({ usersWorkspaces: { "test-bundle": "/kept" } }));
+
+  const settings = "/api/network-settings";
+  assert.equal((await apiFetch(baseURL, settings, { body: { mode: "fast" } })).status, 400);
+  assert.equal((await apiFetch(baseURL, settings, { body: { allowUpdateChecks: "yes" } })).status, 400);
+  assert.equal((await apiFetch(baseURL, settings, { body: { mode: "full" } })).status, 409);
+  const setup = "/api/setup/stream";
+  assert.equal((await apiFetch(baseURL, setup, { body: {} })).status, 403);
+  assert.equal((await apiFetch(baseURL, "/api/gene/iobio/open", { body: {} })).status, 403);
+
+  const declined = await apiFetch(baseURL, settings, { body: { consent: "deferred" } });
+  assert.equal((await declined.json()).recordedChoice, true);
+  assert.equal((await apiFetch(baseURL, setup, { body: { automatic: true } })).status, 403);
+  const stale = await apiFetch(baseURL, settings, { body: { consent: "accepted" } });
+  assert.equal((await stale.json()).recordedChoice, false);
+  await apiFetch(baseURL, settings, { body: { mode: "off" } });
+  const manifest = await (await apiFetch(baseURL, "/api/manifest")).json();
+  assert.equal(manifest.networkSettings.consent, "deferred");
+  assert.equal(manifest.networkSettings.allowUpdateChecks, false, "Not now turns update checks off");
+  assert.equal(manifest.networkSettings.mode, "off");
+  assert.equal((await apiFetch(baseURL, setup, { body: {} })).status, 403);
+  assert.deepEqual(JSON.parse(await readFile(settingsPath, "utf8")).usersWorkspaces, { "test-bundle": "/kept" });
+
+  // Running setup yourself answers the question Not now put off.
+  await apiFetch(baseURL, settings, { body: { mode: "full" } });
+  const manual = await apiFetch(baseURL, setup, { body: {} });
+  assert.equal(manual.status, 200);
+  await readNDJSON(manual);
+  const afterSetup = await (await apiFetch(baseURL, settings, { method: "GET" })).json();
+  assert.deepEqual([afterSetup.consent, afterSetup.allowUpdateChecks], ["accepted", false]);
+});
+
+test("#1591 setup over a metered connection requires confirmation even if the browser sends a request", async (t) => {
+  const { baseURL } = await withTestServer(t, {}, { detectedCost: "constrained" });
+  const route = "/api/setup/stream";
+  assert.equal((await apiFetch(baseURL, route, { body: { automatic: true, allowLargeDownload: true } })).status, 403);
+  assert.equal((await apiFetch(baseURL, route, { body: {} })).status, 403);
+  const confirmed = await apiFetch(baseURL, route, { body: { allowLargeDownload: true } });
+  assert.equal(confirmed.status, 200);
+  assert.equal((await readNDJSON(confirmed)).at(-1).type, "complete");
 });

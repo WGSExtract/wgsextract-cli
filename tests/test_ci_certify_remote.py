@@ -10,13 +10,15 @@ import shutil
 import signal
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from scripts.ci_certify_remote import REPOSITORY, RESULT, certify_remote
-from scripts.ci_certify_ssh import CANCEL, HOST, SUPERVISOR, ssh_command
+from scripts.ci_certify import host_platform
+from scripts.ci_certify_remote import BOOTSTRAP, REPOSITORY, certify_remote
+from scripts.ci_certify_ssh import CANCEL, PROBE, RESULT, SUPERVISOR, program_line
 
 
 @pytest.fixture
@@ -27,7 +29,10 @@ def remote_pr(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]
         ["git", "init", "-q", "-b", "ci/evil;echo-owned", "repo"], check=True
     )
     monkeypatch.chdir(tmp_path / "repo")
-    Path(".gitignore").write_text("out/\n")
+    Path("config.toml").write_text(
+        '[[certification.hosts]]\nalias = "mac-fixture"\nplatform = "macos-arm64"\n'
+    )
+    Path(".gitignore").write_text("out/\nconfig.toml\n")
     subprocess.run(["git", "add", ".gitignore"], check=True)
     subprocess.run(
         [
@@ -67,11 +72,18 @@ def transport(
     binding: str | None = None,
     before_binding: str | None = None,
     layer: str = "macos-arm64",
+    result_platform: str = "macos-arm64",
+    unavailable: str = "",
     disconnect: bool = False,
     moved_pr: bool = False,
     lock_refused: bool = False,
     cleanup_refused: bool = False,
     terminated: bool = False,
+    cancel_interrupted: bool = False,
+    forwarded_environment: str = "",
+    transport_does_not_start: bool = False,
+    lock_interrupted: bool = False,
+    remote_environment: dict[str, str] | None = None,
 ) -> tuple[list[dict[str, str]], list[str]]:
     popen = subprocess.Popen
     statuses: list[dict[str, str]] = []
@@ -81,33 +93,67 @@ def transport(
         output = ""
         exit_code = 0
         if command[0] == "ssh":
-            if command[-1] == ssh_command(CANCEL)[-1]:
+            if "-G" in command:
                 return popen(
-                    [
-                        sys.executable,
-                        "-c",
-                        "import sys; sys.stdin.readline(); "
-                        f"print('stopped'); sys.exit({int(cleanup_refused)})",
-                    ],
+                    [sys.executable, "-c", f"print({forwarded_environment!r}, end='')"],
                     *args,
                     **kwargs,
                 )
-            if terminated:
+            alias = command[-2]
+            if transport_does_not_start and kwargs.get("encoding"):
+                raise OSError("SSH did not start")
+            if terminated and kwargs.get("encoding"):
                 os.kill(os.getpid(), signal.SIGTERM)
+            if cancel_interrupted and "stderr" not in kwargs:
+                raise KeyboardInterrupt
+            if remote_environment is not None and kwargs.get("encoding"):
+                return popen(
+                    [
+                        sys.executable,
+                        "-u",
+                        "-c",
+                        "import sys; exec(sys.stdin.readline())",
+                    ],
+                    *args,
+                    **{**kwargs, "env": {**kwargs["env"], **remote_environment}},
+                )
+            probe_platform = (
+                result_platform
+                if remote_environment is not None
+                else "macos-arm64"
+                if alias == "mac-fixture"
+                else "windows-x64"
+            )
             result = {
                 "sha_before": before_binding
                 if before_binding is not None
                 else pr["head"]["sha"],
                 "sha_after": binding if binding is not None else pr["head"]["sha"],
                 "base": pr["base"]["sha"],
-                "platform": "macos-arm64",
+                "platform": result_platform,
                 "layer": layer,
                 "state": state,
             }
             output = "live remote test output\n"
             if not disconnect:
                 output += RESULT + json.dumps(result) + "\n"
-            exit_code = code
+            return popen(
+                [
+                    sys.executable,
+                    "-c",
+                    "import sys; first = sys.stdin.readline(); "
+                    f"probe = first.rstrip() == {program_line(PROBE).rstrip()!r}; "
+                    f"cancel = first.rstrip() == {program_line(CANCEL).rstrip()!r}; "
+                    f"ready = {alias != unavailable!r}; "
+                    "sys.stdin.readline() if not probe else None; "
+                    f"print('WGSE_READY {probe_platform}' if ready else 'offline') if probe "
+                    "else print('stopped') if cancel "
+                    f"else sys.stdout.write({output!r}); "
+                    f"sys.exit(int(not ready) if probe else {int(cleanup_refused)} if cancel else {code})",
+                ],
+                *args,
+                **kwargs,
+            )
         elif command[0] == "gh":
             if "comment" not in command:
                 fields = dict(part.split("=", 1) for part in command if "=" in part)
@@ -123,6 +169,8 @@ def transport(
         elif command[0] == "agent-coord":
             locks.append(command[1])
             exit_code = 1 if command[1] == "lock" and lock_refused else 0
+            if command[1] == "lock" and lock_interrupted:
+                signal.raise_signal(signal.SIGTERM)
         else:
             return popen(command, *args, **kwargs)
         # A real pipe/process preserves streaming, EOF and exit-code behavior.
@@ -130,8 +178,7 @@ def transport(
             [
                 sys.executable,
                 "-c",
-                f"import sys; sys.stdin.readline() if {command[0] == 'ssh'!r} else None; "
-                f"sys.stdout.write({output!r}); sys.exit({exit_code})",
+                f"import sys; sys.stdout.write({output!r}); sys.exit({exit_code})",
             ],
             *args,
             **kwargs,
@@ -141,12 +188,26 @@ def transport(
     return statuses, locks
 
 
-def certify(pr: dict[str, Any]) -> None:
+def certify(
+    pr: dict[str, Any],
+    *,
+    remote: str = "mac-fixture",
+    generic: bool = False,
+    config: Path = Path("config.toml"),
+    prepared_only: bool = False,
+) -> None:
     certify_remote(
         REPOSITORY,
         pr,
         pr["head"]["sha"],
-        argparse.Namespace(platform_only=True, generic_only=False, workers=1),
+        argparse.Namespace(
+            platform_only=not generic,
+            generic_only=generic,
+            remote=remote,
+            remote_config=config,
+            prepared_only=prepared_only,
+            workers=1,
+        ),
     )
 
 
@@ -158,12 +219,12 @@ def test_972_remote_success_streams_and_posts_local_log_digest(
     statuses, locks = transport(monkeypatch, remote_pr)
     certify(remote_pr)
     sha = remote_pr["head"]["sha"]
-    log = Path("out/certify") / sha / f"remote-{HOST}/macos-arm64/run.log"
+    log = Path("out/certify") / sha / "remote-mac-fixture/macos-arm64/run.log"
     digest = hashlib.sha256(log.read_bytes()).hexdigest()
     assert "live remote test output" in capsys.readouterr().out
     assert "live remote test output" in log.read_text()
     assert [status["state"] for status in statuses] == ["pending", "success"]
-    assert HOST in statuses[-1]["description"]
+    assert "mac-fixture" in statuses[-1]["description"]
     assert digest in statuses[-1]["description"]
     assert locks == ["lock", "unlock"]
 
@@ -179,8 +240,10 @@ def test_972_remote_success_streams_and_posts_local_log_digest(
         ({"disconnect": True, "code": 255}, "error"),
         ({"moved_pr": True}, "error"),
         ({"state": "success", "code": 1}, "error"),
+        ({"result_platform": "windows-x64"}, "error"),
         ({"lock_refused": True}, "error"),
         ({"cleanup_refused": True}, "error"),
+        ({"cancel_interrupted": True}, "error"),
         pytest.param(
             {"terminated": True},
             "error",
@@ -200,10 +263,15 @@ def test_972_refusals_never_publish_test_failure(
     statuses, locks = transport(monkeypatch, remote_pr, **options)
     with pytest.raises((ValueError, subprocess.SubprocessError)):
         certify(remote_pr)
-    assert [status["state"] for status in statuses] == ["pending", expected]
+    assert [status["state"] for status in statuses] == (
+        [] if options.get("lock_refused") else ["pending", expected]
+    )
     assert locks == (
         ["lock"]
-        if options.get("lock_refused") or options.get("cleanup_refused")
+        if any(
+            options.get(flag)
+            for flag in ("lock_refused", "cleanup_refused", "cancel_interrupted")
+        )
         else ["lock", "unlock"]
     )
 
@@ -226,49 +294,364 @@ def test_972_generic_only_posts_only_its_remote_layer(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     statuses, locks = transport(monkeypatch, remote_pr, layer="generic")
-    certify_remote(
-        REPOSITORY,
-        remote_pr,
-        remote_pr["head"]["sha"],
-        argparse.Namespace(platform_only=False, generic_only=True, workers=1),
-    )
+    certify(remote_pr, generic=True)
     assert [status["state"] for status in statuses] == ["pending", "success"]
     assert {status["context"] for status in statuses} == {"local-ci/generic"}
     assert locks == ["lock", "unlock"]
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX SSH process groups")
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="Uses POSIX remote executable fixtures"
+)
+@pytest.mark.parametrize(
+    ("scenario", "refusal"),
+    [
+        ("missing-wheel", "missing or corrupt wheel archive"),
+        ("missing-checkout", "checkout is not prepared"),
+        ("busy", "test coordinator has no free slot"),
+        ("prepared", None),
+    ],
+)
+def test_1632_prepared_only_remote_bootstrap(
+    remote_pr: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    scenario: str,
+    refusal: str | None,
+) -> None:
+    if shutil.disk_usage(tmp_path).free < 30 * 1024**3:
+        pytest.skip("Remote bootstrap requires its 30 GiB disk reserve")
+    head = remote_pr["head"]["sha"]
+    remote_pr["base"]["sha"] = head
+    home = tmp_path / "remote-home"
+    root = home / "src/wgsextract-cli"
+    root.parent.mkdir(parents=True)
+    origin = tmp_path / "origin.git"
+    git = shutil.which("git")
+    assert git is not None
+    subprocess.run([git, "clone", "-q", str(origin), str(root)], check=True)
+    checkout = root / "scratch" / f"certify-{head}"
+    if scenario != "missing-checkout":
+        subprocess.run(
+            [
+                git,
+                "-C",
+                str(root),
+                "worktree",
+                "add",
+                "-q",
+                "--detach",
+                str(checkout),
+                head,
+            ],
+            check=True,
+        )
+    bin_dir = home / ".pixi/bin"
+    bin_dir.mkdir(parents=True)
+    audit = home / "tool-events"
+    worker = Path(__file__).resolve().parents[1] / "scripts/ci_certify_remote_worker.py"
+    package = {"name": "retained", "kind": "pypi", "version": "1", "sha256": "a" * 64}
+    metadata = "Name: retained\nVersion: 1\n"
+    if scenario == "prepared":
+        wheels = checkout / "out/certify/inputs/wheels"
+        wheels.mkdir(parents=True)
+        wheel = wheels / "retained.whl"
+        with zipfile.ZipFile(wheel, "w") as archive:
+            archive.writestr("retained-1.dist-info/METADATA", metadata)
+        package["sha256"] = hashlib.sha256(wheel.read_bytes()).hexdigest()
+        wheel.rename(wheels / f"{package['sha256']}.whl")
+    environments = (
+        ("default", "dev") if scenario in {"missing-wheel", "prepared"} else ()
+    )
+    for name in environments:
+        prefix = checkout / ".pixi/envs" / name
+        meta = prefix / "conda-meta"
+        meta.mkdir(parents=True)
+        (meta / "pixi").touch()
+        dist = prefix / "lib/python3/site-packages/retained-1.dist-info"
+        dist.mkdir(parents=True)
+        (dist / "METADATA").write_text(metadata)
+        (dist / "RECORD").write_text("retained-1.dist-info/RECORD,,\n")
+    if checkout.exists():
+        # Keep prepared environments and logs out of the clean-tree check.
+        with (root / ".git/info/exclude").open("a") as ignore:
+            ignore.write("\n.pixi/\nscratch/\n")
+
+    tools = {
+        "git": f"""
+if 'fetch' in args:
+    note('fetch')
+    args = [{str(origin)!r} if arg == 'https://github.com/WGSExtract/wgsextract-cli.git'
+            else arg for arg in args]
+os.execv({git!r}, [{git!r}, *args])
+""",
+        "agent-coord": f"""
+if args[0] == 'check':
+    note('capacity check')
+    if {scenario == "busy"!r}:
+        raise SystemExit('test coordinator has no free slot')
+elif args[0] == 'run':
+    note('worker admission')
+    command = args[args.index('--') + 1:]
+    os.execvp(command[0], command)
+""",
+        "pixi": f"""
+if args[0] == 'list':
+    print(json.dumps({[package]!r}))
+elif 'scripts/ci_certify_remote_worker.py' in args:
+    note('prepared worker' if '--prepared-only' in args else 'ordinary worker')
+    worker_args = args[args.index('scripts/ci_certify_remote_worker.py') + 1:]
+    os.execv(sys.executable, [sys.executable, {str(worker)!r}, *worker_args])
+elif 'scripts/ci_certify_setup.py' in args or 'install' in args:
+    note('provisioned')
+    raise SystemExit('unexpected remote provisioning')
+""",
+    }
+    for tool, body in tools.items():
+        executable = bin_dir / tool
+        executable.write_text(
+            f"#!{sys.executable}\nimport json, os, sys\nfrom pathlib import Path\n"
+            f"args = sys.argv[1:]\ndef note(event):\n"
+            f"    with Path({str(audit)!r}).open('a') as log:\n"
+            f"        log.write(event + '\\n')\n{body}"
+        )
+        executable.chmod(0o700)
+
+    platform = host_platform()
+    config = tmp_path / "remote-hosts.toml"
+    config.write_text(
+        f'[[certification.hosts]]\nalias = "prepared-host"\nplatform = "{platform}"\n'
+    )
+    statuses, locks = transport(
+        monkeypatch,
+        remote_pr,
+        result_platform=platform,
+        remote_environment={"HOME": str(home), "PATH": os.environ["PATH"]},
+    )
+    if refusal is None:
+        certify(
+            remote_pr,
+            remote="prepared-host",
+            config=config,
+            generic=True,
+            prepared_only=True,
+        )
+    else:
+        with pytest.raises(
+            ValueError, match="Remote (certification|transport/setup) refused"
+        ):
+            certify(
+                remote_pr,
+                remote="prepared-host",
+                config=config,
+                generic=True,
+                prepared_only=True,
+            )
+    log = Path("out/certify") / head / "remote-prepared-host/generic/run.log"
+    if refusal is not None:
+        assert refusal in log.read_text()
+    assert [entry["state"] for entry in statuses] == [
+        "pending",
+        "success" if refusal is None else "error",
+    ]
+    assert locks == ["lock", "unlock"]
+    events = audit.read_text().splitlines() if audit.exists() else []
+    assert "provisioned" not in events
+    if scenario in {"missing-checkout", "busy"}:
+        assert events == (["capacity check"] if scenario == "busy" else [])
+        assert checkout.exists() == (scenario == "busy")
+    else:
+        assert "prepared worker" in events
+
+
+def test_1495_selects_next_native_windows_host(
+    remote_pr: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    config = tmp_path / "config.toml"
+    config.write_text(
+        '[[certification.hosts]]\nalias = "windows-offline"\nplatform = "windows-x64"\n'
+        '[[certification.hosts]]\nalias = "windows-fixture"\nplatform = "windows-x64"\n'
+    )
+    statuses, locks = transport(
+        monkeypatch,
+        remote_pr,
+        unavailable="windows-offline",
+        result_platform="windows-x64",
+        layer="windows-x64",
+    )
+    certify(remote_pr, remote="windows-x64", config=config)
+    assert [status["state"] for status in statuses] == ["pending", "success"]
+    assert statuses[-1]["context"] == "local-ci/windows-x64"
+    assert statuses[-1]["description"].startswith("windows-fixture ")
+    assert locks == ["lock", "unlock"]
+
+
+def test_1495_rejects_unregistered_ssh_options(
+    remote_pr: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    statuses, locks = transport(monkeypatch, remote_pr)
+    with pytest.raises(ValueError, match="No registered certification host"):
+        certify(remote_pr, remote="-oProxyCommand=anything")
+    assert not statuses and not locks
+
+
+@pytest.mark.parametrize("has_config", [False, True])
+def test_remote_macos_requires_a_registered_host(
+    remote_pr: dict[str, Any], monkeypatch: pytest.MonkeyPatch, has_config: bool
+) -> None:
+    config = Path("unconfigured-hosts.toml")
+    if has_config:
+        config.write_text("[certification]\nhosts = []\n")
+    statuses, locks = transport(monkeypatch, remote_pr)
+    with pytest.raises(ValueError, match="No registered certification host") as error:
+        certify(remote_pr, remote="macos-arm64", config=config)
+    assert str(config) in str(error.value)
+    assert "[[certification.hosts]]" in str(error.value)
+    assert not statuses and not locks
+
+
+@pytest.mark.parametrize(
+    "forwarding", ["setenv GITHUB_TOKEN=dummy-value\n", "sendenv unused PATH\n"]
+)
+def test_1495_refuses_ssh_environment_forwarding_without_publishing(
+    remote_pr: dict[str, Any], monkeypatch: pytest.MonkeyPatch, forwarding: str
+) -> None:
+    statuses, locks = transport(
+        monkeypatch, remote_pr, forwarded_environment=forwarding
+    )
+    with pytest.raises(ValueError, match="forwards environment data"):
+        certify(remote_pr)
+    assert not statuses and not locks
+
+
+def test_1495_ssh_startup_failure_releases_unused_host(
+    remote_pr: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    statuses, locks = transport(
+        monkeypatch, remote_pr, transport_does_not_start=True, cleanup_refused=True
+    )
+    with pytest.raises(OSError, match="SSH did not start"):
+        certify(remote_pr)
+    assert statuses[-1]["state"] == "error"
+    assert locks == ["lock", "unlock"]
+
+
+def test_1495_invalid_registration_points_to_config_file(
+    remote_pr: dict[str, Any], tmp_path: Path
+) -> None:
+    config = tmp_path / "host-registry.toml"
+    config.write_text("[[certification.hosts]\n")
+    with pytest.raises(ValueError, match="host-registry.toml"):
+        certify(remote_pr, config=config)
+
+
+def test_1495_interrupt_during_lock_grant_releases_unused_host(
+    remote_pr: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    statuses, locks = transport(monkeypatch, remote_pr, lock_interrupted=True)
+    with pytest.raises(ValueError, match="interrupted by signal"):
+        certify(remote_pr)
+    assert not statuses
+    assert locks == ["lock", "unlock"]
+
+
+@pytest.mark.parametrize(
+    "config_key", ["url.{uri}.insteadOf", "http.https://github.com/.extraHeader"]
+)
+def test_1495_refuses_repository_local_public_https_overrides(
+    tmp_path: Path, config_key: str
+) -> None:
+    if shutil.disk_usage(tmp_path).free < 30 * 1024**3:
+        pytest.skip("Remote bootstrap requires its 30 GiB disk reserve")
+    checkout = tmp_path / "src/wgsextract-cli"
+    checkout.mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", str(checkout)], check=True)
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(checkout),
+            "config",
+            config_key.format(uri=tmp_path.as_uri()),
+            "https://github.com/",
+        ],
+        check=True,
+    )
+    run = subprocess.run(
+        [sys.executable, "-c", BOOTSTRAP],
+        env={**os.environ, "HOME": str(tmp_path), "USERPROFILE": str(tmp_path)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert run.returncode != 0
+    assert "unmodified public HTTPS" in run.stderr
+
+
 def test_972_disconnect_reaps_remote_test_children(tmp_path: Path) -> None:
     if shutil.disk_usage(tmp_path).free < 30 * 1024**3:
         pytest.skip("Remote supervisor integration needs its 30 GiB disk reserve")
     child_script = (
-        "import subprocess, sys, time; "
-        "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(300)']); "
+        "import os, subprocess, sys, time; "
+        "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(300)'], "
+        "start_new_session=os.name != 'nt'); "
         "print(child.pid, flush=True); time.sleep(300)"
     )
     run_id = "a" * 32
+    env = {**os.environ, "HOME": str(tmp_path), "USERPROFILE": str(tmp_path)}
+    supervisor = [sys.executable, "-u", "-c", SUPERVISOR]
+
+    def request(identifier: str, script: str) -> str:
+        return json.dumps({"id": identifier, "script": script}) + "\n"
+
     with subprocess.Popen(
-        [sys.executable, "-u", "-c", SUPERVISOR],
-        env={**os.environ, "HOME": str(tmp_path)},
+        supervisor,
+        env=env,
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
     ) as process:
         assert process.stdin is not None and process.stdout is not None
-        process.stdin.write(json.dumps({"id": run_id, "script": child_script}) + "\n")
+        process.stdin.write(request(run_id, child_script))
         process.stdin.flush()
         pid = int(process.stdout.readline())
+        retry = subprocess.run(
+            supervisor,
+            env=env,
+            input=request("b" * 32, "print('retry bootstrapped')"),
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+        assert retry.returncode == 2
+        assert "Another remote certification" in retry.stdout
+        assert "retry bootstrapped" not in retry.stdout
         process.stdin.close()
         assert process.wait(timeout=15) == 2
         output = process.stdout.read()
     assert "disconnected" in output
     control = tmp_path / "src/wgsextract-cli/out/certify/remote-control"
     assert (control / (run_id + ".done")).is_file()
-    status = subprocess.run(
-        ["ps", "-o", "stat=", "-p", str(pid)],
-        text=True,
-        stdout=subprocess.PIPE,
-        check=False,
-    )
-    assert not status.stdout.strip() or status.stdout.strip().startswith("Z")
+    with subprocess.Popen(
+        supervisor, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+    ) as retry_process:
+        assert retry_process.stdin is not None and retry_process.stdout is not None
+        retry_process.stdin.write(request("c" * 32, "print('retry bootstrapped')"))
+        retry_process.stdin.flush()
+        assert retry_process.stdout.readline().strip() == "retry bootstrapped"
+        assert retry_process.wait(timeout=15) == 0
+    if sys.platform == "win32":
+        rows = subprocess.check_output(
+            ["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"], text=True
+        )
+        assert f'"{pid}"' not in rows
+    else:
+        status = subprocess.run(
+            ["ps", "-o", "stat=", "-p", str(pid)],
+            text=True,
+            stdout=subprocess.PIPE,
+            check=False,
+        )
+        assert not status.stdout.strip() or status.stdout.strip().startswith("Z")

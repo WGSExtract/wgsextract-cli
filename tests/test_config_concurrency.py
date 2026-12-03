@@ -162,3 +162,22 @@ def test_1230_a_save_that_cannot_get_the_lock_fails_loudly(temp_config):
         child.kill()
         child.wait()
     assert temp_config.read_text() == 'output_directory = "/out"\n'
+
+
+def test_1713_save_config_expands_paths_but_preserves_literal_settings(tmp_path):
+    path = tmp_path / "config.toml"
+    with config.scoped_config(path):
+        config.save_config(
+            {
+                "output_directory": "~/results",
+                "y_tree": "~/tree-id",
+                "report_gene_list": Path("~/gene-list.bed"),
+            }
+        )
+        expected = {
+            "output_directory": str(Path.home() / "results"),
+            "y_tree": "~/tree-id",
+            "report_gene_list": str(Path.home() / "gene-list.bed"),
+        }
+        assert config.load_config() == expected
+        assert tomllib.loads(path.read_text()) == expected

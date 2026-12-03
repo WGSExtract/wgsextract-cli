@@ -4,13 +4,17 @@ import os
 import random
 import re
 import shutil
+import signal
+import subprocess
+import sys
 import time
+from contextlib import suppress
 from pathlib import Path
 
 import psutil
 import pytest
 
-from tests.fake_tools import python_tool, require_bare_name_fakes
+from tests.fake_tool_launchers import python_tool, require_bare_name_fakes
 from tests.htslib_helpers import needs_htslib, run_wgsextract, sam_to_bam, write_fasta
 from wgsextract_cli import api
 from wgsextract_cli.commands.vcf import contig_calling
@@ -450,9 +454,11 @@ def test_several_samples_are_called_in_one_stream(
     assert "contigs with" not in caplog.text
 
 
-def _decoy_heavy(root: Path) -> tuple[str, str]:
+@pytest.fixture(scope="module")
+def decoy_heavy(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, str]:
     """A 120 kb contig, 40 small read-bearing contigs (two with 300-read deep
     patches) and 3,000 empty 1 kb decoys, like hs38DH's header."""
+    root = tmp_path_factory.mktemp("decoy-calls")
     rng = random.Random(3)
     lengths = {"chrBig": 120_000}
     lengths |= {f"chrUn_{i}": 1_500 for i in range(40)}
@@ -495,12 +501,15 @@ def _decoy_heavy(root: Path) -> tuple[str, str]:
 @needs_htslib
 @pytest.mark.parametrize("indels", [False, True])
 def test_many_small_contigs_are_called_in_a_few_jobs(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture, indels: bool
+    decoy_heavy: tuple[str, str],
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    indels: bool,
 ) -> None:
     # PR #560 review: one pipeline per contig made an hs38DH-style header
     # (thousands of decoys) 14x slower in parallel than serially.
     caplog.set_level(logging.INFO)
-    serial, parallel = _bodies(_decoy_heavy(tmp_path), tmp_path, indels=indels)
+    serial, parallel = _bodies(decoy_heavy, tmp_path, indels=indels)
     assert serial == parallel
     assert "chrUn_3\t" in serial and "chrUn_39\t" in serial
     jobs = re.search(r"Calling (\d+) contigs in (\d+) jobs", caplog.text)
@@ -640,6 +649,58 @@ def _gone(pid: int) -> bool:
         return psutil.Process(pid).status() == psutil.STATUS_ZOMBIE
     except psutil.NoSuchProcess:
         return True
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process signalling")
+def test_1746_interrupt_stops_replay_pipelines_while_waiting_for_pipe_bytes(tmp_path):
+    pids = [tmp_path / f"{stage}.pid" for stage in ("source", "sink")]
+    script = """
+import argparse, sys
+from pathlib import Path
+from wgsextract_cli.cli.bootstrap import signal_handlers
+from wgsextract_cli.cli.dispatch import dispatch_command
+from wgsextract_cli.commands.vcf.contig_calling import _pump, _tee
+
+def command(args):
+    child = (
+        "import os,sys,time; from pathlib import Path; "
+        "p=Path(sys.argv[1]); q=p.with_suffix('.new'); "
+        "q.write_text(str(os.getpid())); q.replace(p); time.sleep(60)"
+    )
+    source, sink = ([sys.executable, "-c", child, pid] for pid in sys.argv[1:])
+    _pump(source, [[sink]], _tee, description="Deep-site replay", cancel_event=None)
+
+with signal_handlers():
+    dispatch_command(argparse.Namespace(
+        func=command, command="test", outdir=str(Path(sys.argv[1]).parent)
+    ), set())
+"""
+    stderr = tmp_path / "replay.stderr"
+    with (
+        stderr.open("wb") as errors,
+        subprocess.Popen(
+            [sys.executable, "-c", script, *pids],
+            stdout=subprocess.DEVNULL,
+            stderr=errors,
+        ) as cli,
+    ):
+        try:
+            deadline = time.monotonic() + 10
+            while not all(p.is_file() for p in pids):
+                assert time.monotonic() < deadline and cli.poll() is None, (
+                    stderr.read_text()
+                )
+                time.sleep(0.01)
+            cli.send_signal(signal.SIGINT)
+            assert cli.wait(timeout=6) == 130, stderr.read_text()
+            assert all(_gone(int(p.read_text())) for p in pids)
+        finally:
+            if cli.poll() is None:
+                cli.kill()
+            for path in pids:
+                if path.exists() and not _gone(pid := int(path.read_text())):
+                    with suppress(ProcessLookupError):
+                        os.kill(pid, signal.SIGKILL)
 
 
 @needs_htslib

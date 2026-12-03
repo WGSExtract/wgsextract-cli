@@ -1,66 +1,43 @@
-import difflib
-import logging
+from __future__ import annotations
+
 import os
 import sys
 import threading
 from collections.abc import Iterable, Iterator, Mapping, MutableMapping
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, TypeVar, cast, overload
+from typing import TYPE_CHECKING, Any, TypeVar, cast, overload
 
-from platformdirs import user_config_dir
+from wgsextract_cli.core._context_state import ConfigState, execution
+from wgsextract_cli.core.errors import WGSExtractError
+from wgsextract_cli.core.workspace_activity import relocated_config_path, workspace_use
 
-from wgsextract_cli.core.atomic_output import atomic_write
-from wgsextract_cli.core.execution_context import ConfigState, bound, current
-from wgsextract_cli.core.file_lock import shared_file_lock
-from wgsextract_cli.core.paths import expand_path, windows_local_app_dir
-from wgsextract_cli.core.settings_schema import (
-    DEV_SETTINGS,
-    DEV_TABLE,
-    MOVED_TO_DEV,
-    SERVER_SETTINGS,
-    SETTINGS,
-    DevSettings,
-    InvalidSetting,
-    ServerSettings,
-    Settings,
-    check_values,
-)
-from wgsextract_cli.core.users_workspace import (
-    claim_users_workspace,
-    default_mygenomes_library,
-    existing_mygenomes_library,
-    users_workspace,
-)
-from wgsextract_cli.core.utils import WGSExtractError
-
-# For Python < 3.11, use tomli
-if sys.version_info >= (3, 11):
-    import tomllib
-else:
-    import tomli as tomllib
+if TYPE_CHECKING:
+    from wgsextract_cli.core.settings_schema import Settings
 
 APP_NAME = "wgsextract"
 APP_AUTHOR = "theontho"
 T = TypeVar("T")
 _warned_unknown_keys: set[tuple[str, str]] = set()
 
-# The settings whose leading ~ loading expands (core/settings_schema.py).
-PATH_SETTINGS = frozenset(name for name, item in SETTINGS.items() if item.info.path)
-DEV_PATH_SETTINGS = frozenset(
-    name for name, item in DEV_SETTINGS.items() if item.info.path
-)
-
 
 def _normalize_path_setting(value: Any) -> Any:
     if isinstance(value, Path):
         return str(value.expanduser())
     if isinstance(value, str):
+        from wgsextract_cli.core.paths import expand_path
+
         return expand_path(value)
     return value
 
 
 def normalize_config_paths(config: dict[str, Any]) -> dict[str, Any]:
+    from wgsextract_cli.core.settings_schema import (
+        DEV_PATH_SETTINGS,
+        DEV_TABLE,
+        PATH_SETTINGS,
+    )
+
     for key in PATH_SETTINGS:
         if key in config:
             config[key] = _normalize_path_setting(config[key])
@@ -111,6 +88,16 @@ def _validate_config_types(
     *,
     allow_invalid_threads: bool = False,
 ) -> None:
+    from wgsextract_cli.core.settings_schema import (
+        DEV_SETTINGS,
+        DEV_TABLE,
+        MOVED_TO_DEV,
+        SERVER_SETTINGS,
+        SETTINGS,
+        InvalidSetting,
+        check_values,
+    )
+
     server = config.get("server", {})
     if not isinstance(server, Mapping):
         raise WGSExtractError(f"Invalid [server] table in {config_path}.")
@@ -163,22 +150,32 @@ def _canonical(key: str) -> str:
 
 
 def _warn_unknown(keys: Iterable[str], known: Iterable[str], where: str) -> None:
-    known = list(known)
-    for key in sorted(keys):
+    keys = sorted(keys)
+    if not keys:
+        return
+    import logging
+    from difflib import get_close_matches
+
+    candidates = list(known)
+    for key in keys:
         identity = (where, key)
         if identity in _warned_unknown_keys:
             continue
         _warned_unknown_keys.add(identity)
-        matches = difflib.get_close_matches(key, known, n=1)
+        matches = get_close_matches(key, candidates, n=1)
         hint = f" Did you mean {matches[0]!r}?" if matches else ""
         logging.warning(f"Unknown setting {key!r} in {where}.{hint}")
 
 
 def get_config_dir() -> Path:
     """Get the standard user configuration directory for this app."""
-    return windows_local_app_dir(APP_NAME, APP_AUTHOR) or Path(
-        user_config_dir(APP_NAME, APP_AUTHOR)
-    )
+    from wgsextract_cli.core.paths import windows_local_app_dir
+
+    if directory := windows_local_app_dir(APP_NAME, APP_AUTHOR):
+        return directory
+    from platformdirs import user_config_dir
+
+    return Path(user_config_dir(APP_NAME, APP_AUTHOR))
 
 
 # The process's configuration: what the CLI's --config selects and library
@@ -192,11 +189,16 @@ _load_lock = threading.RLock()
 
 def _state() -> ConfigState:
     """The configuration of the running operation."""
-    return current().config or _PROCESS_CONFIG
+    context = execution.get()
+    return (
+        context.config
+        if context is not None and context.config is not None
+        else _PROCESS_CONFIG
+    )
 
 
 def _resolve(path: str | os.PathLike[str] | None) -> Path | None:
-    return Path(path).expanduser().resolve() if path else None
+    return relocated_config_path(Path(path).expanduser().resolve()) if path else None
 
 
 def set_config_path(path: str | os.PathLike[str] | None) -> None:
@@ -206,9 +208,19 @@ def set_config_path(path: str | os.PathLike[str] | None) -> None:
 
 
 def config_args(*, keep_awake: bool | None = None) -> list[str]:
-    """Forward the config file and sleep override without changing default argv."""
+    """What a wgsextract subprocess inherits: the config file, the sleep
+    override, the temporary folder and the folders it may read (a server
+    job's), without changing default argv."""
+    from wgsextract_cli.core import read_scope
+    from wgsextract_cli.core.execution_context import current
+
     selected = _state().path
     args = ["--config", str(selected)] if selected else []
+    context = current()
+    if context.network_mode is not None:
+        args += ["--network", context.network_mode]
+    if context.allow_large_download:
+        args.append("--allow-large-download")
     if keep_awake or (keep_awake is False and settings.get("keep_awake", False)):
         args.append("--keep-awake" if keep_awake else "--no-keep-awake")
     # An internal step's card would describe the step; its caller writes its own.
@@ -219,7 +231,7 @@ def config_args(*, keep_awake: bool | None = None) -> list[str]:
     temporary = configured_temp_directory()
     if temporary:
         args += ["--tmp-dir", temporary]
-    return args
+    return args + read_scope.child_args()
 
 
 def legacy_config_paths() -> list[Path]:
@@ -233,6 +245,8 @@ def legacy_config_paths() -> list[Path]:
 def default_config_path() -> Path:
     """config.toml in the users workspace, unless an older install already
     keeps one where the CLI used to (it stays there)."""
+    from wgsextract_cli.core.users_workspace import users_workspace
+
     workspace_config = users_workspace() / "config.toml"
     for legacy in legacy_config_paths():
         if legacy.is_file():
@@ -248,15 +262,27 @@ def get_config_path() -> Path:
 
 def read_toml(path: Path) -> dict[str, Any]:
     """Parse a TOML file, accepting the UTF-8 byte-order mark Windows editors add."""
-    return tomllib.loads(path.read_bytes().decode("utf-8-sig"))
+    return _read_toml(path, settings_errors=False)
 
 
-def _read_settings_file(path: Path) -> dict[str, Any]:
+def _read_toml(path: Path, *, settings_errors: bool) -> dict[str, Any]:
+    data = path.read_bytes()
+    if not data:
+        return {}
+    if sys.version_info >= (3, 11):
+        import tomllib
+    else:
+        import tomli as tomllib
+
     try:
-        return read_toml(path)
+        return tomllib.loads(data.decode("utf-8-sig"))
     except tomllib.TOMLDecodeError as e:
+        if not settings_errors:
+            raise
         raise WGSExtractError(f"Invalid TOML in {path}: {e}") from e
     except UnicodeDecodeError as e:
+        if not settings_errors:
+            raise
         raise WGSExtractError(f"Invalid UTF-8 in {path} at byte {e.start + 1}") from e
 
 
@@ -264,30 +290,46 @@ def load_config() -> dict[str, Any]:
     """
     Load configuration from the standard config file.
     """
-    config = {}
-
-    # Load from config.toml
     config_path = get_config_path()
-    workspace_config = users_workspace() / "config.toml"
-    if (
-        _state().path is None
-        and config_path.is_file()
-        and workspace_config.is_file()
-        and config_path.resolve() != workspace_config.resolve()
-    ):
-        logging.warning(
-            "Multiple configuration files exist: using existing CLI config %s; "
-            "ignoring workspace config %s. Use --config PATH to choose explicitly.",
-            config_path,
-            workspace_config,
-        )
+    if _state().path is None:
+        from wgsextract_cli.core.users_workspace import users_workspace
+
+        workspace_config = users_workspace() / "config.toml"
+        if (
+            config_path.is_file()
+            and workspace_config.is_file()
+            and config_path.resolve() != workspace_config.resolve()
+        ):
+            import logging
+
+            logging.warning(
+                "Multiple configuration files exist: using existing CLI config %s; "
+                "ignoring workspace config %s. Use --config PATH to choose explicitly.",
+                config_path,
+                workspace_config,
+            )
+    config = {}
     if config_path.exists():
         try:
-            config = _read_settings_file(config_path)
+            config = _read_toml(config_path, settings_errors=True)
         except OSError as e:
+            import logging
+
             logging.warning(f"Ignoring unreadable config {config_path}: {e}")
+    if not config:
+        return config
+
+    from wgsextract_cli.core.settings_schema import (
+        DEV_SETTINGS,
+        DEV_TABLE,
+        MOVED_TO_DEV,
+        SERVER_SETTINGS,
+        SETTINGS,
+    )
 
     for legacy_key in LEGACY_SETTINGS & config.keys():
+        import logging
+
         logging.debug(f"Ignoring obsolete setting {legacy_key!r} in {config_path}")
         del config[legacy_key]
 
@@ -355,10 +397,16 @@ settings: MutableMapping[str, Any] = _Settings()
 
 def reload_settings() -> None:
     """Re-load configuration from disk and drop results derived from it."""
-    from wgsextract_cli.core.dependencies import clear_tool_caches
-
     _load()
-    clear_tool_caches()
+    # There is nothing to invalidate in a subsystem we haven't used yet.
+    if "wgsextract_cli.core.dependencies" in sys.modules:
+        from wgsextract_cli.core.dependencies import clear_tool_caches
+
+        clear_tool_caches()
+    elif "wgsextract_cli.core.remote_input" in sys.modules:
+        from wgsextract_cli.core.remote_input import clear_remote_input_cache
+
+        clear_remote_input_cache()
 
 
 def _load() -> None:
@@ -391,6 +439,8 @@ def snapshot_config() -> ConfigState:
 def select_process_config(path: str | os.PathLike[str] | None) -> None:
     """Select and load the process's config.toml (the user's when None), even
     from inside a ``scoped_config`` or a call running on its own snapshot."""
+    from wgsextract_cli.core.execution_context import bound
+
     with _load_lock, bound(config=None):
         set_config_path(path)
         reload_settings()
@@ -402,8 +452,8 @@ def scoped_config(path: str | os.PathLike[str] | None = None) -> Iterator[None]:
     from ``path`` (the user's config.toml when None), leaving the process's
     and other threads' settings alone. Raises ``WGSExtractError`` for an
     invalid file."""
-    # Unlike reload_settings, this leaves the tool caches: they are shared
-    # with the calls running beside this one and don't depend on settings.
+    from wgsextract_cli.core.execution_context import bound
+
     with bound(config=ConfigState(path=_resolve(path))):
         _load()
         yield
@@ -419,6 +469,17 @@ def settings_from(values: Mapping[str, object]) -> Settings:
     """``values`` (config.toml's top level) as Settings. An alias counts only
     when its setting isn't given; an invalid cpu_threads reads as auto, which
     the parser warns about."""
+    from wgsextract_cli.core.settings_schema import (
+        DEV_SETTINGS,
+        DEV_TABLE,
+        SERVER_SETTINGS,
+        SETTINGS,
+        DevSettings,
+        ServerSettings,
+        Settings,
+        check_values,
+    )
+
     source = get_config_path()
     _validate_config_types(values, source, allow_invalid_threads=True)
     given = {
@@ -456,6 +517,8 @@ def settings_from(values: Mapping[str, object]) -> Settings:
 def settings_suspended() -> Iterator[None]:
     """Run with no settings, so code sees only its built-in defaults; the
     loaded settings come back afterwards."""
+    from wgsextract_cli.core.execution_context import bound
+
     # Loaded, so ensure_settings_loaded doesn't refill them.
     with bound(config=ConfigState(path=_state().path, loaded=True)):
         yield
@@ -489,6 +552,14 @@ def _update_table(
 
 def _apply_config_updates(config: dict[str, Any], updates: dict[str, Any]) -> None:
     """Merge save_config's ``updates`` into the settings read from config.toml."""
+    from wgsextract_cli.core.settings_schema import (
+        DEV_PATH_SETTINGS,
+        DEV_TABLE,
+        MOVED_TO_DEV,
+        PATH_SETTINGS,
+        SETTINGS,
+    )
+
     for legacy_key in LEGACY_SETTINGS:
         config.pop(legacy_key, None)
     for key, value in updates.items():
@@ -515,30 +586,51 @@ def _apply_config_updates(config: dict[str, Any], updates: dict[str, Any]) -> No
                 config.pop(alias, None)
         if value is None or value == "":
             config.pop(key, None)
-        else:
+        elif key in PATH_SETTINGS:
             config[key] = _normalize_path_setting(value)
+        elif isinstance(value, Path):
+            # A caller can disambiguate a name-or-path setting with a Path.
+            config[key] = str(value.expanduser())
+        else:
+            config[key] = value
 
 
+@workspace_use()
 def save_config(updates: dict[str, Any]) -> None:
     """Save configuration updates to the config.toml file."""
     import tomli_w
 
-    config_path = get_config_path()
+    from wgsextract_cli.core.atomic_output import atomic_write
+    from wgsextract_cli.core.file_lock import shared_file_lock
+    from wgsextract_cli.core.users_workspace import (
+        claim_users_workspace,
+        users_workspace,
+    )
+
+    with _load_lock:
+        state = _state()
+        selected = state.path
+        config_path = get_config_path()
+    config_path = relocated_config_path(config_path)
     if config_path == users_workspace() / "config.toml":
         claim_users_workspace(config_path.parent)
     # The app and other commands save this file too: merge into what is there
-    # now, under the lock they all take, so no save loses another's change.
+    # now. Take the workspace lease before the file lock so the target cannot
+    # move between resolution and publication.
     with shared_file_lock(config_path) as target:
         current_config = {}
         if target.exists():
             # Refuse to overwrite a config we cannot parse; that would drop the
             # user's other settings.
-            current_config = _read_settings_file(target)
+            current_config = _read_toml(target, settings_errors=True)
 
         _apply_config_updates(current_config, updates)
         _validate_config_types(current_config, config_path)
         atomic_write(target, tomli_w.dumps(current_config).encode("utf-8"))
-    reload_settings()
+    with _load_lock:
+        if selected is not None and state.path == selected:
+            state.path = config_path
+        reload_settings()
 
 
 @overload
@@ -557,6 +649,12 @@ def get(key: str, default: object | None = None) -> object | None:
 
 def configured_paths() -> list[object]:
     """Every path setting's value, the [dev] table's too (for redaction)."""
+    from wgsextract_cli.core.settings_schema import (
+        DEV_PATH_SETTINGS,
+        DEV_TABLE,
+        PATH_SETTINGS,
+    )
+
     values = [settings.get(key) for key in sorted(PATH_SETTINGS)]
     dev = settings.get(DEV_TABLE)
     if isinstance(dev, Mapping):
@@ -582,13 +680,17 @@ def mygenomes_library() -> str:
     if configured:
         return configured
     from wgsextract_cli.core.runtime import repo_root
+    from wgsextract_cli.core.users_workspace import (
+        default_mygenomes_library,
+        existing_mygenomes_library,
+    )
 
     existing = existing_mygenomes_library(repo_root())
     return str(existing or default_mygenomes_library())
 
 
 def output_directory(inputs: Iterable[object] = ()) -> str | None:
-    """config output_directory, else the wgse/ folder beside the primary
+    """config output_directory, else the WGSEv6/ folder beside the primary
     input among ``inputs`` (core/output_location.py); None when neither."""
     configured = settings.get("output_directory")
     if configured:

@@ -6,12 +6,13 @@ import hashlib
 import json
 import logging
 import shutil
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from functools import cache
 from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.core.download_progress import CancelEvent, ProgressCallback
+from wgsextract_cli.core.utils import WGSExtractError
 
 MANIFEST = Path(__file__).parents[1] / "assets" / "resource_mirrors.json"
 MAX_ASSET_BYTES = 1_900_000_000
@@ -43,6 +44,8 @@ def mirror_chunks(
     use_cache: bool = True,
     *,
     assembled: Path | None = None,
+    large: bool = True,
+    keep_staged: bool = False,
 ) -> Iterator[bytes]:
     """Verify each part before yielding; reject a corrupt concatenation too.
 
@@ -50,6 +53,8 @@ def mirror_chunks(
     may retain assembled bytes: only the verified complete prefix is reused.
     Directory is stable per destination so URL-bound partials survive retries.
     Download one <=1.9 GB part at a time, retaining interrupted part state.
+    Streaming callers can retain parts that were already staged until their
+    derived output has been published, without keeping newly fetched parts.
     """
     from wgsextract_cli.core.ref_library.downloads import (
         download_file,
@@ -105,6 +110,7 @@ def mirror_chunks(
             expected_sha256=pinned["sha256"],
             use_mirrors=False,
             use_cache=use_cache,
+            large=large,
         ):
             raise MirrorError(f"could not verify {pinned['url']}")
         if part.stat().st_size != pinned["size"]:
@@ -117,7 +123,8 @@ def mirror_chunks(
                 digest.update(chunk)
                 size += len(chunk)
                 yield chunk
-        part.unlink()
+        if not (keep_staged and complete):
+            part.unlink()
     if digest.hexdigest() != entry["sha256"] or size != entry["size"]:
         raise MirrorError("assembled resource checksum or size mismatch")
 
@@ -129,9 +136,14 @@ def download_mirror(
     cancel_event: CancelEvent | None,
     expected_sha256: str | None,
     use_cache: bool = True,
+    *,
+    large: bool = True,
+    verify: Callable[[Path], None] | None = None,
+    resume_for: str | None = None,
 ) -> bool:
     target = Path(dest)
-    work = Path(dest + ".mirror")
+    resume_for = resume_for or dest
+    work = Path(resume_for + ".mirror")
     staged = work / "assembled"
     if expected_sha256 and expected_sha256.lower() != entry["sha256"]:
         logging.warning("MIRROR_FALLBACK: mirror differs from requested SHA-256.")
@@ -146,10 +158,13 @@ def download_mirror(
                 progress_callback,
                 use_cache,
                 assembled=staged,
+                large=large,
             ):
                 output.write(chunk)
+        if verify is not None:
+            verify(staged)
         staged.replace(target)
-    except OSError as exc:
+    except (OSError, WGSExtractError) as exc:
         if not (cancel_event and cancel_event.is_set()):
             logging.warning(
                 "MIRROR_FALLBACK: %s mirror failed (%s); trying upstream %s.",
@@ -161,7 +176,7 @@ def download_mirror(
     try:
         shutil.rmtree(work)
         for suffix in (".partial", ".partial.source", ".partial.segments"):
-            Path(dest + suffix).unlink(missing_ok=True)
+            Path(resume_for + suffix).unlink(missing_ok=True)
     except OSError as exc:
         logging.warning(
             "MIRROR_CLEANUP: %s installed, but cleanup failed: %s", entry["id"], exc

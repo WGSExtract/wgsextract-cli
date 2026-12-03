@@ -1,7 +1,8 @@
 {
   "id": "wgs-extract",
+  "hideBundleLoader": true,
   // Keep this bundle version in sync with scripts/wgsextract-release-tag.txt so installer names match the bundled WGSExtract CLI release.
-  "version": "0.8.9",
+  "version": "0.12.0",
   // The settings file and the folders the user manages (outputs, libraries) grow large and belong to the user,
   // so they are kept in plain sight in {{usersWorkspace}}, apart from the app's hidden {{bundleWorkspace}}.
   "defaultUsersWorkspace": "~/wgs-extract",
@@ -41,6 +42,8 @@
         ],
         "toolName": "WGS Extract CLI",
         "toolVersionFile": "scripts/wgsextract-release-tag.txt",
+        "installedVersionFile": "{{appData}}/runtime/wgsextract-cli/app/.wgsextract-release-tag",
+        "legacyPixiVersionFile": "{{appData}}/runtime/wgsextract-cli/app/pixi.toml",
         "environment": {
           "WGSEXTRACT_INSTALL_DIR": "{{appData}}/runtime/wgsextract-cli"
         }
@@ -58,6 +61,8 @@
         ],
         "toolName": "WGS Extract CLI",
         "toolVersionFile": "scripts/wgsextract-release-tag.txt",
+        "installedVersionFile": "{{appData}}/runtime/wgsextract-cli/app/.wgsextract-release-tag",
+        "legacyPixiVersionFile": "{{appData}}/runtime/wgsextract-cli/app/pixi.toml",
         "environment": {
           "WGSEXTRACT_INSTALL_DIR": "{{appData}}/runtime/wgsextract-cli"
         }
@@ -152,13 +157,14 @@
     }
   },
   "pages": [
-    "fastq.json",
     "info-bam.json",
-    "vcf.json",
     "extract.json",
-    "microarray.json",
-    "ancestry.json",
-    "annotate.json",
+    "fastq.json",
+    "extract-fastq.json",
+    "vcf.json",
+    "extract-vcf.json",
+    "raw.json",
+    "extract-raw.json",
     "workflows.json",
     "datasets.json",
     "library.json",

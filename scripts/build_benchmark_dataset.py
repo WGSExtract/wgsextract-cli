@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import shutil
@@ -12,6 +11,12 @@ import subprocess
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING or __package__:
+    from scripts.maintainer_files import sha256_file as sha256
+else:
+    from maintainer_files import sha256_file as sha256
 
 SAMPLE = "HG00096"
 BUILD = "hg19"
@@ -435,28 +440,17 @@ def region_spec(contig: str) -> str:
     return f"{contig}:{start}-{end}"
 
 
-def sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with open(path, "rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
 def run(
     command: list[str],
     *,
     capture_output: bool = False,
-    stdout=None,
-) -> subprocess.CompletedProcess[str] | subprocess.CompletedProcess[bytes]:
+) -> subprocess.CompletedProcess[str]:
     print("+ " + " ".join(command), flush=True)
-    text = stdout is None
     return subprocess.run(
         command,
         check=True,
-        text=text,
+        text=True,
         capture_output=capture_output,
-        stdout=stdout,
     )
 
 

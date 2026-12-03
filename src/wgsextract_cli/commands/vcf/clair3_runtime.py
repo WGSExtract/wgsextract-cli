@@ -63,14 +63,14 @@ class MpsSetup:
     """Local code-only build; MPS inference keeps CPU streaming and scaling."""
 
     version: str
-    launcher: Path
+    launcher: str
     upstream_version: tuple[int, ...] = (2, 0, 5)
 
 
 def verify_mps() -> MpsSetup:
     missing = (
         "Apple Silicon --gpu requires the WGSE-built wgse-clair3 package "
-        "in the clair3 environment; see native/clair3/README.md. "
+        "(pixi install -e clair3-mps); see native/clair3/README.md. "
         "Nothing is installed automatically; run without --gpu for the CPU."
     )
     launcher = get_tool_path(MPS_CLAIR3)
@@ -101,5 +101,5 @@ def verify_mps() -> MpsSetup:
         )
     return MpsSetup(
         f"2.0.5 (wgse-clair3 {probe.get('version')}, MPS)",
-        Path(launcher),
+        launcher,
     )

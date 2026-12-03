@@ -1,14 +1,14 @@
 import logging
 import os
-import signal
 import sys
-import threading
-import time
-from types import FrameType
-from typing import TextIO
+from collections.abc import Iterator
+from contextlib import contextmanager
+from typing import TYPE_CHECKING, TextIO
 
-from wgsextract_cli.core.execution_context import current
-from wgsextract_cli.core.utils import cleanup_processes
+from wgsextract_cli.core import stop
+from wgsextract_cli.core.stop import (
+    install_signal_handlers as install_signal_handlers,
+)
 
 SIGNAL_EXPLANATIONS = {
     "SIGHUP": "terminal or parent session closed",
@@ -18,16 +18,24 @@ SIGNAL_EXPLANATIONS = {
     "SIGTERM": "normal termination request from kill or a process manager",
 }
 
-_stop_signal: int | None = None
+
+@contextmanager
+def signal_handlers() -> Iterator[None]:
+    from wgsextract_cli.core.process_registry import proc_registry
+
+    with stop.signal_handlers(), proc_registry.track_detached_tools():
+        yield
 
 
 def received_stop_signal() -> int | None:
-    """The CLI's stop request, retained if cleanup replaces the handler's exit."""
-    return _stop_signal
+    """The CLI's stop request, retained through command cleanup."""
+    return stop.signum
 
 
 def describe_signal(signum: int) -> str:
     """Return a concise user-facing explanation for a signal number."""
+    import signal
+
     try:
         signal_name = signal.Signals(signum).name
     except ValueError:
@@ -61,26 +69,25 @@ class EmojiFormatter(logging.Formatter):
         return super().format(record)
 
 
-def configure_stdio_encoding() -> None:
-    """UTF-8 output everywhere. Piped or redirected output on Windows would
-    otherwise use the ANSI code page (cp1252), which has none of the log
-    symbols, so the app and log files saw "??" for each."""
-    for stream in (sys.stdout, sys.stderr):
-        _reconfigure_stream(stream)
+if TYPE_CHECKING:
+    _ConsoleHandlerBase = logging.StreamHandler[TextIO]
+else:
+    _ConsoleHandlerBase = logging.StreamHandler
 
 
-def _reconfigure_stream(stream: TextIO) -> None:
-    reconfigure = getattr(stream, "reconfigure", None)
-    if not callable(reconfigure):
-        return
-    try:
-        reconfigure(encoding="utf-8", errors="replace")
-    except (OSError, ValueError):
-        logging.debug("Could not reconfigure stdio encoding.", exc_info=True)
+class _ConsoleHandler(_ConsoleHandlerBase):
+    def emit(self, record: logging.LogRecord) -> None:
+        # An in-process CLI can outlive a caller's redirected stderr.
+        if self.stream is None or getattr(self.stream, "closed", False):
+            stream = sys.stderr
+            if stream is None or getattr(stream, "closed", False):
+                return
+            self.stream = stream
+        super().emit(record)
 
 
 def configure_logging(*, debug: bool = False, quiet: bool = False) -> None:
-    handler = logging.StreamHandler()
+    handler = _ConsoleHandler()
     handler.setLevel(
         logging.DEBUG if debug else logging.ERROR if quiet else logging.INFO
     )
@@ -95,26 +102,14 @@ def configure_logging(*, debug: bool = False, quiet: bool = False) -> None:
         logging.getLogger().setLevel(logging.ERROR)
 
 
-def install_signal_handlers() -> None:
-    global _stop_signal
-    _stop_signal = None
-
-    def signal_handler(signum: int, frame: FrameType | None) -> None:
-        global _stop_signal
-        _stop_signal = signum
-        logging.info(f"Received {describe_signal(signum)}, cleaning up...")
-        if token := current().cancel:
-            token.cancel()
-        cleanup_processes()
-        sys.exit(128 + signum)
-
-    signal.signal(signal.SIGTERM, signal_handler)
-    signal.signal(signal.SIGINT, signal_handler)
-
-
 def start_parent_monitor(parent_pid: int | None) -> None:
     if not parent_pid:
         return
+
+    import threading
+    import time
+
+    from wgsextract_cli.core.process_registry import cleanup_processes
 
     def monitor_parent() -> None:
         while True:

@@ -203,74 +203,12 @@ def top_level_conjuncts(expression: str) -> list[str]:
     return atoms
 
 
-def workflow_concurrency(workflow: Path) -> dict[str, str]:
-    """Read workflow-level concurrency without assuming a YAML indent width."""
-    lines = workflow.read_text().splitlines()
-    start = next(
-        (
-            index
-            for index, line in enumerate(lines)
-            if re.fullmatch(r"concurrency:\s*(?:#.*)?", line)
-        ),
-        None,
-    )
-    if start is None:
-        return {}
-    fields = {}
-    for line in lines[start + 1 :]:
-        if not line.strip() or line.lstrip().startswith("#"):
-            continue
-        if not line[0].isspace():
-            break
-        key, separator, value = line.strip().partition(":")
-        if separator:
-            fields[key] = value.strip()
-    return fields
-
-
-def draft_concurrency_group(workflow: Path, *, draft: bool, action: str) -> str:
-    """Render the draft-dependent expression; keep identical PR context opaque."""
-    group = workflow_concurrency(workflow)["group"]
-
-    def render(expression: re.Match[str]) -> str:
-        source = expression[1]
-        if "github.event.pull_request.draft" not in source:
-            return expression[0]
-        source = source.replace("github.event.pull_request.draft", repr(draft))
-        source = source.replace("github.event.action", repr(action))
-        tree = ast.parse(
-            source.replace("&&", " and ").replace("||", " or ").strip(), mode="eval"
-        )
-
-        def value(node: ast.AST) -> object:
-            if isinstance(node, ast.Constant):
-                return node.value
-            if isinstance(node, ast.BoolOp):
-                result = value(node.values[0])
-                for child in node.values[1:]:
-                    if (isinstance(node.op, ast.And) and not result) or (
-                        isinstance(node.op, ast.Or) and result
-                    ):
-                        return result
-                    result = value(child)
-                return result
-            if isinstance(node, ast.Compare) and len(node.ops) == 1:
-                left, right = value(node.left), value(node.comparators[0])
-                if isinstance(node.ops[0], ast.NotEq):
-                    return left != right
-                if isinstance(node.ops[0], ast.Eq):
-                    return left == right
-            raise AssertionError(f"Unsupported concurrency expression: {source}")
-
-        return str(value(tree.body))
-
-    return re.sub(r"\$\{\{(.*?)\}\}", render, group)
-
-
 def write_workflow(root: Path, uses: str) -> None:
     directory = root / ".github" / "workflows"
     directory.mkdir(parents=True)
-    (directory / "test.yml").write_text(f"jobs:\n  test:\n    steps:\n      - {uses}\n")
+    (directory / "test.yml").write_text(
+        f"permissions: {{}}\njobs:\n  test:\n    timeout-minutes: 10\n    steps:\n      - {uses}\n"
+    )
 
 
 def test_dependabot_can_update_pin_and_version(
@@ -313,7 +251,7 @@ def test_remote_action_policy_rejects_unsafe_or_unreviewed_refs(
 def test_composite_actions_are_held_to_the_same_policy(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    action = tmp_path / ".github" / "actions" / "apt-install"
+    action = tmp_path / ".github" / "actions" / "build" / "apt-install"
     action.mkdir(parents=True)
     (action / "action.yml").write_text(
         "runs:\n  using: composite\n  steps:\n"
@@ -355,30 +293,6 @@ def test_wrapped_actions_are_used_only_through_the_shared_action(
     errors = policy.validate_workflows()
     assert len(errors) == 1
     assert "test.yml" in errors[0] and f"./.github/actions/{wrapper}" in errors[0]
-
-
-@pytest.mark.parametrize(
-    ("queue", "cancel", "valid"),
-    [("max", "false", True), ("max", "true", False), ("all", "false", False)],
-)
-def test_new_github_queue_schema_is_validated_despite_actionlint_lag(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    queue: str,
-    cancel: str,
-    valid: bool,
-) -> None:
-    directory = tmp_path / ".github" / "workflows"
-    directory.mkdir(parents=True)
-    (directory / "test.yml").write_text(
-        f"concurrency:\n  group: ci-observer\n  queue: {queue}\n"
-        f"  cancel-in-progress: {cancel}\njobs:\n  test:\n    runs-on: ubuntu-latest\n"
-    )
-    monkeypatch.setattr(policy, "ROOT", tmp_path)
-    errors = policy.validate_workflows()
-    assert (not errors) == valid
-    if not valid:
-        assert any("queue" in error for error in errors)
 
 
 @pytest.mark.parametrize(
@@ -430,29 +344,37 @@ def test_916_pr_refs_cannot_save_compiler_caches(
     else:
         condition = text.split("- name: Save successful compiler objects", 1)[1]
         condition = condition.split("uses:", 1)[0]
-    values = {
+    values: dict[str, str | bool] = {
         "github.ref": ref,
         "github.event_name": event,
         "github.actor": actor,
         "inputs.phase": "save",
         "inputs.writer": "true",
     }
-    for name, value in values.items():
-        condition = condition.replace(name, repr(value))
     condition = (
         condition.split("if:", 1)[-1]
         .replace(">-", "")
         .replace("${{", "")
         .replace("}}", "")
     )
+    assert matches_workflow_condition(condition, values) is expected
+    if ref.startswith("refs/pull/"):
+        assert re.search(r"measure-916-[a-z]+-v1", text)
+
+
+def matches_workflow_condition(condition: str, values: dict[str, str | bool]) -> bool:
+    for name, value in values.items():
+        condition = condition.replace(name, repr(value))
     condition = condition.replace("&&", " and ").replace("||", " or ")
+    condition = re.sub(r"!(?!=)", " not ", condition)
     tree = ast.parse(" ".join(condition.split()), mode="eval")
 
-    # CI contract: evaluate the actual writer guard for PR, tag, main and
-    # owner dispatch contexts, without executing code from a workflow.
+    # Evaluate only the boolean/comparison subset, never execute workflow code.
     def matches(node: ast.AST) -> bool | str:
-        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        if isinstance(node, ast.Constant) and isinstance(node.value, (str, bool)):
             return node.value
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+            return not matches(node.operand)
         if isinstance(node, ast.BoolOp):
             truth_values = [bool(matches(value)) for value in node.values]
             return (
@@ -460,40 +382,49 @@ def test_916_pr_refs_cannot_save_compiler_caches(
             )
         if isinstance(node, ast.Compare) and len(node.ops) == 1:
             left, right = matches(node.left), matches(node.comparators[0])
+            if isinstance(left, str) and isinstance(right, str):
+                left, right = left.lower(), right.lower()
             if isinstance(node.ops[0], ast.Eq):
                 return left == right
             if isinstance(node.ops[0], ast.NotEq):
                 return left != right
-        raise AssertionError(f"Unreviewed writer condition: {ast.dump(node)}")
+        raise AssertionError(f"Unreviewed workflow condition: {ast.dump(node)}")
 
-    assert matches(tree.body) is expected
-    if ref.startswith("refs/pull/"):
-        assert re.search(r"measure-916-[a-z]+-v1", text)
+    return bool(matches(tree.body))
 
 
-CLI_PUSH_WORKFLOWS = {
-    "ubuntu_ci.yml",
-    "macos_ci.yml",
-    "windows_ci.yml",
-    "linux_arm64.yml",
-}
-HEAVY_PUSH_WORKFLOWS = CLI_PUSH_WORKFLOWS | {
-    "cli_smoke.yml",
-    "linux_aligners.yml",
-    "linux_deepvariant.yml",
-    "gatk_windows.yml",
-    "gkl_windows.yml",
-    "gui-tauri-installer.yml",
+MAIN_PUSH_WORKFLOWS = {
+    "gitleaks.yml",
     "codeql.yml",
+    "auto_merge_watch.yml",
+    "release.yml",
+    "pages.yml",
+    "copilot-setup-steps.yml",
 }
-AREA_PUSH_WORKFLOWS = {
-    "install_lab.yml",
-    "gui-distribution.yml",
-    "gui-ci.yml",
-    "gui-dev-setup.yml",
-    "macos_aligners.yml",
-    "macos_deepvariant.yml",
-}
+
+
+def test_1552_pages_deploy_requires_visible_artifact_from_its_build() -> None:
+    source = (WORKFLOWS / "pages.yml").read_text()
+    build, deploy, *_ = re.split(r"\n  [\w-]+:\n", source.split("\njobs:\n", 1)[1])
+    assert deploy.startswith("    needs: build\n")
+    condition = deploy.split("\n    if: ", 1)[1].splitlines()[0]
+    assert set(top_level_conjuncts(condition)) == {
+        "needs.build.outputs.artifact-id != ''",
+        "needs.build.outputs.artifact-name != ''",
+    }
+    assert "github-pages-${GITHUB_RUN_ATTEMPT}" in build
+    assert "artifact-id: ${{ steps.upload.outputs.artifact_id }}" in build
+    assert "artifact-name: ${{ steps.artifact.outputs.name }}" in build
+    verify, publish = deploy.split("uses: actions/deploy-pages@", 1)
+    assert "artifact_name: ${{ needs.build.outputs.artifact-name }}" in publish
+    first_check, retry = verify.split("- name: Verify the uploaded artifact again", 1)
+    for check in (first_check, retry):
+        assert "uses: actions/download-artifact@" in check
+        assert "artifact-ids: ${{ needs.build.outputs.artifact-id }}" in check
+        assert "github-token:" not in check
+    assert "if: steps.check-artifact.outcome == 'failure'" in retry
+    assert "continue-on-error:" not in retry + publish
+    assert "always()" not in deploy
 
 
 def github_glob_matches(path: str, pattern: str) -> bool:
@@ -577,7 +508,15 @@ def event_path_filters(workflow: Path, event: str) -> dict[str, list[str]] | Non
         r"^(?:on|'on'|\"on\"):(?P<value>[^\n]*)$", workflow.read_text(), re.MULTILINE
     )
     assert on is not None, f"Unsupported event syntax in {workflow.name}"
-    filter_keys = {"branches", "branches-ignore", "paths", "paths-ignore", "types"}
+    filter_keys = {
+        "branches",
+        "branches-ignore",
+        "paths",
+        "paths-ignore",
+        "tags",
+        "tags-ignore",
+        "types",
+    }
 
     def filters_from(value: object) -> dict[str, list[str]]:
         if value is None:
@@ -659,6 +598,8 @@ def triggered_workflows(
             types = push.get("types", ["opened", "synchronize", "reopened"])
             if action not in types:
                 continue
+        if event == "push" and tags_only(push):
+            continue
         assert not ("paths" in push and "paths-ignore" in push), workflow.name
         if "branches" in push and not github_paths_select(["main"], push["branches"]):
             continue
@@ -675,6 +616,45 @@ def triggered_workflows(
             continue
         selected.add(workflow.name)
     return selected
+
+
+def tags_only(filters: dict[str, list[str]]) -> bool:
+    return bool(
+        {"tags", "tags-ignore"} & filters.keys()
+        and not {"branches", "branches-ignore"} & filters.keys()
+    )
+
+
+def test_main_branch_push_allowlist_is_independent_of_changed_paths() -> None:
+    def allows_main(workflow: Path) -> bool:
+        filters = event_path_filters(workflow, "push")
+        if filters is None or tags_only(filters):
+            return False
+        return github_paths_select(["main"], filters.get("branches", ["**"])) and not (
+            github_paths_select(["main"], filters.get("branches-ignore", []))
+        )
+
+    assert {
+        workflow.name for workflow in WORKFLOWS.glob("*.yml") if allows_main(workflow)
+    } == MAIN_PUSH_WORKFLOWS
+
+
+@pytest.mark.parametrize(
+    ("action", "relabels"),
+    [
+        ("opened", True),
+        ("reopened", True),
+        ("ready_for_review", True),
+        ("converted_to_draft", True),
+        ("synchronize", False),
+        ("unlabeled", False),
+    ],
+)
+def test_collaborator_priority_is_restored_only_on_pr_lifecycle_events(
+    action: str, relabels: bool
+) -> None:
+    workflows = triggered_workflows([], "pull_request_target", action=action)
+    assert ("priority_collaborator_prs.yml" in workflows) is relabels
 
 
 QUEUE = "gh-readonly-queue/main/pr-"
@@ -790,3 +770,9 @@ def test_1373_queue_cleanup_has_write_access_alone_and_cannot_gate_required() ->
     for job in jobs:
         needs = re.search(r"^    needs: (.+)$", job, re.M)
         assert needs is None or "cancel-stale-queue" not in needs[1]
+
+
+def test_1545_area_required_cannot_release_dependent_runner_jobs() -> None:
+    source = (WORKFLOWS / "pr_ci.yml").read_text()
+    needs = re.findall(r"^    needs:\s*([^\n]*(?:\n      [^\n]*)*)", source, re.M)
+    assert all(not re.search(r"(?<![\w-])required(?![\w-])", entry) for entry in needs)

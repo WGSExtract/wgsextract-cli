@@ -2,6 +2,7 @@ import json
 import math
 import os
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -10,7 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from tests.fake_tools import only_tools, python_tool, require_bare_name_fakes
+from tests.fake_tool_launchers import only_tools, python_tool, require_bare_name_fakes
+from tests.fakes.pixi import fake_pixi as fake_pixi
 from tests.htslib_helpers import (
     needs_htslib,
     needs_tools,
@@ -165,7 +167,7 @@ def test_691_lossless_profiles_are_readable_by_calling_extract_and_info(
     reads = _short_reads(tmp_path)
     records = []
     calls = []
-    for profile in ("default", "archive", "calling"):
+    for profile in ("default", "archive", "calling", "fast"):
         out = tmp_path / profile
         result = api.align.align(
             api.AlignParams(
@@ -189,9 +191,13 @@ def test_691_lossless_profiles_are_readable_by_calling_extract_and_info(
             == profile
         )
         if profile != "default":
-            assert cram_version(str(output)) == (3, 1 if profile == "archive" else 0)
+            assert cram_version(str(output)) == (3, 0 if profile == "calling" else 1)
         if profile == "calling":
             assert not needs_cram30(str(output))
+        if profile == "fast":
+            # contract: #1130 measured the CRAM 3.1 fast preset, not level=1.
+            header = _samtools("view", "-H", "-T", reads.ref, str(output))
+            assert "--output-fmt-option version=3.1 --output-fmt-option fast" in header
         records.append(
             [
                 (*fields[:11], tuple(sorted(fields[11:])))
@@ -221,8 +227,8 @@ def test_691_lossless_profiles_are_readable_by_calling_extract_and_info(
         assert int(_samtools("view", "-c", str(extracted))) == len(records[-1])
         info = api.info.info(api.InfoParams(input=output, ref=reads.ref, cache=False))
         assert info.status == "ok"
-    assert records[0] == records[1] == records[2]
-    assert calls[0] == calls[1] == calls[2]
+    assert all(decoded == records[0] for decoded in records[1:])
+    assert all(called == calls[0] for called in calls[1:])
 
 
 @needs_tools("bwa", "samtools")
@@ -568,8 +574,9 @@ def test_minimap2_preset_follows_platform_and_marks_only_short_reads(
     )
 
     (minimap2,) = [line for line in _programs(bam) if "\tID:minimap2\t" in line]
-    # contract: the preset sets minimap2's scoring for the platform's errors
-    assert f"CL:minimap2 -ax {preset} " in minimap2
+    # contract: the preset sets minimap2's scoring for the platform's errors.
+    # #1121: a packaged wgse-minimap2 (Windows) adds --backend auto on CUDA hosts.
+    assert re.search(rf"CL:minimap2 (--backend auto )?-ax {preset} ", minimap2)
     flagged = int(_samtools("view", "-c", "-f", "0x400", bam))
     assert (flagged > 0) == (preset == "sr")
 
@@ -850,7 +857,7 @@ def test_repair_bam_streams_through_real_samtools(tmp_path):
 
     api.repair.ftdna_bam(api.RepairFtdnaBamParams(input=source))
 
-    output = tmp_path / "wgse" / "ftdna_repaired.bam"
+    output = tmp_path / "WGSEv6" / "ftdna_repaired.bam"
     view = subprocess.run(
         [shutil.which("samtools") or get_tool_path("samtools"), "view", str(output)],
         check=True,

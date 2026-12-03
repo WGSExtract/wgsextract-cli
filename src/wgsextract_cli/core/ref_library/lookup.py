@@ -18,10 +18,11 @@ still reach the server. htsjdk (GATK, FastQC) downloads only when the
 
 from __future__ import annotations
 
+import ntpath
 import os
 import re
 import threading
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -29,8 +30,20 @@ REF_PATH = "REF_PATH"
 
 # How htslib's tokenise_search_path recognises a URL entry: an optional '|',
 # an optional 'URL=', a scheme, then '//host[:port]' whose colons don't split.
-_URL_START = re.compile(r"\|?(?:URL=)?(?:https?|ftp):{1,2}(?://)?[^:/]*[:/]?:?")
-_REMOTE = re.compile(r"\|?(?:URL=|https?:|ftp:)")
+_URL_START = re.compile(
+    r"\|?(?:URL=)?[a-z][a-z0-9+.-]*:{1,2}//[^:/]*[:/]?:?", re.IGNORECASE
+)
+_REMOTE = re.compile(r"\|?(?:URL=|[a-z][a-z0-9+.-]*://|https?:|ftp:)", re.IGNORECASE)
+_HTS_TOOLS = {
+    "samtools",
+    "samtools-mimalloc",
+    "bcftools",
+    "htsfile",
+    "tabix",
+    "bgzip",
+    "somalier",
+    "whatshap",
+}
 
 
 def _separator() -> str:
@@ -80,6 +93,51 @@ def local_ref_path(value: str | None, sep: str | None = None) -> str:
     if sep == ":":
         local = [entry.replace(":", "::") for entry in local]
     return sep.join(local)
+
+
+def restricted_hts_env(
+    command: Sequence[str], env: Mapping[str, str] | None
+) -> Mapping[str, str] | None:
+    """Keep HTSlib offline unless network policy allows its explicit URL."""
+
+    def executable_name(arg: str) -> str:
+        name, suffix = ntpath.splitext(ntpath.basename(arg).casefold())
+        return name if suffix in {".exe", ".cmd", ".bat"} else name + suffix
+
+    executable = executable_name(command[0]) if command else ""
+    if executable not in _HTS_TOOLS and not (
+        executable == "pixi"
+        and any(executable_name(arg) in _HTS_TOOLS for arg in command[1:])
+    ):
+        return env
+    from wgsextract_cli.core.execution_context import current
+    from wgsextract_cli.core.network_policy import network_mode
+
+    mode = network_mode()
+    context = current()
+    # A URL passed by the caller is explicit; a URL hidden in a local CRAM
+    # header or a reference search path must not enable network access.
+    explicit_remote = any(
+        arg.lower().startswith(("http://", "https://")) for arg in command[1:]
+    )
+    inherited = os.environ if env is None else env
+    child = dict(inherited)
+    if os.name == "nt":
+        child = {key.upper(): value for key, value in child.items()}
+    child[REF_PATH] = local_ref_path(child.get(REF_PATH))
+    if _REMOTE.match(child.get("REF_CACHE", "")):
+        child.pop("REF_CACHE")
+    if explicit_remote and (
+        mode == "full" or (mode == "low" and context.allow_large_download)
+    ):
+        return child
+    # A syntactically invalid libcurl proxy fails without DNS or a socket.
+    # Clear NO_PROXY too: even a loopback UR must not bypass this guard.
+    child = {
+        key: value for key, value in child.items() if not key.lower().endswith("_proxy")
+    }
+    child["all_proxy"] = "http://["
+    return child
 
 
 # Concurrent library calls share the process environment: the first to start

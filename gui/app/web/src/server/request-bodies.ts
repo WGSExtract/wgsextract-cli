@@ -1,4 +1,5 @@
 import type { ActionReference, CommandContext, Labels, LooseRecord, ManifestLocation, PrimitiveValue, StringMap, ValueMap } from "../../../shared/types.js";
+import { normalizeUIMode } from "../../../shared/ui-mode.js";
 import { HttpError } from "./errors.js";
 
 export type PrecheckTarget = ({ kind: "action" } & ActionReference) | { kind: "setup" };
@@ -7,8 +8,10 @@ export interface BundleStatePatch {
     localizationCode?: string | null;
     configFilePaths?: StringMap;
     fieldValues?: ValueMap;
+    autoFilledFieldIDs?: string[];
     checkedOptions?: Record<string, string[]>;
     selectedPageID?: string | null;
+    sectionExpansion?: Record<string, boolean>;
     setupRun?: LooseRecord | null;
     iconSet?: string;
     colorTheme?: string;
@@ -73,6 +76,7 @@ export function parsePrecheckTarget(value: unknown): PrecheckTarget {
 export function parseCommandContext(value: unknown): CommandContext {
     const record = value == null ? {} : requestObject(value, "context");
     return {
+        ...(record.uiMode != null ? { uiMode: normalizeUIMode(record.uiMode) } : {}),
         fieldValues: valueMap(record.fieldValues, "context.fieldValues"),
         checkedOptions: stringMap(record.checkedOptions, "context.checkedOptions"),
         configValues: valueMap(record.configValues, "context.configValues"),
@@ -104,6 +108,21 @@ export function parseBundleStatePatch(value: unknown): BundleStatePatch {
     }
     if (record.fieldValues != null) {
         patch.fieldValues = valueMap(record.fieldValues, "fieldValues");
+    }
+    if (record.autoFilledFieldIDs != null) {
+        const ids = record.autoFilledFieldIDs;
+        if (!Array.isArray(ids) || !ids.every((id) => typeof id === "string")) {
+            throw invalid("autoFilledFieldIDs must be an array of strings");
+        }
+        patch.autoFilledFieldIDs = ids;
+    }
+    if (record.sectionExpansion != null) {
+        patch.sectionExpansion = Object.fromEntries(Object.entries(requestObject(record.sectionExpansion, "sectionExpansion")).map(([key, expanded]) => {
+            if (typeof expanded !== "boolean") {
+                throw invalid("sectionExpansion values must be booleans");
+            }
+            return [key, expanded];
+        }));
     }
     if (record.checkedOptions != null) {
         patch.checkedOptions = Object.fromEntries(Object.entries(requestObject(record.checkedOptions, "checkedOptions")).map(([key, selected]) => {

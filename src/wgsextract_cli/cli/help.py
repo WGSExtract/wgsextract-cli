@@ -3,14 +3,13 @@
 Top-level help leads with the core tier (the consumer journey) from
 commands/registry.py; 'help --all' lists every runnable command in one line
 each, and each command's --help ends with its examples and outputs from
-commands/_help_catalog.py. Colour is used only on a terminal and never when
+commands/_help_catalog/. Colour is used only on a terminal and never when
 NO_COLOR is set (https://no-color.org), so piped output stays plain.
 """
 
+from __future__ import annotations
+
 import argparse
-import difflib
-import functools
-import json
 import os
 import re
 import sys
@@ -21,9 +20,6 @@ from dataclasses import dataclass
 from typing import IO, Any
 
 from wgsextract_cli.commands._advanced_options import ADVANCED_OPTIONS, COMMON_ADVANCED
-from wgsextract_cli.commands._command_needs import COMMAND_NEEDS, CommandNeeds
-from wgsextract_cli.commands._help_catalog import COMMAND_HELP, CommandHelp
-from wgsextract_cli.commands._help_topics import HELP_TOPICS
 from wgsextract_cli.commands.registry import (
     ADVANCED,
     ADVANCED_SUBCOMMANDS,
@@ -37,8 +33,14 @@ from wgsextract_cli.commands.registry import (
     Journey,
     command_tier,
 )
-from wgsextract_cli.core.config import settings_suspended
 from wgsextract_cli.core.messages import CLI_HELP
+
+from .input_schemas import input_schemas
+from .stdio import enable_windows_vt as _enable_windows_vt
+
+if typing.TYPE_CHECKING:
+    from wgsextract_cli.commands._command_needs import CommandNeeds
+    from wgsextract_cli.commands._help_catalog import CommandHelp
 
 HELP_SCHEMA = "wgsextract.help/1"
 HELP_INDEX_SCHEMA = "wgsextract.help-index/1"
@@ -81,30 +83,6 @@ def use_color(stream: IO[str] | None = None) -> bool:
         return False
 
 
-@functools.cache
-def _enable_windows_vt(fd: int) -> bool:
-    """Turn on ENABLE_VIRTUAL_TERMINAL_PROCESSING for the console behind fd;
-    False if it isn't a console or refuses the mode."""
-    if sys.platform != "win32":
-        return False
-    import ctypes
-    import msvcrt
-    from ctypes import wintypes
-
-    enable_vt = 0x0004  # ENABLE_VIRTUAL_TERMINAL_PROCESSING
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    try:
-        handle = msvcrt.get_osfhandle(fd)
-    except OSError:
-        return False
-    mode = wintypes.DWORD()
-    if not kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
-        return False
-    if mode.value & enable_vt:
-        return True
-    return bool(kernel32.SetConsoleMode(handle, mode.value | enable_vt))
-
-
 def _style(text: str, code: str, color: bool) -> str:
     return f"\033[{code}m{text}\033[0m" if color else text
 
@@ -122,11 +100,11 @@ def plain_help(text: str | None) -> str:
     return (text or "").replace("%%", "%")
 
 
-def first_sentence(text: str) -> str:
-    sentences = re.split(
+def first_sentence(text: str, width: int = 0) -> str:
+    head = re.split(
         r"(?<!e\.g\.)(?<!i\.e\.)(?<=[.!?])\s+(?=[A-Z(])", " ".join(text.split())
-    )
-    return sentences[0]
+    )[0]
+    return textwrap.shorten(head, width, placeholder="...") if width else head
 
 
 @dataclass(frozen=True)
@@ -134,7 +112,12 @@ class CommandEntry:
     path: str
     parser: argparse.ArgumentParser
     summary: str
-    help: CommandHelp | None
+
+    @property
+    def help(self) -> CommandHelp | None:
+        from wgsextract_cli.commands._help_catalog import COMMAND_HELP
+
+        return COMMAND_HELP.get(self.path)
 
     @property
     def tier(self) -> str:
@@ -172,7 +155,7 @@ def walk_commands(
     for name, subparser, help_text in _subcommands(parser):
         path = f"{prefix} {name}".strip()
         summary = getattr(subparser, "summary", None) or help_text
-        yield CommandEntry(path, subparser, summary, COMMAND_HELP.get(path))
+        yield CommandEntry(path, subparser, summary)
         yield from walk_commands(subparser, path)
 
 
@@ -195,13 +178,11 @@ def command_index(
 
 
 def _entry_for(parser: argparse.ArgumentParser, path: str) -> CommandEntry:
-    return CommandEntry(
-        path, parser, getattr(parser, "summary", "") or "", COMMAND_HELP.get(path)
-    )
+    return CommandEntry(path, parser, getattr(parser, "summary", "") or "")
 
 
 def apply_help_metadata(parser: argparse.ArgumentParser, prefix: str = "") -> None:
-    """Attach each command's summary and examples/outputs to its parser, and
+    """Attach each command's summary and option visibility to its parser, and
     list a mixed-tier group's core subcommands first, marking the rest
     "(advanced)"."""
     for action in parser._actions:
@@ -219,8 +200,6 @@ def apply_help_metadata(parser: argparse.ArgumentParser, prefix: str = "") -> No
                 if not prefix
                 else first_sentence(plain_help(choice.help))
             )
-            subparser.command_help = COMMAND_HELP.get(path)
-            subparser.command_needs = COMMAND_NEEDS.get(path)
             subparser.deprecation = DEPRECATED.get(path)
             subparser.advanced_actions = advanced_actions(subparser, path)
             tiers[choice.dest] = command_tier(path)
@@ -357,11 +336,13 @@ def resolve_command(
 
 
 def suggestions(value: str, choices: Iterable[Any]) -> list[str]:
+    from difflib import get_close_matches
+
     """Up to three choices close to value, ignoring case."""
     names = {str(choice).lower(): str(choice) for choice in choices}
     if value.lower() in names:
         return [names[value.lower()]]
-    close = difflib.get_close_matches(value.lower(), list(names), n=3, cutoff=0.6)
+    close = get_close_matches(value.lower(), list(names), n=3, cutoff=0.6)
     if not close:
         close = [name for name in names if name.startswith(value.lower())][:3]
     return [names[name] for name in close]
@@ -402,13 +383,18 @@ def unknown_option_message(prog: str, option: str, known: Iterable[str]) -> str:
 def format_index(entries: list[CommandEntry], color: bool) -> str:
     """'help --all': one line per command, grouped by tier, each summary cut
     to fit INDEX_WIDTH columns ('help <command>' has the rest)."""
+    from wgsextract_cli.commands._certification import command_certification
+    from wgsextract_cli.core.certification import CertificationLevel
+
     width = max((len(entry.path) for entry in entries), default=0) + 2
-    room = max(20, INDEX_WIDTH - 2 - width)
+    level_width = max(len(level.value) for level in CertificationLevel) + 2
+    room = INDEX_WIDTH - 2 - width - level_width
     lines: list[str] = []
     for title, group in _index_groups(entries):
         if lines:
             lines.append("")
         lines.append(_heading(f"{title}:", color))
+        lines.append(f"  {'Path':<{width}}{'Certification':<{level_width}}Summary")
         for entry in group:
             pad = " " * (width - len(entry.path))
             summary = textwrap.shorten(
@@ -418,7 +404,10 @@ def format_index(entries: list[CommandEntry], color: bool) -> str:
                 room,
                 placeholder="...",
             )
-            lines.append(f"  {_name(entry.path, color)}{pad}{summary}")
+            level = command_certification(entry.path).level.value
+            lines.append(
+                f"  {_name(entry.path, color)}{pad}{level:<{level_width}}{summary}"
+            )
     return "\n".join(lines) + "\n"
 
 
@@ -456,13 +445,13 @@ def index_json(
     whole index), also those and the help topics.
 
         compact=True uses wgsextract.help-index/1: each command has "path",
-        "tier", a one-line "summary", and "key_flags" (ordinary flags plus
+        "tier", "certification", a one-line "summary", and "key_flags" (ordinary flags plus
         required advanced flags). Deprecation metadata is retained. Top-level
         "details" and "full" explain how to request schemas.
 
         compact=False uses wgsextract.help/1 and adds the following full-only
-        fields. "usage" is argparse's usage line and "options" each command's
-        own options
+        fields. Bulk "certification_evidence" is keyed by path. "usage" is
+        argparse's usage line and "options" each command's own options
         (the global ones are listed once, under "global_options"). Commands with
         a typed Params class (wgsextract_cli.api) also carry its JSON Schema as
         "input_schema", each property naming its flag in "x-cli-flag" (or, for a
@@ -470,13 +459,17 @@ def index_json(
         are the external tools a run checks for, "optional_tools" those only
         some options use, and "runtime" one of instant, seconds, minutes, hours
         or download, for a 30x genome unless "runtime_text" says otherwise."""
-    schemas = {} if compact else input_schemas()
+    from wgsextract_cli.commands._certification import command_certification
+
+    schemas = {} if compact else input_schemas(include_network=global_options is None)
     commands = []
     for entry in entries:
+        certification = command_certification(entry.path)
         command: dict[str, Any] = {
             "path": entry.path,
             "tier": entry.tier,
-            "summary": first_sentence(entry.summary) if compact else entry.summary,
+            "certification": certification.level.value,
+            "summary": first_sentence(entry.summary, 120) if compact else entry.summary,
         }
         if compact:
             command["key_flags"] = [
@@ -495,12 +488,13 @@ def index_json(
                 examples=list(entry.help.examples) if entry.help else [],
                 outputs=entry.help.outputs if entry.help else None,
             )
-        needs = COMMAND_NEEDS.get(entry.path)
-        if needs is not None and not compact:
-            command["tools"] = list(needs.tools)
-            command["optional_tools"] = list(needs.optional)
-            command["runtime"] = needs.runtime
-            command["runtime_text"] = needs.runtime_text
+            if global_options is None:
+                command["certification_evidence"] = certification.evidence()
+            if needs := command_needs(entry.path):
+                command["tools"] = list(needs.tools)
+                command["optional_tools"] = list(needs.optional)
+                command["runtime"] = needs.runtime
+                command["runtime_text"] = needs.runtime_text
         if entry.path in schemas:
             command["input_schema"] = schemas[entry.path]
         if entry.deprecation is not None:
@@ -511,7 +505,14 @@ def index_json(
         document["details"] = "wgsextract help <command> --json"
         document["full"] = "wgsextract help --all --json --full"
     if global_options is not None:
+        from wgsextract_cli.commands._help_topics import HELP_TOPICS
+
         document["global_options"] = global_options
+        if not compact:
+            document["certification_evidence"] = {
+                entry.path: command_certification(entry.path).evidence()
+                for entry in entries
+            }
     document["commands"] = commands
     if global_options is not None:
         document["topics"] = [
@@ -529,9 +530,26 @@ def _deprecation_json(deprecation: Deprecation) -> dict[str, str | bool]:
     }
 
 
+def command_needs(path: str) -> CommandNeeds | None:
+    from wgsextract_cli.commands._command_needs import COMMAND_NEEDS
+
+    return COMMAND_NEEDS.get(path)
+
+
+def command_contract(path: str, deprecation: Deprecation | None) -> str:
+    from wgsextract_cli.commands._help_catalog import COMMAND_HELP
+
+    if entry := COMMAND_HELP.get(path):
+        return "\n" + contract_text(
+            entry, use_color(), command_needs(path), deprecation
+        )
+    return ""
+
+
 def dump_json(document: dict[str, Any]) -> str:
     """Compact JSON with each item of a top-level list on its own line: few
     tokens for an agent, and still greppable ('grep "path":"vcf snp"')."""
+    import json
 
     def compact(value: Any) -> str:
         return json.dumps(value, separators=(",", ":"))
@@ -629,58 +647,6 @@ def _expanded_help(parser: argparse.ArgumentParser, action: argparse.Action) -> 
         return plain_help(action.help)
 
 
-@functools.cache
-def _typed_commands() -> dict[str, Any]:
-    from wgsextract_cli import api
-    from wgsextract_cli.api._params import Params
-
-    classes = (getattr(api, name) for name in api.__all__)
-    return {
-        cls.COMMAND: cls
-        for cls in classes
-        if isinstance(cls, type) and issubclass(cls, Params) and cls.COMMAND
-    }
-
-
-def input_schemas() -> dict[str, dict[str, Any]]:
-    """Command path -> the JSON Schema of its typed Params class, with the
-    CLI flag of each property as "x-cli-flag", or the metavar of a positional
-    argument as "x-cli-positional"."""
-    from wgsextract_cli.api._params import json_schema, param_fields
-
-    schemas = {}
-    for path, cls in _typed_commands().items():
-        schema = json_schema(cls)
-        schema.pop("$schema", None)
-        for field in param_fields(cls):
-            key = "x-cli-positional" if field.spec.positional else "x-cli-flag"
-            schema["properties"][field.name][key] = max(field.flags, key=len)
-        schemas[path] = schema
-    return schemas
-
-
-def format_topics(color: bool) -> str:
-    """'help topics': the concept pages, one line each."""
-    width = max(len(name) for name in HELP_TOPICS) + 2
-    lines = [_heading("Help topics ('wgsextract help <topic>'):", color)]
-    for name, topic in HELP_TOPICS.items():
-        pad = " " * (width - len(name))
-        lines.append(f"  {_name(name, color)}{pad}{topic.summary}")
-    return "\n".join(lines) + "\n"
-
-
-def topics_json(names: Iterable[str]) -> str:
-    topics = [
-        {
-            "name": name,
-            "summary": HELP_TOPICS[name].summary,
-            "body": HELP_TOPICS[name].body,
-        }
-        for name in names
-    ]
-    return dump_json({"schema": HELP_SCHEMA, "topics": topics})
-
-
 def run_help(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
     """The 'help' command: the command tree, the index (--all), a topic, or
     one command."""
@@ -689,23 +655,16 @@ def run_help(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
     if getattr(args, "full", False) and not as_json:
         resolve_command(parser, ["help"]).error("--full requires --json")
     color = use_color()
-    if topic == ["topics"] or (len(topic) == 1 and topic[0] in HELP_TOPICS):
-        names = list(HELP_TOPICS) if topic == ["topics"] else topic
-        if as_json:
-            sys.stdout.write(topics_json(names))
-        elif topic == ["topics"]:
-            sys.stdout.write(format_topics(color))
-        else:
-            sys.stdout.write(HELP_TOPICS[topic[0]].body)
-        return
-    if as_json and not topic and not getattr(args, "full", False):
-        from importlib.resources import files
+    if len(topic) == 1:
+        from .help_topics import topic_output
 
-        document = json.loads(
-            files("wgsextract_cli")
-            .joinpath("assets/cli/help-index.json")
-            .read_text(encoding="utf-8")
-        )
+        if (output := topic_output(topic[0], as_json=as_json, color=color)) is not None:
+            sys.stdout.write(output)
+            return
+    if as_json and not topic and not getattr(args, "full", False):
+        from .help_index import load_index
+
+        document = load_index()
         for command in document["commands"]:
             command.pop("deprecated", None)
             if deprecation := DEPRECATED.get(command["path"]):
@@ -717,17 +676,22 @@ def run_help(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
     except ValueError as error:
         message = str(error)
         if len(topic) == 1:
+            from wgsextract_cli.commands._help_topics import HELP_TOPICS
+
             hint = did_you_mean(topic[0], ["topics", *HELP_TOPICS, *_top_names(parser)])
             message = f"unknown command or topic '{topic[0]}'. "
             message += f"{hint} " if hint else ""
             message += "See 'wgsextract help --all' or 'wgsextract help topics'."
         resolve_command(parser, ["help"]).error(message)
     if as_json:
-        # Defaults from config.toml are this user's private paths and
-        # machine settings; agents get the defaults declared in code.
-        parser = _parser_without_settings()
-        entries = command_index(parser, " ".join(topic))
-        globals_ = None if topic else global_options_json(parser)
+        from wgsextract_cli.core.config import settings_suspended
+
+        from .parser import build_parser
+
+        with settings_suspended():
+            parser, _ = build_parser(lazy=bool(topic))
+            entries = command_index(parser, " ".join(topic))
+            globals_ = None if topic else global_options_json(parser)
         compact = not getattr(args, "full", False) and (
             not topic or getattr(args, "all_commands", False)
         )
@@ -742,13 +706,6 @@ def run_help(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
         target.print_help()
     else:
         print_full_help(parser)
-
-
-def _parser_without_settings() -> argparse.ArgumentParser:
-    from .parser import build_parser
-
-    with settings_suspended():
-        return build_parser()[0]
 
 
 def _top_names(parser: argparse.ArgumentParser) -> list[str]:
@@ -785,14 +742,16 @@ def journey_text(journey: Journey) -> str:
 
 
 def render_markdown(parser: argparse.ArgumentParser) -> str:
-    """docs/commands.md: the command reference, generated from the tiers and
+    """The command reference, generated from the tiers and
     the help catalog."""
+    from wgsextract_cli.commands._help_topics import HELP_TOPICS
+
     out = [
         "# Command reference",
         "",
-        "<!-- Generated by `pixi run gen-command-docs` from "
+        "<!-- Generated by `pixi run site-build` from "
         "src/wgsextract_cli/commands/registry.py (tiers, journeys, deprecations), "
-        "_help_catalog.py "
+        "_help_catalog/ "
         "(examples, outputs) and _command_needs.py (tools, run time). Don't "
         "edit by hand. -->",
         "",
@@ -825,7 +784,7 @@ def render_markdown(parser: argparse.ArgumentParser) -> str:
         ]
         for entry in group:
             example = entry.help.examples[0] if entry.help else ""
-            needs = COMMAND_NEEDS.get(entry.path)
+            needs = command_needs(entry.path)
             prose = [
                 entry.summary,
                 entry.help.outputs if entry.help else "",
@@ -860,16 +819,9 @@ def render_markdown(parser: argparse.ArgumentParser) -> str:
     return "\n".join(out) + "\n"
 
 
-SITE_BLOCK_START = "<!-- generated by 'pixi run gen-command-docs': start -->"
-SITE_BLOCK_END = "<!-- generated by 'pixi run gen-command-docs': end -->"
-
-
 def render_site_commands() -> str:
-    """The site CLI page's "start from what you have" and tier cards, between
-    SITE_BLOCK_START and SITE_BLOCK_END, from the same metadata as
-    docs/commands.md."""
+    """Render the CLI page's workflow and tier cards from command metadata."""
     out = [
-        SITE_BLOCK_START,
         "::: section id=journeys",
         "::: wrap",
         "::: section-head",
@@ -905,7 +857,7 @@ def render_site_commands() -> str:
             for d in DEPRECATED.values()
         ]
         out += [":::", ""]
-    out += [":::", ":::", ":::", SITE_BLOCK_END]
+    out += [":::", ":::", ":::"]
     return "\n".join(out) + "\n"
 
 
@@ -921,7 +873,7 @@ _GROUPS_LEDE = (
     "output files (`--help-all` adds the advanced options), `wgsextract help "
     "topics` for concepts such as references, builds and exit codes, or "
     "`wgsextract help` for the full tree. The [command reference]"
-    "(https://github.com/WGSExtract/wgsextract-cli/blob/main/docs/commands.md)"
+    "(commands.html)"
     "{.inline-link} lists every command with its outputs and an example. A "
     'mistyped command or option gets a "Did you mean" hint, and on a '
     "terminal some commands suggest what to run next."

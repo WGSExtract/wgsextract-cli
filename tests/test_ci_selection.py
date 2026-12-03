@@ -9,16 +9,19 @@ from pathlib import Path
 
 import pytest
 
-from scripts.ci_changes import routes
+from scripts.ci_changes import queue_test_targets, routes
 from scripts.ci_select_replay import failed_test_files
 from scripts.ci_select_tests import (
     CI_TESTS,
     ci_test_targets,
     import_graph,
     os_selection,
+    ready_test_selection,
     select_tests,
 )
 from scripts.ci_test_dependencies import ROOT, docs_test_targets
+from scripts.ci_test_tiers import shared_fake_data
+from tests.ci_routing_helpers import run_router
 
 
 @pytest.mark.parametrize(
@@ -54,7 +57,7 @@ def test_929_result_contract_changes_select_freshness(path: str) -> None:
     "path",
     [
         "scripts/server_transport_typescript.py",
-        "gui/app/shared/generated/server-transport.ts",
+        "scripts/gen_server_openapi.py",
         "gui/app/shared/generated/result-records.ts",
         "gui/app/shared/generated/report-records.ts",
     ],
@@ -63,12 +66,128 @@ def test_989_transport_changes_select_committed_contract_freshness(path: str) ->
     assert "tests/test_server_contracts.py" in select_tests([path])
 
 
+@pytest.mark.parametrize(
+    ("path", "expected", "unrelated"),
+    [
+        (
+            "tests/server_helpers.py",
+            {
+                "tests/test_server_http_limits.py",
+                "tests/test_server_queries.py",
+                "tests/test_lookup_inputs.py",
+                "tests/test_result_card.py",
+            },
+            "tests/test_server_paths_schema.py",
+        ),
+        (
+            "tests/server_data.py",
+            {
+                "tests/test_server_jobs.py",
+                "tests/test_server_jobs_output_locks.py",
+                "tests/test_server_mcp_http.py",
+            },
+            "tests/test_server_queries.py",
+        ),
+        (
+            "tests/server_path_cases.py",
+            {"tests/test_server_paths.py", "tests/test_server_paths_schema.py"},
+            "tests/test_server_queries.py",
+        ),
+    ],
+)
+def test_1537_split_server_helpers_select_their_consumers(
+    path: str, expected: set[str], unrelated: str
+) -> None:
+    selected = select_tests([path])
+    assert selected != "all"
+    assert expected <= set(selected)
+    assert unrelated not in selected
+
+
+@pytest.mark.parametrize(
+    ("fake", "consumers", "unrelated"),
+    [
+        ("deepvariant", {"test_deepvariant.py"}, "test_vcf_callers.py"),
+        ("pixi", {"test_pixi_env_probe.py"}, "test_parabricks.py"),
+        ("gvcf", {"test_clair3.py", "test_vcf_callers.py"}, "test_deepvariant.py"),
+    ],
+)
+def test_1709_split_fakes_select_their_consumers(
+    fake: str, consumers: set[str], unrelated: str
+) -> None:
+    selected = select_tests([f"tests/fakes/{fake}.py"])
+    assert selected != "all"
+    assert {f"tests/{name}" for name in consumers} <= set(selected)
+    assert f"tests/{unrelated}" not in selected
+
+
+def test_1537_server_http_changes_select_transport_and_queries() -> None:
+    selected = select_tests(["src/wgsextract_cli/server/http_api.py"])
+    assert selected == "all" or {
+        "tests/test_server_http_limits.py",
+        "tests/test_server_queries.py",
+    } <= set(selected)
+
+
+@pytest.mark.parametrize(
+    "path", ["tests/test_server_fastq.py", "tests/test_server_mcp_http.py"]
+)
+def test_1537_shared_server_data_still_uses_the_serial_worker(path: str) -> None:
+    assert shared_fake_data(ROOT / path)
+
+
 def repository(tmp_path: Path, files: dict[str, str]) -> Path:
     for name, text in files.items():
         path = tmp_path / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
     return tmp_path
+
+
+def test_1709_split_fakes_select_nested_suffix_tests(tmp_path: Path) -> None:
+    fake = "tests/fakes/docker.py"
+    consumers = ["tests/nested/test_gpu.py", "tests/nested/workflow_test.py"]
+    root = repository(
+        tmp_path,
+        {
+            fake: "",
+            **dict.fromkeys(consumers, "from tests.fakes import docker"),
+            "tests/nested/test_unrelated.py": "import json",
+        },
+    )
+    assert select_tests([fake], repository=root) == consumers
+    for test in consumers:
+        assert {
+            "tests/test_ci_changes.py",
+            "tests/test_ci_landing.py",
+            "tests/test_ci_required.py",
+        } <= set(docs_test_targets([test], repository=root))
+
+
+def test_ready_fast_fallback_keeps_affected_nightly_tests_and_safety_tests(
+    tmp_path: Path,
+) -> None:
+    changed = "src/wgsextract_cli/core/changed.py"
+    nightly = "tests/test_contig_calling.py"
+    unaffected = "tests/test_realign_resume.py"
+    security = "tests/test_server_paths.py"
+    recent_failure = "tests/test_result_manifest.py"
+    root = repository(
+        tmp_path,
+        {
+            changed: "VALUE = 1",
+            nightly: "from wgsextract_cli.core.changed import VALUE",
+            unaffected: "import json",
+            security: "import json",
+            recent_failure: "import json",
+        },
+    )
+    assert ready_test_selection(
+        ["pixi.lock", changed], "all", repository=root
+    ) == sorted([nightly, security, recent_failure])
+    assert ready_test_selection([unaffected], [unaffected], repository=root) == [
+        unaffected
+    ]
 
 
 def test_914_single_module_selects_transitive_and_relative_imports(
@@ -115,9 +234,23 @@ def test_1330_harness_keeps_only_real_cli_dependencies(tmp_path: Path) -> None:
 
     graph = import_graph(root)
     dependencies = graph.fixture_dependencies(root / "tests")
-    assert "scripts.ci_select_tests" in dependencies
+    assert "scripts.ci_test_tiers" in dependencies
+    assert "scripts.ci_select_tests" not in dependencies
     assert "wgsextract_cli.main" not in dependencies
     assert select_tests([leaf], repository=root) == ["tests/test_cli.py"]
+
+
+def test_1482_root_fixture_imports_apply_to_regular_tests(tmp_path: Path) -> None:
+    module = "src/wgsextract_cli/core/fixture_dependency.py"
+    root = repository(
+        tmp_path,
+        {
+            module: "VALUE = 1",
+            "conftest.py": "from wgsextract_cli.core.fixture_dependency import VALUE",
+            "tests/test_uses_fixture.py": "def test_fixture(): pass",
+        },
+    )
+    assert select_tests([module], repository=root) == ["tests/test_uses_fixture.py"]
 
 
 @pytest.mark.parametrize(
@@ -126,7 +259,6 @@ def test_1330_harness_keeps_only_real_cli_dependencies(tmp_path: Path) -> None:
         "tests/conftest.py",
         "tests/htslib_helpers.py",
         "tests/fixtures/sample.bam",
-        "tests/cli_snapshot.py",
         "pyproject.toml",
         "pixi.toml",
         "pixi.lock",
@@ -151,6 +283,52 @@ def test_914_selector_regressions_do_not_start_the_cli_matrix() -> None:
     assert not routes(paths)["cli"]
     assert set(CI_TESTS) <= set(select_tests(paths))
     assert "tests/test_table_writer.py" not in select_tests(paths)
+
+
+def test_1637_reference_certification_test_edits_stay_in_policy_lane() -> None:
+    path = "tests/test_ci_reference_store.py"
+    assert not routes([path])["cli"]
+    assert path in ci_test_targets([path])
+
+
+def test_1692_remote_audit_edits_run_the_loopback_tests_in_the_policy_lane() -> None:
+    paths = ["scripts/check_remote_resources.py"]
+    assert not routes(paths)["cli"]
+    assert "tests/test_check_remote_resources.py" in ci_test_targets(paths)
+
+
+def test_1778_maintainer_download_regressions_stay_in_policy_lane() -> None:
+    paths = ["tests/test_maintainer_downloads.py"]
+    assert not routes(paths)["cli"]
+    assert paths[0] in ci_test_targets(paths)
+
+
+@pytest.mark.parametrize(
+    ("helper", "tests"),
+    [
+        (
+            "scripts/maintainer_files.py",
+            {
+                "tests/test_build_reference_bootstrap.py",
+                "tests/test_build_yfull_tree.py",
+                "tests/test_maintainer_downloads.py",
+                "tests/test_ystr.py",
+            },
+        ),
+        (
+            "scripts/maintainer_git.py",
+            {"tests/test_build_yfull_tree.py", "tests/test_test_smells.py"},
+        ),
+    ],
+)
+def test_1778_shared_helper_edits_run_subprocess_test_consumers(
+    helper: str, tests: set[str]
+) -> None:
+    paths = [helper]
+    lanes = os_selection(paths, select_tests(paths), cli=routes(paths)["cli"])
+    assert all(
+        selected != "all" and tests <= set(selected) for selected in lanes.values()
+    )
 
 
 def test_1339_shadow_regressions_only_run_in_the_ci_policy_lane() -> None:
@@ -301,6 +479,87 @@ def test_914_real_lazy_command_and_startup_tests_are_selected() -> None:
     assert "tests/test_cli_parser.py" in selected
 
 
+def test_1872_import_layers_run_for_combined_resource_and_specs_changes(
+    tmp_path: Path,
+) -> None:
+    def git(*args: str) -> str:
+        return subprocess.check_output(
+            ["git", "-c", "core.hooksPath=/dev/null", *args],
+            cwd=tmp_path,
+            text=True,
+        ).strip()
+
+    def commit(*paths: str) -> None:
+        git("add", "--", *paths)
+        git("commit", "--quiet", "-m", "selection fixture")
+
+    git("init", "--quiet")
+    git("config", "user.name", "CI Test")
+    git("config", "user.email", "ci@example.invalid")
+    guards = {"tests/test_import_layers.py", "tests/test_text_newlines.py"}
+    repository(tmp_path, dict.fromkeys(guards, "def test_guard(): pass\n"))
+    commit(*guards)
+    base = git("rev-parse", "HEAD")
+
+    # Representative paths from #1813 (resource split) and #1814 (API specs).
+    # Keep the fixture paths distinct from literal reads of the real worktree.
+    package = "/".join(("src", "wgsextract_cli"))
+    changes = (
+        (
+            "commands/_microarray_outputs.py",
+            "core/_resource_alignment.py",
+        ),
+        (
+            "api/_specs/microarray.py",
+            "cli/registration/microarray.py",
+        ),
+    )
+    for relative_paths in changes:
+        paths = [f"{package}/{path}" for path in relative_paths]
+        repository(tmp_path, dict.fromkeys(paths, "pass\n"))
+        commit(*paths)
+    for relative_paths in changes:
+        for path in relative_paths:
+            assert select_tests([f"{package}/{path}"], repository=tmp_path) == sorted(
+                guards
+            )
+
+    output = dict(
+        line.split("=", 1)
+        for line in run_router(tmp_path, base, "--queue").splitlines()
+    )
+    assert guards <= set(json.loads(output["queue_tests"]))
+    assert json.loads(output["ubuntu_tests"]) == []
+    assert json.loads(output["windows_tests"]) == []
+
+
+def test_1496_split_help_catalog_selects_help_contract_tests() -> None:
+    paths = ["src/wgsextract_cli/commands/_help_catalog/vcf.py"]
+    selected = select_tests(paths)
+    assert selected != "all"
+    assert {
+        "tests/test_cli_help.py",
+        "tests/test_command_needs.py",
+        "tests/test_regen.py",
+    }.issubset(selected)
+    assert "tests/test_cli_help.py" in docs_test_targets(paths)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "src/wgsextract_cli/cli/registration/raw.py",
+        "src/wgsextract_cli/core/command_messages/microarray.py",
+        "src/wgsextract_cli/api/_specs/cohort.py",
+    ],
+)
+def test_1906_help_changes_run_budget_guard_on_merged_tree(path: str) -> None:
+    assert (
+        "tests/test_cli_help.py::test_help_stays_token_efficient"
+        in queue_test_targets([path])
+    )
+
+
 def test_914_real_leaf_module_does_not_select_unrelated_ci_tests() -> None:
     selected = select_tests(["src/wgsextract_cli/commands/benchmark/chip.py"])
     assert "tests/test_microarray_chip_benchmark.py" in selected
@@ -329,21 +588,26 @@ def test_914_transitive_docs_reader_has_an_executable_lane() -> None:
     assert routes(paths)["cli"]
 
 
+def test_1636_longrun_only_change_selects_its_subprocess_tests() -> None:
+    paths = ["scripts/longrun.py"]
+    selected = select_tests(paths)
+    assert selected != "all"
+    assert "tests/test_longrun.py" in selected
+    assert routes(paths)["cli"]
+
+
 def test_914_mixed_product_and_generated_docs_cannot_skip_freshness() -> None:
-    selected = select_tests(["tests/test_table_writer.py", "docs/api.md"])
+    selected = select_tests(["tests/test_table_writer.py", "site_src/api.md"])
     assert "tests/test_table_writer.py" in selected
-    assert "tests/test_api.py" in selected
+    assert "tests/test_site_references.py" in selected
 
 
 def test_1132_config_guide_changes_run_generated_reference_freshness() -> None:
     paths = ["docs/data/configuration-guide.md"]
     assert routes(paths)["docs"]
     assert not routes(paths)["cli"]
-    assert docs_test_targets(paths) == [
-        "tests/test_core_cli.py::test_configuration_docs_are_up_to_date",
-        "tests/test_regen.py",
-    ]
-    assert "tests/test_core_cli.py" in select_tests(paths)
+    assert docs_test_targets(paths) == ["tests/test_site_references.py"]
+    assert select_tests(paths) == ["tests/test_site_references.py"]
 
 
 def test_914_ci_observer_change_keeps_its_actual_readers() -> None:
@@ -420,25 +684,12 @@ def test_923_local_selector_cli_prints_only_diff_selection(tmp_path: Path) -> No
     git("config", "user.name", "CI Test")
     git("config", "user.email", "ci@example.invalid")
     (tmp_path / "README.md").write_text("initial")
+    repository(tmp_path, {"tests/test_unrelated.py": "def test_unrelated(): pass\n"})
     git("add", ".")
     git("commit", "--quiet", "-m", "base")
     base = git("rev-parse", "HEAD")
     (tmp_path / "README.md").write_text("changed")
     git("add", ".")
     git("commit", "--quiet", "-m", "prose")
-    command = [
-        sys.executable,
-        str(ROOT / "scripts/ci_changes.py"),
-        "--base",
-        base,
-        "--head",
-        "HEAD",
-        "--print-tests",
-    ]
-    assert json.loads(subprocess.check_output(command, cwd=tmp_path, text=True)) == []
-    assert (
-        subprocess.check_output(
-            [*command, "--full-suite"], cwd=tmp_path, text=True
-        ).strip()
-        == "all"
-    )
+    assert json.loads(run_router(tmp_path, base, "--print-tests")) == []
+    assert json.loads(run_router(tmp_path, base, "--print-tests", "--ready")) == []

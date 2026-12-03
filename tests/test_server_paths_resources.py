@@ -4,24 +4,9 @@ import json
 
 import pytest
 
-from tests.test_server import (
-    _serve,
-)
-from tests.test_server import (
-    client as client,
-)
-from tests.test_server import (
-    fake_data as fake_data,
-)
-from tests.test_server import (
-    slow_coverage as slow_coverage,
-)
-from tests.test_server import (
-    variant_tables as variant_tables,
-)
-from tests.test_server import (
-    work as work,
-)
+from tests.server_helpers import _serve
+from tests.server_helpers import client as client
+from tests.server_helpers import work as work
 from wgsextract_cli.api._params import with_config_defaults
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.server.operations import (
@@ -38,7 +23,7 @@ def test_1087_inferred_output_symlink_cannot_escape_allowed_input_folder(tmp_pat
     allowed.mkdir()
     outside.mkdir()
     try:
-        (allowed / "wgse").symlink_to(outside, target_is_directory=True)
+        (allowed / "WGSEv6").symlink_to(outside, target_is_directory=True)
     except OSError:
         pytest.skip("symlinks are unavailable")
     params = params_from_json(
@@ -76,7 +61,7 @@ def test_1087_host_only_defaults_are_not_subject_to_request_path_restrictions(
         params_from_json(op, {"vcf_input": str(allowed / "sample.vcf")})
     )
 
-    assert checked.outdir == allowed / "wgse"
+    assert checked.outdir == allowed / "WGSEv6"
     assert with_config_defaults(checked).pharmcat_dir == host_tool
     assert "pharmcat_dir" not in op.request_values(checked)
 
@@ -92,7 +77,7 @@ def test_1087_server_output_follows_the_vcf_override(tmp_path, monkeypatch):
             },
         )
     )
-    assert checked.outdir == tmp_path / "current" / "wgse"
+    assert checked.outdir == tmp_path / "current" / "WGSEv6"
 
 
 def test_1087_trio_proband_overrides_unused_inputs_for_output_inference(
@@ -109,7 +94,7 @@ def test_1087_trio_proband_overrides_unused_inputs_for_output_inference(
             },
         )
     )
-    assert checked.outdir == tmp_path / "current" / "wgse"
+    assert checked.outdir == tmp_path / "current" / "WGSEv6"
 
 
 @pytest.mark.parametrize(
@@ -195,6 +180,194 @@ def test_732_omitted_imputation_ref_cannot_escape_allowed_roots(
         PathGuard([allowed], allow_destructive=True).check(
             params_from_json(find(op), request)
         )
+    assert error.value.code == "path_not_allowed"
+
+
+@pytest.mark.parametrize(
+    "activation", ["panel", "home_relative_panel", "null_sets", "download"]
+)
+def test_1287_audit_guards_the_implicit_calibration_model(
+    tmp_path, monkeypatch, activation
+):
+    allowed = tmp_path / "allowed"
+    allowed.mkdir()
+    panel = allowed / "research.toml"
+    panel.write_text(
+        "[calibration]\n" if activation in {"panel", "home_relative_panel"} else ""
+    )
+    reference = tmp_path / "outside"
+    monkeypatch.setitem(settings, "reference_library", str(reference))
+    request: dict[str, str | int | bool] = {
+        "panel": str(panel),
+        "vcf_input": str(allowed / "sample.vcf"),
+        "research_panel": True,
+    }
+    if activation == "null_sets":
+        request["null_sets"] = 100
+    if activation == "download":
+        request["download"] = True
+    if activation == "home_relative_panel":
+        monkeypatch.setenv("HOME", str(allowed))
+        monkeypatch.setenv("USERPROFILE", str(allowed))
+        request["panel"] = "~/research.toml"
+
+    op = find("panel/audit")
+    with pytest.raises(RequestError) as error:
+        PathGuard([allowed]).check(params_from_json(op, request))
+    assert error.value.code == "path_not_allowed"
+    assert not reference.exists()
+    PathGuard([allowed, reference]).check(params_from_json(op, request))
+    PathGuard([allowed]).check(
+        params_from_json(op, {**request, "exons": str(allowed / "model.tsv")})
+    )
+
+
+def test_1287_audit_download_cannot_follow_an_escaping_partial(tmp_path, monkeypatch):
+    from wgsextract_cli.core.panel_reference import MANE_NAME
+
+    allowed = tmp_path / "allowed"
+    folder = allowed / "panel"
+    folder.mkdir(parents=True)
+    monkeypatch.setitem(settings, "reference_library", str(allowed))
+    outside = tmp_path / "existing"
+    outside.touch()
+    try:
+        (folder / f"{MANE_NAME}.partial.source").symlink_to(outside)
+    except OSError:
+        pytest.skip("symlinks are unavailable")
+    op = find("panel/audit")
+    request = {
+        "panel": str(allowed / "research.toml"),
+        "vcf_input": str(allowed / "sample.vcf"),
+        "research_panel": True,
+    }
+    guard = PathGuard([allowed])
+    guard.check(params_from_json(op, request))
+    with pytest.raises(RequestError) as error:
+        guard.check(params_from_json(op, {**request, "download": True}))
+    assert error.value.code == "path_not_allowed"
+
+
+@pytest.mark.parametrize("activation", ["panel", "flag"])
+def test_1429_audit_guards_implicit_gnomad_counts_with_custom_exons(
+    tmp_path, monkeypatch, activation
+):
+    allowed = tmp_path / "allowed"
+    allowed.mkdir()
+    panel = allowed / "research.toml"
+    panel.write_text(
+        '[calibration]\nmatch_on = ["callable_cds_bp", "gnomad_expected_syn"]\n'
+        if activation == "panel"
+        else ""
+    )
+    reference = tmp_path / "outside"
+    monkeypatch.setitem(settings, "reference_library", str(reference))
+    params = params_from_json(
+        find("panel/audit"),
+        {
+            "panel": str(panel),
+            "vcf_input": str(allowed / "sample.vcf"),
+            "exons": str(allowed / "custom.tsv"),
+            "research_panel": True,
+            "gnomad_expected": activation == "flag",
+        },
+    )
+    with pytest.raises(RequestError) as error:
+        PathGuard([allowed]).check(params)
+    assert error.value.code == "path_not_allowed"
+    PathGuard([allowed, reference]).check(params)
+
+
+@pytest.mark.parametrize(
+    "relative_path",
+    [
+        "ybrowse/hg19",
+        "ybrowse/GRCh38_to_GRCh37.chain.gz",
+        "ybrowse/.GRCh38_to_GRCh37.chain.gz.download.partial",
+        "genomes/b37.fa.fai",
+    ],
+)
+def test_1186_server_refuses_unauthorized_grch37_ybrowse_paths(tmp_path, relative_path):
+    library = tmp_path / "library"
+    link = library / relative_path
+    link.parent.mkdir(parents=True)
+    genomes = library / "genomes"
+    genomes.mkdir(exist_ok=True)
+    (genomes / "b37.fa").write_text(">Y\nA\n", encoding="ascii")
+    outside = tmp_path / "outside"
+    is_directory = relative_path.endswith("/hg19")
+    if is_directory:
+        outside.mkdir()
+    else:
+        outside.touch()
+    try:
+        link.symlink_to(outside, target_is_directory=is_directory)
+    except OSError:
+        pytest.skip("symlinks are unavailable")
+    request = {"ref": str(library), "grch37": True, "download": True}
+    with _serve(tmp_path, [library]) as client:
+        status, body = client.request("POST", "/ops/ref/ybrowse", request)
+    assert (status, body["error"]["code"]) == (403, "path_not_allowed"), body
+
+
+@pytest.mark.parametrize(
+    "op", ["ref/regulatory", "vcf/regulatory", "vcf/chain-annotate"]
+)
+def test_1624_screen_refuses_a_downloads_symlink_outside_the_library(tmp_path, op):
+    library = tmp_path / "library"
+    library.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    try:
+        (library / "downloads").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks are unavailable")
+    request = {"ref": str(library)}
+    if op != "ref/regulatory":
+        request["input"] = str(library / "sample.vcf")
+    if op == "vcf/chain-annotate":
+        request["annotations"] = "regulatory"
+    params = params_from_json(find(op), request)
+    with pytest.raises(RequestError) as error:
+        PathGuard([library]).check(params)
+    assert error.value.code == "path_not_allowed"
+
+
+@pytest.mark.parametrize(
+    ("op", "receipt", "pairs"),
+    [
+        ("ref/gtex", False, None),
+        ("vcf/gtex", True, None),
+        ("vcf/chain-annotate", True, None),
+        ("ref/gtex", False, "Whole_Blood"),
+        ("vcf/chain-annotate", True, "Whole_Blood"),
+    ],
+)
+def test_gtex_1662_1669_refuses_track_and_receipt_symlinks_outside_library(
+    tmp_path, op, receipt, pairs
+):
+    from wgsextract_cli.core import gtex_data
+
+    library = tmp_path / "library"
+    track = gtex_data.path(str(library), pairs)
+    if receipt:
+        track = gtex_data.receipt_path(track)
+    track.parent.mkdir(parents=True)
+    outside = tmp_path / "outside.sqlite"
+    outside.touch()
+    try:
+        track.symlink_to(outside)
+    except OSError:
+        pytest.skip("symlinks are unavailable")
+    request = {"ref": str(library)}
+    if pairs:
+        request["pairs"] = pairs
+    if op != "ref/gtex":
+        request["input"] = str(library / "sample.vcf")
+    if op == "vcf/chain-annotate":
+        request["annotations"] = "gtex"
+    with pytest.raises(RequestError) as error:
+        PathGuard([library]).check(params_from_json(find(op), request))
     assert error.value.code == "path_not_allowed"
 
 

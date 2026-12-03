@@ -2,11 +2,18 @@ import csv
 import gzip
 import hashlib
 import logging
+import tempfile
+import zlib
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 
 from wgsextract_cli.core.annotation_resources import CancelEvent
+from wgsextract_cli.core.atomic_output import publish_output_set
 from wgsextract_cli.core.builds import canonical_build
+from wgsextract_cli.core.download_progress import DownloadCancelled
+from wgsextract_cli.core.execution_context import current
+from wgsextract_cli.core.file_lock import exclusive_lock
 from wgsextract_cli.core.gene_models import (
     TRANSCRIPTS_NAME,
     Transcript,
@@ -15,6 +22,12 @@ from wgsextract_cli.core.gene_models import (
     write_transcripts,
 )
 from wgsextract_cli.core.ref_library.assets import library_of_genomes_dir
+from wgsextract_cli.core.ref_library.download_manifest import (
+    manifest_path,
+    recorded_sha256,
+    verify_if_recorded,
+    warn_unpinned,
+)
 from wgsextract_cli.core.ref_library.downloads import download_file
 from wgsextract_cli.core.ref_library.layout import (
     download_dirs,
@@ -68,6 +81,7 @@ class GeneMap:
             return False
         map_file = str(found)
 
+        verify_if_recorded(Path(map_file))
         try:
             ranges: dict[str, tuple[str, int, int]] = {}
             stale_rows = 0
@@ -185,11 +199,21 @@ def delete_gene_maps(reflib_dir: str) -> bool:
     for build in GENE_MAP_URLS.keys():
         for folder in download_dirs(reflib_dir):
             tsv_path = Path(folder, f"genes_{build}.tsv")
-            if tsv_path.exists():
+            source = folder / f"refGene_{build}.txt.gz"
+            for path in (
+                tsv_path,
+                source,
+                manifest_path(tsv_path),
+                manifest_path(source),
+                *(
+                    Path(f"{source}{s}")
+                    for s in (".partial", ".partial.source", ".partial.segments")
+                ),
+            ):
                 try:
-                    tsv_path.unlink()
+                    path.unlink(missing_ok=True)
                 except OSError as e:
-                    logging.error(f"Failed to delete {tsv_path}: {e}")
+                    logging.error(f"Failed to delete {path}: {e}")
                     success = False
         for left in delete_transcripts(reflib_dir, build):
             logging.error(f"Failed to delete {left}.")
@@ -216,78 +240,102 @@ def download_gene_maps(
     reflib_dir: str, cancel_event: CancelEvent | None = None
 ) -> bool:
     """Downloads and processes official UCSC RefGene maps."""
-    target_dir = str(downloads_dir(reflib_dir))
-    Path(target_dir).mkdir(parents=True, exist_ok=True)
+    target_dir = downloads_dir(reflib_dir)
+    target_dir.mkdir(parents=True, exist_ok=True)
+    if cancel_event is None:
+        cancel_event = current().cancel
+
+    def checkpoint() -> None:
+        if cancel_event and cancel_event.is_set():
+            raise DownloadCancelled("Gene map installation cancelled.")
 
     success = True
     for build, url in GENE_MAP_URLS.items():
-        if cancel_event and cancel_event.is_set():
-            return False
-
-        gz_path = str(Path(target_dir, f"refGene_{build}.txt.gz"))
-        tsv_path = str(Path(target_dir, f"genes_{build}.tsv"))
-
         logging.info(f"Downloading {build} gene database from UCSC...")
         try:
-            # 1. Download
-            if not download_file(url, gz_path, cancel_event=cancel_event):
-                success = False
-                continue
-
-            if cancel_event and cancel_event.is_set():
-                if Path(gz_path).exists():
-                    Path(gz_path).unlink()
-                return False
-
-            # 2. Parse UCSC format to simple TSV
-            # UCSC refGene columns: 2=chrom, 4=txStart, 5=txEnd, 12=name2(Symbol)
-            gene_data: dict[str, tuple[str, int, int]] = {}
-            transcripts: list[Transcript] = []
-
-            with gzip.open(gz_path, "rt") as f_in:
-                for i, line in enumerate(f_in):
-                    if i % 1000 == 0 and cancel_event and cancel_event.is_set():
-                        return False
-
-                    cols = line.rstrip("\n").split("\t")
-                    if len(cols) < 13:
-                        continue
-
-                    symbol = cols[12].upper()
-                    gene_data[symbol] = _merge_gene_range(
-                        gene_data.get(symbol), cols[2], int(cols[4]), int(cols[5])
-                    )
-                    transcript = from_refgene(cols)
-                    if transcript and _is_primary_contig(transcript.chrom):
-                        transcripts.append(transcript)
-
-            # 3. Write processed TSV, 1-based (refGene's txStart is 0-based),
-            # through a temporary file so a failed write leaves no partial map.
-            tmp_tsv = tsv_path + ".tmp"
-            with open(tmp_tsv, "w", newline="\n") as f_out:
-                f_out.write("symbol\tchrom\tstart\tend\n")
-                for symbol in sorted(gene_data.keys()):
-                    c, s, e = gene_data[symbol]
-                    f_out.write(f"{symbol}\t{c}\t{s + 1}\t{e}\n")
-            Path(tmp_tsv).replace(tsv_path)
-            write_transcripts(
-                transcripts,
-                Path(target_dir, TRANSCRIPTS_NAME.format(build=build)),
-                _transcripts_header(build, url, gz_path),
-            )
-
-            logging.info(
-                f"Successfully processed {len(gene_data)} genes and "
-                f"{len(transcripts)} transcripts for {build}"
-            )
-            Path(gz_path).unlink()  # Cleanup
-
-        except (OSError, EOFError, gzip.BadGzipFile, ValueError, WGSExtractError) as e:
+            checkpoint()
+            source_key = target_dir / f"refGene_{build}.txt.gz"
+            with (
+                exclusive_lock(
+                    target_dir / f".gene-map-{build}", checkpoint=checkpoint
+                ),
+                tempfile.TemporaryDirectory(
+                    dir=target_dir, prefix=".gene-map-"
+                ) as work,
+            ):
+                source = Path(work) / source_key.name
+                if not download_file(
+                    url, str(source), cancel_event=cancel_event,
+                    refresh_mutable=True, stage_for=source_key,
+                ):  # fmt: skip
+                    success = False
+                    continue
+                checkpoint()
+                _publish_gene_map(build, url, source, source_key, checkpoint)
+        except DownloadCancelled:
+            return False
+        except (EOFError, OSError, ValueError, WGSExtractError, zlib.error) as e:
             logging.error(f"Failed to setup {build} gene map: {e}")
-            Path(tsv_path + ".tmp").unlink(missing_ok=True)
             success = False
 
     return success
+
+
+def _publish_gene_map(
+    build: str, url: str, source: Path, source_key: Path, checkpoint: Callable[[], None]
+) -> None:
+    gene_data: dict[str, tuple[str, int, int]] = {}
+    transcripts: list[Transcript] = []
+    with gzip.open(source, "rt") as f_in:
+        for i, line in enumerate(f_in):
+            if i % 1000 == 0:
+                checkpoint()
+            cols = line.rstrip("\n").split("\t")
+            if len(cols) < 13:
+                continue
+            symbol = cols[12].upper()
+            gene_data[symbol] = _merge_gene_range(
+                gene_data.get(symbol), cols[2], int(cols[4]), int(cols[5])
+            )
+            transcript = from_refgene(cols)
+            if transcript and _is_primary_contig(transcript.chrom):
+                transcripts.append(transcript)
+    if not gene_data:
+        raise WGSExtractError(f"{build} refGene source held no gene records.")
+    table = source.with_name(f"genes_{build}.tsv")
+    bed = source.with_name(TRANSCRIPTS_NAME.format(build=build))
+    with table.open("w", newline="\n") as f_out:
+        f_out.write("symbol\tchrom\tstart\tend\n")
+        for symbol, (chrom, start, end) in sorted(gene_data.items()):
+            f_out.write(f"{symbol}\t{chrom}\t{start + 1}\t{end}\n")
+    write_transcripts(transcripts, bed, _transcripts_header(build, url, str(source)))
+
+    dest_dir = source_key.parent
+    outputs = {path: dest_dir / path.name for path in (bed, Path(f"{bed}.tbi"))}
+    retire = [
+        source_key,
+        *(manifest_path(p) for p in (*outputs.values(), dest_dir / table.name)),
+    ]
+    digest = recorded_sha256(source, url=url)
+    if digest:
+        outputs[manifest_path(source)] = manifest_path(source_key)
+    else:
+        from wgsextract_cli.core.resource_mirrors import mirror_for
+
+        if (entry := mirror_for(url)) and entry.get("upstream_mutable"):
+            retire.append(manifest_path(source_key))
+    outputs[table] = dest_dir / table.name
+    publish_output_set(
+        outputs, retire=retire, checkpoint=checkpoint, finalize=checkpoint
+    )
+    if digest:
+        warn_unpinned(source_key, digest)
+    logging.info(
+        "Processed %d genes and %d transcripts for %s",
+        len(gene_data),
+        len(transcripts),
+        build,
+    )
 
 
 def _merge_gene_range(

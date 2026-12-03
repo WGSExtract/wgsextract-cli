@@ -3,14 +3,52 @@ from __future__ import annotations
 import argparse
 
 from wgsextract_cli.api._cli import add_arguments
-from wgsextract_cli.api.vep import (
+from wgsextract_cli.api._specs.vep import (
     VepDeleteParams,
     VepDownloadParams,
     VepRunParams,
     VepVerifyParams,
 )
 from wgsextract_cli.cli._lazy import command_handler
-from wgsextract_cli.core.messages import CLI_HELP
+from wgsextract_cli.commands._certification import REPO, experimental, tested
+from wgsextract_cli.commands._command_needs import (
+    DOWNLOAD,
+    MINUTES,
+    SECONDS,
+    _n,
+)
+from wgsextract_cli.commands._messages.vep import CLI_HELP
+
+_REVIEWED = "2026-11-25"
+CERTIFICATION = {
+    "vep download": experimental(
+        _REVIEWED,
+        "Fixture resource acquisition does not qualify all upstream downloads.",
+        f"{REPO}/blob/main/tests/test_vep_resources.py",
+    ),
+    "vep verify": tested(
+        _REVIEWED,
+        "test_vep_resources.py",
+        "Local cache and resource checks on fixtures.",
+    ),
+    "vep delete": tested(
+        _REVIEWED, "test_vep_resources.py", "Local cache deletion checked on fixtures."
+    ),
+    "vep run": tested(
+        _REVIEWED,
+        "test_vep_rs.py",
+        "Fixture annotation output checked; not all engines and options are qualified.",
+    ),
+}
+
+NEEDS = {
+    # Minutes with vep-rs, the default; hours with Ensembl VEP.
+    "vep run": _n(MINUTES, "bcftools", "tabix", "vep-rs", optional="samtools vep"),
+    "vep download": _n(DOWNLOAD, "samtools", "vep-cache-builder", optional="tar"),
+    "vep verify": _n(SECONDS, scale=""),
+    "vep delete": _n(SECONDS, scale=""),
+}
+
 
 cli_vep_delete = command_handler("wgsextract_cli.commands.vep", "cli_vep_delete")
 cli_vep_download = command_handler("wgsextract_cli.commands.vep", "cli_vep_download")

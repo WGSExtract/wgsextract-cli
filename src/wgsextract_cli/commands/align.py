@@ -7,6 +7,7 @@ import os as os
 import shutil as shutil
 import subprocess as subprocess
 import tempfile as tempfile
+from collections.abc import Callable
 from collections.abc import Sequence as Sequence
 from contextlib import ExitStack as ExitStack
 from dataclasses import dataclass as dataclass
@@ -14,32 +15,18 @@ from dataclasses import replace as replace
 from pathlib import Path as Path
 from typing import TYPE_CHECKING as TYPE_CHECKING
 from typing import NamedTuple as NamedTuple
-from typing import TypeVar as TypeVar
 
 import psutil as psutil
 
-from wgsextract_cli.api._params import job_values as job_values
-from wgsextract_cli.api.align import ALIGNERS as ALIGNERS
-from wgsextract_cli.api.align import PLATFORMS as PLATFORMS
-from wgsextract_cli.api.align import AlignParams as AlignParams
+from wgsextract_cli.api._specs.align import ALIGNERS as ALIGNERS
+from wgsextract_cli.api._specs.align import PLATFORMS as PLATFORMS
+from wgsextract_cli.api._specs.align import AlignParams as AlignParams
 from wgsextract_cli.cli.registration.align import register as register
 from wgsextract_cli.core import bwa_mem2 as bwa_mem2
 from wgsextract_cli.core import dense_suffix_array as dense_suffix_array
 from wgsextract_cli.core import ultima as ultima
 from wgsextract_cli.core.alignment.fastq import (
     check_primary_reads as check_primary_reads,
-)
-from wgsextract_cli.core.alignment.fastq import fastq_input as fastq_input
-from wgsextract_cli.core.alignment.fastq import stage_read_input as stage_read_input
-from wgsextract_cli.core.alignment.fastq import validate_fastq as validate_fastq
-from wgsextract_cli.core.alignment.memory import (
-    BWA_MEM3_CUDA_BYTES as BWA_MEM3_CUDA_BYTES,
-)
-from wgsextract_cli.core.alignment.memory import (
-    BWA_MEM3_METAL_BYTES as BWA_MEM3_METAL_BYTES,
-)
-from wgsextract_cli.core.alignment.memory import (
-    MINIMAP2_CUDA_BYTES as MINIMAP2_CUDA_BYTES,
 )
 from wgsextract_cli.core.alignment.memory import available_memory as available_memory
 from wgsextract_cli.core.alignment.memory import bwa_gpu_memory as bwa_gpu_memory
@@ -71,8 +58,8 @@ from wgsextract_cli.core.atomic_output import (
 from wgsextract_cli.core.atomic_output import safe_output as safe_output
 from wgsextract_cli.core.chunked_alignment import Chunk as Chunk
 from wgsextract_cli.core.chunked_alignment import ChunkedAlignment as ChunkedAlignment
+from wgsextract_cli.core.command_messages.align import LOG_MESSAGES as LOG_MESSAGES
 from wgsextract_cli.core.config import settings as settings
-from wgsextract_cli.core.config import typed_settings as typed_settings
 from wgsextract_cli.core.dependencies import get_tool_path as get_tool_path
 from wgsextract_cli.core.dependency_checks import (
     log_dependency_info as log_dependency_info,
@@ -81,31 +68,23 @@ from wgsextract_cli.core.dependency_checks import (
     verify_dependencies as verify_dependencies,
 )
 from wgsextract_cli.core.genome_library import pair_stem as pair_stem
-from wgsextract_cli.core.messages import LOG_MESSAGES as LOG_MESSAGES
-from wgsextract_cli.core.native_aligners import BWA_MEM3_COMPAT as BWA_MEM3_COMPAT
-from wgsextract_cli.core.native_aligners import BWA_MEM3_FAST as BWA_MEM3_FAST
 from wgsextract_cli.core.native_aligners import INSTALL_HINT as INSTALL_HINT
 from wgsextract_cli.core.native_aligners import AlignerCommand as AlignerCommand
 from wgsextract_cli.core.native_aligners import NativeAligner as NativeAligner
 from wgsextract_cli.core.native_aligners import (
     NativeMemoryDecision as NativeMemoryDecision,
 )
-from wgsextract_cli.core.native_aligners import bwa_mem3_failure as bwa_mem3_failure
-from wgsextract_cli.core.native_aligners import find_bwa_mem3 as find_bwa_mem3
 from wgsextract_cli.core.native_aligners import (
     find_native_aligner as find_native_aligner,
 )
 from wgsextract_cli.core.native_aligners import (
     native_gpu_preference as native_gpu_preference,
 )
-from wgsextract_cli.core.native_aligners import native_setting as native_setting
-from wgsextract_cli.core.native_aligners import platform_binaries as platform_binaries
 from wgsextract_cli.core.native_support import (
     require_native_tool as require_native_tool,
 )
 from wgsextract_cli.core.paths import absolute_path as absolute_path
 from wgsextract_cli.core.paths import java_local_path as java_local_path
-from wgsextract_cli.core.pixi_tools import pixi_install_command as pixi_install_command
 from wgsextract_cli.core.ref_library.assets import is_fasta_path as is_fasta_path
 from wgsextract_cli.core.ref_library.assets import (
     reference_genomes_dir as reference_genomes_dir,
@@ -137,7 +116,6 @@ from wgsextract_cli.core.variant_files import calculate_bam_md5 as calculate_bam
 from wgsextract_cli.core.variant_files import resolve_reference as resolve_reference
 from wgsextract_cli.core.variant_files import verify_paths_exist as verify_paths_exist
 from wgsextract_cli.core.warnings import indexed_read_count as indexed_read_count
-from wgsextract_cli.core.warnings import print_warning as print_warning
 from wgsextract_cli.core.warnings import (
     warn_alignment_sort_space as warn_alignment_sort_space,
 )
@@ -349,28 +327,37 @@ def add_read_inputs(r1: Path | None, r2: Path | None) -> None:
             result.add_input(path, role)
 
 
-def run(job: AlignJob) -> None:
+def run(job: AlignJob, *, before_write: Callable[[], None] | None = None) -> None:
     _cram_reference(job)
     job.platform = _alignment_file_platform(job) or resolve_platform(
         job.platform, job.r1, job.input_ref, job.r2
     )
     aligner = select_aligner(job)
     if job.platform == "ultima":
-        align_ultima(job, job.input_cram_opt)
+        align_ultima(job, job.input_cram_opt, before_write=before_write)
         return
     _refuse_unreadable_reads(job, aligner)
     # pbmm2 reads a PacBio BAM itself, whatever platform was resolved.
     if not is_long_read(job) and aligner != "pbmm2":
         _refuse_short_read_alignment_file(job)
     if job.gpu:
+        if before_write is not None:
+            before_write()
         _run_gpu(job, aligner)
         return
     if aligner == "pbmm2":
+        if before_write is not None:
+            before_write()
         align_pbmm2(job)
     elif aligner == "minimap2":
-        align_minimap2(job)
+        align_minimap2(job, before_write=before_write)
+    elif aligner == "bonefish":
+        from .alignment.bonefish import align_bonefish, record_bonefish_certification
+
+        record_bonefish_certification()
+        align_bonefish(job, before_write=before_write)
     else:
-        align_bwa(job)
+        align_bwa(job, before_write=before_write)
 
 
 def warn_bwa_mem3_fast(binary: str) -> None:
@@ -390,6 +377,7 @@ def align_bwa(
     discarded_fastq: Path | None = None,
     read_paths: list[str] | None = None,
     additional_ram_bytes: int = 0,
+    before_write: Callable[[], None] | None = None,
 ) -> None:
     """BWA-MEM alignment with bwa or bwa-mem2 (short_read_aligner's choice),
     or bwa-mem3."""
@@ -436,8 +424,12 @@ def align_bwa(
             duplicates=duplicate_marker(paired=bool(job.r2)),
             upstream=list(upstream) if upstream else None,
             discarded_fastq=discarded_fastq,
+            before_write=before_write,
             expected_reads=job.read_count,
             exact_reads=job.exact_reads,
+            input_bytes=regular_files_bytes(
+                read_paths or [p for p in (setup.r1, job.r2) if p]
+            ),
             staged_mode=aligner.staged,
             compression_threads=setup.compression_threads,
             retire_fastqs=job.retire_fastqs,

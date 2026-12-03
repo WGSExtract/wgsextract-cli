@@ -15,6 +15,8 @@ from tests.smoke_utils import (
     yleaf_tables_cached,
 )
 
+pytestmark = pytest.mark.shared_fake_data
+
 # --- DEPENDENCY CHECKS ---
 SAMTOOLS_MISSING = not check_tool("samtools")
 BCFTOOLS_MISSING = not check_tool("bcftools")
@@ -49,7 +51,6 @@ class TestExtractBasicsSmoke:
         self.outdir = str(tmp_path)
         self.fake_bam = os.path.join(FAKE_DIR, "fake.bam")
         self.fake_ref = os.path.join(FAKE_DIR, "fake_ref.fa")
-        self.fake_ref_scaled = os.path.join(FAKE_DIR, "fake_ref_hg38_scaled.fa")
 
     @pytest.mark.skipif(SAMTOOLS_MISSING, reason="samtools not found in PATH")
     def test_extract_mt_bam(self):
@@ -364,7 +365,8 @@ class TestBamAdvancedSmoke:
         res = subprocess.run(
             ["samtools", "view", "-H", unsorted_bam], capture_output=True, text=True
         )
-        assert "SO:unsorted" in res.stdout
+        # Unsort name-sorts (Picard queryname order), mates side by side.
+        assert "SO:queryname" in res.stdout
 
 
 class TestExtractAdvancedSmoke:
@@ -533,6 +535,8 @@ class TestMicroarraySmoke:
             self.ref_dir,
             "--outdir",
             self.outdir,
+            "--ref-vcf-tab",
+            os.path.join(self.ref_dir, "microarray", "All_SNPs_hg38_ref.tab.gz"),
             "--formats",
             "23andme_v5",
         ]

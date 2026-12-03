@@ -27,8 +27,13 @@ export interface ReportSectionsDocument {
     structural_variants: ReportSvDocument;
     microarray: ReportMicroarrayDocument;
     acmg_research?: ReportAcmgDocument;
+    panel_audit?: ReportPanelAuditDocument;
     ancestry?: ReportAncestryDocument;
     carrier_screening?: ReportSectionDocument;
+    medication_review?: ReportMedicationReviewDocument;
+    mitochondrial?: ReportMitochondrialDocument;
+    repeat_expansions?: ReportSectionDocument;
+    exon_callability?: ReportCallabilityDocument;
 }
 
 export interface ReportOverviewDocument {
@@ -45,7 +50,7 @@ export interface ReportOverviewDocument {
 }
 
 export interface ReportFindingDocument {
-    section: "lineage" | "pharmacogenomics" | "carrier_screening" | "clinvar" | "acmg_research" | "structural_variants";
+    section: "lineage" | "pharmacogenomics" | "carrier_screening" | "repeat_expansions" | "clinvar" | "mitochondrial" | "acmg_research" | "panel_audit" | "structural_variants" | "medication_review";
     label: string;
     value: string;
     detail: string | null;
@@ -57,8 +62,9 @@ export interface ReportFindingDocument {
     evidence: ReportEvidenceDocument;
     variant: ReportVariantDocument | null;
     links: (ReportLinkDocument)[];
-    disclaimer: (string) & ("Technical result, not diagnosis." | "Research use only; not a diagnosis.");
+    disclaimer: (string) & ("Technical result, not diagnosis." | "Research use only; not a diagnosis." | "Not a prescription; review with a clinician.");
     pgx?: ReportPgxDocument;
+    advisory?: ReportAdvisoryDocument;
 }
 
 export interface ReportEvidenceDocument {
@@ -108,6 +114,31 @@ export interface ReportPgxDocument {
 export interface ReportPgxAlternativeDocument {
     diplotype: string;
     phenotype: string;
+}
+
+export interface ReportAdvisoryDocument {
+    status: (string) & ("advisory" | "context_review" | "withheld" | "context_needed" | "insufficient_evidence" | "not_assessed");
+    medication: string;
+    cpic_drug: string | null;
+    population: string | null;
+    genes: (string)[];
+    contraindication: boolean;
+    recommendation: ReportCpicRecommendationDocument | null;
+    alternatives: (ReportCpicRecommendationDocument)[];
+    notes: (string)[];
+}
+
+export interface ReportCpicRecommendationDocument {
+    id: string;
+    text: string;
+    classification: string;
+    phenotypes: Record<string, string>;
+    implication: string;
+    population: string;
+    guideline: string;
+    pmid: string | null;
+    doi: string | null;
+    url: string;
 }
 
 export interface ReportMissingDocument {
@@ -286,6 +317,19 @@ export interface ReportAcmgCountsDocument {
     unplaced: number;
 }
 
+export interface ReportPanelAuditDocument {
+    title: string;
+    status: "ok" | "not_run" | "failed";
+    summary: string;
+    findings: (ReportFindingDocument)[];
+    missing: (ReportMissingDocument)[];
+    warnings: (ReportWarningDocument)[];
+    sources: (ReportSourceDocument)[];
+    error?: string;
+    research_only: true;
+    disclaimer: string;
+}
+
 export interface ReportAncestryDocument {
     title: string;
     status: "ok" | "not_run" | "failed";
@@ -309,4 +353,172 @@ export interface ReportAncestryComponentDocument {
     lower: number;
     upper: number;
     reference_populations: string;
+}
+
+export interface ReportMedicationReviewDocument {
+    title: string;
+    status: "ok" | "not_run" | "failed";
+    summary: string;
+    findings: (ReportFindingDocument)[];
+    missing: (ReportMissingDocument)[];
+    warnings: (ReportWarningDocument)[];
+    sources: (ReportSourceDocument)[];
+    error?: string;
+    disclaimer: string;
+    cpic: ReportCpicReleaseDocument;
+    rules: ReportContextRulesDocument;
+    context: ReportPgxContextDocument;
+    genes: (ReportContextGeneDocument)[];
+}
+
+export interface ReportCpicReleaseDocument {
+    release: string;
+    published: string;
+    sha256: string;
+    url: string;
+    license: string;
+    attribution: string;
+}
+
+export interface ReportContextRulesDocument {
+    version: string;
+    sha256: string;
+    checked_against_cpic: string;
+}
+
+export interface ReportPgxContextDocument {
+    sha256: string;
+    medications: (ReportContextMedicationDocument)[];
+}
+
+export interface ReportContextMedicationDocument {
+    name: string;
+    population: string | null;
+    cpic_drug: string | null;
+}
+
+export interface ReportContextGeneDocument {
+    gene: string;
+    baseline: string;
+    adjusted: string;
+    possible: (string)[];
+    unclear: boolean;
+    rule: string | null;
+    trigger: string | null;
+    quote: string | null;
+    cpic_recommendation: string | null;
+}
+
+export interface ReportMitochondrialDocument {
+    title: string;
+    status: "ok" | "not_run" | "failed";
+    summary: string;
+    findings: (ReportFindingDocument)[];
+    missing: (ReportMissingDocument)[];
+    warnings: (ReportWarningDocument)[];
+    sources: (ReportSourceDocument)[];
+    error?: string;
+    advisory?: string;
+    technical?: ReportMitoTechnicalDocument;
+    thresholds?: ReportMitoThresholdsDocument;
+    resource?: ReportMitoResourceDocument;
+    sites?: (ReportMitoSiteDocument)[];
+    counts?: Record<string, number>;
+}
+
+export interface ReportMitoTechnicalDocument {
+    caller: string;
+    version: string | null;
+    settings: string;
+    mt_reference: string | null;
+    contig: string | null;
+    reference_md5: string | null;
+    median_depth: number | null;
+    min_depth_fraction: number | null;
+    homoplasmies: number | null;
+    heteroplasmies: number | null;
+    contamination: string | null;
+    calls: string | null;
+    site_evidence: string | null;
+}
+
+export interface ReportMitoThresholdsDocument {
+    homoplasmic: number;
+    supported_heteroplasmy: number;
+    weak_evidence: number;
+    min_depth: number;
+}
+
+export interface ReportMitoResourceDocument {
+    id: string;
+    name: string;
+    clinvar_release: string;
+    clinvar_url: string;
+    clinvar_md5: string;
+    clinvar_selection: string;
+    cpic_citation: string;
+    cpic_url: string;
+    heteroplasmy_basis: string;
+    variants: number;
+}
+
+export interface ReportMitoSiteDocument {
+    group: (string) & ("disease" | "aminoglycoside");
+    gene: string;
+    hgvs: string;
+    pos: number;
+    ref: string;
+    alt: string;
+    state: (string) & ("homoplasmic" | "heteroplasmic" | "weak_evidence" | "not_detected" | "not_assessed");
+    level: number | null;
+    depth: number | null;
+    depth_fwd: number | null;
+    depth_rev: number | null;
+    level_fwd: number | null;
+    level_rev: number | null;
+    confidence: (string) & ("high" | "moderate" | "low" | "not_assessed");
+    reasons: (string)[];
+    clinvar_id: string;
+    clinvar_classification: string;
+    clinvar_review_status: string;
+    clinvar_stars: number | null;
+    conditions: (string)[];
+    cpic_phenotype: string | null;
+    cpic_evidence: string | null;
+}
+
+export interface ReportCallabilityDocument {
+    title: string;
+    status: "ok" | "not_run" | "failed";
+    summary: string;
+    findings: (ReportFindingDocument)[];
+    missing: (ReportMissingDocument)[];
+    warnings: (ReportWarningDocument)[];
+    sources: (ReportSourceDocument)[];
+    error?: string;
+    gene_list?: ReportGeneListDocument;
+    build?: (string | null) & ("hg19" | "hg38" | null);
+    exon_model?: string;
+    scope?: string;
+    thresholds?: Record<string, unknown>;
+    counts?: Record<string, number>;
+    genes?: (ReportCallabilityGeneDocument)[];
+    all_exons?: string | null;
+    evidence?: string | null;
+    unassessed_variant_classes?: Record<string, string>;
+    note?: string;
+}
+
+export interface ReportCallabilityGeneDocument {
+    gene: string;
+    transcript: string | null;
+    state: (string) & ("callable" | "partial" | "not_readable" | "not_run");
+    result: (string) & ("reported" | "not_reported" | "not_readable" | "not_run");
+    result_text: string;
+    coding_exons: number;
+    exons_callable: number;
+    exons_not_callable: string;
+    bases: number;
+    readable_bases: number;
+    reasons: (string)[];
 }

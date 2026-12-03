@@ -17,27 +17,29 @@ The GUI's normalized presentation types derive shared fields from it, but its
 parser still treats external/compact documents as unvalidated input.
 
 - **Manifest file.** A command that writes outputs also writes
-  `<output>.manifest.json` next to them, atomically. The name is the first
+  `manifests/<output>.manifest.json` inside the output directory, atomically
+  (never in the source/lab folder, even when an index such as `.bai` or `.tbi`
+  is written beside the lab file). The name is the first
   output file's name with any compression suffix (`.gz`, `.bgz`, `.zst`,
   `.bz2`, `.xz`) removed. The type extension stays, so outputs that differ only
   in type keep separate manifests. `sample_MT.vcf.gz` gives
-  `sample_MT.vcf.manifest.json`, `sample_MT.fasta` gives
-  `sample_MT.fasta.manifest.json`, and `sample_mtDNA.bam` gives
-  `sample_mtDNA.bam.manifest.json`. Multi-output commands such as `microarray`
-  name their manifest after the run (`<sample>_microarray.manifest.json`;
-  `<vcf>_<sample>_microarray.manifest.json`, with a `sample` metric, for a
+  `manifests/sample_MT.vcf.manifest.json`, `sample_MT.fasta` gives
+  `manifests/sample_MT.fasta.manifest.json`, and `sample_mtDNA.bam` gives
+  `manifests/sample_mtDNA.bam.manifest.json`. Multi-output commands such as `microarray`
+  name their manifest after the run (`manifests/<sample>_microarray.manifest.json`;
+  `manifests/<vcf>_<sample>_microarray.manifest.json`, with a `sample` metric, for a
   sample chosen from a multi-sample VCF). `vcf trio` always writes
-  `trio.manifest.json`, whichever modes ran.
-  Report-only commands (`info`, `info chip`, `ref status`, `ref library --list`)
-  and deletions (`ref library --delete`, `vep delete`, `--delete` options)
+  `manifests/trio.manifest.json`, whichever modes ran.
+  Report-only commands (`info`, `info chip`, `ref status`, `ref library --list`,
+  `report-delta`, and `ref recheck` without `--save-answers`) and deletions (`ref library --delete`, `vep delete`, `--delete` options)
   write no file, except `info --format`, whose manifest is named after the first table
-  (`<input>_chromosomes.parquet.manifest.json`).
+  (`manifests/<input>_chromosomes.parquet.manifest.json`).
   A failed run that registered outputs still writes its manifest, with
   `status: "failed"`. A `vcf` annotator (`clinvar`, `gnomad`, `cadd`,
   `revel`, `phylop`, `gerp`, `spliceai`, `alphamissense`, `pharmgkb`,
   `sv-freq`) that fails before registering any output, such as on a missing
   resource file, still records the attempt, so `report` can show it: as
-  `<output>.failed.manifest.json` (`clinvar_pathogenic.vcf.failed.manifest.json`),
+  `manifests/<output>.failed.manifest.json` (`manifests/clinvar_pathogenic.vcf.failed.manifest.json`),
   leaving an earlier run's manifest in the folder as it was. The next manifest
   written under the output's own name removes it. Commands that name their
   manifest after the run, such as `vcf trio` and `analyze`, write it on failure
@@ -55,8 +57,9 @@ parser still treats external/compact documents as unvalidated input.
   desktop app. It is not listed in `--help`. Like `--json`, it writes nothing
   when argparse rejects the arguments.
 - **`--card`.** This global option (or `result_card = true` in config.toml;
-  `--no-card` overrides it) also writes `<name>.card.html` beside the
-  manifest: `sample_MT.vcf.card.html` beside `sample_MT.vcf.manifest.json`.
+  `--no-card` overrides it) also writes `<name>.card.html` in the output
+  directory (while its manifest lives in `manifests/`): `sample_MT.vcf.card.html`
+  with `manifests/sample_MT.vcf.manifest.json`.
   The card is a page to view, print to PDF or share. It shows the command,
   its status, what the command printed, metrics, warnings and output files,
   with the WGS Extract and tool versions, the input files with their size and
@@ -65,12 +68,12 @@ parser still treats external/compact documents as unvalidated input.
   URLs, the run's files, its path options as given (missing or relative too)
   and any other path that exists on the computer are cut to their names, and
   the home folder to `~`, so sharing a card doesn't reveal your folders;
-  the manifest beside it keeps the full paths. The page is self-contained: no
+  the manifest in `manifests/` keeps the full paths. The page is self-contained: no
   scripts, nothing loaded from a network. A report-only command that reads
   a sample, such as `info`, which otherwise writes no manifest, writes both
   into its output folder (with no `--outdir`, where outputs go by default:
-  `output_directory` or `wgse/` beside the input), named after its input and
-  command (`sample.bam_info.card.html` and `sample.bam_info.manifest.json`); one
+  `output_directory` or `WGSEv6/` beside the input), named after its input and
+  command (`sample.bam_info.card.html` and `manifests/sample.bam_info.manifest.json`); one
   that reads no sample, such as `ref status`, writes no card. The card is
   listed in the manifest's `outputs` with role `result_card`. A failed run's
   card shows the error. Help and settings commands (`help`, `config`, `deps`,
@@ -91,10 +94,12 @@ parser still treats external/compact documents as unvalidated input.
 | --- | --- |
 | `schema` | Always `"wgsextract.result/1"`. |
 | `command` | The subcommand path, e.g. `"vcf snp"` or `"lineage y-haplogroup"`. |
-| `status`, `exit_code`, `error` | `ok`, `failed` or `cancelled`; the process exit code; and `null` or `{kind, message}`, where `kind` is one of `failure`, `usage`, `missing_dependency` or `cancelled`. Some errors include a stable message `code`. |
+| `certification` | Command certification at the time of the run. Older manifests omit it. The Tested or Experimental run notice is logged separately, not listed in `warnings`. Set `certification_notices = false` in `config.toml` to hide it without changing the recorded level. See `wgsextract help <command>` for evidence and limits. |
+| `status`, `exit_code`, `error` | `ok`, `failed` or `cancelled`; the process exit code; and `null` or `{kind, message}`, where `kind` is one of `failure`, `usage`, `missing_dependency` or `cancelled`. An error may include a stable message `code` and a `doc_url`. |
 | `inputs`, `outputs` | File records: `path` (absolute), `kind` (`bam`, `cram`, `vcf`, `fasta`, `fastq`, `tsv`, `json`, `directory`, ...), `role` (what the file is to this command, e.g. `input`, `snps`, `mt_bam`, `haplogroup_report`), `exists`, `size_bytes`, `mtime` (UTC ISO 8601), `fingerprint`, `index` (the `.bai`/`.crai`/`.csi`/`.tbi`/`.fai` beside it, if any) and per-file `metrics`. |
 | `metrics` | Flat headline numbers and labels, e.g. `variants`, `haplogroup`, `sex`, `avg_depth`. |
-| `warnings` | Structured warnings: `code`, `message` and scalar `details`. |
+| `warnings` | Structured warnings: `code`, `message`, scalar `details` and an optional `doc_url`. For sample override, pedigree and confidence-label warnings, look in `details` for sample identifiers or values omitted from the log message. |
+| `resources` | The public data resources the run used (ClinVar, a gene list, ...): `id`, `name`, `role`, `build`, the exact `release` (or `null` when the resource doesn't say) and `release_basis`, `path`, `fingerprint`, and the source's `source_url`, `licence`, `licence_url` and `attribution`. See [recheck-and-delta.md](recheck-and-delta.md). |
 | `details` | The command-specific structured result, or `null`. |
 | `manifest` | Absolute path of the manifest file this run wrote, or `null` (including when writing it failed). |
 | `run` | This run's place in its workflow: `id`, `root`, `parent`, `step` and `children`. See [Run lineage and artifacts](#run-lineage-and-artifacts-pilot). |
@@ -114,6 +119,42 @@ reads both: its reads as `input` and its calls as `vcf_input`.
 `align` and `realign` report the effective lossless output profile
 (`default`, `archive` or `calling`) in `metrics.output_profile`; see
 [output profiles](ont.md#lossless-output-profiles).
+
+### Repeat calls
+
+`typing str` records `details.repeat_calls` in the manifest and in `--json`
+output. These are the same locus-sorted rows as the `repeat_summary` output
+(`<stem>.str.tsv` or `<stem>.str.parquet`), not the caller's own JSON.
+`details.requested_loci` contains the sorted `--loci` IDs, or `[]` for a full
+catalog run. Targeted runs append a digest of the IDs to their `.str` prefix
+so their outputs have their own manifests. An unnamed LongTR or STRkit locus
+uses its catalog interval (`contig:start-end`, zero-based with an exclusive
+end) as its `locus` ID.
+
+- `x_copies` is the effective X copy count used for repeat calling.
+  `declared_x_copies` records `--x-copies`, or `null` when the count was derived
+  from the sample's sex. The sex metrics still describe sample sex, not the
+  caller's ploidy flag.
+- `allele_1`, `allele_2`, `ci_1_low`, `ci_1_high`, `ci_2_low` and
+  `ci_2_high` are integer repeat counts. `allele_1_reads`, `allele_2_reads`
+  and `clipped_reads` are integer read counts. An uncalled allele or a bound
+  or support count the caller could not provide is `null` (blank in TSV),
+  not zero. A hemizygous call has no second allele. No-call variants from
+  the caller are retained with any coverage it reported.
+- `coverage` is caller-reported locus coverage, rounded to one decimal.
+  `clipped_reads` counts reads that meet the unsized-expansion warning rule
+  for long-read callers; zero means no such signal was reported.
+- `status` retains the readable classification and caveats. `confidence`
+  is `low` for a no-call, incomplete or low-support call, a below-threshold
+  estimate whose CI reaches the pathogenic range, an unchecked expansion
+  motif or evidence of an unsized expansion. `not_assessed` does not mean
+  high confidence.
+  `normal_max` and `pathogenic_min` are nullable integers (`-` in TSV);
+  custom loci without thresholds are sized but not classified.
+- `normal_repeats`, `flagged_repeats` and `unconfirmed_repeats` summarize
+  the calls. An unconfirmed call can also be flagged, for example when
+  clipped reads suggest an expansion. The personal report reads this
+  manifest without running a caller.
 
 ### Fingerprints
 
@@ -149,7 +190,12 @@ links the manifests of a BAM/VCF workflow, such as `vcf snp` followed by
   journal's `reason`. A reused step names the run that did its work in the
   earlier run, and so do the artifacts of the files it wrote. A step done inside the workflow's own process names the
   workflow's run. A step whose command failed is listed with its `run`,
-  whose own failed manifest names this run as its `parent`.
+  whose own failed manifest names this run as its `parent`; one whose
+  command never started or left no result has `run: null`. A step
+  interrupted by cancelling the run is `cancelled`, like the run.
+  `vcf chain-annotate` lists each annotator it ran or reused (`step` is
+  the annotation, such as `clinvar`), since their manifests are removed
+  with the intermediates.
 - **`artifact`.** A BAM, CRAM, VCF or BCF in `inputs` or `outputs` has an
   `artifact` record. Other files have none.
 
@@ -165,16 +211,19 @@ links the manifests of a BAM/VCF workflow, such as `vcf snp` followed by
   | `index` | `path` and `state`: `ready`, `missing`, `stale` or `mismatched`; `null` for an uncompressed VCF. `stale`: older than the file and pointing at compressed blocks the file no longer has, as after the file was rewritten. An older index whose blocks are all in the file is `ready`, since downloads and copies often leave the index the older file. A CRAM index (`.crai`) isn't read: only its presence is checked. `mismatched`: another sequence dictionary, blocks that aren't the file's, or an unreadable index. Every index a reader may pick is checked (htslib picks a `.csi` before a `.bai` or `.tbi`), and the first unusable one is reported. |
   | `producer` | `run`, `root`, `command` and `step` of the run that wrote it. |
   | `sources` | The files it was made from: `path`, `role`, `fingerprint`, `producer` (run), `lifecycle` and `retained`. |
+  | `called_from` | For a VCF or BCF: the reads (as `sources` entries) wgsextract called it from, directly or through filters and annotations that kept its samples, so its sample columns are those reads' `@RG SM`. It names the reads only when its samples are among their `@RG SM` (for a CRAM, whose header isn't read, when no other VCF went into it). Empty when nothing vouches for that: an external VCF, one whose samples were renamed, or one another VCF without `called_from` and with the same samples went into (`vcf phase` of an external VCF, or an external VCF annotated from recorded calls). |
 
   The facts come from the file itself: its header (read without running a
   tool; a CRAM's header isn't read, so its assembly and samples are
   unknown), its index and its fingerprint. A producer is taken from the
   manifest beside the file only while that manifest still lists the same
-  fingerprint. A copied, edited or third-party file is `external`, and
-  nothing about its history is assumed. An output's `sources` are the
-  run's BAM/CRAM/VCF/BCF inputs, unless the command names them. `vcf call
-  --merge` names the reads and its per-type VCFs, which it deletes after
-  merging. They stay in `sources` with `lifecycle: temp` and `retained:
+  fingerprint and names a well-formed producer (one recorded as unknown
+  stays unknown). A server job reads only manifests and indexes in the folders
+  it may use, and so do the steps it starts. A copied, edited or third-party
+  file is `external`, and nothing about its history is assumed. An output's
+  `sources` are the run's BAM/CRAM/VCF/BCF inputs, unless the command names
+  them. `vcf call --merge` names the reads and its per-type VCFs, which it
+  deletes after merging. They stay in `sources` with `lifecycle: temp` and `retained:
   false`, and they are not listed in `outputs`. `analyze`'s findings name
   only the VCF they were found in.
 - **Consumers refuse unusable inputs before they run.** The error's
@@ -186,7 +235,7 @@ links the manifests of a BAM/VCF workflow, such as `vcf snp` followed by
   | `reference_mismatch` | the same | Same build, but the contig names, lengths or MD5s differ from the reference. |
   | `index_stale`, `index_mismatch` | the same | The BAM/CRAM index is `stale` or `mismatched`. A `mismatched` VCF index is refused too. A missing or older VCF index is rebuilt, as before. |
   | `index_missing` | BAM/CRAM variant callers with `--region` | The region is read through the index. Calling the whole file still streams an unindexed BAM. |
-  | `sample_mismatch` | `analyze comprehensive --input BAM --vcf-inputs VCF` | A VCF that wgsextract called from a BAM or CRAM (`recorded`, with the reads among its `sources`) names none of the reads' samples. For any other VCF, whose sample may only be named differently (an `external` VCF, or one filtered or annotated from it), this is a warning with the same code, and the run continues. Recorded producers are read only from manifests a server job may read. |
+  | `sample_mismatch` | `analyze comprehensive --input BAM --vcf-inputs VCF` | A VCF that wgsextract called from a BAM or CRAM, or filtered or annotated from such calls (`recorded`, with a `called_from`), names none of the reads' samples. For any other VCF, whose sample may only be named differently (an `external` VCF, or one filtered or annotated from it), this is a warning with the same code, and the run continues. Recorded producers are read only from manifests a server job may read. |
 
   Nothing in this pilot reaches the network or installs anything. Other
   commands record artifacts but don't check them yet.
@@ -219,17 +268,19 @@ links the manifests of a BAM/VCF workflow, such as `vcf snp` followed by
 | `parabricks_low_memory` | `align`/`realign`/`vcf gatk` with `--gpu` | The GPU had too little free memory for the tool's default mode, so it ran with its low-memory option (`tool`, `option`, `gpu_free_gib`). |
 | `parabricks_host_memory` | `--gpu` commands | Less RAM is available than the Parabricks tool needs for a whole genome, though the computer has its minimum (`tool`, `needed_gib`, `available_gib`); the run continues and may be killed partway. |
 | `parabricks_memory` | `--gpu` commands with `--no-gpu-memory-check` | The GPU or host memory is below what the tool needs (`tool`); the run continues and may fail. |
-| `no_variants`, `no_reads`, `nothing_annotated` | variant calling, alignment, extraction, annotation | An output is empty. |
+| `no_variants`, `no_reads`, `nothing_annotated` | variant calling, alignment, extraction, annotation | An output is empty. `vcf chain-annotate` still writes an indexed, header-only VCF. |
 | `low_confidence_findings` | `vcf clinvar`, `vcf gnomad --max-af`, `vcf pharmcat`, `analyze` | Some reported calls are low confidence (`count`, `total`, `output`, top `reasons`); see [variant-confidence.md](variant-confidence.md). |
+| `alignment_sample_unverified` | `vcf pharmcat --alignment` | The BAM/CRAM has no read-group sample names to compare with the VCF. Confirm the files are from the same sample. |
 | `unconfirmed_clinical_findings` | `vcf clinvar`, `analyze` | The sample carries ClinVar pathogenic/likely pathogenic calls (`count`): a technical screen to confirm with an accredited laboratory, not a diagnosis. |
-| `confidence_first_sample_only` | confidence labelling | A multi-sample VCF was judged by its first sample (`sample`). |
+| `confidence_first_sample_only` | older confidence runs | A multi-sample VCF was judged by its first sample (`sample`). Current runs require a selected sample. |
 | `sample_female` | Y extraction | Female sample; Y outputs will be empty or noise. |
 | `ybrowse_reference_n_sites_excluded` | `extract ydna-vcf --ybrowse` | The reference chrY is N at some yBrowse sites (the PARs in hs38 and the GRCh38 no-alt analysis set), so they were not called (`sites`, `contig`). The `ybrowse_excluded_reference_n_sites` metric and the VCF header's `##ybrowse_excluded_reference_N_sites` give the count. |
 | `sex_check_skipped` | Y extraction | The female-sample check couldn't run to completion (for example, the alignment lacks supported GRCh37/38 contigs or the CRAM reference couldn't be read). Declare the sex with `sample set --sex`, or pass `--ref` if a CRAM reference is missing. |
-| `build_unknown`, `build_unsupported` | microarray, Y haplogroup | The reference build is unknown or unsupported by the tool. |
+| `build_unknown`, `build_unsupported` | personal report, Y haplogroup | The reference build is unknown or unsupported by the tool. |
 | `chip_ambiguous` | `info chip` | Two catalogued revisions match equally well. |
 | `gaps_not_excluded` | `vcf filter --exclude-near-gaps` | The reference or its gap table was not found, so variants near gaps were kept. |
 | `panel_contigs_not_in_vcf` | `vcf filter` and `vcf table` panel selection | Panel intervals on contigs absent from the VCF were omitted. |
+| `bed_contigs_not_in_vcf` | `vcf chain-annotate --bed` | BED intervals on contigs absent from the VCF were omitted (`contigs`, `path`). |
 | `gvcf_reference_missing`, `inconclusive_parent_genotypes` | `vcf trio` | A gVCF trio has no `--ref`, so reference blocks count only where they start at a variant; missing, partial or unassessed parental genotypes prevent inheritance classification. Inconclusive candidates are written separately (`count`, `mode`) and included in the personal report's overview warnings. |
 | `no_indel_scores` | `vcf cadd` | The CADD indel file is missing, so indels are not scored. |
 | `contigs_skipped` | `vcf to-fasta` | VCF contigs absent from the reference were left out (`count`). |
@@ -237,14 +288,18 @@ links the manifests of a BAM/VCF workflow, such as `vcf snp` followed by
 | `mt_haplogroup_skipped` | `analyze comprehensive` | `lineage mt-haplogroup` would refuse the alignment's chrM (hg19's Yoruba, another rotation of the rCRS, or a CHM13 header without CHM13's chrM in the reference); the analysis went on without an mtDNA haplogroup. |
 | `y_haplogroup_failed` | `analyze comprehensive` | `lineage y-haplogroup` failed (often too few chrY reads); the analysis went on without it, and a rerun retries it. |
 | `annotation_skipped`, `annotation_failed` | `vcf chain-annotate`, `analyze` | One annotation was skipped (`annotation`, `reason`) or failed. |
+| `stale_gtex_sidecar` | `vcf chain-annotate` | The existing GTEx sidecar at `path` was kept because the chain could not verify it for safe removal. It is not an output of this run. |
 | `read_groups_mixed`, `read_group_conflict` | `bam unalign`, `bam merge` | Read groups differ in a way that loses or merges information. |
 | `read_group_renamed` | `bam merge` | Runs with identical `@RG` lines that name no run (`PU`, ONT `runid=`) keep separate read groups; the later ones get suffixed IDs (`read_groups`). |
 | `read_name_collision`, `sample_name_assumed` | `bam merge` | Different reads in two runs share names (`inputs`), so name-based tools may pair them; no input names its sample, so `SM` is the output name (`sample`). |
 | `mod_tags_partial`, `mod_models_differ` | `bam merge` | Only some runs carry MM/ML tags (`inputs` lists those without), or the runs' basecalls name different modified-base models (`models`). |
 | `few_modification_tags`, `opposite_strand_modifications`, `pacbio_5hmc_limited`, `unknown_platform` | `methylation` | The input's MM/ML modification tags are sparse, strand-mixed, or from a platform with limited calls. |
 | `genotype_ambiguous`, `high_copy_number`, `no_call` | `typing` | A star-allele or HLA call is ambiguous, has extra copies, or failed (`gene`). For CYP2D6, an ambiguous call (`filter`, `call_info`, `candidates`) or Cyrius's `LowQ_high_CN` (about 6 or more CYP2D6 copies; `cyp2d6_cyp2d7_copies`) writes no PharmCAT outside call. |
+| `paraphase_ont_experimental` | `typing paraphase` | The input read groups are ONT; these calls are experimental and unvalidated. |
+| `paraphase_cyp2d6_outside_call_omitted` | `typing paraphase` | No CYP2D6 PharmCAT outside call was written: the HiFi star diplotype was inconsistent or unresolved, ONT was experimental, or another tool's file was in the way. |
 | `repeat_outside_normal_range` | `typing repeats` | A repeat length is outside its normal range (`locus`). |
 | `repeat_unconfirmed`, `repeat_unavailable` | `typing str` | A low-support allele alone changes the grade, all called alleles have low support, or missing expected copies leave the call unresolved; the build's catalog lacks the repeat (NOTCH2NLC on hg19) (`locus`). |
+| `repeat_clipped_reads` | `typing str` | Reads clipped at an unclassified locus may indicate an unsized expansion; the locus has no disease thresholds (`locus`). |
 | `primary_overwrite` | any | An output of a lab primary kind (BAM, CRAM, FASTQ, VCF, microarray file) was written into the folder of an input, outside the output folder, where it could replace a file from the lab (`path`). |
 | `output_exists`, `input_failed` | `vep` | An input was skipped because its output exists (`path`), or failed while the batch went on. |
 | `vep_info_missing`, `chromosomes_missing` | `vep verify` | The VEP cache lacks its `info.txt` or chromosome directories (`chromosomes`). |
@@ -252,8 +307,10 @@ links the manifests of a BAM/VCF workflow, such as `vcf snp` followed by
 | `step_failed` | `benchmark` | A benchmark step failed (`step`, `log`). |
 | `cache_path_too_long` | `microarray` on Windows | The reference library path (`path`, `length`) is too deep for its derived caches to fit the 260-character `MAX_PATH`, so the run is uncached; keep the library path at most `limit` characters. |
 | `unsigned` | `sign verify` | The checksum manifest has no signature; only hashes were checked. |
-| `sample_mismatch` | `analyze comprehensive` | A VCF not called from reads by wgsextract names none of the reads' samples (`path`); see [Run lineage and artifacts](#run-lineage-and-artifacts-pilot). |
+| `sample_mismatch` | `analyze comprehensive` | A VCF without a `called_from` names none of the reads' samples (`path`); see [Run lineage and artifacts](#run-lineage-and-artifacts-pilot). |
 | `ystr_unverified_convention` | `lineage y-str` | Markers use a repeat-count convention the panel has not verified. |
+| `known_markers_partial` | `lineage y-private` on T2T | Only the YFull YTree positions are known markers there (the YBrowse snapshot is GRCh38-only), so SNPs YBrowse names but YFull's tree doesn't place can be candidates (`build`). |
+| `y_private_excess` | `lineage y-private` | More candidate private Y SNVs (`count`) than expected (`threshold`): suspect contamination, a mismatched reference, poor data or a marker set that misses the lineage. |
 
 New codes may be added in any release. Consumers should treat unknown codes
 as generic warnings.
@@ -323,12 +380,19 @@ previous payloads are now the manifest's `details`: the `info chip` detection
 `.details` where you used to read the top-level document. `ref status --values`
 is unchanged.
 
+In `ref status --json`, `details.bootstrap` reports whether support assets are
+installed, their `installedVersion` (null if it cannot be determined),
+the CLI's `availableVersion`, and its archive size in `downloadBytes` (null if
+not in the local catalog). `updateAvailable` is true only when a known
+installed version is older than the available release. This lookup is offline.
+
 ## Coverage
 
 These commands record full manifests: `info` (including `--detailed`),
 `info chip`, `info calculate-coverage`, `info coverage-sample`, `ref status`,
 `align`, `realign`, every `vcf` subcommand, every `extract` subcommand,
 `lineage mt-haplogroup`, `lineage y-haplogroup`, `lineage y-str`,
+`lineage y-private`,
 `microarray`, every `bam`, `qc`, `ref`, `vep` and `typing` subcommand,
 `analyze`, `pet`, `methylation`, `repair`, `benchmark`, `example-genome
 download`, `sign` and `report`.
@@ -358,15 +422,28 @@ With `--reference-evidence gvcf` the gVCF is an output with role
 
 Other commands' metrics:
 
+- `info` records the file state: `sorted` (by coordinate), `sort_order` (the
+  header's `SO:` value, such as `coordinate`, `queryname` or `unsorted`),
+  `indexed` and `unaligned`. An unaligned BAM (uBAM) has no `@SQ` lines, or
+  kept them but isn't coordinate-sorted and has no mapped record: all of its
+  records when it has at most 1,000, else by its index's counts (a longer
+  unindexed file is taken as aligned). Its card says so, and `bam sort`,
+  `bam index`, `bam unsort`, `bam to-ubam` and the coverage commands refuse
+  it.
+- `vcf pharmcat` records the source, callability thresholds, and counts of
+  absent definitions filled or left missing in
+  `details.pharmcat_reference_evidence`. The `pharmcat_reference_evidence`
+  output also lists the definitions it couldn't fill.
 - `bam` subcommands that write a BAM/CRAM record its `records` as `align` does
   (an unsorted or unaligned BAM has no index to count from, so it has none);
   `bam merge` adds `merged_inputs`, `read_groups` and, for indexed inputs,
   the combined `autosomal_depth` (each run's in `details.runs`); `bam unalign`
   its `read_groups`.
-- Y extractions (`extract ydna-bam`, `extract y-mt-extract`, `extract region
-  --target y|ymt`) record each output's `y_scope` and its comma-separated
-  `contigs`; `details` holds `y_scope` and `contigs`, one row per considered
-  contig (`name`, `length`, `role`, `included`, `reason`, and for a BAM its
+- Y extractions (`extract ydna-bam`, `extract ydna-vcf`, `extract y-mt-extract`,
+  `extract region --target y|ymt`) record each scope-based output's `y_scope`
+  and its comma-separated `contigs`; `details` holds `y_scope` and `contigs`,
+  one row per considered contig (`name`, `length`, `role`, `included`,
+  `reason`, and for a BAM its
   `mapped_records` and `placed_unmapped_records`). See
   [Y-associated contigs](lineage.md#y-associated-contigs---y-scope).
 - `qc fastp` records read counts before and after filtering, the Q30 rate and
@@ -386,6 +463,10 @@ Other commands' metrics:
   combined CYP2D6+CYP2D7 copy number; one diplotype per HLA gene, flagged repeats, SMN1/SMN2 copy numbers with
   `sma_carrier` and `sma_affected`); `repair` the records read and
   repaired.
+- `vcf prepare` records `records_in`, `records_out`, the input's
+  compression and index state and the number of `repairs`, with one
+  `vcf_prepare_*` warning per repair
+  ([variants.md](variants.md#preparing-a-vcf-from-a-provider)).
 - `microarray` on hg38 input records how the hg38-to-hg19 liftover placed the
   CombinedKit's sites: `liftover_lifted`, and the no-calls by reason,
   `liftover_unmapped`, `liftover_alt_contig`, `liftover_ambiguous` (more than

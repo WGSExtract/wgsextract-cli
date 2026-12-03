@@ -12,14 +12,14 @@ from functools import partial
 from pathlib import Path
 
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api.vcf import VcfDeepvariantParams
+from wgsextract_cli.api.vcf_specs.calling import VcfDeepvariantParams
 from wgsextract_cli.core import native_deepvariant
 from wgsextract_cli.core.alignment.cram_staging import (
     cram_version,
     needs_cram30,
     stage_cram30,
 )
-from wgsextract_cli.core.atomic_output import atomic_output
+from wgsextract_cli.core.command_messages.vcf import LOG_MESSAGES
 from wgsextract_cli.core.config import settings as settings
 from wgsextract_cli.core.containers import (
     docker_info,
@@ -28,12 +28,14 @@ from wgsextract_cli.core.containers import (
 )
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.dependency_checks import verify_dependencies
-from wgsextract_cli.core.messages import LOG_MESSAGES
 from wgsextract_cli.core.native_support import is_arm64_docker_host, require_native_tool
 from wgsextract_cli.core.output_checks import warn_if_no_variants
 from wgsextract_cli.core.paths import absolute_path
+from wgsextract_cli.core.ref_library.assets import read_fai_lengths
 from wgsextract_cli.core.region_selection import (
+    is_bed_selection,
     is_region_file,
+    normalized_region,
     region_items,
 )
 from wgsextract_cli.core.resource_estimates import (
@@ -46,9 +48,8 @@ from wgsextract_cli.core.resource_estimates import (
 )
 from wgsextract_cli.core.results import warn
 from wgsextract_cli.core.steps import StepJournal, resume_policy
-from wgsextract_cli.core.temp_directory import move_file
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
-from wgsextract_cli.core.variant_files import ensure_vcf_indexed
+from wgsextract_cli.core.vcf_output import called_vcf_output, publish_called_vcf
 
 from .basic import CallerSetup, record_variants, setup_caller
 from .deepvariant_pipeline.models import (
@@ -159,6 +160,7 @@ from .deepvariant_pipeline.stages import (
 from .deepvariant_pipeline.stages import (
     WORK_DIRECTORY as WORK_DIRECTORY,
 )
+from .deepvariant_pipeline.stages import _calling_region
 from .deepvariant_pipeline.stages import (
     _checkpoint_files as _checkpoint_files,
 )
@@ -340,7 +342,7 @@ def _deepvariant_parabricks(
         )
     require_native_tool("parabricks")
     gvcf = params.reference_evidence == "gvcf"
-    verify_dependencies(["samtools", "tabix", *(["bcftools"] if gvcf else [])])
+    verify_dependencies(["samtools", "bgzip", "tabix", *(["bcftools"] if gvcf else [])])
     verify_parabricks()
     # Refuse a GPU or host that can't run it before any work; each partition
     # fits itself to the GPU's memory again just before it runs.
@@ -400,7 +402,8 @@ def _pbrun_deepvariant(
         )
         options += ["--haploid-contigs", ",".join(contigs)]
     if gvcf is None:
-        call_variants("deepvariant", str(params.input), ref, out_vcf, region, options)
+        with called_vcf_output(out_vcf) as raw:
+            call_variants("deepvariant", str(params.input), ref, raw, region, options)
     else:
         # One run writes both: --out-variants names the gVCF, and pbrun
         # writes the VCF beside it without the .g (X.g.vcf.gz -> X.vcf.gz).
@@ -415,12 +418,7 @@ def _pbrun_deepvariant(
             raise WGSExtractError(
                 "Parabricks DeepVariant didn't write both its VCF and gVCF."
             )
-        with atomic_output(out_vcf) as staged:
-            move_file(variants, staged)
-            if Path(f"{variants}.tbi").is_file():
-                move_file(f"{variants}.tbi", staged + ".tbi")
-            ensure_vcf_indexed(staged)
-    ensure_vcf_indexed(out_vcf)
+        publish_called_vcf(out_vcf, source=str(variants))
     if record:
         record_variants(
             out_vcf,
@@ -477,9 +475,10 @@ def run_deepvariant(params: VcfDeepvariantParams) -> None:
     native_gpu = False
     if gpu:
         require_gpu_host()
-        if params.region and any(
-            len(item.split()) > 1 for item in region_items(params.region, commas=True)
-        ):
+        items = region_items(params.region, commas=True) if params.region else []
+        if params.region and not items:
+            raise UsageError("--region: Selection covers no reference bases.")
+        if any(len(item.split()) > 1 for item in items):
             # A spaced item would be one path to serve's --allow check but
             # several to the depth check and DeepVariant.
             raise UsageError(
@@ -507,11 +506,9 @@ def run_deepvariant(params: VcfDeepvariantParams) -> None:
                 "experimental GPU image (Parabricks has no ULTIMA model)."
             )
             _verify_ultima_gpu(params)
-        if params.region:
+        if items:
             # --gpu's regions are comma-separated; DeepVariant's, spaced.
-            params = replace(
-                params, region=" ".join(region_items(params.region, commas=True))
-            )
+            params = replace(params, region=" ".join(items))
     checkpoint = str(params.checkpoint) if params.checkpoint else None
     native_path = native_deepvariant.installed() if native_gpu or not gpu else None
     native = None
@@ -546,10 +543,22 @@ def run_deepvariant(params: VcfDeepvariantParams) -> None:
     if not local_dv and not arm64_image and not gpu_image:
         _verify_docker()
     gvcf = params.reference_evidence == "gvcf"
-    verify_dependencies(["samtools", "tabix", *(["bcftools"] if gvcf else [])])
+    verify_dependencies(["samtools", "bgzip", "tabix", *(["bcftools"] if gvcf else [])])
     caller = caller or setup_caller(params)
     threads, outdir, ref = caller.threads, caller.outdir, caller.ref
     input_file, region = str(params.input), params.region
+    if region:
+        lengths = read_fai_lengths(ref) or None
+        try:
+            items = region_items(region, commas=False)
+            if not items:
+                raise ValueError("Selection covers no reference bases.")
+            region = " ".join(
+                item if is_bed_selection(item) else normalized_region(item, lengths)
+                for item in items
+            )
+        except ValueError as exc:
+            raise UsageError(f"--region: {exc}") from exc
     model_type = _model_type(params, ref, caller.platform)
     if arm64_image:
         _require_arm64_wgs(model_type, checkpoint)
@@ -600,17 +609,7 @@ def run_deepvariant(params: VcfDeepvariantParams) -> None:
     called_region = region
     if native and any(i.ploidy != 2 for i in ploidy):
         native.require_haploid()
-    if not any(i.ploidy for i in ploidy):
-        raise WGSExtractError("The sex/ploidy policy excludes every requested base.")
-    if any(i.ploidy == 0 for i in ploidy):
-        region = " ".join(
-            f"{i.chrom}:{i.start + 1}-{i.end}" for i in ploidy if i.ploidy
-        )
-        if len(region.encode()) > 500_000:
-            raise WGSExtractError(
-                "Ploidy exclusions require too many calling intervals; "
-                "select a smaller --region."
-            )
+    region, region_directory = _calling_region(region, ploidy, work, bool(native))
     haploid = sorted({i.chrom for i in ploidy if i.ploidy == 1})
     par = None
     policy = ploidy
@@ -644,6 +643,7 @@ def run_deepvariant(params: VcfDeepvariantParams) -> None:
         cram_reference=(input_file, ref)
         if native and cram_version(input_file)
         else None,
+        working_directory=region_directory,
         gpu_check=(
             (
                 lambda: _check_gpu_free(
@@ -688,7 +688,7 @@ def run_deepvariant(params: VcfDeepvariantParams) -> None:
             dv_args = _docker_args(
                 model_type, ref, reads, str(work / Path(out_vcf).name), shards, work,
                 region, checkpoint, batch_size, postprocess, int(threads),
-                str(work / GVCF_NAME) if gvcf else None,
+                str(work / GVCF_NAME) if gvcf else None, region_directory,
             )  # fmt: skip
         if haploid:
             dv_args += ["--haploid_contigs", ",".join(haploid)]

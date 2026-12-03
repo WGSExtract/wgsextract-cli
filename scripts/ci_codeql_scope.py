@@ -11,8 +11,13 @@ from __future__ import annotations
 
 import argparse
 import json
-import subprocess
 from pathlib import Path, PurePosixPath
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING or __package__:
+    from scripts.maintainer_git import git_bytes
+else:
+    from maintainer_git import git_bytes
 
 # File types each extractor reads, from CodeQL's supported-languages table.
 EXTENSIONS = {
@@ -42,10 +47,9 @@ EXTENSIONS = {
         ".raml",
         ".xml",
     },
-    "rust": {".rs"},
     "actions": set(),
 }
-LANGUAGES = ("python", "javascript-typescript", "rust", "actions")
+LANGUAGES = ("python", "javascript-typescript", "actions")
 # The workflow, its scope rules and repository CI setup affect every language.
 ALL_LANGUAGE_INPUTS = (".github/", "scripts/ci_codeql_scope.py")
 
@@ -63,16 +67,11 @@ def languages(paths: list[str], crate_roots: set[PurePosixPath]) -> list[str]:
         )
         if pure.name in {"action.yml", "action.yaml"}:
             selected.add("actions")
-        # Rust extraction reads manifests and anything a crate may embed.
-        if pure.name in {"Cargo.toml", "Cargo.lock"} or any(
-            pure.is_relative_to(root) for root in crate_roots
-        ):
-            selected.add("rust")
     return [language for language in LANGUAGES if language in selected]
 
 
 def git_lines(*args: str) -> list[str]:
-    output = subprocess.check_output(["git", *args])
+    output = git_bytes(*args)
     return output.decode().rstrip("\0").split("\0") if output else []
 
 

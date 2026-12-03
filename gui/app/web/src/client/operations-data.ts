@@ -1,9 +1,9 @@
 import { checkedOptionsForContext } from "../../../shared/rendering.js";
-import { api } from "./api.js";
+import { api, ApiResponseError } from "./api.js";
 import { errorMessage } from "./model.js";
 import { scheduleRender } from "./rerender.js";
 import { state } from "./state.js";
-import type { ActionReference, ActionSpec, CommandContext, DataSourcePayload, FileStateResponse, ManifestLocation, PrecheckResult } from "../../../shared/types.js";
+import type { ActionReference, ActionSpec, CommandContext, DataSourceError, DataSourcePayload, FileStateResponse, ManifestLocation, PrecheckResult } from "../../../shared/types.js";
 
 const precheckLabelKeys = [
     "actionPrecheckDiskSpaceTitle",
@@ -20,7 +20,44 @@ export function precheckLabels() {
     }));
 }
 
+let dataSourceGeneration = 0;
+/** Bumped when one data source is dropped, so a load already under way for it can't refill the cache. */
+const keyGenerations = new Map<string, number>();
+const sourcePages = new Map<string, string>();
+
+export function clearDataSourceCache() {
+    dataSourceGeneration += 1;
+    keyGenerations.clear();
+    sourcePages.clear();
+    state.dataSourcePayloads.clear();
+    state.dataSourceErrors.clear();
+    state.loadingDataSources.clear();
+}
+
+/** Drops the cached results (and errors and loads under way) of the data sources `drop` picks, so they load again. */
+export function invalidateDataSources(drop: (key: string) => boolean) {
+    const keys = new Set([...state.dataSourcePayloads.keys(), ...state.dataSourceErrors.keys(), ...state.loadingDataSources]);
+    for (const key of keys) {
+        if (drop(key)) {
+            invalidateDataSource(key);
+        }
+    }
+}
+
+function invalidateDataSource(key: string) {
+    keyGenerations.set(key, (keyGenerations.get(key) ?? 0) + 1);
+    state.dataSourcePayloads.delete(key);
+    state.dataSourceErrors.delete(key);
+    state.loadingDataSources.delete(key);
+    sourcePages.delete(key);
+}
+
 export function ensureDataSource(key: string, source: ManifestLocation, context: CommandContext) {
+    // Two pages can reuse a field ID without sharing its data source or its failure.
+    const previousPage = sourcePages.get(key);
+    if (previousPage !== undefined && previousPage !== source.pageID) {
+        invalidateDataSource(key);
+    }
     if (state.dataSourcePayloads.has(key) || state.dataSourceErrors.has(key) || state.loadingDataSources.has(key)) {
         return;
     }
@@ -28,40 +65,99 @@ export function ensureDataSource(key: string, source: ManifestLocation, context:
     if (state.setupRun?.status === "running") {
         return;
     }
-    state.dataSourceErrors.delete(key);
+    sourcePages.set(key, source.pageID);
     state.loadingDataSources.add(key);
+    const generation = dataSourceGeneration;
+    const keyGeneration = keyGenerations.get(key) ?? 0;
+    const current = () => generation === dataSourceGeneration && keyGeneration === (keyGenerations.get(key) ?? 0);
     api<DataSourcePayload>("/api/datasource", { method: "POST", body: { source, context } })
         .then((payload) => {
+        if (!current()
+            || Object.keys(payload.displayPaths ?? {}).some((id) => state.fieldValues[id] !== context.fieldValues?.[id])) {
+            return;
+        }
         state.dataSourcePayloads.set(key, payload);
         selectDefaultDataSourceOption(key, payload);
         state.dataSourceErrors.delete(key);
     })
         .catch((error) => {
-        state.dataSourceErrors.set(key, errorMessage(error));
+        if (current()) {
+            state.dataSourceErrors.set(key, dataSourceError(error));
+        }
     })
         .finally(() => {
-        state.loadingDataSources.delete(key);
-        scheduleRender();
+        if (current()) {
+            state.loadingDataSources.delete(key);
+            scheduleRender();
+        }
     });
 }
+
+function dataSourceError(error: unknown): DataSourceError {
+    const body = error instanceof ApiResponseError ? error.body : undefined;
+    if (body && typeof body === "object" && "dataSourceError" in body) {
+        const diagnostic = body.dataSourceError;
+        if (diagnostic && typeof diagnostic === "object" && "code" in diagnostic && "details" in diagnostic
+            && (diagnostic.code === "setup-required" || diagnostic.code === "command-unavailable" || diagnostic.code === "load-failed")
+            && typeof diagnostic.details === "string") {
+            return { code: diagnostic.code, details: diagnostic.details };
+        }
+    }
+    return { code: "load-failed", details: errorMessage(error) };
+}
+const pendingPrechecks = new Map<string, AbortController>();
+let visiblePrechecks: Set<string> | undefined;
+
+export function beginActionPrecheckRender() {
+    visiblePrechecks = new Set();
+}
+
+export function endActionPrecheckRender() {
+    const visible = visiblePrechecks;
+    visiblePrechecks = undefined;
+    if (visible) dropActionPrechecks((key) => !visible.has(key));
+}
+
+export function clearActionPrecheckCache() {
+    dropActionPrechecks(() => true);
+}
+
+function dropActionPrechecks(drop: (key: string) => boolean) {
+    for (const [key, request] of pendingPrechecks) {
+        if (!drop(key)) continue;
+        request.abort();
+        pendingPrechecks.delete(key);
+        state.loadingActionPrechecks.delete(key);
+    }
+    for (const cache of [state.actionPrechecks, state.actionPrecheckErrors]) {
+        for (const key of cache.keys()) {
+            if (drop(key)) cache.delete(key);
+        }
+    }
+}
+
 export function ensureActionPrecheck(key: string, reference: ActionReference, context: CommandContext) {
+    if (key) visiblePrechecks?.add(key);
     if (!key || state.actionPrechecks.has(key) || state.actionPrecheckErrors.has(key) || state.loadingActionPrechecks.has(key)) {
         return state.actionPrechecks.get(key) ?? null;
     }
-    state.actionPrecheckErrors.delete(key);
+    const request = new AbortController();
+    pendingPrechecks.set(key, request);
     state.loadingActionPrechecks.add(key);
     api<PrecheckResult>("/api/precheck", {
         method: "POST",
         body: { target: { kind: "action", ...reference }, context, labels: precheckLabels() },
+        signal: request.signal,
     })
         .then((result) => {
-        state.actionPrechecks.set(key, result);
-        state.actionPrecheckErrors.delete(key);
+        if (!request.signal.aborted) state.actionPrechecks.set(key, result);
     })
         .catch((error) => {
-        state.actionPrecheckErrors.set(key, errorMessage(error));
+        if (!request.signal.aborted) state.actionPrecheckErrors.set(key, errorMessage(error));
     })
         .finally(() => {
+        if (request.signal.aborted) return;
+        pendingPrechecks.delete(key);
         state.loadingActionPrechecks.delete(key);
         scheduleRender();
     });
@@ -75,6 +171,14 @@ export function retryActionPrecheck(key: string) {
     state.actionPrecheckErrors.delete(key);
     scheduleRender();
 }
+let fileStateGeneration = 0;
+
+export function clearFileStateCache() {
+    fileStateGeneration += 1;
+    state.fileStateValues.clear();
+    state.loadingFileStates.clear();
+}
+
 export function contextWithFileState(context: CommandContext): CommandContext {
     const key = fileStateKey(context);
     ensureFileState(key, context);
@@ -85,16 +189,26 @@ function ensureFileState(key: string, context: CommandContext) {
     if (!key || state.fileStateValues.has(key) || state.loadingFileStates.has(key)) {
         return;
     }
+    const generation = fileStateGeneration;
     state.loadingFileStates.add(key);
     api<FileStateResponse>("/api/file-state", { method: "POST", body: { context } })
         .then((result) => {
+        if (generation !== fileStateGeneration) {
+            return;
+        }
         state.fileStateValues.set(key, result.values ?? {});
     })
         .catch((error) => {
+        if (generation !== fileStateGeneration) {
+            return;
+        }
         console.warn(`Could not resolve file state: ${errorMessage(error)}`);
         state.fileStateValues.set(key, {});
     })
         .finally(() => {
+        if (generation !== fileStateGeneration) {
+            return;
+        }
         state.loadingFileStates.delete(key);
         scheduleRender();
     });
@@ -107,9 +221,9 @@ function fileStateKey(context: CommandContext) {
         bundleRootPath: context.bundleRootPath,
     });
 }
-export function actionPrecheckKey(action: ActionSpec, context: CommandContext) {
+export function actionPrecheckKey(action: ActionSpec, context: CommandContext, reference: ActionReference) {
     return JSON.stringify({
-        actionID: action.id,
+        reference,
         precheck: action.precheck,
         fieldValues: context.fieldValues,
         checkedOptions: checkedOptionsForContext(context.checkedOptions ?? {}),
@@ -129,6 +243,7 @@ export function selectDefaultDataSourceOption(key: string, payload: DataSourcePa
         const current = String(state.fieldValues[controlID] ?? "").trim();
         if (!current || !options.some((option) => option.id === current)) {
             state.fieldValues[controlID] = defaultValue;
+            state.autoFilledFieldIDs.add(controlID);
         }
         return;
     }

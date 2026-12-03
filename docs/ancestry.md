@@ -42,7 +42,18 @@ release `ancestry-ref-1` into `<library>/ancestry/` only with `--download`, or w
 `wgsextract ref ancestry --install`. Its SHA-256 is pinned and checked before
 every use. `ref ancestry --delete` removes it. It covers GRCh38, GRCh37/hg19
 (186,306 of the sites lift over) and T2T-CHM13 (140,020).
-`scripts/ancestry_reference/` rebuilds it from gnomAD.
+`scripts/ancestry_reference/` rebuilds it from gnomAD. For the maintainer-only
+`package` step, pass `--config /path/to/config.toml` with the local assemblies:
+
+```toml
+[ancestry_reference.fasta]
+GRCh38 = "/path/to/GRCh38.fa"
+GRCh37 = "/path/to/GRCh37.fa"
+CHM13 = "/path/to/CHM13.fa"
+```
+
+Index each FASTA with `samtools faidx` first. Relative paths are resolved from
+the configuration file's directory.
 
 Without a verified local reference, the default command errors without a
 connection attempt and asks for `--download`. See [privacy](privacy.md) for
@@ -54,7 +65,12 @@ hosts, request data and the `allow_reference_downloads` config setting.
 | :--- | :--- | :--- |
 | BAM/CRAM | read counts at the sites (`bcftools mpileup`, MAPQ and base quality 20), as genotype likelihoods | Low coverage gives wider intervals, not biased proportions. Needs its index, and the reference FASTA for a CRAM. |
 | VCF | the sample's calls (REF and the site's ALT; site- or sample-filtered (`FORMAT/FT`) and other-allele calls are unknown) | `--sample` picks one sample of a multi-sample VCF. A gVCF is read through its reference evidence (below). |
-| Microarray raw data | the genotypes at the chip's markers that are reference sites | 23andMe, AncestryDNA, FTDNA, MyHeritage and similar layouts (`.txt`, `.csv`, `.zip`, `.gz`). The build is found from the positions. |
+| Microarray raw data | the genotypes at the chip's markers that are reference sites | 23andMe, AncestryDNA, FTDNA, MyHeritage and similar layouts (`.txt`, `.csv`, `.zip`, `.gz`). Uses an exact chip coordinate match, `--build`, the declared build, or GRCh37/GRCh38 position matches, in that order. |
+
+Known reverse-strand probes are corrected for detected chip revisions.
+A/T and C/G sites are skipped because their strand cannot be established
+from the alleles. Keeping only their heterozygous calls would bias the
+estimate. Calls containing `N` stay missing.
 
 A variants-only VCF omits hom-ref sites. For a whole-genome call set, a
 missing site is hom-ref, and it is filled in as `qc relate` does (see

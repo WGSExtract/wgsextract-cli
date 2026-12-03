@@ -1,13 +1,19 @@
-import { contextValue, displayCommand, placeholdersIn } from "../../../shared/rendering.js";
-import { controlWithID, errorMessage } from "./model.js";
+import { contextValue, displayCommand, firstPathValue, placeholdersIn } from "../../../shared/rendering.js";
+import { errorMessage, resolveText } from "./model.js";
 import { scheduleRender } from "./rerender.js";
 import { state } from "./state.js";
 import { api, apiStream } from "./api.js";
-import { appendTerminal, appendTerminalOutput, jobSubmissionUnknownMessage, runningActionControllers, terminalExitStatus, terminalProcessErrorStatus } from "./terminal.js";
+import { appendTerminal, appendTerminalOutput, terminalExitStatus, terminalProcessErrorStatus } from "./terminal.js";
+import { enableServerJobStop, markJobSubmissionUnknown, runningJobControls, type JobControl } from "./job-controls.js";
 import { findTerminalEntry } from "./terminal-output.js";
 import { preferredOutput, resultCardOutput, resultNotice, type ResultDocument } from "../../../shared/result-document.js";
+import { actionOutcome, jobPrimaryFile } from "../../../shared/job-history.js";
 import { openResultCard } from "./result-card-dialog.js";
 import { actionNoticeKey } from "./result-view.js";
+import { openGenomeViewer } from "./genome-viewer-launcher.js";
+import { checkExistingOutput, holdBackAlreadyRun } from "./operations-already-run.js";
+import { clearFileStateCache } from "./operations-data.js";
+import { invalidateAfterAction } from "./list-cache.js";
 import { prerequisitesInstalled } from "./operations-prerequisites.js";
 import type { ActionReference, ActionSpec, CommandContext, CommandSpec, LastResultDocumentPaths, TerminalEntry, ValueMap } from "../../../shared/types.js";
 
@@ -18,77 +24,190 @@ interface NoticeRun {
 const latestNoticeRuns = new Map<string, NoticeRun>();
 
 type ActionStreamEvent =
+    | { type: "stop-available" }
     | { type: "submission-pending"; jobID: string | null }
-    | { type: "start"; command: string }
+    | { type: "start"; command: string; jobID?: string }
     | { type: "output"; text?: string }
-    | { type: "complete"; result: { exitCode: number; command: string; stderr?: string; resultDocument?: ResultDocument | null; lastResultDocumentPaths?: LastResultDocumentPaths } }
-    | { type: "submission-unknown"; jobID: string | null }
+    | { type: "complete"; result: { exitCode: number | null; command: string; stderr?: string; resultDocument?: ResultDocument | null; historyCardID?: string; lastResultDocumentPaths?: LastResultDocumentPaths } }
+    | { type: "status-unknown"; jobID: string | null }
+    | { type: "cancelled" }
     | { type: "error"; error?: string };
 
-export async function runAction(action: ActionSpec, context: CommandContext, reference: ActionReference, options: { prerequisitesChecked?: boolean } = {}) {
-    if (action.confirm) {
-        state.pendingConfirmation = { action, reference, context, input: "" };
+export async function runAction(
+    action: ActionSpec,
+    context: CommandContext,
+    reference: ActionReference,
+    options: { prerequisitesChecked?: boolean; skipExistingCheck?: boolean; forceRerun?: boolean; opener?: HTMLElement | null } = {},
+) {
+    const { confirm } = action;
+    if (confirm) {
+        const { confirm: _confirm, ...confirmedAction } = action;
+        state.pendingConfirmation = {
+            ...confirm,
+            title: resolveText(confirm.title ?? action.title, context),
+            confirmButtonTitle: confirm.confirmButtonTitle ?? action.title ?? "",
+            requiredText: resolveText(confirm.requiredText, context),
+            ...(confirm.message ? { message: resolveText(confirm.message, context) } : {}),
+            ...(confirm.prompt != null ? { prompt: resolveText(confirm.prompt, context) } : {}),
+            ...(action.iconName != null ? { iconName: action.iconName } : {}),
+            ...(action.textIcon != null ? { textIcon: action.textIcon } : {}),
+            destructive: action.role === "destructive",
+            invocation: { action, reference, context },
+            input: "",
+            onConfirm: () => runAction(confirmedAction, context, reference, options),
+        };
         scheduleRender();
         return;
     }
-    if (!action.command) {
+    if (!action.command && !action.viewerInput) {
         throw new Error("Missing action command.");
+    }
+    // Reuse fresh permanent outputs on disk: show the existing card/HTML directly, or ask before re-running.
+    if (action.command && !options.skipExistingCheck && state.manifest?.resultDocument) {
+        const existing = await checkExistingOutput(context, reference);
+        if (!existing) {
+            return;
+        }
+        if (existing.kind === "display") {
+            if (existing.cardPath) {
+                void openResultCard(existing.cardPath, state.labels, {
+                    onRerun: () => void runAction(action, context, reference, { skipExistingCheck: true, forceRerun: true }),
+                });
+            }
+            if (existing.openPath) {
+                void api<void>("/api/result/open", { method: "POST", body: { path: existing.openPath, reveal: false } }).catch((error: unknown) => {
+                    appendTerminal("error", state.labels.terminalProcessErrorTitle, errorMessage(error));
+                    scheduleRender();
+                });
+                if (!existing.cardPath) {
+                    holdBackAlreadyRun(action, context, reference, existing.outputs ?? [existing.openPath], existing.finishedAt);
+                }
+            }
+            return;
+        }
+        if (existing.kind === "already-run") {
+            holdBackAlreadyRun(action, context, reference, existing.outputs, existing.finishedAt);
+            return;
+        }
     }
     // Without a check the tab opens at once, as it always has.
     const checked = options.prerequisitesChecked || !state.manifest?.prerequisites;
-    if (!checked && !(await prerequisitesInstalled(action, context, reference))) {
+    if (!checked && !(await prerequisitesInstalled(action, context, reference, {
+        ...(options.skipExistingCheck ? { skipExistingCheck: true } : {}),
+        ...(options.forceRerun ? { forceRerun: true } : {}),
+    }))) {
+        return;
+    }
+    if (action.viewerInput) {
+        const key = action.viewerInput;
+        const fieldEl = typeof document !== "undefined" && typeof CSS !== "undefined" && typeof CSS.escape === "function"
+            ? document.querySelector<HTMLInputElement>(`[data-field-id="${CSS.escape(key)}"]`)
+            : null;
+        const value = firstPathValue(contextValue(context, key) ?? state.fieldValues[key] ?? fieldEl?.value ?? "");
+        const escapedId = typeof CSS !== "undefined" && typeof CSS.escape === "function"
+            ? CSS.escape(String(action.id ?? ""))
+            : String(action.id ?? "");
+        const opener = options.opener
+            ?? (typeof document !== "undefined" ? document.querySelector<HTMLElement>(`[data-action-id="${escapedId}"]`) : null)
+            ?? (typeof document !== "undefined" ? document.querySelector<HTMLElement>("[data-genome-viewer-open]") : null);
+        if (opener) {
+            openGenomeViewer(state.localizationCode, state.labels, opener, value);
+        }
         return;
     }
     // Only the latest run of an action (or row action) may set its notice; an older run can finish later.
     const noticeRun = { key: actionNoticeKey(reference, context) };
     latestNoticeRuns.set(noticeRun.key, noticeRun);
     state.actionResultNotices.delete(noticeRun.key);
-    await streamCommand(action, context, "/api/run/stream", { action: reference, context }, noticeRun);
+    await streamCommand(
+        action,
+        context,
+        "/api/run/stream",
+        { action: reference, context, ...(options.forceRerun ? { force: true } : {}) },
+        noticeRun,
+    );
 }
 
 /**
  * Runs a command on the server with `endpoint`, streaming it into a new terminal tab described by `action`.
  * Resolves to its exit code, or null when it couldn't run or was cancelled.
  */
-export async function streamCommand(action: ActionSpec, context: CommandContext, endpoint: string, body: unknown, noticeRun: NoticeRun | null = null): Promise<number | null> {
-    const command = displayCommand(action.command, context);
+export async function streamCommand(
+    action: ActionSpec,
+    context: CommandContext,
+    endpoint: string,
+    body: Record<string, unknown>,
+    noticeRun: NoticeRun | null = null,
+    options: { onOutput?: (text: string) => void; signal?: AbortSignal } = {},
+): Promise<number | null> {
+    const command = action.command ? displayCommand(action.command, context) : "";
+    const pageID = state.activePageID;
+    const primaryFile = jobPrimaryFile(action, context, state.manifest);
     const runningID = appendTerminal(
         "command",
         action.title,
         actionTerminalBody(action.title, context, action),
         command,
-        { ...primaryFileDetail(action, context), ...(action.serverOperation ? { pendingJobID: null } : {}) });
+        { ...(primaryFile ? { primaryFile } : {}), waitingForStream: true });
     const controller = new AbortController();
-    runningActionControllers.set(runningID, controller);
+    const forwardAbort = () => controller.abort();
+    if (options.signal?.aborted) {
+        controller.abort();
+    } else {
+        options.signal?.addEventListener("abort", forwardAbort, { once: true });
+    }
+    const actionRun = endpoint === "/api/run/stream";
+    const runControl: JobControl = {
+        controller,
+        stop: () => controller.abort(),
+    };
+    runningJobControls.set(runningID, runControl);
     scheduleRender();
     let exitCode: number | null = null;
     try {
         await apiStream<ActionStreamEvent>(
             endpoint,
-            body,
+            actionRun ? { ...body, runID: runningID } : body,
             (event) => {
                 if (event.type === "complete") {
                     exitCode = event.result.exitCode;
                 }
+                if (event.type === "output" && event.text) {
+                    options.onOutput?.(event.text);
+                }
                 applyActionEvent(event, action, context, runningID, noticeRun);
             },
-            { signal: controller.signal, label: "Action stream" },
+            {
+                signal: controller.signal,
+                label: "Action stream",
+                onRequest: () => {
+                    if (actionRun) delete runControl.stop;
+                    const tab = findTerminalEntry(runningID);
+                    if (!tab) return;
+                    delete tab.waitingForStream;
+                    if (action.serverOperation) tab.pendingJobID = null;
+                    scheduleRender();
+                },
+            },
         );
         return exitCode;
     }
     catch (error) {
-        if (error && typeof error === "object" && "name" in error && error.name === "AbortError") {
+        const existing = findTerminalEntry(runningID);
+        if (existing?.kind !== "command") {
+            return exitCode;
+        }
+        const unconfirmedID = existing.serverJobID ?? existing.pendingJobID;
+        if (unconfirmedID !== undefined) {
+            markJobSubmissionUnknown(existing, unconfirmedID);
             return null;
         }
-        const existing = findTerminalEntry(runningID);
-        if (!existing) {
+        if (controller.signal.aborted) {
+            existing.kind = "cancelled";
             return null;
         }
         const failedCommand = existing.command || command;
-        const message = existing.pendingJobID !== undefined
-            ? jobSubmissionUnknownMessage(existing.pendingJobID)
-            : errorMessage(error);
-        delete existing.pendingJobID;
+        const message = errorMessage(error);
         // Updated in place: the Jobs list holds this same entry.
         Object.assign(existing, {
             kind: "error",
@@ -103,8 +222,10 @@ export async function streamCommand(action: ActionSpec, context: CommandContext,
         return null;
     }
     finally {
-        runningActionControllers.delete(runningID);
-        state.dataSourcePayloads.clear();
+        options.signal?.removeEventListener("abort", forwardAbort);
+        runningJobControls.delete(runningID);
+        invalidateAfterAction(action, pageID, context);
+        clearFileStateCache();
         scheduleRender();
     }
 }
@@ -115,11 +236,15 @@ function applyActionEvent(event: ActionStreamEvent, action: ActionSpec, context:
         return;
     }
     switch (event.type) {
+        case "stop-available":
+            enableServerJobStop(tab, (signal) => api<void>("/api/run/stop", { body: { runID: runningID }, signal }));
+            break;
         case "submission-pending":
             tab.pendingJobID = event.jobID;
             return;
         case "start":
             delete tab.pendingJobID;
+            if (event.jobID !== undefined) tab.serverJobID = event.jobID;
             tab.command = event.command;
             tab.body = [
                 `$ ${event.command}`,
@@ -131,10 +256,13 @@ function applyActionEvent(event: ActionStreamEvent, action: ActionSpec, context:
             appendTerminalOutput(runningID, event.text ?? "");
             return;
         case "complete": {
+            delete tab.pendingJobID;
+            delete tab.serverJobID;
             const result = event.result;
             const status = result.exitCode === 0 ? undefined : terminalExitStatus(result.exitCode, result.command);
-            tab.kind = result.exitCode === 0 ? "success" : status?.severity ?? "error";
+            tab.kind = actionOutcome(result.exitCode, result.resultDocument, status?.severity === "warning" ? "warning" : "error");
             tab.command = result.command;
+            if (result.historyCardID) tab.historyCardID = result.historyCardID;
             if (status) {
                 tab.status = status;
             }
@@ -151,11 +279,17 @@ function applyActionEvent(event: ActionStreamEvent, action: ActionSpec, context:
             }
             break;
         }
-        case "submission-unknown":
+        case "status-unknown":
+            markJobSubmissionUnknown(tab, event.jobID);
+            break;
+        case "cancelled":
             delete tab.pendingJobID;
-            throw new Error(jobSubmissionUnknownMessage(event.jobID));
+            delete tab.serverJobID;
+            tab.kind = "cancelled";
+            break;
         case "error":
             delete tab.pendingJobID;
+            delete tab.serverJobID;
             throw new Error(event.error ?? "Action failed.");
     }
     scheduleRender();
@@ -179,7 +313,7 @@ function showResult(action: ActionSpec, document: ResultDocument | null) {
     }
 }
 
-function applyResultDocument(tab: TerminalEntry, document: ResultDocument | null, exitCode: number, stderr: string, noticeRun: NoticeRun | null) {
+function applyResultDocument(tab: TerminalEntry, document: ResultDocument | null, exitCode: number | null, stderr: string, noticeRun: NoticeRun | null) {
     if (document) {
         tab.result = document;
     }
@@ -189,26 +323,6 @@ function applyResultDocument(tab: TerminalEntry, document: ResultDocument | null
     }
 }
 
-/**
- * The job's main input for the Jobs list: the action's `primaryInput` placeholder, else the first file path
- * control the command uses. Blank when there is none.
- */
-function primaryFileDetail(action: ActionSpec, context: CommandContext): { primaryFile?: string } {
-    const candidates = action.primaryInput
-        ? [action.primaryInput]
-        : actionCommandPlaceholders(action.command).map(inputValueKey).filter(isFilePathControl);
-    for (const key of candidates) {
-        const value = String(contextValue(context, key) ?? "").trim();
-        if (value) {
-            return { primaryFile: value };
-        }
-    }
-    return {};
-}
-function isFilePathControl(key: string): boolean {
-    const control = controlWithID(key);
-    return control?.kind === "path" && control.pathType !== "directory";
-}
 function actionTerminalBody(title: unknown, context: CommandContext, action: ActionSpec | null = null) {
     return [
         actionExecutionLine(title, context, action),
@@ -283,7 +397,7 @@ function inputValueKey(placeholder: string) {
         return placeholder;
     }
     const suffix = placeholder.slice(separator + 1);
-    if (["exists", "fileSize", "fileSizeGB", "isIndexed", "isSorted", "pathExtension", "parentDir"].includes(suffix)) {
+    if (["exists", "fileSize", "fileSizeGB", "isBgzf", "isGvcf", "isIndexed", "isSorted", "isUnaligned", "pathExtension", "parentDir"].includes(suffix)) {
         return placeholder.slice(0, separator);
     }
     return placeholder;
@@ -303,7 +417,9 @@ function normalizedInputLabelKey(key: string) {
         return key;
     }
     const suffix = key.slice(separator + 1);
-    return suffix === "fileSize" || suffix === "fileSizeGB" ? key.slice(0, separator) : key;
+    return suffix === "fileSize" || suffix === "fileSizeGB" || suffix === "all" || suffix === "extra"
+        ? key.slice(0, separator)
+        : key;
 }
 function prettifyInputKey(key: string) {
     return key

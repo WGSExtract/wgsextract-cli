@@ -11,17 +11,17 @@ from functools import partial
 from pathlib import Path
 
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api.vcf import VcfFreebayesParams, VcfGatkParams
+from wgsextract_cli.api.vcf_specs.calling import VcfFreebayesParams, VcfGatkParams
 from wgsextract_cli.core import ultima
 from wgsextract_cli.core.alignment.cram_staging import (
     cram_version,
     htsjdk_cram_index,
     needs_cram30,
+    usable_htsjdk_crai,
 )
-from wgsextract_cli.core.atomic_output import safe_output
+from wgsextract_cli.core.command_messages.vcf import LOG_MESSAGES
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.dependency_checks import get_tool_version, verify_dependencies
-from wgsextract_cli.core.messages import LOG_MESSAGES
 from wgsextract_cli.core.native_pairhmm import (
     cuda_pairhmm_java_options,
     neon_pairhmm_command,
@@ -32,8 +32,10 @@ from wgsextract_cli.core.paths import java_local_path
 from wgsextract_cli.core.ref_library.assets import read_fai_lengths, reference_dict_path
 from wgsextract_cli.core.region_selection import (
     is_region_file,
-    literal_region,
+    normalized_regions,
     region_items,
+    selected_intervals,
+    write_bed_intervals,
 )
 from wgsextract_cli.core.resource_estimates import (
     estimate_resources,
@@ -44,9 +46,8 @@ from wgsextract_cli.core.utils import (
     UsageError,
     WGSExtractError,
     run_command,
-    run_pipeline,
 )
-from wgsextract_cli.core.variant_files import ensure_vcf_indexed
+from wgsextract_cli.core.vcf_output import called_vcf_output, publish_called_vcf
 
 from .basic import CallerSetup, plain_reference, record_variants, setup_caller
 from .gatk_scatter import call_scattered, scatter_intervals
@@ -70,7 +71,9 @@ def _prepare_gatk_input(
     try:
         samtools = get_tool_path("samtools")
         bed = is_region_file(region)
-        regions = [] if bed else region_items(region, commas=True)
+        regions = (
+            [] if bed else normalized_regions(region, read_fai_lengths(ref) or None)
+        )
         run_command(
             [
                 samtools,
@@ -88,25 +91,26 @@ def _prepare_gatk_input(
             check=True,
         )
         run_command([samtools, "index", temp_bam], check=True)
-    except (OSError, subprocess.SubprocessError, WGSExtractError):
+    except (OSError, ValueError, subprocess.SubprocessError, WGSExtractError):
         _cleanup_gatk_temp_input(temp_bam)
         raise
     return temp_bam, temp_bam
 
 
-def _gatk_region_args(region: str | None, outdir: str) -> tuple[list[str], str | None]:
+def _gatk_region_args(
+    region: str | None, outdir: str, lengths: dict[str, int]
+) -> tuple[list[str], str | None]:
     """-L through an interval-list file: on Windows GATK parses a bare `20:1-200`
     as a file path and fails on the ':'; a .intervals file reads the same everywhere."""
     if not region:
         return [], None
     if is_region_file(region):
         return ["-L", java_local_path(region)], None
+    lines = "".join(f"{r}\n" for r in normalized_regions(region, lengths or None))
     # A new file, never one a link at a fixed name points to.
     fd, intervals = tempfile.mkstemp(
         dir=scratch_parent(outdir), prefix=".gatk_region_", suffix=".intervals"
     )
-    # One interval per line: a comma-separated --region is several.
-    lines = "".join(f"{r}\n" for r in region_items(region, commas=True))
     with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
         f.write(lines)
     return ["-L", java_local_path(intervals)], intervals
@@ -117,7 +121,12 @@ def _gatk_tmp_dir() -> str:
     bundled config from a temp path with a space ("Unable to automatically
     instantiate codec"), and on Windows %TEMP% is under the user's profile, so
     any user whose name has a space would hit it; use the 8.3 short path there."""
-    path = tempfile.mkdtemp(prefix="wgse-gatk-", dir=configured_temp_directory())
+    from wgsextract_cli.core.storage_placement import StorageInspector, warn_storage
+
+    configured = configured_temp_directory()
+    path = tempfile.mkdtemp(prefix="wgse-gatk-", dir=configured)
+    if configured is None:
+        warn_storage(StorageInspector(), Path(path).parent, "scratch", system_temp=True)
     if " " in path and sys.platform == "win32":
         buffer = ctypes.create_unicode_buffer(32768)
         if ctypes.windll.kernel32.GetShortPathNameW(path, buffer, len(buffer)):
@@ -139,50 +148,13 @@ def _cleanup_gatk_temp_input(temp_input: str | None) -> None:
             logging.warning(f"Failed to remove temporary GATK artifact {path}: {e}")
 
 
-_REGION_NUMBER = r"(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)"
-_REGION_SPAN = rf"(?:{_REGION_NUMBER}(?:-{_REGION_NUMBER}?)?|-{_REGION_NUMBER})"
-_REGION_FIELD = re.compile(rf"\s*[^,\s]+:{_REGION_SPAN}(?=\s*(?:,|$))|[^,]+")
-
-
 def write_region_bed(region: str, lengths: dict[str, int], bed: str) -> None:
     """Write 1-based inclusive regions as 0-based half-open BED intervals."""
-    if is_region_file(region):
-        shutil.copyfile(region, bed)
-        return
-    rows = []
-    for match in _REGION_FIELD.finditer(region):
-        part = match[0].strip()
-        if not part:
-            continue
-        # A three-digit contig after a range can also look like a digit group.
-        if any(fragment in lengths for fragment in part.split(",")[1:]):
-            raise UsageError(f"Ambiguous --region {part!r}; use a BED file.")
-        selection = part
-        contig, colon, span = part.rpartition(":")
-        if (
-            part in lengths
-            and contig in lengths
-            and re.fullmatch(r"[0-9]+(?:-[0-9]*)?|-[0-9]+", span)
-        ):
-            raise UsageError(f"Ambiguous --region {part!r}; use a BED file.")
-        if part not in lengths and colon:
-            start, dash, end = span.partition("-")
-            if not end:
-                if contig not in lengths:
-                    raise UsageError(f"Unknown contig in --region: {contig!r}.")
-                selection = f"{contig}:{start or '1'}-{lengths[contig]}"
-            elif dash and not start:
-                selection = f"{contig}:1-{end}"
-        try:
-            chrom, first, last = literal_region(selection, lengths)
-        except ValueError as exc:
-            raise UsageError(
-                f"Invalid --region {part!r}; expected a contig, contig:start-end, or a BED file."
-            ) from exc
-        rows.append(f"{chrom}\t{first}\t{last}\n")
-    if not rows:
-        raise UsageError("--region must contain at least one interval.")
-    Path(bed).write_text("".join(rows), encoding="utf-8", newline="\n")
+    try:
+        intervals = selected_intervals(region, lengths, commas=True)
+    except (OSError, ValueError) as error:
+        raise UsageError(f"Invalid --region: {error}") from error
+    write_bed_intervals(Path(bed), intervals)
 
 
 def _gatk_cram_hint(input_file: str, stderr: object) -> str | None:
@@ -216,7 +188,7 @@ def _gatk_cram_hint(input_file: str, stderr: object) -> str | None:
 
 def run_freebayes(params: VcfFreebayesParams) -> None:
     """``vcf freebayes``: FreeBayes into ``freebayes.vcf.gz``."""
-    verify_dependencies(["freebayes", "bcftools", "tabix", "samtools"])
+    verify_dependencies(["freebayes", "bcftools", "bgzip", "tabix", "samtools"])
     setup = setup_caller(params)
     outdir, ref = setup.outdir, setup.ref
     input_file, region = str(params.input), params.region
@@ -253,10 +225,8 @@ def run_freebayes(params: VcfFreebayesParams) -> None:
             targets = ["--targets", bed] if bed else []
             stages = [["freebayes", "-f", use_ref, *targets, input_file]]
             keep = []
-        with safe_output(out_vcf) as staged:
-            stages.append(["bcftools", "view", *keep, "-Oz", "-o", staged])
-            run_pipeline(stages, description="FreeBayes variant calling")
-    ensure_vcf_indexed(out_vcf)
+        stages.append(["bcftools", "view", *keep, "-Ov"])
+        publish_called_vcf(out_vcf, stages=stages)
     record_variants(out_vcf, "variants", warn_if_no_variants(out_vcf, ref, region))
 
 
@@ -268,7 +238,7 @@ def _gatk_gpu(params: VcfGatkParams, setup: CallerSetup | None = None) -> None:
         verify_parabricks,
     )
 
-    verify_dependencies(["samtools", "tabix"])
+    verify_dependencies(["samtools", "bgzip", "tabix"])
     verify_parabricks()
     fit = plan_gpu_memory(
         "haplotypecaller", "gatk", check=not params.no_gpu_memory_check
@@ -280,9 +250,8 @@ def _gatk_gpu(params: VcfGatkParams, setup: CallerSetup | None = None) -> None:
         ultima.warn_no_flow_model("Parabricks HaplotypeCaller (--gpu)")
     out_vcf = str(Path(outdir, "gatk.vcf.gz"))
     logging.info(LOG_MESSAGES["vcf_calling_gatk"].format(output=out_vcf))
-    with safe_output(out_vcf) as staged:
+    with called_vcf_output(out_vcf) as staged:
         call_variants("haplotypecaller", input_file, ref, staged, region, fit)
-    ensure_vcf_indexed(out_vcf)
     record_variants(out_vcf, "variants", warn_if_no_variants(out_vcf, ref, region))
 
 
@@ -300,6 +269,37 @@ def _gatk_version() -> str:
         if text.strip()
         else ""
     )
+
+
+def _direct_regional_cram_index(
+    alignment: str, region: str | None, ref: str
+) -> str | None:
+    # Partial intervals can draw on reads beyond the staged BAM's bounds:
+    # GATK pads its assembly regions. Qualify only whole selected contigs.
+    if (
+        not region
+        or is_region_file(region)
+        or not alignment.lower().endswith(".cram")
+        or not Path(alignment).is_file()
+        or cram_version(alignment) != (3, 0)
+    ):
+        return None
+    names = region_items(region, commas=True)
+    lengths = read_fai_lengths(ref)
+    if not names or any(
+        not re.fullmatch(r"[A-Za-z0-9_.-]+", name) or name not in lengths
+        for name in names
+    ):
+        return None
+    banner = get_tool_version("gatk", full_banner=True) or ""
+    if not (
+        re.search(
+            r"(?m)^The Genome Analysis Toolkit \(GATK\) v4\.6\.2\.0[ \t\r]*$", banner
+        )
+        and re.search(r"(?m)^HTSJDK Version: 4\.2\.0[ \t\r]*$", banner)
+    ):
+        return None
+    return usable_htsjdk_crai(alignment)
 
 
 def run_gatk(params: VcfGatkParams) -> None:
@@ -391,7 +391,7 @@ def _run_gatk(
         _gatk_gpu(params, setup)
         return
     verify_dependencies(
-        ["gatk", "samtools", *(["bcftools", "tabix"] if scatter else [])]
+        ["gatk", "samtools", "bgzip", "tabix", *(["bcftools"] if scatter else [])]
     )
     gatk_command = gatk_command or ["gatk"]
     if (
@@ -421,6 +421,11 @@ def _run_gatk(
     setup = setup or setup_caller(params)
     _threads, outdir, ref, lib = setup.threads, setup.outdir, setup.ref, setup.lib
     input_file, region = str(params.input), params.region
+    stage = bool(stage_region and region)
+    if stage and (direct_index := _direct_regional_cram_index(input_file, region, ref)):
+        stage = False
+        read_index = direct_index
+        logging.info("Reading indexed CRAM directly for whole-contig GATK selection.")
     shards = scatter_intervals(ref, region, _threads) if scatter else []
     preflight_resources(
         lambda: estimate_resources(
@@ -432,6 +437,7 @@ def _run_gatk(
             region=region,
             temp_dir=configured_temp_directory() or tempfile.gettempdir(),
             gatk_staging_dir=configured_temp_directory(),
+            gatk_region_staging=stage,
             gatk_workers=len(shards) or 1,
             reference_evidence=gvcf is not None,
         )
@@ -472,14 +478,14 @@ def _run_gatk(
             raise WGSExtractError(f"Failed to generate GATK dict file: {e}") from e
 
     logging.info(LOG_MESSAGES["vcf_calling_gatk"].format(output=out_vcf))
-    region_args, region_file = _gatk_region_args(region, outdir)
+    region_args, region_file = _gatk_region_args(region, outdir, read_fai_lengths(ref))
     gatk_input: str | None = None
     temp_gatk_input = None
     gatk_tmp = _gatk_tmp_dir()
 
     try:
         gatk_input, temp_gatk_input = _prepare_gatk_input(
-            input_file, region if stage_region else None, ref, outdir
+            input_file, region if stage else None, ref, outdir
         )
         reads = ["-I", java_local_path(gatk_input)]
         if read_index and gatk_input == input_file:
@@ -488,24 +494,22 @@ def _run_gatk(
             with tempfile.TemporaryDirectory(
                 dir=configured_temp_directory() or outdir, prefix=".wgse_gatk_scatter_"
             ) as work:
-                with safe_output(out_vcf) as staged:
-                    call_scattered(
-                        [
-                            "gatk",
-                            "HaplotypeCaller",
-                            "-R",
-                            java_local_path(ref),
-                            *reads,
-                            *flow_args,
-                            "--sample-ploidy",
-                            str(sample_ploidy),
-                        ],
-                        shards,
-                        staged,
-                        Path(work),
-                        gatk_tmp,
-                    )
-            ensure_vcf_indexed(out_vcf)
+                call_scattered(
+                    [
+                        "gatk",
+                        "HaplotypeCaller",
+                        "-R",
+                        java_local_path(ref),
+                        *reads,
+                        *flow_args,
+                        "--sample-ploidy",
+                        str(sample_ploidy),
+                    ],
+                    shards,
+                    out_vcf,
+                    Path(work),
+                    gatk_tmp,
+                )
             if record:
                 record_variants(
                     out_vcf, "variants", warn_if_no_variants(out_vcf, ref, region)
@@ -545,7 +549,7 @@ def _run_gatk(
             for band in GATK_BANDS.split(","):
                 cmd += ["-GQB", band]
             run_command(cmd)
-            with safe_output(out_vcf) as staged:
+            with called_vcf_output(out_vcf) as staged:
                 run_command(
                     [
                         "gatk",
@@ -561,10 +565,9 @@ def _run_gatk(
                     ]
                 )
         else:
-            with safe_output(out_vcf) as staged:
+            with called_vcf_output(out_vcf) as staged:
                 cmd[cmd.index("-O") + 1] = java_local_path(staged)
                 run_command(cmd)
-        ensure_vcf_indexed(out_vcf)
         if record:
             record_variants(
                 out_vcf, "variants", warn_if_no_variants(out_vcf, ref, region)

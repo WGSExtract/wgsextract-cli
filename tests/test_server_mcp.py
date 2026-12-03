@@ -3,36 +3,35 @@
 import io
 import json
 import shutil
+import signal
+import sqlite3
+import subprocess
 import sys
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 
-# The loadgroup scheduler recognizes this import for shared fake_30x fixtures.
-from tests.smoke_utils import ensure_fake_data as ensure_fake_data
-from tests.test_server import (
-    FAKE_DIR,
-    Mcp,
-    _indexed_bam,
-    _serve,
-)
-from tests.test_server import (
-    client as client,
-)
-from tests.test_server import (
-    fake_data as fake_data,
-)
-from tests.test_server import (
-    slow_coverage as slow_coverage,
-)
-from tests.test_server import (
-    variant_tables as variant_tables,
-)
-from tests.test_server import (
-    work as work,
-)
+import pytest
+
+from tests.server_data import fake_data as fake_data
+from tests.server_helpers import FAKE_DIR, Mcp, _serve
+from tests.server_helpers import client as client
+from tests.server_helpers import work as work
+from wgsextract_cli.core.results import SCHEMA_ID
+from wgsextract_cli.server import jobs
 from wgsextract_cli.server.jobs import JobManager
 from wgsextract_cli.server.mcp_server import McpServer
-from wgsextract_cli.server.operations import PathGuard
+from wgsextract_cli.server.operations import PathGuard, find
+
+pytestmark = pytest.mark.shared_fake_data
+
+
+def _indexed_bam(work: Path, bam: Path) -> Path:
+    copy = work / "s.bam"
+    shutil.copyfile(bam, copy)
+    subprocess.run(["samtools", "index", str(copy)], check=True)
+    return copy
 
 
 def test_1209_stdio_cancel_before_started_stops_worker_without_reply(tmp_path):
@@ -80,8 +79,107 @@ def test_1209_stdio_cancel_before_started_stops_worker_without_reply(tmp_path):
         assert job is not None and job.status == "cancelled"
     finally:
         release.set()
-        server.serve(io.StringIO())
+        server.serve(io.BytesIO())
     assert stdout.getvalue() == ""
+
+
+def test_1735_stdio_keeps_session_storage_for_pending_reads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    directory = tmp_path / "jobs"
+    manager = JobManager(directory, config_path=None, ephemeral=True)
+    entered, release, replied = (threading.Event() for _ in range(3))
+    connect = sqlite3.connect
+
+    def blocked_connect(
+        database: Path, *args: Any, **kwargs: Any
+    ) -> sqlite3.Connection:
+        if database == directory / "summaries.sqlite":
+            entered.set()
+            assert release.wait(10)
+        return connect(database, *args, **kwargs)
+
+    class Output(io.StringIO):
+        def flush(self) -> None:
+            replied.set()
+
+    stdout = Output()
+    server = McpServer(manager, PathGuard([tmp_path]), allow_jobs=True, stdout=stdout)
+    monkeypatch.setattr(sqlite3, "connect", blocked_connect)
+    monkeypatch.setattr(jobs, "CANCEL_GRACE_SECONDS", 0.1)
+    monkeypatch.setattr(jobs, "SHUTDOWN_FLUSH_SECONDS", 0.1)
+    server.handle_line(
+        '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_jobs"}}'
+    )
+    with ThreadPoolExecutor(max_workers=1) as threads:
+        try:
+            assert entered.wait(10)
+            threads.submit(server.serve, io.StringIO()).result(timeout=3)
+            assert "shutdown timed out" in caplog.text
+            assert directory.is_dir()
+        finally:
+            release.set()
+        assert replied.wait(10)
+    assert json.loads(stdout.getvalue())["result"]["structuredContent"] == {"jobs": []}
+
+
+@pytest.mark.parametrize(
+    "interrupt",
+    [
+        False,
+        pytest.param(
+            True,
+            marks=pytest.mark.skipif(
+                sys.platform == "win32", reason="POSIX signal delivery"
+            ),
+        ),
+    ],
+    ids=["eof", "sigint"],
+)
+def test_1735_stdio_exits_cleanly_with_an_unread_reply(
+    work: Path, interrupt: bool
+) -> None:
+    manifest = work / "big.manifest.json"
+    manifest.write_text(
+        json.dumps({"schema": SCHEMA_ID, "metrics": {"x": "a" * 2_000_000}})
+    )
+    code = """
+from wgsextract_cli.main import main
+from wgsextract_cli.server import jobs
+jobs.CANCEL_GRACE_SECONDS = 0.1
+jobs.SHUTDOWN_FLUSH_SECONDS = 0.1
+main()
+"""
+    request = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {"name": "read_manifest", "arguments": {"path": str(manifest)}},
+    }
+    with (
+        ThreadPoolExecutor(max_workers=1) as threads,
+        subprocess.Popen(
+            [sys.executable, "-c", code, "serve", "--mcp", "--allow", str(work)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        ) as proc,
+    ):
+        try:
+            assert proc.stdin is not None and proc.stdout is not None
+            proc.stdin.write((json.dumps(request) + "\n").encode())
+            proc.stdin.flush()
+            assert threads.submit(proc.stdout.read, 1).result(timeout=10) == b"{"
+            if interrupt:
+                proc.send_signal(signal.SIGINT)
+            else:
+                proc.stdin.close()
+            assert proc.wait(timeout=5) == 0
+            assert proc.stderr is not None
+            assert b"shutdown timed out" in proc.stderr.read()
+        finally:
+            if proc.poll() is None:
+                proc.kill()
 
 
 def test_1209_mcp_job_status_rejects_boolean_wait(work):
@@ -96,6 +194,75 @@ def test_1209_mcp_job_status_rejects_boolean_wait(work):
             assert result["structuredContent"]["error"]["code"] == "usage"
     finally:
         mcp.close()
+
+
+def test_1711_mcp_rejects_falsy_non_object_arguments(work):
+    mcp = Mcp("--allow", str(work))
+    try:
+        for value in (False, [], 0, ""):
+            reply = mcp.request("tools/call", {"name": "list_jobs", "arguments": value})
+            assert reply["error"]["code"] == -32602
+        reply = mcp.request("tools/call", {"name": "list_jobs", "arguments": None})
+        assert reply["result"]["structuredContent"] == {"jobs": []}
+    finally:
+        mcp.close()
+
+
+def test_1711_oversized_stdio_line_closes_session(work):
+    from tests.smoke_utils import get_cli_command
+
+    line = json.dumps(
+        {"method": "ping", "id": 1, "params": {"text": "é" * 530_000}},
+        ensure_ascii=False,
+    )
+    completed = subprocess.run(
+        [*get_cli_command(), "serve", "--mcp", "--allow", str(work)],
+        input=(line + '\n{"method":"ping","id":2}\n').encode("utf-8"),
+        capture_output=True,
+        timeout=30,
+    )
+    (reply,) = map(json.loads, completed.stdout.splitlines())
+    assert reply["id"] is None and reply["error"]["code"] == -32600
+
+
+def test_1711_stdio_tool_slots_do_not_block_ping(tmp_path):
+    manager = JobManager(
+        tmp_path / "jobs",
+        config_path=None,
+        worker_command=[
+            sys.executable,
+            "-c",
+            "import sys; sys.stdin.readline(); sys.stdin.readline()",
+        ],
+    )
+    stdout = io.StringIO()
+    server = McpServer(manager, PathGuard([tmp_path]), allow_jobs=True, stdout=stdout)
+    try:
+        job = manager.submit(
+            find("example-genome/list"), {"target_root": str(tmp_path)}
+        )
+        for request_id in range(17):
+            server.handle_line(
+                json.dumps(
+                    {
+                        "id": request_id,
+                        "method": "tools/call",
+                        "params": {
+                            "name": "job_status",
+                            "arguments": {"job_id": job.id, "wait_seconds": 30},
+                        },
+                    }
+                )
+            )
+        server.handle_line('{"id":"ping","method":"ping"}')
+        replies = {
+            reply["id"]: reply
+            for reply in map(json.loads, stdout.getvalue().splitlines())
+        }
+        assert replies[16]["error"]["code"] == -32000
+        assert replies["ping"]["result"] == {}
+    finally:
+        server.serve(io.BytesIO())
 
 
 def test_read_only_mcp_info_saves_nothing(tmp_path, fake_data):
@@ -141,11 +308,13 @@ def test_mcp_offers_read_only_queries_by_default(work, fake_data):
     assert "ref_acmg_data" not in tools
     assert tools["info"]["annotations"]["readOnlyHint"] is True
     assert tools["info"]["inputSchema"]["required"] == ["input"]
+    assert "Certification: Tested" in tools["info"]["description"]
 
     result = mcp.call("info", input=str(bam))
     assert result["isError"] is False
     job = result["structuredContent"]
     assert job["status"] == "succeeded" and job["result"]["metrics"]["sorted"]
+    assert job["result"]["certification"] == "Tested"
     assert json.loads(result["content"][0]["text"]) == job
 
     result = mcp.call("info", input=str(work.parent / "a.bam"))
@@ -181,7 +350,9 @@ def test_mcp_runs_jobs_when_allowed(work, fake_data):
     job = mcp.call("job_status", job_id=started["id"], wait_seconds=300)
     assert job["structuredContent"]["status"] == "succeeded"
 
-    manifest = mcp.call("read_manifest", path=str(work / "snps.vcf.manifest.json"))
+    manifest = mcp.call(
+        "read_manifest", path=str(work / "manifests" / "snps.vcf.manifest.json")
+    )
     assert manifest["structuredContent"]["command"] == "vcf snp"
     assert "provenance" not in manifest["structuredContent"]
     assert mcp.call("cancel_job", job_id=started["id"])["isError"] is True
@@ -249,3 +420,24 @@ def test_mcp_offers_deleting_tools_only_with_allow_destructive(work):
     assert names["ref_library_delete"]["annotations"]["destructiveHint"] is True
     assert names["bam_index"]["annotations"]["destructiveHint"] is False
     assert allowed.close() == 0
+
+
+def test_chip_list_page_is_a_checked_write(tmp_path):
+    # PR review: --list saves known_chips.html, by default in config.toml's
+    # folder; a server must check that folder and a read-only one save nothing.
+    from wgsextract_cli.api import ChipParams
+    from wgsextract_cli.core.config import get_config_path
+    from wgsextract_cli.server.operations import RequestError, find, params_from_json
+
+    listing = ChipParams(list_revisions=True)
+    with pytest.raises(RequestError) as refused:
+        PathGuard([tmp_path]).check(listing)
+    assert refused.value.code == "path_not_allowed"
+    PathGuard([get_config_path().parent]).check(listing)
+    PathGuard([tmp_path]).check(ChipParams(list_revisions=True, html=False))
+    op = find("info/chip")
+    assert "html" not in op.schema(read_only=True)["properties"]
+    with pytest.raises(RequestError) as refused:
+        params_from_json(op, {"list_revisions": True, "html": True}, read_only=True)
+    assert refused.value.code == "read_only"
+    assert op.read_only_values()["html"] is False

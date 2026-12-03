@@ -101,7 +101,7 @@ def test_cram_depth_comes_from_container_headers(sample, tmp_path, caplog):
          "multi_seq_per_slice=0", "-o", str(cram), sample["bam"]]
     )  # fmt: skip
     # No index, no decoding: idxstats would need one, so it can't have been used.
-    with patch("wgsextract_cli.commands.info.metrics.parse_idxstats") as idxstats:
+    with patch("wgsextract_cli.core.alignment.metrics.parse_idxstats") as idxstats:
         depths = warn_low_depth(str(cram), {MTDNA}, ref=sample["ref"])
     idxstats.assert_not_called()
     assert depths == pytest.approx(
@@ -288,7 +288,7 @@ def test_issue_430_vcf_region_is_judged_by_its_own_depth(
     argv = ["vcf", "snp", "--input", slice_bam["bam"], "--ref", slice_bam["ref"]]
     argv += ["--region", region, "--ploidy", "2", "--outdir", str(outdir)]
     main([*argv, "--config", str(tmp_path / "config.toml")])
-    (manifest,) = outdir.glob("*.manifest.json")
+    (manifest,) = outdir.glob("manifests/*.manifest.json")
     warnings = json.loads(manifest.read_text())["warnings"]
     low = [w for w in warnings if w["code"] == "low_coverage"]
     assert bool(low) is warned

@@ -69,6 +69,8 @@ from pathlib import Path
 import numpy as np
 
 HERE = Path(__file__).resolve().parent
+if not __package__:
+    sys.path.insert(0, str(HERE.parents[1]))
 sys.path.insert(0, str(HERE.parents[1] / "src"))
 
 from wgsextract_cli.core import pgs  # noqa: E402
@@ -329,7 +331,8 @@ def score(
     summary = {}
     for pgs_id, path in files.items():
         scoring = pgs.ScoringFile(path, BUILD)
-        rows, reasons = [], {}
+        rows = []
+        reasons: dict[str, int] = {}
         offset = 0.0
         for number, v in enumerate(scoring.variants()):
             reason = _match(v, snvs.get((v.chrom, v.pos)))
@@ -560,7 +563,7 @@ def main() -> None:
     elif args.step == "overlaps":
         overlaps(args.work, args.panel)
     else:
-        from package import package
+        from scripts.pgs_reference.package import package
 
         package(args.work, args.ancestry, args.ids, args.base)
 

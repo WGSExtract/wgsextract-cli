@@ -10,7 +10,7 @@ import random
 import shutil
 import subprocess
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 
@@ -21,6 +21,7 @@ from tests.htslib_helpers import (
     run_wgsextract,
     write_fasta,
 )
+from tests.http_server import serving
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 from wgsextract_cli.main import main
@@ -89,19 +90,18 @@ def test_bsd_sum_matches_reference(tmp_path, size):
         assert (int(out[0]), int(out[1])) == expected
 
 
-def test_vep_checksums_parse_three_field_lines(tmp_path):
+def test_vep_checksums_parse_three_field_lines():
     from wgsextract_cli.commands._vep_resources import _expected_bsd_sum
 
-    checksums = tmp_path / "CHECKSUMS"
-    checksums.write_text(
+    checksums = (
         "44494 27192563 homo_sapiens_merged_vep_115_GRCh38.tar.gz\n"
         "01402 24680623 homo_sapiens_vep_115_GRCh38.tar.gz\n"
     )
-    assert _expected_bsd_sum(str(checksums), "homo_sapiens_vep_115_GRCh38.tar.gz") == (
+    assert _expected_bsd_sum(checksums, "homo_sapiens_vep_115_GRCh38.tar.gz") == (
         1402,
         24680623,
     )
-    assert _expected_bsd_sum(str(checksums), "missing.tar.gz") is None
+    assert _expected_bsd_sum(checksums, "missing.tar.gz") is None
 
 
 # --- VEP run / analyze ----------------------------------------------------------
@@ -252,6 +252,7 @@ def test_chain_fails_instead_of_copying_unannotated_input(tmp_path, scenario):
 
     class Lib:
         clinvar_vcf = None if scenario == "all_skipped" else "present"
+        fasta = None
 
         def __init__(self, *_a, **_k):
             pass
@@ -280,17 +281,6 @@ def test_chain_fails_instead_of_copying_unannotated_input(tmp_path, scenario):
 
 
 # --- vcf trio / filter ----------------------------------------------------------
-
-
-def test_trio_indices_follow_merge_order_for_duplicate_names():
-    from wgsextract_cli.commands.vcf import filter_trio
-
-    samples = {"p": ["S"], "m": ["S"], "f": ["S", "S2"]}
-    with patch.object(filter_trio, "get_vcf_samples", side_effect=samples.get):
-        assert filter_trio.trio_sample_indices("p", "m", "f") == (0, 1, 2)
-    samples["p"] = ["A", "B"]
-    with patch.object(filter_trio, "get_vcf_samples", side_effect=samples.get):
-        assert filter_trio.trio_sample_indices("p", "m", "f") == (0, 2, 3)
 
 
 @needs_bcftools
@@ -427,7 +417,9 @@ def test_manifest_lists_only_the_vcf_input_read(tmp_path, capsys, command, statu
     assert result["status"] == status
     assert _inputs(result) == [("vcf_input", "sample.vcf.gz")]
     if command[1] == "clinvar":
-        saved = json.loads((out / "clinvar_pathogenic.vcf.manifest.json").read_text())
+        saved = json.loads(
+            (out / "manifests" / "clinvar_pathogenic.vcf.manifest.json").read_text()
+        )
         assert _inputs(saved) == [("vcf_input", "sample.vcf.gz")]
 
 
@@ -822,18 +814,20 @@ def test_1289_gnomad_v4_build_and_annotation_keep_group_max_and_homozygotes(tmp_
     ):
         # HEAD succeeds; the chr3 download fails after the other parts finish.
         server.drop_paths.add("chr3.vcf.bgz")
-        assert not gnomad_af.build_gnomad_af(str(reflib), workers=2, attempts=1)
+        assert not gnomad_af.build_gnomad_af(
+            str(reflib), workers=2, attempts=1, download=True
+        )
         server.get_paths.clear()
-        assert gnomad_af.build_gnomad_af(str(reflib), workers=2)
+        assert gnomad_af.build_gnomad_af(str(reflib), workers=2, download=True)
         assert server.get_paths == ["chr3.vcf.bgz"]
 
     table = reflib / "downloads" / "gnomad_hg38.tsv.gz"
     with gzip.open(table, "rt") as f:
         assert f.read().splitlines()[1:] == [
-            "#CHROM\tPOS\tREF\tALT\tAF\tAF_grpmax_joint\tnhomalt_joint",
-            "chr1\t100\tC\tT\t0.125\t0.375\t0",
-            "chr1\t100\tC\tG\t0.5\t0.625\t3",
-            "chr2\t50\tA\tG\t0.01\t.\t.",
+            "#CHROM\tPOS\tREF\tALT\tAF\tAF_grpmax_joint\tnhomalt_joint\tfafmax_faf95_max_joint",
+            "chr1\t100\tC\tT\t0.125\t0.375\t0\t.",
+            "chr1\t100\tC\tG\t0.5\t0.625\t3\t.",
+            "chr2\t50\tA\tG\t0.01\t.\t.\t.",
         ]
 
     sample = _write_vcf(
@@ -870,7 +864,11 @@ def test_1289_gnomad_v4_build_and_annotation_keep_group_max_and_homozygotes(tmp_
 
 @needs_bcftools
 @pytest.mark.parametrize("resource_format", ["legacy_tsv", "gnomad_vcf"])
-def test_1289_gnomad_annotation_accepts_old_tables_and_vcf(tmp_path, resource_format):
+def test_1623_reannotation_replaces_stale_faf95_with_the_selected_callset(
+    tmp_path, resource_format
+):
+    from wgsextract_cli import api
+
     if resource_format == "legacy_tsv":
         resource = tmp_path / "old.tsv"
         resource.write_bytes(b"#CHROM\tPOS\tREF\tALT\tAF\nchr1\t100\tC\tT\t0.25\n")
@@ -878,27 +876,33 @@ def test_1289_gnomad_annotation_accepts_old_tables_and_vcf(tmp_path, resource_fo
         resource = Path(
             _write_vcf(
                 tmp_path / "gnomad.vcf.gz",
-                "{c}\t100\t.\tC\tT\t.\tPASS\tAF=0.25;AF_grpmax=0.375;nhomalt=7\n",
+                "{c}\t100\t.\tC\tT\t.\tPASS\t"
+                "AF=0.25;AF_grpmax=0.375;nhomalt=7;faf95=0.1;fafmax_faf95_max=0.125\n",
                 header=(
+                    "##reference=GRCh38\n"
                     '##INFO=<ID=AF,Number=A,Type=Float,Description="Frequency">\n'
                     '##INFO=<ID=AF_grpmax,Number=A,Type=Float,Description="Group maximum">\n'
                     '##INFO=<ID=nhomalt,Number=A,Type=Integer,Description="Homozygotes">\n'
+                    '##INFO=<ID=faf95,Number=A,Type=Float,Description="Overall FAF95">\n'
+                    '##INFO=<ID=fafmax_faf95_max,Number=A,Type=Float,Description="Group max FAF95">\n'
                 ),
             )
         )
     sample = _write_vcf(
         tmp_path / "sample.vcf.gz",
-        "{c}\t100\t.\tC\tT\t.\tPASS\tGNOMAD_POPMAX_AF=0.875;GNOMAD_NHOMALT=100\n",
+        "{c}\t100\t.\tC\tT\t.\tPASS\t"
+        "GNOMAD_POPMAX_AF=0.875;GNOMAD_NHOMALT=100;GNOMAD_FAF95=0.9;fafmax_faf95_max_joint=0.8\n",
         header=(
             '##INFO=<ID=GNOMAD_POPMAX_AF,Number=A,Type=Float,Description="Old AF">\n'
             '##INFO=<ID=GNOMAD_NHOMALT,Number=A,Type=Integer,Description="Old count">\n'
+            '##INFO=<ID=GNOMAD_FAF95,Number=A,Type=Float,Description="Old FAF95">\n'
+            '##INFO=<ID=fafmax_faf95_max_joint,Number=A,Type=Float,Description="Old native FAF95">\n'
         ),
     )
     outdir = tmp_path / "out"
-    run_wgsextract(
-        "vcf", "gnomad", "--vcf-input", sample, "--gnomad-file", str(resource),
-        "--outdir", str(outdir),
-    )  # fmt: skip
+    result = api.vcf.gnomad(
+        api.VcfGnomadParams(vcf_input=Path(sample), gnomad_file=resource, outdir=outdir)
+    )
     run_wgsextract(
         "vcf", "table", "--vcf-input", str(outdir / "gnomad_annotated.vcf.gz"),
         "--outdir", str(outdir),
@@ -908,6 +912,11 @@ def test_1289_gnomad_annotation_accepts_old_tables_and_vcf(tmp_path, resource_fo
     assert row["gnomad_af"] == "0.25"
     expected = ("", "") if resource_format == "legacy_tsv" else ("0.375", "7")
     assert (row["gnomad_popmax_af"], row["gnomad_nhomalt"]) == expected
+    assert row["gnomad_faf95"] == ("" if resource_format == "legacy_tsv" else "0.125")
+    if resource_format == "gnomad_vcf":
+        assert result.metrics["gnomad_faf95_source"] == "fafmax_faf95_max"
+        assert result.resources[0].build == "hg38"
+        assert result.resources[0].source_url is None
 
 
 @needs_bcftools
@@ -981,92 +990,7 @@ def test_plain_reference_decompresses_to_removed_temp_dir(tmp_path_factory):
     assert sorted(os.listdir(tmp_path)) == ["ref.fa.gz"]
 
 
-@pytest.mark.parametrize(
-    ("region", "bed"),
-    [
-        ("chr20", "chr20\t0\t5000"),
-        ("chr20:1,001-2,000", "chr20\t1000\t2000"),
-        ("chr20:4001", "chr20\t4000\t5000"),
-    ],
-)
-def test_sniffles_region_bed(tmp_path, region, bed):
-    from wgsextract_cli.commands.vcf.structural import _write_region_bed
-
-    ref = tmp_path / "ref.fa"
-    Path(str(ref) + ".fai").write_text("chr20\t5000\t7\t60\t61\n")
-    out = tmp_path / "r.bed"
-    _write_region_bed(region, str(ref), str(out))
-    assert out.read_text() == bed + "\n"
-
-
-def test_sniffles_region_bed_rejects_unknown_contig(tmp_path):
-    from wgsextract_cli.commands.vcf.structural import _write_region_bed
-
-    ref = tmp_path / "ref.fa"
-    Path(str(ref) + ".fai").write_text("chr20\t5000\t7\t60\t61\n")
-    with pytest.raises(WGSExtractError):
-        _write_region_bed("chrX:1-5", str(ref), str(tmp_path / "r.bed"))
-
-
 # --- annotation resources -------------------------------------------------------
-
-
-def _fake_downloads(urls):
-    from wgsextract_cli.core import annotation_resources as ar
-
-    def fake_download(url, dest, *_args):
-        urls.append(url)
-        Path(dest).write_bytes(b"\x1f\x8b data" + ar._BGZF_EOF)
-        return True
-
-    return fake_download
-
-
-def _tabix_query(lines, returncode=0, stderr=""):
-    query = MagicMock()
-    query.stdout = iter(lines)
-    query.stderr.read.return_value = stderr
-    query.wait.return_value = returncode
-    return query
-
-
-def test_spliceai_downloads_hg38_with_its_index_and_hg19_is_optional(tmp_path):
-    from wgsextract_cli.core import annotation_resources as ar
-
-    urls: list[str] = []
-    record = _tabix_query(["Y\t2786855\t.\tC\tA\t.\t.\tSpliceAI=...\n"])
-    with (
-        patch.object(ar, "get_tool_path", return_value="/usr/bin/tabix"),
-        patch.object(ar, "download_file", side_effect=_fake_downloads(urls)),
-        patch.object(
-            ar, "run_command", return_value=MagicMock(stdout="1\n2\nY\n")
-        ) as run,
-        patch.object(ar, "popen", return_value=record) as query,
-    ):
-        # hg19 has no open download; its absence is only a warning.
-        assert ar.download_spliceai(str(tmp_path)) is True
-    hg38 = ar.SPLICEAI_URLS["hg38"]
-    assert urls == [hg38, f"{hg38}.tbi"]  # the data before its index
-    dest = tmp_path / "downloads" / "spliceai_hg38.vcf.gz"
-    run.assert_called_once_with(["tabix", "-l", str(dest)], capture_output=True)
-    assert query.call_args.args[0] == ["tabix", str(dest), "Y"]
-    assert (tmp_path / "downloads" / "spliceai_hg38.vcf.gz.tbi").is_file()
-
-
-def test_spliceai_download_that_fails_its_check_is_removed(tmp_path):
-    from wgsextract_cli.core import annotation_resources as ar
-
-    with (
-        patch.object(ar, "get_tool_path", return_value="/usr/bin/tabix"),
-        patch.object(ar, "download_file", side_effect=_fake_downloads([])),
-        patch.object(ar, "run_command", return_value=MagicMock(stdout="1\nY\n")),
-        # A readable record, then a read error later in the contig.
-        patch.object(
-            ar, "popen", return_value=_tabix_query(["Y\t1\n"], 1, "truncated block")
-        ),
-    ):
-        assert ar.download_spliceai(str(tmp_path)) is False
-    assert os.listdir(tmp_path / "downloads") == []
 
 
 def test_spliceai_without_tabix_downloads_nothing(tmp_path):
@@ -1083,7 +1007,10 @@ def test_spliceai_without_tabix_downloads_nothing(tmp_path):
 @pytest.mark.skipif(
     not (shutil.which("bgzip") and shutil.which("tabix")), reason="htslib missing"
 )
-def test_spliceai_check_reads_a_real_index(tmp_path):
+@pytest.mark.parametrize("valid_index", [True, False])
+def test_spliceai_checks_downloaded_index_and_hg19_is_optional(
+    tmp_path, monkeypatch, valid_index
+):
     from wgsextract_cli.core import annotation_resources as ar
 
     vcf = tmp_path / "src.vcf"
@@ -1095,27 +1022,22 @@ def test_spliceai_check_reads_a_real_index(tmp_path):
     )
     remote = bgzip_index(vcf)
 
-    def copy(url, dest, *_args):
-        shutil.copy(url, dest)
-        return True
+    data = Path(remote).read_bytes()
+    index = Path(f"{remote}.tbi").read_bytes() if valid_index else b"not an index"
+    with serving(None, {"scores.vcf.gz": data, "scores.vcf.gz.tbi": index}) as server:
+        monkeypatch.setitem(ar.SPLICEAI_URLS, "hg38", server.url_for("scores.vcf.gz"))
+        assert ar.download_spliceai(str(tmp_path / "lib")) is valid_index
+        assert server.get_paths == ["scores.vcf.gz", "scores.vcf.gz.tbi"]
 
-    with (
-        patch.dict(ar.SPLICEAI_URLS, {"hg38": remote, "hg19": None}),
-        patch.object(ar, "download_file", side_effect=copy),
-    ):
-        ar.download_spliceai(str(tmp_path / "lib"))
-    assert (tmp_path / "lib" / "downloads" / "spliceai_hg38.vcf.gz.tbi").is_file()
-
-    # Truncated: the index points past the end of the data.
-    Path(remote).write_bytes(Path(remote).read_bytes()[:40])
-    for name in ("spliceai_hg38.vcf.gz", "spliceai_hg38.vcf.gz.tbi"):
-        (tmp_path / "lib" / "downloads" / name).unlink()
-    with (
-        patch.dict(ar.SPLICEAI_URLS, {"hg38": remote, "hg19": None}),
-        patch.object(ar, "download_file", side_effect=copy),
-    ):
-        ar.download_spliceai(str(tmp_path / "lib"))
-    assert not (tmp_path / "lib" / "downloads" / "spliceai_hg38.vcf.gz").exists()
+    dest = tmp_path / "lib/downloads/spliceai_hg38.vcf.gz"
+    if valid_index:
+        query = subprocess.run(
+            ["tabix", str(dest), "Y"], capture_output=True, check=True, text=True
+        )
+        assert query.stdout.startswith("Y\t200\t")
+    else:
+        assert not dest.exists()
+        assert not Path(f"{dest}.tbi").exists()
 
 
 @pytest.mark.skipif(
@@ -1170,7 +1092,7 @@ def test_resource_download_rejects_html_payload(tmp_path):
 
     with patch.object(ar, "download_file", side_effect=fake_download):
         assert ar.download_alphamissense(str(tmp_path)) is False
-    assert os.listdir(tmp_path / "downloads") == []
+    assert not [p for p in (tmp_path / "downloads").iterdir() if p.suffix != ".guard"]
 
 
 @pytest.mark.skipif(not shutil.which("gzip"), reason="gzip missing")
@@ -1196,21 +1118,19 @@ def test_ensure_bgzf_raises_on_tool_failure(tmp_path_factory):
     ],
 )
 def test_ploidy_falls_back_to_reference_build(build, expected):
-    from wgsextract_cli.commands.vcf.basic import _ploidy_args
+    from wgsextract_cli.core.sample_ploidy import ploidy_args
 
-    lib = argparse.Namespace(ploidy_file=None, build=build)
-    args = argparse.Namespace(ploidy=None, ploidy_file=None)
-    assert _ploidy_args(args, lib) == expected  # type: ignore[arg-type]
+    lib = argparse.Namespace(ploidy_file=None, build=build, confirmed_build=build)
+    assert ploidy_args(None, None, lib) == expected  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize("build", ["t2t", None])
 def test_ploidy_requires_explicit_value_without_known_build(build):
-    from wgsextract_cli.commands.vcf.basic import _ploidy_args
+    from wgsextract_cli.core.sample_ploidy import ploidy_args
 
-    lib = argparse.Namespace(ploidy_file=None, build=build)
-    args = argparse.Namespace(ploidy=None, ploidy_file=None)
+    lib = argparse.Namespace(ploidy_file=None, build=build, confirmed_build=build)
     with pytest.raises(WGSExtractError, match="Ploidy"):
-        _ploidy_args(args, lib)  # type: ignore[arg-type]
+        ploidy_args(None, None, lib)  # type: ignore[arg-type]
 
 
 # --- vcf to-fasta ---------------------------------------------------------------
@@ -1289,7 +1209,7 @@ def test_to_fasta_failure_before_writing_keeps_earlier_output(tmp_path, monkeypa
 
 @needs_bcftools
 def test_to_fasta_masks_sites_missing_from_gvcf(tmp_path):
-    from wgsextract_cli.commands.vcf.consensus import is_gvcf
+    from wgsextract_cli.core.vcf_input import is_gvcf
 
     body = (
         "{c}\t1\t.\tA\t<NON_REF>\t.\tPASS\tEND=100\tGT\t0/0\n"

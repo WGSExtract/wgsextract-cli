@@ -22,7 +22,6 @@ those of a single pass; only its header lacks the sort's @PG line.
 from __future__ import annotations
 
 import glob
-import gzip
 import hashlib
 import json
 import logging
@@ -30,15 +29,33 @@ import math
 import os
 import re
 import shutil
-import struct
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.core import execution_context
 from wgsextract_cli.core.alignment import splice as alignment_splice
-from wgsextract_cli.core.alignment.samtools_commands import alignment_index
+from wgsextract_cli.core.alignment._chunk_groups import (
+    ChunkGroupOutput,
+    chunk_group_output,
+)
+from wgsextract_cli.core.alignment._chunk_index import (
+    bai_segments,
+    crai_segments,
+    crai_unplaced,
+    idxstats_segments,
+)
+from wgsextract_cli.core.alignment.publication import (
+    guard_alignment_output,
+    publish_alignment,
+    staged_alignment_index,
+)
+from wgsextract_cli.core.alignment.samtools_commands import (
+    alignment_index,
+    get_sam_index_cmd,
+    samtools_sort_options,
+)
 from wgsextract_cli.core.atomic_output import atomic_write
 from wgsextract_cli.core.ref_library.assets import header_sequences
 from wgsextract_cli.core.remote_input import copy_range, is_url
@@ -56,8 +73,6 @@ DEFAULT_CHUNK_SIZE = "4G"
 # the unmapped reads): the largest, sorted beside the output, bounds the
 # extra space assembly needs.
 _OUTPUT_GROUPS = 24
-# A BAM index's 16 kb windows are read in steps of this many bases.
-_SEGMENT_BASES = 1 << 20
 _UNITS = {"": 1, "K": 1024, "M": 1024**2, "G": 1024**3, "T": 1024**4}
 
 
@@ -115,132 +130,6 @@ def describe(chunk: Chunk) -> str:
     )
 
 
-Segments = dict[str, list[tuple[int, int]]]
-
-
-def _crai_rows(index: str) -> list[list[int]]:
-    with open(index, "rb") as handle:
-        data = handle.read()
-    text = gzip.decompress(data) if data[:2] == b"\x1f\x8b" else data
-    lines = [line.split() for line in text.decode().splitlines()]
-    return [[int(field) for field in line[:6]] for line in lines if len(line) >= 6]
-
-
-def crai_unplaced(index: str) -> tuple[int, int] | None:
-    """Where a coordinate-sorted CRAM's records start (its first container)
-    and the first container holding unplaced reads, from its index; None
-    when it has none. Every container from there to the end holds only
-    unplaced reads, but the first may also hold the last contig's."""
-    rows = _crai_rows(index)
-    unplaced = [row[3] for row in rows if row[0] < 0]
-    if not unplaced:
-        return None
-    return min(row[3] for row in rows), min(unplaced)
-
-
-def _crai_segments(index: str, names: Sequence[str]) -> tuple[Segments, int] | None:
-    """Each contig's (position, bytes) slices, and the unmapped reads' bytes,
-    from a CRAM index (gzipped or not): one line per slice and reference,
-    in the file's order, with the reference ID, start, span, container
-    offset, slice offset and slice size. None when the slices are out of
-    coordinate order, whatever the header says: reading such a CRAM by
-    region misses reads."""
-    rows = _crai_rows(index)
-    # A slice holding several references has a row for each, each with the
-    # whole slice's size.
-    shared: dict[tuple[int, int], int] = {}
-    for row in rows:
-        shared[row[3], row[4]] = shared.get((row[3], row[4]), 0) + 1
-    segments: Segments = {}
-    unmapped = 0
-    last = (-1, 0)
-    for reference, start, _, container, slice_, size in rows:
-        share = size // shared[container, slice_]
-        if reference < 0:
-            unmapped += share
-            last = (len(names), 0)
-            continue
-        if (reference, start) < last:
-            return None
-        last = (reference, start)
-        if reference < len(names):
-            segments.setdefault(names[reference], []).append((max(1, start), share))
-    return segments, unmapped
-
-
-def _bai_segments(index: str, names: Sequence[str], size: int) -> tuple[Segments, int]:
-    """Each contig's bytes per _SEGMENT_BASES, and the unplaced reads' bytes,
-    from a BAI's linear index (the file offset of each 16 kb window) and its
-    per-contig offsets and read counts (pseudo-bin 37450). The offsets are of
-    compressed blocks: a contig within one block may count 0 bytes."""
-    with open(index, "rb") as handle:
-        data = handle.read()
-    if data[:4] != b"BAI\x01":
-        raise WGSExtractError(f"{index} is not a BAI index.")
-    (count,) = struct.unpack_from("<i", data, 4)
-    offset = 8
-    segments: Segments = {}
-    end_of_reads = 0
-    step = _SEGMENT_BASES >> 14
-    for reference in range(count):
-        (bins,) = struct.unpack_from("<i", data, offset)
-        offset += 4
-        span = None
-        for _ in range(bins):
-            number, chunks = struct.unpack_from("<Ii", data, offset)
-            offset += 8
-            if number == 37450:
-                begin, end, mapped, unmapped = struct.unpack_from("<QQQQ", data, offset)
-                if mapped + unmapped:
-                    span = (begin >> 16, end >> 16)
-            offset += 16 * chunks
-        (windows,) = struct.unpack_from("<i", data, offset)
-        offset += 4
-        starts = struct.unpack_from(f"<{windows}Q", data, offset)
-        offset += 8 * windows
-        if span is None or reference >= len(names):
-            continue
-        begin, end = span
-        end_of_reads = max(end_of_reads, end)
-        marks = [begin]
-        for window in range(step, windows, step):
-            marks.append(min(end, max(marks[-1], starts[window] >> 16)))
-        marks.append(end)
-        segments[names[reference]] = [
-            (1 + number * _SEGMENT_BASES, after - before)
-            for number, (before, after) in enumerate(
-                zip(marks, marks[1:], strict=False)
-            )
-        ]
-    tail = size - len(alignment_splice.BGZF_EOF) - end_of_reads
-    return segments, max(0, tail)
-
-
-def _idxstats_segments(path: str, file_bytes: int) -> tuple[Segments, int]:
-    """Each contig's reads spread evenly over its length, weighted by the
-    file's size per record, from a BAM index's counts (samtools idxstats):
-    for a CSI, which has no linear index."""
-    lines = run_command(
-        ["samtools", "idxstats", path], capture_output=True
-    ).stdout.splitlines()
-    counts = [line.split("\t") for line in lines if line.count("\t") == 3]
-    records = sum(int(mapped) + int(unmapped) for _, _, mapped, unmapped in counts)
-    per_record = file_bytes / max(1, records)
-    segments: Segments = {}
-    unplaced = 0
-    for name, length, mapped, unmapped in counts:
-        size = (int(mapped) + int(unmapped)) * per_record
-        if name == "*":
-            unplaced = round(size)
-        elif size:
-            pieces = max(1, math.ceil(int(length) / _SEGMENT_BASES))
-            segments[name] = [
-                (1 + piece * _SEGMENT_BASES, round(size / pieces))
-                for piece in range(pieces)
-            ]
-    return segments, unplaced
-
-
 @dataclass
 class ChunkPlan:
     """An input's chunks, each one's estimated bytes of the input, and each
@@ -269,7 +158,7 @@ def plan_chunks(
     names = [sequence["SN"] for sequence in sequences]
     lengths = {sequence["SN"]: int(sequence["LN"]) for sequence in sequences}
     if index.endswith(".crai"):
-        planned = _crai_segments(index, names)
+        planned = crai_segments(index, names)
         if planned is None:
             logging.warning(
                 "%s says it is coordinate-sorted, but its index lists slices "
@@ -279,11 +168,11 @@ def plan_chunks(
             return None
         segments, unmapped = planned
     elif index.endswith(".bai"):
-        segments, unmapped = _bai_segments(
+        segments, unmapped = bai_segments(
             index, names, input_bytes or os.path.getsize(path)
         )
     else:
-        segments, unmapped = _idxstats_segments(
+        segments, unmapped = idxstats_segments(
             f"{path}##idx##{index}", input_bytes or os.path.getsize(path)
         )
     plan = ChunkPlan([], [], {})
@@ -357,12 +246,24 @@ def chunked_disk(
     plan: ChunkPlan,
     reference: Sequence[tuple[str, int]],
 ) -> tuple[int, int]:
-    """Bytes a chunked alignment needs at its peak at its output's directory
-    and for its spills (``spill_bytes``: a single pass's; ``chunk_spill_bytes``:
-    its largest chunk's). Beside the output's groups (all of it, eventually)
-    are the aligner's index (minimap2's is about 2.4 bytes per reference
-    base) while aligning, and its largest group, sorted beside the output,
-    after. The spills are one chunk's, or one group's while it is sorted.
+    """Peak bytes on the output and scratch volumes, respectively."""
+    aligning, assembling = chunked_disk_phases(
+        output_bytes, spill_bytes, chunk_spill_bytes, plan, reference
+    )
+    return max(aligning[0], assembling[0]), max(aligning[1], assembling[1])
+
+
+def chunked_disk_phases(
+    output_bytes: int,
+    spill_bytes: int,
+    chunk_spill_bytes: int,
+    plan: ChunkPlan,
+    reference: Sequence[tuple[str, int]],
+) -> tuple[tuple[int, int], tuple[int, int]]:
+    """Output and scratch bytes while mapping chunks and while assembling.
+
+    Mapping keeps the groups and minimap2 index; assembly keeps the output
+    and largest group. The scratch is one chunk's or one group's sort.
 
     A group's share of the output is its contigs' share of the input when
     the input names the reference's contigs. Otherwise (``1`` realigned to
@@ -388,8 +289,8 @@ def chunked_disk(
         )
     bases = sum(length for _, length in reference)
     return (
-        math.ceil(max(output_bytes + 2.4 * bases, output_bytes * (1 + share))),
-        math.ceil(max(chunk_spill_bytes, spill_bytes * share)),
+        (math.ceil(output_bytes + 2.4 * bases), chunk_spill_bytes),
+        (math.ceil(output_bytes * (1 + share)), math.ceil(spill_bytes * share)),
     )
 
 
@@ -426,27 +327,45 @@ class ChunkedAlignment:
     def workdir(self) -> Path:
         return Path(self.output + ".chunks")
 
-    def run(self) -> None:
-        """Write the output (without its index), resuming the work of an
-        interrupted run with the same plan when ``resume`` allows it."""
+    def run(self, *, before_write: Callable[[], None] | None = None) -> None:
+        """Resume unfinished chunks, then publish the output with its index."""
+        guard_alignment_output(
+            self.output,
+            self.reference,
+            *(path for path in self.input.split("##idx##", 1) if not is_url(path)),
+        )
         groups = output_groups(contigs(self.reference))
         state = self._state(groups)
+        missing_chunks = len(state["chunks"]) < len(self.chunks)
+        if not state.get("done") and missing_chunks:
+            samtools_sort_options(self.threads, self.memory, input_bytes=None)
+        if before_write is not None:
+            before_write()
         if not state.get("done"):
-            if len(state["chunks"]) < len(self.chunks):
+            if missing_chunks:
                 self._preflight()
                 index = self._index(state)
+                complete = next(iter(state["chunks"]), None)
+                split = chunk_group_output(
+                    self.workdir, [[r.contig for r in group] for group in groups],
+                    self.reference, self.format, self.output_profile,
+                    self.compression_threads or self.threads,
+                    self._group_file(0, int(complete)) if complete is not None else None,
+                )  # fmt: skip
                 for number, chunk in enumerate(self.chunks):
-                    self._align_chunk(state, number, chunk, groups, index)
+                    self._align_chunk(state, number, chunk, groups, index, split)
                 Path(index).unlink(missing_ok=True)
             self._assemble(state, groups)
         if self._assembly().is_file():
-            # The output's old index must not outlive it.
-            for index in (".bai", ".crai", ".csi"):
-                Path(self.output + index).unlink(missing_ok=True)
-            Path(self.output).with_suffix(".bai").unlink(missing_ok=True)
-            os.replace(self._assembly(), self.output)
-
-    # --- state -----------------------------------------------------------
+            assembled = self._assembly()
+            run_command(get_sam_index_cmd(assembled, threads=self.threads))
+            publish_alignment(assembled, Path(self.output))
+        else:
+            # Older checkpoints could publish the BAM before completing its index.
+            with staged_alignment_index(self.output) as (index, _):
+                run_command(
+                    [*get_sam_index_cmd(self.output, threads=self.threads), index]
+                )
 
     def _engine(self) -> str:
         """The aligner's version, so that another build restarts the work."""
@@ -696,8 +615,6 @@ class ChunkedAlignment:
             ]
         return ["-O", "BAM"]
 
-    # --- steps -----------------------------------------------------------
-
     def _index(self, state: dict[str, Any]) -> str:
         """The aligner's index of the reference, built once for every chunk."""
         index = str(self.workdir / "reference.mmi")
@@ -718,6 +635,7 @@ class ChunkedAlignment:
         chunk: Chunk,
         groups: list[Chunk],
         index: str,
+        split: ChunkGroupOutput,
     ) -> None:
         """Align and sort one chunk, then split it into the output's groups."""
         if str(number) in state["chunks"]:
@@ -738,45 +656,30 @@ class ChunkedAlignment:
                 else ["samtools", "view", *view, "-e", _UNPLACED, str(unplaced)],
                 self.reads,
                 [*self.mapper, index, "-"],
-                [
-                    "samtools",
-                    "sort",
-                    "--no-PG",
-                    "-@",
-                    self.threads,
-                    "-m",
-                    self.memory,
-                    "-T",
-                    str(sort_prefix),
-                    "-l",
-                    "1",
-                    "-O",
-                    "BAM",
-                    "--write-index",
-                    "-o",
-                    # CSI: a BAI can't index contigs longer than 512 Mb.
-                    f"{sorted_chunk}##idx##{sorted_chunk}.csi",
-                    "-",
-                ],
-            ],  # fmt: skip
+                split.sort(sorted_chunk, sort_prefix, self.threads, self.memory),
+                *split.stages(number),
+            ],
             description=f"Alignment of chunk {number + 1} of {total}",
             cancel_event=execution_context.current().cancel,
             heartbeat=True,
         )
-        sizes = []
-        for group, regions in enumerate(groups):
-            path = self._group_file(group, number)
-            options = ["--no-PG", "-@", self.compression_threads or self.threads, *self._output_options(),
-                       "-o", str(path)]  # fmt: skip
-            run_command(
-                self._view(options, str(sorted_chunk), regions, f"group-{group:03d}")
-            )
-            sizes.append(path.stat().st_size)
-        sorted_chunk.unlink()
-        Path(f"{sorted_chunk}.csi").unlink(missing_ok=True)
+        if not split.splitter:
+            for group, regions in enumerate(groups):
+                options = ["--no-PG", "-@", self.compression_threads or self.threads, *split.options,
+                           "-o", str(self._group_file(group, number))]  # fmt: skip
+                run_command(
+                    self._view(
+                        options, str(sorted_chunk), regions, f"group-{group:03d}"
+                    )
+                )
+            sorted_chunk.unlink()
+            Path(f"{sorted_chunk}.csi").unlink(missing_ok=True)
         if unplaced is not None:
             unplaced.unlink()
-        state["chunks"][str(number)] = sizes
+        state["chunks"][str(number)] = [
+            self._group_file(group, number).stat().st_size
+            for group in range(len(groups))
+        ]
         self._save(state)
 
     def _assemble(self, state: dict[str, Any], groups: list[Chunk]) -> None:
@@ -790,12 +693,15 @@ class ChunkedAlignment:
                     "Merging output group %d of %d ...", group + 1, len(groups)
                 )
                 files = self.workdir / f"group-{group:03d}.files"
+                inputs = [self._group_file(group, n) for n in range(len(self.chunks))]
+                sort_opts = samtools_sort_options(
+                    self.threads,
+                    self.memory,
+                    input_bytes=sum(sizes[group] for sizes in state["chunks"].values()),
+                )
                 atomic_write(
                     files,
-                    "".join(
-                        f"{self._group_file(group, n)}\n"
-                        for n in range(len(self.chunks))
-                    ).encode("utf-8"),
+                    "".join(f"{path}\n" for path in inputs).encode("utf-8"),
                 )
                 # Not samtools merge: it moves each record's RG tag to its
                 # end. sort is stable, so records of the same position keep
@@ -808,10 +714,7 @@ class ChunkedAlignment:
                             "samtools",
                             "sort",
                             "--no-PG",
-                            "-@",
-                            self.threads,
-                            "-m",
-                            self.memory,
+                            *sort_opts,
                             "-T",
                             str(sort_prefix),
                             *self._output_options(),

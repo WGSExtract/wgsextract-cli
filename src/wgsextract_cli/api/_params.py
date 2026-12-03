@@ -16,6 +16,7 @@ from dataclasses import MISSING, dataclass
 from pathlib import Path
 from typing import Any, ClassVar, Literal, TypeVar
 
+from wgsextract_cli.core.network_options import NETWORK_MODES
 from wgsextract_cli.core.remote_input import is_url
 from wgsextract_cli.core.settings_schema import SETTINGS
 from wgsextract_cli.core.utils import UsageError
@@ -58,7 +59,9 @@ class ParamSpec:
     (gene maps, an index); a server refuses that unless allowed.
     A ``positional`` field is a positional CLI argument named by ``metavar``;
     a tuple one takes one or more values, as does an option whose type is a
-    variable-length tuple (``tuple[Path, ...]``). ``group`` (title, description) puts
+    variable-length tuple (``tuple[Path, ...]``); a ``remainder`` one takes
+    every argument after it, options included (a command line to check,
+    after ``--``). ``group`` (title, description) puts
     the option in that section of the command's help. ``hidden_flags`` are
     old spellings of the option the CLI still accepts but its help leaves out,
     and ``former_names`` old names of the field a server request may still use.
@@ -86,6 +89,7 @@ class ParamSpec:
     expression: bool = False
     deletes: bool = False
     positional: bool = False
+    remainder: bool = False
     group: tuple[str, str | None] | None = None
     hidden_flags: tuple[str, ...] = ()
     url: bool = False
@@ -122,6 +126,7 @@ def param(
     expression: bool = False,
     deletes: bool = False,
     positional: bool = False,
+    remainder: bool = False,
     group: tuple[str, str | None] | None = None,
     hidden_flags: tuple[str, ...] = (),
     url: bool = False,
@@ -156,7 +161,8 @@ def param(
         minimum=minimum,
         expression=expression,
         deletes=deletes,
-        positional=positional,
+        positional=positional or remainder,
+        remainder=remainder,
         group=group,
         hidden_flags=hidden_flags,
         url=url,
@@ -238,15 +244,36 @@ class Params:
     read-only library call making them still runs beside others.
     """
 
+    network: str | None = param(
+        None,
+        help="Outbound network mode; server jobs cannot relax the server's mode.",
+        choices=NETWORK_MODES,
+        shared=True,
+    )
+    allow_large_download: bool = param(
+        False,
+        help="Confirm bulk transfers in low network mode; other opt-ins still apply.",
+        action="store_true",
+        shared=True,
+    )
+
     COMMAND: ClassVar[str] = ""
     CLI_COMMAND: ClassVar[str] = ""
+
     LOCAL_ONLY: ClassVar[bool] = False
+    # Keep raw invocation and input paths out of logs/results for cohort data.
+    PRIVATE_PROVENANCE: ClassVar[bool] = False
     DELETES: ClassVar[bool] = False
     WRITES_BESIDE: ClassVar[str] = ""
     SAVES_IN_WORKING_FOLDER: ClassVar[bool] = False
     ATOMIC_WRITES: ClassVar[frozenset[str]] = frozenset()
     _config_default_fields: ClassVar[frozenset[str]] = frozenset()
     VCF_INPUT_OVERRIDES_INPUT: ClassVar[bool] = False
+
+    @classmethod
+    def certification_path(cls) -> str:
+        """Canonical command whose certification applies to these parameters."""
+        return (cls.CLI_COMMAND or cls.COMMAND).partition(" --")[0]
 
     def explicitly_set(self, name: str) -> bool:
         """Whether a nonempty value came from the caller, not config defaults."""
@@ -396,6 +423,15 @@ def output_directory_default(
         and not values.get("table_format")
     ):
         return None
+    if cls.COMMAND == "vcf compare":
+        from .vcf_specs.compare import local_path
+
+        entries = values.get("callset") or ()
+        return output_directory(
+            [local_path(entries[0].partition("=")[2])]
+            if entries and "=" in entries[0]
+            else []
+        )
     inputs = (
         []
         if cls.COMMAND in BESIDE_INPUT_COMMANDS or cls.SAVES_IN_WORKING_FOLDER
@@ -523,21 +559,25 @@ def _strings(value: Any) -> Any:
     return value
 
 
-def json_schema(cls: type[Params]) -> dict[str, Any]:
+def json_schema(
+    cls: type[Params], *, include_certification: bool = True
+) -> dict[str, Any]:
     """A JSON Schema (draft 2020-12) of the parameters, for server mode and docs."""
+    from wgsextract_cli.commands._certification import command_certification
+
     properties: dict[str, Any] = {}
     required: list[str] = []
     for item in param_fields(cls):
-        schema = _type_schema(item.type, item.spec)
+        property_schema = _type_schema(item.type, item.spec)
         if item.spec.description:
-            schema["description"] = item.spec.description
+            property_schema["description"] = item.spec.description
         if item.required:
             required.append(item.name)
         else:
             default = item.default
-            schema["default"] = _plain(default)
-        properties[item.name] = schema
-    return {
+            property_schema["default"] = _plain(default)
+        properties[item.name] = property_schema
+    schema: dict[str, Any] = {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "title": cls.__name__,
         "description": inspect.cleandoc(cls.__doc__ or "").split("\n\n")[0],
@@ -546,6 +586,11 @@ def json_schema(cls: type[Params]) -> dict[str, Any]:
         "required": required,
         "additionalProperties": False,
     }
+    if include_certification and (path := cls.certification_path()):
+        certification = command_certification(path)
+        schema["x-certification"] = certification.level.value
+        schema["x-certification-evidence"] = certification.evidence()
+    return schema
 
 
 def _type_schema(tp: Any, spec: ParamSpec) -> dict[str, Any]:

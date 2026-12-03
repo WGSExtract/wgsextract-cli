@@ -6,6 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { createRequestHandler } from "../dist/web/src/server/routes.js";
 import { RemoteViewerConnection } from "../dist/web/src/server/remote-viewer-connection.js";
+import { isolateWorkspaceEnvironment } from "./workspace-fixture.mjs";
 
 async function listen(t, handler) {
     const server = createServer(handler);
@@ -21,6 +22,7 @@ async function fixture(t) {
     const output = path.resolve("../out/tests");
     await mkdir(output, { recursive: true });
     const root = await mkdtemp(path.join(output, "remote-viewer-"));
+    isolateWorkspaceEnvironment(t, root);
     t.after(() => rm(root, { recursive: true, force: true }));
     const bundle = path.join(root, "bundle");
     await mkdir(bundle);
@@ -32,7 +34,9 @@ async function fixture(t) {
         [fasta, Buffer.from(">chr1\nACGT\n")], [`${fasta}.fai`, Buffer.from("chr1\t4\t6\t4\t5\n")]]);
     const requests = [];
     let redirect = false;
+    let unavailable = false;
     let delayedHead;
+    let version = 0, replaceAfterRead = false;
     const remote = await listen(t, async (request, response) => {
         if (request.headers.authorization !== `Bearer ${remoteToken}`) { response.writeHead(401).end(); return; }
         const url = new URL(request.url, "http://localhost");
@@ -46,6 +50,7 @@ async function fixture(t) {
             if (response.destroyed) return;
         }
         if (redirect) { response.writeHead(302, { location: `${url.origin}/unapproved` }).end(); return; }
+        if (unavailable) { response.writeHead(503).end(); return; }
         const bytes = files.get(url.searchParams.get("path"));
         if (!bytes) { response.writeHead(404).end(); return; }
         const range = /^bytes=(\d+)-(\d+)$/.exec(request.headers.range ?? "");
@@ -55,9 +60,17 @@ async function fixture(t) {
             response.writeHead(416, { "content-range": `bytes */${bytes.length}`, "content-length": "0" }).end();
             return;
         }
-        response.writeHead(range ? 206 : 200, { "content-length": String(end - start + 1),
+        if (request.method === "GET" && end - start + 1 > 64 * 1024 * 1024) {
+            response.writeHead(416, { "content-range": `bytes */${bytes.length}`, "content-length": "0" }).end();
+            return;
+        }
+        response.writeHead(range ? 206 : 200, { "content-length": String(end - start + 1), etag: `"file-${version}"`,
             ...(range ? { "content-range": `bytes ${start}-${end}/${bytes.length}` } : {}) });
         response.end(request.method === "HEAD" ? undefined : bytes.subarray(start, end + 1));
+        if (replaceAfterRead && request.method === "GET") {
+            replaceAfterRead = false;
+            version++;
+        }
     });
     const selected = path.join(root, "operator-config.toml");
     await writeFile(selected, `url = ${JSON.stringify(`${remote.base}/v1`)}\ntoken = ${JSON.stringify(remoteToken)}\n`);
@@ -82,6 +95,8 @@ async function fixture(t) {
     const post = (route, body = {}, token = appToken) => fetch(`${backend.base}${route}`, {
         method: "POST", headers: { "content-type": "application/json", "x-gfc-token": token }, body: JSON.stringify(body),
     });
+    const choice = await post("/api/network-settings", { consent: "deferred" });
+    assert.equal(choice.status, 200);
     const configure = async () => {
         const response = await post("/api/viewer/remote/import", {
             title: "Choose configuration", requestID: randomBytes(24).toString("base64url"),
@@ -97,6 +112,8 @@ async function fixture(t) {
     });
     return { ...backend, bundle, selected, privateConfig, remoteToken, files, requests, post, configure, open,
         data, index, fasta, context, setRedirect: (value) => { redirect = value; },
+        replaceAfterNextRead: () => { replaceAfterRead = true; },
+        setUnavailable: () => { unavailable = true; },
         delayHead() {
             let arrived, release;
             const started = new Promise((resolve) => { arrived = resolve; });
@@ -113,6 +130,36 @@ async function fixture(t) {
         },
     };
 }
+
+test("#1711: a large viewer range streams across the CLI limit without mixing versions", async (t) => {
+    const f = await fixture(t);
+    const size = 64 * 1024 * 1024 + 8;
+    const file = Buffer.alloc(size);
+    file.write("last", size - 4);
+    f.files.set(f.data, file);
+    const session = await (await f.open(await f.configure())).json();
+    const track = session.files.tracks[0];
+    const read = () => fetch(`${f.base}${track.url}`, {
+        headers: { ...track.headers, range: `bytes=4-${size - 1}` },
+    });
+    const r = await read();
+    assert.equal(r.status, 206);
+    assert.equal(r.headers.get("content-range"), `bytes 4-${size - 1}/${size}`);
+    let length = 0, tail = Buffer.alloc(0);
+    for await (const chunk of r.body) {
+        length += chunk.length;
+        tail = Buffer.concat([tail, chunk.subarray(-4)]).subarray(-4);
+    }
+    assert.equal(length, size - 4);
+    assert.equal(tail.toString(), "last");
+    f.replaceAfterNextRead();
+    const replaced = await read();
+    await assert.rejects(async () => {
+        for await (const _chunk of replaced.body) {
+            // Drain the partial response and observe the aborted stream.
+        }
+    });
+});
 
 test("#1160: configuring and loading a saved destination makes no remote request or token response", async (t) => {
     const f = await fixture(t);
@@ -135,6 +182,26 @@ test("#1160: configuring and loading a saved destination makes no remote request
     assert.equal((await f.post("/api/viewer/remote/import", { title: "Choose" }, "wrong")).status, 401);
     const stolen = await fetch(`${f.base}/bundle-file?path=../private/config.toml`);
     assert.equal(stolen.status, 404);
+});
+
+test("#1715 a file that changes after opening reports that the remote file changed", async (t) => {
+    const f = await fixture(t);
+    const session = await (await f.open(await f.configure())).json();
+    const track = session.files.tracks[0];
+    f.files.set(f.data, Buffer.from("0123456789extra"));
+    const response = await fetch(`${f.base}${track.url}`, { headers: { ...track.headers, range: "bytes=0-4" } });
+    assert.equal(response.status, 502);
+    assert.equal((await response.json()).error, "remoteFileChanged");
+});
+
+test("#1715 an outage after opening a remote file is not reported as a file change", async (t) => {
+    const f = await fixture(t);
+    const session = await (await f.open(await f.configure())).json();
+    const track = session.files.tracks[0];
+    f.setUnavailable();
+    const response = await fetch(`${f.base}${track.url}`, { headers: { ...track.headers, range: "bytes=0-4" } });
+    assert.equal(response.status, 502);
+    assert.equal((await response.json()).error, "remoteUnavailable");
 });
 
 test("#1160: selected remote files use file-only grants, exact ranges and revocable backend credentials", async (t) => {

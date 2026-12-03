@@ -7,16 +7,17 @@ from types import SimpleNamespace
 
 import pytest
 
-from tests.fake_tools import python_tool
+from tests.fake_tool_launchers import python_tool
+from tests.fakes.pixi import fake_pixi as fake_pixi
 from tests.htslib_helpers import needs_tools, run_wgsextract, snp_sample, vcf_calls
 from tests.test_caller_ploidy import sex_par as sex_par
 from tests.test_caller_ploidy_review import _sample
 from tests.test_clair3 import DORADO_RG, make_model
 from tests.test_clair3 import clair3_gpu as clair3_gpu
 from tests.test_clair3 import fake_clair3 as fake_clair3
-from tests.test_clair3 import linux_x86 as linux_x86
 from wgsextract_cli import api
 from wgsextract_cli.api.vcf import VcfClair3Params
+from wgsextract_cli.commands.vcf import clair3
 from wgsextract_cli.core.dependencies import clear_tool_caches
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
@@ -41,8 +42,7 @@ def test_gpu_is_refused_where_clair3_has_no_gpu_build(
 @pytest.fixture
 def mps_clair3(tmp_path, monkeypatch, fake_clair3):
     """The slow caller/device boundary; samtools and bcftools remain real."""
-    monkeypatch.setattr(sys, "platform", "darwin")
-    monkeypatch.setattr(platform, "machine", lambda: "arm64")
+    monkeypatch.setattr(clair3, "verify_gpu", clair3.verify_mps)
     state = tmp_path / "device.json"
     state.write_text(
         json.dumps(
@@ -79,7 +79,7 @@ else:
 @pytest.mark.parametrize(
     ("state", "message", "code", "kind"),
     [
-        (None, "WGSE-built wgse-clair3 package", 3, "missing_dependency"),
+        (None, "pixi install -e clair3-mps", 3, "missing_dependency"),
         (
             {"package": "unpatched"},
             "WGSE-built wgse-clair3 package",
@@ -129,6 +129,33 @@ def test_1101_mps_refuses_before_work_when_device_or_patch_missing(
     assert message in result.error.message
     assert not list(out.glob("*.vcf.gz"))
     assert not mps_clair3.caller.runs()
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="Apple Silicon Pixi launchers are Unix scripts"
+)
+@needs_tools("samtools", "bcftools", "tabix")
+def test_1877_mps_uses_bundled_model_from_its_own_environment(
+    tmp_path, mps_clair3, request, monkeypatch
+):
+    """CPU need not be installed to use a model bundled with MPS."""
+    path = os.environ["PATH"]
+    pixi = request.getfixturevalue("fake_pixi")
+    monkeypatch.setenv("PATH", path)
+    prefix = pixi.env("clair3-mps", locked=("clair3", "wgse-clair3"))
+    shutil.move(mps_clair3.tool, prefix / "bin" / mps_clair3.tool.name)
+    model = make_model(prefix / "bin" / "models", "my_r1041_model")
+    clear_tool_caches()
+    reads = snp_sample(tmp_path, DORADO_RG)
+    out = tmp_path / "mps-calls"
+    result = api.vcf.clair3(
+        VcfClair3Params(
+            input=reads.bam, ref=reads.ref, model=model.name, gpu=True, outdir=out
+        ),
+        check=False,
+    )
+    assert result.status == "ok", result.error
+    assert vcf_calls(out / "clair3.vcf.gz") == reads.calls
 
 
 @needs_tools("samtools", "bcftools", "tabix")

@@ -1,19 +1,420 @@
+import csv
+import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
+import textwrap
+import threading
 import time
 import unittest
+from contextlib import suppress
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
+
+import psutil
+import pytest
+
+from tests.fake_tool_launchers import python_tool
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../src")))
 
+from wgsextract_cli.api import CancelToken
+from wgsextract_cli.api.benchmark import BenchmarkParams, benchmark
+from wgsextract_cli.core import execution_context, process_registry
+from wgsextract_cli.core._windows_job import WindowsJob
 from wgsextract_cli.core.dependencies import get_jar_dir
 from wgsextract_cli.core.process_registry import proc_registry
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 from wgsextract_cli.core.utils import popen
 from wgsextract_cli.core.variant_files import verify_paths_exist
+
+
+def _process_live(pid: int) -> bool:
+    with suppress(psutil.NoSuchProcess):
+        return psutil.Process(pid).status() != psutil.STATUS_ZOMBIE
+    return False
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX double fork and setsid")
+@pytest.mark.parametrize(
+    "shutdown",
+    ["interrupt", "normal-exit", "pool-cancel", "parent-loss", "late-launch-cancel"],
+)
+def test_1766_cli_stops_detached_tool_after_launcher_exits(
+    tmp_path: Path, shutdown: str
+) -> None:
+    pids = tmp_path / "pids"
+    ready = tmp_path / "ready"
+    release = tmp_path / "release"
+    cancelled = tmp_path / "cancelled"
+    registered = tmp_path / "registered"
+    launcher = textwrap.dedent(
+        """
+        import os, signal, sys, time
+        from pathlib import Path
+
+        launcher_pid = os.getpid()
+        if os.fork():
+            os._exit(0)
+        os.setsid()
+        if os.fork():
+            os._exit(0)
+        if sys.argv[2] != "pool-cancel":
+            with open(os.devnull, "wb") as null:
+                os.dup2(null.fileno(), 1)
+                os.dup2(null.fileno(), 2)
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        pids = Path(sys.argv[1])
+        pending = pids.with_suffix(".new")
+        pending.write_text(f"{launcher_pid} {os.getpid()}")
+        pending.replace(pids)
+        time.sleep(60)
+        """
+    )
+    script = textwrap.dedent(
+        f"""
+        import argparse, logging, subprocess, sys, time
+        from pathlib import Path
+        from wgsextract_cli.cli.bootstrap import signal_handlers, start_parent_monitor
+        from wgsextract_cli.cli.dispatch import dispatch_command
+        from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor, current
+        from wgsextract_cli.core.process_registry import proc_registry
+        from wgsextract_cli.core.stop import checkpoint
+        from wgsextract_cli.core.utils import run_command
+
+        pids = Path({str(pids)!r})
+        ready = Path({str(ready)!r})
+        release = Path({str(release)!r})
+        cancelled = Path({str(cancelled)!r})
+        registered = Path({str(registered)!r})
+        command = [sys.executable, "-c", {launcher!r}, str(pids), {shutdown!r}]
+
+        def tool():
+            run_command(command, env={{}})
+
+        def delayed_launch(command, **kwargs):
+            ready.touch()
+            while not release.exists():
+                time.sleep(0.01)
+            process = subprocess.Popen(command, **kwargs)
+            while not pids.exists():
+                time.sleep(0.01)
+            return process
+
+        def step(args):
+            if {shutdown == "late-launch-cancel"}:
+                scope = current().process_scope
+                with ContextThreadPoolExecutor(1) as pool:
+                    launch = pool.submit(
+                        proc_registry.spawn, "tool", command, factory=delayed_launch
+                    )
+                    while not ready.exists():
+                        time.sleep(0.01)
+                    proc_registry.cancel(scope)
+                    cancelled.touch()
+                    launch.result(timeout=5).wait(timeout=2)
+                    registered.touch()
+                while cancelled.exists():
+                    time.sleep(0.01)
+                return
+            if {shutdown == "parent-loss"}:
+                # The monitored parent disappears while a launch is in flight.
+                proc_registry.spawn("tool", command, factory=delayed_launch)
+                while True:
+                    time.sleep(0.01)
+            if {shutdown == "pool-cancel"}:
+                with ContextThreadPoolExecutor(1) as pool:
+                    pool.submit(tool)
+                    ready.touch()
+                return
+            tool()
+            ready.touch()
+            while not release.exists():
+                checkpoint()
+                time.sleep(0.01)
+
+        with signal_handlers():
+            if {shutdown == "parent-loss"}:
+                logging.basicConfig(level=logging.WARNING, force=True)
+                start_parent_monitor(int(sys.argv[1]))
+            dispatch_command(argparse.Namespace(func=step, command="test", json=True,
+                outdir={str(tmp_path)!r}), set())
+        """
+    )
+    orphan = None
+    with (
+        subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(60)"]
+        ) as parent,
+        subprocess.Popen(
+            [sys.executable, "-c", script, str(parent.pid)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        ) as cli,
+    ):
+        try:
+            deadline = time.monotonic() + 15
+            if shutdown == "late-launch-cancel":
+                while not cancelled.exists():
+                    assert time.monotonic() < deadline and cli.poll() is None
+                    time.sleep(0.01)
+                release.touch()
+                while not registered.exists():
+                    assert time.monotonic() < deadline and cli.poll() is None
+                    time.sleep(0.01)
+                _, pid = map(int, pids.read_text().split())
+                # The refusing registration must stop it, not final CLI cleanup.
+                assert not _process_live(pid)
+                cancelled.unlink()
+                assert cli.wait(timeout=6) == 0
+                return
+            if shutdown == "parent-loss":
+                import select
+
+                while not ready.exists():
+                    assert time.monotonic() < deadline and cli.poll() is None
+                    time.sleep(0.01)
+                parent.terminate()
+                parent.wait(timeout=2)
+                assert cli.stderr is not None
+                assert select.select([cli.stderr], [], [], 4)[0]
+                assert "disappeared" in cli.stderr.readline()
+                release.touch()
+                assert cli.wait(timeout=6) == 1
+                _, pid = map(int, pids.read_text().split())
+                assert not _process_live(pid)
+                return
+            while not (pids.exists() and ready.exists()):
+                assert time.monotonic() < deadline and cli.poll() is None
+                time.sleep(0.01)
+            launcher_pid, child_pid = map(int, pids.read_text().split())
+            orphan = psutil.Process(child_pid)
+            while _process_live(launcher_pid) and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert not _process_live(launcher_pid)
+            assert _process_live(child_pid)
+            assert os.getsid(child_pid) != launcher_pid
+
+            if shutdown == "normal-exit":
+                release.touch()
+            else:
+                cli.send_signal(signal.SIGINT)
+            stdout, stderr = cli.communicate(timeout=6)
+            assert cli.returncode == (0 if shutdown == "normal-exit" else 130), stderr
+            if shutdown != "normal-exit":
+                assert json.loads(stdout)["status"] == "cancelled"
+            assert not (orphan.is_running() and _process_live(child_pid))
+        finally:
+            if parent.poll() is None:
+                parent.terminate()
+            if cli.poll() is None:
+                cli.kill()
+            if orphan is None and pids.exists():
+                _, pid = map(int, pids.read_text().split())
+                with suppress(psutil.NoSuchProcess, psutil.AccessDenied):
+                    candidate = psutil.Process(pid)
+                    if str(pids) in candidate.cmdline():
+                        orphan = candidate
+            if orphan is not None:
+                with suppress(psutil.NoSuchProcess):
+                    orphan.kill()
+
+
+@pytest.mark.parametrize(
+    ("detached", "stream", "pool_wait"),
+    [
+        (False, False, "none"),
+        pytest.param(
+            True,
+            False,
+            "none",
+            marks=pytest.mark.skipif(sys.platform == "win32", reason="POSIX sessions"),
+        ),
+        (False, True, "none"),
+        (False, True, "future"),
+        (False, True, "shutdown"),
+    ],
+    ids=[
+        "exited-launcher",
+        "nested-session",
+        "blocked-stream",
+        "worker-future",
+        "pool-exit",
+    ],
+)
+def test_1746_interrupt_reaps_step_with_a_surviving_descendant(
+    tmp_path, detached, stream, pool_wait
+):
+    pids = tmp_path / "pids"
+    interrupt = tmp_path / "interrupt"
+    closing_pool = tmp_path / "closing-pool"
+    child = (
+        "import os, signal, sys, time; from pathlib import Path; "
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+        f"p = Path({str(pids)!r}); "
+        "p.with_suffix('.new').write_text(sys.argv[1] + ' ' + str(os.getpid())); "
+        "p.with_suffix('.new').replace(p); time.sleep(60)"
+    )
+    launcher = (
+        "import os, subprocess, sys, time; "
+        f"subprocess.Popen([sys.executable, '-c', {child!r}, str(os.getpid())], "
+        f"start_new_session={detached}); "
+        f"time.sleep({60 if detached else 0})"
+    )
+    script = textwrap.dedent(
+        f"""
+        import argparse, signal, subprocess, sys, threading, time
+        from contextlib import contextmanager
+        from pathlib import Path
+        from wgsextract_cli.cli.bootstrap import install_signal_handlers
+        from wgsextract_cli.cli.dispatch import dispatch_command
+        from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
+        from wgsextract_cli.core.utils import popen, run_command
+
+        def run_tool():
+            command = [sys.executable, "-c", {launcher!r}]
+            if {stream}:
+                tool = popen(command, stdout=subprocess.PIPE)
+                try:
+                    for line in tool.stdout:
+                        pass
+                finally:
+                    tool.stdout.close()
+            else:
+                run_command(command)
+
+        def step(args):
+            if {pool_wait!r} == "none":
+                run_tool()
+                return
+
+            @contextmanager
+            def body():
+                yield
+                Path({str(closing_pool)!r}).touch()
+
+            with ContextThreadPoolExecutor(1) as pool, body():
+                future = pool.submit(run_tool)
+                if {pool_wait!r} == "future":
+                    future.result()
+
+        def console_interrupt():
+            path = Path({str(interrupt)!r})
+            while not path.exists():
+                time.sleep(0.01)
+            signal.raise_signal(signal.SIGINT)
+
+        install_signal_handlers()
+        if sys.platform == "win32":
+            threading.Thread(target=console_interrupt, daemon=True).start()
+        dispatch_command(argparse.Namespace(func=step, command="test", json=True,
+            outdir={str(tmp_path)!r}), set())
+        """
+    )
+    with subprocess.Popen(
+        [sys.executable, "-c", script],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    ) as cli:
+        try:
+            deadline = time.monotonic() + 15
+            while (
+                not pids.exists()
+                or (pool_wait == "shutdown" and not closing_pool.exists())
+            ) and time.monotonic() < deadline:
+                time.sleep(0.01)
+            launcher_pid, child_pid = map(int, pids.read_text().split())
+            if pool_wait == "shutdown":
+                assert closing_pool.exists()
+            while (
+                not detached
+                and _process_live(launcher_pid)
+                and time.monotonic() < deadline
+            ):
+                time.sleep(0.01)
+            assert _process_live(launcher_pid) == detached
+            assert _process_live(child_pid)
+            assert cli.poll() is None
+
+            if sys.platform == "win32":
+                interrupt.touch()
+            else:
+                cli.send_signal(signal.SIGINT)
+            stdout, stderr = cli.communicate(timeout=6)
+            assert cli.returncode == 130, stderr
+            assert json.loads(stdout)["status"] == "cancelled"
+            deadline = time.monotonic() + 2
+            while _process_live(child_pid) and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert not _process_live(child_pid)
+            assert not _process_live(launcher_pid)
+        finally:
+            if cli.poll() is None:
+                cli.kill()
+            if pids.exists():
+                for pid in map(int, pids.read_text().split()):
+                    if _process_live(pid):
+                        with suppress(psutil.NoSuchProcess):
+                            psutil.Process(pid).kill()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signal delivery")
+def test_1746_acmg_site_build_stops_worker_during_first_exception_wait(tmp_path):
+    ready = tmp_path / "source.pid"
+    script = """
+import argparse, sys
+from pathlib import Path
+from wgsextract_cli.cli.bootstrap import signal_handlers
+from wgsextract_cli.cli.dispatch import dispatch_command
+from wgsextract_cli.core import acmg_sites
+from wgsextract_cli.core.utils import run_command
+
+root = Path(sys.argv[1])
+
+def source(*args):
+    if args[0] == "gnomad":
+        run_command([sys.executable, "-c",
+            "import os,sys,time; from pathlib import Path; "
+            "p=Path(sys.argv[1]); q=p.with_suffix('.new'); "
+            "q.write_text(str(os.getpid())); q.replace(p); time.sleep(60)",
+            str(root / "source.pid")])
+    return []
+
+def command(args):
+    # Stand in for a source with a hung bgzip process; exercise the real
+    # database build's concurrent wait and process-scope cleanup.
+    acmg_sites.acmg_data.fastvep_version = lambda: "test"
+    acmg_sites._source_databases = source
+    acmg_sites.build_databases({}, {}, None, root / "cache", 1)
+
+with signal_handlers():
+    dispatch_command(argparse.Namespace(func=command, command="test", outdir=str(root)), set())
+"""
+    with subprocess.Popen(
+        [sys.executable, "-c", script, str(tmp_path)],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    ) as cli:
+        try:
+            deadline = time.monotonic() + 10
+            while not ready.exists():
+                assert time.monotonic() < deadline and cli.poll() is None
+                time.sleep(0.01)
+            pid = int(ready.read_text())
+            cli.send_signal(signal.SIGINT)
+            assert cli.wait(timeout=6) == 130
+            assert not _process_live(pid)
+        finally:
+            if cli.poll() is None:
+                cli.kill()
+            if ready.exists() and _process_live(pid := int(ready.read_text())):
+                with suppress(psutil.NoSuchProcess):
+                    psutil.Process(pid).kill()
 
 
 class TestPathNormalizationAndProcessRegistry(unittest.TestCase):
@@ -67,6 +468,278 @@ class TestPathNormalizationAndProcessRegistry(unittest.TestCase):
             time.sleep(0.01)
 
         self.assertNotIn(cmd_key, proc_registry.processes)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows process-tree regression")
+def test_1643_windows_cleanup_kills_break_ignoring_descendants_in_both_trees(tmp_path):
+    start = tmp_path / "start"
+
+    def launch(index):
+        child_pid = tmp_path / f"child-{index}.pid"
+        grandchild_pid = tmp_path / f"grandchild-{index}.pid"
+        grandchild = (
+            "import os, signal, time; from pathlib import Path; "
+            "signal.signal(signal.SIGBREAK, signal.SIG_IGN); "
+            f"Path({str(grandchild_pid)!r}).write_text(str(os.getpid())); "
+            "time.sleep(60)"
+        )
+        child = (
+            "import os, signal, subprocess, sys, time; from pathlib import Path; "
+            "signal.signal(signal.SIGBREAK, signal.SIG_IGN); "
+            f"subprocess.Popen([sys.executable, '-c', {grandchild!r}]); "
+            f"Path({str(child_pid)!r}).write_text(str(os.getpid())); "
+            "time.sleep(60)"
+        )
+        parent = subprocess.Popen(
+            [
+                sys.executable,
+                "-c",
+                "import subprocess, sys, time\n"
+                "from pathlib import Path\n"
+                f"start = Path({str(start)!r})\n"
+                "deadline = time.monotonic() + 10\n"
+                "while not start.exists() and time.monotonic() < deadline:\n"
+                "    time.sleep(0.01)\n"
+                "assert start.exists()\n"
+                f"subprocess.Popen([sys.executable, '-c', {child!r}]); time.sleep(60)",
+            ],
+            **process_registry.process_group_kwargs(),
+        )
+        return parent, (child_pid, grandchild_pid)
+
+    registry = process_registry.ProcessRegistry()
+    parents = []
+    pid_files = []
+    descendants = []
+    try:
+        for index in range(2):
+            parent, files = launch(index)
+            parents.append(parent)
+            pid_files.extend(files)
+            registry.register_process("launcher", parent)
+        start.touch()
+        deadline = time.monotonic() + 15
+        while not all(path.exists() and path.stat().st_size > 0 for path in pid_files):
+            assert all(parent.poll() is None for parent in parents)
+            assert time.monotonic() < deadline, "descendants did not initialize"
+            time.sleep(0.05)
+        descendants = [int(path.read_text()) for path in pid_files]
+        registry.cleanup()
+        for parent in parents:
+            parent.wait(timeout=5)
+        for pid in descendants:
+            listing = subprocess.run(
+                ["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=10,
+            )
+            assert not any(
+                len(row) > 1 and row[1] == str(pid)
+                for row in csv.reader(listing.stdout.splitlines())
+            ), f"descendant {pid} survived cleanup"
+        descendants.clear()
+    finally:
+        remaining = descendants + [
+            parent.pid for parent in parents if parent.poll() is None
+        ]
+        for pid in remaining:
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(pid)],
+                capture_output=True,
+                check=False,
+                timeout=10,
+            )
+        for parent in parents:
+            parent.wait(timeout=5)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows process-tree regression")
+def test_1699_windows_cleanup_drains_stderr_after_launcher_exits(tmp_path):
+    start = tmp_path / "start"
+    child_pid = tmp_path / "child.pid"
+    script = """
+import subprocess, sys, time
+from pathlib import Path
+
+deadline = time.monotonic() + 10
+while not Path(sys.argv[1]).exists() and time.monotonic() < deadline:
+    time.sleep(0.01)
+assert Path(sys.argv[1]).exists()
+child = subprocess.Popen(
+    [sys.executable, "-c", "import time; time.sleep(30)"],
+    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=sys.stderr,
+)
+Path(sys.argv[2]).write_text(str(child.pid))
+"""
+    scope = object()
+    registry = process_registry.proc_registry
+    with execution_context.bound(process_scope=scope):
+        parent = popen(
+            [sys.executable, "-c", script, str(start), str(child_pid)],
+            stderr=subprocess.PIPE,
+        )
+    assert parent.stderr is not None
+    drained = threading.Event()
+
+    def drain():
+        parent.stderr.read()
+        drained.set()
+
+    reader = threading.Thread(target=drain, daemon=True)
+    reader.start()
+    child = None
+    try:
+        # Start the descendant only after the registry has assigned the job.
+        start.touch()
+        assert parent.wait(timeout=10) == 0
+        child = psutil.Process(int(child_pid.read_text()))
+        assert not drained.wait(0.25), "child must still hold stderr open"
+
+        registry.cleanup(scope)
+
+        assert drained.wait(5), "the child kept stderr open after cleanup"
+        child.wait(timeout=5)
+    finally:
+        registry.cleanup(scope)
+        if parent.poll() is None:
+            parent.kill()
+            parent.wait(timeout=5)
+        with suppress(psutil.NoSuchProcess):
+            if child is None and child_pid.exists():
+                child = psutil.Process(int(child_pid.read_text()))
+            if child is not None:
+                child.kill()
+        reader.join(timeout=5)
+        if not reader.is_alive():
+            parent.stderr.close()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows process-tree regression")
+def test_797_windows_benchmark_launcher_cannot_spawn_before_job_assignment(
+    tmp_path, monkeypatch
+):
+    from wgsextract_cli.commands.benchmark.execution import _run_cli_subprocess
+
+    marker = tmp_path / "started"
+    launcher = python_tool(
+        tmp_path, "launcher", f"from pathlib import Path; Path({str(marker)!r}).touch()"
+    )
+    create_job = process_registry.WindowsJob
+
+    def assign_after_delay(handle):
+        # Widen the OS scheduling window before the real job assignment.
+        deadline = time.monotonic() + 2
+        while not marker.exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert not marker.exists(), "benchmark child started before job assignment"
+        return create_job(handle)
+
+    monkeypatch.setattr(process_registry, "WindowsJob", assign_after_delay)
+    result = _run_cli_subprocess([str(launcher)], tmp_path / "stderr.log")
+    assert result.returncode == 0
+    assert marker.exists()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="requires a Windows Job Object")
+@pytest.mark.parametrize("drains", [True, False], ids=["job-exits", "job-times-out"])
+def test_1704_windows_cancel_keeps_logs_until_descendants_drain(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, drains: bool
+) -> None:
+    ready = tmp_path / "descendant.pid"
+    release = tmp_path / "release"
+    runs = tmp_path / "o" / "runs"
+    descendant = f"""
+import os, time
+from pathlib import Path
+
+print("descendant owns this log", flush=True)
+ready = Path({str(ready)!r})
+pending = ready.with_suffix(".pending")
+pending.write_text(str(os.getpid()))
+pending.replace(ready)
+deadline = time.monotonic() + 15
+while not Path({str(release)!r}).exists() and time.monotonic() < deadline:
+    time.sleep(0.01)
+"""
+    launcher = python_tool(
+        tmp_path / "bin",
+        "python",
+        f"""
+import os, subprocess, sys
+if sys.argv[1:3] != ["-m", "wgsextract_cli.main"]:
+    os.execv({sys.executable!r}, [{sys.executable!r}, *sys.argv[1:]])
+subprocess.Popen(
+    [{sys.executable!r}, "-c", {descendant!r}], stdout=sys.stdout, stderr=sys.stderr
+)
+""",
+    )
+    monkeypatch.setattr(sys, "executable", str(launcher))
+
+    token = CancelToken()
+    child: psutil.Process | None = None
+    run_while_draining: tuple[str, bool] | None = None
+    cancelled_at = 0.0
+    elapsed = 0.0
+    benchmark_thread = threading.current_thread()
+
+    def run_contents() -> tuple[str, bool]:
+        (log,) = runs.glob("*/logs/00-generate-bam.stdout.log")
+        # A sharing violation protects the open log but not the dataset directory.
+        return log.read_text(encoding="utf-8"), (log.parent.parent / "dataset").is_dir()
+
+    def sleep(seconds: float) -> None:
+        nonlocal cancelled_at, child, elapsed, run_while_draining
+        if threading.current_thread() is not benchmark_thread or not ready.exists():
+            time.sleep(seconds)
+            return
+        if child is None:
+            child = psutil.Process(int(ready.read_text()))
+            cancelled_at = time.monotonic()
+            token.cancel()
+            return
+        elapsed += seconds
+        # Beyond the short termination waits, but within the cleanup deadline.
+        if drains and elapsed >= 8 and run_while_draining is None:
+            run_while_draining = run_contents()
+            release.touch()
+            child.wait(timeout=5)
+        if elapsed >= 35:
+            pytest.fail("benchmark exceeded the cancellation cleanup deadline")
+
+    # Simulate asynchronous OS termination without faking job membership.
+    monkeypatch.setattr(WindowsJob, "terminate", lambda self: None)
+    monkeypatch.setattr(
+        process_registry,
+        "time",
+        SimpleNamespace(monotonic=lambda: elapsed, sleep=sleep),
+    )
+    try:
+        result = benchmark(
+            BenchmarkParams(
+                outdir=runs.parent, profile="smoke", suite="core", threads=2
+            ),
+            cancel=token,
+            check=False,
+        )
+        assert child is not None, "benchmark never waited for the live descendant"
+        assert (result.status, result.exit_code) == ("cancelled", 130)
+        assert time.monotonic() - cancelled_at < 10
+        warnings = {warning.code: warning.message for warning in result.warnings}
+        cleanup_code = "benchmark_cancel_cleanup_incomplete"
+        if drains:
+            assert run_while_draining == ("descendant owns this log\n", True)
+            assert not list(runs.iterdir())
+            assert cleanup_code not in warnings
+        else:
+            assert child.is_running()
+            assert run_contents() == ("descendant owns this log\n", True)
+            assert "tools are still exiting" in warnings[cleanup_code]
+    finally:
+        release.touch()
+        if child is not None:
+            child.wait(timeout=5)
 
 
 if __name__ == "__main__":

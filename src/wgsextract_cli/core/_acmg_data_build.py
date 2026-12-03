@@ -6,19 +6,16 @@ import logging
 import re
 import shutil
 import subprocess
-import tempfile
 import threading
-import time
 from collections import defaultdict
 from collections.abc import Callable
-from concurrent.futures import Future, wait
+from concurrent.futures import Future
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from http.client import HTTPException
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
-from urllib.error import HTTPError
-from urllib.request import Request, urlopen
 
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.acmg_manifest import (
@@ -26,11 +23,26 @@ from wgsextract_cli.core.acmg_manifest import (
     load_manifest,
     save_manifest,
 )
+from wgsextract_cli.core.acmg_regions import (
+    REGION_FLAGS,
+    region_bed,
+    region_outputs,
+    region_tracks,
+    repeatmasker_bed,
+    verified_region_bed,
+)
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.download_progress import CancelEvent, format_bytes
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
+from wgsextract_cli.core.network_policy import NetworkRestricted
+from wgsextract_cli.core.operation_signals import Cancelled
 from wgsextract_cli.core.ref_library import download_file
-from wgsextract_cli.core.ref_library.segmented import user_agent
+from wgsextract_cli.core.ref_library.download_manifest import (
+    manifest_path,
+    verify_if_recorded,
+    verify_indexed_download,
+)
+from wgsextract_cli.core.stop import interruptible_result
 from wgsextract_cli.core.utils import (
     WGSExtractError,
     popen,
@@ -38,14 +50,13 @@ from wgsextract_cli.core.utils import (
 )
 
 from . import _acmg_data_plan
+from ._acmg_data_checksums import bsd_sum, digests
 from ._acmg_data_plan import (
     _MB,
     ASSEMBLY,
     BY_KEY,
     CHROMOSOMES,
     GFF3_TERMS,
-    GNOMAD_KEEP,
-    PHYLOP_FILE,
     Plan,
     Step,
     _head,
@@ -60,6 +71,7 @@ from ._acmg_data_sources import (
     split_revel,
     tabix_contigs,
 )
+from ._acmg_data_tools import add_region_flags, run_tool, stream_reduced, tidy_staging
 
 
 def _gcs_md5(headers: Any) -> str | None:
@@ -78,28 +90,6 @@ def _http_date(headers: Any) -> str:
         return parsedate_to_datetime(stamp).date().isoformat() if stamp else ""
     except (TypeError, ValueError):
         return ""
-
-
-def bsd_sum(path: Path) -> tuple[int, int]:
-    """``sum``'s default (BSD) checksum and 1 KB block count, which Ensembl's
-    CHECKSUMS files give."""
-    checksum = size = 0
-    with path.open("rb") as f:
-        while chunk := f.read(1 << 20):
-            size += len(chunk)
-            for byte in chunk:
-                checksum = (((checksum >> 1) | ((checksum & 1) << 15)) + byte) & 0xFFFF
-    return checksum, -(-size // 1024)
-
-
-def _digests(path: Path) -> tuple[str, str]:
-    """(SHA-256, MD5) of a file, read once."""
-    sha, md5 = hashlib.sha256(), hashlib.md5(usedforsecurity=False)
-    with path.open("rb") as f:
-        while chunk := f.read(8 << 20):
-            sha.update(chunk)
-            md5.update(chunk)
-    return sha.hexdigest(), md5.hexdigest()
 
 
 def _sha256(path: Path, cancel: CancelEvent | None = None) -> str:
@@ -131,23 +121,6 @@ class Stop:
         return self.event.is_set() or bool(self.outer and self.outer.is_set())
 
 
-def run_tool(command: list[str], cancel: CancelEvent | None) -> str:
-    """Run a tool, cancellably: its output, or its failure."""
-    with tempfile.TemporaryFile() as log:
-        process = popen(command, stdout=log, stderr=subprocess.STDOUT)
-        ok = wait_with_cancel(process, cancel)
-        log.seek(0)
-        output = log.read().decode(errors="replace")
-    if not ok:
-        raise WGSExtractError(
-            "Cancelled."
-            if cancel and cancel.is_set()
-            else f"{Path(command[0]).name} {command[1]} failed "
-            f"(exit {process.returncode}): {output.strip()[-1500:]}"
-        )
-    return output
-
-
 def sa_build(
     fastvep: str,
     key: str,
@@ -167,9 +140,17 @@ def sa_build(
     ]  # fmt: skip
     if source.chunk_bits:
         command += ["--chunk-bits", str(source.chunk_bits)]
+    if key == "repeatmasker":
+        command[3] = "custom_bed"
+        command += ["--name", key]
     logging.info("Building %s...", name)
     output = run_tool(command, cancel)
-    records = re.findall(r"Wrote: .*\(([\d,]+) (?:records|genes)", output)
+    pattern = (
+        r"Parsed ([\d,]+) interval records"
+        if key == "repeatmasker"
+        else r"Wrote: .*\(([\d,]+) (?:records|genes)"
+    )
+    records = re.findall(pattern, output)
     built = sorted(work.iterdir())
     if not records or not built:
         raise WGSExtractError(
@@ -257,7 +238,31 @@ class _Build:
         if not read_scope.may_follow(dest):
             raise WGSExtractError(f"{dest} leads outside the folders this run may use.")
         dest.parent.mkdir(parents=True, exist_ok=True)
-        if not dest.is_file():
+        sha256 = ""
+        verified = "none published"
+
+        def verify(path: Path) -> None:
+            nonlocal sha256, verified
+            sha256, actual_md5 = digests(path)
+            if md5 is not None:
+                if actual_md5 != md5.lower():
+                    raise WGSExtractError(
+                        f"{dest.name} doesn't match the MD5 its publisher gives "
+                        f"({actual_md5}, expected {md5}); rerun to fetch it again."
+                    )
+                verified = f"MD5 {md5.lower()}"
+            elif check is not None:
+                verified = check(path)
+
+        if dest.is_file():
+            verify_if_recorded(dest, url=url)
+            try:
+                verify(dest)
+            except WGSExtractError:
+                dest.unlink()
+                manifest_path(dest).unlink(missing_ok=True)
+                raise
+        else:
             logging.info("Downloading %s...", url)
             # Not the download cache: it is keyed by the URL, and most of these
             # URLs name the latest release, checked only after the download.
@@ -268,23 +273,15 @@ class _Build:
                 self.cancel,
                 resolve_release_digest=False,
                 use_cache=False,
+                verify_checksum=verify
+                if md5 is not None or check is not None
+                else None,
             ):
                 raise WGSExtractError(
                     f"Downloading {url} failed; rerun the command to resume it."
                 )
-        sha256, actual_md5 = _digests(dest)
-        verified = "none published"
-        if md5 is not None:
-            if actual_md5 != md5.lower():
-                dest.unlink()
-                raise WGSExtractError(
-                    f"{dest.name} doesn't match the MD5 its publisher gives "
-                    f"({actual_md5}, expected {md5}), so it was removed: it may "
-                    "have changed during the download. Rerun to fetch it again."
-                )
-            verified = f"MD5 {md5.lower()}"
-        elif check is not None:
-            verified = check(dest)
+            if not sha256:
+                verify(dest)
         return {
             "file": str(dest),
             "bytes": dest.stat().st_size,
@@ -293,7 +290,14 @@ class _Build:
             "downloaded": _now(),
         }
 
-    def database(self, step: Step, inputs: Path, *, keep_input: bool = True) -> None:
+    def database(
+        self,
+        step: Step,
+        inputs: Path,
+        *,
+        keep_input: bool = True,
+        regions: dict[str, str] | None = None,
+    ) -> None:
         """``fastvep sa-build`` into the staging folder, then moved in."""
         work = self.staging / step.name
         built, records = sa_build(
@@ -305,6 +309,7 @@ class _Build:
         shutil.rmtree(work, ignore_errors=True)
         if not keep_input:
             inputs.unlink(missing_ok=True)
+            manifest_path(inputs).unlink(missing_ok=True)
         main = self.plan.sa_dir / built[0].name
         self.record_database(
             step,
@@ -313,8 +318,9 @@ class _Build:
                 "files": [p.name for p in built],
                 "records": records,
                 "bytes": main.stat().st_size,
-                "sha256": _digests(main)[0],
+                "sha256": digests(main)[0],
                 "built": _now(),
+                **({"region_tracks": regions} if regions else {}),
             },
         )
 
@@ -325,7 +331,10 @@ class _Build:
     def run(self, step: Step) -> None:
         if self.cancel and self.cancel.is_set():
             raise WGSExtractError("Cancelled.")
-        getattr(self, f"step_{step.source}")(step)
+        if step.source in REGION_FLAGS:
+            self.build_region_track(step)
+        else:
+            getattr(self, f"step_{step.source}")(step)
 
     def step_gff3(self, step: Step) -> None:
         base = _acmg_data_plan.ENSEMBL.format(release=self.plan.release)
@@ -344,10 +353,9 @@ class _Build:
         def check(path: Path) -> str:
             found = bsd_sum(path)
             if found != listed[name]:
-                path.unlink()
                 raise WGSExtractError(
                     f"{name} doesn't match Ensembl's CHECKSUMS {listed[name]} "
-                    f"(got {found}), so it was removed; rerun to fetch it again."
+                    f"(got {found}); rerun to fetch it again."
                 )
             return f"Ensembl CHECKSUMS sum {found[0]} {found[1]}"
 
@@ -406,6 +414,20 @@ class _Build:
 
     def step_gnomad(self, step: Step) -> None:
         assert step.chromosome
+        regions = region_tracks(self.plan.sa_dir, self.manifest)
+        if len(regions) != len(REGION_FLAGS):
+            raise WGSExtractError(
+                "Build the gnomAD low-complexity and segdup tracks first."
+            )
+        previous = self.manifest["databases"].get(step.name, {})
+        current = self.plan.sa_dir / str(previous.get("file") or "")
+        if (
+            previous.get("region_tracks") == regions
+            and current.is_file()
+            and current.stat().st_size == previous.get("bytes")
+        ):
+            logging.info("%s already has the restored gnomAD tracks.", step.name)
+            return
         url = source_url("gnomad", step.chromosome)
         headers = _head(url)
         size = int(headers.get("Content-Length") or 0)
@@ -432,7 +454,72 @@ class _Build:
                 "release": "4.1",
             },
         )
-        self.database(step, reduced, keep_input=False)
+        flagged = add_region_flags(
+            reduced, self.plan.sa_dir, regions, step.chromosome, self.cancel
+        )
+        self.database(step, flagged, keep_input=False, regions=regions)
+
+    def step_repeatmasker(self, step: Step) -> None:
+        source = self.fetch_track(step)
+        self.staging.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=self.staging) as work:
+            bed = Path(work) / "repeatmasker.bed"
+            repeatmasker_bed(source, bed, CHROMOSOMES)
+            self.database(step, bed, keep_input=False)
+
+    def fetch_track(self, step: Step) -> Path:
+        url = source_url(step.source)
+        headers = _head(url)
+        dest = self.plan.sources_dir / Path(url).name
+        entry = self.fetch(url, dest, md5=_gcs_md5(headers))
+        entry["release"] = _http_date(headers)
+        self.record_source(step.source, dest.name, entry)
+        return dest
+
+    def build_region_track(self, step: Step) -> None:
+        main, tbi = region_outputs(self.plan.sa_dir, step.source)
+        digest = (
+            verified_region_bed(self.plan.sa_dir, self.manifest, step.source)
+            if step.repair_index
+            else None
+        )
+        if step.repair_index and not digest:
+            raise WGSExtractError(f"{main} changed during repair; rerun the build.")
+        self.staging.mkdir(parents=True, exist_ok=True)
+        tabix = get_tool_path("tabix") or "tabix"
+        with TemporaryDirectory(dir=self.staging) as work:
+            packed = Path(work) / main.name
+            index = Path(work) / tbi.name
+            if digest:
+                shutil.copyfile(main, packed)
+                if _sha256(packed, self.cancel) != digest:
+                    raise WGSExtractError(
+                        f"{main} changed during repair; rerun the build."
+                    )
+            else:
+                source = self.fetch_track(step)
+                bed = packed.with_suffix("")
+                region_bed(source, bed, step.source, CHROMOSOMES)
+                bgzip = get_tool_path("bgzip") or "bgzip"
+                run_tool([bgzip, "-f", str(bed)], self.cancel)
+            run_tool([tabix, "-p", "bed", str(packed)], self.cancel)
+            if not digest:
+                digest = _sha256(packed, self.cancel)
+                packed.replace(main)
+                self.on_output(main)
+            index.replace(tbi)
+        self.on_output(tbi)
+        self.record_database(
+            step,
+            {
+                "file": main.name,
+                "files": [main.name, tbi.name],
+                "bytes": main.stat().st_size,
+                "index_bytes": tbi.stat().st_size,
+                "sha256": digest,
+                "built": _now(),
+            },
+        )
 
     def step_phylop(self, step: Step) -> None:
         assert step.chromosome
@@ -512,6 +599,7 @@ class _Build:
         path = self.spliceai
         if not read_scope.may_follow(path):
             raise WGSExtractError(f"{path} leads outside the folders this run may use.")
+        verify_indexed_download(path)
         header = require_grch38_vcf(path)
         date = next(
             (h.split("=", 1)[1] for h in header if h.startswith("##fileDate=")), ""
@@ -598,92 +686,6 @@ class _Build:
         self.database(step, cut, keep_input=False)
 
 
-def stream_reduced(
-    url: str, size: int, dest: Path, cancel: CancelEvent | None, attempts: int = 6
-) -> str:
-    """Stream a gnomAD VCF through bcftools into ``dest``, keeping only
-    ``GNOMAD_KEEP``. A dropped connection resumes at the byte it stopped at, so
-    bcftools reads the file whole; returns the MD5 of what was streamed."""
-    partial = dest.with_name(dest.name + ".partial")
-    command = [
-        "bcftools", "annotate", "--no-version", "-x", f"^{GNOMAD_KEEP}",
-        "-Oz", "-o", str(partial), "-",
-    ]  # fmt: skip
-    digest = hashlib.md5(usedforsecurity=False)
-    done = failures = 0
-    with tempfile.TemporaryFile() as err:
-        process = popen(command, stdin=subprocess.PIPE, stderr=err)
-        assert process.stdin is not None
-        sink = process.stdin
-        try:
-            while True:
-                headers = {"User-Agent": user_agent(url)}
-                if done:
-                    headers["Range"] = f"bytes={done}-"
-                try:
-                    with urlopen(Request(url, headers=headers), timeout=120) as r:
-                        if done and r.status != 206:
-                            raise WGSExtractError(
-                                f"{url} ignored a byte-range request, so its "
-                                "stream can't resume."
-                            )
-                        while chunk := r.read(1 << 20):
-                            if cancel and cancel.is_set():
-                                raise WGSExtractError("Cancelled.")
-                            sink.write(chunk)
-                            digest.update(chunk)
-                            done += len(chunk)
-                    if done < size:
-                        raise ConnectionError(f"the server sent {done} of {size} bytes")
-                    break
-                except BrokenPipeError:
-                    break  # bcftools stopped: its exit status and stderr say why
-                except HTTPError as e:
-                    if e.code != 429 and e.code < 500:
-                        raise WGSExtractError(f"Streaming {url} failed: {e}") from e
-                    failures = _retry(url, done, size, e, failures, attempts)
-                except (OSError, HTTPException) as e:
-                    failures = _retry(url, done, size, e, failures, attempts)
-        except BaseException:
-            process.kill()
-            process.wait()
-            partial.unlink(missing_ok=True)
-            raise
-        try:
-            sink.close()
-        except BrokenPipeError:
-            pass
-        ok = wait_with_cancel(process, cancel)
-        err.seek(0)
-        detail = err.read().decode(errors="replace").strip()
-    if not ok or done != size:
-        partial.unlink(missing_ok=True)
-        raise WGSExtractError(
-            f"Reducing {Path(url).name} failed after {done} of {size} bytes: "
-            f"{detail[-800:] or f'bcftools exited with {process.returncode}'}"
-        )
-    partial.replace(dest)
-    return digest.hexdigest()
-
-
-def _retry(
-    url: str, done: int, size: int, error: Exception, failures: int, attempts: int
-) -> int:
-    failures += 1
-    if failures >= attempts:
-        raise WGSExtractError(
-            f"Streaming {url} failed at byte {done} of {size}: {error}"
-        ) from error
-    logging.warning(
-        "Streaming %s stopped at %s (%s); resuming...",
-        Path(url).name,
-        format_bytes(done),
-        error,
-    )
-    time.sleep(min(30, 2**failures))
-    return failures
-
-
 def build(
     plan: Plan,
     workers: int,
@@ -698,11 +700,19 @@ def build(
     run = _Build(plan, cancel, on_output, workers)
     failed: dict[str, str] = {}
 
+    def check_cancelled() -> None:
+        if run.cancel.is_set():
+            raise Cancelled("Cancelled.")
+
     def attempt(name: str, func: Callable[..., None], *args: Any) -> bool:
+        check_cancelled()
         try:
             func(*args)
             return True
+        except NetworkRestricted:
+            raise
         except (OSError, HTTPException, WGSExtractError) as e:
+            check_cancelled()
             logging.error("%s failed: %s", name, e)
             failed[name] = str(e)
             return False
@@ -741,13 +751,6 @@ def build(
             lambda step, part: submit(attempt, step.name, run.build_revel, step, part),
         )
 
-    def finish(future: Future[Any]) -> None:
-        # An unbounded Future.result() cannot deliver pending Python signals
-        # while its lock is waiting on Windows.
-        while not future.done():
-            wait((future,), timeout=0.1)
-        future.result()
-
     try:
         for step in by_source.pop("", []):
             attempt(step.name, run.run, step)
@@ -763,36 +766,26 @@ def build(
             if steps
         ]
         for future in prepared:
-            finish(future)
+            interruptible_result(future)
         # Every build is submitted once the preparations are done.
         for future in list(futures):
-            finish(future)
+            interruptible_result(future)
+        check_cancelled()
         succeeded = not failed
     except BaseException:
         run.cancel.set()
         raise
     finally:
-        preparing.shutdown(cancel_futures=True)
-        pool.shutdown(cancel_futures=True)
-        _tidy_staging(run.staging, keep_downloads=not succeeded)
+        try:
+            preparing.shutdown(cancel_futures=True)
+        finally:
+            try:
+                pool.shutdown(cancel_futures=True)
+            finally:
+                tidy_staging(run.staging, keep_downloads=not succeeded)
     if failed:
         raise WGSExtractError(
             "ref acmg-data didn't finish: "
             + "; ".join(f"{name}: {why.rstrip('.')}" for name, why in failed.items())
             + ". Rerun the command to resume; what was built and downloaded is kept."
         )
-
-
-def _tidy_staging(staging: Path, *, keep_downloads: bool) -> None:
-    """Remove the staging folder, or after a failure all of it but the phyloP
-    downloads (and their resumable ``.partial`` files) a rerun picks up."""
-    if not keep_downloads:
-        shutil.rmtree(staging, ignore_errors=True)
-        return
-    for path in staging.iterdir() if staging.is_dir() else ():
-        if PHYLOP_FILE.format(chrom="") in path.name:
-            continue
-        if path.is_dir() and not path.is_symlink():
-            shutil.rmtree(path, ignore_errors=True)
-        else:
-            path.unlink(missing_ok=True)

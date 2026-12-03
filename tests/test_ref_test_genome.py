@@ -66,7 +66,12 @@ def _run(capsys, datasets: Path, *flags: str) -> dict:
 
 
 def _tree(root: Path) -> list[Path]:
-    return sorted(p.relative_to(root) for p in root.rglob("*"))
+    paths = sorted(
+        p.relative_to(root)
+        for p in root.rglob("*")
+        if not p.name.startswith(".wgse_publish-")
+    )
+    return paths if paths != [Path(".downloads")] else []
 
 
 def test_install_status_and_delete(tmp_path, published, capsys):

@@ -37,13 +37,12 @@ def _with_alt(seq: str) -> str:
 
 @pytest.fixture(scope="module")
 def genome(tmp_path_factory):
-    """A reference (under an hg38 folder, so autosome calling gets GRCh38
-    ploidy) and male and female BAMs; the male has no chr7 reads. Reads are named
-    <contig>_<start>."""
+    """A reference with a declared assembly and male and female BAMs; the
+    male has no chr7 reads. Reads are named <contig>_<start>."""
     root = tmp_path_factory.mktemp("region")
     rng = random.Random(11)
     seqs = {c: "".join(rng.choice("ACGT") for _ in range(1000)) for c in CONTIGS}
-    ref = write_fasta(root / "hg38" / "ref.fa", seqs)
+    ref = write_fasta(root / "hg38" / "ref.fa", seqs, assembly="GRCh38")
 
     def reads(contig):
         alt = _with_alt(seqs[contig])
@@ -108,7 +107,9 @@ def _fasta(path: Path) -> dict[str, str]:
 def test_bam_keeps_only_the_targets_reads(genome, tmp_path, target, name, contigs):
     _region(genome["male"], tmp_path, target, "--formats", "bam")
     assert _names(tmp_path / name) == _on(*contigs)
-    assert sorted(p.name for p in tmp_path.iterdir()) == [name, f"{name}.bai"]
+    assert sorted(
+        p.name for p in tmp_path.iterdir() if not p.match(".wgse_publish-*.guard")
+    ) == [name, f"{name}.bai"]
 
 
 def test_ymt_vcf_and_fasta_carry_the_planted_snp_on_both_contigs(genome, tmp_path):

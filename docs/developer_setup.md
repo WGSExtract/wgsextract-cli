@@ -78,6 +78,75 @@ benchmark inputs and outputs out of Photos libraries and Spotlight-indexed
 folders. Check volume indexing with `mdutil -s /` and thermal pressure with
 `pmset -g therm` before timing; wait for indexing and throttling to settle.
 
+### Long-run benchmark drivers
+
+Use `scripts.longrun.LongRun` from a driver in `scratch/`. It needs Python
+3.10+ on Linux (including WSL) or macOS, and can run scripts with macOS's
+stock Bash. It does not need `/usr/bin/time`. Put each run in its own
+gitignored `out/` directory on an SSD.
+
+For example, from the checkout root, run `python -m scratch.bench slice`
+before `python -m scratch.bench full`. In `scratch/bench.py`:
+
+```python
+import argparse
+from pathlib import Path
+
+from scripts.longrun import LongRun
+
+parser = argparse.ArgumentParser()
+parser.add_argument("mode", choices=("slice", "full"))
+mode = parser.parse_args().mode
+out = Path("out/bench")
+root = out / mode
+with LongRun(root, name="bench-123", target="wgsextract-cli") as run:
+    reference = Path("out/shared/reference.dict")
+    pin = Path("scratch/reference.dict.sha256").read_text().strip()
+    run.check_sha256(reference, pin)
+    run.check_reference(
+        Path("out/shared/reads.cram"), reference, dictionary=True
+    )
+    if mode == "full":
+        run.require_slice(out / "slice")
+    run.stage(mode, ["bash", "scratch/benchmark.sh", mode, str(root)])
+```
+
+- **Check inputs before staging or resuming.** Use a SHA-256 from a
+  trusted source, not a pin computed from the just-downloaded file.
+  `check_reference` uses `samtools view -H` on a local CRAM and checks
+  every `@SQ` name and M5. Pass a pinned `samtools dict` file to verify
+  before staging a large FASTA, or pass a local FASTA without
+  `dictionary=True` to generate the dictionary in place. Still verify
+  that the FASTA you actually use matches the pin. For remote sources,
+  opt in explicitly and check the source version or checksum in the
+  driver; the helper never fetches inputs.
+- **Size first.** Have the slice command run the same workflow on 1–2%
+  of the data. Review `slice/metrics.json` for wall time and peak RSS
+  before estimating the full run; measure peak temp disk and output
+  size in the benchmark itself. RSS is the OS-reported high-water
+  mark for the stage command, not simultaneous use across a process
+  tree. Record slice measurements and full-run estimates on the issue.
+- **Reserve resources and exercise the alert.** Launch heavy work with
+  `agent-coord run` and size the lease from the slice. If the driver
+  has already started outside a lease and needs registering, call
+  `run.hold("--cores", "2", "--mem", "4G")` inside the context; it
+  registers `driver.pid` with the coordinator but does not cap or
+  queue the job. On the target host, smoke-test both a valid run and
+  an intentional missing input. The exit alert names the driver,
+  host, step, exit code and log. If `agent-coord` cannot send, check
+  the launcher's stderr. Keep an external watcher for power loss or
+  `SIGKILL`, which cannot send an exit alert.
+- **Resume deliberately.** Use foreground stage commands that validate
+  their outputs before returning zero and can retry after partial
+  writes. For power-loss recovery, have each command sync its outputs
+  and their directories before returning. The helper appends `stage.log`
+  and syncs `metrics.json` before atomically publishing and syncing
+  `PASS`. The driver updates `handoff.md` for the watcher and holds
+  an OS lock on the run directory. Rerun the same driver in the same
+  directory to skip passed stages. Use a new directory if inputs,
+  commands or parameters change; a `PASS` marker does not fingerprint
+  them or revalidate outputs.
+
 ## Make a change
 
 ```bash
@@ -106,7 +175,7 @@ Developer tasks select `dev` automatically:
 | `pixi run test-remote` | Weekly live download availability, SpliceAI format and HG00096 kit/Omni concordance |
 | `pixi run lint` | Ruff, site-source and GitHub Actions validation |
 | `pixi run format` | `ruff format .` |
-| `pixi run typecheck` | Strict mypy on `src/wgsextract_cli` |
+| `pixi run typecheck` | Strict mypy on `src/wgsextract_cli` and `scripts`, checked for each supported platform |
 | `pixi run site-build` | Rebuild [site](site_generation.md) |
 | `pixi run benchmark-dataset` | Rebuild release-backed mini-genome |
 | `pixi run stats` | Statistics; install [cloc](https://github.com/AlDanial/cloc) separately |
@@ -119,7 +188,10 @@ keeping pytest scratch under `out/`.
 
 PR/main CI is bounded and cancels superseded runs. A separate lint-only
 environment runs Ruff, workflows and strict mypy without reference downloads;
-genomic jobs cache public hs38. Action updates retain full commit SHAs and
+genomic jobs cache public hs38. A CI policy test keeps the mypy exemption
+baseline for `wgsextract_cli.core` empty: don't add overrides that match it
+or relax the global strict configuration in `pyproject.toml`.
+Action updates retain full commit SHAs and
 version comments from allow-listed sources, not a duplicate validator SHA
 table. See [CI routing](ci_routing.md).
 
@@ -164,11 +236,12 @@ arguments stay strings; do not convert native Windows paths to POSIX spelling.
 
 ### The desktop app
 
-The WGS Extract desktop app is in `gui/`. It has its own toolchain (uv, Node and Rust) and setup; see [gui/docs/developer_setup.md](../gui/docs/developer_setup.md). From the repository root:
+The WGS Extract desktop app is in `gui/`. It has its own toolchain (uv, Node and Rust) and setup; see [gui/devdocs/developer_setup.md](../gui/devdocs/developer_setup.md). From the repository root:
 
 ```bash
 just gui-setup        # install uv, Node and Rust if missing, and the app's locked dependencies
 just gui-run          # build and serve the Web UI in a browser
+just gui-web          # open the Web UI with live reload; no Rust build
 just gui-tauri        # run the desktop app in dev mode
 just gui-ci           # the app's lint and tests, as GUI CI runs them
 just gui-package      # build this platform's installers into gui/out/release/tauri
@@ -180,16 +253,30 @@ When you add or rename a command:
 
 - Give a new top-level command a tier (core, setup or advanced) and a short
   summary in `COMMAND_TIERS` in `src/wgsextract_cli/commands/registry.py`.
-- Give every runnable command an example and an outputs line in
-  `src/wgsextract_cli/commands/_help_catalog.py`.
+- Give every runnable command an example and an outputs line in its command
+  group's module under `src/wgsextract_cli/commands/_help_catalog/`.
 - Register its parser in `src/wgsextract_cli/cli/registration/`, keeping
   execution imports inside handlers. `cli/_lazy.py` defers loading command
   implementations until execution; help must not import scientific libraries.
-- Run `pixi run gen-command-docs` to regenerate `docs/commands.md` and the
-  command cards on the site's CLI page (`site_src/cli.md`), plus the bundled
-  `assets/cli/help-index.json` used for fast, configuration-independent discovery.
+  Add its required/optional external tools and runtime to `NEEDS` in the
+  same registration module.
+- Run `pixi run site-build` to preview the automatically generated command
+  reference and the cards on the site's CLI page.
 
-`tests/test_cli_help.py` fails until all three are done.
+The compact help index is not committed. `just regen` and developer setup warm
+it, and the first `help --all --json` after `pixi install` also builds it if
+needed. Managed installs keep it in the installation's writable cache so
+uninstall removes it; other installs use the platform's per-user cache.
+The cache expires when the package version or parser and registry sources
+change.
+
+`tests/test_help_index.py` checks cache behavior; `tests/test_site_references.py`
+builds the site and checks the published references.
+
+Keep command-specific messages with the code that uses them. If registration
+and implementation both need the same strings, use the group's lightweight
+module under `src/wgsextract_cli/core/command_messages/` or, for strings used
+only by the CLI and its runner, `src/wgsextract_cli/commands/_messages/`.
 
 ### Benchmark fixture ploidy
 
@@ -203,19 +290,26 @@ declared/observed sex or weaken normal Unknown-sex refusal. Full-reference
 
 ### VCF API specifications
 
-`api/vcf.py` remains the public import and dispatch facade. Its parameter
-declarations live in `api/vcf_specs/`: shared field helpers, calling, file
-operations and annotations. Update the responsible specification module when
-adding fields, and retain its explicit facade export. Parameter types keep
-their physical source modules for introspection; facade aliases keep pre-split
-pickle lookups working. Facade declaration order keeps the generated API
-reference stable without duplicating parameter descriptions beside their handlers.
+For any typed command, re-export its `Params` from the API group's module
+under `src/wgsextract_cli/api/_exports/`. This keeps `api.SomeParams`
+available to both Python callers and type checkers.
+
+Public API group modules are import and dispatch facades. Parameter
+declarations live in `api/_specs/`, `api/vcf_specs/` or the existing
+`api/_ref_*` modules. Update the responsible specification module when adding
+fields, and retain its explicit facade export. Parameter types keep their
+physical source modules for introspection; facade aliases keep pre-split
+pickle lookups working.
 
 ### Generated references and parallel PRs
 
 Run `just regen` (or `pixi run python scripts/regen.py`) after changing CLI/API
-help. It updates the API snapshot, `docs/api.md`, `docs/commands.md`, the bundled
-compact discovery index, and the generated command cards in `site_src/cli.md`.
+help. It warms the compact discovery cache.
+The [site build](site_generation.md) generates the public references and CLI
+cards separately; they are not committed.
+If a branch still tracks a retired generated reference, `just regen-resolve`
+stages its deletion after you resolve source conflicts. In `site_src/cli.md`,
+keep the `<!-- command cards -->` placeholder, not the old generated cards.
 It also generates the public sample-workspace JSON Schema from the output
 types in `core/sample_document.py`. Output types use `TypedDict`, dataclasses and
 `Annotated` constraints; `core/output_schema.py` rejects unsupported annotations.
@@ -240,7 +334,9 @@ unvalidated loaded data to those types.
 Keep these committed: readers,
 release archives and freshness tests need them without running Python.
 
-The setup scripts configure the `merge=generated` driver in `.gitattributes`.
+The generators run by `scripts/regen.py` write LF on every platform, and
+`.gitattributes` keeps their fully generated files at LF on checkout. The setup
+scripts configure the `merge=generated` driver assigned to those files.
 For an existing checkout, configure it once:
 
 ```bash
@@ -281,9 +377,13 @@ the same typed Params definitions as per-command CLI help, not the compact
 help index, so their invocation schemas remain complete.
 
 Server response envelopes are writer-used TypedDicts in `server/transport.py`.
-`scripts/gen_server_contracts.py` generates the committed response JSON Schema
-bundle, OpenAPI 3.1 document and raw GUI TypeScript transport declarations;
-`--check` detects drift, and `just regen` updates all three. Keep GUI presentation
+`scripts/gen_server_contracts.py --check` checks the committed response JSON
+Schema bundle and result/report writer types. OpenAPI 3.1 and the GUI transport
+types are not committed. CLI developer setup builds OpenAPI under
+`out/contracts/` and `just regen` rebuilds both. The GUI build regenerates the
+transport declarations from OpenAPI before compiling. Wheel and sdist builds
+include the generated JSON under the CLI's schema assets. `wgsextract serve --openapi`
+generates the same default document without reading a file. Keep GUI presentation
 types and tolerant parsing adapters handwritten: they are not wire documents.
 Loaded result/report documents remain opaque in the server spec until their
 own writer models drive their public schemas; a schema ID check is not full
@@ -317,6 +417,12 @@ apart. Reach it through `current_result()`, `report()`, `checkpoint()` and
 `ContextThreadPoolExecutor`, which run them in the caller's context (a
 future's done-callbacks in the context they were added in); ruff rejects a
 bare `threading.Thread` or `ThreadPoolExecutor` in command code.
+
+`core/` must not import `api/`, `cli/`, `commands/`, `server/`, or the CLI
+entrypoints, even lazily or for type checking. Put shared cancellation and
+progress in `core/operation_signals.py`, and keep reusable metrics and evidence
+parsing in core. Upper layers own command registration, typed dispatch, and
+request errors; pass only the data or policies a core check needs.
 
 ### Issue-report package
 
@@ -352,6 +458,24 @@ helper import paths. Its `deepvariant_pipeline/` package separates model/image
 selection (`models.py`), host/postprocess resource planning (`resources.py`) and
 resumable stage execution (`stages.py`).
 
+### Command resource estimates
+
+`core/resource_estimates.py` exposes the resource estimate API.
+`core/_resource_pipeline.py` resolves shared inputs and groups disk needs by
+volume. Alignment and sorting estimates live in `_resource_alignment.py`,
+variant caller estimates in `_resource_callers.py`, and conversion estimates
+in `conversion_resources.py`. Operation planners return ungrouped disk needs;
+staged alignment lists the files that coexist in each phase so the pipeline
+can report the peak rather than summing all phases.
+
+### Python import layers
+
+API facades import command implementations inside operation functions, not at
+module level. Runners, CLI registration and API facades import parameter types
+from the shared specification modules. Keep specifications independent of
+runners, including path helpers used by parameter methods. Put help text and
+other runner-consumed declarations in a shared module, not a dispatch facade.
+
 ### Python module size ratchet
 
 `pixi run lint` checks Python files under `src/`, `tests/` and `scripts/`.
@@ -381,6 +505,42 @@ The same guard runs in pre-commit, PR/main lint and exact-head generic
 certification. It uses no network, extra dependencies or environment settings.
 For a separate checkout, use the run-specific `--root`/`--baseline` arguments.
 
+## Network access in new features
+
+Keep the CLI predictable for scripts, server jobs and the desktop app. Use
+local files and caches by default, including in prerequisite checks and
+subprocesses. If public data is missing, name it and point to `--download`
+or a dedicated install command. Respect the CLI's network mode in addition
+to the operation's own opt-in: `low` requires `--allow-large-download`
+for bulk transfers, and `off` blocks outbound operations. A public-data download
+opt-in never permits sending sample files, genotypes or variant coordinates
+to a server. Ask separately and disclose the data and destination before
+the request.
+
+For HTTP transfers, use `core.cancellable_http` for requests or
+`ref_library.download_file` for resumable files. HTTP(S) download redirects
+cannot downgrade HTTPS, and authorization and cookies stay on their original
+origin. The GitHub release checksum lookup also rejects cross-origin redirects;
+asset downloads can still follow GitHub's HTTPS CDN redirects. If an expected
+checksum cannot be obtained, fail before using the download rather than
+retrying without verification.
+
+Use `http_response` as a context manager for HTTP metadata and byte ranges.
+It closes the response and uses the running operation's cancellation token.
+Keep the caller's network permission checks ahead of any request. Use the
+common subprocess helpers (or `restricted_hts_env` for direct HTSlib calls)
+so local inputs cannot cause implicit reference lookups over the network.
+An HTTP(S) URL passed directly to an HTSlib tool can be opened when network
+mode permits bulk reads. Check any separate download consent before launch.
+
+The desktop app handles the prompts and passes the appropriate CLI flags.
+Keep startup requests behind the first-launch choice and the **Network
+mode** and **Allow check for updates** settings (**Settings → Setup**). After that choice, distinguish
+automatic activity from actions the user explicitly requests. When adding
+a network path, test that the default does not try DNS or connect, and
+that an allowed request only sends the disclosed data. See the [CLI
+privacy guide](privacy.md) and [desktop privacy guide](../gui/docs/privacy.md).
+
 ## Write tests
 
 A good test fails when the behaviour a user relies on breaks, and survives a refactor that keeps that behaviour.
@@ -392,9 +552,10 @@ keep shared helpers and function-scoped fixtures, so existing imports and fixtur
 behavior remain stable. New integration modules must retain their CI tier.
 Imported fixture aliases preserve autouse behavior too: report siblings retain
 `served_lists` so their gene-list downloads stay isolated behind the fake network.
-Modules using the shared `out/fake_30x` fixtures also retain a direct
-`ensure_fake_data` import: the loadgroup scheduler uses it to keep shared-data
-generation on one worker, even when the fixture itself is imported.
+Modules using the shared `out/fake_30x` data set
+`pytestmark = pytest.mark.shared_fake_data`. The shard planner and loadgroup
+scheduler use that marker to keep these modules together, including when
+they use the data through an imported fixture.
 The standalone `test_server_shared_data.py` guard names its source inputs with
 explicit repository-relative paths, so affected-test selection runs it whenever
 those consumer modules change.
@@ -406,20 +567,23 @@ readiness/path-filter siblings. Original modules retain shared helper owners;
 all siblings stay in the CI-only and documentation selections, so splitting
 tests never removes their checks from readiness or certification.
 
+- **Extend a test module and reuse its fixtures first.** Add a test file only for a new feature area.
+- **Keep parametrization to about five cases per test.** Use more only when the cases are the scientific contract, such as expected coordinates for each reference build.
 - **Assert observable behaviour.** That means:
   - output files and their content
   - exit codes 0/1/2/3
   - the result manifest
   - structured warnings
   - documented CLI and API behaviour
-- **Use real tools on tiny data.** Prefer the fake genomes and fixtures with real samtools and bcftools. The helpers live in `tests/htslib_helpers.py`, `tests/fake_tools.py` and `tests/smoke_utils.py`. For Pixi environments, the `fake_pixi` fixture runs a stand-in pixi with fake environments in a temporary folder. For disk-space preflights, `tests/disk_volumes.Volumes` puts folders on fake volumes with a set amount of free space and makes inputs look bigger than they are.
+- **Use real tools on tiny data.** Prefer the fake genomes and fixtures with real samtools and bcftools. The helpers live in `tests/htslib_helpers.py` and `tests/smoke_utils.py`. Import tool stand-ins from their specific modules under `tests/fakes/` so changes select only their consumers. For Pixi environments, import the `fake_pixi` fixture from `tests.fakes.pixi` to run a stand-in pixi with fake environments in a temporary folder. For disk-space preflights, `tests/disk_volumes.Volumes` puts folders on fake volumes with a set amount of free space and makes inputs look bigger than they are.
 - **Mock only true boundaries:** network, containers, GPU, very slow tools, the OS or platform, and the clock. Don't patch private helpers (`_name`) or the command runner to record what would have run.
 - **Assert argv only where the flags are the scientific contract.** For example, a caller's ploidy or a minimum mapping quality. Assert just those flags, with a `# contract: <why>` comment.
 - **Check message codes or key facts, not whole prose.** Help text is checked once, by the generated-help and doc tests.
 - **Name the bug in each regression test** (`#123` or a short description), and check the symptom the user saw.
+- **Keep the PR fast tier small.** Reserve it for regressions that guard security, data correctness, or code changed in roughly the last 30 days. Put other regressions in the nightly tier. CI marks whole modules in `NIGHTLY_ONLY_MODULES` in `scripts/ci_test_tiers.py`; don't move a shared module out of the fast tier if it contains tests that need to stay there. Directly affected tests still run on the relevant PR.
 - **Don't restate constants, defaults or re-exports.**
 
-`pixi run test-smells` lists private-internal patches and whole-argv asserts in test lines you added since `origin/main`. CI shows the same list as warnings on the PR. It is advisory and never fails.
+`pixi run test-smells --check` fails on private-internal patches or whole-argv asserts on added or changed lines under `tests/`, compared with the merge base with `origin/main`. Without `--check` it only reports findings. PR lint runs in blocking mode on the PR's changes; it ignores untouched files and existing findings on untouched lines.
 
 ## Make a change with an AI agent
 
@@ -436,6 +600,28 @@ The project is developed with AI coding agents. [AGENTS.md](../AGENTS.md) holds 
    A job that fails with **Upstream package mirror unreachable** couldn't reach Ubuntu's package mirrors; that is an outage, not your change. Ubuntu packages come through `.github/actions/apt-install`, which tries several official mirrors, gives up within minutes, and installs from its cache when it has one. `rerun_lost_runners.yml` reruns such jobs up to twice, normally recording each request in the current week's pinned **CI flake ledger**. Audit outages are logged without blocking runner recovery. It also recovers lost runners, reports confirmed flaky tests as bugs, and blocks retries matching red main. See [CI failure observation and retries](ci_failures.md) for the policy and the audited landing-script command.
 
 Keep each change small and state how you'll verify it. Most problems show up when the result is checked against real data, not in review.
+
+## Retire stale agent worktrees
+
+The Linux `cleanup-worktrees` command, optional activity inspector and
+schedule live in [skill-dump's workstation tooling](https://github.com/theontho/skill-dump/tree/main/tools/worktree-cleanup).
+Run `skill-dump update` and follow that guide to configure the primary
+checkout, GitHub repository (`WGSExtract/wgsextract-cli`) and maintainer
+account locally. Keep `scratch` as the worktree directory to audit the same
+scope as before. Sibling worktrees remain out of scope. If `origin` still uses
+the former GitHub URL, add `origin_aliases = ["theontho/wgsextract-cli"]` to
+the local config or update `origin` to the canonical URL.
+
+Run `cleanup-worktrees` from the primary checkout on `main` for an offline
+dry run. `--github` checks PR eligibility using `gh`; only `--apply` with
+`--github` permits removal. See `out/worktree-cleanup/` for the private
+report. Disable any former schedule before migrating and verify the installed
+inspector with a dry run before approving a replacement schedule.
+
+Worktrees can still use `just certify-setup --link-reference` with
+[shared certification references](ci_routing.md#writer-self-certification).
+The agent tool checks incoming links from the store and other worktrees
+before removing a checkout.
 
 ## Release a change
 

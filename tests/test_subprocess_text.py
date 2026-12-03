@@ -1,4 +1,4 @@
-"""Reading a tool's output as text never fails on bytes that aren't UTF-8.
+"""Capture tool output and clean up its subprocesses without getting stuck.
 
 On Windows, Python runs in UTF-8 mode (pixi.toml), so text-mode pipes decode
 UTF-8, strictly by default; but Windows' own messages, and some tools', come in
@@ -14,17 +14,93 @@ import signal
 import subprocess
 import sys
 import threading
-from contextlib import suppress
+from contextlib import ExitStack, suppress
 from pathlib import Path
-from unittest.mock import Mock
 
 import pytest
 
-from wgsextract_cli.core import utils
+from tests.fake_tool_launchers import python_tool
+from tests.fakes.pixi import FakePixi
+from tests.fakes.pixi import fake_pixi as fake_pixi
+from wgsextract_cli.commands.vcf import compare_inputs
+from wgsextract_cli.core import dependency_checks, utils
 from wgsextract_cli.core.process_registry import process_group_kwargs
-from wgsextract_cli.core.utils import popen, run_command, wait_with_cancel
+from wgsextract_cli.core.utils import UsageError, popen, run_command, wait_with_cancel
 
 PACKAGE = Path(__file__).resolve().parents[1] / "src" / "wgsextract_cli"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="requires POSIX process groups")
+def test_compare_1697_closes_stderr_after_launcher_has_exited(tmp_path, monkeypatch):
+    timed_out = tmp_path / "child-kept-stderr-open"
+    launcher = "import subprocess, sys; subprocess.Popen(sys.argv[1:])"
+    child = (
+        "import sys, time; from pathlib import Path; "
+        "time.sleep(6); Path(sys.argv[1]).touch()"
+    )
+
+    def launch_reader(_command, *, stdout, stderr):
+        process = popen(
+            [sys.executable, "-c", launcher, sys.executable, "-c", child, timed_out],
+            stdout=stdout,
+            stderr=stderr,
+        )
+        assert process.wait(timeout=5) == 0
+        return process
+
+    monkeypatch.setattr(compare_inputs, "popen", launch_reader)
+    with (
+        pytest.raises(UsageError, match="Conflicting REF"),
+        compare_inputs.vcf_stream(tmp_path / "normalized.bcf"),
+    ):
+        raise UsageError("Conflicting REF bases")
+    assert not timed_out.exists(), "cleanup waited for the child to release stderr"
+
+
+def test_compare_1697_preserves_usage_error_when_stderr_never_closes(
+    tmp_path, monkeypatch
+):
+    class StuckDrain:
+        daemon = False
+        waited = False
+
+        def start(self):
+            pass
+
+        def join(self, timeout=None):
+            assert timeout is not None and 0 < timeout <= 30
+            assert not self.waited, "cleanup kept waiting on a stuck reader"
+            self.waited = True
+
+        def is_alive(self):
+            return True
+
+    def launch_reader(_command, *, stdout, stderr):
+        process = popen([sys.executable, "-c", "pass"], stdout=stdout, stderr=stderr)
+        process.wait(timeout=5)
+        return process
+
+    drain = StuckDrain()
+    original = UsageError("Conflicting REF bases")
+    with ExitStack() as pipes:
+
+        def start_drain(_target, *, args, daemon=False):
+            nonlocal stderr
+            stderr = pipes.enter_context(args[0])
+            drain.daemon = daemon
+            return drain
+
+        stderr = None
+        monkeypatch.setattr(compare_inputs, "context_thread", start_drain)
+        monkeypatch.setattr(compare_inputs, "popen", launch_reader)
+        with pytest.raises(UsageError) as error:
+            with compare_inputs.vcf_stream(tmp_path / "normalized.bcf") as stdout:
+                raise original
+        assert error.value is original
+        assert drain.waited
+        assert drain.daemon
+        assert stdout.closed
+        assert stderr is not None and not stderr.closed
 
 
 @pytest.mark.skipif(os.name != "posix", reason="requires a POSIX shell and waitpid")
@@ -51,6 +127,82 @@ def test_1213_wait_with_cancel_terminates_and_reaps_process_tree() -> None:
         finally:
             with suppress(ProcessLookupError):
                 os.kill(child_pid, signal.SIGKILL)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signal delivery")
+@pytest.mark.parametrize(
+    ("tool", "executable"),
+    [
+        ("samtools", "samtools"),
+        ("java17", "java"),
+        ("wgse-deepvariant", "wgse-deepvariant"),
+    ],
+)
+def test_1766_ctrl_c_reaps_a_blocking_dependency_probe(
+    fake_pixi: FakePixi, tmp_path: Path, tool: str, executable: str
+) -> None:
+    pid_file = tmp_path / "probe.pid"
+    path = python_tool(
+        fake_pixi.host_bin,
+        executable,
+        "import os, signal, time\n"
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        f"open({str(pid_file)!r}, 'w').write(str(os.getpid()))\n"
+        "os.kill(os.getppid(), signal.SIGINT)\n"
+        "time.sleep(180)\n",
+    )
+    probe = (
+        f"require({str(path)!r}, weights=False)"
+        if tool == "wgse-deepvariant"
+        else f"get_tool_version({tool!r})"
+    )
+    script = f"""
+from wgsextract_cli.cli.bootstrap import signal_handlers
+from wgsextract_cli.core.dependency_checks import get_tool_version
+from wgsextract_cli.core.native_deepvariant import require
+with signal_handlers():
+    try:
+        {probe}
+    except KeyboardInterrupt:
+        raise SystemExit(130)
+"""
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-c", script],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        assert proc.returncode == 130, proc.stderr
+        pid = int(pid_file.read_text())
+        with pytest.raises(ProcessLookupError):
+            os.kill(pid, 0)
+        pid_file.unlink()
+    finally:
+        if pid_file.exists():
+            with suppress(ProcessLookupError):
+                os.kill(int(pid_file.read_text()), signal.SIGKILL)
+
+
+@pytest.mark.parametrize("inherits_output", [True, False])
+def test_1766_version_probe_respects_wrapper_pipe_eof(
+    fake_pixi: FakePixi, monkeypatch: pytest.MonkeyPatch, inherits_output: bool
+) -> None:
+    body = (
+        "import subprocess, sys\n"
+        "banner = 'import time; time.sleep(0.4); print(\"samtools 1.21\")'\n"
+        "subprocess.Popen([sys.executable, '-c', banner])\n"
+        if inherits_output
+        else "import subprocess, sys\n"
+        "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'],"
+        " stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
+        'print("samtools 1.21")\n'
+    )
+    python_tool(fake_pixi.host_bin, "samtools", body)
+    monkeypatch.setattr(dependency_checks, "VERSION_PROBE_TIMEOUT", 6)
+    monkeypatch.setattr(dependency_checks, "VERSION_PROBE_RETRY_TIMEOUT", 10)
+
+    assert dependency_checks.get_tool_version("samtools") == "samtools 1.21"
 
 
 def _undecodable_text_calls(tree: ast.AST) -> list[int]:
@@ -115,70 +267,10 @@ def test_wrappers_replace_undecodable_bytes() -> None:
     assert out == "K�ln\n"
 
 
-@pytest.mark.parametrize("returncode", [0, 2])
-def test_windows_timed_wait_preserves_complete_output(monkeypatch, returncode):
-    process = Mock(returncode=returncode)
-    process.communicate.side_effect = [
-        subprocess.TimeoutExpired("tool", 0.5, output=b"partial", stderr=b"partial"),
-        ("complete stdout", "complete stderr"),
-    ]
-    monkeypatch.setattr(utils.sys, "platform", "win32")
-    monkeypatch.setattr(utils, "process_group_kwargs", lambda: {})
-    monkeypatch.setattr(utils.subprocess, "Popen", lambda *args, **kwargs: process)
-    if returncode:
-        with pytest.raises(utils.ToolExecutionError) as error:
-            run_command([Path(sys.executable)], capture_output=True)
-        result = error.value
-        assert result.output == "complete stdout"
-    else:
-        result = run_command([Path(sys.executable)], capture_output=True)
-        assert result.stdout == "complete stdout"
-    assert result.stderr == "complete stderr"
-    assert process.communicate.call_count == 2
-    assert all(
-        call.kwargs == {"timeout": 0.5} for call in process.communicate.call_args_list
-    )
-
-
-@pytest.mark.parametrize("platform", ["win32", "linux"])
-def test_interrupt_keeps_tree_cleanup_platform_specific(monkeypatch, platform):
-    process = Mock(returncode=None)
-    process.communicate.side_effect = (
-        [subprocess.TimeoutExpired("tool", 0.5), KeyboardInterrupt]
-        if platform == "win32"
-        else KeyboardInterrupt
-    )
-    cleaned = []
-
-    def cleanup():
-        assert any(process in group for group in utils.proc_registry.processes.values())
-        cleaned.append(process)
-
-    monkeypatch.setattr(utils.sys, "platform", platform)
-    monkeypatch.setattr(utils, "process_group_kwargs", lambda: {})
-    monkeypatch.setattr(utils.subprocess, "Popen", lambda *args, **kwargs: process)
-    monkeypatch.setattr(utils.proc_registry, "cleanup", lambda scope=None: cleanup())
-    with pytest.raises(KeyboardInterrupt):
-        run_command([Path(sys.executable)], capture_output=True)
-    assert cleaned == ([process] if platform == "win32" else [])
-    assert not any(process in group for group in utils.proc_registry.processes.values())
-
-
-def test_unix_communicate_keeps_original_call(monkeypatch):
-    process = Mock(returncode=0)
-    process.communicate.return_value = ("stdout", "stderr")
-    monkeypatch.setattr(utils.sys, "platform", "linux")
-    monkeypatch.setattr(utils, "process_group_kwargs", lambda: {})
-    monkeypatch.setattr(utils.subprocess, "Popen", lambda *args, **kwargs: process)
-    result = run_command([Path(sys.executable)], capture_output=True)
-    assert (result.stdout, result.stderr) == ("stdout", "stderr")
-    process.communicate.assert_called_once_with()
-
-
-def test_windows_timeout_retries_drain_both_real_pipes(monkeypatch, tmp_path):
+@pytest.mark.parametrize("exit_code", [0, 2])
+def test_1746_timed_wait_preserves_complete_output(monkeypatch, tmp_path, exit_code):
     original = subprocess.Popen
     children = []
-    waits = []
     release = tmp_path / "release"
 
     def launch(*args, **kwargs):
@@ -187,7 +279,6 @@ def test_windows_timeout_retries_drain_both_real_pipes(monkeypatch, tmp_path):
         communicate = child.communicate
 
         def bounded(*args, **kwargs):
-            waits.append(kwargs.get("timeout"))
             try:
                 return communicate(*args, **kwargs)
             except subprocess.TimeoutExpired:
@@ -197,8 +288,6 @@ def test_windows_timeout_retries_drain_both_real_pipes(monkeypatch, tmp_path):
         child.communicate = bounded
         return child
 
-    monkeypatch.setattr(utils.sys, "platform", "win32")
-    monkeypatch.setattr(utils, "process_group_kwargs", lambda: {})
     monkeypatch.setattr(utils.subprocess, "Popen", launch)
     command = [
         Path(sys.executable),
@@ -208,14 +297,21 @@ def test_windows_timeout_retries_drain_both_real_pipes(monkeypatch, tmp_path):
         "sys.stderr.buffer.write(('e'*200000+'☃').encode());sys.stderr.flush();"
         "release=pathlib.Path(sys.argv[1]);deadline=time.monotonic()+10;"
         "\nwhile not release.exists() and time.monotonic()<deadline:time.sleep(0.01)"
-        "\nassert release.exists(),'communicate timeout did not release child'",
+        "\nassert release.exists(),'communicate timeout did not release child'; "
+        "sys.exit(int(sys.argv[2]))",
         str(release),
+        str(exit_code),
     ]
     try:
-        result = run_command(command, capture_output=True)
+        if exit_code:
+            with pytest.raises(utils.ToolExecutionError) as error:
+                run_command(command, capture_output=True)
+            result = error.value
+        else:
+            result = run_command(command, capture_output=True)
         assert result.stdout == "o" * 200000 + "☃"
         assert result.stderr == "e" * 200000 + "☃"
-        assert len(waits) >= 2 and all(timeout == 0.5 for timeout in waits)
+        assert result.returncode == exit_code
     finally:
         for child in children:
             if child.poll() is None:

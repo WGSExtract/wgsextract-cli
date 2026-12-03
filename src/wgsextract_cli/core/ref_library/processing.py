@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import contextlib
 import filecmp
+import hashlib
 import logging
 import os
+import re
 import shutil
 import subprocess
 import tarfile
@@ -11,15 +13,21 @@ import tempfile
 from collections.abc import Callable, Mapping
 from pathlib import Path, PurePosixPath
 
+from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.annotation_resources import (
     GNOMAD_URLS,
     CancelEvent,
     ProgressCallback,
 )
+from wgsextract_cli.core.atomic_output import publish_output_set
 from wgsextract_cli.core.bgzf import ensure_bgzf
 from wgsextract_cli.core.dependency_checks import verify_dependencies
+from wgsextract_cli.core.download_progress import DownloadCancelled
+from wgsextract_cli.core.execution_context import current
+from wgsextract_cli.core.file_lock import exclusive_lock, shared_file_lock
 from wgsextract_cli.core.ref_library.assets import (
     GENOME_SIDECARS,
+    genome_restart_dir,
     n_count_paths,
     read_fai_lengths,
     reference_dict_path,
@@ -28,6 +36,13 @@ from wgsextract_cli.core.ref_library.assets import (
     verify_sequence_signature,
 )
 from wgsextract_cli.core.ref_library.catalog import get_genome_status
+from wgsextract_cli.core.ref_library.download_manifest import (
+    genome_source_manifest_folder,
+    manifest_path,
+    recorded_sha256,
+    verify_if_recorded,
+    warn_unpinned,
+)
 from wgsextract_cli.core.ref_library.downloads import (
     download_file,
     verify_download_sha256,
@@ -79,33 +94,58 @@ def download_gnomad(
     progress_callback: ProgressCallback | None = None,
 ) -> bool:
     """Downloads and indexes gnomAD sites VCFs for hg19 and hg38."""
-    target_dir = str(downloads_dir(reflib_dir))
-    Path(target_dir).mkdir(parents=True, exist_ok=True)
+    downloads_dir(reflib_dir).mkdir(parents=True, exist_ok=True)
+    if cancel_event is None:
+        cancel_event = current().cancel
+
+    def checkpoint() -> None:
+        if cancel_event and cancel_event.is_set():
+            raise DownloadCancelled("gnomAD installation cancelled.")
 
     success = True
     for build, url in GNOMAD_URLS.items():
-        if cancel_event and cancel_event.is_set():
-            return False
-
-        dest_path = str(download_path(reflib_dir, f"gnomad_{build}.vcf.bgz"))
-        logging.info(f"Downloading gnomAD {build} from Google Storage...")
-
-        if not download_file(url, dest_path, progress_callback, cancel_event):
-            success = False
-            continue
-
-        if cancel_event and cancel_event.is_set():
-            return False
-
-        # Index the VCF
-        logging.info(f"Indexing gnomAD {build}...")
+        dest = download_path(reflib_dir, f"gnomad_{build}.vcf.bgz")
         try:
-            # gnomAD VCFs are usually already bgzipped and indexed,
-            # but we might need to download the index or recreate it.
-            # Tabix -p vcf works for .vcf.bgz as well.
-            run_command(["tabix", "-p", "vcf", "-f", dest_path])
-        except (OSError, subprocess.SubprocessError, WGSExtractError) as e:
-            logging.error(f"Failed to index gnomAD {build}: {e}")
+            lock = dest.with_name(f".{dest.name}.download")
+            with (
+                exclusive_lock(lock, checkpoint=checkpoint),
+                tempfile.TemporaryDirectory(dir=dest.parent, prefix=".gnomad-") as work,
+            ):
+                staged = Path(work, dest.name)
+                logging.info(f"Downloading gnomAD {build} from Google Storage...")
+                if not download_file(
+                    url, str(staged), progress_callback, cancel_event, stage_for=dest
+                ):
+                    success = False
+                    continue
+                checkpoint()
+                logging.info(f"Indexing gnomAD {build}...")
+                if not _run_reference_tool(
+                    ["tabix", "-p", "vcf", "-f", str(staged)], cancel_event
+                ):
+                    return False
+
+                outputs = {Path(f"{staged}.tbi"): Path(f"{dest}.tbi")}
+                digest = recorded_sha256(staged, url=url)
+                if digest is not None:
+                    outputs[manifest_path(staged)] = manifest_path(dest)
+                outputs[staged] = dest
+                publish_output_set(
+                    outputs,
+                    retire=(
+                        Path(f"{dest}.csi"),
+                        manifest_path(Path(f"{dest}.csi")),
+                        manifest_path(Path(f"{dest}.tbi")),
+                    ),
+                    checkpoint=checkpoint,
+                    finalize=checkpoint,
+                )
+                if digest is not None:
+                    warn_unpinned(dest, digest)
+        except DownloadCancelled:
+            return False
+        except (OSError, WGSExtractError) as e:
+            logging.error(f"Failed to install gnomAD {build}: {e}")
             success = False
 
     return success
@@ -113,9 +153,13 @@ def download_gnomad(
 
 def _remove_genome_files(base_path: str) -> None:
     """The FASTA, everything made from it, and its sequence dictionary."""
-    for path in [base_path, *(base_path + ext for ext in GENOME_SIDECARS)]:
-        Path(path).unlink(missing_ok=True)
-    Path(reference_dict_path(base_path)).unlink(missing_ok=True)
+    for path in [
+        Path(base_path),
+        *(Path(base_path + ext) for ext in GENOME_SIDECARS),
+        Path(reference_dict_path(base_path)),
+    ]:
+        path.unlink(missing_ok=True)
+        manifest_path(path).unlink(missing_ok=True)
 
 
 def has_ref_ns(final_name: str, reflib_dir: str) -> bool:
@@ -155,6 +199,8 @@ def process_reference_file(
     fasta_path: str,
     status_callback: Callable[[str], None] | None = None,
     cancel_event: CancelEvent | None = None,
+    *,
+    reference_uri: str | None = None,
 ) -> bool:
     logging.info(f"Processing reference: {fasta_path}")
 
@@ -175,8 +221,9 @@ def process_reference_file(
         logging.info("Generating sequence dictionary...")
         if status_callback:
             status_callback("Processing: Generating Dictionary...")
+        args = ["-u", reference_uri] if reference_uri is not None else []
         if not _run_reference_tool(
-            ["samtools", "dict", bgzf_path, "-o", dict_path], cancel_event
+            ["samtools", "dict", *args, bgzf_path, "-o", dict_path], cancel_event
         ):
             return False
 
@@ -201,49 +248,168 @@ def download_and_process_genome(
     restart: bool = False,
     status_callback: Callable[[str], None] | None = None,
 ) -> bool:
-    """Download (resuming a .partial) and index a genome; restart discards existing data.
+    """Download (resuming a .partial) and index a genome.
 
-    An already-installed genome is only re-indexed unless restart is set.
+    A restart stages a replacement without touching the installed FASTA.
     """
+    if cancel_event is None:
+        cancel_event = current().cancel
     verify_dependencies(["samtools", "bgzip"])
     target_dir = reference_genomes_dir(reflib_dir)
     Path(target_dir).mkdir(parents=True, exist_ok=True)
     final_path = str(Path(target_dir, genome_data["final"]))
 
-    if restart:
-        # Indexes too: an old .fai beside a failed download reads as installed.
-        _remove_genome_files(final_path)
+    with (
+        shared_file_lock(
+            genome_restart_dir(Path(final_path)), timeout=1800, follow_symlinks=False
+        )
+        if restart
+        else contextlib.nullcontext()
+    ):
+        return _prepare_genome(
+            genome_data, reflib_dir, final_path, progress_callback,
+            cancel_event, restart, status_callback
+        )  # fmt: skip
 
-    if get_genome_status(genome_data["final"], reflib_dir) != "installed":
+
+def _prepare_genome(
+    genome_data: Mapping[str, str],
+    reflib_dir: str,
+    final_path: str,
+    progress_callback: ProgressCallback | None,
+    cancel_event: CancelEvent | None,
+    restart: bool,
+    status_callback: Callable[[str], None] | None,
+) -> bool:
+    try:
+        with contextlib.ExitStack() as cleanup:
+            return _prepare_genome_checked(
+                genome_data, reflib_dir, final_path, progress_callback,
+                cancel_event, restart, status_callback, cleanup
+            )  # fmt: skip
+    except DownloadCancelled:
+        return False
+
+
+def _prepare_genome_checked(
+    genome_data: Mapping[str, str],
+    reflib_dir: str,
+    final_path: str,
+    progress_callback: ProgressCallback | None,
+    cancel_event: CancelEvent | None,
+    restart: bool,
+    status_callback: Callable[[str], None] | None,
+    cleanup: contextlib.ExitStack,
+) -> bool:
+    target = final_path
+    staging = genome_restart_dir(Path(final_path)) if restart else None
+    if restart or get_genome_status(genome_data["final"], reflib_dir) != "installed":
+        url = genome_data["url"]
+        expected = genome_data.get("sha256") or None
+        if staging is not None:
+            source_dir = staging / hashlib.sha256(url.encode()).hexdigest()
+            if (
+                staging.is_symlink()
+                or source_dir.is_symlink()
+                or not read_scope.may_follow(source_dir)
+            ):
+                raise WGSExtractError(
+                    f"Cannot use restart staging folder: {source_dir}"
+                )
+            staging.mkdir(exist_ok=True, mode=0o700)
+            source_dir.mkdir(exist_ok=True, mode=0o700)
+            target = str(source_dir / Path(final_path).name)
+            if Path(target).is_symlink():
+                raise WGSExtractError(
+                    f"Cannot use a symlink as restart staging: {target}"
+                )
         logging.info(
             f"Downloading {genome_data['label']} from {genome_data['source']}..."
         )
-        if not download_file(
-            genome_data["url"],
-            final_path,
+        ready = bool(
+            staging
+            and expected
+            and Path(target).is_file()
+            and verify_download_sha256(target, expected)
+        )
+        manifest_for = (
+            genome_source_manifest_folder(Path(reflib_dir), Path(final_path).name)
+            / hashlib.sha256(url.encode()).hexdigest()
+            / Path(final_path).name
+            if expected is None
+            else None
+        )
+        if manifest_for is not None:
+            path = manifest_path(manifest_for)
+            if not path.exists():
+                cleanup.callback(path.unlink, missing_ok=True)
+        if not ready and not download_file(
+            url,
+            target,
             progress_callback,
             cancel_event,
-            expected_sha256=genome_data.get("sha256") or None,
+            expected_sha256=expected,
+            manifest_for=manifest_for,
         ):
             return False
-
-    if not process_reference_file(final_path, status_callback, cancel_event):
+        if staging is None:
+            manifest_path(Path(final_path)).unlink(missing_ok=True)
+        if cancel_event and cancel_event.is_set():
+            return False
+    else:
+        verify_if_recorded(Path(final_path))
+    uri = Path(os.path.abspath(final_path)).as_uri() if staging is not None else None
+    if not process_reference_file(
+        target, status_callback, cancel_event, reference_uri=uri
+    ):
         return False
     expected = genome_data.get("md5")
     if expected:
         try:
             verify_sequence_signature(
-                genome_data["final"], read_fai_lengths(final_path), expected
+                genome_data["final"], read_fai_lengths(target), expected
             )
         except WGSExtractError as error:
             logging.error(str(error))
             # Do not advertise a rejected mirror as installed or trust it on retry.
-            _remove_genome_files(final_path)
+            _remove_genome_files(target)
             return False
+    if staging is not None:
+        _publish_genome_replacement(Path(target), Path(final_path), cancel_event)
+    cleanup.pop_all()
+    if staging is not None:
+        shutil.rmtree(staging, ignore_errors=True)
     _record_n_counts(
-        final_path, genome_data["final"], target_dir, status_callback, cancel_event
+        final_path,
+        genome_data["final"],
+        str(Path(final_path).parent),
+        status_callback,
+        cancel_event,
     )
     return True
+
+
+def _publish_genome_replacement(
+    staged: Path, dest: Path, cancel: CancelEvent | None
+) -> None:
+    def checkpoint() -> None:
+        if cancel and cancel.is_set():
+            raise DownloadCancelled(f"{dest.name} installation cancelled.")
+
+    retired = [Path(f"{dest}{suffix}") for suffix in GENOME_SIDECARS]
+    retired.append(Path(reference_dict_path(dest)))
+    outputs = {Path(reference_dict_path(staged)): retired[-1]}
+    for suffix in (".fai", ".gzi"):
+        index = Path(f"{staged}{suffix}")
+        if index.is_file():
+            outputs[index] = Path(f"{dest}{suffix}")
+    outputs[staged] = dest
+    publish_output_set(
+        outputs,
+        retire=(*retired, *(manifest_path(path) for path in (*retired, dest))),
+        checkpoint=checkpoint,
+        finalize=checkpoint,
+    )
 
 
 def _record_n_counts(
@@ -299,7 +465,7 @@ def download_bootstrap(
         Path(reflib_dir).mkdir(parents=True, exist_ok=True)
 
     normalize_bootstrap_layout(reflib_dir)
-    if bootstrap_has_support_assets(reflib_dir):
+    if bootstrap_is_current(reflib_dir):
         logging.info("Reference bootstrap assets are already installed.")
         return install_bootstrap_support_files(reflib_dir)
 
@@ -325,6 +491,7 @@ def download_bootstrap(
             BOOTSTRAP_SHA256 + "\n", encoding="utf-8", newline="\n"
         )
         Path(dest_path).unlink()
+        manifest_path(Path(dest_path)).unlink(missing_ok=True)
         logging.info("Bootstrap extraction complete.")
         return True
     except (OSError, tarfile.TarError, WGSExtractError) as e:
@@ -419,28 +586,69 @@ _LEGACY_BOOTSTRAP_SENTINELS = (
 )
 
 
-def bootstrap_has_support_assets(reflib_dir: str) -> bool:
-    """Whether the bootstrap is completely installed in ``reflib_dir``."""
+def _bootstrap_has_leftover_archive(root: Path) -> bool:
+    """Whether an interrupted bootstrap download/extraction left an archive behind."""
     from wgsextract_cli.core.constants import BOOTSTRAP_FILENAME
 
-    root = Path(reflib_dir)
-    if not root.is_dir():
-        return False
-    # The archive (or partial download) download_bootstrap leaves in the
-    # library means a run was interrupted before extraction finished.
     archive = root / BOOTSTRAP_FILENAME
     leftovers = ("", ".partial", ".partial.segments", ".partial.source")
-    if any(Path(f"{archive}{suffix}").exists() for suffix in leftovers):
+    return any(Path(f"{archive}{suffix}").exists() for suffix in leftovers)
+
+
+def bootstrap_is_current(reflib_dir: str) -> bool:
+    """Whether the current ``BOOTSTRAP_VERSION`` is completely installed."""
+    from wgsextract_cli.core.constants import BOOTSTRAP_VERSION
+
+    root = Path(reflib_dir)
+    if not root.is_dir() or _bootstrap_has_leftover_archive(root):
+        return False
+    return (root / (BOOTSTRAP_MARKER_PREFIX + BOOTSTRAP_VERSION)).is_file()
+
+
+def bootstrap_has_support_assets(reflib_dir: str) -> bool:
+    """Whether any complete bootstrap release is installed in ``reflib_dir``."""
+    root = Path(reflib_dir)
+    if not root.is_dir() or _bootstrap_has_leftover_archive(root):
         return False
     if any(root.glob(BOOTSTRAP_MARKER_PREFIX + "*")):
         return True
     return all((root / name).is_file() for name in _LEGACY_BOOTSTRAP_SENTINELS)
 
 
+def bootstrap_installed_version(reflib_dir: str) -> str | None:
+    """Return the highest completed release marker, if the library has one."""
+    versions = (
+        marker.name.removeprefix(BOOTSTRAP_MARKER_PREFIX)
+        for marker in Path(reflib_dir).glob(BOOTSTRAP_MARKER_PREFIX + "*")
+        if marker.is_file()
+    )
+    return max(
+        (
+            version
+            for version in versions
+            if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version)
+        ),
+        key=lambda version: tuple(map(int, version.split("."))),
+        default=None,
+    )
+
+
+# Bootstrap files and subtrees whose content legitimately updates between
+# bootstrap releases (e.g. v0.2.0/v0.3.0 -> v0.4.0) and should replace the
+# older copy on flatten.
+_BOOTSTRAP_REPLACE_FILES = frozenset({"00README.txt"})
+_BOOTSTRAP_REPLACE_PREFIXES = ("microarray/raw_file_templates/",)
+
+
 def normalize_bootstrap_layout(reflib_dir: str) -> None:
     nested = str(Path(reflib_dir, "reference"))
     if Path(nested).is_dir():
-        _merge_directory(nested, reflib_dir)
+        _merge_directory(
+            nested,
+            reflib_dir,
+            replace_files=_BOOTSTRAP_REPLACE_FILES,
+            replace_prefixes=_BOOTSTRAP_REPLACE_PREFIXES,
+        )
         _remove_empty_directories(nested)
         if Path(nested).is_dir() and not os.listdir(nested):
             Path(nested).rmdir()
@@ -498,20 +706,51 @@ def _ploidy_content(alias: str) -> str:
     return _PLOIDY_TEMPLATES[alias]
 
 
-def _merge_directory(src: str, dst: str) -> None:
+def _merge_directory(
+    src: str,
+    dst: str,
+    *,
+    replace_files: frozenset[str] = frozenset(),
+    replace_prefixes: tuple[str, ...] = (),
+    _rel: str = "",
+) -> None:
     Path(dst).mkdir(parents=True, exist_ok=True)
     for name in os.listdir(src):
         source = str(Path(src, name))
         if name.startswith("._") or name == ".DS_Store":
             _remove_path(source)
             continue
+        rel_path = f"{_rel}/{name}" if _rel else name
         target = str(Path(dst, name))
         if Path(source).is_dir() and not Path(source).is_symlink():
-            _merge_directory(source, target)
+            if Path(target).is_symlink():
+                logging.warning(
+                    "Leaving bootstrap directory in place; target is a symlink: %s",
+                    target,
+                )
+                continue
+            _merge_directory(
+                source,
+                target,
+                replace_files=replace_files,
+                replace_prefixes=replace_prefixes,
+                _rel=rel_path,
+            )
             if not os.listdir(source):
                 Path(source).rmdir()
-        elif not Path(target).exists():
+        elif not Path(target).exists() and not Path(target).is_symlink():
             shutil.move(source, target)
+        elif (
+            (
+                rel_path in replace_files
+                or any(rel_path.startswith(prefix) for prefix in replace_prefixes)
+            )
+            and Path(source).is_file()
+            and not Path(source).is_symlink()
+            and Path(target).is_file()
+            and not Path(target).is_symlink()
+        ):
+            Path(source).replace(target)
         elif (
             Path(source).is_file()
             and Path(target).is_file()
