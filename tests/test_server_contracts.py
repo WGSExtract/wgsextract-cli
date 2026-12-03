@@ -17,6 +17,7 @@ from scripts.server_transport_typescript import (
     typescript_records,
 )
 from tests.htslib_helpers import (
+    bgzip_index,
     needs_htslib,
     needs_tools,
     sam_to_bam,
@@ -24,13 +25,53 @@ from tests.htslib_helpers import (
     write_fasta,
 )
 from tests.server_helpers import Mcp, _serve
+from tests.yleaf_helpers import make_data
 from wgsextract_cli.core.output_schema import Constraints
 from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.server.http_api import openapi_document
-from wgsextract_cli.server.job_record import Job
+from wgsextract_cli.server.job_record import Job, save_record
 
 ROOT = Path(__file__).resolve().parents[1]
 SCHEMAS = ROOT / "src/wgsextract_cli/assets/schemas"
+
+
+@needs_htslib
+def test_1992_guided_lineage_returns_the_y_haplogroup_in_the_job(
+    tmp_path: Path,
+) -> None:
+    tables = make_data(tmp_path / "tables")
+    vcf = tmp_path / "kit.vcf"
+    vcf.write_text(
+        "##fileformat=VCFv4.2\n"
+        "##reference=GRCh38.fa\n"
+        "##contig=<ID=chrY,length=57227415>\n"
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Depth">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tkit\n"
+        + "".join(
+            f"chrY\t{pos}\t.\tA\tG\t50\tPASS\t.\tGT:DP\t{gt}:20\n"
+            for pos, gt in ((100, 1), (110, 1), (120, 1), (130, 1), (140, 0), (150, 0))
+        ),
+        encoding="utf-8",
+    )
+    with _serve(tmp_path, [tmp_path]) as client:
+        status, queued = client.request(
+            "POST",
+            "/ops/lineage/y-haplogroup",
+            {
+                "input": bgzip_index(vcf),
+                "outdir": str(tmp_path / "output"),
+                "download": False,
+                "tree_file": str(tables / "tree.json"),
+                "pos_file": str(tables / "hg38/new_positions.txt"),
+                "no_ref_inference": True,
+            },
+        )
+        assert status == 202, queued
+        status, job = client.request("GET", f"/jobs/{queued['id']}?wait=30")
+    assert status == 200 and job["status"] == "succeeded", job
+    assert job["result"]["metrics"]["haplogroup"] == "R1b1"
+    assert any(item["role"] == "haplogroup_report" for item in job["result"]["outputs"])
 
 
 @pytest.mark.parametrize("nested", [False, True])
@@ -504,6 +545,7 @@ def test_929_http_response_schemas_match_live_discovery_and_errors(
             ("/ops", "Operations"),
             ("/ops/info", "OperationDescription"),
             ("/jobs", "Jobs"),
+            ("/jobs?detail=1", "DetailedJobs"),
         ):
             status, body = client.request("GET", route)
             assert status == 200
@@ -519,6 +561,36 @@ def test_929_http_response_schemas_match_live_discovery_and_errors(
         assert status == 200
         validate(body, "VariantPage")
         assert body["rows"] == [{"chrom": "chr1", "pos": 100, "gene": "BRCA1"}]
+
+
+def test_2000_bulk_details_keep_result_counts_without_copying_manifests(
+    tmp_path: Path,
+) -> None:
+    job = Job(
+        id="finished-example",
+        op="example-genome/list",
+        kind="query",
+        params={"target_root": str(tmp_path)},
+        status="succeeded",
+        result={
+            "status": "ok",
+            "outputs": [{"path": str(tmp_path / "output.tsv")}],
+            "warnings": [{"code": "example_warning"}],
+        },
+    )
+    saved = tmp_path / "state" / "jobs"
+    saved.mkdir(parents=True)
+    save_record(saved, job.record())
+    with _serve(tmp_path, [tmp_path]) as client:
+        _, compact = client.request("GET", "/jobs")
+        status, detailed = client.request("GET", "/jobs?detail=1&status=succeeded")
+        assert status == 200
+        validate(detailed, "DetailedJobs")
+        assert "output_count" not in compact["jobs"][0]
+        (row,) = detailed["jobs"]
+        assert row["id"] == job.id and row["output_count"] == row["warning_count"] == 1
+        assert "params" not in row and "result" not in row
+        assert client.request("GET", "/jobs?detail=1&status=failed")[1]["jobs"] == []
 
 
 def test_1023_variant_pages_with_acmg_classes_carry_the_research_disclaimer(

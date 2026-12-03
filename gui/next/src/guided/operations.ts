@@ -27,7 +27,7 @@ export class RequestError extends Error {
   }
 }
 
-async function request(path: string, init?: RequestInit): Promise<unknown> {
+export async function request(path: string, init?: RequestInit): Promise<unknown> {
   const response = await fetch(path, { ...init, headers: headers(), redirect: "error", cache: "no-store" });
   const value: unknown = await response.json().catch(() => undefined);
   if (!response.ok) {
