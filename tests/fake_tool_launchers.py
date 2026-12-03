@@ -65,7 +65,11 @@ def python_tool(bindir: Path, name: str, source: str) -> Path:
         return path
     (bindir / f"{name}.py").write_text(source, encoding="utf-8")
     launcher = bindir / f"{name}.cmd"
-    launcher.write_text(
-        f'@"{sys.executable}" "%~dp0{name}.py" %*\r\n', encoding="utf-8", newline=""
-    )
+    from codecs import code_page_encode
+    from ctypes import windll
+
+    # cmd.exe reads batch files in its console code page (OEM without a console).
+    code_page = windll.kernel32.GetConsoleCP() or 1  # CP_OEMCP
+    command = f'@"{sys.executable}" "%~dp0{name}.py" %*\r\n'
+    launcher.write_bytes(code_page_encode(code_page, command)[0])
     return launcher
