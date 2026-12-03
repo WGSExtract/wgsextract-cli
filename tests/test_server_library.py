@@ -202,11 +202,15 @@ def test_1997_disk_budgets_follow_active_jobs_and_distinct_filesystems(
 
         assert set(disks()) == {str(work), str(temp)}
         first_status, first = client.request(
-            "POST", "/ops/bam/sort", {"input": str(input_), "outdir": str(work)}
+            "POST",
+            "/ops/bam/sort",
+            {"input": str(input_), "outdir": str(work), "threads": 2, "memory": "512M"},
         )
         later = work / "queued.bam"
         _, second = client.request(
-            "POST", "/ops/bam/sort", {"input": str(later), "outdir": str(work)}
+            "POST",
+            "/ops/bam/sort",
+            {"input": str(later), "outdir": str(work), "threads": 2, "memory": "512M"},
         )
         queued_status, queued = client.request(
             "POST", "/ops/bam/index", {"input": str(input_)}
@@ -252,6 +256,14 @@ def test_1997_disk_budgets_follow_active_jobs_and_distinct_filesystems(
         _, cancelled = client.request("GET", f"/jobs/{queued['id']}?wait=10")
         assert cancelled["status"] == "cancelled"
         assert all(disk["reserved_bytes"] == 0 for disk in disks().values())
+        automatic = work / "automatic.bam"
+        automatic.write_bytes(input_.read_bytes())
+        _, sorting = client.request(
+            "POST", "/ops/bam/sort", {"input": str(automatic), "outdir": str(work)}
+        )
+        wait_until_ready(sorting["id"])
+        assert all(disk["reserved_bytes"] is None for disk in disks().values())
+        assert client.request("DELETE", f"/jobs/{sorting['id']}")[0] in {200, 202}
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="Linux Btrfs mount inventory")

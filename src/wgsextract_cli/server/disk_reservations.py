@@ -10,7 +10,9 @@ from pathlib import Path
 from typing import Any, Literal
 
 from wgsextract_cli.core.alignment.profiles import resolve_alignment_output
+from wgsextract_cli.core.alignment.samtools_commands import sort_memory
 from wgsextract_cli.core.config import typed_settings
+from wgsextract_cli.core.ref_library.assets import is_fasta_path
 from wgsextract_cli.core.temp_directory import configured_temp_directory
 from wgsextract_cli.core.utils import UsageError
 
@@ -20,6 +22,7 @@ from .operations import Operation, is_network_path
 VolumeKey = tuple[str, str | int]
 _INLINE_OUTPUT = frozenset({"bam/index", "bam/to-bam", "bam/to-cram"})
 _LONG_READ_PLATFORMS = frozenset({"hifi", "pacbio", "clr", "ont", "nanopore"})
+_ALIGNMENT_PLANS = frozenset({"align", "realign"})
 
 
 @dataclass(frozen=True)
@@ -121,6 +124,13 @@ def _alignment_mode(params: Mapping[str, Any]) -> tuple[str, str | None] | None:
     return ("bwa" if aligner == "auto" else aligner), None
 
 
+def _explicit_reference(params: Mapping[str, Any]) -> str | None:
+    ref = params.get("ref")
+    if isinstance(ref, str) and not is_network_path(ref) and is_fasta_path(ref):
+        return ref
+    return None
+
+
 def _individual_plans(
     op: Operation,
     params: Mapping[str, Any],
@@ -147,6 +157,8 @@ def _individual_plans(
         if mode is None:
             return None
         aligner, preset = mode
+        if sys.platform == "darwin" and aligner in {"bwa", "bwa-mem2", "bwa-mem3"}:
+            return None  # The worker may stage native Metal checkpoints.
         paths = [params.get("r1"), params.get("r2")]
         if name == "align" and str(paths[0]).lower().endswith((".bam", ".cram")):
             return None  # The worker must first decide how to extract reads.
@@ -167,6 +179,17 @@ def _individual_plans(
     inputs = [path for path in paths if isinstance(path, str) and path]
     if not inputs or not outdir or any(is_network_path(p) for p in inputs):
         return None
+    threads = params.get("threads")
+    memory = params.get("memory")
+    if (name == "sort" or name in _ALIGNMENT_PLANS) and (not threads or not memory):
+        return None  # The worker resolves automatic resource limits.
+    if name == "sort":
+        memory = sort_memory(
+            str(threads),
+            str(memory),
+            input_bytes=Path(inputs[0]).stat().st_size,
+            log=False,
+        )
     from wgsextract_cli.core.resource_estimates import estimate_resources
 
     keep_fastq = bool(params.get("keep_fastq"))
@@ -176,21 +199,23 @@ def _individual_plans(
         output_dir=outdir,
         temp_dir=temp,
         output_format=format_,
-        threads=str(params.get("threads") or 1),
-        memory=str(params.get("memory") or "512M"),
+        threads=str(threads or 1),
+        memory=str(memory or "512M"),
         aligner=aligner,
         preset=preset,
         region=params.get("region"),
         extract_fastq=extract_fastq,
         keep_fastq=keep_fastq,
         fastq_dir=outdir if keep_fastq else temp,
+        reference=_explicit_reference(params),
     )
     amounts: dict[VolumeKey, DiskAmount] = {}
     unknown_device = False
     for resource in plan.resources:
-        # A pathless estimate concerns unspecified reference resources, not
-        # this job's working/output folders.
-        if resource.resource != "disk" or not resource.paths:
+        if resource.resource != "disk":
+            continue
+        if not resource.paths:
+            unknown_device |= resource.estimated_bytes is None
             continue
         devices = {volumes.of(path) for path in resource.paths}
         if len(devices) != 1 or None in devices:
@@ -230,6 +255,12 @@ def estimate_job_disk(
     if estimate is not None:
         return estimate
     destinations = {folder for folder in write_folders if folder}
+    unknown_reference = False
+    if op.name in _ALIGNMENT_PLANS:
+        if reference := _explicit_reference(params):
+            destinations.add(str(Path(reference).parent))
+        else:
+            unknown_reference = True
     if temp:
         destinations.add(temp)
     devices = {volumes.of(folder) for folder in destinations}
@@ -239,7 +270,7 @@ def estimate_job_disk(
             for device in devices
             if device is not None
         },
-        not destinations or None in devices,
+        unknown_reference or not destinations or None in devices,
     )
 
 
