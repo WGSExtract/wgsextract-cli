@@ -8,7 +8,7 @@ import os
 import re
 import stat
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
@@ -183,10 +183,19 @@ def _file_kind(
     return _kind(Path(parts[-1]), read_head)
 
 
-def genome_selection(guard: PathGuard, root_id: str, relative: str) -> GenomeSelection:
+@contextmanager
+def opened_genome(
+    guard: PathGuard,
+    root_id: str,
+    relative: str,
+    *,
+    allowed_storage: Callable[[Path], bool] | None = None,
+) -> Iterator[tuple[GenomeSelection, BinaryIO]]:
     root, parts = _selection(guard, root_id, relative)
     if not parts:
         raise RequestError(400, "usage", "Choose a supported genome file.")
+    if allowed_storage is not None and not allowed_storage(root.joinpath(*parts)):
+        raise _denied()
     with _directory(root, parts[:-1]) as directory:
         info = _entry_info(directory, parts[-1])
         if _linked(info):
@@ -195,8 +204,29 @@ def genome_selection(guard: PathGuard, root_id: str, relative: str) -> GenomeSel
         if kind is not None:
             with _open_file(directory, root, parts, info) as stream:
                 fingerprint = _fingerprint(stream, info)
-            return GenomeSelection(root.joinpath(*parts), kind, info, fingerprint)
+                stream.seek(0)
+                yield (
+                    GenomeSelection(root.joinpath(*parts), kind, info, fingerprint),
+                    stream,
+                )
+            return
     raise RequestError(400, "usage", "Choose a supported genome file.")
+
+
+def genome_selection(guard: PathGuard, root_id: str, relative: str) -> GenomeSelection:
+    with opened_genome(guard, root_id, relative) as (selection, _):
+        return selection
+
+
+@contextmanager
+def open_library_resource(root: Path, parts: tuple[str, ...]) -> Iterator[BinaryIO]:
+    """Open a known regular resource without following links under its root."""
+    with _directory(root, parts[:-1]) as directory:
+        info = _entry_info(directory, parts[-1])
+        if not stat.S_ISREG(info.st_mode) or _linked(info):
+            raise _denied()
+        with _open_file(directory, root, parts, info) as stream:
+            yield stream
 
 
 def browse(guard: PathGuard, root_id: str, relative: str) -> LibraryBrowse:
