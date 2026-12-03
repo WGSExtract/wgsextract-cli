@@ -119,7 +119,11 @@ def _run(request: dict[str, Any], control_in: TextIO, out: TextIO) -> int:
     with (
         scope,
         keep_awake(bool(settings.get("keep_awake"))),
-        execution_context.bound(result_card=request.get("card"), server_job=True),
+        execution_context.bound(
+            result_card=request.get("card"),
+            server_job=True,
+            conversion_evidence=request.get("conversion_evidence"),
+        ),
     ):
         boundary("start", 0.0)
         result = op.run(params, progress=progress, cancel=token, check=False).to_dict()

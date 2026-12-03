@@ -102,6 +102,22 @@ def test_1710_restarted_server_sse_reports_final_status(tmp_path, work):
         ]
 
 
+def test_2005_a_misnamed_job_record_does_not_authorize_the_wrong_job(tmp_path, work):
+    with _serve(tmp_path, [work]) as client:
+        status, job = client.request(
+            "POST", "/ops/example-genome/list?wait=10", {"target_root": str(work)}
+        )
+        assert (status, job["status"]) == (200, "succeeded")
+
+    record = tmp_path / "state" / "jobs" / f"{job['id']}.json"
+    record.rename(record.with_name("different-job.json"))
+    with _serve(tmp_path, [work]) as client:
+        status, error = client.request("GET", "/jobs/different-job")
+        assert status == 404
+        assert error["error"]["code"] == "unknown_job"
+        assert client.request("GET", "/jobs")[1]["jobs"] == []
+
+
 @pytest.mark.parametrize("writer", [False, True], ids=["read", "write"])
 def test_1710_stalled_sqlite_does_not_block_job_status(tmp_path, monkeypatch, writer):
     manager = JobManager(tmp_path / "jobs", config_path=None)

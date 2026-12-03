@@ -22,6 +22,7 @@ from typing import Any
 from urllib.parse import SplitResult, parse_qs, urlsplit
 
 from wgsextract_cli import __version__
+from wgsextract_cli.api._specs._server_bam import REMOVE
 
 from .http_limits import LimitedHandler, LimitedHTTPServer
 from .http_request import body_length, check_http_singletons, require_json
@@ -445,6 +446,12 @@ class Handler(LimitedHandler):
     def rerun_job(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
         self._require_empty_body()
         job = self._job(match)
+        if job.op == REMOVE:
+            raise RequestError(
+                409,
+                "confirmation_required",
+                "Submit source removal with a fresh confirmation.",
+            )
         op = find(job.op)
         params = self.server.guard.check(params_from_json(op, job.params))
         new = self.server.manager.submit(op, op.request_values(params), card=job.card)
