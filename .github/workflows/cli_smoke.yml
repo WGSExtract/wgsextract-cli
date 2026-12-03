@@ -34,9 +34,17 @@ jobs:
             ${{ matrix.os == 'windows-latest' && 'gatk' || '' }}
       - name: Build and Smoke Test Package
         run: pixi run package-smoke
-      - name: Build Package on Minimum Supported Python
+      - name: Smoke Test Installed Package on Python 3.10
         if: matrix.os == 'ubuntu-latest'
-        run: pixi run --no-install -e dev uv build --python 3.10 --out-dir out/package-py310
+        shell: bash
+        run: |
+          pixi run --no-install -e dev uv build --python 3.10 --out-dir out/package-py310
+          wheel=$(find out/package-py310 -name '*.whl' -print -quit)
+          test -n "$wheel"
+          pixi run --no-install -e dev uv run --no-project --python 3.10 --with "$wheel" \
+            wgsextract help microarray --json > out/package-py310/microarray-help.json
+          pixi run --no-install -e dev uv run --no-project --python 3.10 --with "$wheel" \
+            python -m unittest tests.test_output_schema_postponed
       - name: Run Benchmark
         env:
           GITHUB_TOKEN: ${{ github.token }}
