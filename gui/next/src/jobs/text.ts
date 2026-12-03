@@ -49,5 +49,4 @@ export const jobsText = {
   pathIssue: "The server can’t open a file from a folder it isn’t allowed to use.",
   previousJob: "View previous attempt", unknownDiagnostic: "The server did not include a message.",
   oldServer: "Update the CLI for detailed progress and offline reruns. You can still stop jobs.",
-  finishTime: (time: string) => `Finished ${time}`,
 };

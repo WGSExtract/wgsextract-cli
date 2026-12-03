@@ -35,7 +35,7 @@
     <div>
       <a class="back" href="#jobs">{text.back}</a>
       <h1>{job?.op ?? text.result}</h1>
-      {#if job}<p>{statusLabel[job.status]}{job.finished ? ` · ${text.finishTime(time(job.finished, true))}` : ""}</p>{/if}
+      {#if job}<p>{statusLabel[job.status]}{job.finished ? ` · ${time(job.finished, true)}` : ""}</p>{/if}
     </div>
   </header>
   {#if error}
