@@ -109,7 +109,7 @@ function cors(req) {
   const headers = {
     "Access-Control-Allow-Origin": req.headers.origin || "*",
     "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
-    "Access-Control-Allow-Headers": "Authorization, Content-Type, Last-Event-ID",
+    "Access-Control-Allow-Headers": "Authorization, Content-Type, Last-Event-ID, X-WGSE-Job-ID",
     "Access-Control-Max-Age": "600",
     Vary: "Origin",
   };

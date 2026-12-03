@@ -1,6 +1,7 @@
 // Preview catalog. See ARCHITECTURE.md for the translation handoff.
 export const text = {
   library: "Library",
+  convert: "Convert genome files",
   dnaTest: "DNA-test files",
   personUnavailable: "This person isn’t available in the library.",
   useDifferentFile: "Use a different file",
