@@ -42,6 +42,7 @@ import numpy as np
 
 from wgsextract_cli.core import acmg_data, read_scope, tabix_sites
 from wgsextract_cli.core.acmg_regions import region_tracks
+from wgsextract_cli.core.chromosomes import chromosome_name
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.download_progress import CancelEvent, format_bytes
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
@@ -63,8 +64,7 @@ _PAD = 1
 
 
 def contig_key(name: str) -> str:
-    key = name.removeprefix("chr")
-    return "MT" if key == "M" else key
+    return chromosome_name(name, prefixed=False)
 
 
 def build_for_run(

@@ -12,6 +12,7 @@ from typing import Literal
 
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._specs.genotyping import TypingParaphaseParams
+from wgsextract_cli.core.alignment.metadata import read_groups
 from wgsextract_cli.core.alignment.publication import (
     guard_alignment_output,
     refuse_output_aliases,
@@ -37,7 +38,6 @@ from wgsextract_cli.core.ref_library.assets import read_fai_lengths
 from wgsextract_cli.core.results import current_result, human_output, warn
 from wgsextract_cli.core.table_writer import Column, write_table
 from wgsextract_cli.core.temp_directory import move_file, scratch_directory
-from wgsextract_cli.core.ultima import read_groups
 from wgsextract_cli.core.utils import (
     MissingDependencyError,
     UsageError,

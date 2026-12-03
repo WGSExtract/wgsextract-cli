@@ -17,6 +17,7 @@ from typing import Any, Literal
 
 from wgsextract_cli.core import resource_releases
 from wgsextract_cli.core.builds import canonical_build
+from wgsextract_cli.core.chromosomes import strip_chr_prefix
 from wgsextract_cli.core.delta_documents import (
     ChangeArea,
     DeltaChangeDocument,
@@ -211,7 +212,7 @@ def _finding_key(finding: Mapping[str, Any]) -> str:
         and not str(variant.get("alt") or "").startswith("<")
     ):
         chrom = str(variant.get("chrom") or "")
-        chrom = chrom[3:] if chrom.lower().startswith("chr") else chrom
+        chrom = strip_chr_prefix(chrom, ignore_case=True)
         return f"{chrom}:{variant['pos']}:{variant.get('ref') or ''}:{variant.get('alt') or ''}"
     return str(finding.get("label") or "")
 
@@ -229,7 +230,7 @@ def _phase_set(finding: Mapping[str, Any]) -> tuple[str, str] | None:
         return None
     phase_set = str(variant.get("phase_set") or "")
     chrom = str(variant.get("chrom") or "")
-    return (chrom[3:] if chrom.lower().startswith("chr") else chrom), (
+    return strip_chr_prefix(chrom, ignore_case=True), (
         "" if phase_set == "." else phase_set
     )
 

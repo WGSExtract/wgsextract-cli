@@ -29,7 +29,7 @@ from wgsextract_cli.api._specs.qc import RelateParams
 from wgsextract_cli.commands.qc import _relate_vcf
 from wgsextract_cli.commands.vcf.basic import plain_reference
 from wgsextract_cli.core import sample_workspace, somalier_resources
-from wgsextract_cli.core.alignment.metadata import get_bam_header
+from wgsextract_cli.core.alignment.metadata import get_bam_header, read_group_samples
 from wgsextract_cli.core.builds import build_from_chr1_length, canonical_build
 from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,
@@ -55,7 +55,6 @@ from wgsextract_cli.core.table_writer import (
     write_table,
 )
 from wgsextract_cli.core.temp_directory import move_file, scratch_parent
-from wgsextract_cli.core.ultima import read_groups
 from wgsextract_cli.core.utils import (
     UsageError,
     WGSExtractError,
@@ -185,7 +184,7 @@ def _sample_names(path: str, kind: str, header: str) -> list[str]:
         line = next((x for x in header.splitlines() if x.startswith("#CHROM")), "")
         names = line.rstrip("\n").split("\t")[9:]
     else:
-        names = sorted({rg["SM"] for rg in read_groups(header) if rg.get("SM")})
+        names = sorted(read_group_samples(header))
         if len(names) > 1:
             raise WGSExtractError(
                 f"{path} has reads of several samples ({', '.join(names)}); "

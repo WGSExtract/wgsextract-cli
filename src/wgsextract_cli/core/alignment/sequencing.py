@@ -14,13 +14,12 @@ from wgsextract_cli.core.alignment.fastq_platform import (
     fastq_platform,
     fastq_sequencer,
 )
-from wgsextract_cli.core.alignment.metadata import get_bam_header
+from wgsextract_cli.core.alignment.metadata import get_bam_header, read_groups
 from wgsextract_cli.core.constants import SEQUENCERS
 from wgsextract_cli.core.paths import PathInput
 from wgsextract_cli.core.remote_input import is_url, remote_file
 from wgsextract_cli.core.results import current_result, warn
 from wgsextract_cli.core.sample_types import is_platform
-from wgsextract_cli.core.ultima import read_groups
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
 
 _READ_GROUPS = "read-group PL tag"

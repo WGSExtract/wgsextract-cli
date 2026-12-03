@@ -22,6 +22,7 @@ from importlib import resources
 from pathlib import Path
 
 from wgsextract_cli.core.builds import canonical_build
+from wgsextract_cli.core.chromosomes import chromosome_name, match_chromosome_name
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
 # Display names of the canonical build keys.
@@ -49,14 +50,12 @@ def build_name(build: str | None) -> str | None:
 
 def contig_key(name: str) -> str:
     """A contig's name without "chr", with M as MT: chr1 and 1 match."""
-    key = name.removeprefix("chr")
-    return "MT" if key == "M" else key
+    return chromosome_name(name, prefixed=False)
 
 
 def local_contig(name: str, available: Iterable[str]) -> str | None:
     """The input's own name for contig ``name`` (chr1 or 1, chrM or MT)."""
-    wanted = contig_key(name)
-    return next((c for c in available if contig_key(c) == wanted), None)
+    return match_chromosome_name(name, available)
 
 
 @dataclass(frozen=True)

@@ -21,6 +21,7 @@ from wgsextract_cli.core.annotation_resources import (
 )
 from wgsextract_cli.core.atomic_output import publish_output_set
 from wgsextract_cli.core.bgzf import ensure_bgzf
+from wgsextract_cli.core.chromosomes import chromosome_name
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.download_progress import DownloadCancelled
 from wgsextract_cli.core.execution_context import current
@@ -65,7 +66,8 @@ def _ploidy_template(x_par: tuple[int, int, int], y_len: int) -> str:
     for both contig namings: male chrX haploid outside the PARs."""
     par1_end, x_start, x_end = x_par
     lines = []
-    for x, y, mt in (("X", "Y", "MT"), ("chrX", "chrY", "chrM")):
+    for prefixed in (False, True):
+        x, y, mt = (chromosome_name(c, prefixed=prefixed) for c in ("X", "Y", "MT"))
         lines += [
             f"{x} 1 {par1_end} M 1", f"{x} {x_start} {x_end} M 1",
             f"{y} 1 {y_len} M 1", f"{y} 1 {y_len} F 0",

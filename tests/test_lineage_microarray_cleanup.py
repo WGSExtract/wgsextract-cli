@@ -20,8 +20,12 @@ from wgsextract_cli.commands._microarray import combined as _microarray_combined
 from wgsextract_cli.commands._microarray import vcf as _microarray_vcf
 from wgsextract_cli.commands.info import cache as info_cache
 from wgsextract_cli.commands.info import metrics
+from wgsextract_cli.commands.info.targets import read_bed
+from wgsextract_cli.commands.qc.fake_data import fake_contig_name
 from wgsextract_cli.core import variant_files
 from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.lookup.identifiers import local_contig
+from wgsextract_cli.core.panel import Annotations, reference_contigs
 from wgsextract_cli.core.pixi_tools import _join_command
 from wgsextract_cli.core.temp_directory import input_scratch_directory
 from wgsextract_cli.core.tool_catalog import JAVA_JAR
@@ -72,6 +76,38 @@ def test_match_chromosome_name_handles_aliases():
     assert variant_files.match_chromosome_name("MT", ["chr1", "chrM"]) == "chrM"
     assert variant_files.match_chromosome_name("Y", ["1", "Y"]) == "Y"
     assert variant_files.match_chromosome_name("chrY", ["chr1"]) is None
+
+
+@pytest.mark.parametrize(
+    ("query", "available", "expected"),
+    [
+        ("MT", ("chrM", "MT"), "MT"),
+        ("chrM", ("chrMT", "MT"), "MT"),
+        ("M", ("chrM",), "chrM"),
+        ("chrX", ("X",), "X"),
+        ("chrUn_KI270442v1", ("Un_KI270442v1",), "Un_KI270442v1"),
+    ],
+)
+def test_1925_bed_lookup_and_vcf_renaming_agree(tmp_path, query, available, expected):
+    bed = tmp_path / "targets.bed"
+    bed.write_text(f"{query}\t10\t20\n")
+    lengths = dict.fromkeys(available, 100)
+    assert read_bed(bed, lengths)[0].chrom == expected
+    notes = Annotations("hg38", "test", {query: 100}, {}, {}, {}, {})
+    assert reference_contigs(lengths, notes) == ({query: expected}, [])
+    assert local_contig(query, available) == expected
+    assert variant_files.match_chromosome_name(query, available) == expected
+    assert variant_files.chromosome_rename_mapping([query], available) == (
+        [] if expected == query else [(query, expected)]
+    )
+
+
+@pytest.mark.parametrize(("build", "mt"), [("hg19", "MT"), ("hg38", "chrM")])
+def test_1925_fake_reference_mitochondria_match_bed_targets(tmp_path, build, mt):
+    lengths = {fake_contig_name("chrMT", build): 100}
+    bed = tmp_path / "targets.bed"
+    bed.write_text("M\t10\t20\n")
+    assert read_bed(bed, lengths)[0].chrom == mt
 
 
 PLAIN_VCF = (

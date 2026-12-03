@@ -34,6 +34,7 @@ from wgsextract_cli.api._specs.qc import QcRohParams
 from wgsextract_cli.core import roh_af, roh_document, roh_regions
 from wgsextract_cli.core.atomic_output import atomic_output
 from wgsextract_cli.core.builds import canonical_build
+from wgsextract_cli.core.chromosomes import has_chr_prefix
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.errors import CodedError
 from wgsextract_cli.core.panel import load_annotations
@@ -107,7 +108,7 @@ def _chr_prefix(vcf: str, header_contigs: list[str]) -> bool:
     don't decide it."""
     for contig in header_contigs:
         if bare(contig) in roh_af.AUTOSOMES:
-            return contig.lower().startswith("chr")
+            return has_chr_prefix(contig, ignore_case=True)
     with popen(
         ["bcftools", "query", "-f", "%CHROM\n", vcf],
         stdout=subprocess.PIPE,
@@ -118,7 +119,7 @@ def _chr_prefix(vcf: str, header_contigs: list[str]) -> bool:
         try:
             for line in proc.stdout:
                 if bare(line.strip()) in roh_af.AUTOSOMES:
-                    return line.lower().startswith("chr")
+                    return has_chr_prefix(line, ignore_case=True)
         finally:
             proc.kill()
     return False

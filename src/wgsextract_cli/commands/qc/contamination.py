@@ -22,8 +22,9 @@ from pathlib import Path
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._specs.qc import QcContaminationParams
 from wgsextract_cli.core import contamination, sample_workspace
-from wgsextract_cli.core.alignment.metadata import get_bam_header
+from wgsextract_cli.core.alignment.metadata import get_bam_header, read_group_samples
 from wgsextract_cli.core.atomic_output import atomic_output
+from wgsextract_cli.core.chromosomes import toggle_chr_prefix
 from wgsextract_cli.core.paths import expand_path
 from wgsextract_cli.core.pixi_tools import pixi_env_prefix
 from wgsextract_cli.core.results import current_result, warn
@@ -86,11 +87,6 @@ def _panel_prefix(
     return prefix
 
 
-def _other_naming(name: str) -> str:
-    """chr20 as 20, and 20 as chr20."""
-    return name[3:] if name.startswith("chr") else f"chr{name}"
-
-
 def _matching_panel(prefix: str, aln: Alignment, work: str) -> str:
     """The panel with its contigs named as the alignment's (chr20 or 20): the
     1000 Genomes GRCh37 panel names them 20, the GRCh38 one chr20. Decided by
@@ -99,7 +95,7 @@ def _matching_panel(prefix: str, aln: Alignment, work: str) -> str:
         contigs = {line.split("\t", 1)[0] for line in f if line.strip()}
     if contigs & aln.lengths.keys():
         return prefix
-    renamed = {c: _other_naming(c) for c in contigs}
+    renamed = {c: toggle_chr_prefix(c) for c in contigs}
     if not set(renamed.values()) & aln.lengths.keys():
         raise WGSExtractError(
             "None of the contigs of the VerifyBamID2 panel are in the input "
@@ -122,7 +118,7 @@ def _matching_panel(prefix: str, aln: Alignment, work: str) -> str:
 
 def _require_one_sample(path: str, reference: str | None) -> None:
     header = get_bam_header(path, reference) or ""
-    samples = set(re.findall(r"^@RG\t(?:.*\t)?SM:([^\t\n]+)", header, re.MULTILINE))
+    samples = read_group_samples(header)
     if len(samples) > 1:
         raise WGSExtractError(
             "qc contamination needs a single-sample alignment; this one has read "

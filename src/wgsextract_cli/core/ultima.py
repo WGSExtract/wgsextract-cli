@@ -22,6 +22,11 @@ import sys
 from dataclasses import dataclass
 from os import fspath
 
+from wgsextract_cli.core.alignment.metadata import (
+    get_bam_header,
+    read_group_fields,
+    read_groups,
+)
 from wgsextract_cli.core.paths import PathInput
 from wgsextract_cli.core.utils import run_command
 
@@ -36,24 +41,12 @@ _REVERSED_TAGS = (b"tp:B:", b"t0:Z:")
 _SNIFF_READS = 200
 
 
-def read_groups(header: str) -> list[dict[str, str]]:
-    """The fields of each @RG line in a SAM header."""
-    groups = []
-    for line in header.splitlines():
-        if line.startswith("@RG\t"):
-            fields = (f.split(":", 1) for f in line.split("\t")[1:] if ":" in f)
-            groups.append(dict(fields))
-    return groups
-
-
 def is_ultima_header(header: str) -> bool:
     return any(rg.get("PL", "").upper() == PLATFORM for rg in read_groups(header))
 
 
 def alignment_is_ultima(alignment: PathInput) -> bool:
     """Whether a BAM/CRAM's read groups say it came from an Ultima sequencer."""
-    from wgsextract_cli.core.alignment.metadata import get_bam_header
-
     return is_ultima_header(get_bam_header(alignment))
 
 
@@ -182,14 +175,13 @@ class FlowTagFlipper:
     def header(self, line: bytes) -> None:
         if not line.startswith(b"@RG\t"):
             return
-        fields = dict(
-            f.split(b":", 1) for f in line.rstrip(b"\r\n").split(b"\t")[1:] if b":" in f
-        )
-        group = fields.get(b"ID", b"")
+        # Latin-1 round-trips arbitrary read group ID bytes in the SAM stream.
+        fields = dict(read_group_fields(line.decode("latin-1")) or [])
+        group = fields.get("ID", "").encode("latin-1")
         if self.first_group is None:
             self.first_group = group
-            self.default = fields.get(b"tp") == b"reference"
-        if fields.get(b"tp") == b"reference":
+            self.default = fields.get("tp") == "reference"
+        if fields.get("tp") == "reference":
             self.reference_groups.add(group)
 
     def flip(self, record: bytes) -> bytes:

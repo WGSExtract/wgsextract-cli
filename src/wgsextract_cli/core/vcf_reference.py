@@ -37,6 +37,7 @@ from wgsextract_cli.core.builds import (
     canonical_build,
     display_build,
 )
+from wgsextract_cli.core.chromosomes import chromosome_name, has_chr_prefix
 from wgsextract_cli.core.constants import MODEL_TAGS_BY_CODE, REFERENCE_MODELS
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.process_registry import managed_process
@@ -119,16 +120,11 @@ class VcfReferenceDetection:
 
 
 def _canonical_chrom(name: str) -> str:
-    clean = name.strip()
-    if clean.lower().startswith("chr"):
-        clean = clean[3:]
-    if clean.upper() in ("M", "MT"):
-        return "M"
-    return clean.upper()
+    return chromosome_name(name.strip().upper(), prefixed=False, ignore_case=True)
 
 
 def _naming_from_chroms(chroms: Sequence[str]) -> str:
-    if any(c.startswith(("chr", "CHR")) for c in chroms):
+    if any(has_chr_prefix(c, ignore_case=True) for c in chroms):
         return "Chr"
     if any(c in {"1", "2", "X", "Y", "MT"} for c in chroms):
         return "Num"
@@ -380,7 +376,10 @@ def _match_rsids(
             if site.rsid in sqlite_tested[build]:
                 continue
             tested[build] += 1
-            if _canonical_chrom(site.chrom) == diag_chrom and site.pos == pos:
+            if (
+                _canonical_chrom(site.chrom) == _canonical_chrom(diag_chrom)
+                and site.pos == pos
+            ):
                 counts[build] += 1
 
     ranked = [

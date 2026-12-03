@@ -25,7 +25,7 @@ from threading import Event
 
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api.vcf_specs.calling import VcfPhaseParams
-from wgsextract_cli.core.alignment.metadata import get_bam_header
+from wgsextract_cli.core.alignment.metadata import get_bam_header, read_group_samples
 from wgsextract_cli.core.alignment.publication import (
     guard_alignment_output,
     staged_alignment_output,
@@ -49,7 +49,6 @@ from wgsextract_cli.core.space_free_paths import (
 )
 from wgsextract_cli.core.stop import completed
 from wgsextract_cli.core.temp_directory import move_file, scratch_parent
-from wgsextract_cli.core.ultima import read_groups
 from wgsextract_cli.core.utils import (
     UsageError,
     WGSExtractError,
@@ -103,7 +102,7 @@ def phase_sample(vcf: str, header: str, selected: str | None) -> str:
     from wgsextract_cli.core.vcf_samples import list_samples, vcf_sample_index
 
     samples = list_samples(vcf)
-    names = {group["SM"] for group in read_groups(header) if group.get("SM")}
+    names = set(read_group_samples(header))
     # The phasers use every read (their @RG SM may not match the VCF's name),
     # so another individual's reads would be phased in.
     if len(names) > 1:

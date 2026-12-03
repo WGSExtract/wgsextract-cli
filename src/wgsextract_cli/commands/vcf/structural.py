@@ -12,7 +12,7 @@ from typing import IO
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api.vcf_specs.calling import VcfCnvParams, VcfSvParams
 from wgsextract_cli.core.alignment.cram_staging import stage_bam
-from wgsextract_cli.core.alignment.metadata import get_bam_header
+from wgsextract_cli.core.alignment.metadata import get_bam_header, read_group_samples
 from wgsextract_cli.core.alignment.samtools_commands import (
     SAMTOOLS_SORT_DEFAULT_MEMORY,
     regular_files_bytes,
@@ -46,7 +46,6 @@ from wgsextract_cli.core.region_selection import (
 )
 from wgsextract_cli.core.results import current_result, warn
 from wgsextract_cli.core.temp_directory import scratch_parent
-from wgsextract_cli.core.ultima import read_groups
 from wgsextract_cli.core.utils import (
     MissingDependencyError,
     UsageError,
@@ -439,7 +438,7 @@ def run_sv_sniffles(params: VcfSvParams) -> None:
             cmd += ["--tandem-repeats", tandem_repeats]
         # Sniffles names the sample "SAMPLE" unless told; match the other callers.
         header = get_bam_header(input_file, ref)
-        samples = {g["SM"] for g in read_groups(header) if g.get("SM")}
+        samples = set(read_group_samples(header))
         if len(samples) == 1:
             cmd += ["--sample-id", samples.pop()]
         if setup.intervals is not None:

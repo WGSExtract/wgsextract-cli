@@ -9,6 +9,7 @@ from pathlib import Path
 
 from wgsextract_cli.api.vcf_specs.files import VcfMergeParams
 from wgsextract_cli.core.atomic_output import safe_output
+from wgsextract_cli.core.chromosomes import strip_chr_prefix
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.output_location import single_output_path
 from wgsextract_cli.core.paths import absolute_path, same_path
@@ -116,7 +117,7 @@ def _contig_lengths(vcf: str) -> dict[str, int]:
 def _contig_key(contig: str) -> str:
     """(AI): One name for a chromosome however a build spells it, so ``1`` and
     ``chr1`` (or ``MT`` and ``chrM``) are compared as the same contig."""
-    name = contig.lower().removeprefix("chr")
+    name = strip_chr_prefix(contig.lower())
     return "m" if name == "mt" else name
 
 

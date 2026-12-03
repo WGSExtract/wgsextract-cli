@@ -35,6 +35,7 @@ from dataclasses import InitVar, dataclass, field, replace
 from functools import cached_property
 from pathlib import Path
 
+from wgsextract_cli.core.chromosomes import chromosome_name
 from wgsextract_cli.core.clair3_reference_shadow import (
     CLAIR3_DELETION_DEPTH as CLAIR3_DELETION_DEPTH,
 )
@@ -691,8 +692,7 @@ def site_state(states: Iterable[State]) -> State:
 
 
 def _contig_key(name: str) -> str:
-    key = name.removeprefix("chr")
-    return "MT" if key == "M" else key
+    return chromosome_name(name, prefixed=False)
 
 
 def site_states(

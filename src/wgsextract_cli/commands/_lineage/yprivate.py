@@ -16,7 +16,7 @@ from typing import Any
 
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._specs.lineage import YPrivateParams
-from wgsextract_cli.core.alignment.metadata import get_bam_header
+from wgsextract_cli.core.alignment.metadata import get_bam_header, read_group_samples
 from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,
     verify_dependencies,
@@ -458,9 +458,7 @@ def run_y_private(params: YPrivateParams) -> None:
         chr_y = _y_contig(list(contigs), vcf=input_file)
     else:
         bam_header = get_bam_header(input_file)
-        read_groups = set(
-            re.findall(r"^@RG\t(?:.*\t)?SM:([^\t\n]+)", bam_header, re.MULTILINE)
-        )
+        read_groups = read_group_samples(bam_header)
         if len(read_groups) > 1:
             raise WGSExtractError(
                 "lineage y-private needs one sample's reads; this alignment's "

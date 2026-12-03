@@ -88,9 +88,9 @@ def header_lengths(header: str) -> dict[str, int]:
 
 def header_samples(header: str, kind: str) -> list[str]:
     if kind in ("bam", "cram"):
-        from wgsextract_cli.core.ultima import read_groups
+        from wgsextract_cli.core.alignment.metadata import read_group_samples
 
-        return sorted({g["SM"] for g in read_groups(header) if g.get("SM")})
+        return sorted(read_group_samples(header))
     from wgsextract_cli.core.vcf_samples import header_samples as vcf_header_samples
 
     return vcf_header_samples(header)
@@ -98,7 +98,7 @@ def header_samples(header: str, kind: str) -> list[str]:
 
 def alignment_samples(path: Path, *, require_complete: bool = True) -> list[str] | None:
     """Read alignment SMs offline. Whole-file evidence needs every group named."""
-    from wgsextract_cli.core.ultima import read_groups
+    from wgsextract_cli.core.alignment.metadata import read_groups
 
     if not path.is_file():
         return None

@@ -15,6 +15,7 @@ from contextlib import ExitStack
 from dataclasses import replace
 from pathlib import Path
 
+from wgsextract_cli.core.chromosomes import chromosome_aliases
 from wgsextract_cli.core.reference_evidence import (
     ReferenceEvidence,
     State,
@@ -26,7 +27,7 @@ from wgsextract_cli.core.variant_files import vcf_index_chromosomes
 
 from .markers import Call, ad_call, gt_call
 
-Y_NAMES = ("Y", "chrY")
+Y_NAMES = chromosome_aliases("Y")
 
 
 def _call(fields: list[str], block: bool, quality: int) -> Call:

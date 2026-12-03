@@ -9,6 +9,7 @@ from wgsextract_cli.core.builds import (
     is_hg37_build,
     is_t2t_build,
 )
+from wgsextract_cli.core.chromosomes import chromosome_name
 from wgsextract_cli.core.results import current_result
 from wgsextract_cli.core.utils import (
     UsageError,
@@ -31,10 +32,7 @@ from .bam_writer import (
 
 def fake_contig_name(chrom: str, build: str) -> str:
     """Contig name the scaled fake-data generator uses for ``chrom`` under ``build``."""
-    bare = chrom.removeprefix("chr")
-    if bare.upper() in {"M", "MT"}:
-        return "MT" if is_hg37_build(build) else "chrM"
-    return bare if is_hg37_build(build) else f"chr{bare}"
+    return chromosome_name(chrom, prefixed=not is_hg37_build(build), ignore_case=True)
 
 
 def _apply_legacy_variants(

@@ -19,6 +19,7 @@ from importlib.resources import files
 from pathlib import Path
 
 from wgsextract_cli.api._runtime import checkpoint
+from wgsextract_cli.core.chromosomes import strip_chr_prefix
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
 from wgsextract_cli.core.temp_directory import scratch_parent
 from wgsextract_cli.core.utils import WGSExtractError, run_command
@@ -43,7 +44,7 @@ def catalog_rows(aln: Alignment, caller: str) -> list[str]:
         if line.startswith("#"):
             continue
         chrom, rest = line.split("\t", 1)
-        rows.append(f"{aln.contig(chrom.removeprefix('chr'))}\t{rest}")
+        rows.append(f"{aln.contig(strip_chr_prefix(chrom))}\t{rest}")
     return rows
 
 
@@ -150,7 +151,8 @@ def run_longtr(
     haploid = [
         chrom
         for chrom in chroms
-        if chrom in ("Y", "chrY") or (x_copies == 1 and chrom in ("X", "chrX"))
+        if strip_chr_prefix(chrom) == "Y"
+        or (x_copies == 1 and strip_chr_prefix(chrom) == "X")
     ]
     output = f"{prefix}.vcf.gz"
     label = aln.stem.replace(",", "_")  # LongTR splits these at commas.
