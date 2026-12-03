@@ -25,7 +25,7 @@ export const verificationText = {
   restore: "To restore the original, move the file from the recovery folder back to the original path. Don’t overwrite an existing file.",
   noReceipt: "The server did not return verification that can authorize a move.",
   noMoveReceipt: "The server did not return a usable recovery location. Check the original folder and the job log before doing anything else.",
-  notMoved: "The server could not move the original. It remains at its original path. Check that the folder is writable and consult the job log.",
+  notMoved: "The server did not move the original. Check the original path and the job log.",
   staleMove: "These files no longer match the verification. Keep the original and make a new conversion before trying again.",
   unknownMove: "Couldn’t confirm the outcome of the move. Check the job and look for the original or its recovery folder before doing anything else. Don’t submit another move.",
   unknownVerification: "Couldn’t refresh verification. Check the job status again.",

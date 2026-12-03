@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
+import { Buffer } from "node:buffer";
+import { randomBytes } from "node:crypto";
+import { once } from "node:events";
 import { existsSync } from "node:fs";
-import { mkdir } from "node:fs/promises";
+import { mkdir, unlink, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import test from "node:test";
@@ -154,6 +158,44 @@ test("Library refreshes when a conversion finishes after leaving the form", { ti
 
 test("guided mock submissions cannot be enabled on the real API preview", { timeout: 10_000 }, async (t) => {
   await assert.rejects(startPreview(t, ["--mock-guided", "--api", "real"]), /requires a loopback mock preview/);
+});
+
+test("the protected real review preview never proxies conversion follow-ups", {
+  timeout: 15_000,
+  skip: !existsSync(new URL("../scripts/real-api.mjs", import.meta.url)) && "The protected real preview is not present on this branch",
+}, async (t) => {
+  const password = randomBytes(32).toString("hex");
+  const token = randomBytes(16).toString("hex");
+  const headers = { authorization: `Basic ${Buffer.from(`review:${password}`).toString("base64")}` };
+  const upstream = createServer((request, response) => {
+    if (request.headers.authorization !== `Bearer ${token}`) return response.writeHead(401).end();
+    response.writeHead(200, { "content-type": "application/json" })
+      .end(JSON.stringify({ name: "wgsextract", version: "fixture" }));
+  });
+  upstream.listen(0, "127.0.0.1");
+  t.after(() => { upstream.closeAllConnections(); upstream.close(); });
+  await once(upstream, "listening");
+  const directory = new URL("../../../out/w5d/", import.meta.url);
+  const discovery = new URL(`review-discovery-${process.pid}.json`, directory);
+  const credentials = new URL(`review-password-${process.pid}`, directory);
+  await mkdir(directory, { recursive: true });
+  await writeFile(discovery, JSON.stringify({
+    url: `http://127.0.0.1:${upstream.address().port}/v1`, token, pid: process.pid,
+  }), { mode: 0o600, flag: "wx" });
+  t.after(() => unlink(discovery));
+  await writeFile(credentials, password, { mode: 0o600, flag: "wx" });
+  t.after(() => unlink(credentials));
+  const url = await startPreview(t, [
+    "--api", "real", "--server-json", fileURLToPath(discovery), "--review-password-file", fileURLToPath(credentials),
+  ], headers);
+  for (const route of ["bam/verify-conversion", "bam/remove-source"]) {
+    const operation = `${url}/v1/ops/${route}`;
+    assert.equal((await fetch(operation, { headers })).status, 404);
+    const response = await fetch(operation, {
+      method: "POST", headers: { ...headers, "content-type": "application/json", origin: url }, body: "{}",
+    });
+    assert.equal(response.status, 404);
+  }
 });
 
 async function conversionFollowUps(t, options = {}) {

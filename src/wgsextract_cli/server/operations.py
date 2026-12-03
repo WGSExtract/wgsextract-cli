@@ -25,6 +25,7 @@ from wgsextract_cli.api._params import (
     with_config_defaults,
 )
 from wgsextract_cli.api._runtime import READ_ONLY_COMMANDS
+from wgsextract_cli.api._specs._server_bam import REMOVE
 from wgsextract_cli.commands._certification import (
     Certification,
     command_certification,
@@ -36,7 +37,7 @@ from wgsextract_cli.core.remote_input import is_url
 from wgsextract_cli.core.results import CommandResult
 from wgsextract_cli.core.utils import UsageError
 
-from .transport import Error, Kind, OperationSummary
+from .transport import Error, Kind, OperationDescription, OperationSummary
 
 # Quick reads that describe a sample or the reference library; everything else
 # makes new files, takes longer or changes what is recorded about a sample, so
@@ -156,6 +157,17 @@ class Operation:
         if self.may_delete:
             out["destructive"] = True
         return out
+
+    def describe_http(self, allow_destructive: bool) -> OperationDescription:
+        description = OperationDescription(
+            **self.describe(),
+            command=self.command,
+            params=self.schema(),
+            destructive_allowed=allow_destructive,
+        )
+        if self.name != REMOVE:
+            description.pop("destructive_allowed")
+        return description
 
 
 def _group_modules() -> list[ModuleType]:

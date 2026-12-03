@@ -336,7 +336,8 @@ Only present removal after successful verification, and confirm the exact
 source path with the user first. `GET /v1/ops/bam/remove-source` reports
 `destructive_allowed` for the current server session; a client should only
 offer the move when it is `true`. This is not authorization for a later
-request: the server checks its opt-in and the receipt again on submission. Then send
+request: the server checks its opt-in and the receipt again on submission.
+Then send
 `POST /v1/ops/bam/remove-source` with
 `{"verification_job_id":"<verification job ID>","confirmed":true}`.
 The server must have been started with `--allow-destructive`. It refuses the

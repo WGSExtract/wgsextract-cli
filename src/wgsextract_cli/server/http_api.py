@@ -32,7 +32,7 @@ from .jobs import JobManager
 from .listener import check_headers, exact_headers, local_hosts, parse_listener
 from .operations import PathGuard, RequestError, find, operations, params_from_json
 from .queries import QUERIES
-from .transport import Health, Index, Jobs, OperationDescription, Operations
+from .transport import Health, Index, Jobs, Operations
 from .transport import Job as JobView
 
 BODY_TIMEOUT_SECONDS = 10.0
@@ -378,15 +378,7 @@ class Handler(LimitedHandler):
 
     def describe_op(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
         op = find(match["op"])
-        description = OperationDescription(
-            **op.describe(),
-            command=op.command,
-            params=op.schema(),
-            destructive_allowed=self.server.guard.allow_destructive,
-        )
-        if op.name != REMOVE:
-            description.pop("destructive_allowed")
-        self._send_json(200, description)
+        self._send_json(200, op.describe_http(self.server.guard.allow_destructive))
 
     def run_op(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
         # Closing with unread POST data can reset the connection before the
