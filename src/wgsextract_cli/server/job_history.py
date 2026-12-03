@@ -7,6 +7,8 @@ import threading
 from contextlib import closing
 from pathlib import Path
 
+from wgsextract_cli.api._specs._server_bam import REMOVE
+
 from .job_record import Job, job_timestamp, read_record, save_record
 from .transport import JobSummary
 
@@ -32,8 +34,12 @@ class JobHistory:
                     job.finished = job.finished or job_timestamp()
                     job.error = {
                         "kind": "cancelled",
-                        "message": "The server stopped before the job finished; "
-                        "rerun it to resume from its completed steps.",
+                        "message": (
+                            "Source removal was interrupted. Check the original path and the recovery folder before trying again."
+                            if job.op == REMOVE
+                            else "The server stopped before the job finished; "
+                            "rerun it to resume from its completed steps."
+                        ),
                     }
                     save_record(directory, job.record())
                 self._index(db, job)
