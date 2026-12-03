@@ -78,6 +78,7 @@ ADVANCED_OPTIONS: dict[str, tuple[str, ...]] = {
     "vcf deepvariant": (
         "--checkpoint",
         "--batch-size",
+        "--direct-cram31",
         "--model-type",
         "--no-gpu-memory-check",
     ),

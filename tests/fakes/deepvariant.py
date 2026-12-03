@@ -203,7 +203,7 @@ task, reads, ref = int(opts["task"]), opts["reads"], opts["ref"]
 with open(reads, "rb") as source:
     head = source.read(6)
 version = list(head[4:6]) if head[:4] == b"CRAM" else None
-if version and version >= [3, 1]:
+if version and version >= [3, 1] and not state().get("cram31"):
     # The images' htslib 1.18 can't decode some valid CRAM 3.1 blocks.
     sys.exit("[E::rans_uncompress_O1_4x16] Failed to decode a CRAM 3.1 block")
 if not any(os.path.exists(reads + s) for s in (".bai", ".crai", ".csi")):
@@ -429,8 +429,9 @@ class FakeDeepVariant:
 
     run_deepvariant --dry_run=true prints its stage commands; make_examples
     runs under a GNU parallel that keeps a job log, and like the images'
-    htslib 1.18 can't read CRAM 3.1; postprocess_variants calls the reads
-    with bcftools. Each tool fails if our PYTHONPATH leaks into it, and
+    htslib 1.18 can't read CRAM 3.1 unless enabled for a test;
+    postprocess_variants calls the reads with bcftools.
+    Each tool fails if our PYTHONPATH leaks into it, and
     run_deepvariant if stdin is open. ``fail`` makes a stage die; ``runs``
     are what each tool was asked to do.
     """
@@ -493,6 +494,11 @@ class FakeDeepVariant:
     def set_helpfull(self, text: str) -> None:
         """What postprocess_variants --helpfull prints."""
         self._state["helpfull"] = text
+        self._save()
+
+    def enable_cram31(self) -> None:
+        """Use real samtools and bcftools to read CRAM 3.1 at the caller boundary."""
+        self._state["cram31"] = True
         self._save()
 
     def runs(self, tool: str | None = None) -> list[dict[str, Any]]:
