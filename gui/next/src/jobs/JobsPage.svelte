@@ -13,7 +13,7 @@
   const sections = $derived([
     { title: text.running, jobs: groups.running, empty: text.nothingRunning },
     { title: text.queued, jobs: groups.queued, empty: text.nothingQueued },
-    { title: text.downloads, note: text.downloadPolicy },
+    { title: text.downloads, jobs: groups.downloads, empty: text.noDownloads },
     { title: text.attention, jobs: groups.attention, empty: text.nothingStopped },
     { title: text.history, jobs: groups.history, empty: text.noHistory, note: text.historyHelp },
   ]);
@@ -117,7 +117,7 @@
 
 <dialog class="job-dialog" aria-labelledby="job-stop-title" bind:this={confirmation} onclose={() => { target = undefined; }}>
   <h2 id="job-stop-title">{text.stopTitle(target?.op ?? "")}</h2>
-  <p>{text.stopCopy}</p>
+  <p>{target?.lane === "download" ? text.stopDownloadCopy : text.stopCopy}</p>
   <div class="job-row job-dialog-actions">
     <button class="job-button" type="button" bind:this={keep} onclick={() => confirmation.close()}>{text.keepRunning}</button>
     <button class="job-button job-confirm-stop" type="button" onclick={confirmStop}>{text.confirmStop}</button>

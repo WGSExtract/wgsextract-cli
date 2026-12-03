@@ -160,7 +160,7 @@ implement still return its normal 404.
 | `GET /v1/jobs/{id}/events` | Server-sent events: status changes and progress; ends when the job does |
 | `GET /v1/jobs/{id}/log?tail=N` | The last N lines of the job's log (default 200; 0 for all) |
 | `DELETE /v1/jobs/{id}` | Cancel a queued or running job |
-| `POST /v1/jobs/{id}/rerun?resume=1&offline=1` | Start a new job with the same parameters; optional resume and offline restrictions; no request body |
+| `POST /v1/jobs/{id}/rerun?resume=1&offline=1` | Start a new job with the same parameters; optional resume and offline restrictions. To resume a download, use `resume=1&download=1` instead. No request body. |
 | `GET /v1/manifest?path=&full=1` | A result manifest (`*.manifest.json`); `provenance` only with `full=1` |
 | `GET /v1/variants?path=&gene=&rsid=&region=&clinvar=&min_confidence=&columns=&limit=&cursor=` | Rows of a `vcf table` output; see [Lookups](#lookups) |
 | `GET /v1/report?path=&section=` | A sample's personal report; see [Lookups](#lookups) |
@@ -476,13 +476,30 @@ curl -H "Authorization: ******" \
   rather than an event stream if only one connection is available.
 
 - **Queries and jobs.** Quick queries (`info`, `info/chip`, `sample/show`,
-  `ref/status`, `ref/library-list`) start at once. Other operations queue: `--max-jobs`
-  (setting `server_max_jobs`, default 1) of them run at a time. Jobs that save to
-  the same folder run one after another, since commands use fixed file
-  names there. `ref/index`, `ref/count-ns` and `ref/verify` save beside
-  their FASTA, so they need no `outdir`; given a library folder, they also
-  hold its `genomes` folder. The library installers hold their library and
-  its `genomes` folder.
+  `ref/status`, `ref/library-list`) start at once. Analysis jobs and dedicated
+  downloads have independent limits (`--max-jobs`, default 1, and
+  `--max-downloads`, default 3). The job response and both job listings mark
+  dedicated downloads with `"lane": "download"`. These include explicit catalog
+  installs (`ref/library`, `vep/download`, `example-genome/download`) and
+  dedicated resource fetches (for example `ref/cytobands` with `download: true`).
+  Local indexing, imports, deletion and analysis that may fetch prerequisites
+  stay in the analysis lane. An install can still verify and prepare its own
+  download locally. Jobs that save to the same folder run one after another
+  across both lanes because commands use fixed file names there. `ref/index`,
+  `ref/count-ns` and `ref/verify` save beside their FASTA; given a library folder
+  they also hold its `genomes` folder. Library installers hold both folders.
+- **Resuming downloads.** `POST /v1/jobs/{id}/rerun?resume=1&download=1`
+  explicitly starts a new attempt for a cancelled, failed or interrupted
+  download. It never accepts a source URL from the caller. The installer uses
+  its existing partial only when it matches the source URL and integrity
+  checks; when it cannot resume, it starts again. `offline=1` cannot be used to
+  authorize a transfer. The original job's network mode (bounded by the current
+  server's mode) still applies. In Low mode, also send `allow_large_download=1`
+  after confirming the bulk transfer; the old job's bulk consent isn't reused.
+  A forced example download can leave some previous files untouched; restart it
+  with `force` rather than resuming it here. Aspera does not report live byte
+  counts or ETA, and older Aspera partials with no source record restart once
+  rather than reusing bytes from an unknown URL.
 - **Isolation.** Each job runs the API function in its own worker process.
   A crash or a cancel affects only that job. Its log, at the CLI's log level
   (`--debug` for more), is `<state>/server/jobs/<id>.log`. A worker gets its
@@ -778,6 +795,7 @@ running ones and removes the job records, as on stdio.
 | `server.viewer_files` | | false |
 | `server_allowed_paths` | `--allow DIR` (adds) | none, plus the library and output folders |
 | `server_max_jobs` | `--max-jobs` | 1 |
+| `server_max_downloads` | `--max-downloads` | 3 |
 | `server_mcp_transport` | `--mcp-transport stdio\|http` (implies `--mcp`) | stdio |
 | `server_mcp_port` | `--port`, for MCP over HTTP | 0: any free port |
 | | `--allow-destructive` | off: requests that delete data are refused |

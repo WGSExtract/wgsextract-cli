@@ -398,6 +398,10 @@ class PathGuard(FolderScope):
                 "usage",
                 "Confirm the current catalog entry with its removal token.",
             )
+        return self.check_locations(params)
+
+    def check_locations(self, params: Params) -> Params:
+        """Check effective paths after the caller has authorized the operation."""
         self._check_paths(params)
         params = with_config_defaults(params, only={"outdir"})
         self._check_paths(params)

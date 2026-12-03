@@ -42,13 +42,35 @@ def rerun(
         )
     op = find(job.op)
     values = job.params
-    if flag(query, "resume"):
+    resume = flag(query, "resume")
+    offline = flag(query, "offline")
+    download = flag(query, "download")
+    if job.is_download:
+        if not (resume and download) or offline:
+            raise RequestError(
+                403,
+                "download_confirmation_required",
+                "Resume this transfer with resume=1&download=1, without offline=1.",
+            )
+        if job.status not in {"cancelled", "interrupted", "failed"}:
+            raise RequestError(409, "resume_unavailable", "This download finished.")
+        if values.get("force"):
+            raise RequestError(
+                409,
+                "resume_unavailable",
+                "A forced download may not have replaced every selected file; "
+                "start a new forced download to replace them all.",
+            )
+        values["allow_large_download"] = flag(query, "allow_large_download")
+    elif download or flag(query, "allow_large_download"):
+        raise RequestError(400, "usage", "This is not a dedicated download job.")
+    elif resume:
         if job.status != "interrupted" or not supports_step_resume(values):
             raise RequestError(
                 409, "resume_unavailable", "This job does not support step resume."
             )
         values.update(restart=False, force_steps=[])
-    if flag(query, "offline"):
+    if offline:
         values["network"] = "off"
     params = guard.check(params_from_json(op, values))
     return manager.submit(op, op.request_values(params), card=job.card, rerun_of=job.id)
@@ -67,9 +89,13 @@ DETAIL = boolean_query(
     "detail", "Include progress, error and output and warning counts."
 )
 RESUME = boolean_query(
-    "resume", "Resume an interrupted workflow without its force options."
+    "resume", "Resume an interrupted workflow or an explicitly confirmed download."
 )
 OFFLINE = boolean_query("offline", "Restrict the rerun to offline operation.")
+DOWNLOAD = boolean_query("download", "Confirm a new attempt to resume a download.")
+LARGE_DOWNLOAD = boolean_query(
+    "allow_large_download", "Confirm a bulk download in low network mode."
+)
 LIST_RESPONSE = {
     "description": "The jobs (DetailedJobs with detail=1).",
     "content": {

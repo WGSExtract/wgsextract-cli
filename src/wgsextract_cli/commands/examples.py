@@ -31,13 +31,15 @@ from wgsextract_cli.api._specs.examples import (
     _partial_path,
 )
 from wgsextract_cli.cli.registration.examples import register as register
+from wgsextract_cli.core.atomic_output import publication_lock
 from wgsextract_cli.core.config import configured_mygenomes_library
-from wgsextract_cli.core.download_progress import redact_urls
+from wgsextract_cli.core.download_progress import redact_urls, report_transfer
 from wgsextract_cli.core.genome_library import GENOME_CONFIG_NAME
 from wgsextract_cli.core.ref_library.download_manifest import (
     manifest_path,
     verify_if_recorded,
 )
+from wgsextract_cli.core.ref_library.download_resume import bind_single_partial
 from wgsextract_cli.core.ref_library.downloads import download_file
 from wgsextract_cli.core.results import current_result, human_output
 from wgsextract_cli.core.utils import (
@@ -87,6 +89,29 @@ def _planned_downloads(
     ]
 
 
+def _aspera_transfer(source: str, partial: Path, key: Path, destination: Path) -> None:
+    with publication_lock(partial, checkpoint=checkpoint):
+        state = Path(f"{partial}.segments")
+        if state.exists():
+            partial.unlink(missing_ok=True)
+            state.unlink()
+        bind_single_partial(source, partial)
+        run_command(
+            [
+                "ascp", "-i", str(key), "-k", ASPERA_RESUME_PARTIAL,
+                # The public EBI endpoint needs encryption disabled.
+                "-T", "-P", ASPERA_PORT, "-l", ASPERA_MAX_BANDWIDTH,
+                source, str(partial),
+            ],
+            redact_output_urls=True,
+        )  # fmt: skip
+        # A partial's on-disk length does not prove which bytes arrived.
+        report_transfer(destination.name, partial.stat().st_size, 0, 0)
+        partial.replace(destination)
+        Path(f"{partial}.source").unlink(missing_ok=True)
+        manifest_path(destination).unlink(missing_ok=True)
+
+
 def _download_file(
     source: str,
     destination: Path,
@@ -107,9 +132,7 @@ def _download_file(
         for path in _download_paths(destination):
             path.unlink(missing_ok=True)
     partial = _partial_path(destination)
-    logging.info(
-        "%s %s", "Resuming" if partial.exists() else "Downloading", redact_urls(source)
-    )
+    logging.info("Downloading %s", redact_urls(source))
     if shared_http:
         if not download_file(
             source, str(destination), cancel_event=cancel_event(), use_cache=not force
@@ -118,35 +141,10 @@ def _download_file(
             raise WGSExtractError(f"Download failed. Re-run to resume from {partial}.")
         return
     try:
-        segments = Path(str(partial) + ".segments")
-        if segments.exists():
-            partial.unlink(missing_ok=True)
-            segments.unlink()
-        Path(str(partial) + ".source").unlink(missing_ok=True)
         key = _resolve_aspera_key(aspera_key)
         if key is None:
             raise WGSExtractError("No Aspera private key available.")
-        run_command(
-            [
-                "ascp",
-                "-i",
-                str(key),
-                "-k",
-                ASPERA_RESUME_PARTIAL,
-                # Disable encryption (-T) for compatibility with EBI's
-                # public endpoint.
-                "-T",
-                "-P",
-                ASPERA_PORT,
-                "-l",
-                ASPERA_MAX_BANDWIDTH,
-                source,
-                str(partial),
-            ],
-            redact_output_urls=True,
-        )
-        partial.replace(destination)
-        manifest_path(destination).unlink(missing_ok=True)
+        _aspera_transfer(source, partial, key, destination)
     except (OSError, subprocess.SubprocessError, WGSExtractError) as e:
         raise WGSExtractError(
             f"Download failed for {redact_urls(source)}: "

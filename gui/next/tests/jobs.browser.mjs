@@ -6,7 +6,7 @@ import { chromium } from "playwright";
 import test from "node:test";
 import { startPreview } from "./preview.mjs";
 
-const output = fileURLToPath(new URL("../../../out/w2/", import.meta.url));
+const output = fileURLToPath(new URL("../../../out/w2b/", import.meta.url));
 
 test("Jobs renders live mock progress, confirmation, reconnect and saved results", { timeout: 55_000 }, async (t) => {
   const url = await startPreview(t);
@@ -24,6 +24,22 @@ test("Jobs renders live mock progress, confirmation, reconnect and saved results
   await mkdir(output, { recursive: true });
   await page.screenshot({ path: `${output}/jobs-empty-light.png`, animations: "disabled" });
   await page.unroute("**/v1/jobs?detail=1");
+
+  await page.route("**/v1/jobs?detail=1", async (route) => {
+    const response = await route.fetch();
+    const { jobs } = await response.json();
+    await route.fulfill({ response, json: { jobs: [...jobs, {
+      id: "fixture-download", op: "ref/library", lane: "download", kind: "job",
+      status: "running", created: "2099-01-01",
+      progress: { stage: "download", step: "download:reference.fa.gz", fraction: 0.5,
+        fraction_scope: "step", bytes_done: 512, bytes_total: 1024, eta_s: 30 },
+    }] } });
+  });
+  const downloads = page.getByRole("region", { name: "Downloads", exact: true });
+  await downloads.getByText("512 byte of 1 kB transferred", { exact: false }).waitFor();
+  await downloads.getByRole("button", { name: "Stop job…" }).click();
+  await page.getByRole("dialog").getByText(/partial download can be reused/).waitFor();
+  await page.keyboard.press("Escape");
 
   const running = page.getByRole("region", { name: "Running", exact: true });
   const progress = running.getByRole("progressbar");

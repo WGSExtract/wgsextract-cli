@@ -52,12 +52,17 @@ def receipt_path(table: PurePath) -> Path:
     return Path(str(table) + ".json")
 
 
-def _paths(table: PurePath) -> tuple[Path, ...]:
-    return Path(str(table.parent)), Path(str(table)), receipt_path(table)
+def _paths(table: PurePath, *, download: bool = False) -> tuple[Path, ...]:
+    from wgsextract_cli.core.ref_library.download_resume import partial_paths
+
+    return (
+        Path(str(table.parent)), Path(str(table)), receipt_path(table),
+        *(partial_paths(table) if download else ()),
+    )  # fmt: skip
 
 
 def guarded_paths(
-    ref: Path | None, pairs: str | None = None
+    ref: Path | None, pairs: str | None = None, *, download: bool = False
 ) -> Iterator[tuple[str, Path]]:
     from wgsextract_cli.core.ref_library.resolver import library_roots
 
@@ -67,10 +72,16 @@ def guarded_paths(
         windows = PureWindowsPath(ref)
         if not ref.is_absolute() and windows.drive:
             yield from (
-                ("ref", p) for p in _paths(windows / "downloads" / _database(pairs))
+                ("ref", p)
+                for p in _paths(
+                    windows / "downloads" / _database(pairs), download=download
+                )
             )
             return
-    yield from (("ref", p) for p in _paths(path(library_roots(ref).root, pairs)))
+    yield from (
+        ("ref", p)
+        for p in _paths(path(library_roots(ref).root, pairs), download=download)
+    )
 
 
 def install_flags(pairs: str | None) -> list[str]:
@@ -296,7 +307,7 @@ def _load(archive: Path, db: sqlite3.Connection, cancel: CancelEvent | None) -> 
 def install(
     table: Path, *, pairs: str | None = None, cancel: CancelEvent | None = None
 ) -> None:
-    if not _allowed(table):
+    if not all(read_scope.may_follow(item) for item in _paths(table, download=True)):
         raise WGSExtractError(
             f"GTEx track is outside allowed reference folders: {table}"
         )
@@ -322,6 +333,8 @@ def install(
             expected_sha256=source["source_sha256"],
             resolve_release_digest=False,
             use_mirrors=False,
+            manifest_for=archive,
+            stage_for=table,
         ):
             raise WGSExtractError(
                 f"Could not download and verify {label(pairs)} (SHA-256)."
