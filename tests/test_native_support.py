@@ -39,7 +39,9 @@ def arm(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     # The host's own programs (samtools) stay reachable behind them.
     monkeypatch.setenv("PATH", f"{pixi.host_bin}{os.pathsep}{os.environ['PATH']}")
     return SimpleNamespace(
-        launched=lambda: log.read_text().split() if log.exists() else [],
+        launched=lambda: (
+            log.read_text(encoding="utf-8").split() if log.exists() else []
+        ),
         gatk_installed=lambda: pixi.installed("gatk"),
     )
 
@@ -126,7 +128,7 @@ def test_arm_refuses_reads_found_to_be_ultima_before_preparing_them(
         tmp_path / "ultima.bam",
     )
     ref = tmp_path / "ref.fa"
-    ref.write_text(">chr1\n" + "ACGT" * 100 + "\n")
+    ref.write_text(">chr1\n" + "ACGT" * 100 + "\n", encoding="utf-8")
     out = tmp_path / "out"
     reads = ["--r1", bam] if command == "align" else ["--input", bam]
     argv = [command, *reads, "--ref", str(ref), "--outdir", str(out)]

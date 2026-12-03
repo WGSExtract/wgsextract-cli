@@ -22,7 +22,7 @@ def test_caller_region_beds_cannot_escape_serve_allow(tmp_path, op, filename):
     allowed = tmp_path / "allowed"
     allowed.mkdir()
     outside = tmp_path / filename
-    outside.write_text("chr20\t0\t100\n")
+    outside.write_text("chr20\t0\t100\n", encoding="utf-8")
     with pytest.raises(RequestError) as refused:
         PathGuard([allowed]).check(
             params_from_json(
@@ -31,7 +31,7 @@ def test_caller_region_beds_cannot_escape_serve_allow(tmp_path, op, filename):
         )
     assert refused.value.code == "path_not_allowed"
     inside = allowed / filename
-    inside.write_text("chr20\t0\t100\n")
+    inside.write_text("chr20\t0\t100\n", encoding="utf-8")
     PathGuard([allowed]).check(
         params_from_json(
             find(op), {"input": str(allowed / "s.bam"), "region": str(inside)}
@@ -66,7 +66,7 @@ def test_path_guard_checks_every_file_in_a_region_list(
     allowed, outside = tmp_path / "allowed", tmp_path / "outside"
     for folder in (allowed, outside):
         folder.mkdir()
-        (folder / "a.bed").write_text("chr1\t0\t9\n")
+        (folder / "a.bed").write_text("chr1\t0\t9\n", encoding="utf-8")
     monkeypatch.chdir(outside)
     guard = PathGuard([allowed])
     body = {"input": str(allowed / "a.bam"), "outdir": str(allowed), **extra}
@@ -90,7 +90,7 @@ def test_path_guard_splits_a_region_list_as_its_backend_does(extra, name, tmp_pa
     # one allowed path, not a refused fragment.
     bed = tmp_path / name / "targets.bed"
     bed.parent.mkdir()
-    bed.write_text("chr1\t0\t9\n")
+    bed.write_text("chr1\t0\t9\n", encoding="utf-8")
     body = {"input": str(tmp_path / "a.bam"), "outdir": str(tmp_path), **extra}
     PathGuard([tmp_path]).check(
         params_from_json(find("vcf/deepvariant"), {**body, "region": str(bed)})

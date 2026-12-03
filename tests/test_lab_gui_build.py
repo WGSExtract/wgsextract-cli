@@ -13,7 +13,7 @@ LAB_SCRIPTS = Path(__file__).resolve().parents[1] / "scripts" / "installlab"
 
 def test_801_pinned_contract_checkout_matches_resolved_installer_revision() -> None:
     workflow = LAB_SCRIPTS.parents[1] / ".github" / "workflows" / "install_lab.yml"
-    text = workflow.read_text()
+    text = workflow.read_text(encoding="utf-8")
     for name in ("linux-app", "macos-app", "windows-app", "windows-judge"):
         job = re.split(r"\n  \S", text.split(f"\n  {name}:\n", 1)[1], maxsplit=1)[0]
         steps = job.split("      - ")

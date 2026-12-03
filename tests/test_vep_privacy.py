@@ -68,7 +68,9 @@ def test_1931_ensembl_does_not_inherit_remote_annotation_configuration(
 ) -> None:
     vcf = _vcf(tmp_path / "s.vcf.gz")
     cache = ensembl_test_cache(tmp_path / ".vep")
-    (cache / "vep.ini").write_text("custom https://example.invalid/annotation.vcf.gz\n")
+    (cache / "vep.ini").write_text(
+        "custom https://example.invalid/annotation.vcf.gz\n", encoding="utf-8"
+    )
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("VEP_CUSTOM", "https://example.invalid/network-sentinel")
 
@@ -93,12 +95,14 @@ def test_1931_ensembl_keeps_local_plugin_options_without_inheriting_home_config(
 ) -> None:
     vcf = _vcf(tmp_path / "s.vcf.gz")
     cache = ensembl_test_cache(tmp_path / ".vep")
-    (cache / "vep.ini").write_text("custom https://example.invalid/annotation.vcf.gz\n")
+    (cache / "vep.ini").write_text(
+        "custom https://example.invalid/annotation.vcf.gz\n", encoding="utf-8"
+    )
     monkeypatch.setenv("HOME", str(tmp_path))
     config_dir = tmp_path / "local-config"
     config_dir.mkdir()
     ini = config_dir / "custom.ini"
-    ini.write_text(f'dir "{config_dir}"\n')
+    ini.write_text(f'dir "{config_dir}"\n', encoding="utf-8")
     local_config = (
         f"--dir {shlex.quote(str(config_dir))}" if use_explicit_dir
         else f"--config {shlex.quote(str(ini))}"

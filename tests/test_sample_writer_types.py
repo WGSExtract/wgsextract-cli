@@ -58,6 +58,7 @@ def test_mypy_rejects_mismatched_sample_fact_writes(tmp_path):
         cwd=root,
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
     errors = [line for line in result.stdout.splitlines() if ": error:" in line]
     assert result.returncode == 1, result.stdout + result.stderr

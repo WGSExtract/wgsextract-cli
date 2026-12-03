@@ -12,7 +12,7 @@ export function formatServerUrl(host: string, port: number): string {
     return `http://${formattedHost}:${port}/`;
 }
 
-export async function readJSONBody(request: IncomingMessage, maxBodyBytes: number): Promise<unknown> {
+export async function readJSONBody(request: IncomingMessage, maxBodyBytes: number, reviver?: Parameters<typeof JSON.parse>[1]): Promise<unknown> {
     const chunks: Buffer[] = [];
     let size = 0;
     for await (const chunk of request) {
@@ -27,7 +27,7 @@ export async function readJSONBody(request: IncomingMessage, maxBodyBytes: numbe
         return {};
     }
     try {
-        return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+        return JSON.parse(Buffer.concat(chunks).toString("utf8"), reviver);
     }
     catch {
         throw new HttpError(400, "Request body is not valid JSON.");

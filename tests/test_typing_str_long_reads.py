@@ -71,7 +71,7 @@ def ref(tmp_path):
 @pytest.fixture
 def catalog(tmp_path):
     path = tmp_path / "catalog.bed"
-    path.write_text(CATALOG_ROW)
+    path.write_text(CATALOG_ROW, encoding="utf-8")
     return path
 
 
@@ -85,7 +85,7 @@ def _run(bam, ref, catalog, outdir, **extra):
 
 
 def _summary(outdir: Path) -> dict[str, list[str]]:
-    lines = (outdir / "s.str.tsv").read_text().splitlines()
+    lines = (outdir / "s.str.tsv").read_text(encoding="utf-8").splitlines()
     return {row[0]: row for row in (line.split("\t") for line in lines[1:])}
 
 
@@ -110,7 +110,7 @@ def test_nanopore_reads_go_to_longtr_and_an_expanded_htt_is_pathogenic(
 
 @needs_longtr
 def test_1286_real_longtr_sizes_only_the_requested_repeat(tmp_path, ref, catalog):
-    catalog.write_text(CATALOG_ROW + "chr4\t6101\t6160\tCTG\tATXN2\n")
+    catalog.write_text(CATALOG_ROW + "chr4\t6101\t6160\tCTG\tATXN2\n", encoding="utf-8")
     reads = [_read(f"n{i}", 20) for i in range(15)]
     reads += [_read(f"e{i}", 45) for i in range(15)]
     result = _run(_sample(tmp_path, reads), ref, catalog, tmp_path / "out", loci="HTT")
@@ -118,7 +118,7 @@ def test_1286_real_longtr_sizes_only_the_requested_repeat(tmp_path, ref, catalog
     [row] = result.details["repeat_calls"]
     assert (row["locus"], row["allele_1"], row["allele_2"]) == ("HTT", 20, 45)
     [vcf] = [o.path for o in result.outputs if o.role == "repeat_calls"]
-    with gzip.open(vcf, "rt") as stream:
+    with gzip.open(vcf, "rt", encoding="utf-8") as stream:
         assert [line.split("\t")[2] for line in stream if not line.startswith("#")] == [
             "HTT"
         ]
@@ -131,7 +131,7 @@ def test_1888_longtr_genotypes_the_same_portable_x_locus(tmp_path, sex, copies):
     catalog.write_text(json.dumps([{
         "LocusId": "x_repeat", "ReferenceRegion": "chrX:6000-6060",
         "LocusStructure": "(CAG)*", "VariantType": "Repeat",
-    }]))  # fmt: skip
+    }]), encoding="utf-8")  # fmt: skip
     ref = write_fasta(tmp_path / "ref" / "ref.fa", {"X": GENOME})
     bam = _sample(
         tmp_path,
@@ -156,7 +156,7 @@ def test_1888_compound_catalog_cannot_be_flattened_silently(tmp_path, ref):
     catalog.write_text(json.dumps([{
         "LocusId": "compound", "ReferenceRegion": ["chr4:6000-6060", "chr4:6060-6075"],
         "LocusStructure": "(CAG)*(CCG)*", "VariantType": ["Repeat", "Repeat"],
-    }]))  # fmt: skip
+    }]), encoding="utf-8")  # fmt: skip
     bam = _sample(tmp_path, [_read("r", 20)])
 
     with pytest.raises(api.CommandFailed, match=r"compound.*cannot convert"):
@@ -186,7 +186,7 @@ def test_1888_portable_catalog_reaches_expansionhunter(
         "object": json.dumps(source),
         "bed": "chrX\t1001\t1060\tCAG\tmy_repeat\n",
     }[catalog_format]
-    catalog.write_text(text)
+    catalog.write_text(text, encoding="utf-8")
     received = tmp_path / "received.json"
     fake_tools(
         monkeypatch, tmp_path,
@@ -206,9 +206,9 @@ pathlib.Path({str(received)!r}).write_bytes(pathlib.Path(opt("--variant-catalog"
         )
     )  # fmt: skip
 
-    assert catalog.read_text() == text
+    assert catalog.read_text(encoding="utf-8") == text
     expected = {**source, "ReferenceRegion": f"{chrom}:1000-1060"}
-    assert json.loads(received.read_text()) == (
+    assert json.loads(received.read_text(encoding="utf-8")) == (
         expected if catalog_format == "object" else [expected]
     )
     assert result.metrics["x_copies"] == copies
@@ -228,17 +228,17 @@ def test_1888_strkit_gets_sorted_catalog_and_independent_x_ploidy(
                 "LocusStructure": "(CAG)*", "VariantType": ["Repeat"],
             }
             for name, start in [("later", 1200), ("earlier", 1000)]
-        ]))  # fmt: skip
+        ]), encoding="utf-8")  # fmt: skip
         expected = (
             "chrX\t1000\t1060\tID=earlier;MOTIF=CAG\n"
             "chrX\t1200\t1260\tID=later;MOTIF=CAG\n"
         )
     elif source == "longtr":
-        catalog.write_text("chrX\t1001\t1060\tCAG\n")
+        catalog.write_text("chrX\t1001\t1060\tCAG\n", encoding="utf-8")
         expected = "chrX\t1000\t1060\tID=chrX:1000-1060;MOTIF=CAG\n"
     else:
         expected = "chrX\t1000\t1060\t.\t0\tCAG\nchrX\t1200\t1260\tCAG\tCCG\n"
-        catalog.write_text(expected)
+        catalog.write_text(expected, encoding="utf-8")
     received = tmp_path / "received.bed"
     fake_tools(
         monkeypatch,
@@ -259,9 +259,9 @@ pathlib.Path(opt("--vcf")).write_text("##fileformat=VCFv4.2\\n")
         )
     )  # fmt: skip
 
-    assert received.read_text() == expected
+    assert received.read_text(encoding="utf-8") == expected
     [report] = [o.path for o in result.outputs if o.role == "strkit_report"]
-    ploidy = json.loads(Path(report).read_text())["ploidy"]["overrides"]
+    ploidy = json.loads(Path(report).read_text(encoding="utf-8"))["ploidy"]["overrides"]
     assert (ploidy["(chr)?X"], ploidy["(chr)?Y"]) == (2, 1)
 
 
@@ -271,12 +271,12 @@ def test_1888_strkit_refuses_to_replace_its_input_catalog(tmp_path, ref):
         "LocusId": "my_repeat", "ReferenceRegion": "chr4:6000-6060",
         "LocusStructure": "(CAG)*", "VariantType": "Repeat",
     }])  # fmt: skip
-    catalog.write_text(text)
+    catalog.write_text(text, encoding="utf-8")
     sample = _sample(tmp_path, [_read("r", 20)])
 
     with pytest.raises(api.CommandFailed, match="overwrite.*input file"):
         _run(sample, ref, catalog, tmp_path, caller="strkit")
-    assert catalog.read_text() == text
+    assert catalog.read_text(encoding="utf-8") == text
 
 
 @needs_longtr
@@ -308,14 +308,14 @@ def test_longtr_one_read_alleles_are_low_support(tmp_path):
     """#643 review: LongTR called HG002's DMPK 11/19 (truth 11/11), the 19
     from one read of 28."""
     vcf = tmp_path / "dmpk.vcf.gz"
-    with gzip.open(vcf, "wt") as f:
+    with gzip.open(vcf, "wt", encoding="utf-8") as f:
         f.write("#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tHG002\n")
         f.write(HG002_DMPK)
     [call] = long_read_repeats.parse_longtr(str(vcf))
     assert (call.alleles, call.allele_reads) == ((11, 19), (27, 1))
     summary = tmp_path / "s.tsv"
     repeats.write_summary(str(summary), [call])
-    row = summary.read_text().splitlines()[1].split("\t")
+    row = summary.read_text(encoding="utf-8").splitlines()[1].split("\t")
     assert (row[8], row[10]) == ("normal", "27/1 (low support)")
 
 
@@ -334,14 +334,14 @@ def test_a_comma_in_the_name_and_catalog_comments_are_handled(tmp_path, ref):
     """Copilot on #643: LongTR split a "s,1" sample name at the comma, and
     comment lines in a --catalog broke the summary."""
     catalog = tmp_path / "catalog.bed"
-    catalog.write_text("# my repeats\n\n" + CATALOG_ROW)
+    catalog.write_text("# my repeats\n\n" + CATALOG_ROW, encoding="utf-8")
     bam = _sample(tmp_path, [_read(f"n{i}", 20) for i in range(15)])
     renamed = bam.with_name("s,1.bam")
     bam.rename(renamed)
     Path(f"{bam}.bai").rename(f"{renamed}.bai")
     out = tmp_path / "out"
     _run(renamed, ref, catalog, out)
-    row = (out / "s,1.str.tsv").read_text().splitlines()[1].split("\t")
+    row = (out / "s,1.str.tsv").read_text(encoding="utf-8").splitlines()[1].split("\t")
     assert (row[0], row[4], row[8]) == ("HTT", "20/20", "normal")
 
 
@@ -405,7 +405,7 @@ CATALOGS = files("wgsextract_cli.commands.genotyping").joinpath("str_catalog")
 def test_bundled_catalogs_hold_every_disease_repeat_their_build_has(build, caller):
     """Only hg19 lacks a repeat: NOTCH2NLC, which GRCh37 doesn't hold (#643
     review); `typing str` reports it as unavailable."""
-    text = CATALOGS.joinpath(f"{build}.{caller}.bed").read_text()
+    text = CATALOGS.joinpath(f"{build}.{caller}.bed").read_text(encoding="utf-8")
     assert text.startswith("# Modified by WGS Extract")
     alignment = Alignment("sample.bam", CONTIGS, build, True, None, "sample", ".", "1")
     rows = long_read_repeats.catalog_rows(alignment, caller)
@@ -425,7 +425,7 @@ def test_nipa1_has_one_motif_per_build_on_its_reference_strand():
         build: next(
             line.split("\t")[3]
             for line in CATALOGS.joinpath(f"{build}.longtr.bed")
-            .read_text()
+            .read_text(encoding="utf-8")
             .splitlines()
             if line.endswith("\tNIPA1")
         )
@@ -435,7 +435,9 @@ def test_nipa1_has_one_motif_per_build_on_its_reference_strand():
 
 
 def test_bundled_catalogs_match_their_recorded_provenance():
-    provenance = json.loads(CATALOGS.joinpath("provenance.json").read_text())
+    provenance = json.loads(
+        CATALOGS.joinpath("provenance.json").read_text(encoding="utf-8")
+    )
     for name, digest in provenance["files"].items():
         data = CATALOGS.joinpath(name).read_bytes()
         assert hashlib.sha256(data).hexdigest() == digest, name

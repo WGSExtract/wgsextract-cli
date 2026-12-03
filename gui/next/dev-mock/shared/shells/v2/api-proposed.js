@@ -152,6 +152,7 @@
      * own numbers from "_mock" when given. */
     r.add("POST", "/v1/estimate", "proposed", function (req) {
       var b = req.body || {};
+      M.validate(b.op, b.params);
       var c = mock.ctx();
       var plan = M.plan(b.op, b.params || {}, c, c.machine);
       var bps = mock.doc().net.bps;

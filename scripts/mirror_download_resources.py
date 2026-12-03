@@ -31,7 +31,9 @@ LICENCE_SNAPSHOTS = {
 
 
 def gh(*args: str) -> str:
-    return subprocess.check_output(["gh", *args, "--repo", REPO], text=True)
+    return subprocess.check_output(
+        ["gh", *args, "--repo", REPO], text=True, encoding="utf-8"
+    )
 
 
 def validate_tag(tag: str) -> str:
@@ -122,7 +124,9 @@ def publish(entry: dict[str, Any], tag: str, out: Path) -> dict[str, Any]:
             str(out),
             "--clobber",
         )
-        record: dict[str, Any] = json.loads((out / record_name).read_text())
+        record: dict[str, Any] = json.loads(
+            (out / record_name).read_text(encoding="utf-8")
+        )
         validate_record(record, entry, tag)
         for part in record["parts"]:
             name = part["url"].rsplit("/", 1)[-1]

@@ -31,12 +31,12 @@ class TestVcfAnnotationSmoke:
 
         # Create dummy hg38 ref
         self.fake_hg38 = os.path.join(self.refdir, "genomes", "hg38.fa")
-        with open(self.fake_hg38, "w") as f:
+        with open(self.fake_hg38, "w", encoding="utf-8") as f:
             f.write(">chr1\n" + "A" * 199 + "C" + "A" * 800 + "\n")
 
         # Create a dummy .dict file so ReferenceLibrary can find SN count
         self.fake_dict = self.fake_hg38.replace(".fa", ".dict")
-        with open(self.fake_dict, "w") as f:
+        with open(self.fake_dict, "w", encoding="utf-8") as f:
             f.write("@HD\tVN:1.6\tSO:coordinate\n")
             # hg38 has many contigs, let's add 195 to trigger hg38 heuristic if needed,
             # but ReferenceLibrary also checks filenames.
@@ -57,7 +57,7 @@ class TestVcfAnnotationSmoke:
         # Create dummy input VCF
         self.input_vcf = os.path.join(self.outdir, "input.vcf.gz")
         raw_vcf = os.path.join(self.outdir, "input.vcf")
-        with open(raw_vcf, "w") as f:
+        with open(raw_vcf, "w", encoding="utf-8") as f:
             f.write("##fileformat=VCFv4.2\n")
             f.write('##FILTER=<ID=PASS,Description="All filters passed">\n')
             f.write('##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n')
@@ -74,7 +74,7 @@ class TestVcfAnnotationSmoke:
     def _create_ann_file(self, filename, header, rows, tbx_args):
         path = os.path.join(self.refdir, "downloads", filename)
         raw_path = path.replace(".gz", "")
-        with open(raw_path, "w") as f:
+        with open(raw_path, "w", encoding="utf-8") as f:
             f.write(header + "\n")
             for r in rows:
                 f.write(r + "\n")
@@ -117,7 +117,7 @@ class TestVcfAnnotationSmoke:
         out_vcf = os.path.join(self.outdir, "revel_annotated.vcf.gz")
         assert verify_vcf(out_vcf)
 
-        with gzip.open(out_vcf, "rt") as f:
+        with gzip.open(out_vcf, "rt", encoding="utf-8") as f:
             content = f.read()
             assert "REVEL=0.85" in content
 
@@ -147,6 +147,7 @@ class TestVcfAnnotationSmoke:
             ["bcftools", "view", "-H", filt_vcf],
             capture_output=True,
             text=True,
+            encoding="utf-8",
             check=True,
         )
         assert len(res.stdout.splitlines()) == 1
@@ -185,7 +186,7 @@ class TestVcfAnnotationSmoke:
         assert rc == 0
         out_vcf = os.path.join(self.outdir, "clinvar_annotated.vcf.gz")
         assert verify_vcf(out_vcf)
-        with gzip.open(out_vcf, "rt") as f:
+        with gzip.open(out_vcf, "rt", encoding="utf-8") as f:
             content = f.read()
             assert "CLNSIG=Pathogenic" in content
 
@@ -223,7 +224,7 @@ class TestVcfAnnotationSmoke:
         assert rc == 0
         out_vcf = os.path.join(self.outdir, "phylop_annotated.vcf.gz")
         assert verify_vcf(out_vcf)
-        with gzip.open(out_vcf, "rt") as f:
+        with gzip.open(out_vcf, "rt", encoding="utf-8") as f:
             content = f.read()
             assert "PHYLOP=2.5" in content
 
@@ -242,11 +243,11 @@ class TestVcfChainAnnotateSmoke:
         # Reference (MUST have hg38 in name)
         # Place it in genomes/ so it matches ReferenceLibrary logic
         self.ref_to_use = os.path.join(self.refdir, "genomes", "hg38.fa")
-        with open(self.ref_to_use, "w") as f:
+        with open(self.ref_to_use, "w", encoding="utf-8") as f:
             f.write(">chr1\n" + "A" * 1000 + "\n")
 
         dict_path = self.ref_to_use.replace(".fa", ".dict")
-        with open(dict_path, "w") as f:
+        with open(dict_path, "w", encoding="utf-8") as f:
             f.write("@HD\tVN:1.6\tSO:coordinate\n")
             for i in range(1, 200):
                 f.write(f"@SQ\tSN:chr{i}\tLN:1000\n")
@@ -260,7 +261,7 @@ class TestVcfChainAnnotateSmoke:
         # VCF
         self.input_vcf = os.path.join(self.outdir, "input.vcf.gz")
         raw_vcf = os.path.join(self.outdir, "input.vcf")
-        with open(raw_vcf, "w") as f:
+        with open(raw_vcf, "w", encoding="utf-8") as f:
             f.write(
                 '##fileformat=VCFv4.2\n##contig=<ID=chr1,length=1000>\n##FORMAT=<ID=GT,Number=1,Type=String,Description="GT">\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tSAMPLE\nchr1\t100\t.\tA\tG\t100\tPASS\t.\tGT\t0/1\n'
             )
@@ -277,7 +278,9 @@ class TestVcfChainAnnotateSmoke:
 
         # REVEL
         revel_chain = os.path.join(ref_subdir, "revel_hg38.tsv.gz")
-        with open(os.path.join(ref_subdir, "revel_hg38.tsv"), "w") as f:
+        with open(
+            os.path.join(ref_subdir, "revel_hg38.tsv"), "w", encoding="utf-8"
+        ) as f:
             f.write("#Chr\tStart\tEnd\tRef\tAlt\tScore\nchr1\t100\t100\tA\tG\t0.9\n")
         subprocess.run(
             f"bgzip -f {os.path.join(ref_subdir, 'revel_hg38.tsv')} && tabix -f -s 1 -b 2 -e 3 {revel_chain}",
@@ -286,7 +289,9 @@ class TestVcfChainAnnotateSmoke:
 
         # ClinVar
         clinvar_chain = os.path.join(ref_subdir, "clinvar_hg38.vcf.gz")
-        with open(os.path.join(ref_subdir, "clinvar_hg38.vcf"), "w") as f:
+        with open(
+            os.path.join(ref_subdir, "clinvar_hg38.vcf"), "w", encoding="utf-8"
+        ) as f:
             f.write(
                 '##fileformat=VCFv4.2\n##INFO=<ID=CLNSIG,Number=.,Type=String,Description="S">\n##INFO=<ID=CLNDN,Number=.,Type=String,Description="D">\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t100\t.\tA\tG\t.\t.\tCLNSIG=Pathogenic;CLNDN=Disease\n'
             )
@@ -312,7 +317,7 @@ class TestVcfChainAnnotateSmoke:
         assert rc == 0
         out_vcf = os.path.join(self.outdir, "chain_annotated.vcf.gz")
         assert verify_vcf(out_vcf)
-        with gzip.open(out_vcf, "rt") as f:
+        with gzip.open(out_vcf, "rt", encoding="utf-8") as f:
             content = f.read()
             assert "REVEL=0.9" in content
             assert "CLNSIG=Pathogenic" in content

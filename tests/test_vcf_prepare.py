@@ -62,7 +62,9 @@ def reference(tmp_path: Path) -> Path:
 
 def _consumer_vcf(path: Path) -> Path:
     text = "##fileformat=VCFv4.2\n" + FORMAT + INFO + COLUMNS
-    with gzip.open(path, "wt", newline="\n") as stream:  # plain gzip, not BGZF
+    with gzip.open(
+        path, "wt", encoding="utf-8", newline="\n"
+    ) as stream:  # plain gzip, not BGZF
         stream.write(text + "".join(CONSUMER_RECORDS))
     return path
 
@@ -75,7 +77,7 @@ def _valid_vcf(tmp_path: Path) -> Path:
     plain.write_text(
         "##fileformat=VCFv4.2\n" + contigs + FORMAT + INFO + COLUMNS
         + _record("chr1", "chr1", 200) + _record("chr2", "chr2", 100),
-        newline="\n",
+        encoding="utf-8", newline="\n",
     )  # fmt: skip
     return Path(bgzip_index(plain))
 
@@ -149,7 +151,8 @@ def test_1925_rename_does_not_collapse_distinct_mitochondrial_contigs(
         + FORMAT
         + COLUMNS
         + "M\t1\tother\tC\tT\t50\tPASS\t.\tGT\t1\n"
-        + "chrMT\t1\trcrs\tA\tG\t50\tPASS\t.\tGT\t1\n"
+        + "chrMT\t1\trcrs\tA\tG\t50\tPASS\t.\tGT\t1\n",
+        encoding="utf-8",
     )
     out = tmp_path / "out"
     api.vcf.prepare(api.VcfPrepareParams(input=vcf, ref=ref, outdir=out))
@@ -175,7 +178,8 @@ def test_1925_competing_mitochondrial_aliases_use_lengths_not_input_order(
             if name == rcrs_name
             else f"{name}\t1\tother\tC\tT\t50\tPASS\t.\tGT\t1\n"
             for name in names
-        )
+        ),
+        encoding="utf-8",
     )
     out = tmp_path / "out"
     api.vcf.prepare(api.VcfPrepareParams(input=vcf, ref=ref, outdir=out))
@@ -402,7 +406,7 @@ def test_records_on_contigs_missing_from_ref_are_kept_unnormalized(tmp_path, ref
         "##contig=<ID=chrUn_decoy,length=500>\n" + FORMAT + INFO + COLUMNS
         + _record("chr1", "chr1", 200)
         + "chrUn_decoy\t20\t.\tCA\tC\t50\tPASS\tDP=3\tGT\t0/1\n",
-        newline="\n",
+        encoding="utf-8", newline="\n",
     )  # fmt: skip
 
     result = api.vcf.prepare(
@@ -434,7 +438,7 @@ def test_vcf_for_another_build_is_refused_before_writing(tmp_path, reference):
     plain.write_text(
         "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=249250621>\n"
         + FORMAT + INFO + COLUMNS + _record("chr1", "chr1", 200),
-        newline="\n",
+        encoding="utf-8", newline="\n",
     )  # fmt: skip
 
     result = api.vcf.prepare(
@@ -466,6 +470,7 @@ def test_vcf_whose_refs_mostly_differ_from_ref_is_refused(tmp_path, reference):
     )
     plain.write_text(
         "##fileformat=VCFv4.2\n##contig=<ID=chr1>\n" + FORMAT + INFO + COLUMNS + wrong,
+        encoding="utf-8",
         newline="\n",
     )
 

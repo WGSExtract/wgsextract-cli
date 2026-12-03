@@ -157,7 +157,7 @@ def test_1061_interrupted_cache_is_reclaimed_before_disk_preflight(
         check=False,
     )
     assert crashed.returncode == 23
-    abandoned = Path(marker.read_text())
+    abandoned = Path(marker.read_text(encoding="utf-8"))
     assert abandoned.is_dir()
     call(linux_native, "--dry-run", reads=linux_native.sample.cram, threads="2")
     assert abandoned.is_dir()
@@ -230,7 +230,9 @@ def test_wgse_deepvariant_gets_a_selection_as_one_bed_of_its_intervals_647(
     mac_native,
 ):
     bed = mac_native.tmp / "panel.bed"
-    bed.write_text("chr1\t1400\t1600\nchr1\t899\t1100\nchr1\t1050\t1200\n")
+    bed.write_text(
+        "chr1\t1400\t1600\nchr1\t899\t1100\nchr1\t1050\t1200\n", encoding="utf-8"
+    )
     call(mac_native, "-r", f"{bed} chr1:2001-2100")
     examples = mac_native.deepvariant.runs("wgse-deepvariant make_examples")[0]
     # contract: wgse-deepvariant calls the selection's merged intervals, in order.
@@ -247,7 +249,7 @@ def test_wgse_deepvariant_calls_a_selection_too_big_for_a_command_line_647(
     argument longer than macOS's 1 MiB command-line limit: Argument list too
     long, reported as a stage to resume that failed again on every rerun."""
     sample, work = mac_native.sample, mac_native.tmp / "wide"
-    chr1 = Path(sample.ref).read_text().split("\n")[1]
+    chr1 = Path(sample.ref).read_text(encoding="utf-8").split("\n")[1]
     ref = write_fasta(work / "ref.fa", {"chr1": chr1, "chrW": "ACGT" * 75_000})
     header = run_command(
         ["samtools", "view", "-H", sample.bam], capture_output=True
@@ -256,7 +258,9 @@ def test_wgse_deepvariant_calls_a_selection_too_big_for_a_command_line_647(
     header.insert(2, "@SQ\tSN:chrW\tLN:300000")
     bam = sam_to_bam(header + body.splitlines(), work / "wide.bam")
     bed = work / "exome.bed"
-    bed.write_text("".join(f"chrW\t{i}\t{i + 1}\n" for i in range(0, 300_000, 3)))
+    bed.write_text(
+        "".join(f"chrW\t{i}\t{i + 1}\n" for i in range(0, 300_000, 3)), encoding="utf-8"
+    )
     run_wgsextract(
         "vcf", "deepvariant", "--input", bam, "--ref", str(ref),
         "--outdir", str(mac_native.out), "--threads", "2", "-r", str(bed),
@@ -267,9 +271,9 @@ def test_wgse_deepvariant_calls_a_selection_too_big_for_a_command_line_647(
 
 def test_wgse_deepvariant_reruns_for_a_changed_selection_647(mac_native):
     bed = mac_native.tmp / "panel.bed"
-    bed.write_text("chr1\t899\t1100\n")
+    bed.write_text("chr1\t899\t1100\n", encoding="utf-8")
     call(mac_native, "-r", str(bed))
-    bed.write_text("chr1\t899\t1600\n")
+    bed.write_text("chr1\t899\t1600\n", encoding="utf-8")
     rerun(mac_native, "-r", str(bed))
     assert mac_native.deepvariant.stages() == STAGES
 
@@ -308,7 +312,9 @@ def test_wgse_deepvariant_needs_its_published_weights_647(
     elif change == "missing":
         (mac_native.weights / "wgs.dvw").unlink()
     else:
-        (mac_native.weights / "wgs_small_weights" / "layer_2_bias.npy").write_text("x")
+        (mac_native.weights / "wgs_small_weights" / "layer_2_bias.npy").write_text(
+            "x", encoding="utf-8"
+        )
     with pytest.raises(WGSExtractError, match=message) as error:
         call(mac_native)
     assert "native/deepvariant/README.md" in str(error.value)
@@ -340,9 +346,13 @@ def test_wgse_deepvariant_fits_a_16_gb_mac_647(mac_native, monkeypatch):
 def test_wgse_deepvariant_0_1_0_is_refused_for_its_pileup_drift_647(mac_native):
     """0.1.0 didn't trim reads to the pileup window, so 20 HG003 records
     differed from Google's VCF; 0.1.1 is the first build that matches."""
-    state = json.loads((mac_native.deepvariant.root / "state.json").read_text())
+    state = json.loads(
+        (mac_native.deepvariant.root / "state.json").read_text(encoding="utf-8")
+    )
     state["wgse_version"] = "0.1.0"
-    (mac_native.deepvariant.root / "state.json").write_text(json.dumps(state))
+    (mac_native.deepvariant.root / "state.json").write_text(
+        json.dumps(state), encoding="utf-8"
+    )
     with pytest.raises(WGSExtractError, match=r"0\.1\.0 is too old.*0\.1\.1 or later"):
         call(mac_native)
     assert not (mac_native.out / "deepvariant.vcf.gz").exists()

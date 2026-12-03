@@ -84,7 +84,7 @@ def _run(
         check=False,
     )
     genes = root / "genes.tsv"
-    genes.write_text("gene\tinheritance\nMUTYH\tAR\n")
+    genes.write_text("gene\tinheritance\nMUTYH\tAR\n", encoding="utf-8")
     report = api.report.build(api.ReportParams(workspace=folder, gene_list=str(genes)))
     assert report.manifest
     return Path(report.manifest)
@@ -100,7 +100,10 @@ def runs(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
     shallow = {**CALLS, 14: ("T", "C", "0/1:4:10:2,2")}
     broken = _clinvar(root / "clinvar_broken.vcf", "2026-11-15", NOVEMBER)
     broken.write_text(
-        broken.read_text().replace(f"length={len(SEQ)}", "length=249250621")
+        broken.read_text(encoding="utf-8").replace(
+            f"length={len(SEQ)}", "length=249250621"
+        ),
+        encoding="utf-8",
     )
     return {
         "october": _run(root, "october", october),
@@ -135,14 +138,15 @@ def _answers(path: Path, latest: str | None, **extra: Any) -> Path:
                     {"id": "clinvar", "build": "hg38", "latest": latest, **extra}
                 ],
             }
-        )
+        ),
+        encoding="utf-8",
     )
     return path
 
 
 def test_1179_manifests_record_the_clinvar_release_and_gene_list_used(runs):
     clinvar_manifest = runs["october"].parent / "clinvar_pathogenic.vcf.manifest.json"
-    (clinvar,) = json.loads(clinvar_manifest.read_text())["resources"]
+    (clinvar,) = json.loads(clinvar_manifest.read_text(encoding="utf-8"))["resources"]
     assert (clinvar["id"], clinvar["build"], clinvar["release"]) == (
         "clinvar",
         "hg38",
@@ -151,7 +155,7 @@ def test_1179_manifests_record_the_clinvar_release_and_gene_list_used(runs):
     assert clinvar["release_basis"] == "file_header"
     assert clinvar["fingerprint"].startswith("wgse-fp1:")
     assert "NCBI" in clinvar["licence"]  # audited source terms travel with it
-    report = json.loads(runs["october"].read_text())
+    report = json.loads(runs["october"].read_text(encoding="utf-8"))
     assert {(r["id"], r["release"]) for r in report["resources"]} == {
         ("clinvar", "2026-10-15"),
         ("gene-list", None),  # a user's TSV has no release
@@ -161,7 +165,7 @@ def test_1179_manifests_record_the_clinvar_release_and_gene_list_used(runs):
 def test_1179_undated_clinvar_release_stays_unknown(runs, tmp_path):
     (clinvar,) = [
         r
-        for r in json.loads(runs["undated"].read_text())["resources"]
+        for r in json.loads(runs["undated"].read_text(encoding="utf-8"))["resources"]
         if r["id"] == "clinvar"
     ]
     assert (clinvar["release"], clinvar["release_basis"]) == (None, "unrecorded")
@@ -240,7 +244,7 @@ def test_1179_one_failed_run_in_a_shared_section_removes_none_of_its_findings(
                "variant": None, "links": [], "disclaimer": "Technical result, not diagnosis."}  # fmt: skip
     paths = []
     for name, clinvar_status in (("before", "ok"), ("after", "failed")):
-        document = json.loads(runs["november"].read_text())
+        document = json.loads(runs["november"].read_text(encoding="utf-8"))
         section = document["details"]["sections"]["clinvar"]
         section["sources"][0]["status"] = clinvar_status
         if clinvar_status != "ok":
@@ -248,7 +252,7 @@ def test_1179_one_failed_run_in_a_shared_section_removes_none_of_its_findings(
         section["sources"].append(cyrius)
         section["findings"].append(finding)
         paths.append(tmp_path / f"{name}.manifest.json")
-        paths[-1].write_text(json.dumps(document))
+        paths[-1].write_text(json.dumps(document), encoding="utf-8")
     delta = _delta(*paths)
     section = _clinvar_section(delta)
     assert section["compared"] and section["not_compared"] == ["vcf clinvar"]
@@ -275,13 +279,13 @@ def test_1179_timestamps_and_ordering_are_ignored(runs, tmp_path):
     again = _delta(runs["november"], runs["november_again"])
     assert not any(s["findings"] for s in again["sections"]) and not again["changes"]
     assert again["summary"]["findings_unchanged"] == 3
-    shuffled = json.loads(runs["november"].read_text())
+    shuffled = json.loads(runs["november"].read_text(encoding="utf-8"))
     for section in shuffled["details"]["sections"].values():
         section["findings"].reverse()
     shuffled["resources"].reverse()
     shuffled["provenance"]["finished"] = "2030-01-01T00:00:00+00:00"
     copy = tmp_path / "S1_personal_report.manifest.json"
-    copy.write_text(json.dumps(shuffled, indent=4))
+    copy.write_text(json.dumps(shuffled, indent=4), encoding="utf-8")
     delta = _delta(runs["november"], copy)
     assert not any(s["findings"] for s in delta["sections"]) and not delta["changes"]
     assert all(r["change"] == "same" for r in delta["releases"])
@@ -311,10 +315,10 @@ def test_1179_timestamps_and_ordering_are_ignored(runs, tmp_path):
     ],
 )
 def test_1179_incompatible_or_unsupported_runs_are_refused(runs, tmp_path, edit, code):
-    document = json.loads(runs["november"].read_text())
+    document = json.loads(runs["november"].read_text(encoding="utf-8"))
     edit(document)
     other = tmp_path / "other.manifest.json"
-    other.write_text(json.dumps(document))
+    other.write_text(json.dumps(document), encoding="utf-8")
     result = api.report.delta(
         api.ReportDeltaParams(before=runs["november"], after=other), check=False
     )
@@ -437,15 +441,17 @@ def test_1179_default_and_offline_paths_make_no_request(
 
 def test_1179_unsupported_answers_and_unrecorded_manifests(runs, tmp_path):
     bad = tmp_path / "bad.json"
-    bad.write_text(json.dumps({"schema": "something/2", "answers": []}))
+    bad.write_text(
+        json.dumps({"schema": "something/2", "answers": []}), encoding="utf-8"
+    )
     result = api.ref.recheck(
         api.RefRecheckParams(manifests=(runs["october"],), answers=bad), check=False
     )
     assert result.error and result.error.code == "unsupported_schema"
-    old = json.loads(runs["october"].read_text())
+    old = json.loads(runs["october"].read_text(encoding="utf-8"))
     del old["resources"]
     legacy = tmp_path / "legacy.manifest.json"
-    legacy.write_text(json.dumps(old))
+    legacy.write_text(json.dumps(old), encoding="utf-8")
     refused = api.ref.recheck(
         api.RefRecheckParams(manifests=(legacy,), answers=bad), check=False
     )
@@ -477,7 +483,8 @@ def test_1363_offline_answers_allow_omitted_build_and_latest(
                 "schema": "wgsextract.release_answers/1",
                 "answers": [{"id": "clinvar", **fields}],
             }
-        )
+        ),
+        encoding="utf-8",
     )
     result = api.ref.recheck(
         api.RefRecheckParams(manifests=(runs["october"],), answers=answers)
@@ -526,11 +533,11 @@ def test_1363_a_changed_installation_is_not_necessarily_latest(
     folder = tmp_path / "moved"
     shutil.copytree(runs["october"].parent.parent, folder)
     manifest = folder / "manifests" / "clinvar_pathogenic.vcf.manifest.json"
-    document = json.loads(manifest.read_text())
+    document = json.loads(manifest.read_text(encoding="utf-8"))
     resource = Path(document["resources"][0]["path"])
     installed = _clinvar(tmp_path / "clinvar_now.vcf", "2026-11-15", NOVEMBER)
     document["resources"][0]["path"] = str(installed)
-    manifest.write_text(json.dumps(document))
+    manifest.write_text(json.dumps(document), encoding="utf-8")
     answers = _answers(tmp_path / "answers.json", latest)
     result = api.ref.recheck(
         api.RefRecheckParams(manifests=(manifest,), answers=answers)
@@ -550,7 +557,7 @@ def test_1363_recheck_survives_an_unreadable_or_corrupt_installation(
     runs, tmp_path, damage
 ):
     source = runs["october"].parent / "clinvar_pathogenic.vcf.manifest.json"
-    document = json.loads(source.read_text())
+    document = json.loads(source.read_text(encoding="utf-8"))
     original = Path(document["resources"][0]["path"])
     damaged = tmp_path / "clinvar.vcf.gz"
     if damage == "unreadable":
@@ -565,7 +572,7 @@ def test_1363_recheck_survives_an_unreadable_or_corrupt_installation(
         damaged.write_bytes(contents)
     document["resources"][0]["path"] = str(damaged)
     manifest = tmp_path / "clinvar.manifest.json"
-    manifest.write_text(json.dumps(document))
+    manifest.write_text(json.dumps(document), encoding="utf-8")
     answers = _answers(tmp_path / "answers.json", "2026-11-15")
     try:
         result = api.ref.recheck(
@@ -615,9 +622,9 @@ def test_1179_an_unordered_release_is_not_warned_about_as_newer(runs, tmp_path):
 def _edited(source: Path, path: Path, edit: Any) -> Path:
     """A copy of the report manifest ``source`` with ``edit`` applied to its
     sections."""
-    document = json.loads(source.read_text())
+    document = json.loads(source.read_text(encoding="utf-8"))
     edit(document["details"]["sections"])
-    path.write_text(json.dumps(document))
+    path.write_text(json.dumps(document), encoding="utf-8")
     return path
 
 
@@ -753,11 +760,11 @@ def test_1363_runs_selecting_other_samples_of_one_vcf_are_refused(runs, tmp_path
         document = json.loads(
             (
                 runs["november"].parent / "clinvar_pathogenic.vcf.manifest.json"
-            ).read_text()
+            ).read_text(encoding="utf-8")
         )
         document["metrics"]["sample"] = name
         paths.append(tmp_path / f"{name}.manifest.json")
-        paths[-1].write_text(json.dumps(document))
+        paths[-1].write_text(json.dumps(document), encoding="utf-8")
     result = api.report.delta(
         api.ReportDeltaParams(before=paths[0], after=paths[1]), check=False
     )
@@ -777,7 +784,9 @@ def test_1363_cadd_records_its_indel_table_beside_the_snv_table(tmp_path):
     )  # fmt: skip
     assert rc == 0, stderr
     manifest = json.loads(
-        (outdir / "manifests" / "cadd_annotated.vcf.manifest.json").read_text()
+        (outdir / "manifests" / "cadd_annotated.vcf.manifest.json").read_text(
+            encoding="utf-8"
+        )
     )
     assert {(r["id"], Path(r["path"]).name) for r in manifest["resources"]} == {
         ("cadd", "cadd.tsv.gz"),

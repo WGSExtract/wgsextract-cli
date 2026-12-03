@@ -73,7 +73,7 @@ def _hp_regions_input(tmp_path, params, *, edge_ps=49001, with_hp=True, with_hp2
     if with_hp2:
         add(236555, "CG", hp=2, ps=236500, count=2, prob=0)
     sam, bam = tmp_path / "reads.sam", tmp_path / "reads.bam"
-    sam.write_text("".join(records), newline="\n")
+    sam.write_text("".join(records), encoding="utf-8", newline="\n")
     subprocess.run(["samtools", "view", "-b", "-o", str(bam), str(sam)], check=True)
     subprocess.run(["samtools", "index", str(bam)], check=True)
     return replace(params, input=bam, partition_hp=True, min_cpgs=1, threads=1)
@@ -106,6 +106,7 @@ def test_1293_haplotypes_use_common_cpgs_and_keep_unphased_counts(
         "contig\tphase_set\tfirst\tlast\tspan_bp\tvariants\n"
         "chr21\t49001\t49001\t51000\t1999\t4\n"
         "chr21\t236500\t236500\t237000\t500\t4\n",
+        encoding="utf-8",
         newline="\n",
     )
     result = methylation.regions(replace(params, phase_blocks=blocks, ref=ref))
@@ -163,6 +164,7 @@ def test_1293_cram_parquet_preserves_absent_haplotype_and_block_bounds(
         "contig\tphase_set\tfirst\tlast\tspan_bp\tvariants\n"
         "chr21\t49001\t49001\t49800\t799\t4\n"
         "chr21\t49801\t49801\t51000\t1199\t4\n",
+        encoding="utf-8",
         newline="\n",
     )
     result = methylation.regions(
@@ -317,6 +319,7 @@ def imprinted_params(tmp_path: Path) -> methylation.MethylationRegionsParams:
                 (end, 10),
             )
         ),
+        encoding="utf-8",
         newline="\n",
     )
     return methylation.MethylationRegionsParams(
@@ -377,6 +380,7 @@ def test_1583_haplotagged_imprinted_dmr_reports_delta_without_parent_labels(
             for hp, prob, depth in ((1, 255, 5), (2, 0, 7))
             for i in range(depth)
         ),
+        encoding="utf-8",
         newline="\n",
     )
     subprocess.run(["samtools", "view", "-b", "-o", str(bam), str(sam)], check=True)
@@ -472,7 +476,9 @@ def test_1293_windows_precomputed_regions_report_coverage_and_nulls(
     assert any(r["status"] == "contig_absent" for r in rows.values())
 
     manifest = json.loads(
-        next(params.outdir.glob("manifests/*.manifest.json")).read_text()
+        next(params.outdir.glob("manifests/*.manifest.json")).read_text(
+            encoding="utf-8"
+        )
     )
     assert manifest["details"]["annotation"]["source"] == "UCSC masked cpgIslandExt"
     assert (
@@ -492,7 +498,9 @@ def test_1293_rejects_wrong_assembly_and_uncombined_calls(island_params, tmp_pat
     )
     bad = tmp_path / "stranded.bedmethyl"
     bad.write_text(
-        island_params.input.read_text().replace("\t.\t", "\t+\t"), newline="\n"
+        island_params.input.read_text(encoding="utf-8").replace("\t.\t", "\t+\t"),
+        encoding="utf-8",
+        newline="\n",
     )
     result = methylation.regions(replace(island_params, input=bad), check=False)
     assert result.status == "failed"
@@ -517,7 +525,7 @@ def test_1293_absent_modification_is_not_reported_as_low_coverage(island_params)
 @needs_samtools
 def test_1293_absent_ucsc_annotation_requires_explicit_download(tmp_path):
     fasta = tmp_path / "hg38.fa"
-    fasta.write_text(">chrM\n" + "N" * 16_569 + "\n", newline="\n")
+    fasta.write_text(">chrM\n" + "N" * 16_569 + "\n", encoding="utf-8", newline="\n")
     subprocess.run(["samtools", "faidx", str(fasta)], check=True)
     save_config(
         {

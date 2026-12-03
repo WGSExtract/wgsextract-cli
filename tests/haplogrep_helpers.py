@@ -76,7 +76,10 @@ def mini_tree(
     library = tmp_path_factory.mktemp("library")
     monkeypatch.setitem(settings, "reference_library", str(library))
     config = get_config_path()
-    config.write_text("allow_reference_downloads = true\n" + config.read_text())
+    config.write_text(
+        "allow_reference_downloads = true\n" + config.read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
     reload_settings()
     monkeypatch.setitem(settings, "reference_library", str(library))
     rng = random.Random(7)

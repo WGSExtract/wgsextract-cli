@@ -57,6 +57,7 @@ def _query(vcf: Path, fmt: str, *args: str) -> list[list[str]]:
         [get_tool_path("bcftools"), "query", *args, "-f", fmt, str(vcf)],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=True,
     ).stdout
     return [line.split("\t") for line in out.splitlines()]
@@ -67,6 +68,7 @@ def _header(vcf: Path) -> str:
         [get_tool_path("bcftools"), "view", "-h", str(vcf)],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=True,
     ).stdout
 
@@ -79,7 +81,7 @@ def _truth() -> dict[int, int]:
     """Alt dosage at every confident panel site (0 where GIAB has no call)."""
     bed = [
         tuple(map(int, line.split()[1:3]))
-        for line in (FIXTURE / "truth.bed").read_text().splitlines()
+        for line in (FIXTURE / "truth.bed").read_text(encoding="utf-8").splitlines()
     ]
     calls = {
         int(pos): (ref, alt, _dosage(gt))
@@ -408,7 +410,7 @@ def test_beagle_preserves_hom_alt_pass_and_labels_filled_chip_no_calls(
         )
     )
     (tsv,) = [Path(o.path) for o in table.outputs if o.role == "variant_table"]
-    with tsv.open() as stream:
+    with tsv.open(encoding="utf-8") as stream:
         missing_rows = [
             r
             for r in csv.DictReader(stream, delimiter="\t")
@@ -586,8 +588,8 @@ def test_732_imputation_never_overwrites_its_source(tmp_path, alias):
 @pytest.mark.skipif(not _beagle_installed(), reason="imputation env not installed")
 def test_732_lengthless_chip_contig_explains_how_to_verify_build(reflib, tmp_path):
     chip = tmp_path / "lengthless.vcf"
-    with gzip.open(FIXTURE / "chip.vcf.gz", "rt") as source:
-        chip.write_text(re.sub(r",length=\d+", "", source.read()))
+    with gzip.open(FIXTURE / "chip.vcf.gz", "rt", encoding="utf-8") as source:
+        chip.write_text(re.sub(r",length=\d+", "", source.read()), encoding="utf-8")
     with pytest.raises(api.CommandFailed, match="cannot verify GRCh38") as error:
         api.vcf.impute(
             api.VcfImputeParams(vcf_input=chip, ref=reflib, outdir=tmp_path, threads=2)
@@ -600,7 +602,7 @@ def test_732_lengthless_chip_contig_explains_how_to_verify_build(reflib, tmp_pat
 @pytest.mark.skipif(not _beagle_installed(), reason="imputation env not installed")
 def test_732_reimputed_source_calls_keep_the_imputed_label(reflib, tmp_path):
     chip = tmp_path / "already-imputed.vcf"
-    with gzip.open(FIXTURE / "chip.vcf.gz", "rt") as source:
+    with gzip.open(FIXTURE / "chip.vcf.gz", "rt", encoding="utf-8") as source:
         lines = source.read().splitlines()
     first = next(i for i, line in enumerate(lines) if not line.startswith("#"))
     fields = lines[first].split("\t")
@@ -610,7 +612,7 @@ def test_732_reimputed_source_calls_keep_the_imputed_label(reflib, tmp_path):
     lines.insert(
         1, '##INFO=<ID=IMP,Number=0,Type=Flag,Description="Previously imputed">'
     )
-    chip.write_text("\n".join(lines) + "\n")
+    chip.write_text("\n".join(lines) + "\n", encoding="utf-8")
     indexed = Path(bgzip_index(chip))
     result = api.vcf.impute(
         api.VcfImputeParams(
@@ -633,12 +635,12 @@ def test_732_panel_retry_checks_space_for_pending_binary_chunks(
     reflib, panel_downloads, monkeypatch, interruption
 ):
     marker = next(reflib.glob("imputation/*/chr20/.installed.json"))
-    state = json.loads(marker.read_text())
+    state = json.loads(marker.read_text(encoding="utf-8"))
     if interruption == "unfinished":
         state.pop("chunks")
     else:
         state["glimpse"] = "an older GLIMPSE2 build"
-    marker.write_text(json.dumps(state))
+    marker.write_text(json.dumps(state), encoding="utf-8")
     usage = shutil.disk_usage(reflib)
     monkeypatch.setattr(shutil, "disk_usage", lambda path: usage._replace(free=1))
     fetched = len(panel_downloads)
@@ -656,9 +658,9 @@ def test_1118_glimpse_version_mismatch_explains_offline_rebuild(
 ) -> None:
     reflib = reflib.rename(tmp_path / "custom reference library")
     marker = next(reflib.glob("imputation/*/chr20/.installed.json"))
-    state = json.loads(marker.read_text())
+    state = json.loads(marker.read_text(encoding="utf-8"))
     state["glimpse"] = "an older GLIMPSE2 build"
-    marker.write_text(json.dumps(state))
+    marker.write_text(json.dumps(state), encoding="utf-8")
     fetched = len(panel_downloads)
     params = api.VcfImputeParams(
         input=FIXTURE / "reads.bam", ref=reflib, outdir=tmp_path / "out", threads=2

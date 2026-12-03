@@ -31,12 +31,13 @@ from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,
     verify_dependencies,
 )
+from wgsextract_cli.core.errors import CodedError
 from wgsextract_cli.core.genotype_qc import region_targets, warn_low_depth
 from wgsextract_cli.core.messages import LOG_MESSAGES as SHARED_LOG_MESSAGES
 from wgsextract_cli.core.mimalloc import bcftools_environment
 from wgsextract_cli.core.output_checks import vcf_record_count, warn_if_no_variants
-from wgsextract_cli.core.paths import absolute_path
-from wgsextract_cli.core.ref_library.assets import read_fai_lengths
+from wgsextract_cli.core.paths import absolute_path, expand_path
+from wgsextract_cli.core.ref_library.assets import is_fasta_path, read_fai_lengths
 from wgsextract_cli.core.reference_resolver import ReferenceLibrary
 from wgsextract_cli.core.region_selection import Intervals, normalized_regions
 from wgsextract_cli.core.resource_estimates import (
@@ -140,6 +141,9 @@ def caller_setup(
     if not input_file:
         raise UsageError(SHARED_LOG_MESSAGES["input_required"])
 
+    if ref and is_fasta_path(ref) and not Path(expand_path(ref)).exists():
+        raise _reference_missing(f"Reference FASTA not found: {ref}")
+
     logging.debug(f"Input file: {str(absolute_path(input_file))}")
     thread_count = get_resource_threads(threads, stage="calling")
     outdir = outdir or str(absolute_path(input_file).parent)
@@ -152,14 +156,14 @@ def caller_setup(
     resolved_ref = lib.fasta
     logging.debug(f"Resolved reference: {resolved_ref}")
 
-    paths_to_check = {"--input": input_file}
+    verify_paths_exist({"--input": input_file})
     if resolved_ref:
-        paths_to_check["--ref"] = resolved_ref
-    verify_paths_exist(paths_to_check)
+        try:
+            verify_paths_exist({"--ref": resolved_ref})
+        except WGSExtractError as error:
+            raise _reference_missing(str(error)) from error
     if not resolved_ref or not Path(resolved_ref).is_file():
-        raise WGSExtractError(
-            SHARED_LOG_MESSAGES["ref_required_for"].format(task="variant calling")
-        )
+        raise _reference_missing()
     warn_workload_storage(outdir, resolved_ref, library=lib.root)
     from wgsextract_cli.core.artifact_checks import require_consumable
     from wgsextract_cli.core.calling_reference import validate_calling_reference
@@ -183,9 +187,7 @@ def caller_setup(
         )
 
     if not resolved_ref or not Path(resolved_ref).is_file():
-        raise WGSExtractError(
-            SHARED_LOG_MESSAGES["ref_required_for"].format(task="variant calling")
-        )
+        raise _reference_missing()
     current_result().set_reference(resolved_ref, lib.build)
     warn_about_alignment(input_file, resolved_ref)
     intervals = (
@@ -203,6 +205,14 @@ def caller_setup(
         intervals=intervals,
     )
     return CallerSetup(thread_count, outdir, resolved_ref, lib, platform, intervals)
+
+
+def _reference_missing(message: str | None = None) -> CodedError:
+    return CodedError(
+        "reference_missing",
+        message
+        or SHARED_LOG_MESSAGES["ref_required_for"].format(task="variant calling"),
+    )
 
 
 class CallerParams(Protocol):
@@ -444,7 +454,7 @@ def _annotation_columns(ann_vcf: str) -> str:
         }
         try:
             open_func = gzip.open if ann_vcf.endswith(".gz") else open
-            with open_func(ann_vcf, "rt") as f:
+            with open_func(ann_vcf, "rt", encoding="utf-8") as f:
                 header = f.readline().strip().lstrip("#")
             found_cols = [
                 col_map.get(col.upper().lstrip("#"), "-") for col in header.split()

@@ -143,20 +143,20 @@ def test_ready_certification_requires_generic_and_every_routed_os(
         return subprocess.check_output(
             ["git", "-c", "user.name=CI", "-c", "user.email=ci@example.invalid", *args],
             cwd=tmp_path,
-            text=True,
+            encoding="utf-8",
         ).strip()
 
     git("init", "-q")
     policy_test = "tests/test_github_actions_policy.py"
     (tmp_path / "tests").mkdir()
-    (tmp_path / policy_test).write_text("def test_policy(tmp_path): pass\n")
+    (tmp_path / policy_test).write_text("def test_policy(tmp_path): pass\n", encoding="utf-8")  # fmt: skip
     git("add", policy_test)
     git("commit", "-qm", "base")
     base = git("rev-parse", "HEAD")
     workflows = tmp_path / ".github" / "workflows"
     workflows.mkdir(parents=True)
     for name in ("optional_tools.yml", "windows_ci.yml"):
-        (workflows / name).write_text("name: CI\n")
+        (workflows / name).write_text("name: CI\n", encoding="utf-8")
     git("add", ".")
     git("commit", "-qm", "workflow diff")
     layers = ["generic", "linux-x64", "windows-x64"]
@@ -179,7 +179,7 @@ def test_923_dirty_checkout_refuses_before_any_status(
 ) -> None:
     monkeypatch.chdir(tmp_path)
     subprocess.run(["git", "init", "-q"], check=True)
-    (tmp_path / "dirty").write_text("untracked")
+    (tmp_path / "dirty").write_text("untracked", encoding="utf-8")
     with pytest.raises(ValueError, match="dirty"):
         validate_head({}, "abc", "owner/repo")
 
@@ -262,7 +262,7 @@ def test_923_linting_the_test_runner_does_not_turn_lint_into_pytest(
         "regression",
         1,
     )
-    assert "validation completed" in Path(log).read_text()
+    assert "validation completed" in Path(log).read_text(encoding="utf-8")
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Unix imputation environment")
@@ -282,7 +282,8 @@ def test_1398_arm64_certification_uses_pinned_glimpse2_before_host_tools(
     suite.write_text(
         "import shutil\n"
         "def test_which_glimpse2():\n"
-        f"    assert shutil.which({tool!r}) == {str((pinned / tool).resolve())!r}\n"
+        f"    assert shutil.which({tool!r}) == {str((pinned / tool).resolve())!r}\n",
+        encoding="utf-8",
     )
 
     run_layer(
@@ -379,9 +380,9 @@ def test_923_installed_tool_must_match_lock_url_and_digest(tmp_path: Path) -> No
         "sha256": "a" * 64,
     }
     record = records / "samtools.json"
-    record.write_text(json.dumps(package))
+    record.write_text(json.dumps(package), encoding="utf-8")
     check_packages(tmp_path, [package])
-    record.write_text(json.dumps({**package, "sha256": "b" * 64}))
+    record.write_text(json.dumps({**package, "sha256": "b" * 64}), encoding="utf-8")
     with pytest.raises(ValueError, match="pixi.lock"):
         check_packages(tmp_path, [package])
 
@@ -488,7 +489,7 @@ def test_923_stale_or_modified_python_dependency_cannot_certify(
     site = tmp_path / "Lib/site-packages"
     metadata = site / "sample-1.0.dist-info"
     metadata.mkdir(parents=True)
-    (metadata / "METADATA").write_text("Name: sample\nVersion: 1.0\n")
+    (metadata / "METADATA").write_text("Name: sample\nVersion: 1.0\n", encoding="utf-8")
     module = site / "sample.py"
     module.write_bytes(b"version = '1.0'\n")
     import base64
@@ -499,7 +500,7 @@ def test_923_stale_or_modified_python_dependency_cannot_certify(
         .rstrip("=")
     )
     (metadata / "RECORD").write_text(
-        f"sample.py,sha256={encoded},{module.stat().st_size}\n"
+        f"sample.py,sha256={encoded},{module.stat().st_size}\n", encoding="utf-8"
     )
     wheel = tmp_path / "sample.whl"
     with zipfile.ZipFile(wheel, "w") as archive:
@@ -611,12 +612,12 @@ def test_951_only_executed_test_failures_post_failure(
     expected: str,
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    (tmp_path / "pytest.ini").write_text("[pytest]\n")
+    (tmp_path / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
     test = tmp_path / "test_failure.py"
-    test.write_text(source)
+    test.write_text(source, encoding="utf-8")
     stale = Path("out/certify/failed-tests/linux-x64/tests-0.xml")
     stale.parent.mkdir(parents=True)
-    stale.write_text("<testsuite><testcase><failure/></testcase></testsuite>")
+    stale.write_text("<testsuite><testcase><failure/></testcase></testsuite>", encoding="utf-8")  # fmt: skip
     states: list[str] = []
 
     def post(repo: str, sha: str, name: str, state: str, description: str) -> None:
@@ -679,7 +680,8 @@ def test_1874_host_pytest_selection_cannot_hide_a_release_failure(
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("PYTEST_ADDOPTS", "-k passing")
     (tmp_path / "test_release.py").write_text(
-        "def test_passing(): pass\n\ndef test_failing(): assert False\n"
+        "def test_passing(): pass\n\ndef test_failing(): assert False\n",
+        encoding="utf-8",
     )
     with pytest.raises(CertificationTestFailure):
         run_layer(
@@ -709,11 +711,11 @@ def test_optional_certification_uses_fresh_test_failures(
             if source == "assert False"
             else ""
         )
-        + source
-    )
+        + source, encoding="utf-8"
+    )  # fmt: skip
     stale = Path("out/certify/optional/linux-x64/optional-0/test_contamination.xml")
     stale.parent.mkdir(parents=True)
-    stale.write_text("<testsuite><testcase><failure/></testcase></testsuite>")
+    stale.write_text("<testsuite><testcase><failure/></testcase></testsuite>", encoding="utf-8")  # fmt: skip
     command = [
         "pixi",
         "run",
@@ -749,8 +751,8 @@ def test_certify_keeps_windows_test_paths_under_the_tool_path_limit(
     (tmp_path / "test_where.py").write_text(
         "from pathlib import Path\n"
         "def test_where(tmp_path):\n"
-        "    Path(\x27where.txt\x27).write_text(str(tmp_path))\n"
-    )
+        "    Path(\x27where.txt\x27).write_text(str(tmp_path))\n", encoding="utf-8"
+    )  # fmt: skip
     sha = "a" * 40
     run_layer(
         "windows-x64",
@@ -768,7 +770,7 @@ def test_certify_keeps_windows_test_paths_under_the_tool_path_limit(
         sha,
         1,
     )
-    where = Path((tmp_path / "where.txt").read_text())
+    where = Path((tmp_path / "where.txt").read_text(encoding="utf-8"))
     layer = tmp_path / "out" / "certify" / sha / "windows-x64"
     if sys.platform == "win32":
         temporary = Path(tempfile.gettempdir(), "wgse-certify").resolve()
@@ -792,7 +794,7 @@ def test_certify_finds_the_windows_installer_without_current_directory_search() 
     root = Path(__file__).resolve().parents[1]
     environment = {**os.environ, "NoDefaultCurrentDirectoryInExePath": "1"}
     result = subprocess.run(
-        installer, cwd=root, env=environment, capture_output=True, text=True
-    )
+        installer, cwd=root, env=environment, capture_output=True, encoding="utf-8"
+    )  # fmt: skip
     assert result.returncode == 0, result.stdout + result.stderr
     assert "Dry run only" in result.stdout

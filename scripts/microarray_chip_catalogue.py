@@ -151,7 +151,7 @@ def corpus(workdir: Path) -> None:
     done = workdir / "fingerprints.jsonl"
     seen = set()
     if done.exists():
-        seen = {json.loads(line)["member"] for line in done.open()}
+        seen = {json.loads(line)["member"] for line in done.open(encoding="utf-8")}
     pending: queue.Queue[tuple[int, str, bytes | None] | BaseException | None] = (
         queue.Queue(maxsize=4)
     )
@@ -173,7 +173,7 @@ def corpus(workdir: Path) -> None:
         pending.put(None)
 
     threading.Thread(target=fetch, daemon=True).start()
-    with done.open("a") as out:
+    with done.open("a", encoding="utf-8") as out:
         while (item := pending.get()) is not None:
             if isinstance(item, BaseException):
                 raise SystemExit(f"Download failed ({item}); rerun to resume.")
@@ -255,7 +255,9 @@ def _jaccard(a: frozenset[str], b: frozenset[str]) -> float:
 
 
 def _load_sites(workdir: Path, digest: str) -> frozenset[str]:
-    with gzip.open(workdir / "sites" / f"{digest}.tsv.gz", "rt") as stream:
+    with gzip.open(
+        workdir / "sites" / f"{digest}.tsv.gz", "rt", encoding="utf-8"
+    ) as stream:
         return frozenset(line.split("\t", 1)[0] for line in stream)
 
 
@@ -265,10 +267,10 @@ def build(workdir: Path, roots: list[str], spec_path: Path, output: Path) -> Non
     SPEC (JSON) lists every catalogue entry: template entries name a template,
     corpus entries name the ``ids_sha256`` of an observed export group.
     """
-    spec = json.loads(spec_path.read_text())
+    spec = json.loads(spec_path.read_text(encoding="utf-8"))
     records = [
         json.loads(line)
-        for line in (workdir / "fingerprints.jsonl").open()
+        for line in (workdir / "fingerprints.jsonl").open(encoding="utf-8")
         if "error" not in line
     ]
     groups: dict[str, list[dict[str, Any]]] = collections.defaultdict(list)
@@ -326,7 +328,9 @@ def build(workdir: Path, roots: list[str], spec_path: Path, output: Path) -> Non
         "corpus": {"source": DUMP_SOURCE, "url": DUMP_URL, "sha1": DUMP_SHA1},
         "revisions": entries,
     }
-    output.write_text(json.dumps(catalogue, indent=1, sort_keys=False) + "\n")
+    output.write_text(
+        json.dumps(catalogue, indent=1, sort_keys=False) + "\n", encoding="utf-8"
+    )
     print(f"{output}: {len(entries)} revisions")
 
 
@@ -337,8 +341,8 @@ def extend(roots: list[str], spec_path: Path, output: Path) -> None:
     """Update the catalogue from SPEC without the corpus: template entries it
     lacks are fingerprinted (no public exports), and every entry's labels come
     from SPEC. A new corpus entry needs ``build``."""
-    spec = json.loads(spec_path.read_text())
-    catalogue = json.loads(output.read_text())
+    spec = json.loads(spec_path.read_text(encoding="utf-8"))
+    catalogue = json.loads(output.read_text(encoding="utf-8"))
     current = {entry["id"]: entry for entry in catalogue["revisions"]}
     templates: dict[str, tuple[Fingerprint, frozenset[str]]] = {}
     for name in spec["templates"]:
@@ -374,7 +378,9 @@ def extend(roots: list[str], spec_path: Path, output: Path) -> None:
         # Labels first, as build() writes them.
         entries.append({k: out[k] for k in ("id", *_LABELS) if k in out} | out)
     catalogue["revisions"] = entries
-    output.write_text(json.dumps(catalogue, indent=1, sort_keys=False) + "\n")
+    output.write_text(
+        json.dumps(catalogue, indent=1, sort_keys=False) + "\n", encoding="utf-8"
+    )
     print(f"{output}: {len(entries)} revisions")
 
 
@@ -424,7 +430,7 @@ def survey(workdir: Path, roots: list[str], names: list[str]) -> None:
     templates = {n: fp for n in names if (fp := _template_fingerprint(n, roots))}
     groups: dict[str, list[dict[str, Any]]] = collections.defaultdict(list)
     errors = 0
-    for line in (workdir / "fingerprints.jsonl").open():
+    for line in (workdir / "fingerprints.jsonl").open(encoding="utf-8"):
         record = json.loads(line)
         if "error" in record:
             errors += 1

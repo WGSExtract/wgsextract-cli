@@ -19,7 +19,7 @@ pytestmark = pytest.mark.skipif(
 
 
 def publish_script() -> str:
-    lines = ACTION.read_text().splitlines()
+    lines = ACTION.read_text(encoding="utf-8").splitlines()
     start = lines.index("      run: |") + 1
     body = []
     for line in lines[start:]:
@@ -40,7 +40,7 @@ def publish(
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     gh = bin_dir / "gh"
-    gh.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$GH_ARGS"\n')
+    gh.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$GH_ARGS"\n', encoding="utf-8")
     gh.chmod(0o755)
     env = {
         **os.environ,
@@ -66,9 +66,12 @@ def publish(
         env=env,
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
     args = tmp_path / "gh-args"
-    return result, args.read_text().splitlines() if args.exists() else None
+    return result, args.read_text(
+        encoding="utf-8"
+    ).splitlines() if args.exists() else None
 
 
 def sha(content: bytes) -> str:
@@ -104,13 +107,13 @@ def test_assets_from_every_artifact_are_hashed_and_published(tmp_path: Path) -> 
         f"{staged}/SHA256SUMS",
     ]
     assert {"--prerelease", "--latest=false", "abc123", "Tools tools-3"} <= set(args)
-    notes = (tmp_path / "out/release/notes.md").read_text()
+    notes = (tmp_path / "out/release/notes.md").read_text(encoding="utf-8")
     assert notes.startswith("Tools as conda packages.\nBuilt from packaging/tools")
     assert "https://github.com/owner/repo/actions/runs/42." in notes
     assert f"| a.conda | `{sha(b'ay')}` |" in notes
     assert f"| w.tar.gz | `{sha(b'weights')}` |" in notes
     assert "msys2" not in notes
-    sums = (tmp_path / staged / "SHA256SUMS").read_text().splitlines()
+    sums = (tmp_path / staged / "SHA256SUMS").read_text(encoding="utf-8").splitlines()
     assert sums == [
         f"{sha(b'ay')}  a.conda",
         f"{sha(b'bee')}  b.conda",

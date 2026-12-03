@@ -49,7 +49,7 @@ def build(
     folder.mkdir(parents=True, exist_ok=True)
     seqs = {c: "".join(rng.choice("ACGT") for _ in range(length)) for c in contigs}
     fasta = folder / "ref.fa"
-    with fasta.open("w") as f:
+    with fasta.open("w", encoding="utf-8") as f:
         for contig, seq in seqs.items():
             f.write(f">{contig}\n")
             f.writelines(seq[i : i + 60] + "\n" for i in range(0, length, 60))
@@ -176,7 +176,7 @@ def calls_vcf(
             f"{sample['contigs'][c - 1]}\t{pos}\t.\t{ref}\t{alt}\t50\tPASS\t.\t{sample_format}\t{gt}"
         )
     plain = path.with_suffix("")
-    plain.write_text("\n".join(lines) + "\n")
+    plain.write_text("\n".join(lines) + "\n", encoding="utf-8")
     subprocess.run(["bgzip", "-f", str(plain)], check=True)
     subprocess.run(["tabix", "-p", "vcf", str(path)], check=True)
     return path
@@ -191,5 +191,5 @@ def raw_23andme(sample: dict, path: Path) -> Path:
         zip(sample["sites"], sample["genotypes"], strict=True)
     ):
         lines.append(f"rs{i}\t{c}\t{pos}\t{(ref + ref, ref + alt, alt + alt)[g]}")
-    path.write_text("\n".join(lines) + "\n")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return path

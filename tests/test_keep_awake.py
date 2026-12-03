@@ -47,7 +47,7 @@ def test_1746_inhibitor_tree_is_reaped_without_masking_failure(
         deadline = time.monotonic() + 10
         while not pids.exists() and time.monotonic() < deadline:
             time.sleep(0.01)
-        helper_pid, child_pid = map(int, pids.read_text().split())
+        helper_pid, child_pid = map(int, pids.read_text(encoding="utf-8").split())
         raise RuntimeError("command failed")
     assert not psutil.pid_exists(helper_pid)
     with suppress(psutil.NoSuchProcess):

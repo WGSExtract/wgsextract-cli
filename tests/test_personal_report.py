@@ -81,8 +81,9 @@ def served_lists(
     config = get_config_path()
     config.write_text(
         "allow_reference_downloads = true\n"
-        + config.read_text()
-        + f"reference_library = {json.dumps(str(served.library))}\n"
+        + config.read_text(encoding="utf-8")
+        + f"reference_library = {json.dumps(str(served.library))}\n",
+        encoding="utf-8",
     )
     reload_settings()
     pinned = {
@@ -117,7 +118,7 @@ def _mid(symbol: str) -> tuple[str, int]:
 
 
 def _touch(path: Path, text: str = "x") -> Path:
-    path.write_text(text)
+    path.write_text(text, encoding="utf-8")
     return path
 
 
@@ -152,7 +153,7 @@ def _manifest(
         "manifest": str(path),
         "provenance": {"started": finished, "finished": finished},
     }
-    path.write_text(json.dumps(document))
+    path.write_text(json.dumps(document), encoding="utf-8")
     return path
 
 
@@ -161,7 +162,9 @@ def sample(tmp_path: Path) -> Path:
     """A sample folder after info-less runs: mtDNA lineage, ClinVar and Cyrius."""
     folder = tmp_path / "HG002"
     folder.mkdir()
-    (folder / "genome-config.toml").write_text("")  # a genome-library folder
+    (folder / "genome-config.toml").write_text(
+        "", encoding="utf-8"
+    )  # a genome-library folder
     cram = _touch(folder / "HG002.cram")
     vcf = _touch(folder / "HG002.vcf.gz")
     workspace = SampleWorkspace(folder)
@@ -226,7 +229,10 @@ def sample(tmp_path: Path) -> Path:
         ),  # fmt: skip
     ]
     table = folder / "clinvar_pathogenic.confidence.tsv"
-    table.write_text(TSV_HEADER + "".join("\t".join(map(str, r)) + "\n" for r in rows))
+    table.write_text(
+        TSV_HEADER + "".join("\t".join(map(str, r)) + "\n" for r in rows),
+        encoding="utf-8",
+    )
     _manifest(
         folder,
         "clinvar_pathogenic.vcf",
@@ -383,7 +389,10 @@ def _clinvar_table(folder: Path, *calls: tuple[Any, ...]) -> None:
             f"{chrom}\t{pos}\tC\tT\t{genotype}\t{zygosity}\t{label}\t\t30\t99\t0.5\t"
             f"{sig}\tx\t{info}\n"
         )
-    table.write_text(TSV_HEADER.replace("CLNDN\n", "CLNDN\tGENEINFO\n") + "".join(rows))
+    table.write_text(
+        TSV_HEADER.replace("CLNDN\n", "CLNDN\tGENEINFO\n") + "".join(rows),
+        encoding="utf-8",
+    )
 
 
 def _bgzipped_vcf(path: Path, info: str, rows: list[str]) -> str:
@@ -393,7 +402,8 @@ def _bgzipped_vcf(path: Path, info: str, rows: list[str]) -> str:
         + info
         + '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
-        + "".join("chr1\t" + "\t".join(r.split()) + "\n" for r in rows)
+        + "".join("chr1\t" + "\t".join(r.split()) + "\n" for r in rows),
+        encoding="utf-8",
     )
     run_command(["bgzip", "-f", str(path.with_suffix(""))])
     run_command(["tabix", "-f", "-p", "vcf", str(path)])
@@ -449,23 +459,23 @@ def _phased_mutyh_report(
     assert code == 0, log
     if calls_from != "table":
         (manifest,) = results.glob("manifests/clinvar_pathogenic*.manifest.json")
-        document = json.loads(manifest.read_text())
+        document = json.loads(manifest.read_text(encoding="utf-8"))
         document["outputs"] = [
             o for o in document["outputs"] if o["role"] != "confidence_table"
         ]
         if calls_from == "truncated":
             for entry in document["details"]["confidence"]:
                 entry["findings_truncated"] = True
-        manifest.write_text(json.dumps(document))
+        manifest.write_text(json.dumps(document), encoding="utf-8")
     code, log = _cli("report", "--input", vcf, "--results", str(results),
                      "--outdir", str(out))  # fmt: skip
     assert code == 0, log
     (document,) = out.glob("*_personal_report.json")
-    report = json.loads(document.read_text())
+    report = json.loads(document.read_text(encoding="utf-8"))
     jsonschema.validate(report, pr.load_schema())
     (mutyh,) = report["sections"]["clinvar"]["genes"]
     page = _Page()
-    page.feed(next(out.glob("*_personal_report.html")).read_text())
+    page.feed(next(out.glob("*_personal_report.html")).read_text(encoding="utf-8"))
     return {**mutyh, "summary": report["sections"]["clinvar"]["summary"]}, " ".join(
         page.text
     )
@@ -477,7 +487,8 @@ def _vcf_on_1(path: Path, header: str, rows: list[str]) -> str:
         "##fileformat=VCFv4.2\n##contig=<ID=1,length=248956422>\n"
         + header
         + "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
-        + "".join("1\t" + "\t".join(r.split()) + "\n" for r in rows)
+        + "".join("1\t" + "\t".join(r.split()) + "\n" for r in rows),
+        encoding="utf-8",
     )
     run_command(["bgzip", "-f", str(path.with_suffix(""))])
     run_command(["tabix", "-f", "-p", "vcf", str(path)])
@@ -604,7 +615,7 @@ def _acmg_run(
             )
         )
     plain = folder / "acmg_annotated.vcf"
-    plain.write_text("\n".join(lines) + "\n")
+    plain.write_text("\n".join(lines) + "\n", encoding="utf-8")
     vcf = Path(bgzip_index(plain))
     summary = folder / "acmg_summary.json"
     summary.write_text(
@@ -613,7 +624,8 @@ def _acmg_run(
                 "tool": {"name": "fastVEP", "version": "0.5.0"},
                 "criteria_not_evaluated": ["PS3", "BS3", "PS4", "PP1", "PP4"],
             }
-        )
+        ),
+        encoding="utf-8",
     )
     _manifest(
         folder,

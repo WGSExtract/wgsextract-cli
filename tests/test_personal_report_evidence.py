@@ -213,7 +213,7 @@ def test_1221_report_keeps_explicit_pharmcat_outside_call_lineage(tmp_path, sele
 
 def test_in_a_workspace_runs_on_another_alignment_stay_out(tmp_path):
     folder = _two_people(tmp_path / "genome")
-    (folder / "genome-config.toml").write_text("")
+    (folder / "genome-config.toml").write_text("", encoding="utf-8")
     outside_vcf = _touch(folder / "from_a_lab.vcf.gz")  # the same person's
     _manifest(
         folder,
@@ -285,7 +285,9 @@ def test_859_newer_failed_clinvar_attempt_is_shown_beside_the_older_evidence(
     assert code == 0, out
     assert "newer attempt failed" in out
 
-    document = json.loads((sample / "HG002_personal_report.json").read_text())
+    document = json.loads(
+        (sample / "HG002_personal_report.json").read_text(encoding="utf-8")
+    )
     jsonschema.validate(document, pr.load_schema())
     clinvar = document["sections"]["clinvar"]
     assert clinvar["status"] == "ok"
@@ -305,14 +307,16 @@ def test_859_newer_failed_clinvar_attempt_is_shown_beside_the_older_evidence(
     assert [s["latest_attempt"] for s in lineage] == [None]
 
     for page in ("HG002_personal_report.html", "HG002_personal_report.md"):
-        text = (sample / page).read_text()
+        text = (sample / page).read_text(encoding="utf-8")
         assert "Newer attempt failed:" in text
         assert "ClinVar file not found" in text
         assert "vcf clinvar (failed, 2026-01-02T00:00:00+00:00)" in text
         assert "vcf clinvar (ok, 2025-01-01T00:00:00+00:00)" in text
 
     manifest = json.loads(
-        (sample / "manifests" / "HG002_personal_report.manifest.json").read_text()
+        (sample / "manifests" / "HG002_personal_report.manifest.json").read_text(
+            encoding="utf-8"
+        )
     )
     assert [w["details"]["section"] for w in manifest["warnings"]
             if w["code"] == "newer_attempt_failed"] == ["clinvar"]  # fmt: skip
@@ -337,14 +341,14 @@ def test_messages_from_runs_keep_paths_out_of_the_documents(sample, tmp_path):
     table = sample / "clinvar_pathogenic.confidence.tsv"
     elsewhere = tmp_path / "secret-home" / "ref" / "clinvar.vcf.gz"
     path = sample / "manifests" / "clinvar_pathogenic.vcf.manifest.json"
-    document = json.loads(path.read_text())
+    document = json.loads(path.read_text(encoding="utf-8"))
     document["warnings"] = [
         {
             "code": "clinical_findings",
             "message": f"1 ClinVar call is low confidence; see {table}",
         }
     ]
-    path.write_text(json.dumps(document))
+    path.write_text(json.dumps(document), encoding="utf-8")
     _manifest(
         sample,
         "HG002_microarray",
@@ -372,7 +376,9 @@ def test_a_build_comes_from_the_evidence_vcf_not_stale_facts(sample):
     SampleWorkspace(sample).record(
         "build", sample / "HG002.vcf.gz", "hg19", method="old", confidence="high"
     )
-    with gzip.open(sample / "clinvar_pathogenic.vcf.gz", "wt") as stream:
+    with gzip.open(
+        sample / "clinvar_pathogenic.vcf.gz", "wt", encoding="utf-8"
+    ) as stream:
         stream.write("##fileformat=VCFv4.2\n##contig=<ID=chr1,length=248956422>\n")
         stream.write("#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n")
     clinvar = pr.build_report(sample)["sections"]["clinvar"]
@@ -383,7 +389,7 @@ def test_a_build_comes_from_the_evidence_vcf_not_stale_facts(sample):
 def test_with_only_a_vcf_the_overrides_still_apply(tmp_path):
     folder = tmp_path / "vcf-only"
     folder.mkdir()
-    (folder / "genome-config.toml").write_text("")
+    (folder / "genome-config.toml").write_text("", encoding="utf-8")
     vcf = _touch(folder / "me.vcf.gz")
     _manifest(folder, "me_clinvar", "vcf clinvar", inputs=((vcf, "vcf_input"),))
     SampleWorkspace(folder).set_overrides({"sex": "Female"})
@@ -398,7 +404,9 @@ def test_with_only_a_vcf_the_overrides_still_apply(tmp_path):
 def test_a_copied_folder_reports_on_its_own_evidence(sample, tmp_path):
     copy = Path(shutil.copytree(sample, tmp_path / "copy"))
     table = copy / "clinvar_pathogenic.confidence.tsv"
-    table.write_text(TSV_HEADER)  # the copy has no calls; the original has 4
+    table.write_text(
+        TSV_HEADER, encoding="utf-8"
+    )  # the copy has no calls; the original has 4
     report = pr.build_report(copy)
     clinvar = report["sections"]["clinvar"]
     assert clinvar["counts"]["carried"] == 0

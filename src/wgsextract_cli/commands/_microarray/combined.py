@@ -70,8 +70,8 @@ def _combined_kit_chrom(chrom: str) -> str:
 
 def _open_text(path: str) -> TextIO:
     if path.endswith((".gz", ".bgz")):
-        return gzip.open(path, "rt")
-    return open(path)
+        return gzip.open(path, "rt", encoding="utf-8")
+    return open(path, encoding="utf-8")
 
 
 def _fasta_chromosomes(ref_fasta: str) -> set[str]:
@@ -79,7 +79,7 @@ def _fasta_chromosomes(ref_fasta: str) -> set[str]:
     if not Path(fai_path).exists():
         # samtools faidx builds the .fai (and .gzi for bgzipped FASTA).
         run_command(["samtools", "faidx", ref_fasta])
-    with open(fai_path) as f_fai:
+    with open(fai_path, encoding="utf-8") as f_fai:
         return {line.split("\t", 1)[0] for line in f_fai}
 
 
@@ -91,7 +91,10 @@ def _reference_alleles(
     region_to_target: dict[str, tuple[str, str]] = {}
     fd, region_file = tempfile.mkstemp(suffix=".regions", dir=scratch_parent(outdir))
     try:
-        with os.fdopen(fd, "w", newline="\n") as f_reg, _open_text(ref_vcf_tab) as f_in:
+        with (
+            os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f_reg,
+            _open_text(ref_vcf_tab) as f_in,
+        ):
             for line in f_in:
                 if line.startswith("#"):
                     continue
@@ -457,7 +460,7 @@ def _read_evidence(
     fd, bed = tempfile.mkstemp(suffix=".call-reasons.bed", dir=scratch_parent(outdir))
     evidence: dict[tuple[str, str], str] = {}
     try:
-        with os.fdopen(fd, "w", newline="\n") as destination:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as destination:
             for line in _target_lines(params, targets, outdir):
                 if line.startswith("#") or not line.strip():
                     continue
@@ -506,7 +509,7 @@ def _write_reason_report(
     ref_fasta: str,
 ) -> None:
     calls = {}
-    with open(combined) as source:
+    with open(combined, encoding="utf-8") as source:
         for line in source:
             if not line.startswith("#"):
                 fields = line.rstrip("\n").split("\t")
@@ -517,7 +520,7 @@ def _write_reason_report(
     staged = report + ".tmp"
     counts: dict[str, int] = {}
     try:
-        with open(staged, "w", newline="\n") as destination:
+        with open(staged, "w", encoding="utf-8", newline="\n") as destination:
             destination.write("# RSID\tCHROM\tPOS\tRESULT\tCALL_REASON\n")
             for line in _target_lines(params, targets, outdir):
                 if line.startswith("#") or not line.strip():
@@ -560,7 +563,7 @@ def _write_microarray_combined_kit(
 
     tmp_txt = combined_kit_txt + ".tmp"
     try:
-        with open(tmp_txt, "w", newline="\n") as f_out:
+        with open(tmp_txt, "w", encoding="utf-8", newline="\n") as f_out:
             f_out.write("# RSID\tCHROM\tPOS\tRESULT\n")
             if is_vcf:
                 _write_vcf_mode_kit(

@@ -33,7 +33,7 @@ def test_native_extractor_handles_spaces_symlinks_and_errors(tmp_path, valid_arc
         'os.system("unzip -qq " + zip_path + " -d " + dest_dir)\n'
     )
     launcher = tmp_path / "launcher.py"
-    launcher.write_text(patch(source))
+    launcher.write_text(patch(source), encoding="utf-8")
     archive = tmp_path / "model runfiles.zip"
     destination = tmp_path / "my results"
     if valid_archive:
@@ -44,17 +44,18 @@ def test_native_extractor_handles_spaces_symlinks_and_errors(tmp_path, valid_arc
             link.external_attr = (stat.S_IFLNK | 0o777) << 16
             bundle.writestr(link, "payload")
     else:
-        archive.write_text("invalid zip")
+        archive.write_text("invalid zip", encoding="utf-8")
     result = subprocess.run(
         [sys.executable, str(launcher), str(archive), str(destination)],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=False,
     )
     if valid_archive:
         assert result.returncode == 0, result.stderr
         assert (destination / "native module").is_symlink()
-        assert (destination / "native module").read_text() == "model"
+        assert (destination / "native module").read_text(encoding="utf-8") == "model"
     else:
         assert result.returncode != 0
         assert "CalledProcessError" in result.stderr
@@ -98,7 +99,8 @@ def test_native_build_uses_one_loaded_multistage_image(tmp_path, monkeypatch):
         "    if args[0] == 'info':\n"
         "        print('aarch64')\n"
         "    elif args[:2] == ['image', 'inspect']:\n"
-        "        print('sha256:local-build' if '{{.Id}}' in args else 'linux/arm64')\n"
+        "        print('sha256:local-build' if '{{.Id}}' in args else 'linux/arm64')\n",
+        encoding="utf-8",
     )
     stub.chmod(0o755)
     for tool in ("git", "uname", "docker"):
@@ -111,11 +113,12 @@ def test_native_build_uses_one_loaded_multistage_image(tmp_path, monkeypatch):
         check=False,
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
     assert result.returncode == 0, result.stderr
     builds = [
         args
-        for line in commands.read_text().splitlines()
+        for line in commands.read_text(encoding="utf-8").splitlines()
         if (args := json.loads(line))[0] == "build"
     ]
     (build,) = builds
@@ -125,6 +128,10 @@ def test_native_build_uses_one_loaded_multistage_image(tmp_path, monkeypatch):
     )
     dockerfile = Path(build[build.index("-f") + 1])
     assert [
-        line for line in dockerfile.read_text().splitlines() if line.startswith("FROM ")
+        line
+        for line in dockerfile.read_text(encoding="utf-8").splitlines()
+        if line.startswith("FROM ")
     ] == ["FROM arm64v8/ubuntu:24.04 AS builder", "FROM builder AS runtime"]
-    assert (work / "image-id.txt").read_text().strip() == "sha256:local-build"
+    assert (work / "image-id.txt").read_text(
+        encoding="utf-8"
+    ).strip() == "sha256:local-build"

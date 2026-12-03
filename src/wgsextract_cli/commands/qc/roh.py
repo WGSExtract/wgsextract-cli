@@ -680,7 +680,10 @@ def _write(
 ) -> None:
     segments_path = outdir / f"{stem}.tsv"
     report_path = outdir / f"{stem}.json"
-    with atomic_output(segments_path) as staged, open(staged, "w", newline="\n") as f:
+    with (
+        atomic_output(segments_path) as staged,
+        open(staged, "w", encoding="utf-8", newline="\n") as f,
+    ):
         f.write("\t".join(_COLUMNS) + "\n")
         for s in document.segments:
             values = (s.chrom, s.start, s.end, s.length_bp, s.markers, s.quality,
@@ -688,7 +691,10 @@ def _write(
                       "yes" if s.flagged else "no")  # fmt: skip
             f.write("\t".join(str(v) for v in values) + "\n")
     data = dataclasses.asdict(document)
-    with atomic_output(report_path) as staged, open(staged, "w", newline="\n") as f:
+    with (
+        atomic_output(report_path) as staged,
+        open(staged, "w", encoding="utf-8", newline="\n") as f,
+    ):
         json.dump(data, f, indent=1)
         f.write("\n")
     result = current_result()

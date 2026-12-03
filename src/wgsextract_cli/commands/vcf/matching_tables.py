@@ -19,7 +19,10 @@ def select_snv_rows(source: str, query: str, work: str) -> Path:
     query_names = {
         c: match_chromosome_name(c, available) for c in vcf_chromosomes(query)
     }
-    with gzip.open(query, "rt") as records, regions.open("w", newline="\n") as loci:
+    with (
+        gzip.open(query, "rt", encoding="utf-8") as records,
+        regions.open("w", encoding="utf-8", newline="\n") as loci,
+    ):
         for line in records:
             if line.startswith("#"):
                 continue
@@ -29,7 +32,7 @@ def select_snv_rows(source: str, query: str, work: str) -> Path:
                 if chrom:
                     loci.write(f"{chrom}\t{row[1]}\t{row[1]}\n")
     subset = Path(work, "snv-scores.tsv")
-    with subset.open("w", newline="\n") as selected:
+    with subset.open("w", encoding="utf-8", newline="\n") as selected:
         if regions.stat().st_size:
             run_command(["tabix", "-R", str(regions), source], stdout=selected)
     return subset
@@ -61,7 +64,11 @@ def write_table(
     )
     total = skipped = 0
     has_multiallelic = False
-    with subset.open() if subset else gzip.open(source, "rt") as records:
+    with (
+        subset.open(encoding="utf-8")
+        if subset
+        else gzip.open(source, "rt", encoding="utf-8") as records
+    ):
         for line in records:
             if stop.is_set():
                 return total, has_multiallelic

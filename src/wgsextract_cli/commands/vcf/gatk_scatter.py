@@ -112,7 +112,7 @@ def _run_worker(command: list[str], log: Path, cancelled: Event) -> None:
                 if cancelled.wait(0.1):
                     raise WGSExtractError("GATK scattering cancelled.")
             if process.returncode:
-                with log.open(errors="replace") as source:
+                with log.open(encoding="utf-8", errors="replace") as source:
                     tail = "".join(deque(source, maxlen=20)).strip()
                 raise WGSExtractError(
                     f"GATK scatter worker failed (exit {process.returncode}):\n{tail}"
@@ -180,7 +180,9 @@ def call_scattered(
     logging.debug("GATK scatter intervals: %s", shards)
     with (
         ContextThreadPoolExecutor(max_workers=len(shards)) as pool,
-        Heartbeat("GATK scatter", len(shards), "shards") as progress,
+        Heartbeat(
+            "GATK scatter", len(shards), "shards", step="gatk/scatter"
+        ) as progress,
     ):
         futures = [
             pool.submit(_run_worker, cmd, work / f"{index:06d}.log", cancelled)

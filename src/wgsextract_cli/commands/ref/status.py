@@ -27,16 +27,21 @@ from wgsextract_cli.core.aadr_resources import aadr_2m_path
 from wgsextract_cli.core.builds import display_build
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.constants import BOOTSTRAP_URL, BOOTSTRAP_VERSION
+from wgsextract_cli.core.file_lock import held
 from wgsextract_cli.core.gene_map import are_gene_maps_installed
 from wgsextract_cli.core.mini_genome import status as test_genome_status
 from wgsextract_cli.core.paths import absolute_path, expand_path
 from wgsextract_cli.core.ref_library.assets import (
     build_hint,
-    default_reference_library,
+    configured_reference_library,
     find_annotation_resource,
     find_annotation_vcf,
     first_existing_file,
+    genome_asset_bytes,
+    genome_index_locks,
+    is_configured_reference,
     is_fasta_path,
+    reference_dict_path,
     reference_genomes_dir,
     reference_library_of,
 )
@@ -68,6 +73,8 @@ def run_status(params: RefStatusParams, values: bool = False) -> None:
     """``values``: print the CLI's compact JSON for GUI data sources."""
     status = build_ref_status(params)
     current_result().set_details(status)
+    if params.inventory_only:
+        return
     if values:
         human_output(json.dumps({"values": ref_status_values(status)}, sort_keys=True))
         return
@@ -88,6 +95,29 @@ def build_ref_status(params: RefStatusParams) -> dict[str, Any]:
 
 def _build_ref_status(params: RefStatusParams) -> dict[str, Any]:
     reflib = _resolve_reference_library(params.ref)
+    if params.inventory_only:
+        available = read_scope.may_follow(reflib) and Path(reflib).is_dir()
+        genomes_dir = Path(reference_genomes_dir(reflib))
+        genomes_available = read_scope.may_follow(genomes_dir) and (
+            genomes_dir.is_dir()
+            or (
+                available
+                and genomes_dir == Path(reflib, "genomes")
+                and not genomes_dir.exists()
+            )
+        )
+        return {
+            "referenceLibrary": {"path": reflib, "exists": available},
+            "referenceGenomeLibrary": {
+                "path": str(genomes_dir),
+                "available": genomes_available,
+            },
+            "annotations": _annotation_status(reflib) if available else {},
+            "genomes": _genome_status(reflib) if genomes_available else [],
+            "vepCache": _vep_cache_status(settings.get("vep_cache_directory"), reflib)
+            if available
+            else {"versions": []},
+        }
     datasets = resolve_mygenomes_library(params.mygenomes_library)
     input_path = fspath(params.input) if params.input else None
     annotation_vcf = fspath(params.annotation_vcf) if params.annotation_vcf else ""
@@ -175,7 +205,7 @@ def _build_ref_status(params: RefStatusParams) -> dict[str, Any]:
         },
         "annotations": _annotation_status(reflib),
         "acmgData": _acmg_status(reflib),
-        "vepCache": _vep_cache_status(lib, reflib),
+        "vepCache": _vep_cache_status(lib.vep_cache, reflib),
         "pharmcat": _pharmcat_status(reflib),
         "genomes": _genome_status(reflib),
         "ploidy": _ploidy_status(reflib),
@@ -362,20 +392,24 @@ def _annotation_status(reflib: str) -> dict[str, dict[str, dict[str, Any]]]:
         status[key] = {}
         for build in builds:
             # downloads/ and ref/ as one place, ranked by extension, then the root.
+            candidates = [
+                *(
+                    str(Path(directory, f"{key}_{build}{extension}"))
+                    for extension in extensions
+                    for directory in download_dirs(reflib)
+                ),
+                *(str(Path(reflib, f"{key}_{build}{e}")) for e in extensions),
+            ]
             path = first_existing_file(
-                [
-                    *(
-                        str(Path(directory, f"{key}_{build}{extension}"))
-                        for extension in extensions
-                        for directory in download_dirs(reflib)
-                    ),
-                    *(str(Path(reflib, f"{key}_{build}{e}")) for e in extensions),
-                ]
+                p for p in candidates if read_scope.may_follow(p)
             )
             # bigWig files carry their own index; the rest need a tabix sidecar.
             indexed = bool(path) and (
                 path.endswith(".bw")
-                or any(Path(path + index).is_file() for index in (".tbi", ".csi"))
+                or any(
+                    read_scope.may_follow(path + index) and Path(path + index).is_file()
+                    for index in (".tbi", ".csi")
+                )
             )
             status[key][build] = {"file": path, "installed": indexed}
     return status
@@ -427,16 +461,16 @@ def _ybrowse_status(reflib: str, build: str = "hg38") -> dict[str, Any]:
     return {"installed": False, "file": ""}
 
 
-def _vep_cache_status(lib: ReferenceLibrary, reflib: str) -> dict[str, Any]:
+def _vep_cache_status(cache: str | None, reflib: str) -> dict[str, Any]:
     from wgsextract_cli.core.vep_engines import configured_engine
 
-    path = lib.vep_cache or str(Path(reflib, "vep"))
+    path = cache or str(Path(reflib, "vep"))
     # The cache of the engine `vep run`, `verify` and `delete` would use.
     engine = configured_engine([Path(path)], to_run=False)
     species = str(Path(engine.cache_root(Path(path)), "homo_sapiens"))
     versions = (
         sorted(name for name in os.listdir(species) if Path(species, name).is_dir())
-        if Path(species).is_dir()
+        if read_scope.may_follow(species) and Path(species).is_dir()
         else []
     )
     return {"path": path, "engine": engine.name, "versions": versions}
@@ -451,7 +485,7 @@ def _pharmcat_status(reflib: str) -> dict[str, Any]:
     if installed:
         common = str(Path(path, "pcat", "common.py"))
         with contextlib.suppress(OSError):
-            with open(common) as f:
+            with open(common, encoding="utf-8") as f:
                 match = re.search(r"PHARMCAT_VERSION = '([^']+)'", f.read())
             version = match.group(1) if match else ""
     return {"installed": installed, "path": path, "version": version or "installed"}
@@ -459,20 +493,33 @@ def _pharmcat_status(reflib: str) -> dict[str, Any]:
 
 def _genome_status(reflib: str) -> list[dict[str, Any]]:
     genomes_dir = reference_genomes_dir(reflib)
-    if not Path(genomes_dir).is_dir():
+    if not read_scope.may_follow(genomes_dir) or not Path(genomes_dir).is_dir():
         return []
     genomes = []
     for name in sorted(os.listdir(genomes_dir)):
         path = str(Path(genomes_dir, name))
-        if not is_fasta_path(name) or not Path(path).is_file():
+        if (
+            not is_fasta_path(name)
+            or not read_scope.may_follow(path)
+            or not Path(path).is_file()
+        ):
             continue
         genomes.append(
             {
                 "name": name,
                 "path": path,
-                "faiIndex": Path(path + ".fai").is_file(),
+                "sizeBytes": genome_asset_bytes(Path(path)),
+                "configured": is_configured_reference(
+                    Path(path), settings.get("reference_fasta"), include_dictionary=True
+                ),
+                "indexing": any(
+                    _index_build_active(lock) for lock in genome_index_locks(Path(path))
+                ),
+                "faiIndex": _local_index_file(path + ".fai"),
+                "gziIndex": _local_index_file(path + ".gzi"),
+                "dictionary": _local_index_file(reference_dict_path(path)),
                 "bwaIndex": all(
-                    Path(path + ext).is_file()
+                    _local_index_file(path + ext)
                     for ext in (".amb", ".ann", ".bwt", ".pac", ".sa")
                 ),
                 "bwaMem2Index": bwa_mem2.has_index(path),
@@ -484,18 +531,26 @@ def _genome_status(reflib: str) -> list[dict[str, Any]]:
     return genomes
 
 
+def _local_index_file(path: str) -> bool:
+    return read_scope.may_follow(path) and Path(path).is_file()
+
+
+def _index_build_active(lock: Path) -> bool:
+    # A status snapshot can race with the builder releasing its lock.
+    try:
+        return read_scope.may_follow(lock) and held(str(lock))
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+
+
 def _resolve_reference_library(ref: Path | None) -> str:
     """``ref``, else config reference_library, else reference_fasta's library,
     else the default library."""
-    configured_reflib = settings.get("reference_library")
     if ref and (library := _library_of(ref)):
         return library
-    if configured_reflib:
-        return str(absolute_path(str(configured_reflib)))
-    fallback = ref or settings.get("reference_fasta")
-    if fallback and (library := _library_of(fallback)):
-        return library
-    return default_reference_library()
+    return configured_reference_library(settings)
 
 
 def _library_of(ref: str | os.PathLike[str]) -> str | None:

@@ -47,6 +47,7 @@ def test_1464_replay_uses_only_comparable_full_main_passes(
             ],
             cwd=tmp_path,
             text=True,
+            encoding="utf-8",
         ).strip()
 
     git("init", "-qb", "main")
@@ -136,7 +137,9 @@ def test_symbol_gate_preserves_historical_contracts_and_fallback(
 
     def git(*args: str) -> str:
         return subprocess.check_output(
-            ["git", "-c", "core.hooksPath=/dev/null", *args], text=True
+            ["git", "-c", "core.hooksPath=/dev/null", *args],
+            text=True,
+            encoding="utf-8",
         ).strip()
 
     git("init", "-qb", "main")
@@ -146,17 +149,20 @@ def test_symbol_gate_preserves_historical_contracts_and_fallback(
     test_files = expected | {"tests/test_legacy.py"}
     Path("tests").mkdir()
     for test in test_files:
-        Path(test).write_text("def test_behavior():\n    pass\n")
+        Path(test).write_text("def test_behavior():\n    pass\n", encoding="utf-8")
     if not expected:
         for name in ("test_server_paths.py", "test_realign_resume.py"):
-            (Path("tests") / name).write_text("def test_behavior():\n    pass\n")
+            (Path("tests") / name).write_text(
+                "def test_behavior():\n    pass\n", encoding="utf-8"
+            )
     source = Path(path)
     source.parent.mkdir(parents=True, exist_ok=True)
     initializer = path.endswith("/__init__.py")
     source.write_text(
         "VALUE = 'before'\n"
         if initializer
-        else "def write(path):\n    path.write_text('before\\n')\n"
+        else "def write(path):\n    path.write_text('before\\n')\n",
+        encoding="utf-8",
     )
     Path("pixi.lock").write_bytes(b"lock")
     git("add", ".")
@@ -165,7 +171,8 @@ def test_symbol_gate_preserves_historical_contracts_and_fallback(
     source.write_text(
         "VALUE = 'after'\n"
         if initializer
-        else "def write(path):\n    path.write_text('after')\n"
+        else "def write(path):\n    path.write_text('after')\n",
+        encoding="utf-8",
     )
     git("commit", "-qam", "Change writer behavior")
     Path("out").mkdir()
@@ -229,11 +236,15 @@ def test_symbol_gate_preserves_historical_contracts_and_fallback(
         if path.endswith("/writer.py"):
             git("switch", "--detach", base)
             newer_test = "tests/test_new_since_map.py"
-            Path(newer_test).write_text("def test_new_caller():\n    pass\n")
+            Path(newer_test).write_text(
+                "def test_new_caller():\n    pass\n", encoding="utf-8"
+            )
             git("add", newer_test)
             git("commit", "-qm", "Add a new caller after the nightly map")
             newer_base = git("rev-parse", "HEAD")
-            source.write_text("def write(path):\n    path.write_text('after')\n")
+            source.write_text(
+                "def write(path):\n    path.write_text('after')\n", encoding="utf-8"
+            )
             git("commit", "-qam", "Edit writer against newer base")
             checked = plan(
                 tmp_path,
@@ -284,7 +295,10 @@ def test_1482_symbol_gate_resolves_importable_drift_but_fails_closed(
     # and the intervening native-aligner, OpenAPI and test helper changes.
     def git(*args: str) -> str:
         return subprocess.check_output(
-            ["git", "-c", "core.hooksPath=", *args], cwd=tmp_path, text=True
+            ["git", "-c", "core.hooksPath=", *args],
+            cwd=tmp_path,
+            text=True,
+            encoding="utf-8",
         ).strip()
 
     def write(path: str, text: str) -> None:
@@ -444,6 +458,7 @@ def test_symbol_gate_reports_bad_legacy_selection_without_a_traceback(
         cwd=Path(__file__).resolve().parents[1],
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
     assert result.returncode == 2
     assert "--legacy" in result.stderr and "JSON array" in result.stderr
@@ -460,7 +475,8 @@ def test_backstop_replays_only_the_failed_parameter_and_collection_module(
         <testcase classname="tests.test_writer.TestWriter" name="test_write[good]" />
         <testcase classname="tests.test_writer.TestWriter" name="test_write[bad]"><failure /></testcase>
         <testcase classname="" name="tests.test_broken"><error message="collection failure" /></testcase>
-        </testsuite>"""
+        </testsuite>""",
+        encoding="utf-8",
     )
     assert failing_targets(junit, {"tests/test_writer.py", "tests/test_broken.py"}) == {
         "tests/test_writer.py": {
@@ -473,7 +489,10 @@ def test_backstop_replays_only_the_failed_parameter_and_collection_module(
 def test_replay_reuses_tools_and_runs_historical_source(tmp_path: Path) -> None:
     def git(*args: str) -> str:
         return subprocess.check_output(
-            ["git", "-c", "core.hooksPath=/dev/null", *args], cwd=tmp_path, text=True
+            ["git", "-c", "core.hooksPath=/dev/null", *args],
+            cwd=tmp_path,
+            text=True,
+            encoding="utf-8",
         ).strip()
 
     git("init", "-qb", "main")
@@ -489,27 +508,30 @@ def test_replay_reuses_tools_and_runs_historical_source(tmp_path: Path) -> None:
     (tmp_path / test).write_text(
         "from pathlib import Path\n"
         "def test_tool():\n"
-        "    assert Path('.pixi/envs/prepared/bin/tool').read_text() == 'ready'\n"
+        "    assert Path('.pixi/envs/prepared/bin/tool').read_text() == 'ready'\n",
+        encoding="utf-8",
     )
     git("add", ".")
     git("commit", "-qm", "Use prepared local tool")
     sha = git("rev-parse", "HEAD")
-    (tmp_path / test).write_text("def test_tool():\n    assert False\n")
+    (tmp_path / test).write_text(
+        "def test_tool():\n    assert False\n", encoding="utf-8"
+    )
     tool = tmp_path / ".pixi/envs/prepared/bin/tool"
     tool.parent.mkdir(parents=True)
-    tool.write_text("ready")
+    tool.write_text("ready", encoding="utf-8")
     assert (
         replay(tmp_path, workspace, sha, test, f"{test}::test_tool", "failure")
         == "pass"
     )
-    assert tool.read_text() == "ready"
+    assert tool.read_text(encoding="utf-8") == "ready"
     assert not (workspace / "tree").exists()
     collision = workspace / "tree"
     collision.mkdir()
     sentinel = collision / "existing.txt"
-    sentinel.write_text("keep")
+    sentinel.write_text("keep", encoding="utf-8")
     assert replay(tmp_path, workspace, sha, test, f"{test}::test_tool", "") == "unknown"
-    assert sentinel.read_text() == "keep"
+    assert sentinel.read_text(encoding="utf-8") == "keep"
 
 
 def test_backstop_requires_a_real_omission_on_identical_pr_tree() -> None:
@@ -574,7 +596,7 @@ def test_1452_backstop_scores_reproducible_files_only_for_the_exact_pr_receipt(
         )
     output = tmp_path / "out/recall.json"
     write_line_recall(output, 100, detections)
-    report = json.loads(output.read_text())["reports"][0]
+    report = json.loads(output.read_text(encoding="utf-8"))["reports"][0]
     assert report["failing_files"] == [a, b]
     assert (report["line_caught"], report["symbol_caught"]) == (1, 2)
     assert report["line_missed_files"] == [b]
@@ -600,6 +622,7 @@ def test_1452_backstop_preserves_confirmed_witness_when_attribution_times_out(
             ],
             cwd=tmp_path,
             text=True,
+            encoding="utf-8",
         ).strip()
 
     git("init", "-qb", "main")
@@ -608,11 +631,11 @@ def test_1452_backstop_preserves_confirmed_witness_when_attribution_times_out(
     test = "tests/test_branch.py"
     source = tmp_path / test
     source.parent.mkdir()
-    source.write_text("def test_branch():\n    assert True\n")
+    source.write_text("def test_branch():\n    assert True\n", encoding="utf-8")
     git("add", ".")
     git("commit", "-qm", "Green nightly")
     baseline = git("rev-parse", "HEAD")
-    source.write_text("def test_branch():\n    assert False\n")
+    source.write_text("def test_branch():\n    assert False\n", encoding="utf-8")
     git("commit", "-qam", "Reproducible failure")
     head = git("rev-parse", "HEAD")
 
@@ -655,6 +678,7 @@ def test_1452_backstop_preserves_confirmed_witness_when_attribution_times_out(
         ],
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
     assert result.returncode == 1, result.stdout + result.stderr
     witness = Path("out/replay/witnesses.jsonl")
@@ -666,4 +690,4 @@ def test_1452_backstop_preserves_confirmed_witness_when_attribution_times_out(
             witness.with_name("report.json"),
             witnesses=witness,
         )
-    assert json.loads(witness.read_text()) == [head, test]
+    assert json.loads(witness.read_text(encoding="utf-8")) == [head, test]

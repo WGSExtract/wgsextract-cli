@@ -66,14 +66,12 @@ def genome_bytes(final_name: str, reflib_dir: str) -> int:
     """Bytes on disk of a library genome, its partial download and indexes."""
     if not reflib_dir:
         return 0
-    from wgsextract_cli.core.ref_library.assets import reference_genomes_dir
-
-    base_path = str(Path(reference_genomes_dir(reflib_dir), final_name))
-    return sum(
-        path.stat().st_size
-        for ext in ("", ".partial", ".fai", ".gzi", ".dict")
-        if (path := Path(base_path + ext)).is_file()
+    from wgsextract_cli.core.ref_library.assets import (
+        genome_asset_bytes,
+        reference_genomes_dir,
     )
+
+    return genome_asset_bytes(Path(reference_genomes_dir(reflib_dir), final_name))
 
 
 def get_genome_size(final_name: str, reflib_dir: str) -> str:

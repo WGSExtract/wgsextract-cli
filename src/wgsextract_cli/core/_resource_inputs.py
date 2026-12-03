@@ -14,6 +14,7 @@ Operation = Literal[
     "align",
     "realign",
     "sort",
+    "index",
     "to-bam",
     "to-cram",
     "snp",
@@ -138,6 +139,7 @@ class PreflightEstimate:
     resources: tuple[ResourceEstimate, ...]
     notes: tuple[str, ...]
     disk_phases: tuple[tuple[tuple[str, str, int | None], ...], ...] = ()
+    hours: float | None = None
 
     def to_dict(self) -> dict[str, object]:
         """Versioned JSON-compatible data, without executing any external tool."""

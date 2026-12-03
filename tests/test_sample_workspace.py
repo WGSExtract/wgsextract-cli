@@ -58,7 +58,7 @@ def _bam(seqs, path: Path, counts: dict[str, int]) -> str:
 @pytest.fixture
 def folder(tmp_path):
     """A genome folder, as the genome library creates."""
-    (tmp_path / "genome-config.toml").write_text("")
+    (tmp_path / "genome-config.toml").write_text("", encoding="utf-8")
     return tmp_path
 
 
@@ -126,7 +126,7 @@ def test_override_wins_and_changes_the_ploidy_bcftools_gets(seqs, folder):
     Path(bam + ".bai").unlink()
     with sex_samples_args(bam, str(folder), ["--ploidy", "GRCh38"]) as args:
         assert args[0] == "--samples-file"
-        assert Path(args[1]).read_text().endswith("\tM\n")
+        assert Path(args[1]).read_text(encoding="utf-8").endswith("\tM\n")
 
     code, out = _cli("--json", "sample", "show", "--input", bam)
     shown = json.loads(out)["details"]
@@ -173,7 +173,9 @@ def test_info_records_what_later_commands_read(seqs, folder):
     assert first and again and again[0] == pytest.approx(first[0], abs=0.01)
     assert again[1].startswith(WORKSPACE_FILE)
 
-    raw = sample_workspace.tomllib.loads((folder / WORKSPACE_FILE).read_text())
+    raw = sample_workspace.tomllib.loads(
+        (folder / WORKSPACE_FILE).read_text(encoding="utf-8")
+    )
     jsonschema.validate(raw, sample_workspace.load_schema())
     # A mean of mixed-length reads, as from long or trimmed reads.
     raw["detected"]["s.bam"]["read_length"]["value"] = 149.5
@@ -216,7 +218,7 @@ def test_typed_sample_schema_preserves_version_one_extensions(folder):
     workspace.record_output(
         folder / "manifests" / "run.manifest.json", "info", "cancelled"
     )
-    raw = sample_workspace.tomllib.loads(workspace.path.read_text())
+    raw = sample_workspace.tomllib.loads(workspace.path.read_text(encoding="utf-8"))
     raw["future_top_level"] = {"nested": [1, "kept"]}
     raw["detected"]["s.bam"]["future_fact"] = {
         **raw["detected"]["s.bam"]["read_length"],
@@ -227,13 +229,15 @@ def test_typed_sample_schema_preserves_version_one_extensions(folder):
     schema = sample_workspace.load_schema()
     jsonschema.validate(raw, schema)
 
-    workspace.path.write_text(sample_workspace.render(raw))
+    workspace.path.write_text(sample_workspace.render(raw), encoding="utf-8")
     (folder / "manifests").mkdir(exist_ok=True)
-    (folder / "manifests" / "run.manifest.json").write_text("{}")
+    (folder / "manifests" / "run.manifest.json").write_text("{}", encoding="utf-8")
     workspace.record("sex", reads, "Male", method="reads", confidence="high")
     workspace.set_overrides({"platform": "nanopore"}, reads)
     workspace.record_output(folder / "manifests" / "next.manifest.json", "info", "ok")
-    retained = sample_workspace.tomllib.loads(workspace.path.read_text())
+    retained = sample_workspace.tomllib.loads(
+        workspace.path.read_text(encoding="utf-8")
+    )
     assert retained["future_top_level"] == raw["future_top_level"]
     assert (
         retained["detected"]["s.bam"]["future_fact"]
@@ -260,6 +264,7 @@ def test_typed_sample_schema_does_not_ship_stale_contracts():
         cwd=root,
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
     assert result.returncode == 0, result.stderr
 
@@ -281,7 +286,7 @@ def test_sample_commands_need_neither_the_reads_nor_the_output_folder(folder):
     reads = folder / "s.bam"
     reads.write_bytes(b"not a BAM")
     blocked = folder / "a-file"
-    blocked.write_text("")
+    blocked.write_text("", encoding="utf-8")
     code, out = _cli(
         "sample",
         "set",
@@ -318,7 +323,9 @@ def test_api_set_show_unset(folder):
         "platform": "pacbio"
     }
     api.sample.unset_overrides(api.SampleUnsetParams(input=reads, platform=True))
-    raw = sample_workspace.tomllib.loads((folder / WORKSPACE_FILE).read_text())
+    raw = sample_workspace.tomllib.loads(
+        (folder / WORKSPACE_FILE).read_text(encoding="utf-8")
+    )
     assert "override" not in raw
     with pytest.raises(api.UsageError):
         api.SampleSetParams(workspace=folder, sex="unknown")
@@ -339,15 +346,15 @@ def test_api_set_show_unset(folder):
 )
 @needs_htslib
 def test_unusable_workspace_is_ignored_and_left_alone(seqs, folder, text, caplog):
-    (folder / WORKSPACE_FILE).write_text(text)
+    (folder / WORKSPACE_FILE).write_text(text, encoding="utf-8")
     bam = _bam(seqs, folder / "s.bam", FEMALE)
     assert metrics.sample_sex(bam) == "Female"
     assert metrics.sample_sex(bam) == "Female"
-    assert (folder / WORKSPACE_FILE).read_text() == text
+    assert (folder / WORKSPACE_FILE).read_text(encoding="utf-8") == text
     assert f"Ignoring {folder / WORKSPACE_FILE}" in caplog.text
     code, _ = _cli("sample", "set", "--workspace", str(folder), "--sex", "Male")
     assert code == 1
-    assert (folder / WORKSPACE_FILE).read_text() == text
+    assert (folder / WORKSPACE_FILE).read_text(encoding="utf-8") == text
 
 
 @needs_htslib
@@ -357,10 +364,13 @@ def test_older_workspace_keeps_overrides_and_redetects(seqs, folder):
     (folder / WORKSPACE_FILE).write_text(
         '[override]\nplatform = "ont"\n'
         f'[detected."s.bam"]\nfingerprint = "{fp}"\n'
-        '[detected."s.bam".sex]\nvalue = "Male"\nversion = 2\n'
+        '[detected."s.bam".sex]\nvalue = "Male"\nversion = 2\n',
+        encoding="utf-8",
     )
     assert metrics.sample_sex(bam) == "Female"
-    raw = sample_workspace.tomllib.loads((folder / WORKSPACE_FILE).read_text())
+    raw = sample_workspace.tomllib.loads(
+        (folder / WORKSPACE_FILE).read_text(encoding="utf-8")
+    )
     assert raw["schema"] == sample_workspace.SCHEMA_ID
     assert raw["override"] == {"platform": "ont"}
     assert raw["detected"]["s.bam"]["sex"]["value"] == "Female"
@@ -375,7 +385,8 @@ def test_a_fact_from_an_older_detector_is_shown_but_not_used(seqs, folder):
         f'[detected."s.bam"]\nfingerprint = "{fp}"\n'
         '[detected."s.bam".sex]\nvalue = "Male"\nmethod = "old"\n'
         'confidence = "high"\nversion = 1\nby = "wgsextract 0.1"\n'
-        'at = "2020-01-01T00:00:00+00:00"\n'
+        'at = "2020-01-01T00:00:00+00:00"\n',
+        encoding="utf-8",
     )
     details = api.sample.show(api.SampleShowParams(input=Path(bam))).details
     assert "sex" not in details["effective"]
@@ -386,7 +397,8 @@ def test_a_fact_from_an_older_detector_is_shown_but_not_used(seqs, folder):
 @needs_htslib
 def test_invalid_override_is_ignored(seqs, folder, caplog):
     (folder / WORKSPACE_FILE).write_text(
-        f'schema = "{sample_workspace.SCHEMA_ID}"\n[override]\nsex = "Robot"\n'
+        f'schema = "{sample_workspace.SCHEMA_ID}"\n[override]\nsex = "Robot"\n',
+        encoding="utf-8",
     )
     bam = _bam(seqs, folder / "s.bam", MALE)
     assert metrics.sample_sex(bam) == "Male"
@@ -425,11 +437,13 @@ def test_an_override_in_a_shared_folder_is_for_that_file_alone(seqs, tmp_path):
     assert (metrics.sample_sex(dad), input_platform(dad)) == ("Male", "illumina")
 
     # A folder-wide sex, written by hand, isn't trusted here either.
-    raw = sample_workspace.tomllib.loads((tmp_path / WORKSPACE_FILE).read_text())
+    raw = sample_workspace.tomllib.loads(
+        (tmp_path / WORKSPACE_FILE).read_text(encoding="utf-8")
+    )
     assert set(raw["override"]) == {"mom.bam"}
     jsonschema.validate(raw, sample_workspace.load_schema())
     raw["override"]["sex"] = "Female"
-    (tmp_path / WORKSPACE_FILE).write_text(tomli_w.dumps(raw))
+    (tmp_path / WORKSPACE_FILE).write_text(tomli_w.dumps(raw), encoding="utf-8")
     assert metrics.sample_sex(dad) == "Male"
 
     # Nor is mom's override, once her file is replaced by other reads.
@@ -461,7 +475,9 @@ def test_an_override_the_reads_contradict_is_warned_about(seqs, folder):
         "detected": "Female",
         "override": "Male",
     }
-    manifest = json.loads(next(out.glob("manifests/*.manifest.json")).read_text())
+    manifest = json.loads(
+        next(out.glob("manifests/*.manifest.json")).read_text(encoding="utf-8")
+    )
     assert "sex_override_differs" in {w["code"] for w in manifest["warnings"]}
 
     # Once detected, the fact is read back, not detected again, but still
@@ -487,6 +503,7 @@ print(json.dumps([sex, platform, [w.code for w in result.warnings]]))
         ],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=True,
     )
     sex, platform, warnings = json.loads(later.stdout)

@@ -163,6 +163,7 @@ def test_diff_preserves_deleted_and_renamed_inputs_across_diverged_branches(
             ["git", "-c", "core.hooksPath=/dev/null", *args],
             cwd=tmp_path,
             text=True,
+            encoding="utf-8",
         ).strip()
 
     git("init", "-q", "-b", "main")

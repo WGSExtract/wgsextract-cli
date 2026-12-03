@@ -61,7 +61,7 @@ class TestMicroarrayRealData:
             self.ref_fasta,
             self.isolated_input,
         ]
-        res = subprocess.run(cmd, capture_output=True, text=True)
+        res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8")
         if res.returncode != 0 or not res.stdout.strip():
             return None
 
@@ -122,7 +122,7 @@ class TestMicroarrayRealData:
         # 2. Verify Base CombinedKit.txt (GEDMATCH/All)
         base_txt = os.path.join(self.test_dir, f"{output_prefix}_CombinedKit.txt")
         assert os.path.exists(base_txt), "Base CombinedKit.txt missing"
-        with open(base_txt) as f:
+        with open(base_txt, encoding="utf-8") as f:
             base_lines = [line for line in f if not line.startswith("#")]
 
         print(f"Base CombinedKit.txt generated with {len(base_lines)} SNPs")
@@ -152,7 +152,7 @@ class TestMicroarrayRealData:
 
             assert os.path.exists(out_path), f"Output file missing for {fmt_key}"
 
-            with open(out_path) as f:
+            with open(out_path, encoding="utf-8") as f:
                 lines = f.readlines()
 
             data_lines = [

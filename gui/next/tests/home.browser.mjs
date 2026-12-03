@@ -1,29 +1,285 @@
 import assert from "node:assert/strict";
+import { Buffer } from "node:buffer";
+import { randomBytes } from "node:crypto";
+import { once } from "node:events";
 import { existsSync } from "node:fs";
-import { mkdir } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
+import { createServer as createHttpServer } from "node:http";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import test from "node:test";
 import { startPreview } from "./preview.mjs";
 
 const output = fileURLToPath(new URL("../../../out/next-home/", import.meta.url));
+const editOutput = fileURLToPath(new URL("../../../out/w1/", import.meta.url));
+const suggestionsOutput = fileURLToPath(new URL("../../../out/w1b/", import.meta.url));
 
-test("Home shows the v2 library, updates measured progress, and renders both themes", { timeout: 45_000 }, async (t) => {
-  const url = await startPreview(t);
+test("#1998: tool preflight does not start a job and blocks Start until a successful check", { timeout: 45_000 }, async (t) => {
+  const url = await startPreview(t, ["--mock-tool-jobs"]);
+  const description = await fetch(`${url}/v1/ops/realign`);
+  assert.equal(description.status, 200);
+  assert.ok((await description.json()).params.required.includes("input"));
   const systemChromium = "/usr/bin/chromium";
   const executablePath = !existsSync(chromium.executablePath()) && existsSync(systemChromium) ? systemChromium : undefined;
   const browser = await chromium.launch({ executablePath });
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
+  const submissions = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && request.url().endsWith("/v1/ops/realign")) {
+      submissions.push(request.headers()["x-wgse-job-id"]);
+    }
+  });
+  await page.route("**/v1/estimate", (route) => route.fulfill({ json: {
+    ready: false,
+    diagnostics: [{ code: "missing_reference", field: "ref", severity: "error", message: "Reference unavailable." }],
+    steps: [], output_bytes: null, temp_bytes: null, memory_bytes: null, download_bytes: null,
+    uncertainty: [],
+  } }), { times: 1 });
+  await page.goto(`${url}/next/#tools`);
+  const catalog = page.getByRole("navigation", { name: "Tool catalog" });
+  await catalog.getByRole("link", { name: "Sort & index" }).waitFor();
+  await page.getByLabel("Find a tool").fill("bwa");
+  assert.equal(await catalog.getByRole("link", { name: "Sort & index" }).count(), 0);
+  await page.getByLabel("Find a tool").clear();
+  const toolOutput = fileURLToPath(new URL("../../../out/w3/", import.meta.url));
+  await mkdir(toolOutput, { recursive: true });
+  const input = page.getByRole("textbox", { name: /^Input(?: file)?$/i });
+  try { await input.fill("/example/reads.bam", { timeout: 6000 }); }
+  catch (error) {
+    throw new Error(await page.locator("article").ariaSnapshot(), { cause: error });
+  }
+  await page.getByRole("button", { name: "Check inputs" }).click();
+  await page.getByText("Reference unavailable.").waitFor();
+  assert.equal(await page.getByRole("button", { name: "Start" }).isDisabled(), true);
+  assert.equal(submissions.length, 0);
+  await page.getByRole("button", { name: "Check again" }).click();
+  await page.getByText(/Preflight checks passed/).waitFor();
+  await page.getByText(/GPU: Metal/).waitFor();
+  await page.evaluate(() => globalThis.scrollTo(0, 0));
+  await page.screenshot({ path: `${toolOutput}/tool-light.png`, animations: "disabled" });
+  await page.getByLabel("Color theme").selectOption("dark");
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
+  await page.screenshot({ path: `${toolOutput}/tool-dark.png`, animations: "disabled" });
+
+  await page.route("**/v1/ops/realign", async (route) => {
+    assert.ok((await route.fetch()).ok());
+    await route.abort();
+  }, { times: 1 });
+  await page.getByRole("button", { name: "Start" }).click();
+  await page.getByRole("link", { name: "View job" }).click();
+  await page.getByRole("heading", { name: "realign", exact: true }).waitFor();
+  assert.equal(submissions.length, 1);
+  assert.match(submissions[0], /^[a-f0-9-]{36}$/);
+  assert.ok(page.url().endsWith(`/next/#jobs/${submissions[0]}`));
+  const duplicate = await fetch(`${url}/v1/ops/realign`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-wgse-job-id": submissions[0] },
+    body: "{}",
+  });
+  assert.equal(duplicate.status, 409);
+});
+
+async function openBrowser(t) {
+  const systemChromium = "/usr/bin/chromium";
+  const executablePath = !existsSync(chromium.executablePath()) && existsSync(systemChromium) ? systemChromium : undefined;
+  const browser = await chromium.launch({ executablePath });
+  t.after(() => browser.close());
+  return browser;
+}
+
+async function realFixture(t) {
+  const token = randomBytes(32).toString("hex");
+  const password = randomBytes(32).toString("hex");
+  const people = [{ id: "p1", name: "Example Sample", files: [
+    { id: "f1", name: "fixture.cram", kind: "CRAM", size_bytes: 2e9, status: "ready" },
+  ] }];
+  const directory = { root: "root1", path: "", name: "Fixture folder", kind: "directory" };
+  const candidate = { ...directory, path: "new.vcf", name: "new.vcf", kind: "VCF" };
+  const fake = createHttpServer(async (request, response) => {
+    if (request.headers.authorization !== `Bearer ${token}`) {
+      response.writeHead(401).end();
+      return;
+    }
+    if (request.url === "/v1/jobs/example/events") {
+      response.writeHead(200, { "Content-Type": "text/event-stream" }).end('event: status\ndata: {"status":"succeeded"}\n\n');
+      return;
+    }
+    let body = {
+      "/v1/": { name: "wgsextract", version: "fixture" },
+      "/v1/library": { people, unassigned: [], truncated: false },
+      "/v1/disks": { disks: [{ id: "d1", name: "Fixture disk", free_bytes: 3e9 }] },
+      "/v1/browse": { entries: [directory], truncated: false },
+      "/v1/browse?root=root1&path=": { entries: [candidate], truncated: false },
+    }[request.url];
+    if (request.method === "POST" && request.url === "/v1/library/register") {
+      let payload = "";
+      for await (const chunk of request) payload += chunk;
+      const { root, path, person_id: personId } = JSON.parse(payload);
+      if (root !== candidate.root || path !== candidate.path || personId !== people[0].id) {
+        response.writeHead(400).end();
+        return;
+      }
+      people[0].files.push({ id: "f2", name: candidate.name, kind: candidate.kind, size_bytes: 123, status: "ready" });
+      body = { person_id: personId, file_id: "f2" };
+    }
+    if (request.method === "POST" && request.url === "/v1/library/suggest") {
+      let payload = "";
+      for await (const chunk of request) payload += chunk;
+      const { root, path } = JSON.parse(payload);
+      if (root !== candidate.root || path !== candidate.path) {
+        response.writeHead(400).end();
+        return;
+      }
+      body = { status: "match", reason: null, compared: 1, incomplete: false, matches: [
+        { person_id: people[0].id, confidence: "strong_similarity", shared_sites: 875, chromosomes: 12, relatedness: 0.99, opposing_genotypes: 2 },
+      ] };
+    }
+    if (request.method === "DELETE" && request.url.startsWith("/v1/library/suggest?id=")) {
+      body = { ok: true };
+    }
+    if (!body) {
+      response.writeHead(500).end();
+      return;
+    }
+    response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(body));
+  });
+  fake.listen(0, "127.0.0.1");
+  await once(fake, "listening");
+  t.after(() => fake.close());
+  const privateDir = `${output}real-${randomBytes(8).toString("hex")}`;
+  await mkdir(privateDir, { recursive: true, mode: 0o700 });
+  t.after(() => rm(privateDir, { recursive: true, force: true }));
+  const discovery = `${privateDir}/server.json`;
+  const review = `${privateDir}/review.txt`;
+  await writeFile(discovery, JSON.stringify({
+    url: `http://127.0.0.1:${fake.address().port}/v1`, pid: process.pid, token,
+  }), { mode: 0o600 });
+  await writeFile(review, password, { mode: 0o600 });
+  return { token, password, discovery, review };
+}
+
+test("Real preview authorizes LAN review without exposing the CLI bearer or mutating jobs", { timeout: 45_000 }, async (t) => {
+  const { token, password, discovery, review } = await realFixture(t);
+  const credentials = { authorization: `Basic ${Buffer.from(`review:${password}`).toString("base64")}` };
+  const url = await startPreview(t, [
+    "--api", "real", "--server-json", discovery, "--host", "0.0.0.0",
+    "--review-password-file", review,
+  ], credentials);
+
+  assert.equal((await fetch(`${url}/next/`)).status, 401);
+  assert.equal((await fetch(`${url}/v1/library`)).status, 401);
+  assert.equal((await fetch(`${url}/v1/library`, {
+    headers: { ...credentials, origin: "http://untrusted.invalid" },
+  })).status, 403);
+  for (const [path, method] of [
+    ["library", "POST"], ["library/register", "POST"], ["library/suggest", "POST"], ["browse", "GET"], ["ops", "GET"], ["jobs/example", "DELETE"],
+  ]) {
+    assert.equal((await fetch(`${url}/v1/${path}`, { method, headers: credentials })).status, 404);
+  }
+  const events = await fetch(`${url}/v1/jobs/example/events`, { headers: credentials });
+  assert.match(await events.text(), /succeeded/);
+
+  const browser = await openBrowser(t);
+  const page = await browser.newPage({ httpCredentials: { username: "review", password } });
+  const exposed = [];
+  page.on("request", (request) => { if (JSON.stringify(request.headers()).includes(token)) exposed.push(request.url()); });
+  const document = await page.goto(`${url}/next/`);
+  assert.ok(!(await document.text()).includes(token));
+  await page.getByText("fixture.cram", { exact: true }).waitFor();
+  await page.getByText("2 GB", { exact: true }).waitFor();
+  assert.ok(await page.getByRole("button", { name: "Add files" }).isDisabled());
+  assert.deepEqual(exposed, []);
+});
+
+test("Add files browses behind the loopback opt-in and returns to the selected person (#2004)", { timeout: 45_000 }, async (t) => {
+  const { discovery } = await realFixture(t);
+  const url = await startPreview(t, ["--api", "real", "--server-json", discovery, "--library-edits"]);
+  const post = { method: "POST", headers: { "content-type": "application/json" }, body: "{}" };
+  assert.equal((await fetch(`${url}/v1/library/register`, post)).status, 404);
+  assert.equal((await fetch(`${url}/v1/library/register`, {
+    ...post, headers: { ...post.headers, origin: "http://untrusted.invalid" },
+  })).status, 403);
+
+  const browser = await openBrowser(t);
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
+  await page.goto(`${url}/next/#person/p1`);
+  await page.getByRole("heading", { name: "Example Sample" }).waitFor();
+  await page.route("**/v1/browse", (route) => route.abort(), { times: 1 });
+  await page.getByRole("link", { name: "Add files" }).click();
+  await page.getByRole("alert").waitFor();
+  await page.getByRole("button", { name: "Try again" }).click();
+  await page.getByRole("button", { name: "Fixture folder" }).click();
+  await page.getByRole("button", { name: "new.vcf" }).click();
+  await page.waitForFunction(() => document.activeElement?.textContent === "new.vcf");
+  assert.equal(await page.getByLabel("Whose is it?").inputValue(), "p1");
+  await page.getByLabel("Whose is it?").selectOption("");
+  await page.route("**/v1/library/suggest", async (route) => {
+    await route.abort().catch(() => {});
+  }, { times: 1 });
+  await page.getByRole("button", { name: "Compare locally" }).click();
+  await page.getByText("Couldn’t compare files.", { exact: false }).waitFor();
+  const pending = page.waitForRequest((request) => request.method() === "POST" && request.url().endsWith("/library/suggest"));
+  const hold = Promise.withResolvers();
+  const routeFinished = Promise.withResolvers();
+  t.after(() => hold.resolve());
+  await page.route("**/v1/library/suggest", async (route) => {
+    await hold.promise;
+    await route.abort().catch(() => {});
+    routeFinished.resolve();
+  }, { times: 1 });
+  await page.getByRole("button", { name: "Compare locally" }).click();
+  const posted = await pending;
+  const cancelled = page.waitForResponse((response) =>
+    response.request().method() === "DELETE" && new URL(response.url()).searchParams.get("id") === posted.postDataJSON().id);
+  await page.getByRole("button", { name: "Cancel comparison" }).click();
+  assert.equal((await cancelled).status(), 200);
+  await page.getByText("Comparison cancelled.", { exact: false }).waitFor();
+  hold.resolve();
+  await routeFinished.promise;
+  await page.getByRole("button", { name: "Compare locally" }).click();
+  await page.getByText("875 shared sites", { exact: false }).waitFor();
+  assert.equal(await page.getByLabel("Whose is it?").inputValue(), "");
+  const choice = page.getByRole("button", { name: "Choose Example Sample" });
+  await choice.click();
+  assert.equal(await page.getByLabel("Whose is it?").inputValue(), "p1");
+  await page.getByText("Select Add file to confirm.", { exact: false }).waitFor();
+  await mkdir(editOutput, { recursive: true });
+  await page.screenshot({ path: `${editOutput}/add-light.png`, animations: "disabled" });
+  await mkdir(suggestionsOutput, { recursive: true });
+  await page.screenshot({ path: `${suggestionsOutput}/suggestion-light.png`, animations: "disabled" });
+  await page.getByLabel("Color theme").selectOption("dark");
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
+  await page.screenshot({ path: `${editOutput}/add-dark.png`, animations: "disabled" });
+  await page.screenshot({ path: `${suggestionsOutput}/suggestion-dark.png`, animations: "disabled" });
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+  await page.getByRole("button", { name: "Add file", exact: true }).click();
+  await page.getByRole("heading", { name: "Example Sample" }).waitFor();
+  await page.getByRole("table").getByText("new.vcf", { exact: true }).waitFor();
+});
+
+test("Home shows the v2 library, updates measured progress, and renders both themes", { timeout: 45_000 }, async (t) => {
+  const url = await startPreview(t);
+  const browser = await openBrowser(t);
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
   const outbound = [];
   page.on("request", (request) => { if (!request.url().startsWith(`${url}/`)) outbound.push(request.url()); });
 
+  await page.route("**/v1/disks", (route) => route.fulfill({ status: 404 }));
   await page.route("**/v1/library", (route) => route.abort(), { times: 1 });
   await page.goto(`${url}/next/`);
   await page.getByRole("alert").waitFor();
   await page.getByRole("button", { name: "Try again" }).click();
   await page.getByRole("table").getByText("Not assigned").waitFor();
   assert.match(await page.locator("main").textContent(), /GRCh38 · hs38/);
+  const { people } = await (await fetch(`${url}/v1/library`)).json();
+  const fixture = people.flatMap((person) => person.files)
+    .find((file) => file.tag === "BAM" && file.kind !== file.tag && file.size_gb >= 1 && file.size_gb < 1000);
+  const row = page.getByRole("row").filter({ has: page.getByText(fixture.name, { exact: true }) });
+  assert.equal(await row.getByText("BAM", { exact: true }).count(), 1);
+  assert.equal(await row.getByRole("cell").nth(3).textContent(),
+    new Intl.NumberFormat("en", { style: "unit", unit: "gigabyte", maximumFractionDigits: 1 }).format(fixture.size_gb));
 
   const progress = page.getByRole("progressbar");
   await page.locator("progress[value]").waitFor();
@@ -44,4 +300,9 @@ test("Home shows the v2 library, updates measured progress, and renders both the
   assert.deepEqual(outbound, []);
   assert.equal((await fetch(`${url}/v1/mock/state`)).status, 404);
   assert.equal((await fetch(`${url}/v1/library`, { method: "POST" })).status, 404);
+
+  await page.route("**/v1/library", (route) => route.fulfill({ status: 404 }));
+  await page.reload();
+  await page.getByText("The local job server doesn’t provide a library yet.").waitFor();
+  assert.equal(await page.getByRole("button", { name: "Try again" }).count(), 0);
 });

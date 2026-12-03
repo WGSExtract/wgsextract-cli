@@ -71,18 +71,19 @@ def test_alternative_input_does_not_validate_unmounted_configured_bam(
 ):
     config_file = tmp_path / "config.toml"
     unmounted = (tmp_path / "unmounted" / "default.bam").as_posix()
-    config_file.write_text(f'input_path = "{unmounted}"\n')
+    config_file.write_text(f'input_path = "{unmounted}"\n', encoding="utf-8")
     outdir = tmp_path / "out"
     if command == "to-ubam":
         reads = tmp_path / "reads.fq"
-        reads.write_text("@r1\nACGTACGT\n+\nIIIIIIII\n")
+        reads.write_text("@r1\nACGTACGT\n+\nIIIIIIII\n", encoding="utf-8")
         argv = ["bam", "to-ubam", "--r1", str(reads), "--sample", "S"]
     else:
         vcf = tmp_path / "calls.vcf"
         vcf.write_text(
             "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=100>\n"
             "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
-            "chr1\t5\t.\tA\tG\t50\tPASS\t.\n"
+            "chr1\t5\t.\tA\tG\t50\tPASS\t.\n",
+            encoding="utf-8",
         )
         argv = ["vcf", "table", "--vcf-input", bgzip_index(vcf)]
     main([*argv, "--outdir", str(outdir), "--config", str(config_file)])
@@ -296,17 +297,21 @@ def test_live_builder_is_not_evicted_by_a_wait_timeout(tmp_path):
 def test_dead_builder_lock_is_reclaimed(tmp_path):
     lock = tmp_path / "index.lock"
     lock.write_text(
-        json.dumps({"pid": 2147483647, "created": 0, "host": socket.gethostname()})
+        json.dumps({"pid": 2147483647, "created": 0, "host": socket.gethostname()}),
+        encoding="utf-8",
     )
     with build_lock(str(lock), timeout=0.01):
-        assert json.loads(lock.read_text())["pid"] == os.getpid()
+        assert json.loads(lock.read_text(encoding="utf-8"))["pid"] == os.getpid()
     assert not lock.exists()
 
 
 def test_1214_remote_builder_lock_expires_only_when_stale(tmp_path, monkeypatch):
     lock = tmp_path / "shared.index.lock"
     hostname = socket.gethostname()
-    lock.write_text(json.dumps({"pid": os.getpid(), "created": 0, "host": hostname}))
+    lock.write_text(
+        json.dumps({"pid": os.getpid(), "created": 0, "host": hostname}),
+        encoding="utf-8",
+    )
     monkeypatch.setattr(socket, "gethostname", lambda: f"{hostname}-peer")
     with pytest.raises(WGSExtractError, match="Timed out"):
         with build_lock(str(lock), timeout=0):
@@ -315,7 +320,9 @@ def test_1214_remote_builder_lock_expires_only_when_stale(tmp_path, monkeypatch)
     old = time.time() - 14 * 24 * 60 * 60
     os.utime(lock, (old, old))
     with build_lock(str(lock), timeout=0):
-        assert json.loads(lock.read_text())["host"] == socket.gethostname()
+        assert (
+            json.loads(lock.read_text(encoding="utf-8"))["host"] == socket.gethostname()
+        )
     assert not lock.exists()
 
 
@@ -406,6 +413,7 @@ with build_lock(str(lock)):
             str(mask),
         ],
         text=True,
+        encoding="utf-8",
     )
     assert json.loads(modes) == [0o666 & ~mask, 0o666 & ~mask]
     with exclusive_lock(lock):
@@ -473,7 +481,8 @@ def test_concurrent_stale_lock_reclaimers_never_evict_a_new_owner(tmp_path):
 
     lock = tmp_path / "index.lock"
     lock.write_text(
-        json.dumps({"pid": 2147483647, "created": 0, "host": socket.gethostname()})
+        json.dumps({"pid": 2147483647, "created": 0, "host": socket.gethostname()}),
+        encoding="utf-8",
     )
     owner = json.dumps(
         {
@@ -497,11 +506,11 @@ def test_concurrent_stale_lock_reclaimers_never_evict_a_new_owner(tmp_path):
         second = threading.Thread(target=second_reclaimer)
         second.start()
         time.sleep(0.2)
-        lock.write_text(owner)
+        lock.write_text(owner, encoding="utf-8")
     second.join(5)
     assert not second.is_alive()
     assert len(errors) == 1 and "Timed out" in str(errors[0])
-    assert lock.read_text() == owner
+    assert lock.read_text(encoding="utf-8") == owner
 
 
 _INTERRUPTED_BWA = """\
@@ -517,10 +526,10 @@ def test_interrupted_bwa_build_is_not_trusted_and_next_run_rebuilds(
     tmp_path, monkeypatch
 ):
     reference = tmp_path / "tiny.fa"
-    reference.write_text(">chrTiny\nACGTACGTACGT\n")
+    reference.write_text(">chrTiny\nACGTACGTACGT\n", encoding="utf-8")
     ref = str(reference)
     # This was the old success criterion, even though the rest is missing.
-    Path(ref + ".bwt").write_text("incomplete")
+    Path(ref + ".bwt").write_text("incomplete", encoding="utf-8")
     assert not bwa_index.has_index(ref, bwa_index.INDEX_SUFFIXES, "bwa")
 
     require_bare_name_fakes()
@@ -533,7 +542,7 @@ def test_interrupted_bwa_build_is_not_trusted_and_next_run_rebuilds(
     monkeypatch.setenv("PATH", path)
     clear_tool_caches()
     assert not bwa_index.has_index(ref, bwa_index.INDEX_SUFFIXES, "bwa")
-    assert Path(ref + ".bwt").read_text() == "incomplete"
+    assert Path(ref + ".bwt").read_text(encoding="utf-8") == "incomplete"
     bwa_index.ensure_index(ref)
     assert bwa_index.has_index(ref, bwa_index.INDEX_SUFFIXES, "bwa")
     assert Path(ref + ".bwa.complete").is_file()
@@ -683,7 +692,7 @@ def test_config_prompt_never_reads_a_noninteractive_pipe(monkeypatch, tmp_path, 
 
 def test_config_save_interruption_preserves_file(monkeypatch):
     path = config.get_config_path()
-    path.write_text("cpu_threads = 2\n")
+    path.write_text("cpu_threads = 2\n", encoding="utf-8")
     before = set(path.parent.iterdir())
 
     def interrupted(*args):
@@ -692,12 +701,14 @@ def test_config_save_interruption_preserves_file(monkeypatch):
     monkeypatch.setattr("wgsextract_cli.core.atomic_output.os.replace", interrupted)
     with pytest.raises(OSError):
         config.save_config({"cpu_threads": 4})
-    assert path.read_text() == "cpu_threads = 2\n"
+    assert path.read_text(encoding="utf-8") == "cpu_threads = 2\n"
     assert set(path.parent.iterdir()) == before
 
 
 def test_unknown_config_key_warns_once_with_a_suggestion(caplog):
-    config.get_config_path().write_text("refernce_library = 'reference'\n")
+    config.get_config_path().write_text(
+        "refernce_library = 'reference'\n", encoding="utf-8"
+    )
     config.load_config()
     config.load_config()
     assert caplog.text.count("Unknown setting 'refernce_library'") == 1

@@ -25,7 +25,7 @@ from wgsextract_cli.core.chromosomes import chromosome_name
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.download_progress import DownloadCancelled
 from wgsextract_cli.core.execution_context import current
-from wgsextract_cli.core.file_lock import exclusive_lock, shared_file_lock
+from wgsextract_cli.core.file_lock import exclusive_lock
 from wgsextract_cli.core.ref_library.assets import (
     GENOME_SIDECARS,
     genome_restart_dir,
@@ -33,6 +33,7 @@ from wgsextract_cli.core.ref_library.assets import (
     read_fai_lengths,
     reference_dict_path,
     reference_genomes_dir,
+    reference_work_lock,
     sequence_signature,
     verify_sequence_signature,
 )
@@ -261,13 +262,7 @@ def download_and_process_genome(
     Path(target_dir).mkdir(parents=True, exist_ok=True)
     final_path = str(Path(target_dir, genome_data["final"]))
 
-    with (
-        shared_file_lock(
-            genome_restart_dir(Path(final_path)), timeout=1800, follow_symlinks=False
-        )
-        if restart
-        else contextlib.nullcontext()
-    ):
+    with reference_work_lock(Path(final_path)):
         return _prepare_genome(
             genome_data, reflib_dir, final_path, progress_callback,
             cancel_event, restart, status_callback
@@ -676,7 +671,9 @@ def install_ploidy_files(reflib_dir: str) -> bool:
     }
     ok = True
     for alias, output in outputs.items():
-        existing = Path(output).read_text() if Path(output).is_file() else None
+        existing = (
+            Path(output).read_text(encoding="utf-8") if Path(output).is_file() else None
+        )
         if existing is not None and existing != _OLD_PLOIDY_TEMPLATES[alias]:
             logging.info("Ploidy file already installed: %s", output)
             continue

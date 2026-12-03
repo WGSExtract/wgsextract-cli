@@ -15,6 +15,27 @@ _CRAM_PROFILES = {
 OUTPUT_PROFILES = ("default", *_CRAM_PROFILES)
 
 
+def resolve_alignment_output(
+    format_: str | None,
+    profile: str | None,
+    configured_profile: str,
+) -> tuple[str, str]:
+    """Resolve the output format and profile without probing the encoder."""
+    selected = profile or configured_profile
+    output_profile_options(selected)
+    if selected == "default":
+        return format_ or "BAM", selected
+    if format_ == "BAM":
+        if profile is not None:
+            raise UsageError(
+                f"--output-profile {selected} writes CRAM, not "
+                "explicit --format BAM. Use --output-profile default "
+                "for BAM, or --format CRAM."
+            )
+        return "BAM", "default"
+    return "CRAM", selected
+
+
 def output_profile_options(profile: str) -> list[str]:
     if profile == "default":
         return []

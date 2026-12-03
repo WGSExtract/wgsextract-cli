@@ -7,6 +7,9 @@ then the folders the installer made, once they are empty.
 """
 
 import contextlib
+import errno
+import hashlib
+import json
 import logging
 import os
 import shutil
@@ -14,14 +17,20 @@ from collections.abc import Iterable, Iterator
 from glob import escape
 from pathlib import Path, PureWindowsPath
 
-from wgsextract_cli.core import mini_genome
+from wgsextract_cli.core import mini_genome, read_scope
 from wgsextract_cli.core.aadr_resources import aadr_2m_path
+from wgsextract_cli.core.config import get_config_path, read_toml, settings
 from wgsextract_cli.core.file_lock import exclusive_lock, held, shared_file_lock
 from wgsextract_cli.core.ref_library.assets import (
     GENOME_SIDECARS,
     annotation_vcf_names,
+    configured_reference_library,
+    genome_index_locks,
     genome_restart_dir,
+    is_configured_reference,
     reference_dict_path,
+    reference_genomes_dir,
+    reference_work_lock,
 )
 from wgsextract_cli.core.ref_library.download_manifest import (
     genome_source_manifest_folder,
@@ -211,11 +220,6 @@ def vep_release_paths(
     ]
 
 
-# The build_locks of runs that write beside a genome's FASTA: bwa and
-# bwa-mem2 indexing, and `ref dense-sa`.
-_GENOME_BUILD_LOCKS = (".bwa-index.lock", ".dense-sa.lock")
-
-
 def genome_paths(fasta: Path) -> list[Path]:
     """What a genome leaves beside its FASTA: the FASTA, a partial download,
     its indexes (samtools, bwa, bwa-mem2 and wgse-bwa's dense suffix arrays),
@@ -275,8 +279,34 @@ def _size(path: Path) -> int:
     return path.stat().st_size
 
 
+def genome_removal_token(
+    folder: Path,
+    name: str,
+    *,
+    library: Path | None = None,
+    active_library: str | None = None,
+) -> str | None:
+    """Identify the catalog entry as listed and the active library at that time."""
+    if not read_scope.may_follow(folder):
+        return None
+    fasta = folder.resolve() / name
+    files = []
+    for path in (fasta, Path(f"{fasta}.partial")):
+        with contextlib.suppress(FileNotFoundError):
+            stat = path.lstat()
+            files.append(
+                (path.name, stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_size)
+            )
+    if not files:
+        return None
+    active = Path(active_library or configured_reference_library(settings)).resolve()
+    source_library = (library or folder.parent).resolve()
+    payload = (str(active), str(source_library), str(fasta), files)
+    return hashlib.sha256(json.dumps(payload).encode()).hexdigest()
+
+
 def remove_genome(
-    folder: Path, name: str, *, library: Path | None = None
+    folder: Path, name: str, *, library: Path | None = None, expected: str | None = None
 ) -> dict[Path, int]:
     """Delete genome file ``name`` and what it left in the genomes ``folder``
     (``genome_paths``); return each deleted path with the bytes it freed.
@@ -288,21 +318,26 @@ def remove_genome(
     if not plain or name in ("", ".", ".."):
         raise UsageError(f"{name!r} is not a genome file name.")
     if not folder.is_dir():
+        if expected is not None:
+            raise UsageError(
+                "The reference entry has changed; refresh the inventory before removing it."
+            )
         return {}
     fasta = Path(os.path.realpath(folder), name)
+    if not read_scope.may_follow(fasta.parent):
+        raise WGSExtractError(
+            "The reference genomes folder is outside the allowed folders."
+        )
     replacement = genome_restart_dir(fasta)
     if library is None:
         library = folder.parent
-    sources = genome_source_manifest_folder(library.resolve(), name)
-    locks = [Path(f"{fasta}{suffix}") for suffix in _GENOME_BUILD_LOCKS]
+    locks = genome_index_locks(fasta)
     guards = [Path(f"{lock}.guard") for lock in locks]
     ours = [guard for guard in guards if not guard.exists()]
     deleted = False
     try:
         with contextlib.ExitStack() as stack:
-            stack.enter_context(
-                shared_file_lock(replacement, timeout=10, follow_symlinks=False)
-            )
+            stack.enter_context(reference_work_lock(fasta, timeout=10))
             # Holding each lock's guard keeps a builder from starting meanwhile.
             for lock in locks:
                 stack.enter_context(exclusive_lock(lock, timeout=10))
@@ -311,9 +346,54 @@ def remove_genome(
                         f"Another run is building {lock.name.removesuffix('.lock')}"
                         f" ({lock}); delete {name} once it has finished."
                     )
+            config = get_config_path().resolve()
+            try:
+                config = stack.enter_context(shared_file_lock(config, timeout=10))
+            except OSError as error:
+                # Legacy deletes may use an administrator-managed config.
+                if (
+                    expected is not None
+                    or error.errno not in {errno.EACCES, errno.EPERM, errno.EROFS}
+                    or os.access(config.parent, os.W_OK)
+                ):
+                    raise
+            try:
+                persisted = read_toml(config)
+            except FileNotFoundError:
+                persisted = {}
+            source_library = library.resolve()
+            if expected is not None:
+                active = configured_reference_library(persisted)
+                if (
+                    genome_removal_token(
+                        fasta.parent,
+                        name,
+                        library=source_library,
+                        active_library=active,
+                    )
+                    != expected
+                    or Path(reference_genomes_dir(library, config=persisted)).resolve()
+                    != fasta.parent
+                ):
+                    raise UsageError(
+                        "The reference entry has changed; refresh the inventory before removing it."
+                    )
+            configured = persisted.get("reference_fasta", persisted.get("ref"))
+            if any(
+                is_configured_reference(fasta, reference, include_dictionary=True)
+                for reference in (configured, settings.get("reference_fasta"))
+            ):
+                raise UsageError(
+                    f"{name} or its dictionary is used by the configured reference_fasta; select another reference first."
+                )
             found = [p for p in genome_paths(fasta) if p.exists() or p.is_symlink()]
             staging = {*_staging_folders(fasta), replacement}
-            if sources.resolve() == sources and sources.is_dir():
+            sources = genome_source_manifest_folder(source_library, name)
+            if (
+                read_scope.may_follow(sources)
+                and sources.resolve() == sources
+                and sources.is_dir()
+            ):
                 found.append(sources)
                 staging.add(sources)
             for path in found:

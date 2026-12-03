@@ -39,7 +39,9 @@ class Api(Protocol):
 
 
 def gh_api(path: str, *args: str) -> Any:
-    return json.loads(subprocess.check_output(["gh", "api", path, *args], text=True))
+    return json.loads(
+        subprocess.check_output(["gh", "api", path, *args], text=True, encoding="utf-8")
+    )
 
 
 def pages(api: Api, path: str, key: str) -> list[dict[str, Any]]:
@@ -328,7 +330,9 @@ def main(argv: list[str] | None = None, api: Api = gh_api) -> int:
             args.repo
             or json.loads(
                 subprocess.check_output(
-                    ["gh", "repo", "view", "--json", "nameWithOwner"], text=True
+                    ["gh", "repo", "view", "--json", "nameWithOwner"],
+                    text=True,
+                    encoding="utf-8",
                 )
             )["nameWithOwner"]
         )

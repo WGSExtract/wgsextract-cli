@@ -39,6 +39,7 @@ def test_1024_desktop_dry_run_never_creates_workspace(
         ],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=True,
     )
     assert not workspace.exists()
@@ -67,10 +68,13 @@ def test_1024_desktop_evidence_survives_failure_and_resumes(tmp_path: Path) -> N
         ],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    summary = json.loads((tmp_path / "evidence" / "summary.json").read_text())
+    summary = json.loads(
+        (tmp_path / "evidence" / "summary.json").read_text(encoding="utf-8")
+    )
     steps = {step["step"]: step for step in summary["steps"]}
     assert steps["success"]["status"] == "complete"
     assert steps["failure"]["status"] == "failed"
@@ -110,12 +114,14 @@ def test_1114_relative_roots_follow_powershell_location(tmp_path: Path) -> None:
     runner.write_text(
         "param($Script, $Target)\n"
         "Set-Location -LiteralPath $Target\n"
-        "& $Script -Root './run' -InstallDir './install' -DryRun\n"
+        "& $Script -Root './run' -InstallDir './install' -DryRun\n",
+        encoding="utf-8",
     )
     result = subprocess.run(
         [str(PWSH), "-NoProfile", "-File", str(runner), str(SCRIPT), str(target)],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=True,
         cwd=ROOT,
     )
@@ -145,12 +151,13 @@ def test_798_missing_process_metadata_keeps_logs_exit_status_and_evidence(
         ],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=False,
         timeout=60,
     )
     assert result.returncode == 0, result.stdout + result.stderr
     evidence = tmp_path / "evidence"
-    summary = json.loads((evidence / "summary.json").read_text())
+    summary = json.loads((evidence / "summary.json").read_text(encoding="utf-8"))
     steps = {step["step"]: step for step in summary["steps"]}
     assert steps["fast_stdout"]["status"] == "complete"
     assert steps["fast_stdout"]["exit_code"] == 0
@@ -160,9 +167,9 @@ def test_798_missing_process_metadata_keeps_logs_exit_status_and_evidence(
     if unavailable_start_time.endswith("live"):
         assert steps["live_metadata_failure"]["status"] == "failed"
         assert steps["live_metadata_failure"]["exit_code"] is None
-        assert (
-            evidence / "attempts/live_metadata_failure/0001/stderr.log"
-        ).read_text().strip() == "still running"
+        assert (evidence / "attempts/live_metadata_failure/0001/stderr.log").read_text(
+            encoding="utf-8"
+        ).strip() == "still running"
     for step, stream, expected in (
         ("fast_stdout", "stdout", "captured stdout"),
         ("fast_stdout", "stderr", "captured stderr"),
@@ -170,9 +177,9 @@ def test_798_missing_process_metadata_keeps_logs_exit_status_and_evidence(
         ("fast_empty", "stderr", ""),
         ("fast_failure", "stderr", "fast failure"),
     ):
-        assert (
-            evidence / f"attempts/{step}/0001/{stream}.log"
-        ).read_text().strip() == expected
+        assert (evidence / f"attempts/{step}/0001/{stream}.log").read_text(
+            encoding="utf-8"
+        ).strip() == expected
 
 
 def test_1114_slice_and_full_execute_real_realign_snp_indel(tmp_path: Path) -> None:
@@ -240,11 +247,12 @@ def test_1114_slice_and_full_execute_real_realign_snp_indel(tmp_path: Path) -> N
         ],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=False,
         timeout=240,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    summary = json.loads((run / "evidence/summary.json").read_text())
+    summary = json.loads((run / "evidence/summary.json").read_text(encoding="utf-8"))
     steps = {step["step"]: step for step in summary["steps"]}
     for part in ("slice", "full"):
         assert steps[f"{part}_realign"]["status"] == "complete"

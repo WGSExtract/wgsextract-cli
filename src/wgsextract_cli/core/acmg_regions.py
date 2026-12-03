@@ -17,7 +17,10 @@ REGION_FLAGS = ("lcr", "segdup")
 def repeatmasker_bed(source: Path, bed: Path, chromosomes: tuple[str, ...]) -> None:
     """Keep simple repeats and low complexity, not all interspersed repeats."""
     count = 0
-    with gzip.open(source, "rt") as rows, bed.open("w", newline="\n") as out:
+    with (
+        gzip.open(source, "rt", encoding="utf-8") as rows,
+        bed.open("w", encoding="utf-8", newline="\n") as out,
+    ):
         for line in rows:
             cols = line.split("\t")
             if len(cols) < 17:
@@ -39,7 +42,7 @@ def region_bed(
     """Convert the gnomAD resource as its GRCh38 Hail importer reads it."""
     rows: dict[str, list[int]] = {}
     end_mask = (1 << 32) - 1
-    with source.open() as stream:
+    with source.open(encoding="utf-8") as stream:
         for line in stream:
             if not line.strip() or line.startswith("#"):
                 continue
@@ -60,7 +63,7 @@ def region_bed(
             rows.setdefault(chrom, []).append((start << 32) | end)
     if not rows:
         raise WGSExtractError(f"No primary chromosome intervals in {source.name}.")
-    with bed.open("w", newline="\n") as out:
+    with bed.open("w", encoding="utf-8", newline="\n") as out:
         for chrom in sorted(rows):
             intervals = rows[chrom]
             intervals.sort()

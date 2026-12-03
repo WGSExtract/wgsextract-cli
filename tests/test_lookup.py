@@ -53,7 +53,8 @@ _BLOCKS = [
 
 def _vcf(path: Path, rows: list[str], header: str = "", samples: str = "S") -> str:
     path.write_text(
-        _HEADER + header + f"{_COLUMNS}\t{samples}\n" + "".join(f"{r}\n" for r in rows)
+        _HEADER + header + f"{_COLUMNS}\t{samples}\n" + "".join(f"{r}\n" for r in rows),
+        encoding="utf-8",
     )
     return bgzip_index(path)
 
@@ -321,10 +322,10 @@ def test_1178_report_of_another_input_or_build_joins_nothing(reported, tmp_path)
     shutil.copy(document, other)
     found = _lookup(input=copy, locus="GRCh38:1:45329439").details["interpretation"]
     assert (found["status"], found.get("findings")) == ("report_for_other_input", None)
-    content = json.loads(document.read_text())
+    content = json.loads(document.read_text(encoding="utf-8"))
     content["sections"]["clinvar"]["build"] = "hg19"
     grch37 = tmp_path / "grch37_personal_report.json"
-    grch37.write_text(json.dumps(content))
+    grch37.write_text(json.dumps(content), encoding="utf-8")
     found = _lookup(input=vcf, report=grch37, locus="GRCh38:1:45329439").details[
         "interpretation"
     ]
@@ -408,7 +409,7 @@ _CHR1_UNSIZED = (
 def _unsized(path: Path, rows: list[str], extra: str = "") -> Path:
     path.write_text(
         "##fileformat=VCFv4.2\n" + _CHR1_UNSIZED + extra + f"{_COLUMNS}\tS\n"
-        + "\n".join(rows) + "\n"
+        + "\n".join(rows) + "\n", encoding="utf-8"
     )  # fmt: skip
     return Path(bgzip_index(path))
 
@@ -426,7 +427,8 @@ def test_1178_gvcf_on_another_build_is_refused_without_a_chr1_length(tmp_path):
         _HEADER.replace("248956422", "249250621")
         + f"{_COLUMNS}\tS\n"
         + _BLOCKS[0]
-        + "\n"
+        + "\n",
+        encoding="utf-8",
     )
     with pytest.raises(api.CommandFailed, match="another build"):
         _lookup(
@@ -492,7 +494,8 @@ def test_1178_unindexed_gvcf_block_starting_far_before_the_site(tmp_path):
         _HEADER
         + '##ALT=<ID=*,Description="Any">\n'
         + f"{_COLUMNS}\tS\n"
-        + "chr1\t1\t.\tA\t<*>\t0\tPASS\tEND=10000\tGT:GQ:MIN_DP\t0/0:60:30\n"
+        + "chr1\t1\t.\tA\t<*>\t0\tPASS\tEND=10000\tGT:GQ:MIN_DP\t0/0:60:30\n",
+        encoding="utf-8",
     )
     vcf = Path(_vcf(tmp_path / "s.vcf", []))
     site = _lookup(input=vcf, gvcf=gvcf, locus="GRCh38:chr1:5000").details["site"]
@@ -551,7 +554,7 @@ def test_1178_structural_variant_finding_matches_inside_its_interval(
 ):
     vcf, report = reported
     (document,) = report.glob("*_personal_report.json")
-    content = json.loads(document.read_text())
+    content = json.loads(document.read_text(encoding="utf-8"))
     finding = dict(content["sections"]["clinvar"]["findings"][0])
     finding.update(
         section="structural_variants",
@@ -561,7 +564,7 @@ def test_1178_structural_variant_finding_matches_inside_its_interval(
     )
     content["sections"]["structural_variants"]["findings"] = [finding]
     edited = tmp_path / "sv_personal_report.json"
-    edited.write_text(json.dumps(content))
+    edited.write_text(json.dumps(content), encoding="utf-8")
     found = _lookup(input=vcf, report=edited, locus="GRCh38:1:45330515").details[
         "interpretation"
     ]

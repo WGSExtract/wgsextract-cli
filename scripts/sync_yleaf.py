@@ -33,7 +33,7 @@ def sha256(data: bytes) -> str:
 def sync(
     checkout: Path, tag: str, output: Path, *, write_manifest: bool = False
 ) -> None:
-    base = json.loads((PACKAGE / "provenance.json").read_text())
+    base = json.loads((PACKAGE / "provenance.json").read_text(encoding="utf-8"))
     commit = git(checkout, "rev-parse", f"{tag}^{{commit}}").decode().strip()
     print(git(checkout, "diff", base["commit"], commit, "--", *base["files"]).decode())
     print(
