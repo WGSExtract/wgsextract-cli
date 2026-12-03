@@ -140,6 +140,34 @@ def test_1931_default_ensembl_plugins_survive_spaces_in_scratch(
     ]
 
 
+@pytest.mark.parametrize(
+    ("separator", "directories"),
+    [(" ", ("Plugins",)), ("=", ("Plugins",)), ("=", ("Plugins", "MorePlugins"))],
+)
+def test_1931_explicit_ensembl_plugins_use_the_original_home(
+    tmp_path: Path,
+    fake_vep: Callable[[], list[list[str]]],
+    monkeypatch: pytest.MonkeyPatch,
+    separator: str,
+    directories: tuple[str, ...],
+) -> None:
+    home = tmp_path / "home with spaces"
+    monkeypatch.setenv("HOME", str(home))
+    cache = ensembl_test_cache(tmp_path / "cache")
+    vcf = _vcf(tmp_path / "s.vcf.gz")
+    directory_arg = shlex.quote(" ".join(f"~/.vep/{name}" for name in directories))
+    run_wgsextract(
+        "vep", "run", "-i", vcf, "--vep-cache", str(cache), "--assembly", "GRCh38",
+        f"--vep-args=--dir_plugins{separator}{directory_arg} --plugin ExplicitPlugin",
+    )  # fmt: skip
+
+    [args] = fake_vep()
+    # contract: explicit plugin paths resolve relative to the real home, not scratch.
+    i = next(i for i, arg in enumerate(args) if arg.startswith("--dir_plugins"))
+    value = args[i + 1] if separator == " " else args[i].partition("=")[2]
+    assert shlex.split(value) == [str(home / ".vep" / name) for name in directories]
+
+
 def test_1238_unknown_assembly_guidance_does_not_default_to_grch38(
     tmp_path, fake_vep, monkeypatch
 ):

@@ -95,7 +95,7 @@ recipes = ["packaging/windows/recipes/fastp/recipe.yaml", "packaging/windows-arm
 build = "Patched Windows samblaster"
 repository = "GregoryFaust/samblaster"
 ref = "v.0.1.26"
-recipes = ["packaging/windows/recipes/samblaster/recipe.yaml"]
+recipes = ["packaging/windows/recipes/samblaster/recipe.yaml", "packaging/windows-arm64/recipes/samblaster/recipe.yaml"]
 
 [[source]]
 build = "Patched Windows samtools"

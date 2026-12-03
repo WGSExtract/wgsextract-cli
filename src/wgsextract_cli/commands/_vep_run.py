@@ -225,6 +225,8 @@ def _build_vep_command(
         vep_cmd += ["--fasta", fasta]
 
     raw_args = shlex.split(params.vep_args) if params.vep_args else []
+    if engine.name == "ensembl":
+        _expand_ensembl_home_paths(raw_args)
     cache_dir = cache_dir or _vep_cache_dir(params, lib, engine)
     vep_cmd += [
         "--offline", "--dir_cache", str(cache_dir), "--cache_version", params.vep_cache_version,
@@ -235,6 +237,38 @@ def _build_vep_command(
     if vcf_type in ("sv", "cnv"):
         vep_cmd += ["--overlaps", "--max_sv_size", "300000000", "--buffer_size", "500"]
     return vep_cmd + raw_args
+
+
+def _expand_ensembl_home_paths(args: list[str]) -> None:
+    """Resolve explicit tilde paths before giving Ensembl its private HOME."""
+    for i, token in enumerate(args):
+        if not token.startswith("-"):
+            continue
+        flag, equals, value = token.partition("=")
+        name = flag.lstrip("-").lower()
+        plugins = name.startswith("dir_p") and "dir_plugins".startswith(name)
+        cache = name.startswith("dir_c") and "dir_cache".startswith(name)
+        if name != "dir" and not plugins and not cache:
+            continue
+        if not equals:
+            if i + 1 == len(args):
+                continue
+            value = args[i + 1]
+        if plugins:
+            # Ensembl allows a whitespace-separated list of Perl globs.
+            expanded = re.sub(
+                r"""(?<!\S)~[^/\s'"\\]*(?=/|\s|$)""",
+                lambda match: shlex.quote(os.path.expanduser(match[0])),
+                value,
+            )
+        else:
+            expanded = os.path.expanduser(value)
+        if expanded == value:
+            continue
+        if equals:
+            args[i] = f"{flag}={expanded}"
+        else:
+            args[i + 1] = expanded
 
 
 def _ensembl_uses_explicit_dir(raw_args: list[str]) -> bool:
