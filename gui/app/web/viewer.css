@@ -52,6 +52,10 @@ body {
   color: var(--danger);
 }
 
+.genome-viewer [data-viewer-update-error][hidden] {
+  display: none;
+}
+
 .genome-viewer a {
   color: light-dark(#0759b8, #8ac5ff);
   text-underline-offset: 0.18em;
