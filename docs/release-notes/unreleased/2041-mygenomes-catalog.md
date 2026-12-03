@@ -6,4 +6,4 @@
   results becomes Microarray Singlets, grouped by tester name. Edit the plan,
   then `import` it; `list`, `show`, `add`, `remove` and `set` manage entries.
   Lab files are referenced in place and never deleted
-  ([My Genomes library](../../mygenomes.md)).
+  ([#2041, My Genomes library catalog](https://github.com/WGSExtract/wgsextract-cli/pull/2041)).
