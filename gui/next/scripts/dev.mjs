@@ -72,11 +72,13 @@ try {
             || (request.method === "POST" && guidedOperation
               && request.headers.origin === `http://127.0.0.1:${port}` && request.headers["content-type"] === "application/json")
           );
+          const libraryWrite = (
+            (request.method === "POST" && ["/v1/library/register", "/v1/library/suggest"].includes(route) &&
+              request.headers["content-type"] === "application/json") ||
+            (request.method === "DELETE" && route === "/v1/library/suggest")
+          ) && request.headers.origin === `http://${request.headers.host}`;
           const editing = values["library-edits"] && (
-            (request.method === "GET" && route === "/v1/browse") ||
-            (request.method === "POST" && route === "/v1/library/register" &&
-              request.headers["content-type"] === "application/json" &&
-              request.headers.origin === `http://${request.headers.host}`)
+            (request.method === "GET" && route === "/v1/browse") || libraryWrite
           );
           if ((knownRead || editing || guided) && !request.headers.authorization &&
               !request.headers.cookie && !request.headers["x-gfc-token"]) return next();

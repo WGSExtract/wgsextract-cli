@@ -12,6 +12,7 @@ import { startPreview } from "./preview.mjs";
 
 const output = fileURLToPath(new URL("../../../out/next-home/", import.meta.url));
 const editOutput = fileURLToPath(new URL("../../../out/w1/", import.meta.url));
+const suggestionsOutput = fileURLToPath(new URL("../../../out/w1b/", import.meta.url));
 
 async function openBrowser(t) {
   const systemChromium = "/usr/bin/chromium";
@@ -56,6 +57,21 @@ async function realFixture(t) {
       people[0].files.push({ id: "f2", name: candidate.name, kind: candidate.kind, size_bytes: 123, status: "ready" });
       body = { person_id: personId, file_id: "f2" };
     }
+    if (request.method === "POST" && request.url === "/v1/library/suggest") {
+      let payload = "";
+      for await (const chunk of request) payload += chunk;
+      const { root, path } = JSON.parse(payload);
+      if (root !== candidate.root || path !== candidate.path) {
+        response.writeHead(400).end();
+        return;
+      }
+      body = { status: "match", reason: null, compared: 1, incomplete: false, matches: [
+        { person_id: people[0].id, confidence: "strong_similarity", shared_sites: 875, chromosomes: 12, relatedness: 0.99, opposing_genotypes: 2 },
+      ] };
+    }
+    if (request.method === "DELETE" && request.url.startsWith("/v1/library/suggest?id=")) {
+      body = { ok: true };
+    }
     if (!body) {
       response.writeHead(500).end();
       return;
@@ -91,7 +107,7 @@ test("Real preview authorizes LAN review without exposing the CLI bearer or muta
     headers: { ...credentials, origin: "http://untrusted.invalid" },
   })).status, 403);
   for (const [path, method] of [
-    ["library", "POST"], ["library/register", "POST"], ["browse", "GET"], ["ops", "GET"], ["jobs/example", "DELETE"],
+    ["library", "POST"], ["library/register", "POST"], ["library/suggest", "POST"], ["browse", "GET"], ["ops", "GET"], ["jobs/example", "DELETE"],
   ]) {
     assert.equal((await fetch(`${url}/v1/${path}`, { method, headers: credentials })).status, 404);
   }
@@ -131,11 +147,45 @@ test("Add files browses behind the loopback opt-in and returns to the selected p
   await page.getByRole("button", { name: "new.vcf" }).click();
   await page.waitForFunction(() => document.activeElement?.textContent === "new.vcf");
   assert.equal(await page.getByLabel("Whose is it?").inputValue(), "p1");
+  await page.getByLabel("Whose is it?").selectOption("");
+  await page.route("**/v1/library/suggest", async (route) => {
+    await route.abort().catch(() => {});
+  }, { times: 1 });
+  await page.getByRole("button", { name: "Compare locally" }).click();
+  await page.getByText("Couldn’t compare files.", { exact: false }).waitFor();
+  const pending = page.waitForRequest((request) => request.method() === "POST" && request.url().endsWith("/library/suggest"));
+  const hold = Promise.withResolvers();
+  const routeFinished = Promise.withResolvers();
+  t.after(() => hold.resolve());
+  await page.route("**/v1/library/suggest", async (route) => {
+    await hold.promise;
+    await route.abort().catch(() => {});
+    routeFinished.resolve();
+  }, { times: 1 });
+  await page.getByRole("button", { name: "Compare locally" }).click();
+  const posted = await pending;
+  const cancelled = page.waitForResponse((response) =>
+    response.request().method() === "DELETE" && new URL(response.url()).searchParams.get("id") === posted.postDataJSON().id);
+  await page.getByRole("button", { name: "Cancel comparison" }).click();
+  assert.equal((await cancelled).status(), 200);
+  await page.getByText("Comparison cancelled.", { exact: false }).waitFor();
+  hold.resolve();
+  await routeFinished.promise;
+  await page.getByRole("button", { name: "Compare locally" }).click();
+  await page.getByText("875 shared sites", { exact: false }).waitFor();
+  assert.equal(await page.getByLabel("Whose is it?").inputValue(), "");
+  const choice = page.getByRole("button", { name: "Choose Example Sample" });
+  await choice.click();
+  assert.equal(await page.getByLabel("Whose is it?").inputValue(), "p1");
+  await page.getByText("Select Add file to confirm.", { exact: false }).waitFor();
   await mkdir(editOutput, { recursive: true });
   await page.screenshot({ path: `${editOutput}/add-light.png`, animations: "disabled" });
+  await mkdir(suggestionsOutput, { recursive: true });
+  await page.screenshot({ path: `${suggestionsOutput}/suggestion-light.png`, animations: "disabled" });
   await page.getByLabel("Color theme").selectOption("dark");
   await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
   await page.screenshot({ path: `${editOutput}/add-dark.png`, animations: "disabled" });
+  await page.screenshot({ path: `${suggestionsOutput}/suggestion-dark.png`, animations: "disabled" });
   await page.setViewportSize({ width: 390, height: 844 });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
   await page.getByRole("button", { name: "Add file", exact: true }).click();

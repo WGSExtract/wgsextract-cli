@@ -271,6 +271,33 @@ Assignments are saved privately under the server's state directory, not
 beside the genome. Registering does not move, copy, index or upload any
 genome files. It does not infer a person's identity.
 
+On loopback only, `POST /v1/library/suggest` accepts `root` and `path` from
+the browser listing and a client-generated lowercase UUIDv4 as `id`. The
+request never registers a file. `DELETE /v1/library/suggest?id=<id>` cancels
+that comparison, including if the cancellation arrives before its submission.
+Only one comparison runs at a time, with a 12-second deadline and no network
+access. It examines up to 1,000 library entries and compares up to six other
+files. It only opens small single-sample VCFs (plain or gzip, at most 4 MiB on
+disk and 8 MiB uncompressed) on local storage, using already installed, verified Somalier panels
+from the configured reference library. It does not install a missing panel or
+write anything beside a genome. Pair summary statistics, not genotypes, are
+cached privately in the server's state directory against both file fingerprints
+and the panel version.
+
+The answer has `status`, `reason`, `compared`, `matches` and `incomplete`.
+`match` and `ambiguous` return ranked people from eligible files along with
+jointly callable sites, autosomes represented, opposite homozygous genotypes
+and a Somalier relatedness score. The comparison requires at least 500 shared
+sites across five autosomes, diploid calls with depth ≥8 and genotype
+quality ≥20, and callable reference genotypes in both files. Calls can be
+unfiltered (`.`) or `PASS`; `RefCall` counts only for explicit `0/0`. A score of 0.75
+or higher signals strong genetic similarity, not a probability of identity:
+identical twins may be indistinguishable and close relatives may be similar.
+`no_match` describes only the eligible files compared; `insufficient_data`
+means the server couldn't make that judgment. `incomplete` flags skipped files
+or a limit, even if a suggestion was possible. Review the evidence and choose
+the person before sending a separate registration request.
+
 `GET /v1/disks` returns `disks`, with `id`, `name` (the allowed path),
 `free_bytes`, `total_bytes`, and `reserved_bytes` (currently zero). Multiple
 folders on one filesystem report the same capacity and should not be added
