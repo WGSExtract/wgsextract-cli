@@ -285,6 +285,7 @@ class ContigProgress:
                 "contig",
                 f"{contig} ({self._finished}/{len(self._sizes)} contigs)",
                 self._done / self._total if self._total else None,
+                step="contigs",
             )
 
 

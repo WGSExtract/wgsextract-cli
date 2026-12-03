@@ -61,6 +61,8 @@ from wgsextract_cli.core.step_documents import (
     RunningStepDocument,
     extend_output,
 )
+from wgsextract_cli.core.step_hygiene import RUN_TAG as RUN_TAG
+from wgsextract_cli.core.step_hygiene import remove_partials, tagged_processes
 from wgsextract_cli.core.step_identity import (
     METADATA_DIGEST,
     NotARegularFile,
@@ -77,7 +79,6 @@ if TYPE_CHECKING:
     from wgsextract_cli.core.remote_input import RemoteFile
 
 JOURNAL_SUFFIX = ".steps.json"
-RUN_TAG = "WGSEXTRACT_STEP_RUN"
 
 
 @dataclass(frozen=True)
@@ -188,43 +189,6 @@ def _tool_versions(tools: Sequence[str]) -> dict[str, str | None]:
     from wgsextract_cli.core.tool_versions import tool_version
 
     return {tool: tool_version(tool) for tool in sorted(set(tools))}
-
-
-def _report(message: str) -> None:
-    from wgsextract_cli.core.operation_signals import report
-
-    report("step", message)
-
-
-def remove_partials(path: PathInput) -> None:
-    """Delete the staged ``.<name>.<id>.partial<suffix>`` copies of ``path``
-    that core.atomic_output left behind when a run was killed."""
-    final = Path(path)
-    suffix = "".join(final.suffixes)
-    base = final.name[: -len(suffix)] if suffix else final.name
-    if not final.parent.is_dir():
-        return
-    for stale in final.parent.glob(f".{base}.*.partial{suffix}*"):
-        logging.info(f"Removing {stale.name}, left by an interrupted run.")
-        with contextlib.suppress(OSError):
-            stale.unlink()
-
-
-def tagged_processes(tags: set[str]) -> list[str]:
-    """Live processes started by a step run tagged with one of ``tags``."""
-    import psutil
-
-    found = []
-    for process in psutil.process_iter(["name"]):
-        if process.pid == os.getpid():
-            continue
-        try:
-            tag = process.environ().get(RUN_TAG)
-        except (psutil.Error, OSError, SystemError):
-            continue
-        if tag in tags:
-            found.append(f"{process.info['name']} (pid {process.pid})")
-    return found
 
 
 class StepJournal:
@@ -669,6 +633,8 @@ class StepJournal:
         for inputs not named in ``inputs`` (realign's aligner reads the
         FASTQs it extracted, but records the BAM they came from).
         """
+        from wgsextract_cli.core.operation_signals import report
+
         decision = self.check(step, after=after)
         action = "run" if decision.run else "skip"
         self.plan.append(
@@ -682,7 +648,13 @@ class StepJournal:
         else:
             message = f"Skipping step {step.name}: {decision.reason}."
         logging.info(message)
-        _report(message)
+        if self.dry_run or not decision.run:
+            report(
+                "step",
+                message,
+                step=step.name,
+                step_status="planned" if self.dry_run else "skipped",
+            )
         return decision
 
     # --- recording -------------------------------------------------------
@@ -702,6 +674,8 @@ class StepJournal:
     def start(self, decision: Decision, *, keep_partial: bool = False) -> StepRun:
         """Mark the step running. Stale staged outputs of an interrupted
         attempt are removed first, unless the step resumes its own work."""
+        from wgsextract_cli.core.operation_signals import report
+
         if self.dry_run:
             raise WGSExtractError(f"Step {decision.step.name} can't run in --dry-run.")
         step = decision.step
@@ -734,16 +708,27 @@ class StepJournal:
         self._steps[step.name] = dict(record)
         self._save()
         self._tag_processes(token)
+        report(
+            "step",
+            f"Running step {step.name}: {decision.reason}.",
+            step=step.name,
+            step_status="running",
+        )
         return StepRun(decision, time.monotonic())
 
     def finish(self, handle: StepRun) -> None:
         """Record the step complete, once its outputs are all written."""
+        from wgsextract_cli.core.operation_signals import report
+
         seconds = time.monotonic() - handle.clock
         try:
             self._complete(handle.decision, handle, seconds)
         finally:
             self._tag_processes(None)
-        logging.info(f"Step {handle.decision.step.name} complete in {seconds:.0f} s.")
+        name = handle.decision.step.name
+        message = f"Step {name} complete in {seconds:.0f} s."
+        logging.info(message)
+        report("step", message, step=name, step_status="succeeded")
 
     def _complete(self, decision: Decision, handle: StepRun, seconds: float) -> None:
         step = decision.step

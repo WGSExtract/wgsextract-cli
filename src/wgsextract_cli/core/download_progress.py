@@ -160,6 +160,20 @@ class PercentProgressLogger:
         )
 
 
+def report_transfer(label: str, done: int, total: int, speed: float) -> None:
+    from wgsextract_cli.core.operation_signals import report
+
+    report(
+        "download",
+        label,
+        min(1.0, done / total) if total else None,
+        step="download",
+        bytes_done=done,
+        bytes_total=total or None,
+        eta_s=max(0, total - done) / speed if total and speed > 0 else None,
+    )
+
+
 def copy_response_to_file(
     response: DownloadResponse,
     output: BinaryIO,
@@ -181,7 +195,9 @@ def copy_response_to_file(
     default_progress = (
         PercentProgressLogger(progress_label) if progress_callback is None else None
     )
+    last_report = start_time
 
+    report_transfer(progress_label, bytes_downloaded, total_size, 0)
     while True:
         if cancel_event and cancel_event.is_set():
             raise DownloadCancelled("Download cancelled by user.")
@@ -192,8 +208,12 @@ def copy_response_to_file(
 
         output.write(chunk)
         bytes_downloaded += len(chunk)
-        elapsed = time.monotonic() - start_time
+        now = time.monotonic()
+        elapsed = now - start_time
         speed = (bytes_downloaded - initial_size) / elapsed if elapsed > 0 else 0.0
+        if now - last_report >= 0.5:
+            report_transfer(progress_label, bytes_downloaded, total_size, speed)
+            last_report = now
 
         if progress_callback is not None:
             progress_callback(bytes_downloaded, total_size, speed)
@@ -208,9 +228,10 @@ def copy_response_to_file(
             f"{progress_label}: connection closed after {format_bytes(received)} "
             f"of {format_bytes(content_length)}"
         )
+    elapsed = time.monotonic() - start_time
+    speed = received / elapsed if elapsed > 0 else 0.0
+    report_transfer(progress_label, bytes_downloaded, total_size, speed)
     if default_progress is not None:
-        elapsed = time.monotonic() - start_time
-        speed = received / elapsed if elapsed > 0 else 0.0
         default_progress.report_complete(bytes_downloaded, total_size, speed)
 
 

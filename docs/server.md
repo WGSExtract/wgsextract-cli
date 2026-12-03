@@ -195,6 +195,19 @@ If the wait slots are busy, the server returns 503
 `busy`; retry later or poll without `wait`. Stalled writes time out after
 10 seconds.
 
+Progress events and the job's latest `progress` share the same fields.
+`step` is an identifier, not a display label. Journaled workflows report their
+step names and `step_status` (`planned`, `running`, `skipped`, `succeeded`).
+Other work uses an operation or activity identifier. `stage` describes the
+activity, and `message` is diagnostic text. If `fraction` (between 0 and 1)
+is present, `fraction_scope` says whether it measures the whole job (`job`)
+or only the current activity (`step`). A step reaching 1 does not mean the job
+finished; use the terminal `status` event. Work without a measurable total
+omits the fraction. Downloads can report `bytes_done` (including resumed bytes),
+`bytes_total` if known, and `eta_s` for the current transfer when there is a
+measured rate and a known total. Clients should not infer a job percentage from
+elapsed time or the number of skipped steps.
+
 On shutdown the server gives workers up to 30 seconds to stop, then allows
 five more seconds for job records and cleanup. MCP drains connections and
 tool calls within the same overall deadline. If storage is still blocked,

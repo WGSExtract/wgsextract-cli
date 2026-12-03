@@ -104,7 +104,8 @@ def _runs_concurrently(params: Params) -> bool:
 def _before_tool(command: Sequence[str]) -> None:
     checkpoint()
     if command:
-        report("tool", f"Running {Path(command[0]).name}.")
+        name = Path(command[0]).name
+        report("tool", f"Running {name}.", step=f"tool:{name}")
         checkpoint()  # the callback may have cancelled
 
 

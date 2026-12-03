@@ -15,7 +15,30 @@ from pathlib import Path
 
 import pytest
 
+from wgsextract_cli.core.execution_context import bound
 from wgsextract_cli.core.steps import RUN_TAG, ResumePolicy, Step, StepJournal
+
+
+def test_2001_resumed_steps_report_skips_without_inventing_a_workflow_total(tmp_path):
+    events = []
+    path = tmp_path / "workflow.steps.json"
+    step = Step("extract")
+    with bound(progress=events.append):
+        with StepJournal(path, "workflow", ResumePolicy()) as journal:
+            with journal.running(journal.decide(step)):
+                pass
+        with StepJournal(path, "workflow", ResumePolicy()) as journal:
+            assert not journal.decide(step).run
+            with journal.running(journal.decide(Step("align"))):
+                pass
+    assert [(event.step, event.step_status) for event in events] == [
+        ("extract", "running"),
+        ("extract", "succeeded"),
+        ("extract", "skipped"),
+        ("align", "running"),
+        ("align", "succeeded"),
+    ]
+    assert all(event.fraction is None for event in events)
 
 
 @pytest.mark.parametrize("previous", [None, "", "outer-run"])
@@ -284,7 +307,7 @@ def test_process_exiting_during_the_tag_scan_is_skipped(
     """psutil's macOS proc_environ raised SystemError and crashed realign."""
     import psutil
 
-    from wgsextract_cli.core.steps import tagged_processes
+    from wgsextract_cli.core.step_hygiene import tagged_processes
 
     class FakeProcess:
         def __init__(self, pid: int, environ: dict[str, str] | None) -> None:
