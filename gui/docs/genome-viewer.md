@@ -5,6 +5,9 @@ variants with the bundled igv.js. There is no separate IGV installation, upload,
 online reference lookup or CDN connection. Local viewing stays offline.
 Remote viewing requires the explicit connection and transfer consent below.
 
+In Next, choose **Genome viewer → Open genome viewer** to use the same
+viewer in the current window. **Back to WGS Extract** returns to Next.
+
 ## Open a local file
 
 After choosing an indexed BAM/CRAM or bgzip VCF/gVCF on a tool page, choose

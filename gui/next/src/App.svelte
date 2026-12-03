@@ -19,6 +19,8 @@
   import { guidedRoute } from "./guided/operations.ts";
   import { diskSize, readLibrary, watchJob, type Disk, type GenomeFile, type JobUpdate, type Person } from "./library.ts";
   import { text } from "./strings.ts";
+  import DesktopAccess from "./routes/access/DesktopAccess.svelte";
+  import { accessText } from "./routes/access/text.ts";
   import { learnLocation } from "./routes/learn/routes.ts";
   import { text as learnText } from "./routes/learn/text.ts";
   import Desktop from "./settings/Desktop.svelte";
@@ -51,6 +53,7 @@
   const dnaSources = new Map<string, string>();
   const scope = new AbortController();
   const selection = $derived(people.find((person) => route === `person/${encodeURIComponent(person.id)}`));
+  const access = $derived(route === "viewer" || route === "phone" ? route : null);
   const learn = $derived(learnLocation(route));
   const learning = $derived(learn !== null);
   const learnModule = $derived(learning ? import("./routes/learn/LearnPage.svelte") : null);
@@ -93,7 +96,8 @@
     document.documentElement.dataset.theme = theme === "system" ? (systemDark ? "dark" : "light") : theme;
     const title = route === "setup" ? settingsText.setup : route === "install" ? settingsText.tools :
       settings ? text.settings : references ? text.references : jobsRoute ? text.jobs : tools ? text.allTools :
-        guided ? text.dnaTest : ancestry ? text.ancestry : learn ? text.learn : adding ? text.add : selection?.name ?? text.library;
+        guided ? text.dnaTest : ancestry ? text.ancestry : learn ? text.learn :
+          access ? accessText[access].title : adding ? text.add : selection?.name ?? text.library;
     document.title = `${title} · ${text.title}`;
   });
 
@@ -194,7 +198,7 @@
 
 <a class="skip" href="#main" onclick={(event) => { event.preventDefault(); main.focus(); }}>{text.skip}</a>
 <div class="app">
-  <Sidebar {people} selection={selection?.id ?? null} {settings} {references} {tools} {jobsRoute} {activeJobs} learn={!!learn} />
+  <Sidebar {people} selection={selection?.id ?? null} {settings} {references} {tools} {jobsRoute} {activeJobs} learn={!!learn} {access} />
   <header class="top">
     <span><Monitor size={16} aria-hidden="true" />{demo && !__WGSE_REAL_PREVIEW__ ? text.preview : text.local}</span>
     {#if activeJobs > 0}
@@ -228,6 +232,8 @@
       {:else}
         {#key route}<DnaTest person={guidedPerson} formKey={route} sources={dnaSources} submissions={dnaSubmissions} />{/key}
       {/if}
+    {:else if access}
+      <DesktopAccess page={access} {demo} />
     {:else if learn && learnModule}
       {#await learnModule}
         <p role="status">{learnText.loading}</p>
