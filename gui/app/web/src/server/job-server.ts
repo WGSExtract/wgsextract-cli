@@ -14,6 +14,8 @@ const defaultStartupTimeoutSeconds = 60;
 export interface JobServer {
     /** The running server's address, starting it on first use; undefined when it can't be started. */
     address: () => Promise<JobServerAddress | undefined>;
+    /** A passive read: never starts a CLI process. */
+    activeAddress: () => JobServerAddress | undefined;
     /** Stops the server; the next `address()` starts a new one. */
     stop: (onlyAddress?: JobServerAddress) => void;
     /** The current desktop mode for a new WGS Extract job, independent of the listener's lifetime. */
@@ -107,6 +109,7 @@ export function createJobServer(spec: JobServerSpec, bundleRoot: string, runProc
 
     return {
         ...(networkMode ? { networkMode } : {}),
+        activeAddress: () => currentAddress,
         address: () => {
             const env = { ...process.env, ...bundleEnvironment(bundleRoot) };
             // This CLI cannot apply per-job network modes. Use the guarded command fallback.
@@ -153,7 +156,12 @@ function readyAddress(line: string): JobServerAddress | undefined {
             const { url, token } = value;
             const local = typeof url === "string" ? localJobServerURL(url) : undefined;
             if (local && typeof token === "string" && token) {
-                return { url: local, token, clientJobIDs: "client_job_ids" in value && value.client_job_ids === true };
+                return {
+                    url: local, token,
+                    clientJobIDs: "client_job_ids" in value && value.client_job_ids === true,
+                    offlineJobRerun: "offline_job_rerun" in value && value.offline_job_rerun === true,
+                    concurrentJobEvents: "concurrent_job_events" in value && value.concurrent_job_events === true,
+                };
             }
         }
     }
