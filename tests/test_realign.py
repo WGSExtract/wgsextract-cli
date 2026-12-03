@@ -34,6 +34,7 @@ from wgsextract_cli.core.alignment.memory import MappingMemory as MappingMemory
 from wgsextract_cli.core.alignment.read_counts import AlignmentSample as AlignmentSample
 from wgsextract_cli.core.alignment.read_counts import UnpairedSample as UnpairedSample
 from wgsextract_cli.core.config import settings as settings
+from wgsextract_cli.core.execution_context import bound
 from wgsextract_cli.core.utils import WGSExtractError as WGSExtractError
 from wgsextract_cli.core.utils import run_command as run_command
 
@@ -100,12 +101,19 @@ def test_realign_bam_to_new_reference(tmp_path, genome_and_ref):
     source, pairs = _old_alignment(tmp_path, genome)
     outdir = tmp_path / "out"
 
-    realign.run(
-        _args(source, ref=ref, outdir=str(outdir), sample="Ann", no_preflight=False)
-    )
+    events = []
+    with bound(progress=events.append):
+        realign.run(
+            _args(source, ref=ref, outdir=str(outdir), sample="Ann", no_preflight=False)
+        )
 
     out = outdir / "x_aligned.bam"
     assert (outdir / "x_aligned.bam.bai").is_file()
+    # #2001: the mapper already indexed this BAM; recording it must not
+    # tell clients that indexing is only starting now.
+    assert [event.step_status for event in events if event.step == "index"] == [
+        "succeeded"
+    ]
     header = _view("view", "-H", str(out))
     assert "SO:coordinate" in header
     assert f"@SQ\tSN:chr1\tLN:{len(genome)}" in header and "old1" not in header

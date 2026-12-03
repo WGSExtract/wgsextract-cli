@@ -39,6 +39,7 @@ from wgsextract_cli.core.download_progress import (
     ProgressCallback,
     redact_url,
     redact_urls,
+    report_transfer,
     retryable_http_status,
 )
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
@@ -415,6 +416,7 @@ def download_segmented(
     logging.info(f"Downloading {label} over {CONNECTIONS} connections...")
     start_time = time.monotonic()
     already = sum(received.values())
+    report_transfer(label, already, size, 0)
     with ContextThreadPoolExecutor(CONNECTIONS) as pool:
         futures: set[Future[None]] = {
             pool.submit(fetch, start)
@@ -434,7 +436,9 @@ def download_segmented(
                 with lock:
                     total = sum(received.values())
                 elapsed = time.monotonic() - start_time
-                report(total, size, (total - already) / elapsed if elapsed else 0.0)
+                speed = (total - already) / elapsed if elapsed else 0.0
+                report(total, size, speed)
+                report_transfer(label, total, size, speed)
                 if pending:
                     save_state()
         except BaseException:

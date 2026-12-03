@@ -25,7 +25,7 @@ from collections import Counter, deque
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal, TextIO
+from typing import Any, Literal, TextIO, cast
 
 from wgsextract_cli.api._params import with_config_defaults
 from wgsextract_cli.core.file_lock import exclusive_lock
@@ -492,20 +492,14 @@ class JobManager:
         kind: Literal["status", "progress"],
         *,
         status: Status | Literal["cancelling"] | None = None,
-        stage: str | None = None,
-        message: str | None = None,
-        fraction: float | None = None,
+        progress: JobProgress | None = None,
     ) -> None:
         seq = job.events[-1]["seq"] + 1 if job.events else 1
-        event: JobEvent = {"seq": seq, "type": kind, "time": _now()}
+        event = cast(
+            JobEvent, {**(progress or {}), "seq": seq, "type": kind, "time": _now()}
+        )
         if status is not None:
             event["status"] = status
-        if stage is not None:
-            event["stage"] = stage
-        if message is not None:
-            event["message"] = message
-        if fraction is not None:
-            event["fraction"] = fraction
         job.events.append(event)
         self._lock.notify_all()
 
@@ -653,17 +647,18 @@ class JobManager:
                 continue
             if message["event"] == "progress":
                 with self._lock:
-                    progress: JobProgress = {}
-                    if message.get("stage") is not None:
-                        progress["stage"] = message["stage"]
-                    if message.get("message") is not None:
-                        progress["message"] = message["message"]
-                    if message.get("fraction") is not None:
-                        progress["fraction"] = message["fraction"]
+                    progress = cast(
+                        JobProgress,
+                        {
+                            key: message[key]
+                            for key in JobProgress.__annotations__
+                            if message.get(key) is not None
+                        },
+                    )
                     # Tools often run in many short steps with the same message.
                     if progress != job.progress:
                         job.progress = progress
-                        self._event(job, "progress", **progress)
+                        self._event(job, "progress", progress=progress)
             elif message["event"] == "result":
                 result = message.get("result")
         return result

@@ -81,6 +81,12 @@ def test_cancel_stops_running_jobs_and_drops_queued_ones(
     _, job = client.request("GET", f"/jobs/{running['id']}?wait=60")
     assert (job["status"], job["exit_code"]) == ("cancelled", 130)
     assert job["result"]["status"] == "cancelled"
+    events = client.events(running["id"])
+    assert events[-1]["status"] == "cancelled"
+    assert not any(
+        event.get("fraction_scope") == "job" and event.get("fraction") == 1
+        for event in events
+    )
     assert not psutil.pid_exists(tool_pid) or (
         psutil.Process(tool_pid).status() == psutil.STATUS_ZOMBIE
     )

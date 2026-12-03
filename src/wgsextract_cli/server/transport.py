@@ -81,6 +81,12 @@ class JobProgress(TypedDict, total=False):
     stage: str
     message: str
     fraction: float
+    fraction_scope: Literal["job", "step"]
+    step: str
+    step_status: Literal["planned", "running", "skipped", "succeeded", "failed"]
+    bytes_done: int
+    bytes_total: int
+    eta_s: float
 
 
 class JobEventRequired(TypedDict):
