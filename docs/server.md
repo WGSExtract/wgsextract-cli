@@ -219,7 +219,21 @@ metadata. Mixed callers, automatic runtime selection and alignment or
 reference staging can leave part of the footprint unknown. The thread count
 is the resolved setting, not a count of busy cores. A successful preflight is not a
 reservation, integrity check, or substitute for validation by the operation.
-Warnings such as an unconfirmed alignment index or possible disk shortfall
+For local BAM/CRAM input, preflight runs a bounded `samtools quickcheck`
+and reads the alignment header without decoding reads. It also checks
+VCF/BCF headers and BGZF end markers. These checks cannot verify every
+record or detect corruption in intervening blocks.
+
+Preflight reports missing or unusable sidecar indexes, declared sort order,
+reference mismatches, and unknown builds or unconfirmed local FASTAs. An
+older index is not necessarily stale: preflight checks what the index
+describes rather than using timestamps alone. Diagnostics name the input
+field and, where applicable, the file path. Errors set `ready` to `false`;
+warnings describe uncertainty (for example, CRAM may embed its reference).
+An allowlisted `repair_op` identifies a form the client can open; preflight
+never runs it, creates sidecars, or follows a reference URI in a header.
+
+Warnings such as an unconfirmed local reference or possible disk shortfall
 do not by themselves block it.
 
 A submission can include `X-WGSE-Job-ID` with a client-generated lowercase

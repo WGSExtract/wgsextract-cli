@@ -13,11 +13,11 @@ from typing import Any
 
 from wgsextract_cli.api._params import param_fields
 from wgsextract_cli.core.alignment.memory import total_memory
-from wgsextract_cli.core.alignment.samtools_commands import alignment_index_candidates
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
 from .job_paths import output_folder, require_output_folder
 from .operations import PathGuard, RequestError, expand_paths, find, params_from_json
+from .preflight_readiness import check_inputs, diagnostic
 from .preflight_resources import plan_resources
 from .transport import Capabilities, Diagnostic, Estimate
 
@@ -35,10 +35,9 @@ _INPUTS = frozenset(
         "proband",
         "mother",
         "father",
+        "ann_vcf",
+        "extra_vcf",
     }
-)
-_ALIGNMENT_INDEX_OPS = frozenset(
-    {"info/coverage-sample", "extract/custom", "vcf/snp", "vcf/indel"}
 )
 
 
@@ -122,6 +121,8 @@ def estimate(
     diagnostics: list[Diagnostic] = []
     checked: dict[str, list[Path]] = {}
     skipped: set[str] = set()
+    if name == "vcf/annotate" and values.get("ann_vcf"):
+        skipped.add("ref")
     if params.VCF_INPUT_OVERRIDES_INPUT:
         if values.get("proband"):
             skipped.update(("input", "vcf_input"))
@@ -143,13 +144,20 @@ def estimate(
                 mode = path.stat().st_mode
             except OSError:
                 code = (
-                    "missing_reference"
+                    "reference_missing"
                     if field.name in {"ref", "input_ref"}
                     else "input_unavailable"
                 )
                 diagnostics.append(
-                    _diagnostic(
-                        code, field.name, "Choose an existing, accessible path."
+                    diagnostic(
+                        code,
+                        field.name,
+                        "Choose an existing, accessible path.",
+                        severity="error",
+                        path=path,
+                        repair="ref/library-list"
+                        if code == "reference_missing"
+                        else None,
                     )
                 )
                 continue
@@ -165,8 +173,9 @@ def estimate(
                         "Choose a regular file or the requested folder type.",
                     )
                 )
+    diagnostics.extend(check_inputs(name, params, values, checked, guard))
     result: Estimate = {
-        "ready": not diagnostics,
+        "ready": not any(item["severity"] == "error" for item in diagnostics),
         "diagnostics": diagnostics,
         "steps": [],
         "memory_bytes": None,
@@ -181,24 +190,6 @@ def estimate(
             "Unreported values are unknown. This check does not run the operation."
         ],
     }
-    inputs = checked.get("input", [])
-    if inputs and name in _ALIGNMENT_INDEX_OPS:
-        path = inputs[0]
-        if path.suffix.lower() in {".bam", ".cram"} and not any(
-            guard.refusal(str(candidate)) is None and candidate.is_file()
-            for candidate in alignment_index_candidates(path)
-        ):
-            diagnostics.append(
-                {
-                    **_diagnostic(
-                        "alignment_index_not_found",
-                        "input",
-                        "No readable alignment index was found alongside the file.",
-                    ),
-                    "severity": "warning",
-                    "repair_op": "bam/index",
-                }
-            )
     if result["ready"]:
         try:
             plan_resources(
