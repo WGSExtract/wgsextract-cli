@@ -61,7 +61,12 @@ def register(
     parser.add_argument(
         "--max-jobs",
         type=int,
-        help="Long jobs that run at once; others wait in a queue (default: config server_max_jobs, else 1). Quick queries never wait.",
+        help="Long analysis jobs that run at once (default: config server_max_jobs, else 1). Quick queries never wait.",
+    )
+    parser.add_argument(
+        "--max-downloads",
+        type=int,
+        help="Dedicated downloads that run at once (default: config server_max_downloads, else 3).",
     )
     parser.add_argument(
         "--mcp",

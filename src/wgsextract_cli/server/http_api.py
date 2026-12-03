@@ -662,7 +662,7 @@ def openapi_document(
                     "summary": "Run a job's params again; long workflows resume "
                     "from their completed steps",
                     "description": "Send an empty request body.",
-                    "parameters": [_FULL, job_api.RESUME, job_api.OFFLINE],
+                    "parameters": [_FULL, *job_api.RERUN_PARAMETERS],
                     "responses": {
                         "202": _response("The new job", "Job"),
                         **_errors(400, 401, 403, 404, 409, 413),

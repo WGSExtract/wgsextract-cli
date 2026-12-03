@@ -740,6 +740,9 @@
         "finished": {
           "type": "string",
           "format": "date-time"
+        },
+        "lane": {
+          "const": "download"
         }
       },
       "required": [
@@ -945,6 +948,9 @@
         "warning_count": {
           "type": "integer"
         },
+        "lane": {
+          "const": "download"
+        },
         "started": {
           "type": "string",
           "format": "date-time"
@@ -1020,6 +1026,9 @@
             "query",
             "job"
           ]
+        },
+        "lane": {
+          "const": "download"
         },
         "started": {
           "type": "string",
