@@ -78,9 +78,9 @@ you start yourself:
 - **Deleting needs an opt-in.** Requests that delete data a command didn't
   make are refused (403 `destructive`) unless the server was started with
   `--allow-destructive`: `bam unindex`, `sample unset`,
-  `ref library-delete` (`ref library --delete`), and `ref gene-map`,
+  `bam remove-source`, `ref library-delete` (`ref library --delete`), and `ref gene-map`,
   `ref dense-sa` and `ref test-genome` with `delete`. Over MCP, `bam_unindex`, `sample_unset` and
-  `ref_library_delete` are offered only then, and their tools carry
+  `bam_remove_source` and `ref_library_delete` are offered only then, and their tools carry
   `destructiveHint`.
   Regenerating a command's own outputs (`restart`, `force_*`) isn't
   deleting in this sense.
@@ -121,7 +121,7 @@ Responses are compact JSON, except viewer file bytes. Errors are
 | 401 | Missing or wrong token |
 | 403 | A path outside the allowed folders (`path_not_allowed`), a request that deletes data (`destructive`), or a bad Host or Origin |
 | 404 | Unknown operation or job |
-| 409 | Cancelling a finished job |
+| 409 | Cancelling a finished job, an unavailable conversion or verification receipt, or `in_use` during guarded removal |
 | 411 | Missing `Content-Length` on an operation submission |
 
 A failed analysis is not an HTTP error. Its job finishes with status
@@ -295,6 +295,67 @@ curl -H "Authorization: ******" \
   ([step-resume.md](step-resume.md)) continue from their last finished
   step. One HTTP server uses a state folder at a time; a second one refuses
   to start.
+
+### Verify a conversion before removing its source
+
+Conversion never removes its input. Submit `POST /v1/ops/bam/verify-conversion`
+with `{"conversion_job_id":"<id>"}` after a supported conversion job
+succeeds. The server uses its own job records, not paths or a manifest
+supplied by the client. A conversion and its verification must run in the
+same server session. CLI conversions and jobs from a prior server session
+have no usable receipt. The conversion records each source's identity before
+running and each output's afterward: absolute path, byte size, nanosecond
+mtime, filesystem identity and whole-file SHA-256. Files must be regular files
+at direct paths in allowed folders, not symlinks. Verification reads the files
+back and refuses any change.
+
+The verification job reports `result.details.verification`:
+
+| Conversion | What the server verifies | Can remove source? |
+| --- | --- | --- |
+| Whole BAM → CRAM or CRAM → BAM (`bam/to-cram`, `bam/to-bam`) | Both files pass `samtools quickcheck`. Their ordered sequence dictionaries, coordinate sort metadata and read groups (including sample names) agree. Both headers must carry matching contig MD5s (`M5`) verified against the actual local FASTA. The full ordered decoded alignment records must agree, including flags, names, coordinates, CIGARs, bases, qualities and typed tags. Auxiliary tag order, program history (`@PG`), reference URI and the derived BAM bin are not compared. The converted index must match a freshly rebuilt index and have no competing sidecar. | Yes, only if all checks pass. |
+| `bam/unalign` (FASTQ export) | Checks file identity, not equivalence: FASTQ cannot retain coordinates, all alignment records, or read groups. | No |
+| `bam/to-ubam` | Checks file identity only. uBAM discards mapped positions when the input is aligned; FASTQ lines also have fields a uBAM need not retain. | No |
+| `extract/bam-subset`, or conversion restricted to a region or gene | Checks file identity only. A subset never qualifies, even if it happens to contain every record. | No |
+
+An equivalent job reports `status: "equivalent"`, `removable: true`, the
+source, output and index identities, and `records` and `flag_counts` (counts
+by exact decimal SAM flag). A deliberately lossy operation reports
+`status: "not_equivalent"` and `removable: false`. Failed checks leave
+`removable: false` and fail the job. No job ID for a failed or ineligible
+verification can authorize removal.
+
+Server BAM → CRAM conversions store existing `MD` and `NM` tags, and compare
+the stored tags without asking the CRAM reader to fill in missing tags.
+CRAM → BAM compares against the same decoded records the conversion reads,
+including any `MD` or `NM` tags synthesized from the reference. A BAM with
+no original contig MD5s cannot prove it used the FASTA that now encodes the
+CRAM, even if its sequence names and lengths match, so keep that BAM.
+
+Only present removal after successful verification, and confirm the exact
+source path with the user first. Then send
+`POST /v1/ops/bam/remove-source` with
+`{"verification_job_id":"<verification job ID>","confirmed":true}`.
+The server must have been started with `--allow-destructive`. It refuses the
+operation if any job is being submitted, queued or running, and admits no other
+jobs until the move is complete. This also covers other HTTP and MCP servers
+using this version of WGS Extract under the same local account and user
+state folder. It rechecks the verified source, replacement,
+output index and local decoding reference files against the receipt;
+changed, missing or unverifiable files leave the source in place.
+The generic job `rerun` endpoint cannot repeat source removal.
+
+Removal moves only the original alignment into a private `.wgse-removed-*`
+folder beside it on the same filesystem; it does not permanently erase it
+or reclaim its space. Original indexes and other sidecars stay where they
+are. `result.details.removal.recovery_path` gives the path to move back if
+needed. WGS Extract never purges that folder. Cancellation is honored up to
+the move; once it starts, the job reports the outcome of the move. If the
+process is forcibly stopped, check the last progress message and the recovery
+folder before retrying. Avoid other programs writing to
+the files during verification or removal. If an external change is detected
+while moving the source, the job reports a failure and preserves the moved
+file in the recovery folder, even when it cannot restore the original name.
 
 ### Remote HTTP access
 
