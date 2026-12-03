@@ -15,6 +15,7 @@ from wgsextract_cli.core.ref_library.assets import genome_restart_dir
 from wgsextract_cli.core.ref_library.download_manifest import manifest_path
 from wgsextract_cli.core.ref_library.removal import genome_removal_token, remove_genome
 from wgsextract_cli.core.utils import UsageError
+from wgsextract_cli.main import main
 from wgsextract_cli.server.operations import RequestError, find, params_from_json
 
 
@@ -250,6 +251,20 @@ def test_1999_catalog_is_readable_without_an_allowed_local_library(
     genomes = catalog["result"]["details"]["genomes"]
     assert any(g["code"] == "hs38" for g in genomes)
     assert all(g["status"] == "unknown" and g["removal_token"] is None for g in genomes)
+
+
+def test_1999_reference_inventory_flags_take_no_values(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    main(["ref", "library", "--list", "--catalog-only", "--json"])
+    catalog = json.loads(capsys.readouterr().out)["details"]["genomes"]
+    assert any(genome["code"] == "hs38" for genome in catalog)
+    assert all(genome["status"] == "unknown" for genome in catalog)
+
+    main(["ref", "status", "--inventory-only", "--json"])
+    inventory = json.loads(capsys.readouterr().out)["details"]
+    assert "referenceLibrary" in inventory
+    assert "referenceGenomeLibrary" in inventory
 
 
 def test_1999_offline_annotations_do_not_hide_the_local_genome_library(

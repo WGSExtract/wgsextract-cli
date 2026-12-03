@@ -208,7 +208,9 @@ class RefLibraryListParams(_ConfiguredLibrary):
         writes=True,
     )
     catalog_only: bool = param(
-        False, doc="List the shipped catalog without reading a local library."
+        False,
+        action="store_true",
+        doc="List the shipped catalog without reading a local library.",
     )
 
     def __post_init__(self) -> None:
@@ -307,6 +309,7 @@ class RefStatusParams(Params):
     )
     inventory_only: bool = param(
         False,
+        action="store_true",
         doc="Read local genome and annotation metadata without opening or verifying FASTAs.",
     )
 
