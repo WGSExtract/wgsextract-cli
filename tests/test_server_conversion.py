@@ -16,7 +16,7 @@ from wgsextract_cli.api._server_bam import RemoveSourceParams, remove_source
 from wgsextract_cli.core.execution_context import bound
 from wgsextract_cli.core.utils import run_command
 
-pytestmark = needs_htslib
+pytestmark = [needs_htslib, pytest.mark.shared_fake_data]
 
 
 @pytest.fixture

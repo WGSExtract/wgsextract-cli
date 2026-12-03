@@ -46,6 +46,7 @@ export function followUpError(op: FollowUpOp, code?: string) {
     case "conversion_required": return "This conversion receipt is no longer available. Run a new conversion on this server before verifying.";
     case "verification_required": return "This verification receipt is no longer current. Verify the conversion again. If the server restarted, you’ll need a new conversion first.";
     case "destructive": return verificationText.optIn;
+    case "busy": return "The server could not check job activity and did not start the request. Try again when the server is available.";
     case "in_use":
     case "workspace_busy": return "Another job is using the server. Wait for all jobs to finish before trying again.";
     case "conversion_changed": return op === moveOp ? verificationText.staleMove : "A file changed after conversion. Make a new conversion before verifying.";

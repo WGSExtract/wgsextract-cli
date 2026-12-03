@@ -20,7 +20,7 @@
   const move = $derived(moveKey ? followUps.get(moveKey) : undefined);
   const movedJob = $derived(move?.state === "finished" ? move.job : undefined);
   const recovery = $derived(verificationId && evidence ? readRecovery(movedJob, verificationId, evidence.source.path) : undefined);
-  const moveRetry = $derived(move?.state === "refused" && ["in_use", "workspace_busy", "job_server_unavailable"].includes(move.code));
+  const moveRetry = $derived(move?.state === "refused" && ["busy", "in_use", "workspace_busy", "job_server_unavailable"].includes(move.code));
   const staleReceipt = $derived(move?.state === "refused" && move.code === "verification_required");
   const activeVerification = $derived(verification?.state === "tracking" && !verification.unreadable ? verification.id : undefined);
   const activeMove = $derived(move?.state === "tracking" && !move.unreadable ? move.id : undefined);

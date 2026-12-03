@@ -233,7 +233,7 @@ async function conversionFollowUps(t, options = {}) {
     moveAttempts += 1;
     assert.deepEqual(request.postDataJSON(), { verification_job_id: verificationId, confirmed: true });
     if (refusal) {
-      return route.fulfill({ status: refusal === "destructive" ? 403 : 409, json: { error: { code: refusal } } });
+      return route.fulfill({ status: refusal === "destructive" ? 403 : refusal === "busy" ? 503 : 409, json: { error: { code: refusal } } });
     }
     removeId = request.headers()["x-wgse-job-id"];
     if (options.lostMove) {
@@ -338,6 +338,10 @@ test("guided Convert hides moves when opt-in is off and handles a server refusal
   await disabled.page.getByText(/wgsextract serve --allow-destructive/).waitFor();
   assert.equal(await disabled.moveButton.count(), 0);
   const race = await conversionFollowUps(t);
+  race.setRefusal("busy");
+  await race.confirm();
+  await race.page.getByText(/did not start the request/).waitFor();
+  assert.equal(await race.moveButton.count(), 1);
   race.setRefusal("destructive");
   await race.confirm();
   await race.page.getByText(/wgsextract serve --allow-destructive/).waitFor();

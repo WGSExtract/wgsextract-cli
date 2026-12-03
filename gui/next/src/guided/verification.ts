@@ -136,7 +136,7 @@ const refusals = new Map([
   [403, ["destructive", "path_not_allowed", "bad_host", "bad_origin"]],
   [404, ["unknown_op", "not_found"]],
   [409, ["conversion_required", "verification_required", "in_use", "workspace_busy"]],
-  [503, ["stopping", "job_server_unavailable"]],
+  [503, ["busy", "stopping", "job_server_unavailable"]],
 ]);
 
 export async function submitFollowUp(op: FollowUpOp, parent: string, id: string): Promise<FollowUp> {
