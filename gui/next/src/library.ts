@@ -38,7 +38,7 @@ type WireLibrary = { people: (Omit<Person, "files"> & { files: WireFile[] })[]; 
 type WireDisk = Disk | (Omit<Disk, "free_gb"> & { free_bytes: number });
 
 function displayFile(file: WireFile): GenomeFile {
-  return "kind" in file ? { ...file, tag: file.kind, size_gb: file.size_bytes / 1e9 } : file;
+  return "size_bytes" in file ? { ...file, tag: file.kind, size_gb: file.size_bytes / 1e9 } : file;
 }
 
 async function json<T>(response: Response): Promise<T> {

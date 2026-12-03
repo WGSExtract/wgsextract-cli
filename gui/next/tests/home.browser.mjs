@@ -25,6 +25,13 @@ test("Home shows the v2 library, updates measured progress, and renders both the
   await page.getByRole("button", { name: "Try again" }).click();
   await page.getByRole("table").getByText("Not assigned").waitFor();
   assert.match(await page.locator("main").textContent(), /GRCh38 · hs38/);
+  const { people } = await (await fetch(`${url}/v1/library`)).json();
+  const fixture = people.flatMap((person) => person.files)
+    .find((file) => file.tag === "BAM" && file.kind !== file.tag && file.size_gb >= 1 && file.size_gb < 1000);
+  const row = page.getByRole("row").filter({ has: page.getByText(fixture.name, { exact: true }) });
+  assert.equal(await row.getByText("BAM", { exact: true }).count(), 1);
+  assert.equal(await row.getByRole("cell").nth(3).textContent(),
+    new Intl.NumberFormat("en", { style: "unit", unit: "gigabyte", maximumFractionDigits: 1 }).format(fixture.size_gb));
 
   const progress = page.getByRole("progressbar");
   await page.locator("progress[value]").waitFor();
