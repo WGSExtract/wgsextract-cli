@@ -48,7 +48,9 @@ def test_opt_in_log_preserves_stdout_quiet_and_provenance(
         configure_logging(quiet=True)
         with run_logging(args, ["info", "--log-file", str(path)]):
             assert (
-                json.loads((tmp_path / "run.log.provenance.json").read_text())["status"]
+                json.loads(
+                    (tmp_path / "run.log.provenance.json").read_text(encoding="utf-8")
+                )["status"]
                 == "running"
             )
             logging.info("diagnostic only in file")
@@ -57,8 +59,10 @@ def test_opt_in_log_preserves_stdout_quiet_and_provenance(
             )
         assert result.stdout == "data\n"
         assert "diagnostic only in file" not in capsys.readouterr().err
-        assert "diagnostic only in file" in path.read_text()
-        metadata = json.loads((tmp_path / "run.log.provenance.json").read_text())
+        assert "diagnostic only in file" in path.read_text(encoding="utf-8")
+        metadata = json.loads(
+            (tmp_path / "run.log.provenance.json").read_text(encoding="utf-8")
+        )
         assert metadata["status"] == "success"
         assert metadata["commands"][0][0] == sys.executable
         assert metadata["tool_versions"]
@@ -80,7 +84,9 @@ def test_failed_run_retains_failure_log_and_cannot_truncate_old_run(
             raise RuntimeError("failed")
     before = path.read_bytes()
     assert (
-        json.loads((tmp_path / "run.log.provenance.json").read_text())["status"]
+        json.loads((tmp_path / "run.log.provenance.json").read_text(encoding="utf-8"))[
+            "status"
+        ]
         == "failed"
     )
     with pytest.raises(RunLogError):
@@ -101,7 +107,7 @@ def test_log_directory_generates_unique_runs_and_rejects_output_collision(tmp_pa
         with run_logging(args, ["align"]):
             with cleanup_files(on_failure=[collision]):
                 run_command([sys.executable, "-c", "print('unused')", str(collision)])
-    assert "unused" not in collision.read_text()
+    assert "unused" not in collision.read_text(encoding="utf-8")
 
 
 def test_log_directory_keeps_only_the_newest_runs(tmp_path, monkeypatch):
@@ -109,9 +115,9 @@ def test_log_directory_keeps_only_the_newest_runs(tmp_path, monkeypatch):
     monkeypatch.setattr(run_log, "LOG_DIR_KEPT_RUNS", 3)
     old = [f"run-2020010{day}T000000-{'0' * 32}.log" for day in range(1, 5)]
     for name in old:
-        (tmp_path / name).write_text("old")
-        (tmp_path / f"{name}.provenance.json").write_text("{}")
-    (tmp_path / "notes.log").write_text("the user's")
+        (tmp_path / name).write_text("old", encoding="utf-8")
+        (tmp_path / f"{name}.provenance.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "notes.log").write_text("the user's", encoding="utf-8")
     args = argparse.Namespace(log_file=None, log_dir=str(tmp_path), ref=None)
     with run_logging(args, ["info"]):
         pass
@@ -121,23 +127,27 @@ def test_log_directory_keeps_only_the_newest_runs(tmp_path, monkeypatch):
     assert sorted(path.name for path in tmp_path.glob("*.provenance.json")) == [
         f"{name}.provenance.json" for name in logs
     ]
-    assert (tmp_path / "notes.log").read_text() == "the user's"
+    assert (tmp_path / "notes.log").read_text(encoding="utf-8") == "the user's"
 
 
 def test_log_directory_keeps_an_older_run_still_writing_its_log(tmp_path, monkeypatch):
     # PR #531 review: pruning must not unlink the open log of a long run in another process.
     monkeypatch.setattr(run_log, "LOG_DIR_KEPT_RUNS", 1)
     running = tmp_path / f"run-20200101T000000-{'1' * 32}.log"
-    running.write_text("still aligning")
-    Path(f"{running}.provenance.json").write_text('{"status": "running"}')
+    running.write_text("still aligning", encoding="utf-8")
+    Path(f"{running}.provenance.json").write_text(
+        '{"status": "running"}', encoding="utf-8"
+    )
     killed = tmp_path / f"run-20200102T000000-{'2' * 32}.log"
-    killed.write_text("killed long ago")
-    Path(f"{killed}.provenance.json").write_text('{"status": "running"}')
+    killed.write_text("killed long ago", encoding="utf-8")
+    Path(f"{killed}.provenance.json").write_text(
+        '{"status": "running"}', encoding="utf-8"
+    )
     os.utime(killed, (0, 0))
     args = argparse.Namespace(log_file=None, log_dir=str(tmp_path), ref=None)
     with run_logging(args, ["info"]):
         pass
-    assert running.read_text() == "still aligning"
+    assert running.read_text(encoding="utf-8") == "still aligning"
     assert not killed.exists()
     assert len(list(tmp_path.glob("run-*.log"))) == 2
 
@@ -155,4 +165,4 @@ def test_gatk_worker_retains_tool_diagnostics_without_capturing_data(tmp_path):
             tmp_path / "shard.log",
             Event(),
         )
-    assert "native kernel diagnostic" in path.read_text()
+    assert "native kernel diagnostic" in path.read_text(encoding="utf-8")

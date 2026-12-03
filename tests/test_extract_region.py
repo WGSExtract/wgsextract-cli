@@ -86,7 +86,7 @@ def _on(*contigs: str) -> set[str]:
 
 def _fasta(path: Path) -> dict[str, str]:
     records: dict[str, str] = {}
-    for line in path.read_text().splitlines():
+    for line in path.read_text(encoding="utf-8").splitlines():
         if line.startswith(">"):
             name = line[1:].split()[0]
             records[name] = ""
@@ -349,7 +349,7 @@ def test_997_autox_calling_preserves_the_original_auto_thread_plan(
             )
         )
         assert result.manifest is not None
-        manifest = json.loads(Path(result.manifest).read_text())
+        manifest = json.loads(Path(result.manifest).read_text(encoding="utf-8"))
         assert manifest["provenance"]["params"]["thread_plan"] == expected
         calls.append(vcf_calls(out / "male_autosomes_X.vcf.gz"))
     assert calls[0] and calls[0] == calls[1]

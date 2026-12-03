@@ -47,7 +47,8 @@ def test_1900_comprehensive_refuses_another_persons_vcf_column_for_cram(tmp_path
         "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=50>\n"
         '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tCHILD\tMOTHER\n"
-        "chr1\t10\t.\tA\tG\t50\tPASS\t.\tGT\t0/0\t1/1\n"
+        "chr1\t10\t.\tA\tG\t50\tPASS\t.\tGT\t0/0\t1/1\n",
+        encoding="utf-8",
     )
     out = tmp_path / "out"
     code, _, stderr = run_cli([
@@ -87,7 +88,8 @@ def test_1223_same_named_vcfs_keep_their_own_results_on_resume(tmp_path: Path) -
     cfg = tmp_path / "config.toml"
     cfg.write_text(
         f"reference_library = '{lib}'\nclinvar_vcf_path = '{clinvar}'\n"
-        + state_directory_setting(tmp_path)
+        + state_directory_setting(tmp_path),
+        encoding="utf-8",
     )
     linked_output = out / "significant_snp-indel_calls-4.vcf.gz"
     if os.name != "nt":
@@ -99,7 +101,9 @@ def test_1223_same_named_vcfs_keep_their_own_results_on_resume(tmp_path: Path) -
             "--threads", "1", "--vcf-inputs", *vcfs,
         ])  # fmt: skip
         assert code == 0, stderr
-        manifest = json.loads((out / "manifests" / "analyze.manifest.json").read_text())
+        manifest = json.loads(
+            (out / "manifests" / "analyze.manifest.json").read_text(encoding="utf-8")
+        )
         significant = [
             record
             for record in manifest["outputs"]
@@ -162,7 +166,7 @@ def test_1220_comprehensive_keeps_configured_vcf_out_of_explicit_bam_run(
 ) -> None:
     sample = snp_sample(tmp_path, "@RG\tID:rg\tSM:sample_b", snps=(1550,))
     b_call = sample.calls[0]
-    sequence = Path(sample.ref).read_text().splitlines()[1]
+    sequence = Path(sample.ref).read_text(encoding="utf-8").splitlines()[1]
     a_ref = sequence[999]
     a_alt = "C" if a_ref == "A" else "A"
     a_call = ("chr1", "1000", a_ref, a_alt, "1/1")
@@ -177,7 +181,8 @@ def test_1220_comprehensive_keeps_configured_vcf_out_of_explicit_bam_run(
             header
             + '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
             + f"{columns}\tFORMAT\t{name}\n"
-            + f"{chrom}\t{pos}\t.\t{ref}\t{alt}\t99\tPASS\t.\tGT\t{gt}\n"
+            + f"{chrom}\t{pos}\t.\t{ref}\t{alt}\t99\tPASS\t.\tGT\t{gt}\n",
+            encoding="utf-8",
         )
         return bgzip_index(path)
 
@@ -191,14 +196,16 @@ def test_1220_comprehensive_keeps_configured_vcf_out_of_explicit_bam_run(
         + "".join(
             f"{chrom}\t{pos}\t.\t{ref}\t{alt}\t.\tPASS\tCLNSIG=Pathogenic\n"
             for chrom, pos, ref, alt, _ in (a_call, b_call)
-        )
+        ),
+        encoding="utf-8",
     )
     config = tmp_path / "config.toml"
     config.write_text(
         state_directory_setting(tmp_path)
         + f"reference_library = {json.dumps(str(tmp_path))}\n"
         + f"clinvar_vcf_path = {json.dumps(bgzip_index(clinical))}\n"
-        + f"vcf_input_paths = [{json.dumps(configured_vcf)}]\n"
+        + f"vcf_input_paths = [{json.dumps(configured_vcf)}]\n",
+        encoding="utf-8",
     )
     outdir = tmp_path / "out"
     args = []
@@ -220,7 +227,7 @@ def test_1220_comprehensive_keeps_configured_vcf_out_of_explicit_bam_run(
         sam.insert(2, "@SQ\tSN:chrM\tLN:100")
         bam = sam_to_bam(sam, tmp_path / "sample_b.bam")
         expected_inputs.add(("input", bam))
-        with config.open("a") as stream:
+        with config.open("a", encoding="utf-8") as stream:
             stream.write(f"input_path = {json.dumps(bam)}\n")
         if selection != "configured-pair":
             args += ["--input", bam]
@@ -236,7 +243,9 @@ def test_1220_comprehensive_keeps_configured_vcf_out_of_explicit_bam_run(
         "--threads", "1", "--outdir", str(outdir), *args,
     ])  # fmt: skip
     assert code == 0, stdout + stderr
-    manifest = json.loads((outdir / "manifests" / "analyze.manifest.json").read_text())
+    manifest = json.loads(
+        (outdir / "manifests" / "analyze.manifest.json").read_text(encoding="utf-8")
+    )
     assert {(r["role"], r["path"]) for r in manifest["inputs"]} == expected_inputs
     # #1182: an external VCF naming another sample than the reads is warned
     # about, not refused: its sample column may only be named differently.

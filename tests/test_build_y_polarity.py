@@ -50,7 +50,9 @@ def _module(
         selected = dict(tree)
         if name == "ftdna" and legacy_overlay:
             selected["CF"] = ["R-M343"]
-        (tree_folder / f"{name}_tree.json").write_text(json.dumps(selected))
+        (tree_folder / f"{name}_tree.json").write_text(
+            json.dumps(selected), encoding="utf-8"
+        )
     references = {}
     for genome in ("hg38", "hg19", "t2t"):
         folder = data / genome
@@ -66,7 +68,9 @@ def _module(
                 lifted.append("\t".join(row) + "\n")
             target_rows = "".join(lifted)
         for name in ("ftdna", "isogg"):
-            (folder / f"{name}_positions_{genome}.txt").write_text(target_rows)
+            (folder / f"{name}_positions_{genome}.txt").write_text(
+                target_rows, encoding="utf-8"
+            )
         target = list(csv.reader(target_rows.splitlines(), delimiter="\t"))
         bases = {int(row[3]): row[6] for row in target}
         for pos, base in (reference_bases or {}).items():
@@ -83,7 +87,9 @@ def _module(
         references[genome] = reference
         if genome != "hg38":
             chain = "hg38ToHg19" if genome == "hg19" else "hg38ToHs1"
-            with gzip.open(folder / f"{chain}.over.chain.gz", "wt") as stream:
+            with gzip.open(
+                folder / f"{chain}.over.chain.gz", "wt", encoding="utf-8"
+            ) as stream:
                 strand = "-" if genome == "t2t" and reverse_t2t else "+"
                 stream.write(
                     f"chain 1 chrY 60000000 + 0 60000000 chrY 60000000 {strand} 0 60000000 1\n60000000\n\n"
@@ -91,7 +97,8 @@ def _module(
     snapshot = tmp_path / "snps_hg38.csv"
     snapshot.write_text(
         "seqid,start,end,Name,allele_anc,allele_der,YCC_haplogroup,ISOGG_haplogroup\n"
-        + independent
+        + independent,
+        encoding="utf-8",
     )
     output = tmp_path / "module"
     spec = build(data, snapshot, output, references)
@@ -129,13 +136,14 @@ def test_issue1168_ct_reversal_ignores_legacy_overlay_and_changes_ftdna_haplogro
                 "R-M207": ["R-M343"],
                 "R-M343": [],
             }
-        )
+        ),
+        encoding="utf-8",
     )
     qc = tmp_path / "qc"
     qc.mkdir()
-    (qc / "Intermediates.txt").write_text("CT-M168\nR-M207\nR-M343\n")
+    (qc / "Intermediates.txt").write_text("CT-M168\nR-M207\nR-M343\n", encoding="utf-8")
     for node in ("CT-M168", "R-M207", "R-M343"):
-        (qc / f"{node}_int.txt").write_text("CT-M168\tD\n")
+        (qc / f"{node}_int.txt").write_text("CT-M168\tD\n", encoding="utf-8")
     table = data / "hg38/ftdna_positions_hg38.txt"
     selected = YleafTree(
         id="ftdna",
@@ -158,7 +166,8 @@ def test_issue1168_ct_reversal_ignores_legacy_overlay_and_changes_ftdna_haplogro
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
         f"chrY\t2865577\t.\tC\tA\t50\tPASS\t.\tGT:DP\t{'1' if base == 'A' else '0'}:30\n"
         "chrY\t2887824\t.\tC\tA\t50\tPASS\t.\tGT:DP\t1:30\n"
-        "chrY\t15581983\t.\tA\tG\t50\tPASS\t.\tGT:DP\t1:30\n"
+        "chrY\t15581983\t.\tA\tG\t50\tPASS\t.\tGT:DP\t1:30\n",
+        encoding="utf-8",
     )
     before = analyze(
         vcf,
@@ -174,20 +183,20 @@ def test_issue1168_ct_reversal_ignores_legacy_overlay_and_changes_ftdna_haplogro
         build="hg38",
         no_ref_inference=True,
     )
-    with before.open() as stream:
+    with before.open(encoding="utf-8") as stream:
         old = next(csv.DictReader(stream, delimiter="\t"))
-    with after.open() as stream:
+    with after.open(encoding="utf-8") as stream:
         new = next(csv.DictReader(stream, delimiter="\t"))
     assert old["Hg"] != expected
     assert new["Hg"] == expected
-    with (tmp_path / "after/sample/sample.out").open() as stream:
+    with (tmp_path / "after/sample/sample.out").open(encoding="utf-8") as stream:
         evidence = {
             row["marker_name"]: row for row in csv.DictReader(stream, delimiter="\t")
         }
     assert evidence["CTS109"]["anc"] == "C"
     assert evidence["CTS109"]["der"] == "A"
     assert evidence["CTS109"]["state"] == ("D" if base == "A" else "A")
-    provenance = json.loads((tmp_path / "after/run.json").read_text())
+    provenance = json.loads((tmp_path / "after/run.json").read_text(encoding="utf-8"))
     assert provenance["marker_panel"]["polarity"]["corrected"] == 1
 
 
@@ -232,7 +241,7 @@ def test_issue1168_ancient_filter_follows_corrected_polarity_and_preserves_recur
         ("ambiguous", "D"),
     ]
     assert (
-        json.loads(audit.read_text())["tables"]["ftdna/hg38"]["audit"][
+        json.loads(audit.read_text(encoding="utf-8"))["tables"]["ftdna/hg38"]["audit"][
             "ambiguous_independent_snp"
         ]
         == 1
@@ -247,7 +256,7 @@ def test_issue1168_ancient_filter_follows_corrected_polarity_and_preserves_recur
     assert (rebuilt / "y-polarity-2.tar.gz").read_bytes() == (
         tmp_path / "module/y-polarity-2.tar.gz"
     ).read_bytes()
-    table.write_text(rows + "chrY\tnew\tR\t50\tA->G\tA\tG\n")
+    table.write_text(rows + "chrY\tnew\tR\t50\tA->G\tA\tG\n", encoding="utf-8")
     with pytest.raises(WGSExtractError, match="source table"):
         correct_polarity(
             read_markers(table), table, audit, "ftdna", "hg38", ancient=False
@@ -322,7 +331,7 @@ def test_issue1168_sister_branch_reversal_preserves_original_states(
         ("CTS109", "D"),
     ]
     assert (
-        json.loads(audit.read_text())["tables"]["ftdna/hg38"]["audit"][
+        json.loads(audit.read_text(encoding="utf-8"))["tables"]["ftdna/hg38"]["audit"][
             "branch_disagreement_not_corrected"
         ]
         == 1
@@ -349,7 +358,7 @@ def test_issue1168_reference_lineage_gate_rejects_wrong_flips(
     passing, _ = match_markers(markers, {10: Call(base, 30, 100)})
     assert passing[0].state == ("D" if base == "G" else "A")
     assert (
-        json.loads(audit.read_text())["tables"]["ftdna/hg38"]["audit"][
+        json.loads(audit.read_text(encoding="utf-8"))["tables"]["ftdna/hg38"]["audit"][
             f"{reason}_not_corrected"
         ]
         == 1

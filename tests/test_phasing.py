@@ -34,7 +34,11 @@ CORE_TOOLS = {tool: shutil.which(tool) for tool in ("samtools", "bcftools", "tab
 
 def _run(tool: str, *argv: str) -> str:
     return subprocess.run(
-        [get_tool_path(tool), *argv], capture_output=True, text=True, check=True
+        [get_tool_path(tool), *argv],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
     ).stdout
 
 
@@ -42,7 +46,9 @@ def _truth_haplotypes() -> dict[int, str]:
     """Position: the GIAB phased genotype, for the 0|1 and 1|0 sites."""
     rows = (
         line.split("\t")
-        for line in (FIXTURE / "truth_phased.vcf").read_text().splitlines()
+        for line in (FIXTURE / "truth_phased.vcf")
+        .read_text(encoding="utf-8")
+        .splitlines()
         if not line.startswith("#")
     )
     return {int(r[1]): r[9] for r in rows if r[9] in ("0|1", "1|0")}
@@ -51,7 +57,7 @@ def _truth_haplotypes() -> dict[int, str]:
 def _write_calls(path: Path, samples: tuple[str, ...] = ("HG002",)) -> Path:
     """The truth's genotypes, unphased, as the sample's calls."""
     lines = []
-    for line in (FIXTURE / "truth_phased.vcf").read_text().splitlines():
+    for line in (FIXTURE / "truth_phased.vcf").read_text(encoding="utf-8").splitlines():
         if line.startswith("##"):
             lines.append(line)
             continue
@@ -61,7 +67,7 @@ def _write_calls(path: Path, samples: tuple[str, ...] = ("HG002",)) -> Path:
             continue
         genotype = fields[9].replace("|", "/")
         lines.append("\t".join(fields[:9] + [genotype] * len(samples)))
-    path.write_text("\n".join(lines) + "\n")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return path
 
 
@@ -129,7 +135,7 @@ def test_phaser_recovers_the_giab_haplotypes_and_tags_reads(aligned, tmp_path, p
     assert {r.role for r in result.inputs} >= {"input", "vcf_input"}
     assert result.metrics["phase_blocks"] == 1
     assert result.metrics["phased_variants"] == len(calls)
-    blocks = outputs["phase_blocks"].read_text().splitlines()
+    blocks = outputs["phase_blocks"].read_text(encoding="utf-8").splitlines()
     first, last = str(min(calls)), str(max(calls))
     assert blocks[1].split("\t")[:4] == ["chr20", first, first, last]
 
@@ -340,7 +346,7 @@ def test_the_api_phases_the_configured_default_vcf(aligned, tmp_path, monkeypatc
 def test_short_reads_get_a_warning_and_no_longphase(aligned, tmp_path):
     bam, ref = aligned
     header = _run("samtools", "view", "-H", str(bam)).replace("PL:ONT", "PL:ILLUMINA")
-    (tmp_path / "header.sam").write_text(header)
+    (tmp_path / "header.sam").write_text(header, encoding="utf-8")
     illumina = tmp_path / "illumina.bam"
     with illumina.open("wb") as out:
         subprocess.run(
@@ -404,7 +410,7 @@ def test_a_region_without_calls_is_refused_plainly(aligned, tmp_path):
 
 def _reheadered(bam: Path, out: Path, edit) -> Path:
     header = out.with_suffix(".header.sam")
-    header.write_text(edit(_run("samtools", "view", "-H", str(bam))))
+    header.write_text(edit(_run("samtools", "view", "-H", str(bam))), encoding="utf-8")
     with out.open("wb") as stream:
         subprocess.run(
             [get_tool_path("samtools"), "reheader", str(header), str(bam)],
@@ -436,9 +442,9 @@ def two_contigs(aligned, tmp_path_factory) -> tuple[Path, Path]:
     HLA contig holding the same sequence, as a two-contig genome."""
     bam, ref = aligned
     tmp = tmp_path_factory.mktemp("two_contigs")
-    sequence = "".join(ref.read_text().splitlines()[1:])
+    sequence = "".join(ref.read_text(encoding="utf-8").splitlines()[1:])
     ref2 = tmp / "ref.fa"
-    ref2.write_text(f">chr20\n{sequence}\n>{HLA}\n{sequence}\n")
+    ref2.write_text(f">chr20\n{sequence}\n>{HLA}\n{sequence}\n", encoding="utf-8")
     sam = _run("samtools", "view", "-h", "--no-PG", str(bam)).splitlines()
     lines = []
     for i, line in enumerate(sam):
@@ -449,7 +455,7 @@ def two_contigs(aligned, tmp_path_factory) -> tuple[Path, Path]:
             fields[2] = HLA
             line = "\t".join(f for f in fields if not f.startswith("SA:Z:"))
         lines.append(line)
-    (tmp / "reads.sam").write_text("\n".join(lines) + "\n")
+    (tmp / "reads.sam").write_text("\n".join(lines) + "\n", encoding="utf-8")
     out = tmp / "reads.bam"
     _run("samtools", "sort", "-o", str(out), str(tmp / "reads.sam"))
     _run("samtools", "index", str(out))
@@ -461,13 +467,13 @@ def two_contigs(aligned, tmp_path_factory) -> tuple[Path, Path]:
 def test_whatshap_phases_contigs_with_colons_in_parallel(two_contigs, tmp_path):
     # #464 review: `bcftools view -r` split "HLA-A*01:01:01:01" at the colons.
     calls = _write_calls(tmp_path / "chr20.vcf")
-    text = calls.read_text().replace(
+    text = calls.read_text(encoding="utf-8").replace(
         "##contig=<ID=chr20,length=12000>",
         f"##contig=<ID=chr20,length=12000>\n##contig=<ID={HLA},length=12000>",
     )
     rows = [line for line in text.splitlines() if line.startswith("chr20\t")]
     both = tmp_path / "both.vcf"
-    both.write_text(text + "".join(f"{HLA}{r[5:]}\n" for r in rows))
+    both.write_text(text + "".join(f"{HLA}{r[5:]}\n" for r in rows), encoding="utf-8")
 
     result = _phase(two_contigs, tmp_path, vcf_input=both, phaser="whatshap")
 

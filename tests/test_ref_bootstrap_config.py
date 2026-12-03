@@ -94,10 +94,11 @@ def test_1087_gui_bootstrap_uses_library_not_last_selected_fasta(
     library = tmp_path / "selected-library"
     fasta = tmp_path / "external-fasta" / "genome.fa"
     fasta.parent.mkdir()
-    fasta.write_text(">chr1\nACGT\n")
+    fasta.write_text(">chr1\nACGT\n", encoding="utf-8")
     (workspace / "config.toml").write_text(
         f"reference_library = {json.dumps(str(library))}\n"
-        f"reference_fasta = {json.dumps(str(fasta))}\n"
+        f"reference_fasta = {json.dumps(str(fasta))}\n",
+        encoding="utf-8",
     )
     monkeypatch.setenv("WGSEXTRACT_GUI_USERS_WORKSPACE", str(workspace))
     monkeypatch.delenv("WGSEXTRACT_GUI_CONFIG_PATH", raising=False)
@@ -106,7 +107,7 @@ def test_1087_gui_bootstrap_uses_library_not_last_selected_fasta(
     def download(folder, *, cancel_event=None):
         destination = Path(folder)
         destination.mkdir(parents=True, exist_ok=True)
-        (destination / "bootstrap.txt").write_text("downloaded")
+        (destination / "bootstrap.txt").write_text("downloaded", encoding="utf-8")
         return True
 
     monkeypatch.setattr(
@@ -118,7 +119,7 @@ def test_1087_gui_bootstrap_uses_library_not_last_selected_fasta(
     )
     runpy.run_path(str(helper), run_name="__main__")
 
-    assert (library / "bootstrap.txt").read_text() == "downloaded"
+    assert (library / "bootstrap.txt").read_text(encoding="utf-8") == "downloaded"
     assert list(fasta.parent.iterdir()) == [fasta]
 
 

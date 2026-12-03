@@ -1,3 +1,4 @@
+import hashlib
 import os
 import shutil
 import subprocess
@@ -40,8 +41,8 @@ def _key(path: Path) -> Path:
 def outputs(tmp_path: Path) -> Path:
     data = tmp_path / "data"
     (data / "sub").mkdir(parents=True)
-    (data / "a.txt").write_text("alpha\n")
-    (data / "sub" / "b name.vcf").write_text("beta\n")
+    (data / "a.txt").write_text("alpha\n", encoding="utf-8")
+    (data / "sub" / "b name.vcf").write_text("beta\n", encoding="utf-8")
     return data
 
 
@@ -63,7 +64,7 @@ def test_signed_manifest_verifies_and_detects_tampering(tmp_path, outputs):
     public_key.write_bytes(b" ".join(key_fields) + b" Pr\xe9nom\n")
     _verify(manifest, public_key=public_key)
 
-    (outputs / "sub" / "b name.vcf").write_text("tampered\n")
+    (outputs / "sub" / "b name.vcf").write_text("tampered\n", encoding="utf-8")
     with pytest.raises(api.CommandFailed, match=r"changed: sub/b name\.vcf") as failed:
         _verify(manifest, public_key=public_key)
     assert failed.value.result.metrics["changed_files"] == 1
@@ -79,7 +80,10 @@ def test_verify_rejects_other_key_and_edited_manifest(tmp_path, outputs):
         _verify(manifest, public_key=Path(f"{other}.pub"))
 
     # Any edit to the signed manifest invalidates the signature.
-    manifest.write_text(manifest.read_text().replace("a.txt", "a.txt "))
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8").replace("a.txt", "a.txt "),
+        encoding="utf-8",
+    )
     with pytest.raises(api.CommandFailed, match="Signature verification FAILED"):
         _verify(manifest, public_key=Path(f"{key}.pub"))
 
@@ -153,7 +157,9 @@ def test_1358_verify_skips_openssh_that_hangs_above_8kib(
     tmp_path, outputs, monkeypatch, fallback
 ):
     for index in range(120):
-        (outputs / f"part-{index:03d}-chunk.txt").write_text("sample\n")
+        (outputs / f"part-{index:03d}-chunk.txt").write_text(
+            "sample\n", encoding="utf-8"
+        )
     _create(outputs)
     manifest = outputs / "SHA256SUMS"
     working = _git_ssh_folder() if fallback else None
@@ -283,12 +289,14 @@ def test_1358_trusted_windows_verifier_takes_precedence_over_path(
 def test_manifest_reader_keeps_names_and_accepts_binary_mode(tmp_path):
     digest = "ab" * 32
     manifest = tmp_path / "SHA256SUMS"
-    manifest.write_text(f"{digest}  *star.txt\n{digest} *binary mode.bam\n")
+    manifest.write_text(
+        f"{digest}  *star.txt\n{digest} *binary mode.bam\n", encoding="utf-8"
+    )
     assert _read_manifest(str(manifest)) == [
         (digest, "*star.txt"),
         (digest, "binary mode.bam"),
     ]
-    manifest.write_text(f"{digest}\tname\n")
+    manifest.write_text(f"{digest}\tname\n", encoding="utf-8")
     with pytest.raises(WGSExtractError, match="not a SHA-256 line"):
         _read_manifest(str(manifest))
 
@@ -305,6 +313,27 @@ def test_unsigned_manifest_checks_hashes_only(outputs):
         _verify(manifest)
     with pytest.raises(api.CommandFailed, match="Signature not found"):
         _verify(manifest, public_key=Path("x.pub"))
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="requires the Windows ANSI codec")
+def test_1926_verify_supports_legacy_windows_manifest(tmp_path: Path) -> None:
+    filename = "café.txt"
+    try:
+        encoded_name = filename.encode("mbcs")
+    except UnicodeEncodeError:
+        pytest.skip("the Windows ANSI code page cannot encode the fixture filename")
+    if (
+        encoded_name == filename.encode("utf-8")
+        or encoded_name.decode("mbcs") != filename
+    ):
+        pytest.skip("this Windows ANSI code page cannot exercise the legacy fallback")
+    data = b"example result\n"
+    (tmp_path / filename).write_bytes(data)
+    manifest = tmp_path / "SHA256SUMS"
+    manifest.write_bytes(
+        hashlib.sha256(data).hexdigest().encode("ascii") + b"  " + encoded_name + b"\n"
+    )
+    assert _verify(manifest).metrics["files"] == 1
 
 
 def test_1232_checksum_does_not_need_sort_buffers(outputs, ram):
@@ -331,7 +360,7 @@ def test_verify_reads_nothing_outside_the_read_scope(tmp_path, outputs):
 
     private = tmp_path / "private"
     private.mkdir()
-    (private / "secret").write_text("secret\n")
+    (private / "secret").write_text("secret\n", encoding="utf-8")
     _create(outputs / "a.txt", private / "secret", outdir=outputs)
     manifest = outputs / "SHA256SUMS"
 
@@ -357,15 +386,15 @@ def test_create_never_writes_through_a_planted_staging_file(tmp_path, outputs):
     # PR #495 review: a SHA256SUMS.tmp symlink in the output folder made
     # create truncate the file it pointed to.
     victim = tmp_path / "victim"
-    victim.write_text("keep\n")
+    victim.write_text("keep\n", encoding="utf-8")
     staging = outputs / "SHA256SUMS.tmp"
     try:
         staging.symlink_to(victim)
     except OSError:
         pytest.skip("can't create symlinks here")
     _create(outputs / "a.txt", outdir=outputs)
-    assert victim.read_text() == "keep\n"
-    assert "a.txt" in (outputs / "SHA256SUMS").read_text()
+    assert victim.read_text(encoding="utf-8") == "keep\n"
+    assert "a.txt" in (outputs / "SHA256SUMS").read_text(encoding="utf-8")
 
 
 def test_verify_refuses_two_trust_sources(tmp_path):
@@ -390,7 +419,7 @@ def test_manifest_outside_inputs_keeps_portable_parent_paths(tmp_path, outputs):
 
 def test_manifest_uses_common_input_parent(tmp_path, outputs):
     other = tmp_path / "other.txt"
-    other.write_text("gamma\n")
+    other.write_text("gamma\n", encoding="utf-8")
     _create(outputs, other)
     manifest = tmp_path / "SHA256SUMS"
     assert [name for _, name in _read_manifest(manifest)] == [

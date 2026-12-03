@@ -159,6 +159,7 @@ main()
         ],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         timeout=60,
     )
 
@@ -173,6 +174,7 @@ class Mcp:
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             text=True,
+            encoding="utf-8",
         )
         self.messages: Queue[dict[str, Any]] = Queue()
         self.next_id = 0

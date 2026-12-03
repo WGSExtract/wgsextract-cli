@@ -68,14 +68,15 @@ def _reference_bases(fasta: str, loci: list[tuple[str, int]]) -> list[str]:
     regions = "".join(f"{c}:{p}-{p}\n" for c, p in loci)
     out = subprocess.run(
         ["samtools", "faidx", fasta, "-r", "/dev/stdin", "-n", "1000"],
-        input=regions, capture_output=True, text=True, check=True,
+        input=regions, capture_output=True, text=True, encoding="utf-8", check=True,
     ).stdout  # fmt: skip
     return [line.upper() for line in out.splitlines() if not line.startswith(">")]
 
 
 def _fasta_contigs(fasta: str, chrom: NDArray[np.uint8]) -> dict[int, str]:
     names = {
-        line.split("\t")[0] for line in Path(fasta + ".fai").read_text().splitlines()
+        line.split("\t")[0]
+        for line in Path(fasta + ".fai").read_text(encoding="utf-8").splitlines()
     }
     return {
         int(c): f"chr{c}" if f"chr{c}" in names else str(c) for c in np.unique(chrom)
@@ -251,5 +252,5 @@ def package(work: Path, ks: list[int], fastas: dict[str, str]) -> None:
     np.savez_compressed(out, **archive_entries)
     print(json.dumps({k: v for k, v in info.items() if k != "components"}, indent=1))
     print(f"{out}: {out.stat().st_size:,} bytes, sha256 {_sha256(out)}")
-    with gzip.open(out.with_suffix(".components.json.gz"), "wt") as f:
+    with gzip.open(out.with_suffix(".components.json.gz"), "wt", encoding="utf-8") as f:
         json.dump(info["components"], f, indent=1)

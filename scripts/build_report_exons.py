@@ -143,7 +143,7 @@ def transcripts(
     chosen: dict[str, Transcript] = {}
     # NCBI's GFF lists a transcript before its exons and CDS.
     by_id: dict[str, Transcript] = {}
-    with gzip.open(gff, "rt") as stream:
+    with gzip.open(gff, "rt", encoding="utf-8") as stream:
         for line in stream:
             cols = line.rstrip("\n").split("\t")
             if len(cols) < 9 or (chrom := _chromosome(cols[0])) is None:
@@ -193,7 +193,7 @@ def intervals(
     for chrom, start, end in wanted:
         windows.setdefault(chrom, []).append((start, end))
     found: dict[str, list[Interval]] = {}
-    with gzip.open(bed, "rt") as stream:
+    with gzip.open(bed, "rt", encoding="utf-8") as stream:
         for line in stream:
             cols = line.split("\t")
             # GIAB's GRCh37 files name chromosomes without "chr".
@@ -341,7 +341,7 @@ def main() -> None:
 
 def _mane_symbols() -> set[str]:
     path = OUT.parent / "panel" / "genes_hg38.tsv.gz"
-    with gzip.open(path, "rt") as stream:
+    with gzip.open(path, "rt", encoding="utf-8") as stream:
         fields = (
             line.rstrip("\n").split("\t") for line in stream if not line.startswith("#")
         )

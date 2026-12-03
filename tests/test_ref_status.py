@@ -33,7 +33,9 @@ def test_ref_status_reports_gui_library_values(tmp_path):
     (ref_dir / "All_SNPs_hg19_ref.tab.gz").write_text("snps\n", encoding="utf-8")
     (reflib / ".bootstrap-0.2.0").write_text("sha\n", encoding="utf-8")  # finished
     (reflib / "aadr").mkdir()
-    (reflib / "aadr" / "v66.p1_2M.aadr.patch.PUB.snp").write_text("rs1\n")
+    (reflib / "aadr" / "v66.p1_2M.aadr.patch.PUB.snp").write_text(
+        "rs1\n", encoding="utf-8"
+    )
     (ref_dir / "spliceai_hg19.vcf.gz").write_text("spliceai\n", encoding="utf-8")
     (ref_dir / "alphamissense_hg19.tsv.gz").write_text("am\n", encoding="utf-8")
     (ref_dir / "pharmgkb_hg19.vcf.gz").write_text("pgkb\n", encoding="utf-8")
@@ -216,7 +218,7 @@ def test_ref_status_is_a_query_that_writes_nothing_beside_its_input(tmp_path):
     # alignment, which the CLI only reads for a build hint.
     genome = tmp_path / "genome"
     genome.mkdir()
-    (genome / "genome-config.toml").write_text("")
+    (genome / "genome-config.toml").write_text("", encoding="utf-8")
     bam = genome / "s.bam"
     sam_to_bam(["@SQ\tSN:chr1\tLN:248956422", "@SQ\tSN:chrM\tLN:16569"], bam)
     before = sorted(p.name for p in genome.iterdir())
@@ -224,7 +226,7 @@ def test_ref_status_is_a_query_that_writes_nothing_beside_its_input(tmp_path):
     assert _status(input=bam, ref=tmp_path / "reference")["build"]
     assert sorted(p.name for p in genome.iterdir()) == before
 
-    (genome / "broken.bam").write_text("not an alignment")
+    (genome / "broken.bam").write_text("not an alignment", encoding="utf-8")
     assert _status(input=genome / "broken.bam", ref=tmp_path / "reference")
 
 

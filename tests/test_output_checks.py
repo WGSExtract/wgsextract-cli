@@ -25,7 +25,8 @@ def _vcf(path: Path, records: list[str], tags: tuple[str, ...] = ("SCORE",)) -> 
             f'##INFO=<ID={t},Number=.,Type=String,Description="t">\n' for t in tags
         )
         + "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
-        + "".join(records)
+        + "".join(records),
+        encoding="utf-8",
     )
     return bgzip_index(plain)
 
@@ -98,7 +99,7 @@ def test_a_zero_count_is_confirmed_from_the_first_record_alone(tmp_path):
     40 million records in a few MB (one BGZF block repeated)."""
     vcf = Path(_htsjdk_index(_vcf(tmp_path / "big.vcf.gz", _records(1))))
     block = tmp_path / "block.txt"
-    block.write_text("".join(_records(2000)))
+    block.write_text("".join(_records(2000)), encoding="utf-8")
     run_command([get_tool_path("bgzip"), "-f", str(block)])
     eof = bytes.fromhex("1f8b08040000000000ff0600424302001b0003000000000000000000")
     body = Path(f"{block}.gz").read_bytes().removesuffix(eof)
@@ -113,7 +114,8 @@ def test_a_counted_index_is_trusted_without_reading_records(tmp_path):
     vcf = _vcf(tmp_path / "counted.vcf.gz", _records(3))
     plain = tmp_path / "corrupt.vcf"
     plain.write_text(
-        gzip.decompress(Path(vcf).read_bytes()).decode().replace("\t2\t", "\tx\t")
+        gzip.decompress(Path(vcf).read_bytes()).decode().replace("\t2\t", "\tx\t"),
+        encoding="utf-8",
     )
     run_command([get_tool_path("bgzip"), "-f", "-o", vcf, str(plain)])
     assert output_checks.vcf_record_count(vcf) == 3
@@ -127,7 +129,7 @@ def test_unreadable_vcf_does_not_warn(tmp_path, caplog):
 
 def test_no_reads_warns(tmp_path, caplog):
     sam = tmp_path / "x.sam"
-    sam.write_text("@SQ\tSN:chrY\tLN:1000\n")
+    sam.write_text("@SQ\tSN:chrY\tLN:1000\n", encoding="utf-8")
     bam = tmp_path / "x.bam"
     subprocess.run(
         [get_tool_path("samtools"), "view", "-b", "-o", str(bam), str(sam)], check=True
@@ -173,12 +175,13 @@ def test_read_presence_uses_the_index_or_stops_at_the_first_read(tmp_path):
     samtools = get_tool_path("samtools")
     sam = tmp_path / "x.sam"
     sam.write_text(
-        "@SQ\tSN:chr1\tLN:1000\nr1\t0\tchr1\t10\t60\t4M\t*\t0\t0\tACGT\tIIII\n"
+        "@SQ\tSN:chr1\tLN:1000\nr1\t0\tchr1\t10\t60\t4M\t*\t0\t0\tACGT\tIIII\n",
+        encoding="utf-8",
     )
     full, empty = tmp_path / "full.bam", tmp_path / "empty.bam"
     subprocess.run([samtools, "view", "-b", "-o", str(full), str(sam)], check=True)
     header = tmp_path / "h.sam"
-    header.write_text("@SQ\tSN:chr1\tLN:1000\n")
+    header.write_text("@SQ\tSN:chr1\tLN:1000\n", encoding="utf-8")
     subprocess.run([samtools, "view", "-b", "-o", str(empty), str(header)], check=True)
     # Unindexed: the first-read probe.
     assert output_checks.bam_has_reads(full) is True

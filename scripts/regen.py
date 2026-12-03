@@ -44,7 +44,10 @@ def main() -> None:
     retired: list[str] = []
     if args.resolve:
         unresolved = subprocess.check_output(
-            ["git", "diff", "--name-only", "--diff-filter=U"], cwd=ROOT, text=True
+            ["git", "diff", "--name-only", "--diff-filter=U"],
+            cwd=ROOT,
+            text=True,
+            encoding="utf-8",
         ).splitlines()
         retired = sorted(set(unresolved).intersection(RETIRED_GENERATED))
         sources = {

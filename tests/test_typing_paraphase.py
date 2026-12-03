@@ -95,9 +95,9 @@ def _paraphase_output(prefix: Path, fixture: Path) -> None:
 
 
 def _outside_case(prefix: Path, directory: Path, case: str) -> None:
-    report = json.loads(OUTSIDE_CASES.read_text())[case]
+    report = json.loads(OUTSIDE_CASES.read_text(encoding="utf-8"))[case]
     fixture = directory / "paraphase-input.json"
-    fixture.write_text(json.dumps(report))
+    fixture.write_text(json.dumps(report), encoding="utf-8")
     _paraphase_output(prefix, fixture)
 
 
@@ -117,7 +117,7 @@ def _alignment(
         stream.write(b">chr1\n" + b"A" * 300)
         stream.truncate(6 + chr1_length)
     Path(f"{ref}.fai").write_text(
-        f"chr1\t{chr1_length}\t6\t{chr1_length}\t{chr1_length}\n"
+        f"chr1\t{chr1_length}\t6\t{chr1_length}\t{chr1_length}\n", encoding="utf-8"
     )
     header = ["@HD\tVN:1.6\tSO:coordinate", f"@SQ\tSN:chr1\tLN:{chr1_length}"]
     if chr1_md5:
@@ -175,11 +175,11 @@ def test_paraphase_preserves_gene_counts_null_strc_and_phased_alleles(
     result = _run(bam, ref, tmp_path / "output with spaces", genes="SMN1,PMS2,STRC,HBA")
     assert result.status == "ok", result.error
     artifacts = {f.role: Path(f.path) for f in result.outputs}
-    calls = json.loads(artifacts["paraphase_calls_json"].read_text())
+    calls = json.loads(artifacts["paraphase_calls_json"].read_text(encoding="utf-8"))
     schema = files("wgsextract_cli").joinpath(
         "assets/schemas/wgsextract.paraphase.1.schema.json"
     )
-    Draft202012Validator(json.loads(schema.read_text())).validate(calls)
+    Draft202012Validator(json.loads(schema.read_text(encoding="utf-8"))).validate(calls)
     by_gene = {c["gene"]: c for c in calls["loci"]}
     assert by_gene["smn1"]["call_status"] == "called"
     assert by_gene["smn1"]["gene_fields"] == {
@@ -193,13 +193,16 @@ def test_paraphase_preserves_gene_counts_null_strc_and_phased_alleles(
     assert by_gene["strc"]["total_cn"] is None
     assert by_gene["strc"]["call_status"] == "no_call"
     assert by_gene["hba"]["gene_fields"] == {"genotype": "aa/aa", "sv_called": {}}
-    with artifacts["paraphase_calls_tsv"].open(newline="") as stream:
+    with artifacts["paraphase_calls_tsv"].open(encoding="utf-8", newline="") as stream:
         rows = {r["gene"]: r for r in csv.DictReader(stream, delimiter="\t")}
     assert rows["strc"]["total_cn"] == ""
     assert rows["strc"]["call_status"] == "no_call"
     assert json.loads(rows["smn1"]["gene_fields"])["smn2_cn"] == 2
     assert (
-        json.loads(artifacts["paraphase_raw_json"].read_text())["smn1"]["smn1_cn"] == 2
+        json.loads(artifacts["paraphase_raw_json"].read_text(encoding="utf-8"))["smn1"][
+            "smn1_cn"
+        ]
+        == 2
     )
     assert artifacts["paraphase_bam_index"].is_file()
     vcfs = {
@@ -212,13 +215,14 @@ def test_paraphase_preserves_gene_counts_null_strc_and_phased_alleles(
     observed = subprocess.check_output(
         [BCFTOOLS, "query", "-f", r"%POS[\t%SAMPLE=%GT]\n", vcfs["pms2"]],
         text=True,
+        encoding="utf-8",
     )
     assert observed.splitlines() == [
         "101\tpms2_pms2hap1=0\tpms2_pms2hap2=1\tpms2_pms2clhap1=0",
         "102\tpms2_pms2hap1=0\tpms2_pms2hap2=1\tpms2_pms2clhap1=1",
     ]
     assert result.manifest is not None
-    manifest = json.loads(Path(result.manifest).read_text())
+    manifest = json.loads(Path(result.manifest).read_text(encoding="utf-8"))
     experimental = platform == "ONT"
     assert calls["platform"] == platform.lower()
     assert by_gene["smn1"]["experimental"] is experimental
@@ -244,18 +248,18 @@ def test_1883_paraphase_outside_call_reaches_pharmcat(
     outside_rows = outside.read_bytes().splitlines(keepends=True)
     assert [row for row in outside_rows if not row.startswith(b"#")] == [expected]
 
-    calls = json.loads(artifacts["paraphase_calls_json"].read_text())
+    calls = json.loads(artifacts["paraphase_calls_json"].read_text(encoding="utf-8"))
     schema = files("wgsextract_cli").joinpath(
         "assets/schemas/wgsextract.paraphase.1.schema.json"
     )
-    Draft202012Validator(json.loads(schema.read_text())).validate(calls)
+    Draft202012Validator(json.loads(schema.read_text(encoding="utf-8"))).validate(calls)
     rccx = next(call for call in calls["loci"] if call["gene"] == "rccx")
     assert rccx["gene_copy_numbers"] == {"CYP21A2": 1, "CYP21A1P": 1}
     assert rccx["structural_events"] == [
         {"kind": "deletion_haplotype", "haplotype": "rccx_hap1"},
         {"kind": "fusion_deletion", "annotation": "deletion_P31L,G111Vfs", "allele": 1},
     ]
-    with artifacts["paraphase_calls_tsv"].open(newline="") as stream:
+    with artifacts["paraphase_calls_tsv"].open(encoding="utf-8", newline="") as stream:
         rows = {r["gene"]: r for r in csv.DictReader(stream, delimiter="\t")}
     assert json.loads(rows["rccx"]["gene_fields"]) == rccx["gene_fields"]
     assert rccx["gene_fields"]["deletion_hap"] == ["rccx_hap1"]
@@ -272,7 +276,9 @@ def test_1883_paraphase_outside_call_reaches_pharmcat(
         "--outdir", str(pgx), "--outside-call", str(outside),
     )  # fmt: skip
     assert (pgx / "sample.outside.tsv").read_bytes() == expected
-    genes = json.loads((pgx / "sample.phenotype.json").read_text())["geneReports"]
+    genes = json.loads((pgx / "sample.phenotype.json").read_text(encoding="utf-8"))[
+        "geneReports"
+    ]
     assert "CYP2D6" in genes
 
 
@@ -307,7 +313,7 @@ def test_1883_paraphase_unusable_outside_call_is_omitted(
     warnings = {warning.code for warning in result.warnings}
     assert "paraphase_cyp2d6_outside_call_omitted" in warnings
     summary = next(f for f in result.outputs if f.role == "paraphase_calls_json")
-    calls = json.loads(Path(summary.path).read_text())["loci"]
+    calls = json.loads(Path(summary.path).read_text(encoding="utf-8"))["loci"]
     cyp2d6 = next(call for call in calls if call["gene"] == "CYP2D6")
     rccx = next(call for call in calls if call["gene"] == "rccx")
     if platform == "ONT":
@@ -399,7 +405,7 @@ def test_paraphase_refuses_same_length_reference_with_different_md5(
     """#1285: matching contig lengths alone do not ensure the bases match."""
     bam, ref = _alignment(tmp_path, ("PACBIO",), chr1_md5="a" * 32)
     ref.with_suffix(".dict").write_text(
-        "@SQ\tSN:chr1\tLN:248956422\tM5:" + "b" * 32 + "\n"
+        "@SQ\tSN:chr1\tLN:248956422\tM5:" + "b" * 32 + "\n", encoding="utf-8"
     )
     result = _run(bam, ref, tmp_path / "out")
     assert result.status == "failed"

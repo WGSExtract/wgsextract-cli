@@ -32,7 +32,8 @@ def _vcf(path: Path, header: str, rows: list[str], sample: bool = True) -> str:
         + ("\tFORMAT\tS" if sample else "")
         + "\n"
         + "\n".join(rows)
-        + "\n"
+        + "\n",
+        encoding="utf-8",
     )
     return bgzip_index(path)
 
@@ -201,7 +202,8 @@ def test_1026_clinvar_evidence_uses_normalized_compatible_full_spans(
                     ]
                 ],
             }
-        )
+        ),
+        encoding="utf-8",
     )
     clinvar = _vcf(
         tmp_path / "clinvar.vcf",
@@ -231,7 +233,8 @@ def test_1026_clinvar_evidence_uses_normalized_compatible_full_spans(
         config = tmp_path / "config.toml"
         config.write_text(
             f"clinvar_vcf_path = {json.dumps(clinvar)}\n"
-            + state_directory_setting(tmp_path)
+            + state_directory_setting(tmp_path),
+            encoding="utf-8",
         )
         main(
             [
@@ -250,9 +253,10 @@ def test_1026_clinvar_evidence_uses_normalized_compatible_full_spans(
             ]
         )
         details = next(
-            json.loads(path.read_text())["details"]
+            json.loads(path.read_text(encoding="utf-8"))["details"]
             for path in (tmp_path / "out").rglob("*.manifest.json")
-            if "confidence" in (json.loads(path.read_text()).get("details") or {})
+            if "confidence"
+            in (json.loads(path.read_text(encoding="utf-8")).get("details") or {})
         )
     checked = details["confidence"][0]["reference_evidence"]["checked"]
     assert checked["clinvar_pathogenic_sites"] == {

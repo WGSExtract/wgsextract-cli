@@ -155,7 +155,10 @@ def test_1735_shutdown_bounds_blocked_record_publication(
 
     def blocked_replace(source: Path, dest: Path, *args: Any, **kwargs: Any) -> None:
         if dest == blocked_record:
-            if json.loads(Path(source).read_text())["status"] == blocked_status:
+            if (
+                json.loads(Path(source).read_text(encoding="utf-8"))["status"]
+                == blocked_status
+            ):
                 # Expose the queued file before submission returns to exercise
                 # polling against Windows' no-replace-while-open rule.
                 if blocked_status == "queued":
@@ -167,7 +170,8 @@ def test_1735_shutdown_bounds_blocked_record_publication(
         replace(source, dest, *args, **kwargs)
         if (
             dest == prior_record
-            and json.loads(prior_record.read_text())["status"] == "succeeded"
+            and json.loads(prior_record.read_text(encoding="utf-8"))["status"]
+            == "succeeded"
         ):
             prior_saved.set()
 

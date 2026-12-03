@@ -20,7 +20,8 @@ def test_1925_bigwig_validates_the_contig_it_looks_up(tmp_path):
         "##fileformat=VCFv4.2\n"
         "##contig=<ID=M,length=16571>\n##contig=<ID=chrMT,length=16569>\n"
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
-        "M\t1\t.\tA\tG\t.\tPASS\t.\n"
+        "M\t1\t.\tA\tG\t.\tPASS\t.\n",
+        encoding="utf-8",
     )
     compressed = bgzip_index(vcf)
     with pytest.raises(WGSExtractError, match=r"M \(16,571 vs 16,569\)"):
