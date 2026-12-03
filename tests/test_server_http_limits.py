@@ -33,7 +33,7 @@ from tests.test_server_remote_viewer import (
     requires_safe_reads,
 )
 from wgsextract_cli.core.config import get_config_path
-from wgsextract_cli.server import http_api, http_limits
+from wgsextract_cli.server import http_limits
 from wgsextract_cli.server.http_api import Server
 from wgsextract_cli.server.http_limits import LimitedHTTPServer
 from wgsextract_cli.server.jobs import JobManager
@@ -590,7 +590,9 @@ def test_1297_duplicate_job_reply_checks_body_framing(
     client, work, length, expected, monkeypatch
 ):
     if expected is None:
-        monkeypatch.setattr(http_api, "BODY_TIMEOUT_SECONDS", 0.5)
+        from wgsextract_cli.server import http_request
+
+        monkeypatch.setattr(http_request, "BODY_TIMEOUT_SECONDS", 0.5)
     job_id = "86f82f25-86e5-423f-acec-1c996d97e259"
     path = "/ops/example-genome/list"
     status, job = client.request(

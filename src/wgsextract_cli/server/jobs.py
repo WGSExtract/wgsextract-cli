@@ -32,14 +32,14 @@ from wgsextract_cli.core.file_lock import exclusive_lock
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.workspace_activity import WorkspaceLease, hold_workspace
 
+from . import job_paths
 from .conversion_jobs import ConversionJobs
 from .job_admission import job_admission
 from .job_history import JobHistory, Listing, merge_listings
-from .job_paths import require_output_folder, submission_values, write_folders
 from .job_record import FINISHED, Job, JobSnapshot, read_record, save_record
 from .job_record import job_timestamp as _now
 from .job_record import write_private_json as write_private_json
-from .operations import Operation, RequestError
+from .operations import REFERENCE_REMOVAL, Operation, RequestError
 from .shutdown import ServerShutdown, WorkspaceCleanup
 from .transport import JobDetail, JobError, JobEvent, JobProgress, JobSummary, Status
 from .worker_process import discard_worker, release_worker, spawn_worker, stop_worker
@@ -242,13 +242,7 @@ class JobManager:
 
     def check_job_id(self, job_id: str) -> None:
         """Reject invalid IDs and existing jobs before validating a submission."""
-        if not re.fullmatch(
-            r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
-            job_id,
-        ):
-            raise RequestError(
-                400, "invalid_job_id", "Job ID must be a lowercase UUIDv4."
-            )
+        job_paths.require_uuid4(job_id)
         with self._lock:
             self._check_memory_id(job_id)
         self._check_saved_id(job_id)
@@ -302,7 +296,7 @@ class JobManager:
             op=op.name,
             kind=op.kind,
             # Locks and workers see the folders the path checks approved.
-            params=submission_values(
+            params=job_paths.submission_values(
                 op,
                 params,
                 allowed=self.allowed,
@@ -314,8 +308,8 @@ class JobManager:
             card=card,
             rerun_of=rerun_of,
         )
-        require_output_folder(op, job.params, self.default_outdir)
-        folders = write_folders(op, job.params, self.default_outdir)
+        job_paths.require_output_folder(op, job.params, self.default_outdir)
+        folders = job_paths.write_folders(op, job.params, self.default_outdir)
         with self._lock:
             self._check_memory_id(job.id)
             self._conversions.reserve(
@@ -324,7 +318,9 @@ class JobManager:
             self._submitting.add(job.id)
         try:
             self._conversions.prepare(job, self._get)
-            workspace.cleanup.enter_context(job_admission(exclusive=job.op == REMOVE))
+            workspace.cleanup.enter_context(
+                job_admission(exclusive=job.op in (REMOVE, REFERENCE_REMOVAL))
+            )
             self._check_saved_id(job.id)
             with self._lock:
                 self._lock.wait_for(
@@ -517,7 +513,7 @@ class JobManager:
             job = self._jobs[job_id]
             lane = job.is_download
             folders = self._writes.get(job_id, frozenset())
-            if counts[lane] >= limits[lane] or folders & busy:
+            if counts[lane] >= limits[lane] or job_paths.folders_overlap(folders, busy):
                 continue
             self._queue.remove(job_id)
             if self._start(job):

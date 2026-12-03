@@ -1,35 +1,56 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
-  import { SvelteMap } from "svelte/reactivity";
+  import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import { Monitor, Plus, Wrench } from "@lucide/svelte";
   import Sidebar from "./Sidebar.svelte";
   import AddGenome from "./AddGenome.svelte";
   import GenomeTable from "./GenomeTable.svelte";
-  import DnaTest from "./guided/DnaTest.svelte";
-  import type { DnaSubmission } from "./guided/dna-test.ts";
-  import { guidedRoute } from "./guided/operations.ts";
+  import Convert from "./guided/Convert.svelte";
+  import { isActive, watchConversion, type ConvertSubmission, type JobStatus } from "./guided/convert-jobs.ts";
+  import type { FollowUp } from "./guided/verification.ts";
+  import Ancestry from "./guided/Ancestry.svelte";
+  import type { AncestryRun } from "./guided/ancestry-jobs.ts";
+  import References from "./references/References.svelte";
   import JobResult from "./jobs/JobResult.svelte";
   import JobsPage from "./jobs/JobsPage.svelte";
   import StatesPage from "./jobs/StatesPage.svelte";
-  import { active, createJobsApi } from "./jobs/api.ts";
   import { statesText } from "./jobs/states.ts";
+  import { active, createJobsApi } from "./jobs/api.ts";
   import { createJobsStore } from "./jobs/store.svelte.ts";
   import { jobsText } from "./jobs/text.ts";
+  import ToolsPage from "./tools/ToolsPage.svelte";
+  import DnaTest from "./guided/DnaTest.svelte";
+  import type { DnaSubmission } from "./guided/dna-test.ts";
+  import { guidedRoute } from "./guided/operations.ts";
   import { diskSize, readLibrary, watchJob, type Disk, type GenomeFile, type JobUpdate, type Person } from "./library.ts";
   import { text } from "./strings.ts";
+  import DesktopAccess from "./routes/access/DesktopAccess.svelte";
+  import { accessText } from "./routes/access/text.ts";
+  import { learnLocation } from "./routes/learn/routes.ts";
+  import { text as learnText } from "./routes/learn/text.ts";
+  import Desktop from "./settings/Desktop.svelte";
+  import Setup from "./settings/Setup.svelte";
+  import Tools from "./settings/Tools.svelte";
+  import { desktop, desktopToken, runSetup, type DesktopSettings } from "./settings/api.ts";
+  import { settingsText } from "./settings/strings.ts";
+  import "./settings/utility.css";
 
   type Theme = "system" | "light" | "dark";
-  const demo = import.meta.env.DEV;
+  const demo = import.meta.env.DEV && !desktopToken();
   const systemTheme = matchMedia("(prefers-color-scheme: dark)");
   let theme: Theme = $state("system");
   let systemDark = $state(systemTheme.matches);
-  let route = $state("library");
+  let route = $state(location.hash.slice(1) || "library");
   let people: Person[] = $state([]);
   let unassigned: GenomeFile[] = $state([]);
   let disks: Disk[] = $state([]);
   let progress: Record<string, JobUpdate> = $state({});
-  let loadState: "loading" | "error" | "ready" = $state("loading");
-  let switchError = $state(false);
+  let loadState: "loading" | "error" | "unavailable" | "ready" = $state("loading");
+  let desktopSettings = $state<DesktopSettings>();
+  let desktopError = $state(false);
+  let installing = $state(false);
+  let installError = $state(false);
+  let installStep = $state("");
   let updateError = $state(false);
   let main: HTMLElement;
   const watchers = new SvelteMap<string, () => void>();
@@ -37,13 +58,55 @@
   const dnaSources = new Map<string, string>();
   const scope = new AbortController();
   const selection = $derived(people.find((person) => route === `person/${encodeURIComponent(person.id)}`));
+  const access = $derived(route === "viewer" || route === "phone" ? route : null);
+  const learn = $derived(learnLocation(route));
+  const learning = $derived(learn !== null);
+  const learnModule = $derived(learning ? import("./routes/learn/LearnPage.svelte") : null);
+  const references = $derived(route === "references");
+  const tools = $derived(route === "tools" || route.startsWith("tools/"));
   const guided = $derived(guidedRoute(route));
   const guidedPerson = $derived(people.find((person) => encodeURIComponent(person.id) === guided?.personId));
-  const settings = $derived(route === "settings");
+  const settings = $derived(["settings", "setup", "install"].includes(route));
   const adding = $derived(__WGSE_LIBRARY_EDITS__ && (route === "add" || route.startsWith("add/")));
   const initialPerson = $derived(people.find((person) => route === `add/${encodeURIComponent(person.id)}`)?.id);
   const files = $derived(people.flatMap((person) => person.files).concat(unassigned));
   const needsFix = $derived(files.filter((file) => file.status === "needs_fix").length);
+  const convert = $derived(/^convert(?:\/([^/]+))?$/.exec(route));
+  const convertPerson = $derived(people.find((person) => encodeURIComponent(person.id) === convert?.[1]));
+  const conversions = new SvelteMap<string, ConvertSubmission>();
+  const conversionFollowUps = new SvelteMap<string, FollowUp>();
+  const conversionWatchers = new SvelteMap<string, () => void>();
+  const refreshedFor = new SvelteSet<string>();
+
+  function refreshAfterConversion(id: string) {
+    if (scope.signal.aborted || refreshedFor.has(id)) return;
+    refreshedFor.add(id);
+    void load(false);
+  }
+
+  function trackConversion(key: string, id: string, status?: JobStatus) {
+    if (scope.signal.aborted) return;
+    conversionWatchers.get(key)?.();
+    conversionWatchers.delete(key);
+    conversions.set(key, { state: "submitted", id, status });
+    if (status === "succeeded") refreshAfterConversion(id);
+    if (!isActive(status)) return;
+    conversionWatchers.set(key, watchConversion(id, (next) => {
+      conversions.set(key, { state: "submitted", id, status: next });
+      if (!isActive(next)) conversionWatchers.delete(key);
+      if (next === "succeeded") refreshAfterConversion(id);
+    }, (missing) => {
+      const submission = conversions.get(key);
+      if (submission?.state === "submitted" && submission.id === id) {
+        conversions.set(key, { ...submission, statusUnavailable: true });
+      }
+      if (missing) conversionWatchers.delete(key);
+    }, true));
+  }
+
+  const ancestry = $derived(/^ancestry(?:\/([^/]+))?$/.exec(route));
+  const ancestryPerson = $derived(people.find((person) => encodeURIComponent(person.id) === ancestry?.[1]));
+  const ancestryRuns = new SvelteMap<string, AncestryRun>();
   const jobId = $derived(/^jobs\/([A-Za-z0-9-]+)$/.exec(route)?.[1]);
   const statesRoute = $derived(route === "states");
   const jobsRoute = $derived(route === "jobs" || jobId !== undefined || statesRoute);
@@ -70,7 +133,11 @@
 
   $effect(() => {
     document.documentElement.dataset.theme = theme === "system" ? (systemDark ? "dark" : "light") : theme;
-    document.title = `${guided ? text.dnaTest : settings ? text.settings : statesRoute ? statesText.title : jobsRoute ? text.jobs : adding ? text.add : selection?.name ?? text.library} · ${text.title}`;
+    const title = route === "setup" ? settingsText.setup : route === "install" ? settingsText.tools :
+      settings ? text.settings : references ? text.references : statesRoute ? statesText.title : jobsRoute ? text.jobs : tools ? text.allTools :
+        guided ? text.dnaTest : ancestry ? text.ancestry : learn ? text.learn :
+          access ? accessText[access].title : convert ? text.convert : adding ? text.add : selection?.name ?? text.library;
+    document.title = `${title} · ${text.title}`;
   });
 
   $effect(() => {
@@ -78,10 +145,42 @@
     untrack(() => jobs.setTracking(followJobs));
   });
 
+  async function loadDesktop(initial = false) {
+    desktopError = false;
+    try {
+      desktopSettings = await desktop<DesktopSettings>("next/settings", {}, scope.signal);
+      if (initial && route === "library" && desktopSettings.network.consent === "pending") {
+        location.replace("#setup");
+      }
+
+    } catch { if (!scope.signal.aborted) desktopError = true; }
+  }
+
+  function patchDesktop(patch: Partial<DesktopSettings>) {
+    if (desktopSettings) desktopSettings = { ...desktopSettings, ...patch };
+  }
+
+  async function install() {
+    if (!desktopSettings || installing) return;
+    installing = true;
+    installError = false;
+    installStep = "";
+    try { await runSetup(desktopSettings, (label) => { installStep = label; }, scope.signal); }
+    catch { if (!scope.signal.aborted) installError = true; }
+    finally {
+      if (!scope.signal.aborted) await loadDesktop();
+      installing = false;
+    }
+  }
+
   async function load(showLoading = true) {
     if (showLoading) loadState = "loading";
     try {
       const library = await readLibrary(scope.signal);
+      if (!library) {
+        loadState = "unavailable";
+        return;
+      }
       ({ people, unassigned, disks } = library);
       loadState = "ready";
       const jobs = new Set(library.people.flatMap((person) => person.files).concat(library.unassigned)
@@ -109,7 +208,7 @@
     const changeTheme = () => { systemDark = systemTheme.matches; };
     const changeRoute = () => {
       route = location.hash.slice(1) || "library";
-      void tick().then(() => main.focus());
+      if (!learnLocation(route)) void tick().then(() => { main.focus({ preventScroll: true }); window.scrollTo(0, 0); });
     };
     route = location.hash.slice(1) || "library";
     systemTheme.addEventListener("change", changeTheme);
@@ -122,36 +221,24 @@
       void tauri?.core.invoke("gfc_update_check_from_menu").catch(() => { updateError = true; });
     };
     if (!demo) window.addEventListener(updateEvent, checkForUpdates);
-    if (demo) void load();
+    void load();
+    if (!demo) void loadDesktop(true);
     return () => {
       scope.abort();
       jobs.dispose();
       for (const stop of watchers.values()) stop();
+      for (const stop of conversionWatchers.values()) stop();
       systemTheme.removeEventListener("change", changeTheme);
       window.removeEventListener("hashchange", changeRoute);
       window.removeEventListener(updateEvent, checkForUpdates);
     };
   });
 
-  async function switchToClassic() {
-    switchError = false;
-    try {
-      const result = await fetch("/api/ui-preference", {
-        method: "POST", redirect: "error",
-        headers: { "content-type": "application/json", "x-gfc-token": localToken() },
-        body: JSON.stringify({ ui: "classic" }),
-      });
-      if (!result.ok) throw new Error("Could not save setting");
-      location.assign("/classic/");
-    } catch {
-      switchError = true;
-    }
-  }
 </script>
 
 <a class="skip" href="#main" onclick={(event) => { event.preventDefault(); main.focus(); }}>{text.skip}</a>
 <div class="app">
-  <Sidebar {people} selection={selection?.id ?? null} {settings} {jobsRoute} {activeJobs} />
+  <Sidebar {people} selection={selection?.id ?? null} {settings} {references} {tools} {jobsRoute} {activeJobs} learn={!!learn} {access} />
   <header class="top">
     <span><Monitor size={16} aria-hidden="true" />{demo && !__WGSE_REAL_PREVIEW__ ? text.preview : text.local}</span>
     {#if activeJobs > 0}
@@ -165,16 +252,20 @@
   </header>
   <main id="main" tabindex="-1" bind:this={main}>
     {#if updateError}<p role="alert">{text.updateFailed}</p>{/if}
-    {#if jobId}
-      <JobResult id={jobId} api={jobsApi} />
+    {#if references}
+      <References {demo} />
+    {:else if jobId}
+      <JobResult id={jobId} api={jobsApi} onConversionChanged={refreshAfterConversion} />
     {:else if statesRoute}
       <StatesPage store={jobs} synthetic={demo && !__WGSE_REAL_PREVIEW__} />
     {:else if jobsRoute}
       <JobsPage store={jobs} api={jobsApi} {demo} />
+    {:else if tools}
+      <ToolsPage {route} />
     {:else if guided}
       {#if guided.personId && !guidedPerson}
         <h1>{text.dnaTest}</h1>
-        {#if demo && loadState === "loading"}
+        {#if loadState === "loading"}
           <p role="status">{text.loading}</p>
         {:else}
           <p role="status">{text.personUnavailable}</p>
@@ -183,15 +274,61 @@
       {:else}
         {#key route}<DnaTest person={guidedPerson} formKey={route} sources={dnaSources} submissions={dnaSubmissions} />{/key}
       {/if}
-    {:else if settings}
-      <h1>{text.settings}</h1>
-      {#if !demo}
-        <div class="settings">
-          <button type="button" class="primary" onclick={switchToClassic}>{text.classicSetting}</button>
-          {#if switchError}<p role="alert">{text.switchFailed}</p>{/if}
-        </div>
+    {:else if convert}
+      {#if convert[1] && !convertPerson}
+        <h1>{text.convert}</h1>
+        {#if loadState === "loading"}
+          <p role="status">{text.loading}</p>
+        {:else}
+          <p role="status">{text.personUnavailable}</p>
+          <a class="back" href="#convert">{text.useDifferentFile}</a>
+        {/if}
       {:else}
-        <p>{text.demoSettings}</p>
+        {#key route}
+          <Convert person={convertPerson} submissions={conversions} followUps={conversionFollowUps} {trackConversion} />
+        {/key}
+      {/if}
+    {:else if access}
+      <DesktopAccess page={access} {demo} />
+    {:else if learn && learnModule}
+      {#await learnModule}
+        <p role="status">{learnText.loading}</p>
+      {:then { default: LearnPage }}
+        <LearnPage {...learn} />
+      {:catch}
+        <p role="alert">{learnText.loadFailed}</p>
+      {/await}
+    {:else if ancestry}
+      {#if ancestry[1] && !ancestryPerson}
+        <h1>{text.ancestry}</h1>
+        {#if loadState === "loading"}
+          <p role="status">{text.loading}</p>
+        {:else}
+          <p role="status">{text.personUnavailable}</p>
+          <a class="back" href="#ancestry">{text.useDifferentFile}</a>
+        {/if}
+      {:else}
+        {#key route}<Ancestry person={ancestryPerson} runs={ancestryRuns} />{/key}
+      {/if}
+    {:else if route === "install"}
+      <Tools {demo} docsAllowed={!!desktopSettings && desktopSettings.network.consent !== "pending" && desktopSettings.network.mode !== "off"} />
+    {:else if settings}
+      {#if demo}
+        <h1>{route === "setup" ? settingsText.setup : text.settings}</h1>
+        <p>{settingsText.demo}</p>
+        <a href="#install">{settingsText.tools}</a>
+      {:else if desktopSettings}
+        {#if route === "setup"}
+            <Setup settings={desktopSettings} changed={patchDesktop} {install} busy={installing} error={installError} step={installStep} />
+        {:else}
+            {#key JSON.stringify([desktopSettings.path, desktopSettings.target])}
+              <Desktop settings={desktopSettings} changed={patchDesktop} {installing} />
+            {/key}
+        {/if}
+      {:else if desktopError}
+        <p role="alert">{settingsText.loadError}</p><button type="button" onclick={() => loadDesktop()}>{text.retry}</button>
+      {:else}
+        <p role="status">{settingsText.loading}</p>
       {/if}
     {:else if adding && loadState === "ready"}
       {#key route}
@@ -203,9 +340,13 @@
           {#if selection}<a class="back" href="#library">{text.allPeople}</a>{/if}
           <h1>{selection?.name ?? text.library}</h1>
           <a class="back" href={selection ? `#dna-test/${encodeURIComponent(selection.id)}` : "#dna-test"}>{text.dnaTest}</a>
-          {#if demo && loadState === "ready"}
+          {#if loadState === "ready"}
             <p>{selection ? (selection.note ?? "") : `${text.counts(people.length, files.length)} ${text.libraryHelp}`}</p>
           {/if}
+          {#if selection || !route.startsWith("person/")}
+            <a class="back" href={selection ? `#convert/${encodeURIComponent(selection.id)}` : "#convert"}>{text.convert}</a>
+          {/if}
+          <a class="back" href={selection ? `#ancestry/${encodeURIComponent(selection.id)}` : "#ancestry"}>{text.ancestry}</a>
         </div>
         {#if __WGSE_LIBRARY_EDITS__ && loadState === "ready"}
           <a class="primary" href={selection ? `#add/${encodeURIComponent(selection.id)}` : "#add"}><Plus size={16} aria-hidden="true" />{text.add}</a>
@@ -213,12 +354,16 @@
           <button class="primary" type="button" disabled title={text.addLater}><Plus size={16} aria-hidden="true" />{text.add}</button>
         {/if}
       </div>
-      {#if !demo}
-        <p>{text.installed}</p><a class="primary classic" href="/classic/">{text.classic}</a>
-      {:else if loadState === "loading"}
+      {#if loadState === "loading"}
         <p role="status">{text.loading}</p>
+      {:else if loadState === "unavailable"}
+        <p>{text.installed}</p>
+        {#if installing}<p>{settingsText.classicAfterSetup}</p>
+        {:else if !demo}<a class="primary classic" href="/classic/">{text.classic}</a>{/if}
       {:else if loadState === "error"}
         <p role="alert">{text.failed}</p><button type="button" onclick={() => load()}>{text.retry}</button>
+        {#if installing}<p>{settingsText.classicAfterSetup}</p>
+        {:else if !demo}<a class="primary classic" href="/classic/">{text.classic}</a>{/if}
       {:else if route.startsWith("person/") && !selection}
         <p>{text.personUnavailable}</p><a class="back" href="#library">{text.allPeople}</a>
       {:else if files.length === 0}

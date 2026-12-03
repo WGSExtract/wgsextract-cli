@@ -23,6 +23,58 @@ class Error(TypedDict):
     error: ErrorDetail
 
 
+class Capabilities(TypedDict):
+    architecture: str | None
+    logical_cpus: int | None
+    memory_bytes: int | None
+    gpu: str | None
+
+
+class DiagnosticRequired(TypedDict):
+    code: str
+    field: str
+    severity: Literal["error", "warning"]
+    message: str
+
+
+class Diagnostic(DiagnosticRequired, total=False):
+    repair_op: str
+
+
+class DiskEstimate(TypedDict):
+    paths: list[str]
+    estimated_bytes: int | None
+    available_bytes: int | None
+    components: dict[str, int]
+
+
+class Estimate(TypedDict):
+    ready: bool
+    diagnostics: list[Diagnostic]
+    steps: list[str]
+    memory_bytes: int | None
+    output_bytes: int | None
+    temp_bytes: int | None
+    download_bytes: int | None
+    uncertainty: list[str]
+    disk: list[DiskEstimate] | None
+    threads: int | None
+    wall_time_class: (
+        Literal["under_hour", "one_to_four_hours", "over_four_hours"] | None
+    )
+    unknown: list[
+        Literal[
+            "disk",
+            "memory_bytes",
+            "output_bytes",
+            "temp_bytes",
+            "download_bytes",
+            "threads",
+            "wall_time_class",
+        ]
+    ]
+
+
 class Health(TypedDict):
     ok: bool
     version: str
@@ -86,6 +138,32 @@ class LibraryRegistration(TypedDict):
     file_id: str
 
 
+class LibrarySuggestionEvidence(TypedDict):
+    person_id: str
+    confidence: Literal["strong_similarity"]
+    shared_sites: int
+    chromosomes: int
+    relatedness: float
+    opposing_genotypes: int
+
+
+class LibrarySuggestion(TypedDict):
+    status: Literal["match", "ambiguous", "no_match", "insufficient_data"]
+    reason: (
+        Literal[
+            "unsupported_format",
+            "panel_unavailable",
+            "size_limit",
+            "time_limit",
+            "cancelled",
+        ]
+        | None
+    )
+    compared: int
+    matches: list[LibrarySuggestionEvidence]
+    incomplete: bool
+
+
 class Index(TypedDict):
     name: str
     version: str
@@ -107,9 +185,13 @@ class OperationSummary(OperationRequired, total=False):
     destructive: bool
 
 
-class OperationDescription(OperationSummary):
+class _OperationDescriptionRequired(OperationSummary):
     command: str
     params: dict[str, object]
+
+
+class OperationDescription(_OperationDescriptionRequired, total=False):
+    destructive_allowed: bool
 
 
 class Operations(TypedDict):
@@ -162,6 +244,7 @@ class JobError(TypedDict, total=False):
     kind: str
     message: str
     code: str | None
+    repair_op: Literal["bam/index", "ref/library-list"]
 
 
 class JobDetailRequired(JobRequired):

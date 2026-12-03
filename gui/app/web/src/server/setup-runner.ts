@@ -166,7 +166,7 @@ async function runStepSet(steps: SetupStep[], bundleRoot: string, runProcess: Ru
  */
 export async function forgetSetupWithStaleTools(manifest: SetupManifest, bundleRoot: string): Promise<boolean> {
     const { setupRun } = await loadBundleState(bundleRoot);
-    if (!setupRun || setupRun.status === "running") {
+    if (setupRun?.status !== "ok" && setupRun?.status !== "warning") {
         return false;
     }
     for (const step of setupStepsForPlatform(manifest.setup?.steps ?? [])) {

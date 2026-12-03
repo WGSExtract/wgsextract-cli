@@ -54,6 +54,11 @@ The reference doesn't match the input's sequences. Select the FASTA used
 to align the reads or call the variants, including the same contigs.
 See [calling reference](calling-reference.md).
 
+### `reference_missing`
+
+Variant calling could not find a local reference FASTA. Select the FASTA
+that matches the input or check the installed references with `ref library --list`.
+
 ### `sample_mismatch`
 
 The VCF was called from a different sample's reads. Select the VCF made

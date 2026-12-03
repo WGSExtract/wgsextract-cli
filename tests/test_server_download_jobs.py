@@ -100,14 +100,10 @@ def test_2002_running_transfers_do_not_fill_analysis_slots(tmp_path, reference_a
                 queued = submit("third", separate)
                 assert same["status"] == queued["status"] == "queued"
 
-                _, delete = client.request(
+                status, delete = client.request(
                     "POST", "/ops/ref/library-delete", {"genome": "first"}
                 )
-                assert delete["status"] == "queued"
-                assert (
-                    client.request("DELETE", f"/jobs/{delete['id']}")[1]["status"]
-                    == "cancelled"
-                )
+                assert (status, delete["error"]["code"]) == (409, "in_use")
 
                 _, shared = client.request(
                     "POST",
@@ -115,6 +111,15 @@ def test_2002_running_transfers_do_not_fill_analysis_slots(tmp_path, reference_a
                     {"ref": str(local), "outdir": str(local.parent)},
                 )
                 assert shared["status"] == "queued" and "lane" not in shared
+                _, nested = client.request(
+                    "POST",
+                    "/ops/ref/count-ns",
+                    {
+                        "ref": str(local),
+                        "outdir": str(library / "downloads" / "analysis"),
+                    },
+                )
+                assert nested["status"] == "queued" and "lane" not in nested
                 _, analysis = client.request(
                     "POST",
                     "/ops/ref/count-ns?wait=10",
@@ -236,6 +241,24 @@ def test_2002_offline_install_does_not_contact_public_source(tmp_path):
             )
             assert job["status"] == "failed"
             assert source.requests == []
+
+
+def test_2002_ybrowse_uses_download_lane_only_for_remote_install(tmp_path):
+    source = tmp_path / "snapshot.vcf"
+    source.touch()
+    with _serve(tmp_path, [tmp_path]) as client:
+        for options, lane in (
+            ({}, "download"),
+            ({"snapshot": str(source)}, None),
+            ({"grch37": True}, None),
+        ):
+            status, job = client.request(
+                "POST",
+                "/ops/ref/ybrowse?wait=10",
+                {"ref": str(tmp_path), "network": "off", **options},
+            )
+            assert status == 200
+            assert job.get("lane") == lane
 
 
 def test_2002_failed_forced_download_is_not_replayed_as_a_non_forced_resume(tmp_path):

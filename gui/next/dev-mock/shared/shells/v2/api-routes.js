@@ -70,10 +70,11 @@
     /* 202 with the job; 200 when it has already finished. ?wait=S is
      * honoured by mock.request (real seconds), not here. */
     r.add("POST", "/v1/ops/{op*}", "real", function (req) {
+      mock.checkJobId(req.jobId);
       var body = req.body === undefined || req.body === null ? {} : req.body;
       if (typeof body !== "object" || Array.isArray(body)) M.fail(400, "bad_json", "The body must be a JSON object of parameters.");
       M.validate(req.params.op, body);
-      var job = mock.submit(req.params.op, body, now(), flag(req.query, "card"));
+      var job = mock.submit(req.params.op, body, now(), flag(req.query, "card"), req.jobId);
       return { status: mock.isDone(job) ? 200 : 202, body: view(job, req.query) };
     });
 
@@ -161,8 +162,8 @@
 
   /* request(): handle() plus ?wait=S, which polls in real time like the
    * real server's blocking wait (S ≤ 600). Returns a Promise. */
-  M.request = function (mock, method, url, body) {
-    var out = mock.handle(method, url, body);
+  M.request = function (mock, method, url, body, jobId) {
+    var out = mock.handle(method, url, body, jobId);
     var u = new URL(url, "http://mock");
     var wait = Math.min(600, parseFloat(u.searchParams.get("wait")) || 0);
     var id = out.body && out.body.id;

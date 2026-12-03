@@ -3,8 +3,12 @@
   import { bytes, jobHref, time } from "./format.ts";
   import JobLog from "./JobLog.svelte";
   import { jobsText as text, statusLabel } from "./text.ts";
+  import ConvertJob from "../guided/ConvertJob.svelte";
+  import { moveOp } from "../guided/verification.ts";
 
-  let { id, api }: { id: string; api: JobsApi } = $props();
+  let { id, api, onConversionChanged }: {
+    id: string; api: JobsApi; onConversionChanged: (id: string) => void;
+  } = $props();
   let job = $state<Job>();
   let error = $state<"missing" | "other">();
   let request: AbortController | undefined;
@@ -30,6 +34,9 @@
   });
 </script>
 
+{#if job?.op === moveOp}
+  <ConvertJob {id} onSuccess={onConversionChanged} />
+{:else}
 <div class="jobs-page">
   <header class="heading">
     <div>
@@ -85,3 +92,4 @@
     </section>
   {/if}
 </div>
+{/if}

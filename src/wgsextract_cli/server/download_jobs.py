@@ -42,6 +42,8 @@ def is_download(op: str, params: Mapping[str, object]) -> bool:
         return True
     if op == "ref/test-genome":
         return params.get("install") is True
+    if op == "ref/ybrowse":
+        return not params.get("snapshot") and not params.get("grch37")
     if op == "ref/regulatory" and params.get("bed"):
         return False
     return op in _OPT_IN_INSTALLERS and params.get("download") is True

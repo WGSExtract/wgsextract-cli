@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping
+import re
+from collections.abc import Collection, Mapping
 from typing import Any
 
 from wgsextract_cli.api._params import with_config_defaults
@@ -51,12 +52,36 @@ def submission_values(
     return expand_paths(op, values)
 
 
+def require_uuid4(job_id: str) -> None:
+    if not re.fullmatch(
+        r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+        job_id,
+    ):
+        raise RequestError(400, "invalid_job_id", "Job ID must be a lowercase UUIDv4.")
+
+
 def folder_key(folder: str) -> str:
     folder = os.path.expanduser(folder)
     # Requests were checked, but never open a network path (see PathGuard).
     if not is_network_path(folder):
         folder = os.path.realpath(folder)
     return os.path.normcase(folder)
+
+
+def folders_overlap(left: Collection[str], right: Collection[str]) -> bool:
+    return any(
+        a == b
+        or (
+            a
+            and b
+            and (
+                a.startswith(b.rstrip(os.sep) + os.sep)
+                or b.startswith(a.rstrip(os.sep) + os.sep)
+            )
+        )
+        for a in left
+        for b in right
+    )
 
 
 def beside_folder(op: Operation, params: Mapping[str, Any]) -> str:

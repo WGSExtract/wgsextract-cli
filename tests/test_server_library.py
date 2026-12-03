@@ -1,16 +1,21 @@
 """Genome inventory and guarded registration over the authenticated HTTP API."""
 
+import hashlib
 import json
 import os
 import shutil
+import subprocess
 from collections.abc import Iterator
 from pathlib import Path
 from urllib.parse import urlencode
+from uuid import uuid4
 
 import pytest
 
 from tests.server_helpers import Client, _serve
 from tests.server_helpers import work as work
+from wgsextract_cli.core import somalier_resources
+from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.sample_workspace import SampleWorkspace
 
 
@@ -101,6 +106,200 @@ def test_1994_library_skips_links_temp_files_and_deep_trees(
     assert [
         file["name"] for person in inventory["people"] for file in person["files"]
     ] == ["keep.bam"]
+
+
+def test_1995_suggestion_refuses_outside_paths_and_leaves_library_unmodified(
+    client: Client, work: Path
+) -> None:
+    (work / "reads.bam").write_bytes(b"synthetic")
+    _, listing = client.request("GET", "/browse")
+    location = {
+        "root": listing["entries"][0]["root"],
+        "path": "reads.bam",
+        "id": str(uuid4()),
+    }
+    assert client.request("POST", "/library/suggest", location, token=None)[0] == 401
+    status, rejected = client.request(
+        "POST", "/library/suggest", {**location, "path": "../reads.bam"}
+    )
+    assert (status, rejected["error"]["code"]) == (403, "path_not_allowed")
+    _, before = client.request("GET", "/library")
+    status, preview = client.request("POST", "/library/suggest", location)
+    assert status == 200
+    assert (preview["status"], preview["reason"], preview["matches"]) == (
+        "insufficient_data",
+        "unsupported_format",
+        [],
+    )
+    assert client.request("GET", "/library") == (200, before)
+    assert [path.name for path in work.iterdir()] == ["reads.bam"]
+
+
+def test_1995_cancel_before_comparison_submission_and_publish_routes(
+    client: Client,
+    work: Path,
+) -> None:
+    (work / "sample.vcf").touch()
+    _, listing = client.request("GET", "/browse")
+    _, schema = client.request("GET", "/openapi.json")
+    assert {"post", "delete"} <= schema["paths"]["/v1/library/suggest"].keys()
+    request = {
+        "root": listing["entries"][0]["root"],
+        "path": "sample.vcf",
+        "id": str(uuid4()),
+    }
+    cancel = "/library/suggest?" + urlencode({"id": request["id"]})
+    assert client.request("DELETE", cancel, token=None)[0] == 401
+    assert client.request("DELETE", cancel)[0] == 200
+    status, report = client.request("POST", "/library/suggest", request)
+    assert (status, report["reason"], report["compared"]) == (200, "cancelled", 0)
+
+
+@pytest.fixture
+def comparison_client(tmp_path: Path, work: Path) -> Iterator[Client]:
+    reference = tmp_path / "reference"
+    reference.mkdir()
+    nested = work / "Person A"
+    nested.mkdir()
+    with _serve(
+        tmp_path, [work, nested, reference], browse_roots=[work, nested]
+    ) as http:
+        yield http
+
+
+def test_1995_ranked_previews_require_callable_overlap_and_invalidate_cache(
+    comparison_client: Client,
+    work: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bcftools = shutil.which("bcftools")
+    if bcftools is None:
+        pytest.skip("bcftools is required for the synthetic VCF fixture")
+    panel_dir = tmp_path / "reference" / "somalier"
+    panel_dir.mkdir(parents=True)
+    vcf = panel_dir / "synthetic.vcf"
+    records = [
+        "##fileformat=VCFv4.2",
+        "##contig=<ID=chr1,assembly=GRCh38,length=248956422>",
+        *(f"##contig=<ID=chr{chromosome},length=10000>" for chromosome in range(2, 6)),
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">',
+        '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="Genotype quality">',
+        '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Read depth">',
+        '##FILTER=<ID=RefCall,Description="Explicit reference call">',
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO",
+    ]
+    for chrom in range(1, 6):
+        for pos in range(1, 121):
+            records.append(f"chr{chrom}\t{pos}\t.\tA\tG\t.\tPASS\t.")
+    vcf.write_text("\n".join(records) + "\n", encoding="ascii")
+    resource = somalier_resources.Resource(
+        vcf.name,
+        "https://example.invalid",
+        hashlib.sha256(vcf.read_bytes()).hexdigest(),
+    )
+    monkeypatch.setitem(somalier_resources.SITES, ("hg38", True), resource)
+    monkeypatch.setitem(settings, "reference_library", str(panel_dir.parent))
+
+    def single_sample(folder: str, sample: str) -> Path:
+        destination = work / folder
+        destination.mkdir(exist_ok=True)
+        compressed = destination / "sample.vcf.gz"
+        plain = tmp_path / "genotyped.vcf"
+        genotyped = [line for line in records if line.startswith("##")]
+        genotyped.append(
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tSAMPLE"
+        )
+        for line in (line for line in records if not line.startswith("#")):
+            chrom, pos, *_ = line.split("\t")
+            position = int(pos)
+            allele = position % 3
+            genotype = (
+                2 - allele
+                if sample == "OTHER"
+                else max(1, allele)
+                if sample == "VARIANTS"
+                else allele
+            )
+            depth = 4 if sample == "LOW" and position <= 30 else 30
+            alt, call_filter = (".", "RefCall") if genotype == 0 else ("G", ".")
+            call = f"{int(genotype == 2)}/{int(genotype >= 1)}:45:{depth}"
+            genotyped.append(
+                f"{chrom}\t{pos}\t.\tA\t{alt}\t.\t{call_filter}\t.\tGT:GQ:DP\t{call}"
+            )
+        plain.write_text("\n".join(genotyped) + "\n", encoding="ascii")
+        subprocess.run(
+            [bcftools, "view", "-Oz", "-o", str(compressed), str(plain)],
+            check=True,
+        )
+        return compressed
+
+    source = single_sample("Pending", "ONE")
+    single_sample("Person A", "COPY")
+    single_sample("Person B", "COPY")
+    single_sample("Person C", "OTHER")
+    for folder in ("Person A", "Person B", "Person C"):
+        for i in range(3):
+            with (work / folder / f"large-{i}.vcf").open("wb") as stream:
+                stream.truncate(5 << 20)
+    client = comparison_client
+    _, listing = client.request("GET", "/browse")
+    root = next(
+        entry["root"] for entry in listing["entries"] if entry["name"] == work.name
+    )
+    selection = {
+        "root": root,
+        "path": source.relative_to(work).as_posix(),
+        "id": str(uuid4()),
+    }
+    status, saved = client.request(
+        "POST",
+        "/library/register",
+        {
+            "root": root,
+            "path": "Person A/sample.vcf.gz",
+            "name": "Registered A",
+        },
+    )
+    assert status == 200
+    _, before = client.request("GET", "/library")
+    people = {person["name"]: person["id"] for person in before["people"]}
+    status, preview = client.request("POST", "/library/suggest", selection)
+    assert (status, preview["status"], preview["compared"]) == (200, "ambiguous", 3)
+    assert preview["incomplete"] is True
+    assert {match["person_id"] for match in preview["matches"]} == {
+        saved["person_id"],
+        people["Person B"],
+    }
+    match = preview["matches"][0]
+    assert (match["shared_sites"], match["chromosomes"], match["relatedness"]) == (
+        600,
+        5,
+        1,
+    )
+    assert client.request("GET", "/library") == (200, before)
+    for path in work.glob("Person */large-*.vcf"):
+        path.unlink()
+
+    single_sample("Person B", "OTHER")
+    _, after = client.request("POST", "/library/suggest", selection)
+    assert (after["status"], [entry["person_id"] for entry in after["matches"]]) == (
+        "match",
+        [saved["person_id"]],
+    )
+    single_sample("Person A", "OTHER")
+    _, unrelated = client.request("POST", "/library/suggest", selection)
+    assert (unrelated["status"], unrelated["matches"]) == ("no_match", [])
+    for poor in ("LOW", "VARIANTS"):
+        single_sample("Pending", poor)
+        _, incomplete = client.request("POST", "/library/suggest", selection)
+        assert (incomplete["status"], incomplete["compared"]) == (
+            "insufficient_data",
+            0,
+        )
+    cache_file = tmp_path / "state" / "library-suggestion-cache.json"
+    assert cache_file.is_file()
+    assert sorted(path.name for path in work.rglob("*.gz")) == ["sample.vcf.gz"] * 4
 
 
 def test_1997_disks_reports_allowed_filesystem_capacity(

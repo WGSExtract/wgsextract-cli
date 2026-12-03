@@ -53,7 +53,7 @@ def job_admission(*, exclusive: bool) -> Iterator[None]:
                     raise RequestError(
                         409,
                         "in_use",
-                        "Source removal requires all local job servers to be idle.",
+                        "Guarded removal requires all local job servers to be idle.",
                     )
                 if not alive:
                     other.unlink(missing_ok=True)
