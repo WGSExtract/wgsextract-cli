@@ -9,13 +9,12 @@ and simplified WGS genotype exchange:
 - Overloaded tertiary IUPAC codes for heterozygous single-base deletions
   (unordered base + deletion): ``B`` (-A), ``D`` (-C), ``H`` (-G), ``V`` (-T)
 - Homozygous deletion: ``-`` (1 bp per reference base, preserving coordinates)
-- Unread / uncalled position where reference != N: ``.``
-- Reference assembly N that is unread: ``N`` (and ``n`` if a call over a
-  reference N is deliberately suppressed)
+- Unread / undetermined position in the sample (including reference ``N``): ``N``
 - Lowercase base letter (``a``, ``c``, ``g``, ``t``, ``r``, ``y``, ``s``,
-  ``w``, ``k``, ``m``, ``b``, ``d``, ``h``, ``v``): an insertion starts
-  immediately after that 1-based reference position; the diploid inserted
-  sequence lives in a trailing insertion contig ``<chrom>_<pos>``.
+  ``w``, ``k``, ``m``, ``b``, ``d``, ``h``, ``v``): alphabetic case changes
+  only to signal an insertion immediately after that 1-based reference
+  position; the diploid inserted sequence lives in a trailing insertion
+  contig ``<chrom>_<pos>``.
 """
 
 from __future__ import annotations
@@ -53,7 +52,6 @@ _PAIR_TO_CODE: dict[tuple[str, str], str] = {
     ("-", "G"): "H",
     ("-", "T"): "V",
     ("-", "-"): "-",
-    (".", "."): ".",
     ("N", "N"): "N",
 }
 
@@ -76,7 +74,6 @@ _CODE_TO_PAIR: dict[str, tuple[str, str]] = {
     "H": ("G", "-"),
     "V": ("T", "-"),
     "-": ("-", "-"),
-    ".": (".", "."),
     "N": ("N", "N"),
 }
 
@@ -106,17 +103,14 @@ def normalize_allele_char(base: str) -> str:
 def encode_diploid_pair(allele1: str, allele2: str, *, ref_base: str = "A") -> str:
     """Encode an unordered pair of single-position alleles into one consensus char.
 
-    Any missing (``.``) or undetermined (``N``) allele produces a homozygous
-    unread symbol per the specification (``N`` when ``ref_base == 'N'``, else
-    ``.``).
+    Any missing (``.``) or undetermined (``N``) allele produces homozygous
+    unread ``N`` per the specification.
     """
+    _ = ref_base
     a1 = normalize_allele_char(allele1)
     a2 = normalize_allele_char(allele2)
-    ref_u = ref_base.upper()
-    if a1 in (".", "N") or a2 in (".", "N"):
-        return "N" if ref_u == "N" else "."
     if a1 not in ("A", "C", "G", "T", "-") or a2 not in ("A", "C", "G", "T", "-"):
-        return "N" if ref_u == "N" else "."
+        return "N"
     key = (a1, a2) if a1 <= a2 else (a2, a1)
     return _PAIR_TO_CODE[key]
 
@@ -128,12 +122,17 @@ def decode_diploid_base(code: str) -> tuple[str, str]:
     can keep non-deletion bases aligned on haplotype 1 and deletions on
     haplotype 2.
     """
+    if code == "n":
+        raise WGSExtractError(
+            "Unsupported diploid consensus FASTA character 'n'; "
+            "lowercase is reserved for insertion anchors (ACGT/RYSWKM/BDHV)."
+        )
     upper = code.upper()
     if upper in _CODE_TO_PAIR:
         return _CODE_TO_PAIR[upper]
     raise WGSExtractError(
         f"Unsupported diploid consensus FASTA character {code!r}; "
-        "expected ACGT, RYSWKM, BDHV, '-', '.', or 'N'."
+        "expected ACGT, RYSWKM, BDHV, '-', or 'N'."
     )
 
 
@@ -239,7 +238,7 @@ def decode_insertion_seq(ins_seq: str) -> tuple[str, str]:
                 "nested insertions inside an insertion contig are not permitted."
             )
         a1, a2 = decode_diploid_base(ch)
-        if a1 in (".", "N") or a2 in (".", "N"):
+        if a1 == "N" or a2 == "N":
             raise WGSExtractError(
                 f"Insertion contig contains undetermined base {ch!r}."
             )

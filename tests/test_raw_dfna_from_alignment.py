@@ -6,6 +6,8 @@ from __future__ import annotations
 import gzip
 from pathlib import Path
 
+import pytest
+
 from tests.htslib_helpers import needs_htslib, snp_sample
 from wgsextract_cli import api
 from wgsextract_cli.api import RawToFastaParams
@@ -34,7 +36,7 @@ def test_to_fasta_from_a_bam_calls_its_gvcf_first(tmp_path: Path) -> None:
         assert ref[int(pos) - 1] == ref_base
         assert sequence[int(pos) - 1] == alt  # homozygous ALT
     assert sequence[1500 - 1] == ref[1500 - 1]  # covered reference
-    assert sequence[100 - 1] == "."  # no reads there: unread
+    assert sequence[100 - 1] == "N"  # no reads there: unread ('N')
 
 
 def test_to_fasta_refuses_to_write_over_its_bam_before_calling(tmp_path: Path) -> None:
@@ -54,3 +56,48 @@ def test_to_fasta_refuses_to_write_over_its_bam_before_calling(tmp_path: Path) -
     assert result.exit_code and "would overwrite the input" in result.error.message
     assert Path(sample.bam).read_bytes() == before
     assert not (tmp_path / "o" / "bcftools.g.vcf.gz").exists()
+
+
+def test_1969_cli_uncalled_n_accepted_and_removed_flags_rejected(
+    tmp_path: Path,
+) -> None:
+    """#1969: CLI accepts --uncalled n and rejects removed --mask-ref-n / --uncalled dot."""
+    from wgsextract_cli.cli.parser import build_parser
+
+    parser, _ = build_parser()
+    parsed = parser.parse_args(
+        [
+            "raw",
+            "to-fasta",
+            "--input",
+            str(tmp_path / "in.g.vcf.gz"),
+            "--ref",
+            str(tmp_path / "ref.fa"),
+            "--uncalled",
+            "n",
+        ]
+    )
+    assert parsed.uncalled == "n"
+    for bad_args in (
+        [
+            "raw",
+            "to-fasta",
+            "--input",
+            "in.g.vcf.gz",
+            "--ref",
+            "ref.fa",
+            "--mask-ref-n",
+        ],
+        [
+            "raw",
+            "to-fasta",
+            "--input",
+            "in.g.vcf.gz",
+            "--ref",
+            "ref.fa",
+            "--uncalled",
+            "dot",
+        ],
+    ):
+        with pytest.raises(SystemExit):
+            parser.parse_args(bad_args)

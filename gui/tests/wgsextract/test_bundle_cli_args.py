@@ -204,6 +204,7 @@ class BundleSandbox:
             "row.code": "hs38",
             "row.final": "hs38.fa.gz",
             "row.name": "multiqc",
+            "row.tool": "multiqc",
             "out_dir": str(data / "output"),
             "dataset_library": str(data / "datasets"),
             "reference_genome_library": str(data / "reference" / "genomes"),

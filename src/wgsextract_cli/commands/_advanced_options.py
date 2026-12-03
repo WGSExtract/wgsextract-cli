@@ -102,7 +102,6 @@ ADVANCED_OPTIONS: dict[str, tuple[str, ...]] = {
         "--min-dp",
         "--min-gq",
         "--include-filtered",
-        "--mask-ref-n",
         "--mask",
         "--reference-code",
     ),

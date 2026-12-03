@@ -157,3 +157,18 @@ def test_host_label_names_the_computer_as_people_do(
     host_is_arm64.cache_clear()
     assert host_label() == label
     host_is_arm64.cache_clear()
+
+
+def test_list_includes_wgsextract_cli_first_as_mandatory(host, capsys):
+    """WGSExtract-cli appears as the first mandatory tool with its version."""
+    from wgsextract_cli import __version__
+
+    code, document = _json(capsys, "deps", "list")
+
+    assert code == 0
+    first = document["details"]["tools"][0]
+    assert first["name"] == "WGSExtract-cli"
+    assert first["group"] == "mandatory"
+    assert first["status"] == "installed"
+    assert first["version"] == f"wgsextract {__version__}"
+    assert not first["can_install"] and not first["can_uninstall"]

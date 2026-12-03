@@ -57,6 +57,7 @@
             "status": "{{status}}",
             "values": {
               "name": "{{name}}",
+              "tool": "{{tool}}",
               "usedBy": "{{usedBy}}",
               "details": "{{details}}",
               "environment": "{{environment}}",
@@ -78,7 +79,7 @@
                 "arguments": [
                   "deps",
                   "install",
-                  "{{row.name}}"
+                  "{{row.tool}}"
                 ]
               },
               "iconName": "download",
@@ -99,7 +100,7 @@
                 "arguments": [
                   "deps",
                   "install",
-                  "{{row.name}}",
+                  "{{row.tool}}",
                   "--accept-license"
                 ]
               },
@@ -128,7 +129,7 @@
                 "arguments": [
                   "deps",
                   "uninstall",
-                  "{{row.name}}"
+                  "{{row.tool}}"
                 ]
               },
               "confirm": {
@@ -156,7 +157,7 @@
                   "deps",
                   "check",
                   "--tool",
-                  "{{row.name}}"
+                  "{{row.tool}}"
                 ]
               },
               "visibleWhen": [
@@ -185,7 +186,7 @@
                   "deps",
                   "check",
                   "--tool",
-                  "{{row.name}}"
+                  "{{row.tool}}"
                 ]
               },
               "visibleWhen": [

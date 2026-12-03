@@ -7,7 +7,7 @@ import { commandContext, renderIconTitle, renderLoadingBox } from "../model.js";
 import { ensureDataSource } from "../operations.js";
 import { isSectionCollapsible, isSectionExpanded, sectionExpansionKey } from "../section-expansion.js";
 import { state } from "../state.js";
-import { renderActionRows } from "./actions.js";
+import { isCheckSelectionAction, renderActionRows, renderInlineCheckSelectionActions } from "./actions.js";
 import { renderCertificationDirectory } from "./certification-directory.js";
 import { matrixClaims } from "./checkbox-matrix.js";
 import { renderControls } from "./controls.js";
@@ -130,8 +130,15 @@ export function renderSection(section: PageSection, page: BundlePage, invocation
     if (!expanded) return `<section class="${sectionClass}"${labelledBy}>${header}${hiddenSectionBody(section)}</section>`;
     const controls = visibleControls(section, state.uiMode);
     // Actions a checkbox matrix shows in its rows aren't repeated below it.
-    const matrixActions = matrixClaims(section.controls ?? []).actions;
+    const claims = matrixClaims(section.controls ?? []);
+    const matrixActions = claims.actions;
     const sectionActions = visibleActions(section.actions, state.uiMode).filter((action) => !matrixActions.has(String(action.id ?? "")));
+    const renderedControls = controls.filter((control) => !claims.rows.has(control.id));
+    const endsWithInlineGroup = renderedControls.at(-1)?.kind === "checkboxGroup" && renderedControls.at(-1)?.layout === "inline";
+    const inlineCheckButtons = endsWithInlineGroup && sectionActions.length > 0 && sectionActions.every(isCheckSelectionAction)
+        ? renderInlineCheckSelectionActions(sectionActions, context)
+        : "";
+    const remainingActions = inlineCheckButtons ? [] : sectionActions;
     // The users workspace heads the section that edits its settings file.
     const workspaceRows = page.id === "settings" && controls.some((control) => control.kind === "configEditor")
         ? renderWorkspaceLocationRows() : "";
@@ -140,12 +147,12 @@ export function renderSection(section: PageSection, page: BundlePage, invocation
       ${controls.length
         ? `<div class="controls">
         ${workspaceRows}
-        ${renderControls(controls, context, location, invocations, reportSetupRequired)}
+        ${renderControls(controls, context, location, invocations, reportSetupRequired, inlineCheckButtons)}
       </div>`
         : ""}
       ${state.loadingDataSources.has(key) ? renderLoadingBox(state.labels.loadingTitle) : ""}
       ${section.dataSource && !setupErrorReported ? renderDataSourceError(key) : ""}
-      ${sectionActions.length ? renderActionRows(sectionActions, context, location, invocations) : ""}
+      ${remainingActions.length ? renderActionRows(remainingActions, context, location, invocations) : ""}
     `;
     return `
     <section class="${sectionClass}"${labelledBy}${collapsible ? "" : ` id="${escapeAttribute(bodyID)}"`}>

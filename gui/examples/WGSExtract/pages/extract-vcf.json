@@ -23,13 +23,6 @@
           "tooltip": "controls.vcf.vcf-inputs.vcf_path.tooltip"
         },
         {
-          "id": "ref_path",
-          "label": "controls.vcf.vcf-inputs.ref_path.label",
-          "kind": "path",
-          "tooltip": "controls.vcf.vcf-inputs.ref_path.tooltip",
-          "advancedOnly": true
-        },
-        {
           "id": "out_dir",
           "label": "controls.vcf.vcf-inputs.out_dir.label",
           "kind": "path",
@@ -385,6 +378,7 @@
       "subtitle": "sections.cli.dfna-from-gvcf.subtitle",
       "iconName": "fasta",
       "textIcon": "🧬",
+      "advancedOnly": true,
       "controls": [
         {
           "id": "dfna_region",
@@ -415,6 +409,7 @@
           "resultCard": true,
           "title": "actions.cli.raw-to-fasta.title",
           "tooltip": "actions.cli.raw-to-fasta.tooltip",
+          "advancedOnly": true,
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [

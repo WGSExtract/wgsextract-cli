@@ -87,12 +87,13 @@ export function renderCheckboxMatrix(
 
 function renderCell(row: ControlSpec, option: ControlOption, checked: boolean, unavailable: string | undefined): string {
     const title = escapeAttribute(`${row.label ?? row.id} ${option.title ?? option.id}`);
-    // A fixed cell is a type the tool always calls: shown checked, never a choice.
+    // A fixed cell's types always toggle together for its caller; keep it clickable when installed so users can
+    // re-enable an individual caller after Deselect All.
     if (option.fixed === true) {
         const why = unavailable ?? String(option.disabledTooltip ?? "");
-        return `<label class="fixed"${why ? ` data-tooltip="${escapeAttribute(why)}" tabindex="0"` : ""}><input type="checkbox" checked disabled aria-label="${title}"></label>`;
+        return `<label class="fixed${unavailable ? " disabled" : ""}"${why ? ` data-tooltip="${escapeAttribute(why)}" tabindex="0"` : ""}><input type="checkbox" data-check-group="${escapeAttribute(row.id)}" value="${escapeAttribute(option.id)}" data-check-fixed="true" aria-label="${title}"${checked ? " checked" : ""}${unavailable ? " disabled" : ""}></label>`;
     }
-    return `<label${unavailable ? ` class="disabled"` : ""}><input type="checkbox" data-check-group="${escapeAttribute(row.id)}" value="${escapeAttribute(option.id)}" aria-label="${title}"${checked && !unavailable ? " checked" : ""}${unavailable ? " disabled" : ""}></label>`;
+    return `<label${unavailable ? ` class="disabled"` : ""}><input type="checkbox" data-check-group="${escapeAttribute(row.id)}" value="${escapeAttribute(option.id)}" aria-label="${title}"${checked ? " checked" : ""}${unavailable ? " disabled" : ""}></label>`;
 }
 
 /** The section's actions by id, titled for the current mode; those Basic mode hides are missing. */

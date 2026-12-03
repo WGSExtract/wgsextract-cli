@@ -187,7 +187,7 @@ def _reconstruct_span(
         ch = cons_seq[idx].upper() if ignore_insertions else cons_seq[idx]
         pos1 = region_start1 + idx
         ref_b = ref_seq[idx]
-        if ch in (".", "N", "n"):
+        if ch == "N":
             raise WGSExtractError(
                 f"Cannot anchor deletion across unread position {chrom}:{pos1} "
                 "without fabricating a reference call."
@@ -486,7 +486,7 @@ def _emit_contig_gvcf(
         return index < length and cons_seq[index].upper() in DELETION_CHARS
 
     def is_uncalled_at(index: int) -> bool:
-        return index < length and cons_seq[index] in (".", "N", "n")
+        return index < length and cons_seq[index] == "N"
 
     def is_hom_ref_at(index: int) -> bool:
         return (
@@ -560,10 +560,10 @@ def _emit_contig_gvcf(
                 "cannot be converted to a sequence-defined gVCF allele."
             )
 
-        # Uncalled / unread / ref-N positions
-        if ch in (".", "N", "n"):
+        # Uncalled / unread positions
+        if ch == "N":
             flush_ref_block(i - 1)
-            if emit_nocall_blocks and ch == ".":
+            if emit_nocall_blocks:
                 if nocall_start is None:
                     nocall_start = i
             else:
@@ -573,7 +573,7 @@ def _emit_contig_gvcf(
 
         flush_nocall_block(i - 1)
 
-        # Deletion starting directly at i (pos 1 or immediately after unread '.'/'N')
+        # Deletion starting directly at i (pos 1 or immediately after unread 'N')
         if ch_u in DELETION_CHARS:
             flush_ref_block(i - 1)
             span_start = i

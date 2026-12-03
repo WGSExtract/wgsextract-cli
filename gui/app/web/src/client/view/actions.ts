@@ -18,14 +18,39 @@ export function renderActionRows(actions: ActionSpec[], context: CommandContext,
     rows.set(row, group);
   }
   return [...rows.values()]
-    .map((group) => renderActions(group, context, owner, false, invocations))
+    .map((group) => renderActions(group, context, owner, false, invocations, undefined, group.length > 1))
     .filter(Boolean)
     .map((html) => `<div class="action-row">${html}</div>`)
     .join("");
 }
 
+/** Whether an action selects checkboxes instead of running a command. */
+export function isCheckSelectionAction(action: ActionSpec): boolean {
+  return checkSelection(action) !== undefined;
+}
+
+/** Renders standalone checkbox-selecting buttons (e.g. Select All / Deselect All) inline beside a control row. */
+export function renderInlineCheckSelectionActions(actions: ActionSpec[], context: CommandContext): string {
+  const resolvedContext = contextWithFileState(context);
+  const buttons = actions
+    .filter((action) => isActionVisible(action, resolvedContext))
+    .flatMap((action) => {
+      const select = checkSelection(action);
+      return select ? [renderCheckSelectButton(action, select)] : [];
+    });
+  return buttons.length ? `<span class="control-row-actions">${buttons.join("")}</span>` : "";
+}
+
 /** `unavailable`, when given, disables every action with that reason (a checkbox matrix row whose tool isn't installed). */
-export function renderActions(actions: ActionSpec[], context: CommandContext, owner: ManifestLocation, compact = false, invocations: ActionInvocations = new Map(), unavailable?: string) {
+export function renderActions(
+  actions: ActionSpec[],
+  context: CommandContext,
+  owner: ManifestLocation,
+  compact = false,
+  invocations: ActionInvocations = new Map(),
+  unavailable?: string,
+  hoistPrechecks = false,
+) {
   const resolvedContext = contextWithFileState(context);
   // A checkbox-selecting action (Select all, Deselect all, Recommended) sits on the button line of the action before it.
   const companions = new Map<ActionSpec, string[]>();
@@ -39,7 +64,8 @@ export function renderActions(actions: ActionSpec[], context: CommandContext, ow
     if (!select) previous = action;
     return true;
   });
-  return shown
+  const hoistedPrechecks: string[] = [];
+  const items = shown
     .map((action) => {
       const select = checkSelection(action);
       if (select) {
@@ -64,6 +90,15 @@ export function renderActions(actions: ActionSpec[], context: CommandContext, ow
       const tooltipText = actionTooltipText(action.tooltip ?? command, disabledText ?? (isLoadingPrecheck ? state.labels.refreshingTitle : ""));
       const roleClass = action.role === "destructive" ? "danger" : action.role === "primary" ? "primary" : "secondary";
       const showsPrecheck = Boolean(precheck?.message);
+      const precheckHTML = [
+        showsPrecheck && precheck ? renderPrecheckBanner(precheck) : isLoadingPrecheck ? renderLoadingInline(state.labels.refreshingTitle) : "",
+        state.actionPrecheckErrors.has(precheckKey)
+          ? renderInlineError(state.actionPrecheckErrors.get(precheckKey), `<button type="button" data-retry-precheck="${escapeAttribute(precheckKey)}">${escapeHTML(state.labels.retryButtonTitle)}</button>`)
+          : "",
+      ].filter(Boolean).join("");
+      if (hoistPrechecks && precheckHTML) {
+        hoistedPrechecks.push(precheckHTML);
+      }
       const noticeKey = actionNoticeKey(reference, resolvedContext);
       const key = invocations.size.toString(36);
       invocations.set(key, { action, reference, context: resolvedContext });
@@ -74,11 +109,8 @@ export function renderActions(actions: ActionSpec[], context: CommandContext, ow
       const badgeID = badge ? `action-certification-${key}` : "";
       const describedBy = [statusID, badgeID].filter(Boolean).join(" ");
       return `
-        <span class="action-stack${compact ? " compact" : ""}${showsPrecheck ? " has-precheck" : ""}" data-tooltip="${escapeAttribute(tooltipText)}">
-          ${showsPrecheck && precheck ? renderPrecheckBanner(precheck) : isLoadingPrecheck ? renderLoadingInline(state.labels.refreshingTitle) : ""}
-          ${state.actionPrecheckErrors.has(precheckKey)
-            ? renderInlineError(state.actionPrecheckErrors.get(precheckKey), `<button type="button" data-retry-precheck="${escapeAttribute(precheckKey)}">${escapeHTML(state.labels.retryButtonTitle)}</button>`)
-            : ""}
+        <span class="action-stack${compact ? " compact" : ""}${showsPrecheck && !hoistPrechecks ? " has-precheck" : ""}" data-tooltip="${escapeAttribute(tooltipText)}">
+          ${!hoistPrechecks ? precheckHTML : ""}
           <span class="action-button-line">
           <button type="button" class="action-button ${roleClass} ${compact ? "compact" : ""} ${action.iconOnly ? "icon-only" : ""}" data-action-id="${escapeAttribute(action.id)}"
             ${action.iconOnly ? `aria-label="${escapeAttribute(action.title)}"` : ""}
@@ -100,6 +132,8 @@ export function renderActions(actions: ActionSpec[], context: CommandContext, ow
       `;
     })
     .join("");
+  const bannerRow = hoistedPrechecks.length ? `<div class="action-row-prechecks">${hoistedPrechecks.join("")}</div>` : "";
+  return `${bannerRow}${items}`;
 }
 
 /** A checkbox-selecting action's group and kind: `"checkSelection": { "control": "formats", "kind": "all" }`. */

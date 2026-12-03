@@ -3,7 +3,7 @@ import type { ConfigSetting, ControlSpec } from "../../../shared/types.js";
 import { delegateControls, requiredDataset } from "./delegated-controls.js";
 import { invalidateAfterFieldChange } from "./list-cache.js";
 import { findControl } from "./model.js";
-import { checkedOptionsChanged, clearDataSourceCache, clearFileStateCache, configSettingChanged, fieldValueChanged, loadConfig, persistBundleState, saveConfig } from "./operations.js";
+import { checkedOptionGroupsChanged, checkedOptionsChanged, clearDataSourceCache, clearFileStateCache, configSettingChanged, fieldValueChanged, loadConfig, persistBundleState, saveConfig } from "./operations.js";
 import { chooseLocalPath } from "./path-picker.js";
 import { scheduleRender } from "./rerender.js";
 import { state } from "./state.js";
@@ -32,10 +32,15 @@ export function bindFieldEvents(root: HTMLElement) {
         "input[data-check-group]": async (input) => {
             if (!(input instanceof HTMLInputElement)) return;
             const groupID = requiredDataset(input, "checkGroup");
-            const selected = state.checkedOptions[groupID] ?? new Set<string>();
-            state.checkedOptions[groupID] = selected;
-            input.checked ? selected.add(input.value) : selected.delete(input.value);
-            await checkedOptionsChanged(selected, findControl(groupID));
+            const control = findControl(groupID);
+            const selected = new Set(state.checkedOptions[groupID] ?? (control.options ?? []).filter((option) => option.selected).map((option) => option.id));
+            const targetIDs = input.dataset.checkFixed === "true"
+                ? (control.options ?? []).filter((option) => option.fixed === true).map((option) => option.id)
+                : [input.value];
+            for (const id of targetIDs) {
+                input.checked ? selected.add(id) : selected.delete(id);
+            }
+            await checkedOptionsChanged(selected, control);
             clearFieldDataSourcesAndRender(groupID);
         },
         "[data-config-path]": async (input) => {
@@ -54,7 +59,21 @@ export function bindFieldEvents(root: HTMLElement) {
             consumeClick(event);
             const groupID = requiredDataset(button, "checkBulk");
             const control = findControl(groupID);
-            const selected = bulkSelection(control, requiredDataset(button, "bulk"), state.checkedOptions[groupID], state.uiMode);
+            const kind = requiredDataset(button, "bulk");
+            if (control.kind === "checkboxMatrix") {
+                const rowIDs = Array.isArray(control.matrixRows) ? control.matrixRows.map(String) : [];
+                const updates = rowIDs.map((rowID) => {
+                    const rowControl = findControl(rowID);
+                    return {
+                        control: rowControl,
+                        selectedIDs: bulkSelection(rowControl, kind, state.checkedOptions[rowID], state.uiMode),
+                    };
+                });
+                await checkedOptionGroupsChanged(updates);
+                clearFieldDataSourcesAndRender(groupID);
+                return;
+            }
+            const selected = bulkSelection(control, kind, state.checkedOptions[groupID], state.uiMode);
             state.checkedOptions[groupID] = selected;
             await checkedOptionsChanged(selected, control);
             clearFieldDataSourcesAndRender(groupID);

@@ -15,7 +15,14 @@ import { renderLibraryList } from "./library-list.js";
 import { pathInputAttributes } from "./path-input.js";
 
 /** Consecutive `"layout": "inline"` checkbox groups share one row, each with its options side by side. */
-export function renderControls(controls: ControlSpec[], context: CommandContext, location: ManifestLocation, invocations: ActionInvocations, reportSetupRequired?: ReportSetupRequired): string {
+export function renderControls(
+    controls: ControlSpec[],
+    context: CommandContext,
+    location: ManifestLocation,
+    invocations: ActionInvocations,
+    reportSetupRequired?: ReportSetupRequired,
+    trailingInlineHtml = "",
+): string {
     const isInline = (control: ControlSpec) => control.kind === "checkboxGroup" && control.layout === "inline";
     // A checkbox matrix shows its row groups itself.
     const claimed = matrixClaims(controls).rows;
@@ -37,6 +44,9 @@ export function renderControls(controls: ControlSpec[], context: CommandContext,
         }
         flush();
         html += renderControl(control, context, location, invocations, controls, reportSetupRequired);
+    }
+    if (row.length && trailingInlineHtml) {
+        row.push(trailingInlineHtml);
     }
     flush();
     return html;

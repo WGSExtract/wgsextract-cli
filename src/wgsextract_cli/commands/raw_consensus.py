@@ -256,13 +256,13 @@ def run_to_fasta(params: RawToFastaParams) -> None:
             gvcf = is_gvcf(prepared_vcf)
             uncalled = params.uncalled
             if uncalled == "auto":
-                uncalled = "dot" if gvcf else "ref"
+                uncalled = "n" if gvcf else "ref"
                 logging.info(
                     "Uncalled positions will be %s (%s).",
-                    "marked unread ('.', or 'N' over reference N)"
-                    if uncalled == "dot"
+                    "marked unread ('N')"
+                    if uncalled == "n"
                     else "left as the reference base",
-                    "gVCF input" if uncalled == "dot" else "variant-only VCF input",
+                    "gVCF input" if uncalled == "n" else "variant-only VCF input",
                 )
 
             lengths = _reference_lengths(ref)
@@ -290,7 +290,6 @@ def run_to_fasta(params: RawToFastaParams) -> None:
                         include_filtered=params.include_filtered,
                         min_dp=params.min_dp,
                         min_gq=params.min_gq,
-                        mask_ref_n=params.mask_ref_n,
                         mask_bed=mask,
                     )
                 run_command(
@@ -314,7 +313,6 @@ def run_to_fasta(params: RawToFastaParams) -> None:
                         include_filtered=params.include_filtered,
                         min_dp=params.min_dp,
                         min_gq=params.min_gq,
-                        mask_ref_n=params.mask_ref_n,
                         mask_bed=mask,
                     )
                 run_command(
@@ -350,8 +348,7 @@ def run_to_fasta(params: RawToFastaParams) -> None:
         f"{stats.called_hom_alt_snvs:,} hom-alt SNV | "
         f"{stats.called_het_del_bases:,} het-del | "
         f"{stats.called_hom_del_bases:,} hom-del | "
-        f"{stats.unread_bases:,} unread (.) | "
-        f"{stats.ref_n_bases:,} ref-N\n"
+        f"{stats.unread_bases:,} unread (N)\n"
     )
 
 

@@ -137,7 +137,7 @@ test("a tool whose licence must be accepted installs only after a confirmation t
     const install = control.rowActions.find((action) => action.id === "tool-install-licensed");
     const row = items(depsList).items.find((item) => item.id === "dorado");
 
-    assert.deepEqual(install.command.arguments.slice(-2), ["{{row.name}}", "--accept-license"]);
+    assert.deepEqual(install.command.arguments.slice(-2), ["{{row.tool}}", "--accept-license"]);
     assert.ok(install.confirm?.message);
     assert.deepEqual(
         [row.values.license, row.values.licenseTerms, row.values.licenseUrl],
@@ -145,19 +145,45 @@ test("a tool whose licence must be accepted installs only after a confirmation t
     );
 });
 
-test("Tools rows list installed tools first (mandatory, pre-installed, the rest), then missing, then unavailable", () => {
-    const order = items({ details: { tools: [
+test("Tools displays wgse-deepvariant as deepvariant-WGSE and run_deepvariant as deepvariant while keeping CLI tool IDs", () => {
+    const rows = items({ details: { tools: [
+        tool({ name: "wgse-deepvariant", status: "missing", can_install: true, environment: "deepvariant" }),
+        tool({ name: "run_deepvariant", status: "missing", note: "Install Docker DeepVariant." }),
+    ] } }).items;
+    assert.deepEqual(rows.map((row) => [row.id, row.values.name, row.values.tool]), [
+        ["run_deepvariant", "deepvariant", "run_deepvariant"],
+        ["wgse-deepvariant", "deepvariant-WGSE", "wgse-deepvariant"],
+    ]);
+});
+
+test("Tools rows list WGSExtract-cli first, then mandatory, pre-installed (including host-installed non-removable tools), then all optional alphabetically", () => {
+    const rows = items({ details: { tools: [
         tool({ name: "sambamba", status: "unavailable" }),
         tool({ name: "plink2" }),
-        tool({ name: "Gatk", status: "installed", path: "pixi run -e gatk gatk", environment: "gatk" }),
+        tool({ name: "Gatk", status: "installed", path: "pixi run -e gatk gatk", environment: "gatk", can_uninstall: true }),
         tool({ name: "minimap2", status: "installed", path: "/env/bin/minimap2", preinstalled: true }),
+        tool({ name: "java", status: "installed", path: "/usr/bin/java", runtime: "native" }),
+        tool({ name: "multiqc", status: "installed", path: "/usr/local/bin/multiqc", runtime: "native", environment: "multiqc" }),
         tool({ name: "bcftools", group: "mandatory", status: "installed", path: "/env/bin/bcftools" }),
+        tool({ name: "WGSExtract-cli", group: "mandatory", status: "installed", path: "/env/bin/wgsextract", runtime: "pixi", version: "wgsextract 0.12.0" }),
         tool({ name: "delly" }),
-        tool({ name: "abc", status: "installed", path: "pixi run -e abc abc", environment: "abc" }),
+        tool({ name: "abc", status: "installed", path: "pixi run -e abc abc", environment: "abc", can_uninstall: true }),
         tool({ name: "bwa-mem3", status: "unavailable" }),
-    ] } }).items.map((row) => row.id);
+    ] } }).items;
 
-    assert.deepEqual(order, ["bcftools", "minimap2", "abc", "Gatk", "delly", "plink2", "bwa-mem3", "sambamba"]);
+    assert.deepEqual(rows.map((row) => row.id), [
+        "WGSExtract-cli", "bcftools",
+        "java", "minimap2", "multiqc",
+        "abc", "bwa-mem3", "delly", "Gatk", "plink2", "sambamba",
+    ]);
+    assert.equal(rows[0].status, "installed");
+    assert.deepEqual(rows[0].tags.map((tag) => tag.id), ["mandatory"]);
+    assert.equal(rows[0].values.details, "wgsextract 0.12.0");
+    assert.equal(rows[0].values.environment, "default");
+    assert.equal(rows[0].values.action, "");
+    assert.match(rows[0].tooltip, /Settings: Setup/);
+    assert.deepEqual(rows[2].tags.map((tag) => tag.id), ["pre-installed"]);
+    assert.deepEqual(rows[4].tags.map((tag) => tag.id), ["pre-installed"]);
 });
 
 test("a table's keyword filter keeps rows holding every typed word, in any case", () => {

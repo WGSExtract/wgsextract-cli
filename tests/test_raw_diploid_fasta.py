@@ -135,16 +135,16 @@ def _blk(
         ("-", "G", "H"),
         ("-", "T", "V"),
         ("-", "-", "-"),
-        (".", ".", "."),
-        ("A", ".", "."),
-        ("N", "A", "."),
+        (".", ".", "N"),
+        ("A", ".", "N"),
+        ("N", "A", "N"),
     ],
 )
 def test_diploid_code_scientific_contract(a1: str, a2: str, expected: str) -> None:
     """Every IUPAC diploid & BDHV het-deletion code encodes and decodes symmetrically."""
     assert encode_diploid_pair(a1, a2) == expected
     assert encode_diploid_pair(a2, a1) == expected
-    if expected not in (".", "N"):
+    if expected != "N":
         d1, d2 = decode_diploid_base(expected)
         assert encode_diploid_pair(d1, d2) == expected
 
@@ -226,7 +226,7 @@ def test_gvcf_to_dfna_encodes_all_variant_classes_and_headers(tmp_path: Path) ->
         "NAN"  # 11-13: ref-N absent (N), ref-N called (A), ref-N missing (N)
         "a"  # 14: hom ins AGG -> lowercase a
         "CGT"  # 15-17: ref block CGT
-        "..."  # 18-20: missing (.) + absent (..)
+        "NNN"  # 18-20: missing (N) + absent (NN)
         "Tb"  # 21-22: compound het TA->T,TAA -> T, b (-A + ins B after 22)
         "YR"  # 23-24: het MNV CG->TA
         "t"  # 25: compound ins TGG,TC -> lowercase t
@@ -245,8 +245,8 @@ def test_gvcf_to_dfna_encodes_all_variant_classes_and_headers(tmp_path: Path) ->
     assert fetched.splitlines()[-1] == "SH"
 
 
-def test_spanning_deletion_star_and_symbolic_del_and_mask_ref_n(tmp_path: Path) -> None:
-    """Spanning '*' SNV on opposite haplotype becomes BDHV instead of being dropped."""
+def test_spanning_deletion_star_and_symbolic_del(tmp_path: Path) -> None:
+    """Spanning '*' SNV on opposite haplotype becomes BDHV; unread and ref-N use 'N'."""
     ref_seq = "ACGTANNCGT"
     ref = _write_ref(tmp_path / "ref.fa", {"chr1": ref_seq})
     body = "".join(
@@ -254,10 +254,10 @@ def test_spanning_deletion_star_and_symbolic_del_and_mask_ref_n(tmp_path: Path) 
             _rec(1, "A", "<NON_REF>", "0/0", info="END=2"),
             _rec(3, "GT", "G,<NON_REF>", "0/1"),  # het del T at pos 4
             _rec(4, "T", "*,C,<NON_REF>", "1/2"),  # spanning del + C at pos 4 -> D (-C)
-            _rec(5, "A", "<NON_REF>", "0/."),  # partial missing -> '.'
+            _rec(5, "A", "<NON_REF>", "0/."),  # partial missing -> 'N'
             _rec(
                 6, "N", "G,<NON_REF>", "1/1"
-            ),  # called over ref N -> 'n' with --mask-ref-n
+            ),  # called over ref N -> 'G' (never lowercase 'n')
             # pos 7 is ref N absent -> 'N'
             _rec(
                 8, "C", "<DEL>", "0/1", info="SVTYPE=DEL;END=10"
@@ -276,7 +276,6 @@ def test_spanning_deletion_star_and_symbolic_del_and_mask_ref_n(tmp_path: Path) 
         str(ref),
         "--outdir",
         str(outdir),
-        "--mask-ref-n",
         "--no-compress",
     )
 
@@ -284,7 +283,7 @@ def test_spanning_deletion_star_and_symbolic_del_and_mask_ref_n(tmp_path: Path) 
     assert dfna.is_file()
     assert Path(f"{dfna}.fai").is_file()
     _, seqs = _read_dfna(dfna)
-    assert seqs["chr1"] == "ACGD.nNCHV"
+    assert seqs["chr1"] == "ACGDNGNCHV"
 
 
 def test_bidirectional_roundtrip_gvcf_dfna_gvcf_dfna(tmp_path: Path) -> None:
@@ -389,8 +388,8 @@ def test_quality_filters_bed_mask_and_region_slice(tmp_path: Path) -> None:
     headers, seqs = _read_dfna(dfna)
     # Masked insertion at pos 11 was dropped -> no insertion contigs.
     assert [n for n, _ in headers] == ["chr1:5-15"]
-    # Pos 5=A, 6-8=...(low DP), 9=.(low GQ), 10=.(FAIL), 11=.(BED mask), 12=W, 13-15=ACG
-    assert seqs["chr1:5-15"] == "A......WACG"
+    # Pos 5=A, 6-8=NNN(low DP), 9=N(low GQ), 10=N(FAIL), 11=N(BED mask), 12=W, 13-15=ACG
+    assert seqs["chr1:5-15"] == "ANNNNNNWACG"
 
     # Regional round-trip back to gVCF preserves pos 5, 12, 13-15.
     out_gvcf = tmp_path / "out_gvcf"
@@ -513,7 +512,9 @@ def test_1850_from_fasta_rejects_unanchored_deletion_and_truncated_insertion(
     """#1850: never fabricate an unread deletion anchor or accept truncated insertion LN."""
     ref = _write_ref(tmp_path / "ref.fa", {"chr1": "ACGTACGT"})
     cases = [
-        ("unanchored.dfna", ">chr1 [LN=8]\n.-......\n", "no adjacent called anchor"),
+        ("unanchored.dfna", ">chr1 [LN=8]\nN-NNNNNN\n", "no adjacent called anchor"),
+        ("dot_rejected.dfna", ">chr1 [LN=8]\nACGT.CGT\n", "Unsupported diploid"),
+        ("lower_n_rejected.dfna", ">chr1 [LN=8]\nACGTnCGT\n", "Unsupported diploid"),
         (
             "truncated.dfna",
             ">chr1 [LN=8]\nACGTaCGT\n>chr1_5 [LN=2] [anchor=chr1:5]\nG\n",
@@ -552,8 +553,8 @@ def test_1850_variant_only_rejected_calls_become_unread_and_ref_mismatch_checked
     )
     vcf = Path(bgzip_index(plain, tmp_path / "vars.vcf.gz"))
     _to(vcf, ref, tmp_path / "o1", min_dp=10, min_gq=20)
-    # Pos 1,6,8,9 absent -> ref; pos 2,3,4 rejected -> '.'; pos 5 rejected over ref N -> 'N'; pos 7 -> 'S'.
-    assert _read_dfna(tmp_path / "o1" / "vars.dfna.gz")[1] == {"chr1": "A...NASGT"}
+    # Pos 1,6,8,9 absent -> ref; pos 2,3,4,5 rejected -> 'N'; pos 7 -> 'S'.
+    assert _read_dfna(tmp_path / "o1" / "vars.dfna.gz")[1] == {"chr1": "ANNNNASGT"}
 
     bad_plain = tmp_path / "bad_ref.vcf"
     bad_plain.write_text(
@@ -764,7 +765,7 @@ def test_1850_ref_block_mismatch_undetermined_ins_haploid_het_and_csi_retire(
     )
     _to(n_ins, ref, tmp_path / "n1")
     dfna_n = tmp_path / "n1" / "nins.dfna.gz"
-    assert _read_dfna(dfna_n)[1] == {"chr1": "A.GTA"}
+    assert _read_dfna(dfna_n)[1] == {"chr1": "ANGTA"}
     _from(dfna_n, ref, tmp_path / "n2")
     out_gvcf = tmp_path / "n2" / "nins.g.vcf.gz"
     stale_csi = Path(f"{out_gvcf}.csi")

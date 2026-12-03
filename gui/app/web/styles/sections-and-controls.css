@@ -308,8 +308,15 @@ input[type="checkbox"] {
 .control-row {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-end;
+  align-items: center;
   gap: var(--space-2) var(--space-5);
+}
+
+.control-row-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }
 
 .option-inline {
@@ -443,7 +450,7 @@ input[type="checkbox"] {
   opacity: 0.5;
 }
 
-.checkbox-matrix-table label.fixed {
+.checkbox-matrix-table label.fixed.disabled {
   cursor: help;
 }
 

@@ -26,8 +26,6 @@
 "sections.info-bam.inputs.title" = "Entrées"  # i18n-source-hash:bbcf64a3
 "controls.info-bam.inputs.bam_path.label" = "BAM/CRAM"  # i18n-ignore i18n-source-hash:9516dd2d
 "controls.info-bam.inputs.bam_path.tooltip" = "Fichier BAM ou CRAM d’entrée."  # i18n-source-hash:1165be08
-"controls.info-bam.inputs.ref_path.label" = "Bibliothèque de données de référence"  # i18n-source-hash:34bb590d
-"controls.info-bam.inputs.ref_path.tooltip" = "Répertoire des données de référence par défaut pour les outils BAM/CRAM de cette page."  # i18n-source-hash:e668dc99
 "controls.info-bam.inputs.out_dir.label" = "Répertoire de sortie"  # i18n-source-hash:5006317a
 "controls.info-bam.inputs.out_dir.tooltip" = "Répertoire où les journaux, caches et résultats seront enregistrés."  # i18n-source-hash:e8866c7f
 "controls.info-bam.inputs.cram_version.label" = "Version CRAM de sortie"  # i18n-source-hash:2515bca9
@@ -161,8 +159,6 @@
 "controls.vcf.vcf-inputs.bam_path.tooltip" = "Entrée BAM ou CRAM alignée utilisée pour les appels SNP, indel, SV, CNV, FreeBayes, GATK et DeepVariant."  # i18n-source-hash:3f52a0a4
 "controls.vcf.vcf-inputs.vcf_path.label" = "Entrée VCF"  # i18n-source-hash:df5a158f
 "controls.vcf.vcf-inputs.vcf_path.tooltip" = "Un ou plusieurs fichiers VCF d’entrée. Les outils multi-VCF (comme VariantQC) traitent tous les fichiers sélectionnés ensemble ; les outils mono-VCF utilisent le premier fichier sélectionné."  # i18n-source-hash:adcab4a2
-"controls.vcf.vcf-inputs.ref_path.label" = "Bibliothèque de données de référence"  # i18n-source-hash:34bb590d
-"controls.vcf.vcf-inputs.ref_path.tooltip" = "Répertoire des données de référence par défaut pour les outils VCF de cette page."  # i18n-source-hash:fff988a2
 "controls.vcf.vcf-inputs.out_dir.label" = "Répertoire de sortie"  # i18n-source-hash:5006317a
 "controls.vcf.vcf-inputs.out_dir.tooltip" = "Répertoire où les journaux, caches et résultats seront enregistrés."  # i18n-source-hash:e8866c7f
 "sections.vcf.variant-calling.title" = "Appel de variants"  # i18n-source-hash:826f5c53
@@ -200,6 +196,10 @@
 "controls.vcf.variant-calling.vcf_callers.joint.tooltip" = "Cet outil trouve les SNP et les InDel ensemble, dans un seul VCF."  # i18n-source-hash:941c45d7
 "controls.vcf.variant-calling.vcf_callers.single.tooltip" = "Cet outil ne trouve que les variants structuraux."  # i18n-source-hash:8d37c861
 "controls.vcf.variant-calling.vcf_callers.none.disabledTooltip" = "Cochez au moins un type de variant pour cet outil."  # i18n-source-hash:35a9e21b
+"actions.vcf.variant-calling.select.all.title" = "Tout sélectionner"  # i18n-source-hash:86a599ef
+"actions.vcf.variant-calling.select.all.tooltip" = "Cocher chaque cellule de type de variant dans la matrice des outils."  # i18n-source-hash:d5ea0ca5
+"actions.vcf.variant-calling.select.none.title" = "Tout désélectionner"  # i18n-source-hash:bc039493
+"actions.vcf.variant-calling.select.none.tooltip" = "Décocher chaque cellule de type de variant dans la matrice des outils."  # i18n-source-hash:0d9b16f3
 "actions.vcf.variant-calling.vcf-call-delly.title" = "Delly"  # i18n-ignore
 "actions.vcf.variant-calling.vcf-call-delly.tooltip" = "Appeler les variants structuraux et de nombre de copies avec Delly, un outil pour lectures courtes. Chaque type a son propre VCF, sauf si Fusionné est coché."  # i18n-source-hash:640bdc98
 "actions.vcf.variant-calling.vcf-call-sniffles.title" = "Sniffles"  # i18n-ignore
@@ -522,7 +522,7 @@
 "controls.fastq.post-v063.multiqc-force.tooltip" = "Opt in to replacing multiqc_report.html. Otherwise choose a new output directory; existing reports are protected."  # i18n-ignore; TODO: translate
 "actions.fastq.post-v063.multiqc.title" = "Create offline MultiQC report"  # i18n-ignore; TODO: translate
 "actions.fastq.post-v063.multiqc.tooltip" = "Combine existing FastQC reports into local multiqc_report.html. FastQC-only aggregation; uploads, AI summaries and version checks are disabled."  # i18n-ignore; TODO: translate
-"controls.vcf.post-v063.scatter.label" = "Scatter Ultima GATK intervals"  # i18n-ignore; TODO: translate
+"controls.vcf.post-v063.scatter.label" = "GATK : répartir les intervalles Ultima"  # i18n-source-hash:30956ae3
 "controls.vcf.post-v063.scatter.tooltip" = "GATK only, Ultima flow-tagged inputs: opt in to interval scattering bounded by threads and RAM (6 GiB per worker; 4 GiB Java heap). Genotypes and annotations can change away from interval boundaries. Unchecked runs one unscattered process."  # i18n-ignore; TODO: translate
 "controls.ancestry.post-v063.tree-links.label" = "Print lineage tree links"  # i18n-ignore; TODO: translate
 "controls.ancestry.post-v063.tree-links.tooltip" = "Opt in to YFull/FTDNA Y-tree links or a YFull mtDNA tree link in command output. Links are printed, not opened automatically."  # i18n-ignore; TODO: translate
@@ -568,7 +568,7 @@
 "sections.microarray.post-v063.aadr-2m.subtitle" = "Formats cibles de fichiers de données brutes de génotype pouvant être extraits d’un fichier BAM/CRAM. La plupart sont, par définition, en Build 37. Certains anciens utilisaient le Build 36 et quelques-uns sont en Build 38. Ce n’est pas indiqué dans les fichiers."  # i18n-source-hash:5e7d6a50
 "options.vcf.v066.auto.title" = "Automatique (détecter d’après les lectures)"  # i18n-source-hash:00db55a1
 "options.vcf.v066.config-default.title" = "Utiliser la valeur de configuration"  # i18n-source-hash:53ab9256
-"controls.vcf.v066.deepvariant-model.label" = "Modèle DeepVariant"  # i18n-source-hash:b20e2fd3
+"controls.vcf.v066.deepvariant-model.label" = "DeepVariant : modèle"  # i18n-source-hash:0bf25351
 "controls.vcf.v066.deepvariant-model.tooltip" = "Automatique choisit ONT_R104 pour les lectures Nanopore détectées, ULTIMA pour les lectures Ultima avec balises de flux, sinon WGS. ONT_R104 équivaut à --ont de la CLI : chimie R10.4.1 uniquement, x86-64 uniquement (refusé sur Apple Silicon et ARM64). R9.4.1 n’est pas pris en charge, et l’absence d’avertissement ne prouve pas la prise en charge. DeepVariant ne fonctionne pas sous Windows natif."  # i18n-source-hash:0df52671
 "options.vcf.v066.deepvariant-model.ont.title" = "Oxford Nanopore R10.4.1 (ONT_R104, x86-64 uniquement)"  # i18n-source-hash:f5943a8b
 "options.vcf.v066.deepvariant-model.wgs.title" = "WGS"  # i18n-ignore
@@ -580,7 +580,7 @@
 "controls.vcf.v066.sv-tandem-repeats.tooltip" = "BED facultatif pour les appeleurs de SV à lectures longues, qui améliore les appels dans les répétitions. Vide n’envoie rien."  # i18n-source-hash:adff7504
 "sections.vcf.v066.clair3.title" = "Petits variants Clair3 (facultatif)"  # i18n-source-hash:94e06e63
 "sections.vcf.v066.clair3.subtitle" = "Appeleur Nanopore facultatif : Clair3 2.0.6 sous Linux (x86-64, ARM64) et sur les Mac Apple Silicon ; pas sous Windows ni sur les Mac Intel. L’installation ne l’inclut pas : exécutez pixi install -e clair3 dans l’environnement WGS Extract. DeepVariant reste l’appeleur Nanopore par défaut."  # i18n-source-hash:fa1cdde4
-"controls.vcf.v066.clair3-model.label" = "Modèle Clair3 (facultatif)"  # i18n-source-hash:497f8013
+"controls.vcf.v066.clair3-model.label" = "Clair3 : modèle (facultatif)"  # i18n-source-hash:13494b1d
 "controls.vcf.v066.clair3-model.placeholder" = "r1041_e82_400bps_sup_v500"  # i18n-ignore
 "controls.vcf.v066.clair3-model.tooltip" = "Nom ou répertoire du modèle correspondant au basecaller des lectures. Vide utilise clair3_model de config.toml, puis le basecaller indiqué dans l’en-tête BAM/CRAM ; si aucun n’en indique, l’exécution s’arrête et demande un modèle. Les modèles HiFi, Illumina et *_with_mv sont refusés."  # i18n-source-hash:5c437be9
 "actions.vcf.v066.clair3.title" = "Clair3"  # i18n-ignore
@@ -1116,11 +1116,11 @@
 "options.cli.value.delly.title" = "delly"  # i18n-ignore i18n-source-hash:8ae431c0
 "options.cli.value.pbsv.title" = "pbsv"  # i18n-ignore i18n-source-hash:b83d56d0
 "options.cli.value.sniffles.title" = "sniffles"  # i18n-ignore i18n-source-hash:c49d7b08
-"controls.cli.sv_ccs.label" = "Seuils CCS de pbsv"  # i18n-source-hash:2b94a4b2
+"controls.cli.sv_ccs.label" = "pbsv : seuils CCS"  # i18n-source-hash:24f34321
 "controls.cli.sv_ccs.tooltip" = "Utiliser les seuils CCS/HiFi de pbsv quand pbsv est l’outil d’appel."  # i18n-source-hash:97905368
 "controls.cli.cnv_ploidy.label" = "Ploïdie de base CNV"  # i18n-source-hash:3406d5af
 "controls.cli.cnv_ploidy.tooltip" = "Ploïdie de base pour delly cnv. Vide : 2."  # i18n-source-hash:094f7a2d
-"controls.cli.gatk_gpu.label" = "GATK sur GPU NVIDIA (Parabricks)"  # i18n-source-hash:b5875668
+"controls.cli.gatk_gpu.label" = "GATK : sur GPU NVIDIA (Parabricks)"  # i18n-source-hash:a074c296
 "controls.cli.gatk_gpu.tooltip" = "Exécuter sur un GPU NVIDIA avec Parabricks (Linux, Docker)."  # i18n-source-hash:28c41a3a
 "controls.cli.deepvariant_no_resume.label" = "DeepVariant : réexécuter chaque étape"  # i18n-source-hash:6db20634
 "controls.cli.deepvariant_no_resume.tooltip" = "Ignorer les étapes qu’une exécution précédente a terminées."  # i18n-source-hash:f14ffda9
@@ -1258,11 +1258,11 @@
 "options.cli.value.extract.title" = "extract"  # i18n-ignore i18n-source-hash:e4f23495
 "options.cli.value.align.title" = "align"  # i18n-ignore i18n-source-hash:ae21c64a
 "options.cli.value.index.title" = "index"  # i18n-ignore i18n-source-hash:e540cdd1
-"controls.cli.deepvariant_gpu.label" = "DeepVariant sur GPU NVIDIA"  # i18n-source-hash:93cc6fe6
+"controls.cli.deepvariant_gpu.label" = "DeepVariant : sur GPU NVIDIA (Parabricks)"  # i18n-source-hash:58f611bf
 "controls.cli.deepvariant_gpu.tooltip" = "Appeler sur un GPU NVIDIA : Parabricks, ou l’image GPU Ultima de Google (Linux x86-64, Docker)."  # i18n-source-hash:ec40bf01
-"controls.cli.deepvariant_batch_size.label" = "Taille de lot DeepVariant"  # i18n-source-hash:57e6ce21
+"controls.cli.deepvariant_batch_size.label" = "DeepVariant : taille de lot"  # i18n-source-hash:ce1628e3
 "controls.cli.deepvariant_batch_size.tooltip" = "Taille de lot de call_variants. Vide : 1024 ; 256 réduit le pic de mémoire."  # i18n-source-hash:cc61e6e6
-"controls.cli.deepvariant_checkpoint.label" = "Point de contrôle du modèle DeepVariant"  # i18n-source-hash:4ec9b3e7
+"controls.cli.deepvariant_checkpoint.label" = "DeepVariant : point de contrôle du modèle"  # i18n-source-hash:1d300872
 "controls.cli.deepvariant_checkpoint.tooltip" = "Un point de contrôle de modèle personnalisé au lieu du modèle intégré."  # i18n-source-hash:e887debf
 "controls.cli.deepvariant_force_step.label" = "DeepVariant : réexécuter depuis l’étape"  # i18n-source-hash:d4d9a5bb
 "controls.cli.deepvariant_force_step.tooltip" = "Réexécuter cette étape et celles qui utilisent ses sorties."  # i18n-source-hash:11d049d1
@@ -1301,7 +1301,7 @@
 "prerequisites.kinds.genome" = "génome de référence %{name}"  # i18n-source-hash:1e7c594d
 "prerequisites.kinds.annotation" = "données d'annotation %{name}"  # i18n-source-hash:91bbec91
 "pages.tools.title" = "Outils"  # i18n-source-hash:4fa8cc86
-"pages.tools.summary" = "Les outils obligatoires et optionnels qu’utilise WGS Extract, s’ils sont installés, et l’installation ou la suppression des outils optionnels."  # i18n-source-hash:1217d3e2
+"pages.tools.summary" = "Les outils obligatoires et optionnels qu’utilise WGS Extract, s’ils sont installés, et l’installation ou la suppression des outils optionnels. La mise à jour des outils obligatoires et préinstallés se fait dans le volet Paramètres : Configuration."  # i18n-source-hash:29eab7b6
 "sections.tools.tool-management.title" = "Outils obligatoires et optionnels"  # i18n-source-hash:38f8f5ba
 "sections.tools.tool-management.summary" = "Rempli par la vérification des dépendances (wgsextract deps list). Les outils optionnels viennent dans leur propre environnement Pixi : Installer le télécharge, Désinstaller le supprime."  # i18n-source-hash:82cf38ae
 "controls.tools.tool-management.tools.hideRows.label" = "Masquer les outils obligatoires et préinstallés"  # i18n-source-hash:66398577
@@ -1412,9 +1412,9 @@
 "controls.cli.dfna_region.label" = "Région (optionnelle)"  # i18n-source-hash:aaa401fd
 "controls.cli.dfna_region.tooltip" = "Limiter la conversion à un chromosome ou intervalle, par ex. chr21 ou chr21:30000000-31000000."  # i18n-source-hash:4a51f0ae
 "controls.cli.dfna_min_dp.label" = "Profondeur minimale (DP)"  # i18n-source-hash:421d8ae2
-"controls.cli.dfna_min_dp.tooltip" = "Profondeur minimale optionnelle par échantillon (ou MIN_DP du bloc gVCF) ; les sites en dessous deviennent non lus ('.' ou 'N')."  # i18n-source-hash:fd5aabdf
+"controls.cli.dfna_min_dp.tooltip" = "Profondeur minimale optionnelle par échantillon (ou MIN_DP du bloc gVCF) ; les sites en dessous deviennent non lus ('N')."  # i18n-source-hash:8ea35eb7
 "controls.cli.dfna_min_gq.label" = "Qualité génotypique minimale (GQ)"  # i18n-source-hash:7240322a
-"controls.cli.dfna_min_gq.tooltip" = "Qualité génotypique minimale optionnelle ; les sites en dessous deviennent non lus ('.' ou 'N')."  # i18n-source-hash:6892bc5a
+"controls.cli.dfna_min_gq.tooltip" = "Qualité génotypique minimale optionnelle ; les sites en dessous deviennent non lus ('N')."  # i18n-source-hash:12a28b69
 "controls.cli.dfna_haploid_contigs.label" = "Contigs haploïdes (.dfna -> gVCF)"  # i18n-source-hash:ec9349a2
 "controls.cli.dfna_haploid_contigs.tooltip" = "Liste optionnelle de contigs séparés par des virgules à émettre en génotypes haploïdes (0/1/.), par ex. chrY,chrM."  # i18n-source-hash:a47c406e
 "actions.cli.raw-to-fasta.title" = "gVCF -> FASTA diploïde (.dfna.gz)"  # i18n-source-hash:8314eb6c

@@ -43,19 +43,17 @@ Transform** (.dfna back to a gVCF, under **dFASTA to gVCF**).
 | `R`, `Y`, `S`, `W`, `K`, `M` | 2-base ambiguity | Heterozygous SNV | `AG`, `CT`, `CG`, `AT`, `GT`, `AC` |
 | `B`, `D`, `H`, `V` | 3-base ("not A/C/G/T") | Heterozygous deletion + base | `-A`, `-C`, `-G`, `-T` |
 | `-` | Gap | Homozygous deletion (1 bp per `-`) | `--` |
-| `.` | Gap | Unread / no-call where reference is `A/C/G/T` | `..` |
-| `N` | Any base | Unread position where the reference assembly is `N` | `NN` |
-| `n` | (special) | Reference `N` with a WGS call deliberately suppressed (`--mask-ref-n`) | suppressed |
+| `N` | Any base | Unread / undetermined position in the sample (including reference `N`) | `NN` |
 
 ### Coordinate preservation & insertion contigs
 
 - Every reference chromosome keeps **exact 1:1 coordinate length** with the
   reference genome (`len(seq) == LN`). Deletions never shift downstream
   coordinates.
-- **Insertions** are signaled by **lowercasing** the 1-based anchor base
-  immediately before the insertion (`a, c, g, t, r, y, s, w, k, m, b, d, h, v`)
-  and storing the diploid inserted bases in a trailing insertion contig
-  appended after all reference contigs:
+- **Alphabetic case changes only to signal insertions:** lowercasing the
+  1-based anchor base immediately before the insertion
+  (`a, c, g, t, r, y, s, w, k, m, b, d, h, v`) indicates that diploid inserted
+  bases live in a trailing insertion contig appended after all reference contigs:
   - Header: `><chrom>_<pos> [LN=<len>] [anchor=<chrom>:<pos>]`
   - Homozygous insertion (e.g. `C -> CGG`, `1/1`): main seq has `c`; contig has `GG`.
   - Heterozygous insertion (e.g. `C -> CTT`, `0/1`): main seq has `c`; contig has `VV` (`-T, -T`).
@@ -75,8 +73,8 @@ Transform** (.dfna back to a gVCF, under **dFASTA to gVCF**).
 | Spanning deletions (`*` + SNV) | Encoded accurately (e.g. `*,G` -> `H`) | Skips overlapping SNV record with warning, losing the non-deleted allele |
 | Insertions | Lowercase anchor + diploid trailing `<chrom>_<pos>` contig | Applied in-situ (breaks coordinates, requires `.chain`); het insertions applied as homozygous |
 | Compound het indels (`1/2`) | Both alleles preserved (e.g. `b` + `B`, or `KH`) | Drops shorter allele |
-| Reference `N` vs unread `.` | Distinct: `N` for ref-`N` unread, `.` for non-`N` unread | `-a .` / `-M .` overwrite ref `N` with `.`; `--absent` is $O(n^2)$ on centromeres |
-| Partial missing (`0/.`, `./1`) | Always homozygous unread (`.` or `N`) | Emits the single present allele as homozygous |
+| Unread / undetermined sites | Always `N` (linear-time buffer initialization; no `.` symbol) | `--absent` is $O(n^2)$ on centromeres |
+| Partial missing (`0/.`, `./1`) | Always homozygous unread (`N`) | Emits the single present allele as homozygous |
 | Header provenance | `[LN=...] [M5=...] [name=...] [reference=...]` | Bare `><chrom>` |
 
 ### Notes for a future upstream `bcftools consensus` PR
@@ -92,8 +90,7 @@ mode) would require five focused changes:
 3. Add coordinate-preserving insertion output: lowercase the anchor base in the
    primary contig and emit diploid trailing `<chrom>_<pos>` contigs (using
    `B/D/H/V` for heterozygous insertions) after all reference contigs.
-4. Distinguish reference-assembly `N` from sample-unread `.` in linear time
-   (fixing `--absent`'s quadratic scan and treating partial missing `0/.`, `./1`
-   as unread `.`/`N`).
+4. Mark unread / undetermined sites and partial missing genotypes (`0/.`, `./1`)
+   as `N` in linear time (fixing `--absent`'s quadratic scan).
 5. Emit `[LN=...] [M5=...]` and first-contig assembly metadata modifiers on
    `>` headers.

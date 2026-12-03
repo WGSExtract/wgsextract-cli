@@ -180,8 +180,18 @@ test("WGS Extract starts Basic with the common pages and keeps the expert ones f
   }
   assert.deepEqual(
     visibleSections(manifest.pages.find((page) => page.id === "extract-raw"), "basic").map((s) => s.id),
-    ["raw-merge", "diploid-fasta"],
+    ["raw-merge"],
   );
+  for (const pageId of ["extract", "extract-vcf", "extract-raw"]) {
+    const page = manifest.pages.find((p) => p.id === pageId);
+    assert.ok(!visibleSections(page, "basic").some((s) => s.id === "diploid-fasta"), `${pageId} hides diploid-fasta in Basic`);
+    assert.ok(visibleSections(page, "advanced").some((s) => s.id === "diploid-fasta"), `${pageId} shows diploid-fasta in Advanced`);
+  }
+  for (const pageId of ["info-bam", "extract", "vcf", "extract-vcf"]) {
+    const page = manifest.pages.find((p) => p.id === pageId);
+    const ids = (page.sections ?? []).flatMap((s) => (s.controls ?? []).map((c) => c.id));
+    assert.ok(!ids.includes("ref_path"), `${pageId} omits Reference Data Library selector`);
+  }
   assert.equal(visiblePages(manifest, "advanced").length, manifest.pages.length);
 });
 
@@ -205,11 +215,6 @@ test("the CLI features added for Advanced mode stay out of Basic", () => {
     "extract-raw/raw_merge_formats",
     "extract-raw/raw_merge_output",
     "extract-raw/microarray-merge",
-    "extract-raw/dfna_fasta_input",
-    "extract-raw/dfna_ref",
-    "extract/bam-to-dfna",
-    "extract-vcf/raw-to-fasta",
-    "extract-raw/raw-from-fasta",
     "extract/bam-to-ubam",
   ]);
   const leaks = [];
