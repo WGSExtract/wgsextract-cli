@@ -70,14 +70,6 @@
             <a href={`#person/${encodeURIComponent(person.id)}`}>{person.name}</a>
             {#if person.note}<small>{person.note}</small>{/if}
           </div>
-
-          <style>
-            .file-detail {
-              display: block;
-              color: var(--c-text-2);
-              overflow-wrap: anywhere;
-            }
-          </style>
         </th></tr>
         {@render rows(person.files)}
       </tbody>
@@ -92,3 +84,11 @@
     {/if}
   </table>
 </div>
+
+<style>
+  .file-detail {
+    display: block;
+    color: var(--c-text-2);
+    overflow-wrap: anywhere;
+  }
+</style>
