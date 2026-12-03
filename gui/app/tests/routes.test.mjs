@@ -165,6 +165,47 @@ test("#1993: Classic is the default and UI preference survives requests without 
   assert.equal(saved.networkConsent, "deferred");
 });
 
+test("#1992: Next setup and settings share consent and write only the selected TOML fields", async (t) => {
+  const manifest = { ...testManifest(), id: "wgs-extract" };
+  const control = manifest.pages[0].sections[0].controls[1];
+  manifest.setup.steps = [];
+  control.id = "wgs_settings";
+  control.settings.push(
+    { id: "output_directory", kind: "path" },
+    { id: "temp_directory", kind: "path" },
+    { id: "keep_awake", kind: "toggle", value: false },
+  );
+  const { baseURL, tempRoot, calls } = await withTestServer(t, { manifest }, { fresh: true });
+  const config = path.join(tempRoot, "config.toml");
+  await writeFile(config, "threads = 4\nkeep_awake = false\n");
+  const read = () => apiFetch(baseURL, "/api/next/settings", { body: {} });
+  const initial = await (await read()).json();
+  assert.equal(initial.network.consent, "pending");
+  assert.equal(initial.setup, "not_run");
+  assert.equal(initial.path, config);
+  const setup = "/api/next/setup/stream";
+  const setupRequest = { setupRevision: 0, allowLargeDownload: true };
+  assert.equal((await apiFetch(baseURL, setup, { body: setupRequest })).status, 403);
+  assert.equal(calls.runProcess.length, 0);
+
+  await apiFetch(baseURL, "/api/network-settings", { body: { consent: "deferred" } });
+  const offline = (await (await read()).json()).network;
+  assert.equal(offline.consent, "deferred");
+  assert.equal(offline.allowUpdateChecks, false);
+  const save = (values, target = config) => apiFetch(baseURL, "/api/next/settings/save", { body: { path: target, values } });
+  assert.equal((await save({ threads: 2 })).status, 400);
+  assert.equal((await save({ keep_awake: true }, path.join(tempRoot, "old.toml"))).status, 409);
+  assert.equal((await save({ keep_awake: true })).status, 200);
+  assert.equal((await (await read()).json()).values.keep_awake, true);
+  assert.match(await readFile(config, "utf8"), /threads = 4/);
+  const completed = await apiFetch(baseURL, setup, { body: setupRequest });
+  assert.equal(completed.status, 200);
+  assert.match(await completed.text(), /"type":"complete"/);
+  const after = await (await read()).json();
+  assert.equal(after.setup, "ok");
+  assert.equal(after.network.allowUpdateChecks, false);
+});
+
 test("#1113: gene.iobio hand-off needs fresh consent and passes only gene and build to the browser", async (t) => {
   const launched = [];
   const { baseURL } = await withTestServer(t, { openBrowser: async (url) => { launched.push(url); } });

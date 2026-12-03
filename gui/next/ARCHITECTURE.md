@@ -110,7 +110,11 @@ widths. Keep the system font and icons local.
 Use the existing host settings and consent policy shared with setup and
 updates. The installed Phase 0 app makes no automatic network requests.
 The native update menu reuses the shell’s consent-checked updater; Classic
-continues to run shared setup and consent flows during the preview. In Phase 1
+and Next use the same consent store and setup runner. Next opens Setup when
+network consent is pending, but downloads only when the user explicitly starts
+setup. Its tool check runs the CLI server's `deps/list` operation in Off mode.
+Next edits a narrow allowlist in the same TOML settings file as Classic.
+In Phase 1
 the bridge must enforce effective Off/Low/Full settings at dispatch, alongside
 the server’s operation-specific opt-ins. Downloads name source and destination
 before approval. Sample-derived data needs a separate opt-in naming what will

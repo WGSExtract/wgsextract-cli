@@ -6,6 +6,12 @@
   import GenomeTable from "./GenomeTable.svelte";
   import { diskSize, readLibrary, watchJob, type Disk, type GenomeFile, type JobUpdate, type Person } from "./library.ts";
   import { text } from "./strings.ts";
+  import Desktop from "./settings/Desktop.svelte";
+  import Setup from "./settings/Setup.svelte";
+  import Tools from "./settings/Tools.svelte";
+  import { desktop, type DesktopSettings } from "./settings/api.ts";
+  import { settingsText } from "./settings/strings.ts";
+  import "./settings/utility.css";
 
   type Theme = "system" | "light" | "dark";
   const demo = import.meta.env.DEV;
@@ -18,13 +24,14 @@
   let disks: Disk[] = $state([]);
   let progress: Record<string, JobUpdate> = $state({});
   let loadState: "loading" | "error" | "ready" = $state("loading");
-  let switchError = $state(false);
+  let desktopSettings = $state<DesktopSettings>();
+  let desktopError = $state(false);
   let updateError = $state(false);
   let main: HTMLElement;
   const watchers = new SvelteMap<string, () => void>();
   const scope = new AbortController();
   const selection = $derived(people.find((person) => route === `person/${encodeURIComponent(person.id)}`));
-  const settings = $derived(route === "settings");
+  const settings = $derived(["settings", "setup", "install"].includes(route));
   const files = $derived(people.flatMap((person) => person.files).concat(unassigned));
   const needsFix = $derived(files.filter((file) => file.status === "needs_fix").length);
 
@@ -42,8 +49,25 @@
 
   $effect(() => {
     document.documentElement.dataset.theme = theme === "system" ? (systemDark ? "dark" : "light") : theme;
-    document.title = `${settings ? text.settings : selection?.name ?? text.library} · ${text.title}`;
+    const title = route === "setup" ? settingsText.setup : route === "install" ? settingsText.tools :
+      settings ? text.settings : selection?.name ?? text.library;
+    document.title = `${title} · ${text.title}`;
   });
+
+  async function loadDesktop(initial = false) {
+    desktopError = false;
+    try {
+      desktopSettings = await desktop<DesktopSettings>("next/settings", {}, scope.signal);
+      if (initial && route === "library" && desktopSettings.network.consent === "pending") {
+        location.replace("#setup");
+      }
+
+    } catch { if (!scope.signal.aborted) desktopError = true; }
+  }
+
+  function patchDesktop(patch: Partial<DesktopSettings>) {
+    if (desktopSettings) desktopSettings = { ...desktopSettings, ...patch };
+  }
 
   async function load(showLoading = true) {
     if (showLoading) loadState = "loading";
@@ -83,6 +107,7 @@
     };
     if (!demo) window.addEventListener(updateEvent, checkForUpdates);
     if (demo) void load();
+    else void loadDesktop(true);
     return () => {
       scope.abort();
       for (const stop of watchers.values()) stop();
@@ -92,22 +117,6 @@
     };
   });
 
-  async function switchToClassic() {
-    switchError = false;
-    const token = (window as Window & { __GFC_API_TOKEN__?: string }).__GFC_API_TOKEN__
-      ?? document.querySelector<HTMLMetaElement>('meta[name="gfc-api-token"]')?.content ?? "";
-    try {
-      const result = await fetch("/api/ui-preference", {
-        method: "POST", redirect: "error",
-        headers: { "content-type": "application/json", "x-gfc-token": token },
-        body: JSON.stringify({ ui: "classic" }),
-      });
-      if (!result.ok) throw new Error("Could not save setting");
-      location.assign("/classic/");
-    } catch {
-      switchError = true;
-    }
-  }
 </script>
 
 <a class="skip" href="#main" onclick={(event) => { event.preventDefault(); main.focus(); }}>{text.skip}</a>
@@ -123,15 +132,23 @@
   </header>
   <main id="main" tabindex="-1" bind:this={main}>
     {#if updateError}<p role="alert">{text.updateFailed}</p>{/if}
-    {#if settings}
-      <h1>{text.settings}</h1>
-      {#if !demo}
-        <div class="settings">
-          <button type="button" class="primary" onclick={switchToClassic}>{text.classicSetting}</button>
-          {#if switchError}<p role="alert">{text.switchFailed}</p>{/if}
-        </div>
+    {#if route === "install"}
+      <Tools {demo} docsAllowed={!!desktopSettings && desktopSettings.network.consent !== "pending" && desktopSettings.network.mode !== "off"} />
+    {:else if settings}
+      {#if demo}
+        <h1>{route === "setup" ? settingsText.setup : text.settings}</h1>
+        <p>{settingsText.demo}</p>
+        <a href="#install">{settingsText.tools}</a>
+      {:else if desktopSettings}
+        {#if route === "setup"}
+          <Setup settings={desktopSettings} changed={patchDesktop} refresh={loadDesktop} />
+        {:else}
+          <Desktop settings={desktopSettings} changed={patchDesktop} />
+        {/if}
+      {:else if desktopError}
+        <p role="alert">{settingsText.loadError}</p><button type="button" onclick={() => loadDesktop()}>{text.retry}</button>
       {:else}
-        <p>{text.demoSettings}</p>
+        <p role="status">{settingsText.loading}</p>
       {/if}
     {:else}
       <div class="heading">
