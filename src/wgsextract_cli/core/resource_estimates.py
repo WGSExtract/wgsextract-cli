@@ -5,6 +5,7 @@ import math
 import subprocess
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 
 from ._resource_inputs import (
     BAM_BYTES_PER_READ as BAM_BYTES_PER_READ,
@@ -98,6 +99,7 @@ from ._resource_inputs import (
 )
 from ._resource_inputs import (
     _disk_space,
+    alignment_index_bytes,
 )
 from ._resource_inputs import (
     bcftools_batches as bcftools_batches,
@@ -250,6 +252,13 @@ def calling_hours(caller: str, bases: int, threads: int) -> float:
     """Approximate hours for ``caller`` (a CALLER_THREAD_HOURS key) to call
     ``bases`` reference bases."""
     return CALLER_THREAD_HOURS[caller] * bases / GENOME_BASES / max(1, threads)
+
+
+def clair3_hours(bases: int, threads: int, *, gpu: bool, gvcf: bool) -> float:
+    caller = "clair3-gpu" if gpu else "clair3"
+    return calling_hours(caller, bases, threads) * (
+        CLAIR3_GVCF_TIME_FACTOR[caller] if gvcf else 1
+    )
 
 
 def _size(value: int) -> str:
@@ -531,6 +540,18 @@ def estimate_vep_run(engine: str) -> PreflightEstimate:
     )
 
 
+def estimate_alignment_index(path: Path) -> PreflightEstimate:
+    directory = str(path.parent)
+    _, free = _disk_space(directory)
+    size = alignment_index_bytes(path.stat().st_size)
+    assert size is not None
+    return PreflightEstimate(
+        "index",
+        (ResourceEstimate("disk", size, free, {"indexes": size}, (directory,)),),
+        ("Index disk is a bound based on the alignment's size.",),
+    )
+
+
 def _clair3_gpu_bytes_per_base(depth: float) -> float:
     """Interpolated in depth; held flat beyond the measured depths."""
     points = CLAIR3_GPU_BYTES_PER_BASE
@@ -569,7 +590,7 @@ def estimate_clair3(
     work = math.ceil(bases * rate)
     components = {"work": work}
     if gvcf:
-        components["reference_evidence"] = math.ceil(
+        components["reference_evidence_parts"] = math.ceil(
             bases * CLAIR3_GVCF_BYTES_PER_BASE * GVCF_COPIES
         )
         notes.append(
@@ -588,7 +609,7 @@ def estimate_imputation(
     *,
     reads: bool,
     threads: int,
-    bases: int,
+    bases: int | None,
     chunk_memory: Sequence[int] = (),
     memory_budget: int | None = None,
 ) -> PreflightEstimate:
@@ -599,19 +620,25 @@ def estimate_imputation(
     threads don't speed up a single sample's chunk. Beagle's threads do.
     Extrapolation beyond chr20 is an estimate, not a measured genome run.
     """
-    fraction = bases / 64_444_167
+    fraction = bases / 64_444_167 if bases else None
     jobs = max(1, threads)
     if not reads:
-        seconds = 60 * fraction * 4 / jobs
+        seconds = 60 * fraction * 4 / jobs if fraction is not None else None
+        timing = (
+            f"Beagle: estimated {seconds / 3600:.2f} h at {jobs} threads for "
+            f"{bases:,} reference bases (HG002 chr20 extrapolation)."
+            if seconds is not None and bases is not None
+            else "Beagle runtime is unknown without reference panel lengths."
+        )
         return PreflightEstimate(
             "impute",
             (ResourceEstimate("memory", 8 * GIB, _available_memory(), {}),),
             (
-                f"Beagle: estimated {seconds / 3600:.2f} h at {jobs} threads for "
-                f"{bases:,} reference bases (HG002 chr20 extrapolation).",
+                timing,
                 "Excludes one-time panel preparation (~10 min for chr20). Actual "
                 "runtime depends on hardware and panel.",
             ),
+            hours=seconds / 3600 if seconds is not None else None,
         )
     memory = 4 * GIB
     if chunk_memory:
@@ -624,18 +651,27 @@ def estimate_imputation(
             jobs = max(1, min(jobs, memory_budget // typical))
     # chr20's chunks took 450 s one after another; side by side they slow
     # each other a little (4.8x at 8 on chr20, its longest chunk last).
-    seconds = 450 * fraction * (1 + 0.05 * (jobs - 1)) / jobs
+    seconds = (
+        450 * fraction * (1 + 0.05 * (jobs - 1)) / jobs
+        if fraction is not None
+        else None
+    )
+    timing = (
+        f"GLIMPSE2: estimated {seconds / 3600:.2f} h running {jobs} chunks at "
+        f"once, one thread each, for {bases:,} reference bases (HG002 chr20 extrapolation)."
+        if seconds is not None and bases is not None
+        else "GLIMPSE2 runtime is unknown without reference panel lengths."
+    )
     return PreflightEstimate(
         "impute",
         (ResourceEstimate("memory", memory, _available_memory(), {}),),
         (
-            f"GLIMPSE2: estimated {seconds / 3600:.2f} h running {jobs} chunks at "
-            f"once, one thread each, for {bases:,} reference bases (HG002 chr20 "
-            "extrapolation).",
+            timing,
             "Excludes one-time panel preparation (~10 min for chr20); "
             "GLIMPSE2 whole autosomes ~5.6 h one chunk at a time, ~1 h eight at "
             "once. Actual runtime depends on depth, hardware and panel.",
         ),
+        hours=seconds / 3600 if seconds is not None else None,
     )
 
 

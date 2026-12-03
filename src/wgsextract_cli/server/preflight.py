@@ -9,19 +9,16 @@ import stat
 import subprocess
 from functools import cache
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 from wgsextract_cli.api._params import param_fields
 from wgsextract_cli.core.alignment.memory import total_memory
-from wgsextract_cli.core.alignment.profiles import resolve_alignment_output
 from wgsextract_cli.core.alignment.samtools_commands import alignment_index_candidates
-from wgsextract_cli.core.config import typed_settings
-from wgsextract_cli.core.resource_estimates import estimate_resources
-from wgsextract_cli.core.temp_directory import configured_temp_directory
-from wgsextract_cli.core.utils import UsageError
+from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
 from .job_paths import output_folder, require_output_folder
 from .operations import PathGuard, RequestError, expand_paths, find, params_from_json
+from .preflight_resources import plan_resources
 from .transport import Capabilities, Diagnostic, Estimate
 
 # These are inputs in the named operations, not outputs or installation targets.
@@ -176,6 +173,10 @@ def estimate(
         "output_bytes": None,
         "temp_bytes": None,
         "download_bytes": None,
+        "disk": None,
+        "threads": None,
+        "wall_time_class": None,
+        "unknown": [],
         "uncertainty": [
             "Unreported values are unknown. This check does not run the operation."
         ],
@@ -200,96 +201,37 @@ def estimate(
             )
     if result["ready"]:
         try:
-            _plan(
-                result, name, checked, values, output_folder(op, values, default_outdir)
+            plan_resources(
+                result,
+                name,
+                checked,
+                params,
+                values,
+                output_folder(op, values, default_outdir),
+                guard,
             )
         except UsageError as error:
             raise RequestError(400, "usage", str(error)) from None
+        except (OSError, ValueError, OverflowError, WGSExtractError):
+            result["uncertainty"].append(
+                "Local planning metadata could not be resolved."
+            )
+    for dimension in (
+        "disk",
+        "memory_bytes",
+        "output_bytes",
+        "temp_bytes",
+        "download_bytes",
+        "threads",
+        "wall_time_class",
+    ):
+        if result[dimension] is None or (
+            dimension == "disk"
+            and any(row["estimated_bytes"] is None for row in result["disk"] or ())
+        ):
+            result["unknown"].append(dimension)
     return result
 
 
 def _diagnostic(code: str, field: str, message: str) -> Diagnostic:
     return {"code": code, "field": field, "message": message, "severity": "error"}
-
-
-def _plan(
-    result: Estimate,
-    name: str,
-    checked: dict[str, list[Path]],
-    params: dict[str, Any],
-    outdir: str,
-) -> None:
-    estimate_name: Literal["sort", "align", "realign"]
-    if name == "bam/sort":
-        estimate_name = "sort"
-        paths = checked.get("input", [])
-        result["steps"] = ["Sort reads", "Write sorted alignment", "Index alignment"]
-    elif name in {"align", "realign"}:
-        estimate_name = "align" if name == "align" else "realign"
-        paths = checked.get("r1", []) + checked.get("r2", [])
-        if not paths and name == "realign":
-            paths = checked.get("input", [])
-            result["steps"] = ["Prepare reads"]
-        result["steps"].extend(["Align reads", "Sort alignment", "Index alignment"])
-    else:
-        return
-    if not paths or not outdir:
-        return
-    threads = params.get("threads")
-    memory = params.get("memory")
-    if name == "bam/sort":
-        format_ = paths[0].suffix.removeprefix(".").upper()
-    else:
-        format_, _ = resolve_alignment_output(
-            params.get("format"),
-            params.get("output_profile"),
-            typed_settings().output_profile,
-        )
-    try:
-        plan = estimate_resources(
-            estimate_name,
-            input_paths=[str(path) for path in paths],
-            output_dir=outdir,
-            temp_dir=configured_temp_directory(),
-            output_format=format_,
-            threads=str(threads or 1),
-            memory=str(memory or "512M"),
-        )
-    except (OSError, ValueError, OverflowError):
-        return
-    for resource in plan.resources:
-        if (
-            estimate_name == "sort"
-            and resource.resource == "memory"
-            and threads is not None
-            and memory is not None
-        ):
-            result["memory_bytes"] = resource.estimated_bytes
-        if (
-            estimate_name == "sort"
-            and resource.resource == "disk"
-            and resource.status == "LOW"
-        ):
-            result["diagnostics"].append(
-                {
-                    "code": "estimated_disk_shortfall",
-                    "field": "outdir",
-                    "message": "Sorting may need more free space on the output or temporary volume.",
-                    "severity": "warning",
-                }
-            )
-    components = [
-        resource.components
-        for resource in plan.resources
-        if resource.resource == "disk"
-    ]
-    output = sum(item.get("output", 0) + item.get("indexes", 0) for item in components)
-    temporary = sum(item.get("temporary", 0) for item in components)
-    result["output_bytes"] = output or None
-    result["temp_bytes"] = temporary or None
-    if estimate_name == "sort":
-        result["uncertainty"].extend(plan.notes)
-    else:
-        result["uncertainty"].append(
-            "Alignment disk estimates use input size. Read preparation, engine selection, reference indexes, and memory are not included."
-        )
