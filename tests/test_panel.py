@@ -15,14 +15,18 @@ from wgsextract_cli.core.utils import UsageError
 def _bed(tmp_path: Path, **fields) -> tuple[api.Result, list[list[str]]]:
     result = api.panel.bed(api.PanelBedParams(outdir=tmp_path, **fields))
     (output,) = [o for o in result.outputs if o.role == "panel_bed"]
-    rows = [line.split("\t") for line in Path(output.path).read_text().splitlines()]
+    rows = [
+        line.split("\t")
+        for line in Path(output.path).read_text(encoding="utf-8").splitlines()
+    ]
     return result, rows
 
 
 def _fai(path: Path, build: str, rename=lambda name: name, **lengths: int) -> Path:
     contigs = dict(panel.load_annotations(build).contigs) | lengths
     Path(f"{path}.fai").write_text(
-        "".join(f"{rename(c)}\t{n}\t0\t60\t61\n" for c, n in contigs.items())
+        "".join(f"{rename(c)}\t{n}\t0\t60\t61\n" for c, n in contigs.items()),
+        encoding="utf-8",
     )
     path.touch()
     return path
@@ -60,7 +64,7 @@ def test_1881_cli_keeps_overlapping_refseq_genes_separate_without_padding(
         "panel", "bed", "--genes", "CYP21A2,TNXB", "--no-merge", "-o", str(tmp_path)
     )
     (exact,) = tmp_path.glob("*_exact.bed")
-    assert exact.read_text().splitlines() == [
+    assert exact.read_text(encoding="utf-8").splitlines() == [
         "chr6\t32038414\t32041644\tCYP21A2",
         "chr6\t32041152\t32109338\tTNXB",
     ]
@@ -145,7 +149,7 @@ def test_unknown_and_ambiguous_genes_are_all_reported(tmp_path):
 
 def test_unique_alias_resolves_with_a_warning(tmp_path):
     gene_file = tmp_path / "genes.txt"
-    gene_file.write_text("# my panel\nCYPIID6  # alias\n")
+    gene_file.write_text("# my panel\nCYPIID6  # alias\n", encoding="utf-8")
     result, rows = _bed(tmp_path, gene_file=gene_file, pad_kb=0)
     assert [r[3] for r in rows] == ["CYP2D6"]
     (warning,) = result.warnings
@@ -172,7 +176,7 @@ def test_cli_writes_the_bed_and_lists_presets(tmp_path, capsys):
     assert not list(tmp_path.iterdir())
     run_wgsextract("panel", "bed", "--preset", "hla", "-o", str(tmp_path))
     (bed,) = tmp_path.glob("panel_hla_hg38_pad100kb.bed")
-    chrom, start, end, name = bed.read_text().split()
+    chrom, start, end, name = bed.read_text(encoding="utf-8").split()
     # The classical MHC, GABBR1 to KIFC1, on GRCh38.
     assert (chrom, name) == ("chr6", "MHC")
     assert int(start) == 29_602_238 - 1 - 100_000
@@ -183,7 +187,9 @@ def test_ref_without_the_targeted_contigs_is_refused(tmp_path):
     hg38 = dict(panel.load_annotations("hg38").contigs)
     ref = tmp_path / "chr1only.fa"
     ref.touch()
-    Path(f"{ref}.fai").write_text(f"chr1\t{hg38['chr1']}\t0\t60\t61\n")
+    Path(f"{ref}.fai").write_text(
+        f"chr1\t{hg38['chr1']}\t0\t60\t61\n", encoding="utf-8"
+    )
     with pytest.raises(api.CommandFailed, match="none of the targeted contigs"):
         api.panel.bed(api.PanelBedParams(genes=("CYP2D6",), ref=ref, outdir=tmp_path))
     assert not list(tmp_path.glob("*.bed"))

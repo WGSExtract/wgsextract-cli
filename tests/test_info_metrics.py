@@ -121,9 +121,9 @@ def test_fast_info_reports_reads_and_file_state(genome, tmp_path):
     assert _field(text, "MD5 Signature") == calculate_bam_md5(bam)
     # Fast mode doesn't count reads per contig, so it states no sex.
     assert "Bio Gender" not in text
-    assert json.loads((tmp_path / "manifests" / "m.bam.wgse_info.json").read_text())[
-        "avg_read_len"
-    ] == pytest.approx(50)
+    assert json.loads(
+        (tmp_path / "manifests" / "m.bam.wgse_info.json").read_text(encoding="utf-8")
+    )["avg_read_len"] == pytest.approx(50)
 
 
 @needs_htslib
@@ -252,7 +252,9 @@ def test_unaligned_bam_that_kept_its_sequences_is_identified(genome, tmp_path):
     header = "".join(f"@SQ\tSN:{c}\tLN:{n}\n" for c, n in LENGTHS.items())
     reads = run_command(["samtools", "view", str(ubam)], capture_output=True).stdout
     sam = tmp_path / "kept.sam"
-    sam.write_text("@HD\tVN:1.6\tSO:unsorted\n" + header + reads, newline="\n")
+    sam.write_text(
+        "@HD\tVN:1.6\tSO:unsorted\n" + header + reads, encoding="utf-8", newline="\n"
+    )
     run_command(["samtools", "view", "-b", "-o", str(kept), str(sam)])
     result = api.info.info(api.InfoParams(input=kept, outdir=tmp_path / "o"))
     assert result.metrics["unaligned"] is True
@@ -271,7 +273,7 @@ def _unsorted_bam(path: Path, records: list[str]) -> Path:
     sam = path.with_suffix(".sam")
     header = "".join(f"@SQ\tSN:{c}\tLN:{n}\n" for c, n in LENGTHS.items())
     text = "@HD\tVN:1.6\tSO:unsorted\n" + header + "\n".join(records) + "\n"
-    sam.write_text(text, newline="\n")
+    sam.write_text(text, encoding="utf-8", newline="\n")
     run_command(["samtools", "view", "-b", "-o", str(path), str(sam)])
     return path
 
@@ -305,10 +307,10 @@ def test_ubam_cache_never_reports_alignment_metrics(genome, tmp_path):
         assert result.metrics["unaligned"] is True
         assert result.metrics["avg_insert_size"] is None
     cache = out / "manifests" / "se.bam.wgse_info.json"
-    stale = json.loads(cache.read_text())
+    stale = json.loads(cache.read_text(encoding="utf-8"))
     del stale["file_stats"]["unaligned"]
     stale.update(avg_insert_size=50.0, alignment_health={"duplicates_marked": False})
-    cache.write_text(json.dumps(stale))
+    cache.write_text(json.dumps(stale), encoding="utf-8")
     result = api.info.info(api.InfoParams(input=ubam, outdir=out))
     assert result.metrics["avg_insert_size"] is None
     assert result.metrics["duplicates_marked"] is None
@@ -320,7 +322,9 @@ def _cram_without_reference(genome, tmp_path: Path) -> Path:
     cram = tmp_path / "m.cram"
     run_command(["samtools", "view", "-C", "-T", genome["ref"], "-o", str(cram), bam])
     header = run_command(["samtools", "view", "-H", str(cram)], capture_output=True)
-    (tmp_path / "h.sam").write_text(header.stdout.replace(genome["ref"], "/gone.fa"))
+    (tmp_path / "h.sam").write_text(
+        header.stdout.replace(genome["ref"], "/gone.fa"), encoding="utf-8"
+    )
     moved = tmp_path / "s.cram"
     with open(moved, "wb") as f:
         run_command(
@@ -360,11 +364,11 @@ def test_1786_sample_sex_uses_the_current_info_cache(genome, tmp_path):
     assert metrics.sample_sex(bam) == "Unknown"
     _info(bam, "--detailed")
     cache = tmp_path / "manifests" / "m.bam.wgse_info.json"
-    data = json.loads(cache.read_text())
+    data = json.loads(cache.read_text(encoding="utf-8"))
     # Distinguish a cache hit from an independent measurement of the toy BAM.
     data["gender"] = "Female"
     data["sex_call"] = ["Female", "non-PAR depth", "medium"]
-    cache.write_text(json.dumps(data))
+    cache.write_text(json.dumps(data), encoding="utf-8")
     assert metrics.sample_sex(bam) == "Female"
 
 
@@ -394,13 +398,13 @@ def test_info_cache_from_an_older_infer_sex_is_recomputed(genome, tmp_path):
     _info(bam, "--detailed")
     cache = Path(bam).parent / "manifests" / f"{Path(bam).name}.wgse_info.json"
     # As written before the version stamp, with a sex call it no longer makes
-    old = json.loads(cache.read_text())
+    old = json.loads(cache.read_text(encoding="utf-8"))
     del old["sex_inference_version"]
     old["gender"] = "Female"
-    cache.write_text(json.dumps(old))
+    cache.write_text(json.dumps(old), encoding="utf-8")
     assert metrics.sample_sex(bam) == "Unknown"
     _info(bam, "--detailed")
-    data = json.loads(cache.read_text())
+    data = json.loads(cache.read_text(encoding="utf-8"))
     assert data["gender"] == "Unknown"
     assert data["sex_inference_version"] == metrics.SEX_INFERENCE_VERSION
 
@@ -541,22 +545,22 @@ def test_cached_unknown_sequencer_is_redetected(tmp_path):
     assert _field(_info(bam), "Sequencer") == "Ultima Genomics UG 100"
     # A cache from before MyHeritage's read names were known.
     cache = tmp_path / "manifests" / "mh.bam.wgse_info.json"
-    data = json.loads(cache.read_text())
+    data = json.loads(cache.read_text(encoding="utf-8"))
     data["sequencer"] = "Unknown"
-    cache.write_text(json.dumps(data))
+    cache.write_text(json.dumps(data), encoding="utf-8")
     assert _field(_info(bam), "Sequencer") == "Ultima Genomics UG 100"
 
 
 def test_load_n_counts_without_reference_or_sidecar(tmp_path):
     assert metrics.load_n_counts(None) == {}
     assert metrics.load_n_counts(str(tmp_path / "missing.fa")) == {}
-    (tmp_path / "ref.fa").write_text(">c\nACGT\n")
+    (tmp_path / "ref.fa").write_text(">c\nACGT\n", encoding="utf-8")
     assert metrics.load_n_counts(str(tmp_path / "ref.fa")) == {}
 
 
 def test_load_n_counts_skips_short_rows_and_rejects_binary(tmp_path, caplog):
-    (tmp_path / "ref.fa").write_text(">c\nACGT\n")
-    (tmp_path / "ref_ncnt.csv").write_text("chr1\nchr2\t100\t7\n")
+    (tmp_path / "ref.fa").write_text(">c\nACGT\n", encoding="utf-8")
+    (tmp_path / "ref_ncnt.csv").write_text("chr1\nchr2\t100\t7\n", encoding="utf-8")
     assert metrics.load_n_counts(str(tmp_path / "ref.fa")) == {"2": 7}
     (tmp_path / "ref_ncnt.csv").write_bytes(b"\xff\xfe\x00chr1\t1\t2\n")
     assert metrics.load_n_counts(str(tmp_path / "ref.fa")) == {}
@@ -649,11 +653,11 @@ def test_cache_from_before_health_checks_gets_them_added(genome, tmp_path):
     bam = _sample(genome, tmp_path / "m.bam", MALE)
     _info(bam)
     cache = tmp_path / "manifests" / "m.bam.wgse_info.json"
-    data = json.loads(cache.read_text())
+    data = json.loads(cache.read_text(encoding="utf-8"))
     del data["alignment_health"]
-    cache.write_text(json.dumps(data))
+    cache.write_text(json.dumps(data), encoding="utf-8")
     _info(bam)
-    assert "alignment_health" in json.loads(cache.read_text())
+    assert "alignment_health" in json.loads(cache.read_text(encoding="utf-8"))
 
 
 @needs_htslib
@@ -684,7 +688,7 @@ def test_single_end_insert_size_uses_read_length_mean_and_sd(tmp_path):
     assert _field(text, "Avg Insert Size") == "300 bp (SD=82 bp)"
 
     cache = tmp_path / "manifests" / "se.bam.wgse_info.json"
-    cached = json.loads(cache.read_text())
+    cached = json.loads(cache.read_text(encoding="utf-8"))
     assert cached["is_paired"] is False
     assert cached["avg_insert_size"] == pytest.approx(cached["avg_read_len"])
     assert cached["std_insert_size"] == pytest.approx(cached["std_read_len"])
@@ -692,10 +696,10 @@ def test_single_end_insert_size_uses_read_length_mean_and_sd(tmp_path):
     # Older single-end caches that stored 0 bp insert size are upgraded on load.
     cached["avg_insert_size"] = 0
     cached["std_insert_size"] = 0
-    cache.write_text(json.dumps(cached))
+    cache.write_text(json.dumps(cached), encoding="utf-8")
     upgraded_text = _info(bam)
     assert _field(upgraded_text, "Avg Insert Size") == "300 bp (SD=82 bp)"
-    upgraded = json.loads(cache.read_text())
+    upgraded = json.loads(cache.read_text(encoding="utf-8"))
     assert upgraded["avg_insert_size"] == pytest.approx(300.0)
     assert upgraded["std_insert_size"] == pytest.approx(cached["std_read_len"])
 
@@ -727,7 +731,7 @@ def test_render_detailed_extras():
 
 def test_cram_coverage_passes_the_reference(tmp_path):
     ref = tmp_path / "ref.fa"
-    ref.write_text(">c\nA\n")
+    ref.write_text(">c\nA\n", encoding="utf-8")
     assert render._cram_reference_opts("x.CRAM", str(ref)) == ["--reference", str(ref)]
     assert render._cram_reference_opts("x.bam", str(ref)) == []
     assert render._cram_reference_opts("x.cram", str(tmp_path / "missing.fa")) == []
@@ -737,12 +741,13 @@ def test_unreadable_coverage_cache_is_recomputed(tmp_path, monkeypatch, caplog):
     sample = tmp_path / "s.bam"
     sample.write_bytes(b"")
     out = tmp_path / "s_coverage.tsv"
-    out.write_text("chr1\tnot-a-number\t10\t1\t5\n")
+    out.write_text("chr1\tnot-a-number\t10\t1\t5\n", encoding="utf-8")
 
     def fake_run(cmd, **_kw):
         Path(cmd[cmd.index("-o") + 1]).write_text(
             "#rname\tstartpos\tendpos\tnumreads\tcovbases\nchr1\t1\t100\t3\t25\n"
-            "short\tline\n"
+            "short\tline\n",
+            encoding="utf-8",
         )
 
     monkeypatch.setattr(render, "run_command", fake_run)

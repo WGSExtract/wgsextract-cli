@@ -65,7 +65,11 @@ def ucsc(monkeypatch):
 
 
 def _tsv(lib: Path, build: str) -> list[str]:
-    return (lib / "downloads" / f"genes_{build}.tsv").read_text().splitlines()
+    return (
+        (lib / "downloads" / f"genes_{build}.tsv")
+        .read_text(encoding="utf-8")
+        .splitlines()
+    )
 
 
 def test_1901_refgene_download_rejects_changed_upstream_without_replacing_map(
@@ -81,7 +85,7 @@ def test_1901_refgene_download_rejects_changed_upstream_without_replacing_map(
         before = _tsv(tmp_path, "hg38")
         manifest = tmp_path / "downloads" / "refGene_hg38.txt.gz.download.json"
         assert (
-            json.loads(manifest.read_text())["sha256"]
+            json.loads(manifest.read_text(encoding="utf-8"))["sha256"]
             == hashlib.sha256(original).hexdigest()
         )
 
@@ -228,7 +232,7 @@ def test_delete_removes_both_maps(tmp_path, ucsc):
 def test_delete_reports_a_map_it_cannot_remove(tmp_path):
     (tmp_path / "downloads" / "genes_hg38.tsv").mkdir(parents=True)
     (tmp_path / "downloads" / "genes_hg19.tsv").write_text(
-        "symbol\tchrom\tstart\tend\n"
+        "symbol\tchrom\tstart\tend\n", encoding="utf-8"
     )
     assert not delete_gene_maps(str(tmp_path))
     assert not (tmp_path / "downloads" / "genes_hg19.tsv").exists()
@@ -238,7 +242,8 @@ def test_gene_map_falls_back_to_microarray_and_caches(tmp_path):
     micro = tmp_path / "microarray" / "genes_hg19.tsv"
     micro.parent.mkdir()
     micro.write_text(
-        "symbol\tchrom\tstart\tend\nAPOE\t19\t45409011\t45412650\nNOEND\t19\t5\t\n"
+        "symbol\tchrom\tstart\tend\nAPOE\t19\t45409011\t45412650\nNOEND\t19\t5\t\n",
+        encoding="utf-8",
     )
     assert gene_map_exists(str(tmp_path), "GRCh37")
     assert not gene_map_exists(str(tmp_path), "T2Tv20")
@@ -255,6 +260,8 @@ def test_gene_map_falls_back_to_microarray_and_caches(tmp_path):
 def test_malformed_gene_map_loads_nothing(tmp_path, caplog):
     tsv = tmp_path / "downloads" / "genes_hg38.tsv"
     tsv.parent.mkdir()
-    tsv.write_text("symbol\tchrom\tstart\tend\nBRCA1\tchr17\tforty\t43125364\n")
+    tsv.write_text(
+        "symbol\tchrom\tstart\tend\nBRCA1\tchr17\tforty\t43125364\n", encoding="utf-8"
+    )
     assert GeneMap(str(tmp_path)).get_coords("BRCA1", "hg38") is None
     assert "Failed to load gene map" in caplog.text

@@ -366,7 +366,8 @@ def _flagstat_counts(
     return {
         name: int(passed) + int(failed)
         for passed, failed, name in (
-            line.split("\t", 2) for line in stats_p.read_text().splitlines()
+            line.split("\t", 2)
+            for line in stats_p.read_text(encoding="utf-8").splitlines()
         )
         if name in names
     }
@@ -468,10 +469,14 @@ def sampled_primary_share(
         overlaps, first_bases = Path(tmp, "windows.bed"), Path(tmp, "first.bed")
         for stratum, weight in _mapping_strata(windows, own, pooled):
             overlaps.write_text(
-                "".join(f"{n}\t{s}\t{e}\n" for n, s, e in stratum), newline="\n"
+                "".join(f"{n}\t{s}\t{e}\n" for n, s, e in stratum),
+                encoding="utf-8",
+                newline="\n",
             )
             first_bases.write_text(
-                "".join(f"{n}\t{s}\t{s + 1}\n" for n, s, _ in stratum), newline="\n"
+                "".join(f"{n}\t{s}\t{s + 1}\n" for n, s, _ in stratum),
+                encoding="utf-8",
+                newline="\n",
             )
             mapped, primary = _mapped_and_primary(input_p, ref_p, str(overlaps), tmp)
             on_first, primary_on_first = _mapped_and_primary(
@@ -546,7 +551,7 @@ def run_sampled_coverage(
     lengths = {s["name"]: s["length"] for s in idx_stats}
     ns = whole_contig_ns(n_lengths or {}, lengths, spans)
     final_map = breadth_map(covered, with_total=not region, approx=True, excluded=ns)
-    with open(out_p, "w", newline="\n") as f:
+    with open(out_p, "w", encoding="utf-8", newline="\n") as f:
         json.dump(final_map, f)
     current_result().add_output(out_p, "coverage")
     return final_map

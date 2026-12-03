@@ -179,7 +179,7 @@ def _cgroup_limits(
     try:
         relative = next(
             line[3:]
-            for line in membership.read_text().splitlines()
+            for line in membership.read_text(encoding="utf-8").splitlines()
             if line.startswith("0::")
         )
     except (OSError, StopIteration):
@@ -202,7 +202,7 @@ def _cgroup_limits(
     limits = []
     while True:
         try:
-            limit = (group / "memory.max").read_text().strip()
+            limit = (group / "memory.max").read_text(encoding="utf-8").strip()
             if limit != "max":
                 limits.append((group, int(limit)))
         except (OSError, ValueError):
@@ -221,12 +221,14 @@ def _cgroup_available_memory(
     budgets = []
     for group, limit in _cgroup_limits(membership, root, mountinfo):
         try:
-            current = int((group / "memory.current").read_text())
+            current = int((group / "memory.current").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
         reclaimable = 0
         try:
-            for line in (group / "memory.stat").read_text().splitlines():
+            for line in (
+                (group / "memory.stat").read_text(encoding="utf-8").splitlines()
+            ):
                 name, value = line.split()
                 if name == "inactive_file":
                     reclaimable = int(value)
@@ -243,7 +245,7 @@ def _cgroup_mount_root(root: Path, mountinfo: Path) -> PurePosixPath:
         return re.sub(r"\\([0-7]{3})", lambda match: chr(int(match[1], 8)), value)
 
     try:
-        for line in mountinfo.read_text().splitlines():
+        for line in mountinfo.read_text(encoding="utf-8").splitlines():
             fields = line.split()
             try:
                 separator = fields.index("-")
@@ -354,7 +356,7 @@ def reference_bases(ref: str | None) -> int:
         return sum(lengths.values())
     # BWA indexes already carry the length, even before a FASTA .fai exists.
     try:
-        with append_suffix(ref, ".ann").open() as ann:
+        with append_suffix(ref, ".ann").open(encoding="utf-8") as ann:
             return max(0, int(ann.readline().split()[0]))
     except (OSError, ValueError, IndexError):
         return 0

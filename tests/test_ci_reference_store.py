@@ -47,7 +47,9 @@ def shared_reference(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Referen
     )
     for name in ("first", "second"):
         git("-C", "primary", "worktree", "add", "-b", name, str(tmp_path / name))
-    (tmp_path / "primary/.git/info/exclude").write_text("/reference\n")
+    (tmp_path / "primary/.git/info/exclude").write_text(
+        "/reference\n", encoding="utf-8"
+    )
     fasta = b">tiny\nACGTACGT\n"
     monkeypatch.setattr(
         catalog,
@@ -130,7 +132,7 @@ def test_1817_certification_ignores_personal_reference_settings(
     personal = Path.cwd().parent / "personal-reference"
     personal.mkdir()
     support = personal / "support.txt"
-    support.write_text("Personal data")
+    support.write_text("Personal data", encoding="utf-8")
     settings["reference_library"] = str(personal)
     settings["reference_genome_library"] = str(personal / "other-genomes")
 
@@ -139,7 +141,7 @@ def test_1817_certification_ignores_personal_reference_settings(
     prepare_reference(download=False)
     assert (Path.cwd() / "reference").resolve() == shared_reference.library
     validate_reference()
-    assert support.read_text() == "Personal data"
+    assert support.read_text(encoding="utf-8") == "Personal data"
 
 
 def test_1637_setup_preserves_a_worktree_reference_directory(
@@ -149,10 +151,10 @@ def test_1637_setup_preserves_a_worktree_reference_directory(
     root.unlink()
     root.mkdir()
     support = root / "support.txt"
-    support.write_text("Existing local reference data")
+    support.write_text("Existing local reference data", encoding="utf-8")
     with pytest.raises(ValueError, match="Existing reference library left unchanged"):
         prepare_reference(download=False)
-    assert support.read_text() == "Existing local reference data"
+    assert support.read_text(encoding="utf-8") == "Existing local reference data"
 
 
 def test_1637_migration_only_links_ignored_byte_identical_fastas(
@@ -168,10 +170,10 @@ def test_1637_migration_only_links_ignored_byte_identical_fastas(
     source = shared_reference.library / "genomes/hs38.fa.gz"
     shutil.copyfile(source, local)
     sidecar = local.with_suffix(".gz.fai")
-    sidecar.write_text("local index")
+    sidecar.write_text("local index", encoding="utf-8")
     assert shared_reference.link_existing_hs38(local)
     assert local.is_symlink() and local.samefile(source)
-    assert sidecar.read_text() == "local index"
+    assert sidecar.read_text(encoding="utf-8") == "local index"
 
 
 def test_1637_migration_leaves_existing_hardlink_and_certification_intact(

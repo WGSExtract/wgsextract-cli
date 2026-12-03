@@ -53,7 +53,8 @@ def run(tmp_path: Path) -> Any:
     config = tmp_path / "config.toml"
     config.write_text(
         f'reference_library = "{library.as_posix()}"\n'
-        + state_directory_setting(tmp_path)
+        + state_directory_setting(tmp_path),
+        encoding="utf-8",
     )
     outdir = tmp_path / "out"
 
@@ -88,7 +89,9 @@ def _stamps(outdir: Path, *names: str) -> dict[str, int]:
 def _reused(outdir: Path) -> dict[str, bool]:
     """Each output file in the result manifest, and whether it was reused."""
     manifest = json.loads(
-        (outdir / "manifests" / "sample_microarray.manifest.json").read_text()
+        (outdir / "manifests" / "sample_microarray.manifest.json").read_text(
+            encoding="utf-8"
+        )
     )
     return {
         Path(o["path"]).name: bool(o["metrics"].get("reused"))
@@ -99,7 +102,7 @@ def _reused(outdir: Path) -> dict[str, bool]:
 def _genotypes(path: Path) -> dict[str, str]:
     return {
         line.split("\t")[0]: line.split("\t")[3].strip()
-        for line in path.read_text().splitlines()
+        for line in path.read_text(encoding="utf-8").splitlines()
         if not line.startswith("#")
     }
 
@@ -126,7 +129,7 @@ def test_a_changed_option_regenerates(run: Any) -> None:
     # Every marker has 40 reads, so a minimum depth of 1000 no-calls them all.
     assert set(_genotypes(outdir / V3).values()) == {"--"}
     assert not _reused(outdir)[V3]
-    sidecar = json.loads((outdir / f"{V3}.inputs.json").read_text())
+    sidecar = json.loads((outdir / f"{V3}.inputs.json").read_text(encoding="utf-8"))
     assert sidecar["inputs"]["quality"]["min_dp"] == 1000
 
 
@@ -140,15 +143,22 @@ def test_issue_1043_changed_template_regenerates_affected_outputs(
         run.library / "microarray" / "raw_file_templates" / part / "23andMe_V3.txt"
     )
     if part == "head":
-        template.write_text("# revised vendor header\n")
+        template.write_text("# revised vendor header\n", encoding="utf-8")
     else:
         template.write_text(
-            template.read_text().replace("rs101\t1\t1000", "rs101\t1\t2000")
+            template.read_text(encoding="utf-8").replace(
+                "rs101\t1\t1000", "rs101\t1\t2000"
+            ),
+            encoding="utf-8",
         )
     run()
     assert not _reused(outdir)[V3]
     if part == "head":
-        assert (outdir / V3).read_text().startswith("# revised vendor header\n")
+        assert (
+            (outdir / V3)
+            .read_text(encoding="utf-8")
+            .startswith("# revised vendor header\n")
+        )
         assert _stamps(outdir, KIT, CALLS) == before
     else:
         assert _genotypes(outdir / V3)["rs101"] == "CC"
@@ -182,7 +192,7 @@ def test_issue_1043_external_effective_sex_invalidates_saved_outputs(
     run: Any, tmp_path: Path
 ) -> None:
     output = tmp_path / "combined.txt"
-    output.write_text("rs1\tX\t100\tAA\n")
+    output.write_text("rs1\tX\t100\tAA\n", encoding="utf-8")
     unit = reuse.Unit(reuse.COMBINED, tmp_path / "combined.inputs.json")
     params = MicroarrayParams(input=Path(run.bam))
     result = CommandResult("microarray")
@@ -217,7 +227,7 @@ def test_issue_1043_external_effective_sex_invalidates_saved_outputs(
 
 def test_issue_1043_config_quality_changes_invalidate_reuse(run: Any) -> None:
     outdir = run()
-    with run.config.open("a") as config:
+    with run.config.open("a", encoding="utf-8") as config:
         config.write("microarray_min_dp = 1000\n")
     run()
     assert set(_genotypes(outdir / V3).values()) == {"--"}
@@ -228,11 +238,13 @@ def test_issue_1043_ploidy_content_change_with_preserved_stat_recomputes(
     run: Any,
 ) -> None:
     ploidy = run.library / "custom-ploidy.txt"
-    ploidy.write_text("* * * F 2\n* * * M 2\n")
+    ploidy.write_text("* * * F 2\n* * * M 2\n", encoding="utf-8")
     outdir = run("--ploidy-file", str(ploidy))
     assert _genotypes(outdir / V3)["rs101"] == "AC"
     stat = ploidy.stat()
-    ploidy.write_text(ploidy.read_text().replace("2", "1"))
+    ploidy.write_text(
+        ploidy.read_text(encoding="utf-8").replace("2", "1"), encoding="utf-8"
+    )
     os.utime(ploidy, ns=(stat.st_atime_ns, stat.st_mtime_ns))
     run("--ploidy-file", str(ploidy))
     assert not _reused(outdir)[KIT]
@@ -244,23 +256,25 @@ def test_issue_1043_ncbi36_chain_edit_regenerates_explicit_target_vendor(
 ) -> None:
     templates = run.library / "microarray" / "raw_file_templates"
     (templates / "head" / "FTDNA_V1_Affy.csv").write_text(
-        "RSID,CHROMOSOME,POSITION,RESULT\n"
+        "RSID,CHROMOSOME,POSITION,RESULT\n", encoding="utf-8"
     )
-    (templates / "body" / "FTDNA_V1_Affy.csv").write_text("rsNCBI,1,1000\n")
+    (templates / "body" / "FTDNA_V1_Affy.csv").write_text(
+        "rsNCBI,1,1000\n", encoding="utf-8"
+    )
     chain = run.library / "hg18ToHg19.over.chain.gz"
     chain.write_bytes(
         gzip.compress(b"chain 1 chr1 5000 + 0 4000 chr1 5000 + 0 4000 1\n4000\n\n")
     )
     outdir = run(formats="ftdna_v1_affy")
     vendor = outdir / "sample_FTDNA_V1_Affy.csv"
-    with vendor.open() as source:
+    with vendor.open(encoding="utf-8") as source:
         assert list(csv.reader(source))[-1][-1] == "AC"
     chain.write_bytes(
         gzip.compress(b"chain 1 chr1 5000 + 0 4000 chr1 5000 + 1000 5000 1\n4000\n\n")
     )
     run(formats="ftdna_v1_affy")
     assert not _reused(outdir)[vendor.name]
-    with vendor.open() as source:
+    with vendor.open(encoding="utf-8") as source:
         assert list(csv.reader(source))[-1][-1] == "CC"
 
 
@@ -270,9 +284,9 @@ def test_issue_1042_outputs_from_old_projection_policy_are_regenerated(
     outdir = run()
     for name in (KIT, V3):
         sidecar = outdir / f"{name}.inputs.json"
-        saved = json.loads(sidecar.read_text())
+        saved = json.loads(sidecar.read_text(encoding="utf-8"))
         saved["schema"] = "wgsextract.microarray-inputs/1"
-        sidecar.write_text(json.dumps(saved))
+        sidecar.write_text(json.dumps(saved), encoding="utf-8")
     run()
     assert not _reused(outdir)[KIT]
     assert not _reused(outdir)[V3]
@@ -319,7 +333,7 @@ def test_a_missing_or_corrupt_sidecar_regenerates(run: Any, damage: str) -> None
     if damage == "missing":
         sidecar.unlink()
     else:
-        sidecar.write_text("{not json")
+        sidecar.write_text("{not json", encoding="utf-8")
 
     run()
 
@@ -327,7 +341,10 @@ def test_a_missing_or_corrupt_sidecar_regenerates(run: Any, damage: str) -> None
     assert after[V3] != before[V3]
     assert after[KIT] == before[KIT]  # its own sidecar is intact
     assert not _reused(outdir)[V3]
-    assert json.loads(sidecar.read_text())["inputs"]["unit"] == "23andMe_V3"
+    assert (
+        json.loads(sidecar.read_text(encoding="utf-8"))["inputs"]["unit"]
+        == "23andMe_V3"
+    )
 
 
 def test_issue_853_reused_hg38_outputs_keep_the_liftover_counts(
@@ -356,7 +373,8 @@ def test_issue_853_reused_hg38_outputs_keep_the_liftover_counts(
     config = tmp_path / "config.toml"
     config.write_text(
         f'reference_library = "{library.as_posix()}"\n'
-        + state_directory_setting(tmp_path)
+        + state_directory_setting(tmp_path),
+        encoding="utf-8",
     )
     outdir = tmp_path / "out"
     manifests = []
@@ -369,7 +387,9 @@ def test_issue_853_reused_hg38_outputs_keep_the_liftover_counts(
         )
         manifests.append(
             json.loads(
-                (outdir / "manifests" / "sample_microarray.manifest.json").read_text()
+                (outdir / "manifests" / "sample_microarray.manifest.json").read_text(
+                    encoding="utf-8"
+                )
             )
         )
 

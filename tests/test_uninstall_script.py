@@ -44,7 +44,7 @@ def run_uninstall(
         [SH, str(script), *args],
         check=True,
         env=run_env,
-        text=True,
+        encoding="utf-8",
         capture_output=True,
         input=input_text,
     )
@@ -88,7 +88,7 @@ def test_1717_uninstall_removes_install_tree_with_either_launcher_layout(
         bin_dir = install_dir / "bin"
         bin_dir.mkdir()
         (bin_dir / "wgsextract").write_text(
-            "#!/bin/sh\n# WGS Extract CLI installer launcher\n"
+            "#!/bin/sh\n# WGS Extract CLI installer launcher\n", encoding="utf-8"
         )
         write_layout(install_dir, bin_dir=bin_dir)
 
@@ -108,9 +108,9 @@ def test_1087_uninstall_removes_only_explicitly_requested_workspace_config(
     workspace = home / "wgs-extract"
     workspace.mkdir(parents=True)
     config = workspace / "config.toml"
-    config.write_text("cpu_threads = 2\n")
+    config.write_text("cpu_threads = 2\n", encoding="utf-8")
     marker = workspace / ".users-workspace"
-    marker.write_text("WGS Extract users workspace\n")
+    marker.write_text("WGS Extract users workspace\n", encoding="utf-8")
     library = workspace / "mygenomes" / "sample"
     if has_data:
         library.mkdir(parents=True)
@@ -140,7 +140,7 @@ def test_1087_uninstall_keeps_config_in_an_unmarked_user_folder(tmp_path: Path) 
     workspace = home / "wgs-extract"
     workspace.mkdir(parents=True)
     config = workspace / "config.toml"
-    config.write_text("unrelated = true\n")
+    config.write_text("unrelated = true\n", encoding="utf-8")
 
     run_uninstall(
         install / "uninstall.sh",
@@ -150,7 +150,7 @@ def test_1087_uninstall_keeps_config_in_an_unmarked_user_folder(tmp_path: Path) 
         env={"HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config")},
     )
 
-    assert config.read_text() == "unrelated = true\n"
+    assert config.read_text(encoding="utf-8") == "unrelated = true\n"
 
 
 def test_1087_1246_uninstall_refuses_symlinked_workspace_config_before_removing(
@@ -161,13 +161,13 @@ def test_1087_1246_uninstall_refuses_symlinked_workspace_config_before_removing(
     home.mkdir()
     shared = tmp_path / "shared"
     shared.mkdir()
-    (shared / "config.toml").write_text("cpu_threads = 3\n")
+    (shared / "config.toml").write_text("cpu_threads = 3\n", encoding="utf-8")
     (home / "wgs-extract").symlink_to(shared, target_is_directory=True)
 
     result = subprocess.run(
         [SH, str(install / "uninstall.sh"), "--yes", "--keep-pixi", "--remove-config"],
         env={**os.environ, "HOME": str(home)},
-        text=True,
+        encoding="utf-8",
         capture_output=True,
     )
 
@@ -176,7 +176,7 @@ def test_1087_1246_uninstall_refuses_symlinked_workspace_config_before_removing(
         "Refusing to remove users workspace config through a symlink" in result.stderr
     )
     assert "Uninstall complete." not in result.stdout
-    assert (shared / "config.toml").read_text() == "cpu_threads = 3\n"
+    assert (shared / "config.toml").read_text(encoding="utf-8") == "cpu_threads = 3\n"
     # The refusal comes before anything is deleted, not after the install is gone.
     assert (install / "app" / "pixi.toml").is_file()
 
@@ -204,7 +204,7 @@ def test_uninstall_eof_cancels_without_error(tmp_path: Path) -> None:
     result = subprocess.run(
         [SH, str(install_dir / "uninstall.sh")],
         env=os.environ,
-        text=True,
+        encoding="utf-8",
         capture_output=True,
         input="",
     )
@@ -256,7 +256,7 @@ def test_1717_uninstall_removes_only_owned_pixi(tmp_path: Path, owned: bool) -> 
     assert not install_dir.exists()
     assert pixi_home.exists() is not owned
     path_entry = 'export PATH="$HOME/.pixi/bin:$PATH"'
-    assert (path_entry in (home / ".zshrc").read_text()) is not owned
+    assert (path_entry in (home / ".zshrc").read_text(encoding="utf-8")) is not owned
 
 
 def test_uninstall_pixi_profile_cleanup_preserves_non_path_mentions(
@@ -338,7 +338,7 @@ def test_uninstall_remove_pixi_refuses_symlinked_shell_profile(
             **os.environ,
             "HOME": str(home),
         },
-        text=True,
+        encoding="utf-8",
         capture_output=True,
     )
 
@@ -360,8 +360,8 @@ def test_1717_uninstall_preserves_profile_mode_and_other_path_entries(
     profile = home / ".zshrc"
     complex_path = 'export PATH="$(printf %s /one:$HOME/.pixi/bin:/two):$PATH"\n'
     profile.write_text(
-        'export PATH="/local tools:$HOME/.pixi/bin:$PATH:/other"\n' + complex_path
-    )
+        'export PATH="/local tools:$HOME/.pixi/bin:$PATH:/other"\n' + complex_path, encoding="utf-8"
+    )  # fmt: skip
     profile.chmod(mode)
 
     run_uninstall(
@@ -374,7 +374,7 @@ def test_1717_uninstall_preserves_profile_mode_and_other_path_entries(
     )
 
     assert (
-        profile.read_text()
+        profile.read_text(encoding="utf-8")
         == 'export PATH="/local tools:$PATH:/other"\n' + complex_path
     )
     assert profile.stat().st_mode & 0o777 == mode
@@ -391,7 +391,7 @@ def test_1717_uninstall_refuses_user_data_inside_install(
 
     result = subprocess.run(
         [SH, str(install / "uninstall.sh"), "--yes", "--keep-pixi"],
-        text=True,
+        encoding="utf-8",
         capture_output=True,
         check=False,
         timeout=15,
@@ -411,7 +411,7 @@ def test_uninstall_refuses_empty_home(tmp_path: Path) -> None:
             **os.environ,
             "HOME": "",
         },
-        text=True,
+        encoding="utf-8",
         capture_output=True,
     )
 
@@ -711,8 +711,8 @@ def test_1246_prompt_lists_config_and_pixi_home_it_will_remove(
     pixi_home = make_fake_pixi_home(home, install_dir)
     workspace = home / "wgs-extract"
     workspace.mkdir()
-    (workspace / "config.toml").write_text("cpu_threads = 2\n")
-    (workspace / ".users-workspace").write_text("WGS Extract users workspace\n")
+    (workspace / "config.toml").write_text("cpu_threads = 2\n", encoding="utf-8")
+    (workspace / ".users-workspace").write_text("WGS Extract users workspace\n", encoding="utf-8")  # fmt: skip
 
     result = run_uninstall(
         install_dir / "uninstall.sh",
@@ -743,7 +743,7 @@ def test_uninstall_refuses_external_launcher_that_is_not_generated(
             **os.environ,
             "WGSEXTRACT_BIN_DIR": str(bin_dir),
         },
-        text=True,
+        encoding="utf-8",
         capture_output=True,
     )
 
@@ -765,7 +765,7 @@ def test_uninstall_refuses_unsafe_external_directory(
     result = subprocess.run(
         [SH, str(install_dir / "uninstall.sh"), "--yes"],
         env=os.environ,
-        text=True,
+        encoding="utf-8",
         capture_output=True,
     )
 
@@ -790,7 +790,7 @@ def test_uninstall_refuses_symlinked_external_directory(tmp_path: Path) -> None:
     result = subprocess.run(
         [SH, str(install_dir / "uninstall.sh"), "--yes"],
         env=os.environ,
-        text=True,
+        encoding="utf-8",
         capture_output=True,
     )
 

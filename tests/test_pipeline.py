@@ -29,7 +29,7 @@ def test_run_pipeline_connects_stages(tmp_path):
             ],
             stdout=handle,
         )
-    assert out.read_text().split() == ["A", "B"]
+    assert out.read_text(encoding="utf-8").split() == ["A", "B"]
 
 
 def test_run_pipeline_reports_failed_upstream_stage_with_stderr():
@@ -269,11 +269,11 @@ def test_1746_last_stage_sigpipe_does_not_leave_upstream_alive(tmp_path):
         with pytest.raises(WGSExtractError, match="failed in"):
             run_pipeline([upstream, downstream], fail_fast=True)
         with pytest.raises(ProcessLookupError):
-            os.kill(int(ready.read_text()), 0)
+            os.kill(int(ready.read_text(encoding="utf-8")), 0)
     finally:
         if ready.exists():
             with suppress(ProcessLookupError):
-                os.kill(int(ready.read_text()), signal.SIGKILL)
+                os.kill(int(ready.read_text(encoding="utf-8")), signal.SIGKILL)
 
 
 def test_run_pipeline_requires_a_stage():
@@ -361,7 +361,7 @@ def test_pipeline_cancellation_reaps_every_started_stage(monkeypatch, before_sta
 
 def test_verify_paths_exist_raises_with_every_problem(tmp_path):
     existing = tmp_path / "a.bam"
-    existing.write_text("")
+    existing.write_text("", encoding="utf-8")
     verify_paths_exist({"--input": str(existing)})
 
     with pytest.raises(WGSExtractError) as excinfo:

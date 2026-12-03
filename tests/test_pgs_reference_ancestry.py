@@ -29,11 +29,13 @@ def test_1928_batch_matches_individual_scores(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], indexed: bool
 ) -> None:
     gvcf = tmp_path / "input.vcf"
-    text = (FIXTURES / "sample.vcf").read_text()
+    text = (FIXTURES / "sample.vcf").read_text(encoding="utf-8")
     if indexed:
         text = text.replace("#CHROM", "##GVCFBlock20-100=minGQ=20\n#CHROM")
     # This deletion starts at an unscored locus but overlaps both scores.
-    gvcf.write_text(text + "chr1\t88\t.\tCCCCCCCCC\tC\t.\tPASS\t.\tGT\t0/1\n")
+    gvcf.write_text(
+        text + "chr1\t88\t.\tCCCCCCCCC\tC\t.\tPASS\t.\tGT\t0/1\n", encoding="utf-8"
+    )
     if indexed:
         gvcf = Path(bgzip_index(gvcf))
     cache = tmp_path / "pgs_catalog"
@@ -51,7 +53,10 @@ def test_1928_batch_matches_individual_scores(
             f"https://ftp.ebi.ac.uk/pub/databases/spot/pgs/scores/{pgs_id}/score.txt.gz"
         )
         (cache / f"{pgs_id}.json").write_text(
-            json.dumps({"ftp_harmonized_scoring_files": {"GRCh38": {"positions": url}}})
+            json.dumps(
+                {"ftp_harmonized_scoring_files": {"GRCh38": {"positions": url}}}
+            ),
+            encoding="utf-8",
         )
         (cache / f"{pgs_id}_GRCh38.txt.gz").write_bytes(
             gzip.compress(
@@ -138,14 +143,14 @@ def test_1928_string_end_deletion_is_not_missed_in_indexed_input(
     gvcf = tmp_path / "input.vcf"
     text = (
         (FIXTURES / "sample.vcf")
-        .read_text()
+        .read_text(encoding="utf-8")
         .replace("ID=END,Number=1,Type=Integer", "ID=END,Number=1,Type=String")
     )
     text = text.replace("#CHROM", "##GVCFBlock20-100=minGQ=20\n#CHROM").replace(
         "chr1\t20\t",
         "chr1\t15\t.\tC\t<DEL>\t.\tPASS\tEND=50\tGT\t0/1\nchr1\t20\t",
     )
-    gvcf.write_text(text)
+    gvcf.write_text(text, encoding="utf-8")
 
     result = api.score.pgs(
         replace(
@@ -228,10 +233,18 @@ def test_1898_chm13_vcf_is_not_a_supported_scoring_build(
 ) -> None:
     vcf = tmp_path / "input.vcf"
     vcf.write_text(
-        (FIXTURES / "variants.vcf").read_text().replace("ID=chr1,length=100", contig)
+        (FIXTURES / "variants.vcf")
+        .read_text(encoding="utf-8")
+        .replace("ID=chr1,length=100", contig),
+        encoding="utf-8",
     )
     scoring = tmp_path / "score.txt"
-    scoring.write_text((FIXTURES / "additive.txt").read_text().replace("GRCh38", build))
+    scoring.write_text(
+        (FIXTURES / "additive.txt")
+        .read_text(encoding="utf-8")
+        .replace("GRCh38", build),
+        encoding="utf-8",
+    )
     with pytest.raises(api.CommandFailed, match="VCF contig lengths disagree"):
         api.score.pgs(
             replace(_params(tmp_path), input=vcf, scoring_file=scoring, build=build)
@@ -245,7 +258,10 @@ def test_1898_chm13_fasta_cannot_supply_grch38_reference_alleles(
     ref = _reference(tmp_path)
     index = ref.with_suffix(".fa.fai")
     # Keep only the scored bases in the fixture, but declare CHM13's dictionary.
-    index.write_text(index.read_text().replace("\t100\t", "\t248387328\t", 1))
+    index.write_text(
+        index.read_text(encoding="utf-8").replace("\t100\t", "\t248387328\t", 1),
+        encoding="utf-8",
+    )
     with pytest.raises(
         api.CommandFailed, match="Reference FASTA contig lengths disagree"
     ):
@@ -257,8 +273,11 @@ def test_1898_chm13_fasta_cannot_supply_grch38_reference_alleles(
 @needs_htslib
 def test_1630_lowercase_vcf_alleles_keep_pgs_dosages(tmp_path: Path) -> None:
     vcf = tmp_path / "lowercase.vcf"
-    text = (FIXTURES / "variants.vcf").read_text()
-    vcf.write_text(text.replace("\tA\tG\t", "\ta\tg\t").replace("\tC\tT\t", "\tc\tT\t"))
+    text = (FIXTURES / "variants.vcf").read_text(encoding="utf-8")
+    vcf.write_text(
+        text.replace("\tA\tG\t", "\ta\tg\t").replace("\tC\tT\t", "\tc\tT\t"),
+        encoding="utf-8",
+    )
 
     result = api.score.pgs(replace(_params(tmp_path), input=vcf))
 
@@ -330,7 +349,7 @@ def test_863_ancestry_projection_takes_only_callable_reference_from_the_gvcf(
             gt = "0" if i == haploid else "0/0"
             lines.append(f"{prefix}{c}\t{pos}\t.\t{ref}\t{alt}\t.\tPASS\t{info}\tGT:DP:MIN_DP:GQ\t{gt}:30:30:50")  # fmt: skip
     plain = calls / "v.g.vcf"
-    plain.write_text("\n".join(lines) + "\n")
+    plain.write_text("\n".join(lines) + "\n", encoding="utf-8")
     subprocess.run(["bgzip", "-f", str(plain)], check=True)
     subprocess.run(["tabix", "-p", "vcf", str(calls / "v.g.vcf.gz")], check=True)
     variants = calls / "v.vcf"
@@ -354,7 +373,8 @@ def test_863_ancestry_projection_takes_only_callable_reference_from_the_gvcf(
                 and not line.split("\t")[9].startswith(("0/0:", "0:"))
             )
         )
-        + "\n"
+        + "\n",
+        encoding="utf-8",
     )
     world["vcf"] = Path(bgzip_index(variants))
     if direct_gvcf:
@@ -375,7 +395,8 @@ def test_863_ancestry_projection_takes_only_callable_reference_from_the_gvcf(
                     )
                 ],
             }
-        )
+        ),
+        encoding="utf-8",
     )
 
     result = _calibrated(world, tmp_path / "out")

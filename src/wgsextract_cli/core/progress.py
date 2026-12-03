@@ -58,6 +58,7 @@ class Heartbeat:
         scan: Callable[[], None] | None = None,
         emit: bool = True,
         worker: Worker | None = None,
+        step: str | None = None,
         stall_after: float = STALL_AFTER,
     ) -> None:
         """``worker`` names the process doing the counted work and reads the
@@ -71,6 +72,7 @@ class Heartbeat:
         self.interval, self.scan = interval, scan
         self.emit = emit
         self.worker, self.stall_after = worker, stall_after
+        self.step = step
         self.completed = 0
         self.started = self._progressed = time.monotonic()
         self._cpu: tuple[float, float] | None = None
@@ -139,7 +141,7 @@ class Heartbeat:
             )
         else:
             count = f"{read:.0%} of the input read"
-        _report(count, (read + written) / 2)
+        _report(count, (read + written) / 2, self.step)
         if not self.emit:
             return
         now = time.monotonic()
@@ -177,6 +179,7 @@ class Heartbeat:
                 if self.total
                 else f"{done:,} {self.unit}",
                 min(1.0, done / self.total) if self.total else None,
+                self.step,
             )
         if not self.emit:
             return
@@ -285,11 +288,12 @@ class ContigProgress:
                 "contig",
                 f"{contig} ({self._finished}/{len(self._sizes)} contigs)",
                 self._done / self._total if self._total else None,
+                step="contigs",
             )
 
 
-def _report(count: str, fraction: float | None) -> None:
+def _report(count: str, fraction: float | None, step: str | None) -> None:
     # The CLI renders heartbeat events on its progress line (cli/dispatch).
     from wgsextract_cli.core.operation_signals import report
 
-    report("heartbeat", count, fraction)
+    report("heartbeat", count, fraction, step=step)

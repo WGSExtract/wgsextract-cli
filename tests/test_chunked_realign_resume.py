@@ -54,7 +54,7 @@ def test_1125_killed_during_sorted_stream_keeps_committed_chunks(
     shims, _ = _dying_tools(tmp_path, r"^samtools sort .*chunk-[0-9]+\.sort -u ", 3)
     assert _realign_cli(tmp_path, shims, argv, die=True).returncode != 0
     workdir = out / f"x_aligned.{ext}.chunks"
-    state = json.loads((workdir / "state.json").read_text())
+    state = json.loads((workdir / "state.json").read_text(encoding="utf-8"))
     assert set(state["chunks"]) == {"0", "1"}
     assert not list(workdir.glob("chunk-*.bam*"))
     committed = list(workdir.glob(f"group-*/chunk-0000[01].{ext}"))
@@ -74,7 +74,7 @@ def test_1125_killed_during_sorted_stream_keeps_committed_chunks(
                 )  # fmt: skip
                 old.replace(path)
                 sizes[group] = path.stat().st_size
-        (workdir / "state.json").write_text(json.dumps(state))
+        (workdir / "state.json").write_text(json.dumps(state), encoding="utf-8")
 
     with caplog.at_level("INFO"):
         run_wgsextract("realign", *argv)
@@ -139,7 +139,8 @@ def wrapped_mapper(tmp_path, chunked_run):
     assert minimap2 is not None
     version = tmp_path / "version"
     version.write_text(
-        run_command(["minimap2", "--version"], capture_output=True).stdout
+        run_command(["minimap2", "--version"], capture_output=True).stdout,
+        encoding="utf-8",
     )
     wrapper = tmp_path / "mapper wrapper.py"
     wrapper.write_text(
@@ -151,7 +152,8 @@ def wrapped_mapper(tmp_path, chunked_run):
         "        time.sleep(5)\n"
         "    print(Path(__file__).with_name('version').read_text().strip())\n"
         "else:\n"
-        f"    sys.exit(subprocess.call({_tool_command_parts(minimap2)!r} + sys.argv[1:]))\n"
+        f"    sys.exit(subprocess.call({_tool_command_parts(minimap2)!r} + sys.argv[1:]))\n",
+        encoding="utf-8",
     )
     quote = subprocess.list2cmdline if os.name == "nt" else shlex.join
     return replace(
@@ -166,7 +168,7 @@ def test_1208_resume_detects_a_changed_version_behind_a_mapper_wrapper(
 ):
     with caplog.at_level("INFO"):
         wrapped_mapper.run()
-        (tmp_path / "version").write_text("3.0-r1\n")
+        (tmp_path / "version").write_text("3.0-r1\n", encoding="utf-8")
         caplog.clear()
         wrapped_mapper.run()
     assert "Resuming the chunked alignment" not in caplog.text
@@ -240,7 +242,8 @@ def test_1208_cancel_token_interrupts_active_chunk_pipeline(
         f'if [[ "{tool} $*" =~ $stage ]]; then\n'
         f"  exec {shlex.join([sys.executable, '-c', slow_stage])}\n"
         "fi\n"
-        f'exec {shlex.join(_tool_command_parts(real_tool))} "$@"\n'
+        f'exec {shlex.join(_tool_command_parts(real_tool))} "$@"\n',
+        encoding="utf-8",
     )
     shim.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")

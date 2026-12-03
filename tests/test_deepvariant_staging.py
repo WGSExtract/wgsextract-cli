@@ -174,10 +174,10 @@ def test_staging_keeps_the_reads_of_the_selected_regions(dv, region, expected):
             else "chr1\t899\t1000\nchr1\t899\t950\n"
         )
         if region == "bed.gz":
-            with gzip.open(selection, "wt") as stream:
+            with gzip.open(selection, "wt", encoding="utf-8") as stream:
                 stream.write(rows)
         else:
-            selection.write_text(rows)
+            selection.write_text(rows, encoding="utf-8")
         region = str(selection) + (" chr1:2000-2100" if region == "bed-mixed" else "")
     call(dv, *(["-r", region] if region else []), reads=cram)
     (examples,) = dv.deepvariant.runs("make_examples")
@@ -220,12 +220,14 @@ def test_colon_contigs_select_like_deepvariant_does(dv, selection, reads):
 def test_1895_unknown_literal_contigs_are_rejected_but_bed_rows_are_skipped(dv):
     cram = as_cram(dv.sample, "3.1")
     bed = dv.tmp / "capture.bed"
-    bed.write_text("chrUn_stray\t0\t50\nchr1\t899\t1000\nchr1\t949\t1100\n")
+    bed.write_text(
+        "chrUn_stray\t0\t50\nchr1\t899\t1000\nchr1\t949\t1100\n", encoding="utf-8"
+    )
     call(dv, "-r", str(bed), reads=cram)
     (examples,) = dv.deepvariant.runs("make_examples")
     assert examples["names"] == read_names(cram, dv.sample.ref, "chr1:900-1100")
 
-    bed.write_text("chrUn_stray\t0\t50\n")
+    bed.write_text("chrUn_stray\t0\t50\n", encoding="utf-8")
     dv.docker.clear()
     for region, message in [
         (str(bed), "covers no reference bases"),
@@ -242,7 +244,7 @@ def test_a_relative_region_bed_in_its_own_folder_reaches_the_image(dv, monkeypat
     """Regression: a BED beside neither the reads, the reference nor the
     output wasn't mounted, so DeepVariant's image couldn't open it."""
     (dv.tmp / "targets").mkdir()
-    (dv.tmp / "targets" / "panel.bed").write_text("chr1\t899\t1100\n")
+    (dv.tmp / "targets" / "panel.bed").write_text("chr1\t899\t1100\n", encoding="utf-8")
     monkeypatch.chdir(dv.tmp / "targets")
     call(dv, "-r", "panel.bed")
     assert vcf_calls(dv.out / "deepvariant.vcf.gz") == dv.sample.calls[:1]
@@ -325,7 +327,8 @@ def test_crai_slices_follow_the_header_order_and_shared_slices_count_once(
         f"0\t1\t100\t100\t10\t{200 * GIB}\n"
         f"1\t1\t100\t100\t10\t{200 * GIB}\n"
         f"1\t101\t20\t500\t10\t{300 * GIB}\n"
-        f"1\t121\t20\t900\t10\t{400 * GIB}\n"
+        f"1\t121\t20\t900\t10\t{400 * GIB}\n",
+        encoding="utf-8",
     )
     for region, needs in [
         ("chr20:11-20 chrM:11-20", "400.00"),

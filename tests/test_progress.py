@@ -38,8 +38,12 @@ def test_pipeline_heartbeat_preserves_binary_data_and_counts_stderr(
         ]
     ]
     caplog.set_level(logging.INFO)
+    events: list[ProgressEvent] = []
     for enabled in (False, True):
-        with (tmp_path / str(enabled)).open("wb") as stream:
+        with (
+            (tmp_path / str(enabled)).open("wb") as stream,
+            execution_context.bound(progress=events.append),
+        ):
             utils.run_pipeline(
                 stages, stdout=stream, heartbeat=enabled, expected_reads=4
             )
@@ -50,6 +54,8 @@ def test_pipeline_heartbeat_preserves_binary_data_and_counts_stderr(
     )
     assert "2/4 reads (50.0%)" in caplog.text
     assert "estimated" in caplog.text
+    # #2001: the count belongs to bwa, not to the executable that wraps it.
+    assert {event.step for event in events if event.fraction == 0.5} == {"tool:bwa"}
 
 
 def test_heartbeat_reports_while_no_shards_complete_and_stops(caplog):

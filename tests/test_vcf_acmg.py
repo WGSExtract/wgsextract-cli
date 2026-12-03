@@ -58,7 +58,7 @@ def _sa_dir(
     fastvep = get_tool_path("fastvep") or "fastvep"
     if repeatmasker:
         bed = tmp_path / "repeats.bed"
-        bed.write_text("1\t1100\t1200\tAluY\n")
+        bed.write_text("1\t1100\t1200\tAluY\n", encoding="utf-8")
         run_command(
             [fastvep, "sa-build", "--source", "custom_bed", "--name", "repeatmasker",
              "-i", str(bed), "-o", str(sa / "repeatmasker"), "--no-progress"],
@@ -70,8 +70,10 @@ def _sa_dir(
         src = FIXTURES / name
         if source == "gnomad" and gnomad_contig != "1":
             src = tmp_path / name
-            text = (FIXTURES / name).read_text()
-            src.write_text(text.replace("\n1\t", f"\n{gnomad_contig}\t"))
+            text = (FIXTURES / name).read_text(encoding="utf-8")
+            src.write_text(
+                text.replace("\n1\t", f"\n{gnomad_contig}\t"), encoding="utf-8"
+            )
         run_command(
             [fastvep, "sa-build", "--source", source, "-i", str(src),
              "-o", str(sa / source), "--assembly", assembly, "--no-progress"],
@@ -84,7 +86,11 @@ def _inputs(tmp_path: Path, vcf_text: str | None = None) -> dict[str, Path]:
     for name in ("genome.fa", "genes.gff3"):
         shutil.copy(GENE / name, tmp_path / name)
     plain = tmp_path / "in_vep.vcf"
-    plain.write_text(vcf_text or (FIXTURES / "in_vep.vcf").read_text(), newline="\n")
+    plain.write_text(
+        vcf_text or (FIXTURES / "in_vep.vcf").read_text(encoding="utf-8"),
+        encoding="utf-8",
+        newline="\n",
+    )
     return {
         "input": Path(bgzip_index(plain)),
         "ref": tmp_path / "genome.fa",
@@ -107,7 +113,7 @@ def _params(
 def _acmg(vcf: Path) -> dict[int, dict[str, str]]:
     """Each record's ACMG_* INFO values, by position."""
     out = {}
-    with gzip.open(vcf, "rt") as f:
+    with gzip.open(vcf, "rt", encoding="utf-8") as f:
         for line in f:
             if line.startswith("#"):
                 continue
@@ -160,12 +166,14 @@ def test_acmg_classes_go_into_the_vep_rs_vcf_with_the_disclaimer(tmp_path):
     }
     # One value per ALT of a multi-allelic record.
     assert len(acmg[2500]["ACMG_CLASS"].split(",")) == 2
-    with gzip.open(vcf, "rt") as f:
+    with gzip.open(vcf, "rt", encoding="utf-8") as f:
         text = f.read()
     assert "Research use only; not a diagnosis" in text
     assert "CSQ=T|stop_gained" in text  # vep-rs's consequences stay
 
-    summary = json.loads((tmp_path / "out" / "acmg_summary.json").read_text())
+    summary = json.loads(
+        (tmp_path / "out" / "acmg_summary.json").read_text(encoding="utf-8")
+    )
     assert summary["disclaimer"].startswith("Research use only; not a diagnosis")
     assert summary["classes"]["LP"] >= 1 and summary["classes"]["B"] == 1
     assert summary["transcript_choice"].get("other_transcript", 0) == 0
@@ -191,7 +199,7 @@ def test_acmg_classes_go_into_the_vep_rs_vcf_with_the_disclaimer(tmp_path):
 
 @needs_fastvep
 def test_1630_lowercase_alleles_keep_multiallelic_acmg_classes(tmp_path):
-    text = (FIXTURES / "in_vep.vcf").read_text()
+    text = (FIXTURES / "in_vep.vcf").read_text(encoding="utf-8")
     # The VEP fixture has no ALLELE_NUM, so transcript selection uses CSQ allele text.
     edited = text.replace("\tA\tC,G\t", "\ta\tc,g\t")
     inputs = _inputs(tmp_path, edited)
@@ -204,7 +212,9 @@ def test_1630_lowercase_alleles_keep_multiallelic_acmg_classes(tmp_path):
     assert all(c != "." for c in classes["ACMG_CLASS"].split(","))
     assert classes["ACMG_TRANSCRIPT"] == "ENST00000000001,ENST00000000001"
     (summary,) = (o for o in result.outputs if o.role == "acmg_summary")
-    choices = json.loads(Path(summary.path).read_text())["transcript_choice"]
+    choices = json.loads(Path(summary.path).read_text(encoding="utf-8"))[
+        "transcript_choice"
+    ]
     assert choices.get("other_transcript", 0) == 0
 
 
@@ -258,7 +268,7 @@ sys.exit(subprocess.call([*{real_tabix!r}, *sys.argv[1:]]))
 @needs_fastvep
 def test_acmg_falls_back_to_fastveps_transcript_and_counts_it(tmp_path):
     # vep-rs picked a transcript fastVEP's GFF3 doesn't have.
-    text = (FIXTURES / "in_vep.vcf").read_text()
+    text = (FIXTURES / "in_vep.vcf").read_text(encoding="utf-8")
     edited = text.replace(
         "|Transcript|ENST00000000001|", "|Transcript|ENST00000000099|"
     )
@@ -268,7 +278,9 @@ def test_acmg_falls_back_to_fastveps_transcript_and_counts_it(tmp_path):
 
     acmg = _acmg(tmp_path / "out" / "acmg_annotated.vcf.gz")
     assert acmg[1017]["ACMG_TRANSCRIPT"] == "ENST00000000001"
-    summary = json.loads((tmp_path / "out" / "acmg_summary.json").read_text())
+    summary = json.loads(
+        (tmp_path / "out" / "acmg_summary.json").read_text(encoding="utf-8")
+    )
     assert summary["transcript_choice"]["other_transcript"] >= 3
 
 
@@ -339,7 +351,7 @@ def test_acmg_refuses_a_vcf_without_vep_annotation(tmp_path):
 def test_acmg_reports_fastveps_own_error_when_it_cannot_start(tmp_path):
     # Review of #629: a GFF3 fastVEP can't read was reported as "no ACMG column".
     inputs = _inputs(tmp_path)
-    inputs["gff3"].write_text("##gff-version 3\nthis is not gff\n")
+    inputs["gff3"].write_text("##gff-version 3\nthis is not gff\n", encoding="utf-8")
     params = _params(tmp_path, _sa_dir(tmp_path), **inputs)
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always", ResourceWarning)
@@ -379,7 +391,7 @@ def test_acmg_declares_the_gff3_folder_fastvep_writes_its_cache_in(tmp_path):
 def test_acmg_refuses_a_chromosome_the_gnomad_database_lacks(tmp_path):
     # Review of #988: fastVEP's warning covers only autosomes and X, so a chrY
     # record was classified without gnomAD.
-    text = (FIXTURES / "in_vep.vcf").read_text()
+    text = (FIXTURES / "in_vep.vcf").read_text(encoding="utf-8")
     text = text.replace(
         "##contig=<ID=1,length=248956422>\n",
         "##contig=<ID=1,length=248956422>\n##contig=<ID=Y,length=57227415>\n",
@@ -398,7 +410,7 @@ def test_acmg_refuses_a_chromosome_the_gnomad_database_lacks(tmp_path):
 def test_acmg_leaves_chrm_unclassified_when_gnomad_lacks_it(tmp_path):
     # Code review of the #988 fix: refusing every contig gnomAD lacks refused
     # whole-genome VCFs for their chrM, alt and decoy records.
-    text = (FIXTURES / "in_vep.vcf").read_text()
+    text = (FIXTURES / "in_vep.vcf").read_text(encoding="utf-8")
     text = text.replace(
         "##contig=<ID=1,length=248956422>\n",
         "##contig=<ID=1,length=248956422>\n##contig=<ID=MT,length=16569>\n",
@@ -412,7 +424,9 @@ def test_acmg_leaves_chrm_unclassified_when_gnomad_lacks_it(tmp_path):
     assert acmg[7000] == {}
     assert acmg[1150]["ACMG_CLASS"] == "B"
     assert "acmg_contigs_not_classified" in {w.code for w in result.warnings}
-    summary = json.loads((tmp_path / "out" / "acmg_summary.json").read_text())
+    summary = json.loads(
+        (tmp_path / "out" / "acmg_summary.json").read_text(encoding="utf-8")
+    )
     assert summary["contigs_not_classified"] == ["MT"]
 
 
@@ -487,14 +501,18 @@ def test_acmg_replaces_the_classes_of_an_earlier_run(tmp_path):
     first.mkdir()
     sa = _sa_dir(first)
     api.vcf.acmg(_params(first, sa, **_inputs(first)))
-    with gzip.open(first / "out" / "acmg_annotated.vcf.gz", "rt") as f:
+    with gzip.open(
+        first / "out" / "acmg_annotated.vcf.gz", "rt", encoding="utf-8"
+    ) as f:
         text = f.read()
     # A stale call on a reference-only record, which fastVEP leaves unclassified.
     text += "1\t2900\t.\tA\t.\t50\tPASS\tACMG_CLASS=P;ACMG_TRANSCRIPT=OLD\tGT\t0/0\n"
 
     api.vcf.acmg(_params(tmp_path, sa, **_inputs(tmp_path, text)))
 
-    with gzip.open(tmp_path / "out" / "acmg_annotated.vcf.gz", "rt") as f:
+    with gzip.open(
+        tmp_path / "out" / "acmg_annotated.vcf.gz", "rt", encoding="utf-8"
+    ) as f:
         lines = f.read().splitlines()
     assert sum(line.startswith("##INFO=<ID=ACMG_CLASS,") for line in lines) == 1
     assert sum(line.startswith("##WGSE_ACMG=") for line in lines) == 1
@@ -511,7 +529,9 @@ def test_acmg_summary_counts_repeatmasker_and_bp3_when_loaded(tmp_path):
     # never evaluated, and the .osi left out of the database inventory.
     sa = _sa_dir(tmp_path, repeatmasker=True)
     api.vcf.acmg(_params(tmp_path, sa, **_inputs(tmp_path)))
-    summary = json.loads((tmp_path / "out" / "acmg_summary.json").read_text())
+    summary = json.loads(
+        (tmp_path / "out" / "acmg_summary.json").read_text(encoding="utf-8")
+    )
     assert summary["sources_not_used"] == []
     assert "BP3" not in summary["criteria_not_evaluated"]
     assert "repeatmasker.osi" in {f["file"] for f in summary["databases"]["files"]}
@@ -523,7 +543,9 @@ def test_acmg_reports_fastveps_error_when_it_stops_partway(tmp_path):
     # reported as "bcftools failed reading the input" (bcftools's SIGPIPE).
     header = "".join(
         line
-        for line in (FIXTURES / "in_vep.vcf").read_text().splitlines(keepends=True)
+        for line in (FIXTURES / "in_vep.vcf")
+        .read_text(encoding="utf-8")
+        .splitlines(keepends=True)
         if line.startswith("#")
     ).replace("#CHROM", '##INFO=<ID=NOTE,Number=1,Type=String,Description="">\n#CHROM')
     # Past fastVEP's first batch, with plenty left for bcftools to write.

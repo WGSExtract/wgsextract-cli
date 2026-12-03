@@ -91,7 +91,7 @@ def test_1585_excluded_contig_tail_does_not_delay_shutdown(
 
     @contextmanager
     def resource_stream() -> Iterator[Iterator[str]]:
-        with real_open(resource, "rt") as handle:
+        with real_open(resource, "rt", encoding="utf-8") as handle:
             yield chain(handle, tail())
 
     def open_with_tail(

@@ -89,7 +89,8 @@ def test_1367_api_vcf_input_keeps_a_configured_resource_named_by_its_setting(
     config = tmp_path / "config.toml"
     config.write_text(
         state_directory_setting(tmp_path)
-        + f"clinvar_vcf_path = {json.dumps(str(missing))}\n"
+        + f"clinvar_vcf_path = {json.dumps(str(missing))}\n",
+        encoding="utf-8",
     )
     with api.scoped_config(config):
         result = api.vcf.clinvar(

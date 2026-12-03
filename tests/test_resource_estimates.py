@@ -76,10 +76,10 @@ HS38DH = {**HS38_PRIMARY, "decoys": 129060516}
 
 def _whole_genome(tmp_path):
     ref = tmp_path / "hs38DH.fa"
-    ref.write_text(">x\n")
+    ref.write_text(">x\n", encoding="utf-8")
     Path(f"{ref}.fai").write_text(
-        "".join(f"{name}\t{length}\t0\t60\t61\n" for name, length in HS38DH.items())
-    )
+        "".join(f"{name}\t{length}\t0\t60\t61\n" for name, length in HS38DH.items()), encoding='utf-8'
+    )  # fmt: skip
     return resources.dv_calling_regions(HS38DH, None), ref
 
 
@@ -263,7 +263,7 @@ def test_gatk_gvcf_disk_is_budgeted_beside_the_vcf_863(tmp_path, name, size):
         }
 
     assert "reference_evidence" not in disk(False)
-    assert disk(True)["reference_evidence"] >= 3 * 28_320_658
+    assert sum(value for name, value in disk(True).items() if name.startswith("reference_evidence")) >= 3 * 28_320_658  # fmt: skip
 
 
 def _tiny_bam(tmp_path: Path) -> tuple[Path, Path]:
@@ -310,8 +310,8 @@ def test_h2_envelope_reuses_memory_model_and_scales_disk_by_input_reads(
     tmp_path, source, monkeypatch
 ):
     reference = tmp_path / "ref.fa"
-    reference.write_text(">chr1\nA\n")
-    Path(str(reference) + ".fai").write_text("chr1\t3217346917\t0\t1\t2\n")
+    reference.write_text(">chr1\nA\n", encoding="utf-8")
+    Path(str(reference) + ".fai").write_text("chr1\t3217346917\t0\t1\t2\n", encoding="utf-8")  # fmt: skip
     monkeypatch.setattr(alignment_memory, "available_memory", lambda: 64 * GIB)
     monkeypatch.setattr(pipeline, "_disk_space", lambda _: ("same", 500 * GIB))
     options = {
@@ -529,8 +529,8 @@ def test_disk_fallback_grows_with_input_bytes_for_the_same_reference(tmp_path, s
 
 def test_variant_worker_memory_and_regional_gatk_conversion(tmp_path, source):
     reference = tmp_path / "ref.fa"
-    reference.write_text(">chr1\nA\n")
-    Path(str(reference) + ".fai").write_text("chr1\t10\t0\t1\t2\nchr2\t10\t0\t1\t2\n")
+    reference.write_text(">chr1\nA\n", encoding="utf-8")
+    Path(str(reference) + ".fai").write_text("chr1\t10\t0\t1\t2\nchr2\t10\t0\t1\t2\n", encoding="utf-8")  # fmt: skip
     options = {
         "input_paths": [str(source)],
         "output_dir": str(tmp_path),
@@ -554,7 +554,7 @@ def hg002_slice_metadata(tmp_path):
     # #722's measured BAM size; the read-only estimator needs only file metadata.
     sparse_truncate(source, 670_545_706)
     _, reference = _whole_genome(tmp_path)
-    with Path(f"{reference}.fai").open("a") as stream:
+    with Path(f"{reference}.fai").open("a", encoding="utf-8") as stream:
         for number in range(430):
             stream.write(f"alt{number}\t1000\t0\t60\t61\n")
     return source, reference
@@ -817,7 +817,7 @@ def test_alignment_reports_before_index_building_or_fastq_extraction(
 ):
     monkeypatch.setattr(host_platform, "machine", lambda: "x86_64")
     ref = tmp_path / "ref.fa"
-    ref.write_text(">chr1\nA\n")
+    ref.write_text(">chr1\nA\n", encoding="utf-8")
 
     for module in (align, common, preparation):
         monkeypatch.setattr(

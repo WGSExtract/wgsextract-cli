@@ -94,7 +94,7 @@ def test_1925_bed_lookup_and_vcf_renaming_agree(
     tmp_path, caplog, query, available, expected
 ):
     bed = tmp_path / "targets.bed"
-    bed.write_text(f"{query}\t10\t20\n")
+    bed.write_text(f"{query}\t10\t20\n", encoding="utf-8")
     lengths = dict.fromkeys(available, 100)
     with caplog.at_level(logging.INFO):
         assert read_bed(bed, lengths)[0].chrom == expected
@@ -112,7 +112,7 @@ def test_1925_bed_lookup_and_vcf_renaming_agree(
 def test_1925_fake_reference_mitochondria_match_bed_targets(tmp_path, build, mt):
     lengths = {fake_contig_name("chrMT", build): 100}
     bed = tmp_path / "targets.bed"
-    bed.write_text("M\t10\t20\n")
+    bed.write_text("M\t10\t20\n", encoding="utf-8")
     assert read_bed(bed, lengths)[0].chrom == mt
 
 
@@ -127,7 +127,7 @@ PLAIN_VCF = (
 @needs_tools("bcftools")
 def test_extract_vcf_chromosome_plain_vcf_matches_any_contig_alias(tmp_path):
     vcf = tmp_path / "in.vcf"
-    vcf.write_text(PLAIN_VCF)
+    vcf.write_text(PLAIN_VCF, encoding="utf-8")
     out = tmp_path / "mt.vcf.gz"
 
     _lineage_ydna.extract_vcf_chromosome(str(vcf), "MT", str(out))
@@ -139,7 +139,7 @@ def test_extract_vcf_chromosome_plain_vcf_matches_any_contig_alias(tmp_path):
 @needs_tools("bcftools", "bgzip", "tabix")
 def test_extract_vcf_chromosome_indexes_a_bgzipped_vcf_for_its_region(tmp_path):
     plain = tmp_path / "in.vcf"
-    plain.write_text(PLAIN_VCF)
+    plain.write_text(PLAIN_VCF, encoding="utf-8")
     vcf = tmp_path / "in.vcf.gz"
     with open(vcf, "wb") as f:
         run_command([get_tool_path("bgzip"), "-c", str(plain)], stdout=f)
@@ -157,7 +157,7 @@ def test_extract_vcf_chromosome_indexes_a_bgzipped_vcf_for_its_region(tmp_path):
 @needs_tools("bcftools")
 def test_extract_vcf_chromosome_raises_when_chromosome_absent(tmp_path):
     vcf = tmp_path / "in.vcf"
-    vcf.write_text(PLAIN_VCF)
+    vcf.write_text(PLAIN_VCF, encoding="utf-8")
 
     with pytest.raises(WGSExtractError, match="no variants on chromosome Y"):
         _lineage_ydna.extract_vcf_chromosome(str(vcf), "Y", str(tmp_path / "y.vcf.gz"))
@@ -180,7 +180,8 @@ def test_combined_kit_alignment_mode_doubles_haploid_calls(tmp_path):
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
         "chrY\t5\trsY\tA\t.\t50\tPASS\t.\tGT:DP:GQ\t0:30:60\n"
         "chr1\t6\trsMiss\tA\t.\t50\tPASS\t.\tGT:DP:GQ\t./.:30:60\n"
-        "chr1\t7\trsHet\tA\tG\t50\tPASS\t.\tGT:DP:GQ\t0/1:30:60\n"
+        "chr1\t7\trsHet\tA\tG\t50\tPASS\t.\tGT:DP:GQ\t0/1:30:60\n",
+        encoding="utf-8",
     )
     kit = _microarray_combined._write_microarray_combined_kit(
         params=microarray_params(region=None),
@@ -191,7 +192,7 @@ def test_combined_kit_alignment_mode_doubles_haploid_calls(tmp_path):
         ref_fasta="ref.fa",
         ref_vcf_tab="t.tab",
     )
-    rows = Path(kit).read_text().splitlines()
+    rows = Path(kit).read_text(encoding="utf-8").splitlines()
     assert rows[1:] == ["rsY\tY\t5\tAA", "rsMiss\t1\t6\t--", "rsHet\t1\t7\tAG"]
 
 
@@ -215,7 +216,7 @@ def test_combined_kit_failure_leaves_no_partial_file(tmp_path):
 @needs_tools("tabix")
 def test_split_snps_fallback_writes_each_chromosome_once(tmp_path):
     tab = tmp_path / "targets.tab.gz"
-    with gzip.open(tab, "wt") as handle:
+    with gzip.open(tab, "wt", encoding="utf-8") as handle:
         handle.write("#CHROM\tPOS\tID\n1\t10\trs1\n2\t20\trs2\n1\t30\trs3\n")
     out = tmp_path / "chunks"
     out.mkdir()
@@ -224,13 +225,13 @@ def test_split_snps_fallback_writes_each_chromosome_once(tmp_path):
     for _ in range(2):  # re-running must not duplicate rows
         files = _microarray_vcf.split_snps_by_chrom(str(tab), str(out))
 
-    assert Path(files["1"]).read_text() == "1\t10\trs1\n1\t30\trs3\n"
-    assert Path(files["2"]).read_text() == "2\t20\trs2\n"
+    assert Path(files["1"]).read_text(encoding="utf-8") == "1\t10\trs1\n1\t30\trs3\n"
+    assert Path(files["2"]).read_text(encoding="utf-8") == "2\t20\trs2\n"
 
 
 def test_ensure_vcf_prepared_never_leaves_truncated_gz(tmp_path):
     vcf = tmp_path / "in.vcf"
-    vcf.write_text("##fileformat=VCFv4.2\n")
+    vcf.write_text("##fileformat=VCFv4.2\n", encoding="utf-8")
 
     def failing_bgzip(cmd, **_kwargs):
         raise OSError("disk full")
@@ -246,7 +247,7 @@ def test_ensure_vcf_prepared_never_leaves_truncated_gz(tmp_path):
 
 def test_ensure_vcf_prepared_requires_bgzip(tmp_path):
     vcf = tmp_path / "in.vcf"
-    vcf.write_text("##fileformat=VCFv4.2\n")
+    vcf.write_text("##fileformat=VCFv4.2\n", encoding="utf-8")
     with (
         patch("wgsextract_cli.core.dependencies.get_tool_path", return_value=None),
         pytest.raises(WGSExtractError, match="bgzip"),
@@ -257,7 +258,7 @@ def test_ensure_vcf_prepared_requires_bgzip(tmp_path):
 @needs_tools("bgzip", "tabix")
 def test_1924_concurrent_vcf_preparation_produces_one_indexed_copy(tmp_path):
     vcf = tmp_path / "in.vcf"
-    with vcf.open("w") as stream:
+    with vcf.open("w", encoding="utf-8") as stream:
         stream.write(
             "##fileformat=VCFv4.2\n"
             "##contig=<ID=chr1,length=50000>\n"
@@ -289,7 +290,9 @@ def test_haplogrep_wrapper_is_bypassed_for_its_jar(tmp_path):
     env_bin = tmp_path / "Application Support" / "bin"
     env_bin.mkdir(parents=True)
     wrapper = env_bin / "haplogrep3"
-    wrapper.write_text('#!/bin/bash\njava -cp $CLASS_PATH genepi.App "$@"\n')
+    wrapper.write_text(
+        '#!/bin/bash\njava -cp $CLASS_PATH genepi.App "$@"\n', encoding="utf-8"
+    )
     wrapper.chmod(0o755)
     jar = env_bin / "haplogrep3.jar"
     jar.write_bytes(b"")
@@ -390,7 +393,7 @@ def _info_cache(
             "sex_inference_version": metrics.SEX_INFERENCE_VERSION,
             "sex_call": [call, "non-PAR screening", "medium"],
             "input_signature": signature,
-        })
+        }), encoding="utf-8"
     )  # fmt: skip
 
 

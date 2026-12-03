@@ -39,8 +39,8 @@ def test_stream_collation_can_make_an_otherwise_fitting_mem2_pipeline_unsafe(
     monkeypatch,
 ):
     ref = tmp_path / "ref.fa"
-    ref.write_text(">chr1\nA\n")
-    Path(str(ref) + ".fai").write_text("chr1\t1000000\t0\t1\t2\n")
+    ref.write_text(">chr1\nA\n", encoding="utf-8")
+    Path(str(ref) + ".fai").write_text("chr1\t1000000\t0\t1\t2\n", encoding="utf-8")
     options = {"threads": "2", "memory": "100M", "reads": 10000, "samblaster": True}
     baseline = alignment_memory.estimate_mapping_memory(str(ref), "bwa-mem2", **options)
     monkeypatch.setattr(alignment_memory, "available_memory", lambda: baseline.total)
@@ -73,8 +73,8 @@ def test_ultima_preflight_covers_measured_hg008_memory(
     tmp_path, monkeypatch, caplog, threads, bwa_peak, unit_peak, status
 ):
     ref = tmp_path / "hs38DH.fa"
-    ref.write_text(">chr1\nA\n")
-    Path(str(ref) + ".fai").write_text("chr1\t3217346917\t0\t1\t2\n")
+    ref.write_text(">chr1\nA\n", encoding="utf-8")
+    Path(str(ref) + ".fai").write_text("chr1\t3217346917\t0\t1\t2\n", encoding="utf-8")
     monkeypatch.setattr(alignment_memory, "available_memory", lambda: 16 * GIB)
     estimate = resources.estimate_resources(
         "realign",
@@ -167,7 +167,7 @@ def test_available_ram_honors_cgroup_ancestors_and_reclaimable_file_cache(
     expected,
 ):
     membership = tmp_path / "membership"
-    membership.write_text("0::/parent/child\n")
+    membership.write_text("0::/parent/child\n", encoding="utf-8")
     root = tmp_path / "cgroup"
     child = root / "parent" / "child"
     child.mkdir(parents=True)
@@ -181,9 +181,9 @@ def test_available_ram_honors_cgroup_ancestors_and_reclaimable_file_cache(
             child_cache * GIB,
         ),
     ]:
-        (group / "memory.max").write_text(limit)
-        (group / "memory.current").write_text(str(current))
-        (group / "memory.stat").write_text(f"inactive_file {cache}\n")
+        (group / "memory.max").write_text(limit, encoding="utf-8")
+        (group / "memory.current").write_text(str(current), encoding="utf-8")
+        (group / "memory.stat").write_text(f"inactive_file {cache}\n", encoding="utf-8")
     budget = alignment_memory._cgroup_available_memory(membership, root)
     monkeypatch.setattr(alignment_memory, "_cgroup_available_memory", lambda: budget)
     monkeypatch.setattr(
@@ -196,9 +196,9 @@ def test_available_ram_honors_cgroup_ancestors_and_reclaimable_file_cache(
 
 def test_parent_relative_membership_retains_readable_mounted_root_limit(tmp_path):
     membership = tmp_path / "membership"
-    membership.write_text("0::/../../outside\n")
-    (tmp_path / "memory.max").write_text(str(16 * GIB))
-    (tmp_path / "memory.current").write_text(str(4 * GIB))
+    membership.write_text("0::/../../outside\n", encoding="utf-8")
+    (tmp_path / "memory.max").write_text(str(16 * GIB), encoding="utf-8")
+    (tmp_path / "memory.current").write_text(str(4 * GIB), encoding="utf-8")
     assert alignment_memory._cgroup_available_memory(membership, tmp_path) == 12 * GIB
 
 
@@ -207,13 +207,15 @@ def test_subtree_mount_offset_retains_tighter_descendant_limit(tmp_path):
     worker = root / "worker"
     worker.mkdir(parents=True)
     membership = tmp_path / "membership"
-    membership.write_text("0::/host/container/worker\n")
+    membership.write_text("0::/host/container/worker\n", encoding="utf-8")
     mountinfo = tmp_path / "mountinfo"
     point = str(root).replace("\\", r"\134").replace(" ", r"\040")
-    mountinfo.write_text(f"31 22 0:28 /host/container {point} rw - cgroup2 cgroup rw\n")
+    mountinfo.write_text(
+        f"31 22 0:28 /host/container {point} rw - cgroup2 cgroup rw\n", encoding="utf-8"
+    )
     for group, limit, current in [(root, 16, 4), (worker, 4, 1)]:
-        (group / "memory.max").write_text(str(limit * GIB))
-        (group / "memory.current").write_text(str(current * GIB))
+        (group / "memory.max").write_text(str(limit * GIB), encoding="utf-8")
+        (group / "memory.current").write_text(str(current * GIB), encoding="utf-8")
     assert (
         alignment_memory._cgroup_available_memory(membership, root, mountinfo)
         == 3 * GIB
@@ -222,11 +224,11 @@ def test_subtree_mount_offset_retains_tighter_descendant_limit(tmp_path):
 
 def test_namespaced_cgroup_root_and_unavailable_limits(tmp_path):
     membership = tmp_path / "membership"
-    membership.write_text("0::/host/path/not/mounted\n")
-    (tmp_path / "memory.max").write_text(str(16 * GIB))
-    (tmp_path / "memory.current").write_text(str(4 * GIB))
+    membership.write_text("0::/host/path/not/mounted\n", encoding="utf-8")
+    (tmp_path / "memory.max").write_text(str(16 * GIB), encoding="utf-8")
+    (tmp_path / "memory.current").write_text(str(4 * GIB), encoding="utf-8")
     assert alignment_memory._cgroup_available_memory(membership, tmp_path) == 12 * GIB
-    (tmp_path / "memory.max").write_text("max")
+    (tmp_path / "memory.max").write_text("max", encoding="utf-8")
     assert alignment_memory._cgroup_available_memory(membership, tmp_path) is None
     assert (
         alignment_memory._cgroup_available_memory(tmp_path / "missing", tmp_path)
@@ -236,8 +238,8 @@ def test_namespaced_cgroup_root_and_unavailable_limits(tmp_path):
 
 def _hs38(tmp_path: Path) -> str:
     ref = tmp_path / "hs38.fa"
-    ref.write_text(">chr1\nA\n")
-    Path(str(ref) + ".fai").write_text("chr1\t3099922541\t0\t1\t2\n")
+    ref.write_text(">chr1\nA\n", encoding="utf-8")
+    Path(str(ref) + ".fai").write_text("chr1\t3099922541\t0\t1\t2\n", encoding="utf-8")
     return str(ref)
 
 
@@ -389,7 +391,8 @@ def test_tiny_minimap2_alignment_with_many_threads_does_not_warn(tmp_path, monke
         "".join(
             f"@r{i}\n{genome[i * 90 : i * 90 + 2000]}\n+\n{'I' * 2000}\n"
             for i in range(50)
-        )
+        ),
+        encoding="utf-8",
     )
     # 8 sort threads at 512M would need 7 GiB of full buffers, more than the
     # 2 GiB available. Real samtools sort reserves -@ x -m up front, so keep
@@ -437,14 +440,16 @@ def _align_logged(
         ])  # fmt: skip
     except SystemExit as exit:
         assert not exit.code
-    commands = json.loads(Path(f"{log}.provenance.json").read_text())["commands"]
+    commands = json.loads(Path(f"{log}.provenance.json").read_text(encoding="utf-8"))[
+        "commands"
+    ]
     sort = next(c for c in commands if Path(c[0]).stem == "samtools" and c[1] == "sort")
     bam = tmp_path / "out" / "reads_aligned.bam"
     primary = run_command(
         [get_tool_path("samtools"), "view", "-c", "-F", "0x900", str(bam)],
         capture_output=True,
     ).stdout
-    return sort, int(primary), log.read_text()
+    return sort, int(primary), log.read_text(encoding="utf-8")
 
 
 @needs_tools("bwa", "samtools")
@@ -546,8 +551,14 @@ def test_1232_sub_mib_per_thread_budget_allows_collation_but_not_sort(tmp_path, 
     ram(16 * MIB)
     options = {"input": input_bam, "outdir": tmp_path, "threads": 8, "memory": "auto"}
     api.bam.unalign(api.BamUnalignParams(**options, r1="r1.fq", r2="r2.fq"))
-    assert (tmp_path / "r1.fq").read_text().splitlines()[:2] == ["@pair", "A"]
-    assert (tmp_path / "r2.fq").read_text().splitlines()[:2] == ["@pair", "G"]
+    assert (tmp_path / "r1.fq").read_text(encoding="utf-8").splitlines()[:2] == [
+        "@pair",
+        "A",
+    ]
+    assert (tmp_path / "r2.fq").read_text(encoding="utf-8").splitlines()[:2] == [
+        "@pair",
+        "G",
+    ]
     with pytest.raises(api.CommandFailed, match=r"minimum.*1 MiB.*--threads"):
         api.bam.sort(api.BamSortParams(**options))
     assert not list(tmp_path.glob("*_sorted.bam"))
@@ -575,8 +586,8 @@ def test_total_memory_keeps_a_cgroup_limit_whose_usage_is_unreadable(
     from functools import partial
 
     membership = tmp_path / "membership"
-    membership.write_text("0::/\n")
-    (tmp_path / "memory.max").write_text(str(8 * GIB))
+    membership.write_text("0::/\n", encoding="utf-8")
+    (tmp_path / "memory.max").write_text(str(8 * GIB), encoding="utf-8")
     monkeypatch.setattr(
         alignment_memory,
         "_cgroup_limits",

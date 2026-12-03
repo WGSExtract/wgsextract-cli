@@ -356,12 +356,12 @@ def test_a_broken_build_is_asked_once_per_process_until_replaced(tmp_path, bwa_b
     python_tool(bwa_bin, "wgse-bwa", broken)
 
     runs = [_align(reads, tmp_path / f"run{i}")[1] for i in range(2)]
-    asked_before_replacing = asked.read_text()
+    asked_before_replacing = asked.read_text(encoding="utf-8")
     python_tool(bwa_bin, "wgse-bwa", broken + "# a new build\n")
     _align(reads, tmp_path / "replaced")
 
     assert asked_before_replacing == "x"
-    assert asked.read_text() == "xx"
+    assert asked.read_text(encoding="utf-8") == "xx"
     for result in runs:
         assert [w.code for w in result.warnings] == ["native_aligner_unusable"]
 

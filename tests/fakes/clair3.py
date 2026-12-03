@@ -188,13 +188,14 @@ class FakeClair3:
                     "stderr": stderr,
                     "after_vcf": after_vcf,
                 }
-            )
+            ),
+            encoding="utf-8",
         )
 
     def pad_blocks(self, padding: int) -> None:
         """Later --gvcf runs write reference blocks ``padding`` bases past
         the regions asked for, as Clair3 calls its regions extended."""
-        self.block_padding.write_text(str(padding))
+        self.block_padding.write_text(str(padding), encoding="utf-8")
 
     def miss_indels(self) -> None:
         """Later runs call no indels, writing a no-call at each one's anchor
@@ -208,4 +209,7 @@ class FakeClair3:
     def runs(self) -> list[dict[str, Any]]:
         if not self.log.exists():
             return []
-        return [json.loads(line) for line in self.log.read_text().splitlines()]
+        return [
+            json.loads(line)
+            for line in self.log.read_text(encoding="utf-8").splitlines()
+        ]

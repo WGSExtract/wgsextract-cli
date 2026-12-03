@@ -6,6 +6,8 @@ from typing import Literal, get_args
 ErrorCode = Literal[
     "answers_unreadable",
     "assembly_mismatch",
+    "conversion_changed",
+    "conversion_mismatch",
     "delta_build_mismatch",
     "delta_command_mismatch",
     "delta_sample_mismatch",
@@ -22,6 +24,7 @@ ErrorCode = Literal[
     "manifest_unreadable",
     "panel_invalid",
     "reference_mismatch",
+    "reference_missing",
     "roh_af_build_mismatch",
     "roh_af_build_unknown",
     "roh_af_index_failed",
@@ -38,6 +41,7 @@ ErrorCode = Literal[
     "roh_regions_missing",
     "roh_regions_unreadable",
     "sample_mismatch",
+    "source_removal_failed",
     "unsupported_schema",
     "vep_cache_missing",
 ]

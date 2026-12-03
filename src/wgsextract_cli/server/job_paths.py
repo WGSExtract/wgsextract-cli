@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Mapping
 from typing import Any
 
@@ -12,6 +13,14 @@ from .operations import Operation, RequestError, is_network_path, params_from_js
 
 # In precedence order: a trio's proband overrides its other inputs.
 INPUT_NAMES = ("proband", "vcf_input", "input", "inputs", "r1")
+
+
+def require_uuid4(job_id: str) -> None:
+    if not re.fullmatch(
+        r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+        job_id,
+    ):
+        raise RequestError(400, "invalid_job_id", "Job ID must be a lowercase UUIDv4.")
 
 
 def folder_key(folder: str) -> str:

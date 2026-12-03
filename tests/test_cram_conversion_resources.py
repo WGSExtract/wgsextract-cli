@@ -14,7 +14,7 @@ GIB = 1024**3
 
 
 def _estimate(
-    reference: Path, directory: Path, region: str | None = None
+    reference: Path | None, directory: Path, region: str | None = None
 ) -> PreflightEstimate:
     source = directory / "input.cram"
     source.write_bytes(b"x" * 1200)
@@ -23,7 +23,7 @@ def _estimate(
         threads="7",
         input_paths=[str(source)],
         output_dir=str(directory),
-        reference=str(reference),
+        reference=str(reference) if reference else None,
         region=region,
         available_ram=2 * GIB,
     )
@@ -35,9 +35,10 @@ def test_1195_regional_cram_unknown_m5_budgets_whole_reference(
 ) -> None:
     monkeypatch.setattr(platform, "system", lambda: "Windows")
     reference = tmp_path / "ref.fa"
-    reference.write_text(">x\n")
+    reference.write_text(">x\n", encoding="utf-8")
     Path(f"{reference}.fai").write_text(
-        "".join(f"{name}\t{length}\t0\t60\t61\n" for name, length in HS38DH.items())
+        "".join(f"{name}\t{length}\t0\t60\t61\n" for name, length in HS38DH.items()),
+        encoding="utf-8",
     )
     report = _estimate(reference, tmp_path)
     assert report.resources[0].status == "LOW"
@@ -70,3 +71,12 @@ def test_1123_unindexed_compressed_reference_reports_unknown_ram(
     assert report.resources[0].estimated_bytes is None
     assert report.resources[0].status == "UNKNOWN"
     assert any("reference-cache RAM is unknown" in note for note in report.notes)
+
+
+def test_1998_unresolved_windows_cram_reference_reports_unknown_ram(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(platform, "system", lambda: "Windows")
+    report = _estimate(None, tmp_path)
+    assert report.resources[0].estimated_bytes is None
+    assert report.resources[0].status == "UNKNOWN"

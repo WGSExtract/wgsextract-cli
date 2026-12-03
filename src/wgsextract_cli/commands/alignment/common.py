@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, NamedTuple, TypeVar
 
 from wgsextract_cli.api._params import job_values
 from wgsextract_cli.core.alignment.profiles import (
-    output_profile_options,
+    resolve_alignment_output,
 )
 from wgsextract_cli.core.chunked_alignment import Chunk
 from wgsextract_cli.core.config import typed_settings
@@ -21,11 +21,7 @@ from wgsextract_cli.core.genome_library import pair_stem
 from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.results import current_result
 from wgsextract_cli.core.runtime import is_windows_host
-from wgsextract_cli.core.utils import (
-    UsageError,
-    WGSExtractError,
-    run_command,
-)
+from wgsextract_cli.core.utils import WGSExtractError, run_command
 from wgsextract_cli.core.windows_app_control import is_blocked_probe
 
 from .reads import (
@@ -106,24 +102,17 @@ class AlignJob:
         )
         if params.COMMAND not in ("align", "realign"):
             return job
-        job.output_profile = job.output_profile or typed_settings().output_profile
-        output_profile_options(job.output_profile)
-        job.format = job.format or "BAM"
-        if job.output_profile != "default":
-            if getattr(params, "format", None) == "BAM":
-                if params.explicitly_set("output_profile"):
-                    raise UsageError(
-                        f"--output-profile {job.output_profile} writes CRAM, not "
-                        "explicit --format BAM. Use --output-profile default "
-                        "for BAM, or --format CRAM."
-                    )
-                logging.info(
-                    "Using explicit --format BAM instead of config output_profile=%s.",
-                    job.output_profile,
-                )
-                job.output_profile = "default"
-            else:
-                job.format = "CRAM"
+        configured = job.output_profile or typed_settings().output_profile
+        job.format, job.output_profile = resolve_alignment_output(
+            job.format,
+            job.output_profile if params.explicitly_set("output_profile") else None,
+            configured,
+        )
+        if job.format == "BAM" and configured != job.output_profile:
+            logging.info(
+                "Using explicit --format BAM instead of config output_profile=%s.",
+                configured,
+            )
         current_result().add_metrics(output_profile=job.output_profile)
         return job
 
@@ -185,7 +174,9 @@ def alt_contigs(ref: str) -> list[str]:
     ensure_fasta_index(ref)
     if not fai.is_file():
         return []
-    names = [line.split("\t", 1)[0] for line in fai.read_text().splitlines()]
+    names = [
+        line.split("\t", 1)[0] for line in fai.read_text(encoding="utf-8").splitlines()
+    ]
     return [n for n in names if n.endswith("_alt") or n.startswith("HLA-")]
 
 
@@ -202,7 +193,9 @@ def ensure_bwa_alt_file(ref: str) -> None:
     if not names:
         return
     try:
-        alt_file.write_text("".join(f"{n}\n" for n in names), newline="\n")
+        alt_file.write_text(
+            "".join(f"{n}\n" for n in names), encoding="utf-8", newline="\n"
+        )
     except OSError as e:
         raise WGSExtractError(
             f"{ref} has {len(names)} ALT contigs, and BWA needs {alt_file} listing "

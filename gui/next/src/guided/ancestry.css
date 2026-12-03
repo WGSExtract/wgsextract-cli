@@ -1,0 +1,18 @@
+.guided-ancestry { max-width: 1050px; }
+.guided-section { margin-block: 18px; }
+.guided-section .guided-more { margin-block-start: 10px; }
+.guided-run, .guided-flex { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.guided-run { margin-block-start: 8px; }
+.guided-run p { flex-basis: 100%; margin: 0; }
+.guided-flex { justify-content: space-between; }
+.guided-lines { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 255px), 1fr)); gap: 20px; padding: 14px; }
+.guided-lines h3 { font-size: 15px; margin: 0; }
+.guided-lines small { display: block; font-weight: normal; }
+.guided-haplogroup { font-size: 24px; font-weight: 650; margin: 6px 0; }
+.guided-proportions th[scope="row"] { text-transform: capitalize; }
+.guided-proportions td, .guided-proportions th { font-variant-numeric: tabular-nums; }
+.ancestry-chart { display: flex; gap: 2px; padding: 12px 14px 0; }
+.ancestry-chart span { flex-basis: 0; height: 10px; background: var(--c-primary); }
+.ancestry-chart span:nth-child(4n + 2) { background: var(--c-info); }
+.ancestry-chart span:nth-child(4n + 3) { background: var(--c-accent); }
+.ancestry-chart span:nth-child(4n) { background: var(--c-warn); }

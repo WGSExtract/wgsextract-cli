@@ -11,11 +11,13 @@ from scripts.release_notes import main
 def notes_dir(tmp_path: Path, fragments: dict[str, str]) -> Path:
     unreleased = tmp_path / "unreleased"
     unreleased.mkdir(parents=True)
-    (unreleased / "README.md").write_text("# How to add notes\n")
+    (unreleased / "README.md").write_text("# How to add notes\n", encoding="utf-8")
     for version in ("0.8.8", "0.8.9", "1.0.0"):
-        (tmp_path / f"v{version}.md").write_text(f"# WGS Extract {version}\n")
+        (tmp_path / f"v{version}.md").write_text(
+            f"# WGS Extract {version}\n", encoding="utf-8"
+        )
     for name, text in fragments.items():
-        (unreleased / name).write_text(text)
+        (unreleased / name).write_text(text, encoding="utf-8")
     return tmp_path
 
 
@@ -28,11 +30,12 @@ def desktop_notes(root: Path, fragments: dict[str, str]) -> Path:
     changelog = root / "gui" / "docs" / "CHANGELOG.md"
     unreleased = changelog.parent / "changelog" / "unreleased"
     unreleased.mkdir(parents=True)
-    (unreleased / "README.md").write_text("# How to add app notes\n")
+    (unreleased / "README.md").write_text("# How to add app notes\n", encoding="utf-8")
     for name, text in fragments.items():
-        (unreleased / name).write_text(text)
+        (unreleased / name).write_text(text, encoding="utf-8")
     changelog.write_text(
-        "# Changelog\n\n## [0.8.9] - 2026-11-21\n\n### Fixed\n- Old fix.\n"
+        "# Changelog\n\n## [0.8.9] - 2026-11-21\n\n### Fixed\n- Old fix.\n",
+        encoding="utf-8",
     )
     return changelog
 
@@ -47,17 +50,17 @@ def test_1537_assembly_publishes_app_notes_in_both_places(tmp_path: Path) -> Non
             "14-added.md": "## Added\n\n- App feature.\n",
         },
     )
-    old_history = changelog.read_text().split("## [0.8.9]", 1)[1]
+    old_history = changelog.read_text(encoding="utf-8").split("## [0.8.9]", 1)[1]
 
     assert run(notes, "assemble", "0.9.0", changelog=changelog) == 0
 
-    history = changelog.read_text()
+    history = changelog.read_text(encoding="utf-8")
     assert "## [0.9.0] - " in history
     assert history.endswith(f"## [0.8.9]{old_history}")
     assert "installer target to `v0.9.0`" in history
     assert "### Added\n- App feature." in history
     assert "### Fixed\n- Earlier app fix.\n- App fix." in history
-    release = (notes / "v0.9.0.md").read_text()
+    release = (notes / "v0.9.0.md").read_text(encoding="utf-8")
     assert "## New\n\n- CLI feature." in release
     assert "## Desktop app\n\n### Added\n\n- App feature." in release
     assert "### Fixed\n\n- Earlier app fix.\n- App fix." in release
@@ -72,15 +75,15 @@ def test_1537_shared_app_changelog_entries_fail_before_assembly(
 ) -> None:
     notes = notes_dir(tmp_path / "cli", {"12-new.md": "## New\n\n- CLI feature.\n"})
     changelog = desktop_notes(tmp_path, {})
-    text = changelog.read_text().replace(
+    text = changelog.read_text(encoding="utf-8").replace(
         "## [0.8.9]", "## Unreleased\n\n### Added\n- Shared edit.\n\n## [0.8.9]"
     )
-    changelog.write_text(text)
+    changelog.write_text(text, encoding="utf-8")
 
     assert run(notes, "check", changelog=changelog) == 1
     assert "shared Unreleased section" in capsys.readouterr().err
     assert run(notes, "assemble", "0.9.0", changelog=changelog) == 1
-    assert changelog.read_text() == text
+    assert changelog.read_text(encoding="utf-8") == text
     assert not (notes / "v0.9.0.md").exists()
     assert (notes / "unreleased" / "12-new.md").is_file()
 
@@ -105,7 +108,7 @@ def test_1537_failed_changelog_write_leaves_assembly_retryable(
     assert changelog.read_bytes() == before
     assert not (notes / "v0.9.0.md").exists()
     assert run(notes, "assemble", "0.9.0", changelog=changelog) == 0
-    assert "- App fix." in changelog.read_text()
+    assert "- App fix." in changelog.read_text(encoding="utf-8")
 
 
 def test_1281_assemble_groups_sections_and_orders_by_number(
@@ -124,7 +127,7 @@ def test_1281_assemble_groups_sections_and_orders_by_number(
 
     assert run(notes, "assemble", "v0.9.0") == 0
 
-    assert (notes / "v0.9.0.md").read_text() == (
+    assert (notes / "v0.9.0.md").read_text(encoding="utf-8") == (
         "# WGS Extract 0.9.0\n\n"
         "## Changed\n\n- Changed default (#11).\n\n"
         "## New\n\n- Feature (#12).\n\n"
@@ -146,7 +149,9 @@ def test_1281_check_accepts_fragments_without_changing_them(tmp_path: Path) -> N
 
     assert run(notes, "check") == 0
     assert run(notes, "check") == 0
-    assert (notes / "unreleased" / "1155-missing-ystrs.md").read_text() == fragment
+    assert (notes / "unreleased" / "1155-missing-ystrs.md").read_text(
+        encoding="utf-8"
+    ) == fragment
 
 
 @pytest.mark.parametrize(
@@ -182,7 +187,9 @@ def test_1281_shared_unreleased_file_is_rejected_and_nothing_assembled(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     notes = notes_dir(tmp_path, {"7-fix.md": "## Fixes\n\n- Fix.\n"})
-    (notes / "unreleased.md").write_text("## Fixes\n\n- Old shared entry.\n")
+    (notes / "unreleased.md").write_text(
+        "## Fixes\n\n- Old shared entry.\n", encoding="utf-8"
+    )
 
     assert run(notes, "check") == 1
     assert run(notes, "assemble", "0.9.0") == 1
@@ -198,7 +205,7 @@ def test_1281_assemble_refuses_existing_or_invalid_versions(
     notes = notes_dir(tmp_path, {"7-fix.md": "## Fixes\n\n- Fix.\n"})
 
     assert run(notes, "assemble", version) == 1
-    assert (notes / "v0.8.9.md").read_text() == "# WGS Extract 0.8.9\n"
+    assert (notes / "v0.8.9.md").read_text(encoding="utf-8") == "# WGS Extract 0.8.9\n"
     assert (notes / "unreleased" / "7-fix.md").exists()
 
 
@@ -234,8 +241,12 @@ def repository(tmp_path: Path) -> Path:
     """A checkout whose notes live in docs/release-notes, as in this repository."""
     root = tmp_path / "repo"
     notes = notes_dir(root / "docs" / "release-notes", {})
-    (notes / "unreleased" / "7-fix.md").write_text("## Fixes\n\n- Fix.\n")
-    (root / "pyproject.toml").write_text('[project]\nversion = "0.8.9"\n')
+    (notes / "unreleased" / "7-fix.md").write_text(
+        "## Fixes\n\n- Fix.\n", encoding="utf-8"
+    )
+    (root / "pyproject.toml").write_text(
+        '[project]\nversion = "0.8.9"\n', encoding="utf-8"
+    )
     git(root, "init", "-q", "-b", "main")
     git(root, "add", "-A")
     git(root, "commit", "-qm", "base")
@@ -250,10 +261,12 @@ def test_1281_previous_release_comes_from_tags_not_notes_files(
     git(repository, "tag", "v0.8.9")
     git(repository, "tag", "v0.8.10")
     notes = repository / "docs" / "release-notes"
-    (notes / "v0.8.11.md").write_text("# WGS Extract 0.8.11\n")
+    (notes / "v0.8.11.md").write_text("# WGS Extract 0.8.11\n", encoding="utf-8")
 
     assert run(notes, "assemble", "0.9.0") == 0
-    assert "compare/v0.8.10...v0.9.0>" in (notes / "v0.9.0.md").read_text()
+    assert "compare/v0.8.10...v0.9.0>" in (notes / "v0.9.0.md").read_text(
+        encoding="utf-8"
+    )
 
 
 def test_1537_late_desktop_fragment_blocks_release(
@@ -268,7 +281,7 @@ def test_1537_late_desktop_fragment_blocks_release(
     git(repository, "add", "-A")
     git(repository, "commit", "-qm", "release")
     late = changelog.parent / "changelog" / "unreleased" / "8-late.md"
-    late.write_text("## Fixed\n\n- Late desktop fix.\n")
+    late.write_text("## Fixed\n\n- Late desktop fix.\n", encoding="utf-8")
     git(repository, "add", "-A")
     git(repository, "commit", "-qm", "late desktop fragment")
 
@@ -285,13 +298,15 @@ def test_1537_packaging_release_still_records_the_installer_version(
     git(repository, "add", "-A")
     git(repository, "commit", "-qm", "empty fragments")
     git(repository, "checkout", "-qb", "release-0.9.0")
-    (repository / "pyproject.toml").write_text('[project]\nversion = "0.9.0"\n')
+    (repository / "pyproject.toml").write_text(
+        '[project]\nversion = "0.9.0"\n', encoding="utf-8"
+    )
     git(repository, "commit", "-qam", "bump")
 
     assert run(notes, "check", "--base", "main", changelog=changelog) == 1
     assert "no dated entry for 0.9.0" in capsys.readouterr().err
     assert run(notes, "assemble", "0.9.0", changelog=changelog) == 0
-    assert "installer target to `v0.9.0`" in changelog.read_text()
+    assert "installer target to `v0.9.0`" in changelog.read_text(encoding="utf-8")
     assert run(notes, "check", "--base", "main", changelog=changelog) == 0
 
 
@@ -307,7 +322,9 @@ def test_1281_fragment_landing_after_assembly_fails_the_release_check(
 
     # Another PR's fragment merges cleanly into the release PR's queue commit.
     git(repository, "checkout", "-qb", "queue")
-    (notes / "unreleased" / "8-late.md").write_text("## New\n\n- Late.\n")
+    (notes / "unreleased" / "8-late.md").write_text(
+        "## New\n\n- Late.\n", encoding="utf-8"
+    )
     git(repository, "add", "-A")
     git(repository, "commit", "-qm", "late fragment")
     capsys.readouterr()
@@ -318,7 +335,9 @@ def test_1281_fragment_landing_after_assembly_fails_the_release_check(
     git(repository, "checkout", "-q", "main")
     git(repository, "merge", "-q", "--ff-only", "release-0.9.0")
     git(repository, "checkout", "-qb", "next")
-    (notes / "unreleased" / "9-next.md").write_text("## New\n\n- Next.\n")
+    (notes / "unreleased" / "9-next.md").write_text(
+        "## New\n\n- Next.\n", encoding="utf-8"
+    )
     git(repository, "add", "-A")
     git(repository, "commit", "-qm", "next fragment")
     assert run(notes, "check", "--base", "main") == 0
@@ -331,7 +350,9 @@ def test_1281_version_bump_without_assembled_notes_fails_the_check(
     # would otherwise be announced again by the next release.
     notes = repository / "docs" / "release-notes"
     git(repository, "checkout", "-qb", "release-0.9.0")
-    (repository / "pyproject.toml").write_text('[project]\nversion = "0.9.0"\n')
+    (repository / "pyproject.toml").write_text(
+        '[project]\nversion = "0.9.0"\n', encoding="utf-8"
+    )
     git(repository, "commit", "-qam", "bump")
 
     assert run(notes, "check", "--base", "main") == 1
@@ -343,10 +364,10 @@ def test_1281_version_bump_is_read_from_toml_not_one_line_layout(
 ) -> None:
     notes = repository / "docs" / "release-notes"
     layout = '[tool.other]\nversion = "1.0"\n\n[project]\nversion = "{}"  # bump\n'
-    (repository / "pyproject.toml").write_text(layout.format("0.8.9"))
+    (repository / "pyproject.toml").write_text(layout.format("0.8.9"), encoding="utf-8")
     git(repository, "commit", "-qam", "reformat")
     git(repository, "checkout", "-qb", "release-0.9.0")
-    (repository / "pyproject.toml").write_text(layout.format("0.9.0"))
+    (repository / "pyproject.toml").write_text(layout.format("0.9.0"), encoding="utf-8")
     git(repository, "commit", "-qam", "bump")
 
     assert run(notes, "check", "--base", "main") == 1

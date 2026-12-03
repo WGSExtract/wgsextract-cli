@@ -25,7 +25,11 @@ from wgsextract_cli.api._params import (
     with_config_defaults,
 )
 from wgsextract_cli.api._runtime import READ_ONLY_COMMANDS
-from wgsextract_cli.commands._certification import Certification, command_certification
+from wgsextract_cli.commands._certification import (
+    Certification,
+    command_certification,
+    tested,
+)
 from wgsextract_cli.core.folder_scope import FolderScope
 from wgsextract_cli.core.folder_scope import is_network_path as is_network_path
 from wgsextract_cli.core.remote_input import is_url
@@ -38,6 +42,7 @@ from .transport import Error, Kind, OperationSummary
 # makes new files, takes longer or changes what is recorded about a sample, so
 # MCP offers it only with --allow-jobs.
 QUERIES = READ_ONLY_COMMANDS
+REFERENCE_REMOVAL = "ref/library-delete"
 
 
 # What follows the contig of an interval (chr1:1-100, X:1,000-): a drive
@@ -73,9 +78,16 @@ class Operation:
 
     @property
     def certification(self) -> Certification:
-        return command_certification(self.params.certification_path())
+        path = self.params.certification_path()
+        if not path:
+            return tested("2026-12-03", "test_server_conversion.py")
+        return command_certification(path)
 
     def describe_run(self) -> str:
+        if not self.params.certification_path():
+            return (
+                f"Requires this server's job history. {self.certification.describe()}"
+            )
         return f"Runs `wgsextract {self.command}` as a {self.kind}. {self.certification.describe()}"
 
     @property
@@ -99,12 +111,26 @@ class Operation:
 
     def schema(self, *, read_only: bool = False) -> dict[str, Any]:
         """The JSON Schema of a request's parameters."""
+        from wgsextract_cli.api import _ui_schema
+
         schema = json_schema(self.params)
         schema.pop("$schema", None)
-        allowed = {f.name for f in self.fields(read_only=read_only)}
+        allowed = {f.name: f for f in self.fields(read_only=read_only)}
         schema["properties"] = {
-            k: v for k, v in schema["properties"].items() if k in allowed
+            k: {
+                **v,
+                **_ui_schema.field_annotations(
+                    self.command,
+                    k,
+                    required=allowed[k].required,
+                    help_text=allowed[k].spec.description,
+                    declaration=self.params.UI_FIELDS.get(k),
+                ),
+            }
+            for k, v in schema["properties"].items()
+            if k in allowed
         }
+        schema["x-ui-groups"] = _ui_schema.groups(schema["properties"])
         schema["required"] = [k for k in schema["required"] if k in allowed]
         return schema
 
@@ -148,11 +174,13 @@ class Operation:
 
 
 def _group_modules() -> list[ModuleType]:
+    from wgsextract_cli.api import _server_bam
+
     return [
         value
         for name in api.__all__
         if isinstance(value := getattr(api, name), ModuleType)
-    ]
+    ] + [_server_bam]
 
 
 @functools.cache
@@ -321,10 +349,12 @@ class PathGuard(FolderScope):
         roots: Iterable[str | os.PathLike[str]],
         *,
         allow_destructive: bool = False,
+        allow_reference_removal: bool = False,
         pathmod: Any = os.path,
     ) -> None:
         super().__init__(roots, pathmod=pathmod)
         self.allow_destructive = allow_destructive
+        self.allow_reference_removal = allow_reference_removal
 
     def check_path(self, name: str, value: str | os.PathLike[str]) -> None:
         text = os.fspath(value)
@@ -345,12 +375,28 @@ class PathGuard(FolderScope):
             )
 
     def check(self, params: Params) -> Params:
-        if params.deletes_data() and not self.allow_destructive:
+        if params.deletes_data() and not (
+            self.allow_destructive
+            or (
+                self.allow_reference_removal
+                and params.COMMAND.replace(" ", "/") == REFERENCE_REMOVAL
+            )
+        ):
             raise RequestError(
                 403,
                 "destructive",
                 f"{params.COMMAND} would delete data; the server does that only "
                 "when started with serve --allow-destructive.",
+            )
+        if (
+            params.COMMAND.replace(" ", "/") == REFERENCE_REMOVAL
+            and not self.allow_destructive
+            and not getattr(params, "expected", None)
+        ):
+            raise RequestError(
+                400,
+                "usage",
+                "Confirm the current catalog entry with its removal token.",
             )
         self._check_paths(params)
         params = with_config_defaults(params, only={"outdir"})

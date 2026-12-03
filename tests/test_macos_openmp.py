@@ -61,6 +61,7 @@ def test_1257_pixi_bcftools_does_not_load_openmp(environment: str) -> None:
         env={**env, "DYLD_PRINT_LIBRARIES": "1"},
         capture_output=True,
         text=True,
+        encoding="utf-8",
         timeout=10,
         check=True,
     )

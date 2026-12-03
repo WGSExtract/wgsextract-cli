@@ -168,7 +168,9 @@ def main() -> None:
     args = parser.parse_args()
     if not re.fullmatch(SHA, args.sha):
         parser.error("--sha must be a full Git SHA")
-    head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    head = subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], text=True, encoding="utf-8"
+    ).strip()
     if head != args.sha:
         parser.error("--sha must match the checkout")
     # Read the committed lock; worktree edits or line ending conversion cannot

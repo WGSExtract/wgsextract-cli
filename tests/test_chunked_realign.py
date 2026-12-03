@@ -219,7 +219,7 @@ def test_a_cram_out_of_order_despite_its_header_loses_no_reads(
         # A slice holds chr3's last reads and chr2's first: read by region,
         # htslib stops at chr3's and returns none of chr2's.
         records = chr1 + chr3 + chr2
-    sam.write_text(header + "".join(records))
+    sam.write_text(header + "".join(records), encoding="utf-8")
     cram = str(tmp_path / "unsorted.cram")
     run_command(["samtools", "view", "-C", "-T", ref,
                  "--output-fmt-option", "seqs_per_slice=20",
@@ -286,15 +286,15 @@ def test_an_index_missing_unplaced_containers_fails_before_aligning(
                  "--output-fmt-option", "seqs_per_slice=2",
                  "-o", cram, ont["bam"]])  # fmt: skip
     run_command(["samtools", "index", cram])
-    with gzip.open(cram + ".crai", "rt") as handle:
+    with gzip.open(cram + ".crai", "rt", encoding="utf-8") as handle:
         rows = handle.read().splitlines(keepends=True)
     unplaced = [i for i, row in enumerate(rows) if row.startswith("-1\t")]
     gone = set(unplaced[:1] if dropped == "first" else unplaced)
-    with gzip.open(cram + ".crai", "wt") as handle:
+    with gzip.open(cram + ".crai", "wt", encoding="utf-8") as handle:
         handle.write("".join(r for i, r in enumerate(rows) if i not in gone))
     with pytest.raises(WGSExtractError, match="has 6 unplaced unmapped reads"):
         _realign(cram, ref, tmp_path / "out", "--chunk-size", _chunk_size(cram))
-    state = json.loads((tmp_path / "out/x_aligned.bam.chunks/state.json").read_text())
+    state = json.loads((tmp_path / "out/x_aligned.bam.chunks/state.json").read_text(encoding="utf-8"))  # fmt: skip
     assert state["chunks"] == {}
 
 
@@ -306,10 +306,10 @@ def test_a_realign_journalled_before_the_unplaced_fix_reruns(tmp_path, ont, capl
     argv = ("--chunk-size", _chunk_size(ont["cram"]))
     _realign(ont["cram"], ref, out, *argv)
     journal = out / "x_aligned.bam.steps.json"
-    steps = json.loads(journal.read_text())
+    steps = json.loads(journal.read_text(encoding="utf-8"))
     # As the release before the fix wrote it: version 1, keyed with it.
     steps["steps"]["align"].update(version=1, key="0" * 64)
-    journal.write_text(json.dumps(steps))
+    journal.write_text(json.dumps(steps), encoding="utf-8")
     with caplog.at_level("INFO"):
         _realign(ont["cram"], ref, out, *argv)
     assert "Running step align: the step's definition changed" in caplog.text
@@ -390,8 +390,8 @@ def _dying_tools(tmp_path, die, after):
             "    kill -9 0\n"
             "  fi\n"
             "fi\n"
-            f'exec "{real}" "$@"\n'
-        )
+            f'exec "{real}" "$@"\n', encoding="utf-8"
+        )  # fmt: skip
         script.chmod(script.stat().st_mode | stat.S_IEXEC)
     return shims, log
 
@@ -399,7 +399,7 @@ def _dying_tools(tmp_path, die, after):
 def _realign_cli(tmp_path, shims, argv, die, cwd=None):
     (tmp_path / "count").unlink(missing_ok=True)
     if die:
-        (tmp_path / "die").write_text("")
+        (tmp_path / "die").write_text("", encoding="utf-8")
     env = {**os.environ, "PATH": f"{shims}{os.pathsep}{os.environ['PATH']}"}
     with subprocess.Popen(
         [sys.executable, "-m", "wgsextract_cli.main", "realign", *argv],
@@ -407,10 +407,10 @@ def _realign_cli(tmp_path, shims, argv, die, cwd=None):
         cwd=cwd,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
-        text=True,
+        encoding="utf-8",
         start_new_session=True,
     ) as run:
-        (tmp_path / "run.pid").write_text(str(run.pid))
+        (tmp_path / "run.pid").write_text(str(run.pid), encoding="utf-8")
         stdout, stderr = run.communicate()
     return subprocess.CompletedProcess(run.args, run.returncode, stdout, stderr)
 
@@ -439,12 +439,12 @@ def test_a_killed_chunked_realign_resumes_with_identical_output(
     shims, log = _dying_tools(tmp_path, die, after)
 
     def realign_to(out, die=False):
-        log.write_text("")
+        log.write_text("", encoding="utf-8")
         argv = ["--input", ont["cram"], "--ref", ref, "--outdir", str(out),
                 "--platform", "ont", "--threads", "2", "--memory", "256M",
                 "--chunk-size", _chunk_size(ont["cram"]), "--no-preflight"]  # fmt: skip
         run = _realign_cli(tmp_path, shims, argv, die)
-        return run, log.read_text().splitlines()
+        return run, log.read_text(encoding="utf-8").splitlines()
 
     clean, clean_calls = realign_to(tmp_path / "clean")
     assert clean.returncode == 0, clean.stderr
@@ -591,7 +591,7 @@ def _samtools_reads_urls():
     path = shutil.which("samtools")
     if path is None:
         return False
-    done = subprocess.run([path, "--version"], capture_output=True, text=True,
+    done = subprocess.run([path, "--version"], capture_output=True, encoding="utf-8",
                           errors="replace", check=False)  # fmt: skip
     return "libcurl=yes" in done.stdout
 
@@ -641,7 +641,7 @@ def test_a_url_realigns_in_chunks_like_the_local_file(tmp_path, ont, source):
     assert _records(str(work / "x_aligned.bam"), ont["ref"]) == _records(
         str(tmp_path / "local" / "x_aligned.bam"), ont["ref"]
     )
-    manifest = json.loads((work / "manifests/x_aligned.bam.manifest.json").read_text())
+    manifest = json.loads((work / "manifests/x_aligned.bam.manifest.json").read_text(encoding="utf-8"))  # fmt: skip
     assert [i["path"] for i in manifest["inputs"] if i["role"] == "input"] == [url]
     names = (p.name for p in work.iterdir() if not p.name.startswith((".x_", ".wgse_publish-")))  # fmt: skip
     assert sorted(names) == [
@@ -659,9 +659,9 @@ def test_a_changed_url_is_realigned_and_an_unchanged_one_is_not(tmp_path, ont):
     with _serving(ont, "cram") as (server, local, url):
         _realign(url, ont["ref"], out, "--chunk-size", _chunk_size(str(local)))
         journal = out / "x_aligned.bam.steps.json"
-        first = json.loads(journal.read_text())["steps"]["align"]["run_id"]
+        first = json.loads(journal.read_text(encoding="utf-8"))["steps"]["align"]["run_id"]  # fmt: skip
         _realign(url, ont["ref"], out, "--chunk-size", _chunk_size(str(local)))
-        assert json.loads(journal.read_text())["steps"]["align"]["run_id"] == first
+        assert json.loads(journal.read_text(encoding="utf-8"))["steps"]["align"]["run_id"] == first  # fmt: skip
 
         fewer = tmp_path / "fewer.cram"
         run_command(["samtools", "view", "-C", "-T", ont["ref"], "-o", fewer,
@@ -672,7 +672,7 @@ def test_a_changed_url_is_realigned_and_an_unchanged_one_is_not(tmp_path, ont):
              local.name + ".crai": Path(f"{fewer}.crai").read_bytes()}
         )  # fmt: skip
         _realign(url, ont["ref"], out, "--chunk-size", "0")
-    assert json.loads(journal.read_text())["steps"]["align"]["run_id"] != first
+    assert json.loads(journal.read_text(encoding="utf-8"))["steps"]["align"]["run_id"] != first  # fmt: skip
     chroms = {
         r.split("\t")[2] for r in _view("view", str(out / "x_aligned.bam")).splitlines()
     }
@@ -688,9 +688,9 @@ def test_a_url_without_etag_or_date_is_never_assumed_unchanged(tmp_path, ont):
     with _serving(ont, "cram", etags=False) as (_, local, url):
         _realign(url, ont["ref"], out, "--chunk-size", "0")
         journal = out / "x_aligned.bam.steps.json"
-        first = json.loads(journal.read_text())["steps"]["align"]["run_id"]
+        first = json.loads(journal.read_text(encoding="utf-8"))["steps"]["align"]["run_id"]  # fmt: skip
         _realign(url, ont["ref"], out, "--chunk-size", "0")
-    assert json.loads(journal.read_text())["steps"]["align"]["run_id"] != first
+    assert json.loads(journal.read_text(encoding="utf-8"))["steps"]["align"]["run_id"] != first  # fmt: skip
 
 
 @needs_tools("samtools", "minimap2")
@@ -779,7 +779,7 @@ def test_a_signed_url_leaks_its_token_nowhere(tmp_path, ont):
                 [sys.executable, "-m", "wgsextract_cli.main", "--json",
                  "--result-file", str(result_file), "realign", "--input", address,
                  "--ref", ont["ref"], "--outdir", str(tmp_path / "out")],
-                capture_output=True, text=True, errors="replace", cwd=tmp_path,
+                capture_output=True, encoding="utf-8", errors="replace", cwd=tmp_path,
                 check=False,
             )  # fmt: skip
             assert done.returncode != 0
@@ -877,13 +877,13 @@ def test_a_resumed_chunked_realign_keeps_chunks_when_the_gpu_comes_back(
         try:
             _realign(ont["cram"], ont["ref"], tmp_path / out, *chunks)
         finally:
-            mappings = log.read_text().split() if log.exists() else []
+            mappings = log.read_text(encoding="utf-8").split() if log.exists() else []
         return mappings
 
     chunks = ("--chunk-size", _chunk_size(ont["cram"]))
     install(cuda=False)
     clean = realign_to("clean")
-    die.write_text("")
+    die.write_text("", encoding="utf-8")
     with pytest.raises(WGSExtractError):
         realign_to("out")
     die.unlink()

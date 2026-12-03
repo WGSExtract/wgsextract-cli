@@ -49,7 +49,7 @@ def _records(alignment: Path, *opts: str, region: str = "") -> list[list[str]]:
 
 def _read_fasta(path: Path) -> dict[str, str]:
     seqs: dict[str, list[str]] = {}
-    for line in path.read_text().splitlines():
+    for line in path.read_text(encoding="utf-8").splitlines():
         if line.startswith(">"):
             seqs[line[1:]] = []
         else:
@@ -58,7 +58,7 @@ def _read_fasta(path: Path) -> dict[str, str]:
 
 
 def _fastq_records(path: Path) -> list[tuple[str, str]]:
-    with gzip.open(path, "rt") as handle:
+    with gzip.open(path, "rt", encoding="utf-8") as handle:
         lines = handle.read().splitlines()
     return [(lines[i][1:], lines[i + 1]) for i in range(0, len(lines), 4)]
 
@@ -216,7 +216,7 @@ def test_same_seed_reproduces_outputs_and_another_seed_differs(tmp_path, monkeyp
         return (
             _records(out / "fake.bam"),
             _bcftools("view", "-H", str(out / "fake.vcf.gz")),
-            (out / "fake_ref_hg38_scaled.fa").read_text(),
+            (out / "fake_ref_hg38_scaled.fa").read_text(encoding="utf-8"),
         )
 
     first = outputs("a", 3)
@@ -271,9 +271,9 @@ def test_existing_reference_backs_the_reads(tmp_path, monkeypatch):
     """A caller-supplied FASTA is reused untouched and the reads are drawn from it."""
     chr1 = ("ACGT" * 125250)[:501000]
     ref = tmp_path / "given.fa"
-    ref.write_text(f">chr1\n{chr1}\n")
+    ref.write_text(f">chr1\n{chr1}\n", encoding="utf-8")
     _generate(tmp_path, monkeypatch, ref_path=str(ref), coverage=0.05, types=["bam"])
-    assert ref.read_text() == f">chr1\n{chr1}\n"
+    assert ref.read_text(encoding="utf-8") == f">chr1\n{chr1}\n"
     for r in _records(tmp_path / "fake.bam", region="chr1"):
         assert len(_mismatches(chr1, r)) == int(
             re.search(r"NM:i:(\d+)", "\t".join(r[11:]))[1]

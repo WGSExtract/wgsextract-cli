@@ -81,7 +81,7 @@ def test_1286_expansionhunter_uses_selected_catalog_and_preserves_alleles(
     tmp_path, sample, monkeypatch, capsys
 ):
     template = tmp_path / "caller.json"
-    template.write_text(json.dumps(EH_RESULT))
+    template.write_text(json.dumps(EH_RESULT), encoding="utf-8")
     catalog = tmp_path / "another_workspace" / "catalog.json"
     catalog.parent.mkdir()
     rows = [
@@ -93,7 +93,7 @@ def test_1286_expansionhunter_uses_selected_catalog_and_preserves_alleles(
         {"LocusId": "DMPK", "LocusStructure": "(CTG)*"},
         {"LocusId": "RFC1", "LocusStructure": "(AAAAG)*"},
     ]  # fmt: skip
-    catalog.write_text(json.dumps(rows))
+    catalog.write_text(json.dumps(rows), encoding="utf-8")
     fake_tools(
         monkeypatch,
         tmp_path,
@@ -126,15 +126,17 @@ pathlib.Path(prefix + ".vcf").write_text("##fileformat=VCFv4.2\\n")
         3.0,
     )
     original_tsv = _output(original_manifest, "repeat_summary")
-    original_contents = original_tsv.read_text()
+    original_contents = original_tsv.read_text(encoding="utf-8")
     opts = [*base, "--loci", "FMR1, HTT,FMR1,DMPK,RFC1"]
     capsys.readouterr()
     main([*opts, "--json"])
     tsv_manifest = json.loads(capsys.readouterr().out)
-    native = json.loads(_output(tsv_manifest, "expansionhunter_report").read_text())
+    native = json.loads(
+        _output(tsv_manifest, "expansionhunter_report").read_text(encoding="utf-8")
+    )
     tsv = _output(tsv_manifest, "repeat_summary")
     assert tsv != original_tsv
-    assert original_tsv.read_text() == original_contents
+    assert original_tsv.read_text(encoding="utf-8") == original_contents
     assert Path(original_manifest["manifest"]).is_file()
     assert native["Catalog"] == [rows[0], rows[2], rows[3], rows[4]]
     alleles = {row["locus"]: row for row in tsv_manifest["details"]["repeat_calls"]}
@@ -166,7 +168,9 @@ pathlib.Path(prefix + ".vcf").write_text("##fileformat=VCFv4.2\\n")
           "--outdir", str(other)])  # fmt: skip
     [other_report] = other.glob("*_personal_report.json")
     assert (
-        json.loads(other_report.read_text())["sections"]["repeat_expansions"]["status"]
+        json.loads(other_report.read_text(encoding="utf-8"))["sections"][
+            "repeat_expansions"
+        ]["status"]
         == "not_run"
     )
 
@@ -201,7 +205,8 @@ def test_1286_unknown_locus_is_rejected_before_running_caller(tmp_path, sample, 
             "expansionhunter": '[{"LocusId":"HTT"}]',
             "longtr": "chr1\t1001\t1060\tCAG\tHTT\n",
             "strkit": "chr1\t1000\t1060\tMOTIF=CAG;ID=HTT\n",
-        }[caller]
+        }[caller],
+        encoding="utf-8",
     )
     out = tmp_path / "results"
     with pytest.raises(UsageError, match="Unknown.*MISSING"):
@@ -244,10 +249,14 @@ def test_1286_unnamed_bed_loci_keep_distinct_region_ids(
 ):
     catalog = tmp_path / "anonymous.bed"
     if caller == "longtr":
-        catalog.write_text("chr1\t1001\t1060\tCAG\nchr1\t1201\t1263\tGAA\n")
+        catalog.write_text(
+            "chr1\t1001\t1060\tCAG\nchr1\t1201\t1263\tGAA\n", encoding="utf-8"
+        )
         tools = {"LongTR": _longtr_fixture_script()}
     else:
-        catalog.write_text("chr1\t1000\t1060\tCAG\nchr1\t1200\t1263\tMOTIF=GAA\n")
+        catalog.write_text(
+            "chr1\t1000\t1060\tCAG\nchr1\t1200\t1263\tMOTIF=GAA\n", encoding="utf-8"
+        )
         tools = {
             "strkit": """
 calls = []
@@ -298,12 +307,14 @@ def test_1286_bed_subset_and_unconfirmed_report(tmp_path, sample, monkeypatch, c
     loci = [("FXN", 1000), ("DMPK", 1200), ("HTT_CCG", 1400), ("ATXN2", 1600)]
     if caller == "longtr":
         catalog.write_text(
-            "".join(f"chr1\t{n + 1}\t{n + 60}\tGAA\t{name}\n" for name, n in loci)
+            "".join(f"chr1\t{n + 1}\t{n + 60}\tGAA\t{name}\n" for name, n in loci),
+            encoding="utf-8",
         )
         script = _longtr_fixture_script()
     else:
         catalog.write_text(
-            "".join(f"chr1\t{n}\t{n + 60}\tMOTIF=GAA;ID={name}\n" for name, n in loci)
+            "".join(f"chr1\t{n}\t{n + 60}\tMOTIF=GAA;ID={name}\n" for name, n in loci),
+            encoding="utf-8",
         )
         script = """
 calls = []
@@ -329,12 +340,16 @@ pathlib.Path(opt("--vcf")).write_text("##fileformat=VCFv4.2\\n")
     result = _manifest(out)
     tsv = _output(result, "repeat_summary")
     if caller == "strkit":
-        native = json.loads(_output(result, "strkit_report").read_text())
+        native = json.loads(
+            _output(result, "strkit_report").read_text(encoding="utf-8")
+        )
         assert [row["locus_id"] for row in native["results"]] == ["FXN", "HTT_CCG"]
     else:
         import gzip
 
-        with gzip.open(_output(result, "repeat_calls"), "rt") as stream:
+        with gzip.open(
+            _output(result, "repeat_calls"), "rt", encoding="utf-8"
+        ) as stream:
             assert [
                 row.split("\t")[2] for row in stream if not row.startswith("#")
             ] == [
@@ -395,7 +410,8 @@ pathlib.Path(opt("--vcf")).write_text("##fileformat=VCFv4.2\\n")
     )
     catalog = tmp_path / "clips.bed"
     catalog.write_text(
-        "chr1\t1000\t1060\tID=HTT;MOTIF=CAG\nchr1\t1040\t1100\tID=HTT_CCG;MOTIF=CCG\n"
+        "chr1\t1000\t1060\tID=HTT;MOTIF=CAG\nchr1\t1040\t1100\tID=HTT_CCG;MOTIF=CCG\n",
+        encoding="utf-8",
     )
     out = tmp_path / "results"
     main([

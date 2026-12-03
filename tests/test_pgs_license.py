@@ -47,7 +47,10 @@ def test_864_1165_trait_warns_only_of_restrictive_author_licences(
             }
         ).encode(),
         url: gzip.compress(
-            (f"#pgs_id={pgs_id}\n" + (FIXTURES / "additive.txt").read_text()).encode()
+            (
+                f"#pgs_id={pgs_id}\n"
+                + (FIXTURES / "additive.txt").read_text(encoding="utf-8")
+            ).encode()
         ),
     }
 

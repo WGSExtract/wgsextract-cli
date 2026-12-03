@@ -13,7 +13,7 @@ def reference_evidence_demands(
         (output_dir, "reference_evidence", bytes_per_copy),
         (
             staging_dir or output_dir,
-            "reference_evidence",
+            "reference_evidence_parts",
             None if bytes_per_copy is None else bytes_per_copy * (copies - 1),
         ),
     ]

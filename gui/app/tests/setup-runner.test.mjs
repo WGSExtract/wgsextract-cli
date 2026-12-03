@@ -1062,6 +1062,11 @@ test("a finished setup whose installed tools are gone is forgotten, so the app o
   assert.equal(JSON.parse(await readFile(state, "utf8")).setupRun, null);
   // Nothing to forget once setup hasn't run.
   assert.equal(await forgetSetupWithStaleTools(manifest, root), false);
+  // #1992: missing tools after a failed attempt must not hide that failure on restart.
+  const failed = { status: "failed", error: "Tool install stopped", results: [] };
+  await writeFile(state, JSON.stringify({ setupRun: failed }));
+  assert.equal(await forgetSetupWithStaleTools(manifest, root), false);
+  assert.deepEqual(JSON.parse(await readFile(state, "utf8")).setupRun, failed);
 });
 
 test("#1686 upgrading the CLI after a completed 0.8.10 Setup", async (t) => {

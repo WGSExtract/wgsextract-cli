@@ -44,7 +44,7 @@ def test_packaged_map_parser_requires_flat_terminal_identities(tmp_path, monkeyp
     monkeypatch.setattr(identity, "_RSID_MAP", path)
     identity.load_rsid_map.cache_clear()
     try:
-        with gzip.open(path, "wt") as output:
+        with gzip.open(path, "wt", encoding="utf-8") as output:
             output.write("# IDs only\nrs10\trs100\tmerged\nrs20\t.\twithdrawn\n")
         assert identity.resolve_rsid("rs10").current == "rs100"
         assert (
@@ -52,7 +52,7 @@ def test_packaged_map_parser_requires_flat_terminal_identities(tmp_path, monkeyp
             == "retired_rsid"
         )
         identity.load_rsid_map.cache_clear()
-        with gzip.open(path, "wt") as output:
+        with gzip.open(path, "wt", encoding="utf-8") as output:
             output.write("rs10\trs11\tmerged\nrs11\trs100\tmerged\n")
         with pytest.raises(WGSExtractError, match="terminal identities"):
             identity.load_rsid_map()
@@ -87,13 +87,13 @@ def test_rsid_fallback_resolves_aliases_but_rejects_retired_identities(
         root,
         identity=identity.MicroarrayIdentity(resolve_rsids=True),
     )
-    assert before.read_text().splitlines()[1:] == [
+    assert before.read_text(encoding="utf-8").splitlines()[1:] == [
         "rs10,1,1000,--",
         "rs20,1,2000,AA",
         "rs30,1,3000,CG",
         "rs40,1,4000,GT",
     ]
-    assert after.read_text().splitlines()[1:] == [
+    assert after.read_text(encoding="utf-8").splitlines()[1:] == [
         "rs10,1,1000,AC",
         "rs20,1,2000,--",
         "rs30,1,3000,--",
@@ -120,7 +120,7 @@ def test_alias_conflicts_never_restore_rejected_calls(tmp_path, rsid_map, other)
             root,
             identity=identity.MicroarrayIdentity(resolve_rsids=True),
         )
-        assert out.read_text() == "header\nrs10,1,1000,--\n"
+        assert out.read_text(encoding="utf-8") == "header\nrs10,1,1000,--\n"
 
 
 def test_retired_template_is_not_rescued_by_position_matching(tmp_path, rsid_map):
@@ -136,4 +136,4 @@ def test_retired_template_is_not_rescued_by_position_matching(tmp_path, rsid_map
         root,
         identity=identity.MicroarrayIdentity(resolve_rsids=True),
     )
-    assert out.read_text() == 'header\n"rs20","1","1000","--"\n'
+    assert out.read_text(encoding="utf-8") == 'header\n"rs20","1","1000","--"\n'

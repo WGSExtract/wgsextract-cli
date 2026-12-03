@@ -142,10 +142,12 @@ def test_1175_report_keeps_mutserve_levels_at_reviewed_variants(
 
     written = api.report.build(api.ReportParams(workspace=folder))
     files = {o.role: Path(o.path) for o in written.outputs}
-    page = files["report_html"].read_text()
+    page = files["report_html"].read_text(encoding="utf-8")
     assert "30.0%" in page and "not a prescribing instruction" in page
-    assert "ClinVar release 2026-11-15" in files["report_markdown"].read_text()
-    with files["findings_table"].open(newline="") as stream:
+    assert "ClinVar release 2026-11-15" in files["report_markdown"].read_text(
+        encoding="utf-8"
+    )
+    with files["findings_table"].open(encoding="utf-8", newline="") as stream:
         rows = list(csv.DictReader(stream, delimiter="\t"))
     row = next(r for r in rows if r["label"] == "MT-RNR1 m.1555A>G")
     assert (row["section"], row["zygosity"], row["genotype"]) == (
@@ -189,16 +191,16 @@ def _mutserve_run(
     """A `lineage mt-haplogroup --contamination` run's manifest and files."""
     (folder / "manifests").mkdir(parents=True, exist_ok=True)
     cram = folder / "kit.cram"
-    cram.write_text("x")
+    cram.write_text("x", encoding="utf-8")
     vcf = folder / "mutserve_heteroplasmies.vcf.gz"
-    with gzip.open(vcf, "wt") as stream:
+    with gzip.open(vcf, "wt", encoding="utf-8") as stream:
         stream.write(
             "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\t"
             "FORMAT\tsample.bam\n" + "".join(calls)
         )
     table = folder / "mutserve_heteroplasmies.raw.txt.gz"
     if keep_raw:
-        with gzip.open(table, "wt") as stream:
+        with gzip.open(table, "wt", encoding="utf-8") as stream:
             stream.write(_RAW_HEADER + "".join(raw))
     document = {
         "schema": "wgsextract.result/1",
@@ -222,7 +224,7 @@ def _mutserve_run(
         "provenance": {"finished": "2026-01-01T00:00:00+00:00"},
     }
     (folder / "manifests" / "haplogrep_results.txt.manifest.json").write_text(
-        json.dumps(document)
+        json.dumps(document), encoding="utf-8"
     )
 
 
@@ -268,7 +270,8 @@ def test_1175_only_failed_heteroplasmy_attempts_affect_the_section(
                 },
                 "manifest": str(failed),
             }
-        )
+        ),
+        encoding="utf-8",
     )
     report = pr.build_report(tmp_path, results=[failed])
     section = report["sections"]["mitochondrial"]
