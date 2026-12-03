@@ -237,6 +237,28 @@ def _build_vep_command(
     return vep_cmd + raw_args
 
 
+def _ensembl_uses_explicit_dir(raw_args: list[str]) -> bool:
+    """Keep plugin lookup relative to an explicitly selected VEP directory."""
+    config = None
+    for i, token in enumerate(raw_args):
+        if not token.startswith("-"):
+            continue
+        flag, equals, value = token.lstrip("-").partition("=")
+        if flag.lower() == "dir":
+            return True
+        if flag.lower() in {"conf", "confi", "config"}:
+            config = (
+                value if equals else raw_args[i + 1] if i + 1 < len(raw_args) else None
+            )
+    if config and Path(config).is_file():
+        try:
+            with Path(config).open(encoding="utf-8") as stream:
+                return any(re.match(r"^-?dir\s+\S", line) for line in stream)
+        except (OSError, UnicodeError):
+            pass  # Ensembl reports unreadable or invalid configuration itself.
+    return False
+
+
 def _assembly_of(build: str | None) -> str | None:
     """VEP's name for a reference build, if it has one."""
     canonical = canonical_build(build)
@@ -501,8 +523,20 @@ def _run_vep_on_input(
                 # bgzipped as it's written: a genome's uncompressed VEP VCF is
                 # ~25 GB.
                 vep_cmd += ["--compress_output", "bgzip"]
+            env = None
+            if engine.name == "ensembl":
+                # VEP can use both --config and $HOME/.vep/vep.ini in the
+                # same run. Isolate the default without overriding a dir
+                # or plugin location explicitly selected by the user.
+                Path(work, ".vep").mkdir()
+                env = {k: v for k, v in os.environ.items() if not k.startswith("VEP_")}
+                env["HOME"] = work
+                if not _ensembl_uses_explicit_dir(raw_args):
+                    # Preserve the original plugin path when scratch contains
+                    # spaces; Ensembl splits unquoted plugin globs on spaces.
+                    env["VEP_DIR_PLUGINS"] = str(Path.home() / ".vep" / "Plugins")
             logging.info(LOG_MESSAGES["vep_running"].format(command=" ".join(vep_cmd)))
-            run_command(vep_cmd)
+            run_command(vep_cmd, env=env)
 
             if params.format == "vcf":
                 run_command(["tabix", "-f", "-p", "vcf", vep_output])

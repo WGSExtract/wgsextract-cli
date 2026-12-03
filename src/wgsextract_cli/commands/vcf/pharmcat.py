@@ -56,7 +56,12 @@ from .pharmcat_alignment import MAX_PILEUP_DEPTH, MIN_BASE_QUALITY, AlignmentPil
 from .pharmcat_evidence import EvidenceReport, expand
 
 RELEASES_URL = "https://github.com/PharmGKB/PharmCAT/releases"
-PIPELINE_FILES = ("pharmcat_pipeline", "pharmcat.jar", "pharmcat_regions.bed")
+PIPELINE_FILES = (
+    "pharmcat_pipeline",
+    "pharmcat.jar",
+    "pharmcat_positions.vcf.bgz",
+    "pharmcat_regions.bed",
+)
 
 
 def pharmcat_directory(
@@ -75,11 +80,19 @@ def pharmcat_directory(
     if missing or directory is None:
         raise WGSExtractError(
             f"PharmCAT not found in {directory or '(no reference library)'} "
-            f"(missing {', '.join(missing)}). Download pharmcat-pipeline-<version>"
+            f"(missing {', '.join(missing)}). PharmCAT is not started with missing "
+            f"release files, since it can fetch them itself. Download pharmcat-pipeline-<version>"
             f".tar.gz from {RELEASES_URL}, extract it there (or set "
             "pharmcat_directory in config.toml, or pass --pharmcat-dir)."
         )
-    return str(absolute_path(directory))
+    release = absolute_path(directory)
+    if (release / "pharmcat_pipeline").resolve().parent != release.resolve():
+        raise WGSExtractError(
+            "PharmCAT resolves its resources beside the real pipeline script. "
+            f"Set --pharmcat-dir to the complete extracted release, not {release} "
+            "with a pharmcat_pipeline link to another directory."
+        )
+    return str(release)
 
 
 def _python(directory: str) -> list[str]:
@@ -371,8 +384,9 @@ def run_pharmcat(params: VcfPharmcatParams) -> None:
         used_outside_calls = bool(params.outside_call)
         logging.info("Running PharmCAT...")
         try:
-            # PharmCAT writes pharmcat.log to its working directory.
-            run_command(command, cwd=outdir)
+            # PharmCAT looks for its jar in cwd before the release directory.
+            # Use private staging so an unrelated jar cannot shadow it.
+            run_command(command, cwd=work)
         except subprocess.CalledProcessError as e:
             raise WGSExtractError(f"PharmCAT failed (exit {e.returncode}).") from e
         try:

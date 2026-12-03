@@ -533,6 +533,25 @@ so local inputs cannot cause implicit reference lookups over the network.
 An HTTP(S) URL passed directly to an HTSlib tool can be opened when network
 mode permits bulk reads. Check any separate download consent before launch.
 
+### Network-capable third-party commands
+
+| Tool | Offline analysis boundary |
+| --- | --- |
+| Ensembl VEP | Pass `--offline` and a validated local `--dir_cache`. Use a private subprocess home and drop inherited `VEP_*` options so neither `vep.ini` nor the environment can silently add a remote annotation. `vep download` remains the explicit public-data path. `vep-rs` uses only the local cache; WGSE stages public sources for its cache builder. |
+| Haplogrep 3 | For classification and version probes, write a private `haplogrep3.yaml` with no repositories. Classification points at the verified local tree; WGSE can fetch a missing tree only with download permission. |
+| PharmCAT | The upstream pipeline has no offline switch: it auto-fetches a missing JAR, positions VCF or FASTA. Refuse an incomplete extraction, prepare the local indexed FASTA before launch and run in private staging. `--download` lets WGSE fetch only the verified FASTA archive. |
+| MultiQC | Disable MegaQC upload, version checks and AI summary generation. For older releases, pass the equivalent `--cl-config` settings for flags they do not recognize. |
+| Dorado and T1K | Dorado has no general offline switch for model-name or modified-base selection; use a local model directory without `--modified-bases` for offline use. T1K's HLA download is a separate `--download` invocation. |
+| Pixi, pip, Conda, Nextflow | Analysis uses already-installed Pixi environments (`--no-install --frozen`). Analysis does not launch pip, Conda or Nextflow; dependency installation and bootstrap are separate operations. |
+| HTSlib, HTSJDK and local containers | Restrict HTSlib reference lookups to local use; WGSE does not enable HTSJDK's opt-in CRAM downloader. Docker/Podman analyses use `--pull=never` and `--network=none`. |
+
+Tool options are not a host-level network sandbox. Explicit local VEP
+`--vep-args` can load custom configuration or executable plugins, and
+user-supplied tool wrappers can ignore vendor offline options. Use trusted
+local plugins and binaries, or an OS-level restriction when you need to rule
+out all egress. A public-data download opt-in still does not authorize
+sending sample-derived data.
+
 The desktop app handles the prompts and passes the appropriate CLI flags.
 Keep startup requests behind the first-launch choice and the **Network
 mode** and **Allow check for updates** settings (**Settings → Setup**). After that choice, distinguish

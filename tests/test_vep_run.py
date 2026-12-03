@@ -35,10 +35,22 @@ _HEADER = (
     "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
 )
 
-_FAKE_VEP = """import json, subprocess, sys, time
+_FAKE_VEP = """import json, os, subprocess, sys, time
+from pathlib import Path
 argv = sys.argv[1:]
 if "-i" not in argv:  # version probes
     sys.exit(0)
+if os.environ.get("VEP_CUSTOM") == "https://example.invalid/network-sentinel":
+    sys.exit("inherited VEP_CUSTOM would load a remote annotation")
+home_config = Path.home() / ".vep" / "vep.ini"
+if home_config.is_file() and "example.invalid" in home_config.read_text():
+    sys.exit("inherited home INI would load a remote annotation")
+if "WGSESpaceProbe" in argv:
+    plugins = Path(os.environ.get("VEP_DIR_PLUGINS", Path.home() / ".vep" / "Plugins"))
+    if "results with spaces" in str(plugins) or not (plugins / "WGSESpaceProbe.pm").is_file():
+        sys.exit("could not load default plugin")
+if "LocalPlugin" in argv and os.environ.get("VEP_DIR_PLUGINS"):
+    sys.exit("default plugin path overrode explicit VEP directory")
 with open({log!r}, "a") as f:
     f.write(json.dumps(argv) + "\\n")
 inp, out = argv[argv.index("-i") + 1], argv[argv.index("-o") + 1]

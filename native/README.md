@@ -50,6 +50,21 @@ gains a `-wgse-<version>` suffix (and its command line records any backend
 option). Each package has its own version,
 printed by `--version`.
 
+## Upstream source pins
+
+[`upstream.toml`](upstream.toml) records the exact source tags or commits for
+WGS Extract's native forks and patched ports. When changing a pin, update the
+recipes and the inventory together, then run `pixi run python scripts/ci_native_upstream.py`.
+CI runs the same offline check; it reports recipe/manifest disagreements, not
+whether upstream has released a newer version.
+
+Run the relevant release workflow's parity checks before publishing a changed
+build. Automatic parity on pin changes is follow-up work: the existing checks
+build platform-specific binaries and, for GPU backends, need hardware that
+the normal PR policy job does not have. A future trigger should select only the
+affected tools and run bounded CPU parity on tiny fixtures, leaving GPU and
+whole-genome qualification to the release workflows.
+
 ## Installing
 
 The `macos-aligners-17` (Apple Silicon) prerelease has `wgse-bwa` 0.13.0,

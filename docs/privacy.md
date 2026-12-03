@@ -177,7 +177,7 @@ queries. The separate `vep download` command fetches public data only.
 | `microarray --download` | `hgdownload.soe.ucsc.edu`; GitHub WGSExtract releases/CDN as mirror | Whole hg18→hg19 / hg19→hg38 chain filenames; sample coordinates are lifted locally and never sent |
 | `ref microarray-targets --download` | Same UCSC hosts and mirrors as `microarray` | Whole liftOver chains for building public chip targets; the command never reads sample data |
 | `microarray liftover --download` | `hgdownload.soe.ucsc.edu` (GitHub WGSExtract releases as mirror for hg18→hg19 and hg19→hg38); `s3-us-west-2.amazonaws.com/human-pangenomics` for the T2T CHM13 v2.0 chains | Whole pinned liftOver chain filenames; the RAW file's markers are lifted locally and never sent |
-| `vcf pharmcat --download` | `zenodo.org`, via PharmCAT's reference downloader (record 7288118) | Public GRCh38 reference archive/index filenames, not pharmacogenetic variants or sample files |
+| `vcf pharmcat --download` | `zenodo.org` (record 7288118) | Public GRCh38 reference archive/index filenames, not pharmacogenetic variants or sample files |
 | `ref index --aligner bwa-mem2 --download` | Published hs38DH index on Amazon S3 | Reference index filenames, not read/sample information; without permission the index is built locally if RAM permits |
 | `typing hla --download` | IPD-IMGT/HLA's public distribution, via T1K (GitHub ANHIG/IMGTHLA) | Allele-database identifiers, not reads or HLA calls |
 | `typing target-cnv --download` | NCBI (`ftp-trace.ncbi.nlm.nih.gov`), GIAB v3.5 stratifications | Assembly name in two fixed BED URLs; no target intervals, reads, sample identifiers or calls |
@@ -232,7 +232,7 @@ behavior. Classification describes the baseline, before this change.
 | `qc ancestry`, calibrated `score pgs` | Yes when reference absent | **Default-violation**: require `--download` |
 | `score pgs --trait/--pgs-id` | Yes, including repeated runs | **Default-violation**: require `--download` for absent Catalog files; reuse local copies |
 | `typing hla` without local index | Yes | **Default-violation**: require `--download` for IPD-IMGT/HLA |
-| `vcf pharmcat` without its reference FASTA | Yes, in PharmCAT's downloader subprocess | **Default-violation** found in review: require `--download` before starting the subprocess |
+| `vcf pharmcat` without its reference FASTA or release files | Yes, in PharmCAT's pipeline | Require the complete extracted pipeline release and a local indexed reference. With `--download`, WGS Extract fetches the verified reference before starting PharmCAT, not through its downloader. |
 | `lineage mt-haplogroup`, `lineage y-haplogroup`, custom remote Y trees | Yes when data absent | **Default-violation**: require `--download`; cache reuse remains local |
 | `analyze comprehensive` | Inherits first-use tree downloads from lineage steps | **Default-violation**: child commands now refuse missing data without consent; pre-provision it or explicitly opt in through config |
 | `report` with clinical findings and absent selected gene list | Yes | **Default-violation**: require `--download`, not silent partial placement |

@@ -1,0 +1,128 @@
+# Actual upstream sources of the modified builds; ordinary dependencies are
+# not included. Track the consuming recipes, including those with shared pins.
+[[source]]
+build = "wgse-bwa and patched Windows BWA"
+repository = "lh3/bwa"
+ref = "v0.7.19"
+recipes = [
+  "native/bwa/CMakeLists.txt",
+  "packaging/wgse-bwa/recipe.yaml",
+  "packaging/windows/recipes/bwa/recipe.yaml",
+  "packaging/windows-arm64/recipes/bwa/recipe.yaml",
+  "packaging/windows/recipes/wgse-bwa/recipe.yaml",
+]
+
+[[source]]
+build = "wgse-bwa-mem2 and patched Windows BWA-MEM2"
+repository = "bwa-mem2/bwa-mem2"
+ref = "v2.3"
+recipes = [
+  "native/bwa-mem2/CMakeLists.txt",
+  "packaging/windows/recipes/bwa-mem2/recipe.yaml",
+  "packaging/windows-arm64/recipes/bwa-mem2/recipe.yaml",
+]
+
+[[source]]
+build = "wgse-bwa-mem3 and seeding borrowed by wgse-bwa and wgse-bwa-mem2"
+repository = "fg-labs/bwa-mem3"
+ref = "v0.16.0"
+recipes = [
+  "native/bwa-mem3/CMakeLists.txt",
+  "native/bwa/CMakeLists.txt",
+  "native/bwa-mem2/CMakeLists.txt",
+  "packaging/wgse-bwa-mem3/recipe.yaml",
+  "packaging/wgse-bwa/recipe.yaml",
+  "packaging/windows/recipes/wgse-bwa/recipe.yaml",
+]
+
+[[source]]
+build = "wgse-minimap2 and patched Windows minimap2"
+repository = "lh3/minimap2"
+ref = "v2.31"
+recipes = [
+  "native/minimap2/CMakeLists.txt",
+  "packaging/wgse-minimap2/recipe.yaml",
+  "packaging/windows/recipes/minimap2/recipe.yaml",
+  "packaging/windows-arm64/recipes/minimap2/recipe.yaml",
+  "packaging/windows/recipes/wgse-minimap2/recipe.yaml",
+]
+
+[[source]]
+build = "wgse-clair3 (MPS)"
+repository = "HKU-BAL/Clair3"
+ref = "v2.0.5"
+recipes = ["packaging/wgse-clair3/recipe.yaml"]
+
+[[source]]
+build = "wgse-deepvariant (IPNP-BIPN native port)"
+repository = "IPNP-BIPN/deepvariant"
+ref = "0b7b9c57ad84c55918fc0429dacf16f943808c0b"
+recipes = ["native/deepvariant/CMakeLists.txt"]
+
+[[source]]
+build = "DeepVariant Linux ARM64 port"
+repository = "Lambda-Biolab/deepvariant-linux-arm64"
+ref = "v1.10.0-arm64.1"
+commit = "ff2a2a949c8dd244908499ceb6a9fda381fcccf6"
+recipes = ["packaging/deepvariant-arm64/build.sh"]
+
+[[source]]
+build = "DeepVariant scientific source restored by the Linux ARM64 port"
+repository = "google/deepvariant"
+ref = "v1.10.0"
+commit = "d6b15e21323d9d15b347083f1d256ad62998c4cf"
+recipes = ["packaging/deepvariant-arm64/build.sh"]
+
+[[source]]
+build = "GKL native ports and PairHMM sidecars"
+repository = "IntelLabs/GKL"
+ref = "0.8.11"
+recipes = ["native/pairhmm/build-linux-cuda.sh", "packaging/arm64/gkl/build-darwin-aarch64.sh", "packaging/arm64/gkl/build-linux-aarch64.sh", "packaging/arm64/gkl/build-windows-arm64.sh", "packaging/windows/recipes/gkl/recipe.yaml"]
+
+[[source]]
+build = "GLIMPSE2 native ports"
+repository = "odelaneau/GLIMPSE"
+ref = "v2.0.1"
+recipes = ["packaging/glimpse2/recipe.yaml", "packaging/glimpse2-arm64/recipe.yaml"]
+
+[[source]]
+build = "Patched Windows fastp"
+repository = "OpenGene/fastp"
+ref = "v1.4.0"
+recipes = ["packaging/windows/recipes/fastp/recipe.yaml", "packaging/windows-arm64/recipes/fastp/recipe.yaml"]
+
+[[source]]
+build = "Patched Windows samblaster"
+repository = "GregoryFaust/samblaster"
+ref = "v.0.1.26"
+recipes = ["packaging/windows/recipes/samblaster/recipe.yaml"]
+
+[[source]]
+build = "Patched Windows samtools"
+repository = "samtools/samtools"
+ref = "1.24"
+recipes = ["packaging/windows/recipes/samtools/recipe.yaml", "packaging/windows-arm64/recipes/samtools/recipe.yaml"]
+
+[[source]]
+build = "Patched Windows HTSlib"
+repository = "samtools/htslib"
+ref = "1.24"
+recipes = ["packaging/glimpse2/recipe.yaml", "packaging/windows-arm64/recipes/htslib/recipe.yaml"]
+
+[[source]]
+build = "Patched Windows HTSlib"
+repository = "samtools/htslib"
+ref = "1.25"
+recipes = ["packaging/windows/recipes/htslib/recipe.yaml"]
+
+[[source]]
+build = "Patched Windows bcftools"
+repository = "samtools/bcftools"
+ref = "1.24"
+recipes = ["packaging/windows-arm64/recipes/bcftools/recipe.yaml"]
+
+[[source]]
+build = "Patched Windows bcftools"
+repository = "samtools/bcftools"
+ref = "1.25"
+recipes = ["packaging/windows/recipes/bcftools/recipe.yaml"]

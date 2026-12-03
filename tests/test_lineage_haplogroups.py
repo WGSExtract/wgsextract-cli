@@ -81,7 +81,7 @@ def _haplogrep(
         given = argv[argv.index("--in") + 1]
         with gzip.open(given, "rt") as f:
             contigs = [l for l in f if l.startswith("##contig")]
-        log(records=records(given), contigs=contigs)
+        log(records=records(given), contigs=contigs, cfg=Path("haplogrep3.yaml").read_text())
         Path(argv[argv.index("--out") + 1]).write_text({result!r})
         sys.exit({code})
         """,
@@ -708,8 +708,8 @@ def test_mt_haplogroup_from_vcf_hands_haplogrep_only_mtdna(tmp_path, capsys, mt)
         *(["--tree-links"] if mt == "chrM" else []),
     )  # fmt: skip
     (call,) = _calls(tmp_path)
-    # contract: the pinned default tree, named as Haplogrep's id@version.
-    assert call["argv"][call["argv"].index("--tree") + 1] == "phylotree-fu-rcrs@1.0"
+    # contract: Haplogrep must not use a remote tree repository on classify.
+    assert "repositories: []" in call["cfg"]
     assert call["records"] == [[mt, "73", "A", "G", "1"], [mt, "263", "A", "G", "1"]]
     assert sorted(p.name for p in (tmp_path / "o").iterdir()) == [
         "haplogrep_results.txt"
