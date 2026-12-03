@@ -70,6 +70,9 @@ test("Learn works offline, links lessons and glossary terms, and opens docs only
   await page.waitForFunction(() => document.activeElement?.id === "bam");
   await page.reload();
   await page.waitForFunction(() => document.activeElement?.id === "bam");
+  await page.route(`${url}/classic/`, (request) => request.fulfill({ contentType: "text/html", body: "<title>Classic</title>" }));
+  await page.locator("#computing").getByRole("link", { name: "Open Classic" }).click();
+  await page.waitForURL(`${url}/classic/`);
 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`${url}/next/#learn/sequencing`);

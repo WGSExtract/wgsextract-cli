@@ -133,7 +133,7 @@
   <section class="v2-section" id="computing" tabindex="-1">
     <h2>Hardware and software dependencies</h2>
     <p>Heavy runs lean on <a class="v2-term" href="#learn/glossary/cpu">CPU</a> (central processing unit) threads, fast disk and 16–32+ GB of <a class="v2-term" href="#learn/glossary/ram">RAM</a> (random-access memory). A <a class="v2-term" href="#learn/glossary/gpu">GPU</a> (graphics processing unit) helps only tools built for it. The default Windows x86-64 Pixi environment includes wgse-bwa. It uses NVIDIA CUDA automatically if the driver, RAM and Windows commit checks pass; otherwise it runs on CPU. Use <code>--no-prefer-native-gpu</code> (or <code>prefer_native_gpu = false</code> in <code>config.toml</code>) to force CPU. Parabricks is a separate Linux/Docker option.</p>
-    <p>WGS Extract checks for tools before starting. <a href="install.html">Tools on this computer</a> shows what’s installed and which optional <a class="v2-term" href="#learn/glossary/pixi">Pixi environments</a> you can choose to add or remove.</p>
+    <p>WGS Extract checks for tools before starting. <a class="v2-link" href="/classic/">Open Classic</a> to see what’s installed and manage optional <a class="v2-term" href="#learn/glossary/pixi">Pixi environments</a>.</p>
   </section>
   <aside class="v2-sheet v2-sheet__pad v2-section">
     <h2>Try it</h2>
