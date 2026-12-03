@@ -12,6 +12,7 @@ export interface JobServerAddress {
     clientJobIDs?: boolean;
     referenceRemoval?: boolean;
     offlineJobRerun?: boolean;
+    guardedJobRerun?: boolean;
     concurrentJobEvents?: boolean;
 }
 

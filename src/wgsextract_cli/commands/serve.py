@@ -396,6 +396,7 @@ def _announce(
     if client_job_ids:
         address["client_job_ids"] = True
         address["offline_job_rerun"] = True
+        address["guarded_job_rerun"] = True
         address["concurrent_job_events"] = concurrent_job_events
     if reference_removal:
         address["reference_removal"] = True

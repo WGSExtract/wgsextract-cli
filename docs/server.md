@@ -133,13 +133,17 @@ loopback origin. It authenticates to the app with its per-launch desktop
 credential (`X-GFC-Token`); the app puts the CLI bearer on a separate server-side
 request. This bridge only forwards catalog and schema reads, system/library
 reads and guarded registration, preflight, typed operation submissions,
-manifest and job reads (including events and logs), and job cancellation.
+manifest and job reads, job cancellation, offline reruns and approved public
+download resumes.
 Operation submissions set `network: "off"` even when the desktop has permitted
 network use elsewhere. Server path guards and destructive opt-ins still apply.
-The bridge does not expose rerun, which would replay a saved job's network
-parameters, or viewer files, which have their own sessions. The separate
-owner-data review preview remains read-only. Routes the installed CLI does not
-implement still return its normal 404.
+The bridge never forwards saved network permissions or arbitrary rerun query
+parameters. For a supported public download, it shows the request recipients
+and local destination before asking for approval. Off mode and pending
+first-launch consent block the transfer; in Low mode approval covers just this
+attempt. The bridge does not send sample-derived data or expose viewer files,
+which have their own sessions. The separate review preview remains read-only.
+Routes the installed CLI does not implement still return its normal 404.
 
 | Request | Does |
 | --- | --- |
@@ -161,6 +165,7 @@ implement still return its normal 404.
 | `GET /v1/jobs/{id}/log?tail=N` | The last N lines of the job's log (default 200; 0 for all) |
 | `DELETE /v1/jobs/{id}` | Cancel a queued or running job |
 | `POST /v1/jobs/{id}/rerun?resume=1&offline=1` | Start a new job with the same parameters; optional resume and offline restrictions. To resume a download, use `resume=1&download=1` instead. No request body. |
+| `GET /v1/jobs/{id}/rerun` | Inspect an offline rerun or guarded public download plan without starting a job |
 | `GET /v1/manifest?path=&full=1` | A result manifest (`*.manifest.json`); `provenance` only with `full=1` |
 | `GET /v1/variants?path=&gene=&rsid=&region=&clinvar=&min_confidence=&columns=&limit=&cursor=` | Rows of a `vcf table` output; see [Lookups](#lookups) |
 | `GET /v1/report?path=&section=` | A sample's personal report; see [Lookups](#lookups) |
@@ -500,6 +505,17 @@ curl -H "Authorization: ******" \
   with `force` rather than resuming it here. Aspera does not report live byte
   counts or ETA, and older Aspera partials with no source record restart once
   rather than reusing bytes from an unknown URL.
+- **Guarded download plan.** HTTP discovery and `--ready-json` advertise
+  `guarded_job_rerun`. `GET /v1/jobs/{id}/rerun` returns `kind: "offline"` or a
+  public-download plan (`origins`, `files`, `folders`, and a `plan` ID).
+  Plans are available for previously started, unfinished catalog reference
+  installs and HTTP example downloads, not forced replacements or Aspera
+  transfers. After disclosing the plan and obtaining fresh consent, add its
+  `plan` ID and the current `network=low` or `network=full` to the explicit
+  download-resume request. The server rejects a changed plan and restricts
+  the worker to public reads at the disclosed origins, including redirects.
+  The caller still enforces consent and supplies `allow_large_download=1`
+  when approved in Low mode; a plan ID is not a credential.
 - **Isolation.** Each job runs the API function in its own worker process.
   A crash or a cancel affects only that job. Its log, at the CLI's log level
   (`--debug` for more), is `<state>/server/jobs/<id>.log`. A worker gets its

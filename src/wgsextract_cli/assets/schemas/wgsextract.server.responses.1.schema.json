@@ -28,6 +28,53 @@
         "error"
       ]
     },
+    "OfflineRerun": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "offline"
+        }
+      },
+      "required": [
+        "kind"
+      ]
+    },
+    "DownloadRerun": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "public-download"
+        },
+        "plan": {
+          "type": "string"
+        },
+        "origins": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "folders": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "kind",
+        "plan",
+        "origins",
+        "files",
+        "folders"
+      ]
+    },
     "Capabilities": {
       "type": "object",
       "properties": {

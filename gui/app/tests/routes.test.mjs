@@ -142,7 +142,7 @@ function apiFetch(baseURL, route, { body, headers = {}, method } = {}) {
   });
 }
 
-test("#2000: Next Jobs requires the shell token and only forwards offline reruns", async (t) => {
+test("#2000: passive Next Jobs reads require a token and serialize Stop with snapshots", async (t) => {
   const cliToken = "example-cli-token";
   const slowList = Promise.withResolvers();
   let delayListing = false;
@@ -166,9 +166,6 @@ test("#2000: Next Jobs requires the shell token and only forwards offline reruns
     } else if (request.method === "DELETE" && url.pathname === "/v1/jobs/running") {
       if (listing) request.socket.destroy();
       else response.writeHead(202).end();
-    } else if (request.method === "POST" && url.pathname === "/v1/jobs/stopped/rerun"
-      && url.searchParams.get("offline") === "1" && url.searchParams.get("resume") === "1") {
-      response.writeHead(202, { "content-type": "application/json" }).end('{"id":"resumed","status":"queued"}');
     } else {
       response.writeHead(404).end();
     }
@@ -178,12 +175,10 @@ test("#2000: Next Jobs requires the shell token and only forwards offline reruns
     return new Promise((resolve) => upstream.close(resolve));
   });
   await new Promise((resolve) => upstream.listen(0, "127.0.0.1", resolve));
-  let canRerun = false;
   let connected = false;
   const address = () => ({
     url: `http://127.0.0.1:${upstream.address().port}/v1`,
     token: cliToken,
-    offlineJobRerun: canRerun,
     concurrentJobEvents: false,
   });
   const manifest = { ...testManifest(), id: "wgs-extract" };
@@ -201,15 +196,11 @@ test("#2000: Next Jobs requires the shell token and only forwards offline reruns
   assert.equal((await apiFetch(baseURL, "/api/next/jobs")).status, 503);
   assert.deepEqual(await (await apiFetch(baseURL, "/api/next/jobs?connect=1")).json(), { jobs: [] });
   assert.equal((await apiFetch(baseURL, "/api/next/jobs/stopped/events")).status, 503);
-  const rerun = () => apiFetch(baseURL, "/api/next/jobs/stopped/rerun?resume=1&offline=0", {
+  const removedRerun = await apiFetch(baseURL, "/api/next/jobs/stopped/rerun?resume=1&offline=0", {
     method: "POST",
     headers: { "content-type": "application/json" },
   });
-  assert.equal((await rerun()).status, 503);
-  canRerun = true;
-  const resumed = await rerun();
-  assert.equal(resumed.status, 202);
-  assert.deepEqual(await resumed.json(), { id: "resumed", status: "queued" });
+  assert.equal(removedRerun.status, 404);
 
   delayListing = true;
   const snapshot = apiFetch(baseURL, "/api/next/jobs");
@@ -254,10 +245,96 @@ async function bridgeServer(t, upstreamHandler) {
   const address = { url: upstreamURL, token: cliBearer };
   const app = await withTestServer(t, {
     manifest: { ...testManifest(), id: "wgs-extract" },
-    jobServer: { address: async () => address, stop() {} },
+    jobServer: { address: async () => address, activeAddress: () => address, stop() {} },
   }, { fresh: true });
   return { ...app, address };
 }
+
+test("#1992: desktop reruns cannot forward old network permissions", async (t) => {
+  const { baseURL, address } = await bridgeServer(t, (request, response) => {
+    const url = new URL(request.url, "http://localhost");
+    const authorized = request.headers.authorization === `Bearer ${cliBearer}`;
+    if (!authorized || request.method !== "POST" || url.searchParams.get("offline") !== "1") {
+      response.writeHead(500).end();
+      return;
+    }
+    response.writeHead(202, { "content-type": "application/json", "x-private-token": cliBearer })
+      .end(JSON.stringify({ id: "local-rerun" }));
+  });
+  const path = "/v1/jobs/offline/rerun";
+  const rerun = () => apiFetch(baseURL, path, { body: { resume: false } });
+  assert.equal((await rerun()).status, 503);
+  address.offlineJobRerun = true;
+  assert.equal((await apiFetch(baseURL, `${path}?download=1`, { body: { resume: false } })).status, 400);
+  assert.equal((await apiFetch(baseURL, path, { body: { resume: false, network: "full" } })).status, 400);
+  const accepted = await rerun();
+  assert.equal(accepted.status, 202, "Offline works even before first-launch consent");
+  assert.equal(accepted.headers.get("x-private-token"), null);
+  assert.deepEqual(await accepted.json(), { id: "local-rerun" });
+});
+
+test("#1992: public download resume needs fresh consent under current desktop settings", async (t) => {
+  const plan = {
+    kind: "public-download", plan: "a".repeat(64), origins: ["https://public.example"],
+    files: ["reference.fa.gz"], folders: ["/fixtures/references"],
+  };
+  let submissions = 0;
+  const { baseURL, address } = await bridgeServer(t, (request, response) => {
+    const url = new URL(request.url, "http://localhost");
+    assert.equal(request.headers.authorization, `Bearer ${cliBearer}`);
+    if (request.method === "GET") {
+      response.writeHead(200, { "content-type": "application/json", "x-private-token": cliBearer })
+        .end(JSON.stringify({ ...plan, token: cliBearer }));
+      return;
+    }
+    submissions += 1;
+    const approvedLow = url.searchParams.get("network") === "low" && url.searchParams.get("allow_large_download") === "1";
+    const accepted = approvedLow && url.searchParams.get("resume") === "1" &&
+      url.searchParams.get("download") === "1" && url.searchParams.get("plan") === plan.plan;
+    response.writeHead(accepted ? 202 : 500, { "content-type": "application/json" }).end('{"id":"resumed"}');
+  });
+  address.offlineJobRerun = address.guardedJobRerun = true;
+  const rerun = (approval) => apiFetch(baseURL, "/v1/jobs/download/rerun", { body: { resume: true, approval } });
+  const settings = async (mode) => {
+    await mkdir(path.dirname(appSettingsPath()), { recursive: true });
+    await writeFile(appSettingsPath(), JSON.stringify({ networkConsent: "accepted", networkMode: mode }));
+  };
+
+  assert.equal((await rerun()).status, 403, "Pending first-launch consent");
+  await settings("automatic");
+  const first = await rerun();
+  assert.equal(first.status, 409);
+  assert.equal(first.headers.get("x-private-token"), null);
+  const firstBody = await first.text();
+  assert.doesNotMatch(firstBody, new RegExp(cliBearer));
+  const pending = JSON.parse(firstBody).consent;
+  assert.deepEqual(pending.origins, plan.origins);
+  assert.deepEqual(pending.files, plan.files);
+  assert.deepEqual(pending.folders, plan.folders);
+
+  const costProbe = Promise.withResolvers();
+  const probing = Promise.withResolvers();
+  const detect = t.mock.method(systemNetworkCost, "detect", () => {
+    probing.resolve();
+    return costProbe.promise;
+  });
+  const confirming = rerun(pending.approval);
+  await probing.promise;
+  await settings("off");
+  costProbe.resolve("unconstrained");
+  const blocked = await confirming;
+  detect.mock.restore();
+  assert.equal(blocked.status, 403);
+  assert.equal((await blocked.json()).consent.approval, undefined);
+  await settings("low");
+  assert.equal((await rerun(pending.approval)).status, 409);
+  const consent = (await (await rerun()).json()).consent;
+  assert.equal(consent.mode, "low");
+  assert.equal(submissions, 0);
+  assert.equal((await rerun(consent.approval)).status, 202);
+  assert.equal((await rerun(consent.approval)).status, 409);
+  assert.equal(submissions, 1, "Approval is single-use");
+});
 
 test("#1992: desktop Next authenticates catalog and job routes and refuses other writes", async (t) => {
   const upstreamRequests = [];
@@ -281,7 +358,8 @@ test("#1992: desktop Next authenticates catalog and job routes and refuses other
   for (const [method, route, body] of [
     ["POST", "/v1/library", {}],
     ["DELETE", "/v1/library/register"],
-    ["POST", "/v1/jobs/job-1/rerun", {}],
+    ["GET", "/v1/jobs/job-1/rerun"],
+    ["POST", "/v1/jobs/job-1/retry", {}],
     ["POST", "/v1/ops/vcf/snp/../../library/register", {}],
     ["GET", "/v1/viewer-file"],
     ["GET", "/v1/library%2fregister"],
@@ -666,6 +744,17 @@ test("Next Learn opens only exact public links after consent", async (t) => {
   assert.equal((await apiFetch(baseURL, route, { body: { url }, headers: { "x-gfc-token": "" } })).status, 401);
   assert.deepEqual(opened, []);
   assert.equal((await apiFetch(baseURL, route, { body: { url } })).status, 200);
+  assert.deepEqual(opened, [url]);
+});
+
+test("Next checks current Network mode before opening installation help", async (t) => {
+  const opened = [];
+  const { baseURL } = await withTestServer(t, { openBrowser: async (url) => { opened.push(url.href); } });
+  const url = "https://wgsextract.github.io/wgsextract-cli/installation.html";
+  const open = () => apiFetch(baseURL, "/api/docs/open", { body: { url } });
+  assert.equal((await open()).status, 200);
+  assert.equal((await apiFetch(baseURL, "/api/network-settings", { body: { mode: "off" } })).status, 200);
+  assert.equal((await open()).status, 403);
   assert.deepEqual(opened, [url]);
 });
 

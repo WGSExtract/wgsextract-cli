@@ -263,6 +263,7 @@ class JobManager:
         card: bool | None = None,
         job_id: str | None = None,
         rerun_of: str | None = None,
+        approved_download_plan: str | None = None,
     ) -> JobSnapshot:
         try:
             workspace = hold_workspace()
@@ -276,6 +277,7 @@ class JobManager:
                 job_id=job_id,
                 workspace=workspace,
                 rerun_of=rerun_of,
+                approved_download_plan=approved_download_plan,
             )
 
     def _submit(
@@ -287,6 +289,7 @@ class JobManager:
         job_id: str | None,
         workspace: WorkspaceLease,
         rerun_of: str | None,
+        approved_download_plan: str | None,
     ) -> JobSnapshot:
         if job_id is not None:
             self.check_job_id(job_id)
@@ -307,6 +310,7 @@ class JobManager:
             ),
             card=card,
             rerun_of=rerun_of,
+            approved_download_plan=approved_download_plan,
         )
         job_paths.require_output_folder(op, job.params, self.default_outdir)
         folders = job_paths.write_folders(op, job.params, self.default_outdir)
@@ -543,19 +547,9 @@ class JobManager:
 
     def _launch(self, job: Job, record: dict[str, Any], workspace: str) -> None:
         """Own a worker from launch through reaping, without holding the job lock."""
-        request = {
-            "op": job.op,
-            "workspace_lease": workspace,
-            "params": job.params,
-            "conversion_evidence": job.conversion_evidence,
-            "config": str(self.config_path) if self.config_path else None,
-            "debug": self.debug,
-            "allowed": self.allowed,
-            # A server that saves nothing (read-only MCP) writes no card, whatever a job asks.
-            "card": False
-            if self.card is False
-            else (job.card if job.card is not None else self.card),
-        }
+        request = job.worker_request(
+            workspace, self.config_path, self.debug, self.allowed, self.card
+        )
         log: TextIO | None = None
         worker: _Worker | None = None
         started = False
