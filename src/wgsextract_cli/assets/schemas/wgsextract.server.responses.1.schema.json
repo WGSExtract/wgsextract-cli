@@ -203,6 +203,9 @@
         "finished": {
           "type": "string",
           "format": "date-time"
+        },
+        "lane": {
+          "const": "download"
         }
       },
       "required": [
@@ -237,6 +240,33 @@
         },
         "fraction": {
           "type": "number"
+        },
+        "fraction_scope": {
+          "enum": [
+            "job",
+            "step"
+          ]
+        },
+        "step": {
+          "type": "string"
+        },
+        "step_status": {
+          "enum": [
+            "planned",
+            "running",
+            "skipped",
+            "succeeded",
+            "failed"
+          ]
+        },
+        "bytes_done": {
+          "type": "integer"
+        },
+        "bytes_total": {
+          "type": "integer"
+        },
+        "eta_s": {
+          "type": "number"
         }
       }
     },
@@ -250,6 +280,33 @@
           "type": "string"
         },
         "fraction": {
+          "type": "number"
+        },
+        "fraction_scope": {
+          "enum": [
+            "job",
+            "step"
+          ]
+        },
+        "step": {
+          "type": "string"
+        },
+        "step_status": {
+          "enum": [
+            "planned",
+            "running",
+            "skipped",
+            "succeeded",
+            "failed"
+          ]
+        },
+        "bytes_done": {
+          "type": "integer"
+        },
+        "bytes_total": {
+          "type": "integer"
+        },
+        "eta_s": {
           "type": "number"
         },
         "seq": {
@@ -348,6 +405,9 @@
         "warning_count": {
           "type": "integer"
         },
+        "lane": {
+          "const": "download"
+        },
         "started": {
           "type": "string",
           "format": "date-time"
@@ -423,6 +483,9 @@
             "query",
             "job"
           ]
+        },
+        "lane": {
+          "const": "download"
         },
         "started": {
           "type": "string",

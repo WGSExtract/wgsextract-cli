@@ -244,7 +244,12 @@ class Settings:
     )
     server_max_jobs: int = setting(
         1,
-        "Long `wgsextract serve` jobs that run at once; more wait in a queue",
+        "Long `wgsextract serve` analysis jobs that run at once",
+        minimum=1,
+    )
+    server_max_downloads: int = setting(
+        3,
+        "Dedicated downloads that `wgsextract serve` runs at once",
         minimum=1,
     )
     keep_awake: bool = setting(

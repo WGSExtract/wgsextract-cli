@@ -419,12 +419,13 @@ def test_aspera_switch_discards_sparse_segmented_state(tmp_path, monkeypatch):
     monkeypatch.setattr(examples, "_resolve_aspera_key", lambda _key: tmp_path / "key")
 
     def ascp(command, **_kwargs):
-        assert not partial.exists() and not segments.exists() and not source.exists()
+        assert not partial.exists() and not segments.exists()
         Path(command[-1]).write_bytes(b"complete contiguous download")
 
     monkeypatch.setattr(examples, "run_command", ascp)
     examples._download_file("era-fasp@host:/reads.cram", destination, "aspera")
     assert destination.read_bytes() == b"complete contiguous download"
+    assert not source.exists()
 
 
 @pytest.mark.parametrize("failure", ["metadata", "urllib"])

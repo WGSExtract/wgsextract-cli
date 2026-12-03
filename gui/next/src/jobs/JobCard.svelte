@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ListTodo } from "@lucide/svelte";
+  import { Download, ListTodo } from "@lucide/svelte";
   import { active, fraction, type Job, type JobsApi, type Progress } from "./api.ts";
   import { bytes, duration, jobHref, percent, time } from "./format.ts";
   import JobLog from "./JobLog.svelte";
@@ -12,11 +12,13 @@
   const running = $derived(job.status === "running");
   const value = $derived(fraction(progress));
   const canResume = $derived(job.status === "interrupted" && job.supports_step_resume);
+  const download = $derived(job.lane === "download");
 </script>
 
 <article class="job-card" aria-label={job.op}>
   <div class="job-row">
-    <ListTodo size={17} aria-hidden="true" />
+    {#if download}<Download size={17} aria-hidden="true" />
+    {:else}<ListTodo size={17} aria-hidden="true" />{/if}
     <strong class="job-grow">{job.op}</strong>
     <span class="job-status" data-status={job.status}>
       <span class="job-dot" aria-hidden="true"></span>
@@ -58,11 +60,15 @@
       <button type="button" class="job-button job-danger" disabled={locked || !!job.cancel_requested} onclick={stop}>{text.stop}</button>
     {:else}
       <a class="job-button" href={jobHref(job.id)}>{text.viewResult}</a>
-      {#if canResume}
-        <button type="button" class="job-button" disabled={rerunLocked} onclick={() => rerun(true)}>{text.resume}</button>
+      {#if download}
+        {#if job.status !== "succeeded"}<span class="job-muted">{text.downloadResumeHelp}</span>{/if}
+      {:else}
+        {#if canResume}
+          <button type="button" class="job-button" disabled={rerunLocked} onclick={() => rerun(true)}>{text.resume}</button>
+        {/if}
+        <button type="button" class="job-button" disabled={rerunLocked} onclick={() => rerun(false)}>{text.startOver}</button>
+        {#if canResume}<span class="job-muted">{text.resumeHelp}</span>{/if}
       {/if}
-      <button type="button" class="job-button" disabled={rerunLocked} onclick={() => rerun(false)}>{text.startOver}</button>
-      {#if canResume}<span class="job-muted">{text.resumeHelp}</span>{/if}
     {/if}
   </div>
 </article>

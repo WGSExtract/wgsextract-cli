@@ -27,13 +27,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, TextIO, cast
 
-from wgsextract_cli.api._params import with_config_defaults
 from wgsextract_cli.core.file_lock import exclusive_lock
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.workspace_activity import WorkspaceLease, hold_workspace
 
+from .download_jobs import is_download
 from .job_history import JobHistory, Listing, merge_listings
-from .job_paths import require_output_folder, write_folders
+from .job_paths import require_output_folder, submission_values, write_folders
 from .job_record import FINISHED, Job, JobSnapshot, read_record, save_record
 from .job_record import job_timestamp as _now
 from .job_record import write_private_json as write_private_json
@@ -66,8 +66,8 @@ class _Worker:
 class JobManager:
     """Starts, tracks and cancels jobs. Thread-safe.
 
-    Queries start at once; at most ``max_jobs`` other jobs run at a time and
-    the rest wait in order. Jobs writing to the same folder run one at a time,
+    Queries start at once; analysis and downloads have independent limits.
+    Jobs writing to the same folder run one at a time across lanes,
     since commands save fixed file names there. One manager owns a job folder
     at a time (an exclusive lock), so no two servers share their jobs.
     """
@@ -78,6 +78,7 @@ class JobManager:
         *,
         config_path: Path | None,
         max_jobs: int = 1,
+        max_downloads: int = 3,
         debug: bool = False,
         default_outdir: str | None = None,
         allowed: Iterable[str | os.PathLike[str]] | None = None,
@@ -93,6 +94,7 @@ class JobManager:
         self.default_outdir = default_outdir
         self.config_path = config_path
         self.max_jobs = max(1, max_jobs)
+        self.max_downloads = max(1, max_downloads)
         self.debug = debug
         self.card = card  # each job's result card; None: as config.toml says
         self.network = network
@@ -296,15 +298,15 @@ class JobManager:
     ) -> JobSnapshot:
         if job_id is not None:
             self.check_job_id(job_id)
-        effective = op.request_values(
-            with_config_defaults(params_from_json(op, params))
-        )
+        effective = submission_values(op, params_from_json(op, params), self.allowed)
         from wgsextract_cli.core.network_options import NETWORK_MODES
 
         if self.network is not None:
             requested = effective.get("network") or self.network
             effective["network"] = max(self.network, requested, key=NETWORK_MODES.index)
-        if self.allow_large_download:
+        if self.allow_large_download and not (
+            rerun_of and is_download(op.name, effective)
+        ):
             effective["allow_large_download"] = True
         if self.default_outdir and "outdir" in effective and not params.get("outdir"):
             effective["outdir"] = self.default_outdir
@@ -505,17 +507,20 @@ class JobManager:
 
     def _pump(self) -> None:
         active = [self._jobs[i] for i in self._active if self._jobs[i].kind != "query"]
+        counts = Counter(job.is_download for job in active)
+        limits = {False: self.max_jobs, True: self.max_downloads}
         busy = set().union(*(self._writes.get(job.id, ()) for job in active))
         for job_id in list(self._queue):
-            if len(active) >= self.max_jobs or self._shutdown.requested.is_set():
+            if self._shutdown.requested.is_set():
                 break
             job = self._jobs[job_id]
+            lane = job.is_download
             folders = self._writes.get(job_id, frozenset())
-            if folders & busy:
+            if counts[lane] >= limits[lane] or folders & busy:
                 continue
             self._queue.remove(job_id)
             if self._start(job):
-                active.append(job)
+                counts[lane] += 1
                 busy |= folders
 
     def _start(self, job: Job) -> bool:

@@ -6,12 +6,33 @@ import os
 from collections.abc import Mapping
 from typing import Any
 
+from wgsextract_cli.api._params import Params, with_config_defaults
 from wgsextract_cli.core.ref_library.assets import reference_genomes_dir
 
-from .operations import Operation, RequestError, is_network_path, params_from_json
+from .download_jobs import bind_destination
+from .operations import (
+    Operation,
+    PathGuard,
+    RequestError,
+    is_network_path,
+    params_from_json,
+)
 
 # In precedence order: a trio's proband overrides its other inputs.
 INPUT_NAMES = ("proband", "vcf_input", "input", "inputs", "r1")
+
+
+def submission_values(
+    op: Operation, params: Params, allowed: list[str] | None
+) -> dict[str, Any]:
+    filled = with_config_defaults(params)
+    values = op.request_values(filled)
+    bound = bind_destination(filled) if op.kind != "query" else {}
+    if bound:
+        values.update(bound)
+        if allowed is not None:
+            PathGuard(allowed).check_locations(params_from_json(op, values))
+    return values
 
 
 def folder_key(folder: str) -> str:
@@ -70,7 +91,9 @@ def output_folder(
     if not folder and op.params.WRITES_BESIDE:
         folder = beside_folder(op, params)
     elif not folder:
-        folder = default_outdir or os.path.dirname(first_input(params))
+        if any(f.name == "outdir" for f in op.fields()):
+            folder = default_outdir
+        folder = folder or os.path.dirname(first_input(params))
     return folder_key(folder) if folder else ""
 
 
@@ -124,4 +147,6 @@ def write_folders(
             and os.path.isdir(value)
         ):
             folders.add(folder_key(value))
-    return frozenset(folders)
+    # Omitted outdir isn't a common destination when the operation reports
+    # the folders it actually writes (such as an explicit reference library).
+    return frozenset(folders - {""} or folders)

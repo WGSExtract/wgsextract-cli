@@ -23,6 +23,7 @@ export interface Job {
   op: string;
   status: JobStatus;
   kind?: "job" | "query";
+  lane?: "download";
   created: string;
   started?: string;
   finished?: string;
@@ -56,14 +57,20 @@ export function fraction(progress: Progress | undefined) {
 
 export function groupJobs(jobs: Job[]) {
   const ordered = [...jobs].sort((a, b) => a.created.localeCompare(b.created));
+  const analysis = ordered.filter((job) => job.lane !== "download");
+  const downloads = ordered.filter((job) => job.lane === "download");
   const handled = new Set(jobs.flatMap((job) => job.rerun_of ? [job.rerun_of] : []));
   const needsAttention = (job: Job) =>
     (job.status === "failed" || job.status === "interrupted") && !handled.has(job.id);
   return {
-    running: ordered.filter((job) => job.status === "running"),
-    queued: ordered.filter((job) => job.status === "queued"),
-    attention: ordered.filter(needsAttention).reverse(),
-    history: ordered.filter((job) => !active(job) && !needsAttention(job)).reverse().slice(0, 50),
+    running: analysis.filter((job) => job.status === "running"),
+    queued: analysis.filter((job) => job.status === "queued"),
+    downloads: [
+      ...downloads.filter(active),
+      ...downloads.filter((job) => !active(job)).reverse().slice(0, 50),
+    ],
+    attention: analysis.filter(needsAttention).reverse(),
+    history: analysis.filter((job) => !active(job) && !needsAttention(job)).reverse().slice(0, 50),
   };
 }
 
