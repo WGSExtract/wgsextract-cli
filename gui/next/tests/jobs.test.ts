@@ -1,0 +1,30 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { decodeEvent, fraction, groupJobs, type Job } from "../src/jobs/api.ts";
+
+test("Jobs keeps unexplained failures separate from attempts already rerun (#2000)", () => {
+  const examples: Pick<Job, "id" | "status" | "rerun_of">[] = [
+    { id: "interrupted", status: "interrupted" },
+    { id: "failed", status: "failed" },
+    { id: "again", status: "queued", rerun_of: "interrupted" },
+    { id: "work", status: "running" },
+    { id: "done", status: "succeeded" },
+  ];
+  const jobs = examples.map((job) => ({ op: "example-genome/list", created: "2026-01-01", ...job }));
+  const { running, queued, attention, history } = groupJobs(jobs);
+  assert.deepEqual(running.map((job) => job.id), ["work"]);
+  assert.deepEqual(queued.map((job) => job.id), ["again"]);
+  assert.deepEqual(attention.map((job) => job.id), ["failed"]);
+  assert.deepEqual(history.map((job) => job.id), ["done", "interrupted"]);
+});
+
+test("A replayed measured step advances the bar, but a job boundary does not (#2001)", () => {
+  const event = decodeEvent("id: 42\r\nevent: progress\r\ndata: {\"step\":\"align\",\"fraction\":0.6,\"fraction_scope\":\"step\"}");
+  assert.equal(event?.type, "progress");
+  if (event?.type !== "progress") return;
+  assert.equal(event.progress.seq, 42);
+  assert.equal(event.progress.step, "align");
+  assert.equal(fraction(event.progress), 0.6);
+  assert.equal(fraction({ stage: "start", fraction: 0 }), undefined);
+  assert.equal(fraction({ step: "index" }), undefined);
+});

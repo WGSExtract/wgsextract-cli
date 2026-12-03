@@ -1,11 +1,15 @@
 <script lang="ts">
-  import { onMount, tick } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import { SvelteMap } from "svelte/reactivity";
   import { Monitor, Plus, Wrench } from "@lucide/svelte";
   import Sidebar from "./Sidebar.svelte";
   import AddGenome from "./AddGenome.svelte";
   import GenomeTable from "./GenomeTable.svelte";
-  import JobReceipt from "./tools/JobReceipt.svelte";
+  import JobResult from "./jobs/JobResult.svelte";
+  import JobsPage from "./jobs/JobsPage.svelte";
+  import { active, createJobsApi } from "./jobs/api.ts";
+  import { createJobsStore } from "./jobs/store.svelte.ts";
+  import { jobsText } from "./jobs/text.ts";
   import ToolsPage from "./tools/ToolsPage.svelte";
   import DnaTest from "./guided/DnaTest.svelte";
   import type { DnaSubmission } from "./guided/dna-test.ts";
@@ -43,7 +47,6 @@
   const scope = new AbortController();
   const selection = $derived(people.find((person) => route === `person/${encodeURIComponent(person.id)}`));
   const tools = $derived(route === "tools" || route.startsWith("tools/"));
-  const jobId = $derived(/^jobs\/([a-z0-9-]+)$/i.exec(route)?.[1]);
   const guided = $derived(guidedRoute(route));
   const guidedPerson = $derived(people.find((person) => encodeURIComponent(person.id) === guided?.personId));
   const settings = $derived(["settings", "setup", "install"].includes(route));
@@ -51,6 +54,16 @@
   const initialPerson = $derived(people.find((person) => route === `add/${encodeURIComponent(person.id)}`)?.id);
   const files = $derived(people.flatMap((person) => person.files).concat(unassigned));
   const needsFix = $derived(files.filter((file) => file.status === "needs_fix").length);
+  const jobId = $derived(/^jobs\/([A-Za-z0-9-]+)$/.exec(route)?.[1]);
+  const jobsRoute = $derived(route === "jobs" || jobId !== undefined);
+  const jobsApi = createJobsApi(demo, localToken);
+  const jobs = createJobsStore(jobsApi);
+  const activeJobs = $derived(jobs.disconnected ? 0 : [...jobs.jobs.values()].filter(active).length);
+
+  function localToken() {
+    return (window as Window & { __GFC_API_TOKEN__?: string }).__GFC_API_TOKEN__
+      ?? document.querySelector<HTMLMetaElement>('meta[name="gfc-api-token"]')?.content ?? "";
+  }
 
   function readTheme(): Theme {
     try {
@@ -67,8 +80,13 @@
   $effect(() => {
     document.documentElement.dataset.theme = theme === "system" ? (systemDark ? "dark" : "light") : theme;
     const title = route === "setup" ? settingsText.setup : route === "install" ? settingsText.tools :
-      settings ? text.settings : tools || jobId ? text.allTools : guided ? text.dnaTest : adding ? text.add : selection?.name ?? text.library;
+      settings ? text.settings : jobsRoute ? text.jobs : tools ? text.allTools : guided ? text.dnaTest : adding ? text.add : selection?.name ?? text.library;
     document.title = `${title} · ${text.title}`;
+  });
+
+  $effect(() => {
+    const followJobs = route === "jobs";
+    untrack(() => jobs.setTracking(followJobs));
   });
 
   async function loadDesktop(initial = false) {
@@ -126,6 +144,7 @@
 
   onMount(() => {
     theme = readTheme();
+    jobs.start();
     const changeTheme = () => { systemDark = systemTheme.matches; };
     const changeRoute = () => {
       route = location.hash.slice(1) || "library";
@@ -146,6 +165,7 @@
     else void loadDesktop(true);
     return () => {
       scope.abort();
+      jobs.dispose();
       for (const stop of watchers.values()) stop();
       systemTheme.removeEventListener("change", changeTheme);
       window.removeEventListener("hashchange", changeRoute);
@@ -157,9 +177,12 @@
 
 <a class="skip" href="#main" onclick={(event) => { event.preventDefault(); main.focus(); }}>{text.skip}</a>
 <div class="app">
-  <Sidebar {people} selection={selection?.id ?? null} {settings} {tools} />
+  <Sidebar {people} selection={selection?.id ?? null} {settings} {tools} {jobsRoute} {activeJobs} />
   <header class="top">
     <span><Monitor size={16} aria-hidden="true" />{demo && !__WGSE_REAL_PREVIEW__ ? text.preview : text.local}</span>
+    {#if activeJobs > 0}
+      <a class="job-strip" href="#jobs"><span class="job-dot" aria-hidden="true"></span>{jobsText.activeCount(activeJobs)}</a>
+    {/if}
     <label>{text.theme}
       <select bind:value={theme} onchange={saveTheme}>
         <option value="system">{text.system}</option><option value="light">{text.light}</option><option value="dark">{text.dark}</option>
@@ -168,10 +191,12 @@
   </header>
   <main id="main" tabindex="-1" bind:this={main}>
     {#if updateError}<p role="alert">{text.updateFailed}</p>{/if}
-    {#if tools}
+    {#if jobId}
+      <JobResult id={jobId} api={jobsApi} />
+    {:else if jobsRoute}
+      <JobsPage store={jobs} api={jobsApi} {demo} />
+    {:else if tools}
       <ToolsPage {route} />
-    {:else if jobId}
-      {#key jobId}<JobReceipt id={jobId} />{/key}
     {:else if guided}
       {#if guided.personId && !guidedPerson}
         <h1>{text.dnaTest}</h1>

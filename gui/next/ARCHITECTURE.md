@@ -27,9 +27,10 @@ another runtime or state library.
 - **Phase 0:** Vite calls the pinned v2 mock server on the same origin. The
   preview reads Library and disk inventory and subscribes to file-producing
   jobs’ SSE. Unknown progress stays indeterminate. The classic backend serves
-  the built app under `/next/` solely as a shell, with an explicit Classic
-  escape route at `/classic/`. It does not load sample data or enable the mock
-  proxy. Neither the Next components nor their data adapter consume page
+  the built app under `/next/`, with an explicit Classic escape route at
+  `/classic/`. Next Jobs uses the installed CLI job server through the
+  same-origin `/api/next/jobs` bridge. It does not use the mock proxy in a
+  packaged build. Neither the Next components nor their data adapter consume page
   definitions, arbitrary scripts, or classic result-card HTML.
 - **Phase 1:** make the desktop host own a CLI server session using the same
   installed runtime, selected workspace/config and process lifecycle as
@@ -69,6 +70,16 @@ another runtime or state library.
   `GET /v1/manifest?path=…`; fetch `full=1` only for requested provenance.
   Group errors by stable codes and keep raw messages in diagnostics, not
   in code that decides what to fix.
+
+The Jobs bridge can list jobs, read a saved result or log, stream progress,
+stop an active job and rerun a finished one. It never forwards arbitrary
+paths or query parameters. The host always asks for an offline rerun and
+refuses it on a CLI that does not advertise support: a saved job can contain
+consent from an earlier session. Downloads still use the server's ordinary
+job queue; the separate download lane is not simulated in an installed build.
+Opening Jobs or a result can start the local CLI server. Background polling
+only uses an already-running session. The renderer falls back to snapshots
+when the CLI cannot serve a long-lived stream without blocking controls.
 
 ## Forms, routes and locale
 

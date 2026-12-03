@@ -11,6 +11,7 @@ import { bundleRoutes, serveBundleInfo } from "./routes/bundle.js";
 import type { PostRoutes, RequestHandlerContext } from "./routes/context.js";
 import { docsRoutes } from "./routes/docs.js";
 import { geneRoutes } from "./routes/gene.js";
+import { serveNextJobs } from "./routes/next-jobs.js";
 import { nextSettingsRoutes } from "./routes/next-settings.js";
 import { settingsRoutes } from "./routes/settings.js";
 import { setupRoutes } from "./routes/setup.js";
@@ -53,6 +54,10 @@ export function createRequestHandler(context: RequestHandlerContext) {
             guardRequest(request, url.pathname, { apiToken: context.apiToken, hostnames: context.hostnames ?? [] });
             const method = request.method ?? "GET";
             const headOnly = method === "HEAD";
+            if (url.pathname === "/api/next/jobs" || url.pathname.startsWith("/api/next/jobs/")) {
+                await serveNextJobs(request, response, url, context);
+                return;
+            }
             if (url.pathname.startsWith("/viewer-remote-data/")) {
                 await viewer.serveRemoteData(request, response, url.pathname);
                 return;

@@ -71,7 +71,7 @@ try {
           const ops = /^\/v1\/ops(?:\/[a-z0-9-]+(?:\/[a-z0-9-]+)*)?$/;
           const testJob = values["mock-tool-jobs"] && request.method === "POST" && route !== "/v1/ops" && ops.test(route);
           const knownRead = request.method === "GET" &&
-            (/^\/v1\/(?:library|disks|jobs\/[A-Za-z0-9-]+(?:\/events)?)$/.test(route) ||
+            (/^\/v1\/(?:library|disks|jobs(?:\/[A-Za-z0-9-]+(?:\/(?:events|log))?)?)$/.test(route) ||
               (!real && (ops.test(route) || route === "/v1/system")));
           const mockEstimate = !real && request.method === "POST" && route === "/v1/estimate";
           const guidedOperation = route === "/v1/ops/microarray";

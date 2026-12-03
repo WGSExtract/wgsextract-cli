@@ -119,7 +119,7 @@ Responses are compact JSON, except viewer file bytes. Errors are
 | 401 | Missing or wrong token |
 | 403 | A path outside the allowed folders (`path_not_allowed`), a request that deletes data (`destructive`), or a bad Host or Origin |
 | 404 | Unknown operation or job |
-| 409 | Cancelling a finished job, an unavailable conversion or verification receipt, or `in_use` during guarded removal |
+| 409 | Cancelling a finished job, rerunning active work, unsupported resume, unavailable conversion or verification receipt, or `in_use` during guarded removal |
 | 411 | Missing `Content-Length` on an operation submission |
 
 A failed analysis is not an HTTP error. Its job finishes with status
@@ -139,12 +139,12 @@ A failed analysis is not an HTTP error. Its job finishes with status
 | `GET /v1/system` | Local compute capabilities |
 | `POST /v1/estimate` | Check typed inputs and estimate resources without submitting a job |
 | `POST /v1/ops/{op}?wait=S&card=1` | Start the operation as a job; the body is its parameters. `card` asks for its result card (or not), overriding `serve --card` and `result_card` |
-| `GET /v1/jobs?status=` | Jobs, newest last |
+| `GET /v1/jobs?status=&detail=1` | Jobs, newest last; `detail=1` adds lightweight job details |
 | `GET /v1/jobs/{id}?wait=S&full=1` | A job; with `wait`, block up to S seconds (≤600) for it to finish |
 | `GET /v1/jobs/{id}/events` | Server-sent events: status changes and progress; ends when the job does |
 | `GET /v1/jobs/{id}/log?tail=N` | The last N lines of the job's log (default 200; 0 for all) |
 | `DELETE /v1/jobs/{id}` | Cancel a queued or running job |
-| `POST /v1/jobs/{id}/rerun` | Start a new job with the same parameters; no request body |
+| `POST /v1/jobs/{id}/rerun?resume=1&offline=1` | Start a new job with the same parameters; optional resume and offline restrictions; no request body |
 | `GET /v1/manifest?path=&full=1` | A result manifest (`*.manifest.json`); `provenance` only with `full=1` |
 | `GET /v1/variants?path=&gene=&rsid=&region=&clinvar=&min_confidence=&columns=&limit=&cursor=` | Rows of a `vcf table` output; see [Lookups](#lookups) |
 | `GET /v1/report?path=&section=` | A sample's personal report; see [Lookups](#lookups) |
@@ -367,6 +367,25 @@ curl -H "Authorization: ******" \
 ```
 
 ### Jobs
+
+- **Bulk details.** `GET /v1/jobs?detail=1` returns the same rows and status
+  filter as the compact list, plus job kind, progress, error, start/cancel
+  times, output and warning counts, and whether the operation supports
+  step resume. It does not include parameters or result manifests; fetch the
+  individual job for those. The list includes saved jobs after restart.
+- **Rerun and resume.** Rerunning leaves the original job unchanged and
+  records its ID as `rerun_of` on the new job. It checks the current allowed
+  folders before starting and rejects queued or running jobs with
+  `active_job`. `resume=1` is available only for interrupted workflows that
+  support step resume; it clears the saved restart and forced-step options.
+  Other requests retain their saved parameters and can still reuse steps under
+  those parameters. `offline=1` sets the new job's network mode to `off`,
+  without altering the original parameters or server settings. Desktop
+  clients can check for `"offline_job_rerun": true` in HTTP discovery and
+  `--ready-json` before sending offline reruns. Rerun lineage is kept beside
+  the job record so older versions still read both attempts if you roll back.
+  HTTP discovery also reports `concurrent_job_events`; use job snapshots
+  rather than an event stream if only one connection is available.
 
 - **Queries and jobs.** Quick queries (`info`, `info/chip`, `sample/show`,
   `ref/status`, `ref/library-list`) start at once. Other operations queue: `--max-jobs`
