@@ -7,12 +7,16 @@
     validPath, validPercent, type Conversion,
   } from "./convert.ts";
   import ConvertRun from "./ConvertRun.svelte";
-  import type { ConvertSubmission, JobStatus } from "./convert-jobs.ts";
+  import ConversionVerification from "./ConversionVerification.svelte";
+  import { runKey, type ConvertSubmission, type JobStatus } from "./convert-jobs.ts";
+  import { isWholeAlignmentConversion, keepFollowUpVisible, type FollowUp } from "./verification.ts";
+  import { verificationText } from "./verification-copy.ts";
   import "./guided.css";
 
-  let { person, submissions, trackConversion }: {
+  let { person, submissions, trackConversion, followUps }: {
     person?: Person; submissions: Map<string, ConvertSubmission>;
     trackConversion: (key: string, id: string, status?: JobStatus) => void;
+    followUps: Map<string, FollowUp>;
   } = $props();
   const fieldId = $props.id();
   const sourceFiles = $derived((person?.files ?? []).filter((file) =>
@@ -35,6 +39,9 @@
   const params = $derived(convertRequest({ input, op: choice?.op, reference, outdir, version, percent, threads }));
   const heading = $derived(person && kind ? `Convert ${person.name}’s ${kind}` : text.convert);
   const outputHint = $derived(validPath(input) ? outputParent(input) : "");
+  const submission = $derived(choice && submissions.get(runKey(input, choice.op)));
+  const completedId = $derived(submission?.state === "submitted" && submission.status === "succeeded" ? submission.id : undefined);
+  const followUpLocked = $derived(Boolean(completedId && keepFollowUpVisible(completedId, followUps)));
 
   $effect(() => {
     const first = sourceFiles[0]?.path;
@@ -46,7 +53,7 @@
   <header>
     {#if person}<a class="back" href={`#person/${encodeURIComponent(person.id)}`}>{person.name}</a>{/if}
     <h1>{heading}</h1>
-    <p>Make a new file from your reads in another format, or keep a subset in a separate file. The original stays as it is.</p>
+    <p>Make a new file from your reads in another format, or keep a subset in a separate file. Converting does not move the original.</p>
   </header>
 
   <section class="convert-source" aria-label="Source file">
@@ -110,8 +117,8 @@
     <section aria-labelledby={`${fieldId}-original`}>
       <h2 id={`${fieldId}-original`}>The original {kind} afterwards</h2>
       <div class="sheet convert-original">
-        <strong>Keep it</strong>
-        <p>This task never verifies the new file against the original or offers to remove the source.</p>
+        <strong>{verificationText.keep}</strong>
+        <p>{verificationText.ineligible[choice.op] ?? verificationText.keepBoth}</p>
       </div>
     </section>
 
@@ -144,11 +151,16 @@
 
   {#if choice && validPath(input)}
     <div class="guided-action">
-      <div><strong>{choice.label}</strong><br><small>The original is kept.</small></div>
+      <div><strong>{choice.label}</strong><br><small>Converting keeps the original.</small></div>
       {#key JSON.stringify([input, choice.op])}
-        <ConvertRun {input} op={choice.op} {params} {submissions} {trackConversion} />
+        <ConvertRun {input} op={choice.op} {params} {submissions} {trackConversion} {followUpLocked} />
       {/key}
     </div>
+    {#if completedId && isWholeAlignmentConversion(choice.op)}
+      {#key completedId}
+        <ConversionVerification conversionId={completedId} {followUps} />
+      {/key}
+    {/if}
   {/if}
 </article>
 

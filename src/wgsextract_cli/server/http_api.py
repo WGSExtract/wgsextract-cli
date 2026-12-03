@@ -50,7 +50,7 @@ from .listener import (
 )
 from .operations import PathGuard, RequestError, find, operations, params_from_json
 from .queries import QUERIES
-from .transport import Health, Index, OperationDescription, Operations
+from .transport import Health, Index, Operations
 from .transport import Job as JobView
 
 MAX_WAIT_SECONDS = 600.0
@@ -346,12 +346,7 @@ class Handler(LimitedHandler):
 
     def describe_op(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
         op = find(match["op"])
-        self._send_json(
-            200,
-            OperationDescription(
-                **op.describe(), command=op.command, params=op.schema()
-            ),
-        )
+        self._send_json(200, op.describe_http(self.server.guard.allow_destructive))
 
     def system(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
         self._send_json(200, preflight.capabilities())
