@@ -50,7 +50,7 @@ test("#1998: tool preflight does not start a job and blocks Start until a succes
   await page.getByRole("button", { name: "Check again" }).click();
   await page.getByText(/Preflight checks passed/).waitFor();
   await page.getByText(/GPU: Metal/).waitFor();
-  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.evaluate(() => globalThis.scrollTo(0, 0));
   await page.screenshot({ path: `${toolOutput}/tool-light.png`, animations: "disabled" });
   await page.getByLabel("Color theme").selectOption("dark");
   await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
