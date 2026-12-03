@@ -6,6 +6,7 @@ import { errorMessage } from "./model.js";
 import { clearActionPrecheckCache, clearDataSourceCache, clearFileStateCache } from "./operations-data.js";
 import { blockSetupDuringContextChange } from "./operations-setup.js";
 import { clearSetupPreflight } from "./operations-setup-preflight.js";
+import { waitForSectionSaves } from "./operations-state.js";
 import { chooseLocalPath } from "./path-picker.js";
 import { scheduleRender } from "./rerender.js";
 import { state } from "./state.js";
@@ -47,6 +48,7 @@ export async function loadBundleFromPicker(bootstrap: Bootstrap) {
             return;
         }
         unblockSetup = blockSetupDuringContextChange();
+        await waitForSectionSaves();
         await api<void>("/api/bundle/load", {
             method: "POST",
             body: { path: selectedPath },
@@ -71,6 +73,7 @@ export async function loadBundleFromPicker(bootstrap: Bootstrap) {
 
 function resetBundleClientState() {
     state.activePageID = "";
+    state.autoExpandedSections.clear();
     clearDataSourceCache();
     clearFileStateCache();
     clearActionPrecheckCache();

@@ -67,7 +67,9 @@ Single-sample VCFs select their only sample automatically. For multi-sample
 VCFs, use `--proband-sample`, `--mother-sample`, and `--father-sample` for the
 respective roles. You can give the same joint-called VCF for all three paths
 if you select a different sample for each role. The manifest records the
-selected names alongside the role paths.
+selected names alongside the role paths. A
+[configured sample identity](usage.md#choosing-a-vcf-sample) can identify the
+proband, not either parent.
 
 Sites with a failed `FILTER` are dropped from each source before merging.
 `PASS` and `.` (not filtered) are retained. The main de novo file and count
@@ -518,7 +520,7 @@ These results are not a diagnosis.
 Use `typing target-cnv` to estimate germline copy number over named intervals
 in an indexed short-read WGS BAM or CRAM. Supply a matching indexed FASTA
 and a BED (zero-based start, exclusive end; optional target name in column 4).
-For gene spans, use `panel bed --build BUILD --genes SYMBOLS --pad-kb 0`.
+For exact gene spans, use `panel bed --build BUILD --genes SYMBOLS --no-merge`.
 
 ```sh
 wgsextract typing target-cnv -i sample.cram --ref hs38.fa.gz --bed targets.bed

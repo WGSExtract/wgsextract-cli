@@ -59,6 +59,7 @@
       "actions": [
         {
           "id": "basic-info",
+          "role": "primary",
           "resultCard": true,
           "title": "actions.info-bam.info-commands.basic-info.title",
           "tooltip": "actions.info-bam.info-commands.basic-info.tooltip",
@@ -221,6 +222,7 @@
         },
         {
           "id": "calculate-coverage",
+          "role": "primary",
           "iconName": "coverage",
           "resultCard": true,
           "title": "actions.info-bam.info-commands.calculate-coverage.title",
@@ -263,6 +265,7 @@
         },
         {
           "id": "calculate-coverage-shown",
+          "role": "primary",
           "iconName": "coverage",
           "resultCard": true,
           "title": "actions.info-bam.info-commands.calculate-coverage.title",
@@ -571,8 +574,10 @@
       "actions": [
         {
           "id": "run-yleaf",
+          "role": "primary",
           "resultCard": true,
           "title": "actions.ancestry.ancestry-inputs.run-yleaf.title",
+          "advancedTitle": "actions.ancestry.ancestry-inputs.run-yleaf.advancedTitle",
           "tooltip": "actions.ancestry.ancestry-inputs.run-yleaf.tooltip",
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
@@ -639,6 +644,7 @@
           "iconName": "mt-dna",
           "resultCard": true,
           "title": "actions.ancestry.ancestry-inputs.run-haplogrep.title",
+          "advancedTitle": "actions.ancestry.ancestry-inputs.run-haplogrep.advancedTitle",
           "tooltip": "actions.ancestry.ancestry-inputs.run-haplogrep.tooltip",
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
@@ -732,6 +738,7 @@
       "actions": [
         {
           "id": "typing-hla",
+          "role": "primary",
           "resultCard": true,
           "title": "actions.cli.typing-hla.title",
           "tooltip": "actions.cli.typing-hla.tooltip",
@@ -873,6 +880,7 @@
       "actions": [
         {
           "id": "run-y-str",
+          "role": "primary",
           "resultCard": true,
           "title": "actions.ancestry.v066.y-str.title",
           "tooltip": "actions.ancestry.v066.y-str.tooltip",

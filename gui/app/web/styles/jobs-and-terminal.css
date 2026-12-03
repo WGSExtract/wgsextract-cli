@@ -114,6 +114,12 @@
   white-space: nowrap;
 }
 
+.job-stop-button {
+  min-height: 26px;
+  padding: 2px 8px;
+  font-size: 0.86rem;
+}
+
 .terminal-tab-close:hover,
 .terminal-tab-close:focus-visible,
 .terminal-icon-button:hover,
@@ -183,10 +189,38 @@
   cursor: pointer;
 }
 
-.jobs-status,
 .jobs-started {
   color: var(--muted);
   white-space: nowrap;
+}
+
+.jobs-status,
+.jobs-history-heading {
+  color: var(--muted);
+}
+
+.jobs-history-heading {
+  padding: 8px 8px 4px;
+  font-weight: 600;
+  text-align: start;
+}
+
+.jobs-history-job {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+}
+
+.jobs-status-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: color-mix(in srgb, var(--accent) 70%, var(--text));
+  font: inherit;
+  text-align: start;
+  text-decoration: underline;
+  text-underline-offset: 0.12em;
+  cursor: pointer;
 }
 
 .jobs-file {

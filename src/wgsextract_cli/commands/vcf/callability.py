@@ -37,16 +37,6 @@ def _header(vcf: str) -> str:
     return run_command(["bcftools", "view", "-h", vcf], capture_output=True).stdout
 
 
-def _single_sample(vcf: str, header: str) -> str:
-    columns = header.rstrip("\n").rsplit("\n", 1)[-1].split("\t")
-    if len(columns) != 10 or not columns[9]:
-        raise UsageError(
-            f"{vcf} must contain exactly one sample for exon callability. "
-            "Select one sample into its own gVCF before assessing exons."
-        )
-    return columns[9]
-
-
 def _reference_file(header: str) -> str | None:
     for line in header.splitlines():
         if line.startswith("##reference="):
@@ -164,6 +154,8 @@ def _find_gvcf(vcf: str, header: str) -> str:
 
 
 def run_callability(params: VcfCallabilityParams) -> None:
+    from wgsextract_cli.core.vcf_samples import header_samples, vcf_sample_index
+
     params.preflight()
     verify_dependencies(["bcftools"])
     vcf = require_vcf_input(params)
@@ -172,10 +164,9 @@ def run_callability(params: VcfCallabilityParams) -> None:
     result = current_result()
     result.expect_output(outdir / JSON_NAME)
     vcf_header = _header(vcf)
+    samples = header_samples(vcf_header)
+    sample = samples[vcf_sample_index(samples, params.sample, path=vcf)]
     gvcf = _find_gvcf(vcf, vcf_header)
-    sample = _single_sample(vcf, vcf_header)
-    if gvcf != vcf and _single_sample(gvcf, _header(gvcf)) != sample:
-        raise UsageError(f"The gVCF {gvcf} holds another sample than {vcf} ({sample}).")
     thresholds = thresholds_from(params)
     with tempfile.TemporaryDirectory(
         dir=scratch_parent(outdir), prefix=".wgse_callability_"
@@ -273,6 +264,8 @@ def run_callability(params: VcfCallabilityParams) -> None:
     result.add_metrics(
         build=build,
         genes=len(genes),
+        vcf_sample=sample,
+        vcf_multisample=len(samples) > 1,
         **{f"genes_{state}": n for state, n in states.items()},
         **{f"exons_{status}": n for status, n in exon_counts.items()},
     )

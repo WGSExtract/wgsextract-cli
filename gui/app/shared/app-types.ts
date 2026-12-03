@@ -1,4 +1,5 @@
 import type { IconMap } from "./icon-map.js";
+import type { JobSummary } from "./job-history.js";
 import type { Labels, LocalizedOption } from "./label-types.js";
 import type { ActionSpec, BundleManifest, ControlOption, ExitCodeReference, MissingPrerequisite, RowSpec } from "./manifest-types.js";
 import type { ResultDocument, ResultNotice } from "./result-document.js";
@@ -89,6 +90,11 @@ export interface DataSourcePayload {
     [key: string]: unknown;
 }
 
+export interface DataSourceError {
+    code: "setup-required" | "command-unavailable" | "load-failed";
+    details: string;
+}
+
 export interface PrecheckResult {
     severity?: string;
     message?: string;
@@ -118,11 +124,14 @@ export interface SetupRun {
 
 export interface BundleStateSnapshot {
     selectedPageID?: string | null;
+    sectionExpansion?: Record<string, boolean>;
+    autoFilledFieldIDs?: string[];
     iconSet?: unknown;
     colorTheme?: unknown;
     webUIFont?: unknown;
     uiMode?: unknown;
     setupRun?: SetupRun | null;
+    jobHistory?: JobSummary[];
     [key: string]: unknown;
 }
 
@@ -196,10 +205,16 @@ export interface TerminalEntry {
     truncated?: boolean;
     command?: string;
     status?: TerminalStatus;
-    /** Present until submission is confirmed; null before the app receives the ID. */
+    /** Waiting for the browser to have room for another stream. */
+    waitingForStream?: boolean;
+    /** Kept while submission is unconfirmed; null when the app has no recovery ID. */
     pendingJobID?: string | null;
+    /** The accepted server job, retained until a terminal outcome is known. */
+    serverJobID?: string;
     /** The action's result document, when its command printed one. */
     result?: ResultDocument;
+    /** Opens the card only while its content still matches this result. */
+    historyCardID?: string;
     /** When a job (an action or setup run) started, in epoch milliseconds. */
     startedAt?: number;
     /** The main input file a job ran on, shown in the Jobs list. */
@@ -220,9 +235,17 @@ export interface ActionReference extends ManifestLocation {
 }
 
 export interface PendingConfirmation {
-    action: ActionSpec;
-    reference: ActionReference;
-    context: CommandContext;
+    title: string;
+    message?: string;
+    requiredText?: string;
+    prompt?: string;
+    cancelButtonTitle?: string;
+    confirmButtonTitle?: string;
+    destructive?: boolean;
+    iconName?: string;
+    textIcon?: string;
+    invocation?: { action: ActionSpec; reference: ActionReference; context: CommandContext };
+    onConfirm: () => void | Promise<void>;
     input: string;
 }
 
@@ -283,14 +306,20 @@ export interface WebUIState {
     workspaceMove: { folder: string | null; setting?: { controlID: string; key: string; from: string } | undefined; running: boolean; percent: number; remainingSource?: string } | null;
     activePageID: string;
     fieldValues: ValueMap;
+    /** Dropdown fields whose saved value was selected by a data source, not the user. */
+    autoFilledFieldIDs: Set<string>;
     checkedOptions: Record<string, Set<string>>;
     configValues: ValueMap;
     configFilePaths: StringMap;
     dataSourcePayloads: Map<string, DataSourcePayload>;
-    dataSourceErrors: Map<string, string>;
+    dataSourceErrors: Map<string, DataSourceError>;
     loadingDataSources: Set<string>;
     /** Collapsible sections the user opened or closed from their default, by "pageID/sectionID". */
     toggledSections: Set<string>;
+    /** Explicit Advanced section choices, by "pageID/sectionID". */
+    sectionExpansion: Record<string, boolean>;
+    /** Sections automatically opened by filled inputs in this session. */
+    autoExpandedSections: Set<string>;
     /** Keyword typed into a table's filter box, by "control:<id>". */
     libraryFilters: Map<string, string>;
     libraryHideRows: Map<string, boolean>;
@@ -317,6 +346,8 @@ export interface WebUIState {
     terminalEntries: TerminalEntry[];
     /** Every job run this session, oldest first, including ones whose tab was closed. */
     jobHistory: TerminalEntry[];
+    /** Read-only summaries from before this window loaded the bundle. */
+    savedJobHistory: JobSummary[];
     activeTerminalIndex: number;
     aboutDialogVisible: boolean;
     isTerminalVisible: boolean;

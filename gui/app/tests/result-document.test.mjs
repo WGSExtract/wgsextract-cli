@@ -57,7 +57,7 @@ const error: ResultErrorRecord = { kind: "usage", message: "" };
 // @ts-expect-error A canonical writer error uses a declared ErrorKind.
 const unknown: ResultErrorRecord = { kind: "future_kind", message: "" };
 const normalized: ResultFile = { path: wire.path, role: wire.role, kind: wire.kind,
-  exists: wire.exists, sizeBytes: wire.size_bytes, metrics: wire.metrics };
+  exists: wire.exists, sizeBytes: wire.size_bytes, fingerprint: wire.fingerprint, metrics: wire.metrics };
 const tolerant: ResultError = { kind: "future_kind", message: error.message };
 `;
   await writeFile(file, source);

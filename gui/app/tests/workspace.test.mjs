@@ -77,6 +77,27 @@ test("bundle workspace sync keeps runtime, state, config and data, and drops wha
   });
 });
 
+test("#1971: a bundle can seed appearance settings but not results from another workspace", async () => {
+  await withTemporaryHome("wgsextract-gui-job-history-", async (tempRoot) => {
+    const { prepareBundleWorkspace } = await import("../dist/web/src/server/workspace.js");
+    const { loadBundleState } = await import("../dist/web/src/server/bundle-state.js");
+    const sourceRoot = path.join(tempRoot, "source");
+    await mkdir(sourceRoot, { recursive: true });
+    await writeFile(path.join(sourceRoot, "State.JSON"), JSON.stringify({
+      colorTheme: "dark",
+      jobHistory: [{
+        id: "another-workspace-run", title: "Another workspace run", kind: "warning",
+        startedAt: 1, finishedAt: 2, warningCount: 1,
+        resultCard: { path: path.join(tempRoot, "private.card.html"), sha256: "a".repeat(64) },
+      }],
+    }));
+    const workspace = await prepareBundleWorkspace({ id: "history-seed.bundle", pages: [] }, sourceRoot);
+    const { colorTheme, jobHistory } = await loadBundleState(workspace);
+    assert.equal(colorTheme, "dark");
+    assert.deepEqual(jobHistory, []);
+  });
+});
+
 test("bundle workspace sync metadata resyncs changed source files", async () => {
   await withTemporaryHome("wgsextract-gui-workspace-sync-", async (tempRoot) => {
     const { prepareBundleWorkspace } = await import("../dist/web/src/server/workspace.js");
@@ -293,7 +314,7 @@ function restoreEnv(name, value) {
   }
 }
 
-test("bundle state persists selected page id", async () => {
+test("#1975 saving separate section choices preserves both choices and the selected page", async () => {
   const tempRoot = await mkdtemp(path.join(tmpdir(), "wgsextract-gui-state-"));
 
   try {
@@ -314,7 +335,10 @@ test("bundle state persists selected page id", async () => {
       tempRoot,
     );
 
+    await saveBundleState({ sectionExpansion: { "library/import": true } }, tempRoot);
+    await saveBundleState({ sectionExpansion: { "library/export": false } }, tempRoot);
     const state = await loadBundleState(tempRoot);
+    assert.deepEqual(state.sectionExpansion, { "library/import": true, "library/export": false });
     assert.equal(state.selectedPageID, "library");
     assert.equal(state.setupRun.status, "ok");
     assert.equal(state.setupRun.results[0].id, "pixi");

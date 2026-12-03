@@ -368,16 +368,6 @@ def ensure_vcf_prepared(
     return str(gz_path)
 
 
-def get_vcf_samples(vcf_path: PathInput) -> list[str]:
-    """Retrieve sample names from VCF header."""
-    try:
-        res = run_command(["bcftools", "query", "-l", vcf_path], capture_output=True)
-        stdout = str(res.stdout)
-        return stdout.strip().split("\n") if stdout.strip() else []
-    except (OSError, subprocess.SubprocessError, WGSExtractError):
-        return []
-
-
 def chromosome_aliases(chrom: str) -> tuple[str, ...]:
     """Alias chr prefixes for every contig, including random, unplaced and ALT."""
     if not chrom:

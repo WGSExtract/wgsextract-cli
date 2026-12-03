@@ -315,7 +315,7 @@ NEEDS = {
     "vcf unindex": _n(SECONDS),
     "vcf bgzf": _n(MINUTES, "bcftools", "bgzip", optional="tabix"),
     "vcf gvcf-to-vcf": _n(MINUTES, "bcftools", "tabix"),
-    "vcf merge": _n(MINUTES, "bcftools", "tabix"),
+    "vcf merge": _n(MINUTES, "bcftools", "tabix", optional="bgzip"),
     "vcf variantqc": _n(
         MINUTES, optional="bcftools bgzip discvrseq java17 samtools tabix"
     ),
@@ -718,7 +718,7 @@ def register(
         ),
         (
             "chain-annotate",
-            "Sequentially apply multiple annotations to a single VCF.",
+            "Apply annotation tracks to a VCF in order.",
             VcfChainAnnotateParams,
             cmd_chain_annotate,
         ),

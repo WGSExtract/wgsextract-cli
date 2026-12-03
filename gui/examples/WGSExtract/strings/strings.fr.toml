@@ -69,6 +69,9 @@
 "actions.info-bam.bam-commands.repair-ftdna-bam.tooltip" = "Corriger les erreurs de formatage Family Tree DNA BAM pouvant provoquer des échecs dans des outils standard comme GATK."  # i18n-source-hash:f35cd54d
 "sections.info-bam.realign-commands.title" = "Réaligner/désaligner le BAM/CRAM"  # i18n-source-hash:126c9fdd
 "sections.info-bam.realign-commands.subtitle" = "Réaligner un BAM existant sur une nouvelle référence."  # i18n-source-hash:ec2dcf97
+"sections.info-bam.realign-commands.mapping" = "Réaligner sur une nouvelle référence"  # i18n-source-hash:4801e2b3
+"sections.info-bam.realign-commands.ubam" = "Métadonnées du BAM non aligné"  # i18n-source-hash:64f0b58d
+"sections.info-bam.realign-commands.unalign" = "Désaligner et enregistrer au format FASTQ"  # i18n-source-hash:1e65b65e
 "controls.info-bam.realign-commands.realign_ref.label" = "Nouveau génome de référence"  # i18n-source-hash:903a6c57
 "controls.info-bam.realign-commands.realign_ref.tooltip" = "Génome de référence FASTA sur lequel s'aligner. Il s'agit de la nouvelle référence cible, pas de celle utilisée actuellement par le BAM source."  # i18n-source-hash:30943c35
 "actions.info-bam.realign-commands.realign.title" = "Réaligner"  # i18n-source-hash:39f654b7
@@ -121,7 +124,8 @@
 "options.microarray.microarray-formats.microarray_formats.aadr-1240k.title" = "AADR 1240K"  # i18n-ignore i18n-source-hash:9ab152e9
 "options.microarray.microarray-formats.microarray_formats.human-origins-v1.title" = "Human Origins v1"  # i18n-ignore i18n-source-hash:ae8f0ce5
 "options.microarray.microarray-formats.microarray_formats.reich-combined.title" = "Reich Combined"  # i18n-ignore i18n-source-hash:8e60210a
-"actions.microarray.microarray-formats.microarray-generate.title" = "Générer"  # i18n-source-hash:fc45f9b7
+"actions.microarray.microarray-formats.microarray-generate.title" = "Créer des fichiers pour les sites de tests ADN (GEDmatch, MyHeritage, FTDNA…)"  # i18n-source-hash:68e170b4
+"actions.microarray.microarray-formats.microarray-generate.advancedTitle" = "Générer les formats cibles de puces"  # i18n-source-hash:90fd5cda
 "actions.microarray.microarray-formats.microarray-generate.tooltip" = "Simuler des fichiers microarray grand public à partir de données WGS pour des formats tels que 23andMe, AncestryDNA et FTDNA."  # i18n-source-hash:d241faa5
 "actions.microarray.microarray-formats.microarray-generate.disabledTooltip" = "Sélectionnez le fichier de données BAM ou CRAM, pas son index .bai ou .crai."  # i18n-source-hash:2d5c2c4d
 "sections.ancestry.haplogroup-analysis.title" = "Analyse des haplogroupes"  # i18n-source-hash:0c5dd003
@@ -143,9 +147,11 @@
 "controls.ancestry.ancestry-inputs.yleaf_pos.tooltip" = "Fichier de positions Yleaf, par exemple data/yleaf/pos.txt."  # i18n-source-hash:464aafde
 "controls.ancestry.ancestry-inputs.haplogrep_path.label" = "Chemin Haplogrep"  # i18n-source-hash:70e816d7
 "controls.ancestry.ancestry-inputs.haplogrep_path.tooltip" = "Chemin vers le JAR ou l’exécutable Haplogrep pour la prédiction de la lignée mitochondriale."  # i18n-source-hash:3ccc413b
-"actions.ancestry.ancestry-inputs.run-yleaf.title" = "Exécuter Yleaf"  # i18n-source-hash:4d0cb52f
+"actions.ancestry.ancestry-inputs.run-yleaf.title" = "Déterminer l’haplogroupe Y"  # i18n-source-hash:05f60310
+"actions.ancestry.ancestry-inputs.run-yleaf.advancedTitle" = "Exécuter Yleaf"  # i18n-source-hash:4d0cb52f
 "actions.ancestry.ancestry-inputs.run-yleaf.tooltip" = "Prédire l’haplogroupe paternel avec Yleaf. Nécessite un BAM avec des lectures du chromosome Y."  # i18n-source-hash:f793b314
-"actions.ancestry.ancestry-inputs.run-haplogrep.title" = "Exécuter Haplogrep mito"  # i18n-source-hash:33d29dac
+"actions.ancestry.ancestry-inputs.run-haplogrep.title" = "Déterminer l’haplogroupe mitochondrial"  # i18n-source-hash:203232b6
+"actions.ancestry.ancestry-inputs.run-haplogrep.advancedTitle" = "Exécuter Haplogrep mito"  # i18n-source-hash:33d29dac
 "actions.ancestry.ancestry-inputs.run-haplogrep.tooltip" = "Prédire l’haplogroupe maternel avec Haplogrep. Nécessite un BAM avec des lectures mitochondriales."  # i18n-source-hash:b252df2a
 "pages.vcf.title" = "Analyse & rapports"  # i18n-source-hash:69aaefca
 "pages.vcf.summary" = "Les fichiers VCF listent les positions où l’ADN diffère du génome de référence. Utilisez cette page pour analyser vos fichiers VCF et produire des rapports."  # i18n-source-hash:56fbf478
@@ -433,8 +439,8 @@
 "controls.settings.settings-paths.out_dir.placeholder" = "{{inputs}}/WGSEv6"  # i18n-ignore
 "controls.settings.settings-paths.ref_path.label" = "Bibliothèque de données de référence"  # i18n-source-hash:34bb590d
 "controls.settings.settings-paths.ref_path.tooltip" = "Répertoire des données de référence par défaut partagé par les workflows WGS Extract."  # i18n-source-hash:d31d61b7
-"actions.settings.settings-paths.open-bundle-workspace.title" = "Ouvrir l’espace de travail du bundle"  # i18n-source-hash:a4b792a8
-"actions.settings.settings-paths.open-bundle-workspace.tooltip" = "Ouvrir le dossier d’espace de travail inscriptible du bundle où cette GUI stocke les fichiers runtime, scripts, paramètres et références téléchargées."  # i18n-source-hash:fc477585
+"actions.settings.settings-paths.open-bundle-workspace.title" = "Ouvrir le dossier de données de l’application"  # i18n-source-hash:1666d82e
+"actions.settings.settings-paths.open-bundle-workspace.tooltip" = "Ouvre le dossier interne de l’application contenant les fichiers d’exécution, les scripts, l’état enregistré et les journaux."  # i18n-source-hash:ae8bc55a
 "actions.settings.settings-paths.save-settings.title" = "Enregistrer les paramètres"  # i18n-source-hash:0022a3e1
 "actions.settings.settings-paths.save-settings.tooltip" = "Enregistrer les chemins de sortie, référence, Yleaf et Haplogrep par défaut actuels."  # i18n-source-hash:f361f257
 "controls.library.genome-management.reference_genomes.label" = "Génomes de référence"  # i18n-source-hash:90c45943

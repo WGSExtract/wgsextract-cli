@@ -86,7 +86,7 @@ export function renderCheckboxMatrix(
 }
 
 function renderCell(row: ControlSpec, option: ControlOption, checked: boolean, unavailable: string | undefined): string {
-    const title = escapeAttribute(String(option.title ?? option.id));
+    const title = escapeAttribute(`${row.label ?? row.id} ${option.title ?? option.id}`);
     // A fixed cell's types always toggle together for its caller; keep it clickable when installed so users can
     // re-enable an individual caller after Deselect All.
     if (option.fixed === true) {

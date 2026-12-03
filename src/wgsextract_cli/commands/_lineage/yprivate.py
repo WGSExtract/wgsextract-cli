@@ -32,8 +32,18 @@ from wgsextract_cli.core.ref_library.models import sequence_lengths
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary, library_roots
 from wgsextract_cli.core.results import current_result, human_output, warn
 from wgsextract_cli.core.temp_directory import scratch_parent
-from wgsextract_cli.core.utils import WGSExtractError, run_command, run_pipeline
+from wgsextract_cli.core.utils import (
+    UsageError,
+    WGSExtractError,
+    run_command,
+    run_pipeline,
+)
 from wgsextract_cli.core.variant_files import calculate_bam_md5, verify_paths_exist
+from wgsextract_cli.core.vcf_samples import (
+    header_samples,
+    sample_file_args,
+    vcf_sample_index,
+)
 from wgsextract_cli.core.y_contigs import primary_y
 
 from .._extract_poz import poz_intervals, y_build
@@ -230,12 +240,24 @@ def _call_alignment(
     )
 
 
-def _select_vcf(vcf: str, bed: Path, out: Path) -> None:
+def _select_vcf(vcf: str, bed: Path, out: Path, sample: str) -> None:
     """The VCF's SNV records in the mask, unsplit: AD keeps every allele."""
     indexed = any(Path(vcf + ext).exists() for ext in (".tbi", ".csi"))
     region = "-R" if indexed else "-T"
     run_command(
-        ["bcftools", "view", region, str(bed), "-v", "snps", "-Ov", "-o", str(out), vcf]
+        [
+            "bcftools",
+            "view",
+            region,
+            str(bed),
+            *sample_file_args(out.parent, sample),
+            "-v",
+            "snps",
+            "-Ov",
+            "-o",
+            str(out),
+            vcf,
+        ]  # fmt: skip
     )
 
 
@@ -405,6 +427,8 @@ def run_y_private(params: YPrivateParams) -> None:
     verify_paths_exist({"--input": input_file})
     lower = input_file.lower()
     is_vcf = lower.endswith(VCF_SUFFIXES)
+    if not is_vcf and params.sample is not None:
+        raise UsageError("--sample requires VCF input.")
     if not is_vcf and not lower.endswith((".bam", ".cram")):
         raise WGSExtractError(
             "lineage y-private reads an indexed BAM or CRAM, or a single-sample "
@@ -420,16 +444,11 @@ def run_y_private(params: YPrivateParams) -> None:
     outdir = absolute_path(outdir_arg or str(Path(input_file).absolute().parent))
     result = current_result()
     ref: str | None = None
+    sample = None
     if is_vcf:
         header_text = _vcf_header(input_file)
-        samples = run_command(
-            ["bcftools", "query", "-l", input_file], capture_output=True
-        ).stdout.split()
-        if len(samples) != 1:
-            raise WGSExtractError(
-                f"lineage y-private needs a single-sample VCF; this one has "
-                f"{len(samples)} samples."
-            )
+        samples = header_samples(header_text)
+        sample = samples[vcf_sample_index(samples, params.sample, path=input_file)]
         if not re.search(r"^##FORMAT=<ID=AD,", header_text, re.MULTILINE):
             raise WGSExtractError(
                 "The VCF has no FORMAT/AD, so the ALT read count and allele "
@@ -539,7 +558,8 @@ def run_y_private(params: YPrivateParams) -> None:
         )
         calls_path = work / "calls.vcf"
         if is_vcf:
-            _select_vcf(input_file, bed, calls_path)
+            assert sample is not None
+            _select_vcf(input_file, bed, calls_path, sample)
         else:
             assert ref is not None
             _call_alignment(params, input_file, ref, bed, calls_path, work)

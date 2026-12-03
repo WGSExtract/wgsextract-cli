@@ -219,11 +219,6 @@ def run_variantqc(params: VcfVariantQcParams) -> None:
     human_output(f"VariantQC report: {out_html}")
 
 
-def _vcf_samples(vcf_path: Path) -> list[str]:
-    res = run_command(["bcftools", "query", "-l", str(vcf_path)], capture_output=True)
-    return [line.strip() for line in res.stdout.splitlines() if line.strip()]
-
-
 def _pedigree_gender(vcf_path: Path) -> str:
     workspace = sample_workspace.workspace_for(str(vcf_path))
     if not workspace:
@@ -399,10 +394,13 @@ def run_granite_qc(params: VcfGraniteQcParams) -> None:
     explicit_granite = os.fspath(params.granite_path) if params.granite_path else None
     granite_cmd = _granite_argv(explicit_granite)
 
+    from wgsextract_cli.core.vcf_samples import list_samples
+
+    # granite qcVCF is cohort-aware; it reports every requested sample.
     samples = (
         [s.strip() for s in params.samples.split(",") if s.strip()]
         if params.samples
-        else _vcf_samples(vcf_path)
+        else list_samples(vcf_path)
     )
     if not samples:
         raise UsageError(

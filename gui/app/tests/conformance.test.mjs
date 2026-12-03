@@ -302,11 +302,11 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
   assert.equal(pageOrder.indexOf("datasets") + 1, pageOrder.indexOf("library"), "Datasets sits just above Reference Data");
   // Owner's reorganization: one sidebar group per file type (as the CLI has fastq, bam and vcf), each with its Info and
   // Extract & Transform pages, then Explore (Gene Region BED, Workflows last).
-  assert.deepEqual(pageOrder.slice(0, pageOrder.indexOf("datasets")), ["fastq", "extract-fastq", "info-bam", "extract", "vcf", "extract-vcf", "raw", "extract-raw", "workflows"]);
+  assert.deepEqual(pageOrder.slice(0, pageOrder.indexOf("datasets")), ["info-bam", "extract", "fastq", "extract-fastq", "vcf", "extract-vcf", "raw", "extract-raw", "workflows"]);
   const fileTypePages = bundle.manifest.pages.slice(0, pageOrder.indexOf("workflows"));
   assert.deepEqual(fileTypePages.map((page) => [page.sidebarGroup, page.title]), [
-    ["FASTQ", "Analyze & Report"], ["FASTQ", "Extract & Transform"],
     ["BAM / CRAM", "Analyze & Report"], ["BAM / CRAM", "Extract & Transform"],
+    ["FASTQ", "Analyze & Report"], ["FASTQ", "Extract & Transform"],
     ["VCF / gVCF", "Analyze & Report"], ["VCF / gVCF", "Extract & Transform"],
     ["RAW", "Analyze & Report"], ["RAW", "Extract & Transform"],
   ]);

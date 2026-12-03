@@ -25,6 +25,7 @@
 
 .confirmation-modal p {
   margin: 0;
+  overflow-wrap: anywhere;
   color: var(--muted);
   line-height: 1.4;
 }

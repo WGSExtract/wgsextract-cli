@@ -11,37 +11,45 @@ import { loadManifestFromRoot } from "../dist/web/src/server/bundle-loader.js";
 const bundle = fileURLToPath(new URL("../../examples/WGSExtract", import.meta.url));
 
 for (const mode of ["basic", "advanced"]) {
-    test(`Every CLI tool in ${mode} has a badge backed by CLI certification`, async () => {
+    test(`#1974: ${mode} only shows the intended levels of CLI certification`, async () => {
         const manifest = await loadManifestFromRoot(bundle);
         const catalog = await readFile(new URL("../../resources/BuiltinStrings/strings.en.toml", import.meta.url), "utf8");
         const { certificationStrings } = localizationLabels(parseTomlStrings(catalog));
-        let checked = 0;
+        const checked = new Set();
+        const hidden = new Set();
         for (const page of visiblePages(manifest, mode)) {
             for (const section of visibleSections(page, mode)) {
                 const actions = [...(section.actions ?? []), ...visibleControls(section, mode)
                     .flatMap(control => [...(control.actions ?? []), ...(control.rowActions ?? [])])];
                 for (const action of visibleActions(actions, mode)) {
-                    const badge = renderCertificationBadge(action, action.id, certificationStrings);
+                    const badge = renderCertificationBadge(action, action.id, mode, certificationStrings);
                     if (!action.command && !action.serverOperation) {
-                        assert.equal(badge, "");
+                        assert.equal(badge, undefined);
                         continue;
                     }
                     const description = actionCertification(action);
                     if (action.command?.arguments?.[0] === "deps") {
                         // Tool rows: the dependency manager's level isn't the tool's.
                         assert.equal(description, undefined);
-                        assert.equal(badge, "");
+                        assert.equal(badge, undefined);
                         continue;
                     }
                     assert.ok(description,`${page.id}/${section.id}/${action.id} has no CLI certification`);
                     const { path, level } = description;
                     assert.ok(certificationStrings[`${level}.tooltip`], `No help text for ${level}`);
-                    assert.ok(badge.includes(`certification.html#command-${path.replaceAll(" ", "-")}"`));
-                    assert.ok(badge.includes(`>${certificationStrings[`${level}.label`]}</a>`));
-                    checked++;
+                    if (mode === "basic" && level !== "Experimental") {
+                        assert.equal(badge, undefined, `${path} should omit its ${level} badge in Basic`);
+                        hidden.add(level);
+                        continue;
+                    }
+                    assert.ok(badge?.html.includes(`data-certification-command="${path}"`));
+                    assert.ok(badge.html.includes(`>${certificationStrings[`${level}.label`]}</button>`));
+                    checked.add(level);
                 }
             }
         }
-        assert.ok(checked > 0);
+        assert.ok(checked.has("Experimental"));
+        assert.ok((mode === "basic" ? hidden : checked).has("Tested"));
+        assert.ok((mode === "basic" ? hidden : checked).has("Validated"));
     });
 }

@@ -124,6 +124,7 @@ def analyze(
     ancient: bool = False,
     no_ref_inference: bool = False,
     assume_reference: bool = False,
+    vcf_sample: str | None = None,
 ) -> Path:
     """Write .out/.fmf/.info, hg_prediction.hg and run.json; never delete user data.
 
@@ -140,6 +141,8 @@ def analyze(
             "Invalid Yleaf read/quality/majority/prediction threshold."
         )
     is_vcf = is_vcf_path(input_path)
+    if vcf_sample is not None and not is_vcf:
+        raise WGSExtractError("--sample requires VCF input.")
     if assume_reference and (no_ref_inference or not is_vcf):
         raise WGSExtractError(
             "--assume-reference requires VCF input and cannot be combined with "
@@ -225,6 +228,7 @@ def analyze(
                     majority=majority,
                     work=Path(temp),
                     measure_marker_depth=suggest_ancient,
+                    sample=vcf_sample,
                 )
                 if not has_reference_evidence:
                     warn(

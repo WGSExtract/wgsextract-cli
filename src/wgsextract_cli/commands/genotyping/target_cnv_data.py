@@ -99,6 +99,17 @@ def _detailed_mask(build: str) -> IntervalMask:
     return IntervalMask.from_rows(row for path in paths for row in mask_rows(path))
 
 
+def bundled_mask(build: str) -> IntervalMask:
+    compact = files("wgsextract_cli").joinpath(f"assets/target_cnv/{build}.mask.bed.gz")
+    if not compact.is_file():
+        raise WGSExtractError(
+            f"Missing bundled target-CNV mask for {ASSEMBLIES[build]}; "
+            "reinstall WGS Extract."
+        )
+    with as_file(compact) as mask:
+        return IntervalMask.from_rows(mask_rows(mask))
+
+
 def baseline_and_mask(
     build: str, lengths: Mapping[str, int], *, detailed: bool
 ) -> tuple[list[BedTarget], IntervalMask]:
@@ -109,15 +120,11 @@ def baseline_and_mask(
         )
     assets = files("wgsextract_cli").joinpath("assets/target_cnv")
     windows = assets.joinpath(f"{build}.baseline.bed")
-    compact = assets.joinpath(f"{build}.mask.bed.gz")
-    if not windows.is_file() or not compact.is_file():
+    if not windows.is_file():
         raise WGSExtractError(
-            f"Missing bundled target-CNV baseline or mask for {ASSEMBLIES[build]}; "
+            f"Missing bundled target-CNV baseline for {ASSEMBLIES[build]}; "
             "reinstall WGS Extract."
         )
     with as_file(windows) as bed:
         baseline = read_bed(bed, lengths, option="Bundled target-CNV baseline")
-    if detailed:
-        return baseline, _detailed_mask(build)
-    with as_file(compact) as mask:
-        return baseline, IntervalMask.from_rows(mask_rows(mask))
+    return baseline, _detailed_mask(build) if detailed else bundled_mask(build)

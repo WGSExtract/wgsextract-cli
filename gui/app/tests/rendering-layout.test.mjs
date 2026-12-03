@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { parseIconMapToml } from "../dist/shared/icon-map.js";
 import { parseJsonWithComments } from "../dist/shared/json-comments.js";
+import { localizationLabels, localizeManifest, parseTomlStrings } from "../dist/shared/localization.js";
+import { visibleActions } from "../dist/shared/ui-mode.js";
+import { loadManifestFromRoot } from "../dist/web/src/server/bundle-loader.js";
 
 async function clientView() {
   globalThis.localStorage = { getItem() { return null; }, setItem() {} };
@@ -73,6 +77,62 @@ test("a section with only actions has no blank header or controls band", async (
   assert.match(commands, /data-action-id="run"/);
   assert.doesNotMatch(commands, /class="controls"/);
   assert.doesNotMatch(renderSection(untitled, page), /section-header/);
+});
+
+test("#1974: action estimates show units and speak the approximate duration in the app language", async () => {
+  const { state, renderActions } = await clientView();
+  for (const [locale, minutes, visible, spoken] of [
+    ["en", 30, "≈ 30 min", "Estimated time: about 30 minutes"],
+    ["en", 120, "≈ 2 h", "Estimated time: about 2 hours"],
+    ["fr", 90, "≈ 1 h 30 min", "Durée estimée : environ 1 heure et 30 minutes"],
+  ]) {
+    state.localizationCode = locale;
+    state.labels = localizationLabels(parseTomlStrings(readFileSync(new URL(`../../resources/BuiltinStrings/strings.${locale}.toml`, import.meta.url), "utf8")));
+    const html = renderActions([{ id: "run", title: "Run", estimatedDurationMinutes: minutes }], {}, { pageID: "page", sectionID: "commands" });
+    assert.ok(html.replaceAll(/\u00a0|\u202f/g, " ").includes(`aria-label="${spoken}"`), html);
+    assert.ok(html.includes(`<span>${visible}</span>`), html);
+  }
+});
+
+test("#1974: Basic names goals, Advanced names tools, and Haplogroup Analysis has one primary button", async () => {
+  const { renderActions } = await clientView();
+  const root = new URL("../../examples/WGSExtract/", import.meta.url);
+  const table = parseTomlStrings(readFileSync(new URL("strings/strings.en.toml", root), "utf8"));
+  const manifest = localizeManifest(await loadManifestFromRoot(fileURLToPath(root)), table);
+  const haplogroups = manifest.pages.find(({ id }) => id === "info-bam").sections.find(({ id }) => id === "haplogroup-analysis");
+  const microarray = manifest.pages.find(({ id }) => id === "extract").sections.find(({ id }) => id === "microarray-formats");
+  for (const [mode, y, mt, dnaFiles] of [
+    ["basic", "Find Y haplogroup", "Find mtDNA haplogroup", "Make files for DNA-testing sites (GEDmatch, MyHeritage, FTDNA…)"],
+    ["advanced", "Run Yleaf", "Run Mito Haplogrep", "Generate Microarray Target Formats"],
+  ]) {
+    const ancestry = renderActions(visibleActions(haplogroups.actions, mode), {}, { pageID: "info-bam", sectionID: haplogroups.id });
+    const formats = renderActions(visibleActions(microarray.actions, mode), {}, { pageID: "extract", sectionID: microarray.id });
+    assert.match(ancestry, /class="action-button primary[^"]*" data-action-id="run-yleaf"/);
+    assert.match(ancestry, /class="action-button secondary[^"]*" data-action-id="run-haplogrep"/);
+    assert.ok(ancestry.includes(`<span>${y}</span>`));
+    assert.ok(ancestry.includes(`<span>${mt}</span>`));
+    assert.ok(formats.includes(`<span>${dnaFiles}</span>`));
+  }
+});
+
+test("#1974: the primary Example Datasets button follows the requested download", async () => {
+  const { renderActions } = await clientView();
+  const root = new URL("../../examples/WGSExtract/", import.meta.url);
+  const manifest = await loadManifestFromRoot(fileURLToPath(root));
+  const section = manifest.pages.find(({ id }) => id === "datasets").sections.find(({ id }) => id === "example-datasets");
+  const actions = visibleActions(section.actions, "advanced");
+  for (const [tag, all, expected] of [
+    ["", false, "example-download"],
+    ["cram", false, "example-download-large-tag"],
+    ["cram", true, "example-download-all"],
+  ]) {
+    const html = renderActions(actions, {
+      fieldValues: { example_tag: tag },
+      checkedOptions: { example_all: all ? "--all" : "" },
+    }, { pageID: "datasets", sectionID: section.id });
+    const primary = [...html.matchAll(/class="action-button primary[^"]*" data-action-id="([^"]+)"/g)];
+    assert.deepEqual(primary.map(([, id]) => id), [expected]);
+  }
 });
 
 test("a rows checkbox group without a group name does not indent its options", async () => {
@@ -505,7 +565,7 @@ test("checkbox options marked with a footnote get its number, and the group list
   });
   // Build 38 keeps its number 2 though Build 36 isn't used here.
   assert.match(html, /B<sup class="footnote-ref"[^>]*>2<\/sup>/);
-  assert.match(html, /<ol class="footnotes"><li><sup>2<\/sup> In Build 38\.<\/li><\/ol>/);
+  assert.match(html, /<ol class="footnotes"><li[^>]*><sup[^>]*>2<\/sup> In Build 38\.<\/li><\/ol>/);
   assert.doesNotMatch(html, /In Build 36/);
 });
 

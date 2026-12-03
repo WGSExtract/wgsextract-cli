@@ -30,6 +30,36 @@ pytestmark = pytest.mark.shared_fake_data
 
 
 @needs_htslib
+def test_1900_comprehensive_refuses_another_persons_vcf_column_for_cram(tmp_path):
+    ref = write_fasta(tmp_path / "ref.fa", {"chr1": "A" * 50})
+    bam = sam_to_bam(
+        [
+            "@HD\tVN:1.6\tSO:coordinate", "@SQ\tSN:chr1\tLN:50",
+            "@RG\tID:run\tSM:CHILD",
+            "read\t0\tchr1\t1\t60\t5M\t*\t0\t0\tAAAAA\tIIIII\tRG:Z:run",
+        ],
+        tmp_path / "reads.bam",
+    )  # fmt: skip
+    cram = tmp_path / "reads.cram"
+    run_command(["samtools", "view", "-C", "-T", ref, "-o", cram, bam])
+    vcf = tmp_path / "family.vcf"
+    vcf.write_text(
+        "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=50>\n"
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tCHILD\tMOTHER\n"
+        "chr1\t10\t.\tA\tG\t50\tPASS\t.\tGT\t0/0\t1/1\n"
+    )
+    out = tmp_path / "out"
+    code, _, stderr = run_cli([
+        "analyze", "comprehensive", "--input", str(cram), "--ref", str(ref),
+        "--vcf-inputs", str(vcf), "--sample", "MOTHER", "--outdir", str(out),
+    ])  # fmt: skip
+    assert code != 0
+    assert "MOTHER" in stderr and "CHILD" in stderr
+    assert not (out / "analyze.steps.json").exists()
+
+
+@needs_htslib
 def test_1223_same_named_vcfs_keep_their_own_results_on_resume(tmp_path: Path) -> None:
     out = tmp_path / "out"
     source_ids = {}

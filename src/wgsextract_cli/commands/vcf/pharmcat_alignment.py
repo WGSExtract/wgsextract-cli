@@ -20,7 +20,6 @@ from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
 from wgsextract_cli.core.variant_confidence import Thresholds
 from wgsextract_cli.core.variant_files import (
     check_vcf_build,
-    get_vcf_samples,
     match_chromosome_name,
 )
 
@@ -87,13 +86,16 @@ class AlignmentPileup:
             if line.startswith("@RG\t")
         ]
         samples = {group["SM"] for group in groups if group.get("SM")}
-        vcf_samples = get_vcf_samples(vcf)
+        from wgsextract_cli.core.vcf_samples import list_samples
+
+        vcf_samples = list_samples(vcf)
         if len(vcf_samples) != 1:
-            raise WGSExtractError("PharmCAT requires a single-sample VCF.")
-        if samples and samples != {vcf_samples[0]}:
+            raise WGSExtractError("PharmCAT's working VCF must hold one sample.")
+        (sample,) = vcf_samples
+        if samples and samples != {sample}:
             raise WGSExtractError(
                 f"Alignment sample mismatch: BAM/CRAM SM tags ({', '.join(sorted(samples))}) "
-                f"do not match the single VCF sample ({vcf_samples[0]})."
+                f"do not match the single VCF sample ({sample})."
             )
         if not samples:
             warn(
@@ -103,7 +105,7 @@ class AlignmentPileup:
         read_groups = tuple(
             group["ID"]
             for group in groups
-            if group.get("SM") == vcf_samples[0] and group.get("ID")
+            if group.get("SM") == sample and group.get("ID")
         )
         if samples and not read_groups:
             raise WGSExtractError("The BAM/CRAM sample has no named read groups.")

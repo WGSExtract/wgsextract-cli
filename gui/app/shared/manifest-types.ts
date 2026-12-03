@@ -130,7 +130,7 @@ export interface ConfirmationSpec {
 export interface ActionSpec {
     id?: string;
     title?: string;
-    /** The title Advanced mode shows instead of `title`, when the action does more there. */
+    /** The title Advanced mode shows instead of `title`. */
     advancedTitle?: string;
     command?: CommandSpec;
     /** Control id whose selected alignment or variant file opens in the built-in genome viewer instead of running a command. */
@@ -139,6 +139,7 @@ export interface ActionSpec {
     row?: number;
     precheck?: LooseRecord;
     confirm?: ConfirmationSpec;
+    /** A section's main action is `primary`; actions otherwise default to secondary styling. */
     role?: string;
     iconName?: string;
     textIcon?: string;
@@ -244,6 +245,8 @@ export interface BundleManifest {
     defaultUsersWorkspace?: string;
     id?: string;
     displayName?: string;
+    /** Hides bundle switching in the regular UI; native debug builds still expose it. */
+    hideBundleLoader?: boolean;
     iconPath?: string;
     pages: BundlePage[];
     setup?: SetupSpec;

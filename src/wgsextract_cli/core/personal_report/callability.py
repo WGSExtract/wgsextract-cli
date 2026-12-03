@@ -25,6 +25,7 @@ from wgsextract_cli.core.report_documents import (
     ReportWarningDocument,
 )
 
+from .clinical import clinvar_sample, clinvar_source
 from .context import (
     CONFIDENCE,
     SAMPLE_ROLES,
@@ -117,14 +118,15 @@ def _recorded(source: Source, roles: Sequence[str]) -> dict[Path, str | None]:
     }
 
 
-def _same_calls(ctx: _Context, source: Source, gvcf: Path) -> bool:
+def _same_calls(ctx: _Context, source: Source, gvcf: Path, sample: object) -> bool:
     """Require ClinVar to read the assessed gVCF, not a possibly filtered sibling."""
-    clinvar = ctx.latest(_command_or_role("vcf clinvar", "clinvar_pathogenic"))
+    clinvar = clinvar_source(ctx)
     path = gvcf.resolve()
     assessed = _recorded(source, (*SAMPLE_ROLES, evidence.ROLE)).get(path)
     return (
         clinvar is not None
         and clinvar.status == "ok"
+        and (not (bound := clinvar_sample(clinvar)) or not sample or sample == bound)
         and assessed is not None
         and _recorded(clinvar, SAMPLE_ROLES).get(path) == assessed
     )
@@ -144,7 +146,7 @@ def _blocked(
         return f"the exon assessment is on {build} but the ClinVar run on {theirs}"
     if clinvar["status"] != "ok":
         return None
-    if not _same_calls(ctx, source, gvcf):
+    if not _same_calls(ctx, source, gvcf, document.get("sample")):
         return "the ClinVar run did not annotate the assessed gVCF; run vcf clinvar on that gVCF"
     codes = {w["code"] for w in clinvar["warnings"]}
     if clinvar.get("counts", {}).get("unplaced") or codes & _INCOMPLETE:
@@ -157,7 +159,7 @@ def _blocked(
 def _exon_callability(
     ctx: _Context, clinvar: ReportClinvarDocument
 ) -> ReportCallabilityDocument:
-    source = ctx.latest(_command_or_role(COMMAND, ROLE))
+    source = ctx.latest_vcf(_command_or_role(COMMAND, ROLE))
     section: ReportCallabilityDocument = {
         **_section("exon_callability", [source], ctx),
         **ReportCallabilityFields(),
@@ -193,6 +195,17 @@ def _exon_callability(
                 message=f"The exon callability document ({ctx.rel(path)}) is "
                 "missing or unreadable; rerun vcf callability.",
             )
+        )
+        return section
+    binding = document.get("sample")
+    if not ctx.matches_vcf_sample(
+        source, binding if isinstance(binding, str) else None
+    ):
+        section["status"] = "not_run"
+        _missing(
+            section,
+            "Exon callability for the selected sample",
+            ctx.command_for(COMMAND, ctx.vcf, "vcf.gz"),
         )
         return section
     described = ReportGeneListDocument(**document["gene_list"])  # type: ignore[typeddict-item]

@@ -112,6 +112,7 @@
       "actions": [
         {
           "id": "microarray-liftover",
+          "role": "primary",
           "resultCard": true,
           "title": "actions.cli.microarray-liftover.title",
           "tooltip": "actions.cli.microarray-liftover.tooltip",
@@ -223,6 +224,7 @@
       "actions": [
         {
           "id": "microarray-merge",
+          "role": "primary",
           "resultCard": true,
           "title": "actions.cli.microarray-merge.title",
           "tooltip": "actions.cli.microarray-merge.tooltip",
@@ -299,6 +301,7 @@
       "actions": [
         {
           "id": "raw-from-fasta",
+          "role": "primary",
           "resultCard": true,
           "title": "actions.cli.raw-from-fasta.title",
           "tooltip": "actions.cli.raw-from-fasta.tooltip",

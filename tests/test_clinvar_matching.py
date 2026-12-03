@@ -11,6 +11,7 @@ from urllib.parse import unquote
 import pytest
 
 from tests.htslib_helpers import bgzip_index, needs_htslib, write_fasta
+from tests.smoke_utils import run_cli, state_directory_setting
 from wgsextract_cli import api
 from wgsextract_cli.api.vcf import VcfCaddParams, VcfClinvarParams, cadd, clinvar
 from wgsextract_cli.commands.vcf.matching import normalized_clinvar_resource
@@ -29,6 +30,7 @@ def vcf(
     resource: bool = False,
     chrom: str = "1",
     info_headers: tuple[str, ...] = (),
+    samples: tuple[str, ...] = ("S",),
 ) -> Path:
     tags = (
         ("CLNSIG", "CLNDN", "GENEINFO", "CLNREVSTAT", "CLNSIGCONF") if resource else ()
@@ -50,7 +52,9 @@ def vcf(
                 ("AD", "R", "Integer"),
             )
         )
-        + "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
+        + "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t"
+        + "\t".join(samples)
+        + "\n"
     )
     path.write_text(
         header + "".join(chrom + "\t" + "\t".join(r.split()) + "\n" for r in rows)
@@ -337,6 +341,92 @@ def test_837_phased_snvs_recover_mnv_only_with_cis_phase(
         ]
         (gene,) = report(out)["sections"]["clinvar"]["genes"]
         assert (gene["heterozygous"], gene["status"]) == (1, "carrier")
+
+
+def test_1900_clinvar_and_report_keep_the_selected_participants_mnv(tmp_path):
+    ref = write_fasta(tmp_path / "ref.fa", {"1": SEQ})
+    sample = vcf(
+        tmp_path / "family.vcf",
+        [
+            "11 . C A 99 PASS . GT:PS:DP:GQ:AD 0|0:11:30:99:30,0 0|1:11:30:99:15,15",
+            "12 . C A 99 PASS . GT:PS:DP:GQ:AD 0|0:11:30:99:30,0 0|1:11:30:99:15,15",
+        ],
+        samples=("MOTHER", "CHILD"),
+    )
+    resource = vcf(
+        tmp_path / "clinvar.vcf",
+        [
+            "11 VCVmnv CC AA . PASS CLNSIG=Pathogenic;CLNDN=MAP;GENEINFO=MUTYH:4595 GT 0/1"
+        ],
+        resource=True,
+    )
+    out = tmp_path / "out"
+    clinvar(
+        VcfClinvarParams(
+            vcf_input=sample, clinvar_file=resource, ref=ref, outdir=out, sample="CHILD"
+        )
+    )
+    for row in records(out / "clinvar_annotated.vcf.gz"):
+        assert row[9].startswith("0|0") and row[10].startswith("0|1")
+    (mnv,) = records(out / "clinvar_pathogenic.vcf.gz")
+    assert mnv[3:5] == ["CC", "AA"]
+    (genotype,) = mnv[9:]
+    assert genotype.split(":", 1)[0] == "0|1"
+    clinvar(
+        VcfClinvarParams(
+            vcf_input=sample, clinvar_file=resource, ref=ref,
+            outdir=out / "annotation", annotation_only=True,
+        )
+    )  # fmt: skip
+    clinvar(
+        VcfClinvarParams(
+            vcf_input=sample, clinvar_file=resource, ref=ref,
+            outdir=out / "mother", sample="MOTHER",
+        )
+    )  # fmt: skip
+    genes = out / "genes.tsv"
+    genes.write_text("gene\tinheritance\tdisease\nMUTYH\tAR\tMAP\n")
+    for name in ("CHILD", "MOTHER"):
+        section = personal_report.build_report(
+            out, input_file=sample, gene_list=genes, sample=name
+        )["sections"]["clinvar"]
+        assert section["status"] == "ok"
+        assert bool(section["findings"]) == (name == "CHILD")
+    (tmp_path / "genome-config.toml").write_text('vcf_sample = "MOTHER"\n')
+    singleton = vcf(
+        tmp_path / "child.vcf",
+        ["11 . C A 99 PASS . GT 0/1"],
+        samples=("CHILD",),
+    )
+    section = personal_report.build_report(
+        out,
+        input_file=singleton,
+        sources=personal_report.sample_sources(out, sample),
+        gene_list=genes,
+    )["sections"]["clinvar"]
+    assert section["findings"]
+
+    config = tmp_path / "config.toml"
+    config.write_text(
+        state_directory_setting(tmp_path)
+        + f"clinvar_vcf_path = {json.dumps(bgzip_index(resource))}\n"
+    )
+    complete = tmp_path / "complete"
+    args = [
+        "--config", str(config), "analyze", "comprehensive", "--vcf-inputs",
+        str(sample), "--sample", "CHILD", "--ref", str(ref),
+        "--outdir", str(complete), "--threads", "1",
+    ]  # fmt: skip
+    code, stdout, stderr = run_cli(args)
+    assert code == 0, stdout + stderr
+    (discovery,) = complete.glob("significant_*.vcf.gz")
+    assert [row[3:5] for row in records(discovery)] == [["CC", "AA"]]
+    code, stdout, stderr = run_cli(args)
+    assert code == 0, stdout + stderr
+    manifest = json.loads(
+        (complete / "manifests" / "analyze.manifest.json").read_text()
+    )
+    assert manifest["metrics"]["steps_run"] == 0
 
 
 def test_841_review_stars_and_conflicts_survive_table_and_report(tmp_path):

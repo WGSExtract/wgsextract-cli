@@ -48,6 +48,11 @@ from wgsextract_cli.core.tool_versions import tool_version
 from wgsextract_cli.core.utils import UsageError, popen, run_command, run_pipeline
 from wgsextract_cli.core.variant_files import verify_paths_exist
 from wgsextract_cli.core.vcf_input import is_gvcf
+from wgsextract_cli.core.vcf_samples import (
+    header_samples,
+    sample_file_args,
+    vcf_sample_index,
+)
 
 GUIDE = roh_af.GUIDE
 # bcftools roh's model: genotype error rate as a phred score for --GTs-only,
@@ -94,24 +99,6 @@ class RohSegment:
     length: int
     markers: int
     quality: float
-
-
-def _sample(vcf: str, wanted: str | None) -> str:
-    names = run_command(["bcftools", "query", "-l", vcf], capture_output=True)
-    samples = names.stdout.splitlines()
-    if wanted:
-        if wanted not in samples:
-            raise UsageError(
-                f"{Path(vcf).name} has no sample {wanted!r} (it has: "
-                f"{', '.join(samples[:10])})."
-            )
-        return wanted
-    if len(samples) != 1:
-        raise UsageError(
-            f"{Path(vcf).name} has {len(samples)} samples; choose one with "
-            f"--sample ({', '.join(samples[:10])})."
-        )
-    return samples[0]
 
 
 def _chr_prefix(vcf: str, header_contigs: list[str]) -> bool:
@@ -220,8 +207,7 @@ def _select_markers(
             [
                 "bcftools",
                 "view",
-                "-s",
-                sample,
+                *sample_file_args(work, sample),
                 "-m2",
                 "-M2",
                 "-v",
@@ -436,7 +422,8 @@ def run_roh(params: QcRohParams) -> None:
             f"{Path(vcf).name} is a gVCF; give the VCF of its calls (its reference "
             "blocks aren't markers bcftools roh can use).",
         )
-    sample = _sample(vcf, params.sample)
+    samples = header_samples(header)
+    sample = samples[vcf_sample_index(samples, params.sample, path=vcf)]
     lengths = header_contig_lengths(header)
     contigs = roh_af.header_contig_ids(header)
     build = _build(params, lengths, vcf)

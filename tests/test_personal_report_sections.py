@@ -1,13 +1,14 @@
 """Focused personal_report sections regressions."""
 
 import json
+import shutil
 from pathlib import Path
 from typing import Any
 
 import jsonschema
 import pytest
 
-from tests.htslib_helpers import bgzip_index, needs_htslib, write_fasta
+from tests.htslib_helpers import bgzip_index, needs_htslib, sam_to_bam, write_fasta
 from tests.test_panel_spec import _audit_inputs
 from tests.test_personal_report import (
     _acmg_run as _acmg_run,
@@ -36,6 +37,8 @@ from tests.test_personal_report import (
 from wgsextract_cli import api
 from wgsextract_cli.core import personal_report as pr
 from wgsextract_cli.core.sample_workspace import SampleWorkspace
+from wgsextract_cli.core.step_identity import file_fingerprint
+from wgsextract_cli.core.utils import run_command
 
 
 def test_pgx_and_lineage_labels_come_from_the_callers_evidence(sample):
@@ -45,6 +48,203 @@ def test_pgx_and_lineage_labels_come_from_the_callers_evidence(sample):
     (mt,) = sections["lineage"]["findings"]
     assert (mt["value"], mt["confidence"]) == ("H1a", "high")
     assert any("H1a" in link["url"] for link in mt["links"])
+
+
+@pytest.fixture
+def family_vcf(tmp_path: Path) -> Path:
+    family = tmp_path / "family.vcf"
+    family.write_text(
+        "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=50>\n"
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tCHILD\tMOTHER\n"
+        "chr1\t10\t.\tA\tG\t50\tPASS\t.\tGT\t0/0\t1/1\n"
+    )
+    return family
+
+
+@needs_htslib
+def test_1967_folder_override_requires_a_single_person(
+    tmp_path: Path, family_vcf: Path
+) -> None:
+    folder = tmp_path / "workspace"
+    folder.mkdir()
+    (folder / "genome-config.toml").touch()
+    only_child = folder / "child.vcf"
+    run_command(["bcftools", "view", "-s", "CHILD", "-o", only_child, family_vcf])
+    _manifest(folder, "child", "vcf stats", inputs=((only_child, "vcf_input"),))
+    SampleWorkspace(folder).set_overrides({"sex": "Female"})
+
+    def declared_sex(
+        input_file: Path | None, sample: str | None = None
+    ) -> list[tuple[object, object]]:
+        report = pr.build_report(folder, input_file=input_file, sample=sample)
+        return [
+            (fact["value"], fact["source"])
+            for fact in report["sections"]["overview"]["facts"]
+            if fact["name"] == "sex"
+        ]
+
+    assert declared_sex(None) == [("Female", "override")]
+    other_reads = Path(sam_to_bam([
+        "@HD\tVN:1.6\tSO:coordinate", "@SQ\tSN:chr1\tLN:50",
+        "@RG\tID:run\tSM:MOTHER",
+        "read\t0\tchr1\t1\t60\t5M\t*\t0\t0\tAAAAA\tIIIII\tRG:Z:run",
+    ], tmp_path / "MOTHER.bam"))  # fmt: skip
+    separate = _manifest(
+        folder, "mother", "lineage mt-haplogroup", inputs=((other_reads, "input"),)
+    )
+    assert declared_sex(only_child) == []
+    separate.unlink()
+
+    # Even an untracked callset is evidence this isn't a single-person folder.
+    (folder / ".archive").mkdir()
+    joint = Path(shutil.copyfile(family_vcf, folder / ".archive" / "family.vcf"))
+    assert declared_sex(only_child) == []
+    assert declared_sex(joint, "MOTHER") == []
+
+
+@needs_htslib
+@pytest.mark.parametrize("version", ["2.1", "3.0", "3.1"])
+def test_1967_cram_report_evidence_requires_a_matching_header(
+    tmp_path: Path, family_vcf: Path, version: str
+) -> None:
+    (tmp_path / "genome-config.toml").touch()
+    reference = write_fasta(tmp_path / "tiny.fa", {"chr1": "A" * 50})
+    for label, rg, extra, haplogroup in (
+        ("MOTHER", "\tSM:MOTHER", "", "J1a"),
+        ("unknown", "", "", "K1a"),
+        ("CHILD", "\tSM:CHILD", "", "H1a"),
+        ("partial", "\tSM:CHILD", "@RG\tID:other\n", "U5a"),
+    ):
+        reads = tmp_path / f"{label}.cram"
+        sam = reads.with_suffix(".sam")
+        sam.write_text(
+            "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:50\n"
+            f"@RG\tID:run{rg}\n{extra}"
+            "read\t0\tchr1\t1\t60\t5M\t*\t0\t0\tAAAAA\tIIIII\tRG:Z:run\n"
+            + (
+                "other\t0\tchr1\t6\t60\t5M\t*\t0\t0\tAAAAA\tIIIII\tRG:Z:other\n"
+                if extra
+                else ""
+            )
+        )
+        run_command([
+            "samtools", "view", "-C", "--output-fmt-option", f"version={version}",
+            "-T", reference, "-o", reads, sam,
+        ])  # fmt: skip
+        evidence = _touch(tmp_path / f"{label}-lineage.txt")
+        _manifest(
+            tmp_path, f"{label}-lineage", "lineage mt-haplogroup",
+            inputs=((reads, "input"),), outputs=((evidence, "haplogroup_report"),),
+            metrics={"haplogroup": haplogroup, "haplogroup_quality": 0.99},
+        )  # fmt: skip
+        if label == "unknown":
+            with pytest.raises(pr.UsageError, match="--input"):
+                pr.build_report(tmp_path)
+    reference.unlink()
+
+    with pytest.raises(pr.UsageError, match="--input"):
+        pr.build_report(tmp_path)
+    for reads in tmp_path.glob("*.cram"):
+        _manifest(tmp_path, f"{reads.stem}-phase", "vcf phase",
+                  inputs=((family_vcf, "vcf_input"), (reads, "input")))  # fmt: skip
+    for participant, expected in (("CHILD", "H1a"), ("MOTHER", "J1a")):
+        report = pr.build_report(tmp_path, input_file=family_vcf, sample=participant)
+        assert [f["value"] for f in report["sections"]["lineage"]["findings"]] == [
+            expected
+        ]
+    other = tmp_path / "only-mother.vcf"
+    run_command(["bcftools", "view", "-s", "MOTHER", "-o", other, family_vcf])
+    _manifest(
+        tmp_path, "only-mother", "vcf stats",
+        inputs=((other, "vcf_input"),), finished="2099-01-01T00:00:00+00:00",
+    )  # fmt: skip
+    report = pr.build_report(tmp_path, input_file=tmp_path / "partial.cram")
+    assert report["sample"]["vcf"] is None
+    assert [f["value"] for f in report["sections"]["lineage"]["findings"]] == ["H1a"]
+    with pytest.raises(pr.UsageError, match="--sample"):
+        pr.build_report(tmp_path, input_file=tmp_path / "unknown.cram")
+    sites = tmp_path / "sites.vcf"
+    run_command(["bcftools", "view", "-G", "-o", sites, family_vcf])
+    _manifest(
+        tmp_path, "sites", "vcf stats",
+        inputs=((sites, "vcf_input"),), finished="2099-01-02T00:00:00+00:00",
+    )  # fmt: skip
+    with pytest.raises(pr.UsageError, match="--sample"):
+        pr.build_report(tmp_path, input_file=tmp_path / "unknown.cram")
+    with pytest.raises(pr.UsageError, match="--input"):
+        pr.build_report(tmp_path)
+    workspace = SampleWorkspace(tmp_path)
+    for participant in ("CHILD", "MOTHER"):
+        workspace.record(
+            "mean_coverage", tmp_path / f"{participant}.cram", 40,
+            method="depth", confidence="high",
+        )  # fmt: skip
+    with pytest.raises(pr.UsageError, match="--input"):
+        pr.build_report(tmp_path, sources=[])
+    external_only = tmp_path / "external-only"
+    external_only.mkdir()
+    (external_only / "genome-config.toml").touch()
+    SampleWorkspace(external_only).set_overrides({"sex": "Female"})
+    for participant in ("CHILD", "MOTHER"):
+        _manifest(
+            external_only, participant, "lineage mt-haplogroup",
+            inputs=((tmp_path / f"{participant}.cram", "input"),),
+        )  # fmt: skip
+        if participant == "CHILD":
+            report = pr.build_report(external_only)
+            assert [
+                f["value"]
+                for f in report["sections"]["overview"]["facts"]
+                if f["name"] == "sex"
+            ] == ["Female"]
+    with pytest.raises(pr.UsageError, match="--input"):
+        pr.build_report(external_only)
+
+
+@needs_htslib
+def test_1900_shared_vcf_reports_do_not_borrow_other_participants_reads(
+    tmp_path: Path, family_vcf: Path
+) -> None:
+    (tmp_path / "genome-config.toml").touch()
+    family = family_vcf
+    for subject, haplogroup, sex in (
+        ("CHILD", "H1a", "Male"),
+        ("MOTHER", "J1a", "Female"),
+    ):
+        bam = Path(sam_to_bam([
+            "@HD\tVN:1.6\tSO:coordinate", "@SQ\tSN:chr1\tLN:50",
+            f"@RG\tID:run\tSM:{subject}",
+            "read\t0\tchr1\t1\t60\t5M\t*\t0\t0\tAAAAA\tIIIII\tRG:Z:run",
+        ], tmp_path / f"{subject}.bam"))  # fmt: skip
+        _manifest(tmp_path, f"{subject}-phase", "vcf phase",
+                  inputs=((family, "vcf_input"), (bam, "input")))  # fmt: skip
+        evidence = _touch(tmp_path / f"{subject}-lineage.txt")
+        manifest = _manifest(
+            tmp_path, f"{subject}-lineage", "lineage mt-haplogroup",
+            inputs=((bam, "input"),), outputs=((evidence, "haplogroup_report"),),
+            metrics={"haplogroup": haplogroup, "haplogroup_quality": 0.99},
+        )  # fmt: skip
+        recorded = json.loads(manifest.read_text())
+        recorded["inputs"][0]["fingerprint"] = file_fingerprint(bam)
+        manifest.write_text(json.dumps(recorded))
+        SampleWorkspace(tmp_path).record(
+            "sex", bam, sex, method="read evidence", confidence="high"
+        )
+
+    for subject, expected in (("CHILD", "H1a"), ("MOTHER", "J1a")):
+        sections = pr.build_report(tmp_path, input_file=family, sample=subject)[
+            "sections"
+        ]
+        assert [f["value"] for f in sections["lineage"]["findings"]] == [expected]
+        assert [
+            f["value"] for f in sections["overview"]["facts"] if f["name"] == "sex"
+        ] == ["Male" if subject == "CHILD" else "Female"]
+    shutil.copyfile(tmp_path / "CHILD.bam", tmp_path / "MOTHER.bam")
+    lineage = pr.build_report(tmp_path, input_file=family, sample="CHILD")["sections"][
+        "lineage"
+    ]
+    assert [finding["value"] for finding in lineage["findings"]] == ["H1a"]
 
 
 @needs_htslib
@@ -549,16 +749,13 @@ def test_629_acmg_section_lists_listed_genes_plp_calls_as_research_only(sample):
 
 
 @needs_htslib
-def test_1023_acmg_section_names_the_one_sample_of_a_multi_sample_vcf(sample):
-    """PR #1023 review: a trio VCF with a parent first must not pass the
-    parent's calls off silently as the sample's."""
-    _acmg_run(sample, samples=("MOTHER", "HG002", "FATHER"))
-    section = _acmg_section(sample)
-    (warning,) = [
-        w for w in section["warnings"] if w["code"] == "confidence_first_sample_only"
-    ]
-    assert "MOTHER" in warning["message"] and "3-sample" in warning["message"]
-    assert "bcftools view -s" in warning["message"]
+def test_1900_acmg_section_does_not_report_the_first_family_member(sample):
+    _acmg_run(sample, samples=("MOTHER", "CHILD"), hom_ref_samples=frozenset({"CHILD"}))
+    unresolved = pr.build_report(sample)["sections"]["acmg_research"]
+    assert unresolved["status"] == "not_run"
+    assert unresolved["findings"] == []
+    report = pr.build_report(sample, sample="CHILD")
+    assert report["sections"]["acmg_research"]["counts"]["lp"] == 0
 
 
 @needs_htslib

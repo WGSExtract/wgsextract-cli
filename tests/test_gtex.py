@@ -6,8 +6,10 @@ import hashlib
 import io
 import json
 import os
+import signal
 import sqlite3
 import stat
+import sys
 import tarfile
 from contextlib import closing
 from pathlib import Path
@@ -16,11 +18,12 @@ import pytest
 from smoke_utils import run_cli
 
 from tests.http_server import RangeServer, serving
+from tests.test_vcf_annotations import REVEL_HEADER, _query, _tsv
 from wgsextract_cli import api
 from wgsextract_cli.commands.ref.needs import check_command
-from wgsextract_cli.core import resource_releases
+from wgsextract_cli.core import gtex_data, gtex_matches, read_scope, resource_releases
 from wgsextract_cli.core.config import settings
-from wgsextract_cli.core.utils import run_command
+from wgsextract_cli.core.utils import popen, run_command
 
 
 @pytest.fixture
@@ -457,6 +460,92 @@ def test_1662_failed_gtex_chain_rebuild_keeps_sidecar_and_can_retry(
     )
     assert retry.metrics["gtex_associations"] == 4
     assert sidecar.read_bytes() != previous_sidecar
+
+
+@pytest.mark.parametrize("failure", ["wrong-build", "corrupt-track"])
+def test_1887_failed_gtex_does_not_block_completed_vcf_steps(
+    tmp_path, sample, gtex_bundle, monkeypatch, failure
+):
+    server, _ = gtex_bundle
+    library = tmp_path / "library"
+    api.ref.gtex(api.RefGtexParams(ref=library, download=True))
+    revel = _tsv(tmp_path / "revel.tsv.gz", REVEL_HEADER, ["1 10 10 A G 0.9"])
+    monkeypatch.setitem(settings, "revel_tsv_path", revel)
+    out = tmp_path / "chain"
+    sidecar = out / "chain_gtex_eqtl.tsv"
+    common = {
+        "input": sample, "ref": library, "outdir": out, "annotations": "revel,gtex",
+        "network": "off",
+    }  # fmt: skip
+    if failure == "wrong-build":
+        sample.write_text(sample.read_text().replace("248956422", "249250621"))
+        out.mkdir()
+        sidecar.write_text("unrelated user file\n")
+    else:
+        api.vcf.chain_annotate(api.VcfChainAnnotateParams(**common))
+        assert sidecar.is_file()
+        status = api.ref.status(api.RefStatusParams(ref=library))
+        with closing(sqlite3.connect(status.details["gtex"]["file"])) as db, db:
+            db.execute("UPDATE association SET pip=0.25 WHERE pos=20")
+    requests = list(server.requests)
+    result = api.vcf.chain_annotate(
+        api.VcfChainAnnotateParams(**common, continue_on_error=True)
+    )
+    assert result.status == "ok"
+    assert result.metrics["annotations_applied"] == "revel"
+    assert result.metrics["annotations_failed"] == 1
+    (warning,) = [item for item in result.warnings if item.code == "annotation_failed"]
+    assert warning.details["annotation"] == "gtex"
+    if failure == "wrong-build":
+        assert sidecar.read_text() == "unrelated user file\n"
+        assert any(item.code == "stale_gtex_sidecar" for item in result.warnings)
+    else:
+        assert not sidecar.exists()
+    assert "0.9" in _query(out / "chain_annotated.vcf.gz", "%REVEL\n")
+    assert server.requests == requests
+
+
+def test_1887_denied_track_is_fatal_in_best_effort_mode(tmp_path, sample):
+    library = tmp_path / "library"
+    out = tmp_path / "chain"
+    track = gtex_data.path(str(library))
+    with read_scope.limited_to(lambda path: Path(path) != track):
+        result = api.vcf.chain_annotate(api.VcfChainAnnotateParams(
+            input=sample, ref=library, outdir=out, annotations="gtex",
+            network="off", continue_on_error=True,
+        ), check=False)  # fmt: skip
+    assert result.status == "failed"
+    assert result.error and "outside allowed reference folders" in result.error.message
+    assert not (out / "chain_annotated.vcf.gz").exists()
+
+
+def test_1887_stopped_gtex_query_cancels_the_chain(
+    tmp_path, sample, gtex_bundle, monkeypatch
+):
+    library = tmp_path / "library"
+    api.ref.gtex(api.RefGtexParams(ref=library, download=True))
+    revel = _tsv(tmp_path / "revel.tsv.gz", REVEL_HEADER, ["1 10 10 A G 0.9"])
+    monkeypatch.setitem(settings, "revel_tsv_path", revel)
+    if os.name == "nt":
+        stop = "import ctypes; ctypes.windll.kernel32.ExitProcess(0xC000013A)"
+        expected = 128 + signal.SIGINT
+    else:
+        stop = "import os, signal; os.kill(os.getpid(), signal.SIGTERM)"
+        expected = 128 + signal.SIGTERM
+    stopped_record = "print('chr1\\t10', end='', flush=True); " + stop
+
+    def stopped_query(_args, **kwargs):
+        return popen([sys.executable, "-c", stopped_record], **kwargs)
+
+    monkeypatch.setattr(gtex_matches, "popen", stopped_query)
+    out = tmp_path / "chain"
+    result = api.vcf.chain_annotate(api.VcfChainAnnotateParams(
+        input=sample, ref=library, outdir=out, annotations="revel,gtex",
+        network="off", continue_on_error=True,
+    ), check=False)  # fmt: skip
+    assert result.status == "cancelled"
+    assert result.exit_code == expected
+    assert not (out / "chain_annotated.vcf.gz").exists()
 
 
 @pytest.mark.skipif(os.name == "nt", reason="requires POSIX file modes")
