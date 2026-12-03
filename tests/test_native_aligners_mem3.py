@@ -349,7 +349,9 @@ def test_realign_streams_into_the_stand_in_with_bwa_mem2s_records(tmp_path, mem3
         "wgse-bwa-mem3 --backend auto mem --compat=bwa-mem2 "
     )
     assert " -p " in _mapper(bam, "bwa-mem2")
-    steps = json.loads((tmp_path / "out" / "x_aligned.bam.steps.json").read_text())
+    steps = json.loads(
+        (tmp_path / "out" / "x_aligned.bam.steps.json").read_text(encoding="utf-8")
+    )
     assert "extract" not in steps["steps"]
     assert _samtools("view", bam) == _samtools(
         "view", str(tmp_path / "off" / "x_aligned.bam")

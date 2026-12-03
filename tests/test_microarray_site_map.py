@@ -115,9 +115,9 @@ def test_decoded_cache_does_not_survive_manifest_changes(tmp_path: Path) -> None
     directory = tmp_path / "cache"
     load_site_map(manifest, cache_dir=directory)
     # Keep the source asset valid while changing its coordinate bounds.
-    metadata = json.loads(manifest.read_text())
+    metadata = json.loads(manifest.read_text(encoding="utf-8"))
     metadata["source_contigs"][0]["length"] = 101
-    manifest.write_text(json.dumps(metadata))
+    manifest.write_text(json.dumps(metadata), encoding="utf-8")
     load_site_map(manifest, cache_dir=directory)
     assert len(list(directory.glob("*.bin"))) == 2
 
@@ -261,7 +261,7 @@ def test_invalid_deflate_stream_fails_cleanly_with_matching_compressed_hash(
     path = _fixture(tmp_path)
     data = b"\x1f\x8b\x08\x00" + b"\x00" * 6 + b"\x07" + b"\x00" * 8
     (tmp_path / "sites.bin.gz").write_bytes(data)
-    manifest = json.loads(path.read_text())
+    manifest = json.loads(path.read_text(encoding="utf-8"))
     manifest.update(compressed_bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
     path.write_text(json.dumps(manifest), encoding="utf-8")
     with pytest.raises(WGSExtractError, match="Invalid CHM13 microarray site map"):

@@ -48,7 +48,7 @@ def fake_data_dir(tmp_path_factory):
     # Generate a dummy SNP tab for microarray testing
     # Format: CHROM\tPOS\tID
     snp_tab = os.path.join(outdir, "dummy_snps.tab")
-    with open(snp_tab, "w") as f:
+    with open(snp_tab, "w", encoding="utf-8") as f:
         f.write("#CHROM\tPOS\tID\tREF\tALT\n")
         f.write("chr1\t1000\trs123\tA\tG\n")
         f.write("chrM\t100\trs456\tC\tT\n")
@@ -73,8 +73,10 @@ def fake_data_dir(tmp_path_factory):
         check=True,
     )
     with (
-        open(ref_path + ".fai") as fai,
-        gzip.open(os.path.join(outdir, "hg38ToHg19.over.chain.gz"), "wt") as chain,
+        open(ref_path + ".fai", encoding="utf-8") as fai,
+        gzip.open(
+            os.path.join(outdir, "hg38ToHg19.over.chain.gz"), "wt", encoding="utf-8"
+        ) as chain,
     ):
         for index, line in enumerate(fai, start=1):
             name, length = line.split("\t")[:2]

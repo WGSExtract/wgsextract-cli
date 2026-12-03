@@ -76,7 +76,7 @@ _CALLS = [
 
 
 def _bgzip_vcf(path, text):
-    path.with_suffix("").write_text(text)
+    path.with_suffix("").write_text(text, encoding="utf-8")
     subprocess.run(["bgzip", "-f", str(path.with_suffix(""))], check=True)
     subprocess.run(["tabix", "-f", "-p", "vcf", str(path)], check=True)
     return path
@@ -120,6 +120,7 @@ def _records(vcf):
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
     ).stdout
     records = {}
     for line in out.splitlines():
@@ -142,7 +143,7 @@ def _sv_freq(vcf, lib, outdir, **params):
 
 def test_ref_gnomad_sv_keeps_pass_svs_with_a_frequency(library):
     table = library / "gnomad-sv" / "gnomad_sv_v4.1_hg38.tsv.gz"
-    with gzip.open(table, "rt") as stream:
+    with gzip.open(table, "rt", encoding="utf-8") as stream:
         rows = [line.split("\t") for line in stream if not line.startswith("#")]
 
     assert [r[7].strip() for r in rows] == [
@@ -231,7 +232,9 @@ def test_sv_calls_get_their_population_frequency(library, calls, tmp_path):
     assert result.metrics["svs"] == 7
     assert result.metrics["sv_matched"] == 4
     assert result.metrics["sv_common"] == 2 and result.metrics["sv_novel"] == 3
-    with open(_output(result, "sv_frequencies"), newline="") as stream:
+    with open(
+        _output(result, "sv_frequencies"), encoding="utf-8", newline=""
+    ) as stream:
         rows = list(csv.DictReader(stream, delimiter="\t"))
     assert {r["id"]: r["sv_freq"] for r in rows}["ins_rare"] == "rare"
     assert len(rows) == 7
@@ -313,7 +316,9 @@ def test_issue_847_opposite_cnv_frequency_and_unproven_ins_dup_equivalence(
             not {"SV_AF", "SV_POPMAX_AF", "SV_AF_ID", "SV_AF_SOURCE", "SV_COMMON"}
             & records[ident].keys()
         )
-    with open(_output(result, "sv_frequencies"), newline="") as stream:
+    with open(
+        _output(result, "sv_frequencies"), encoding="utf-8", newline=""
+    ) as stream:
         rows = {r["id"]: r for r in csv.DictReader(stream, delimiter="\t")}
     assert all(
         rows[ident]["sv_af"] == "" and rows[ident]["sv_af_source"] == ""
@@ -322,7 +327,9 @@ def test_issue_847_opposite_cnv_frequency_and_unproven_ins_dup_equivalence(
     assert "no eligible same-type match" in caplog.text
     assert "CNVs are unassessed" in caplog.text
     report = api.report.build(api.ReportParams(workspace=folder))
-    document = json.loads(Path(_output(report, "report_json")).read_text())
+    document = json.loads(
+        Path(_output(report, "report_json")).read_text(encoding="utf-8")
+    )
     summary = document["sections"]["structural_variants"]["summary"]
     assert "no eligible same-type match" in summary
     assert "CNVs are unassessed" in summary
@@ -332,6 +339,7 @@ def test_issue_847_opposite_cnv_frequency_and_unproven_ins_dup_equivalence(
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
     ).stdout
     freq_header = next(
         line for line in headers.splitlines() if line.startswith("##INFO=<ID=SV_FREQ,")
@@ -349,6 +357,7 @@ def _bare_table(path, source, build):
         "1\t10000\t12000\tDEL\t2000\t0.2\t0.3\tbareDEL\n"
         # No one carries it (#618: gnomAD-LR lists such sites): not a match.
         "1\t20100\t20100\tINS\t300\t0\t0\tnobody\n",
+        encoding="utf-8",
         newline="\n",
     )
     subprocess.run(["bgzip", "-f", str(path.with_suffix(""))], check=True)
@@ -399,7 +408,7 @@ def test_vcf_table_and_report_show_sv_frequencies(library, calls, tmp_path):
     result = _sv_freq(calls, library, folder)
     vcf = _output(result, "annotated_vcf")
     table = api.vcf.table(api.VcfTableParams(input=vcf, outdir=folder))
-    with open(_output(table, "variant_table"), newline="") as stream:
+    with open(_output(table, "variant_table"), encoding="utf-8", newline="") as stream:
         rows = {
             r["pos"]: r
             for r in csv.DictReader(
@@ -411,7 +420,9 @@ def test_vcf_table_and_report_show_sv_frequencies(library, calls, tmp_path):
     assert rows["99000"]["sv_freq"] == ""
 
     report = api.report.build(api.ReportParams(workspace=folder))
-    document = json.loads(Path(_output(report, "report_json")).read_text())
+    document = json.loads(
+        Path(_output(report, "report_json")).read_text(encoding="utf-8")
+    )
     section = document["sections"]["structural_variants"]
     assert section["status"] == "ok"
     assert [f["value"] for f in section["findings"]] == ["rare (AF < 0.001)"]

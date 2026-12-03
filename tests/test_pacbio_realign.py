@@ -159,7 +159,7 @@ def test_1651_bonefish_realign_supplied_fastq_keys_resume_on_inferred_reference(
     monkeypatch.setitem(settings, "reference_library", str(library))
     reads = tmp_path / "common.fastq"
     seq = genome[500:2500]
-    reads.write_text(f"@read1\n{seq}\n+\n{'I' * len(seq)}\n")
+    reads.write_text(f"@read1\n{seq}\n+\n{'I' * len(seq)}\n", encoding="utf-8")
     out = tmp_path / "out"
     for contig in ("first", "second"):
         write_fasta(library / "genomes" / f"{contig}.fa", {contig: genome})
@@ -213,7 +213,7 @@ def test_single_end_pacbio_realigns_each_read_once_with_its_tags(
     fastq = out / "hifi.fastq.gz"
     assert fastq.is_file() == keep_fastq
     if keep_fastq:
-        with gzip.open(fastq, "rt") as handle:
+        with gzip.open(fastq, "rt", encoding="utf-8") as handle:
             names = [line.split()[0] for line in handle if line.startswith("@m/")]
         assert sorted(names) == sorted(f"@{name}" for name in reads)
 
@@ -295,7 +295,7 @@ def test_ont_realign_can_keep_its_tagged_fastq(tmp_path, genome_ref):
         tmp_path / "ont.bam",
     )
     _realign(source, ref, tmp_path / "out", "--keep-fastq")
-    with gzip.open(tmp_path / "out" / "ont.fastq.gz", "rt") as handle:
+    with gzip.open(tmp_path / "out" / "ont.fastq.gz", "rt", encoding="utf-8") as handle:
         assert "MM:Z:C+m,0,1;" in handle.readline()
     [record] = _records(tmp_path / "out" / "ont_aligned.bam")
     assert record[2:4] == ["chr1", "501"] and "MM:Z:C+m,0,1;" in record[11:]

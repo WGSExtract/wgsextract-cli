@@ -27,14 +27,14 @@ from tests.test_github_actions_policy import (
 
 
 def test_1495_windows_cert_does_not_skip_the_pinned_fresh_install() -> None:
-    pr = (WORKFLOWS / "pr_ci.yml").read_text()
+    pr = (WORKFLOWS / "pr_ci.yml").read_text(encoding="utf-8")
     caller = pr.split("\n  windows:\n", 1)[1].split("\n\n", 1)[0]
     assert (
         "|| contains(needs.changes.outputs.windows_tests, 'tests/test_imputation.py')"
         in caller
     )
     assert "platform-certified:" in caller
-    windows = (WORKFLOWS / "windows_ci.yml").read_text()
+    windows = (WORKFLOWS / "windows_ci.yml").read_text(encoding="utf-8")
     install, suite = windows.split("\n  imputation-install:\n", 1)[1].split(
         "\n  test-windows:\n", 1
     )
@@ -46,7 +46,7 @@ def test_1495_windows_cert_does_not_skip_the_pinned_fresh_install() -> None:
 
 def workflow_concurrency(workflow: Path) -> dict[str, str]:
     """Read workflow-level concurrency without assuming a YAML indent width."""
-    lines = workflow.read_text().splitlines()
+    lines = workflow.read_text(encoding="utf-8").splitlines()
     start = next(
         (
             index
@@ -153,7 +153,7 @@ def render_concurrency_group(
 def test_1492_windows_shard_planning_uses_effective_certification(
     moves: str, status: str, certified: str
 ) -> None:
-    workflow = (WORKFLOWS / "pr_ci.yml").read_text()
+    workflow = (WORKFLOWS / "pr_ci.yml").read_text(encoding="utf-8")
     gate = re.search(r"^\s+windows_x64: &(\S+) (.+)$", workflow, re.M)
     assert gate is not None
     anchor, expression = gate.groups()
@@ -204,8 +204,8 @@ def test_1488_noop_pr_runs_do_not_queue_behind_failure_observers() -> None:
 
 
 def test_1237_gui_upload_requires_the_build_matrix_signed_updater_targets() -> None:
-    build = (WORKFLOWS / "gui-build.yml").read_text()
-    distribution = (WORKFLOWS / "gui-distribution.yml").read_text()
+    build = (WORKFLOWS / "gui-build.yml").read_text(encoding="utf-8")
+    distribution = (WORKFLOWS / "gui-distribution.yml").read_text(encoding="utf-8")
     validation, upload = distribution.split("\n  assets:\n", 1)[1].split(
         "\n  publish:\n", 1
     )
@@ -236,7 +236,7 @@ def test_1237_gui_upload_requires_the_build_matrix_signed_updater_targets() -> N
     ],
 )
 def test_906_selected_tests_survive_shared_workflow_boundary(workflow: str) -> None:
-    source = (policy.ROOT / ".github/workflows" / workflow).read_text()
+    source = (policy.ROOT / ".github/workflows" / workflow).read_text(encoding="utf-8")
     # CI contract: the shared suite must receive both PR selection and smoke mode.
     assert "uses: ./.github/workflows/os_tests.yml" in source
     assert "tests: ${{ inputs.tests || 'all' }}" in source
@@ -264,15 +264,17 @@ def test_1038_started_main_pushes_are_never_cancelled(workflow: Path) -> None:
 
 
 def test_1492_duration_matrix_leaves_queue_and_arm64_single_job() -> None:
-    suite = (WORKFLOWS / "os_tests.yml").read_text()
+    suite = (WORKFLOWS / "os_tests.yml").read_text(encoding="utf-8")
     fallback = re.search(r"fromJSON\(inputs\.matrix \|\| '(.+)'\)", suite)
     assert fallback is not None
     assert [entry["label"] for entry in json.loads(fallback[1])] == ["all"]
-    arm = (WORKFLOWS / "linux_arm64.yml").read_text()
+    arm = (WORKFLOWS / "linux_arm64.yml").read_text(encoding="utf-8")
     matrix = re.search(r"^      matrix: '(.+)'$", arm, re.MULTILINE)
     assert matrix is not None
     assert [entry["label"] for entry in json.loads(matrix[1])] == ["native"]
-    plan = (WORKFLOWS / "pr_ci.yml").read_text().split("id: shards", 1)[1]
+    plan = (
+        (WORKFLOWS / "pr_ci.yml").read_text(encoding="utf-8").split("id: shards", 1)[1]
+    )
     assert "if: github.event_name == 'pull_request'" in plan.split("env:", 1)[0]
     assert "writer: ${{ strategy.job-index == 0 }}" in suite
     assert 'cache-job "os=$OS tier=all shard=all"' in suite
@@ -378,7 +380,7 @@ def test_new_github_queue_schema_is_validated_despite_actionlint_lag(
 
 
 def test_1038_smoke_shares_setup_and_preserves_first_failure_evidence() -> None:
-    source = (WORKFLOWS / "cli_smoke.yml").read_text()
+    source = (WORKFLOWS / "cli_smoke.yml").read_text(encoding="utf-8")
     assert "matrix.check" not in source
     assert "check: [package, benchmark]" not in source
     assert source.count("uses: ./.github/actions/setup-pixi") == 1
@@ -390,7 +392,9 @@ def test_1038_smoke_shares_setup_and_preserves_first_failure_evidence() -> None:
 
 
 def test_1045_draft_review_request_never_executes_pr_code() -> None:
-    source = (WORKFLOWS / "copilot_review_collaborators.yml").read_text()
+    source = (WORKFLOWS / "copilot_review_collaborators.yml").read_text(
+        encoding="utf-8"
+    )
     assert "pull_request_target:" in source
     assert "!github.event.pull_request.draft" not in source
     assert "author_association" in source
@@ -413,27 +417,27 @@ def test_daily_backstop_runs_even_when_the_latest_main_sha_is_unchanged(
     workflow: str,
 ) -> None:
     path = WORKFLOWS / workflow
-    source = path.read_text()
+    source = path.read_text(encoding="utf-8")
     assert re.search(r'^  schedule:\n    - cron: "\d+ \d+ \* \* \*"', source, re.M)
     assert event_path_filters(path, "workflow_dispatch") is not None
     assert event_path_filters(path, "push") is None
     assert "outputs.skip" not in source
     name = source.splitlines()[0].removeprefix("name: ")
-    observer = (WORKFLOWS / "rerun_lost_runners.yml").read_text()
+    observer = (WORKFLOWS / "rerun_lost_runners.yml").read_text(encoding="utf-8")
     assert f"      - {name}\n" in observer
 
 
 def test_1464_ubuntu_dispatch_reaches_the_full_backstop_through_reusable_calls() -> (
     None
 ):
-    ubuntu = (WORKFLOWS / "ubuntu_ci.yml").read_text()
+    ubuntu = (WORKFLOWS / "ubuntu_ci.yml").read_text(encoding="utf-8")
     backstop = ubuntu.split("\n  test-ubuntu:\n", 1)[1].split(
         "\n  test-ubuntu-balanced:", 1
     )[0]
     # A slow, failed or skipped guard cannot prevent a trusted full pytest run.
     assert "needs.nightly" not in backstop and "needs: nightly" not in backstop
     assert "main-backstop-candidate: " in backstop
-    suite = (WORKFLOWS / "os_tests.yml").read_text()
+    suite = (WORKFLOWS / "os_tests.yml").read_text(encoding="utf-8")
     assert (
         "timeout-minutes: ${{ inputs.main-backstop-candidate && 80 || inputs.timeout-minutes }}"
         in suite
@@ -444,11 +448,13 @@ def test_1464_ubuntu_dispatch_reaches_the_full_backstop_through_reusable_calls()
         in suite
     )
     for name in ("macos_ci.yml", "windows_ci.yml", "linux_arm64.yml", "cli_smoke.yml"):
-        assert "main-backstop-candidate:" not in (WORKFLOWS / name).read_text()
+        assert "main-backstop-candidate:" not in (WORKFLOWS / name).read_text(
+            encoding="utf-8"
+        )
 
 
 def test_1452_only_trusted_full_ubuntu_coverage_can_seed_the_line_cache() -> None:
-    suite = (WORKFLOWS / "os_tests.yml").read_text()
+    suite = (WORKFLOWS / "os_tests.yml").read_text(encoding="utf-8")
     steps = dict(
         re.findall(
             r"^      - name: ([^\n]+)\n(.*?)(?=^      - name: |\Z)", suite, re.M | re.S
@@ -477,7 +483,7 @@ def test_1452_only_trusted_full_ubuntu_coverage_can_seed_the_line_cache() -> Non
 
 
 def test_1045_move_import_collection_cannot_be_skipped_by_writer_certificates() -> None:
-    source = (WORKFLOWS / "pr_ci.yml").read_text()
+    source = (WORKFLOWS / "pr_ci.yml").read_text(encoding="utf-8")
     for platform in ("linux_x64", "linux_arm64", "macos_arm64", "windows_x64"):
         output = re.search(rf"^      {platform}: (.+)$", source, re.MULTILINE)
         assert output is not None
@@ -498,7 +504,7 @@ def test_1045_move_import_collection_cannot_be_skipped_by_writer_certificates() 
 
 
 def test_1045_bundle_compatibility_keeps_affected_parser_dependencies() -> None:
-    source = (WORKFLOWS / "os_tests.yml").read_text()
+    source = (WORKFLOWS / "os_tests.yml").read_text(encoding="utf-8")
     bundle = source.split(
         "      - name: Check the app's bundle commands parse with this CLI", 1
     )[1]
@@ -508,7 +514,7 @@ def test_1045_bundle_compatibility_keeps_affected_parser_dependencies() -> None:
 
 
 def test_1045_queue_smoke_is_required_instead_of_the_pr_windows_suite() -> None:
-    source = (WORKFLOWS / "pr_ci.yml").read_text()
+    source = (WORKFLOWS / "pr_ci.yml").read_text(encoding="utf-8")
     windows = source.split("\n  windows:\n", 1)[1].split("\n  arm64:", 1)[0]
     assert "github.event_name == 'pull_request'" in windows
     required = source.split("\n  required:\n", 1)[1]
@@ -554,7 +560,7 @@ def test_1554_superseded_runs_cancel_only_for_the_same_pr(workflow: Path) -> Non
 
 
 def test_923_fork_code_cannot_write_certification_outputs() -> None:
-    source = (WORKFLOWS / "pr_ci.yml").read_text()
+    source = (WORKFLOWS / "pr_ci.yml").read_text(encoding="utf-8")
     before_route = source.split("      - name: Route the complete PR diff", 1)[0]
     trusted, verifier = before_route.split(
         "      - name: Read writer certifications using only base code", 1
@@ -609,7 +615,8 @@ def test_936_draft_race_regression_accepts_yaml_formatting(
         + "concurrency:\n"
         + f"{indent}group: pr-${{{{ github.event.pull_request.draft && github.event.action != 'converted_to_draft' && '-draft' || '' }}}}\n"
         + f"{indent}cancel-in-progress: true\n"
-        + "jobs:\n  run:\n    steps:\n      - env:\n          group: not-workflow-concurrency\n"
+        + "jobs:\n  run:\n    steps:\n      - env:\n          group: not-workflow-concurrency\n",
+        encoding="utf-8",
     )
     assert event_path_filters(workflow, "pull_request") is not None
     assert draft_concurrency_group(workflow, draft=True, action="synchronize") != (
@@ -624,7 +631,7 @@ def test_910_pr_workflows_allocate_no_draft_runners_and_wake_on_readiness(
     workflow: Path,
 ) -> None:
     """Check scheduler gates, including reusable callers and failure summaries."""
-    text = workflow.read_text()
+    text = workflow.read_text(encoding="utf-8")
     if workflow.name == "copilot_review_collaborators.yml":
         pytest.skip("Owner-approved API-only draft review request (#1045)")
     if workflow.name == "priority_collaborator_prs.yml":
@@ -686,7 +693,7 @@ def test_910_pr_workflows_allocate_no_draft_runners_and_wake_on_readiness(
 def test_910_shared_os_suite_skips_drafts_before_expanding_the_runner_matrix(
     job_name: str,
 ) -> None:
-    workflow = (WORKFLOWS / "os_tests.yml").read_text()
+    workflow = (WORKFLOWS / "os_tests.yml").read_text(encoding="utf-8")
     job = re.split(
         r"^  [\w-]+:\s*$",
         workflow.split(f"\n  {job_name}:\n", 1)[1],
@@ -701,7 +708,7 @@ def test_910_shared_os_suite_skips_drafts_before_expanding_the_runner_matrix(
 
 
 def test_910_setup_push_trigger_does_not_allocate_runners_for_draft_branches() -> None:
-    setup = (WORKFLOWS / "copilot-setup-steps.yml").read_text()
+    setup = (WORKFLOWS / "copilot-setup-steps.yml").read_text(encoding="utf-8")
     push = re.search(r"^  push:\n((?:    .*\n)*)", setup, re.MULTILINE)
     assert push
     branches = re.search(r"branches: \[([^]]+)\]", push[1])
@@ -719,7 +726,7 @@ def test_954_label_events_cannot_shadow_the_required_suite(action: str) -> None:
 
 
 def test_954_late_skipped_draft_cannot_satisfy_pending_ready_required() -> None:
-    workflow = (WORKFLOWS / "pr_ci.yml").read_text()
+    workflow = (WORKFLOWS / "pr_ci.yml").read_text(encoding="utf-8")
     required = workflow.split("\n  required:\n", 1)[1]
     name = re.search(r"^    name: (.+)$", required, re.MULTILINE)
     assert name
@@ -742,7 +749,7 @@ def test_954_late_skipped_draft_cannot_satisfy_pending_ready_required() -> None:
 
 @pytest.mark.parametrize("job", ["required", "ready-gate"])
 def test_876_summary_gates_stop_when_the_workflow_is_cancelled(job: str) -> None:
-    workflow = (policy.ROOT / ".github/workflows/pr_ci.yml").read_text()
+    workflow = (policy.ROOT / ".github/workflows/pr_ci.yml").read_text(encoding="utf-8")
     block = workflow.split(f"\n  {job}:\n", 1)[1].split("\n  required:", 1)[0]
     condition = block.split("    if:", 1)[1].split("    runs-on:", 1)[0]
     # CI contract: !cancelled() overrides implicit success() without keeping
@@ -753,7 +760,7 @@ def test_876_summary_gates_stop_when_the_workflow_is_cancelled(job: str) -> None
 
 
 def test_949_required_waits_for_area_gate_without_a_dependency_cycle() -> None:
-    workflow = (WORKFLOWS / "pr_ci.yml").read_text()
+    workflow = (WORKFLOWS / "pr_ci.yml").read_text(encoding="utf-8")
     area, required = workflow.split("\n  ready-gate:\n", 1)[1].split(
         "\n  required:\n", 1
     )
@@ -769,14 +776,14 @@ def test_949_required_waits_for_area_gate_without_a_dependency_cycle() -> None:
 
 
 def test_optional_tools_run_only_for_uncertified_pull_requests() -> None:
-    pr = (WORKFLOWS / "pr_ci.yml").read_text()
+    pr = (WORKFLOWS / "pr_ci.yml").read_text(encoding="utf-8")
     optional_pr = pr.split("\n  optional-tools:\n", 1)[1].split("\n  ubuntu:", 1)[0]
     assert "github.event_name == 'pull_request'" in optional_pr
     assert "needs.changes.outputs.test_certified != 'true'" in optional_pr
 
 
 def test_queue_smoke_cannot_invoke_the_hosted_pr_os_suites() -> None:
-    pr = (WORKFLOWS / "pr_ci.yml").read_text()
+    pr = (WORKFLOWS / "pr_ci.yml").read_text(encoding="utf-8")
     for lane in ("windows", "macos", "arm64"):
         condition = pr.split(f"\n  {lane}:\n", 1)[1].splitlines()[1]
         assert "'pull_request'" in condition or "!= 'merge_group'" in condition
@@ -786,6 +793,6 @@ def test_queue_smoke_cannot_invoke_the_hosted_pr_os_suites() -> None:
     assert "timeout-minutes: 10" in queue
     assert "environments: dev fastvep" in queue
     assert 'get_tool_path("fastvep")' in queue
-    ubuntu = (WORKFLOWS / "ubuntu_ci.yml").read_text()
+    ubuntu = (WORKFLOWS / "ubuntu_ci.yml").read_text(encoding="utf-8")
     lint = ubuntu.split("\n  lint:\n", 1)[1].split("\n  test-ubuntu:\n", 1)[0]
     assert "pixi run -e lint typecheck-platforms" in lint and "certified" not in lint

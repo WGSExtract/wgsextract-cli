@@ -363,7 +363,10 @@ class TestBamAdvancedSmoke:
         import subprocess
 
         res = subprocess.run(
-            ["samtools", "view", "-H", unsorted_bam], capture_output=True, text=True
+            ["samtools", "view", "-H", unsorted_bam],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
         )
         # Unsort name-sorts (Picard queryname order), mates side by side.
         assert "SO:queryname" in res.stdout
@@ -461,21 +464,27 @@ class TestMicroarraySmoke:
 
         # Create dummy templates
         with open(
-            os.path.join(self.ref_dir, "raw_file_templates/head/23andMe_V5.txt"), "w"
+            os.path.join(self.ref_dir, "raw_file_templates/head/23andMe_V5.txt"),
+            "w",
+            encoding="utf-8",
         ) as f:
             f.write("# rsid\tchromosome\tposition\tgenotype\n")
         with open(
-            os.path.join(self.ref_dir, "raw_file_templates/body/23andMe_V5_1.txt"), "w"
+            os.path.join(self.ref_dir, "raw_file_templates/body/23andMe_V5_1.txt"),
+            "w",
+            encoding="utf-8",
         ) as f:
             f.write("rs1\tchr1\t10\n")
         with open(
-            os.path.join(self.ref_dir, "raw_file_templates/body/23andMe_V5_2.txt"), "w"
+            os.path.join(self.ref_dir, "raw_file_templates/body/23andMe_V5_2.txt"),
+            "w",
+            encoding="utf-8",
         ) as f:
             f.write("rs2\tchr1\t20\n")
 
         # Create dummy genome
         self.fake_hg38_fa = os.path.join(self.ref_dir, "genomes", "hg38.fa")
-        with open(self.fake_hg38_fa, "w") as f:
+        with open(self.fake_hg38_fa, "w", encoding="utf-8") as f:
             f.write(">chr1\nACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT\n")
 
         if check_tool("bgzip"):
@@ -493,12 +502,14 @@ class TestMicroarraySmoke:
             "hg19ToHg38.over.chain.gz",
             "hg18ToHg19.over.chain.gz",
         ):
-            with gzip.open(os.path.join(self.ref_dir, chain), "wt") as f:
+            with gzip.open(
+                os.path.join(self.ref_dir, chain), "wt", encoding="utf-8"
+            ) as f:
                 f.write("chain 40 chr1 40 + 0 40 chr1 40 + 0 40 1\n40\n\n")
 
         # Create dummy SNP tab file
         tab_file = os.path.join(self.ref_dir, "microarray", "All_SNPs_hg38_ref.tab")
-        with open(tab_file, "w") as f:
+        with open(tab_file, "w", encoding="utf-8") as f:
             f.write("#CHROM\tPOS\tID\tREF\tALT\n")
             f.write("chr1\t10\trs1\tA\tG\n")
             f.write("chr1\t20\trs2\tC\tT\n")
@@ -517,7 +528,7 @@ class TestMicroarraySmoke:
 
         # 1. Create dummy input VCF
         input_vcf_path = os.path.join(self.outdir, "input.vcf")
-        with open(input_vcf_path, "w") as f:
+        with open(input_vcf_path, "w", encoding="utf-8") as f:
             f.write("##fileformat=VCFv4.2\n")
             f.write('##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n')
             f.write("#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tSAMPLE\n")
@@ -550,7 +561,9 @@ class TestMicroarraySmoke:
         # The library has no 23andMe v2 template; the one the CLI ships is used.
         rc, stdout, stderr = run_cli([*args[:-1], "23andme_v1"])
         assert rc == 0, stderr
-        with open(os.path.join(self.outdir, "input_23andMe_V2.txt")) as f:
+        with open(
+            os.path.join(self.outdir, "input_23andMe_V2.txt"), encoding="utf-8"
+        ) as f:
             lines = f.read().splitlines()
         assert any("build 37" in line for line in lines[:20])
         body = [line for line in lines if not line.startswith("#")]
@@ -647,7 +660,7 @@ class TestRepairBasicsSmoke:
 
         # Verify validity
         repaired_path = os.path.join(self.outdir, "repaired.vcf")
-        with open(repaired_path, "w") as f:
+        with open(repaired_path, "w", encoding="utf-8") as f:
             f.write(stdout)
         assert verify_vcf(repaired_path)
 
@@ -734,7 +747,7 @@ class TestVEPSmoke:
         # vep writes <input stem>_vep.vcf.gz, its consequences in INFO/CSQ.
         out = os.path.join(self.outdir, "fake_vep.vcf.gz")
         assert verify_vcf(out)
-        with gzip.open(out, "rt") as vcf:
+        with gzip.open(out, "rt", encoding="utf-8") as vcf:
             assert any(line.startswith("##INFO=<ID=CSQ") for line in vcf)
 
 

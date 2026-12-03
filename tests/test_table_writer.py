@@ -46,7 +46,7 @@ def test_tsv_and_parquet_hold_the_same_typed_rows(tmp_path):
         writer.write(iter(ROWS))
     assert writer.rows == len(ROWS)
 
-    with open(tsv, newline="") as f:
+    with open(tsv, encoding="utf-8", newline="") as f:
         text_rows = list(csv.reader(f, delimiter="\t"))
     assert text_rows[0] == [c.name for c in COLUMNS]
     assert text_rows[2] == ["chr2", "", "1e-06", "0.00", "false"]
@@ -142,7 +142,8 @@ def test_methylation_summary_tsv_is_unchanged(tmp_path):
     path = tmp_path / "s.tsv"
     methylation.write_summary(str(path), [summary])
     assert (
-        path.read_text().splitlines()[1] == "5mC\t4\t3\t20\t36.67\t50.00\t33.33\t0.00"
+        path.read_text(encoding="utf-8").splitlines()[1]
+        == "5mC\t4\t3\t20\t36.67\t50.00\t33.33\t0.00"
     )
 
 
@@ -151,12 +152,14 @@ def test_microarray_genotype_table(tmp_path):
     from wgsextract_cli.core.results import CommandResult, collecting
 
     kit = tmp_path / "s_CombinedKit.txt"
-    kit.write_text("# RSID\tCHROM\tPOS\tRESULT\nrs1\t1\t100\tAG\ni2\tX\t5\t--\n")
+    kit.write_text(
+        "# RSID\tCHROM\tPOS\tRESULT\nrs1\t1\t100\tAG\ni2\tX\t5\t--\n", encoding="utf-8"
+    )
     path = tmp_path / "s_genotypes.tsv"
     result = CommandResult("microarray")
     with collecting(result):
         microarray._export_genotypes(str(kit), str(path), "tsv", {})
-    assert path.read_text() == (
+    assert path.read_text(encoding="utf-8") == (
         "rsid\tchrom\tpos\tgenotype\nrs1\t1\t100\tAG\ni2\tX\t5\t--\n"
     )
     assert result.outputs[0].metrics == {"rows": 2}
@@ -175,7 +178,7 @@ def test_chm13_microarray_exports_its_grch37_genotype_table(tmp_path, monkeypatc
     fasta.touch()
     kit = tmp_path / "CHM13_x" / "s_CombinedKit.txt"
     kit.parent.mkdir()
-    kit.write_text("# RSID\tCHROM\tPOS\tRESULT\nrs1\t1\t100\tAG\n")
+    kit.write_text("# RSID\tCHROM\tPOS\tRESULT\nrs1\t1\t100\tAG\n", encoding="utf-8")
     for name in ("calculate_bam_md5", "verify_dependencies", "log_dependency_info"):
         monkeypatch.setattr(microarray, name, lambda *_a, **_k: "")
     monkeypatch.setattr(microarray, "warn_low_depth", lambda *_a, **_k: None)
@@ -196,7 +199,10 @@ def test_chm13_microarray_exports_its_grch37_genotype_table(tmp_path, monkeypatc
         )
     )  # fmt: skip
     table = tmp_path / "s_genotypes.tsv"
-    assert table.read_text() == "rsid\tchrom\tpos\tgenotype\nrs1\t1\t100\tAG\n"
+    assert (
+        table.read_text(encoding="utf-8")
+        == "rsid\tchrom\tpos\tgenotype\nrs1\t1\t100\tAG\n"
+    )
 
 
 def test_microarray_format_names_formats(capsys):
@@ -251,7 +257,7 @@ def test_info_qc_row_types_the_manifest_metrics(tmp_path):
     assert named["alt_aware"] is None
     path = tmp_path / "qc.tsv"
     write_table(path, QC_TABLE, [row], "tsv")
-    values = path.read_text().splitlines()[1].split("\t")
+    values = path.read_text(encoding="utf-8").splitlines()[1].split("\t")
     assert values[:5] == ["", "", "Male", "150", "true"]
 
 

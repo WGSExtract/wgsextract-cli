@@ -40,7 +40,7 @@ def _reference(folder: Path) -> Path:
     sequence = list("A" * 100)
     sequence[19] = "C"
     sequence[39] = "G"
-    ref.write_text(">chr1\n" + "".join(sequence) + "\n")
+    ref.write_text(">chr1\n" + "".join(sequence) + "\n", encoding="utf-8")
     subprocess.run(["samtools", "faidx", str(ref)], check=True)
     return ref
 
@@ -57,11 +57,11 @@ def test_617_missing_site_is_unmatched_never_hom_ref(tmp_path: Path) -> None:
         w.code for w in result.warnings
     }
     output = next(Path(f.path) for f in result.outputs if f.role == "pgs")
-    assert json.loads(output.read_text())["score_sum"] == pytest.approx(1.0)
-    manifest = json.loads(results.manifest_path_for(output).read_text())
+    assert json.loads(output.read_text(encoding="utf-8"))["score_sum"] == pytest.approx(1.0)  # fmt: skip
+    manifest = json.loads(results.manifest_path_for(output).read_text(encoding="utf-8"))
     assert manifest["metrics"]["variants_matched"] == 2
     table = next(Path(f.path) for f in result.outputs if f.role == "pgs_table")
-    with table.open() as stream:
+    with table.open(encoding="utf-8") as stream:
         rows = list(csv.DictReader(stream, delimiter="\t"))
     assert len(rows) == 1
     assert float(rows[0]["match_rate"]) == pytest.approx(2 / 6)
@@ -71,7 +71,7 @@ def test_617_missing_site_is_unmatched_never_hom_ref(tmp_path: Path) -> None:
 
 def test_617_confident_bed_does_not_override_explicit_no_call(tmp_path: Path) -> None:
     bed = tmp_path / "confident.bed"
-    bed.write_text("chr1\t0\t80\n")
+    bed.write_text("chr1\t0\t80\n", encoding="utf-8")
     result = api.score.pgs(
         _params(tmp_path, ref=_reference(tmp_path), confident_bed=bed)
     )
@@ -98,17 +98,17 @@ def test_863_gvcf_blocks_need_quality_and_reads_to_be_hom_ref(tmp_path: Path) ->
     """Issue #863: a `<NON_REF>` block with no GQ or depth, or a DeepVariant
     `<*>` block that no read covered (MIN_DP 0), was counted as homozygous
     reference; neither says the bases were read well."""
-    lines = (FIXTURES / "sample.vcf").read_text().splitlines()
+    lines = (FIXTURES / "sample.vcf").read_text(encoding="utf-8").splitlines()
     lines[-1] = "chr1\t60\t.\tA\t<NON_REF>\t.\tPASS\tEND=75\tGT\t0/0"
     lines.append("chr1\t76\t.\tA\t<*>\t.\tPASS\tEND=100\tGT:GQ:MIN_DP\t0/0:0:0")
     gvcf = tmp_path / "blocks.g.vcf"
-    gvcf.write_text("\n".join(lines) + "\n")
+    gvcf.write_text("\n".join(lines) + "\n", encoding="utf-8")
     scoring = tmp_path / "score.txt"
     scoring.write_text(
         "#genome_build=GRCh38\n"
         "chr_name\tchr_position\teffect_allele\tother_allele\teffect_weight\n"
-        "1\t70\tA\tC\t1\n1\t90\tA\tC\t1\n"
-    )
+        "1\t70\tA\tC\t1\n1\t90\tA\tC\t1\n", encoding="utf-8"
+    )  # fmt: skip
     result = api.score.pgs(
         replace(_params(tmp_path), input=gvcf, scoring_file=scoring,
                 ref=_reference(tmp_path))
@@ -124,7 +124,7 @@ def _gvcf_score(
     tmp_path: Path, header: list[str], records: list[str], sample: str = "SAMPLE"
 ) -> api.Result:
     """Score sites chr1:20 (reference C) and chr2:5 on a gVCF of chr1."""
-    lines = (FIXTURES / "sample.vcf").read_text().splitlines()
+    lines = (FIXTURES / "sample.vcf").read_text(encoding="utf-8").splitlines()
     declarations = [
         line
         for line in lines
@@ -134,16 +134,16 @@ def _gvcf_score(
     gvcf = tmp_path / "input.g.vcf"
     gvcf.write_text(
         "\n".join([*header, *declarations, "\t".join([*columns[:9], sample])] + records)
-        + "\n"
-    )
+        + "\n", encoding="utf-8"
+    )  # fmt: skip
     scoring = tmp_path / "score.txt"
     scoring.write_text(
         "#genome_build=GRCh38\n"
         "chr_name\tchr_position\teffect_allele\tother_allele\teffect_weight\n"
-        "1\t20\tC\tT\t1\n2\t5\tA\tC\t1\n"
-    )
+        "1\t20\tC\tT\t1\n2\t5\tA\tC\t1\n", encoding="utf-8"
+    )  # fmt: skip
     ref = tmp_path / "reference.fa"
-    ref.write_text(">chr1\n" + "C" * 100 + "\n>chr2\n" + "A" * 100 + "\n")
+    ref.write_text(">chr1\n" + "C" * 100 + "\n>chr2\n" + "A" * 100 + "\n", encoding="utf-8")  # fmt: skip
     subprocess.run(["samtools", "faidx", str(ref)], check=True)
     return api.score.pgs(
         replace(_params(tmp_path), input=gvcf, scoring_file=scoring, ref=ref)
@@ -221,8 +221,8 @@ def test_617_unsorted_scores_seek_across_fasta_blocks(
     ref.write_text(
         ">chr1\n"
         + "\n".join(sequence[n : n + 61] for n in range(0, len(sequence), 61))
-        + "\n"
-    )
+        + "\n", encoding="utf-8"
+    )  # fmt: skip
     if compressed:
         if not shutil.which("bgzip"):
             pytest.skip("bgzip not installed")
@@ -237,9 +237,9 @@ def test_617_unsorted_scores_seek_across_fasta_blocks(
         base = sequence[pos - 1]
         other = {"A": "C", "C": "A", "G": "T", "T": "G"}[base]
         text += f"1\t{pos}\t{base}\t{other}\t0.1\n"
-    scoring.write_text(text)
+    scoring.write_text(text, encoding="utf-8")
     bed = tmp_path / "confident.bed"
-    bed.write_text(f"chr1\t0\t{len(sequence)}\n")
+    bed.write_text(f"chr1\t0\t{len(sequence)}\n", encoding="utf-8")
     result = api.score.pgs(
         replace(_params(tmp_path), scoring_file=scoring, confident_bed=bed, ref=ref)
     )
@@ -249,11 +249,11 @@ def test_617_unsorted_scores_seek_across_fasta_blocks(
 
 def test_617_confident_bed_cannot_rescue_spanning_deletion(tmp_path: Path) -> None:
     vcf = tmp_path / "deletion.vcf"
-    lines = (FIXTURES / "sample.vcf").read_text().splitlines()
+    lines = (FIXTURES / "sample.vcf").read_text(encoding="utf-8").splitlines()
     lines.insert(-2, "chr1\t28\t.\tAAA\tA\t50\tPASS\t.\tGT\t0/1")
-    vcf.write_text("\n".join(lines) + "\n")
+    vcf.write_text("\n".join(lines) + "\n", encoding="utf-8")
     bed = tmp_path / "confident.bed"
-    bed.write_text("chr1\t0\t80\n")
+    bed.write_text("chr1\t0\t80\n", encoding="utf-8")
     result = api.score.pgs(
         replace(
             _params(tmp_path), input=vcf, confident_bed=bed, ref=_reference(tmp_path)
@@ -270,12 +270,12 @@ def test_617_palindromic_strand_is_not_inferred_from_matching_alleles(
     scoring.write_text(
         "#genome_build=GRCh38\n"
         "chr_name\tchr_position\teffect_allele\tother_allele\teffect_weight\n"
-        "1\t10\tA\tT\t1\n1\t20\tC\tT\t0.25\n"
-    )
+        "1\t10\tA\tT\t1\n1\t20\tC\tT\t0.25\n", encoding="utf-8"
+    )  # fmt: skip
     vcf = tmp_path / "palindromic.vcf"
     vcf.write_text(
-        (FIXTURES / "sample.vcf").read_text().replace("\tA\tG\t", "\tA\tT\t")
-    )
+        (FIXTURES / "sample.vcf").read_text(encoding='utf-8').replace("\tA\tG\t", "\tA\tT\t"), encoding="utf-8"
+    )  # fmt: skip
     params = replace(_params(tmp_path), input=vcf, scoring_file=scoring)
     result = api.score.pgs(params)
     assert result.metrics["score_sum"] == pytest.approx(0.5)
@@ -288,7 +288,7 @@ def test_617_palindromic_strand_is_not_inferred_from_matching_alleles(
 def test_617_sample_filters_exclude_genotypes_and_reference_blocks(
     tmp_path: Path,
 ) -> None:
-    source = (FIXTURES / "sample.vcf").read_text().splitlines()
+    source = (FIXTURES / "sample.vcf").read_text(encoding="utf-8").splitlines()
     lines = []
     for line in source:
         if line.startswith("#CHROM"):
@@ -302,9 +302,9 @@ def test_617_sample_filters_exclude_genotypes_and_reference_blocks(
             line = "\t".join(fields)
         lines.append(line)
     vcf = tmp_path / "filtered.vcf"
-    vcf.write_text("\n".join(lines) + "\n")
+    vcf.write_text("\n".join(lines) + "\n", encoding="utf-8")
     bed = tmp_path / "confident.bed"
-    bed.write_text("chr1\t0\t80\n")
+    bed.write_text("chr1\t0\t80\n", encoding="utf-8")
     result = api.score.pgs(
         replace(
             _params(tmp_path),
@@ -322,9 +322,9 @@ def test_617_sample_filters_exclude_genotypes_and_reference_blocks(
 def test_617_confident_bed_uses_configured_reference(tmp_path: Path) -> None:
     reference = _reference(tmp_path)
     bed = tmp_path / "confident.bed"
-    bed.write_text("chr1\t0\t80\n")
+    bed.write_text("chr1\t0\t80\n", encoding="utf-8")
     config = tmp_path / "config.toml"
-    config.write_text(f"reference_fasta = {json.dumps(str(reference))}\n")
+    config.write_text(f"reference_fasta = {json.dumps(str(reference))}\n", encoding='utf-8')  # fmt: skip
     api.use_config(config)
     result = api.score.pgs(_params(tmp_path, confident_bed=bed))
     assert result.metrics["score_sum"] == pytest.approx(2.7)
@@ -352,8 +352,8 @@ def test_617_download_retries_and_records_catalog_licence(
         "license": "Test licence",
     }
     data = gzip.compress(
-        (f"#pgs_id={pgs_id}\n" + (FIXTURES / "additive.txt").read_text()).encode()
-    )
+        (f"#pgs_id={pgs_id}\n" + (FIXTURES / "additive.txt").read_text(encoding='utf-8')).encode()
+    )  # fmt: skip
     failures = 0
 
     def response(address: str, **kwargs: object) -> addinfourl:
@@ -417,7 +417,8 @@ def catalog_payloads() -> tuple[str, str, dict[str, bytes]]:
             ).encode(),
             url: gzip.compress(
                 (
-                    f"#pgs_id={pgs_id}\n" + (FIXTURES / "additive.txt").read_text()
+                    f"#pgs_id={pgs_id}\n"
+                    + (FIXTURES / "additive.txt").read_text(encoding="utf-8")
                 ).encode()
             ),
         },
@@ -547,7 +548,8 @@ def test_617_custom_file_overrides_catalog_and_configures_gate(tmp_path: Path) -
     config = tmp_path / "config.toml"
     config.write_text(
         f"pgs_scoring_file = {json.dumps(str((FIXTURES / 'additive.txt').resolve()))}\n"
-        "pgs_min_match = 0.3\n"
+        "pgs_min_match = 0.3\n",
+        encoding="utf-8",
     )
     api.use_config(config)
     result = api.score.pgs(
@@ -607,7 +609,8 @@ def test_617_compression_does_not_change_the_score_output_stem(
 def test_617_missing_column_error_does_not_list_present_columns(tmp_path: Path) -> None:
     scoring = tmp_path / "incomplete.txt"
     scoring.write_text(
-        "#genome_build=GRCh38\nchr_name\tchr_position\teffect_allele\n1\t10\tG\n"
+        "#genome_build=GRCh38\nchr_name\tchr_position\teffect_allele\n1\t10\tG\n",
+        encoding="utf-8",
     )
     result = api.score.pgs(
         replace(_params(tmp_path), scoring_file=scoring), check=False
@@ -733,7 +736,7 @@ def _calibrated_world(
         if site[2] + site[3] not in ("AT", "TA", "CG", "GC")
     ][:40]
     scoring = folder / "score.txt"
-    with scoring.open("w") as f:
+    with scoring.open("w", encoding="utf-8") as f:
         f.write("#genome_build=GRCh38\n#trait_reported=Synthetic\n#license=CC0-1.0\n")
         f.write("chr_name\tchr_position\teffect_allele\tother_allele\teffect_weight\n")
         f.writelines(f"{c}\t{p}\t{alt}\t{ref}\t0.1\n" for (c, p, ref, alt), _ in rows)
@@ -841,7 +844,7 @@ def _drop_scored(world: dict, count: int, plain: Path) -> None:
     lines = subprocess.run(
         ["bcftools", "view", str(world["vcf"])],
         capture_output=True,
-        text=True,
+        encoding="utf-8",
         check=True,
     ).stdout.splitlines()
     dropped = set(world["scored"][:count])
@@ -851,8 +854,8 @@ def _drop_scored(world: dict, count: int, plain: Path) -> None:
             for line in lines
             if line.startswith("#") or tuple(line.split("\t")[:2]) not in dropped
         )
-        + "\n"
-    )
+        + "\n", encoding="utf-8"
+    )  # fmt: skip
     world["vcf"] = plain
 
 
@@ -875,7 +878,7 @@ def test_617_percentile_is_adjusted_for_the_samples_ancestry(
     assert "pgs_uncalibrated" not in {w.code for w in result.warnings}
     assert "pgs_research_only" in {w.code for w in result.warnings}
     table = next(Path(f.path) for f in result.outputs if f.role == "pgs_table")
-    row = next(csv.DictReader(table.open(), delimiter="\t"))
+    row = next(csv.DictReader(table.open(encoding="utf-8"), delimiter="\t"))
     assert row["percentile_status"] == "calibrated"
     assert row["disclaimer"].startswith("Research use only; not a diagnosis.")
 
@@ -939,9 +942,9 @@ def test_617_pr925_confident_bed_limits_hom_ref_ancestry_sites(
         world["world"], tmp_path / "variants.vcf.gz", variants_only=True
     )
     everywhere = tmp_path / "all.bed"
-    everywhere.write_text("".join(f"chr{c}\t0\t40000\n" for c in range(1, 23)))
+    everywhere.write_text("".join(f"chr{c}\t0\t40000\n" for c in range(1, 23)), encoding='utf-8')  # fmt: skip
     half = tmp_path / "half.bed"
-    half.write_text("".join(f"chr{c}\t0\t40000\n" for c in range(1, 12)))
+    half.write_text("".join(f"chr{c}\t0\t40000\n" for c in range(1, 12)), encoding='utf-8')  # fmt: skip
 
     whole = _calibrated(world, tmp_path / "all", confident_bed=everywhere)
     assert whole.exit_code == 0, whole.error

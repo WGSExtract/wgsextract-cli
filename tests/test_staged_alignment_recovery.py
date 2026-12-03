@@ -51,7 +51,7 @@ def test_issue1724_reclaims_abandoned_publish_files_without_touching_live_runs(
     parts = workspace_path(str(output))
     parts.mkdir()
     checkpoint = parts / "parts.json"
-    checkpoint.write_text("validated checkpoint")
+    checkpoint.write_text("validated checkpoint", encoding="utf-8")
     script = """
 import os
 import sys
@@ -84,6 +84,7 @@ with staged_output_directory(target) as work:
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         text=True,
+        encoding="utf-8",
     ) as child:
         assert child.stdin is not None and child.stdout is not None
         try:
@@ -109,7 +110,7 @@ with staged_output_directory(target) as work:
             assert not index.exists()
         else:
             assert index.read_bytes() == b"previous index"
-        assert checkpoint.read_text() == "validated checkpoint"
+        assert checkpoint.read_text(encoding="utf-8") == "validated checkpoint"
     if different_case:
         assert retry.read_bytes() == b"another alignment"
     assert not work.exists()
@@ -196,7 +197,9 @@ def test_issue1206_resume_rejects_same_size_edit_outside_sampled_index_blocks(
     with pytest.raises(WGSExtractError):
         _stage_reads(tmp_path, reads, aligner="bwa-mem2", staged_output=str(tmp_path))
     workspace = workspace_path(str(tmp_path / "staged.bam"))
-    assert json.loads((workspace / "parts.json").read_text())["complete"]
+    assert json.loads((workspace / "parts.json").read_text(encoding="utf-8"))[
+        "complete"
+    ]
     before = index.stat()
 
     with index.open("r+b") as stream:

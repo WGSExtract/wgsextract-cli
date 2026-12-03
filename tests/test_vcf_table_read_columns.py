@@ -89,6 +89,7 @@ def test_1623_table_exports_only_group_maximum_faf95_per_alt(tmp_path, fmt):
         header + "chr1\t100\t.\tC\tG,T\t.\tPASS\t"
         "AF_joint=0.25,0.5;faf95_joint=0.15,0.4;"
         "fafmax_faf95_max_joint=0,.;fafmax_faf95_max=0.12,0.3\tGT\t1|2\n",
+        encoding="utf-8",
         newline="\n",
     )
     run_wgsextract(
@@ -188,9 +189,11 @@ chr1\t3000\t.\tT\tTAA\t.\tPASS\tAF=0.001;AF_grpmax=0.002;nhomalt=0
 def test_1289_new_columns_match_across_tsv_parquet_and_sqlite(tmp_path):
     pq = pytest.importorskip("pyarrow.parquet")
     plain = tmp_path / "gatk.vcf"
-    plain.write_text(CALLER_FORMATS.format(csq=TX_CSQ) + "".join(GATK_RECORDS))
+    plain.write_text(
+        CALLER_FORMATS.format(csq=TX_CSQ) + "".join(GATK_RECORDS), encoding="utf-8"
+    )
     gnomad = tmp_path / "gnomad.v4.vcf"
-    gnomad.write_text(GNOMAD_V4)
+    gnomad.write_text(GNOMAD_V4, encoding="utf-8")
     run_wgsextract(
         "vcf", "gnomad", "--vcf-input", bgzip_index(plain),
         "--gnomad-file", bgzip_index(gnomad), "--outdir", str(tmp_path),
@@ -250,9 +253,11 @@ def test_1289_new_columns_match_across_tsv_parquet_and_sqlite(tmp_path):
 @needs_htslib
 def test_1289_a_gnomad_source_without_grpmax_drops_an_earlier_ones(tmp_path):
     plain = tmp_path / "gatk.vcf"
-    plain.write_text(CALLER_FORMATS.format(csq=TX_CSQ) + GATK_RECORDS[0])
+    plain.write_text(
+        CALLER_FORMATS.format(csq=TX_CSQ) + GATK_RECORDS[0], encoding="utf-8"
+    )
     gnomad = tmp_path / "gnomad.v4.vcf"
-    gnomad.write_text(GNOMAD_V4)
+    gnomad.write_text(GNOMAD_V4, encoding="utf-8")
     af_only = tmp_path / "gnomad.af.vcf"
     af_only.write_text(
         "\n".join(
@@ -260,7 +265,8 @@ def test_1289_a_gnomad_source_without_grpmax_drops_an_earlier_ones(tmp_path):
             for line in GNOMAD_V4.splitlines()
             if "AF_grpmax,Number" not in line and "nhomalt,Number" not in line
         ).replace(";AF_grpmax=0.08;nhomalt=12", "")
-        + "\n"
+        + "\n",
+        encoding="utf-8",
     )
     first, second = tmp_path / "v4", tmp_path / "af"
     run_wgsextract(

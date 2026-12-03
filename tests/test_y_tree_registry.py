@@ -48,7 +48,8 @@ def _kit_at_depth(tmp_path: Path, depth: int) -> str:
         + "".join(
             f"chrY\t{pos}\t.\tA\tG\t50\tPASS\t.\tGT:DP\t{gt}:{depth}\n"
             for pos, gt in GENOTYPES
-        )
+        ),
+        encoding="utf-8",
     )
     return bgzip_index(plain)
 
@@ -56,7 +57,7 @@ def _kit_at_depth(tmp_path: Path, depth: int) -> str:
 def _configure(text: str) -> None:
     # [y_trees] tables must follow the config's top-level settings.
     config = get_config_path()
-    config.write_text(config.read_text() + text)
+    config.write_text(config.read_text(encoding="utf-8") + text, encoding="utf-8")
     reload_settings()
 
 
@@ -69,14 +70,14 @@ def _call(kit: str, outdir: Path, *argv: str) -> tuple[list[str], dict]:
         "lineage", "y-haplogroup", "--input", kit, "--outdir", str(outdir),
         "--no-ref-inference", *argv,
     )  # fmt: skip
-    rows = (outdir / "yleaf/hg_prediction.hg").read_text().splitlines()
-    return rows, json.loads((outdir / "yleaf/run.json").read_text())
+    rows = (outdir / "yleaf/hg_prediction.hg").read_text(encoding="utf-8").splitlines()
+    return rows, json.loads((outdir / "yleaf/run.json").read_text(encoding="utf-8"))
 
 
 def _x_tree(folder: Path) -> tuple[Path, Path]:
     folder.mkdir(exist_ok=True)
-    (folder / "x.json").write_text(json.dumps(TREE))
-    (folder / "x_hg38.txt").write_text(X_MARKERS)
+    (folder / "x.json").write_text(json.dumps(TREE), encoding="utf-8")
+    (folder / "x_hg38.txt").write_text(X_MARKERS, encoding="utf-8")
     return folder / "x.json", folder / "x_hg38.txt"
 
 
@@ -248,8 +249,8 @@ def test_missing_tree_file_is_a_file_not_found_error(kit, tmp_path):
 )
 def test_bad_custom_trees_say_what_to_fix(kit, tmp_path, entry, tree, markers, message):
     folder = get_config_path().parent
-    (folder / "t.json").write_text(json.dumps(tree))
-    (folder / "m.txt").write_text(markers)
+    (folder / "t.json").write_text(json.dumps(tree), encoding="utf-8")
+    (folder / "m.txt").write_text(markers, encoding="utf-8")
     _configure(f'[y_trees.bad]\nversion = "1"\ntree = "t.json"\n{entry}\n')
     with pytest.raises(WGSExtractError, match=message):
         _call(kit, tmp_path / "out", "--tree", "bad")

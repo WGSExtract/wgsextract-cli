@@ -93,7 +93,7 @@ def test_sex_chromosomes_and_unknown_region_syntax_keep_sex_detection(tmp_path, 
         bam, str(tmp_path), ["--ploidy", "GRCh38"], region=region
     ) as args:
         assert args[0] == "--samples-file"
-        assert Path(args[1]).read_text() == "man\tM\n"
+        assert Path(args[1]).read_text(encoding="utf-8") == "man\tM\n"
     assert _scanned_sex(bam) == "Unknown"
     assert not list(tmp_path.glob("*.samples.txt"))
 
@@ -103,7 +103,7 @@ def _male_samples_file(tmp_path: Path, ploidy: str, region: str | None) -> bool:
     _ref, bam = _snp_bam(tmp_path / "sample", "chrY")
     run_wgsextract("sample", "set", "--input", bam, "--sex", "Male")
     path = tmp_path / "custom.ploidy"
-    path.write_text(ploidy)
+    path.write_text(ploidy, encoding="utf-8")
     with sample_ploidy.sex_samples_args(
         bam, str(tmp_path), ["--ploidy-file", str(path)], region=region
     ) as args:
@@ -156,12 +156,12 @@ def test_microarray_normalizes_region_before_custom_sex_ploidy(
     run_wgsextract("sample", "set", "--input", bam, "--sex", "Male")
     _templates(tmp_path / "sample", "23andMe_V4.txt", "", "rs1000\t20\t1000\n")
     targets = tmp_path / "targets.tab"
-    targets.write_text(f"{contig}\t1000\trs1000\tA\n")
+    targets.write_text(f"{contig}\t1000\trs1000\tA\n", encoding="utf-8")
     run_command(["bgzip", "-f", str(targets)])
     target_gz = str(targets) + ".gz"
     run_command(["tabix", "-s", "1", "-b", "2", "-e", "2", target_gz])
     ploidy = tmp_path / "custom.ploidy"
-    ploidy.write_text(f"{contig} 1 3000 M 1\n* * * * 2\n")
+    ploidy.write_text(f"{contig} 1 3000 M 1\n* * * * 2\n", encoding="utf-8")
     out = tmp_path / "out"
     run_wgsextract("microarray", "--input", bam, "--ref", ref,
                    "--ref-vcf-tab", target_gz, "--ploidy-file", str(ploidy),
@@ -170,7 +170,7 @@ def test_microarray_normalizes_region_before_custom_sex_ploidy(
     assert _scanned_sex(bam) == "Unknown"
     assert vcf_calls(out / "man_combined.vcf.gz")[0][-1] == "1"
     assert not list(out.glob("*.samples.txt"))
-    export = next(out.glob("*23andMe_V4.txt")).read_text()
+    export = next(out.glob("*23andMe_V4.txt")).read_text(encoding="utf-8")
     assert export == "rs1000\t20\t1000\tAA\n"
 
 

@@ -40,7 +40,7 @@ def _vcf(
         + body
     )
     plain = path.with_suffix("")
-    plain.write_text(text)
+    plain.write_text(text, encoding="utf-8")
     return bgzip_index(plain, path)
 
 
@@ -55,7 +55,9 @@ def _to_fasta(
 ):
     """Run `vcf to-fasta` and return {header: sequence} of the consensus."""
     ref_path = tmp_path / "ref.fa"
-    ref_path.write_text("".join(f">{c}\n{seq}\n" for c in ref or ("chr1",)))
+    ref_path.write_text(
+        "".join(f">{c}\n{seq}\n" for c in ref or ("chr1",)), encoding="utf-8"
+    )
     vcf = _vcf(tmp_path / "v.vcf.gz", body, contigs, header=header, length=len(seq))
     out = tmp_path / "out"
     run_wgsextract(
@@ -63,7 +65,7 @@ def _to_fasta(
         "--outdir", str(out), *argv,
     )  # fmt: skip
     seqs: dict[str, str] = {}
-    with gzip.open(out / "v_consensus.fa.gz", "rt") as f:
+    with gzip.open(out / "v_consensus.fa.gz", "rt", encoding="utf-8") as f:
         for line in f:
             if line.startswith(">"):
                 name = line[1:].strip()
@@ -91,7 +93,9 @@ def test_homozygous_indels_shift_sequence_and_chain(tmp_path):
     body = _rec(12, "TA", "T", "1/1") + _rec(20, "T", "TGG", "1/1")
     seqs = _to_fasta(tmp_path, body, "--chain")
     assert seqs == {"chr1": _with(12, "T", 2, seq=_with(20, "TGG"))}
-    chain = (tmp_path / "out" / "v_consensus.chain").read_text().split("\n")
+    chain = (
+        (tmp_path / "out" / "v_consensus.chain").read_text(encoding="utf-8").split("\n")
+    )
     # Reference 200 bp -> consensus 201 bp: 12 bp, 1 deleted, 7 bp, 2 inserted.
     assert chain[0].split()[2:] == "chr1 200 + 0 200 chr1 201 + 0 201 1".split()
     assert chain[1:4] == ["12 1 0", "7 0 2", "180"]
@@ -193,7 +197,7 @@ def test_failed_gvcf_call_is_masked_unless_filtered_calls_are_included(tmp_path)
 
 @pytest.mark.parametrize("region", [None, "chr1:1-40"])
 def test_user_mask_and_gvcf_uncalled_mask_both_apply(tmp_path, region):
-    (tmp_path / "m.bed").write_text("chr1\t20\t30\n")
+    (tmp_path / "m.bed").write_text("chr1\t20\t30\n", encoding="utf-8")
     body = _rec(1, "A", "<*>", "0/0", ".", info="END=180") + _rec(192, "T", "C", "1/1")
     argv = ["--mask", str(tmp_path / "m.bed")] + (
         ["--region", region] if region else []
@@ -229,7 +233,7 @@ def test_vcf_without_reference_contigs_is_rejected(tmp_path):
 def test_issue_1243_bgz_named_vcf_still_has_its_contig_lengths_checked(tmp_path):
     # Narrowing VCF names to .vcf.bgz sent sample.bgz headers to samtools.
     ref = tmp_path / "ref.fa"
-    ref.write_text(f">chr1\n{REF}\n")
+    ref.write_text(f">chr1\n{REF}\n", encoding="utf-8")
     vcf = _vcf(tmp_path / "v.bgz", _rec(12, "T", "C", "1/1"), length=300)
     with pytest.raises(WGSExtractError, match="different reference"):
         run_wgsextract(
@@ -458,11 +462,14 @@ def test_uncalled_mask_lists_gaps_between_overlapping_records(tmp_path):
     lengths = {"chr1": 30, "chr2": 7}
     bed = tmp_path / "u.bed"
     consensus.write_uncalled_mask(vcf, lengths, str(bed))
-    assert bed.read_text().splitlines() == [
+    assert bed.read_text(encoding="utf-8").splitlines() == [
         "chr1\t0\t4", "chr1\t11\t19", "chr1\t20\t30", "chr2\t0\t7",
     ]  # fmt: skip
     consensus.write_uncalled_mask(vcf, lengths, str(bed), "chr1:3-25", 'FILTER="PASS"')
-    assert bed.read_text().splitlines() == ["chr1\t2\t4", "chr1\t11\t25"]
+    assert bed.read_text(encoding="utf-8").splitlines() == [
+        "chr1\t2\t4",
+        "chr1\t11\t25",
+    ]
     with pytest.raises(WGSExtractError, match="Listing called positions failed"):
         consensus.write_uncalled_mask(str(tmp_path / "none.vcf.gz"), lengths, str(bed))
 
@@ -497,7 +504,7 @@ def test_regional_mask_queries_only_overlapping_records(tmp_path, monkeypatch):
     consensus.write_uncalled_mask(
         vcf, {"chr1": 200, "chr2": 200}, str(bed), "chr1:8-25", 'FILTER="PASS"'
     )
-    assert bed.read_text() == "chr1\t11\t25\n"
+    assert bed.read_text(encoding="utf-8") == "chr1\t11\t25\n"
     assert observed == ["chr1\t4\t10\n", "chr1\t7\t11\n"]
 
 
@@ -527,7 +534,7 @@ def test_compatible_indel_lookup_crosses_batch_boundary(tmp_path):
     sequence = "ACGT" * (count + 1)
     sequence = sequence[:8193] + "Y" + sequence[8194:]
     ref = tmp_path / "ref.fa"
-    ref.write_text(f">chr1\n{sequence}\n")
+    ref.write_text(f">chr1\n{sequence}\n", encoding="utf-8")
     run_command(["samtools", "faidx", str(ref)])
     plain = tmp_path / "many.vcf"
     original = "".join(_rec(4 * i + 1, "AC", "A", "1/1") for i in range(count))
@@ -535,7 +542,8 @@ def test_compatible_indel_lookup_crosses_batch_boundary(tmp_path):
         "##fileformat=VCFv4.2\n"
         f"##contig=<ID=chr1,length={len(sequence)}>\n"
         '##FORMAT=<ID=GT,Number=1,Type=String,Description="genotype">\n'
-        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n" + original
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n" + original,
+        encoding="utf-8",
     )
     vcf = bgzip_index(plain, tmp_path / "many.vcf.gz")
     work = tmp_path / "work"

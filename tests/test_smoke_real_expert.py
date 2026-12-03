@@ -206,24 +206,26 @@ class TestMixedNamingSmoke:
         # Create a BAM with '1' instead of 'chr1'
         alt_bam = os.path.join(outdir, "alt_naming.bam")
         header = os.path.join(outdir, "header.sam")
-        with open(header, "w") as f:
+        with open(header, "w", encoding="utf-8") as f:
             f.write("@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:1\tLN:1000000\n")
 
         subprocess.run(
             ["samtools", "view", "-H", os.path.join(FAKE_DIR, "fake.bam")],
-            stdout=open(os.path.join(outdir, "orig_h.sam"), "w"),
+            stdout=open(os.path.join(outdir, "orig_h.sam"), "w", encoding="utf-8"),
         )
         # Replace chr1 with 1 in original BAM (this is a simplified mock of the scenario)
         sam = subprocess.run(
             ["samtools", "view", "-h", os.path.join(FAKE_DIR, "fake.bam")],
             capture_output=True,
             text=True,
+            encoding="utf-8",
             check=True,
         ).stdout
         subprocess.run(
             ["samtools", "view", "-b", "-o", alt_bam, "-"],
             input=sam.replace("chr1", "1"),
             text=True,
+            encoding="utf-8",
             check=True,
         )
         subprocess.run(["samtools", "index", alt_bam])

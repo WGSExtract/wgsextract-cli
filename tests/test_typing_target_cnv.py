@@ -113,7 +113,7 @@ def _fake_fasta(path, lengths, patches):
                 handle.write(subprocess.check_output(["bgzip", "-c"], input=data)[:-28])
                 uncompressed += len(data)
         handle.write(eof)
-    Path(f"{path}.fai").write_text("".join(fai), newline="\n")
+    Path(f"{path}.fai").write_text("".join(fai), encoding="utf-8", newline="\n")
     Path(f"{path}.gzi").write_bytes(
         struct.pack("<Q", len(gzi))
         + b"".join(struct.pack("<QQ", *offsets) for offsets in gzi)
@@ -200,6 +200,7 @@ def cnv_fixture(tmp_path_factory):
             [f"{c}\t{s}\t{s + 100}\t{name}\n" for c, s, name, _ in TARGETS]
             + [f"{c}\t{s}\t{e}\t{name}\n" for c, s, e, name, _ in CURATED_TARGETS]
         ),
+        encoding="utf-8",
         newline="\n",
     )
     return (
@@ -311,7 +312,7 @@ def test_1285_masked_y_in_declared_female_is_not_applicable(cnv_fixture, tmp_pat
 def test_1285_unknown_build_has_no_bundled_baseline(tmp_path):
     bam = sam_to_bam(["@SQ\tSN:chr1\tLN:1000"], tmp_path / "other.bam")
     bed = tmp_path / "targets.bed"
-    bed.write_text("chr1\t0\t100\n", newline="\n")
+    bed.write_text("chr1\t0\t100\n", encoding="utf-8", newline="\n")
     with pytest.raises(
         api.CommandFailed, match="No target-CNV baseline for build unknown"
     ):
@@ -440,7 +441,7 @@ def test_1881_seeded_panel_bed_runs_through_target_cnv_and_audit(
     assert bed.read_bytes() == Path(rerun.outputs[0].path).read_bytes()
 
     mask = bundled_mask("hg38")
-    rows = [line.split("\t") for line in bed.read_text().splitlines()]
+    rows = [line.split("\t") for line in bed.read_text(encoding="utf-8").splitlines()]
     assert len({name for _, _, _, name in rows}) == len(rows) == 501
     assert [r for r in rows if r[3] == "HES4"] == [
         ["chr1", "998963", "1000097", "HES4"]
@@ -472,7 +473,10 @@ def test_1881_seeded_panel_bed_runs_through_target_cnv_and_audit(
         )
     )
     report = Path(next(f.path for f in result.outputs if f.role == "panel_audit"))
-    assert json.loads(report.read_text())["target_cnv"]["target_count"] == 501
+    assert (
+        json.loads(report.read_text(encoding="utf-8"))["target_cnv"]["target_count"]
+        == 501
+    )
 
 
 @needs_htslib
@@ -507,9 +511,9 @@ def test_1664_joint_panel_null_uses_same_calls_and_weights_on_both_sides(
     )
     result = api.panel.audit(params)
     report = json.loads(
-        Path(
-            next(f.path for f in result.outputs if f.role == "panel_audit")
-        ).read_text()
+        Path(next(f.path for f in result.outputs if f.role == "panel_audit")).read_text(
+            encoding="utf-8"
+        )
     )
     assert report["research_only"] is True
     (group,) = report["groups"]
@@ -538,7 +542,9 @@ def test_1664_joint_panel_null_uses_same_calls_and_weights_on_both_sides(
     }
     rerun = api.panel.audit(replace(params, null_sets=200, outdir=tmp_path / "rerun"))
     rerun_report = Path(next(f.path for f in rerun.outputs if f.role == "panel_audit"))
-    rerun_stats = json.loads(rerun_report.read_text())["groups"][0]["cnv_calibration"]
+    rerun_stats = json.loads(rerun_report.read_text(encoding="utf-8"))["groups"][0][
+        "cnv_calibration"
+    ]
     assert rerun_stats["upper_tail_p"] == stats["upper_tail_p"]
 
 
@@ -572,9 +578,9 @@ def test_1664_incomplete_targets_and_unmatched_controls_withhold_joint_null(
         )
     )
     report = json.loads(
-        Path(
-            next(f.path for f in result.outputs if f.role == "panel_audit")
-        ).read_text()
+        Path(next(f.path for f in result.outputs if f.role == "panel_audit")).read_text(
+            encoding="utf-8"
+        )
     )
     first, second = [group["cnv_calibration"] for group in report["groups"]]
     depth = _calls(tsv)
@@ -629,7 +635,7 @@ def test_1664_callable_cnv_without_callable_cds_withholds_combined_null(
     )
     result = api.panel.audit(params)
     report = Path(next(f.path for f in result.outputs if f.role == "panel_audit"))
-    (observed,) = json.loads(report.read_text())["groups"]
+    (observed,) = json.loads(report.read_text(encoding="utf-8"))["groups"]
     stats = observed["cnv_calibration"]
     assert observed["genes"][0]["target_cnv"]["copy_number"] == "0"
     assert stats["callability"]["joint_excluded_targets"] == {"HES4": "no_callable_cds"}
@@ -647,7 +653,7 @@ def test_1664_callable_cnv_without_callable_cds_withholds_combined_null(
         )
     )
     plain_report = Path(next(f.path for f in plain.outputs if f.role == "panel_audit"))
-    (unweighted,) = json.loads(plain_report.read_text())["groups"]
+    (unweighted,) = json.loads(plain_report.read_text(encoding="utf-8"))["groups"]
     assert unweighted["calibration"] == observed["calibration"]
 
 
@@ -666,7 +672,7 @@ def test_1664_joint_audit_rejects_mismatched_cnv_provenance(
     missing = api.panel.audit(params, check=False)
     assert missing.exit_code == 2 and missing.error and message in missing.error.message
 
-    original = json.loads(manifest.read_text())
+    original = json.loads(manifest.read_text(encoding="utf-8"))
     altered = tmp_path / "altered.manifest.json"
     for field in ("sample", "build", "sha256"):
         doc = json.loads(json.dumps(original))
@@ -675,7 +681,7 @@ def test_1664_joint_audit_rejects_mismatched_cnv_provenance(
         else:
             output = next(f for f in doc["outputs"] if f["role"] == "target_cnv")
             output["metrics"][field] = "incorrect"
-        altered.write_text(json.dumps(doc))
+        altered.write_text(json.dumps(doc), encoding="utf-8")
         result = api.panel.audit(
             replace(params, target_cnv=tsv, target_cnv_manifest=altered),
             check=False,

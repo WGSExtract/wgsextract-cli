@@ -107,8 +107,8 @@ def test_issue_1044_real_gatk_block_loses_depth_evidence_when_min_dp_is_removed(
     plain.write_text(
         _DV_HEADER.replace("chr1,length=300", "20,length=63025520")
         + "20\t10100000\t.\tC\t<NON_REF>\t.\t.\tEND=10100467"
-        "\tGT:DP:GQ:MIN_DP\t0/0:68:99:56\n"
-    )
+        "\tGT:DP:GQ:MIN_DP\t0/0:68:99:56\n", encoding="utf-8"
+    )  # fmt: skip
     original = bgzip_index(plain)
     stripped = tmp_path / "without-minimum.g.vcf.gz"
     run_command(
@@ -145,7 +145,8 @@ def test_issue_1044_clipped_single_base_block_does_not_inherit_start_dp(
     plain.write_text(
         _DV_HEADER
         + "chr1\t1\t.\tA\t<*>\t.\tPASS\tEND=100\tGT:DP:GQ\t0/0:30:60\n"
-        + "chr1\t150\t.\tA\t.\t.\tPASS\t.\tGT:DP:GQ\t0/0:30:60\n"
+        + "chr1\t150\t.\tA\t.\t.\tPASS\t.\tGT:DP:GQ\t0/0:30:60\n",
+        encoding="utf-8",
     )
     source = bgzip_index(plain)
     clipped = tmp_path / "clipped.g.vcf.gz"
@@ -217,7 +218,8 @@ def test_1103_native_diploid_encoded_haploid_blocks_use_policy_depth(tmp_path, e
         _DV_HEADER.replace("#CHROM", header + "\n#CHROM")
         + "chrX\t1\t.\tA\t<*>\t0\tPASS\tEND=40\tGT:GQ:MIN_DP\t0/0:50:6\n"
         + "chrX\t41\t.\tA\t<*>\t0\tPASS\tEND=60\tGT:GQ:MIN_DP\t0/0:50:6\n"
-        + "chrX\t61\t.\tA\t<*>\t0\tPASS\tEND=100\tGT:GQ:MIN_DP\t0/0:50:6\n"
+        + "chrX\t61\t.\tA\t<*>\t0\tPASS\tEND=100\tGT:GQ:MIN_DP\t0/0:50:6\n",
+        encoding="utf-8",
     )
     assert list(
         ReferenceEvidence(bgzip_index(plain)).spans(THRESHOLDS, [("chrX", 1, 100)])
@@ -240,7 +242,8 @@ def test_1103_normalized_haploid_evidence_preserves_policy_and_quality(tmp_path)
         + "chrX\t1\t.\tA\t<*>\t0\tPASS\tEND=40\tGT:GQ:MIN_DP\t0/0:50:6\n"
         + "chrX\t41\t.\tA\t<*>\t0\tPASS\tEND=60\tGT:GQ:MIN_DP\t0/0:50:6\n"
         + "chrX\t61\t.\tA\t<*>\t0\tPASS\tEND=80\tGT:GQ:MIN_DP\t0/0:10:6\n"
-        + "chrX\t81\t.\tA\t<*>\t0\tPASS\tEND=100\tGT:GQ:MIN_DP\t0/0:50:6\n"
+        + "chrX\t81\t.\tA\t<*>\t0\tPASS\tEND=100\tGT:GQ:MIN_DP\t0/0:50:6\n",
+        encoding="utf-8",
     )
     reference = write_fasta(tmp_path / "ref.fa", {"X": "A" * 100})
     work = tmp_path / "normalized"
@@ -269,7 +272,7 @@ def test_gq_gvcf_blocks_read_by_genotype_quality_and_minimum_depth(
         "chrX\t1\t.\tA\t<*>\t0\tPASS\tEND=100\tGT:GQ:MIN_DP\t0:40:6",
     ]
     plain = tmp_path / "dv.g.vcf"
-    plain.write_text(_DV_HEADER + "\n".join(rows) + "\n")
+    plain.write_text(_DV_HEADER + "\n".join(rows) + "\n", encoding="utf-8")
     evidence = ReferenceEvidence(bgzip_index(plain))
     assert list(evidence.spans(THRESHOLDS)) == [
         Span("chr1", 1, 100, State.CALLABLE_REFERENCE),
@@ -313,7 +316,8 @@ def test_clair3_deletion_shadow_keeps_overlapping_calls_1028(
             "##fileformat=VCFv4.2\n", "##fileformat=VCFv4.2\n##source=Clair3\n"
         )
         + "\n".join(rows)
-        + "\n"
+        + "\n",
+        encoding="utf-8",
     )
     evidence = ReferenceEvidence(bgzip_index(plain))
     assert list(evidence.spans(THRESHOLDS, [("chr1", 10, 40)])) == [
@@ -339,8 +343,8 @@ def test_clair3_long_anchor_chain_point_query_matches_full_region_1028(
     plain.write_text(
         _DV_HEADER.replace("##contig=", "##source=Clair3\n##contig=", 1)
         + "\n".join(rows)
-        + "\n"
-    )
+        + "\n", encoding="utf-8"
+    )  # fmt: skip
     evidence = ReferenceEvidence(bgzip_index(plain))
     expected = [
         Span("chr1", 100, 130, State.NO_CALL),
@@ -382,7 +386,8 @@ def test_clair3_anchor_demotes_preceding_reference_block_tail_1028(
     plain.write_text(
         _DV_HEADER.replace("##contig=", "##source=Clair3\n##contig=", 1)
         + "\n".join(rows)
-        + "\n"
+        + "\n",
+        encoding="utf-8",
     )
     evidence = ReferenceEvidence(bgzip_index(plain))
     assert list(evidence.spans(THRESHOLDS, [("chr1", 1, 30)])) == [
@@ -401,7 +406,8 @@ def test_clair3_separated_anchors_do_not_inherit_depth_1028(tmp_path: Path) -> N
         + "chr1\t100\t.\tA\t<*>\t0\tPASS\t.\tGT:GQ:DP\t./.:0:60\n"
         + "chr1\t101\t.\tA\t<*>\t0\tPASS\tEND=109\tGT:GQ:MIN_DP\t0/0:50:20\n"
         + "chr1\t110\t.\tA\t<*>\t0\tPASS\t.\tGT:GQ:DP\t./.:0:30\n"
-        + "chr1\t111\t.\tA\t<*>\t0\tPASS\tEND=130\tGT:GQ:MIN_DP\t0/0:50:25\n"
+        + "chr1\t111\t.\tA\t<*>\t0\tPASS\tEND=130\tGT:GQ:MIN_DP\t0/0:50:25\n",
+        encoding="utf-8",
     )
     evidence = ReferenceEvidence(bgzip_index(plain))
     assert list(evidence.spans(THRESHOLDS, [("chr1", 100, 130)])) == [
@@ -419,7 +425,8 @@ def test_clair3_nested_anchor_preserves_furthest_end_1028(tmp_path: Path) -> Non
         _DV_HEADER.replace("##contig=", "##source=Clair3\n##contig=", 1)
         + "chr1\t10\t.\tAAAA\tA\t0\tRefCall\t.\tGT:GQ:DP\t0/1:0:60\n"
         + "chr1\t12\t.\tA\t<*>\t0\tPASS\t.\tGT:GQ:DP\t./.:0:20\n"
-        + "chr1\t14\t.\tA\t<*>\t0\tPASS\tEND=30\tGT:GQ:MIN_DP\t0/0:50:25\n"
+        + "chr1\t14\t.\tA\t<*>\t0\tPASS\tEND=30\tGT:GQ:MIN_DP\t0/0:50:25\n",
+        encoding="utf-8",
     )
     evidence = ReferenceEvidence(bgzip_index(plain))
     assert list(evidence.spans(THRESHOLDS, [("chr1", 10, 30)])) == [
@@ -444,7 +451,8 @@ def test_clair3_deletion_shadow_stops_at_gap_or_depth_recovery_1028(
             if recovery
             else ""
         )
-        + "chr1\t105\t.\tA\t<*>\t0\tPASS\tEND=110\tGT:GQ:MIN_DP\t0/0:50:20\n"
+        + "chr1\t105\t.\tA\t<*>\t0\tPASS\tEND=110\tGT:GQ:MIN_DP\t0/0:50:20\n",
+        encoding="utf-8",
     )
     evidence = ReferenceEvidence(bgzip_index(plain))
     expected = [
@@ -480,7 +488,8 @@ def test_other_engines_do_not_inherit_clair3_deletion_rule_1028(
     plain.write_text(
         _DV_HEADER.replace("##contig=", f"{provenance}\n##contig=", 1)
         + "chr1\t10\t.\tA\t<*>\t0\tPASS\t.\tGT:GQ:DP\t./.:0:40\n"
-        + "chr1\t11\t.\tA\t<*>\t0\tPASS\tEND=30\tGT:GQ:MIN_DP\t0/0:50:20\n"
+        + "chr1\t11\t.\tA\t<*>\t0\tPASS\tEND=30\tGT:GQ:MIN_DP\t0/0:50:20\n",
+        encoding="utf-8",
     )
     assert list(
         ReferenceEvidence(bgzip_index(plain)).spans(THRESHOLDS, [("chr1", 10, 30)])
@@ -491,7 +500,7 @@ def test_other_engines_do_not_inherit_clair3_deletion_rule_1028(
 
 
 def _seq(ref: str) -> str:
-    return "".join(Path(ref).read_text().split(">chrY")[0].splitlines()[1:])
+    return "".join(Path(ref).read_text(encoding="utf-8").split(">chrY")[0].splitlines()[1:])  # fmt: skip
 
 
 @needs_htslib
@@ -511,7 +520,8 @@ def test_863_pgs_counts_callable_reference_but_never_uncovered_sites(
     )
     scoring.write_text(
         "#genome_build=GRCh38\n"
-        "chr_name\tchr_position\teffect_allele\tother_allele\teffect_weight\n" + rows
+        "chr_name\tchr_position\teffect_allele\tother_allele\teffect_weight\n" + rows,
+        encoding="utf-8",
     )
 
     def score() -> api.Result:
@@ -535,10 +545,10 @@ def test_863_pgs_counts_callable_reference_but_never_uncovered_sites(
     # gVCF belongs to this VCF, so it isn't used.
     manifests = list(tmp_path.glob("manifests/*.manifest.json"))
     for manifest in manifests:
-        document = json.loads(manifest.read_text())
+        document = json.loads(manifest.read_text(encoding="utf-8"))
         for output in document["outputs"]:
             output.pop("fingerprint", None)
-        manifest.write_text(json.dumps(document))
+        manifest.write_text(json.dumps(document), encoding="utf-8")
     assert manifests
     assert score().details["reference_evidence"] is None
 
@@ -563,9 +573,9 @@ def test_863_pharmcat_fills_absent_sites_only_where_the_gvcf_read_reference(
     seq = _seq(ref)
     release = tmp_path / "pharmcat"
     release.mkdir()
-    (release / "pharmcat_pipeline").write_text(FAKE_PIPELINE)
-    (release / "pharmcat.jar").write_text("")
-    (release / "pharmcat_regions.bed").write_text("chr20\t250\t1750\tPX=CYP2C19\n")
+    (release / "pharmcat_pipeline").write_text(FAKE_PIPELINE, encoding="utf-8")
+    (release / "pharmcat.jar").write_text("", encoding="utf-8")
+    (release / "pharmcat_regions.bed").write_text("chr20\t250\t1750\tPX=CYP2C19\n", encoding="utf-8")  # fmt: skip
     (release / "pharmcat_positions.vcf").write_text(
         "##fileformat=VCFv4.2\n##contig=<ID=chr20,length=3000>\n"
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
@@ -573,7 +583,8 @@ def test_863_pharmcat_fills_absent_sites_only_where_the_gvcf_read_reference(
             f"chr20\t{pos}\t.\t{seq[pos - 1]}\t{'C' if seq[pos - 1] != 'C' else 'G'}"
             "\t.\tPASS\t.\n"
             for pos in (300, 1200, 1700)
-        )
+        ),
+        encoding="utf-8",
     )
     plain = write_fasta(release / "reference.fna", {"chr20": seq})
     with open(release / pharmcat.REFERENCE_FASTA, "wb") as stream:
@@ -638,7 +649,8 @@ def _clinvar(path: Path, seq: str) -> Path:
         "##fileformat=VCFv4.2\n##contig=<ID=20,length=3000>\n"
         '##INFO=<ID=CLNSIG,Number=.,Type=String,Description="CLNSIG">\n'
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
-        + "".join(f"20\t{p}\t.\t{r}\t{a}\t.\t.\tCLNSIG={c}\n" for p, r, a, c in rows)
+        + "".join(f"20\t{p}\t.\t{r}\t{a}\t.\t.\tCLNSIG={c}\n" for p, r, a, c in rows),
+        encoding="utf-8",
     )
     return path
 
@@ -713,7 +725,8 @@ def test_863_gnomad_rare_calls_report_their_gvcf_state(
     gnomad.write_text(
         "##fileformat=VCFv4.2\n##contig=<ID=chr20,length=3000>\n"
         '##INFO=<ID=AF,Number=A,Type=Float,Description="AF">\n'
-        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n",
+        encoding="utf-8",
     )
     result = api.vcf.gnomad(
         api.VcfGnomadParams(
@@ -739,8 +752,8 @@ def test_863_analyze_reports_the_gvcf_state_of_clinvar_pathogenic_sites(
     config = tmp_path / "config.toml"
     config.write_text(
         f"clinvar_vcf_path = {json.dumps(str(clinvar))}\n"
-        + state_directory_setting(tmp_path)
-    )
+        + state_directory_setting(tmp_path), encoding="utf-8"
+    )  # fmt: skip
     out = tmp_path / "out"
     args = [
         "--config", str(config), "analyze", "comprehensive", "--vcf-inputs",
@@ -751,9 +764,10 @@ def test_863_analyze_reports_the_gvcf_state_of_clinvar_pathogenic_sites(
     def run() -> dict:
         main(args)
         return next(
-            json.loads(p.read_text())
+            json.loads(p.read_text(encoding="utf-8"))
             for p in out.glob("manifests/*.manifest.json")
-            if "confidence" in (json.loads(p.read_text()).get("details") or {})
+            if "confidence"
+            in (json.loads(p.read_text(encoding="utf-8")).get("details") or {})
         )
 
     manifest = run()

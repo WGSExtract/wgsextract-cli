@@ -183,10 +183,10 @@ def test_1581_review_info_reuses_an_older_releases_cache(tmp_path, folder):
     bam = sam_to_bam(["@SQ\tSN:chr1\tLN:500", read], lab / "sample.bam")
     api.info.info(InfoParams(input=bam))
     cache = lab / "WGSEv6" / "manifests" / "sample.bam.wgse_info.json"
-    data = json.loads(cache.read_text())
+    data = json.loads(cache.read_text(encoding="utf-8"))
     data["avg_read_len"] = 77  # only the old cache says so
     cache.unlink()
     (lab / folder).mkdir(exist_ok=True)
-    (lab / folder / cache.name).write_text(json.dumps(data))
+    (lab / folder / cache.name).write_text(json.dumps(data), encoding="utf-8")
 
     assert api.info.info(InfoParams(input=bam)).metrics["avg_read_len"] == 77
