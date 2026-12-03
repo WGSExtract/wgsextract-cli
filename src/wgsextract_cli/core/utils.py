@@ -685,7 +685,7 @@ def run_pipeline(
         if heartbeat or active_run_log():
             aligner = next(
                 (
-                    (name, procs[index])
+                    (index, name)
                     for index, name in enumerate(aligners)
                     if name is not None
                 ),
@@ -696,10 +696,11 @@ def run_pipeline(
                 expected_reads,
                 scan=scan,
                 emit=heartbeat,
+                step=f"tool:{aligner[1]}" if aligner else None,
                 worker=(
                     Worker(
-                        aligner[0],
-                        functools.partial(_running, aligner[1]),
+                        names[aligner[0]],
+                        functools.partial(_running, procs[aligner[0]]),
                         functools.partial(
                             process_cpu_seconds, *(proc.pid for proc in procs)
                         ),

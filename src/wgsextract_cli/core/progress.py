@@ -72,7 +72,7 @@ class Heartbeat:
         self.interval, self.scan = interval, scan
         self.emit = emit
         self.worker, self.stall_after = worker, stall_after
-        self.step = step or (f"tool:{worker.name}" if worker else None)
+        self.step = step
         self.completed = 0
         self.started = self._progressed = time.monotonic()
         self._cpu: tuple[float, float] | None = None
