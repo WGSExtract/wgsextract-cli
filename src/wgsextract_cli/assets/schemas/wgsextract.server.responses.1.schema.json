@@ -450,6 +450,19 @@
           "type": "integer"
         },
         "reserved_bytes": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "known_reserved_bytes": {
+          "type": "integer"
+        },
+        "unestimated_jobs": {
           "type": "integer"
         }
       },
@@ -458,7 +471,9 @@
         "name",
         "free_bytes",
         "total_bytes",
-        "reserved_bytes"
+        "reserved_bytes",
+        "known_reserved_bytes",
+        "unestimated_jobs"
       ]
     },
     "LibraryDisks": {

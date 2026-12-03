@@ -34,12 +34,13 @@ from wgsextract_cli.core.workspace_activity import WorkspaceLease, hold_workspac
 
 from . import job_paths
 from .conversion_jobs import ConversionJobs
+from .disk_reservations import ReservationLedger, estimate_job_disk
 from .job_admission import job_admission
 from .job_history import JobHistory, Listing, merge_listings
 from .job_record import FINISHED, Job, JobSnapshot, read_record, save_record
 from .job_record import job_timestamp as _now
 from .job_record import write_private_json as write_private_json
-from .operations import REFERENCE_REMOVAL, Operation, RequestError
+from .operations import REFERENCE_REMOVAL, Operation, RequestError, find
 from .shutdown import ServerShutdown, WorkspaceCleanup
 from .transport import JobDetail, JobError, JobEvent, JobProgress, JobSummary, Status
 from .worker_process import discard_worker, release_worker, spawn_worker, stop_worker
@@ -112,6 +113,7 @@ class JobManager:
         self._launchers: set[str] = set()
         # Folders each queued or running job writes in, for _pump.
         self._writes: dict[str, frozenset[str]] = {}
+        self.disk_reservations = ReservationLedger()
         self._workspace_leases: dict[str, WorkspaceLease] = {}
         self._finishing: set[str] = set()
         self._cancelling: set[str] = set()
@@ -530,6 +532,8 @@ class JobManager:
         self._launchers.add(job.id)
         job.status = "running"
         job.started = _now()
+        if job.kind == "job":
+            self.disk_reservations.start(job.id)
         self._event(job, "status", status="running")
         try:
             threading.Thread(
@@ -561,6 +565,12 @@ class JobManager:
             with self._lock:
                 if self._shutdown.requested.is_set() or job.id in self._cancelling:
                     return
+                folders = self._writes[job.id]
+            if job.kind == "job":
+                budget = estimate_job_disk(
+                    find(job.op), job.params, self.default_outdir, folders
+                )
+                self.disk_reservations.publish(job.id, budget)
             log = open(self.log_path(job.id), "a", encoding="utf-8", newline="\n")  # noqa: SIM115
             phase = "start a worker"
             worker = _Worker(
@@ -764,6 +774,7 @@ class JobManager:
                 "message": error,
             }
         self._writes.pop(job.id, None)
+        self.disk_reservations.finish(job.id)
         self._unsaved[job.id] = None
         # One writer retries old failures when another job finishes.
         self._save_requested = True

@@ -371,6 +371,26 @@ Assignments are saved privately under the server's state directory, not
 beside the genome. Registering does not move, copy, index or upload any
 genome files. It does not infer a person's identity.
 
+`GET /v1/disks` returns one entry per filesystem containing an allowed
+folder. `id` and `name` use the first allowed path on that filesystem.
+`free_bytes` and `total_bytes` are live filesystem capacity, not estimates.
+`reserved_bytes` is the sum of estimated output and temporary budgets for
+running jobs on that filesystem, or `null` if one or more running jobs
+could use it but lack an estimate. `known_reserved_bytes` and
+`unestimated_jobs` report what is known even then. Only allowed filesystems
+are reported; add a separate scratch filesystem explicitly to see it.
+
+The budgets use the same local resource planner as preflight checks for
+sorting, conversion, and supported alignment and realignment modes. Plans
+that depend on read inspection or a worker's backend choice stay unknown.
+Budgets neither allocate space nor
+prevent a submission. A growing partial already reduces `free_bytes`, so
+do not subtract the whole budget from it. Queued and finished (including
+cancelled/interrupted) jobs do not reserve space; leftover partials still
+count toward filesystem use. Restart recovery does not restore reservations
+for interrupted jobs. Both endpoints require the server token; the
+responses may reveal private names and metadata.
+
 On loopback only, `POST /v1/library/suggest` accepts `root` and `path` from
 the browser listing and a client-generated lowercase UUIDv4 as `id`. The
 request never registers a file. `DELETE /v1/library/suggest?id=<id>` cancels
@@ -398,11 +418,6 @@ means the server couldn't make that judgment. `incomplete` flags skipped files
 or a limit, even if a suggestion was possible. Review the evidence and choose
 the person before sending a separate registration request.
 
-`GET /v1/disks` returns `disks`, with `id`, `name` (the allowed path),
-`free_bytes`, `total_bytes`, and `reserved_bytes` (currently zero). Multiple
-folders on one filesystem report the same capacity and should not be added
-together. Both endpoints require the server token; the responses may reveal
-private names and metadata.
 
 ### Lookups
 
