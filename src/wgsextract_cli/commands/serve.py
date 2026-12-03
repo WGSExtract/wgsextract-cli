@@ -22,6 +22,7 @@ from wgsextract_cli.core.config import (
     settings,
     typed_settings,
 )
+from wgsextract_cli.core.folder_scope import is_network_path
 from wgsextract_cli.core.results import json_mode
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
@@ -39,14 +40,17 @@ def _explicit_roots(extra: Iterable[str]) -> list[Path]:
         configured = [configured]
     roots = [Path(os.path.expanduser(root)) for root in (*extra, *configured)]
     for root in roots:
+        if is_network_path(str(root)):
+            raise UsageError(
+                "Allowed folders must be local paths, not network or device paths."
+            )
         if not root.is_dir():
             raise UsageError(f"Allowed folder {root} doesn't exist.")
     return roots
 
 
-def allowed_roots(extra: Iterable[str]) -> list[Path]:
-    """The folders requests may use, including configured data folders."""
-    roots = _explicit_roots(extra)
+def _configured_roots() -> list[Path]:
+    """Data folders that operations can use, but that clients can't browse."""
     configured_roots = {
         "mygenomes_library": configured_mygenomes_library(),
         "reference_library": settings.get("reference_library"),
@@ -55,7 +59,7 @@ def allowed_roots(extra: Iterable[str]) -> list[Path]:
     }
     # The users workspace folder a command writes to when nothing is set.
     defaults = [Path(mygenomes_library())]
-    roots += [root for root in defaults if root.is_dir()]
+    roots = [root for root in defaults if root.is_dir()]
     for key, value in configured_roots.items():
         if not value:
             continue
@@ -130,7 +134,8 @@ def _run(args: argparse.Namespace) -> None:
 
     from wgsextract_cli.server.operations import PathGuard
 
-    roots = allowed_roots(args.allow)
+    explicit_roots = _explicit_roots(args.allow)
+    roots = explicit_roots + _configured_roots()
     guard = PathGuard(roots, allow_destructive=args.allow_destructive)
     if not guard.roots:
         logging.warning(
@@ -188,7 +193,7 @@ def _run(args: argparse.Namespace) -> None:
                 port,
                 discovery,
                 ready_json=args.ready_json,
-                browse_guard=PathGuard(_explicit_roots(args.allow)),
+                browse_guard=PathGuard(explicit_roots),
                 listen=args.listen or configured.server.listen,
                 explicit_port=args.port is not None,
                 public_url=args.public_url

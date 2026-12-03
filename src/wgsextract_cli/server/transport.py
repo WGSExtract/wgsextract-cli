@@ -86,19 +86,6 @@ class LibraryRegistration(TypedDict):
     file_id: str
 
 
-class LibraryEvidence(TypedDict):
-    person_id: str
-    shared_sites: int
-    relatedness: float
-
-
-class LibrarySuggestion(TypedDict):
-    status: Literal["match", "no_match", "ambiguous", "insufficient_data"]
-    compared: int
-    matches: list[LibraryEvidence]
-    incomplete: bool
-
-
 class Index(TypedDict):
     name: str
     version: str

@@ -13,13 +13,6 @@ export interface FolderListing {
   truncated: boolean;
 }
 
-export interface Suggestion {
-  status: "match" | "no_match" | "ambiguous" | "insufficient_data";
-  compared: number;
-  matches: { person_id: string; shared_sites: number; relatedness: number }[];
-  incomplete: boolean;
-}
-
 async function request<T>(path: string, signal: AbortSignal, data?: object): Promise<T> {
   const response = await fetch(path, {
     redirect: "error", signal,
@@ -32,10 +25,6 @@ async function request<T>(path: string, signal: AbortSignal, data?: object): Pro
 export function browse(location: Location | undefined, signal: AbortSignal) {
   const query = location ? `?${new URLSearchParams({ root: location.root, path: location.path })}` : "";
   return request<FolderListing>(`/v1/browse${query}`, signal);
-}
-
-export function suggest({ root, path }: Location, signal: AbortSignal) {
-  return request<Suggestion>("/v1/library/suggest", signal, { root, path });
 }
 
 export function register({ root, path }: Location, person: { person_id: string } | { name: string }, signal: AbortSignal) {

@@ -49,8 +49,12 @@ let vite;
 try {
   vite = await createServer({
     root,
+    define: {
+      __WGSE_LIBRARY_EDITS__: JSON.stringify(values["library-edits"] === true),
+      __WGSE_REAL_PREVIEW__: JSON.stringify(real !== null),
+    },
     plugins: [{
-      name: "next-preview-reads",
+      name: "next-preview-api",
       configureServer(server) {
         server.middlewares.use((request, response, next) => {
           if (real && !real.authorize(request, response)) return;
@@ -60,8 +64,9 @@ try {
             /^\/v1\/(?:library|disks|jobs\/[A-Za-z0-9-]+\/events)$/.test(route);
           const editing = values["library-edits"] && (
             (request.method === "GET" && route === "/v1/browse") ||
-            (request.method === "POST" && /^\/v1\/library\/(?:register|suggest)$/.test(route) &&
-              request.headers["content-type"] === "application/json")
+            (request.method === "POST" && route === "/v1/library/register" &&
+              request.headers["content-type"] === "application/json" &&
+              request.headers.origin === `http://${request.headers.host}`)
           );
           if ((knownRead || editing) && !request.headers.authorization &&
               !request.headers.cookie && !request.headers["x-gfc-token"]) return next();
