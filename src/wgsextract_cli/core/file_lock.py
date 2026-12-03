@@ -355,7 +355,11 @@ def _reclaim_abandoned_shared_lock(lock: Path) -> None:
 
 @contextlib.contextmanager
 def shared_file_lock(
-    path: Path, timeout: float = 60, *, follow_symlinks: bool = True
+    path: Path,
+    timeout: float = 60,
+    *,
+    follow_symlinks: bool = True,
+    busy_with: str | None = None,
 ) -> Iterator[Path]:
     """Hold ``.<name>.lock`` beside the real file behind ``path`` while one
     read-modify-write of it runs, and yield that real path. Every alias of the
@@ -381,6 +385,11 @@ def shared_file_lock(
             if not _windows_busy(error) or time.monotonic() - busy_since > 2:
                 raise
         if time.monotonic() >= deadline:
+            if busy_with is not None:
+                raise WGSExtractError(
+                    f"Timed out waiting for {lock}: another run is {busy_with}. "
+                    "Try again after it finishes."
+                )
             raise WGSExtractError(
                 f"Timed out waiting for {lock}: another WGS Extract command or "
                 "the app is saving this file. If neither is, delete the lock "

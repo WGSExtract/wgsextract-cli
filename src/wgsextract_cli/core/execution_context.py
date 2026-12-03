@@ -53,6 +53,7 @@ class ExecutionContext:
     allow_downloads: bool | None = None
     network_mode: str | None = None
     allow_large_download: bool = False
+    public_http_origins: frozenset[str] | None = None
     result_card: bool | None = None  # None: config.toml's result_card
     compression_threads: int | str | None = None  # None inherits config
     server_job: bool = False

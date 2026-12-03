@@ -1,3 +1,6 @@
+import { desktopFetch } from "./desktop-api.ts";
+import { watchServerEvents } from "./server-events.ts";
+
 export interface GenomeFile {
   id: string;
   name: string;
@@ -41,30 +44,36 @@ type WireDisk = Pick<Disk, "id" | "name"> & (
 );
 
 function displayFile(file: WireFile): GenomeFile {
-  return "kind" in file ? { ...file, tag: file.kind, size_gb: file.size_bytes / 1e9 } : file;
+  return "size_bytes" in file ? { ...file, tag: file.kind, size_gb: file.size_bytes / 1e9 } : file;
 }
 
-async function json<T>(path: string, signal: AbortSignal): Promise<T> {
-  const response = await fetch(path, { redirect: "error", signal });
+async function json<T>(response: Response): Promise<T> {
   if (!response.ok) throw new Error(`Library request returned ${response.status}`);
   return response.json();
 }
 
 export async function readLibrary(signal: AbortSignal) {
-  const [library, disks] = await Promise.all([
-    json<WireLibrary>("/v1/library", signal),
-    readDisks(signal),
-  ]);
+  const libraryResponse = await desktopFetch("/v1/library", { signal });
+  if (libraryResponse.status === 404) {
+    await libraryResponse.body?.cancel();
+    return null;
+  }
+  const library = await json<WireLibrary>(libraryResponse);
   return {
     people: library.people.filter((person) => !person.removed)
       .map((person) => ({ ...person, files: person.files.map(displayFile) })),
     unassigned: library.unassigned.map(displayFile),
-    disks,
+    disks: await readDisks(signal, true),
   } satisfies Library & { disks: Disk[] };
 }
 
-export async function readDisks(signal: AbortSignal): Promise<Disk[]> {
-  const { disks } = await json<{ disks: WireDisk[] }>("/v1/disks", signal);
+export async function readDisks(signal: AbortSignal, optional = false): Promise<Disk[]> {
+  const response = await desktopFetch("/v1/disks", { signal });
+  if (!response.ok && optional) {
+    await response.body?.cancel();
+    return [];
+  }
+  const { disks } = await json<{ disks: WireDisk[] }>(response);
   return disks.map((disk) => "free_bytes" in disk ? {
     id: disk.id, name: disk.name, free_gb: disk.free_bytes / 1e9,
     reserved_gb: disk.reserved_bytes == null || disk.known_reserved_bytes == null ? null : disk.reserved_bytes / 1e9,
@@ -95,25 +104,21 @@ export function readProgress(data: string): JobUpdate {
 }
 
 export function watchJob(id: string, update: (progress: JobUpdate) => void, finished: (status: TerminalJobStatus) => void) {
-  const source = new EventSource(`/v1/jobs/${encodeURIComponent(id)}/events`);
-  source.addEventListener("progress", (event: MessageEvent<string>) => {
-    try { update(readProgress(event.data)); } catch (error) {
-      if (!(error instanceof SyntaxError)) throw error;
-    }
-  });
-  source.addEventListener("status", (event: MessageEvent<string>) => {
+  const stop = watchServerEvents(`/v1/jobs/${encodeURIComponent(id)}/events`, (event, data) => {
     try {
-      const { status } = JSON.parse(event.data);
-      if (status === "succeeded" || status === "failed" || status === "cancelled" || status === "interrupted") {
-        source.close();
-        finished(status);
+      if (event === "progress") update(readProgress(data));
+      if (event === "status") {
+        const { status } = JSON.parse(data);
+        if (status === "succeeded" || status === "failed" || status === "cancelled" || status === "interrupted") {
+          stop();
+          finished(status);
+        }
       }
     } catch (error) {
       if (!(error instanceof SyntaxError)) throw error;
     }
-  });
-  source.addEventListener("error", () => update({}));
-  return () => source.close();
+  }, () => update({}));
+  return stop;
 }
 
 export function initials(name: string) {

@@ -1,7 +1,8 @@
 import { effectiveNetworkMode, networkAllowed, networkPreferences, type NetworkPreference, type NetworkSettings } from "../../../shared/network-settings.js";
 import { HttpError } from "./errors.js";
 import { systemNetworkCost } from "./network-cost/detector.js";
-import { readAppSettings, updateAppSettings } from "./workspace-location.js";
+import { withSettingsFileLock } from "./settings-lock.js";
+import { appSettingsPath, readAppSettings, updateAppSettings } from "./workspace-location.js";
 
 function isPreference(value: unknown): value is NetworkPreference {
     return networkPreferences.some((mode) => mode === value);
@@ -40,6 +41,17 @@ export async function readEffectiveNetworkMode() {
     const detectedCost = saved.consent !== "pending" && saved.mode === "automatic"
         ? await systemNetworkCost.detect() : "unknown";
     return effectiveNetworkMode({ ...saved, detectedCost });
+}
+
+/** Dispatch against the saved choice after any OS probe, serialized with settings writes. */
+export async function withCurrentNetworkMode<T>(dispatch: (mode: Awaited<ReturnType<typeof readEffectiveNetworkMode>>) => Promise<T>) {
+    const saved = settingsFrom(await readAppSettings());
+    const detectedCost = saved.consent !== "pending" && saved.mode === "automatic"
+        ? await systemNetworkCost.detect() : "unknown";
+    return withSettingsFileLock(appSettingsPath(), async () => {
+        const latest = settingsFrom(await readAppSettings());
+        return dispatch(effectiveNetworkMode({ ...latest, detectedCost }));
+    }, 15_000);
 }
 
 export async function migrateNetworkSettingsAfterCompletedSetup() {

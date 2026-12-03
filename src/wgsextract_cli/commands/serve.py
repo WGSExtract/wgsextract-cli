@@ -131,6 +131,9 @@ def _run(args: argparse.Namespace) -> None:
         65535,
     )
     max_jobs = _option_int(args.max_jobs, configured.server_max_jobs, "--max-jobs", 1)
+    max_downloads = _option_int(
+        args.max_downloads, configured.server_max_downloads, "--max-downloads", 1
+    )
 
     from wgsextract_cli.server.operations import PathGuard
 
@@ -159,6 +162,7 @@ def _run(args: argparse.Namespace) -> None:
         jobs,
         config_path=get_config_path(),
         max_jobs=max_jobs,
+        max_downloads=max_downloads,
         debug=bool(getattr(args, "debug", False)),
         # A read-only MCP session saves nothing, whatever config.toml says.
         card=False
@@ -305,6 +309,9 @@ def _serve_http(
     try:
         options = typed_settings().server
         listener = parse_listener(listen, port)
+        guard.allow_reference_removal = (
+            listener.loopback and options.allow_reference_removal
+        )
         if listener.loopback and ignore_saved_public_url:
             public_url = None
         if explicit_port:
@@ -350,6 +357,8 @@ def _serve_http(
             ready_json=ready_json,
             bind_url=server.bind_url if not server.loopback else None,
             client_job_ids=True,
+            reference_removal=guard.allow_destructive or guard.allow_reference_removal,
+            concurrent_job_events=options.max_connections > 1,
         )
         server.serve_forever()
     except (KeyboardInterrupt, SystemExit):
@@ -369,6 +378,8 @@ def _announce(
     ready_json: bool,
     bind_url: str | None = None,
     client_job_ids: bool = False,
+    reference_removal: bool = False,
+    concurrent_job_events: bool = False,
 ) -> None:
     """Save the private discovery file and tell the user (on stderr) and, with
     --ready-json, the program that started the server (on stdout) where the
@@ -384,6 +395,11 @@ def _announce(
     }
     if client_job_ids:
         address["client_job_ids"] = True
+        address["offline_job_rerun"] = True
+        address["guarded_job_rerun"] = True
+        address["concurrent_job_events"] = concurrent_job_events
+    if reference_removal:
+        address["reference_removal"] = True
     if bind_url is not None:
         address["bind_url"] = bind_url
     write_private_json(discovery, address)

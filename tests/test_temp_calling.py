@@ -56,16 +56,21 @@ def test_1093_gatk_evidence_work_and_published_gvcf_use_their_actual_volumes(
     assert rows[str(output)].status == ("LOW" if short == "output" else "OK")
     assert rows[str(scratch)].status == ("LOW" if short == "scratch" else "OK")
     assert (
-        rows[str(scratch)].components["reference_evidence"]
+        rows[str(scratch)].components["reference_evidence_parts"]
         > rows[str(output)].components["reference_evidence"]
     )
-    assert "reference_evidence" not in rows[str(java)].components
+    assert {"reference_evidence", "reference_evidence_parts"}.isdisjoint(
+        rows[str(java)].components
+    )
     if short is not None:
         return
     fallback = next(row for row in estimate(None).resources if str(output) in row.paths)
-    assert fallback.components["reference_evidence"] == (
+    assert sum(
+        fallback.components[key]
+        for key in ("reference_evidence", "reference_evidence_parts")
+    ) == (
         rows[str(output)].components["reference_evidence"]
-        + rows[str(scratch)].components["reference_evidence"]
+        + rows[str(scratch)].components["reference_evidence_parts"]
     )
     request.getfixturevalue("gatk")
     monkeypatch.setitem(settings, "temp_directory", str(scratch))

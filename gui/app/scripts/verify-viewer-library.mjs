@@ -12,6 +12,7 @@ const { values } = parseArgs({ options: {
     cytobands: { type: "string" },
     tracks: { type: "boolean", default: false },
     "track-regressions": { type: "boolean", default: false },
+    next: { type: "boolean", default: false },
     "reference-name": { type: "string", default: "hs38DH.fa.gz" },
     locus: { type: "string", default: "chr20:10001200-10001450" },
     "next-locus": { type: "string", default: "chr20:10002400-10002700" },
@@ -80,6 +81,37 @@ async function checkDrawing(target, name) {
     }).length);
     assert.ok(canvases >= 2, "Actual indexed track and sequence/ruler must draw.");
 }
+
+async function verifyNextEntry() {
+    const bam = path.resolve(values.fixtures, "reads.bam");
+    const route = new URL("/next/#viewer", url);
+    await page.addInitScript(() => {
+        if (location.pathname === "/viewer" && location.search === "?from=next") {
+            window.__TAURI__ = { core: { invoke: () => Promise.reject("Network settings do not allow this update request.") } };
+        }
+    });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(route.href);
+    for (const theme of ["light", "dark"]) {
+        current = `next-${theme}`;
+        await page.getByLabel("Color theme").selectOption(theme);
+        await page.getByRole("link", { name: "Open genome viewer", exact: true }).click();
+        await page.waitForURL(new URL("/viewer?from=next", url).href);
+        await page.locator('[name="library-path"]').fill(bam);
+        await page.locator('[data-library] [name="locus"]').fill(values.locus);
+        await page.getByRole("button", { name: "Open library file", exact: true }).click();
+        await checkDrawing(page, path.basename(bam));
+        assert.equal(await page.locator("html").getAttribute("data-theme"), theme);
+        await page.screenshot({ path: path.join(out, `viewer-${theme}.png`) });
+        await page.evaluate(() => window.dispatchEvent(new Event("wgsextract-gui-check-for-updates")));
+        await page.getByRole("alert").filter({ hasText: "Network settings do not allow this update request." }).waitFor();
+        await page.getByRole("link", { name: "Back to WGS Extract", exact: true }).click();
+        await page.waitForURL(route.href);
+        await page.getByRole("heading", { name: "Genome viewer", exact: true }).waitFor();
+        proofs.push({ case: current, reference: values["reference-name"], locus: values.locus });
+    }
+}
+
 /**
  * #1161: a personal report's findings and an mtDNA haplogroup's variants each open the viewer at
  * their row. Only the CLI run is replaced, by a report-shaped result document naming the real BAM;
@@ -156,7 +188,7 @@ async function verifyResultRows() {
     }
 }
 
-try {
+async function verifyLibrary() {
     await page.goto(new URL("/viewer", url).href);
     const cases = [
         ["bam", path.join(values.fixtures, "reads.bam")],
@@ -393,12 +425,26 @@ try {
     } else {
         assert.deepEqual(actionRequests, [], "The standalone checker must not run commands in the connected app.");
     }
+    await writeProof(revoked.status());
+}
+
+async function writeProof(revokedStatus) {
     assert.deepEqual(await page.evaluate(() => window.policyViolations), []);
     await Promise.all(byteReads);
     assert.deepEqual(external, [], "No request leaves the loopback origin.");
     assert.deepEqual(errors, [], "No console, CSP or page errors.");
-    await writeFile(path.join(out, "library-browser-proof.json"), JSON.stringify({ proofs, largeFile, byteLog, actionRequests, external, errors, revokedStatus: revoked.status() }, null, 2));
+    await writeFile(path.join(out, "library-browser-proof.json"), JSON.stringify({ proofs, largeFile, byteLog, actionRequests, external, errors, revokedStatus }, null, 2));
     console.log(JSON.stringify(proofs));
+}
+
+try {
+    if (values.next) {
+        await verifyNextEntry();
+        assert.deepEqual(actionRequests, [], "Opening the Next viewer must not launch analysis jobs.");
+        await writeProof();
+    } else {
+        await verifyLibrary();
+    }
 } catch (error) {
     await page.screenshot({ path: path.join(out, "library-failure.png"), fullPage: true });
     await writeFile(path.join(out, "library-failure.html"), await page.content());

@@ -3,15 +3,61 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping
+import re
+from collections.abc import Collection, Mapping
 from typing import Any
 
+from wgsextract_cli.api._params import with_config_defaults
+from wgsextract_cli.core.network_options import NETWORK_MODES
 from wgsextract_cli.core.ref_library.assets import reference_genomes_dir
 
-from .operations import Operation, RequestError, is_network_path, params_from_json
+from .download_jobs import bind_destination, is_download
+from .operations import (
+    Operation,
+    PathGuard,
+    RequestError,
+    expand_paths,
+    is_network_path,
+    params_from_json,
+)
 
 # In precedence order: a trio's proband overrides its other inputs.
 INPUT_NAMES = ("proband", "vcf_input", "input", "inputs", "r1")
+
+
+def submission_values(
+    op: Operation,
+    params: Mapping[str, Any],
+    *,
+    allowed: list[str] | None,
+    network: str | None,
+    allow_large_download: bool,
+    rerun: bool,
+    default_outdir: str | None,
+) -> dict[str, Any]:
+    filled = with_config_defaults(params_from_json(op, params))
+    values = op.request_values(filled)
+    bound = bind_destination(filled) if op.kind != "query" else {}
+    if bound:
+        values.update(bound)
+        if allowed is not None:
+            PathGuard(allowed).check_locations(params_from_json(op, values))
+    if network is not None:
+        requested = values.get("network") or network
+        values["network"] = max(network, requested, key=NETWORK_MODES.index)
+    if allow_large_download and not (rerun and is_download(op.name, values)):
+        values["allow_large_download"] = True
+    if default_outdir and "outdir" in values and not params.get("outdir"):
+        values["outdir"] = default_outdir
+    return expand_paths(op, values)
+
+
+def require_uuid4(job_id: str) -> None:
+    if not re.fullmatch(
+        r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+        job_id,
+    ):
+        raise RequestError(400, "invalid_job_id", "Job ID must be a lowercase UUIDv4.")
 
 
 def folder_key(folder: str) -> str:
@@ -20,6 +66,22 @@ def folder_key(folder: str) -> str:
     if not is_network_path(folder):
         folder = os.path.realpath(folder)
     return os.path.normcase(folder)
+
+
+def folders_overlap(left: Collection[str], right: Collection[str]) -> bool:
+    return any(
+        a == b
+        or (
+            a
+            and b
+            and (
+                a.startswith(b.rstrip(os.sep) + os.sep)
+                or b.startswith(a.rstrip(os.sep) + os.sep)
+            )
+        )
+        for a in left
+        for b in right
+    )
 
 
 def beside_folder(op: Operation, params: Mapping[str, Any]) -> str:
@@ -70,7 +132,9 @@ def output_folder(
     if not folder and op.params.WRITES_BESIDE:
         folder = beside_folder(op, params)
     elif not folder:
-        folder = default_outdir or os.path.dirname(first_input(params))
+        if any(f.name == "outdir" for f in op.fields()):
+            folder = default_outdir
+        folder = folder or os.path.dirname(first_input(params))
     return folder_key(folder) if folder else ""
 
 
@@ -124,4 +188,6 @@ def write_folders(
             and os.path.isdir(value)
         ):
             folders.add(folder_key(value))
-    return frozenset(folders)
+    # Omitted outdir isn't a common destination when the operation reports
+    # the folders it actually writes (such as an explicit reference library).
+    return frozenset(folders - {""} or folders)

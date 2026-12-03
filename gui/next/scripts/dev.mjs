@@ -3,6 +3,7 @@ import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
 import { createMockServer } from "../dev-mock/mock-server/server.mjs";
+import { guidedAncestryBody } from "./mock-ancestry.mjs";
 import { formatToolResponse } from "./preview-tools.mjs";
 import { connectRealApi } from "./real-api.mjs";
 
@@ -26,6 +27,11 @@ const port = Number(values.port);
 const speed = Number(values["mock-speed"]);
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid --port");
 if (!Number.isFinite(speed) || speed < 0) throw new Error("Invalid --mock-speed");
+const guideOps = new Set([
+  "/v1/ops/microarray", "/v1/ops/qc/ancestry", "/v1/ops/lineage/y-haplogroup", "/v1/ops/lineage/mt-haplogroup",
+  "/v1/ops/bam/to-cram", "/v1/ops/bam/to-bam", "/v1/ops/bam/sort",
+  "/v1/ops/bam/unalign", "/v1/ops/bam/to-ubam", "/v1/ops/extract/bam-subset",
+]);
 if (!["mock", "real"].includes(values.api)) throw new Error("--api must be mock or real");
 for (const option of ["mock-guided", "mock-tool-jobs"]) {
   if (values[option] && (values.api !== "mock" || values.host !== "127.0.0.1")) {
@@ -44,7 +50,10 @@ if (values["library-edits"] &&
 let mock;
 let target = real?.target;
 if (!target) {
-  ({ server: mock } = createMockServer({ speed, formatResponse: formatToolResponse }));
+  ({ server: mock } = createMockServer({
+    speed, formatResponse: formatToolResponse,
+    prepareOperation: values["mock-guided"] ? guidedAncestryBody : undefined,
+  }));
   mock.listen(0, "127.0.0.1");
   await once(mock, "listening");
   target = `http://127.0.0.1:${mock.address().port}`;
@@ -60,6 +69,7 @@ try {
     define: {
       __WGSE_LIBRARY_EDITS__: JSON.stringify(values["library-edits"] === true),
       __WGSE_REAL_PREVIEW__: JSON.stringify(real !== null),
+      __WGSE_MOCK_GUIDED__: JSON.stringify(values["mock-guided"] === true),
     },
     plugins: [{
       name: "next-preview-api",
@@ -71,20 +81,22 @@ try {
           const ops = /^\/v1\/ops(?:\/[a-z0-9-]+(?:\/[a-z0-9-]+)*)?$/;
           const testJob = values["mock-tool-jobs"] && request.method === "POST" && route !== "/v1/ops" && ops.test(route);
           const knownRead = request.method === "GET" &&
-            (/^\/v1\/(?:library|disks|jobs\/[A-Za-z0-9-]+(?:\/events)?)$/.test(route) ||
+            (/^\/v1\/(?:library|disks|jobs(?:\/[A-Za-z0-9-]+(?:\/(?:events|log))?)?)$/.test(route) ||
               (!real && (ops.test(route) || route === "/v1/system")));
           const mockEstimate = !real && request.method === "POST" && route === "/v1/estimate";
-          const guidedOperation = route === "/v1/ops/microarray";
+          const guidedOperation = guideOps.has(route);
           const guided = values["mock-guided"] && request.headers.host === `127.0.0.1:${port}` && (
             (request.method === "GET" && guidedOperation)
             || (request.method === "POST" && guidedOperation
               && request.headers.origin === `http://127.0.0.1:${port}` && request.headers["content-type"] === "application/json")
           );
+          const libraryWrite = (
+            (request.method === "POST" && ["/v1/library/register", "/v1/library/suggest"].includes(route) &&
+              request.headers["content-type"] === "application/json") ||
+            (request.method === "DELETE" && route === "/v1/library/suggest")
+          ) && request.headers.origin === `http://${request.headers.host}`;
           const editing = values["library-edits"] && (
-            (request.method === "GET" && route === "/v1/browse") ||
-            (request.method === "POST" && route === "/v1/library/register" &&
-              request.headers["content-type"] === "application/json" &&
-              request.headers.origin === `http://${request.headers.host}`)
+            (request.method === "GET" && route === "/v1/browse") || libraryWrite
           );
           if ((knownRead || editing || guided || mockEstimate || testJob) && !request.headers.authorization &&
               !request.headers.cookie && !request.headers["x-gfc-token"]) return next();
