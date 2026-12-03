@@ -356,6 +356,45 @@ test("#1992: Next submissions stay offline before consent and keep CLI path and 
   assert.equal(submissions.length, 6);
 });
 
+test("#1992: Next leaves the conversion move opt-in and confirmation with the CLI", async (t) => {
+  let allowed = false;
+  const { baseURL } = await bridgeServer(t, async (request, response) => {
+    let raw = "";
+    for await (const chunk of request) raw += chunk;
+    const body = raw && JSON.parse(raw);
+    response.setHeader("content-type", "application/json");
+    if (request.method === "GET") {
+      return response.end(JSON.stringify({ destructive_allowed: allowed }));
+    }
+    if (body.network !== "off" || request.headers.authorization !== `Bearer ${cliBearer}`) {
+      return response.writeHead(500).end("{}");
+    }
+    if (request.url.endsWith("/verify-conversion")) {
+      if (body.conversion_job_id !== "conversion-1") return response.writeHead(400).end("{}");
+    } else {
+      if (!allowed) return response.writeHead(403).end('{"error":{"code":"destructive"}}');
+      if (body.confirmed !== true || body.verification_job_id !== "verification-1") {
+        return response.writeHead(400).end('{"error":{"code":"confirmation_required"}}');
+      }
+    }
+    return response.writeHead(202).end(JSON.stringify({ id: request.headers["x-wgse-job-id"] }));
+  });
+  const verify = "/v1/ops/bam/verify-conversion";
+  const move = "/v1/ops/bam/remove-source";
+  const headers = { "x-wgse-job-id": "b88856fa-8b78-43c2-908d-ee0ee84dc4a2" };
+  assert.equal((await apiFetch(baseURL, verify, { body: { conversion_job_id: "conversion-1" }, headers })).status, 202);
+  assert.equal((await (await apiFetch(baseURL, move)).json()).destructive_allowed, false);
+  const request = (confirmed) => apiFetch(baseURL, move, { body: { verification_job_id: "verification-1", confirmed }, headers });
+  const blocked = await request(true);
+  assert.equal(blocked.status, 403);
+  assert.equal((await blocked.json()).error.code, "destructive");
+  allowed = true;
+  assert.equal((await request(false)).status, 400);
+  const accepted = await request(true);
+  assert.equal(accepted.status, 202);
+  assert.equal((await accepted.json()).id, headers["x-wgse-job-id"]);
+});
+
 test("#1992: Next receives job events before EOF and closes the upstream after disconnect", { timeout: 5_000 }, async (t) => {
   const closed = Promise.withResolvers();
   const progress = 'id: 5\nevent: progress\ndata: {"fraction":0.5}\n\n';
