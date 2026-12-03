@@ -131,6 +131,93 @@ def test_1537_gui_transport_follows_openapi_response_fields(tmp_path: Path) -> N
     assert "reviewed?: boolean;" in render_typescript(document)
 
 
+def test_2006_served_realign_schema_groups_fields_without_changing_validation(
+    tmp_path: Path,
+) -> None:
+    with _serve(tmp_path, [tmp_path]) as client:
+        status, payload = client.request("GET", "/ops/realign")
+    assert status == 200
+    schema = payload["params"]
+    assert [group["id"] for group in schema["x-ui-groups"]][:3] == [
+        "essentials",
+        "aligner",
+        "resources",
+    ]
+    assert schema["properties"]["aligner"]["x-ui-group"] == "aligner"
+    assert schema["properties"]["prefer_native_gpu"]["x-ui-advanced"] is True
+    validator = Draft202012Validator(schema)
+    assert validator.is_valid({"input": "/example/a.bam"})
+    assert not validator.is_valid({"input": "/example/a.bam", "aligner": "unknown"})
+    assert not validator.is_valid({"aligner": "auto"})
+
+
+def test_1996_compute_capabilities_require_auth_and_only_expose_capabilities(
+    tmp_path: Path,
+) -> None:
+    with _serve(tmp_path, [tmp_path]) as client:
+        assert client.request("GET", "/system", token=None)[0] == 401
+        status, body = client.request("GET", "/system")
+    assert status == 200
+    validate(body, "Capabilities")
+    assert set(body) == {"architecture", "logical_cpus", "memory_bytes", "gpu"}
+
+
+def test_1998_stat_estimate_checks_inputs_without_preparing_output_or_job(
+    tmp_path: Path,
+) -> None:
+    allowed = tmp_path / "allowed"
+    allowed.mkdir()
+    reads = allowed / "sample.bam"
+    reads.write_bytes(b"fixture for file-size-only planning" * 10)
+    out = allowed / "new-output"
+    body = {"op": "bam/sort", "params": {"input": str(reads), "outdir": str(out)}}
+    with _serve(tmp_path, [allowed]) as client:
+        assert client.request("POST", "/estimate", body, token=None)[0] == 401
+        status, estimate = client.request("POST", "/estimate", body)
+        assert status == 200
+        validate(estimate, "Estimate")
+        assert estimate["ready"] and estimate["steps"]
+        assert estimate["output_bytes"] > 0 and estimate["temp_bytes"] > 0
+        assert estimate["memory_bytes"] is None
+        assert client.request("GET", "/jobs")[1]["jobs"] == []
+        assert not out.exists()
+        body["params"]["input"] = str(tmp_path / "outside.bam")
+        assert client.request("POST", "/estimate", body)[1]["error"]["code"] == (
+            "path_not_allowed"
+        )
+        body["op"] = "bam/unindex"
+        body["params"] = {"input": str(reads)}
+        assert client.request("POST", "/estimate", body)[1]["error"]["code"] == (
+            "destructive"
+        )
+
+
+def test_2003_preflight_reports_stable_reference_and_index_diagnostics(
+    tmp_path: Path,
+) -> None:
+    reads = tmp_path / "sample.bam"
+    reads.touch()
+    with _serve(tmp_path, [tmp_path]) as client:
+        status, missing = client.request(
+            "POST",
+            "/estimate",
+            {
+                "op": "realign",
+                "params": {"input": str(reads), "ref": str(tmp_path / "missing.fa")},
+            },
+        )
+        assert status == 200 and not missing["ready"]
+        assert missing["diagnostics"][0]["code"] == "missing_reference"
+        status, unindexed = client.request(
+            "POST",
+            "/estimate",
+            {"op": "info/coverage-sample", "params": {"input": str(reads)}},
+        )
+        assert status == 200
+        assert unindexed["diagnostics"][0]["repair_op"] == "bam/index"
+        assert unindexed["diagnostics"][0]["code"] == "alignment_index_not_found"
+
+
 @pytest.mark.parametrize("full", [False, True])
 def test_929_job_projections_preserve_omission_and_extension_data(full: bool) -> None:
     job = Job("example", "info", "query", {"input": "sample.bam"})

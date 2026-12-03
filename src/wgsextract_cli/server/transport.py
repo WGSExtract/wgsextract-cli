@@ -23,6 +23,35 @@ class Error(TypedDict):
     error: ErrorDetail
 
 
+class Capabilities(TypedDict):
+    architecture: str | None
+    logical_cpus: int | None
+    memory_bytes: int | None
+    gpu: str | None
+
+
+class DiagnosticRequired(TypedDict):
+    code: str
+    field: str
+    severity: Literal["error", "warning"]
+    message: str
+
+
+class Diagnostic(DiagnosticRequired, total=False):
+    repair_op: str
+
+
+class Estimate(TypedDict):
+    ready: bool
+    diagnostics: list[Diagnostic]
+    steps: list[str]
+    memory_bytes: int | None
+    output_bytes: int | None
+    temp_bytes: int | None
+    download_bytes: int | None
+    uncertainty: list[str]
+
+
 class Health(TypedDict):
     ok: bool
     version: str

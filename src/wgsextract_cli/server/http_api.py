@@ -16,13 +16,13 @@ import socket
 import sys
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from http import HTTPStatus
 from threading import BoundedSemaphore
 from typing import Any
 from urllib.parse import SplitResult, parse_qs, urlsplit
 
 from wgsextract_cli import __version__
 
+from . import preflight
 from .http_limits import LimitedHandler, LimitedHTTPServer
 from .http_request import body_length, check_http_singletons, require_json
 from .job_logs import read_job_log
@@ -283,7 +283,9 @@ class Handler(LimitedHandler):
             self._check_request(path)
             for method, pattern, route in ROUTES:
                 if method == self.command and pattern.fullmatch(path):
-                    if route is Handler.run_op and body_length(self.headers):
+                    if route in (Handler.run_op, Handler.estimate) and body_length(
+                        self.headers
+                    ):
                         require_json(self.headers)
                     elif route is Handler.rerun_job:
                         self._require_empty_body()
@@ -381,6 +383,20 @@ class Handler(LimitedHandler):
             200,
             OperationDescription(
                 **op.describe(), command=op.command, params=op.schema()
+            ),
+        )
+
+    def system(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
+        self._send_json(200, preflight.capabilities())
+
+    def estimate(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
+        body = self._decode_body(self._read_body())
+        self._send_json(
+            200,
+            preflight.estimate(
+                body,
+                self.server.guard,
+                default_outdir=self.server.manager.default_outdir,
             ),
         )
 
@@ -504,6 +520,8 @@ ROUTES: list[tuple[str, re.Pattern[str], Route]] = [
         ("GET", "/v1/?", Handler.index),
         ("GET", "/v1/openapi.json", Handler.openapi),
         ("GET", "/v1/ops", Handler.list_ops),
+        ("GET", "/v1/system", Handler.system),
+        ("POST", "/v1/estimate", Handler.estimate),
         ("GET", f"/v1/ops/{_OP}", Handler.describe_op),
         ("POST", f"/v1/ops/{_OP}", Handler.run_op),
         ("GET", "/v1/jobs", Handler.list_jobs),
@@ -518,26 +536,6 @@ ROUTES: list[tuple[str, re.Pattern[str], Route]] = [
 
 
 # OpenAPI ---------------------------------------------------------------------
-
-
-def _response(description: str, schema: str) -> dict[str, Any]:
-    return {
-        "description": description,
-        "content": {
-            "application/json": {"schema": {"$ref": f"#/components/schemas/{schema}"}}
-        },
-    }
-
-
-def _errors(*codes: int) -> dict[str, Any]:
-    # Python 3.13 renamed the HTTP 413 phrase. Keep the published OpenAPI
-    # description identical across the Python versions that build or serve it.
-    return {
-        str(code): _response(
-            "Content Too Large" if code == 413 else HTTPStatus(code).phrase, "Error"
-        )
-        for code in codes
-    }
 
 
 _WAIT = {
@@ -573,12 +571,18 @@ def openapi_document(
 ) -> dict[str, Any]:
     """The OpenAPI 3.1 description of the HTTP API, generated from the API's
     Params classes."""
+    from .transport_schema import errors as _errors
+    from .transport_schema import response as _response
     from .transport_schema import response_schemas
     from .viewer_http import openapi_path
 
     schemas: dict[str, Any] = response_schemas()
     paths: dict[str, Any] = {}
     paths["/v1/viewer-file"] = openapi_path()
+    paths["/v1/estimate"] = preflight.openapi_path(
+        _response("Readiness and estimates", "Estimate"),
+        _errors(400, 401, 403, 404, 411, 413, 415),
+    )
     for op in operations().values():
         name = op.params.__name__
         schemas[name] = op.schema()
@@ -753,6 +757,7 @@ def openapi_document(
         ("/v1/health", "health", "Health"),
         ("/v1/", "index", "Index"),
         ("/v1/ops", "list_ops", "Operations"),
+        ("/v1/system", "system_capabilities", "Capabilities"),
     ):
         paths[path] = {
             "get": {

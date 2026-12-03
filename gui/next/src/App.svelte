@@ -4,6 +4,7 @@
   import { Monitor, Plus, Wrench } from "@lucide/svelte";
   import Sidebar from "./Sidebar.svelte";
   import GenomeTable from "./GenomeTable.svelte";
+  import ToolsPage from "./tools/ToolsPage.svelte";
   import { diskSize, readLibrary, watchJob, type Disk, type GenomeFile, type JobUpdate, type Person } from "./library.ts";
   import { text } from "./strings.ts";
 
@@ -25,6 +26,7 @@
   const scope = new AbortController();
   const selection = $derived(people.find((person) => route === `person/${encodeURIComponent(person.id)}`));
   const settings = $derived(route === "settings");
+  const tools = $derived(route === "tools" || route.startsWith("tools/"));
   const files = $derived(people.flatMap((person) => person.files).concat(unassigned));
   const needsFix = $derived(files.filter((file) => file.status === "needs_fix").length);
 
@@ -42,7 +44,7 @@
 
   $effect(() => {
     document.documentElement.dataset.theme = theme === "system" ? (systemDark ? "dark" : "light") : theme;
-    document.title = `${settings ? text.settings : selection?.name ?? text.library} · ${text.title}`;
+    document.title = `${settings ? text.settings : tools ? text.allTools : selection?.name ?? text.library} · ${text.title}`;
   });
 
   async function load(showLoading = true) {
@@ -112,7 +114,7 @@
 
 <a class="skip" href="#main" onclick={(event) => { event.preventDefault(); main.focus(); }}>{text.skip}</a>
 <div class="app">
-  <Sidebar {people} selection={selection?.id ?? null} {settings} />
+  <Sidebar {people} selection={selection?.id ?? null} {settings} {tools} />
   <header class="top">
     <span><Monitor size={16} aria-hidden="true" />{demo ? text.preview : text.local}</span>
     <label>{text.theme}
@@ -123,7 +125,9 @@
   </header>
   <main id="main" tabindex="-1" bind:this={main}>
     {#if updateError}<p role="alert">{text.updateFailed}</p>{/if}
-    {#if settings}
+    {#if tools}
+      <ToolsPage {route} />
+    {:else if settings}
       <h1>{text.settings}</h1>
       {#if !demo}
         <div class="settings">

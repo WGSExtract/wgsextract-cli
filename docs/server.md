@@ -134,6 +134,8 @@ A failed analysis is not an HTTP error. Its job finishes with status
 | `GET /v1/openapi.json` | The OpenAPI 3.1 document, also `wgsextract serve --openapi` |
 | `GET /v1/ops` | Operations: `op`, `kind` (`query` or `job`), `destructive` when a request may delete data, and a one-line summary |
 | `GET /v1/ops/{op}` | One operation and the JSON Schema of its parameters |
+| `GET /v1/system` | Local compute capabilities |
+| `POST /v1/estimate` | Check typed inputs and estimate resources without submitting a job |
 | `POST /v1/ops/{op}?wait=S&card=1` | Start the operation as a job; the body is its parameters. `card` asks for its result card (or not), overriding `serve --card` and `result_card` |
 | `GET /v1/jobs?status=` | Jobs, newest last |
 | `GET /v1/jobs/{id}?wait=S&full=1` | A job; with `wait`, block up to S seconds (≤600) for it to finish |
@@ -157,6 +159,32 @@ curl -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
 curl -N -H "Authorization: Bearer $TOKEN" "$URL/jobs/20260105-100425-986af7/events"
 curl -H "Authorization: Bearer $TOKEN" "$URL/jobs/20260105-100425-986af7?wait=600"
 ```
+
+### Form metadata and preflight
+
+The parameter schema may include an ordered `x-ui-groups` list (group `id`,
+fallback `label` and `label-key`) and field annotations `x-ui-group`,
+`x-ui-advanced`, `x-ui-order`, `x-ui-label`, `x-ui-help`, and the corresponding
+`x-ui-label-key` and `x-ui-help-key`. These are hints, not validation rules.
+Clients can ignore them; put required fields in Essentials and others in
+Options when an annotation or group is unknown.
+
+With the same bearer token, `GET /v1/system` returns `architecture`,
+`logical_cpus`, `memory_bytes` (capacity visible to the server), and `gpu`
+(`NVIDIA` if a working local probe finds a device). Unavailable readings
+are `null`. No serial numbers, device names, or hostnames are returned.
+
+`POST /v1/estimate` accepts `{"op": "bam/sort", "params": {…}}` with the same
+typed parameter and path checks, including destructive permission. It does
+not start a job, create output folders, or download anything. The response
+includes `ready`, `diagnostics` (`code`, `field`, `severity`, `message`, and
+an optional `repair_op` to open, not execute), `steps`, and separate
+`output_bytes`, `temp_bytes`, `memory_bytes`, `download_bytes`, and
+`uncertainty`. Unavailable estimates are `null`; zero means no demand. The
+sort estimate uses input size, not a read scan. A successful preflight is
+not a reservation, integrity check, or substitute for validation by the
+operation. Warnings such as an unconfirmed alignment index may depend on
+the operation's other options and do not by themselves block it.
 
 A submission can include `X-WGSE-Job-ID` with a client-generated lowercase
 UUIDv4. The HTTP server advertises this as `"client_job_ids": true` in its
