@@ -105,14 +105,14 @@ def test_issue1206_resume_ignores_file_named_like_thread_count(tmp_path, monkeyp
     checkpoint = (workspace / "parts.json").read_bytes()
 
     monkeypatch.chdir(tmp_path)
-    Path("1").write_text("not a pipeline input")
+    Path("1").write_text("not a pipeline input", encoding="utf-8")
     _stage_reads(tmp_path, reads)
 
     assert (workspace / "parts.json").read_bytes() == checkpoint
     assert _samtools("view", tmp_path / "staged.bam") == _samtools("view", baseline)
 
     # The same resume must reject changes to a real FASTQ argument.
-    with Path(reads.r1).open("a") as fastq:
+    with Path(reads.r1).open("a", encoding="utf-8") as fastq:
         fastq.write("\n")
     with pytest.raises(WGSExtractError, match="checkpoint inputs/settings changed"):
         _stage_reads(tmp_path, reads)
@@ -136,7 +136,9 @@ def test_issue1206_resume_rejects_changed_bwa_index(tmp_path, aligner, index_suf
     with pytest.raises(WGSExtractError):
         _stage_reads(tmp_path, reads, aligner=aligner, staged_output=str(tmp_path))
     workspace = workspace_path(str(tmp_path / "staged.bam"))
-    assert json.loads((workspace / "parts.json").read_text())["complete"]
+    assert json.loads((workspace / "parts.json").read_text(encoding="utf-8"))[
+        "complete"
+    ]
 
     with Path(reads.ref + index_suffix).open("ab") as index:
         index.write(b"\n")
@@ -208,7 +210,7 @@ def test_issue872_compressed_parts_preserve_duplicate_flags_and_rg_order(
         ]
     assert "\tzI:" not in actual
     assert Path(output + (".bai" if fmt == "BAM" else ".crai")).is_file()
-    checkpoint = json.loads((workspace / "parts.json").read_text())
+    checkpoint = json.loads((workspace / "parts.json").read_text(encoding="utf-8"))
     assert checkpoint["complete"]
     assert checkpoint["records"] == len(expected.splitlines())
     assert result.metrics["alignment_mode"] == "staged_metal"
@@ -311,7 +313,7 @@ def test_issue872_failed_encoding_resumes_validated_parts_without_remapping(tmp_
     assert not (workspace / "unsorted.bam").exists()
     invalid = json.loads(checkpoint)
     invalid["parts"][0]["name"] = "../outside.bam"
-    (workspace / "parts.json").write_text(json.dumps(invalid))
+    (workspace / "parts.json").write_text(json.dumps(invalid), encoding="utf-8")
     with pytest.raises(WGSExtractError, match="checkpoint path"):
         run_staged_alignment(
             command,
@@ -470,7 +472,7 @@ def test_issue872_staged_estimate_includes_extraction_reserve_and_raw_resume_cre
     workspace.mkdir()
     raw = workspace / "unsorted.bam"
     sparse_truncate(raw, 80 * GIB)
-    (workspace / "alignment.json").write_text("{}", newline="\n")
+    (workspace / "alignment.json").write_text("{}", encoding="utf-8", newline="\n")
     resumed = estimate_resources(
         "realign", threads="3", staged_workspace=str(workspace), **options
     )
@@ -732,6 +734,7 @@ def test_issue872_event_cancellation_reaps_staged_sort_child(tmp_path):
     header.write_text(
         "@HD\tVN:1.6\n@SQ\tSN:chr1\tLN:1000\n@RG\tID:r\tSM:r\n"
         "read\t4\t*\t0\t0\t*\t*\t0\t0\tA\tF\tRG:Z:r\n",
+        encoding="utf-8",
         newline="\n",
     )
     cancel = threading.Event()

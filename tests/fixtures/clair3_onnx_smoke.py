@@ -90,6 +90,7 @@ def _smoke_stage(output: Path, stage: str, labels: int) -> None:
         ],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=False,
     )
     if not rejected.returncode or "pinned SHA-256" not in rejected.stderr:

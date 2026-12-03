@@ -61,9 +61,9 @@ os.environ.update(GIT_TERMINAL_PROMPT="0", GIT_CONFIG_NOSYSTEM="1",
 os.environ["PATH"] = str(pathlib.Path.home() / ".pixi/bin") + os.pathsep + os.environ["PATH"]
 url = "https://github.com/WGSExtract/wgsextract-cli.git"
 effective_url = subprocess.check_output(["git", "ls-remote", "--get-url", url],
-                                        text=True).strip()
+                                        encoding="utf-8").strip()
 http_config = subprocess.run(["git", "config", "--name-only", "--get-regexp",
-                              "^http[.]"], capture_output=True, text=True)
+                              "^http[.]"], capture_output=True, encoding="utf-8")
 if effective_url != url or http_config.returncode != 1:
     raise ValueError("Remote checkout must use unmodified public HTTPS without HTTP overrides")
 worktree = root / "scratch" / ("certify-" + request["sha"])
@@ -85,9 +85,9 @@ if not worktree.exists():
                     str(worktree), request["sha"]], check=True)
 os.chdir(worktree)
 check_space()
-head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+head = subprocess.check_output(["git", "rev-parse", "HEAD"], encoding="utf-8").strip()
 dirty = subprocess.check_output(
-    ["git", "status", "--porcelain", "--untracked-files=all"], text=True)
+    ["git", "status", "--porcelain", "--untracked-files=all"], encoding="utf-8")
 if head != request["sha"] or dirty:
     raise ValueError("Remote checkout is dirty or HEAD changed before execution")
 command = ["pixi", "run", "--no-install", "python", "-X", "utf8",

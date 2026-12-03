@@ -50,12 +50,12 @@ def test_existing_fastqs_are_reused_and_kept(tmp_path, monkeypatch, source):
     fakes = _Fakes(monkeypatch)
     pair = (str(tmp_path / "x_R1.fq.gz"), str(tmp_path / "x_R2.fq.gz"))
     for path in pair:
-        Path(path).write_text("reads")
+        Path(path).write_text("reads", encoding="utf-8")
 
     realign.run(_args(source))
 
     assert fakes.extracted == [] and fakes.aligned == [pair]
-    assert all(Path(p).read_text() == "reads" for p in pair)
+    assert all(Path(p).read_text(encoding="utf-8") == "reads" for p in pair)
 
 
 @needs_tools("samtools")
@@ -65,16 +65,19 @@ def test_mem2_realign_prepares_missing_fai_before_index_preflight(
     fakes = _Fakes(monkeypatch)
     monkeypatch.setattr(alignment_memory, "available_memory", lambda: 8 * 1024**3)
     ref = tmp_path / "ref.fa"
-    ref.write_text(">chr1\nACGT\n")
+    ref.write_text(">chr1\nACGT\n", encoding="utf-8")
     pair = (str(tmp_path / "r1.fq"), str(tmp_path / "r2.fq"))
     for path in pair:
-        Path(path).write_text("@r\nA\n+\nI\n")
+        Path(path).write_text("@r\nA\n+\nI\n", encoding="utf-8")
     assert not Path(str(ref) + ".fai").exists()
     assert not Path(str(ref) + ".ann").exists()
 
     realign.run(_args(source, ref=str(ref), aligner="bwa-mem2", r1=pair[0], r2=pair[1]))
 
-    assert Path(str(ref) + ".fai").read_text().split("\t")[:2] == ["chr1", "4"]
+    assert Path(str(ref) + ".fai").read_text(encoding="utf-8").split("\t")[:2] == [
+        "chr1",
+        "4",
+    ]
     assert fakes.aligned == [pair]
 
 
@@ -83,7 +86,7 @@ def test_force_extract_streams_without_touching_existing_fastqs(
 ):
     fakes = _Fakes(monkeypatch)
     for name in ("x_R1.fastq.gz", "x_R2.fastq.gz"):
-        (tmp_path / name).write_text("stale")
+        (tmp_path / name).write_text("stale", encoding="utf-8")
     outdir = tmp_path / "out"
 
     realign.run(_args(source, outdir=str(outdir), force_extract=True))
@@ -93,13 +96,13 @@ def test_force_extract_streams_without_touching_existing_fastqs(
     assert fakes.streamed[0]["read_paths"] == [str(source)]
     assert not any(Path(p).exists() for p in pair)
     # The pair beside the input is not this run's to delete.
-    assert (tmp_path / "x_R1.fastq.gz").read_text() == "stale"
+    assert (tmp_path / "x_R1.fastq.gz").read_text(encoding="utf-8") == "stale"
 
 
 def test_reads_passed_in_are_aligned_and_never_deleted(tmp_path, monkeypatch, source):
     fakes = _Fakes(monkeypatch)
     r1 = tmp_path / "reads.fq"
-    r1.write_text("reads")
+    r1.write_text("reads", encoding="utf-8")
 
     realign.run(_args(source, r1=str(r1)))
 
@@ -116,7 +119,7 @@ def test_failed_extraction_leaves_no_truncated_fastqs(
     fakes = _Fakes(monkeypatch)
 
     def truncated(_input, r1, r2, **_kwargs):
-        Path(r1).write_text("@r\nAC")
+        Path(r1).write_text("@r\nAC", encoding="utf-8")
         raise error
 
     monkeypatch.setattr(realign_steps, "alignments_to_fastq", truncated)

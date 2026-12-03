@@ -86,7 +86,7 @@ def _records(vcf: Path, region: str | None = None) -> list[tuple[str, ...]]:
     query = [get_tool_path("bcftools"), "query", "-f", "%CHROM %POS %INFO/END\n"]
     query += ["-r", region] if region else []
     out = subprocess.run(
-        [*query, str(vcf)], capture_output=True, text=True, check=True
+        [*query, str(vcf)], capture_output=True, encoding="utf-8", check=True
     ).stdout
     return [tuple(line.split()) for line in out.splitlines()]
 
@@ -150,7 +150,7 @@ def test_delly_1250_finds_deletion_in_later_region(tmp_path, command, bed):
     region = "chr1:1-10000 , chr1:20000-40000"
     if bed:
         path = tmp_path / "targets, with spaces.bed"
-        path.write_text("# targets\nchr1\t0\t10000\nchr1\t19999\t40000\n")
+        path.write_text("# targets\nchr1\t0\t10000\nchr1\t19999\t40000\n", encoding="utf-8")  # fmt: skip
         region = str(path)
     out = tmp_path / "out"
     if command == "call":
@@ -197,7 +197,7 @@ def test_delly_1250_rejects_invalid_bed_file(tmp_path, kind):
 @needs_delly
 def test_vcf_call_1250_keeps_snps_in_grouped_coordinate_interval(tmp_path):
     bam, ref = _sample(tmp_path)
-    seq = Path(ref).read_text().splitlines()[1]
+    seq = Path(ref).read_text(encoding="utf-8").splitlines()[1]
     # Make a SNP in the first target, a SNP outside both targets, and a matching
     # reference dictionary for the SNP caller (which does not allow a subset).
     for pos in (5000, 15000):
@@ -411,7 +411,7 @@ class _LongReadCallers:
         self._data = {"log": str(bindir / "calls.jsonl"), "fail": "", "records": ""}
         self.records = "chr1\t30000\tdel\tN\t<DEL>\t60\tPASS\tSVTYPE=DEL;END=32000\n"
         header = bindir / "header.vcf"
-        header.write_text(SV_VCF)
+        header.write_text(SV_VCF, encoding="utf-8")
         for name in tools:
             python_tool(
                 bindir,
@@ -423,7 +423,7 @@ class _LongReadCallers:
 
     def _set(self, key, value):
         self._data[key] = value
-        self._state.write_text(json.dumps(self._data))
+        self._state.write_text(json.dumps(self._data), encoding="utf-8")
 
     @property
     def records(self) -> str:
@@ -446,7 +446,7 @@ class _LongReadCallers:
         log = Path(self._data["log"])
         if not log.exists():
             return []
-        return [json.loads(line) for line in log.read_text().splitlines()]
+        return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]  # fmt: skip
 
     @property
     def calls(self) -> list[list[str]]:
@@ -490,7 +490,7 @@ def long_read(tmp_path, monkeypatch):
 def test_pacbio_runs_pbsv_discover_then_call(tmp_path, long_read):
     callers, bam, ref = long_read
     repeats = tmp_path / "trf.bed"
-    repeats.write_text("chr1\t0\t100\n")
+    repeats.write_text("chr1\t0\t100\n", encoding="utf-8")
     out = tmp_path / "out"
     _run("sv", bam, ref, out, "--pacbio", "--tandem-repeats", str(repeats))
 
@@ -582,7 +582,7 @@ def test_sniffles_1250_calls_and_checks_every_region(tmp_path, long_read, bed):
     region = "chr1:1-10,chr1:20,000-40,000"
     if bed:
         region = str(tmp_path / "targets.bed")
-        Path(region).write_text("track name=targets\nchr1\t0\t10\nchr1\t19999\t40000\n")
+        Path(region).write_text("track name=targets\nchr1\t0\t10\nchr1\t19999\t40000\n", encoding="utf-8")  # fmt: skip
     result = _sv(bam, ref, tmp_path, caller="sniffles", region=region, qc_min_depth=7)
     (run,) = callers.runs
     assert run["bed"].splitlines() == ["chr1\t0\t10", "chr1\t19999\t40000"]
@@ -675,7 +675,7 @@ def test_ont_input_runs_sniffles_by_default(tmp_path, long_read, flags, caplog):
     caplog.set_level(logging.INFO)
     bam = _platform_bam(tmp_path, "ONT")
     repeats = tmp_path / "trf.bed"
-    repeats.write_text("chr1\t0\t100\n")
+    repeats.write_text("chr1\t0\t100\n", encoding="utf-8")
     out = tmp_path / "out"
     _run("sv", bam, ref, out, *flags, "--tandem-repeats", str(repeats))
     (cmd,) = callers.calls

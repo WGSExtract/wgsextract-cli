@@ -38,7 +38,9 @@ def test_available_even_invalid_app_evidence_is_always_sent_to_the_oracle(
     present = "install-lab-windows-app-pinned"
     path = tmp_path / present / "results"
     path.mkdir(parents=True)
-    (path / "lab-run.json").write_text("invalid evidence must be judged, not hidden")
+    (path / "lab-run.json").write_text(
+        "invalid evidence must be judged, not hidden", encoding="utf-8"
+    )
     missing = "install-lab-windows-app-tree"
     assert (
         main(["--root", str(tmp_path), "--app-job-result", "failure", missing, present])

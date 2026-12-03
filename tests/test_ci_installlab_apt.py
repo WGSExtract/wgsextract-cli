@@ -103,6 +103,7 @@ def test_1465_warm_apt_cache_installs_without_ubuntu_mirrors(tmp_path: Path) -> 
         [*client, "info", "--format", "{{.OSType}}"],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         timeout=15,
     )
     if daemon.returncode or daemon.stdout.strip() != "linux":
@@ -133,13 +134,13 @@ def test_1465_warm_apt_cache_installs_without_ubuntu_mirrors(tmp_path: Path) -> 
             guest = subprocess.check_output(
                 [*run, *mounts, "-d", "--network", "none", "--pull", "never",
                  UBUNTU_IMAGE, "sleep", "infinity"],
-                text=True, timeout=30,
+                text=True, encoding="utf-8", timeout=30,
             ).strip()  # fmt: skip
             offline = subprocess.run(
                 [*client, "exec", guest, "bash", "-ec",
                  f"{command}\njq --version\napt-cache show git > /dev/null\n"
                  "test -s /etc/apt/ci-ubuntu-mirrors.txt"],
-                capture_output=True, text=True, timeout=90,
+                capture_output=True, text=True, encoding="utf-8", timeout=90,
             )  # fmt: skip
             assert offline.returncode == 0, offline.stdout + offline.stderr
             assert "from the cached package lists and .debs" in offline.stdout

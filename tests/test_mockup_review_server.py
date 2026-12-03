@@ -41,19 +41,25 @@ def bare_repo(tmp_path: Path) -> Path:
     git(source, "config", "user.name", "Reviewer")
     mockups = source / "gui/mockups"
     mockups.mkdir(parents=True)
-    (mockups / "index.html").write_text('<body data-page-id="index">Main idea</body>')
-    (mockups / "serve.py").write_text("never execute this")
+    (mockups / "index.html").write_text(
+        '<body data-page-id="index">Main idea</body>', encoding="utf-8"
+    )
+    (mockups / "serve.py").write_text("never execute this", encoding="utf-8")
     (mockups / "leak.txt").symlink_to("/etc/passwd")
     git(source, "add", ".")
     git(source, "commit", "-m", "main")
     git(source, "checkout", "-b", "mockups/x")
-    (mockups / "index.html").write_text('<body data-page-id="index">Idea X</body>')
+    (mockups / "index.html").write_text(
+        '<body data-page-id="index">Idea X</body>', encoding="utf-8"
+    )
     (mockups / "review.html").write_text(
-        '<body data-page-id="custom-page">Custom</body>'
+        '<body data-page-id="custom-page">Custom</body>', encoding="utf-8"
     )
     (mockups / "shared/data/igv").mkdir(parents=True)
-    (mockups / "shared/data/igv/demo.cram").write_text("CRAM demo")
-    (mockups / "shared/data/igv/genes.bed").write_text("chr1\t0\t10\tGENE")
+    (mockups / "shared/data/igv/demo.cram").write_text("CRAM demo", encoding="utf-8")
+    (mockups / "shared/data/igv/genes.bed").write_text(
+        "chr1\t0\t10\tGENE", encoding="utf-8"
+    )
     git(source, "add", ".")
     git(source, "commit", "-m", "idea")
     bare = tmp_path / "repo.git"
@@ -87,7 +93,7 @@ def offline_remote() -> Iterator[tuple[str, threading.Event]]:
 @contextmanager
 def running(tmp_path: Path, *args: str, wait_for_pages: bool = True) -> Iterator[str]:
     log = tmp_path / "server.log"
-    with log.open("w") as output:
+    with log.open("w", encoding="utf-8") as output:
         process = subprocess.Popen(
             [sys.executable, str(SCRIPT), "--port", "0", *args],
             stdout=output,
@@ -95,7 +101,9 @@ def running(tmp_path: Path, *args: str, wait_for_pages: bool = True) -> Iterator
         )
         try:
             for _ in range(200):
-                match = re.search(r"on (http://127\.0\.0\.1:\d+/)", log.read_text())
+                match = re.search(
+                    r"on (http://127\.0\.0\.1:\d+/)", log.read_text(encoding="utf-8")
+                )
                 if match:
                     base = match.group(1).rstrip("/")
                     assert request(base, "/api/health")["ok"]
@@ -108,9 +116,9 @@ def running(tmp_path: Path, *args: str, wait_for_pages: bool = True) -> Iterator
                     yield base
                     return
                 if process.poll() is not None:
-                    pytest.fail(log.read_text())
+                    pytest.fail(log.read_text(encoding="utf-8"))
                 time.sleep(0.05)
-            pytest.fail("server never became ready: " + log.read_text())
+            pytest.fail("server never became ready: " + log.read_text(encoding="utf-8"))
         finally:
             process.terminate()
             process.wait(timeout=10)
@@ -232,13 +240,15 @@ def test_776_shared_notes_roundtrip_and_restart(
         capture_output=True,
     )
     assert (
-        json.loads((dest / "index.json").read_text())["notes"]["nshared"]["text"]
+        json.loads((dest / "index.json").read_text(encoding="utf-8"))["notes"][
+            "nshared"
+        ]["text"]
         == "main"
     )
     assert (
-        json.loads(next((dest / "preview").glob("x-*/index.json")).read_text())[
-            "notes"
-        ]["nshared"]["text"]
+        json.loads(
+            next((dest / "preview").glob("x-*/index.json")).read_text(encoding="utf-8")
+        )["notes"]["nshared"]["text"]
         == "mockups/x"
     )
     imported_db = tmp_path / "imported.db"
@@ -287,7 +297,7 @@ def test_776_refreshes_main_and_removes_deleted_ideas(
             },
         )
         git(source, "checkout", "main")
-        (source / "gui/mockups/index.html").write_text("Updated main")
+        (source / "gui/mockups/index.html").write_text("Updated main", encoding="utf-8")
         git(source, "add", ".")
         git(source, "commit", "-m", "update")
         git(source, "branch", "-D", "mockups/x")
@@ -316,10 +326,10 @@ def test_776_colliding_slugs_and_preview_main_never_exchange_notes(
     source = bare_repo.parent / "source"
     for branch in ("mockups/foo_", "mockups/foo"):
         git(source, "checkout", "-b", branch, "main")
-        (source / "gui/mockups/index.html").write_text(branch)
+        (source / "gui/mockups/index.html").write_text(branch, encoding="utf-8")
         shared = source / "gui/mockups/shared/data/jobs.js"
         shared.parent.mkdir(parents=True, exist_ok=True)
-        shared.write_text(branch + " application asset")
+        shared.write_text(branch + " application asset", encoding="utf-8")
         git(source, "add", ".")
         git(source, "commit", "-m", branch)
     git(source, "branch", "mockups/main", "main")
@@ -348,7 +358,7 @@ def test_776_colliding_slugs_and_preview_main_never_exchange_notes(
             )
         time.sleep(1.05)
         git(source, "checkout", "mockups/foo_")
-        (source / "gui/mockups/index.html").write_text("Updated Foo")
+        (source / "gui/mockups/index.html").write_text("Updated Foo", encoding="utf-8")
         git(source, "add", ".")
         git(source, "commit", "-m", "ordinary push reorders colliding previews")
         for _ in range(100):
@@ -379,7 +389,7 @@ def test_776_online_backup_can_restore_notes(tmp_path: Path) -> None:
     backups = tmp_path / "backups"
     backups.mkdir()
     for day in range(1, 16):
-        (backups / f"notes-200001{day:02d}.db").write_text("old")
+        (backups / f"notes-200001{day:02d}.db").write_text("old", encoding="utf-8")
     with running(tmp_path, "--db", str(db)) as base:
         request(
             base,
@@ -437,7 +447,9 @@ def test_776_offline_start_keeps_notes_available_and_retries(
         )
         if cache != "empty":
             git(source, "checkout", "main")
-            (source / "gui/mockups/index.html").write_text("Newest cached main")
+            (source / "gui/mockups/index.html").write_text(
+                "Newest cached main", encoding="utf-8"
+            )
             git(source, "add", ".")
             git(source, "commit", "-m", "newest main")
             for _ in range(100):
@@ -469,7 +481,9 @@ def test_776_offline_start_keeps_notes_available_and_retries(
                 read(base, "/")
             assert error.value.code == 404
         git(source, "checkout", "main")
-        (source / "gui/mockups/index.html").write_text("Recovered online")
+        (source / "gui/mockups/index.html").write_text(
+            "Recovered online", encoding="utf-8"
+        )
         git(source, "add", ".")
         git(source, "commit", "-m", "network restored")
         git(
@@ -503,7 +517,7 @@ def test_776_file_mode_still_writes_repo_feedback(tmp_path: Path) -> None:
                 "note": {"id": "nfile", "author": "Randy", "text": "File mode"},
             },
         )
-    saved = json.loads((feedback / "index.json").read_text())
+    saved = json.loads((feedback / "index.json").read_text(encoding="utf-8"))
     assert saved["notes"]["nfile"]["text"] == "File mode"
     assert saved["about"]
     with running(tmp_path, "--feedback-dir", str(feedback)) as base:

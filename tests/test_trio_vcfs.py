@@ -47,7 +47,8 @@ def _vcf(
         HEADER.replace("ID=chr1,length=100000", contig)
         + header
         + f"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t{sample}\n"
-        + "".join(line + "\n" for line in body)
+        + "".join(line + "\n" for line in body),
+        encoding="utf-8",
     )
     return bgzip_index(plain, path)
 
@@ -59,6 +60,7 @@ def _ids(vcf: str | Path, region: str | None = None) -> list[str]:
         query + (["-r", region] if region else []) + [str(vcf)],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=True,
     ).stdout
     return out.split()
@@ -251,7 +253,8 @@ def test_trio_needs_all_three_and_samples(tmp_path):
     sites_only = tmp_path / "sites.vcf"
     sites_only.write_text(
         "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=100000>\n"
-        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t100\t.\tA\tG\t50\t.\t.\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t100\t.\tA\tG\t50\t.\t.\n",
+        encoding="utf-8",
     )
     with pytest.raises(WGSExtractError, match="no samples"):
         run_wgsextract(
@@ -274,7 +277,8 @@ def test_trio_reports_high_impact_counts_when_annotated(tmp_path, caplog):
         + csq
         + "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
         + "chr1\t100\thigh\tA\tG\t50\tPASS\tCSQ=G|HIGH\tGT:GQ\t0/1:99\n"
-        + "chr1\t200\tlow\tA\tG\t50\tPASS\tCSQ=G|LOW\tGT:GQ\t0/1:99\n"
+        + "chr1\t200\tlow\tA\tG\t50\tPASS\tCSQ=G|LOW\tGT:GQ\t0/1:99\n",
+        encoding="utf-8",
     )
     parent = ["100 . A . 0/0:99", "200 . A . 0/0:99"]
     files = (
@@ -380,7 +384,7 @@ def test_838_missing_partial_or_unassessed_parent_is_reported_inconclusive(
         assert "inconclusive_parent_genotypes" in {w.code for w in result.warnings}
         query = subprocess.run(
             [get_tool_path("bcftools"), "query", "-f", "[%GT ]\n", str(unresolved)],
-            capture_output=True, text=True, check=True,
+            capture_output=True, text=True, encoding="utf-8", check=True,
         ).stdout.split()  # fmt: skip
         assert query == ["0/1", gt, "0/0"]
         report = personal_report.build_report(out)
@@ -409,7 +413,8 @@ def test_1897_joint_vcf_roles_follow_selected_sample_names(
     plain.write_text(
         HEADER
         + "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tDAD\tKID\tMOM\n"
-        + "chr1\t100\tcandidate\tA\tG\t50\tPASS\t.\tGT:GQ\t0/0:99\t0/1:99\t0/0:99\n"
+        + "chr1\t100\tcandidate\tA\tG\t50\tPASS\t.\tGT:GQ\t0/0:99\t0/1:99\t0/0:99\n",
+        encoding="utf-8",
     )
     family = bgzip_index(plain)
     files = (family, family, family)
@@ -425,9 +430,9 @@ def test_1897_joint_vcf_roles_follow_selected_sample_names(
             "--outdir", str(out), *args,
         ])  # fmt: skip
         assert _ids(out / "trio_denovo.vcf.gz") == ["candidate"]
-        metrics = json.loads((out / "manifests" / "trio.manifest.json").read_text())[
-            "metrics"
-        ]
+        metrics = json.loads(
+            (out / "manifests" / "trio.manifest.json").read_text(encoding="utf-8")
+        )["metrics"]
         assert [metrics[f"{role}_sample"] for role in ("proband", "mother", "father")] == [
             "KID", "MOM", "DAD",
         ]  # fmt: skip
@@ -482,7 +487,8 @@ def test_1897_failed_child_calls_do_not_enter_denovo_file_or_count(
             + '##FILTER=<ID=LowQual,Description="Low quality">\n'
             + '##FORMAT=<Number=1,ID=FT,Type=String,Description="Genotype filter">\n'
             + f"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t{role}\n"
-            + "".join(rows)
+            + "".join(rows),
+            encoding="utf-8",
         )
         files[role] = Path(bgzip_index(plain))
     out = tmp_path / "out"
@@ -513,10 +519,11 @@ def test_filter_keeps_the_region_and_expression_outside_gaps(tmp_path):
         ],
     )
     ref = tmp_path / "ref.fa"
-    ref.write_text(">chr1\n" + "A" * 100000 + "\n")
+    ref.write_text(">chr1\n" + "A" * 100000 + "\n", encoding="utf-8")
     (tmp_path / "ref_nbin.csv").write_text(
         "#SN\tBinID\tStart\tSize\nchr1\t1\t139\t20\nmalformed line\n"
-        "chr1\t2\tnot-a-number\t5\n"
+        "chr1\t2\tnot-a-number\t5\n",
+        encoding="utf-8",
     )
     run_wgsextract(
         "vcf", "filter", "--vcf-input", vcf, "--ref", str(ref), "--region",
@@ -529,7 +536,7 @@ def test_filter_keeps_the_region_and_expression_outside_gaps(tmp_path):
 def test_filter_without_gap_sidecar_warns_and_keeps_everything(tmp_path, caplog):
     vcf = _vcf(tmp_path / "s.vcf.gz", ["150 a A G 0/1:99"])
     ref = tmp_path / "ref.fa"
-    ref.write_text(">chr1\n" + "A" * 1000 + "\n")
+    ref.write_text(">chr1\n" + "A" * 1000 + "\n", encoding="utf-8")
     with caplog.at_level(logging.WARNING):
         run_wgsextract(
             "vcf", "filter", "--vcf-input", vcf, "--ref", str(ref),
@@ -582,7 +589,8 @@ def test_838_parent_without_gq_field_is_unassessed(tmp_path):
             "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=100000>\n"
             '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
             f"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t{role}\n"
-            f"chr1\t100\tcandidate\tA\tG\t50\tPASS\t.\tGT\t{gt}\n"
+            f"chr1\t100\tcandidate\tA\tG\t50\tPASS\t.\tGT\t{gt}\n",
+            encoding="utf-8",
         )
         files.append(bgzip_index(plain))
     out = tmp_path / "out"
@@ -609,7 +617,8 @@ def test_838_filtered_parent_is_inconclusive_despite_high_gq(tmp_path, parent_fi
                 for pos, vid, gt in zip(
                     (100, 200), ("denovo", "comphet"), genotypes, strict=True
                 )
-            )
+            ),
+            encoding="utf-8",
         )
         files.append(bgzip_index(plain))
     out = tmp_path / "out"
@@ -642,8 +651,8 @@ def test_838_inconclusive_output_cannot_overwrite_a_trio_input(tmp_path, alias):
         import gzip
 
         plain = output.with_suffix("")
-        with gzip.open(files[0], "rt") as source:
-            plain.write_text(source.read())
+        with gzip.open(files[0], "rt", encoding="utf-8") as source:
+            plain.write_text(source.read(), encoding="utf-8")
         files[0] = str(plain)
     elif alias == "original":
         Path(files[0]).rename(output)
@@ -700,7 +709,8 @@ def test_trio_normalizes_parent_contigs_without_proband_records(
             + ('##ALT=<ID=*,Description="Any other allele">\n' if gvcf else "")
             + f"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t{role}\n"
             + f"1\t500\t.\tT\t{alt}\t50\tPASS\t{info}\tGT:GQ\t0/0:40\n"
-            + f"{contig}\t100\t.\tT\t{alt}\t50\tPASS\t{info}\tGT:GQ\t0/0:40\n"
+            + f"{contig}\t100\t.\tT\t{alt}\t50\tPASS\t{info}\tGT:GQ\t0/0:40\n",
+            encoding="utf-8",
         )
         parents.append(bgzip_index(plain, Path(str(plain) + ".gz")))
     out = tmp_path / "out"
@@ -711,12 +721,12 @@ def test_trio_normalizes_parent_contigs_without_proband_records(
     assert _ids(output) == ["dn"]
     query = subprocess.run(
         [get_tool_path("bcftools"), "query", "-f", "%CHROM[ %GT]\n", str(output)],
-        capture_output=True, text=True, check=True,
+        capture_output=True, text=True, encoding="utf-8", check=True,
     ).stdout.strip()  # fmt: skip
     assert query == "chr1 0/1 0/0 0/0"
     header = subprocess.run(
         [get_tool_path("bcftools"), "view", "-h", str(output)],
-        capture_output=True, text=True, check=True,
+        capture_output=True, text=True, encoding="utf-8", check=True,
     ).stdout  # fmt: skip
     assert f"##contig=<ID=chr{contig}," in header
     assert f"##contig=<ID={contig}," not in header

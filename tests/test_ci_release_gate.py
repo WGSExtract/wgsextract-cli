@@ -37,9 +37,9 @@ def test_release_gates_never_start_on_pr_queue_push_or_schedule(name: str) -> No
     assert event_path_filters(workflow, "workflow_dispatch") is not None
     for event in ("pull_request", "merge_group", "push", "schedule", "workflow_call"):
         assert event_path_filters(workflow, event) is None
-    assert (
-        f"uses: ./.github/workflows/{name}" not in (WORKFLOWS / "pr_ci.yml").read_text()
-    )
+    assert f"uses: ./.github/workflows/{name}" not in (
+        WORKFLOWS / "pr_ci.yml"
+    ).read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("name", gate.FULL_OS_GATES)
@@ -62,7 +62,7 @@ def test_release_os_lanes_can_dispatch_but_do_not_run_on_main_push(name: str) ->
 def test_existing_tag_can_publish_only_after_green_preflight(
     preflight_result: str, cancelled: bool, allowed: bool
 ) -> None:
-    source = (WORKFLOWS / "release.yml").read_text()
+    source = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
     preflight, publish = source.split("\n  preflight:\n", 1)[1].split(
         "\n  publish:\n", 1
     )

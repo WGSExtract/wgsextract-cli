@@ -22,7 +22,8 @@ def _fastq(path: Path, names: list[str], seed: int) -> str:
         "".join(
             f"@{name}\n{''.join(rng.choice('ACGT') for _ in range(100))}\n+\n{'I' * 100}\n"
             for name in names
-        )
+        ),
+        encoding="utf-8",
     )
     return str(path)
 
@@ -31,7 +32,7 @@ NAMES = [f"read{i}" for i in range(10)]
 
 
 def _names(fastq_gz: Path) -> list[str]:
-    with gzip.open(fastq_gz, "rt") as f:
+    with gzip.open(fastq_gz, "rt", encoding="utf-8") as f:
         return [line[1:].split()[0] for i, line in enumerate(f) if i % 4 == 0]
 
 
@@ -45,7 +46,7 @@ def test_fastp_filters_a_pair_and_reports(tmp_path):
     # Clean, adapter-free reads all pass, in order.
     assert _names(outdir / "sample_fp_1.fastq.gz") == NAMES
     assert _names(outdir / "sample_fp_2.fastq.gz") == NAMES
-    report = json.loads((outdir / "sample_fastp.json").read_text())
+    report = json.loads((outdir / "sample_fastp.json").read_text(encoding="utf-8"))
     assert report["summary"]["before_filtering"]["total_reads"] == 20
     assert report["filtering_result"]["passed_filter_reads"] == 20
     assert (outdir / "sample_fastp.html").stat().st_size > 0
@@ -55,7 +56,7 @@ def test_fastp_filters_a_pair_and_reports(tmp_path):
 def test_fastp_rejects_a_file_with_no_reads(tmp_path):
     """fastp itself exits 0 on input that isn't FASTQ, reporting no reads."""
     r1 = tmp_path / "notes.fastq"
-    r1.write_text("this is not a FASTQ file\n")
+    r1.write_text("this is not a FASTQ file\n", encoding="utf-8")
     with pytest.raises(WGSExtractError, match="no reads in .*notes.fastq"):
         run_wgsextract("qc", "fastp", "--r1", str(r1))
     assert sorted(p.name for p in tmp_path.iterdir()) == ["notes.fastq"]
@@ -83,7 +84,9 @@ def test_1087_cli_fastp_ignores_an_unread_global_input_when_placing_outputs(
     current.mkdir()
     r1 = _fastq(current / "sample.fq", NAMES, 1)
     config = tmp_path / "config.toml"
-    config.write_text(f"input_path = {json.dumps(str(unused))}\ncpu_threads = 1\n")
+    config.write_text(
+        f"input_path = {json.dumps(str(unused))}\ncpu_threads = 1\n", encoding="utf-8"
+    )
 
     main(["--config", str(config), "--json", "qc", "fastp", "--r1", r1])
 
@@ -148,7 +151,7 @@ def test_fastqc_writes_its_report(tmp_path):
 @needs_tools("fastqc")
 def test_fastqc_failure_is_reported(tmp_path):
     bad = tmp_path / "bad.fastq"
-    bad.write_text("this is not a FASTQ\n")
+    bad.write_text("this is not a FASTQ\n", encoding="utf-8")
     with pytest.raises(WGSExtractError, match="FastQC failed"):
         run_wgsextract("qc", "fastqc", "--input", str(bad))
 
@@ -201,13 +204,14 @@ def test_multiqc_combines_mates_without_changing_fastqc_reports(
                 "title": "Inherited QC project",
                 "output_fn_name": str(unexpected),
             }
-        )
+        ),
+        encoding="utf-8",
     )
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
     output = tmp_path / "combined"
     run_wgsextract("qc", "multiqc", "--input", str(reports), "--outdir", str(output))
-    html = (output / "multiqc_report.html").read_text()
+    html = (output / "multiqc_report.html").read_text(encoding="utf-8")
     assert "sample_R1" in html and "sample_R2" in html
     assert "Inherited QC project" in html
     assert not unexpected.exists()
@@ -216,7 +220,7 @@ def test_multiqc_combines_mates_without_changing_fastqc_reports(
         p.name: sha256(p.read_bytes()).hexdigest() for p in reports.iterdir()
     }
     run_wgsextract("qc", "multiqc", "--input", str(reports / "sample_R1_fastqc.zip"))
-    single = (reports / "multiqc_report.html").read_text()
+    single = (reports / "multiqc_report.html").read_text(encoding="utf-8")
     assert "sample_R1" in single and "sample_R2" not in single
 
 
@@ -232,11 +236,11 @@ def test_fastqc_reports_both_mates_and_merges_them_when_asked(
 
     outdir = tmp_path / "out"
     outdir.mkdir()
-    (outdir / "multiqc_report.html").write_text("an earlier report")
+    (outdir / "multiqc_report.html").write_text("an earlier report", encoding="utf-8")
     main([*argv, "--outdir", str(outdir), "--multiqc"])
     result = json.loads(capsys.readouterr().out)
     assert sorted(o["role"] for o in result["outputs"]).count("fastqc_report_zip") == 2
-    html = (outdir / "multiqc_report.html").read_text()
+    html = (outdir / "multiqc_report.html").read_text(encoding="utf-8")
     assert "sample_R1" in html and "sample_R2" in html
 
 
@@ -270,9 +274,9 @@ def test_multiqc_force_replaces_only_its_report_and_stays_offline(
     tmp_path, multiqc_stub
 ):
     report = tmp_path / "multiqc_report.html"
-    report.write_text("previous")
+    report.write_text("previous", encoding="utf-8")
     unrelated = tmp_path / "keep.txt"
-    unrelated.write_text("keep")
+    unrelated.write_text("keep", encoding="utf-8")
     with pytest.raises(WGSExtractError, match="already exists"):
         run_wgsextract("qc", "multiqc", "--input", str(tmp_path))
 
@@ -287,12 +291,12 @@ def test_multiqc_force_replaces_only_its_report_and_stays_offline(
         stage = Path(cmd[cmd.index("--outdir") + 1])
         assert kwargs["cwd"] == str(stage)
         assert kwargs["env"]["TMPDIR"] == str(stage)
-        (stage / report.name).write_text("new")
+        (stage / report.name).write_text("new", encoding="utf-8")
 
     multiqc_stub(generate)
     run_wgsextract("qc", "multiqc", "--input", str(tmp_path), "--force")
-    assert report.read_text() == "new"
-    assert unrelated.read_text() == "keep"
+    assert report.read_text(encoding="utf-8") == "new"
+    assert unrelated.read_text(encoding="utf-8") == "keep"
     assert _visible(tmp_path) == ["keep.txt", report.name]
 
 
@@ -349,17 +353,17 @@ def test_multiqc_legacy_v1_15_omits_unsupported_flags_and_disables_version_check
 
 def test_multiqc_failed_force_preserves_previous_report(tmp_path, multiqc_stub):
     report = tmp_path / "multiqc_report.html"
-    report.write_text("previous")
+    report.write_text("previous", encoding="utf-8")
 
     def fail(cmd, **_kwargs):
         stage = Path(cmd[cmd.index("--outdir") + 1])
-        (stage / report.name).write_text("partial")
+        (stage / report.name).write_text("partial", encoding="utf-8")
         raise subprocess.CalledProcessError(1, cmd)
 
     multiqc_stub(fail)
     with pytest.raises(WGSExtractError, match="MultiQC failed"):
         run_wgsextract("qc", "multiqc", "--input", str(tmp_path), "--force")
-    assert report.read_text() == "previous"
+    assert report.read_text(encoding="utf-8") == "previous"
     assert sorted(p.name for p in tmp_path.iterdir()) == [report.name]
 
 
@@ -369,14 +373,14 @@ def test_multiqc_non_force_preserves_a_concurrently_created_report(
     report = tmp_path / "multiqc_report.html"
 
     def concurrent(cmd, **_kwargs):
-        report.write_text("another invocation")
+        report.write_text("another invocation", encoding="utf-8")
         stage = Path(cmd[cmd.index("--outdir") + 1])
-        (stage / report.name).write_text("our report")
+        (stage / report.name).write_text("our report", encoding="utf-8")
 
     multiqc_stub(concurrent)
     with pytest.raises(WGSExtractError, match="already exists"):
         run_wgsextract("qc", "multiqc", "--input", str(tmp_path))
-    assert report.read_text() == "another invocation"
+    assert report.read_text(encoding="utf-8") == "another invocation"
     assert _visible(tmp_path) == [report.name]
 
 
@@ -395,11 +399,14 @@ def test_fastqc_zero_exit_without_report_does_not_reuse_old_reports(
     reads = _fastq(tmp_path / "sample.fastq", NAMES, 1)
     old = [tmp_path / "sample_fastqc.html", tmp_path / "sample_fastqc.zip"]
     for path in old:
-        path.write_text("previous")
+        path.write_text("previous", encoding="utf-8")
     multiqc_stub(lambda *_args, **_kwargs: None)
     with pytest.raises(WGSExtractError, match="FastQC wrote no report"):
         run_wgsextract("qc", "fastqc", "--input", reads)
-    assert [path.read_text() for path in old] == ["previous", "previous"]
+    assert [path.read_text(encoding="utf-8") for path in old] == [
+        "previous",
+        "previous",
+    ]
     assert sorted(p.name for p in tmp_path.iterdir()) == [
         "sample.fastq",
         *(p.name for p in old),
@@ -412,7 +419,8 @@ def _vcf(path: Path) -> str:
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
         "chr1\t100\t.\tA\tG\t50\tPASS\t.\n"
         "chr1\t200\t.\tC\tT\t50\tPASS\t.\n"
-        "chr1\t300\t.\tGTT\tG\t50\tPASS\t.\n"
+        "chr1\t300\t.\tGTT\tG\t50\tPASS\t.\n",
+        encoding="utf-8",
     )
     return bgzip_index(path)
 
@@ -422,7 +430,7 @@ def test_vcf_qc_writes_bcftools_stats(tmp_path):
     vcf = _vcf(tmp_path / "sample.vcf")
     outdir = tmp_path / "out"
     run_wgsextract("qc", "vcf", "--input", vcf, "--outdir", str(outdir))
-    stats = (outdir / "sample.vcf.gz.vcfstats.txt").read_text()
+    stats = (outdir / "sample.vcf.gz.vcfstats.txt").read_text(encoding="utf-8")
     assert "number of SNPs:\t2" in stats
     assert "number of indels:\t1" in stats
 
@@ -435,7 +443,7 @@ def test_vcf_qc_requires_input():
 @needs_tools("bcftools")
 def test_vcf_qc_failure_is_reported(tmp_path):
     bad = tmp_path / "bad.vcf"
-    bad.write_text("not a vcf\n")
+    bad.write_text("not a vcf\n", encoding="utf-8")
     with pytest.raises(WGSExtractError, match="VCF stats failed"):
         run_wgsextract("qc", "vcf", "--input", str(bad))
 
@@ -443,7 +451,7 @@ def test_vcf_qc_failure_is_reported(tmp_path):
 @needs_tools("bcftools")
 def test_vcf_qc_failure_leaves_no_partial_report(tmp_path):
     bad = tmp_path / "bad.vcf"
-    bad.write_text("not a vcf\n")
+    bad.write_text("not a vcf\n", encoding="utf-8")
     with pytest.raises(WGSExtractError):
         run_wgsextract("qc", "vcf", "--input", str(bad))
     assert not (tmp_path / "bad.vcf.vcfstats.txt").exists()
@@ -454,7 +462,7 @@ def test_vcf_qc_failure_leaves_no_partial_report(tmp_path):
 def test_fastqc_warns_when_the_input_has_no_reads(tmp_path, capsys):
     # #352: FastQC exits 0 on an empty FASTQ, which looked like a good report.
     empty = tmp_path / "empty.fastq"
-    empty.write_text("")
+    empty.write_text("", encoding="utf-8")
     main(["--json", "qc", "fastqc", "--input", str(empty), "--outdir", str(tmp_path)])
     result = json.loads(capsys.readouterr().out)
     assert result["status"] == "ok"

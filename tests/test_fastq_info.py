@@ -82,7 +82,7 @@ def test_recognizes_interleaved_and_single_end_files(tmp_path):
 
 def test_tells_plain_gzip_and_bgzf_apart(tmp_path):
     plain = tmp_path / "p.fastq"
-    plain.write_text(_read(1, 0, 1))
+    plain.write_text(_read(1, 0, 1), encoding="utf-8")
     gz = _fastq(tmp_path / "g.fastq.gz", [_read(1, 0, 1)])
     # A BGZF member: gzip with FEXTRA whose first subfield is BC.
     bgzf = tmp_path / "b.fastq.gz"
@@ -167,7 +167,7 @@ def test_info_routed_vcf_reads_input_as_its_one_vcf(tmp_path):
 
 def test_info_keeps_detailed_for_a_chip_file(tmp_path):
     raw = tmp_path / "genome_v5.txt"
-    raw.write_text("# rsid\tchromosome\tposition\tgenotype\n")
+    raw.write_text("# rsid\tchromosome\tposition\tgenotype\n", encoding="utf-8")
     args = _parse("info", "--input", str(raw), "--detailed")
     assert args._command == "info chip" and args.detailed
 
@@ -186,7 +186,7 @@ def test_info_refuses_what_the_input_kind_does_not_take(
     tmp_path, capsys, name, option, message
 ):
     path = tmp_path / name
-    path.write_text("# rsid\n" if name.endswith(".txt") else "")
+    path.write_text("# rsid\n" if name.endswith(".txt") else "", encoding="utf-8")
     with pytest.raises(SystemExit) as exc:
         _parse("info", "--input", str(path), *([option] if option else []))
     assert exc.value.code == 2
@@ -195,7 +195,7 @@ def test_info_refuses_what_the_input_kind_does_not_take(
 
 def test_api_info_names_the_command_for_another_kind(tmp_path):
     vcf = tmp_path / "calls.vcf"
-    vcf.write_text("##fileformat=VCFv4.2\n")
+    vcf.write_text("##fileformat=VCFv4.2\n", encoding="utf-8")
     result = api.info.info(InfoParams(input=vcf), check=False)
     assert result.exit_code == 2
     assert "describe it with 'vcf info'" in result.error.message

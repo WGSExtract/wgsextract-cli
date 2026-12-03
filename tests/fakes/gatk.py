@@ -144,9 +144,12 @@ class FakeGatk:
 
     def set(self, **state: object) -> None:
         self._data.update(state)
-        self._state.write_text(json.dumps(self._data))
+        self._state.write_text(json.dumps(self._data), encoding="utf-8")
 
     def runs(self) -> list[list[str]]:
         if not self.log.exists():
             return []
-        return [json.loads(line) for line in self.log.read_text().splitlines()]
+        return [
+            json.loads(line)
+            for line in self.log.read_text(encoding="utf-8").splitlines()
+        ]

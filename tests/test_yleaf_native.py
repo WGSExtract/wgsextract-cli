@@ -146,7 +146,8 @@ def _y_vcf(
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
         + "".join(
             f"{contig}\t{p}\t.\tA\tG\t50\tPASS\t.\t{fmt}\t{sample}\n" for p in positions
-        )
+        ),
+        encoding="utf-8",
     )
     return path
 
@@ -187,14 +188,15 @@ def test_1729_y_vcf_hint_requires_observed_depth(tmp_path, native_tables, eviden
     )
     if evidence == "low_gq_ad":
         vcf.write_text(
-            vcf.read_text()
+            vcf.read_text(encoding="utf-8")
             .replace(
                 "#CHROM",
                 '##FORMAT=<ID=AD,Number=R,Type=Integer,Description="Allelic depth">\n'
                 '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="Genotype quality">\n'
                 "#CHROM",
             )
-            .replace("\tGT:DP\t1:2\n", "\tGT:AD:GQ\t1:0,2:10\n")
+            .replace("\tGT:DP\t1:2\n", "\tGT:AD:GQ\t1:0,2:10\n"),
+            encoding="utf-8",
         )
     result = CommandResult(command="lineage y-haplogroup")
     with collecting(result), pytest.raises(WGSExtractError, match="passed QC"):
@@ -257,9 +259,12 @@ def test_lazy_cache_downloads_selected_build_verifies_and_repairs_corruption(
     root = data.ensure_data("hg38", tmp_path)
     assert len(downloaded) == 2 and not (root / "hg19").exists()
     assert data.ensure_data("hg38", tmp_path) == root and len(downloaded) == 2
-    (root / "hg38/table.txt").write_text("bad!")
+    (root / "hg38/table.txt").write_text("bad!", encoding="utf-8")
     data.ensure_data("hg38", tmp_path)
-    assert len(downloaded) == 3 and (root / "hg38/table.txt").read_text() == "hg38"
+    assert (
+        len(downloaded) == 3
+        and (root / "hg38/table.txt").read_text(encoding="utf-8") == "hg38"
+    )
     monkeypatch.setattr(data, "download_file", lambda *a, **k: False)
     with pytest.raises(WGSExtractError, match="offline"):
         data.ensure_data("t2t", tmp_path)
@@ -350,7 +355,10 @@ def test_run_provenance_identifies_the_actual_marker_panel(
     selected = trees.ensure_tree("yfull", "hg38").positions("hg38", ancient)
     if custom:
         panel = tmp_path / "custom-panel.txt"
-        panel.write_text(selected.read_text().replace("M-leaf", "M-custom"))
+        panel.write_text(
+            selected.read_text(encoding="utf-8").replace("M-leaf", "M-custom"),
+            encoding="utf-8",
+        )
         selected = panel
     output = tmp_path / "results"
     analysis.analyze(
@@ -361,7 +369,7 @@ def test_run_provenance_identifies_the_actual_marker_panel(
         ancient=ancient,
         no_ref_inference=True,
     )
-    metadata = json.loads((output / "run.json").read_text())
+    metadata = json.loads((output / "run.json").read_text(encoding="utf-8"))
     assert metadata["ancient"] is ancient
     assert metadata["marker_panel"] == {
         "source": "custom" if custom else "data-module",
@@ -386,7 +394,9 @@ def test_864_run_records_where_a_trees_rights_were_checked(
     analysis.analyze(
         vcf, tmp_path / "out", build="hg38", tree=tree, no_ref_inference=True
     )
-    recorded = json.loads((tmp_path / "out" / "run.json").read_text())["tree"]
+    recorded = json.loads((tmp_path / "out" / "run.json").read_text(encoding="utf-8"))[
+        "tree"
+    ]
     assert recorded["license"] != "unspecified"
     assert site in recorded["terms"] and "checked 20" in recorded["terms"]
 
@@ -426,13 +436,13 @@ def test_864_installed_ucsc_chain_has_its_licence_readme_beside_it(
     # PR #902 review: an existing symlink at the notice path must be replaced,
     # never written through.
     victim = tmp_path / "victim.txt"
-    victim.write_text("keep")
+    victim.write_text("keep", encoding="utf-8")
     (root / "t2t").mkdir()
     (root / "t2t" / data.UCSC_README).symlink_to(victim)
     root = data.ensure_data("t2t", tmp_path)
-    assert victim.read_text() == "keep"
+    assert victim.read_text(encoding="utf-8") == "keep"
     assert not (root / "t2t" / data.UCSC_README).is_symlink()
-    readme = (root / "t2t" / data.UCSC_README).read_text()
+    readme = (root / "t2t" / data.UCSC_README).read_text(encoding="utf-8")
     assert "redistribution of UCSC Chain Files" in " ".join(readme.split())
 
 
@@ -441,7 +451,7 @@ def test_analysis_clears_previous_result_on_failed_run(native_tables, tmp_path):
     vcf = _y_vcf(tmp_path / "no-y.vcf", (), contig="X")
     output = tmp_path / "results"
     output.mkdir()
-    (output / "hg_prediction.hg").write_text("old")
+    (output / "hg_prediction.hg").write_text("old", encoding="utf-8")
     with pytest.raises(WGSExtractError, match="no records on chromosome Y"):
         analysis.analyze(vcf, output, build="hg38", no_ref_inference=True)
     assert not (output / "hg_prediction.hg").exists()
@@ -497,7 +507,7 @@ def test_saved_marker_table_prediction_parity(request, tmp_path):
         pytest.fail("--yleaf-library is required with --yleaf-parity-output")
     import csv
 
-    with (Path(folder) / "hg_prediction.hg").open() as stream:
+    with (Path(folder) / "hg_prediction.hg").open(encoding="utf-8") as stream:
         expected = list(csv.DictReader(stream, delimiter="\t"))
     for row in expected:
         sample = row["Sample_name"]
@@ -548,7 +558,7 @@ def test_saved_marker_table_prediction_parity(request, tmp_path):
         assume_reference=bool(reference)
         and Path(input_path).name.lower().endswith((".vcf", ".vcf.gz", ".bcf")),
     )
-    with result.open() as stream:
+    with result.open(encoding="utf-8") as stream:
         extracted = list(csv.DictReader(stream, delimiter="\t"))
     assert len(extracted) == len(expected)
     for row, actual in zip(expected, extracted, strict=True):
@@ -559,7 +569,7 @@ def test_saved_marker_table_prediction_parity(request, tmp_path):
         for suffix in ("out", "fmf"):
 
             def rows(path):
-                with path.open() as stream:
+                with path.open(encoding="utf-8") as stream:
                     return Counter(
                         tuple(
                             (

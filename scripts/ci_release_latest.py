@@ -63,7 +63,11 @@ def published_tags(repository: str) -> list[str]:
     for attempt in range(1, ATTEMPTS + 1):
         try:
             result = subprocess.run(
-                command, capture_output=True, text=True, timeout=TIMEOUT_SECONDS
+                command,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=TIMEOUT_SECONDS,
             )
             if result.returncode == 0:
                 return stable_tags(json.loads(result.stdout))

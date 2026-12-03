@@ -83,6 +83,7 @@ def _query(vcf: str | Path, fmt: str = "%ID:%INFO\n") -> list[str]:
         [get_tool_path("bcftools"), "query", "-f", fmt, str(vcf)],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=True,
     )
     return res.stdout.split()
@@ -249,7 +250,8 @@ def test_pharmgkb_vcf_resource_annotates_by_allele(tmp_path):
         + INFO_HEADERS["PHARMGKB"]
         + "\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
         "chr1\t100\trs1\tC\tT\t.\t.\tPHARMGKB=rs1|CYP2C19|1A|Metabolism/PK|x\n"
-        "chr1\t300\trs3\tG\tA\t.\t.\tPHARMGKB=rs3|VKORC1|1A|Dosage|warfarin\n"
+        "chr1\t300\trs3\tG\tA\t.\t.\tPHARMGKB=rs3|VKORC1|1A|Dosage|warfarin\n",
+        encoding="utf-8",
     )
     outdir = tmp_path / "out"
     # A plain VCF is bgzipped and indexed first, in temporary work.
@@ -493,7 +495,7 @@ def test_chain_annotate_runs_each_installed_step_on_the_last_output(
         sample = str(plain)
     if reference_location == "manifest":
         (Path(sample).parent / "manifest.json").write_text(
-            json.dumps({"files": {"ref": str(reference)}})
+            json.dumps({"files": {"ref": str(reference)}}), encoding="utf-8"
         )
     run_wgsextract("vcf", "chain-annotate", "--input", sample, "--ref",
                    str(tmp_path / "lib"), "--outdir", str(outdir),
@@ -704,7 +706,7 @@ def test_pharmgkb_download_builds_the_hg38_table(tmp_path, clinpgx_server):
 
     ref = tmp_path / "downloads"
     ref.mkdir()
-    (ref / "pharmgkb_hg38.zip").write_text("old archive")
+    (ref / "pharmgkb_hg38.zip").write_text("old archive", encoding="utf-8")
 
     clinpgx_server.files["clinical.zip"] = _zip_with(
         "clinical_annotations.tsv", PGX_CLINICAL, "2025-07-05"
@@ -715,7 +717,7 @@ def test_pharmgkb_download_builds_the_hg38_table(tmp_path, clinpgx_server):
     assert pharmgkb.download_pharmgkb(str(tmp_path))
     assert not list(ref.glob("*.zip"))
     assert (ref / "pharmgkb_hg38.tsv.gz.tbi").is_file()
-    with gzip.open(ref / "pharmgkb_hg38.tsv.gz", "rt") as f:
+    with gzip.open(ref / "pharmgkb_hg38.tsv.gz", "rt", encoding="utf-8") as f:
         lines = f.read().splitlines()
     assert [line for line in lines if not line.startswith("##")] == [
         "#CHROM\tPOS\tREF\tALT\tPHARMGKB",
@@ -866,7 +868,7 @@ def test_interrupted_table_compression_is_redone(tmp_path):
 
     plain = tmp_path / "revel.tsv"
     rows = [f"1\t{p}\t{p}\tA\tG\t0.5" for p in range(1, 2001)]
-    plain.write_text("\n".join([REVEL_HEADER, *rows]) + "\n")
+    plain.write_text("\n".join([REVEL_HEADER, *rows]) + "\n", encoding="utf-8")
 
     def killed_bgzip(cmd, stdout=None, **_kwargs):
         # bgzip had written the first rows when it was killed.
@@ -882,7 +884,7 @@ def test_interrupted_table_compression_is_redone(tmp_path):
     ):
         annotation_helpers.prepare_tabix_annotation(str(plain), "REVEL")
     prepared = annotation_helpers.prepare_tabix_annotation(str(plain), "REVEL")
-    with gzip.open(prepared, "rt") as f:
+    with gzip.open(prepared, "rt", encoding="utf-8") as f:
         assert len(f.read().splitlines()) == 1 + len(rows)
 
 
@@ -916,7 +918,7 @@ def test_issue_894_missing_resource_is_a_usage_error_with_a_failed_manifest(
     assert f"{flag} file not found: {missing}" in stderr
     assert os.listdir(outdir) == ["manifests"]
     assert os.listdir(outdir / "manifests") == [manifest]
-    document = json.loads((outdir / "manifests" / manifest).read_text())
+    document = json.loads((outdir / "manifests" / manifest).read_text(encoding="utf-8"))
     assert document["status"] == "failed"
     assert document["exit_code"] == 2
     assert document["error"]["kind"] == "usage"
@@ -943,12 +945,12 @@ def test_issue_894_failed_attempt_keeps_the_earlier_result_until_a_rerun(tmp_pat
         return run_cli(argv)[0]
 
     assert run(clinvar) == 0
-    earlier = ok.read_text()
+    earlier = ok.read_text(encoding="utf-8")
     assert run(tmp_path / "missing.vcf.gz") == 2
-    assert ok.read_text() == earlier
-    assert json.loads(failed.read_text())["status"] == "failed"
+    assert ok.read_text(encoding="utf-8") == earlier
+    assert json.loads(failed.read_text(encoding="utf-8"))["status"] == "failed"
     assert run(clinvar) == 0
-    assert json.loads(ok.read_text())["status"] == "ok"
+    assert json.loads(ok.read_text(encoding="utf-8"))["status"] == "ok"
     assert not failed.exists()
 
 
@@ -959,7 +961,8 @@ def test_issue_894_missing_configured_resource_names_its_setting(tmp_path):
     config = tmp_path / "config.toml"
     config.write_text(
         state_directory_setting(tmp_path)
-        + f"clinvar_vcf_path = {json.dumps(str(missing))}\n"
+        + f"clinvar_vcf_path = {json.dumps(str(missing))}\n",
+        encoding="utf-8",
     )
     rc, _, stderr = run_cli(
         ["--config", str(config), "vcf", "clinvar", "--vcf-input", sample,

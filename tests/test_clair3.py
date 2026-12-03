@@ -222,7 +222,7 @@ def test_pinned_manifest_covers_bundled_ont_defaults():
 def test_v1_tensorflow_model_directory_is_refused(tmp_path):
     model = tmp_path / "r941_prom_sup_g5014"
     model.mkdir()
-    (model / "pileup.index").write_text("")
+    (model / "pileup.index").write_text("", encoding="utf-8")
     with pytest.raises(WGSExtractError, match="PyTorch models"):
         clair3.resolve_model(str(model), None)
 
@@ -729,7 +729,7 @@ def test_temp_space_is_sized_for_the_contigs_the_reads_are_on(
         crai = Path(f"{path}.crai")
         crai.write_bytes(gzip.decompress(crai.read_bytes()))
     ref = tmp_path / "genome.fa"
-    ref.write_text(Path(reads.ref).read_text() + ">chr2\n" + "ACGT" * 25_000 + "\n")
+    ref.write_text(Path(reads.ref).read_text(encoding="utf-8") + ">chr2\n" + "ACGT" * 25000 + "\n", encoding="utf-8")  # fmt: skip
     run_command(["samtools", "faidx", str(ref)])
     clair3_gpu.out.mkdir()
     volumes = Volumes(monkeypatch)
@@ -752,7 +752,7 @@ def test_region_is_sized_at_its_own_depth(tmp_path, clair3_gpu, caplog):
     caplog.set_level(logging.INFO)
     reads = clair3_gpu.reads
     bed = tmp_path / "region.bed"
-    bed.write_text("chr1\t0\t3000\n")
+    bed.write_text("chr1\t0\t3000\n", encoding="utf-8")
     bedcov = run_command(
         ["samtools", "bedcov", "-j", str(bed), reads.bam], capture_output=True
     ).stdout

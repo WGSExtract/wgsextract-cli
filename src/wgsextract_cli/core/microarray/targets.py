@@ -175,7 +175,7 @@ def _is_current(target: str, inputs: dict[str, object]) -> bool:
     if not (Path(target).is_file() and Path(target + ".tbi").is_file()):
         return False
     try:
-        with gzip.open(target, "rt") as f:
+        with gzip.open(target, "rt", encoding="utf-8") as f:
             if f.readline() != _VERSION_LINE:
                 return False
         try:
@@ -592,7 +592,7 @@ def _write_target(markers: dict[tuple[str, int], str], out: str) -> None:
     )
     staged = plain + ".gz"
     try:
-        with os.fdopen(fd, "w", newline="\n") as f:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
             f.write(_VERSION_LINE + "#CHROM\tPOS\tID\n")
             for (chrom, pos), rsid in sorted(
                 markers.items(), key=lambda m: (chr_to_int(m[0][0]), m[0][1])

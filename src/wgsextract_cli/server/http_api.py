@@ -7,7 +7,6 @@ another origin are refused, and so are POST bodies that aren't JSON.
 
 from __future__ import annotations
 
-import ipaddress
 import json
 import logging
 import math
@@ -21,6 +20,7 @@ from typing import Any
 from urllib.parse import SplitResult, parse_qs, urlsplit
 
 from wgsextract_cli import __version__
+from wgsextract_cli.api._specs._server_bam import REMOVE
 
 from . import preflight
 from .http_limits import LimitedHandler, LimitedHTTPServer
@@ -28,7 +28,14 @@ from .http_request import body_length, check_http_singletons, require_json
 from .job_logs import read_job_log
 from .job_record import JobSnapshot
 from .jobs import JobManager
-from .listener import check_headers, exact_headers, local_hosts, parse_listener
+from .library_http import BROWSE_PATH, LIBRARY_ROUTES, REGISTER_PATH, library_paths
+from .listener import (
+    advertised_listener_url,
+    check_headers,
+    exact_headers,
+    local_hosts,
+    parse_listener,
+)
 from .operations import PathGuard, RequestError, find, operations, params_from_json
 from .queries import QUERIES
 from .transport import Health, Index, Jobs, OperationDescription, Operations
@@ -48,6 +55,7 @@ class Server(LimitedHTTPServer):
         manager: JobManager,
         guard: PathGuard,
         *,
+        browse_guard: PathGuard | None = None,
         listen: str = "127.0.0.1",
         allowed_hosts: frozenset[str] = frozenset(),
         allowed_origins: frozenset[str] = frozenset(),
@@ -64,44 +72,18 @@ class Server(LimitedHTTPServer):
         if not listener.loopback and not allowed_hosts:
             raise ValueError("Non-loopback listening requires server.allowed_hosts.")
         self.loopback = listener.loopback
+        self.browse_guard = browse_guard if browse_guard is not None else PathGuard(())
+        from .library_registry import LibraryRegistry
+
+        self.library_registry = LibraryRegistry(
+            manager.directory.parent / "library.json"
+        )
         self.allowed_hosts = exact_headers(tuple(allowed_hosts), origins=False)
         self.allowed_origins = exact_headers(tuple(allowed_origins), origins=True)
         self.viewer_files = viewer_files
-        self.public_url: str | None = None
-        if public_url is not None:
-            if self.loopback:
-                raise ValueError(
-                    "server.public_url is only for non-loopback listeners."
-                )
-            origin = exact_headers((public_url,), origins=True)
-            advertised = urlsplit(next(iter(origin)))
-            try:
-                address = ipaddress.ip_address(advertised.hostname or "")
-            except ValueError:
-                address = None
-            if address is not None and address.is_unspecified:
-                raise ValueError(
-                    "server.public_url cannot advertise a wildcard address."
-                )
-            host = (
-                str(address)
-                if address is not None
-                else (advertised.hostname or "").encode("idna").decode("ascii")
-            )
-            authority = f"[{host}]" if ":" in host else host
-            if advertised.port is not None and advertised.port != (
-                443 if advertised.scheme == "https" else 80
-            ):
-                authority += f":{advertised.port}"
-            if authority not in self.allowed_hosts:
-                raise ValueError(
-                    "server.public_url authority must be in server.allowed_hosts."
-                )
-            self.public_url = f"{advertised.scheme}://{authority}"
-        elif not self.loopback:
-            raise ValueError(
-                "Non-loopback listening requires a connectable server.public_url."
-            )
+        self.public_url = advertised_listener_url(
+            public_url, loopback=self.loopback, allowed_hosts=self.allowed_hosts
+        )
         if ":" in listener.address:
             self.address_family = socket.AF_INET6
         super().__init__(
@@ -283,9 +265,11 @@ class Handler(LimitedHandler):
             self._check_request(path)
             for method, pattern, route in ROUTES:
                 if method == self.command and pattern.fullmatch(path):
-                    if route in (Handler.run_op, Handler.estimate) and body_length(
-                        self.headers
-                    ):
+                    accepts_body = (
+                        route in (Handler.run_op, Handler.estimate)
+                        or path == REGISTER_PATH
+                    )
+                    if accepts_body and body_length(self.headers):
                         require_json(self.headers)
                     elif route is Handler.rerun_job:
                         self._require_empty_body()
@@ -299,7 +283,10 @@ class Handler(LimitedHandler):
         try:
             try:
                 url = self._request_url()
-                query = parse_qs(url.query)
+                query = parse_qs(
+                    url.query,
+                    keep_blank_values=url.path in (BROWSE_PATH, REGISTER_PATH),
+                )
                 self._check_request(url.path)
                 for route_method, pattern, route in ROUTES:
                     match = pattern.fullmatch(url.path)
@@ -449,6 +436,12 @@ class Handler(LimitedHandler):
     def rerun_job(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
         self._require_empty_body()
         job = self._job(match)
+        if job.op == REMOVE:
+            raise RequestError(
+                409,
+                "confirmation_required",
+                "Submit source removal with a fresh confirmation.",
+            )
         op = find(job.op)
         params = self.server.guard.check(params_from_json(op, job.params))
         new = self.server.manager.submit(op, op.request_values(params), card=job.card)
@@ -515,6 +508,7 @@ ROUTES: list[tuple[str, re.Pattern[str], Route]] = [
     (method, re.compile(pattern), route)
     for method, pattern, route in (
         ("GET", "/v1/health", Handler.health),
+        *LIBRARY_ROUTES,
         ("GET", "/v1/viewer-file", Handler.viewer_file),
         ("HEAD", "/v1/viewer-file", Handler.viewer_file),
         ("GET", "/v1/?", Handler.index),
@@ -577,7 +571,7 @@ def openapi_document(
     from .viewer_http import openapi_path
 
     schemas: dict[str, Any] = response_schemas()
-    paths: dict[str, Any] = {}
+    paths = library_paths(_response, _errors)
     paths["/v1/viewer-file"] = openapi_path()
     paths["/v1/estimate"] = preflight.openapi_path(
         _response("Readiness and estimates", "Estimate"),

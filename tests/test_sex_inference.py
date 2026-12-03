@@ -73,7 +73,9 @@ def test_issue_856_unknown_sex_ploidy_refuses_until_explicit_override(
     assert observed is not None
     assert observed.value == "Unknown" and observed.confidence == "low"
     jsonschema.validate(
-        tomllib.loads((tmp_path / "sample" / "wgsextract.sample.toml").read_text()),
+        tomllib.loads(
+            (tmp_path / "sample" / "wgsextract.sample.toml").read_text(encoding="utf-8")
+        ),
         load_schema(),
     )
     numeric_out = tmp_path / "numeric"
@@ -93,7 +95,7 @@ def test_issue_856_unknown_sex_ploidy_refuses_until_explicit_override(
     )
     assert all(row[-1] == "1/1" for row in vcf_calls(numeric_out / "snps.vcf.gz"))
     ploidy_file = tmp_path / "diploid.ploidy"
-    ploidy_file.write_text("* * * M 2\n* * * F 2\n")
+    ploidy_file.write_text("* * * M 2\n* * * F 2\n", encoding="utf-8")
     custom_out = tmp_path / "custom"
     run_wgsextract(
         "vcf",
@@ -174,13 +176,13 @@ def test_issue_856_fast_info_discards_retired_sex_cache(tmp_path: Path) -> None:
     bam = distributed_alignment(tmp_path / "S.bam")
     api.info.info(api.InfoParams(input=Path(bam), detailed=True, outdir=tmp_path))
     cache = Path(bam).parent / "manifests" / f"{Path(bam).name}.wgse_info.json"
-    old = json.loads(cache.read_text())
+    old = json.loads(cache.read_text(encoding="utf-8"))
     old.update(
         sex_inference_version=2,
         gender="Female",
         sex_call=["Female", "raw X/Y reads", "high"],
     )
-    cache.write_text(json.dumps(old))
+    cache.write_text(json.dumps(old), encoding="utf-8")
     result = api.info.info(api.InfoParams(input=Path(bam), outdir=tmp_path))
     assert "sex" not in result.metrics
     assert result.details is not None and "sex_call" not in result.details
@@ -191,9 +193,9 @@ def test_issue_856_unavailable_sex_keeps_other_cached_info(tmp_path: Path) -> No
     Path(bam + ".bai").unlink()
     api.info.info(api.InfoParams(input=Path(bam), detailed=True, outdir=tmp_path))
     cache = Path(bam).parent / "manifests" / f"{Path(bam).name}.wgse_info.json"
-    data = json.loads(cache.read_text())
+    data = json.loads(cache.read_text(encoding="utf-8"))
     data["avg_read_len"] = 123
-    cache.write_text(json.dumps(data))
+    cache.write_text(json.dumps(data), encoding="utf-8")
     result = api.info.info(
         api.InfoParams(input=Path(bam), detailed=True, outdir=tmp_path)
     )

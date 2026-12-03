@@ -1,0 +1,40 @@
+.guided { max-width: 860px; }
+.guided form { display: grid; gap: 12px; margin-block-start: 14px; }
+.guided fieldset { border: 0; min-width: 0; margin: 0; padding: 0; }
+.guided :is(h2, legend) { font-size: 15px; font-weight: 650; margin: 0 0 8px; padding: 0; }
+.guided-note { font-size: 12px; margin: 8px 0 0; max-width: none; }
+.guided-choices { overflow: visible; }
+.guided-choice {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  column-gap: 10px;
+  align-items: baseline;
+  padding: 6px 12px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.guided-choice + .guided-choice, .guided-divider { border-top: 1px solid var(--c-border); }
+.guided-choice input { margin: 0; accent-color: var(--c-primary); }
+.guided-choice small { grid-column: 2 / -1; }
+.guided :is(small, .guided-choice span, .guided-divider) { color: var(--c-text-2); font-size: 12px; }
+.guided-choice:hover { background: var(--c-surface-2); }
+.guided-divider { padding: 6px 12px; background: var(--c-surface-2); }
+.guided-more { border-block: 1px solid var(--c-border); padding: 8px 0; }
+.guided-more summary { cursor: pointer; font-weight: 600; }
+.guided .guided-fields { padding-top: 8px; }
+.guided-fields label, .guided-source { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.guided-fields label { justify-content: space-between; padding-block: 5px; }
+.guided :is(input:not([type="checkbox"], [type="radio"]), select) {
+  max-width: 100%; color: var(--c-text); background: var(--c-surface);
+  border: 1px solid var(--c-border-strong); border-radius: var(--r-sm); padding: 4px 8px; font: inherit;
+}
+.guided input[type="text"] { flex: 1 1 20ch; min-width: 0; }
+.guided input[type="number"] { width: 10ch; }
+.guided-output { border-top: 1px solid var(--c-border); padding-block-start: 12px; }
+.guided-output :is(p, ul) { margin-block: 4px; }
+.guided-action {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 12px; padding: 10px 12px; border: 1px solid var(--c-border);
+  border-radius: var(--v2-r); background: var(--c-surface);
+}
+.guided-visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }

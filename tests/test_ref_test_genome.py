@@ -88,9 +88,9 @@ def test_install_status_and_delete(tmp_path, published, capsys):
         "path": str(genome),
         "changed": True,
     }
-    config = (genome / "genome-config.toml").read_text()
+    config = (genome / "genome-config.toml").read_text(encoding="utf-8")
     assert 'alignment = "S.bam"' in config and 'fastq_r2 = "S_R2.fastq.gz"' in config
-    assert (genome / "S.vcf.gz").read_text() == "S.vcf.gz"
+    assert (genome / "S.vcf.gz").read_text(encoding="utf-8") == "S.vcf.gz"
     assert (datasets / ".downloads" / f"{mini_genome.DATASET_ID}.zip").is_file()
 
     # Complete: nothing is fetched again. A file gone: unpacked again from
@@ -133,7 +133,9 @@ def test_issue_801_download_satisfies_app_required_output(
     tmp_path, published, capsys, plan_path
 ):
     datasets = tmp_path / "datasets"
-    plan = json.loads((Path(__file__).resolve().parents[1] / plan_path).read_text())
+    plan = json.loads(
+        (Path(__file__).resolve().parents[1] / plan_path).read_text(encoding="utf-8")
+    )
     download = next(
         step
         for step in plan["steps"]
@@ -161,7 +163,7 @@ def test_a_partial_download_is_incomplete_and_deleted(tmp_path, capsys):
 def test_delete_unlinks_a_linked_dataset_not_what_it_points_to(tmp_path, capsys):
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
-    (elsewhere / "genome-config.toml").write_text("")
+    (elsewhere / "genome-config.toml").write_text("", encoding="utf-8")
     datasets = tmp_path / "datasets"
     datasets.mkdir()
     (datasets / mini_genome.DATASET_ID).symlink_to(elsewhere)
@@ -204,7 +206,9 @@ def test_issue_960_refused_zip_can_be_deleted_and_replaced(
         installed = _run(capsys, datasets, "--install")
 
     assert installed["details"]["status"] == "installed"
-    assert (datasets / mini_genome.DATASET_ID / "S.bam").read_text() == "S.bam"
+    assert (datasets / mini_genome.DATASET_ID / "S.bam").read_text(
+        encoding="utf-8"
+    ) == "S.bam"
 
 
 def test_install_and_delete_together_is_a_usage_error(tmp_path, capsys):

@@ -25,12 +25,16 @@ def test_cpu_accounting_includes_reaped_descendants(tmp_path: Path) -> None:
 
 
 def test_export_comparison_ignores_variable_intermediates(tmp_path: Path) -> None:
-    (tmp_path / "kit_CombinedKit.txt").write_text("stable\n", newline="\n")
+    (tmp_path / "kit_CombinedKit.txt").write_text(
+        "stable\n", encoding="utf-8", newline="\n"
+    )
     (tmp_path / "kit.vcf.gz").write_bytes(b"variable headers")
-    (tmp_path / "stderr.log").write_text("timing\n", newline="\n")
+    (tmp_path / "stderr.log").write_text("timing\n", encoding="utf-8", newline="\n")
     hashes = export_hashes(tmp_path)
     assert set(hashes) == {"kit_CombinedKit.txt"}
-    (tmp_path / "kit_CombinedKit.txt").write_text("changed\n", newline="\n")
+    (tmp_path / "kit_CombinedKit.txt").write_text(
+        "changed\n", encoding="utf-8", newline="\n"
+    )
     assert export_hashes(tmp_path) != hashes
 
 
@@ -46,7 +50,7 @@ def test_reference_symlink_keeps_its_library_context(
 ) -> None:
     actual = tmp_path / "elsewhere" / "genome.fa"
     actual.parent.mkdir()
-    actual.write_text(">chr20\nA\n", newline="\n")
+    actual.write_text(">chr20\nA\n", encoding="utf-8", newline="\n")
     alias = tmp_path / "library" / "genomes" / "genome.fa"
     alias.parent.mkdir(parents=True)
     alias.symlink_to(actual)
@@ -62,7 +66,8 @@ def test_reference_symlink_keeps_its_library_context(
     python = tmp_path / "python"
     python.write_text(
         f"#!{sys.executable}\nimport json, sys\nprint(json.dumps(sys.argv))\n"
-        "sys.exit(1)\n"
+        "sys.exit(1)\n",
+        encoding="utf-8",
     )
     python.chmod(0o755)
     monkeypatch.setattr(sys, "executable", str(python))
@@ -84,5 +89,7 @@ def test_reference_symlink_keeps_its_library_context(
     )
     with pytest.raises(RuntimeError, match="failed"):
         main()
-    argv = json.loads((tmp_path / "output" / "1-serial" / "stdout.log").read_text())
+    argv = json.loads(
+        (tmp_path / "output" / "1-serial" / "stdout.log").read_text(encoding="utf-8")
+    )
     assert Path(argv[argv.index("--ref") + 1]) == alias

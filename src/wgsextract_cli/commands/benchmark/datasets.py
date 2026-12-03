@@ -1,9 +1,7 @@
 import hashlib
 import json
 import logging
-import urllib.error
 import urllib.parse
-import urllib.request
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any

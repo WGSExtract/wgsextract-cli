@@ -24,7 +24,7 @@ def branch(
     for path, text in files.items():
         target = repo / path
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(text)
+        target.write_text(text, encoding="utf-8")
     if symlink:
         os.symlink("/etc/passwd", repo / symlink)
     git(repo, "add", "-A")
@@ -96,7 +96,7 @@ def test_publishes_only_static_mockups_of_mockups_branches(tmp_path, remote):
     idea = next(
         out / f
         for f in folders
-        if (out / f / "index.html").read_text() == "<h1>idea</h1>"
+        if (out / f / "index.html").read_text(encoding="utf-8") == "<h1>idea</h1>"
     )
     published = sorted(
         p.relative_to(idea).as_posix() for p in idea.rglob("*") if p.is_file()
@@ -110,16 +110,18 @@ def test_publishes_only_static_mockups_of_mockups_branches(tmp_path, remote):
         "shared/data/igv/genes.bed",
         "shared/version.js",
     ]
-    version = (idea / "shared" / "version.js").read_text()
+    version = (idea / "shared" / "version.js").read_text(encoding="utf-8")
     assert "evil" not in version
     stamp = json.loads(version.removeprefix("window.WGSM_VERSION = ").rstrip(";\n"))
     assert stamp["source"] == "preview"
     assert stamp["branch"] == "mockups/Randy's_Idea"
-    assert json.loads((idea / "feedback" / "_pages.json").read_text()) == ["c-home"]
+    assert json.loads(
+        (idea / "feedback" / "_pages.json").read_text(encoding="utf-8")
+    ) == ["c-home"]
 
 
 def test_index_lists_previews_and_escapes_branch_names(tmp_path, remote):
-    index = (build(tmp_path, remote) / "index.html").read_text()
+    index = (build(tmp_path, remote) / "index.html").read_text(encoding="utf-8")
     assert "mockups/Randy&#x27;s_Idea" in index
     assert 'href="randy-s-idea/index.html"' in index
     assert "no-mockups" not in index
@@ -130,7 +132,6 @@ def test_no_preview_branches_still_builds_an_empty_index(tmp_path):
     # a shallow fetch that matches no branch exits non-zero.
     out = build(tmp_path, main_only(tmp_path))
     assert [p.name for p in out.iterdir()] == ["index.html"]
-    assert (
-        "No <code>mockups/*</code> branches right now."
-        in (out / "index.html").read_text()
-    )
+    assert "No <code>mockups/*</code> branches right now." in (
+        out / "index.html"
+    ).read_text(encoding="utf-8")

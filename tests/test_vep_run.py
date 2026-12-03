@@ -107,7 +107,9 @@ def fake_vep(tmp_path, monkeypatch):
     def calls() -> list[list[str]]:
         if not log.exists():
             return []
-        return [json.loads(line) for line in log.read_text().splitlines()]
+        return [
+            json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()
+        ]
 
     install()
     calls.install = install  # type: ignore[attr-defined]
@@ -116,7 +118,7 @@ def fake_vep(tmp_path, monkeypatch):
 
 def _vcf(path: Path, records: str = "1\t10\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\n") -> str:
     plain = path.with_suffix("")
-    plain.write_text(_HEADER + records)
+    plain.write_text(_HEADER + records, encoding="utf-8")
     return bgzip_index(plain, path)
 
 
@@ -181,11 +183,11 @@ def test_ensembl_only_setup_keeps_ensembl_vep_and_says_how_to_switch(
 def test_existing_output_is_skipped_unless_forced(tmp_path, fake_vep):
     vcf = _vcf(tmp_path / "s.vcf.gz")
     (tmp_path / "WGSEv6").mkdir()
-    (tmp_path / "WGSEv6" / "s_vep.vcf.gz").write_text("old")
+    (tmp_path / "WGSEv6" / "s_vep.vcf.gz").write_text("old", encoding="utf-8")
 
     _vep("-i", vcf, "--vep-cache", str(tmp_path))
     assert fake_vep() == []
-    assert (tmp_path / "WGSEv6" / "s_vep.vcf.gz").read_text() == "old"
+    assert (tmp_path / "WGSEv6" / "s_vep.vcf.gz").read_text(encoding="utf-8") == "old"
 
     _vep("-i", vcf, "--vep-cache", str(tmp_path), "--force")
     assert len(fake_vep()) == 1
@@ -229,7 +231,7 @@ def test_1238_ensembl_missing_cache_fails_without_database(
 
     # Permission to fetch public data is not permission to query with a sample.
     config = tmp_path / "config.toml"
-    config.write_text("allow_reference_downloads = true\n")
+    config.write_text("allow_reference_downloads = true\n", encoding="utf-8")
     capsys.readouterr()
     with pytest.raises(SystemExit) as cli_exit:
         main([
@@ -272,7 +274,7 @@ def test_tab_and_json_are_moved_into_outdir_once_complete(
     assert f"--{fmt}" in cmd and "--vcf" not in cmd
     assert "--compress_output" not in cmd
     assert Path(_value(cmd, "-o")).parent.name.startswith(".wgse_vep_")
-    assert (outdir / name).read_text().startswith("#Uploaded_variation")
+    assert (outdir / name).read_text(encoding="utf-8").startswith("#Uploaded_variation")
     assert sorted(p.name for p in outdir.iterdir()) == [name, f"{name}_summary.html"]
 
 
@@ -355,10 +357,10 @@ def test_directory_batch_annotates_each_file_and_summarises(tmp_path, fake_vep, 
     batch.mkdir()
     _vcf(batch / "a.vcf.gz")
     _vcf(batch / "b.vcf.gz")
-    (batch / "notes.txt").write_text("not a VCF")
+    (batch / "notes.txt").write_text("not a VCF", encoding="utf-8")
     out = tmp_path / "out"
     out.mkdir()
-    (out / "b_vep.vcf.gz").write_text("done")
+    (out / "b_vep.vcf.gz").write_text("done", encoding="utf-8")
 
     _vep("-i", str(batch), "-o", str(out), "--vep-cache", str(tmp_path))
 
@@ -395,7 +397,7 @@ def test_batch_inputs_sharing_a_stem_get_separate_outputs(tmp_path, fake_vep):
 
 
 def test_unsupported_or_empty_inputs_are_rejected(tmp_path, fake_vep):
-    (tmp_path / "x.txt").write_text("")
+    (tmp_path / "x.txt").write_text("", encoding="utf-8")
     with pytest.raises(WGSExtractError, match="Unsupported VEP input"):
         _vep("-i", str(tmp_path / "x.txt"))
     empty = tmp_path / "empty"
@@ -461,7 +463,8 @@ def test_1346_vep_keeps_vcf_build_when_library_has_a_different_reference(
     vcf.write_text(
         "##fileformat=VCFv4.2\n##reference=GRCh37\n##contig=<ID=1>\n"
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
-        "1\t10\t.\tA\tG\t50\tPASS\t.\n"
+        "1\t10\t.\tA\tG\t50\tPASS\t.\n",
+        encoding="utf-8",
     )
 
     _vep("-i", bgzip_index(vcf), "--ref", str(library))
@@ -612,7 +615,7 @@ def test_839_indel_after_snp_drops_stale_bias_but_snp_keeps_values(
 def test_bam_input_is_called_with_the_ploidy_file(tmp_path, fake_vep):
     fasta, bam = _bam_with_snps(tmp_path)
     ploidy = tmp_path / "haploid.txt"
-    ploidy.write_text("* * * M 1\n* * * F 1\n")
+    ploidy.write_text("* * * M 1\n* * * F 1\n", encoding="utf-8")
 
     api.vep.run(
         VepRunParams(

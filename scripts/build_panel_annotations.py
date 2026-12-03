@@ -84,7 +84,7 @@ def fetch(url: str, sha256: str, cache: Path) -> Path:
 def contigs(report: Path) -> tuple[dict[str, str], dict[str, int]]:
     """RefSeq accession -> UCSC name, and UCSC name -> length, for CHROMS."""
     names, lengths = {}, {}
-    for line in report.read_text().splitlines():
+    for line in report.read_text(encoding="utf-8").splitlines():
         if line.startswith("#"):
             continue
         f = line.split("\t")
@@ -155,7 +155,7 @@ def genes(gff: Path, names: dict[str, str]) -> list[Row]:
     rows: dict[str, list[str | int]] = {}  # by the gene feature's ID
     transcripts: dict[str, tuple[str, str, str]] = {}
     cds: dict[tuple[str, str], int] = defaultdict(int)
-    with gzip.open(gff, "rt") as handle:
+    with gzip.open(gff, "rt", encoding="utf-8") as handle:
         for line in handle:
             f = line.rstrip("\n").split("\t")
             if len(f) < 9 or f[0] not in names:

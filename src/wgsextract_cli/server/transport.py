@@ -57,6 +57,64 @@ class Health(TypedDict):
     version: str
 
 
+GenomeKind = Literal["BAM", "CRAM", "VCF", "gVCF", "FASTQ", "RAW"]
+
+
+class LibraryFileRequired(TypedDict):
+    id: str
+    name: str
+    kind: GenomeKind
+    size_bytes: int
+    status: Literal["ready"]
+
+
+class LibraryFile(LibraryFileRequired, total=False):
+    build: str
+    depth: float
+    sex: str
+
+
+class LibraryPerson(TypedDict):
+    id: str
+    name: str
+    files: list[LibraryFile]
+
+
+class Library(TypedDict):
+    people: list[LibraryPerson]
+    unassigned: list[LibraryFile]
+    truncated: bool
+
+
+class LibraryDisk(TypedDict):
+    id: str
+    name: str
+    free_bytes: int
+    total_bytes: int
+    reserved_bytes: int
+
+
+class LibraryDisks(TypedDict):
+    disks: list[LibraryDisk]
+
+
+class BrowseEntry(TypedDict):
+    root: str
+    path: str
+    name: str
+    kind: GenomeKind | Literal["directory"]
+
+
+class LibraryBrowse(TypedDict):
+    entries: list[BrowseEntry]
+    truncated: bool
+
+
+class LibraryRegistration(TypedDict):
+    person_id: str
+    file_id: str
+
+
 class Index(TypedDict):
     name: str
     version: str
@@ -110,6 +168,12 @@ class JobProgress(TypedDict, total=False):
     stage: str
     message: str
     fraction: float
+    fraction_scope: Literal["job", "step"]
+    step: str
+    step_status: Literal["planned", "running", "skipped", "succeeded", "failed"]
+    bytes_done: int
+    bytes_total: int
+    eta_s: float
 
 
 class JobEventRequired(TypedDict):

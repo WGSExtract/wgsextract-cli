@@ -203,7 +203,9 @@ def latest_ready_run(
 
 
 def github_json(*arguments: str) -> Any:
-    return json.loads(subprocess.check_output(["gh", *arguments], text=True))
+    return json.loads(
+        subprocess.check_output(["gh", *arguments], text=True, encoding="utf-8")
+    )
 
 
 def app_check_runs(
