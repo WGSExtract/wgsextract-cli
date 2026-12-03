@@ -34,13 +34,12 @@ export async function serveNextJobs(
     request: IncomingMessage, response: ServerResponse, url: URL, context: RequestHandlerContext,
 ) {
     const path = url.pathname.slice("/api/next".length);
-    const match = /^\/jobs\/[A-Za-z0-9-]+(?:\/(events|log|rerun))?$/.exec(path);
+    const match = /^\/jobs\/[A-Za-z0-9-]+(?:\/(events|log))?$/.exec(path);
     const method = request.method;
     const action = match?.[1];
     if (context.manifest.id !== "wgs-extract" || !(
-        (method === "GET" && (path === "/jobs" || (match && action !== "rerun"))) ||
-        (method === "DELETE" && match && !action) ||
-        (method === "POST" && action === "rerun")
+        (method === "GET" && (path === "/jobs" || match)) ||
+        (method === "DELETE" && match && !action)
     )) throw new HttpError(404, "Not found");
     if (request.headers["transfer-encoding"] ||
         (request.headers["content-length"] !== undefined && request.headers["content-length"] !== "0")) {
@@ -65,12 +64,6 @@ export async function serveNextJobs(
 
             const query = new URLSearchParams();
             if (path === "/jobs") query.set("detail", "1");
-            if (action === "rerun") {
-                // A saved job can contain yesterday's consent. Do not reuse it.
-                if (!address.offlineJobRerun) throw new HttpError(503, "Offline reruns need a newer CLI.");
-                query.set("offline", "1");
-                if (url.searchParams.get("resume") === "1") query.set("resume", "1");
-            }
             if (action === "log") query.set("tail", "200");
             const headers: Record<string, string> = { authorization: `Bearer ${address.token}` };
             const after = request.headers["last-event-id"];

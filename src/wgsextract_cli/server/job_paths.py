@@ -7,14 +7,16 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
-from wgsextract_cli.api._params import Params, with_config_defaults
+from wgsextract_cli.api._params import with_config_defaults
+from wgsextract_cli.core.network_options import NETWORK_MODES
 from wgsextract_cli.core.ref_library.assets import reference_genomes_dir
 
-from .download_jobs import bind_destination
+from .download_jobs import bind_destination, is_download
 from .operations import (
     Operation,
     PathGuard,
     RequestError,
+    expand_paths,
     is_network_path,
     params_from_json,
 )
@@ -32,16 +34,30 @@ def require_uuid4(job_id: str) -> None:
 
 
 def submission_values(
-    op: Operation, params: Params, allowed: list[str] | None
+    op: Operation,
+    params: Mapping[str, Any],
+    *,
+    allowed: list[str] | None,
+    network: str | None,
+    allow_large_download: bool,
+    rerun: bool,
+    default_outdir: str | None,
 ) -> dict[str, Any]:
-    filled = with_config_defaults(params)
+    filled = with_config_defaults(params_from_json(op, params))
     values = op.request_values(filled)
     bound = bind_destination(filled) if op.kind != "query" else {}
     if bound:
         values.update(bound)
         if allowed is not None:
             PathGuard(allowed).check_locations(params_from_json(op, values))
-    return values
+    if network is not None:
+        requested = values.get("network") or network
+        values["network"] = max(network, requested, key=NETWORK_MODES.index)
+    if allow_large_download and not (rerun and is_download(op.name, values)):
+        values["allow_large_download"] = True
+    if default_outdir and "outdir" in values and not params.get("outdir"):
+        values["outdir"] = default_outdir
+    return expand_paths(op, values)
 
 
 def folder_key(folder: str) -> str:

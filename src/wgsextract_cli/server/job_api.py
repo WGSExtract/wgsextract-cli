@@ -2,17 +2,10 @@
 
 from typing import Any
 
-from wgsextract_cli.api._specs._server_bam import REMOVE
-
 from .job_record import JobSnapshot, supports_step_resume
+from .job_rerun_plan import check_finished, describe_rerun
 from .jobs import JobManager
-from .operations import (
-    REFERENCE_REMOVAL,
-    PathGuard,
-    RequestError,
-    find,
-    params_from_json,
-)
+from .operations import PathGuard, RequestError, find, params_from_json
 from .transport import DetailedJobs, Jobs
 
 
@@ -30,21 +23,28 @@ def list_jobs(manager: JobManager, query: dict[str, list[str]]) -> DetailedJobs 
 def rerun(
     manager: JobManager, guard: PathGuard, job: JobSnapshot, query: dict[str, list[str]]
 ) -> JobSnapshot:
-    if job.op in (REMOVE, REFERENCE_REMOVAL):
-        raise RequestError(
-            409,
-            "confirmation_required",
-            "Submit guarded removal with a fresh confirmation.",
-        )
-    if not job.done:
-        raise RequestError(
-            409, "active_job", "Wait for this job to finish before rerunning it."
-        )
+    check_finished(job)
     op = find(job.op)
     values = job.params
     resume = flag(query, "resume")
     offline = flag(query, "offline")
     download = flag(query, "download")
+    plan = query.get("plan", [None])[-1]
+    mode = query.get("network", [None])[-1]
+    if plan is not None or mode is not None:
+        if not (job.is_download and resume and download and not offline and plan) or (
+            mode not in {"low", "full"}
+        ):
+            raise RequestError(
+                400, "usage", "Expected an approved public download plan."
+            )
+        current = describe_rerun(job, guard)
+        if current["kind"] != "public-download" or current["plan"] != plan:
+            raise RequestError(
+                409, "download_plan_changed", "Review the download again."
+            )
+        # Use the caller's current policy, never a saved mode or bulk approval.
+        values["network"] = mode
     if job.is_download:
         if not (resume and download) or offline:
             raise RequestError(
@@ -73,7 +73,13 @@ def rerun(
     if offline:
         values["network"] = "off"
     params = guard.check(params_from_json(op, values))
-    return manager.submit(op, op.request_values(params), card=job.card, rerun_of=job.id)
+    return manager.submit(
+        op,
+        op.request_values(params),
+        card=job.card,
+        rerun_of=job.id,
+        approved_download_plan=plan,
+    )
 
 
 def boolean_query(name: str, description: str) -> dict[str, Any]:
@@ -96,6 +102,31 @@ DOWNLOAD = boolean_query("download", "Confirm a new attempt to resume a download
 LARGE_DOWNLOAD = boolean_query(
     "allow_large_download", "Confirm a bulk download in low network mode."
 )
+DOWNLOAD_PLAN = {
+    "name": "plan",
+    "in": "query",
+    "schema": {"type": "string"},
+    "description": "Approved public download plan returned by GET.",
+}
+NETWORK = {
+    "name": "network",
+    "in": "query",
+    "schema": {"enum": ["low", "full"]},
+    "description": "Current network mode for the approved public download.",
+}
+PLAN_RESPONSE = {
+    "description": "Offline rerun or public download disclosure; no job is started.",
+    "content": {
+        "application/json": {
+            "schema": {
+                "anyOf": [
+                    {"$ref": "#/components/schemas/OfflineRerun"},
+                    {"$ref": "#/components/schemas/DownloadRerun"},
+                ]
+            }
+        }
+    },
+}
 LIST_RESPONSE = {
     "description": "The jobs (DetailedJobs with detail=1).",
     "content": {

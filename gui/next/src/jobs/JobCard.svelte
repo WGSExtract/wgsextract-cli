@@ -61,7 +61,9 @@
     {:else}
       <a class="job-button" href={jobHref(job.id)}>{text.viewResult}</a>
       {#if download}
-        {#if job.status !== "succeeded"}<span class="job-muted">{text.downloadResumeHelp}</span>{/if}
+        {#if job.status !== "succeeded" && job.started}
+          <button type="button" class="job-button" disabled={rerunLocked} onclick={() => rerun(true)}>{text.resumeDownload}</button>
+        {/if}
       {:else}
         {#if canResume}
           <button type="button" class="job-button" disabled={rerunLocked} onclick={() => rerun(true)}>{text.resume}</button>

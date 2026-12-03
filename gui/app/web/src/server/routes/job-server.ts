@@ -7,6 +7,7 @@ import { isNumericLoopback } from "../local-job-server-url.js";
 import { hasLoopbackRequestHost } from "../request-guard.js";
 import { requestObject } from "../request-bodies.js";
 import type { RequestHandlerContext } from "./context.js";
+import { guardedRerun, jobRerunRoute } from "./job-rerun.js";
 import { withCurrentWorkspace } from "./workspace.js";
 
 const operation = /^\/v1\/ops\/[a-z0-9-]+(?:\/[a-z0-9-]+)*$/;
@@ -26,8 +27,7 @@ function isAllowed(method: string, pathname: string) {
     if (pathname === verifyConversion || pathname === removeSource) return method === "GET" || method === "POST";
     if (method === "GET") return reads.has(pathname) || operation.test(pathname) || job.test(pathname)
         || eventStream.test(pathname) || /^\/v1\/jobs\/[A-Za-z0-9-]+\/log$/.test(pathname);
-    if (method === "POST") return posts.has(pathname) || operation.test(pathname);
-    // Rerun is intentionally not exposed: it replays a job's old network settings.
+    if (method === "POST") return posts.has(pathname) || operation.test(pathname) || jobRerunRoute.test(pathname);
     return method === "DELETE" && job.test(pathname);
 }
 
@@ -48,6 +48,8 @@ export async function serveJobServerBridge(
     if (method !== "POST" && (Number(request.headers["content-length"] ?? 0) !== 0 || request.headers["transfer-encoding"])) {
         throw new HttpError(400, "This route does not accept a request body.", "bad_length");
     }
+    const rerun = method === "POST" && jobRerunRoute.test(url.pathname);
+    if (rerun && url.search) throw new HttpError(400, "Rerun does not accept query parameters.", "usage");
 
     const jobServer = context.jobServer;
     if (!jobServer || context.setupContextChanging) throw unavailable();
@@ -56,16 +58,26 @@ export async function serveJobServerBridge(
     response.once("close", disconnect);
     try {
         const parameters = method === "POST" ? requestObject(await readJSONBody(request, context.maxBodyBytes, preserveJSONNumber)) : undefined;
-        // Desktop Next has no consent flow for API downloads or sample transfers. This
-        // transport stays offline even if Classic is allowed to run network-backed jobs.
+        // New submissions and sample transfers stay offline.
         const body = parameters && JSON.stringify(operation.test(url.pathname) ? { ...parameters, network: "off" } : parameters);
         if (controller.signal.aborted) return;
         await withCurrentWorkspace(context, async () => {
             if (context.jobServer !== jobServer || context.setupContextChanging) throw unavailable();
-            const address = await jobServer.address().catch(() => undefined);
+            const address = rerun ? jobServer.activeAddress() : await jobServer.address().catch(() => undefined);
             if (controller.signal.aborted) return;
             if (!address || context.jobServer !== jobServer || context.setupContextChanging) throw unavailable();
-            await forward(request, response, method, url, address, body, controller.signal);
+            const signal = rerun
+                ? AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)])
+                : controller.signal;
+            if (rerun) {
+                await guardedRerun(address, url.pathname, parameters ?? {}, response, signal, async (target) => {
+                    if (signal.aborted) return;
+                    if (jobServer.activeAddress() !== address || context.setupContextChanging) throw unavailable();
+                    await forward(request, response, method, url, target, address, undefined, signal);
+                });
+            } else {
+                await forward(request, response, method, url, `${url.pathname}${url.search}`, address, body, signal);
+            }
         }, request);
     } finally {
         response.removeListener("close", disconnect);
@@ -73,7 +85,7 @@ export async function serveJobServerBridge(
 }
 
 async function forward(
-    request: IncomingMessage, response: ServerResponse, method: string, url: URL,
+    request: IncomingMessage, response: ServerResponse, method: string, url: URL, target: string,
     address: JobServerAddress, body: string | undefined, signal: AbortSignal,
 ) {
     const headers: Record<string, string> = {};
@@ -81,7 +93,7 @@ async function forward(
     if (method === "POST" && operation.test(url.pathname) && typeof id === "string") headers["x-wgse-job-id"] = id;
     const lastEventID = request.headers["last-event-id"];
     if (eventStream.test(url.pathname) && typeof lastEventID === "string") headers["last-event-id"] = lastEventID;
-    const upstream = await openJobServerResponse(address, method, `${url.pathname}${url.search}`, headers, body, signal)
+    const upstream = await openJobServerResponse(address, method, target, headers, body, signal)
         .catch(() => { throw unavailable(502); });
     const status = upstream.statusCode ?? 502;
     const contentType = upstream.headers["content-type"]?.split(";", 1)[0]?.trim().toLowerCase();

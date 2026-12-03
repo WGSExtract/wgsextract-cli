@@ -33,7 +33,6 @@ from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.workspace_activity import WorkspaceLease, hold_workspace
 
 from .conversion_jobs import ConversionJobs
-from .download_jobs import is_download
 from .job_admission import job_admission
 from .job_history import JobHistory, Listing, merge_listings
 from .job_paths import (
@@ -45,13 +44,7 @@ from .job_paths import (
 from .job_record import FINISHED, Job, JobSnapshot, read_record, save_record
 from .job_record import job_timestamp as _now
 from .job_record import write_private_json as write_private_json
-from .operations import (
-    REFERENCE_REMOVAL,
-    Operation,
-    RequestError,
-    expand_paths,
-    params_from_json,
-)
+from .operations import REFERENCE_REMOVAL, Operation, RequestError
 from .shutdown import ServerShutdown, WorkspaceCleanup
 from .transport import JobDetail, JobError, JobEvent, JobProgress, JobSummary, Status
 from .worker_process import discard_worker, release_worker, spawn_worker, stop_worker
@@ -275,6 +268,7 @@ class JobManager:
         card: bool | None = None,
         job_id: str | None = None,
         rerun_of: str | None = None,
+        approved_download_plan: str | None = None,
     ) -> JobSnapshot:
         try:
             workspace = hold_workspace()
@@ -288,6 +282,7 @@ class JobManager:
                 job_id=job_id,
                 workspace=workspace,
                 rerun_of=rerun_of,
+                approved_download_plan=approved_download_plan,
             )
 
     def _submit(
@@ -299,30 +294,28 @@ class JobManager:
         job_id: str | None,
         workspace: WorkspaceLease,
         rerun_of: str | None,
+        approved_download_plan: str | None,
     ) -> JobSnapshot:
         if job_id is not None:
             self.check_job_id(job_id)
-        effective = submission_values(op, params_from_json(op, params), self.allowed)
-        from wgsextract_cli.core.network_options import NETWORK_MODES
-
-        if self.network is not None:
-            requested = effective.get("network") or self.network
-            effective["network"] = max(self.network, requested, key=NETWORK_MODES.index)
-        if self.allow_large_download and not (
-            rerun_of and is_download(op.name, effective)
-        ):
-            effective["allow_large_download"] = True
-        if self.default_outdir and "outdir" in effective and not params.get("outdir"):
-            effective["outdir"] = self.default_outdir
         job = Job(
             id=job_id
             or time.strftime("%Y%m%d-%H%M%S-", time.gmtime()) + secrets.token_hex(3),
             op=op.name,
             kind=op.kind,
             # Locks and workers see the folders the path checks approved.
-            params=expand_paths(op, effective),
+            params=submission_values(
+                op,
+                params,
+                allowed=self.allowed,
+                network=self.network,
+                allow_large_download=self.allow_large_download,
+                rerun=rerun_of is not None,
+                default_outdir=self.default_outdir,
+            ),
             card=card,
             rerun_of=rerun_of,
+            approved_download_plan=approved_download_plan,
         )
         require_output_folder(op, job.params, self.default_outdir)
         folders = write_folders(op, job.params, self.default_outdir)
@@ -559,19 +552,9 @@ class JobManager:
 
     def _launch(self, job: Job, record: dict[str, Any], workspace: str) -> None:
         """Own a worker from launch through reaping, without holding the job lock."""
-        request = {
-            "op": job.op,
-            "workspace_lease": workspace,
-            "params": job.params,
-            "conversion_evidence": job.conversion_evidence,
-            "config": str(self.config_path) if self.config_path else None,
-            "debug": self.debug,
-            "allowed": self.allowed,
-            # A server that saves nothing (read-only MCP) writes no card, whatever a job asks.
-            "card": False
-            if self.card is False
-            else (job.card if job.card is not None else self.card),
-        }
+        request = job.worker_request(
+            workspace, self.config_path, self.debug, self.allowed, self.card
+        )
         log: TextIO | None = None
         worker: _Worker | None = None
         started = False

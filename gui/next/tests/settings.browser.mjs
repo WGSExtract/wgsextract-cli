@@ -22,7 +22,11 @@ test("first-run setup keeps downloads off until consent and a separate explicit 
   const { promise: finishInstall, resolve: allowInstallToFinish } = Promise.withResolvers();
   await page.route("**/api/**", async (route) => {
     const request = route.request();
-    const { pathname } = new URL(request.url());
+    const { pathname, search } = new URL(request.url());
+    // A passive Jobs snapshot neither launches the CLI nor starts any work.
+    if (pathname === "/api/next/jobs" && request.method() === "GET" && !search.includes("connect=")) {
+      return route.fulfill({ json: { jobs: [] } });
+    }
     calls.push(pathname);
     if (pathname === "/api/next/settings") {
       return route.fulfill({ json: {

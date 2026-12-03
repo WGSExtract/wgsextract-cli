@@ -23,6 +23,18 @@ class Error(TypedDict):
     error: ErrorDetail
 
 
+class OfflineRerun(TypedDict):
+    kind: Literal["offline"]
+
+
+class DownloadRerun(TypedDict):
+    kind: Literal["public-download"]
+    plan: str
+    origins: list[str]
+    files: list[str]
+    folders: list[str]
+
+
 class Capabilities(TypedDict):
     architecture: str | None
     logical_cpus: int | None

@@ -1,0 +1,115 @@
+import { randomUUID } from "node:crypto";
+import type { ServerResponse } from "node:http";
+import type { NetworkMode } from "../../../../shared/network-settings.js";
+import { HttpError } from "../errors.js";
+import { json } from "../http.js";
+import { openJobServerResponse, type JobServerAddress } from "../job-server-client.js";
+import { withCurrentNetworkMode } from "../network-settings.js";
+
+export const jobRerunRoute = /^\/v1\/jobs\/[A-Za-z0-9-]+\/rerun$/;
+type Approval = { path: string; plan: string; mode: NetworkMode; expires: number };
+const approvals = new WeakMap<JobServerAddress, Map<string, Approval>>();
+const approvalLifetimeMs = 5 * 60_000;
+
+export async function guardedRerun(
+    address: JobServerAddress, path: string, input: Record<string, unknown>, response: ServerResponse, signal: AbortSignal,
+    dispatch: (target: string) => Promise<void>,
+) {
+    const { resume, approval } = input;
+    if (Object.keys(input).some((key) => key !== "resume" && key !== "approval") ||
+        typeof resume !== "boolean" ||
+        (approval !== undefined && (typeof approval !== "string" || !resume))) {
+        throw new HttpError(400, "Invalid job rerun request.", "usage");
+    }
+    if (!address.offlineJobRerun) throw new HttpError(503, "Reruns need a newer CLI.", "job_rerun_unsupported");
+    let pending = approvals.get(address);
+    if (!pending) approvals.set(address, pending = new Map());
+    const approved = typeof approval === "string" ? pending.get(approval) : undefined;
+    if (typeof approval === "string") pending.delete(approval);
+    const offline = `${path}?offline=1${resume ? "&resume=1" : ""}`;
+    if (!address.guardedJobRerun && approval === undefined) return dispatch(offline);
+    const plan = await readPlan(address, path, signal);
+    if (plan.kind === "offline" && approval === undefined) return dispatch(offline);
+    if (plan.kind !== "public-download" || !resume) {
+        throw new HttpError(409, "Open the original tool to review this job.", "job_rerun_original_tool");
+    }
+    await withCurrentNetworkMode(async (mode) => {
+        signal.throwIfAborted();
+        if (mode === "off") return reply(response, plan, "blocked");
+        if (approved?.path === path && approved.plan === plan.plan &&
+            approved.mode === mode && approved.expires > Date.now()) {
+            const query = new URLSearchParams({
+                resume: "1", download: "1", network: mode, plan: plan.plan,
+                ...(mode === "low" ? { allow_large_download: "1" } : {}),
+            });
+            return dispatch(`${path}?${query}`);
+        }
+        const ticket = randomUUID();
+        if (pending.size >= 64) {
+            const oldest = pending.keys().next().value;
+            if (oldest) pending.delete(oldest);
+        }
+        pending.set(ticket, { path, plan: plan.plan, mode, expires: Date.now() + approvalLifetimeMs });
+        return reply(response, plan, mode, ticket);
+    });
+}
+
+type Plan = { kind: "offline" } | {
+    kind: "public-download"; plan: string; origins: string[]; files: string[]; folders: string[];
+};
+
+function reply(response: ServerResponse, plan: Extract<Plan, { kind: "public-download" }>,
+    mode: "blocked" | "low" | "full", approval?: string,
+) {
+    const blocked = mode === "blocked";
+    json(response, {
+        error: {
+            code: blocked ? "job_network_blocked" : "job_network_consent_required",
+            message: blocked ? "Current network settings do not allow this transfer." : "Review the public download before continuing.",
+        },
+        consent: { mode, approval, origins: plan.origins, files: plan.files, folders: plan.folders },
+    }, blocked ? 403 : 409);
+}
+
+async function readPlan(address: JobServerAddress, path: string, signal: AbortSignal): Promise<Plan> {
+    const upstream = await openJobServerResponse(address, "GET", path, {}, undefined, signal)
+        .catch(() => { throw badPlan(); });
+    try {
+        const chunks: Buffer[] = [];
+        let length = 0;
+        for await (const chunk of upstream) {
+            if (!Buffer.isBuffer(chunk) || (length += chunk.length) > 256_000) throw badPlan();
+            chunks.push(chunk);
+        }
+        const plan: unknown = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+        if (upstream.statusCode !== 200) {
+            if (upstream.statusCode === 404) throw new HttpError(404, "Job not found.", "unknown_job");
+            if (upstream.statusCode === 403 || upstream.statusCode === 409) {
+                throw new HttpError(upstream.statusCode, "Open the original tool to review this job.", "job_rerun_original_tool");
+            }
+            throw badPlan();
+        }
+        if (plan && typeof plan === "object" && "kind" in plan) {
+            if (plan.kind === "offline") return { kind: "offline" };
+            if (plan.kind === "public-download" && "plan" in plan && typeof plan.plan === "string" &&
+                /^[a-f0-9]{64}$/.test(plan.plan) && "origins" in plan && list(plan.origins) &&
+                "files" in plan && list(plan.files) && "folders" in plan && list(plan.folders)) {
+                return { kind: plan.kind, plan: plan.plan, origins: plan.origins, files: plan.files, folders: plan.folders };
+            }
+        }
+        throw badPlan();
+    } catch (error) {
+        if (error instanceof HttpError) throw error;
+        throw badPlan();
+    } finally {
+        upstream.destroy();
+    }
+}
+
+function list(value: unknown): value is string[] {
+    return Array.isArray(value) && value.length > 0 && value.every((part) => typeof part === "string");
+}
+
+function badPlan() {
+    return new HttpError(502, "Could not read the rerun plan from the local CLI.", "job_rerun_unavailable");
+}

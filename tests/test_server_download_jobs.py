@@ -12,6 +12,7 @@ import pytest
 from tests.http_server import RangeServer, serving
 from tests.server_helpers import _serve
 from tests.test_ref_commands import _genome, needs_library_tools
+from wgsextract_cli.commands.ref import library_commands
 from wgsextract_cli.core.config import get_config_path, reload_settings
 
 
@@ -151,11 +152,12 @@ def test_2002_running_transfers_do_not_fill_analysis_slots(tmp_path, reference_a
 
 @needs_library_tools
 def test_2002_stopped_download_requires_new_consent_and_resumes_partial(
-    tmp_path, reference_archive
+    tmp_path, reference_archive, monkeypatch
 ):
     with serving() as source:
         entry = _genome(source, "tiny", data=reference_archive)
         entry.pop("md5")
+        monkeypatch.setattr(library_commands, "get_available_genomes", lambda: [entry])
         source.etags = True
         path = entry["description"]
         started, release = _pause(source, path)
@@ -202,7 +204,15 @@ def test_2002_stopped_download_requires_new_consent_and_resumes_partial(
             )
             assert source.requests == before
 
-            status, new_job = client.request("POST", f"{resume}&allow_large_download=1")
+            status, plan = client.request("GET", f"{job_path}/rerun")
+            assert status == 200 and plan["kind"] == "public-download"
+            assert plan["files"] == ["tiny.fa.gz"]
+            assert plan["folders"] == [str(partial.parent)]
+            assert source.requests == before
+            approved = (
+                f"{resume}&network=low&plan={plan['plan']}&allow_large_download=1"
+            )
+            status, new_job = client.request("POST", approved)
             assert status == 202 and new_job["rerun_of"] == job["id"]
             _, completed = client.request("GET", f"/jobs/{new_job['id']}?wait=20")
             assert completed["status"] == "succeeded"
@@ -221,6 +231,71 @@ def test_2002_stopped_download_requires_new_consent_and_resumes_partial(
                 == len(reference_archive)
             )
             assert transfers[-1]["eta_s"] == 0
+
+
+@needs_library_tools
+def test_1992_download_approval_cannot_follow_a_changed_plan_or_unlisted_redirect(
+    tmp_path, monkeypatch
+):
+    with serving(data=None) as source, serving() as other:
+        entry = _genome(source, "tiny", data=None)
+        monkeypatch.setattr(library_commands, "get_available_genomes", lambda: [entry])
+        with _serve(tmp_path, [tmp_path], worker_command=_worker([entry])) as client:
+            _, failed = client.request(
+                "POST",
+                "/ops/ref/library?wait=10",
+                {"install": "tiny", "ref": str(tmp_path)},
+            )
+            assert failed["status"] == "failed"
+            route = f"/jobs/{failed['id']}/rerun"
+            status, plan = client.request("GET", route)
+            assert status == 200
+            approved = f"{route}?resume=1&download=1&network=full&plan={plan['plan']}"
+            before = list(source.requests)
+            original = entry["url"]
+            entry["url"] = other.url_for("new-reference.fa.gz")
+            status, error = client.request("POST", approved)
+            assert (status, error["error"]["code"]) == (409, "download_plan_changed")
+            assert source.requests == before and not other.requests
+
+            entry["url"] = original
+            source.redirects[entry["description"]] = other.url_for(
+                "new-reference.fa.gz"
+            )
+            status, retry = client.request("POST", approved)
+            assert status == 202
+            _, done = client.request("GET", f"/jobs/{retry['id']}?wait=10")
+            assert done["status"] == "failed"
+            assert source.requests != before and not other.requests
+
+
+@needs_library_tools
+def test_1992_download_guard_refuses_a_destination_changed_before_worker_start(
+    tmp_path, monkeypatch
+):
+    with serving(data=None) as source:
+        entry = _genome(source, "tiny", data=None)
+        monkeypatch.setattr(library_commands, "get_available_genomes", lambda: [entry])
+        with _serve(tmp_path, [tmp_path], worker_command=_worker([entry])) as client:
+            _, failed = client.request(
+                "POST",
+                "/ops/ref/library?wait=10",
+                {"install": "tiny", "ref": str(tmp_path)},
+            )
+            assert failed["status"] == "failed"
+            route = f"/jobs/{failed['id']}/rerun"
+            status, plan = client.request("GET", route)
+            assert status == 200 and plan["folders"] == [str(tmp_path / "genomes")]
+            before = list(source.requests)
+            other = tmp_path / "new-library"
+            with get_config_path().open("a", encoding="utf-8") as settings:
+                settings.write(f'\nreference_genome_library = "{other.as_posix()}"\n')
+            approved = f"{route}?resume=1&download=1&network=full&plan={plan['plan']}"
+            status, retry = client.request("POST", approved)
+            assert status == 202
+            _, done = client.request("GET", f"/jobs/{retry['id']}?wait=10")
+            assert done["status"] == "failed"
+            assert not other.exists() and source.requests == before
 
 
 @needs_library_tools

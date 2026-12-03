@@ -73,13 +73,14 @@ another runtime or state library.
   in code that decides what to fix.
 
 The Jobs bridge can list jobs, read a saved result or log, stream progress,
-stop an active job and rerun a finished one. It never forwards arbitrary
-paths or query parameters. The host always asks for an offline rerun and
-refuses it on a CLI that does not advertise support: a saved job can contain
-consent from an earlier session. Jobs labelled `lane: "download"` by the CLI
-appear under Downloads, with bytes, ETA when available and Stop. Resuming a
-download requires fresh permission through its original tool or the server API;
-the Jobs bridge never authorizes a transfer.
+stop an active job and rerun a finished one. It never replays old network
+consent. Analysis reruns stay offline. Downloads are shown separately, with
+bytes, ETA when available and Stop. For supported catalog HTTP transfers the
+host reads a plan from the CLI, discloses recipients and the local destination,
+and issues a single-use approval for that plan, job and current Network mode.
+It checks the policy again on confirmation; Off never sends a request. The CLI
+revalidates the plan and keeps the worker within its public download scope.
+Other network work must be authorized from its original tool.
 Opening Jobs or a result can start the local CLI server. Background polling
 only uses an already-running session. The renderer falls back to snapshots
 when the CLI cannot serve a long-lived stream without blocking controls.

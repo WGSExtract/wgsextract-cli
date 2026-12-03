@@ -2,6 +2,8 @@
   import { tick } from "svelte";
   import { WifiOff } from "@lucide/svelte";
   import { groupJobs, JobRequestError, type Job, type JobsApi } from "./api.ts";
+  import type { DownloadConsent as Consent } from "./consent.ts";
+  import DownloadConsent from "./DownloadConsent.svelte";
   import { time } from "./format.ts";
   import JobCard from "./JobCard.svelte";
   import type { JobsStore } from "./store.svelte.ts";
@@ -22,6 +24,7 @@
   let actionFailed = $state(false);
   let busy = $state(false);
   let target = $state<Job>();
+  let download = $state<{ job: Job; details: Consent }>();
   let confirmation: HTMLDialogElement;
   let keep: HTMLButtonElement;
 
@@ -32,7 +35,7 @@
     keep.focus();
   }
 
-  async function act(run: () => Promise<unknown>, success = "") {
+  async function act(run: () => Promise<unknown>, success = "", job?: Job) {
     if (busy) return;
     busy = true;
     actionFailed = false;
@@ -45,11 +48,16 @@
       await run();
       message = success;
     } catch (error) {
+      if (job && error instanceof JobRequestError && error.consent) {
+        download = { job, details: error.consent };
+        return;
+      }
       actionFailed = true;
-      message = error instanceof JobRequestError && error.code === "path_not_allowed"
-        ? text.pathIssue : text.actionError;
+      message = error instanceof JobRequestError && error.code === "path_not_allowed" ? text.pathIssue
+        : error instanceof JobRequestError && error.code === "job_rerun_original_tool" ? text.downloadResumeHelp
+        : text.actionError;
     } finally {
-      if (!demo) await store.refresh();
+      if (!demo && !download) await store.refresh();
       busy = false;
     }
   }
@@ -58,6 +66,12 @@
     const job = target;
     confirmation.close();
     if (job) void act(() => api.cancel(job.id));
+  }
+
+  function confirmDownload(approval: string) {
+    const job = download?.job;
+    download = undefined;
+    if (job) void act(() => api.rerun(job.id, true, approval), text.queuedNew, job);
   }
 </script>
 
@@ -102,7 +116,7 @@
                 {#each section.jobs as job (job.id)}
                   <JobCard {job} progress={store.progress(job)} {api}
                     locked={busy || store.disconnected} rerunLocked={busy || store.disconnected || statusOnly}
-                    stop={() => void askStop(job)} rerun={(resume) => void act(() => api.rerun(job.id, resume), text.queuedNew)} />
+                    stop={() => void askStop(job)} rerun={(resume) => void act(() => api.rerun(job.id, resume), text.queuedNew, job)} />
                 {/each}
               </div>
             {:else if section.empty}
@@ -123,3 +137,7 @@
     <button class="job-button job-confirm-stop" type="button" onclick={confirmStop}>{text.confirmStop}</button>
   </div>
 </dialog>
+
+{#if download}
+  <DownloadConsent consent={download.details} dismiss={() => { download = undefined; }} accept={confirmDownload} />
+{/if}
