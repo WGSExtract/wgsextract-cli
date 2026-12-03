@@ -66,6 +66,10 @@ def run_phylop(params: VcfPhylopParams) -> None:
     phylop_file = require_annotation_file(
         resource(params, "phylop_file", lib.phylop_file), "vcf_phylop_missing", "phylop"
     )
+    if not params.phylop_file:
+        from wgsextract_cli.core.bigwig_resources import verify_library_bigwig
+
+        verify_library_bigwig(phylop_file, "phylop")
     logging.info(LOG_MESSAGES["vcf_phylop_resolve"].format(path=phylop_file))
 
     ann_out = str(Path(outdir, PHYLOP_ANNOTATED))
@@ -181,6 +185,13 @@ def run_gnomad(params: VcfGnomadParams) -> None:
     log_dependency_info(["bcftools", "tabix"])
     input_file, outdir, lib = annotation_context(params, GNOMAD_ANNOTATED)
     logging.info(f"Annotating VCF with gnomAD data: {input_file}")
+    sample = params.sample
+    if params.max_af is not None:
+        from wgsextract_cli.core.vcf_samples import list_samples, vcf_sample_index
+
+        names = list_samples(input_file)
+        index = vcf_sample_index(names, sample, path=input_file, allow_sites_only=True)
+        sample = names[index] if index is not None else None
 
     gnomad_file = require_annotation_file(
         resource(params, "gnomad_file", lib.gnomad_vcf),
@@ -268,6 +279,7 @@ def run_gnomad(params: VcfGnomadParams) -> None:
             include=f"GNOMAD_AF < {params.max_af} || GNOMAD_AF='.'",
             summary_columns=destinations,
             samples=(input_file,),
+            sample=sample,
         )
         with tempfile.TemporaryDirectory(prefix=".wgse_evidence_", dir=outdir) as work:
             variant_confidence.add_reference_evidence(

@@ -20,6 +20,17 @@ TAG = "v1.2.3"
 SHA = "a" * 40
 
 
+@pytest.fixture(autouse=True)
+def missing_local_certification(monkeypatch: pytest.MonkeyPatch) -> None:
+    def request(endpoint: str) -> dict[str, str] | list[Any]:
+        if endpoint == f"repos/{REPO}/commits/{SHA}/status?per_page=100":
+            return {"sha": SHA}
+        assert endpoint == f"repos/{REPO}/commits/{SHA}/statuses?per_page=100&page=1"
+        return []
+
+    monkeypatch.setattr(gate, "gh_api", request)
+
+
 @pytest.mark.parametrize("name", [*gate.BUILD_GATES, gate.GUI, gate.LAB])
 def test_release_gates_never_start_on_pr_queue_push_or_schedule(name: str) -> None:
     workflow = WORKFLOWS / name
@@ -73,7 +84,8 @@ def test_existing_tag_can_publish_only_after_green_preflight(
     assert "gh release create" not in source.split("\n  publish:\n", 1)[0]
     assert "artifact-ids: ${{ needs.preflight.outputs.gui_artifact }}" in publish
     before_publication = publish.split("gh release edit", 1)[0]
-    assert '--verify-smoke "$SMOKE_RUN" "$SMOKE_ATTEMPT"' in before_publication
+    before_notes_handoff = before_publication.split("::notice::Preflight passed.", 1)[0]
+    assert '--verify-smoke "$SMOKE_RUN" "$SMOKE_ATTEMPT"' in before_notes_handoff
     assert event_path_filters(WORKFLOWS / "release.yml", "push") == {
         "branches": ["main"],
         "paths": ["pyproject.toml"],
@@ -119,6 +131,8 @@ class PreflightAPI:
         elif workflow == gate.LAB:
             assert self.gui_completed
             assert inputs == {"app_run": self.app_input, "candidate": True}
+        elif workflow == gate.CLI_SMOKE:
+            assert inputs in ({}, {"skip-macos": True})
         else:
             assert not inputs  # native builds must not publish tool releases
         run = {
@@ -132,6 +146,12 @@ class PreflightAPI:
             "conclusion": "success",
             "run_attempt": 1,
         }
+        if workflow == gate.CLI_SMOKE:
+            run["display_title"] = (
+                "CLI package and benchmark smoke (Linux and Windows)"
+                if inputs.get("skip-macos")
+                else "CLI package and benchmark smoke"
+            )
         if workflow == self.bad_workflow:
             run.update(self.bad_run)
         self.runs[run_id] = run
@@ -148,6 +168,75 @@ def test_candidate_requires_gui_artifacts_and_full_install_lab(
     assert (str(result.gui_run), result.gui_artifact) == (api.app_input, 42)
     assert api.lab_checked
     assert len(api.runs) == len(gate.FULL_OS_GATES) + len(gate.BUILD_GATES) + 2
+
+
+@pytest.mark.parametrize(
+    ("status_update", "permission", "local_macos"),
+    [
+        ({}, "write", True),
+        (
+            {"url": f"https://api.github.com/repos/{REPO}/statuses/{'b' * 40}"},
+            "write",
+            False,
+        ),
+        ({"state": "failure"}, "write", False),
+        ({"context": "Local-CI/Macos-Arm64", "state": "pending"}, "write", False),
+        ({"context": "local-ci/macos-x64"}, "write", False),
+        ({}, "read", False),
+        ({"description": f"macbook 420 pytest 65s sha256:{'c' * 64}"}, "write", False),
+    ],
+)
+def test_1874_only_trusted_exact_tag_certification_replaces_macos_test_legs(
+    monkeypatch: pytest.MonkeyPatch,
+    status_update: dict[str, str],
+    permission: str,
+    local_macos: bool,
+) -> None:
+    api = PreflightAPI("", {})
+    status: dict[str, Any] = {
+        "context": "local-ci/macos-arm64",
+        "state": "success",
+        "url": f"https://api.github.com/repos/{REPO}/statuses/{SHA}",
+        "creator": {"login": "certifier"},
+        "description": f"release {TAG}: macbook 420 pytest 65s sha256:{'c' * 64}",
+        **status_update,
+    }
+
+    def local_status_api(endpoint: str) -> dict[str, str] | list[dict[str, Any]]:
+        if endpoint == f"repos/{REPO}/commits/{SHA}/status?per_page=100":
+            return {"sha": SHA}
+        if endpoint == f"repos/{REPO}/commits/{SHA}/statuses?per_page=100&page=1":
+            if status["state"] == "pending":
+                return [
+                    status,
+                    {**status, "context": "local-ci/macos-arm64", "state": "success"},
+                ]
+            return [status]
+        assert endpoint == f"repos/{REPO}/collaborators/certifier/permission"
+        return {"permission": permission}
+
+    monkeypatch.setattr(gate, "api", api.request)
+    monkeypatch.setattr(gate, "gh_api", local_status_api)
+    monkeypatch.setattr(time, "sleep", lambda _: None)
+    result = gate.preflight(REPO, TAG, SHA)
+    smoke = api.runs[result.smoke_run]
+    assert result.local_macos == local_macos
+    assert ("(Linux and Windows)" in smoke["display_title"]) == local_macos
+    dispatched = {run["path"].split("/")[-1] for run in api.runs.values()}
+    assert ("macos_ci.yml" in dispatched) != local_macos
+    assert {
+        "gui-distribution.yml",
+        "install_lab.yml",
+        "macos_aligners.yml",
+        "macos_deepvariant.yml",
+        "macos_clair3.yml",
+    } <= dispatched
+    if local_macos:
+        status["state"] = "error"
+        with pytest.raises(ValueError, match="certification .* no longer valid"):
+            gate.verify_smoke(
+                REPO, TAG, SHA, result.smoke_run, result.smoke_attempt, local_macos=True
+            )
 
 
 def test_release_smoke_gets_macos_pool_before_other_candidate_workflows(
@@ -353,6 +442,7 @@ def test_retry_reuses_only_stable_successful_smoke_for_the_release_tag(
         "status": "completed",
         "conclusion": "success",
         "run_attempt": 3,
+        "display_title": "CLI package and benchmark smoke",
     }
 
     publish_started = False
@@ -383,6 +473,39 @@ def test_retry_reuses_only_stable_successful_smoke_for_the_release_tag(
         with pytest.raises(ValueError, match="changed since validation"):
             gate.verify_smoke(REPO, TAG, SHA, result.smoke_run, result.smoke_attempt)
     assert not any(run["path"] == prior_run["path"] for run in api.runs.values())
+
+
+def test_1874_reduced_smoke_from_prior_release_needs_current_certification(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    api = PreflightAPI("", {})
+
+    def request(endpoint: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        if "/actions/runs?" in endpoint:
+            return {
+                "workflow_runs": [
+                    {
+                        "path": ".github/workflows/cli_smoke.yml",
+                        "status": "completed",
+                        "conclusion": "success",
+                        "display_title": "CLI package and benchmark smoke (Linux and Windows)",
+                        "id": 100,
+                    }
+                ]
+            }
+        return api.request(endpoint, payload)
+
+    monkeypatch.setattr(gate, "api", request)
+    monkeypatch.setattr(time, "sleep", lambda _: None)
+    result = gate.preflight(REPO, TAG, SHA)
+    assert result.smoke_run != 100
+    assert not result.local_macos
+    assert (
+        api.runs[result.smoke_run]["display_title"] == "CLI package and benchmark smoke"
+    )
+    assert any(
+        run["path"] == ".github/workflows/macos_ci.yml" for run in api.runs.values()
+    )
 
 
 def test_gui_rerun_during_install_lab_cannot_change_the_validated_assets(

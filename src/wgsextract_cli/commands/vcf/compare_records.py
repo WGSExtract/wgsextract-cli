@@ -55,11 +55,7 @@ class Scope:
             if bed is not None:
                 rows = bed_intervals(str(bed))
             elif region is not None:
-                name = region if region in bounds else region.rsplit(":", 1)[0]
-                target = match_chromosome_name(name, bounds)
-                if target is None:
-                    raise ValueError(f"Unknown contig: {name}")
-                rows = [literal_region(target + region[len(name) :], bounds)]
+                rows = [literal_region(region, bounds)]
             else:
                 rows = []
         except (OSError, ValueError, EOFError) as exc:

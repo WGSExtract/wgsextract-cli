@@ -315,7 +315,7 @@ NEEDS = {
     "vcf unindex": _n(SECONDS),
     "vcf bgzf": _n(MINUTES, "bcftools", "bgzip", optional="tabix"),
     "vcf gvcf-to-vcf": _n(MINUTES, "bcftools", "tabix"),
-    "vcf merge": _n(MINUTES, "bcftools", "tabix"),
+    "vcf merge": _n(MINUTES, "bcftools", "tabix", optional="bgzip"),
     "vcf variantqc": _n(
         MINUTES, optional="bcftools bgzip discvrseq java17 samtools tabix"
     ),
@@ -508,7 +508,7 @@ def register(
         vcf_subs,
         base_parser,
         "table",
-        "Export one row per ALT to TSV, Parquet or SQLite, including reported protein positions, domains and gnomAD FAF95.",
+        "Export one row per ALT with annotations and provenance to TSV, Parquet or SQLite.",
         VcfTableParams,
         cmd_table,
     )
@@ -718,7 +718,7 @@ def register(
         ),
         (
             "chain-annotate",
-            "Sequentially apply multiple annotations to a single VCF.",
+            "Apply annotation tracks to a VCF in order.",
             VcfChainAnnotateParams,
             cmd_chain_annotate,
         ),

@@ -6,9 +6,10 @@ ENTRIES: dict[str, CommandHelp] = {
     "raw to-fasta": _h(
         "<stem>.dfna.gz (+ .fai, .gzi), or <stem>.dfna (+ .fai) with --no-compress: "
         "a coordinate-preserving diploid consensus multi-FASTA with trailing "
-        "<chrom>_<pos> insertion contigs.",
+        "<chrom>_<pos> insertion contigs. From a BAM/CRAM, also its gVCF, "
+        "bcftools.g.vcf.gz (+ .tbi).",
         "wgsextract raw to-fasta --input sample.g.vcf.gz --ref hs38.fa.gz",
-        "wgsextract raw to-fasta --input sample.g.vcf.gz --ref hs38.fa.gz --region chr21 --min-dp 10 --min-gq 20",
+        "wgsextract raw to-fasta --input sample.cram --ref hs38.fa.gz --region chr21",
     ),
     "raw from-fasta": _h(
         "<stem>.g.vcf.gz (+ .tbi): a standard VCFv4.2 gVCF with reference blocks "

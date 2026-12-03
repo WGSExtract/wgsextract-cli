@@ -131,6 +131,10 @@ so their outputs have their own manifests. An unnamed LongTR or STRkit locus
 uses its catalog interval (`contig:start-end`, zero-based with an exclusive
 end) as its `locus` ID.
 
+- `x_copies` is the effective X copy count used for repeat calling.
+  `declared_x_copies` records `--x-copies`, or `null` when the count was derived
+  from the sample's sex. The sex metrics still describe sample sex, not the
+  caller's ploidy flag.
 - `allele_1`, `allele_2`, `ci_1_low`, `ci_1_high`, `ci_2_low` and
   `ci_2_high` are integer repeat counts. `allele_1_reads`, `allele_2_reads`
   and `clipped_reads` are integer read counts. An uncalled allele or a bound
@@ -268,7 +272,7 @@ links the manifests of a BAM/VCF workflow, such as `vcf snp` followed by
 | `low_confidence_findings` | `vcf clinvar`, `vcf gnomad --max-af`, `vcf pharmcat`, `analyze` | Some reported calls are low confidence (`count`, `total`, `output`, top `reasons`); see [variant-confidence.md](variant-confidence.md). |
 | `alignment_sample_unverified` | `vcf pharmcat --alignment` | The BAM/CRAM has no read-group sample names to compare with the VCF. Confirm the files are from the same sample. |
 | `unconfirmed_clinical_findings` | `vcf clinvar`, `analyze` | The sample carries ClinVar pathogenic/likely pathogenic calls (`count`): a technical screen to confirm with an accredited laboratory, not a diagnosis. |
-| `confidence_first_sample_only` | confidence labelling | A multi-sample VCF was judged by its first sample (`sample`). |
+| `confidence_first_sample_only` | older confidence runs | A multi-sample VCF was judged by its first sample (`sample`). Current runs require a selected sample. |
 | `sample_female` | Y extraction | Female sample; Y outputs will be empty or noise. |
 | `ybrowse_reference_n_sites_excluded` | `extract ydna-vcf --ybrowse` | The reference chrY is N at some yBrowse sites (the PARs in hs38 and the GRCh38 no-alt analysis set), so they were not called (`sites`, `contig`). The `ybrowse_excluded_reference_n_sites` metric and the VCF header's `##ybrowse_excluded_reference_N_sites` give the count. |
 | `sex_check_skipped` | Y extraction | The female-sample check couldn't run to completion (for example, the alignment lacks supported GRCh37/38 contigs or the CRAM reference couldn't be read). Declare the sex with `sample set --sex`, or pass `--ref` if a CRAM reference is missing. |
@@ -284,6 +288,7 @@ links the manifests of a BAM/VCF workflow, such as `vcf snp` followed by
 | `mt_haplogroup_skipped` | `analyze comprehensive` | `lineage mt-haplogroup` would refuse the alignment's chrM (hg19's Yoruba, another rotation of the rCRS, or a CHM13 header without CHM13's chrM in the reference); the analysis went on without an mtDNA haplogroup. |
 | `y_haplogroup_failed` | `analyze comprehensive` | `lineage y-haplogroup` failed (often too few chrY reads); the analysis went on without it, and a rerun retries it. |
 | `annotation_skipped`, `annotation_failed` | `vcf chain-annotate`, `analyze` | One annotation was skipped (`annotation`, `reason`) or failed. |
+| `stale_gtex_sidecar` | `vcf chain-annotate` | The existing GTEx sidecar at `path` was kept because the chain could not verify it for safe removal. It is not an output of this run. |
 | `read_groups_mixed`, `read_group_conflict` | `bam unalign`, `bam merge` | Read groups differ in a way that loses or merges information. |
 | `read_group_renamed` | `bam merge` | Runs with identical `@RG` lines that name no run (`PU`, ONT `runid=`) keep separate read groups; the later ones get suffixed IDs (`read_groups`). |
 | `read_name_collision`, `sample_name_assumed` | `bam merge` | Different reads in two runs share names (`inputs`), so name-based tools may pair them; no input names its sample, so `SM` is the output name (`sample`). |
@@ -291,6 +296,7 @@ links the manifests of a BAM/VCF workflow, such as `vcf snp` followed by
 | `few_modification_tags`, `opposite_strand_modifications`, `pacbio_5hmc_limited`, `unknown_platform` | `methylation` | The input's MM/ML modification tags are sparse, strand-mixed, or from a platform with limited calls. |
 | `genotype_ambiguous`, `high_copy_number`, `no_call` | `typing` | A star-allele or HLA call is ambiguous, has extra copies, or failed (`gene`). For CYP2D6, an ambiguous call (`filter`, `call_info`, `candidates`) or Cyrius's `LowQ_high_CN` (about 6 or more CYP2D6 copies; `cyp2d6_cyp2d7_copies`) writes no PharmCAT outside call. |
 | `paraphase_ont_experimental` | `typing paraphase` | The input read groups are ONT; these calls are experimental and unvalidated. |
+| `paraphase_cyp2d6_outside_call_omitted` | `typing paraphase` | No CYP2D6 PharmCAT outside call was written: the HiFi star diplotype was inconsistent or unresolved, ONT was experimental, or another tool's file was in the way. |
 | `repeat_outside_normal_range` | `typing repeats` | A repeat length is outside its normal range (`locus`). |
 | `repeat_unconfirmed`, `repeat_unavailable` | `typing str` | A low-support allele alone changes the grade, all called alleles have low support, or missing expected copies leave the call unresolved; the build's catalog lacks the repeat (NOTCH2NLC on hg19) (`locus`). |
 | `repeat_clipped_reads` | `typing str` | Reads clipped at an unclassified locus may indicate an unsized expansion; the locus has no disease thresholds (`locus`). |

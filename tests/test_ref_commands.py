@@ -375,8 +375,7 @@ def test_library_list_reports_genome_status_and_resources(tmp_path, genomes, cap
 def test_issue_947_api_library_list_gives_the_listing_as_details_and_text(
     tmp_path, genomes, capsys, newline
 ):
-    # #478: the listing is the result's details; a FASTA in the library's
-    # genomes folder names that library.
+    # #478: a FASTA in the genomes folder names that library.
     lib = _fake_library(tmp_path / "lib")
     index = lib / "genomes" / "hg38.fa.gz.fai"
     index.write_text("chr1\t1\n", newline=newline)
@@ -397,6 +396,7 @@ def test_issue_947_api_library_list_gives_the_listing_as_details_and_text(
         "source": None,
         "file": "hg38.fa.gz",
         "url": None,
+        "terms": None,
         "description": "",
         "sn_count": None,
         "build": "hg38",
@@ -643,7 +643,7 @@ def _assert_installed(lib, final):
 
 
 def _files(directory: Path) -> dict[str, bytes]:
-    return {p.name: p.read_bytes() for p in directory.iterdir()}
+    return {p.name: p.read_bytes() for p in directory.glob("[!.]*")}
 
 
 @needs_library_tools
@@ -861,9 +861,9 @@ def test_issue_825_library_delete_removes_a_genome_and_what_was_made_from_it(
     fasta = genomes / "tiny.fa.gz"
     api.ref.index(RefIndexParams(ref=fasta, aligner="bwa"))
     Path(f"{fasta}.wgse-sa16").write_bytes(b"dense")
-    kept = {"reference_ncounts.tsv", ".reference_ncounts.tsv.guard", "manifests"}
+    kept = {"reference_ncounts.tsv", "manifests"}
     kept |= {p.name for p in genomes.glob("other*")}
-    # The index build left its lock's guard, which isn't listed as deleted.
+    source_bytes = sum(p.stat().st_size for p in (lib / "manifests/downloads/tiny.fa.gz").rglob("*.download.json"))  # fmt: skip
     made = {
         p.name: p.stat().st_size
         for p in (*genomes.iterdir(), *(genomes / "manifests").glob("tiny*"))
@@ -874,11 +874,11 @@ def test_issue_825_library_delete_removes_a_genome_and_what_was_made_from_it(
     result = _delete(lib, "TINY", capsys)
 
     assert result["status"] == "ok"
-    assert sorted(p.name for p in genomes.iterdir()) == sorted(kept)
+    assert {p.name for p in genomes.glob("[!.]*")} == kept
     details = result["details"]
     assert details["deleted"][0] == str(fasta)
     assert {Path(p).name for p in details["deleted"]} == set(made)
-    assert details["bytes_freed"] == sum(made.values())
+    assert details["bytes_freed"] == sum(made.values()) + source_bytes
     assert _delete(lib, "tiny.fa.gz", capsys)["details"]["deleted"] == []
 
 

@@ -49,6 +49,15 @@ Large jobs can take hours and hundreds of gigabytes; see
 2 for usage errors (including missing input), and 3 for missing, unusable or
 too-old required tools. They make commands safe to chain in scripts.
 
+Literal regions use 1-based positions. `chr20` selects the whole contig,
+`chr20:1000000` selects one base, and `chr20:1000000-2000000` includes both
+endpoints. Use `chr20:1000000-` to select from a position to the end or
+`chr20:-5000` to select bases 1 through 5,000. You can group digits with
+commas, as in `chr20:1,000,000-2,000,000`. Commands that accept a list use
+commas between regions, except CPU DeepVariant, which uses spaces. Use
+a BED file where supported to disambiguate a contig name from a coordinate
+or a thousands group. BED coordinates are still 0-based and half-open.
+
 When a command prepares a BGZF-compressed VCF for indexed access, it rebuilds
 the sidecar indexes if any are older than the VCF. If a rebuild fails, the
 command stops instead of using the old index. If the input directory is
@@ -119,6 +128,28 @@ If signing does not finish within one minute on Windows, it fails without
 leaving a signature. To use Git for Windows for signing, put its `usr\bin`
 directory ahead of the inbox OpenSSH on `PATH`.
 Unsigned checksum verification does not need OpenSSH.
+
+## Choosing a VCF sample
+
+Commands that read one person's genotypes use the only sample in a
+single-sample VCF or BCF. For a multi-sample file, pass `--sample NAME`
+(or a labelled/role-specific option for `vcf compare` and `vcf trio`).
+Without that flag, the command tries `vcf_sample` in the input's
+`genome-config.toml`, then the `vcf_sample` setting in `config.toml` if no
+workspace setting is given, or the sample workspace's folder name if neither
+setting is present. The chosen identity must match exactly one column,
+including case. If it doesn't, the command lists the available samples
+instead of assuming the first column.
+When `vcf merge` or `analyze comprehensive` takes a multi-sample input, its
+resolved sample name must match across inputs; it will not rename another
+person's calls to match.
+
+Site-only readers such as `info gene` and `vcf table` can still describe
+VCFs without genotypes. Cohort analyses, relationship analysis
+and VCF header inspection still read all samples by design. Site annotation
+keeps all samples unless the output is explicitly a single-person confidence
+VCF; a structural-variant frequency VCF keeps all samples while its table
+reports the selected sample's genotype.
 
 ## Progress and logging
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 from collections.abc import Callable
@@ -13,6 +14,8 @@ from typing import Any
 PLATFORMS = ("linux-x64", "linux-arm64", "macos-arm64", "macos-x64", "windows-x64")
 CONTEXTS = {f"local-ci/{name}" for name in (*PLATFORMS, "generic")}
 WRITERS = {"write", "maintain", "admin"}
+RELEASE_MACOS = "macos-arm64"
+RELEASE_TAG_PATTERN = r"v\d+\.\d+\.\d+"
 ROUTED_PLATFORMS = {
     "ubuntu": "linux-x64",
     "macos": "macos-arm64",
@@ -95,6 +98,79 @@ def gh_api(endpoint: str) -> Any:
     )
 
 
+def macos_release_description(tag: str, summary: str) -> str:
+    return f"release {tag}: {summary}"
+
+
+def commit_certifications(
+    repository: str, sha: str, api: Callable[[str], Any] = gh_api
+) -> dict[str, dict[str, Any]]:
+    """Return contexts whose latest status is a canonical success by a writer on this commit."""
+    valid: dict[str, dict[str, Any]] = {}
+    try:
+        combined = api(f"repos/{repository}/commits/{sha}/status?per_page=100")
+        if combined.get("sha") != sha:
+            return {}
+        seen: set[str] = set()
+        permissions: dict[str, str] = {}
+        page = 1
+        while True:
+            statuses = api(
+                f"repos/{repository}/commits/{sha}/statuses?per_page=100&page={page}"
+            )
+            for status in statuses:
+                raw_context = status.get("context")
+                if not isinstance(raw_context, str):
+                    continue
+                context = raw_context.lower()
+                if context not in CONTEXTS or context in seen:
+                    continue
+                # GitHub treats context names as case-insensitive.
+                seen.add(context)
+                if raw_context != context or status.get("state") != "success":
+                    continue
+                # Status objects don't have a sha field; their API URL does.
+                if not status.get("url", "").endswith(f"/statuses/{sha}"):
+                    continue
+                creator = (status.get("creator") or {}).get("login")
+                if not creator:
+                    continue
+                if creator not in permissions:
+                    permissions[creator] = api(
+                        f"repos/{repository}/collaborators/{creator}/permission"
+                    ).get("permission", "")
+                if permissions[creator] in WRITERS:
+                    valid[context.removeprefix("local-ci/")] = status
+            if len(statuses) < 100:
+                return valid
+            page += 1
+    except (
+        subprocess.SubprocessError,
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+        AttributeError,
+    ):
+        return {}
+
+
+def macos_release_certified(
+    repository: str, tag: str, sha: str, api: Callable[[str], Any] = gh_api
+) -> bool:
+    status = commit_certifications(repository, sha, api).get(RELEASE_MACOS, {})
+    description = status.get("description")
+    return (
+        isinstance(description, str)
+        and re.fullmatch(
+            re.escape(macos_release_description(tag, ""))
+            + r".{1,25} [1-9]\d* pytest \d+s sha256:[0-9a-f]{64}",
+            description,
+        )
+        is not None
+    )
+
+
 def certifications(
     repository: str, event: dict[str, Any], api: Callable[[str], Any] = gh_api
 ) -> set[str]:
@@ -108,7 +184,6 @@ def certifications(
     ):
         return set()
     sha = head["sha"]
-    valid: set[str] = set()
     try:
         base = pr.get("base", {}).get("sha")
         if not base:
@@ -122,38 +197,7 @@ def certifications(
             or trusted["sha"] != candidate.get("sha")
         ):
             return set()
-        combined = api(f"repos/{repository}/commits/{sha}/status?per_page=100")
-        if combined.get("sha") != sha:
-            return set()
-        seen: set[str] = set()
-        permissions: dict[str, str] = {}
-        page = 1
-        while True:
-            statuses = api(
-                f"repos/{repository}/commits/{sha}/statuses?per_page=100&page={page}"
-            )
-            for status in statuses:
-                context = status.get("context")
-                if context not in CONTEXTS or context in seen:
-                    continue
-                seen.add(context)
-                if status.get("state") != "success":
-                    continue
-                # Status objects don't have a sha field; their API URL does.
-                if not status.get("url", "").endswith(f"/statuses/{sha}"):
-                    continue
-                creator = (status.get("creator") or {}).get("login")
-                if not creator:
-                    continue
-                if creator not in permissions:
-                    permissions[creator] = api(
-                        f"repos/{repository}/collaborators/{creator}/permission"
-                    ).get("permission", "")
-                if permissions[creator] in WRITERS:
-                    valid.add(context.removeprefix("local-ci/"))
-            if len(statuses) < 100:
-                return valid
-            page += 1
+        return set(commit_certifications(repository, sha, api))
     except (
         subprocess.SubprocessError,
         OSError,

@@ -10,15 +10,13 @@ import subprocess
 import tempfile
 from collections.abc import Iterator
 from pathlib import Path
-from typing import IO
+from typing import IO, Any
 
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._runtime import checkpoint
 from wgsextract_cli.api._specs.raw import RawFromFastaParams, RawToFastaParams
 from wgsextract_cli.commands.vcf.consensus import (
-    _pick_sample,
     _reference_lengths,
-    is_gvcf,
 )
 from wgsextract_cli.core.atomic_output import publish_output_set
 from wgsextract_cli.core.command_messages.raw import LOG_MESSAGES as RAW_LOG
@@ -47,11 +45,13 @@ from wgsextract_cli.core.utils import (
 from wgsextract_cli.core.variant_files import (
     check_vcf_build,
     ensure_vcf_prepared,
-    get_vcf_samples,
     indexed_vcf_publication,
     match_chromosome_name,
     verify_paths_exist,
 )
+from wgsextract_cli.core.variant_sample import indexed_vcf_copy
+from wgsextract_cli.core.vcf_input import is_gvcf
+from wgsextract_cli.core.vcf_samples import list_samples, vcf_sample_index
 
 
 def _strip_raw_suffixes(path: str | Path) -> str:
@@ -147,9 +147,7 @@ def _bgzip_text_writer(dest: Path, threads: str) -> Iterator[IO[str]]:
 
 def _resolve_raw_region(region: str, lengths: dict[str, int]) -> str:
     """Validate and normalize ``--region`` against reference contigs (colon-safe)."""
-    raw_chrom, start1, end1 = parse_region_spec(
-        region, single_base_as_point=True, known_contigs=set(lengths)
-    )
+    raw_chrom, start1, end1 = parse_region_spec(region, known_contigs=set(lengths))
     matched = match_chromosome_name(raw_chrom, list(lengths))
     if not matched:
         raise WGSExtractError(
@@ -168,7 +166,35 @@ def _resolve_raw_region(region: str, lengths: dict[str, int]) -> str:
     return matched
 
 
+def _call_gvcf(params: RawToFastaParams, ref: str, outdir: str) -> str:
+    """The BAM/CRAM's gVCF, written into ``outdir`` as ``vcf call --types
+    snp,indel --reference-evidence gvcf`` writes it (bcftools.g.vcf.gz, kept
+    as an output), for ``raw to-fasta`` to convert."""
+    from wgsextract_cli.api._params import with_config_defaults
+    from wgsextract_cli.api.vcf_specs.calling import VcfSnpParams
+    from wgsextract_cli.commands.vcf.basic import run_small_variants
+
+    given: dict[str, Any] = {
+        "input": params.input,
+        "ref": Path(ref),
+        "outdir": Path(outdir),
+        "threads": params.threads,
+        "region": params.region,
+        "reference_evidence": "gvcf",
+    }
+    logging.info(RAW_LOG["raw_to_fasta_calling_gvcf"].format(input=params.input))
+    run_small_variants(
+        with_config_defaults(VcfSnpParams(**given), keep=given), variants=False
+    )
+    for record in reversed(current_result().outputs):
+        if record.role == "reference_evidence":
+            return record.path
+    raise WGSExtractError("Calling the gVCF wrote no file.")
+
+
 def run_to_fasta(params: RawToFastaParams) -> None:
+    from wgsextract_cli.core.input_kinds import input_kind
+
     tools = ["bcftools", "samtools", "bgzip", "tabix"]
     verify_dependencies(tools)
     log_dependency_info(tools)
@@ -192,7 +218,15 @@ def run_to_fasta(params: RawToFastaParams) -> None:
         )
     verify_paths_exist({"--ref": ref})
 
+    # A BAM/CRAM: call its gVCF first, then convert that, in one run.
     stem = _strip_raw_suffixes(input_vcf)
+    if input_kind(input_vcf) == "alignment":
+        if params.output is not None:
+            # Checked against the alignment itself: the check below sees
+            # only the gVCF.
+            single_output_path(input_vcf, params.output, outdir, "")
+        input_vcf = _call_gvcf(params, ref, outdir)
+
     compress = params.compress
     if params.output is not None:
         out_name = os.fspath(params.output).lower()
@@ -210,8 +244,14 @@ def run_to_fasta(params: RawToFastaParams) -> None:
         ) as staging:
             staging_dir = Path(staging)
             prepared_vcf = _prepare_variant_input(input_vcf, staging_dir, threads)
-            sample = _pick_sample(prepared_vcf, params.sample)
-            used_sample = sample or next(iter(get_vcf_samples(prepared_vcf)), stem)
+            samples = list_samples(prepared_vcf)
+            used_sample = samples[
+                vcf_sample_index(samples, params.sample, path=input_vcf)
+            ]
+            if len(samples) > 1:
+                work = staging_dir / "selected"
+                work.mkdir()
+                prepared_vcf = indexed_vcf_copy(prepared_vcf, work, used_sample)
 
             gvcf = is_gvcf(prepared_vcf)
             uncalled = params.uncalled
@@ -243,7 +283,6 @@ def run_to_fasta(params: RawToFastaParams) -> None:
                         prepared_vcf,
                         ref,
                         text_out,
-                        sample=sample,
                         sample_label=used_sample,
                         reference_code=ref_code,
                         region=region,
@@ -268,7 +307,6 @@ def run_to_fasta(params: RawToFastaParams) -> None:
                         prepared_vcf,
                         ref,
                         text_out,
-                        sample=sample,
                         sample_label=used_sample,
                         reference_code=ref_code,
                         region=region,

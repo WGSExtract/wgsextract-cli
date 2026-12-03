@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 
 from wgsextract_cli.core import ultima
 from wgsextract_cli.core.alignment.metadata import get_bam_header
+from wgsextract_cli.core.alignment.read_group_values import validate_read_group_value
 from wgsextract_cli.core.genome_library import pair_stem
 
 if TYPE_CHECKING:
@@ -34,6 +35,9 @@ def read_group(
     multi-sample tools need each sample's own SM, and GATK requires a read group
     with a platform. The default sample is the reads' name without its mate
     marker (family.mother_R1 -> family.mother), so different people stay apart."""
+    validate_read_group_value("Read group file stem", stem)
+    validate_read_group_value("--sample", sample)
+    validate_read_group_value("Read group description", description)
     sample = sample or pair_stem(stem)
     platform = _RG_PLATFORMS.get(platform or "", "ILLUMINA")
     line = f"@RG\\tID:{stem}\\tSM:{sample}\\tLB:{sample}\\tPL:{platform}"
@@ -56,6 +60,8 @@ def ultima_read_groups(header: str, sample: str | None, stem: str) -> list[str]:
     """The @RG lines of an Ultima BAM/CRAM for the realigned output, which keeps
     each read's RG: the flow order (FO) and max homopolymer class (mc) GATK
     needs live there. Output flow tags are in reference orientation (tp:)."""
+    validate_read_group_value("Read group file stem", stem)
+    validate_read_group_value("--sample", sample)
     lines = []
     for rg in ultima.read_groups(header):
         rg.setdefault("SM", sample or pair_stem(stem))

@@ -91,10 +91,30 @@ def header_samples(header: str, kind: str) -> list[str]:
         from wgsextract_cli.core.ultima import read_groups
 
         return sorted({g["SM"] for g in read_groups(header) if g.get("SM")})
-    for line in header.splitlines():
-        if line.startswith("#CHROM"):
-            return line.rstrip("\r\n").split("\t")[9:]
-    return []
+    from wgsextract_cli.core.vcf_samples import header_samples as vcf_header_samples
+
+    return vcf_header_samples(header)
+
+
+def alignment_samples(path: Path, *, require_complete: bool = True) -> list[str] | None:
+    """Read alignment SMs offline. Whole-file evidence needs every group named."""
+    from wgsextract_cli.core.ultima import read_groups
+
+    if not path.is_file():
+        return None
+    kind = path.suffix.casefold()[1:]
+    if kind == "cram":
+        from wgsextract_cli.core.alignment.cram_header import read_cram_header
+
+        header = read_cram_header(path)
+    else:
+        header = read_header(path, kind)
+    if header is None:
+        return None
+    groups = read_groups(header)
+    if require_complete and any(not group.get("SM") for group in groups):
+        return []
+    return sorted({group["SM"] for group in groups if group.get("SM")})
 
 
 def assembly_of(lengths: Mapping[str, int]) -> str | None:

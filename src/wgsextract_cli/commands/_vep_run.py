@@ -31,8 +31,9 @@ from wgsextract_cli.core.errors import CodedError
 from wgsextract_cli.core.messages import LOG_MESSAGES as SHARED_LOG_MESSAGES
 from wgsextract_cli.core.output_checks import vcf_record_count
 from wgsextract_cli.core.paths import absolute_path, expand_path
-from wgsextract_cli.core.ref_library.assets import fasta_index_build
+from wgsextract_cli.core.ref_library.assets import fasta_index_build, read_fai_lengths
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
+from wgsextract_cli.core.region_selection import bcftools_region_args
 from wgsextract_cli.core.resource_estimates import (
     estimate_vep_run,
     preflight_resources,
@@ -173,12 +174,14 @@ def _call_variants_for_vep(
     threads: str,
     out_vcf: str,
 ) -> None:
-    region_args = ["-r", params.region] if params.region else []
+    region_args = bcftools_region_args(
+        params.region, lengths=read_fai_lengths(ref) if params.region else None
+    )
     with sex_samples_args(
         bam_path,
         str(Path(out_vcf).parent),
         ploidy,
-        region=params.region,
+        region=region_args[1] if region_args else None,
         reference=ref,
     ) as sex_args:
         run_pipeline(
@@ -375,7 +378,7 @@ def _prepare_vcf_input(params: VepRunParams, vcf: str, work: str, threads: str) 
     if not params.region and not vcf.lower().endswith(".bcf"):
         return vcf
     out = str(Path(work, "input.vcf.gz"))
-    region = ["-r", params.region] if params.region else []
+    region = bcftools_region_args(params.region, vcf=vcf)
     run_command(
         ["bcftools", "view", *region, "--threads", threads, "-Oz", "-o", out, vcf]
     )

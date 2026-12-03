@@ -286,7 +286,8 @@ def library_list(
 
     Each of ``genomes``, in catalog order, has the catalog's ``code``,
     ``label``, ``source`` (the mirror), ``file`` (the name in ``genomes_dir``),
-    ``url``, ``description``, ``sn_count`` (sequences in the FASTA) and
+    ``url``, ``terms`` (source, licence, credit and restrictions, or why
+    they are unspecified), ``description``, ``sn_count`` (sequences in the FASTA) and
     ``build`` (``hg19``, ``hg38``, ``t2t`` or null), then its ``status``
     (``installed`` with its ``.fai``, ``unindexed``, ``incomplete`` (a
     ``.partial`` download) or ``missing``), ``size_bytes`` (the FASTA or

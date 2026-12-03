@@ -4,13 +4,17 @@ import gzip
 import hashlib
 import os
 from pathlib import Path
+from threading import Barrier
 
 import pytest
 
 from tests.htslib_helpers import bgzip_index, needs_htslib, run_wgsextract, write_fasta
 from wgsextract_cli import api
 from wgsextract_cli.core.bgzf import is_bgzf
+from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
+from wgsextract_cli.core.temp_directory import run_temporary_directory
 from wgsextract_cli.core.utils import run_command
+from wgsextract_cli.core.variant_files import ensure_vcf_prepared
 
 pytestmark = needs_htslib
 
@@ -274,6 +278,74 @@ def test_plain_text_and_bcf_inputs_become_bgzf(tmp_path, kind):
     assert is_bgzf(str(prepared))
     assert _records(prepared) == _records(vcf)
     assert _codes(result)["vcf_prepare_recompressed"]["input_compression"] == kind
+
+
+@pytest.mark.parametrize("explicit_scratch", [False, True])
+def test_1904_concurrent_bcf_preparation_produces_an_indexed_vcf(
+    tmp_path, explicit_scratch
+):
+    vcf = _valid_vcf(tmp_path)
+    bcf = tmp_path / "input.BCF"
+    run_command(["bcftools", "view", "-Ob", "-o", bcf, vcf])
+    before = _digest(bcf)
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    start = Barrier(4)
+
+    def prepare() -> Path:
+        start.wait(timeout=10)
+        return Path(ensure_vcf_prepared(bcf))
+
+    with run_temporary_directory(
+        scratch if explicit_scratch else None, fallback=scratch
+    ):
+        with ContextThreadPoolExecutor(max_workers=4) as pool:
+            futures = [pool.submit(prepare) for _ in range(4)]
+            prepared, *others = [future.result() for future in futures]
+        assert all(path == prepared for path in others)
+        with gzip.open(prepared, "rb") as stream:
+            assert stream.readline().startswith(b"##fileformat=VCF")
+        assert _records(prepared) == _records(vcf)
+        region = run_command(
+            ["bcftools", "query", "-r", "chr2:100-100", "-f", "%POS\n", prepared],
+            capture_output=True,
+        )
+        assert region.stdout == "100\n"
+    assert _digest(bcf) == before
+    assert not Path(f"{bcf}.csi").exists()
+
+
+def test_1904_bcf_replacement_with_old_timestamp_gets_its_own_index(tmp_path):
+    vcf = _valid_vcf(tmp_path)
+    bcf = tmp_path / "input.bcf"
+    replacement = tmp_path / "replacement.bcf"
+    run_command(["bcftools", "view", "-Ob", "-o", bcf, vcf])
+    run_command(["bcftools", "view", "-r", "chr2", "-Ob", "-o", replacement, vcf])
+    os.utime(replacement, ns=(1, 1))
+
+    def indexed_positions(path: str) -> str:
+        return run_command(
+            ["bcftools", "query", "-r", "chr1,chr2", "-f", "%POS\n", path],
+            capture_output=True,
+        ).stdout
+
+    with run_temporary_directory(tmp_path):
+        first = ensure_vcf_prepared(bcf)
+        replacement.replace(bcf)
+        second = ensure_vcf_prepared(bcf)
+        assert indexed_positions(first) == "200\n100\n"
+        assert indexed_positions(second) == "100\n"
+
+
+def test_1904_preparation_accepts_a_literal_home_relative_vcf(tmp_path, monkeypatch):
+    vcf = _valid_vcf(tmp_path)
+    plain = tmp_path / "input.vcf"
+    run_command(["bcftools", "view", "-Ov", "-o", plain, vcf])
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+
+    with run_temporary_directory(tmp_path):
+        assert _records(Path(ensure_vcf_prepared("~/input.vcf"))) == _records(vcf)
 
 
 def test_records_on_contigs_missing_from_ref_are_kept_unnormalized(tmp_path, reference):

@@ -55,7 +55,7 @@ async function isolatedRoot(t) {
     return root;
 }
 
-async function browserFixture(t, { cost = "unconstrained", cli = false, deferRenderedBindings = false, openBrowser, settingsActions = [] } = {}) {
+async function browserFixture(t, { cost = "unconstrained", cli = false, deferRenderedBindings = false, openBrowser, settingsActions = [], homeSections, extraPages = [] } = {}) {
     t.mock.method(systemNetworkCost, "detect", async () => cost);
     const bundleRoot = await mkdtemp(path.join(tmpdir(), "net-consent-"));
     const renderedBindings = deferRenderedBindings ? Promise.withResolvers() : undefined;
@@ -91,10 +91,11 @@ async function browserFixture(t, { cost = "unconstrained", cli = false, deferRen
         id: "wgs-extract", displayName: "WGS Extract", summary: "Desktop consent fixture.",
         setup: { steps: [{ id: "bootstrap", kind: "pathTool", label: "Bootstrap fixture", value: process.execPath }] },
         pages: [
-            { id: "home", title: "Home", summary: "Available offline.", sections: [{ id: "main", actions: cli ? [{
+            { id: "home", title: "Home", summary: "Available offline.", sections: homeSections ?? [{ id: "main", actions: cli ? [{
                 id: "inspect", title: "Inspect fixture", command: { executable: "{{bundleRoot}}/scripts/run-wgsextract.sh", arguments: ["inspect"] },
             }] : [] }] },
             { id: "settings", title: "Settings", summary: "App preferences.", sections: [{ id: "settings", actions: settingsActions }] },
+            ...extraPages,
         ],
     }));
     const repoRoot = path.dirname(app);
@@ -164,6 +165,116 @@ async function browserFixture(t, { cost = "unconstrained", cli = false, deferRen
 }
 
 const browserTestOptions = { timeout: 120_000 };
+
+test("#1972 screen-reader names, disclosure keys, sidebar contrast and action tab order", browserTestOptions, async (t) => {
+    const title = "Extract & Transform";
+    const opened = [];
+    const fixture = await browserFixture(t, { openBrowser: async (url) => { opened.push(url.hash); }, extraPages: [
+        { id: "fastq", title, sidebarGroup: "FASTQ", summary: "FASTQ tools.", sections: [{ id: "summary" }] },
+        { id: "bam", title, sidebarGroup: "BAM / CRAM", summary: "BAM tools.", sections: [{
+            id: "formats", title: "Microarray formats", controls: [{ id: "fixture_input", label: "Input file", kind: "text" }, {
+                id: "formats", kind: "checkboxGroup", label: "Formats", layout: "rows",
+                options: [{ id: "ancestry", group: "AncestryDNA", title: "v1" }, { id: "myheritage", group: "MyHeritage", title: "v1" }],
+            }], actions: [
+                { id: "generate", title: "Generate", command: { executable: "run-wgsextract.sh", arguments: ["align"] } },
+                { id: "missing", title: "Missing input", command: { executable: "run-wgsextract.sh", arguments: ["bam", "sort", "{{fixture_input}}"] } },
+                { id: "check", title: "Check formats", command: { executable: "run-wgsextract.sh", arguments: ["microarray", "compare"] } },
+            ],
+        }, { id: "refinements", title: "Refinements", subsection: true }] },
+    ] });
+    if (!fixture) return;
+    const { page } = fixture;
+    await page.getByRole("button", { name: "Not now" }).click();
+    const bam = page.getByRole("button", { name: `BAM / CRAM: ${title}`, exact: true });
+    const fastq = page.getByRole("button", { name: `FASTQ: ${title}`, exact: true });
+    await bam.click();
+    await bam.and(page.locator('[aria-current="page"]')).waitFor();
+    assert.equal(await fastq.getAttribute("aria-current"), null);
+    await page.getByRole("checkbox", { name: "MyHeritage v1", exact: true }).waitFor();
+
+    await page.getByRole("radio", { name: "Advanced" }).click();
+    const header = page.getByRole("button", { name: "Microarray formats", exact: true });
+    await header.and(page.locator('[aria-expanded="false"]')).waitFor();
+    const controlled = (await header.getAttribute("aria-controls")).split(" ");
+    const refinements = page.locator(`#${controlled[1]}`);
+    await refinements.waitFor({ state: "attached" });
+    assert.equal(await refinements.isVisible(), false);
+    await header.getByText("Microarray formats", { exact: true }).click();
+    await header.and(page.locator('[aria-expanded="true"]')).waitFor();
+    await refinements.getByRole("heading", { name: "Refinements" }).waitFor();
+    await page.keyboard.press("Space");
+    await header.and(page.locator('[aria-expanded="false"]')).waitFor();
+    await page.keyboard.press("Enter");
+    await header.and(page.locator('[aria-expanded="true"]')).waitFor();
+
+    const generate = page.getByRole("button", { name: "Generate", exact: true });
+    const check = page.getByRole("button", { name: "Check formats", exact: true });
+    const missing = page.getByRole("button", { name: "Missing input", exact: true });
+    const description = (button) => button.evaluate(element =>
+        element.getAttribute("aria-describedby")?.split(" ").map(id => document.getElementById(id)?.textContent).join(" "));
+    assert.match(await description(generate), /Validated.*real data/i);
+    assert.equal(await missing.isDisabled(), true);
+    assert.match(await description(missing), /Input file/);
+    await page.getByText(/Missing: Input file/).waitFor();
+    await generate.focus();
+    await page.keyboard.press("Tab");
+    await check.and(page.locator(":focus")).waitFor();
+    await page.keyboard.press("Tab");
+    const evidence = page.getByRole("button", { name: "Command certification evidence", exact: true });
+    await evidence.and(page.locator(":focus")).waitFor();
+    await page.keyboard.press("Enter");
+    const directory = page.getByRole("region", { name: "Command certification evidence", exact: true });
+    const firstEvidence = directory.getByRole("button", { name: "Generate: Validated" });
+    await firstEvidence.waitFor();
+    await page.keyboard.press("Tab");
+    await firstEvidence.and(page.locator(":focus")).waitFor();
+    await page.keyboard.press("Tab");
+    const disabledActionEvidence = directory.getByRole("button", { name: "Missing input: Tested" });
+    await disabledActionEvidence.and(page.locator(":focus")).waitFor();
+    await page.evaluate(() => { delete window.__TAURI__; });
+    const openEvidence = page.waitForResponse(response => response.url().endsWith("/api/certification/open") && response.ok());
+    await page.keyboard.press("Enter");
+    await openEvidence;
+    assert.deepEqual(opened, ["#command-bam-sort"]);
+    await saveNetworkSettings({ mode: "off" });
+    const blockedEvidence = page.waitForResponse(response => response.url().endsWith("/api/certification/open") && response.status() === 403);
+    await page.keyboard.press("Enter");
+    await blockedEvidence;
+    assert.deepEqual(opened, ["#command-bam-sort"]);
+
+    const ratios = await page.evaluate(() => {
+        const context = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+        const luminance = ([r, g, b]) => [r, g, b].reduce((sum, value, i) => {
+            const s = value / 255;
+            const linear = s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+            return sum + linear * [0.2126, 0.7152, 0.0722][i];
+        }, 0);
+        const pixel = (...colors) => {
+            context.clearRect(0, 0, 1, 1);
+            for (const color of colors) {
+                context.fillStyle = color;
+                context.fillRect(0, 0, 1, 1);
+            }
+            return luminance(context.getImageData(0, 0, 1, 1).data);
+        };
+        return Object.fromEntries(["light", "dark"].map(theme => {
+            document.documentElement.dataset.theme = theme;
+            const sidebar = getComputedStyle(document.querySelector(".sidebar")).backgroundColor;
+            const contrast = (selector) => {
+                const { backgroundColor, color } = getComputedStyle(document.querySelector(selector));
+                const values = [pixel(sidebar, backgroundColor), pixel(sidebar, backgroundColor, color)].sort((a, b) => b - a);
+                return (values[0] + 0.05) / (values[1] + 0.05);
+            };
+            return [theme, { mode: contrast(".ui-mode-option.active"), nav: contrast(".nav-item.active") }];
+        }));
+    });
+    for (const [theme, labels] of Object.entries(ratios)) {
+        for (const [label, ratio] of Object.entries(labels)) {
+            t.diagnostic(`${theme} ${label} contrast: ${ratio.toFixed(2)}:1`);
+            assert.ok(ratio >= 4.5, `${theme} ${label} contrast is below WCAG AA`);
+        }
+    }
+});
 
 test("#1726 the app and sandboxed result card launch help only on a trusted click", browserTestOptions, async (t) => {
     const opened = [];
@@ -284,6 +395,7 @@ test("#1591 first launch makes no outbound requests until OK, then starts setup 
     const ok = dialog.getByRole("button", { name: "OK", exact: true });
     await ok.waitFor();
     assert.equal(await ok.evaluate((button) => document.activeElement === button), true);
+    assert.match(await page.locator("main h2").textContent(), /Home$/);
     await page.evaluate(() => window.dispatchEvent(new Event("wgsextract-gui-check-for-updates")));
     assert.deepEqual({ external, setupCalls, updates: await updates() }, { external: [], setupCalls: [], updates: [] });
 
@@ -297,6 +409,58 @@ test("#1591 first launch makes no outbound requests until OK, then starts setup 
     assert.equal(await page.getByRole("combobox", { name: /^Network mode/ }).inputValue(), "automatic");
     assert.equal(await page.getByRole("checkbox", { name: "Allow check for updates" }).isChecked(), true);
     assert.deepEqual(external, []);
+});
+
+test("#1975 Advanced Expand all and explicit collapses survive a reload", browserTestOptions, async (t) => {
+    const fixture = await browserFixture(t, { homeSections: [
+        { id: "sample", title: "Sample details", controls: [{ kind: "text", id: "sample", label: "Sample name" }] },
+        { id: "output", title: "Output details", controls: [{ kind: "text", id: "stem", label: "Output name" }] },
+    ] });
+    if (!fixture) return;
+    const { page } = fixture;
+    await page.getByRole("button", { name: "Not now" }).click();
+    await page.getByRole("radio", { name: "Advanced" }).click();
+    const options = page.locator('[data-section-toggle="settings/standard-ui-options"]');
+    await options.click();
+    await page.getByLabel("Theme", { exact: true }).waitFor();
+    await page.locator("[data-page-id=home]").click();
+    const sample = page.getByRole("textbox", { name: "Sample name" });
+    const output = page.getByRole("textbox", { name: "Output name" });
+    const expandAll = page.getByRole("button", { name: "Expand all" });
+    await expandAll.waitFor();
+    assert.equal(await sample.count(), 0);
+    await expandAll.click();
+    await output.waitFor();
+    const fieldSaveStarted = Promise.withResolvers();
+    const releaseFieldSave = Promise.withResolvers();
+    const isFieldSave = (request) => {
+        const { state: saved } = request.postDataJSON();
+        return saved.fieldValues?.sample === "My sample" && saved.sectionExpansion?.["home/sample"] !== false;
+    };
+    await page.route("**/api/state/save", async (route) => {
+        if (isFieldSave(route.request())) {
+            fieldSaveStarted.resolve();
+            await releaseFieldSave.promise;
+        }
+        await route.continue();
+    });
+    const fieldSaved = page.waitForResponse((response) => response.url().endsWith("/api/state/save") && isFieldSave(response.request()));
+    try {
+        await sample.fill("My sample");
+        await sample.press("Tab");
+        await within(fieldSaveStarted.promise, "Waiting for the field save");
+        const collapseSaved = page.waitForResponse((response) =>
+            response.url().endsWith("/api/state/save") &&
+            response.request().postDataJSON().state.sectionExpansion?.["home/sample"] === false);
+        await page.locator('[data-section-toggle="home/sample"]').click();
+        assert.equal((await collapseSaved).status(), 200);
+    } finally {
+        releaseFieldSave.resolve();
+    }
+    assert.equal((await fieldSaved).status(), 200);
+    await page.reload();
+    await output.waitFor();
+    assert.equal(await sample.count(), 0);
 });
 
 test("#1591 Not now opens Settings offline, turns off update checks, and the checkbox turns them back on", browserTestOptions, async (t) => {
@@ -358,8 +522,9 @@ test("#1591 Not now does not start networking when another window already saved 
     const picker = page.locator("[data-locale-picker]");
     for (let attempt = 0; attempt < 5 && !(await picker.isVisible()); attempt++) {
         await page.waitForLoadState("networkidle");
-        if (await page.getByRole("button", { name: "Expand Section: Standard UI Options" }).isVisible()) {
-            await page.getByRole("button", { name: "Expand Section: Standard UI Options" }).click();
+        const standardOptions = page.getByRole("button", { name: "Standard UI Options", expanded: false });
+        if (await standardOptions.isVisible()) {
+            await standardOptions.click();
         }
         await picker.waitFor({ timeout: 1_000 }).catch(() => {});
     }

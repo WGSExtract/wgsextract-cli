@@ -38,7 +38,7 @@ export interface RequestHandlerContext {
     };
     loadBundle: (requestedSource: string) => Promise<LooseRecord>;
     /** Moves the users workspace, or one setting's folder, and loads the bundle again. */
-    moveWorkspace: (target: WorkspaceMoveTarget, emit: EmitEvent, signal: AbortSignal) => Promise<void>;
+    moveWorkspace: (target: WorkspaceMoveTarget, emit: EmitEvent, signal: AbortSignal) => Promise<string | void>;
     /** The workspace manifest; actions, data sources, and settings files are only ever resolved from it. */
     manifest: BundleManifest;
     maxBodyBytes: number;

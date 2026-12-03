@@ -131,14 +131,15 @@ class VcfMergeParams(_VcfFileParams):
     """Join one sample's VCFs (from different callers or variant types, such
     as SNPs from one caller and SVs from another) into one, sorted by
     position, with its index. Every record of every file is kept, so a variant
-    two callers found appears twice. Each file must hold one sample; a part
-    whose sample is named differently (Sniffles names it after the file) is
-    renamed to the first file's sample, with a warning. Files called on
-    different reference builds are refused."""
+    two callers found appears twice. Choose the sample in any multi-sample
+    inputs. A part whose sample is named differently (Sniffles names it after
+    the file) is renamed to the first file's sample, with a warning. Files
+    called on different reference builds are refused."""
 
     COMMAND = "vcf merge"
 
     vcf_input: Path | None = _vcf_input_param(SHARED_CLI_HELP["arg_vcf_input"])
+    sample: str | None = param(None, help="Name in multi-sample inputs.")
     extra_vcf: tuple[Path, ...] | None = param(
         None,
         help="Another VCF of the same sample to merge in (repeat for each).",
@@ -329,8 +330,8 @@ class VcfFilterParams(_VcfSliceParams):
 @dataclass(frozen=True, kw_only=True)
 class VcfTableParams(_VcfSliceParams):
     """One row per ALT with offline annotations, as ``<stem>_variants.tsv``
-    (or ``.parquet``) and SQLite. Includes reported protein positions,
-    domains and gnomAD ancestry-group maximum FAF95 when available."""
+    (or ``.parquet``) and SQLite. Reports ClinVar significance provenance and
+    split multiallelic records alongside the other annotations."""
 
     COMMAND = "vcf table"
 
@@ -377,22 +378,45 @@ class VcfCallabilityParams(_VcfFileParams):
     vcf_input: Path | None = _vcf_input_param(
         "Input gVCF, or a VCF whose caller wrote one (--reference-evidence gvcf)."
     )
+    sample: str | None = param(None, help="VCF sample name.")
     gene_list: str | None = param(
         None,
-        help="Genes to assess: a built-in list (acmg-sf-3.3, acmg-sf-3.2), or a "
-        "TSV (column gene) or BED file (gene symbol in column 4) (default: "
-        "config report_gene_list, else acmg-sf-3.3)",
+        help="Built-in ACMG list, gene TSV or BED (default: config report_gene_list, else acmg-sf-3.3).",
         metavar="LIST",
         config_key="report_gene_list",
         may_name_file=True,
     )
+    genes: tuple[str, ...] = param(
+        (), help="Comma-separated gene symbols (repeatable).", action="append"
+    )
+    gene_file: Path | None = param(
+        None,
+        help="Gene symbols, separated by whitespace or commas; # starts a comment.",
+        path="file",
+        metavar="FILE",
+    )
+    panel: Path | None = param(
+        None,
+        help="Genes in a wgsextract.panel/1 file (TOML or JSON).",
+        path="file",
+        metavar="FILE",
+    )
     exons: Path | None = param(
         None,
-        help="Exon model TSV for other genes or builds (format: "
-        "docs/exon-callability.md) (default: the bundled hg19/hg38 MANE or "
-        "RefSeq Select coding exons of the built-in lists' genes)",
+        help="Exon model TSV override (default: bundled exons or GRCh38 MANE).",
         metavar="FILE",
         path="file",
+    )
+    ref: Path | None = param(
+        None,
+        help="Reference library folder (default: config reference_library).",
+        path="directory",
+        shared=True,
+    )
+    download: bool = param(
+        False,
+        help="Fetch missing GRCh38 MANE exons from WGSExtract GitHub; sends no sample data.",
+        action="store_true",
     )
     flank: int = param(
         2,
@@ -404,10 +428,28 @@ class VcfCallabilityParams(_VcfFileParams):
     confidence_gq: tuple[float, float] | None = confidence_gq_param()
 
     def __post_init__(self) -> None:
+        object.__setattr__(self, "genes", tuple(self.genes or ()))
         super().__post_init__()
         if not 0 <= self.flank <= 50:
             raise UsageError("--flank must be between 0 and 50.")
         check_confidence(self)
+
+    @property
+    def has_gene_selection(self) -> bool:
+        return bool(self.genes or self.gene_file or self.panel)
+
+    def preflight(self) -> None:
+        if self.has_gene_selection and self.explicitly_set("gene_list"):
+            raise UsageError(
+                "Use --gene-list or --genes, --gene-file and --panel, not both."
+            )
+
+    def write_folders(self) -> Iterator[Path]:
+        yield from super().write_folders()
+        if self.download and self.exons is None:
+            from wgsextract_cli.core.panel_reference import MANE_NAME, panel_asset_path
+
+            yield panel_asset_path(self.ref, MANE_NAME).parent
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -495,15 +537,8 @@ class VcfPrepareParams(_VcfFileParams):
 
 @dataclass(frozen=True, kw_only=True)
 class VcfTrioParams(_VcfFileParams):
-    """Calls matching an inheritance mode in a child and both parents, as
-    ``trio_<mode>.vcf.gz``. Three VCFs are merged; three BAM/CRAMs are first
-    genotyped jointly from the reads (``trio_joint.vcf.gz``), which de novo
-    calls need. VCF de novo and comphet classification requires complete
-    parental genotypes with GQ >=20 and no failed FORMAT/FT filter; missing,
-    filtered or weak evidence is written to
-    ``trio_<mode>_inconclusive.vcf.gz``, preserving the parental genotypes.
-    Sparse variant-only VCFs do not establish parental reference calls.
-    Covering gVCF reference blocks are assessed when a matching --ref is given."""
+    """Find inheritance patterns in selected samples from same-assembly VCFs,
+    or jointly call a family from BAM/CRAMs."""
 
     COMMAND = "vcf trio"
 
@@ -514,10 +549,17 @@ class VcfTrioParams(_VcfFileParams):
     father: Path | None = _resource_param(CLI_HELP["arg_father"], "father_vcf_path")
     proband: Path | None = param(
         None,
-        help="The child's VCF or BAM/CRAM; overrides --vcf-input/--input and "
-        "configured defaults. With the parents' BAM/CRAMs, genotyped jointly "
-        "from the reads, which de novo calls need.",
+        help="Child's VCF or BAM/CRAM; overrides --vcf-input/--input.",
         path="file",
+    )
+    proband_sample: str | None = param(
+        None, help="Child's sample in a multi-sample VCF."
+    )
+    mother_sample: str | None = param(
+        None, help="Mother's sample in a multi-sample VCF."
+    )
+    father_sample: str | None = param(
+        None, help="Father's sample in a multi-sample VCF."
     )
     mode: str = param(
         "denovo",
@@ -526,13 +568,11 @@ class VcfTrioParams(_VcfFileParams):
     )
     min_depth: int | None = param(
         None,
-        help="BAM/CRAM input: minimum read depth in each person at a reported site "
-        "(default 15)",
+        help="BAM/CRAM: minimum read depth per person (default 15).",
     )
     proband_sex: str | None = param(
         None,
-        help="BAM/CRAM input: the child's sex, for chrX ploidy (default: inferred "
-        "from chrX/chrY coverage)",
+        help="BAM/CRAM: child's sex for chrX ploidy (default: inferred).",
         choices=("male", "female"),
     )
     region: str | None = _region_param()
@@ -566,6 +606,7 @@ class VcfImputeParams(Params):
         help="Genotype-only VCF (e.g. chip calls) to impute with Beagle instead.",
         path="file",
     )
+    sample: str | None = param(None, help="VCF sample name.")
     ref: Path | None = ref_param()
     outdir: Path | None = outdir_param()
     threads: int | None = threads_param()
@@ -599,6 +640,8 @@ class VcfImputeParams(Params):
                 "Give either --input (low-coverage reads) or --vcf-input "
                 "(genotype-only VCF) to impute."
             )
+        if self.sample is not None and self.vcf_input is None:
+            raise UsageError("--sample requires --vcf-input.")
 
     def write_folders(self) -> Iterator[Path]:
         if self.outdir is None:

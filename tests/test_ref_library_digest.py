@@ -177,7 +177,7 @@ def test_verify_download_sha256(tmp_path):
     path.write_bytes(b"payload")
     digest = hashlib.sha256(b"payload").hexdigest()
 
-    assert ref_library.downloads.verify_download_sha256(str(path), None)
+    assert not ref_library.downloads.verify_download_sha256(str(path), None)
     assert ref_library.downloads.verify_download_sha256(str(path), digest.upper())
     assert not ref_library.downloads.verify_download_sha256(
         str(tmp_path / "nope"), digest

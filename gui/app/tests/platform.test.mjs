@@ -28,10 +28,11 @@ test("detects Tauri runtime globals for native desktop UI affordances", () => {
   assert.equal(isTauriRuntime({ __WGSEXTRACT_GUI_TAURI__: true }), true);
   assert.equal(isTauriRuntime({ __TAURI_INTERNALS__: {} }), true);
   assert.equal(isTauriRuntime({ __TAURI__: {} }), true);
-  assert.equal(shouldRenderInPageBundleLoader({}), true);
-  assert.equal(shouldRenderInPageBundleLoader({ __WGSEXTRACT_GUI_TAURI__: true }), false);
-  assert.equal(shouldRenderInPageBundleLoader({ __TAURI_INTERNALS__: {} }), false);
-  assert.equal(shouldRenderInPageBundleLoader({ __TAURI__: {} }), false);
+  assert.equal(shouldRenderInPageBundleLoader(undefined, {}), true);
+  assert.equal(shouldRenderInPageBundleLoader(true, {}), false);
+  assert.equal(shouldRenderInPageBundleLoader(undefined, { __WGSEXTRACT_GUI_TAURI__: true }), false);
+  assert.equal(shouldRenderInPageBundleLoader(undefined, { __TAURI_INTERNALS__: {} }), false);
+  assert.equal(shouldRenderInPageBundleLoader(undefined, { __TAURI__: {} }), false);
 });
 
 test("resolves nested compiled WebUI modules safely", () => {

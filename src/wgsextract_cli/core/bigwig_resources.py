@@ -7,7 +7,13 @@ from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.core.download_progress import CancelEvent, ProgressCallback
+from wgsextract_cli.core.ref_library.download_manifest import (
+    file_digest,
+    manifest_path,
+    verify_if_recorded,
+)
 from wgsextract_cli.core.ref_library.layout import download_path, downloads_dir
+from wgsextract_cli.core.resource_mirrors import mirror_for
 from wgsextract_cli.core.utils import WGSExtractError
 
 from .ref_library import download_file
@@ -57,6 +63,29 @@ def open_bigwig(path: str) -> Any:
     return bw
 
 
+def verify_catalog_bigwig(path: Path, url: str) -> bool:
+    pinned = mirror_for(url)
+    if not pinned or pinned.get("upstream_mutable"):
+        return False
+    actual, _ = file_digest(path)
+    if actual != pinned["sha256"]:
+        raise WGSExtractError(
+            f"{path} does not match the catalog SHA-256. "
+            "Move it aside and reinstall the official track, or supply your own explicitly."
+        )
+    return True
+
+
+def verify_library_bigwig(path: str, kind: str) -> None:
+    """Check the official build for a track discovered in the library."""
+    file = Path(path)
+    urls = PHYLOP_URLS if kind == "phylop" else GERP_URLS
+    for build, url in urls.items():
+        if file.name == f"{kind}_{build}.bw" and not manifest_path(file).exists():
+            verify_catalog_bigwig(file, url)
+            break
+
+
 def _download_bigwig(
     reflib_dir: str,
     url: str,
@@ -69,8 +98,20 @@ def _download_bigwig(
     target_dir = str(downloads_dir(reflib_dir))
     Path(target_dir).mkdir(parents=True, exist_ok=True)
     dest = str(download_path(reflib_dir, name))
-    if Path(dest).is_file():
-        logging.info(f"{name} is already installed.")
+    target = Path(dest)
+    if target.is_file():
+        try:
+            verified = verify_if_recorded(target, url=url) or verify_catalog_bigwig(
+                target, url
+            )
+        except WGSExtractError as exc:
+            logging.error("%s", exc)
+            return False
+        if not verified:
+            logging.info(
+                "%s has no local download manifest; its checksum was not checked.", name
+            )
+        logging.info("%s is already installed.", name)
         return True
     # Without pyBigWig the ~10 GB download couldn't be checked or used.
     _pybigwig()
@@ -80,7 +121,8 @@ def _download_bigwig(
     try:
         open_bigwig(dest).close()
     except WGSExtractError as e:
-        Path(dest).unlink()
+        target.unlink()
+        manifest_path(target).unlink(missing_ok=True)
         logging.error(f"{e} It was removed; rerun to download it again.")
         return False
     return True

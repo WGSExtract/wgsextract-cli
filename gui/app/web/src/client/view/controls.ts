@@ -10,11 +10,12 @@ import { state } from "../state.js";
 import { renderCheckboxGroup } from "./checkbox-group.js";
 import { matrixClaims, renderCheckboxMatrix } from "./checkbox-matrix.js";
 import { renderConfigEditor } from "./config-editor.js";
+import { renderDataSourceError, type ReportSetupRequired } from "./data-source-error.js";
 import { renderLibraryList } from "./library-list.js";
 import { pathInputAttributes } from "./path-input.js";
 
 /** Consecutive `"layout": "inline"` checkbox groups share one row, each with its options side by side. */
-export function renderControls(controls: ControlSpec[], context: CommandContext, location: ManifestLocation, invocations: ActionInvocations): string {
+export function renderControls(controls: ControlSpec[], context: CommandContext, location: ManifestLocation, invocations: ActionInvocations, reportSetupRequired?: ReportSetupRequired): string {
     const isInline = (control: ControlSpec) => control.kind === "checkboxGroup" && control.layout === "inline";
     // A checkbox matrix shows its row groups itself.
     const claimed = matrixClaims(controls).rows;
@@ -31,16 +32,16 @@ export function renderControls(controls: ControlSpec[], context: CommandContext,
             continue;
         }
         if (isInline(control)) {
-            row.push(renderControl(control, context, location, invocations, controls));
+            row.push(renderControl(control, context, location, invocations, controls, reportSetupRequired));
             continue;
         }
         flush();
-        html += renderControl(control, context, location, invocations, controls);
+        html += renderControl(control, context, location, invocations, controls, reportSetupRequired);
     }
     flush();
     return html;
 }
-export function renderControl(control: ControlSpec, sectionContext: CommandContext, sectionLocation: ManifestLocation, invocations: ActionInvocations = new Map(), shownControls: readonly ControlSpec[] = []) {
+export function renderControl(control: ControlSpec, sectionContext: CommandContext, sectionLocation: ManifestLocation, invocations: ActionInvocations = new Map(), shownControls: readonly ControlSpec[] = [], reportSetupRequired?: ReportSetupRequired) {
     const key = `control:${control.id}`;
     const location: ManifestLocation = { ...sectionLocation, controlID: control.id };
     let renderedControl = control;
@@ -51,10 +52,12 @@ export function renderControl(control: ControlSpec, sectionContext: CommandConte
             renderedControl = applyDataSourcePayload(control, payload);
         }
     }
-    const error = state.dataSourceErrors.get(key);
     const loading = state.loadingDataSources.has(key);
     let body = "";
     switch (renderedControl.kind) {
+        case "heading":
+            body = `<h4 class="control-group-heading">${escapeHTML(renderedControl.label)}</h4>`;
+            break;
         case "text":
         case "path":
             body = renderTextControl(renderedControl);
@@ -78,7 +81,7 @@ export function renderControl(control: ControlSpec, sectionContext: CommandConte
             body = renderLibraryList(renderedControl, sectionContext, location, invocations);
             break;
         case "configEditor":
-            body = renderConfigEditor(renderedControl, location);
+            body = renderConfigEditor(renderedControl, location, reportSetupRequired);
             break;
         default:
             body = renderInlineError(`Unsupported control kind: ${renderedControl.kind}`);
@@ -87,9 +90,7 @@ export function renderControl(control: ControlSpec, sectionContext: CommandConte
     <div class="control">
       ${body}
       ${loading && renderedControl.kind !== "libraryList" ? renderLoadingInline(state.labels.loadingTitle) : ""}
-      ${error
-        ? renderInlineError(error, `<button type="button" data-retry-source="${escapeAttribute(key)}">${escapeHTML(state.labels.retryButtonTitle)}</button>`)
-        : ""}
+      ${control.dataSource ? renderDataSourceError(key, reportSetupRequired) : ""}
     </div>
   `;
 }

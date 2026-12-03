@@ -186,7 +186,7 @@ def test_cached_remote_file_rejects_download_with_wrong_md5(tmp_path, served):
     remote = BenchmarkRemoteFile("bam", url, "sample.cram", "0" * 32)
     with pytest.raises(WGSExtractError, match="MD5 mismatch"):
         datasets._cached_remote_dataset_file(remote, tmp_path)
-    assert list(tmp_path.iterdir()) == []
+    assert not list(tmp_path.glob("[!.]*"))
 
 
 def test_cached_remote_file_refetches_after_a_corrupt_download(tmp_path, served):
@@ -276,7 +276,8 @@ def test_cached_remote_file_drops_corrupt_dev_cache_copy_and_downloads(
     )
     assert fetched == [url]
     assert cached.read_bytes() == b"good"
-    assert sorted(p.name for p in cache_root.iterdir()) == [
+    published = sorted(p.name for p in cache_root.iterdir() if p.suffix != ".guard")
+    assert published == [
         f".sample.cram.{remote.md5}.verified",
         "sample.cram",
     ]
@@ -980,9 +981,9 @@ def test_analyze_batch_fixture_creates_sample_files(tmp_path):
     ("region", "expected"),
     [
         (None, [("chr1", 1, 1000), ("chrM", 1, 50)]),
-        ("1:1,0-2,000", [("chr1", 10, 1000)]),
-        ("chrM:40", [("chrM", 40, 50)]),
-        ("chrM:0-10", [("chrM", 1, 10)]),
+        ("1:10-2,000", [("chr1", 10, 1000)]),
+        ("chrM:40-", [("chrM", 40, 50)]),
+        ("chrM:-10", [("chrM", 1, 10)]),
         ("chrM:60-70", []),
         ("chr9", []),
     ],

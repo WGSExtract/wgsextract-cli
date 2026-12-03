@@ -160,6 +160,26 @@ def test_1046_mutable_upstream_can_advance_without_breaking_fallback(
     assert ("UPSTREAM_VERSION_DRIFT" in caplog.text) is (changed and not explicit_pin)
 
 
+def test_1901_catalogued_mutable_source_requires_explicit_refresh(
+    source, mirror_catalog, tmp_path, caplog
+):
+    entry = mirror_catalog(source, b"mirror snapshot", mutable=True)
+    source.statuses["mirror-0"] = 404
+    source.files["upstream"] = b"first upstream release"
+    url = entry["upstream_url"]
+    target = tmp_path / "download"
+    assert download_file(url, str(target), use_cache=False)
+
+    source.files["upstream"] = b"next upstream release"
+    assert not download_file(url, str(target), use_cache=False)
+    assert target.read_bytes() == b"first upstream release"
+    caplog.clear()
+    assert download_file(url, str(target), use_cache=False, refresh_mutable=True)
+    assert target.read_bytes() == b"next upstream release"
+    assert "trust-on-first-use" in caplog.text
+    assert download_file(url, str(target), use_cache=False)
+
+
 @pytest.mark.parametrize(
     ("mirror", "split"),
     [(True, None), (True, 4), (False, None)],

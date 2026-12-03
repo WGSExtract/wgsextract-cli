@@ -67,8 +67,7 @@ def matched_germline_aggregate(
     identity = clinical[IDENTITY]
     if not identity or not identity.isascii() or not identity.isdecimal():
         return None
-    status = clinical["CLNREVSTAT"]
-    if not significance or not status:
+    if not significance:
         return None
     claims = info.get(GERMLINE, "").split(",")
     marked = (

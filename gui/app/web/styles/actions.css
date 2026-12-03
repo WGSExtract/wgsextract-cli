@@ -21,7 +21,8 @@
   min-width: 160px;
 }
 
-.section-header + .action-row {
+.section-header + .action-row,
+.section-header + .section-body > .action-row:first-child {
   margin-top: 0;
 }
 
@@ -45,6 +46,20 @@
 
 .action-stack.compact {
   gap: 4px;
+}
+
+.action-status {
+  max-inline-size: 32ch;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 400;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.checkbox-matrix-table .action-status {
+  grid-column: 1;
+  grid-row: 2;
 }
 
 .precheck-banner {
@@ -89,16 +104,14 @@
   font-weight: 550;
 }
 
-.action-button.primary {
-  background: var(--button-bg);
-  border-color: var(--button-border);
-  color: var(--button-text);
+.action-button.primary:not(:disabled) {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--button-primary-text);
 }
 
-.action-button.secondary {
-  background: var(--button-bg);
-  border-color: var(--button-border);
-  color: var(--button-text);
+.action-button.primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 90%, white);
 }
 
 .action-button.danger {

@@ -1,3 +1,7 @@
+# Modified by WGS Extract from Illumina ExpansionHunter v5.0.0 (Apache-2.0)
+# and STRchive v2.28.0 (MIT, Copyright (c) 2023 Harriet Dashnow).
+# Selected loci and merged motifs, then converted to caller-specific BED.
+# See provenance.json, ExpansionHunter-LICENSE.txt and STRchive-LICENSE.txt.
 chr11	119077000	119077032	CGG	CBL
 chr12	7045880	7045936	CAG	ATN1
 chr12	50898785	50898805	GGC	DIP2B

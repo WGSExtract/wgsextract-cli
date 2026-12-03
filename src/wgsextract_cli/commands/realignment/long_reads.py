@@ -6,6 +6,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from wgsextract_cli.core.alignment.metadata import get_bam_header
+from wgsextract_cli.core.alignment.publication import refuse_output_aliases
 from wgsextract_cli.core.atomic_output import atomic_output, atomic_outputs_enabled
 from wgsextract_cli.core.chunked_alignment import (
     ChunkPlan,
@@ -377,6 +378,14 @@ def _realign_long_reads(
     )
     if extract_decision is not None:
         if extract_decision.run:
+            refuse_output_aliases(
+                [fastq],
+                [
+                    p
+                    for p in (job.input, job.input_ref, reference)
+                    if p and not is_url(p)
+                ],
+            )
             verify_dependencies(["samtools", "bgzip"])
             logging.info("Extracting tagged single-end FASTQ from %s ...", job.input)
             with (

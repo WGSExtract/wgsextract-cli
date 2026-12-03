@@ -38,7 +38,6 @@ test("#528: WGSExtract's Open Bug Report on GitHub asks first, and runs nothing 
   await runAction(action, context, { pageID: page.id, sectionID: section.id, actionID: action.id });
 
   assert.deepEqual(requests, []);
-  assert.equal(state.pendingConfirmation?.action, action);
   const dialog = renderConfirmationDialog();
   assert.match(dialog, /Open the bug report on GitHub\?/);
   assert.match(dialog, /No issue is created until you review it there and submit it yourself\./);

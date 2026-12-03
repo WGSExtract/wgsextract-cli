@@ -3,7 +3,7 @@
   "title": "pages.raw.title",
   "summary": "pages.raw.summary",
   "headerTitle": "pages.raw.header",
-  "sidebarGroup": "sidebar.groups.analyze",
+  "sidebarGroup": "sidebar.groups.raw",
   "iconName": "microarray",
   "textIcon": "▦",
   "sections": [
@@ -24,6 +24,7 @@
       "actions": [
         {
           "id": "info-chip",
+          "role": "primary",
           "resultCard": true,
           "title": "actions.cli.info-chip.title",
           "tooltip": "actions.cli.info-chip.tooltip",
@@ -31,7 +32,6 @@
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
               "info",
-              "chip",
               "--input",
               "{{chip_file}}"
             ]
@@ -46,7 +46,6 @@
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
               "info",
-              "chip",
               "--input",
               "{{chip_file}}",
               "--detailed"
@@ -93,6 +92,7 @@
       "actions": [
         {
           "id": "microarray-compare",
+          "role": "primary",
           "resultCard": true,
           "title": "actions.cli.microarray-compare.title",
           "tooltip": "actions.cli.microarray-compare.tooltip",

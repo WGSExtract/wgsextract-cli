@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { lstat, mkdir, readFile, readdir, readlink, realpath, rename, stat, symlink, unlink, utimes, writeFile } from "node:fs/promises";
+import { lstat, mkdir, open, readFile, readdir, readlink, realpath, rename, stat, symlink, unlink, utimes, writeFile } from "node:fs/promises";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import test from "node:test";
@@ -21,16 +21,17 @@ const { isSameOrInsidePath, relocatePath } = await import("../dist/shared/worksp
  * copied instead; the first onto a file named `failing` with an I/O error, to fail the move after its files moved.
  * `then` runs after each rename that succeeds.
  */
-function failRenames(t, { folder, failing, then }) {
+function failRenames(t, { folder, failing, beforeFailure, then }) {
   const fsPromises = createRequire(import.meta.url)("node:fs/promises");
   const originalRename = fsPromises.rename;
   let failed = false;
   fsPromises.rename = async (from, to) => {
-    if (folder && path.resolve(String(from)) === folder) {
+    if (folder && path.resolve(String(from)) === folder && !path.basename(path.dirname(String(to))).startsWith("workspace-move-recovery-")) {
       throw Object.assign(new Error(`EXDEV: cross-device link not permitted, rename '${from}'`), { code: "EXDEV" });
     }
     if (failing && !failed && path.basename(String(to)) === failing) {
       failed = true;
+      await beforeFailure?.();
       throw Object.assign(new Error(`EIO: i/o error, rename '${from}'`), { code: "EIO" });
     }
     await originalRename(from, to);
@@ -313,8 +314,118 @@ for (const volume of ["the same volume", "another volume"]) {
   });
 }
 
+test("#1922 preserves files that arrive or change between cross-volume progress updates", async (t) => {
+  const { root, source, bundle, users } = await fixture(t);
+  await prepareBundleWorkspace(manifest, source);
+  const data = path.join(users, "data");
+  await mkdir(data);
+  const changed = path.join(data, "first");
+  const copied = path.join(data, "last");
+  const added = path.join(data, "new");
+  await writeFile(changed, "old".repeat(100));
+  await writeFile(copied, "last".repeat(100));
+  const target = path.join(root, "new-drive");
+  failRenames(t, { folder: users });
+  const progress = [];
+
+  const recovery = await move({
+    sourceRoot: source, bundleRoot: bundle, folder: target,
+    async onProgress(percent) {
+      progress.push(percent);
+      if (progress.length === 1) await writeFile(added, "arrived during the move");
+      if (percent === 99) await writeFile(changed, "changed after copying");
+    },
+  });
+
+  assert.ok(progress.length >= 3);
+  assert.ok(recovery);
+  assert.equal(await readFile(path.join(recovery, "data", "new"), "utf8"), "arrived during the move");
+  assert.equal(await readFile(path.join(recovery, "data", "first"), "utf8"), "changed after copying");
+  await assert.rejects(stat(users), { code: "ENOENT" });
+  assert.equal(await readFile(path.join(target, "data", "first"), "utf8"), "old".repeat(100));
+  assert.equal(await readFile(path.join(target, "data", "last"), "utf8"), "last".repeat(100));
+});
+
+test("#1922 retains writes through a handle opened before the cross-volume move", { skip: process.platform === "win32" && "POSIX open-handle rename semantics" }, async (t) => {
+  const { root, source, bundle, users } = await fixture(t);
+  await prepareBundleWorkspace(manifest, source);
+  const original = path.join(users, "reads");
+  await writeFile(original, "copied");
+  const writer = await open(original, "a");
+  failRenames(t, { folder: users });
+  const target = path.join(root, "new-drive");
+  try {
+    const recovery = await move({ sourceRoot: source, bundleRoot: bundle, folder: target });
+    await writer.write(" plus late writes");
+    assert.ok(recovery);
+    assert.equal(await readFile(path.join(recovery, "reads"), "utf8"), "copied plus late writes");
+  } finally {
+    await writer.close();
+  }
+  assert.equal(await readFile(path.join(target, "reads"), "utf8"), "copied");
+});
+
+test("#1922 checks whether the old drive can keep a recovery folder before copying", async (t) => {
+  const { root, source, bundle, users } = await fixture(t);
+  await prepareBundleWorkspace(manifest, source);
+  const original = path.join(users, "reads");
+  await writeFile(original, "original reads");
+  failRenames(t, { folder: users });
+  const fs = createRequire(import.meta.url)("node:fs/promises");
+  const makeTemp = fs.mkdtemp;
+  fs.mkdtemp = async (prefix, options) => {
+    if (path.basename(prefix).startsWith("workspace-move-recovery-")) {
+      throw Object.assign(new Error("Cannot write to the source parent"), { code: "EACCES" });
+    }
+    return makeTemp(prefix, options);
+  };
+  syncBuiltinESMExports();
+  t.after(() => {
+    fs.mkdtemp = makeTemp;
+    syncBuiltinESMExports();
+  });
+  const target = path.join(root, "new-drive");
+  const progress = [];
+
+  await assert.rejects(move({ sourceRoot: source, bundleRoot: bundle, folder: target, onProgress: (percent) => progress.push(percent) }), /requires a recovery folder/);
+  assert.deepEqual(progress, []);
+  assert.equal(await readFile(original, "utf8"), "original reads");
+  await assert.rejects(stat(target), { code: "ENOENT" });
+});
+
+for (const recreated of [false, true]) {
+  test(`#1922 rollback ${recreated ? "reports both locations if the old folder reappears" : "restores the original folder"}`, async (t) => {
+    const { root, source, bundle, users } = await fixture(t);
+    await prepareBundleWorkspace(manifest, source);
+    const config = path.join(users, "config.toml");
+    await writeFile(config, "cpu_threads = 3\n");
+    const target = path.join(root, "new-drive");
+    failRenames(t, {
+      folder: users,
+      failing: path.basename(appSettingsPath()),
+      beforeFailure: async () => {
+        if (recreated) {
+          await mkdir(users);
+          await writeFile(config, "cpu_threads = 4\n");
+        }
+      },
+    });
+
+    await assert.rejects(move({ sourceRoot: source, bundleRoot: bundle, folder: target }), recreated ? /EIO.*workspace-move-recovery-/ : /EIO/);
+    assert.equal(await readFile(config, "utf8"), `cpu_threads = ${recreated ? 4 : 3}\n`);
+    const recovery = (await readdir(root)).find((name) => name.startsWith("workspace-move-recovery-"));
+    if (recreated) {
+      assert.ok(recovery);
+      assert.equal(await readFile(path.join(root, recovery, path.basename(users), "config.toml"), "utf8"), "cpu_threads = 3\n");
+    } else {
+      assert.equal(recovery, undefined);
+    }
+    await assert.rejects(stat(target), { code: "ENOENT" });
+  });
+}
+
 for (const linkConfig of [false, true]) {
-  test(`#1322: cross-volume cleanup failure retires the old ${linkConfig ? "linked" : "regular"} config`, async (t) => {
+  test(`#1322: a cross-volume move retires the old ${linkConfig ? "linked" : "regular"} config name`, async (t) => {
     const { root, source, bundle, users } = await fixture(t);
     await prepareBundleWorkspace(manifest, source);
     const oldFile = path.join(users, "config.toml");
@@ -333,23 +444,10 @@ for (const linkConfig of [false, true]) {
     }));
     const target = path.join(root, "new-drive");
     failRenames(t, { folder: users });
-    const fsPromises = createRequire(import.meta.url)("node:fs/promises");
-    const originalRm = fsPromises.rm;
-    fsPromises.rm = async (candidate, options) => {
-      if (candidate === users) {
-        throw Object.assign(new Error("Windows kept a file open in the old folder"), { code: "EPERM" });
-      }
-      return originalRm(candidate, options);
-    };
-    syncBuiltinESMExports();
-    t.after(() => {
-      fsPromises.rm = originalRm;
-      syncBuiltinESMExports();
-    });
+    const recovery = await move({ sourceRoot: source, bundleRoot: bundle, folder: target });
 
-    await move({ sourceRoot: source, bundleRoot: bundle, folder: target });
-
-    await stat(users);
+    assert.ok(recovery);
+    assert.match(await readFile(path.join(recovery, "config.toml"), "utf8"), /cpu_threads = 3/);
     await assert.rejects(stat(oldFile), { code: "ENOENT" });
     const newFile = path.join(target, "config.toml");
     const newRealFile = path.join(target, path.basename(realFile));

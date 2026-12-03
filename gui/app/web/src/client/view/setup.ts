@@ -23,7 +23,11 @@ export function bindSetupPromptFocus(app: HTMLElement, opener: FocusSnapshot | n
 
 export function setupNeedsAttention() {
     const status = state.setupRun?.status;
-    return setupSteps().length > 0 && status !== "ok" && status !== "warning";
+    return setupAvailable() && status !== "ok" && status !== "warning";
+}
+
+export function setupAvailable() {
+    return setupSteps().length > 0;
 }
 
 export function setupHasNeverRun() {
@@ -154,6 +158,6 @@ function setupGlobalStatusMessage() {
         case "failed":
             return state.labels.setupStatusFailedTitle ?? "Setup failed. Review command output for details.";
         default:
-            return state.labels.setupStatusReadyTitle ?? "Review and run this bundle's setup steps.";
+            return state.labels.setupStatusReadyTitle ?? "Review and run the setup steps.";
     }
 }

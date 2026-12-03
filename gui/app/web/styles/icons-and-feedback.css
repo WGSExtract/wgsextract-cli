@@ -129,17 +129,20 @@ h2 .icon-title-icon .wgse-icon {
 .pill.certification-badge {
   --certification-tint: var(--muted);
   justify-self: start;
+  min-height: 0;
+  border: 0;
   color: color-mix(in srgb, var(--text) 74%, var(--certification-tint));
   background: color-mix(in srgb, var(--certification-tint) 16%, transparent);
   outline-color: color-mix(in srgb, var(--certification-tint) 45%, transparent);
-  text-decoration: none;
+  cursor: pointer;
 }
 
 .certification-badge.primary { --certification-tint: var(--accent); }
 .certification-badge.success { --certification-tint: var(--success); }
 .certification-badge.warning { --certification-tint: var(--warning); }
 
-.certification-badge:hover {
+.pill.certification-badge:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--certification-tint) 24%, transparent);
   text-decoration: underline;
 }
 
@@ -155,6 +158,16 @@ h2 .icon-title-icon .wgse-icon {
   margin-top: 8px;
   color: var(--warning);
   font-size: 0.86rem;
+}
+
+.error-details {
+  margin-block-start: 8px;
+  font-size: 0.86rem;
+}
+
+.error-details pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .config-editor {

@@ -29,12 +29,13 @@ def alignment_index(path: PathInput) -> str | None:
     )
 
 
-def written_index(path: PathInput) -> str:
+def written_index(path: PathInput, *, fmt: str | None = None) -> str:
     """The index ``--write-index`` writes beside a BAM or CRAM: x.bam.bai or
     x.cram.crai. Unnamed, samtools would write a CSI for BAM, which htsjdk
     tools such as GATK can't read."""
     file = fspath(path)
-    return file + (".crai" if file.lower().endswith(".cram") else ".bai")
+    cram = fmt == "cram" if fmt else file.lower().endswith(".cram")
+    return file + (".crai" if cram else ".bai")
 
 
 def indexed_output(path: PathInput) -> str:

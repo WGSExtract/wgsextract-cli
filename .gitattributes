@@ -18,6 +18,7 @@ src/wgsextract_cli/assets/microarray/chm13/v2/* -text
 
 # Audited terms are pinned by sources.json and copied verbatim to release assets.
 src/wgsextract_cli/assets/resource_terms/** -text
+src/wgsextract_cli/assets/resource_terms/ucsc-liftover/* -whitespace
 
 # Patches for upstream sources keep their exact bytes (some upstream files are CRLF).
 packaging/windows/recipes/**/*.patch -text -whitespace

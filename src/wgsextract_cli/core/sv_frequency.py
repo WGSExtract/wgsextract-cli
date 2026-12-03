@@ -32,6 +32,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from wgsextract_cli.core.builds import canonical_build
+from wgsextract_cli.core.paths import PathInput
 from wgsextract_cli.core.table_writer import Column
 from wgsextract_cli.core.utils import WGSExtractError, popen, run_command
 
@@ -336,6 +337,8 @@ class Summary:
     classes: dict[str, int] = field(default_factory=lambda: dict.fromkeys(CLASSES, 0))
     by_source: dict[str, int] = field(default_factory=dict)
     rows: list[tuple[str | int | float | None, ...]] = field(default_factory=list)
+    sample: str | None = None
+    multisample: bool = False
 
     @property
     def matched(self) -> int:
@@ -352,7 +355,7 @@ TABLE: tuple[Column, ...] = (
     Column("svlen", INTEGER, "SV length in bp, when known."),
     Column("id", TEXT, "The call's VCF ID."),
     Column("filter", TEXT, "The call's FILTER."),
-    Column("genotype", TEXT, "The first sample's GT."),
+    Column("genotype", TEXT, "The selected sample's GT."),
     Column("sv_af", REAL, "Allele frequency of the matching gnomAD SV (SV_AF)."),
     Column("sv_popmax_af", REAL, "Its highest genetic-ancestry-group frequency."),
     Column("sv_freq", TEXT, "common, low, rare or novel (SV_FREQ)."),
@@ -369,11 +372,18 @@ def annotate_lines(
     common: float = COMMON_AF,
     rare: float = RARE_AF,
     summary: Summary | None = None,
+    *,
+    sample: str | None = None,
+    source: PathInput | None = None,
 ) -> Iterator[str]:
     """Annotate VCF text (header included) with the SV_* INFO fields; calls
     that are not annotatable SVs, or on a contig no catalogue covers, pass
-    through unchanged."""
+    through unchanged. The VCF is cohort-wide; only the genotype column of
+    the parallel TSV projects a sample."""
+    from wgsextract_cli.core.vcf_samples import vcf_sample_index
+
     summary = summary if summary is not None else Summary()
+    sample_column: int | None = None
     params = (
         f'##wgsextract_sv_freq=<Sources="{",".join(t.source for t in tables)}",'
         f"MinOverlap={rule.min_overlap},MaxDistance={rule.max_distance},"
@@ -387,13 +397,25 @@ def annotate_lines(
             yield line
             continue
         if line.startswith("#"):
+            names = line.rstrip("\r\n").split("\t")[9:]
+            index = vcf_sample_index(
+                names,
+                sample,
+                path=source,
+                allow_sites_only=True,
+            )
+            sample_column = 9 + index if index is not None else None
+            summary.sample = names[index] if index is not None else None
+            summary.multisample = len(names) > 1
             for header in INFO_HEADERS:
                 yield header.format(common=common, rare=rare) + "\n"
             yield params + "\n"
             yield line
             continue
         summary.records += 1
-        fields = line.rstrip("\n").split("\t")
+        # Preserve the cohort's FORMAT and samples as one string; the table
+        # needs only the requested genotype.
+        fields = line.rstrip("\n").split("\t", 8)
         if len(fields) < 8:
             yield line
             continue
@@ -427,9 +449,11 @@ def annotate_lines(
             info["SV_COMMON"] = ""
         fields[7] = _join_info(info)
         gt = None
-        if len(fields) > 9:
-            keys = fields[8].split(":")
-            values = fields[9].split(":")
+        if sample_column is not None:
+            index = sample_column - 8
+            formats = fields[8].split("\t", index + 1)
+            keys = formats[0].split(":")
+            values = formats[index].split(":")
             if "GT" in keys and keys.index("GT") < len(values):
                 gt = values[keys.index("GT")]
         summary.rows.append(

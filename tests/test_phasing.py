@@ -151,14 +151,16 @@ def test_phaser_recovers_the_giab_haplotypes_and_tags_reads(aligned, tmp_path, p
         pytest.param("longphase", marks=needs_tools("longphase")),
     ],
 )
-def test_a_cram_region_is_phased_and_tagged_as_cram(aligned, tmp_path, phaser):
+def test_1895_an_aliased_cram_region_is_phased_and_tagged_as_cram(
+    aligned, tmp_path, phaser
+):
     bam, ref = aligned
     cram = tmp_path / "reads.cram"
     _run("samtools", "view", "-C", "-T", str(ref), "-o", str(cram), str(bam))
     _run("samtools", "index", str(cram))
 
     result = _phase(
-        (cram, ref), tmp_path, phaser=phaser, haplotag=True, region="chr20:1-6000"
+        (cram, ref), tmp_path, phaser=phaser, haplotag=True, region="20:1-6,000"
     )
 
     outputs = {record.role: Path(record.path) for record in result.outputs}
@@ -300,15 +302,21 @@ def test_nanopore_reads_are_phased_with_longphase_by_default(aligned, tmp_path):
 
 @needs_tools("whatshap", "minimap2")
 @needs_htslib
-def test_the_reads_sample_is_phased_in_a_multi_sample_vcf(aligned, tmp_path):
+def test_1900_the_selected_sample_is_phased_in_a_multi_sample_vcf(aligned, tmp_path):
     calls = _write_calls(tmp_path / "calls.vcf", ("HG001", "HG002"))
-    result = _phase(aligned, tmp_path, vcf_input=calls, phaser="whatshap")
+    result = _phase(
+        aligned, tmp_path, vcf_input=calls, phaser="whatshap", sample="HG002"
+    )
     (vcf,) = (r.path for r in result.outputs if r.role == "phased_variants")
     assert _run("bcftools", "query", "-l", vcf).split() == ["HG002"]
 
+    with pytest.raises(api.CommandFailed, match="--sample"):
+        _phase(aligned, tmp_path, vcf_input=calls, phaser="whatshap")
+    with pytest.raises(api.CommandFailed, match="does not match.*HG002"):
+        _phase(aligned, tmp_path, vcf_input=calls, phaser="whatshap", sample="HG001")
     other = _write_calls(tmp_path / "other.vcf", ("HG001", "HG003"))
-    with pytest.raises(api.CommandFailed, match="HG001, HG003.*HG002"):
-        _phase(aligned, tmp_path, vcf_input=other, phaser="whatshap")
+    with pytest.raises(api.CommandFailed, match="does not match.*HG002"):
+        _phase(aligned, tmp_path, vcf_input=other, phaser="whatshap", sample="HG001")
 
 
 @needs_tools("whatshap", "minimap2")

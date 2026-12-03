@@ -48,6 +48,9 @@ export function createInitialState(): WebUIState {
         dataSourceErrors: new Map(),
         loadingDataSources: new Set(),
         toggledSections: new Set(),
+        sectionExpansion: {},
+        autoFilledFieldIDs: new Set(),
+        autoExpandedSections: new Set(),
         libraryFilters: new Map(),
         libraryHideRows: new Map(),
         librarySorts: new Map(),
@@ -69,6 +72,7 @@ export function createInitialState(): WebUIState {
         terminalCopyFeedback: false,
         terminalEntries: [],
         jobHistory: [],
+        savedJobHistory: [],
         activeTerminalIndex: 0,
         aboutDialogVisible: false,
         // Basic starts collapsed; loading the bundle applies the saved Advanced choice (see terminal-visibility.ts).

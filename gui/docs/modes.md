@@ -6,25 +6,31 @@ Extract CLI engine.
 
 ## Sidebar pages
 
-The sidebar groups the WGS Extract pages by what they do with each kind of file:
+The sidebar groups the WGS Extract pages by kind of file, as the CLI groups
+its commands (`fastq`, `bam`, `vcf`), then **Explore**:
 
-- **Analyze:** **FASTQ**, **BAM/CRAM**, **VCF** and **RAW** pages analyze and
-  report on a file: quality reports, file information, breadth of coverage,
-  haplogroups, annotation, and identifying a microarray RAW file's chip.
-- **Extract:** **FASTQ**, **BAM/CRAM**, **VCF** and **RAW** pages extract or
-  transform a file into another: aligning FASTQs, managing, subsetting and
-  realigning BAM/CRAMs, calling variants, generating microarray RAW files,
-  repairing VCFs, variant tables and consensus genomes.
+- **BAM / CRAM**, **FASTQ**, **VCF / gVCF** and **RAW** each have two pages:
+  - **Analyze & Report** describes and reports on a file: quality reports,
+    file information, breadth of coverage, haplogroups, annotation, and
+    identifying a microarray RAW file's chip. Its first button runs the CLI's
+    `info`, which describes any of these files (`info --input <file>`).
+  - **Extract & Transform** makes other files from it: merging, splitting,
+    aligning and basecalling reads; managing, subsetting and realigning
+    BAM/CRAMs; calling variants; generating microarray RAW files and diploid
+    consensus FASTAs (.dfna); repairing VCFs, variant tables and consensus
+    genomes; changing a RAW file's build.
 - **Explore:** **Genome viewer** and **Gene page**, then, in Advanced mode,
-  **Gene Region BED** and **Workflows**.
+  **Workflows**, which also writes gene-region BEDs.
 
-Each page's heading names its group, for example **Analyze: BAM/CRAM**. The
-**Extract: RAW** page holds only Advanced-mode tools for now.
+Each operation sits under the kind of file it reads: variant calling reads a
+BAM/CRAM, so it is on **BAM / CRAM: Extract & Transform** although it writes a
+VCF. Each page's heading names its file type, for example **BAM / CRAM:
+Analyze & Report**.
 
 ## Basic mode (default)
 
-New installs start in **Basic** mode. Basic mode is designed for everyday
-genomics tasks with safe defaults:
+New installs start on **BAM / CRAM: Analyze & Report** in **Basic** mode. Basic
+mode is designed for everyday genomics tasks with safe defaults:
 
 - **Focused controls:** Only common inputs, formats, and actions are shown.
   Rarely needed flags, tuning options, and raw configuration editors are hidden.
@@ -41,6 +47,8 @@ genomics tasks with safe defaults:
   go in `WGSEv6/manifests/`.
 - **Expanded sections:** Everyday sections open directly unless a section is
   explicitly collapsed by default (such as **Report an Issue** on Settings).
+- **Jobs:** The pane opens when your first job starts. If you collapse it, its
+  bar shows how many jobs are running.
 
 ## Advanced mode
 
@@ -58,12 +66,18 @@ workspace settings:
   and ignores that GUI override without erasing it. (Note: if you save an
   `output_directory` in `config.toml`, standalone CLI commands run from a
   terminal still read `config.toml`.)
-- **Collapsible sections:** In Advanced mode, titled sections start collapsed to
-  their header rows (except always-open sections such as **Inputs**) so pages
-  with many options remain easy to scan. Click a section's header or chevron to
-  expand or collapse it.
+- **Collapsible sections:** Titled sections start collapsed unless they have
+  filled inputs or are configured to open by default, such as **Inputs**. The
+  app remembers which sections you manually open or close. Use **Expand all**
+  to open every section on the current page. Click anywhere on a section header,
+  or focus it and press Enter or Space, to expand or collapse it.
 - **Detailed action titles:** Some actions display a more specific technical
   title in Advanced mode when one is defined.
+
+Basic shows only **Experimental** certification badges next to actions.
+Advanced shows every badge. In either mode, expand **Command certification
+evidence** below the actions to open evidence with the keyboard, including
+evidence for disabled actions.
 
 ## Switching modes
 

@@ -79,3 +79,23 @@
 .page-panel article > .card {
   margin-bottom: var(--space-4);
 }
+
+.certification-directory {
+  margin-block-start: var(--space-4);
+}
+
+.certification-directory ul {
+  margin-block: 0;
+  padding-inline-start: var(--space-5);
+}
+
+.certification-directory li button {
+  padding: var(--space-1);
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  text-align: start;
+  text-decoration: underline;
+  text-decoration-color: var(--accent);
+  cursor: pointer;
+}

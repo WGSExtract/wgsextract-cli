@@ -3,7 +3,7 @@
   "title": "pages.vcf.title",
   "summary": "pages.vcf.summary",
   "headerTitle": "pages.vcf.header",
-  "sidebarGroup": "sidebar.groups.analyze",
+  "sidebarGroup": "sidebar.groups.vcf",
   "iconName": "vcf",
   "textIcon": "🩺",
   "sections": [
@@ -46,15 +46,15 @@
       "actions": [
         {
           "id": "vcf-basic-info",
+          "role": "primary",
           "resultCard": true,
           "title": "actions.vcf.info-commands.vcf-basic-info.title",
           "tooltip": "actions.vcf.info-commands.vcf-basic-info.tooltip",
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "vcf",
               "info",
-              "--vcf-input",
+              "--input",
               "{{vcf_path}}"
             ],
             "optionalArguments": [
@@ -243,6 +243,7 @@
       "actions": [
         {
           "id": "vcf-annotate",
+          "role": "primary",
           "title": "actions.vcf.variant-calling.vcf-annotate.title",
           "tooltip": "actions.vcf.variant-calling.vcf-annotate.tooltip",
           "disabledTooltip": "actions.vcf.variant-calling.vcf-annotate.disabledTooltip",
@@ -654,6 +655,7 @@
       "actions": [
         {
           "id": "vcf-clinvar",
+          "role": "primary",
           "title": "actions.cli.vcf-clinvar.title",
           "tooltip": "actions.cli.vcf-clinvar.tooltip",
           "advancedOnly": true,
@@ -999,6 +1001,7 @@
       "actions": [
         {
           "id": "vcf-pharmcat",
+          "role": "primary",
           "openOutput": ["pharmcat_report"],
           "title": "actions.cli.vcf-pharmcat.title",
           "tooltip": "actions.cli.vcf-pharmcat.tooltip",
@@ -1142,6 +1145,7 @@
       "actions": [
         {
           "id": "vcf-trio",
+          "role": "primary",
           "resultCard": true,
           "title": "actions.vcf.trio-analysis.vcf-trio.title",
           "tooltip": "actions.vcf.trio-analysis.vcf-trio.tooltip",
@@ -1399,6 +1403,7 @@
       "actions": [
         {
           "id": "vcf-vep-run",
+          "role": "primary",
           "title": "actions.vcf.vep-analysis.vcf-vep-run.title",
           "tooltip": "actions.vcf.vep-analysis.vcf-vep-run.tooltip",
           "command": {

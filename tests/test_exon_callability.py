@@ -445,7 +445,7 @@ def test_1357_multisample_gvcf_does_not_silently_assess_first_sample(
         check=False,
     )  # fmt: skip
     assert result.exit_code != 0
-    assert "exactly one sample" in _error(result)
+    assert "--sample" in _error(result)
 
 
 @needs_htslib

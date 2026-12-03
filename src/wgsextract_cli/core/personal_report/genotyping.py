@@ -34,7 +34,7 @@ from .rendering import (
 
 
 def _pharmacogenomics(ctx: _Context) -> ReportSectionDocument:
-    pharmcat = ctx.latest(_command_or_role("vcf pharmcat", "pharmcat_phenotypes"))
+    pharmcat = ctx.latest_vcf(_command_or_role("vcf pharmcat", "pharmcat_phenotypes"))
     cyrius = ctx.latest(_command("typing cyp2d6"))
     hla = ctx.latest(_command("typing hla"))
     section = _section("pharmacogenomics", [pharmcat, cyrius, hla], ctx)

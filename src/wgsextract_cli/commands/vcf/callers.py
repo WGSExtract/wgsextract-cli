@@ -32,8 +32,10 @@ from wgsextract_cli.core.paths import java_local_path
 from wgsextract_cli.core.ref_library.assets import read_fai_lengths, reference_dict_path
 from wgsextract_cli.core.region_selection import (
     is_region_file,
-    literal_region,
+    normalized_regions,
     region_items,
+    selected_intervals,
+    write_bed_intervals,
 )
 from wgsextract_cli.core.resource_estimates import (
     estimate_resources,
@@ -69,7 +71,9 @@ def _prepare_gatk_input(
     try:
         samtools = get_tool_path("samtools")
         bed = is_region_file(region)
-        regions = [] if bed else region_items(region, commas=True)
+        regions = (
+            [] if bed else normalized_regions(region, read_fai_lengths(ref) or None)
+        )
         run_command(
             [
                 samtools,
@@ -87,25 +91,26 @@ def _prepare_gatk_input(
             check=True,
         )
         run_command([samtools, "index", temp_bam], check=True)
-    except (OSError, subprocess.SubprocessError, WGSExtractError):
+    except (OSError, ValueError, subprocess.SubprocessError, WGSExtractError):
         _cleanup_gatk_temp_input(temp_bam)
         raise
     return temp_bam, temp_bam
 
 
-def _gatk_region_args(region: str | None, outdir: str) -> tuple[list[str], str | None]:
+def _gatk_region_args(
+    region: str | None, outdir: str, lengths: dict[str, int]
+) -> tuple[list[str], str | None]:
     """-L through an interval-list file: on Windows GATK parses a bare `20:1-200`
     as a file path and fails on the ':'; a .intervals file reads the same everywhere."""
     if not region:
         return [], None
     if is_region_file(region):
         return ["-L", java_local_path(region)], None
+    lines = "".join(f"{r}\n" for r in normalized_regions(region, lengths or None))
     # A new file, never one a link at a fixed name points to.
     fd, intervals = tempfile.mkstemp(
         dir=scratch_parent(outdir), prefix=".gatk_region_", suffix=".intervals"
     )
-    # One interval per line: a comma-separated --region is several.
-    lines = "".join(f"{r}\n" for r in region_items(region, commas=True))
     with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
         f.write(lines)
     return ["-L", java_local_path(intervals)], intervals
@@ -143,50 +148,13 @@ def _cleanup_gatk_temp_input(temp_input: str | None) -> None:
             logging.warning(f"Failed to remove temporary GATK artifact {path}: {e}")
 
 
-_REGION_NUMBER = r"(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)"
-_REGION_SPAN = rf"(?:{_REGION_NUMBER}(?:-{_REGION_NUMBER}?)?|-{_REGION_NUMBER})"
-_REGION_FIELD = re.compile(rf"\s*[^,\s]+:{_REGION_SPAN}(?=\s*(?:,|$))|[^,]+")
-
-
 def write_region_bed(region: str, lengths: dict[str, int], bed: str) -> None:
     """Write 1-based inclusive regions as 0-based half-open BED intervals."""
-    if is_region_file(region):
-        shutil.copyfile(region, bed)
-        return
-    rows = []
-    for match in _REGION_FIELD.finditer(region):
-        part = match[0].strip()
-        if not part:
-            continue
-        # A three-digit contig after a range can also look like a digit group.
-        if any(fragment in lengths for fragment in part.split(",")[1:]):
-            raise UsageError(f"Ambiguous --region {part!r}; use a BED file.")
-        selection = part
-        contig, colon, span = part.rpartition(":")
-        if (
-            part in lengths
-            and contig in lengths
-            and re.fullmatch(r"[0-9]+(?:-[0-9]*)?|-[0-9]+", span)
-        ):
-            raise UsageError(f"Ambiguous --region {part!r}; use a BED file.")
-        if part not in lengths and colon:
-            start, dash, end = span.partition("-")
-            if not end:
-                if contig not in lengths:
-                    raise UsageError(f"Unknown contig in --region: {contig!r}.")
-                selection = f"{contig}:{start or '1'}-{lengths[contig]}"
-            elif dash and not start:
-                selection = f"{contig}:1-{end}"
-        try:
-            chrom, first, last = literal_region(selection, lengths)
-        except ValueError as exc:
-            raise UsageError(
-                f"Invalid --region {part!r}; expected a contig, contig:start-end, or a BED file."
-            ) from exc
-        rows.append(f"{chrom}\t{first}\t{last}\n")
-    if not rows:
-        raise UsageError("--region must contain at least one interval.")
-    Path(bed).write_text("".join(rows), encoding="utf-8", newline="\n")
+    try:
+        intervals = selected_intervals(region, lengths, commas=True)
+    except (OSError, ValueError) as error:
+        raise UsageError(f"Invalid --region: {error}") from error
+    write_bed_intervals(Path(bed), intervals)
 
 
 def _gatk_cram_hint(input_file: str, stderr: object) -> str | None:
@@ -510,7 +478,7 @@ def _run_gatk(
             raise WGSExtractError(f"Failed to generate GATK dict file: {e}") from e
 
     logging.info(LOG_MESSAGES["vcf_calling_gatk"].format(output=out_vcf))
-    region_args, region_file = _gatk_region_args(region, outdir)
+    region_args, region_file = _gatk_region_args(region, outdir, read_fai_lengths(ref))
     gatk_input: str | None = None
     temp_gatk_input = None
     gatk_tmp = _gatk_tmp_dir()

@@ -1,5 +1,6 @@
 """Cooperative checkpoints for the process-wide CLI stop request."""
 
+import signal
 import threading
 import time
 from collections.abc import Callable, Iterable, Iterator
@@ -59,6 +60,27 @@ def signal_handlers() -> Iterator[None]:
 
 def requested() -> bool:
     return signum is not None
+
+
+def child_exit_code(returncode: int) -> int | None:
+    """Translate a child interrupt to the corresponding CLI cancellation exit."""
+    # Windows reports CTRL_C_EVENT/CTRL_BREAK_EVENT as STATUS_CONTROL_C_EXIT.
+    if returncode in {0xC000013A, -1073741510}:
+        return 128 + signal.SIGINT
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        if returncode in {-sig, 128 + sig}:
+            return 128 + sig
+    return None
+
+
+def propagate_child_stop(returncode: int | None) -> None:
+    from wgsextract_cli.core.operation_signals import checkpoint
+
+    if signum is not None:
+        raise SystemExit(128 + signum)
+    checkpoint()
+    if returncode is not None and (code := child_exit_code(returncode)):
+        raise SystemExit(code)
 
 
 def checkpoints_enabled() -> bool:

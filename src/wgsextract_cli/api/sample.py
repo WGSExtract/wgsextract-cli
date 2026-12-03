@@ -23,7 +23,6 @@ from ._specs.sample import _INPUT as _INPUT
 from ._specs.sample import SampleSetParams as SampleSetParams
 from ._specs.sample import SampleShowParams as SampleShowParams
 from ._specs.sample import SampleUnsetParams as SampleUnsetParams
-from ._specs.sample import _choice as _choice
 from ._specs.sample import _SampleParams as _SampleParams
 from ._specs.sample import _workspace_param as _workspace_param
 

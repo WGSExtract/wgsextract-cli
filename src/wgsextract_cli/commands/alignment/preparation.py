@@ -19,6 +19,7 @@ from wgsextract_cli.core.alignment.memory import (
 from wgsextract_cli.core.alignment.profiles import (
     validate_output_profile,
 )
+from wgsextract_cli.core.alignment.publication import guard_alignment_output
 from wgsextract_cli.core.alignment.read_counts import fastq_input_statistics
 from wgsextract_cli.core.alignment.samtools_commands import (
     regular_files_bytes,
@@ -163,6 +164,22 @@ def _prepare_alignment(
 
     input_path = job.input or job.r1
     outdir = job.outdir or str(absolute_path(input_path).parent)
+    output = aligned_output_path(outdir, job.r1, job.r2, job.format)
+    guard_alignment_output(
+        output,
+        *(
+            p
+            for p in (
+                input_path,
+                job.r1,
+                job.r2,
+                job.ref,
+                job.input_ref,
+                *paths_to_check.values(),
+            )
+            if p and not is_url(p)
+        ),
+    )
     Path(outdir).mkdir(parents=True, exist_ok=True)
     logging.debug(f"Input file: {str(absolute_path(input_path))}")
     logging.debug(f"Output directory: {str(absolute_path(outdir))}")
@@ -173,6 +190,7 @@ def _prepare_alignment(
     resolved_ref = resolve_reference(job.ref, md5_sig)
     if not resolved_ref or not Path(resolved_ref).is_file():
         raise UsageError(LOG_MESSAGES["ref_required_for"].format(task=task))
+    guard_alignment_output(output, resolved_ref)
     warn_workload_storage(outdir, resolved_ref)
     logging.info(f"Aligning to {resolved_ref}")
 
@@ -206,7 +224,7 @@ def _validated_read_setup(job: AlignJob, setup: _AlignSetup) -> _AlignSetup:
     if job.r1 and fastq_input(job.r1):
         logging.info("Validating complete FASTQ input and exact paired read counts...")
         statistics = validate_fastq(job.r1, job.r2)
-        job.input_reads = InputReads(*statistics)
+        job.input_reads = InputReads(statistics.reads, statistics.read_length)
         job.exact_reads = statistics.reads
     return setup._replace(r1=job.r1 or setup.r1)
 

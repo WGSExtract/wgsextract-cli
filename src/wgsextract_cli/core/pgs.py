@@ -15,11 +15,10 @@ import json
 import math
 import re
 import sqlite3
-import struct
 import subprocess
 import time
 import zlib
-from collections import Counter, OrderedDict
+from collections import Counter
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from http.client import HTTPException
@@ -31,6 +30,9 @@ from wgsextract_cli.core.atomic_output import atomic_output
 from wgsextract_cli.core.cancellable_http import http_response
 from wgsextract_cli.core.download_progress import redact_urls
 from wgsextract_cli.core.operation_signals import checkpoint
+from wgsextract_cli.core.pgs_inputs import Reference as Reference
+from wgsextract_cli.core.pgs_inputs import check_build
+from wgsextract_cli.core.reference_resolver import header_contig_lengths
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, popen, run_command
 from wgsextract_cli.core.variant_confidence import SYMBOLIC_REFERENCE_ALTS, Thresholds
 
@@ -339,75 +341,6 @@ class ConfidentBed(IntervalIndex):
         super().__init__(intervals)
 
 
-class Reference:
-    """Random-access FASTA, including BGZF through its samtools .gzi index.
-
-    Catalog scoring files need not be position-sorted. A chromosome cache
-    would repeatedly decompress entire chromosomes on those files.
-    """
-
-    def __init__(self, path: Path, build: str | None = None) -> None:
-        index = Path(str(path) + ".fai")
-        if not index.is_file():
-            raise UsageError("--ref needs an existing samtools .fai index.")
-        self.entries: dict[str, tuple[int, int, int, int]] = {}
-        for line in index.read_text().splitlines():
-            fields = line.split("\t")
-            length, offset, bases, width = map(int, fields[1:5])
-            self.entries[fields[0].removeprefix("chr")] = (length, offset, bases, width)
-        chr1_length = self.entries.get("1", (0, 0, 0, 0))[0]
-        if build is not None and chr1_length in (248956422, 249250621):
-            expected = 248956422 if build == "GRCh38" else 249250621
-            if chr1_length != expected:
-                raise UsageError(
-                    "Reference FASTA contig lengths disagree with --build."
-                )
-        self.compressed = path.suffix in (".gz", ".bgz")
-        self.offsets = [0]
-        self.compressed_offsets = [0]
-        if self.compressed:
-            gzi = Path(str(path) + ".gzi")
-            if not gzi.is_file():
-                raise UsageError("BGZF --ref needs an existing samtools .gzi index.")
-            data = gzi.read_bytes()
-            count = struct.unpack_from("<Q", data)[0]
-            if len(data) != 8 + count * 16:
-                raise WGSExtractError("Invalid reference .gzi index.")
-            for n in range(count):
-                compressed, uncompressed = struct.unpack_from("<QQ", data, 8 + n * 16)
-                self.offsets.append(uncompressed)
-                self.compressed_offsets.append(compressed)
-        self.stream = path.open("rb")
-        self.cache: OrderedDict[int, bytes] = OrderedDict()
-
-    def close(self) -> None:
-        self.stream.close()
-
-    def base(self, chrom: str, pos: int) -> str:
-        entry = self.entries.get(chrom)
-        if entry is None or not 0 < pos <= entry[0]:
-            return ""
-        _, start, bases, width = entry
-        offset = start + (pos - 1) // bases * width + (pos - 1) % bases
-        if not self.compressed:
-            self.stream.seek(offset)
-            return self.stream.read(1).decode("ascii").upper()
-        block = bisect.bisect_right(self.offsets, offset) - 1
-        if block not in self.cache:
-            compressed = self.compressed_offsets[block]
-            self.stream.seek(compressed)
-            size = (
-                self.compressed_offsets[block + 1] - compressed
-                if block + 1 < len(self.compressed_offsets)
-                else -1
-            )
-            self.cache[block] = gzip.decompress(self.stream.read(size))
-            if len(self.cache) > 256:
-                self.cache.popitem(last=False)
-        self.cache.move_to_end(block)
-        return chr(self.cache[block][offset - self.offsets[block]]).upper()
-
-
 def _carries_variant(alt: str, gt: str) -> bool:
     alts = alt.split(",")
     return any(
@@ -437,6 +370,8 @@ class EvidenceStates:
         positions: Iterable[tuple[str, int]],
         thresholds: Thresholds,
         reference: Reference | None = None,
+        *,
+        build: str,
     ) -> None:
         self.path = gvcf
         self.db = db
@@ -445,7 +380,8 @@ class EvidenceStates:
             for chrom, entry in (reference.entries if reference else {}).items()
             for name in (chrom, f"chr{chrom}")
         }
-        source = evidence.ReferenceEvidence(gvcf, known)
+        source = evidence.ReferenceEvidence(gvcf, known, required_reference_ploidy=2)
+        check_build(source.lengths, build, "Reference evidence gVCF")
         self.quality_model = source.quality_model
         self.provenance = source.provenance
         names = {name.removeprefix("chr"): name for name in source.lengths}
@@ -513,12 +449,18 @@ class Genotypes:
     ) -> None:
         self.db = sqlite3.connect(database)
         try:
-            self._load(vcf, sample, build)
+            self._load(vcf, sample, build, database.parent)
         except BaseException:
             self.db.close()
             raise
 
-    def _load(self, vcf: Path, sample: str | None, build: str) -> None:
+    def _load(self, vcf: Path, sample: str | None, build: str, work: Path) -> None:
+        from wgsextract_cli.core.vcf_samples import (
+            header_samples,
+            sample_file_args,
+            vcf_sample_index,
+        )
+
         self.db.execute("PRAGMA journal_mode=OFF")
         self.db.execute("PRAGMA synchronous=OFF")
         self.db.execute(
@@ -526,19 +468,6 @@ class Genotypes:
         )
         # Build incrementally, avoiding an external index sort in OS temp.
         self.db.execute("CREATE INDEX locus ON calls(chrom,pos)")
-        names = run_command(
-            ["bcftools", "query", "-l", str(vcf)], capture_output=True, check=False
-        )
-        if names.returncode:
-            raise WGSExtractError(f"Cannot read VCF: {names.stderr[-500:]}")
-        samples = names.stdout.splitlines()
-        if (sample is None and len(samples) != 1) or (
-            sample is not None and sample not in samples
-        ):
-            raise UsageError(
-                "VCF must contain one sample, or select one with --sample."
-            )
-        self.sample = sample or samples[0]
         read = run_command(
             ["bcftools", "view", "-h", str(vcf)], capture_output=True, check=False
         )
@@ -548,10 +477,9 @@ class Genotypes:
                 f"{read.stderr[-500:]}"
             )
         header = read.stdout
-        expected = "248956422" if build == "GRCh38" else "249250621"
-        chr1 = re.search(r"##contig=<ID=(?:chr)?1,length=(\d+)", header)
-        if chr1 and chr1[1] in {"248956422", "249250621"} and chr1[1] != expected:
-            raise UsageError("VCF contig lengths disagree with --build.")
+        samples = header_samples(header)
+        self.sample = samples[vcf_sample_index(samples, sample, path=vcf)]
+        check_build(header_contig_lengths(header), build, "VCF")
         self.has_blocks = False
         # A gVCF of only single-base reference records (ALT ".") is known by
         # its header: WGS Extract's reference-evidence line or GATK's bands.
@@ -560,8 +488,7 @@ class Genotypes:
             "bcftools",
             "query",
             "--allow-undef-tags",
-            "-s",
-            self.sample,
+            *sample_file_args(work, self.sample),
             "-f",
             "%CHROM\t%POS\t%INFO/END\t%REF\t%ALT\t[%GT\t%FT]\t%FILTER\n",
             str(vcf),
@@ -602,10 +529,11 @@ class Genotypes:
         for chrom, pos, end, alt, gt, filt in self.db.execute(
             "SELECT chrom,pos,end,alt,gt,filter FROM calls WHERE end>pos"
         ):
+            interval = (pos - 1, end)  # VCF inclusive to BED half-open.
             if not (gt in ("0/0", "0|0") and filt in (".", "PASS")):
-                blocked.setdefault(chrom, []).append((pos, end))
+                blocked.setdefault(chrom, []).append(interval)
             if _carries_variant(alt, gt):
-                variants.setdefault(chrom, []).append((pos, end))
+                variants.setdefault(chrom, []).append(interval)
         self.blocked = IntervalIndex(blocked)
         # With reference evidence, only a called variant spanning a site
         # blocks it; the classifier judges reference, no-call and filtered
@@ -648,6 +576,8 @@ class Genotypes:
         if states is not None and len(rows) == 1 and rows[0][3] in (".", "PASS"):
             ref, _, gt, _ = rows[0]
             if _reference_only(gt):
+                if gt not in ("0/0", "0|0"):
+                    return None, "no_call"
                 dosage, reason = self._evidence_reference(
                     variant, states, reference, ref[0]
                 )

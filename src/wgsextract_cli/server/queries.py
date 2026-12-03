@@ -21,6 +21,7 @@ from typing import Any, Generic, TypeGuard, TypeVar
 
 from wgsextract_cli.core import acmg, personal_report
 from wgsextract_cli.core.paths import sqlite_readonly_uri
+from wgsextract_cli.core.region_selection import region_coordinates
 from wgsextract_cli.core.results import MANIFEST_SUFFIX
 from wgsextract_cli.core.results import SCHEMA_ID as RESULT_SCHEMA
 from wgsextract_cli.core.utils import WGSExtractError
@@ -38,9 +39,6 @@ from .transport import VariantPage
 
 _FAR = 2**62
 _TYPES = {c.name: c.type for c in COLUMNS}
-_REGION = re.compile(
-    r"(?P<chrom>[^:\s]+)(?::(?P<start>\d[\d,]*)(?:-(?P<end>\d[\d,]*))?)?"
-)
 _RSID = re.compile(r"rs\d+")
 _TRUE = ("1", "true", "yes")
 _FALSE = ("0", "false", "no")
@@ -156,17 +154,12 @@ def read_manifest(guard: PathGuard, arguments: ManifestInputs) -> dict[str, obje
 
 
 def _region(text: str) -> tuple[str, int, int]:
-    match = _REGION.fullmatch(text.strip())
-    if not match:
-        raise RequestError(400, "usage", f"region {text!r} isn't chrom[:start[-end]].")
+    try:
+        chrom, start, end = region_coordinates(text)
+    except ValueError as exc:
+        raise RequestError(400, "usage", f"Invalid region {text!r}: {exc}") from exc
     # Beyond any chromosome, and within SQLite's integers.
-    start = min(int((match["start"] or "1").replace(",", "")), _FAR)
-    end = min(int((match["end"] or str(_FAR)).replace(",", "")), _FAR)
-    if match["start"] and not match["end"]:
-        end = start
-    if start > end:
-        raise RequestError(400, "usage", f"region {text!r} ends before it starts.")
-    return match["chrom"], start, end
+    return chrom, min(start, _FAR), min(end if end is not None else _FAR, _FAR)
 
 
 def _typed(name: str, text: str) -> str | int | float | None:

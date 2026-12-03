@@ -119,7 +119,7 @@ def test_joint_vcf_needs_a_sample_and_exports_only_that_sample(tmp_path, library
     assert refused.returncode != 0
     assert "choose one with --sample (P1_N, P2_N)" in refused.stderr
     missing = _microarray(config, joint, fasta, target, outdir, "--sample", "P3_N")
-    assert missing.returncode != 0 and "not in" in missing.stderr
+    assert missing.returncode != 0 and "P3_N" in missing.stderr
 
     done = _microarray(config, joint, fasta, target, outdir, "--sample", "P2_N")
     assert done.returncode == 0, done.stderr

@@ -21,6 +21,10 @@ from wgsextract_cli.commands._vep_resources import (
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
 
+def _cache_contents(cache: Path) -> list[str]:
+    return sorted(p.name for p in cache.iterdir() if p.suffix != ".guard")
+
+
 def test_1718_vep_engine_pickled_before_module_move_still_loads() -> None:
     fixture = Path(__file__).with_name("fixtures") / "vep_engine_pre_split.pickle"
     legacy = pickle.loads(fixture.read_text(encoding="ascii").encode("ascii"))
@@ -140,7 +144,7 @@ def test_download_fetches_verifies_and_extracts_cache(tmp_path, ensembl):
     assert sorted(p.name for p in version_dir.iterdir()) == ["1", "MT", "info.txt"]
     assert [o.path for o in result.outputs] == [str(version_dir)]
     # The tarball is gone; the manifest is the only thing beside the cache.
-    assert [p.name for p in cache.iterdir()] == ["homo_sapiens"]
+    assert _cache_contents(cache) == ["homo_sapiens"]
     assert sorted(p.name for p in version_dir.parent.iterdir()) == [
         "116_GRCh38",
         "manifests",
@@ -179,7 +183,7 @@ def test_download_keeps_tarball_it_cannot_extract(tmp_path, ensembl):
     result = api.vep.download(VepDownloadParams(vep_cache=tmp_path), check=False)
 
     assert result.error is not None and "Failed to extract" in result.error.message
-    assert sorted(p.name for p in tmp_path.iterdir()) == [_CACHE_FILE]
+    assert _cache_contents(tmp_path) == [_CACHE_FILE]
 
 
 @needs_curl_tar
@@ -190,7 +194,7 @@ def test_download_checksum_mismatch_deletes_tarball(tmp_path, ensembl):
 
     assert result.error is not None
     assert "Checksum verification FAILED" in result.error.message
-    assert list(tmp_path.iterdir()) == []
+    assert not _cache_contents(tmp_path)
 
 
 @needs_curl_tar
@@ -218,7 +222,7 @@ def test_1712_download_without_a_usable_checksum_preserves_existing_cache(
     assert result.error is not None and "VEP checksum" in result.error.message
     assert _CACHE_PATH not in ensembl.get_paths
     assert sorted(p.name for p in old.iterdir()) == ["1", "2", "info.txt"]
-    assert sorted(p.name for p in cache.iterdir()) == ["homo_sapiens"]
+    assert _cache_contents(cache) == ["homo_sapiens"]
 
 
 def _cancel_at(tool: str, token: api.CancelToken):
@@ -246,7 +250,7 @@ def test_cancelled_download_removes_the_tarball_and_keeps_the_old_cache(
     )
 
     assert result.status == "cancelled"
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["homo_sapiens"]
+    assert _cache_contents(tmp_path) == ["homo_sapiens"]
     assert sorted(p.name for p in old.iterdir()) == ["1", "2", "info.txt"]
 
 
@@ -369,9 +373,7 @@ def test_download_that_fails_partway_puts_the_old_cache_back(tmp_path, ensembl):
 
     assert result.status == "failed"
     assert sorted(p.name for p in old.iterdir()) == ["1", "2", "info.txt"]
-    assert sorted(p.name for p in cache.iterdir()) == sorted(
-        [_CACHE_FILE, "homo_sapiens", "zz_species"]
-    )
+    assert _cache_contents(cache) == sorted([_CACHE_FILE, "homo_sapiens", "zz_species"])
 
 
 @needs_curl_tar

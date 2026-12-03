@@ -151,14 +151,17 @@ def transcripts_path(reflib: str | None, build: str) -> Path | None:
 
 def delete_transcripts(reflib: str, build: str) -> list[Path]:
     """Remove ``build``'s transcript models; return those that remain."""
+    from wgsextract_cli.core.ref_library.download_manifest import manifest_path
+
     name = TRANSCRIPTS_NAME.format(build=build)
     left = []
     for folder in download_dirs(reflib):
         for path in (folder / name, folder / f"{name}.tbi"):
-            try:
-                path.unlink(missing_ok=True)
-            except OSError:
-                left.append(path)
+            for entry in (path, manifest_path(path)):
+                try:
+                    entry.unlink(missing_ok=True)
+                except OSError:
+                    left.append(entry)
     return left
 
 
@@ -178,6 +181,11 @@ def read_transcripts(
 ) -> list[Transcript]:
     """``symbol``'s transcripts overlapping chrom:start-end (0-based,
     half-open), read through the tabix index."""
+    from wgsextract_cli.core.ref_library.download_manifest import (
+        verify_indexed_download,
+    )
+
+    verify_indexed_download(path)
     result = run_command(
         ["tabix", str(path), f"{chrom}:{start + 1}-{end}"], capture_output=True
     )

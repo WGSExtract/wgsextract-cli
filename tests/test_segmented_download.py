@@ -107,6 +107,7 @@ def server(monkeypatch):
     monkeypatch.setattr(downloads, "store_download_in_dev_cache", lambda *a, **k: None)
     yield srv
     srv.httpd.shutdown()
+    srv.httpd.server_close()
 
 
 def test_large_file_comes_in_pieces(server, tmp_path):

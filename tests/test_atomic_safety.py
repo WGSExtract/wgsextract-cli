@@ -275,7 +275,9 @@ def test_atomic_singleton_extraction_failure_preserves_previous_fastqs(
               "--outdir", str(outdir), "--config", str(tmp_path / "config.toml")])  # fmt: skip
     assert error.value.code != 0
     assert all(path.read_bytes() == b"previous FASTQs" for path in previous)
-    assert {p.name for p in outdir.iterdir()} == {
+    assert {
+        p.name for p in outdir.iterdir() if not p.match(".wgse_publish-*.guard")
+    } == {
         "in_unmapped.bam",
         "manifests",
         *(p.name for p in previous),

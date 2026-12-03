@@ -70,6 +70,7 @@ def test_1287_audit_distinguishes_mixed_scores_reference_and_phase(
     assert gene["qualifying"][0]["gnomad_af"] is None
     assert [a["pos"] for a in gene["unscored"]] == [11796323]
     assert gene["qualifying_allele_copies"] == 2
+
     assert gene["phase"] == phase
     assert gene["biallelic_state"] == biallelic
     reference, gap, low = details["sites"]
@@ -105,6 +106,42 @@ def test_1287_audit_distinguishes_mixed_scores_reference_and_phase(
             "qualifying",
             "unscored",
         ]
+
+
+@needs_htslib
+def test_1900_panel_audit_uses_the_selected_annotated_genotypes(tmp_path: Path) -> None:
+    panel, vcf, gvcf = _audit_inputs(tmp_path, phase_set="1")
+    sample = "^child,other"
+    with gzip.open(vcf, "rt", encoding="utf-8") as stream:
+        lines = stream.read().splitlines()
+    joint = tmp_path / "joint.vcf"
+    with joint.open("w", encoding="utf-8") as stream:
+        for line in lines:
+            if line.startswith("#CHROM"):
+                line += f"\t{sample}"
+            elif not line.startswith("#"):
+                fields, genotype = line.rsplit("\t", 1)
+                line = f"{fields}\t0/0\t{genotype}"
+            stream.write(line + "\n")
+    gvcf.write_text(
+        gvcf.read_text(encoding="utf-8").replace("\tTEST\n", f"\t{sample}\n"),
+        encoding="utf-8",
+    )
+    result = api.panel.audit(
+        api.PanelAuditParams(
+            panel=panel, vcf_input=joint, gvcf=gvcf, sample=sample, research_panel=True
+        )
+    )
+    report = next(o for o in result.outputs if o.role == "panel_audit")
+    details = json.loads(Path(report.path).read_text(encoding="utf-8"))
+    assert details["sample"] == sample
+    (gene,) = details["groups"][0]["genes"]
+    assert gene["qualifying_allele_copies"] == 2
+    from wgsextract_cli.core.personal_report import build_report
+
+    for subject in ("TEST", sample):
+        sections = build_report(tmp_path, input_file=joint, sample=subject)["sections"]
+        assert ("panel_audit" in sections) == (subject == sample)
 
 
 @needs_htslib
