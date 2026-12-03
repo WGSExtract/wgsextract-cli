@@ -99,6 +99,7 @@ def read_bed(
         if contig is None:
             unknown.add(chrom)
             continue
+        if contig != chrom:
             renamed[chrom] = contig
         if end > lengths[contig]:
             raise UsageError(

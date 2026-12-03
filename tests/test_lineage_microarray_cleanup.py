@@ -3,6 +3,7 @@ CombinedKit writing, sex checks and partial-output cleanup."""
 
 import gzip
 import json
+import logging
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -83,16 +84,21 @@ def test_match_chromosome_name_handles_aliases():
     [
         ("MT", ("chrM", "MT"), "MT"),
         ("chrM", ("chrMT", "MT"), "MT"),
-        ("M", ("chrM",), "chrM"),
+        ("MT", ("chrM", "chrMT"), "chrMT"),
+        ("chrm", ("chrM", "m"), "m"),
         ("chrX", ("X",), "X"),
         ("chrUn_KI270442v1", ("Un_KI270442v1",), "Un_KI270442v1"),
     ],
 )
-def test_1925_bed_lookup_and_vcf_renaming_agree(tmp_path, query, available, expected):
+def test_1925_bed_lookup_and_vcf_renaming_agree(
+    tmp_path, caplog, query, available, expected
+):
     bed = tmp_path / "targets.bed"
     bed.write_text(f"{query}\t10\t20\n")
     lengths = dict.fromkeys(available, 100)
-    assert read_bed(bed, lengths)[0].chrom == expected
+    with caplog.at_level(logging.INFO):
+        assert read_bed(bed, lengths)[0].chrom == expected
+    assert (f"{query} is {expected}" in caplog.text) == (query != expected)
     notes = Annotations("hg38", "test", {query: 100}, {}, {}, {}, {})
     assert reference_contigs(lengths, notes) == ({query: expected}, [])
     assert local_contig(query, available) == expected

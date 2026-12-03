@@ -39,23 +39,42 @@ def aadr_chrom(name: str) -> str:
     return _AADR_CHROMS.get(bare, bare)
 
 
-def chromosome_aliases(chrom: str) -> tuple[str, ...]:
+def chromosome_aliases(
+    chrom: str, *, ignore_prefix_case: bool = False
+) -> tuple[str, ...]:
     """The exact name first, then aliases, including for nonprimary contigs."""
     if not chrom:
         return ()
-    bare = strip_chr_prefix(chrom, ignore_case=True)
-    aliases: tuple[str, ...]
+    bare = strip_chr_prefix(chrom, ignore_case=ignore_prefix_case)
     if bare.upper() in ("M", "MT"):
-        aliases = MITOCHONDRIAL_ALIASES
-    else:
-        aliases = (bare, f"chr{bare}", f"CHR{bare}")
-    return tuple(dict.fromkeys((chrom, *aliases)))
+        # chrM may be hg19's non-rCRS sequence. Prefer MT spellings over
+        # substituting chrM, and keep a literal lowercase suffix when present.
+        preferred: tuple[str, ...]
+        if bare != bare.upper():
+            preferred = (bare, f"chr{bare}")
+        elif bare == chrom:
+            preferred = ("MT", "chrMT")
+        else:
+            preferred = ("MT",)
+        return tuple(
+            dict.fromkeys(
+                (chrom, *preferred, *MITOCHONDRIAL_ALIASES, bare, f"chr{bare}")
+            )
+        )
+    return tuple(dict.fromkeys((chrom, bare, f"chr{bare}")))
 
 
 def match_chromosome_name(target: str, available: Iterable[str]) -> str | None:
     """Return the first spelling of ``target`` present in ``available``."""
     names = available if isinstance(available, Collection) else set(available)
-    return next((alias for alias in chromosome_aliases(target) if alias in names), None)
+    return next(
+        (
+            alias
+            for alias in chromosome_aliases(target, ignore_prefix_case=True)
+            if alias in names
+        ),
+        None,
+    )
 
 
 def chromosome_rename_mapping(
@@ -63,9 +82,17 @@ def chromosome_rename_mapping(
 ) -> list[tuple[str, str]]:
     """Build bcftools --rename-chrs mappings from source names to target names."""
     targets = set(target_chroms)
-    return [
-        (source, matched_target)
-        for source in source_chroms
-        if source not in targets
-        and (matched_target := match_chromosome_name(source, targets))
-    ]
+    unclaimed = targets.difference(source_chroms)
+    mapping = []
+    for source in source_chroms:
+        if source in targets:
+            continue
+        # Don't translate an alias onto a contig retained under its exact
+        # name if another target spelling is available.
+        match = match_chromosome_name(source, unclaimed) or match_chromosome_name(
+            source, targets
+        )
+        if match:
+            mapping.append((source, match))
+            unclaimed.discard(match)
+    return mapping
