@@ -49,9 +49,13 @@ class OperationSummary(OperationRequired, total=False):
     destructive: bool
 
 
-class OperationDescription(OperationSummary):
+class _OperationDescriptionRequired(OperationSummary):
     command: str
     params: dict[str, object]
+
+
+class OperationDescription(_OperationDescriptionRequired, total=False):
+    destructive_allowed: bool
 
 
 class Operations(TypedDict):

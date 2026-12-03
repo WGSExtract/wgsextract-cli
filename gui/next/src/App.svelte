@@ -7,6 +7,7 @@
   import Convert from "./guided/Convert.svelte";
   import ConvertJob from "./guided/ConvertJob.svelte";
   import { isActive, watchConversion, type ConvertSubmission, type JobStatus } from "./guided/convert-jobs.ts";
+  import type { FollowUp } from "./guided/verification.ts";
   import { diskSize, readLibrary, watchJob, type Disk, type GenomeFile, type JobUpdate, type Person } from "./library.ts";
   import { text } from "./strings.ts";
 
@@ -33,6 +34,7 @@
   const convert = $derived(/^convert(?:\/([^/]+))?$/.exec(route));
   const convertPerson = $derived(people.find((person) => encodeURIComponent(person.id) === convert?.[1]));
   const conversions = new SvelteMap<string, ConvertSubmission>();
+  const conversionFollowUps = new SvelteMap<string, FollowUp>();
   const conversionWatchers = new SvelteMap<string, () => void>();
   const conversionJob = $derived(/^jobs\/([A-Za-z0-9-]+)$/.exec(route)?.[1]);
   const refreshedFor = new SvelteSet<string>();
@@ -180,7 +182,7 @@
         {/if}
       {:else}
         {#key route}
-          <Convert person={convertPerson} submissions={conversions} {trackConversion} />
+          <Convert person={convertPerson} submissions={conversions} followUps={conversionFollowUps} {trackConversion} />
         {/key}
       {/if}
     {:else if conversionJob}

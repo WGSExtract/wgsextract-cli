@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { conversionChoices, convertRequest, outputParent, runFolder } from "../src/guided/convert.ts";
+import {
+  keepFollowUpVisible, readEvidence, readRecovery, recoveryLocation, visiblePath, type FollowUp, type FollowUpJob,
+} from "../src/guided/verification.ts";
 
 test("guided Convert switches from CRAM to BAM without passing CRAM-only settings", () => {
   const input = "/samples/fixture.cram";
@@ -25,4 +28,50 @@ test("guided Convert puts each run in a new child folder without nesting WGSEv6"
   assert.equal(runFolder(outputParent("/WGSEv6/fixture.cram"), "one"), "/WGSEv6/convert-one");
   assert.equal(runFolder(outputParent("C:\\fixture.bam"), "two"), "C:\\WGSEv6\\convert-two");
   assert.equal(runFolder("D:\\", "three"), "D:\\convert-three");
+});
+
+test("guided Convert only treats matching, complete, successful verification as evidence", () => {
+  const file = (path: string) => ({ path, sha256: "1".repeat(64) });
+  const verification = {
+    conversion_job_id: "conversion-1", status: "equivalent", removable: true, ineligible: null,
+    source: [file("/input/sample.bam")], outputs: [file("/work/sample.cram")],
+    index: file("/work/sample.cram.crai"), reference: "/reference/fixture.fa", records: 2, flag_counts: { 4: 2 },
+  };
+  const job: FollowUpJob = { id: "verification-1", status: "succeeded", details: { verification } };
+  assert.equal(readEvidence(job, "conversion-1")?.source.path, "/input/sample.bam");
+  assert.equal(readEvidence(job, "older-conversion"), undefined);
+  assert.equal(readEvidence({ ...job, status: "failed" }, "conversion-1"), undefined);
+  for (const change of [{ removable: "true" }, { index: null }, { ineligible: "lossy_conversion" }, { flag_counts: { 4: 1 } }]) {
+    assert.equal(readEvidence({ ...job, details: { verification: { ...verification, ...change } } }, "conversion-1"), undefined);
+  }
+});
+
+test("guided Convert displays a recoverable path only for the matching original and verification", () => {
+  const source = "C:\\samples\\fixture.bam";
+  const { pattern } = recoveryLocation(source);
+  assert.equal(pattern, "C:\\samples\\.wgse-removed-*\\fixture.bam");
+  const recovery = pattern.replace("*", "1234567890abcdef");
+  const job: FollowUpJob = { id: "move-1", status: "failed", details: {
+    removal: { verification_job_id: "verification-1", source: { path: source }, recovery_path: recovery },
+  } };
+  assert.equal(readRecovery(job, "verification-1", source), recovery);
+  assert.equal(readRecovery(job, "verification-2", source), undefined);
+  assert.equal(readRecovery(job, "verification-1", "C:\\other\\fixture.bam"), undefined);
+});
+
+test("guided Convert keeps ambiguous moves visible but unlocks conversion after a definite failure", () => {
+  const followUps = new Map<string, FollowUp>([
+    ["bam/verify-conversion:convert-1", { state: "finished", job: { id: "verify-1", status: "succeeded" } }],
+    ["bam/remove-source:verify-1", { state: "tracking", id: "move-1", unreadable: true }],
+  ]);
+  assert.equal(keepFollowUpVisible("convert-1", followUps), true);
+  followUps.set("bam/remove-source:verify-1", { state: "finished", job: {
+    id: "move-1", status: "failed", error: "source_removal_failed",
+  } });
+  assert.equal(keepFollowUpVisible("convert-1", followUps), false);
+});
+
+test("confirming a move preserves significant spaces and distinguishes file paths with invisible controls", () => {
+  assert.equal(visiblePath("/data/Sample  A.bam"), "/data/Sample  A.bam");
+  assert.equal(visiblePath("/data/Sample\nA\u202E.bam"), '"/data/Sample\\nA\\u{202e}.bam"');
 });

@@ -378,12 +378,15 @@ class Handler(LimitedHandler):
 
     def describe_op(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
         op = find(match["op"])
-        self._send_json(
-            200,
-            OperationDescription(
-                **op.describe(), command=op.command, params=op.schema()
-            ),
+        description = OperationDescription(
+            **op.describe(),
+            command=op.command,
+            params=op.schema(),
+            destructive_allowed=self.server.guard.allow_destructive,
         )
+        if op.name != REMOVE:
+            description.pop("destructive_allowed")
+        self._send_json(200, description)
 
     def run_op(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
         # Closing with unread POST data can reset the connection before the

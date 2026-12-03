@@ -21,16 +21,23 @@ export class RequestError extends Error {
   }
 }
 
-export async function request(path: string, init?: RequestInit): Promise<unknown> {
+async function fetchResponse(path: string, init?: RequestInit): Promise<Response> {
   const requestHeaders = new Headers(init?.headers);
   for (const [name, value] of Object.entries(headers())) requestHeaders.set(name, value);
   const response = await fetch(path, { ...init, headers: requestHeaders, redirect: "error", cache: "no-store" });
-  const value: unknown = await response.json().catch(() => undefined);
   if (!response.ok) {
-    const body = value as { error?: { code?: string } } | undefined;
+    const body = await response.json().catch(() => undefined) as { error?: { code?: string } } | undefined;
     throw new RequestError(response.status, body?.error?.code);
   }
-  return value;
+  return response;
+}
+
+export async function request(path: string, init?: RequestInit): Promise<unknown> {
+  return (await fetchResponse(path, init)).json().catch(() => undefined);
+}
+
+export async function readJobLog(id: string, signal: AbortSignal) {
+  return (await fetchResponse(`/v1/jobs/${encodeURIComponent(id)}/log?tail=50`, { signal })).text();
 }
 
 export async function offersOperation(op: string, signal: AbortSignal): Promise<boolean> {
