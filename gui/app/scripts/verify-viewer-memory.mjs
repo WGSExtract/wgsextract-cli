@@ -77,10 +77,12 @@ try {
     await page.evaluate(() => { window.memoryBrowser = null; });
     const opened = page.waitForResponse(response => new URL(response.url()).pathname === "/api/viewer/open");
     await page.getByRole("button", { name: "Open library file", exact: true }).click();
+    const response = await opened;
+    const session = await response.json();
+    assert.ok(response.ok() && session.files, `Viewer could not open synthetic ${format}: ${session.problem ?? session.error ?? response.status()}`);
     await page.locator("[data-viewer-status]").filter({ hasText: "Matched local reference" }).waitFor({ timeout: 60000 });
     await page.waitForFunction(() => window.memoryBrowser);
     await page.locator(".igv-track-label").filter({ hasText: `reads.${format}` }).waitFor();
-    const session = await (await opened).json();
     const alignmentURL = new URL(session.files.tracks[0].url, url).href;
     let release;
     const gate = new Promise(resolve => { release = resolve; });
@@ -134,7 +136,7 @@ try {
         await page.getByRole("button", { name: "Go", exact: true }).click();
         await page.waitForFunction(() => !window.pendingSearches && window.memoryBrowser.trackViews.every(view => !view.loading));
         assert.equal(await page.evaluate(() => window.memoryBrowser.currentLoci()), locus);
-        assert.equal(await page.getByRole("alert").count(), 0);
+        assert.deepEqual(await page.getByRole("alert").allTextContents(), [], `Unexpected Viewer alert at ${format} ${locus}`);
       }
       await cdp.send("HeapProfiler.collectGarbage");
       heap.push((await cdp.send("Runtime.getHeapUsage")).usedSize);

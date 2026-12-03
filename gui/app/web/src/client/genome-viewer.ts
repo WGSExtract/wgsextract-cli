@@ -71,7 +71,7 @@ try {
         <a class="genome-viewer-back" href="${fromNext ? "/next/#viewer" : "/"}">${escapeHTML(text("back"))}</a>
         <h1>${escapeHTML(text("title"))}</h1>
         <p class="viewer-privacy">${escapeHTML(text("privacy"))}</p>
-        <p data-viewer-update-error class="inline-error" role="alert" hidden></p>
+        ${fromNext ? '<p data-viewer-update-error class="inline-error" role="alert" hidden></p>' : ""}
       </header>
       <p data-viewer-status role="status" aria-live="polite">${escapeHTML(text("empty"))}</p>
       <p data-gene-status role="status" aria-live="polite" hidden></p>
