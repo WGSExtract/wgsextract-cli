@@ -274,6 +274,7 @@ def chrom_seq(fasta: str, contig: str) -> str:
         ["samtools", "faidx", fasta, contig],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=True,
     ).stdout
     return "".join(out.splitlines()[1:]).upper()
@@ -281,7 +282,8 @@ def chrom_seq(fasta: str, contig: str) -> str:
 
 def y_contig(fasta: str) -> str:
     names = [
-        line.split("\t")[0] for line in Path(fasta + ".fai").read_text().splitlines()
+        line.split("\t")[0]
+        for line in Path(fasta + ".fai").read_text(encoding="utf-8").splitlines()
     ]
     for name in ("chrY", "Y"):
         if name in names:
@@ -403,7 +405,7 @@ def load_sources(cache: Path, *, download: bool = False) -> Sources:
     fetch(SOURCES["strbase_assembly"]["url"], strbase_path, None, download=download)
 
     hipstr: dict[str, Core] = {}
-    for line in paths["hipstr_hg38"].read_text().splitlines():
+    for line in paths["hipstr_hg38"].read_text(encoding="utf-8").splitlines():
         chrom, start, end, _period, copies, name = line.split("\t")[:6]
         if chrom == "chrY":
             hipstr[name] = Core(
@@ -411,7 +413,7 @@ def load_sources(cache: Path, *, download: bool = False) -> Sources:
             )
 
     strbase: dict[str, Core] = {}
-    for row in json.loads(strbase_path.read_text()):
+    for row in json.loads(strbase_path.read_text(encoding="utf-8")):
         assembly = row.get("assembly") or {}
         locus = row.get("loci") or {}
         if (
@@ -425,7 +427,7 @@ def load_sources(cache: Path, *, download: bool = False) -> Sources:
             strbase[name] = Core(start, end, "NIST STRBase", row.get("refCE"))
 
     ylt: dict[str, Core] = {}
-    for line in paths["ylt_panel"].read_text().splitlines()[1:]:
+    for line in paths["ylt_panel"].read_text(encoding="utf-8").splitlines()[1:]:
         cols = next(iter([re.split(r",(?=(?:[^\"]*\"[^\"]*\")*[^\"]*$)", line)]))
         if cols[1] != ".":
             ylt[cols[1]] = Core(
@@ -587,7 +589,7 @@ def main() -> None:
                     f"?db=nuccore&id={accession}&rettype=fasta&retmode=text"
                 )
                 fetch(url, bac_path, None, download=args.download)
-            text = bac_path.read_text()
+            text = bac_path.read_text(encoding="utf-8")
             header, *seq_lines = text.splitlines()
             bac = "".join(seq_lines).upper()
             bacs[accession] = {

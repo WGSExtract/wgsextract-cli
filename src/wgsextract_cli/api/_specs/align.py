@@ -116,6 +116,23 @@ def _fast_param() -> Any:
     )
 
 
+_ENGINE_UI = {
+    "aligner": ("aligner", "Aligner", 0, False),
+    "platform": ("aligner", "Sequencing platform", 1, False),
+    "preset": ("aligner", "Mapping preset", 2, True),
+    "fast": ("aligner", "Prefer faster settings", 3, True),
+    "gpu": ("aligner", "Use GPU", 4, True),
+    "native_aligners": ("aligner", "Native aligners", 5, True),
+    "prefer_native_gpu": ("aligner", "Prefer native GPU", 6, True),
+    "dense_suffix_array": ("aligner", "Dense suffix array", 7, True),
+    "no_gpu_memory_check": ("aligner", "Skip GPU memory check", 8, True),
+    "format": ("essentials", "Output format", 20, False),
+    "output_profile": ("essentials", "Output profile", 21, True),
+    "input_ref": ("essentials", "Source reference", 22, True),
+    "long_read": ("aligner", "Long-read alignment", 9, True),
+}
+
+
 @dataclass(frozen=True, kw_only=True)
 class AlignParams(Params):
     """Align FASTQ reads (or a BAM/CRAM of long or Ultima reads) to ``ref`` as ``<reads stem>_aligned.bam`` (or ``.cram``) with its index.
@@ -123,6 +140,12 @@ class AlignParams(Params):
     workspace."""
 
     COMMAND = "align"
+    UI_FIELDS = {
+        **_ENGINE_UI,
+        "r1": ("essentials", "Read 1", -2, False),
+        "r2": ("essentials", "Read 2", -1, False),
+        "input": ("essentials", "Aligned sample for reference detection", 25, True),
+    }
 
     r1: Path | None = param(
         None,
@@ -223,6 +246,11 @@ class RealignParams(Params):
     settings and tools are unchanged."""
 
     COMMAND = "realign"
+    UI_FIELDS = {
+        **_ENGINE_UI,
+        "r1": ("essentials", "Use existing read 1 FASTQ", 23, True),
+        "r2": ("essentials", "Use existing read 2 FASTQ", 24, True),
+    }
 
     r1: Path | None = param(
         None,

@@ -377,7 +377,7 @@ def test_a_vep_cache_request_checks_the_configured_fasta_library_cache(
 
     genomes = tmp_path / "lib" / "genomes"
     genomes.mkdir(parents=True)
-    (genomes / "hg38.fa").write_text(">chr1\nA\n")
+    (genomes / "hg38.fa").write_text(">chr1\nA\n", encoding="utf-8")
     monkeypatch.setitem(settings, "reference_fasta", str(genomes / "hg38.fa"))
     with pytest.raises(RequestError, match="outside the folders"):
         PathGuard([work]).check(params_from_json(find(op), {}))
@@ -494,7 +494,7 @@ def test_home_relative_paths_reach_the_job_expanded(tmp_path, work, monkeypatch)
     with _serve(tmp_path, [work]) as client:
         status, job = client.request("POST", "/ops/analyze/batch-gen?wait=120", request)
     assert (status, job["status"]) == (200, "succeeded"), job
-    assert "s1" in (work / "b.csv").read_text()
+    assert "s1" in (work / "b.csv").read_text(encoding="utf-8")
 
 
 def test_a_trio_saving_beside_its_proband_waits_for_that_folder(
@@ -623,7 +623,9 @@ def test_operations_and_openapi_follow_the_typed_api(client):
     ]["region"]
 
 
-def test_vcf_snp_runs_as_a_job_with_progress_and_a_manifest(client, work, fake_data):
+def test_2001_vcf_snp_reports_scoped_job_progress_and_a_manifest(
+    client, work, fake_data
+):
     bam, ref = fake_data
     params = {
         "input": str(bam),
@@ -644,19 +646,29 @@ def test_vcf_snp_runs_as_a_job_with_progress_and_a_manifest(client, work, fake_d
         event_validator.validate(event)
     statuses = [e["status"] for e in events if e["type"] == "status"]
     assert statuses[0] == "queued" and statuses[-1] == "succeeded"
-    assert any(e["type"] == "progress" for e in events)
+    progress = [e for e in events if e["type"] == "progress"]
+    assert all(e.get("step") for e in progress)
+    assert [
+        (e["stage"], e["step"], e["fraction"])
+        for e in progress
+        if e.get("fraction_scope") == "job"
+    ] == [("start", "vcf/snp", 0), ("finish", "vcf/snp", 1)]
     assert [e["seq"] for e in events] == list(range(1, len(events) + 1))
 
     status, job = client.request("GET", f"/jobs/{job['id']}")
     JOB_VALIDATOR.validate(job)
     assert (status, job["status"], job["exit_code"]) == (200, "succeeded", 0)
+    assert job["progress"]["fraction"] == 1
     vcf = work / "snps.vcf.gz"
     assert str(vcf) in [o["path"] for o in job["result"]["outputs"]]
     calls = subprocess.run(
-        ["bcftools", "view", "-H", str(vcf)], capture_output=True, text=True
+        ["bcftools", "view", "-H", str(vcf)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
     )
     assert calls.returncode == 0 and calls.stdout.startswith("chrM")
-    manifest = json.loads(results.manifest_path_for(vcf).read_text())
+    manifest = json.loads(results.manifest_path_for(vcf).read_text(encoding="utf-8"))
     VALIDATOR.validate(manifest)
     assert manifest["status"] == "ok"
     # Compact by default; provenance with full=1.

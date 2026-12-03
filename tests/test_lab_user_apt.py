@@ -53,7 +53,7 @@ def run_user_apt(
         ("timeout", FAKE_TIMEOUT),
         ("apt-get", FAKE_APT_GET),
     ):
-        (bin_dir / name).write_text(text, newline="\n")
+        (bin_dir / name).write_text(text, encoding="utf-8", newline="\n")
         (bin_dir / name).chmod(0o755)
     env = {
         "PATH": f"{bin_dir}:/usr/bin:/bin",
@@ -63,7 +63,12 @@ def run_user_apt(
         "FAKE_APT_RC": str(rc),
     }
     return subprocess.run(
-        ["sh", "-c", DRIVER], env=env, capture_output=True, text=True, timeout=60
+        ["sh", "-c", DRIVER],
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=60,
     )
 
 

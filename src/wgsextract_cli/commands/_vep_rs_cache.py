@@ -498,7 +498,7 @@ def verify_vep_rs_cache(params: VepVerifyParams) -> None:
             f"--assembly {params.assembly}'."
         )
     try:
-        info = json.loads((version_dir / "info.json").read_text())
+        info = json.loads((version_dir / "info.json").read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
         raise WGSExtractError(f"{version_dir}/info.json is unreadable: {e}") from e
     if info.get("assembly") != params.assembly or info.get("species") != params.species:
@@ -545,7 +545,7 @@ def _checksum_failures(version_dir: Path) -> list[str]:
         )
         return []
     entries = []
-    for line in manifest.read_text().splitlines():
+    for line in manifest.read_text(encoding="utf-8").splitlines():
         if not line.strip():
             continue
         expected, sep, name = line.partition("  ")

@@ -10,6 +10,8 @@ export interface JobServerAddress {
     token: string;
     clientJobIDs?: boolean;
     referenceRemoval?: boolean;
+    offlineJobRerun?: boolean;
+    concurrentJobEvents?: boolean;
 }
 
 /** A job record; servers may add fields. `exit_code` is set once the job has finished. */

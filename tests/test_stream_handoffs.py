@@ -92,7 +92,7 @@ os.execv(samtools, [samtools, "view", "-c", "-"])
             stderr_dir=tmp_path,
             description="Alignment hand-off to paused consumer",
         )
-    assert int(count.read_text()) == n
+    assert int(count.read_text(encoding="utf-8")) == n
 
 
 @needs_tools("samtools")
@@ -103,10 +103,11 @@ def test_1125_stream_failure_keeps_previous_indexed_alignment(
 ) -> None:
     sam = tmp_path / "reads.sam"
     sam.write_text(
-        "@SQ\tSN:chr1\tLN:1000\nread\t0\tchr1\t1\t60\t4M\t*\t0\t0\tACGT\tIIII\n"
+        "@SQ\tSN:chr1\tLN:1000\nread\t0\tchr1\t1\t60\t4M\t*\t0\t0\tACGT\tIIII\n",
+        encoding="utf-8",
     )
     ref = tmp_path / "ref.fa"
-    ref.write_text(">chr1\n" + "ACGT" * 250 + "\n")
+    ref.write_text(">chr1\n" + "ACGT" * 250 + "\n", encoding="utf-8")
     run_command(["samtools", "faidx", ref])
     out = tmp_path / "out"
     out.mkdir()
@@ -129,7 +130,7 @@ def test_1125_stream_failure_keeps_previous_indexed_alignment(
         before = {path.name: path.read_bytes() for path in out.iterdir()}
         if failed_stage == "view":
             # A valid prefix reaches sort before the producer reports corruption.
-            with sam.open("a") as stream:
+            with sam.open("a", encoding="utf-8") as stream:
                 stream.write("truncated\t0\tchr1\t2\t60\t4M\n")
             expectation = r"samtools view \(exit \d+\):[\s\S]*Parse error"
         else:

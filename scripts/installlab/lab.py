@@ -106,7 +106,7 @@ def log(message: str) -> None:
 
 def run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
     result: subprocess.CompletedProcess[str] = subprocess.run(  # type: ignore[call-overload]
-        cmd, text=True, check=True, **kwargs
+        cmd, encoding="utf-8", check=True, **kwargs
     )
     return result
 
@@ -191,13 +191,13 @@ def boot_vm(name: str, dirs: list[str]) -> tuple[subprocess.Popen[bytes], str]:
     deadline = time.monotonic() + 600
     rejections = 0
     while time.monotonic() < deadline:
-        ip = subprocess.run(["tart", "ip", name], capture_output=True, text=True)
+        ip = subprocess.run(["tart", "ip", name], capture_output=True, encoding="utf-8")
         if ip.returncode == 0 and ip.stdout.strip():
             address = ip.stdout.strip()
             probe = subprocess.run(
                 ["ssh", *SSH_OPTS, f"admin@{address}", "true"],
                 capture_output=True,
-                text=True,
+                encoding="utf-8",
             )
             if probe.returncode == 0:
                 return vm, address
@@ -219,7 +219,7 @@ def stop_vm(name: str, vm: subprocess.Popen[bytes]) -> None:
 def authorize_lab_key(ip: str) -> None:
     """Add the lab's public key to admin's authorized_keys over password login
     (the vanilla image's admin/admin), with macOS's built-in expect."""
-    pub = SSH_KEY.with_suffix(".pub").read_text().strip()
+    pub = SSH_KEY.with_suffix(".pub").read_text(encoding="utf-8").strip()
     expect = f"""
 set timeout 300
 spawn ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o PubkeyAuthentication=no admin@{ip} "mkdir -p ~/.ssh && chmod 700 ~/.ssh && grep -qxF '{pub}' ~/.ssh/authorized_keys 2>/dev/null || echo '{pub}' >> ~/.ssh/authorized_keys; chmod 600 ~/.ssh/authorized_keys; sync"
@@ -262,7 +262,9 @@ def repair_base_key() -> None:
         ip = ""
         for _ in range(200):
             result = subprocess.run(
-                ["tart", "ip", MACOS_BASE], capture_output=True, text=True
+                ["tart", "ip", MACOS_BASE],
+                capture_output=True,
+                encoding="utf-8",
             )
             if result.returncode == 0 and result.stdout.strip():
                 ip = result.stdout.strip()
@@ -294,7 +296,9 @@ class TartMachine(Machine):
         with contextlib.ExitStack() as cleanup:
             cleanup.callback(self.destroy)
             policy = macos_policy.check(["ssh", *SSH_OPTS, f"admin@{self.ip}"])
-            (self.results / "gatekeeper-policy.json").write_text(policy.stdout)
+            (self.results / "gatekeeper-policy.json").write_text(
+                policy.stdout, encoding="utf-8"
+            )
             if policy.returncode:
                 raise SystemExit(
                     "The macOS base lacks the standard Gatekeeper policy. Run "
@@ -363,7 +367,9 @@ class HostMachine(Machine):
             deprovision_macos_runner()
             # Evidence for the oracle, as TartMachine records it for its VMs.
             policy = macos_policy.check(["sh", "-c"])
-            (self.results / "gatekeeper-policy.json").write_text(policy.stdout)
+            (self.results / "gatekeeper-policy.json").write_text(
+                policy.stdout, encoding="utf-8"
+            )
             run(["sudo", "sysadminctl", "-addUser", self.user, "-password", password,
                  "-home", self.home])  # fmt: skip
             run(["sudo", "createhomedir", "-c", "-u", self.user], capture_output=True)
@@ -473,14 +479,14 @@ def noise_patterns(
         if noise_file.is_file():
             patterns += [
                 line.strip()
-                for line in noise_file.read_text().splitlines()
+                for line in noise_file.read_text(encoding="utf-8").splitlines()
                 if line.strip() and not line.startswith("#")
             ]
     return patterns
 
 
 def judge(results: Path, target: str) -> bool:
-    meta = json.loads((results / "lab-run.json").read_text())
+    meta = json.loads((results / "lab-run.json").read_text(encoding="utf-8"))
     if meta.get("mode") == "control":
         return report_control(results, target)
     if meta.get("product") == "gui":
@@ -514,7 +520,9 @@ def judge(results: Path, target: str) -> bool:
         "passed": not failed,
         "checks": [c.__dict__ for c in checks],
     }
-    (results / "verdict.json").write_text(json.dumps(report, indent=2))
+    (results / "verdict.json").write_text(
+        json.dumps(report, indent=2), encoding="utf-8"
+    )
     print(
         f"\nVERDICT: {'PASS' if not failed else 'FAIL'} "
         f"({len(checks) - len(failed)}/{len(checks)} checks passed) -> {results}"
@@ -536,18 +544,20 @@ CONTROL_WINDOW_EVIDENCE = {
 
 def report_control(results: Path, target: str) -> bool:
     """Print what changed on an untouched machine: candidates for noise/<target>.txt."""
-    meta = json.loads((results / "lab-run.json").read_text())
+    meta = json.loads((results / "lab-run.json").read_text(encoding="utf-8"))
     if meta.get("product") == "gui":
         evidence = results / CONTROL_WINDOW_EVIDENCE[target]
-        text = evidence.read_text(errors="replace") if evidence.exists() else ""
+        text = evidence.read_text(encoding="utf-8", errors="replace") if evidence.exists() else ""  # fmt: skip
         if "page loaded: True" not in text:
             print(
                 f"Control run FAILED: its stand-in app never loaded ({evidence.name}):"
             )
             print(text or "  (no output)")
             return False
-    base = set((results / "inventory-baseline.txt").read_text().splitlines())
-    final = set((results / "inventory-after_uninstall.txt").read_text().splitlines())
+    base = set(
+        (results / "inventory-baseline.txt").read_text(encoding="utf-8").splitlines()
+    )
+    final = set((results / "inventory-after_uninstall.txt").read_text(encoding="utf-8").splitlines())  # fmt: skip
     changed = sorted((final - base) | (base - final))
     print(f"Control run: {len(changed)} paths changed with nothing installed:")
     for line in changed:
@@ -650,7 +660,8 @@ def run_scenario(
                 "archive_sha256": sha256(artifacts["serve"] / "wgsextract-cli.tar.gz"),
                 **meta,
             }
-        )
+        ),
+        encoding="utf-8",
     )
     # The machine first: a VM's host-side bridge address only exists once it runs.
     if isinstance(machine, DockerMachine):
@@ -679,7 +690,10 @@ def run_scenario(
             meta["test_signed"] = True
             run_file = results / "lab-run.json"
             run_file.write_text(
-                json.dumps({**json.loads(run_file.read_text()), **meta})
+                json.dumps(
+                    {**json.loads(run_file.read_text(encoding="utf-8")), **meta}
+                ),
+                encoding="utf-8",
             )
         with http_server(artifacts["serve"], machine.serve_host) as port:
             base = f"http://{machine.guest_host}:{port}"
@@ -782,7 +796,7 @@ def cmd_prepare(args: argparse.Namespace) -> None:
     evidence = housekeeping.LAB / "macos-policy"
     evidence.mkdir(parents=True, exist_ok=True)
     vnc_log = evidence / "vnc.private.log"
-    with vnc_log.open("w") as output:
+    with vnc_log.open("w", encoding="utf-8") as output:
         vnc_log.chmod(0o600)
         vm = subprocess.Popen(
             ["tart", "run", MACOS_BASE, "--no-graphics", "--vnc-experimental"],
@@ -795,7 +809,9 @@ def cmd_prepare(args: argparse.Namespace) -> None:
             if vm.poll() is not None:
                 raise SystemExit(f"{MACOS_BASE} stopped unexpectedly; see {vnc_log}.")
             result = subprocess.run(
-                ["tart", "ip", MACOS_BASE], capture_output=True, text=True
+                ["tart", "ip", MACOS_BASE],
+                capture_output=True,
+                encoding="utf-8",
             )
             if result.returncode == 0 and result.stdout.strip():
                 ip = result.stdout.strip()
@@ -876,11 +892,13 @@ def judged_as_expected(results: Path, target: str) -> bool:
     """A run must pass; a sabotaged run (a negative control) must fail, on the
     checks its sabotage breaks."""
     ok = judge(results, target)
-    sabotage = json.loads((results / "lab-run.json").read_text()).get("sabotage")
+    sabotage = json.loads((results / "lab-run.json").read_text(encoding="utf-8")).get(
+        "sabotage"
+    )
     if not sabotage:
         return ok
     expected = SABOTAGES[sabotage]
-    verdict = json.loads((results / "verdict.json").read_text())
+    verdict = json.loads((results / "verdict.json").read_text(encoding="utf-8"))
     failed = {c["name"] for c in verdict["checks"] if not c["ok"]}
     caught = all(name in failed for name in expected)
     print(
@@ -897,7 +915,7 @@ def cmd_selftest(args: argparse.Namespace) -> None:
             args.target, "install", sabotage, None, use_apt_cache=not args.no_apt_cache
         )
         judge(results, args.target)
-        verdict = json.loads((results / "verdict.json").read_text())
+        verdict = json.loads((results / "verdict.json").read_text(encoding="utf-8"))
         failed = {c["name"] for c in verdict["checks"] if not c["ok"]}
         if verdict["passed"] or not all(name in failed for name in expected):
             missed.append(sabotage)
@@ -910,7 +928,7 @@ def cmd_selftest(args: argparse.Namespace) -> None:
 
 def cmd_mutate(args: argparse.Namespace) -> None:
     """Corrupt copies of a passing run; the oracle must fail every one."""
-    meta = json.loads((args.results / "lab-run.json").read_text())
+    meta = json.loads((args.results / "lab-run.json").read_text(encoding="utf-8"))
     if not judge(args.results, meta["target"]):
         raise SystemExit("mutate needs a passing run to start from.")
     missed = []
@@ -928,7 +946,7 @@ def cmd_mutate(args: argparse.Namespace) -> None:
 
 
 def cmd_judge(args: argparse.Namespace) -> None:
-    meta = json.loads((args.results / "lab-run.json").read_text())
+    meta = json.loads((args.results / "lab-run.json").read_text(encoding="utf-8"))
     sys.exit(0 if judged_as_expected(args.results, meta["target"]) else 1)
 
 

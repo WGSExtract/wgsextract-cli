@@ -65,6 +65,7 @@ def github(endpoint: str, payload: dict[str, Any] | None = None) -> str:
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         timeout=45,
     )
     return response.stdout

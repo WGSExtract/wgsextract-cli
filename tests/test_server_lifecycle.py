@@ -18,6 +18,7 @@ import psutil
 import pytest
 
 from tests.home_isolation import state_directory_setting
+from tests.htslib_helpers import needs_tools
 from tests.server_data import fake_data as fake_data
 from tests.server_data import slow_coverage as slow_coverage
 from tests.server_helpers import (
@@ -32,8 +33,10 @@ from tests.server_helpers import work as work
 
 # The loadgroup scheduler recognizes this import for shared fake_30x fixtures.
 from tests.smoke_utils import get_cli_command
+from tests.test_realign import _old_alignment, _write_realign_reference
 from wgsextract_cli.core.last_run import state_directory
 from wgsextract_cli.core.workspace_activity import desktop_data_dir
+from wgsextract_cli.server.job_record import Job, save_record
 from wgsextract_cli.server.jobs import JobManager, write_private_json
 
 pytestmark = pytest.mark.shared_fake_data
@@ -42,7 +45,7 @@ pytestmark = pytest.mark.shared_fake_data
 def _job_logs(tmp_path: Path) -> str:
     """The workers' logs, to show why a job got stuck."""
     return "\n".join(
-        f"== {log.name}\n{log.read_text(errors='replace')}"
+        f"== {log.name}\n{log.read_text(encoding='utf-8', errors='replace')}"
         for log in sorted((tmp_path / "state" / "jobs").glob("*.log"))
     )
 
@@ -78,6 +81,12 @@ def test_cancel_stops_running_jobs_and_drops_queued_ones(
     _, job = client.request("GET", f"/jobs/{running['id']}?wait=60")
     assert (job["status"], job["exit_code"]) == ("cancelled", 130)
     assert job["result"]["status"] == "cancelled"
+    events = client.events(running["id"])
+    assert events[-1]["status"] == "cancelled"
+    assert not any(
+        event.get("fraction_scope") == "job" and event.get("fraction") == 1
+        for event in events
+    )
     assert not psutil.pid_exists(tool_pid) or (
         psutil.Process(tool_pid).status() == psutil.STATUS_ZOMBIE
     )
@@ -124,10 +133,90 @@ def test_jobs_outlive_the_server_and_can_be_rerun(
                 assert json.load(refused)["error"]["code"] == "bad_length"
         _, listed = client.request("GET", "/jobs")
         assert len(listed["jobs"]) == 2
+        status, refusal = client.request("POST", f"{path}?resume=1")
+        assert (status, refusal["error"]["code"]) == (409, "resume_unavailable")
         status, rerun = client.request("POST", f"/jobs/{running['id']}/rerun")
         assert status == 202 and rerun["id"] != running["id"]
+        assert rerun["rerun_of"] == running["id"]
         _, rerun = client.request("GET", f"/jobs/{rerun['id']}?wait=1")
         assert rerun["status"] == "running"
+        status, refusal = client.request("POST", f"/jobs/{rerun['id']}/rerun")
+        assert (status, refusal["error"]["code"]) == (409, "active_job")
+
+
+def test_2000_offline_rerun_checks_current_guards_and_preserves_original(
+    tmp_path, work
+):
+    with _serve(tmp_path, [work]) as client:
+        status, original = client.request(
+            "POST",
+            "/ops/example-genome/list?wait=15",
+            {"target_root": str(work), "network": "full"},
+        )
+        assert status == 200 and original["status"] == "succeeded"
+        path = f"/jobs/{original['id']}"
+        status, again = client.request("POST", f"{path}/rerun?offline=1&full=1")
+        assert status == 202 and again["rerun_of"] == original["id"]
+        assert again["params"]["network"] == "off"
+        _, original = client.request("GET", f"{path}?full=1")
+        assert original["params"]["network"] == "full"
+        _, done = client.request("GET", f"/jobs/{again['id']}?wait=15")
+        assert done["status"] == "succeeded"
+
+    other = tmp_path / "other"
+    other.mkdir()
+    with _serve(tmp_path, [other]) as client:
+        _, saved = client.request("GET", f"/jobs/{again['id']}")
+        assert saved["rerun_of"] == original["id"]
+        status, refusal = client.request("POST", f"{path}/rerun?offline=1")
+        assert (status, refusal["error"]["code"]) == (403, "path_not_allowed")
+    # Older CLI versions can still read the attempt after a rollback.
+    saved_path = tmp_path / "state" / "jobs" / f"{again['id']}.json"
+    assert "rerun_of" not in json.loads(saved_path.read_text(encoding="utf-8"))
+
+
+@needs_tools("bwa", "samtools")
+def test_2000_resume_reuses_outputs_of_an_interrupted_realign(tmp_path, work):
+    data = tmp_path / "synthetic"
+    data.mkdir()
+    genome, ref = _write_realign_reference(data)
+    bam, _ = _old_alignment(data, genome, pairs=12)
+    params = {
+        "input": str(bam),
+        "ref": str(ref),
+        "outdir": str(work),
+        "aligner": "bwa",
+        "platform": "illumina",
+        "threads": 1,
+        "memory": "100M",
+        "no_preflight": True,
+        "native_aligners": "off",
+    }
+    with _serve(tmp_path, [work, data]) as client:
+        status, first = client.request("POST", "/ops/realign?wait=30", params)
+        assert status == 200 and first["status"] == "succeeded", _job_logs(tmp_path)
+    alignment = next(work.glob("*_aligned.bam"))
+    modified = alignment.stat().st_mtime_ns
+    interrupted = Job(
+        id="interrupted-realign",
+        op="realign",
+        kind="job",
+        params={**params, "restart": True, "force_steps": ["align"]},
+        status="running",
+    )
+    save_record(tmp_path / "state" / "jobs", interrupted.record())
+    with _serve(tmp_path, [work, data]) as client:
+        _, listing = client.request("GET", "/jobs?detail=1&status=interrupted")
+        (row,) = listing["jobs"]
+        assert row["id"] == interrupted.id and row["supports_step_resume"]
+        status, resumed = client.request(
+            "POST", f"/jobs/{interrupted.id}/rerun?resume=1&offline=1"
+        )
+        assert status == 202
+        _, done = client.request("GET", f"/jobs/{resumed['id']}?wait=30")
+        assert done["status"] == "succeeded", _job_logs(tmp_path)
+        assert done["rerun_of"] == interrupted.id
+        assert alignment.stat().st_mtime_ns == modified
 
 
 @pytest.mark.usefixtures("slow_coverage")
@@ -210,6 +299,7 @@ def test_serve_command_publishes_its_address_and_cleans_up(
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
+        encoding="utf-8",
     )
     discovery = tmp_path / "home" / "missing"
     try:
@@ -220,13 +310,14 @@ def test_serve_command_publishes_its_address_and_cleans_up(
             assert line, f"serve exited: {banner}"
             banner += line
         discovery = Path(banner.split("(also in ")[1].split(",")[0])
-        info = json.loads(discovery.read_text())
+        info = json.loads(discovery.read_text(encoding="utf-8"))
         assert info["url"] in banner and info["token"] in banner
         # --ready-json: the program that started the server reads it from stdout.
         assert proc.stdout is not None
         assert json.loads(proc.stdout.readline()) == info
         assert info["client_job_ids"] is True
         assert info.get("reference_removal", False) is reference_removal
+        assert info["concurrent_job_events"] is True
         if sys.platform != "win32":
             assert discovery.stat().st_mode & 0o777 == 0o600
         client = Client(info["url"].removesuffix("/v1"))
@@ -313,13 +404,14 @@ jobs.SHUTDOWN_FLUSH_SECONDS = 0.9
 main()
 """
     config = tmp_path / "config.toml"
-    config.write_text(state_directory_setting(tmp_path))
+    config.write_text(state_directory_setting(tmp_path), encoding="utf-8")
     args = ["--config", str(config), "serve", "--allow", str(work), "--ready-json"]
     with subprocess.Popen(
         [sys.executable, "-c", code, str(blocked), *args],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
+        encoding="utf-8",
     ) as proc:
         try:
             assert proc.stdout is not None
@@ -334,7 +426,7 @@ main()
             _, stderr = proc.communicate(timeout=5)
             assert proc.returncode == 0
             assert "Workspace lease cleanup timed out" in stderr
-            assert blocked.read_text() == marker.name
+            assert blocked.read_text(encoding="utf-8") == marker.name
             assert marker.is_file()
         finally:
             if proc.poll() is None:
@@ -371,13 +463,14 @@ jobs.SHUTDOWN_FLUSH_SECONDS = 0.1
 main()
 """
     config = tmp_path / "config.toml"
-    config.write_text(state_directory_setting(tmp_path))
+    config.write_text(state_directory_setting(tmp_path), encoding="utf-8")
     args = ["--config", str(config), "serve", "--allow", str(work), "--ready-json"]
     with subprocess.Popen(
         [sys.executable, "-c", code, str(blocked), *args],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
+        encoding="utf-8",
     ) as proc:
         try:
             assert proc.stdout is not None
@@ -447,7 +540,8 @@ main()
     config = tmp_path / "config.toml"
     config.write_text(
         state_directory_setting(tmp_path)
-        + '[server]\nallowed_hosts=["genomes.example"]\n'
+        + '[server]\nallowed_hosts=["genomes.example"]\n',
+        encoding="utf-8",
     )
     args = ["--config", str(config), "serve", "--allow", str(work), "--ready-json"]
     if remote:
@@ -461,6 +555,7 @@ main()
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             text=True,
+            encoding="utf-8",
         ) as proc:
             try:
                 assert proc.stdout is not None
@@ -530,7 +625,9 @@ def test_799_interrupted_private_json_never_publishes_partial_data(
                 def write(self, text: str) -> int:
                     stream.write(text)
                     stream.flush()
-                    visible.append(path.read_text() if path.exists() else None)
+                    visible.append(
+                        path.read_text(encoding="utf-8") if path.exists() else None
+                    )
                     modes.append(os.fstat(stream.fileno()).st_mode & 0o777)
                     raise KeyboardInterrupt
 
@@ -543,7 +640,7 @@ def test_799_interrupted_private_json_never_publishes_partial_data(
     assert len(visible) == 1
     if existing:
         assert json.loads(visible[0] or "") == previous
-        assert json.loads(path.read_text()) == previous
+        assert json.loads(path.read_text(encoding="utf-8")) == previous
     else:
         assert visible == [None]
         assert not path.exists()
@@ -562,6 +659,7 @@ def test_serve_exits_with_its_parent_and_frees_the_state_folder(work):
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             text=True,
+            encoding="utf-8",
         )
 
     def ready_line(proc: subprocess.Popen[str]) -> dict[str, Any]:

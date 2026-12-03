@@ -217,7 +217,7 @@ def _check_dict_matches(ref: str, lengths: dict[str, int]) -> None:
     if not dict_path.exists():
         return
     listed = {}
-    for line in dict_path.read_text().splitlines():
+    for line in dict_path.read_text(encoding="utf-8").splitlines():
         if line.startswith("@SQ"):
             tags = dict(f.split(":", 1) for f in line.split("\t")[1:] if ":" in f)
             listed[tags.get("SN", "")] = int(tags.get("LN", 0))

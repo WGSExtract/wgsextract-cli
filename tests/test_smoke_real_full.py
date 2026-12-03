@@ -97,7 +97,7 @@ def _reference_contigs(ref: Path) -> list[str]:
     if not fai:
         return []
     contigs: list[str] = []
-    with fai.open() as handle:
+    with fai.open(encoding="utf-8") as handle:
         for line in handle:
             if line.strip():
                 contigs.append(line.split("\t", 1)[0])
@@ -176,7 +176,7 @@ def _single_file(outdir: Path, pattern: str) -> Path:
 
 def _assert_combined_kit_has_calls(path: Path) -> None:
     valid_calls = 0
-    with path.open() as handle:
+    with path.open(encoding="utf-8") as handle:
         for line in handle:
             if line.startswith("#"):
                 continue
@@ -202,6 +202,7 @@ def _samtools_count(bam: Path, region: str, ref: Path) -> int:
             command,
             capture_output=True,
             text=True,
+            encoding="utf-8",
             check=True,
             timeout=120,
         )
@@ -225,6 +226,7 @@ def _tool_unusable(tool: str, *args: str) -> bool:
             [*_tool_command_parts(command), *args],
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=10,
         )
     except (OSError, subprocess.TimeoutExpired):
@@ -353,6 +355,7 @@ def test_real_fastq_alignment(real_dataset: RealDataset, tmp_path: Path) -> None
         ["samtools", "idxstats", str(aligned)],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=True,
     ).stdout
     rows = [line.split("\t") for line in idxstats.splitlines()]
@@ -551,9 +554,9 @@ def test_real_y_lineage(real_dataset: RealDataset, tmp_path: Path) -> None:
     manifest_path = real_dataset.ref.parent / "manifest.json"
     rebased_y = False
     if manifest_path.is_file():
-        manifest = json.loads(manifest_path.read_text())
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         rebased_y = manifest.get("regions", {}).get("Y", {}).get("start", 1) > 1
-    with (tmp_path / "yleaf" / "hg_prediction.hg").open() as prediction:
+    with (tmp_path / "yleaf" / "hg_prediction.hg").open(encoding="utf-8") as prediction:
         calls = [
             row["Hg"]
             for row in csv.DictReader(prediction, delimiter="\t")
@@ -643,7 +646,9 @@ def test_real_pharmcat(real_dataset: RealDataset, tmp_path: Path) -> None:
 
     stem = real_dataset.vcf.name.split(".")[0]
     assert (tmp_path / f"{stem}.report.html").stat().st_size > 0
-    reports = json.loads((tmp_path / f"{stem}.phenotype.json").read_text())
+    reports = json.loads(
+        (tmp_path / f"{stem}.phenotype.json").read_text(encoding="utf-8")
+    )
     cyp2c19 = reports["geneReports"]["CYP2C19"]["recommendationDiplotypes"]
     # A genome's CYP2C19 is always callable from a VCF (unlike CYP2D6).
     assert cyp2c19 and cyp2c19[0]["allele1"]["name"] != "Unknown"
@@ -656,6 +661,7 @@ def _first_record_with(vcf: Path, tag: str) -> str:
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
         text=True,
+        encoding="utf-8",
     ) as proc:
         assert proc.stdout is not None
         line = proc.stdout.readline()

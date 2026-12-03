@@ -53,7 +53,7 @@ def test_install_strips_samples_aggregates_only_matching_alleles_and_detects_cor
         source = zipped
     library = tmp_path / "library"
     installed = ybrowse.install_snapshot(library, source)
-    with gzip.open(installed / "sites.vcf.gz", "rt") as stream:
+    with gzip.open(installed / "sites.vcf.gz", "rt", encoding="utf-8") as stream:
         text = stream.read()
     assert "FORMAT" not in text and "SYNTHETIC" not in text
     assert f'##copyright="{ybrowse.COPYRIGHT}"' in text
@@ -63,7 +63,7 @@ def test_install_strips_samples_aggregates_only_matching_alleles_and_detects_cor
     assert records[0][2] == "SYN_ALIAS;SYN_C"
     assert records[0][7] == "HG=R-C,R-C2;ISOGG=R1,R2;AA=A"
     assert records[1][2] == "SYN_G" and records[1][7] == "HG=R-G;AA=A"
-    manifest = json.loads((installed / "manifest.json").read_text())
+    manifest = json.loads((installed / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["source_kind"] == "user-supplied"
     assert manifest["source_records"] == 5 and manifest["snp_alleles"] == 4
     assert manifest["copyright"] == ybrowse.COPYRIGHT
@@ -86,10 +86,10 @@ def test_invalid_download_fails_without_replacing_installed_pointer(
     root = tmp_path / "ybrowse" / "hg38"
     root.mkdir(parents=True)
     pointer = root / "current.json"
-    pointer.write_text('{"version":"previous"}')
+    pointer.write_text('{"version":"previous"}', encoding="utf-8")
     with pytest.raises(WGSExtractError, match="#CHROM|not a VCF"):
         ybrowse.install_snapshot(tmp_path)
-    assert pointer.read_text() == '{"version":"previous"}'
+    assert pointer.read_text(encoding="utf-8") == '{"version":"previous"}'
     assert list(root.iterdir()) == [pointer]
 
 
@@ -109,10 +109,10 @@ def test_truncated_download_fails_without_replacing_installed_pointer(
     root = tmp_path / "ybrowse" / "hg38"
     root.mkdir(parents=True)
     pointer = root / "current.json"
-    pointer.write_text('{"version":"previous"}')
+    pointer.write_text('{"version":"previous"}', encoding="utf-8")
     with pytest.raises(WGSExtractError, match="truncated"):
         ybrowse.install_snapshot(tmp_path)
-    assert pointer.read_text() == '{"version":"previous"}'
+    assert pointer.read_text(encoding="utf-8") == '{"version":"previous"}'
     assert list(root.iterdir()) == [pointer]
 
 
@@ -130,7 +130,7 @@ def test_daily_upstream_download_with_new_hash_installs_cleanly(tmp_path, monkey
     )
     library = tmp_path / "library"
     installed = ybrowse.install_snapshot(library)
-    manifest = json.loads((installed / "manifest.json").read_text())
+    manifest = json.loads((installed / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["source_kind"] == "verified-download"
     assert manifest["snp_alleles"] == 4
     assert ybrowse.installed_snapshot(library)[0] == installed
@@ -148,7 +148,9 @@ def test_daily_upstream_download_with_new_hash_installs_cleanly(tmp_path, monkey
 )
 def test_bad_snapshot_headers_and_coordinates_fail(tmp_path, change, error):
     source = mini_snapshot(tmp_path / "mini.vcf")
-    source.write_text(source.read_text().replace(*change))
+    source.write_text(
+        source.read_text(encoding="utf-8").replace(*change), encoding="utf-8"
+    )
     with pytest.raises(WGSExtractError, match=error):
         ybrowse.install_snapshot(tmp_path / "library", source)
     assert not (tmp_path / "library/ybrowse/hg38/current.json").exists()
@@ -162,7 +164,7 @@ def y_reference(
     first = bytearray(b"A" * 100_000)
     for start, end in masked:
         first[start - 1 : end] = b"N" * (end - start + 1)
-    with path.open("w", newline="\n") as stream:
+    with path.open("w", encoding="utf-8", newline="\n") as stream:
         stream.write(f">{name}\n{first.decode()}\n")
         for start in range(100_000, ybrowse.Y_LENGTH, 100_000):
             stream.write("A" * min(100_000, ybrowse.Y_LENGTH - start) + "\n")
@@ -389,7 +391,9 @@ def test_issue_1374_par_masked_reference_n_sites_are_excluded_and_counted(
     ]
     assert warning.details["sites"] == 2
     manifest = json.loads(
-        next(output.parent.glob("manifests/*.manifest.json")).read_text()
+        next(output.parent.glob("manifests/*.manifest.json")).read_text(
+            encoding="utf-8"
+        )
     )
     assert manifest["metrics"]["ybrowse_excluded_reference_n_sites"] == 2
 

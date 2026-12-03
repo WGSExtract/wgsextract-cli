@@ -24,7 +24,9 @@ ARCHIVE_INSTALL_TIMEOUT = 128 if os.name == "nt" else 30
 
 
 def _bootstrap_command() -> str:
-    return WINDOWS_INSTALLER.read_text().split("\n:bootstrap_powershell\n", 1)[1]
+    return WINDOWS_INSTALLER.read_text(encoding="utf-8").split(
+        "\n:bootstrap_powershell\n", 1
+    )[1]
 
 
 def _bootstrap_env(app: Path, archive: Path, temp_dir: Path) -> dict[str, str]:
@@ -51,6 +53,7 @@ def _run_archive_installer(
             env=env,
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=ARCHIVE_INSTALL_TIMEOUT,
         )
     except subprocess.TimeoutExpired as error:
@@ -78,9 +81,9 @@ def test_1211_windows_bootstrap_rejects_bad_archives_without_touching_user_files
     previous_stage = app / "tmp/bootstrap"
     previous_stage.mkdir(parents=True)
     sentinel = previous_stage / "keep.txt"
-    sentinel.write_text("user data")
+    sentinel.write_text("user data", encoding="utf-8")
     existing_file = app / "existing.txt"
-    existing_file.write_text("previous file")
+    existing_file.write_text("previous file", encoding="utf-8")
     temp_dir = tmp_path / "system temp"
     temp_dir.mkdir()
     archive = tmp_path / "source.zip"
@@ -94,7 +97,7 @@ def test_1211_windows_bootstrap_rejects_bad_archives_without_touching_user_files
             if malformed != "missing-manifest":
                 bundle.writestr("source/pixi.toml", "manifest")
     else:
-        archive.write_text("not a ZIP")
+        archive.write_text("not a ZIP", encoding="utf-8")
 
     if os.name == "nt":
         shutil.copyfile(WINDOWS_INSTALLER, app / WINDOWS_INSTALLER.name)
@@ -107,7 +110,7 @@ def test_1211_windows_bootstrap_rejects_bad_archives_without_touching_user_files
         ]
     elif SHELLS:
         script = tmp_path / "bootstrap.ps1"
-        script.write_text(_bootstrap_command() + "\n")
+        script.write_text(_bootstrap_command() + "\n", encoding="utf-8")
         command = [SHELLS[0], "-NoProfile", "-File", str(script)]
     else:
         pytest.skip("No Windows command interpreter or PowerShell available")
@@ -125,8 +128,8 @@ def test_1211_windows_bootstrap_rejects_bad_archives_without_touching_user_files
     )
     assert result.returncode > 0, diagnostic
     assert reason in result.stderr, diagnostic
-    assert sentinel.read_text() == "user data"
-    assert existing_file.read_text() == "previous file"
+    assert sentinel.read_text(encoding="utf-8") == "user data"
+    assert existing_file.read_text(encoding="utf-8") == "previous file"
     assert not (app / "should-not-copy.txt").exists()
     assert not (app / ".wgse-bootstrap").exists()
 
@@ -158,7 +161,7 @@ def test_windows_archive_module_mismatch_does_not_break_install(
         install_dir = tmp_path / "runtime"
         app = install_dir / "app"
         pixi = tmp_path / "pixi.ps1"
-        pixi.write_text("exit 1\n")
+        pixi.write_text("exit 1\n", encoding="utf-8")
         env.update(
             TEST_GUI_INSTALLER=str(GUI_INSTALLER),
             WGSEXTRACT_INSTALL_DIR=str(install_dir),
@@ -177,22 +180,25 @@ def test_windows_archive_module_mismatch_does_not_break_install(
     else:
         command = _bootstrap_command()
         app.mkdir()
-        (app / "install_windows.bat").write_text("original bootstrap")
+        (app / "install_windows.bat").write_text("original bootstrap", encoding="utf-8")
     script = tmp_path / "restore.ps1"
     script.write_text(
         "$ErrorActionPreference = 'Stop'\n"
         "function Expand-Archive { throw 'incompatible Archive module' }\n"
         + command
-        + "\n"
+        + "\n",
+        encoding="utf-8",
     )
     result = _run_archive_installer(
         [shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
         env=env,
     )
     assert result.returncode == 0, result.stderr
-    assert (app / "pixi.toml").read_text() == "manifest"
-    assert (app / "folder with spaces/data.txt").read_text() == "payload"
-    assert (app / "install_windows.bat").read_text() == (
+    assert (app / "pixi.toml").read_text(encoding="utf-8") == "manifest"
+    assert (app / "folder with spaces/data.txt").read_text(
+        encoding="utf-8"
+    ) == "payload"
+    assert (app / "install_windows.bat").read_text(encoding="utf-8") == (
         "installer" if installer == "gui" else "original bootstrap"
     )
     assert not (app / ".wgse-bootstrap").exists()

@@ -190,7 +190,7 @@ def test_1103_bounded_native_call_publishes_full_par_and_ploidy_policy(
     )
     (bed,) = (dv.out / ".deepvariant.policy").glob("par-*.bed")
     # contract: PAR membership tests the full simplified deletion, beyond selection.
-    assert bed.read_text() == f"chrX\t{boundary}\t{boundary + 2000}\n"
+    assert bed.read_text(encoding="utf-8") == f"chrX\t{boundary}\t{boundary + 2000}\n"
     names = ["deepvariant.vcf.gz"]
     if with_gvcf:
         names.append("deepvariant.g.vcf.gz")

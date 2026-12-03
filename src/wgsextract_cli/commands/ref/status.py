@@ -485,7 +485,7 @@ def _pharmcat_status(reflib: str) -> dict[str, Any]:
     if installed:
         common = str(Path(path, "pcat", "common.py"))
         with contextlib.suppress(OSError):
-            with open(common) as f:
+            with open(common, encoding="utf-8") as f:
                 match = re.search(r"PHARMCAT_VERSION = '([^']+)'", f.read())
             version = match.group(1) if match else ""
     return {"installed": installed, "path": path, "version": version or "installed"}

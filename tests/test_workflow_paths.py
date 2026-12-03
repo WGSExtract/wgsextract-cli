@@ -143,7 +143,8 @@ def test_filter_reader_keeps_push_and_pr_paths_separate(tmp_path: Path) -> None:
         "    types: [opened, synchronize, ready_for_review]\n"
         "    paths-ignore:\n"
         '      - "**/*.md"\n'
-        "jobs:\n  test:\n    paths: [unrelated]\n"
+        "jobs:\n  test:\n    paths: [unrelated]\n",
+        encoding="utf-8",
     )
     push = event_path_filters(workflow, "push")
     pr = event_path_filters(workflow, "pull_request")
@@ -167,7 +168,9 @@ def test_review_911_filter_reader_accepts_flow_and_relative_indentation(
     tmp_path: Path, events: str
 ) -> None:
     workflow = tmp_path / "flow.yml"
-    workflow.write_text(f"name: formatting regression\n{events}jobs: {{}}\n")
+    workflow.write_text(
+        f"name: formatting regression\n{events}jobs: {{}}\n", encoding="utf-8"
+    )
     push = event_path_filters(workflow, "push")
     assert push is not None
     assert not github_paths_select(["docs/api.md"], push["paths"])
@@ -179,7 +182,7 @@ def test_review_911_inline_events_keep_unfiltered_pushes(
     tmp_path: Path, events: str
 ) -> None:
     workflow = tmp_path / "inline.yml"
-    workflow.write_text(events)
+    workflow.write_text(events, encoding="utf-8")
     assert event_path_filters(workflow, "push") == {}
     assert event_path_filters(workflow, "pull_request") is None
 

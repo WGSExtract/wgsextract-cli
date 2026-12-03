@@ -27,9 +27,10 @@ another runtime or state library.
 - **Phase 0:** Vite calls the pinned v2 mock server on the same origin. The
   preview reads Library and disk inventory and subscribes to file-producing
   jobs’ SSE. Unknown progress stays indeterminate. The classic backend serves
-  the built app under `/next/` solely as a shell, with an explicit Classic
-  escape route at `/classic/`. It does not load sample data or enable the mock
-  proxy. Neither the Next components nor their data adapter consume page
+  the built app under `/next/`, with an explicit Classic escape route at
+  `/classic/`. Next Jobs uses the installed CLI job server through the
+  same-origin `/api/next/jobs` bridge. It does not use the mock proxy in a
+  packaged build. Neither the Next components nor their data adapter consume page
   definitions, arbitrary scripts, or classic result-card HTML.
 - **Phase 1:** make the desktop host own a CLI server session using the same
   installed runtime, selected workspace/config and process lifecycle as
@@ -69,6 +70,16 @@ another runtime or state library.
   `GET /v1/manifest?path=…`; fetch `full=1` only for requested provenance.
   Group errors by stable codes and keep raw messages in diagnostics, not
   in code that decides what to fix.
+
+The Jobs bridge can list jobs, read a saved result or log, stream progress,
+stop an active job and rerun a finished one. It never forwards arbitrary
+paths or query parameters. The host always asks for an offline rerun and
+refuses it on a CLI that does not advertise support: a saved job can contain
+consent from an earlier session. Downloads still use the server's ordinary
+job queue; the separate download lane is not simulated in an installed build.
+Opening Jobs or a result can start the local CLI server. Background polling
+only uses an already-running session. The renderer falls back to snapshots
+when the CLI cannot serve a long-lived stream without blocking controls.
 
 ## Forms, routes and locale
 
@@ -110,7 +121,11 @@ widths. Keep the system font and icons local.
 Use the existing host settings and consent policy shared with setup and
 updates. The installed Phase 0 app makes no automatic network requests.
 The native update menu reuses the shell’s consent-checked updater; Classic
-continues to run shared setup and consent flows during the preview. In Phase 1
+and Next use the same consent store and setup runner. Next opens Setup when
+network consent is pending, but downloads only when the user explicitly starts
+setup. Its tool check runs the CLI server's `deps/list` operation in Off mode.
+Next edits a narrow allowlist in the same TOML settings file as Classic.
+In Phase 1
 the bridge must enforce effective Off/Low/Full settings at dispatch, alongside
 the server’s operation-specific opt-ins. Downloads name source and destination
 before approval. Sample-derived data needs a separate opt-in naming what will
@@ -148,6 +163,42 @@ starts the same synthetic demo; `just gui-web --ui next` opens a browser too.
 `npm --prefix gui/app run dev -- --ui next` exposes the same launcher switch.
 The mock intentionally does not write desktop preferences; a regular classic
 web run uses the persisted desktop-development setting and built assets.
+
+For guided DNA exports, pass `--mock-guided` to the Next dev launcher. It
+adds same-origin microarray submissions to the loopback mock only. The form
+checks the operation schema before enabling submission and sends
+`download: false`. Running against real genomes requires the authenticated
+desktop bridge; the mock does not read or write genome files.
+
+### Development against the real CLI
+
+Start a version of `wgsextract serve` with `/v1/library` and `/v1/disks`.
+Bind it to `127.0.0.1` and give it only the folders you intend to list.
+Use its private discovery file (outside `gui/next`):
+
+```sh
+npm --prefix gui/next run dev -- --api real \
+  --server-json /path/to/state/server/server.json
+```
+
+By default, only Library, disk inventory and job event GETs are proxied. The CLI bearer
+stays in the Node process; the browser never receives it. Restart Vite after
+the CLI server restarts. The packaged preview is unchanged.
+
+To test Add files on your own computer, start the CLI with `--allow DIR` for
+the folders you want to browse, and add `--library-edits` to the loopback
+Vite command above. This also proxies the guarded browser and same-origin
+registration. Select a person yourself; this preview doesn't infer a match.
+The CLI stores the association in its local server state and leaves the
+original file in place. The opt-in is refused on non-loopback hosts.
+
+Non-loopback real mode also requires `--review-password-file PATH`. Create
+it outside the Vite root with `umask 077; openssl rand -hex 32 > PATH` and
+give the reviewer the password privately (username: `review`). Vite's host
+checks remain enabled. HTTP Basic authentication does **not** encrypt the
+password or personal library metadata: use loopback or an encrypted private
+network such as Tailscale, never a public or untrusted network. Stop the
+review listener when done. The mock remains the default for LAN demos.
 
 ## Test plan
 

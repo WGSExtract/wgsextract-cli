@@ -1,0 +1,287 @@
+"""Verify lossless alignment conversions before allowing guarded source removal."""
+
+from __future__ import annotations
+
+import gzip
+import os
+import secrets
+import subprocess
+from contextlib import suppress
+from pathlib import Path
+from struct import error as StructError
+from typing import TYPE_CHECKING, cast
+
+from wgsextract_cli.core import execution_context, read_scope
+from wgsextract_cli.core.alignment.bam_digest import decoded_bam_digest
+from wgsextract_cli.core.alignment.publication import (
+    alignment_format,
+    alignment_sidecars,
+)
+from wgsextract_cli.core.alignment.samtools_commands import get_sam_index_cmd
+from wgsextract_cli.core.conversion_evidence import (
+    ConversionEvidence,
+    FileIdentity,
+    checked_stat,
+    identity,
+    require_current,
+)
+from wgsextract_cli.core.errors import CodedError
+from wgsextract_cli.core.operation_signals import cancel_event, checkpoint, report
+from wgsextract_cli.core.ref_library.assets import header_sequences
+from wgsextract_cli.core.results import current_result
+from wgsextract_cli.core.temp_directory import scratch_directory
+from wgsextract_cli.core.utils import UsageError, run_command
+
+if TYPE_CHECKING:
+    from wgsextract_cli.api._specs._server_bam import (
+        RemoveSourceParams,
+        VerifyConversionParams,
+    )
+
+
+class _VerifiedConversion(ConversionEvidence):
+    reference_files: list[FileIdentity]
+
+
+def _evidence() -> dict[str, object]:
+    evidence = execution_context.current().conversion_evidence
+    if evidence is None:
+        raise UsageError("This operation needs an eligible job from a live server.")
+    return dict(evidence)
+
+
+def verify(params: VerifyConversionParams) -> None:
+    evidence = cast(ConversionEvidence, _evidence())
+    verification = {
+        **evidence,
+        "conversion_job_id": params.conversion_job_id,
+        "status": "failed",
+        "removable": False,
+    }
+    result = current_result()
+    result.set_details({"verification": verification})
+    index = evidence["index"]
+    files = [*evidence["source"], *evidence["outputs"], *([index] if index else [])]
+    require_current(files, full=True)
+    if evidence["ineligible"]:
+        verification["status"] = "not_equivalent"
+        return
+    (source,) = evidence["source"]
+    (output,) = evidence["outputs"]
+    src, dst = Path(source["path"]), Path(output["path"])
+    if index is None or (source["device"], source["inode"]) == (
+        output["device"],
+        output["inode"],
+    ):
+        raise CodedError(
+            "conversion_mismatch", "The conversion needs a distinct, indexed output."
+        )
+    src_fmt, dst_fmt = alignment_format(src), alignment_format(dst)
+    if {src_fmt, dst_fmt} != {"bam", "cram"}:
+        raise CodedError("conversion_mismatch", "Expected one BAM and one CRAM.")
+    reference = evidence["reference"]
+    if not reference:
+        raise CodedError(
+            "reference_mismatch",
+            "Verification requires the local CRAM reference FASTA.",
+        )
+    ref = Path(reference)
+    if ref.suffix.lower() not in {".fa", ".fasta", ".fna", ".gz", ".bgz", ".bgzf"}:
+        raise CodedError("reference_mismatch", "Expected a local reference FASTA.")
+    ref_files = _reference_files(ref)
+    try:
+        report("verify_header", "Checking alignment headers and the local reference.")
+        run_command(["samtools", "quickcheck", "-v", "--", src, dst])
+        bam, cram = (src, dst) if src_fmt == "bam" else (dst, src)
+        _verify_headers(bam, cram, ref)
+        report("verify_records", "Comparing every alignment record.")
+        source_digest, counts = decoded_bam_digest(
+            src, ref if src_fmt == "cram" else None
+        )
+        if (source_digest, counts) != decoded_bam_digest(
+            dst, ref if dst_fmt == "cram" else None, stored_tags=True
+        ):
+            raise CodedError(
+                "conversion_mismatch", "The decoded alignment records differ."
+            )
+        report("verify_index", "Checking the converted alignment index.")
+        _check_index(dst, Path(index["path"]))
+    except (
+        OSError,
+        EOFError,
+        subprocess.SubprocessError,
+        StructError,
+        ValueError,
+    ) as exc:
+        raise CodedError(
+            "conversion_mismatch", f"Could not validate the conversion: {exc}"
+        ) from exc
+    require_current([*files, *ref_files])
+    verification.update(
+        status="equivalent",
+        removable=True,
+        records=sum(counts.values()),
+        flag_counts={str(flag): count for flag, count in sorted(counts.items())},
+        reference_files=ref_files,
+    )
+
+
+def _reference_files(ref: Path) -> list[FileIdentity]:
+    fasta = identity(ref)
+    with ref.open("rb") as stream:
+        compressed = stream.read(2) == b"\x1f\x8b"
+    files = [fasta, identity(Path(f"{ref}.fai"))]
+    if compressed:
+        files.append(identity(Path(f"{ref}.gzi")))
+    return files
+
+
+def _metadata(header: str) -> list[str]:
+    return sorted(
+        "\t".join((kind, *sorted(fields))) if kind != "@CO" else line
+        for line in header.splitlines()
+        for kind, *fields in [line.split("\t")]
+        if kind not in {"@SQ", "@PG"}
+    )
+
+
+def _verify_headers(bam: Path, cram: Path, ref: Path) -> None:
+    bam_header = run_command(
+        ["samtools", "view", "-H", "--no-PG", "--", bam], capture_output=True
+    ).stdout
+    cram_header = run_command(
+        ["samtools", "view", "-H", "--no-PG", "--", cram], capture_output=True
+    ).stdout
+    if _metadata(bam_header) != _metadata(cram_header) or not any(
+        line.startswith("@HD\t") and "SO:coordinate" in line.split("\t")
+        for line in bam_header.splitlines()
+    ):
+        raise CodedError(
+            "conversion_mismatch",
+            "Sort order, read groups or alignment header metadata differ.",
+        )
+    bam_sq, cram_sq = header_sequences(bam_header), header_sequences(cram_header)
+    if not bam_sq or len(bam_sq) != len(cram_sq):
+        raise CodedError(
+            "reference_mismatch", "The BAM and CRAM sequence dictionaries differ."
+        )
+    # Compute M5s from the actual FASTA, not a possibly stale .dict.
+    ref_sq = {
+        row["SN"]: row
+        for row in header_sequences(
+            run_command(["samtools", "dict", "--", ref], capture_output=True).stdout
+        )
+    }
+    for left, right in zip(bam_sq, cram_sq, strict=True):
+        b_m5, c_m5 = left.pop("M5", "").lower(), right.pop("M5", "").lower()
+        left.pop("UR", None)
+        right.pop("UR", None)
+        expected = ref_sq.get(right.get("SN", ""), {})
+        if (
+            left != right
+            or not b_m5
+            or b_m5 != c_m5
+            or expected.get("LN") != right.get("LN")
+            or expected.get("M5", "").lower() != c_m5
+        ):
+            raise CodedError(
+                "reference_mismatch",
+                "The alignment sequence dictionaries do not match the FASTA.",
+            )
+
+
+def _require_only_index(output: Path, index: Path) -> None:
+    for other in alignment_sidecars(output):
+        if other != index:
+            with suppress(FileNotFoundError):
+                other.lstat()
+                raise CodedError(
+                    "index_mismatch",
+                    f"Another index could shadow the verified index: {other}",
+                )
+
+
+def _check_index(output: Path, index: Path) -> None:
+    _require_only_index(output, index)
+    with scratch_directory(output.parent, ".verify-index-") as work:
+        rebuilt = Path(work) / index.name
+        run_command([*get_sam_index_cmd(output), rebuilt])
+        opener = gzip.open if index.suffix == ".crai" else open
+        with opener(index, "rb") as actual, opener(rebuilt, "rb") as expected:
+            while True:
+                a, b = actual.read(1 << 20), expected.read(1 << 20)
+                if a != b:
+                    raise CodedError(
+                        "index_mismatch",
+                        "The converted alignment index differs from a fresh index.",
+                    )
+                if not a:
+                    break
+
+
+def remove(params: RemoveSourceParams) -> None:
+    evidence = cast(_VerifiedConversion, _evidence())
+    if not params.confirmed:
+        raise UsageError("Confirm source removal explicitly.")
+    (source,) = evidence["source"]
+    (output,) = evidence["outputs"]
+    index = evidence["index"]
+    assert index is not None
+    references = evidence["reference_files"]
+    src, dst = Path(source["path"]), Path(output["path"])
+    files = [source, output, index, *references]
+    report("check_receipt", "Rechecking all verified files before moving the source.")
+    require_current(files, full=True)
+    _require_only_index(dst, Path(index["path"]))
+    recovery = src.parent / f".wgse-removed-{secrets.token_hex(8)}"
+    target = recovery / src.name
+    checkpoint()
+    require_current(files)
+    if not read_scope.may_follow(target):
+        raise CodedError(
+            "source_removal_failed", "The recovery location is not allowed."
+        )
+    try:
+        recovery.mkdir(mode=0o700)
+        try:
+            require_current(files)
+            report("commit_removal", f"Moving the source to {target}.")
+            checkpoint()
+            if token := cancel_event():
+                token.commit()
+            src.rename(target)
+        except BaseException:
+            with suppress(OSError):
+                recovery.rmdir()
+            raise
+    except OSError as exc:
+        raise CodedError(
+            "source_removal_failed", f"Could not move the source: {exc}"
+        ) from exc
+    result = current_result()
+    result.set_details(
+        {
+            "removal": {
+                "verification_job_id": params.verification_job_id,
+                "source": source,
+                "recovery_path": str(target),
+            }
+        }
+    )
+    report("source_moved", f"Source moved to {target}.")
+    try:
+        moved = checked_stat(target)
+        if any(
+            source.get(key) != moved.get(key)
+            for key in ("inode", "device", "size", "mtime_ns")
+        ):
+            raise CodedError("conversion_changed", "Source changed while moving it.")
+        require_current([output, index, *references])
+        _require_only_index(dst, Path(index["path"]))
+    except CodedError as exc:
+        # Restore without overwriting a file another process placed at the old name.
+        with suppress(OSError):
+            os.link(target, src, follow_symlinks=False)
+        raise CodedError(
+            "source_removal_failed", f"{exc} The moved file is preserved at {target}."
+        ) from exc

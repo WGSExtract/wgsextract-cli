@@ -21,13 +21,13 @@ GENES = "symbol\tchrom\tstart\tend\nBRCA1\tchr17\t{start}\t43125483\n"
 def _library(root: Path) -> ReferenceLibrary:
     fasta = root / "genomes" / "hg38.fa"
     fasta.parent.mkdir(parents=True)
-    fasta.write_text(">chr17\nACGT\n")
+    fasta.write_text(">chr17\nACGT\n", encoding="utf-8")
     return ReferenceLibrary(str(fasta))
 
 
 def _put(path: Path, text: str = "") -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text)
+    path.write_text(text, encoding="utf-8")
     return path
 
 

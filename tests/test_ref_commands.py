@@ -69,7 +69,7 @@ from wgsextract_cli.main import main
 
 def _bgzipped_fasta(tmp_path: Path, seqs: dict[str, str], name="ref.fa") -> Path:
     plain = tmp_path / name
-    plain.write_text("".join(f">{n}\n{s}\n" for n, s in seqs.items()))
+    plain.write_text("".join(f">{n}\n{s}\n" for n, s in seqs.items()), encoding="utf-8")
     out = tmp_path / f"{name}.gz"
     with open(out, "wb") as f:
         run_command([get_tool_path("bgzip"), "-c", str(plain)], stdout=f)
@@ -100,7 +100,7 @@ def test_index_builds_fai_dict_and_bwa_index(tmp_path):
     assert (tmp_path / "ref.fa.gz.gzi").is_file()
     sq = [
         line.split("\t")[1:3]
-        for line in (tmp_path / "ref.dict").read_text().splitlines()
+        for line in (tmp_path / "ref.dict").read_text(encoding="utf-8").splitlines()
         if line.startswith("@SQ")
     ]
     assert sq == [["SN:chr1", "LN:3000"], ["SN:chr2", "LN:1200"]]
@@ -139,7 +139,7 @@ def test_index_bwa_mem2_without_memory_fails_after_the_fai_and_dict(
 @needs_tools("samtools", "bwa")
 def test_index_of_plain_gzip_fasta_reports_the_samtools_failure(tmp_path):
     ref = tmp_path / "ref.fa.gz"
-    with gzip.open(ref, "wt") as f:  # gzip, not bgzip: samtools can't index it
+    with gzip.open(ref, "wt", encoding="utf-8") as f:  # fmt: skip  # gzip, not bgzip: samtools can't index it
         f.write(">chr1\nACGTACGT\n")
 
     with pytest.raises(api.CommandFailed, match="Indexing failed"):
@@ -174,7 +174,7 @@ def test_count_ns_counts_known_runs_beside_the_fasta(tmp_path, caplog):
         )
 
     assert not outdir.exists()
-    rows = (tmp_path / "ref_ncnt.csv").read_text().splitlines()
+    rows = (tmp_path / "ref_ncnt.csv").read_text(encoding="utf-8").splitlines()
     assert rows[2].split("\t")[:3] == ["chr1", "803", "403"]
     assert rows[3].split("\t")[:3] == ["chr2", "40", "0"]
     assert rows[-1].split("\t")[:3] == ["2", "843", "403"]
@@ -220,7 +220,7 @@ def test_verify_fails_a_truncated_gzip(tmp_path):
 @needs_tools("samtools")
 def test_verify_indexes_a_plain_fasta_and_warns_without_a_dict(tmp_path, caplog):
     ref = tmp_path / "ref.fa"
-    ref.write_text(">chrM\nACGTNNACGT\n")
+    ref.write_text(">chrM\nACGTNNACGT\n", encoding="utf-8")
 
     with caplog.at_level(logging.INFO):
         api.ref.verify(RefVerifyParams(ref=ref))
@@ -240,10 +240,10 @@ def test_verify_indexes_a_plain_fasta_and_warns_without_a_dict(tmp_path, caplog)
 )
 def test_verify_fails_a_stale_fai(tmp_path, fai):
     ref = write_fasta(tmp_path / "ref.fa", {"chr1": "ACGT" * 10})
-    Path(f"{ref}.fai").write_text(fai)
+    Path(f"{ref}.fai").write_text(fai, encoding="utf-8")
     with pytest.raises(api.CommandFailed, match="ref.fa.fai doesn't match ref.fa"):
         api.ref.verify(RefVerifyParams(ref=ref))
-    assert Path(f"{ref}.fai").read_text() == fai  # left for the user to remove
+    assert Path(f"{ref}.fai").read_text(encoding='utf-8') == fai  # fmt: skip  # left for the user to remove
     assert [p.name for p in tmp_path.iterdir() if p.name.startswith(".")] == []
 
 
@@ -262,7 +262,7 @@ def test_verify_fails_a_gzi_from_another_file(tmp_path):
 def test_verify_writes_a_missing_index_and_fails_a_stale_dict(tmp_path):
     ref = _bgzipped_fasta(tmp_path, _random_seqs())
     (tmp_path / "ref.dict").write_text(
-        "@HD\tVN:1.0\n@SQ\tSN:chr1\tLN:3000\n@SQ\tSN:chr2\tLN:999\n"
+        "@HD\tVN:1.0\n@SQ\tSN:chr1\tLN:3000\n@SQ\tSN:chr2\tLN:999\n", encoding="utf-8"
     )
     with pytest.raises(api.CommandFailed, match="ref.dict doesn't match"):
         api.ref.verify(RefVerifyParams(ref=ref))
@@ -335,7 +335,7 @@ def _fake_library(root: Path) -> Path:
     gdir.mkdir(parents=True)
     ref_dir.mkdir()
     (gdir / "hg38.fa.gz").write_bytes(b"x" * 2 * 1024 * 1024)
-    (gdir / "hg38.fa.gz.fai").write_text("chr1\t1\n")
+    (gdir / "hg38.fa.gz.fai").write_text("chr1\t1\n", encoding="utf-8")
     for name in ("hg38.fa.gz.gzi", "hg38_ncnt.csv", "UU_Cfam_GSD_1.0_ncnt.csv"):
         (gdir / name).touch()
     (gdir / "hs37d5.fa.gz.partial").write_bytes(b"x")
@@ -343,9 +343,9 @@ def _fake_library(root: Path) -> Path:
     (root / "vep" / "homo_sapiens" / "113_GRCh38").mkdir(parents=True)
     (root / "vep" / "canis_lupus_familiaris").mkdir(parents=True)
     for name in ("genes_hg19.tsv", "genes_hg38.tsv", "clinvar_hg38.vcf.gz"):
-        (ref_dir / name).write_text("")
-    (ref_dir / "phylop_hg19.bw").write_text("")
-    (ref_dir / "gnomad_hg38.vcf.bgz").write_text("")
+        (ref_dir / name).write_text("", encoding="utf-8")
+    (ref_dir / "phylop_hg19.bw").write_text("", encoding="utf-8")
+    (ref_dir / "gnomad_hg38.vcf.bgz").write_text("", encoding="utf-8")
     return root
 
 
@@ -378,7 +378,7 @@ def test_issue_947_api_library_list_gives_the_listing_as_details_and_text(
     # #478: a FASTA in the genomes folder names that library.
     lib = _fake_library(tmp_path / "lib")
     index = lib / "genomes" / "hg38.fa.gz.fai"
-    index.write_text("chr1\t1\n", newline=newline)
+    index.write_text("chr1\t1\n", encoding="utf-8", newline=newline)
 
     result = api.ref.library_list(
         RefLibraryListParams(ref=lib / "genomes" / "hg38.fa.gz")
@@ -561,7 +561,7 @@ def test_download_size_lookup_does_not_hold_up_the_process_exit(tmp_path):
         done = subprocess.run(
             [sys.executable, "-c", script, str(tmp_path), url],
             capture_output=True,
-            text=True,
+            encoding="utf-8",
             timeout=60,
         )
         elapsed = time.monotonic() - start
@@ -741,7 +741,7 @@ def test_a_later_mirror_replaces_a_corrupt_installed_genome(tmp_path, server, ca
     genomes = tmp_path / "genomes"
     genomes.mkdir()
     (genomes / "hs38.fa.gz").write_bytes(TINY_FA_GZ[: len(TINY_FA_GZ) // 2])
-    (genomes / "hs38.fa.gz.fai").write_text("chr1\t260\t6\t260\t261\n")
+    (genomes / "hs38.fa.gz.fai").write_text("chr1\t260\t6\t260\t261\n", encoding="utf-8")  # fmt: skip
 
     _install(tmp_path, "hs38")
 
@@ -769,7 +769,7 @@ def menu_library(tmp_path, server, catalog):
     genomes = tmp_path / "genomes"
     genomes.mkdir()
     (genomes / "tiny.fa.gz").write_bytes(b"stale")
-    (genomes / "tiny.fa.gz.fai").write_text("chrOld\t5\n")
+    (genomes / "tiny.fa.gz.fai").write_text("chrOld\t5\n", encoding="utf-8")
     server.etags = True
     server.leave_partial(
         catalog[1]["url"], genomes / "part.fa.gz", TINY_FA_GZ[: len(TINY_FA_GZ) // 3]
@@ -944,8 +944,8 @@ def test_issue_825_library_delete_waits_for_no_index_build(tmp_path, genomes):
 
     # A lock its run left behind when it died doesn't stop the delete.
     Path(f"{fasta}.dense-sa.lock").write_text(
-        json.dumps({"pid": 2**22 + 1, "created": 0, "host": socket.gethostname()})
-    )
+        json.dumps({"pid": 2**22 + 1, "created": 0, "host": socket.gethostname()}), encoding='utf-8'
+    )  # fmt: skip
     result = api.ref.library_delete(params)
     assert not fasta.exists()
     assert sorted(p.name for p in (lib / "genomes").iterdir()) == [
@@ -982,10 +982,9 @@ def test_gene_map_command_installs_and_deletes_both_builds(tmp_path, ucsc, capsy
     api.ref.gene_map(RefGeneMapParams(ref=tmp_path, delete=False))
     assert capsys.readouterr().out == ""
     assert _gene_maps(tmp_path) == ["genes_hg19.tsv", "genes_hg38.tsv"]
-    assert (
-        "BRCA1\tchr17\t43044295\t43125364"
-        in (tmp_path / "downloads" / "genes_hg38.tsv").read_text()
-    )
+    assert "BRCA1\tchr17\t43044295\t43125364" in (
+        tmp_path / "downloads" / "genes_hg38.tsv"
+    ).read_text(encoding="utf-8")
 
     with patch.object(
         sys,
@@ -1002,7 +1001,7 @@ def test_a_fasta_ref_names_the_library_above_its_genomes_folder(tmp_path, ucsc):
     # reference) treated the FASTA itself as the library folder.
     fasta = tmp_path / "genomes" / "hg38.fa"
     fasta.parent.mkdir()
-    fasta.write_text(">chr1\nA\n")
+    fasta.write_text(">chr1\nA\n", encoding="utf-8")
     api.ref.gene_map(RefGeneMapParams(ref=fasta, delete=False))
     assert _gene_maps(tmp_path) == ["genes_hg19.tsv", "genes_hg38.tsv"]
 
@@ -1056,7 +1055,7 @@ ALPHAMISSENSE_TSV = (
 def _bgzf(tmp_path: Path, text: str, index: bool) -> dict[str, bytes]:
     """A BGZF VCF as served, and with index its published .tbi."""
     vcf = tmp_path / "served.vcf"
-    vcf.write_text(text)
+    vcf.write_text(text, encoding="utf-8")
     served = Path(bgzip_index(vcf))
     files = {"": served.read_bytes()}
     if index:
@@ -1168,7 +1167,7 @@ def test_pharmgkb_command_builds_its_table(tmp_path, monkeypatch, server):
 
     api.ref.pharmgkb(api.RefPharmgkbParams(ref=tmp_path))
 
-    with gzip.open(tmp_path / "downloads" / "pharmgkb_hg38.tsv.gz", "rt") as f:
+    with gzip.open(tmp_path / "downloads" / "pharmgkb_hg38.tsv.gz", "rt", encoding="utf-8") as f:  # fmt: skip
         assert "chr16\t31096368\tC\tT\trs200|VKORC1|1A|Dosage|warfarin" in f.read()
 
 

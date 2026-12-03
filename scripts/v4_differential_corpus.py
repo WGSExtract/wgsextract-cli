@@ -54,7 +54,7 @@ class CorpusError(RuntimeError):
 
 
 def load_corpus() -> dict[str, Any]:
-    corpus: dict[str, Any] = json.loads(CORPUS.read_text())
+    corpus: dict[str, Any] = json.loads(CORPUS.read_text(encoding="utf-8"))
     return corpus
 
 
@@ -113,7 +113,7 @@ def file_hashes(root: Path) -> dict[str, dict[str, Any]]:
 def write_evidence(outdir: Path, name: str, evidence: dict[str, Any]) -> Path:
     outdir.mkdir(parents=True, exist_ok=True)
     path = outdir / name
-    path.write_text(json.dumps(evidence, indent=2) + "\n")
+    path.write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
     return path
 
 
@@ -212,7 +212,7 @@ def fetch_reference(cache: Path, public: dict[str, Any], source: Path | None) ->
                 shutil.copyfileobj(src, dst)
             packed.unlink()
         else:
-            with fasta.open("w") as handle:
+            with fasta.open("w", encoding="utf-8") as handle:
                 run([tool("samtools"), "faidx", source, spec["contig"]], stdout=handle)
         run([tool("samtools"), "faidx", fasta])
     if contig_md5(fasta, spec["contig"]) != spec["md5"]:
@@ -266,7 +266,7 @@ def fetch(cache: Path, confirmed: bool, reference: Path | None) -> int:
 
     targets = cache / "targets.tab"
     all_snps = reflib / "microarray" / "All_SNPs_hg38_ref.tab.gz"
-    with targets.open("w") as handle:
+    with targets.open("w", encoding="utf-8") as handle:
         run([tool("tabix"), all_snps, public["region"]], stdout=handle)
     if sha256(targets) != public["targets_sha256"]:
         raise CorpusError("The v8 target subset does not match its pinned SHA-256.")
@@ -295,7 +295,7 @@ def fetch(cache: Path, confirmed: bool, reference: Path | None) -> int:
 
 def kit_rows(path: Path) -> dict[str, tuple[str, ...]]:
     rows = {}
-    for line in path.read_text().splitlines():
+    for line in path.read_text(encoding="utf-8").splitlines():
         if line.startswith("#") or not line.strip():
             continue
         rsid, *fields = line.split("\t")
@@ -304,7 +304,11 @@ def kit_rows(path: Path) -> dict[str, tuple[str, ...]]:
 
 
 def v44_2_outputs(path: Path) -> dict[str, dict[str, str]]:
-    lines = [row for row in path.read_text().splitlines() if not row.startswith("#")]
+    lines = [
+        row
+        for row in path.read_text(encoding="utf-8").splitlines()
+        if not row.startswith("#")
+    ]
     header = lines[0].split("\t")
     return {
         f[0]: dict(zip(header, f, strict=True))
@@ -388,7 +392,8 @@ def public_run(cache: Path, outdir: Path) -> int:
     work.mkdir(parents=True)
     config = work / "config.toml"
     config.write_text(
-        f'reference_library = "{(cache / "reflib").resolve().as_posix()}"\n'
+        f'reference_library = "{(cache / "reflib").resolve().as_posix()}"\n',
+        encoding="utf-8",
     )
     v44_2 = v44_2_outputs(ROOT / public["v44_2_outputs"])
     checks: dict[str, dict[str, Any]] = {}
@@ -497,7 +502,7 @@ def public_run(cache: Path, outdir: Path) -> int:
         if not line.startswith("@SQ") or f"\tSN:{contig}\t" in f"{line}\t"
     ]
     sam_file = work / "chr20-header.sam"
-    sam_file.write_text("\n".join(kept) + "\n")
+    sam_file.write_text("\n".join(kept) + "\n", encoding="utf-8")
     indel_bam = work / "HG00096.chr20-header.bam"
     run([tool("samtools"), "view", "-b", "-o", indel_bam, sam_file])
     sam_file.unlink()

@@ -87,7 +87,7 @@ def test_1379_renamed_samples_lose_their_calling_ancestry(tmp_path: Path) -> Non
     assert _call_snps(sample, calls)[0] == 0
     vcf = calls / "snps.vcf.gz"
     names = tmp_path / "names.txt"
-    names.write_text("NA12878\n")
+    names.write_text("NA12878\n", encoding="utf-8")
     renamed = tmp_path / "renamed.vcf.gz"
     run_command(
         ["bcftools", "reheader", "-s", str(names), "-o", str(renamed), str(vcf)]
@@ -296,7 +296,8 @@ def test_1379_a_pipe_named_like_a_manifest_never_blocks_the_result(
 
     vcf = tmp_path / "calls.vcf"
     vcf.write_text(
-        "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n",
+        encoding="utf-8",
     )
     (tmp_path / "manifests").mkdir()
     os.mkfifo(tmp_path / "manifests" / "calls.vcf.manifest.json")
@@ -325,7 +326,7 @@ def test_1379_reads_vouch_only_for_vcfs_named_by_their_sample(tmp_path: Path) ->
     (calls / "manifests" / "snps.vcf.manifest.json").unlink()  # an external VCF
     vcf = calls / "snps.vcf.gz"
     names = tmp_path / "names.txt"
-    names.write_text("lab-id-7\n")
+    names.write_text("lab-id-7\n", encoding="utf-8")
     lab = tmp_path / "lab.vcf.gz"
     run_command(["bcftools", "reheader", "-s", str(names), "-o", str(lab), str(vcf)])
     run_command(["tabix", "-p", "vcf", str(lab)])
@@ -355,7 +356,7 @@ def test_1379_a_malformed_manifest_beside_calls_only_loses_their_producer(
     calls = tmp_path / "calls"
     assert _call_snps(sample, calls)[0] == 0
     (calls / "manifests" / "snps.vcf.manifest.json").write_text(
-        json.dumps({"schema": "wgsextract.result/1", "outputs": 1})
+        json.dumps({"schema": "wgsextract.result/1", "outputs": 1}), encoding="utf-8"
     )
     other = _bam(tmp_path / "other.bam", 3000, sample="NA12878")
     code, stdout, _ = run_cli([
@@ -415,9 +416,9 @@ def test_1379_a_neighbouring_manifest_is_trusted_only_when_well_formed(
     calls = tmp_path / "calls"
     assert _call_snps(sample, calls)[0] == 0
     path = calls / "manifests" / "snps.vcf.manifest.json"
-    document = json.loads(path.read_text())
+    document = json.loads(path.read_text(encoding="utf-8"))
     _output(document, "snps")["artifact"][field] = value
-    path.write_text(json.dumps(document))
+    path.write_text(json.dumps(document), encoding="utf-8")
     other = _bam(tmp_path / "other.bam", 3000, sample="NA12878")
     code, stdout, _ = run_cli([
         "--json", "analyze", "comprehensive", "--dry-run", "--input", other,

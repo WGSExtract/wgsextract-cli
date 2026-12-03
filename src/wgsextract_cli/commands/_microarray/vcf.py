@@ -70,7 +70,7 @@ def split_snps_by_chrom(ref_vcf_tab: str, outdir: str) -> dict[str, str]:
         for chrom in chroms:
             chrom_out = str(Path(outdir, f"snps_{chrom}.tab"))
             # tabix extraction is very fast
-            with open(chrom_out, "w", newline="\n") as f:
+            with open(chrom_out, "w", encoding="utf-8", newline="\n") as f:
                 run_command(["tabix", ref_vcf_tab, chrom], stdout=f)
             chrom_files[chrom] = chrom_out
 
@@ -95,7 +95,7 @@ def split_snps_by_chrom(ref_vcf_tab: str, outdir: str) -> dict[str, str]:
                 if chrom not in handles:
                     chrom_files[chrom] = str(Path(outdir, f"snps_{chrom}.tab"))
                     handles[chrom] = stack.enter_context(
-                        open(chrom_files[chrom], "w", newline="\n")
+                        open(chrom_files[chrom], "w", encoding="utf-8", newline="\n")
                     )
                 handles[chrom].write(line)
 
@@ -186,7 +186,7 @@ def _prepare_vcf_target_tab_for_input(
     normalized_tab = str(Path(outdir, "input_chrom_targets.tab"))
     with (
         _open_text(ref_vcf_tab) as source,
-        open(normalized_tab, "w", newline="\n") as destination,
+        open(normalized_tab, "w", encoding="utf-8", newline="\n") as destination,
     ):
         for line in source:
             if line.startswith("#") or not line.strip():
@@ -268,7 +268,7 @@ def _last_deep_position(vcf: str) -> int:
 
 
 def _vcf_lines(vcf: str) -> tuple[list[str], list[str]]:
-    with gzip.open(vcf, "rt", newline="\n") as source:
+    with gzip.open(vcf, "rt", encoding="utf-8", newline="\n") as source:
         lines = source.readlines()
     split = next((i for i, line in enumerate(lines) if line[0] != "#"), len(lines))
     return lines[:split], lines[split:]
@@ -331,7 +331,7 @@ def _recall_deep_contigs(
                 f"Recalling deep sites on {chrom} produced different sites."
             )
         merged = str(Path(work_dir, f"{chrom}_deep.vcf"))
-        with open(merged, "w", newline="\n") as destination:
+        with open(merged, "w", encoding="utf-8", newline="\n") as destination:
             destination.writelines([*header, *by_chrom[chrom], *records[tail:]])
         run_command(["bgzip", "-f", merged])
         move_file(merged + ".gz", chunks[chrom])
@@ -436,7 +436,7 @@ def _expand_gvcf_targets(
         targets = _target_positions(ref_vcf_tab)
         # A variant record overlapping a block (DRAGEN writes some) outranks it.
         called: dict[str, set[int]] = {}
-        with overlapping.open() as source:
+        with overlapping.open(encoding="utf-8") as source:
             for line in source:
                 if not line.startswith("#"):
                     chrom, start, _, _, alt, _, _, info, _ = line.split("\t", 8)
@@ -444,9 +444,9 @@ def _expand_gvcf_targets(
                         called.setdefault(chrom, set()).add(int(start))
         # Pass 1: block records per target, REF left for one samtools pass.
         with (
-            overlapping.open() as source,
-            records.open("w", newline="\n") as out,
-            regions.open("w", newline="\n") as wanted,
+            overlapping.open(encoding="utf-8") as source,
+            records.open("w", encoding="utf-8", newline="\n") as out,
+            regions.open("w", encoding="utf-8", newline="\n") as wanted,
         ):
             depth_defined = False
             for line in source:
@@ -514,7 +514,10 @@ def _expand_gvcf_targets(
             for line in (_command_lines(faidx, work) if expanded else [])
             if not line.startswith(">")
         )
-        with records.open() as source, filled.open("w", newline="\n") as out:
+        with (
+            records.open(encoding="utf-8") as source,
+            filled.open("w", encoding="utf-8", newline="\n") as out,
+        ):
             for line in source:
                 fields = line.split("\t", 8)
                 if len(fields) > 7 and fields[7] == _EXPANDED:

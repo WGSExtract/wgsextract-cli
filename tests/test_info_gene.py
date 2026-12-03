@@ -110,7 +110,8 @@ def _vcf(tmp_path: Path, *, annotated: bool = True, second: str | None = None) -
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1"
         + (f"\t{second}" if second else "")
         + "\n"
-        + body
+        + body,
+        encoding="utf-8",
     )
     return bgzip_index(plain)
 
@@ -140,7 +141,9 @@ def test_1900_multi_sample_commands_select_the_person_not_the_first_column(
     config = _config(tmp_path, library)
     sample = "^S2,other"
     if selection == "workspace":
-        (tmp_path / "genome-config.toml").write_text(f'vcf_sample = "{sample}"\n')
+        (tmp_path / "genome-config.toml").write_text(
+            f'vcf_sample = "{sample}"\n', encoding="utf-8"
+        )
     if selection in {"config", "explicit"}:
         default = sample if selection == "config" else "S1"
         with config.open("a", encoding="utf-8") as file:
@@ -163,7 +166,7 @@ def test_1900_multi_sample_commands_select_the_person_not_the_first_column(
     else:
         assert code == 0, stderr
         (table,) = (tmp_path / "tables").glob("*.tsv")
-        with table.open() as file:
+        with table.open(encoding="utf-8") as file:
             assert [row["pos"] for row in csv.DictReader(file, delimiter="\t")] == [
                 "43047650"
             ]
@@ -245,7 +248,7 @@ def test_1166_export_writes_one_filter_as_tsv(tmp_path: Path, library: Path) -> 
     )  # fmt: skip
     table = out / "sample_BRCA1_clinvar-plp_variants.tsv"
     assert [o["path"] for o in result["outputs"]] == [str(table)]
-    with open(table, newline="") as f:
+    with open(table, encoding="utf-8", newline="") as f:
         rows = list(
             csv.DictReader((x for x in f if not x.startswith("#")), delimiter="\t")
         )

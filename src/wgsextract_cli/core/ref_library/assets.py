@@ -137,7 +137,7 @@ def sequence_dictionary(fasta: PathInput) -> list[dict[str, str]] | None:
     dict_path = Path(reference_dict_path(fasta))
     try:
         if dict_path.is_file():
-            text = dict_path.read_text()
+            text = dict_path.read_text(encoding="utf-8")
         else:
             cmd = ["samtools", "dict", fspath(fasta)]
             text = run_command(cmd, capture_output=True).stdout
@@ -303,7 +303,9 @@ def fasta_index_build(
     dict_path = Path(reference_dict_path(fasta))
     try:
         dictionary = (
-            header_sequences(dict_path.read_text()) if dict_path.is_file() else []
+            header_sequences(dict_path.read_text(encoding="utf-8"))
+            if dict_path.is_file()
+            else []
         )
     except (OSError, UnicodeDecodeError):
         dictionary = []

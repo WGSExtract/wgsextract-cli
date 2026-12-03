@@ -462,7 +462,7 @@ class FakeDeepVariant:
         python_tool(self.native_bin, "wgse-deepvariant", header + _DV_WGSE)
 
     def _save(self) -> None:
-        (self.root / "state.json").write_text(json.dumps(self._state))
+        (self.root / "state.json").write_text(json.dumps(self._state), encoding="utf-8")
 
     def fail(
         self,
@@ -498,7 +498,7 @@ class FakeDeepVariant:
     def runs(self, tool: str | None = None) -> list[dict[str, Any]]:
         log = self.root / "runs.jsonl"
         records = (
-            [json.loads(line) for line in log.read_text().splitlines()]
+            [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
             if log.exists()
             else []
         )

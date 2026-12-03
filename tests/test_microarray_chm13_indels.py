@@ -232,7 +232,8 @@ def test_par_boundaries_masked_y_and_mt_are_not_diploid_or_reference_filled(tmp_
         "chrX\t1\t80\tM\t2\nchrX\t81\t1000\tM\t1\n"
         "chrX\t1\t1000\tF\t2\nchrY\t1\t80\tM\t0\n"
         "chrY\t81\t1000\tM\t1\nchrY\t1\t1000\tF\t0\n"
-        "chrM\t1\t1000\tM\t1\nchrM\t1\t1000\tF\t1\n"
+        "chrM\t1\t1000\tM\t1\nchrM\t1\t1000\tF\t1\n",
+        encoding="utf-8",
     )
     for chrom, sex, expected in (
         ("chrX", "M", 1),
@@ -280,13 +281,14 @@ def test_real_alignment_native_mapping_normalization_and_vendor_only_overlay(
     root = tmp_path / "templates"
     (root / "raw_file_templates/body").mkdir(parents=True)
     (root / "raw_file_templates/body/23andMe_V4.txt").write_text(
-        f"rsProbe\t{suffix}\t700\nrsAlias\t{suffix}\t700\n"
+        f"rsProbe\t{suffix}\t700\nrsAlias\t{suffix}\t700\n", encoding="utf-8"
     )
     context = sequence[740:800] + "[GT/-]" + sequence[802:862]
     manifest = tmp_path / "manifest.csv"
     manifest.write_text(
         "Name,SNP,GenomeBuild,Chr,MapInfo,SourceSeq\n"
-        f"rsProbe,[I/D],37,{suffix},700,{context}\n"
+        f"rsProbe,[I/D],37,{suffix},700,{context}\n",
+        encoding="utf-8",
     )
     mapping = load_site_map(
         write_site_map(
@@ -330,9 +332,12 @@ def test_real_alignment_native_mapping_normalization_and_vendor_only_overlay(
     ploidy = tmp_path / "ploidy"
     male = 1 if kind.startswith("haploid_") else 2
     female = 0 if suffix == "Y" else 1 if suffix == "MT" else 2
-    ploidy.write_text(f"{chrom}\t1\t2000\tM\t{male}\n{chrom}\t1\t2000\tF\t{female}\n")
+    ploidy.write_text(
+        f"{chrom}\t1\t2000\tM\t{male}\n{chrom}\t1\t2000\tF\t{female}\n",
+        encoding="utf-8",
+    )
     sample_sex = tmp_path / "sex"
-    sample_sex.write_text("public-test\tM\n")
+    sample_sex.write_text("public-test\tM\n", encoding="utf-8")
     sex_args = (
         ["--samples-file", str(sample_sex)] if kind.startswith("haploid_") else []
     )
@@ -351,7 +356,7 @@ def test_real_alignment_native_mapping_normalization_and_vendor_only_overlay(
         threads="1",
     )
     assert result == {"23andMe_V4": {("rsProbe", suffix, "700"): expected}}
-    summary = json.loads((out / "summary.json").read_text())
+    summary = json.loads((out / "summary.json").read_text(encoding="utf-8"))
     assert summary["counts"]["verified_normalized_callable_probes"] == (
         0 if kind == "female_Y" else 1
     )

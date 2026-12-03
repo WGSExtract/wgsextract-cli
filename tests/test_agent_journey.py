@@ -29,6 +29,7 @@ def _cli(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
         [sys.executable, "-m", "wgsextract_cli.main", *args],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=check,
     )
 
@@ -52,7 +53,7 @@ def test_an_agent_gets_from_top_level_help_to_a_23andme_file(tmp_path: Path):
     shutil.copy(
         templates / "body" / "23andMe_V3.txt", templates / "body" / "23andMe_V5_1.txt"
     )
-    (templates / "body" / "23andMe_V5_2.txt").write_text("")
+    (templates / "body" / "23andMe_V5_2.txt").write_text("", encoding="utf-8")
     bam = _sample_bam(tmp_path, seq)
     target = build_genome_wide_target(str(library), "hg19", [str(library)])
     sample_target = f"{Path(bam).with_suffix('')}.targets.tab.gz"
@@ -61,7 +62,8 @@ def test_an_agent_gets_from_top_level_help_to_a_23andme_file(tmp_path: Path):
     config = tmp_path / "config.toml"
     config.write_text(
         f'reference_library = "{library.as_posix()}"\n'
-        + state_directory_setting(tmp_path)
+        + state_directory_setting(tmp_path),
+        encoding="utf-8",
     )
 
     # 1. The top-level help names the machine-readable index.
@@ -116,7 +118,7 @@ def test_an_agent_gets_from_top_level_help_to_a_23andme_file(tmp_path: Path):
     )
     genotypes = {
         line.split("\t")[0]: line.split("\t")[3].strip()
-        for line in kit.read_text().splitlines()
+        for line in kit.read_text(encoding="utf-8").splitlines()
         if not line.startswith("#")
     }
     assert genotypes == {rsid: genotype for rsid, _, genotype in MARKERS}

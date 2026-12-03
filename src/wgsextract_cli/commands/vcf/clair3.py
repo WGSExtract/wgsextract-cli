@@ -357,7 +357,7 @@ def clair3_errors(output: Path, limit: int = 8) -> str:
     for log in logs:
         if not log.is_file() or log.name.startswith("parallel_"):
             continue  # GNU parallel job tables.
-        for line in log.read_text(errors="replace").splitlines():
+        for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
             line = line.strip()
             if _ERROR_LINE.search(line):
                 seen.setdefault(line, None)

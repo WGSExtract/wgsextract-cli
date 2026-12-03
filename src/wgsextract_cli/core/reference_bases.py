@@ -34,7 +34,9 @@ def verified_reference_bases(
             if (alias := match_chromosome_name(contig, names))
         }
         regions = work / "reference-bases.txt"
-        regions.write_text("".join(f"{r}\n" for r in queries), newline="\n")
+        regions.write_text(
+            "".join(f"{r}\n" for r in queries), encoding="utf-8", newline="\n"
+        )
         if queries:
             text = run_command(
                 ["samtools", "faidx", "-r", str(regions), fasta], capture_output=True
@@ -62,6 +64,7 @@ def verified_reference_bases(
             for alias, c in aliases.items()
             for pos in by_contig[c]
         ),
+        encoding="utf-8",
         newline="\n",
     )
     if not aliases:

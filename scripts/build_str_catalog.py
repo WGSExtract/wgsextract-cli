@@ -159,11 +159,15 @@ def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     for build_name in ("hg38", "hg19"):
         rows = build(build_name, args.cache)
-        with open(OUT / f"{build_name}.longtr.bed", "w", newline="\n") as f:
+        with open(
+            OUT / f"{build_name}.longtr.bed", "w", encoding="utf-8", newline="\n"
+        ) as f:
             f.write(CHANGE_NOTICE)
             for chrom, start, end, motifs, name in rows:
                 f.write(f"{chrom}\t{start + 1}\t{end}\t{','.join(motifs)}\t{name}\n")
-        with open(OUT / f"{build_name}.strkit.bed", "w", newline="\n") as f:
+        with open(
+            OUT / f"{build_name}.strkit.bed", "w", encoding="utf-8", newline="\n"
+        ) as f:
             f.write(CHANGE_NOTICE)
             for chrom, start, end, motifs, name in rows:
                 f.write(f"{chrom}\t{start}\t{end}\tID={name};MOTIF={iupac(motifs)}\n")
@@ -175,7 +179,9 @@ def main() -> None:
             for path in sorted(OUT.glob("*.bed"))
         },
     }
-    (OUT / "provenance.json").write_text(json.dumps(provenance, indent=2) + "\n")
+    (OUT / "provenance.json").write_text(
+        json.dumps(provenance, indent=2) + "\n", encoding="utf-8"
+    )
 
 
 if __name__ == "__main__":

@@ -106,7 +106,7 @@ def test_path_guard_checks_the_library_above_a_genomes_fasta(tmp_path, op):
     genomes = tmp_path / "library" / "genomes"
     genomes.mkdir(parents=True)
     fasta = genomes / "hg38.fa"
-    fasta.write_text(">chr1\nA\n")
+    fasta.write_text(">chr1\nA\n", encoding="utf-8")
     params = params_from_json(find(op), {"ref": str(fasta)})
     with pytest.raises(RequestError) as refused:
         PathGuard([genomes]).check(params)
@@ -124,7 +124,7 @@ def test_path_guard_checks_the_library_of_a_home_relative_fasta(
         monkeypatch.setenv(name, str(tmp_path))
     genomes = tmp_path / "lib" / "genomes"
     genomes.mkdir(parents=True)
-    (genomes / "x.fa").write_text(">chr1\nA\n")
+    (genomes / "x.fa").write_text(">chr1\nA\n", encoding="utf-8")
     with _serve(tmp_path, [genomes]) as client:
         status, body = client.request(
             "POST", f"/ops/{op}", {"ref": "~/lib/genomes/x.fa"}
@@ -140,7 +140,7 @@ def test_732_imputation_checks_the_library_above_an_allowed_fasta(tmp_path, op):
     genomes = tmp_path / "library" / "genomes"
     genomes.mkdir(parents=True)
     fasta = genomes / "hg38.fa"
-    fasta.write_text(">chr20\nA\n")
+    fasta.write_text(">chr20\nA\n", encoding="utf-8")
     request = {"ref": str(fasta), "chromosomes": "chr20"}
     if op == "vcf/impute":
         request["vcf_input"] = str(genomes / "chip.vcf.gz")
@@ -165,7 +165,7 @@ def test_732_omitted_imputation_ref_cannot_escape_allowed_roots(
     genomes = outside / "genomes"
     genomes.mkdir(parents=True)
     fasta = genomes / "hg38.fa"
-    fasta.write_text(">chr20\nA\n")
+    fasta.write_text(">chr20\nA\n", encoding="utf-8")
     monkeypatch.delitem(settings, "reference_fasta", raising=False)
     monkeypatch.setitem(settings, "reference_library", str(outside))
     if configured == "reference_fasta":
@@ -193,7 +193,8 @@ def test_1287_audit_guards_the_implicit_calibration_model(
     allowed.mkdir()
     panel = allowed / "research.toml"
     panel.write_text(
-        "[calibration]\n" if activation in {"panel", "home_relative_panel"} else ""
+        "[calibration]\n" if activation in {"panel", "home_relative_panel"} else "",
+        encoding="utf-8",
     )
     reference = tmp_path / "outside"
     monkeypatch.setitem(settings, "reference_library", str(reference))
@@ -258,7 +259,8 @@ def test_1429_audit_guards_implicit_gnomad_counts_with_custom_exons(
     panel.write_text(
         '[calibration]\nmatch_on = ["callable_cds_bp", "gnomad_expected_syn"]\n'
         if activation == "panel"
-        else ""
+        else "",
+        encoding="utf-8",
     )
     reference = tmp_path / "outside"
     monkeypatch.setitem(settings, "reference_library", str(reference))
@@ -398,7 +400,8 @@ def test_732_imputation_rejects_escaping_panel_paths(tmp_path, op, escape):
                 pytest.skip("symlinks are unavailable")
         else:
             (chrom / ".installed.json").write_text(
-                json.dumps({"chunks": [["input", "output", str(outside / "ref.bin")]]})
+                json.dumps({"chunks": [["input", "output", str(outside / "ref.bin")]]}),
+                encoding="utf-8",
             )
     request = {"ref": str(library), "chromosomes": "chr20"}
     if op == "vcf/impute":
@@ -451,7 +454,7 @@ def test_a_library_list_request_checks_the_library_it_falls_back_to(
 
     fasta = tmp_path / "outside" / "genomes" / "hg38.fa"
     fasta.parent.mkdir(parents=True)
-    fasta.write_text(">chr1\nA\n")
+    fasta.write_text(">chr1\nA\n", encoding="utf-8")
     # The FASTA's library comes first, even when reference_library is allowed.
     monkeypatch.setitem(settings, "reference_library", str(work))
     monkeypatch.setitem(settings, key, str(tmp_path / value))
@@ -471,7 +474,7 @@ def test_path_guard_checks_the_library_of_a_fasta_named_through_dotdot(tmp_path,
     # collapsed the `..` and read the library above.
     genomes = tmp_path / "lib" / "genomes"
     genomes.mkdir(parents=True)
-    (genomes / "x.fa").write_text(">chr1\nA\n")
+    (genomes / "x.fa").write_text(">chr1\nA\n", encoding="utf-8")
     params = params_from_json(find(op), {"ref": f"{genomes}/absent/../x.fa"})
     with pytest.raises(RequestError, match="outside the folders"):
         PathGuard([genomes]).check(params)
@@ -485,7 +488,7 @@ def test_a_library_list_request_checks_a_configured_fasta_link(
     from wgsextract_cli.core.config import settings
 
     outside = tmp_path / "outside.fa"
-    outside.write_text(">chr1\nA\n")
+    outside.write_text(">chr1\nA\n", encoding="utf-8")
     (work / "genomes").mkdir()
     link = work / "genomes" / "hg38.fa"
     try:
@@ -505,7 +508,7 @@ def test_path_guard_checks_the_library_hla_typing_builds_its_index_in(tmp_path):
     genomes = tmp_path / "library" / "genomes"
     genomes.mkdir(parents=True)
     fasta = genomes / "hg38.fa"
-    fasta.write_text(">chr1\nA\n")
+    fasta.write_text(">chr1\nA\n", encoding="utf-8")
     request = {"input": str(genomes / "a.bam"), "ref": str(fasta)}
     with pytest.raises(RequestError) as refused:
         PathGuard([genomes]).check(params_from_json(find("typing/hla"), request))
@@ -529,7 +532,7 @@ def test_path_guard_checks_where_hla_typing_would_build_its_index(
     library = tmp_path / "library"
     (library / "genomes").mkdir(parents=True)
     fasta = library / "genomes" / "hg38.fa"
-    fasta.write_text(">chr1\nA\n")
+    fasta.write_text(">chr1\nA\n", encoding="utf-8")
     request = {"input": str(library / "a.bam"), "ref": str(fasta)}
     PathGuard([library]).check(params_from_json(find("typing/hla"), request))
 

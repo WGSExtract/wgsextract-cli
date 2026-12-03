@@ -42,9 +42,10 @@ def test_837_review_phased_mnv_findings_survive_valid_input_representations(
         sample.write_text(
             "".join(
                 s
-                for s in sample.read_text().splitlines(keepends=True)
+                for s in sample.read_text(encoding="utf-8").splitlines(keepends=True)
                 if not s.startswith(("##FORMAT=<ID=DP,", "##FORMAT=<ID=GQ,"))
-            )
+            ),
+            encoding="utf-8",
         )
     resource = vcf(tmp_path / "resource.vcf", [MNV], resource=True)
     if case == "uppercase":
@@ -55,7 +56,9 @@ def test_837_review_phased_mnv_findings_survive_valid_input_representations(
     if case == "multiallelic":
         assert finding[9].split(":")[0] == "1|0"
     if case == "missing_end":
-        document = json.loads(next(out.glob("manifests/*.manifest.json")).read_text())
+        document = json.loads(
+            next(out.glob("manifests/*.manifest.json")).read_text(encoding="utf-8")
+        )
         assert document["metrics"]["clinvar_mnv_indexed_records"] == 2
         assert len(records(out / "clinvar_annotated.vcf.gz")) == 4
 
@@ -159,7 +162,7 @@ def test_841_table_keeps_review_vectors_separate_for_each_alt(tmp_path):
             for tag in ("CLNSIG", "CLNREVSTAT", "WGSE_CLINVAR_ID", "CLNSIGCONF")
         ),
     )
-    lines = sample.read_text().splitlines()
+    lines = sample.read_text(encoding="utf-8").splitlines()
     header = variant_table.parse_header(s for s in lines if s.startswith("#"))
     rows = [
         dict(zip(variant_table.COLUMN_NAMES, row, strict=True))
@@ -187,7 +190,10 @@ def test_841_transferred_review_stars_follow_each_resource_alt(tmp_path):
     )
     for tag in ("CLNSIG", "CLNREVSTAT"):
         resource.write_text(
-            resource.read_text().replace(f"ID={tag},Number=.", f"ID={tag},Number=A")
+            resource.read_text(encoding="utf-8").replace(
+                f"ID={tag},Number=.", f"ID={tag},Number=A"
+            ),
+            encoding="utf-8",
         )
     out = tmp_path / "out"
     annotate(out, sample, resource, ref)
@@ -219,7 +225,9 @@ def test_841_conflict_confidence_never_changes_pathogenic_counts_or_warnings(tmp
     )
     out = tmp_path / "out"
     annotate(out, sample, resource, ref)
-    document = json.loads(next(out.glob("manifests/*.manifest.json")).read_text())
+    document = json.loads(
+        next(out.glob("manifests/*.manifest.json")).read_text(encoding="utf-8")
+    )
     assert document["metrics"]["confidence_low"] == 1
     assert document["metrics"]["clinvar_conflict_confidence_low"] == 1
     assert [w["code"] for w in document["warnings"]].count(
@@ -242,10 +250,11 @@ def test_836_only_known_hg19_mito_resource_incompatibility_is_excluded(
         resource=True,
     )
     resource.write_text(
-        resource.read_text().replace(
+        resource.read_text(encoding="utf-8").replace(
             "#CHROM", f"##contig=<ID=MT,length={mito_length}>\n#CHROM"
         )
-        + "MT\t1\t.\tA\tG\t.\tPASS\tCLNSIG=Pathogenic;CLNDN=MAP\tGT\t0/1\n"
+        + "MT\t1\t.\tA\tG\t.\tPASS\tCLNSIG=Pathogenic;CLNDN=MAP\tGT\t0/1\n",
+        encoding="utf-8",
     )
     out = tmp_path / "out"
     if mito_length == 16570:
@@ -253,7 +262,9 @@ def test_836_only_known_hg19_mito_resource_incompatibility_is_excluded(
             annotate(out, sample, resource, ref)
     else:
         assert len(records(annotate(out, sample, resource, ref))) == 1
-        document = json.loads(next(out.glob("manifests/*.manifest.json")).read_text())
+        document = json.loads(
+            next(out.glob("manifests/*.manifest.json")).read_text(encoding="utf-8")
+        )
         assert [
             w["details"]["count"]
             for w in document["warnings"]
@@ -267,9 +278,10 @@ def test_836_indexed_headerless_contigs_still_normalize_and_restore_names(tmp_pa
     sample.write_text(
         "".join(
             s
-            for s in sample.read_text().splitlines(keepends=True)
+            for s in sample.read_text(encoding="utf-8").splitlines(keepends=True)
             if not s.startswith("##contig")
-        )
+        ),
+        encoding="utf-8",
     )
     sample = type(sample)(bgzip_index(sample))
     resource = vcf(
@@ -291,7 +303,8 @@ def test_836_cadd_snv_indexed_subset_avoids_unrelated_resource_records(tmp_path)
         "#Chrom\tPos\tRef\tAlt\tRawScore\tPHRED\n"
         + "1\t1\tT\tG\t0.1\t10\n" * 10000
         + "1\t2\tC\tG\t0.1\t10\n" * 20000
-        + "1\t11\tC\tA\t0.9\t40\n"
+        + "1\t11\tC\tA\t0.9\t40\n",
+        encoding="utf-8",
     )
     out = tmp_path / "out"
     result = cadd(
@@ -315,16 +328,24 @@ def test_836_normalized_resource_cache_invalidates_when_source_changes(tmp_path)
     out = tmp_path / "out"
     annotate(out, sample, resource, ref)
     annotate(out, sample, resource, ref)
-    document = json.loads(next(out.glob("manifests/*.manifest.json")).read_text())
+    document = json.loads(
+        next(out.glob("manifests/*.manifest.json")).read_text(encoding="utf-8")
+    )
     assert document["metrics"]["annotation_normalization_cache_hit"] is True
-    resource.write_text(resource.read_text().replace("Pathogenic", "Benign"))
+    resource.write_text(
+        resource.read_text(encoding="utf-8").replace("Pathogenic", "Benign"),
+        encoding="utf-8",
+    )
     assert records(annotate(out, sample, resource, ref)) == []
 
 
 def test_chain_skips_clinvar_without_fasta_and_keeps_other_annotations(tmp_path):
     sample = vcf(tmp_path / "sample.vcf", ["11 . C A 99 PASS . GT 0/1"])
     sample.write_text(
-        sample.read_text().replace("#CHROM", "##reference=GRCh38\n#CHROM")
+        sample.read_text(encoding="utf-8").replace(
+            "#CHROM", "##reference=GRCh38\n#CHROM"
+        ),
+        encoding="utf-8",
     )
     library = tmp_path / "lib" / "downloads"
     library.mkdir(parents=True)
