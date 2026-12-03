@@ -1,5 +1,6 @@
 """Generated response contracts must describe actual server responses (#929)."""
 
+import gzip
 import json
 import subprocess
 import sys
@@ -406,6 +407,17 @@ def test_1998_tool_estimates_cover_modeled_resources_without_jobs(
         assert clair["temp_bytes"] > 0 and clair["memory_bytes"] > 0
         assert (
             clair["wall_time_class"] == "under_hour" and clair["output_bytes"] is None
+        )
+        compressed_ref = ref.with_name(ref.name + ".gz")
+        compressed_ref.write_bytes(gzip.compress(ref.read_bytes()))
+        Path(f"{compressed_ref}.fai").write_bytes(Path(f"{ref}.fai").read_bytes())
+        compressed = estimate(
+            "vcf/clair3",
+            **{**reads, "ref": str(compressed_ref)},
+            reference_evidence="gvcf",
+        )
+        assert (
+            compressed["temp_bytes"] is None and "temp_bytes" in compressed["unknown"]
         )
         dv = estimate("vcf/deepvariant", **reads, model_type="WGS")
         if (

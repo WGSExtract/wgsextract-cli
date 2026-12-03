@@ -616,7 +616,15 @@ def _clair3(
             "Clair3 sizes the selected reference span, not observed depth or CRAM copies; "
             "published output size is not modeled."
         )
-        _partial_disk(result, temp_unknown=path.suffix.casefold() == ".cram")
+        compressed_reference = reference.casefold().endswith((".gz", ".bgz", ".bgzf"))
+        if compressed_reference:
+            result["uncertainty"].append(
+                "Clair3 may expand the compressed reference in scratch."
+            )
+        _partial_disk(
+            result,
+            temp_unknown=path.suffix.casefold() == ".cram" or compressed_reference,
+        )
 
 
 def _imputation(

@@ -24,8 +24,13 @@ def conversion_resources(
         else reads
         * (CRAM_BYTES_PER_READ if operation == "to-cram" else BAM_BYTES_PER_READ)
     )
-    if operation != "to-cram" or platform.system() != "Windows" or not reference:
+    if operation != "to-cram" or platform.system() != "Windows":
         return memory, output, False
+    if not reference:
+        notes.append(
+            "Reference unresolved: Windows CRAM reference-cache RAM is unknown."
+        )
+        return memory, output, True
     # The full-HG002 mimalloc encoder retained up to 2.84 GiB at -@ 7.
     lengths = read_fai_lengths(reference)
     if lengths:
