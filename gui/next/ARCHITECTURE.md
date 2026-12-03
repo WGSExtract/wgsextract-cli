@@ -165,6 +165,13 @@ starts the same synthetic demo; `just gui-web --ui next` opens a browser too.
 The mock intentionally does not write desktop preferences; a regular classic
 web run uses the persisted desktop-development setting and built assets.
 
+For the guided ancestry workflow, `--mock-guided` allows same-origin
+submissions for `qc/ancestry` and the two lineage operations on the
+loopback mock. The preview does not fetch models or read real genomes.
+The guided form uses a new output directory per run under `WGSEv6` beside
+the source, so operations with fixed report names cannot overwrite one
+another. Use the full tool form to choose a different output location.
+
 For guided DNA exports, pass `--mock-guided` to the Next dev launcher. It
 adds same-origin microarray submissions to the loopback mock only. The form
 checks the operation schema before enabling submission and sends
@@ -182,8 +189,8 @@ npm --prefix gui/next run dev -- --api real \
   --server-json /path/to/state/server/server.json
 ```
 
-By default, only Library, disk inventory and job event GETs are proxied. The CLI bearer
-stays in the Node process; the browser never receives it. Restart Vite after
+By default, only Library, disk inventory and job list, status, log and event GETs
+are proxied. The CLI bearer stays in the Node process; the browser never receives it. Restart Vite after
 the CLI server restarts. The packaged preview is unchanged.
 
 To test Add files on your own computer, start the CLI with `--allow DIR` for
