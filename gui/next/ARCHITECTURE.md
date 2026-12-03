@@ -81,6 +81,10 @@ and issues a single-use approval for that plan, job and current Network mode.
 It checks the policy again on confirmation; Off never sends a request. The CLI
 revalidates the plan and keeps the worker within its public download scope.
 Other network work must be authorized from its original tool.
+The States sheet under Jobs uses the same server snapshot to show loading,
+empty, disconnected and saved states. It shows the latest real record per
+status and links to the existing result view. A refusal before submission
+doesn't create a job, and library, viewer and phone state aren't mocked there.
 Opening Jobs or a result can start the local CLI server. Background polling
 only uses an already-running session. The renderer falls back to snapshots
 when the CLI cannot serve a long-lived stream without blocking controls.
