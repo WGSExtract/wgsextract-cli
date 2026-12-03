@@ -2,9 +2,10 @@
 
 import json
 import logging
+import os
 import sqlite3
 import threading
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from contextlib import closing
 from pathlib import Path
 from typing import Any, Literal, TypeVar
@@ -12,6 +13,12 @@ from typing import Any, Literal, TypeVar
 from wgsextract_cli.api._specs._server_bam import REMOVE
 
 from .job_record import Job, job_timestamp, read_record, save_record
+from .library_lineage import (
+    LibraryIdentity,
+    LibraryResult,
+    library_results,
+    lineage_path_resolver,
+)
 from .transport import JobDetail, JobSummary
 
 Listing = TypeVar("Listing", JobSummary, JobDetail)
@@ -31,10 +38,13 @@ def merge_listings(
 
 
 class JobHistory:
-    def __init__(self, directory: Path) -> None:
+    def __init__(self, directory: Path, allowed: Iterable[str]) -> None:
         self.directory = directory
         self.path = directory / "summaries.sqlite"
         self._lock = threading.Lock()
+        self._pending_lock = threading.Lock()
+        self._pending: dict[str, Job] = {}
+        self._resolve = lineage_path_resolver(allowed)
         # The manager holds the folder's exclusive lock during recovery.
         self.path.unlink(missing_ok=True)
         with closing(sqlite3.connect(self.path)) as db, db:
@@ -43,6 +53,11 @@ class JobHistory:
                 "(id TEXT PRIMARY KEY, status TEXT, summary TEXT, detail TEXT)"
             )
             db.execute("CREATE INDEX jobs_status ON jobs (status)")
+            db.execute(
+                "CREATE TABLE library_outputs (path BLOB, size INTEGER, mtime TEXT, "
+                "finished TEXT, job_id TEXT, sources TEXT, "
+                "PRIMARY KEY (path, size, mtime, finished, job_id))"
+            )
             for path in directory.glob("*.json"):
                 job = read_record(path)
                 if job is None:
@@ -60,14 +75,65 @@ class JobHistory:
                         ),
                     }
                     save_record(directory, job.record())
-                self._index(db, job)
+                self._index(db, job, library_results(job, self._resolve))
 
     @staticmethod
-    def _index(db: sqlite3.Connection, job: Job) -> None:
+    def _index(db: sqlite3.Connection, job: Job, results: list[LibraryResult]) -> None:
         db.execute(
             "INSERT OR REPLACE INTO jobs VALUES (?, ?, ?, ?)",
             (job.id, job.status, json.dumps(job.summary()), json.dumps(job.detail())),
         )
+        db.executemany(
+            "INSERT OR REPLACE INTO library_outputs VALUES (?, ?, ?, ?, ?, ?)",
+            (
+                (os.fsencode(path), size, mtime, finished, job_id, json.dumps(sources))
+                for (path, size, mtime), finished, job_id, sources in results
+            ),
+        )
+
+    def library_results(
+        self, files: Collection[LibraryIdentity]
+    ) -> list[LibraryResult]:
+        if not files:
+            return []
+        # Snapshot before reading SQLite so a racing save is in one view or both.
+        with self._pending_lock:
+            pending = tuple(self._pending.values())
+        results = [
+            row
+            for job in pending
+            for row in library_results(job, self._resolve)
+            if row.output in files
+        ]
+        with self._lock, closing(sqlite3.connect(self.path)) as db:
+            find = db.cursor()
+            for identity in files:
+                row = find.execute(
+                    "SELECT finished, job_id, sources FROM library_outputs "
+                    "WHERE path = ? AND size = ? AND mtime = ? "
+                    "ORDER BY finished DESC, job_id DESC LIMIT 1",
+                    (os.fsencode(identity.path), identity.size, identity.mtime),
+                ).fetchone()
+                if row is not None:
+                    finished, job_id, sources = row
+                    results.append(
+                        LibraryResult(
+                            identity,
+                            finished,
+                            job_id,
+                            tuple(
+                                LibraryIdentity(*source)
+                                for source in json.loads(sources)
+                            ),
+                        )
+                    )
+        return results
+
+    def note_finished(self, job: Job) -> None:
+        # A terminal event may reach clients before the record writer runs.
+        if job.status == "succeeded" and job.result:
+            with self._pending_lock:
+                self._pending[job.id] = job
 
     def summaries(self, status: str | None) -> list[JobSummary]:
         return self._rows("summary", status)
@@ -95,9 +161,12 @@ class JobHistory:
             logging.warning(f"Could not save job {job.id}'s record: {e}")
             return False
         try:
+            results = library_results(job, self._resolve)
             with self._lock, closing(sqlite3.connect(self.path, timeout=0)) as db, db:
-                self._index(db, job)
+                self._index(db, job, results)
         except (OSError, sqlite3.Error) as e:
             logging.warning(f"Could not list job {job.id}: {e}")
             return False
+        with self._pending_lock:
+            self._pending.pop(job.id, None)
         return True

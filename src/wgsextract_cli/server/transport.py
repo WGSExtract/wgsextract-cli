@@ -110,11 +110,19 @@ class LibraryFileRequired(TypedDict):
     status: Literal["ready"]
 
 
+class LibraryReadiness(TypedDict, total=False):
+    index: Literal["present", "missing"]
+    coordinate_sorted: bool
+
+
 class LibraryFile(LibraryFileRequired, total=False):
     build: str
     depth: float
     sex: str
     location: str
+    readiness: LibraryReadiness
+    source_ids: list[str]
+    result_ids: list[str]
 
 
 class LibraryPersonRequired(TypedDict):

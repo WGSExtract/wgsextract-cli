@@ -93,13 +93,23 @@ async function openBrowser(t) {
   return browser;
 }
 
-async function realFixture(t) {
+async function realFixture(t, { withResult = false } = {}) {
   const token = randomBytes(32).toString("hex");
   const password = randomBytes(32).toString("hex");
   const people = [{ id: personId, name: "Example Sample", files: [
     { id: fileId, name: "fixture.cram", kind: "CRAM", size_bytes: 2e9, status: "ready" },
   ] }];
   const unassigned = [];
+  if (withResult) {
+    const resultId = "e".repeat(64);
+    Object.assign(people[0].files[0], {
+      readiness: { index: "present", coordinate_sorted: true }, build: "hg38", result_ids: [resultId],
+    });
+    unassigned.push({
+      id: resultId, name: "calls.vcf.gz", kind: "VCF", size_bytes: 4096,
+      status: "ready", source_ids: [fileId], readiness: { index: "missing" },
+    });
+  }
   const unlisted = [];
   let generation = 1;
   const version = () => String(generation).padStart(64, "0");
@@ -305,6 +315,28 @@ test("Add files browses behind the loopback opt-in and returns to the selected p
   await page.getByRole("button", { name: "Add file", exact: true }).click();
   await page.getByRole("heading", { name: "Example Sample" }).waitFor();
   await page.getByRole("table").getByText("new.vcf", { exact: true }).waitFor();
+});
+
+test("Library rows show results, sources and readiness across groups (#1994)", { timeout: 45_000 }, async (t) => {
+  const { discovery } = await realFixture(t, { withResult: true });
+  const url = await startPreview(t, ["--api", "real", "--server-json", discovery]);
+  const browser = await openBrowser(t);
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  await page.goto(`${url}/next/`);
+  const source = page.getByRole("row").filter({ hasText: "fixture.cram" }).filter({ hasText: "Results:" });
+  const result = page.getByRole("row").filter({ hasText: "Derived from:" });
+  await source.getByText("Results: calls.vcf.gz", { exact: true }).waitFor();
+  await source.getByText("Index present", { exact: true }).waitFor();
+  await source.getByText("Coordinate sort declared", { exact: true }).waitFor();
+  await source.getByText("hg38", { exact: true }).waitFor();
+  await result.getByText("Derived from: fixture.cram", { exact: true }).waitFor();
+  await result.getByText("Index missing", { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.getByRole("link", { name: "Example Sample" }).first().click();
+  await page.getByRole("heading", { name: "Example Sample" }).waitFor();
+  await source.getByText("Results: calls.vcf.gz", { exact: true }).waitFor();
+  assert.equal(await result.count(), 0);
 });
 
 test("Person edits use the version opened, and removing needs confirmation (#1994)", { timeout: 45_000 }, async (t) => {

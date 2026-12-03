@@ -13,6 +13,9 @@ export interface GenomeFile {
   status: "ready" | "needs_fix" | "being_made";
   job?: string;
   location?: string;
+  readiness?: { index?: "present" | "missing"; coordinate_sorted?: boolean };
+  source_ids?: string[];
+  result_ids?: string[];
 }
 
 export interface Person {

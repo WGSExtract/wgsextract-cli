@@ -4,6 +4,7 @@ import hashlib
 import json
 import re
 import threading
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, TypedDict, cast
@@ -13,6 +14,8 @@ from wgsextract_cli.core.atomic_output import atomic_write
 
 from .library import LibraryScan, _id, file_stamp, scan_library
 from .library_browse import GenomeSelection, canonical_library_scope, genome_selection
+from .library_lineage import LibraryIdentity, LibraryResult, relate_library
+from .library_readiness import add_readiness
 from .operations import PathGuard, RequestError
 from .transport import (
     LIBRARY_VERSION_PATTERN,
@@ -214,7 +217,12 @@ class LibraryRegistry:
         atomic_write(self.path, payload)
 
     def snapshot(
-        self, guard: PathGuard, browse_guard: PathGuard, *, include_unlisted: bool
+        self,
+        guard: PathGuard,
+        browse_guard: PathGuard,
+        *,
+        include_unlisted: bool,
+        results: Callable[[Collection[LibraryIdentity]], Iterable[LibraryResult]],
     ) -> Library:
         guard = canonical_library_scope(guard)
         scanned = scan_library(guard)
@@ -222,15 +230,23 @@ class LibraryRegistry:
             registry = self._read()
         resolved = self._resolve(scanned, registry, guard, browse_guard)
         library = self._combine(resolved, registry)
-        if include_unlisted:
-            for file in (
-                *library["unlisted"],
-                *library["unassigned"],
-                *(file for person in library["people"] for file in person["files"]),
-            ):
-                file["location"] = str(resolved.locations[file["id"]])
-        else:
+        if not include_unlisted:
             library["unlisted"] = []
+        identities: dict[LibraryIdentity, LibraryFile] = {}
+        browse_scope = canonical_library_scope(browse_guard)
+        for file in (
+            *library["unlisted"],
+            *library["unassigned"],
+            *(file for person in library["people"] for file in person["files"]),
+        ):
+            path = resolved.locations[file["id"]]
+            stamp = resolved.stamps[file["id"]]
+            if identity := LibraryIdentity.from_stamp(path, stamp):
+                identities[identity] = file
+            add_readiness(file, path, stamp, guard, browse_scope)
+            if include_unlisted:
+                file["location"] = str(path)
+        relate_library(identities, results(identities.keys()))
         return library
 
     def _resolve(

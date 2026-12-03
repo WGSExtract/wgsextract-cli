@@ -356,11 +356,21 @@ while the folder or file stays at the same path.
 Each file has `id`, `name`, `kind` (`BAM`, `CRAM`, `VCF`, `gVCF`, `FASTQ`, or
 `RAW`), `size_bytes`, and `status` (`ready` means the file is listed, not that
 it passed format validation). Optional `build`, `depth` (mean coverage) and
-`sex` come from an existing sample workspace. The server checks recorded
-file fingerprints but does not detect missing facts, run tools, create
-workspaces or indexes, or write caches in the scanned folders. This endpoint
-does not transmit file contents. RAW finds `.raw` files, text with a recognizable
-microarray header and common vendor ZIP names.
+`sex` come from an existing sample workspace; a bounded header read can also
+identify the build. `readiness.index` reports `present` or `missing` for
+alignments and BGZF variants, without validating the index. For alignments
+with a recognized sort order, `readiness.coordinate_sorted` reports what the
+header declares. Missing facts are unknown or inapplicable. Use preflight to
+check what a specific operation needs, including a usable reference or index.
+
+`source_ids` and `result_ids`, when present, identify related files in the
+same response. The server uses this workspace's successful job manifests,
+matching resolved local paths, sizes and modification times. It omits relationships
+to files absent from the response, including unlisted files unless explicitly
+requested. The inventory does not run tools, scan whole genomes for readiness
+or lineage, create workspaces or indexes, or send file contents anywhere.
+RAW finds `.raw` files, text with a recognizable microarray header and common
+vendor ZIP names.
 
 The scan ignores hidden and temporary entries, symbolic links and junctions
 beneath the allowed roots, and unreadable entries. It reports `truncated` if it
