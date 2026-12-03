@@ -173,14 +173,18 @@ def _compare(
             preview_exclude=reference / "somalier",
         )
         candidates = sorted(
-            (index, person["id"], item["id"], paths[item["id"]])
+            (index, person["id"], item["id"], paths[item["id"]], item["size_bytes"])
             for person in listed["people"]
             for index, item in enumerate(person["files"])
             if paths[item["id"]] != source.path
         )
+        eligible = [
+            candidate for candidate in candidates if candidate[4] <= MAX_FILE_BYTES
+        ]
         result["incomplete"] = (
             listed["truncated"]
-            or len(candidates) > MAX_COMPARISONS
+            or len(eligible) != len(candidates)
+            or len(eligible) > MAX_COMPARISONS
             or len(roots) != len(request["library_roots"])
         )
         state = registry.path.with_name("library-suggestion-cache.json")
@@ -193,7 +197,7 @@ def _compare(
         assignments = registry.preview_assignments() if local(registry.path) else {}
         panel_version = ":".join(item["sha256"] for item in request["panels"])
         matches: dict[str, LibrarySuggestionEvidence] = {}
-        for _, person, file_id, path in candidates[:MAX_COMPARISONS]:
+        for _, person, file_id, path, _ in eligible[:MAX_COMPARISONS]:
             location = _location(guard, path)
             if location is None:
                 result["incomplete"] = True

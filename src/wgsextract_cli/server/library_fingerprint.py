@@ -5,7 +5,6 @@ from __future__ import annotations
 import gzip
 import hashlib
 import io
-import re
 import zlib
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -18,6 +17,7 @@ from wgsextract_cli.commands.qc.relate import (
     relationship,
 )
 from wgsextract_cli.core.builds import build_from_chr1_length, canonical_build
+from wgsextract_cli.core.vcf_header import attributes
 
 from .library_browse import open_library_resource
 from .operations import RequestError
@@ -27,7 +27,6 @@ MAX_TEXT_BYTES = 8 << 20
 MAX_RECORD_BYTES = 64 << 10
 MIN_HETEROZYGOUS = 50
 MIN_CHROMOSOMES = 5
-_CHR1 = re.compile(rb"^##contig=<ID=(chr1|1),length=(\d{1,10})[,>]", re.I)
 _AUTOSOMES = frozenset(str(item).encode() for item in range(1, 23))
 _BASES = frozenset((b"A", b"C", b"G", b"T"))
 _GENOTYPES = {
@@ -117,6 +116,24 @@ def _panel_sites(stream: BinaryIO, sha256: str) -> Panel:
     return {key: site for key, site in result.items() if key not in duplicates}
 
 
+def _chr1_length(line: bytes) -> int | None:
+    prefix = b"##contig=<"
+    line = line.rstrip()
+    if not line.startswith(prefix) or not line.endswith(b">"):
+        return None
+    fields = attributes(line[len(prefix) : -1].decode("utf-8", errors="replace"))
+    name = fields.get("ID", "").strip('"').lower()
+    length = fields.get("length", "").strip('"')
+    if (
+        name in {"chr1", "1"}
+        and 1 <= len(length) <= 10
+        and length.isascii()
+        and length.isdecimal()
+    ):
+        return int(length)
+    return None
+
+
 def fingerprint(stream: BinaryIO, panels: dict[str, Panel]) -> Fingerprint:
     build = None
     header = False
@@ -126,8 +143,7 @@ def fingerprint(stream: BinaryIO, panels: dict[str, Panel]) -> Fingerprint:
         if len(line) > MAX_RECORD_BYTES:
             raise InsufficientData
         if not header:
-            if contig := _CHR1.match(line):
-                length = int(contig[2])
+            if (length := _chr1_length(line)) is not None:
                 detected = canonical_build(build_from_chr1_length({"chr1": length}))
                 if build and build != detected:
                     raise InsufficientData

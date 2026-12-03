@@ -181,7 +181,7 @@ def test_1995_ranked_previews_require_callable_overlap_and_invalidate_cache(
     vcf = panel_dir / "synthetic.vcf"
     records = [
         "##fileformat=VCFv4.2",
-        "##contig=<ID=chr1,length=248956422>",
+        "##contig=<ID=chr1,assembly=GRCh38,length=248956422>",
         *(f"##contig=<ID=chr{chromosome},length=10000>" for chromosome in range(2, 6)),
         '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">',
         '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="Genotype quality">',
@@ -238,6 +238,10 @@ def test_1995_ranked_previews_require_callable_overlap_and_invalidate_cache(
     single_sample("Person A", "COPY")
     single_sample("Person B", "COPY")
     single_sample("Person C", "OTHER")
+    for folder in ("Person A", "Person B", "Person C"):
+        for i in range(3):
+            with (work / folder / f"large-{i}.vcf").open("wb") as stream:
+                stream.truncate(5 << 20)
     client = comparison_client
     _, listing = client.request("GET", "/browse")
     root = next(
@@ -262,6 +266,7 @@ def test_1995_ranked_previews_require_callable_overlap_and_invalidate_cache(
     people = {person["name"]: person["id"] for person in before["people"]}
     status, preview = client.request("POST", "/library/suggest", selection)
     assert (status, preview["status"], preview["compared"]) == (200, "ambiguous", 3)
+    assert preview["incomplete"] is True
     assert {match["person_id"] for match in preview["matches"]} == {
         saved["person_id"],
         people["Person B"],
@@ -273,6 +278,8 @@ def test_1995_ranked_previews_require_callable_overlap_and_invalidate_cache(
         1,
     )
     assert client.request("GET", "/library") == (200, before)
+    for path in work.glob("Person */large-*.vcf"):
+        path.unlink()
 
     single_sample("Person B", "OTHER")
     _, after = client.request("POST", "/library/suggest", selection)
