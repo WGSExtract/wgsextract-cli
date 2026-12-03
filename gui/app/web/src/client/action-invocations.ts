@@ -11,6 +11,13 @@ export type ActionInvocations = Map<string, ActionInvocation>;
 const actionSelector = "button[data-action-key]";
 const renderedInvocations = new WeakMap<HTMLElement, ActionInvocations>();
 
+/** A field edit invalidates the previous render's action inputs, even while saving is still in flight. */
+export function disableActionButtonsUntilRender(root: HTMLElement) {
+    for (const button of root.querySelectorAll<HTMLButtonElement>(actionSelector)) {
+        button.disabled = true;
+    }
+}
+
 export function setActionInvocations(root: HTMLElement, invocations?: ActionInvocations) {
     if (invocations) {
         renderedInvocations.set(root, invocations);

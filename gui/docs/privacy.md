@@ -22,9 +22,10 @@ The **CLI stays offline by default**. A network request needs an explicit
 download or install command, a flag such as `--download`, or an applicable
 opt-in in `config.toml`. The desktop app uses those options for you: when you
 choose **Install and Continue**, for example, it can request the missing public
-data without you typing a command. The Haplogroup Analysis and Generate Microarray Target Formats sections also offer
-a per-run download option that is off by default. Neither choice turns on
-persistent CLI auto-downloads or authorizes sending sample-derived data.
+data without you typing a command. Haplogroup Analysis and the
+**DNA-test files** page also offer a per-run download option that is off
+by default. Neither choice turns on persistent CLI auto-downloads or
+authorizes sending sample-derived data.
 
 ## First launch and Network mode
 

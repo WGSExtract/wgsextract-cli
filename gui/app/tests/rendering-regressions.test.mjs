@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
 import {
-  checkedOptionsForContext, hydrateRows, initialCheckedOptions, initialFieldValues,
-  optionDisabledReason, parseFlatToml, renderedCommand, withoutDisabledOptions,
+  checkedOptionsForContext, disabledReason, hydrateRows, initialCheckedOptions, initialFieldValues,
+  missingPlaceholders, multiPathControlsFromManifest, optionDisabledReason, parseFlatToml, renderedCommand, withoutDisabledOptions,
 } from "../dist/shared/rendering.js";
 
 test("parses flat TOML inline comments outside quoted strings", () => {
@@ -19,22 +19,31 @@ test("hydrates whitespace-only row metadata as empty", () => {
   assert.equal(rows[0].status, undefined);
 });
 
-const wgsPages = ["fastq", "info-bam", "vcf", "raw", "extract-fastq", "extract", "extract-vcf", "extract-raw", "workflows", "settings", "library", "datasets"]
+const wgsPages = ["fastq", "info-bam", "vcf", "raw", "extract-fastq", "extract", "dna-test-files", "extract-vcf", "extract-raw", "workflows", "settings", "library", "datasets"]
   .map((id) => JSON.parse(readFileSync(new URL(`../../examples/WGSExtract/pages/${id}.json`, import.meta.url), "utf8")));
 const wgsManifest = { pages: wgsPages };
 
-function wgsCommand(pageID, actionID, fieldValues = {}, checkedOptions = {}) {
+function wgsAction(pageID, actionID) {
   const page = wgsPages.find((item) => item.id === pageID);
-  const action = page.sections.flatMap((section) => section.actions ?? []).find((item) => item.id === actionID);
-  return renderedCommand(action.command, {
+  return page.sections.flatMap((section) => section.actions ?? []).find((item) => item.id === actionID);
+}
+
+function wgsContext(fieldValues = {}, checkedOptions = {}) {
+  return {
     bundleRootPath: "bundle",
+    multiPathControls: multiPathControlsFromManifest(wgsManifest),
     fieldValues: { ...initialFieldValues(wgsManifest), bam_path: "sample.bam", ref_fasta: "ref.fa", ...fieldValues },
     checkedOptions: checkedOptionsForContext({ ...initialCheckedOptions(wgsManifest), ...checkedOptions }),
-  }).arguments;
+  };
+}
+
+function wgsCommand(pageID, actionID, fieldValues = {}, checkedOptions = {}) {
+  return renderedCommand(wgsAction(pageID, actionID).command, wgsContext(fieldValues, checkedOptions)).arguments;
 }
 
 test("WGSExtract new options do not change default argv or selected formats", () => {
-  assert.deepEqual(wgsCommand("extract", "microarray-generate"), [
+  // contract: moving microarray export (#1984) preserves the default BAM invocation.
+  assert.deepEqual(wgsCommand("dna-test-files", "microarray-generate"), [
     "microarray", "--input", "sample.bam", "--formats", "23andme_v35,23andme_v5,all",
   ]);
   for (const [page, action, flag] of [
@@ -45,6 +54,27 @@ test("WGSExtract new options do not change default argv or selected formats", ()
   ]) {
     assert.ok(!wgsCommand(page, action).includes(flag));
   }
+});
+
+test("#1984 DNA-test files uses the selected shared input without falling back to an old selection", () => {
+  const action = wgsAction("dna-test-files", "microarray-generate");
+  const fields = { bam_path: "sample.cram.crai", vcf_path: "my sample.vcf.gz\nsecond.vcf.gz" };
+  assert.ok(disabledReason(action, wgsContext(fields)), "BAM/CRAM indexes are not data files");
+
+  const fromVCF = { ...fields, microarray_input_source: "vcf_path", microarray_sample: "Person1" };
+  const context = wgsContext(fromVCF);
+  assert.equal(disabledReason(action, context), undefined, "an unused BAM/CRAM index does not block VCF export");
+  // contract: the CLI takes exactly one input, with spaces preserved.
+  assert.deepEqual(renderedCommand(action.command, context).arguments, [
+    "microarray", "--input", "my sample.vcf.gz", "--formats", "23andme_v35,23andme_v5,all", "--sample", "Person1",
+  ]);
+  // contract: BAM paths are literal and the CLI rejects the VCF-only --sample flag for BAM/CRAM.
+  assert.deepEqual(renderedCommand(action.command, wgsContext({
+    ...fromVCF, microarray_input_source: "bam_path", bam_path: "sample.bam ",
+  })).arguments, ["microarray", "--input", "sample.bam ", "--formats", "23andme_v35,23andme_v5,all"]);
+  assert.deepEqual(missingPlaceholders(action.command, wgsContext({
+    ...fromVCF, bam_path: "previous.bam", vcf_path: "",
+  })), ["vcf_path"]);
 });
 
 test("WGSExtract variant calling: each matrix row runs its own caller, with gVCF and Merged per run", () => {
@@ -91,7 +121,7 @@ test("WGSExtract Run Yleaf sends only native y-haplogroup flags (#538)", () => {
 });
 
 test("WGSExtract opt-in policies render flags and preserve manifest paths with spaces", () => {
-  const args = wgsCommand("extract", "microarray-generate", {
+  const args = wgsCommand("dna-test-files", "microarray-generate", {
     microarray_min_gq: "20", microarray_min_dp: "5",
     aadr_sample_id: "research_sample", aadr_sex: "U",
     indel_format: "myheritage_v3", indel_manifest: "manifests/matching chip.csv",
@@ -103,7 +133,7 @@ test("WGSExtract opt-in policies render flags and preserve manifest paths with s
   });
 
   test("WGSExtract AADR 2M is a Reference Data download that unlocks the 2M format", () => {
-    const page = wgsPages.find((item) => item.id === "extract");
+    const page = wgsPages.find((item) => item.id === "dna-test-files");
     const section = page.sections.find((item) => item.id === "microarray-formats");
     assert.deepEqual(section.dataSource.arguments, ["ref", "status", "--values"], "the section reads library.aadrInstalled");
     const formats = section.controls.find((control) => control.id === "microarray_formats");
@@ -118,7 +148,7 @@ test("WGSExtract opt-in policies render flags and preserve manifest paths with s
     assert.equal(optionDisabledReason(twoM, withPanel("true")), undefined, "2M is selectable once installed");
     assert.equal(withoutDisabledOptions(withPanel("false"), [formats]).checkedOptions.microarray_formats, "aadr_1240k");
     assert.equal(withoutDisabledOptions(withPanel("true"), [formats]).checkedOptions.microarray_formats, "aadr_1240k,aadr_2m");
-    assert.deepEqual(wgsCommand("extract", "microarray-generate", {}, {
+    assert.deepEqual(wgsCommand("dna-test-files", "microarray-generate", {}, {
       microarray_formats: ["aadr_2m"],
     }), [
       "microarray", "--input", "sample.bam", "--formats", "aadr_2m",
@@ -132,7 +162,7 @@ test("WGSExtract opt-in policies render flags and preserve manifest paths with s
       .filter((action) => action.command.arguments.includes("aadr"))
       .map((action) => action.command.arguments.slice(0, 3));
     assert.deepEqual(aadrArgs, [["ref", "aadr", "--install"], ["ref", "aadr", "--delete"]]);
-    assert.ok(!wgsCommand("extract", "microarray-generate").includes("aadr_2m"));
+    assert.ok(!wgsCommand("dna-test-files", "microarray-generate").includes("aadr_2m"));
   });
   assert.deepEqual(args.slice(3), [
     "--formats", "aadr_1240k,aadr_ho,myheritage_v3",
@@ -141,8 +171,8 @@ test("WGSExtract opt-in policies render flags and preserve manifest paths with s
     "--aadr-sample-id", "research_sample", "--aadr-sex", "U",
     "--indel-manifest", "myheritage_v3=manifests/matching chip.csv",
   ]);
-  assert.ok(!wgsCommand("extract", "microarray-generate", { indel_format: "myheritage_v3" }).includes("--indel-manifest"));
-  assert.ok(!wgsCommand("extract", "microarray-generate", { indel_manifest: "chip.csv" }).includes("--indel-manifest"));
+  assert.ok(!wgsCommand("dna-test-files", "microarray-generate", { indel_format: "myheritage_v3" }).includes("--indel-manifest"));
+  assert.ok(!wgsCommand("dna-test-files", "microarray-generate", { indel_manifest: "chip.csv" }).includes("--indel-manifest"));
 });
 
 test("WGSExtract region buttons write each checked format for their region", () => {
