@@ -5,6 +5,7 @@ import os
 import shutil
 import struct
 import sys
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
@@ -18,6 +19,7 @@ from tests.server_helpers import work as work
 from tests.test_server_contracts import validate
 from tests.test_server_library import _choice, _inventory
 from tests.test_server_library import client as client
+from wgsextract_cli.core.artifact_facts import read_header
 from wgsextract_cli.core.utils import run_command
 
 pytestmark = pytest.mark.shared_fake_data
@@ -340,3 +342,32 @@ def test_1994_damaged_bam_header_does_not_break_library(
     files = _library_files(client)
     assert set(files) == {"damaged.bam", "reads.fastq"}
     assert "build" not in files["damaged.bam"]
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="Needs a POSIX FIFO")
+def test_2045_unterminated_gzip_name_stops_at_the_header_budget(tmp_path: Path) -> None:
+    # A FIFO that never ends: an unbounded read would wait until the writer stops.
+    fifo = tmp_path / "damaged.bam"
+    os.mkfifo(fifo)
+    stop = threading.Event()
+
+    def feed() -> None:
+        with open(fifo, "wb") as pipe:
+            pipe.write(b"\x1f\x8b\x08\x08" + bytes(6))  # FNAME set, never terminated
+            try:
+                while not stop.is_set():
+                    pipe.write(b"x" * 65536)
+            except BrokenPipeError:
+                pass
+
+    writer = threading.Thread(target=feed, daemon=True)
+    writer.start()
+    try:
+        with ThreadPoolExecutor(1) as pool:
+            header = pool.submit(read_header, fifo, "bam", limit=256 << 10)
+            try:
+                assert header.result(timeout=30) is None
+            finally:
+                stop.set()
+    finally:
+        writer.join(timeout=30)
