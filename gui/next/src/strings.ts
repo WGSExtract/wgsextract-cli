@@ -1,6 +1,9 @@
 // Preview catalog. See ARCHITECTURE.md for the translation handoff.
 export const text = {
   library: "Library",
+  dnaTest: "DNA-test files",
+  personUnavailable: "This person isn’t available in the library.",
+  useDifferentFile: "Use a different file",
   title: "WGS Extract",
   people: "People",
   jobs: "Jobs",
@@ -43,7 +46,6 @@ export const text = {
   noBrowseEntries: "No folders or supported genome files here.",
   noBrowseRoots: "No folders are enabled for browsing on this server.",
   browseTruncated: "Only part of this folder could be listed.",
-  personUnavailable: "This person is no longer in the library.",
   file: "File",
   buildRef: "Build · reference",
   depth: "Depth",
