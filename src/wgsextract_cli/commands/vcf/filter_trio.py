@@ -67,7 +67,7 @@ def write_gaps_bed(ref_path: str, bed_path: str) -> bool:
         return False
     with (
         open(nbin_file, encoding="utf-8", newline="\n") as f_in,
-        open(bed_path, "w", newline="\n") as f_out,
+        open(bed_path, "w", encoding="utf-8", newline="\n") as f_out,
     ):
         for line in f_in:
             parts = line.rstrip("\n").split("\t")

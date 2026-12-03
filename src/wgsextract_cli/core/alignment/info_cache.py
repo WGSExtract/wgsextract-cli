@@ -84,7 +84,7 @@ def cached_info(
         if not read_scope.may_follow(candidate):
             continue
         try:
-            with open(candidate) as f:
+            with open(candidate, encoding="utf-8") as f:
                 info = json.load(f)
         except (OSError, ValueError):
             continue

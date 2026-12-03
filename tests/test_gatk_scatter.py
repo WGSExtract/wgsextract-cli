@@ -35,7 +35,9 @@ from wgsextract_cli.main import main
 
 def _reference(tmp_path):
     ref = tmp_path / "ref.fa"
-    Path(str(ref) + ".fai").write_text("chr2\t10\t0\t10\t11\nchr1\t20\t0\t20\t21\n")
+    Path(str(ref) + ".fai").write_text(
+        "chr2\t10\t0\t10\t11\nchr1\t20\t0\t20\t21\n", encoding="utf-8"
+    )
     return str(ref)
 
 
@@ -213,7 +215,10 @@ def test_1125_scattered_ultima_whole_contig_cram_matches_bam(
         pytest.skip("requires the qualified GATK version")
     monkeypatch.setattr(gatk_scatter, "available_memory", lambda: 16 * GIB)
     ref = tmp_path / "mixed.fa"
-    ref.write_text(Path(ultima.ref).read_text().replace(">chr1\n", ">1\n"))
+    ref.write_text(
+        Path(ultima.ref).read_text(encoding="utf-8").replace(">chr1\n", ">1\n"),
+        encoding="utf-8",
+    )
     run_command(["samtools", "faidx", ref])
     sam = run_command(
         ["samtools", "view", "-h", ultima.bam], capture_output=True
@@ -281,18 +286,18 @@ def test_worker_failure_stops_peers_and_preserves_existing_output(
     gatk.set(on_contig={"chr2": "fail", "chr1": "hang"})
     output = tmp_path / "out" / "gatk.vcf.gz"
     output.parent.mkdir()
-    output.write_text("existing output")
-    Path(f"{output}.tbi").write_text("existing index")
+    output.write_text("existing output", encoding="utf-8")
+    Path(f"{output}.tbi").write_text("existing index", encoding="utf-8")
     started = time.monotonic()
     result, _log = _scatter(capsys, ultima, tmp_path, "--threads", "2")
 
     assert result["status"] == "failed"
     assert "chr2 failed" in result["error"]["message"]
     assert time.monotonic() - started < 30
-    launcher, java = map(int, gatk.pids.read_text().split())
+    launcher, java = map(int, gatk.pids.read_text(encoding="utf-8").split())
     assert _gone(launcher) and _gone(java)
-    assert output.read_text() == "existing output"
-    assert Path(f"{output}.tbi").read_text() == "existing index"
+    assert output.read_text(encoding="utf-8") == "existing output"
+    assert Path(f"{output}.tbi").read_text(encoding="utf-8") == "existing index"
 
 
 def test_gatk_scatter_rejects_gpu_before_any_work(gatk, tmp_path):
@@ -307,8 +312,8 @@ def test_atomic_scatter_publishes_an_index_of_the_new_vcf(
 ):
     output = tmp_path / "out" / "gatk.vcf.gz"
     output.parent.mkdir()
-    output.write_text("previous VCF")
-    Path(f"{output}.tbi").write_text("previous index")
+    output.write_text("previous VCF", encoding="utf-8")
+    Path(f"{output}.tbi").write_text("previous index", encoding="utf-8")
     result, _log = _scatter(
         capsys, ultima, tmp_path, "--threads", "2", "--atomic-output"
     )

@@ -241,7 +241,7 @@ def test_the_image_calls_reads_from_folders_it_mounts(dv):
         shutil.copy(dv.sample.bam + suffix, f"{reads}{suffix}")
     model = dv.tmp / "model" / "model.ckpt"
     model.parent.mkdir()
-    Path(f"{model}.index").write_text("weights")
+    Path(f"{model}.index").write_text("weights", encoding="utf-8")
 
     call(
         dv, "--model-type", "WES", "--checkpoint", str(model), "-r", "chr1", reads=reads
@@ -432,7 +432,10 @@ def genome_fai(dv):
     """Extra reference contigs model a whole genome's postprocess partitions
     without making the alignment's chr1 dictionary incompatible."""
     fai = Path(f"{dv.sample.ref}.fai")
-    fai.write_text(fai.read_text() + "unobserved\t2999997000\t0\t60\t61\n")
+    fai.write_text(
+        fai.read_text(encoding="utf-8") + "unobserved\t2999997000\t0\t60\t61\n",
+        encoding="utf-8",
+    )
 
 
 def postprocess(dv):
@@ -496,7 +499,9 @@ def pinned_ultima_gpu(dv):
 
 
 def recorded_images(dv):
-    journal = json.loads((dv.out / "deepvariant.vcf.gz.steps.json").read_text())
+    journal = json.loads(
+        (dv.out / "deepvariant.vcf.gz.steps.json").read_text(encoding="utf-8")
+    )
     return {
         name: record["params"]["image"]
         for name, record in journal["steps"].items()
@@ -511,7 +516,7 @@ def as_v085_journal(dv, image_id):
     """Rewrite the run's journal as v0.8.5 wrote it: the pinned image with
     Docker's image ID appended (#597), keyed as StepJournal keys its records."""
     path = dv.out / "deepvariant.vcf.gz.steps.json"
-    journal = json.loads(path.read_text())
+    journal = json.loads(path.read_text(encoding="utf-8"))
     for name, record in journal["steps"].items():
         if "image" not in record.get("params", {}):
             continue
@@ -526,7 +531,7 @@ def as_v085_journal(dv, image_id):
         }
         text = json.dumps(payload, sort_keys=True, separators=(",", ":"))
         record["key"] = hashlib.sha256(text.encode()).hexdigest()
-    path.write_text(json.dumps(journal))
+    path.write_text(json.dumps(journal), encoding="utf-8")
 
 
 def resume_v085(dv, image_id, *options):
@@ -544,7 +549,9 @@ CPU_DIGEST = "google/deepvariant@sha256:" + "d" * 64
 
 
 def recorded_params(dv):
-    journal = json.loads((dv.out / "deepvariant.vcf.gz.steps.json").read_text())
+    journal = json.loads(
+        (dv.out / "deepvariant.vcf.gz.steps.json").read_text(encoding="utf-8")
+    )
     return [
         {k: v for k, v in record["params"].items() if k.startswith("image")}
         for record in journal["steps"].values()
@@ -556,7 +563,7 @@ def as_pre601_journal(dv, image_id):
     """Rewrite the run's journal as v0.8.5 to #601 wrote it for a tag: the tag
     with Docker's image ID appended, keyed as StepJournal keys its records."""
     path = dv.out / "deepvariant.vcf.gz.steps.json"
-    journal = json.loads(path.read_text())
+    journal = json.loads(path.read_text(encoding="utf-8"))
     for name, record in journal["steps"].items():
         params = record.get("params", {})
         if "image" not in params:
@@ -573,7 +580,7 @@ def as_pre601_journal(dv, image_id):
         }
         text = json.dumps(payload, sort_keys=True, separators=(",", ":"))
         record["key"] = hashlib.sha256(text.encode()).hexdigest()
-    path.write_text(json.dumps(journal))
+    path.write_text(json.dumps(journal), encoding="utf-8")
 
 
 def ultima_gpu_run(dv, **options):

@@ -33,7 +33,7 @@ from tests.test_server_remote_viewer import (
     requires_safe_reads,
 )
 from wgsextract_cli.core.config import get_config_path
-from wgsextract_cli.server import http_api, http_limits
+from wgsextract_cli.server import http_limits
 from wgsextract_cli.server.http_api import Server
 from wgsextract_cli.server.http_limits import LimitedHTTPServer
 from wgsextract_cli.server.jobs import JobManager
@@ -384,12 +384,14 @@ def test_1173_review_config_lists_saved_and_default_server_settings(
     config.write_text(
         state_directory_setting(tmp_path)
         + '[server]\nlisten="0.0.0.0:8080"\npublic_url="https://genomes.example"\n'
-        + 'allowed_hosts=["genomes.example"]\nviewer_files=true\n'
+        + 'allowed_hosts=["genomes.example"]\nviewer_files=true\n',
+        encoding="utf-8",
     )
     result = subprocess.run(
         [*get_cli_command(), "--config", str(config), "config"],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         timeout=30,
         check=True,
     )
@@ -414,9 +416,10 @@ def test_1173_review_explicit_cli_port_overrides_saved_listen_port(
         config.write_text(
             state_directory_setting(tmp_path)
             + f'[server]\nlisten="127.0.0.1:{saved_port}"\n'
-            + 'public_url="https://genomes.example"\nallowed_hosts=["genomes.example"]\n'
+            + 'public_url="https://genomes.example"\nallowed_hosts=["genomes.example"]\n',
+            encoding="utf-8",
         )
-        with (tmp_path / "server.log").open("w") as log:
+        with (tmp_path / "server.log").open("w", encoding="utf-8") as log:
             process = subprocess.Popen(
                 [
                     *get_cli_command(),
@@ -432,6 +435,7 @@ def test_1173_review_explicit_cli_port_overrides_saved_listen_port(
                 stdout=subprocess.PIPE,
                 stderr=log,
                 text=True,
+                encoding="utf-8",
             )
             assert process.stdout is not None
             stdout = process.stdout
@@ -586,7 +590,9 @@ def test_1297_duplicate_job_reply_checks_body_framing(
     client, work, length, expected, monkeypatch
 ):
     if expected is None:
-        monkeypatch.setattr(http_api, "BODY_TIMEOUT_SECONDS", 0.5)
+        from wgsextract_cli.server import http_request
+
+        monkeypatch.setattr(http_request, "BODY_TIMEOUT_SECONDS", 0.5)
     job_id = "86f82f25-86e5-423f-acec-1c996d97e259"
     path = "/ops/example-genome/list"
     status, job = client.request(

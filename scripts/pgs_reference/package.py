@@ -42,7 +42,7 @@ from wgsextract_cli.core import pgs
 
 
 def _samples(work: Path) -> tuple[list[str], np.ndarray]:
-    with (work / "pcs" / "samples.tsv").open() as f:
+    with (work / "pcs" / "samples.tsv").open(encoding="utf-8") as f:
         rows = list(csv.DictReader(f, delimiter="\t"))
     return [r["IID"] for r in rows], np.array([int(r["training_row"]) for r in rows])
 
@@ -147,10 +147,10 @@ def package(work: Path, ancestry: Path, ids: list[str], base: Path | None) -> No
     samples, training = _samples(work)
     panel_samples, sums = _read_sscore(work / "scores" / "panel.sscore")
     assert panel_samples == samples, "sample order differs between steps"
-    summary = json.loads((work / "scores" / "summary.json").read_text())
+    summary = json.loads((work / "scores" / "summary.json").read_text(encoding="utf-8"))
 
     def alt_frequencies(path: Path) -> dict[str, float]:
-        with path.open() as f:
+        with path.open(encoding="utf-8") as f:
             return {
                 r["ID"]: float(r["ALT_FREQS"])
                 for r in csv.DictReader(f, delimiter="\t")
@@ -174,7 +174,7 @@ def package(work: Path, ancestry: Path, ids: list[str], base: Path | None) -> No
             + sums[f"{pgs_id}_SUM"]
             + np.load(work / "scores" / f"{pgs_id}.overlap_correction.npy")
         )
-        with (work / "scores" / f"{pgs_id}.rows.tsv").open() as f:
+        with (work / "scores" / f"{pgs_id}.rows.tsv").open(encoding="utf-8") as f:
             rows = list(csv.DictReader(f, delimiter="\t"))
         mask = np.zeros(summary[pgs_id]["rows"], dtype=bool)
         index = np.array([int(r["row"]) for r in rows], dtype=np.int64)

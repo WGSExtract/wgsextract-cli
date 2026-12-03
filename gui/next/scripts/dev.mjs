@@ -3,6 +3,9 @@ import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
 import { createMockServer } from "../dev-mock/mock-server/server.mjs";
+import { guidedAncestryBody } from "./mock-ancestry.mjs";
+import { formatToolResponse } from "./preview-tools.mjs";
+import { connectRealApi } from "./real-api.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const { values } = parseArgs({
@@ -12,46 +15,91 @@ const { values } = parseArgs({
     open: { type: "boolean" },
     "allowed-host": { type: "string", multiple: true },
     "mock-speed": { type: "string", default: "60" },
+    "mock-tool-jobs": { type: "boolean" },
     "mock-guided": { type: "boolean" },
     api: { type: "string", default: "mock" },
+    "server-json": { type: "string" },
+    "review-password-file": { type: "string" },
+    "library-edits": { type: "boolean" },
   },
 });
 const port = Number(values.port);
 const speed = Number(values["mock-speed"]);
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid --port");
 if (!Number.isFinite(speed) || speed < 0) throw new Error("Invalid --mock-speed");
-if (values["mock-guided"] && (values.api !== "mock" || values.host !== "127.0.0.1")) {
-  throw new Error("--mock-guided requires a loopback mock preview");
-}
-if (values.api !== "mock") throw new Error("This preview launcher only supports --api mock");
-
-// Each dev session has its own synthetic data. Never forward credentials.
 const guideOps = new Set([
+  "/v1/ops/microarray", "/v1/ops/qc/ancestry", "/v1/ops/lineage/y-haplogroup", "/v1/ops/lineage/mt-haplogroup",
   "/v1/ops/bam/to-cram", "/v1/ops/bam/to-bam", "/v1/ops/bam/sort",
   "/v1/ops/bam/unalign", "/v1/ops/bam/to-ubam", "/v1/ops/extract/bam-subset",
 ]);
-const { server: mock } = createMockServer({ speed });
-mock.listen(0, "127.0.0.1");
-await once(mock, "listening");
-const target = `http://127.0.0.1:${mock.address().port}`;
+if (!["mock", "real"].includes(values.api)) throw new Error("--api must be mock or real");
+for (const option of ["mock-guided", "mock-tool-jobs"]) {
+  if (values[option] && (values.api !== "mock" || values.host !== "127.0.0.1")) {
+    throw new Error(`--${option} requires a loopback mock preview`);
+  }
+}
+const real = values.api === "real" ? await connectRealApi(values, root) : null;
+if (!real && (values["server-json"] || values["review-password-file"])) {
+  throw new Error("Discovery and review credentials require --api real");
+}
+if (values["library-edits"] &&
+    (!real || !["127.0.0.1", "::1"].includes(values.host))) {
+  throw new Error("--library-edits requires a loopback real preview");
+}
+
+let mock;
+let target = real?.target;
+if (!target) {
+  ({ server: mock } = createMockServer({
+    speed, formatResponse: formatToolResponse,
+    prepareOperation: values["mock-guided"] ? guidedAncestryBody : undefined,
+  }));
+  mock.listen(0, "127.0.0.1");
+  await once(mock, "listening");
+  target = `http://127.0.0.1:${mock.address().port}`;
+}
+function closeMock() {
+  mock?.closeAllConnections();
+  mock?.close();
+}
 let vite;
 try {
   vite = await createServer({
     root,
+    define: {
+      __WGSE_LIBRARY_EDITS__: JSON.stringify(values["library-edits"] === true),
+      __WGSE_REAL_PREVIEW__: JSON.stringify(real !== null),
+      __WGSE_MOCK_GUIDED__: JSON.stringify(values["mock-guided"] === true),
+    },
     plugins: [{
-      name: "next-preview-reads",
+      name: "next-preview-api",
       configureServer(server) {
         server.middlewares.use((request, response, next) => {
+          if (real && !real.authorize(request, response)) return;
           if (!request.url?.startsWith("/v1/")) return next();
           const route = request.url.split("?")[0];
-          const noCredentials = !request.headers.authorization && !request.headers.cookie && !request.headers["x-gfc-token"];
-          const basicRead = request.method === "GET" && /^\/v1\/(?:library|disks|jobs\/[A-Za-z0-9-]+\/events)$/.test(route);
-          const guide = values["mock-guided"] && request.headers.host === `127.0.0.1:${port}` && (
-            (request.method === "GET" && (guideOps.has(route) || /^\/v1\/jobs\/[A-Za-z0-9-]+$/.test(route)))
-            || (request.method === "POST" && guideOps.has(route)
+          const ops = /^\/v1\/ops(?:\/[a-z0-9-]+(?:\/[a-z0-9-]+)*)?$/;
+          const testJob = values["mock-tool-jobs"] && request.method === "POST" && route !== "/v1/ops" && ops.test(route);
+          const knownRead = request.method === "GET" &&
+            (/^\/v1\/(?:library|disks|jobs(?:\/[A-Za-z0-9-]+(?:\/(?:events|log))?)?)$/.test(route) ||
+              (!real && (ops.test(route) || route === "/v1/system")));
+          const mockEstimate = !real && request.method === "POST" && route === "/v1/estimate";
+          const guidedOperation = guideOps.has(route);
+          const guided = values["mock-guided"] && request.headers.host === `127.0.0.1:${port}` && (
+            (request.method === "GET" && guidedOperation)
+            || (request.method === "POST" && guidedOperation
               && request.headers.origin === `http://127.0.0.1:${port}` && request.headers["content-type"] === "application/json")
           );
-          if (noCredentials && (basicRead || guide)) return next();
+          const libraryWrite = (
+            (request.method === "POST" && ["/v1/library/register", "/v1/library/suggest"].includes(route) &&
+              request.headers["content-type"] === "application/json") ||
+            (request.method === "DELETE" && route === "/v1/library/suggest")
+          ) && request.headers.origin === `http://${request.headers.host}`;
+          const editing = values["library-edits"] && (
+            (request.method === "GET" && route === "/v1/browse") || libraryWrite
+          );
+          if ((knownRead || editing || guided || mockEstimate || testJob) && !request.headers.authorization &&
+              !request.headers.cookie && !request.headers["x-gfc-token"]) return next();
           response.writeHead(404);
           response.end();
         });
@@ -62,18 +110,18 @@ try {
       port,
       strictPort: true,
       allowedHosts: values["allowed-host"],
+      ...(real ? { cors: false, ws: false, watch: null } : {}),
       fs: { allow: [root] },
       open: values.open ? "/next/" : false,
       proxy: {
-        "/v1/": { target, changeOrigin: true },
+        "/v1/": { target, changeOrigin: true, configure: real?.configure },
       },
     },
   });
   await vite.listen();
   vite.printUrls();
 } catch (error) {
-  mock.closeAllConnections();
-  mock.close();
+  closeMock();
   await vite?.close();
   throw error;
 }
@@ -82,8 +130,7 @@ let stopping = false;
 function shutdown() {
   if (stopping) return;
   stopping = true;
-  mock.closeAllConnections();
-  mock.close();
+  closeMock();
   void vite.close();
 }
 for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, shutdown);

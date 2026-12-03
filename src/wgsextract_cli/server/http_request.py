@@ -2,13 +2,20 @@
 
 from __future__ import annotations
 
+import json
 import re
 from email.message import Message
+from typing import TYPE_CHECKING
 
-from .listener import check_singletons
+from .listener import check_headers, check_singletons
 from .operations import RequestError
 
+if TYPE_CHECKING:
+    from .http_api import Handler
+    from .http_limits import LimitedHandler
+
 MAX_BODY_BYTES = 1 << 20
+BODY_TIMEOUT_SECONDS = 10.0
 
 
 def check_http_singletons(headers: Message[str, str]) -> None:
@@ -49,3 +56,47 @@ def require_json(headers: Message[str, str]) -> None:
     content_type = headers.get("Content-Type", "")
     if content_type.split(";")[0].strip().lower() != "application/json":
         raise RequestError(415, "not_json", "Send the parameters as application/json.")
+
+
+def decode_body(raw: bytes, headers: Message[str, str]) -> object:
+    if not raw:
+        return {}
+    require_json(headers)
+    try:
+        return json.loads(raw)
+    except (ValueError, RecursionError) as error:
+        raise RequestError(400, "bad_json", f"Invalid JSON: {error}") from None
+
+
+def read_request_body(handler: LimitedHandler) -> bytes:
+    length = body_length(handler.headers)
+    raw = handler.read_body(length, timeout=BODY_TIMEOUT_SECONDS) if length else b""
+    if len(raw) != length:
+        raise RequestError(400, "bad_length", "Incomplete request body.")
+    return raw
+
+
+def read_json_body(handler: LimitedHandler) -> object:
+    return decode_body(read_request_body(handler), handler.headers)
+
+
+def check_request(handler: Handler, path: str, *, preflight: bool = False) -> None:
+    check_http_singletons(handler.headers)
+    server = handler.server
+    viewer = path == "/v1/viewer-file"
+    check_headers(
+        handler.headers.get,
+        server.hosts,
+        None
+        if preflight or (path == "/v1/health" and server.loopback)
+        else server.token,
+        "server.json",
+        server.allowed_origins if viewer or not server.loopback else None,
+    )
+    if handler.command != "POST":
+        require_empty_body(handler.headers)
+
+
+def require_empty_body(headers: Message[str, str]) -> None:
+    if body_length(headers, required=False):
+        raise RequestError(400, "bad_length", "This route does not accept a body.")

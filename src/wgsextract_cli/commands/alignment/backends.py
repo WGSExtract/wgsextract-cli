@@ -154,7 +154,9 @@ def align_ultima(
             ]
             if rg_lines:
                 rg_file = Path(tmp, "read_groups.sam")
-                rg_file.write_text("\n".join(rg_lines) + "\n", newline="\n")
+                rg_file.write_text(
+                    "\n".join(rg_lines) + "\n", encoding="utf-8", newline="\n"
+                )
                 bwa += ["-H", str(rg_file)]
             else:
                 bwa += ["-R", _ultima_read_group(job, setup.stem, tagged)]

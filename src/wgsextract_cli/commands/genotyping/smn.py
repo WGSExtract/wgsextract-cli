@@ -96,7 +96,7 @@ def _finite(value: object) -> float | None:
 
 
 def parse_smn(json_path: str) -> SmnCall:
-    with open(json_path) as f:
+    with open(json_path, encoding="utf-8") as f:
         result: dict[str, Any] = next(iter(json.load(f).values()))
     return SmnCall(
         smn1=result.get("SMN1"),
@@ -165,7 +165,7 @@ def caller_version(caller: list[str]) -> str | None:
         sorted(prefix.glob("conda-meta/smncopynumbercaller-*.json")) if prefix else []
     ):
         try:
-            return str(json.loads(record.read_text())["version"])
+            return str(json.loads(record.read_text(encoding="utf-8"))["version"])
         except (OSError, ValueError, KeyError):
             return None
     return None
@@ -190,7 +190,7 @@ def run_smn(params: TypingSmnParams) -> None:
         dir=scratch_parent(aln.outdir), prefix=".wgse_smn_"
     ) as work:
         manifest = str(Path(work, "manifest.txt"))
-        with open(manifest, "w", newline="\n") as f:
+        with open(manifest, "w", encoding="utf-8", newline="\n") as f:
             f.write(str(absolute_path(aln.path)) + "\n")
         command = [
             *caller, "--manifest", manifest, "--genome", genome, "--outDir", work,

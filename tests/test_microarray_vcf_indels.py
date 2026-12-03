@@ -55,7 +55,8 @@ def test_issue_1249_indel_only_marker_is_a_no_call_not_assumed_reference(
 
 def _targets(path: Path, rows: list[tuple[str, int, str]]) -> str:
     path.write_text(
-        "#CHROM\tPOS\tID\n" + "".join(f"{c}\t{p}\t{r}\n" for c, p, r in rows)
+        "#CHROM\tPOS\tID\n" + "".join(f"{c}\t{p}\t{r}\n" for c, p, r in rows),
+        encoding="utf-8",
     )
     with open(f"{path}.gz", "wb") as compressed:
         run_command(["bgzip", "-c", str(path)], stdout=compressed)
@@ -82,7 +83,8 @@ def test_1903_vcf_n_alleles_and_ambiguous_reference_fill_are_no_calls(
         "#CHROM\tPOS\tID\tREF\n"
         "chr1\t1000\trsHet\tA\nchr1\t2000\trsAlt\tA\n"
         "chr1\t3000\trsRef\tN\nchr1\t4000\trsLowMapq\tA\n"
-        "chr1\t4500\trsNoReads\tA\n"
+        "chr1\t4500\trsNoReads\tA\n",
+        encoding="utf-8",
     )
     with Path(f"{targets}.gz").open("wb") as compressed:
         run_command(["bgzip", "-c", str(targets)], stdout=compressed)
@@ -222,7 +224,8 @@ def test_issue_1249_sample_exports_keep_indel_sites_distinct_from_reference(
         + f"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS{other_column}\n"
         + f"1\t1000\t.\tA\tT,AT{extra_alt}\t50\tPASS\t.\tGT\t0/1{other_gt}\n"
         + (block + ("\t0/0" if joint else "") + "\n" if gvcf else "")
-        + f"1\t3000\t.\tA\tAT{extra_alt}\t50\tPASS\t.\tGT\t0/0{other_gt}\n"
+        + f"1\t3000\t.\tA\tAT{extra_alt}\t50\tPASS\t.\tGT\t0/0{other_gt}\n",
+        encoding="utf-8",
     )
     out = tmp_path / "out"
     input_vcf = str(source) if repair else bgzip_index(source)

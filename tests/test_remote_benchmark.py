@@ -93,7 +93,9 @@ def _score_all_exports(
             "matched_sample": score.as_dict(),
             "different_sample": control.as_dict(),
         }
-    report_file.write_text(json.dumps(reports, indent=2) + "\n", newline="\n")
+    report_file.write_text(
+        json.dumps(reports, indent=2) + "\n", encoding="utf-8", newline="\n"
+    )
     print(json.dumps(reports, indent=2))
     for name, report in reports.items():
         if name in Y_ONLY_FORMATS:
@@ -124,7 +126,11 @@ def test_kit_from_hg00096_matches_its_omni_chip(tmp_path: Path) -> None:
     # chr20 of the reference NYGC aligned to, as the library's genome.
     (library / "genomes").mkdir(exist_ok=True)
     fasta = library / "genomes" / "GRCh38_chr20.fa"
-    fasta.write_text(_run([samtools, "faidx", GRCH38, "chr20"], tmp_path), newline="\n")
+    fasta.write_text(
+        _run([samtools, "faidx", GRCH38, "chr20"], tmp_path),
+        encoding="utf-8",
+        newline="\n",
+    )
     _run([samtools, "faidx", str(fasta)], tmp_path)
     # The 2 Mb slice of HG00096's 30x CRAM (htslib fetches it by region).
     bam = tmp_path / "HG00096.bam"
@@ -139,6 +145,7 @@ def test_kit_from_hg00096_matches_its_omni_chip(tmp_path: Path) -> None:
     config.write_text(
         f'reference_library = "{library.as_posix()}"\n'
         + state_directory_setting(tmp_path),
+        encoding="utf-8",
         newline="\n",
     )
     outdir = tmp_path / "kit"
@@ -173,8 +180,8 @@ def test_kit_from_hg00096_matches_its_omni_chip(tmp_path: Path) -> None:
             truth_rows.append(f"{rsid}\t{chrom}\t{pos}\t{genotype}\n")
             control_rows.append(f"{rsid}\t{chrom}\t{pos}\t{control}\n")
     chip_file, control_file = tmp_path / "chip.tsv", tmp_path / "control.tsv"
-    chip_file.write_text("".join(truth_rows), newline="\n")
-    control_file.write_text("".join(control_rows), newline="\n")
+    chip_file.write_text("".join(truth_rows), encoding="utf-8", newline="\n")
+    control_file.write_text("".join(control_rows), encoding="utf-8", newline="\n")
     # All layouts must actually have independently measured overlap. A no-call
     # kit must not pass merely because its called-only concordance is undefined.
     _score_all_exports(

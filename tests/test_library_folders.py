@@ -25,7 +25,7 @@ def test_the_configured_library_keeps_its_genomes_in_their_own_folder(tmp_path):
     lib.mkdir()
     genomes.mkdir()
     fasta = genomes / "hg38.fa"
-    fasta.write_text(">chr1\nACGT\n")
+    fasta.write_text(">chr1\nACGT\n", encoding="utf-8")
     settings["reference_library"] = str(lib)
     settings["reference_genome_library"] = str(genomes)
 
@@ -51,7 +51,9 @@ def test_mygenomes_library_reads_its_older_names(tmp_path):
 
 def test_config_file_older_names_load_as_mygenomes_library(tmp_path, monkeypatch):
     path = tmp_path / "config.toml"
-    path.write_text(f'genome_library = "{Path(tmp_path, "people").as_posix()}"\n')
+    path.write_text(
+        f'genome_library = "{Path(tmp_path, "people").as_posix()}"\n', encoding="utf-8"
+    )
     monkeypatch.setattr(config, "get_config_path", lambda: path)
     loaded = config.load_config()
     assert Path(loaded["mygenomes_library"]) == tmp_path / "people"

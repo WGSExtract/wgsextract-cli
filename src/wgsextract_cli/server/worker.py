@@ -14,6 +14,7 @@ import os
 import sys
 import threading
 from contextlib import nullcontext
+from dataclasses import asdict
 from typing import Any, TextIO
 
 from wgsextract_cli import api
@@ -69,21 +70,50 @@ def _run(request: dict[str, Any], control_in: TextIO, out: TextIO) -> int:
             out.write(json.dumps(message, default=str) + "\n")
             out.flush()
 
-    def progress(event: api.ProgressEvent) -> None:
-        emit(
-            {
-                "event": "progress",
-                "stage": event.stage,
-                "message": event.message,
-                "fraction": event.fraction,
-            }
-        )
-
     token = api.CancelToken()
     threading.Thread(target=_watch, args=(control_in, token), daemon=True).start()
     api.use_config(request.get("config"))
     op = find(request["op"])
     params = params_from_json(op, request["params"])
+    journal_step: str | None = None
+    progress_lock = threading.Lock()
+
+    def progress(event: api.ProgressEvent) -> None:
+        nonlocal journal_step
+        # Child API calls can emit their own start and finish events.
+        if event.stage in {"start", "finish"}:
+            return
+        with progress_lock:
+            if event.step_status == "running":
+                journal_step = event.step
+            data = {
+                key: value for key, value in asdict(event).items() if value is not None
+            }
+            step = event.step or op.name
+            if journal_step and event.step_status is None and event.stage != "download":
+                step = journal_step
+            data["step"] = step
+            if event.fraction is not None:
+                data["fraction_scope"] = "step"
+            emit({"event": "progress", **data})
+            if event.step == journal_step and event.step_status in {
+                "succeeded",
+                "failed",
+            }:
+                journal_step = None
+
+    def boundary(stage: str, fraction: float) -> None:
+        emit(
+            {
+                "event": "progress",
+                "stage": stage,
+                "step": op.name,
+                "message": op.command,
+                "fraction": fraction,
+                "fraction_scope": "job",
+            }
+        )
+
     allowed = request.get("allowed")
     scope = nullcontext() if allowed is None else read_scope.limited_to_folders(allowed)
     with (
@@ -95,8 +125,11 @@ def _run(request: dict[str, Any], control_in: TextIO, out: TextIO) -> int:
             conversion_evidence=request.get("conversion_evidence"),
         ),
     ):
-        result = op.run(params, progress=progress, cancel=token, check=False)
-    emit({"event": "result", "result": result.to_dict()})
+        boundary("start", 0.0)
+        result = op.run(params, progress=progress, cancel=token, check=False).to_dict()
+    if result["status"] == "ok":
+        boundary("finish", 1.0)
+    emit({"event": "result", "result": result})
     return 0
 
 

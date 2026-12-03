@@ -16,7 +16,7 @@ SITE_DATA = ("library", "per-run")
 def load_manifest(sa_dir: str | Path) -> dict[str, Any]:
     path = Path(sa_dir, MANIFEST)
     try:
-        data = json.loads(path.read_text())
+        data = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return {}
     except (OSError, ValueError) as e:
@@ -48,5 +48,7 @@ def record_site_data(
 def save_manifest(path: Path, manifest: dict[str, Any]) -> None:
     with tempfile.TemporaryDirectory(dir=path.parent, prefix=".acmg_manifest_") as work:
         partial = Path(work, MANIFEST)
-        partial.write_text(json.dumps(manifest, indent=1) + "\n", newline="\n")
+        partial.write_text(
+            json.dumps(manifest, indent=1) + "\n", encoding="utf-8", newline="\n"
+        )
         partial.replace(path)

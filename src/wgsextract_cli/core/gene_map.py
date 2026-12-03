@@ -85,7 +85,7 @@ class GeneMap:
         try:
             ranges: dict[str, tuple[str, int, int]] = {}
             stale_rows = 0
-            with open(map_file) as f:
+            with open(map_file, encoding="utf-8") as f:
                 for row in csv.DictReader(f, delimiter="\t"):
                     symbol = (row.get("symbol") or "").upper()
                     chrom = row.get("chrom") or ""
@@ -286,7 +286,7 @@ def _publish_gene_map(
 ) -> None:
     gene_data: dict[str, tuple[str, int, int]] = {}
     transcripts: list[Transcript] = []
-    with gzip.open(source, "rt") as f_in:
+    with gzip.open(source, "rt", encoding="utf-8") as f_in:
         for i, line in enumerate(f_in):
             if i % 1000 == 0:
                 checkpoint()
@@ -304,7 +304,7 @@ def _publish_gene_map(
         raise WGSExtractError(f"{build} refGene source held no gene records.")
     table = source.with_name(f"genes_{build}.tsv")
     bed = source.with_name(TRANSCRIPTS_NAME.format(build=build))
-    with table.open("w", newline="\n") as f_out:
+    with table.open("w", encoding="utf-8", newline="\n") as f_out:
         f_out.write("symbol\tchrom\tstart\tend\n")
         for symbol, (chrom, start, end) in sorted(gene_data.items()):
             f_out.write(f"{symbol}\t{chrom}\t{start + 1}\t{end}\n")

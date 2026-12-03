@@ -200,7 +200,9 @@ def test_issue1121_windows_long_reads_select_cuda_or_fall_back(
     if installed:
         # Stand in for a CUDA-capable executable, but map with real minimap2.
         capability_file = tmp_path / "capabilities.json"
-        capability_file.write_text(_minimap2_cuda("0.4.1", cuda_available))
+        capability_file.write_text(
+            _minimap2_cuda("0.4.1", cuda_available), encoding="utf-8"
+        )
         python_tool(
             bindir,
             "wgse-minimap2",
@@ -228,7 +230,7 @@ sys.exit(subprocess.run([{minimap2!r}, *args]).returncode)
     assert not result.warnings
     if installed and not cuda_available:
         # A long-lived CLI/API process can recover when another job frees VRAM.
-        capability_file.write_text(_minimap2_cuda("0.4.1"))
+        capability_file.write_text(_minimap2_cuda("0.4.1"), encoding="utf-8")
         retry_bam, retry = _align_single(
             reads, tmp_path / "gpu-now-available", "--platform", "ont"
         )

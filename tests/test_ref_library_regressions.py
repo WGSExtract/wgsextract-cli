@@ -78,7 +78,7 @@ def test_fastq_rank_reads_mate_marker_tokens(name, rank):
 
 def test_fastq_pair_keys_keep_run_numbers(tmp_path):
     for name in ["run_10_R1.fastq.gz", "run_10_R2.fastq.gz", "run_20_R1.fastq.gz"]:
-        (tmp_path / name).write_text("@r\nA\n+\nI\n")
+        (tmp_path / name).write_text("@r\nA\n+\nI\n", encoding="utf-8")
 
     sets = genome_library._find_fastq_sets(tmp_path)
 
@@ -99,7 +99,7 @@ def test_fastq_pair_keys_keep_run_numbers(tmp_path):
 )
 def test_fastq_sets_pair_common_mate_naming(tmp_path, pair):
     for name in pair:
-        (tmp_path / name).write_text("@r\nA\n+\nI\n")
+        (tmp_path / name).write_text("@r\nA\n+\nI\n", encoding="utf-8")
 
     sets = genome_library._find_fastq_sets(tmp_path)
 
@@ -107,14 +107,14 @@ def test_fastq_sets_pair_common_mate_naming(tmp_path, pair):
 
 
 def test_genome_config_rewrite_keeps_unknown_keys(tmp_path):
-    (tmp_path / "sample.cram").write_text("x")
+    (tmp_path / "sample.cram").write_text("x", encoding="utf-8")
     config_path = tmp_path / genome_library.GENOME_CONFIG_NAME
-    config_path.write_text('notes = "keep me"\nthreads = 4\n')
+    config_path.write_text('notes = "keep me"\nthreads = 4\n', encoding="utf-8")
 
     config = genome_library._load_or_create_genome_config(tmp_path)
 
     assert config["alignment"] == "sample.cram"
-    text = config_path.read_text()
+    text = config_path.read_text(encoding="utf-8")
     assert 'alignment = "sample.cram"' in text
     assert 'notes = "keep me"' in text
     assert "threads = 4" in text
@@ -124,7 +124,8 @@ def test_gene_map_refuses_t2t_instead_of_using_hg19(tmp_path):
     ref_dir = tmp_path / "downloads"
     ref_dir.mkdir()
     (ref_dir / "genes_hg19.tsv").write_text(
-        "symbol\tchrom\tstart\tend\nBRCA1\tchr17\t41196312\t41277500\n"
+        "symbol\tchrom\tstart\tend\nBRCA1\tchr17\t41196312\t41277500\n",
+        encoding="utf-8",
     )
 
     with pytest.raises(WGSExtractError, match="t2t"):
@@ -140,7 +141,8 @@ def test_gene_coords_says_why_a_gene_cant_be_found(tmp_path):
         gene_coords(str(tmp_path), "BRCA1", "hg38")
     (tmp_path / "downloads").mkdir()
     (tmp_path / "downloads" / "genes_hg38.tsv").write_text(
-        "symbol\tchrom\tstart\tend\nBRCA1\tchr17\t43044295\t43125483\n"
+        "symbol\tchrom\tstart\tend\nBRCA1\tchr17\t43044295\t43125483\n",
+        encoding="utf-8",
     )
     assert gene_coords(str(tmp_path), "brca1", "hg38") == "chr17:43044295-43125483"
     with pytest.raises(WGSExtractError, match="NOTAGENE isn't in the hg38"):
@@ -167,7 +169,8 @@ def test_gene_map_ignores_stale_merged_alt_rows(tmp_path):
     (ref_dir / "genes_hg38.tsv").write_text(
         "symbol\tchrom\tstart\tend\n"
         "ABCB11\tchr2_GL383522v1_alt\t107407\t169031324\n"
-        "HLA-X\tchr6_GL000250v2_alt\t1000\t5000\n"
+        "HLA-X\tchr6_GL000250v2_alt\t1000\t5000\n",
+        encoding="utf-8",
     )
     gm = GeneMap(str(tmp_path))
     assert gm.get_coords("ABCB11", "hg38") is None
@@ -191,9 +194,12 @@ def test_header_build_detection_uses_chr1_length(tmp_path):
 
 
 def _write_fasta_with_fai(path: Path, contigs):
-    path.write_text("".join(f">{name}\nACGT\n" for name, _ in contigs))
+    path.write_text(
+        "".join(f">{name}\nACGT\n" for name, _ in contigs), encoding="utf-8"
+    )
     Path(str(path) + ".fai").write_text(
-        "".join(f"{name}\t{length}\t0\t4\t5\n" for name, length in contigs)
+        "".join(f"{name}\t{length}\t0\t4\t5\n" for name, length in contigs),
+        encoding="utf-8",
     )
 
 
@@ -203,7 +209,8 @@ def test_annotation_data_resolves_in_a_library_without_a_genome(tmp_path):
     vcf = tmp_path / "sample.vcf"
     vcf.write_text(
         "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=248956422>\n"
-        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n",
+        encoding="utf-8",
     )
     ref = tmp_path / "lib" / "downloads"
     ref.mkdir(parents=True)
@@ -257,13 +264,15 @@ def test_reference_beside_the_input_beats_a_library_genome_of_another_build(
 
 def test_reference_library_dict_for_fna_gz_is_not_the_fasta(tmp_path):
     fasta = tmp_path / "GCF_011100685.1_UU_Cfam_GSD_1.0_genomic.fna.gz"
-    fasta.write_text(">NC_1\nACGT\n")
+    fasta.write_text(">NC_1\nACGT\n", encoding="utf-8")
 
     lib = ReferenceLibrary(str(fasta), skip_full_search=True)
 
     assert lib.fasta == str(fasta)
     assert lib.dict_file is None
-    (tmp_path / "GCF_011100685.1_UU_Cfam_GSD_1.0_genomic.dict").write_text("@HD\n")
+    (tmp_path / "GCF_011100685.1_UU_Cfam_GSD_1.0_genomic.dict").write_text(
+        "@HD\n", encoding="utf-8"
+    )
     lib = ReferenceLibrary(str(fasta), skip_full_search=True)
     assert lib.dict_file == str(
         tmp_path / "GCF_011100685.1_UU_Cfam_GSD_1.0_genomic.dict"
@@ -305,7 +314,7 @@ def _record_partial_version(dest: Path, size: int) -> None:
     download leaves beside its partial."""
     record = {"url_sha256": hashlib.sha256(b"https://example.org/f").hexdigest()}
     record |= {"size": size, "etag": _ETAG, "last_modified": ""}
-    Path(f"{dest}.partial.source").write_text(json.dumps(record))
+    Path(f"{dest}.partial.source").write_text(json.dumps(record), encoding="utf-8")
 
 
 def _no_curl_download(monkeypatch):
@@ -440,7 +449,7 @@ def _tar_with(tmp_path: Path, members: dict[str, bytes]) -> Path:
 def test_archive_extraction_keeps_existing_and_skips_metadata(tmp_path):
     dest = tmp_path / "lib"
     (dest / "reference").mkdir(parents=True)
-    (dest / "reference" / "keep.txt").write_text("local")
+    (dest / "reference" / "keep.txt").write_text("local", encoding="utf-8")
     archive = _tar_with(
         tmp_path,
         {
@@ -452,8 +461,8 @@ def test_archive_extraction_keeps_existing_and_skips_metadata(tmp_path):
 
     extract_archive_keep_existing(str(archive), str(dest))
 
-    assert (dest / "reference" / "keep.txt").read_text() == "local"
-    assert (dest / "reference" / "new.txt").read_text() == "new"
+    assert (dest / "reference" / "keep.txt").read_text(encoding="utf-8") == "local"
+    assert (dest / "reference" / "new.txt").read_text(encoding="utf-8") == "new"
     assert not (dest / "reference" / "._new.txt").exists()
 
 
@@ -469,20 +478,20 @@ def test_n_count_files_match_wgse_layout(tmp_path, monkeypatch):
     seq1 = "N" * 400 + "ACGT" * 100 + "NN" + "ACGT" * 25 + "N" * 500
     fasta = tmp_path / "toy.fa.gz"
     lines = [seq1[i : i + 60] for i in range(0, len(seq1), 60)]
-    with gzip.open(fasta, "wt") as f:
+    with gzip.open(fasta, "wt", encoding="utf-8") as f:
         f.write(">chrA desc\n" + "\n".join(lines) + "\n>chrB\nACGTACGT\n")
     ncnt, nbin = n_count_paths(str(fasta))
 
     totals = reference_ncount.write_n_count_files(str(fasta), ncnt, nbin)
 
     assert (totals.sequences, totals.length, totals.n_count) == (2, 1410, 902)
-    ncnt_rows = Path(ncnt).read_text().splitlines()
+    ncnt_rows = Path(ncnt).read_text(encoding="utf-8").splitlines()
     assert ncnt_rows[0].startswith("#Processing Ref Model: toy.fa.gz with >300bp")
     chr_a = ncnt_rows[2].split("\t")
     assert chr_a[:8] == ["chrA", "1,402", "902", "2", "450", "71", "1", "1"]
     assert ncnt_rows[3].split("\t")[:3] == ["chrB", "8", "0"]
     assert ncnt_rows[4:] == ["#TOTALS:", "2\t1,410\t902\t2\t\t\t1"]
-    assert Path(nbin).read_text().splitlines()[2:] == [
+    assert Path(nbin).read_text(encoding="utf-8").splitlines()[2:] == [
         "chrA\t1\t0\t400",
         "chrA\t2\t902\t500",
     ]
@@ -490,7 +499,7 @@ def test_n_count_files_match_wgse_layout(tmp_path, monkeypatch):
 
 def test_count_ns_writes_sidecars_into_explicit_outdir(tmp_path):
     fasta = tmp_path / "ref.fa"
-    fasta.write_text(">chr1\nNNNNACGT\n")
+    fasta.write_text(">chr1\nNNNNACGT\n", encoding="utf-8")
     outdir = tmp_path / "out"
 
     result = api.ref.count_ns(api.RefCountNsParams(ref=fasta, outdir=outdir))
@@ -513,7 +522,7 @@ def test_ref_verify_raises_on_signature_mismatch(tmp_path, monkeypatch):
     _write_fasta_with_fai(fasta, [("chr1", 1000)])
     fasta.write_bytes(gzip.compress(fasta.read_bytes()))  # passes the gzip check
     fai = Path(f"{fasta}.fai")
-    original = fai.read_text()
+    original = fai.read_text(encoding="utf-8")
     commands = []
     monkeypatch.setattr(core_commands, "verify_dependencies", lambda deps: None)
     monkeypatch.setattr(core_commands, "log_dependency_info", lambda deps: None)
@@ -521,7 +530,7 @@ def test_ref_verify_raises_on_signature_mismatch(tmp_path, monkeypatch):
     def fake_run(cmd, **_kw):
         commands.append(cmd)
         if cmd[:2] == ["samtools", "faidx"]:  # a fresh index, same as the existing
-            Path(cmd[cmd.index("--fai-idx") + 1]).write_text(original)
+            Path(cmd[cmd.index("--fai-idx") + 1]).write_text(original, encoding="utf-8")
             Path(cmd[cmd.index("--gzi-idx") + 1]).write_bytes(b"")
 
     monkeypatch.setattr(core_commands, "run_command", fake_run)
@@ -530,19 +539,21 @@ def test_ref_verify_raises_on_signature_mismatch(tmp_path, monkeypatch):
         api.ref.verify(api.RefVerifyParams(ref=fasta))
     # The existing index is compared with a fresh one, never rewritten.
     assert "--fai-idx" in commands[-1] and commands[-1][-1] == str(fasta)
-    assert fai.read_text() == original
+    assert fai.read_text(encoding="utf-8") == original
 
 
 @pytest.mark.parametrize("build_hint_name", ["hg38", None])
 def test_microarray_target_prefers_all_snps_tab_over_ysnp_vcf(
     tmp_path, build_hint_name
 ):
-    (tmp_path / "snps_hg38.vcf.gz").write_text("y-snps")
-    (tmp_path / "snps_hg19.vcf.gz").write_text("y-snps")
+    (tmp_path / "snps_hg38.vcf.gz").write_text("y-snps", encoding="utf-8")
+    (tmp_path / "snps_hg19.vcf.gz").write_text("y-snps", encoding="utf-8")
     microarray = tmp_path / "microarray"
     microarray.mkdir()
     for build in ["hg19", "hg38", "GRCh38"]:
-        (microarray / f"All_SNPs_{build}_ref.tab.gz").write_text("tab")
+        (microarray / f"All_SNPs_{build}_ref.tab.gz").write_text(
+            "tab", encoding="utf-8"
+        )
     fasta_name = "hg38.fa.gz" if build_hint_name else "ref.fa.gz"
     _write_fasta_with_fai(tmp_path / fasta_name, [("chr1", 248956422)])
 
@@ -575,7 +586,7 @@ def test_fasta_inside_library_genomes_dir_uses_library_root(tmp_path):
     genomes.mkdir()
     fasta = genomes / "hs38.fa.gz"
     fasta.write_bytes(b"")
-    (tmp_path / "ploidy.txt").write_text("* * * * 2\n")
+    (tmp_path / "ploidy.txt").write_text("* * * * 2\n", encoding="utf-8")
 
     lib = ReferenceLibrary(str(fasta), None)
 

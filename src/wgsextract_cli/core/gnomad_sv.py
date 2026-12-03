@@ -252,7 +252,7 @@ def _complete(table: Path, cat: Catalogue) -> dict[str, Any] | None:
     """The table's install marker, if the install finished from the pinned
     sources and left its index; None otherwise."""
     try:
-        marker: dict[str, Any] = json.loads(_marker(table).read_text())
+        marker: dict[str, Any] = json.loads(_marker(table).read_text(encoding="utf-8"))
         if marker["sources"] != [f.sha256 for f in cat.files]:
             return None
     except (OSError, ValueError, KeyError, TypeError):
@@ -386,7 +386,11 @@ def install(
         part = parts_dir / f"{index:02d}.tsv.gz"
         parts.append(part)
         stamp = part.with_name(f"{part.name}.sha256")
-        if part.is_file() and stamp.is_file() and stamp.read_text() == source.sha256:
+        if (
+            part.is_file()
+            and stamp.is_file()
+            and stamp.read_text(encoding="utf-8") == source.sha256
+        ):
             continue  # done by an earlier, interrupted run
         name = source.url.rsplit("/", 1)[1]
         download = parts_dir / name
@@ -409,7 +413,7 @@ def install(
         if cancel and cancel.is_set():
             raise WGSExtractError("Cancelled.")
         download.unlink()
-        stamp.write_text(source.sha256, newline="\n")
+        stamp.write_text(source.sha256, encoding="utf-8", newline="\n")
         logging.info(f"{cat.label}: {rows:,} SVs from {name}")
     dest = base / cat.table
     _write_table(parts, dest, cat)
@@ -425,6 +429,7 @@ def install(
             },
             indent=1,
         ),
+        encoding="utf-8",
         newline="\n",
     )
     shutil.rmtree(parts_dir)

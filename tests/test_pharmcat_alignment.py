@@ -185,7 +185,9 @@ def test_1477_alignment_only_fills_absent_and_covered_ref_only_sites(
         195: "./.",
         199: "./.",
     }
-    report = json.loads((out / "sample.reference-evidence.json").read_text())
+    report = json.loads(
+        (out / "sample.reference-evidence.json").read_text(encoding="utf-8")
+    )
     assert report["source"] == "alignment"
     assert report["made_reference"] == 1
     assert report["left_missing"] == 11
@@ -204,7 +206,7 @@ def test_1477_alignment_only_fills_absent_and_covered_ref_only_sites(
         199,
     }
     manifest_path = next(out.glob("manifests/*.manifest.json"))
-    manifest = json.loads(manifest_path.read_text())
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     summary = manifest["details"]["pharmcat_reference_evidence"]
     assert summary == {
         key: value for key, value in report.items() if key != "missing_positions"
@@ -269,7 +271,9 @@ def test_1885_manifest_preserves_reported_activity_scores(
     main(["vcf", "pharmcat", "--vcf-input", vcf, "--pharmcat-dir", str(release),
           "--outdir", str(out)])  # fmt: skip
     manifest_path = next(out.glob("manifests/*.manifest.json"))
-    genes = json.loads(manifest_path.read_text())["details"]["pharmcat_genes"]
+    genes = json.loads(manifest_path.read_text(encoding="utf-8"))["details"][
+        "pharmcat_genes"
+    ]
     assert {
         row["gene"]: (
             [call["activity_score"] for call in row["alternatives"]],
@@ -317,6 +321,7 @@ def test_1477_refuses_vcf_assembly_without_contig_lengths(
     vcf.write_text(
         "##fileformat=VCFv4.2\n##contig=<ID=chr1,assembly=GRCh37>\n"
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tHG002\n",
+        encoding="utf-8",
         newline="\n",
     )
     aln = _alignment(tmp_path / "reads.bam")
@@ -407,7 +412,8 @@ def test_1967_joint_pgx_confidence_uses_only_the_matched_alignment_freemix(
         '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="Genotype quality">\n'
         '##FORMAT=<ID=AD,Number=R,Type=Integer,Description="Allelic depth">\n'
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tOTHER\tHG002\n"
-        f"chr1\t150\t.\t{_base(150)}\tT\t50\tPASS\t.\tGT:DP:GQ:AD\t0/0:40:90:40,0\t0/1:40:90:20,20\n"
+        f"chr1\t150\t.\t{_base(150)}\tT\t50\tPASS\t.\tGT:DP:GQ:AD\t0/0:40:90:40,0\t0/1:40:90:20,20\n",
+        encoding="utf-8",
     )
     workspace = SampleWorkspace(tmp_path)
     other = _alignment(tmp_path / "other.bam", sample="OTHER")

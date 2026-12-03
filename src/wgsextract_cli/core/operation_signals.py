@@ -7,18 +7,20 @@ import logging
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Literal, Protocol
 
 from wgsextract_cli.core import execution_context
 
 # Exit code of a cancelled operation, as for a CLI run stopped with Ctrl-C.
 EXIT_CANCELLED = 130
 
+StepStatus = Literal["planned", "running", "skipped", "succeeded", "failed"]
+
 
 @dataclass(frozen=True)
 class ProgressEvent:
-    """One progress report: a stage name, a message and, when known, how far
-    through the operation is (0.0 to 1.0).
+    """One progress report. Fractions (0.0 to 1.0) from start/finish describe
+    the whole operation; other fractions measure only the reported activity.
 
     Stages so far: ``start`` and ``finish`` (the command name, 0.0 and
     1.0), ``tool`` (an external tool is starting), ``step`` (a resumable
@@ -32,6 +34,11 @@ class ProgressEvent:
     stage: str
     message: str = ""
     fraction: float | None = None
+    step: str | None = None
+    step_status: StepStatus | None = None
+    bytes_done: int | None = None
+    bytes_total: int | None = None
+    eta_s: float | None = None
 
 
 class ProgressCallback(Protocol):
@@ -103,13 +110,34 @@ class Cancelled(Exception):
     """Raised inside an operation when its ``CancelToken`` was cancelled."""
 
 
-def report(stage: str, message: str = "", fraction: float | None = None) -> None:
+def report(
+    stage: str,
+    message: str = "",
+    fraction: float | None = None,
+    *,
+    step: str | None = None,
+    step_status: StepStatus | None = None,
+    bytes_done: int | None = None,
+    bytes_total: int | None = None,
+    eta_s: float | None = None,
+) -> None:
     """Send a progress event to the running operation's callback, if any."""
     callback = execution_context.current().progress
     if callback is None:
         return
     try:
-        callback(ProgressEvent(stage, message, fraction))
+        callback(
+            ProgressEvent(
+                stage,
+                message,
+                fraction,
+                step,
+                step_status,
+                bytes_done,
+                bytes_total,
+                eta_s,
+            )
+        )
     except Exception:
         logging.debug("Progress callback failed.", exc_info=True)
 

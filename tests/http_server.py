@@ -44,6 +44,7 @@ class RangeServer:
     dates: send a Last-Modified date that changes with the content.
     redirects[path]: send a 302 to this URL instead of serving a body.
     weak_etags: send ETags marked weak (W/"...").
+    close_delimited_ranges: send 206 without Content-Length and close after the body.
     fixed_date: send it as every reply's Date and, with dates, as the
     Last-Modified of any content: a file rewritten within the second.
     An If-Range naming another version than the served one gets the whole
@@ -74,6 +75,7 @@ class RangeServer:
         self.dates = False
         self.ignore_if_range = False
         self.keep_alive = False
+        self.close_delimited_ranges = False
         self.weak_etags = False
         self.fixed_date: str | None = None
         self.delays: dict[str, float] = {}
@@ -249,7 +251,11 @@ class RangeServer:
                     self.send_header(
                         "Content-Range", f"bytes {start}-{last}/{len(data)}"
                     )
-                self.send_header("Content-Length", str(len(body)))
+                if code == 206 and server.close_delimited_ranges:
+                    self.send_header("Connection", "close")
+                    self.close_connection = True
+                else:
+                    self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 if cut:
                     if not cut_path:

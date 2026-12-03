@@ -131,7 +131,7 @@ def main() -> None:
         "threads": args.threads,
         "repeats": args.repeats,
         "source_commit": subprocess.check_output(
-            ["git", "rev-parse", "HEAD"], text=True
+            ["git", "rev-parse", "HEAD"], text=True, encoding="utf-8"
         ).strip(),
         "rss_definition": (
             "wait4 maximum individual-process RSS; sampled sum of live process-tree "
@@ -168,9 +168,9 @@ def main() -> None:
             command.append("--parallel" if mode == "parallel" else "--no-parallel")
             metrics = measure(command, run)
             if mode == "parallel":
-                logs = (run / "stdout.log").read_text() + (
+                logs = (run / "stdout.log").read_text(encoding="utf-8") + (
                     run / "stderr.log"
-                ).read_text()
+                ).read_text(encoding="utf-8")
                 chunks = re.search(r"Merging (\d+) chromosome VCFs", logs)
                 if chunks is None or int(chunks[1]) < 2:
                     raise RuntimeError(

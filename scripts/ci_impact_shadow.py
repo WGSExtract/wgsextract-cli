@@ -71,6 +71,7 @@ def fresh_observations(root: Path, manifest: dict[str, Any]) -> bool:
                 ["git", "show", "-s", "--format=%cI", manifest["source_sha"]],
                 cwd=root,
                 text=True,
+                encoding="utf-8",
             ).strip()
         age = datetime.now(timezone.utc) - datetime.fromisoformat(recorded)
     except (ValueError, TypeError, subprocess.CalledProcessError):
@@ -410,7 +411,7 @@ def main() -> None:
     root = Path.cwd().resolve()
     diff = impact_diff(root, "HEAD^1", "HEAD")
     source_head = subprocess.check_output(
-        ["git", "rev-parse", "HEAD^2"], text=True
+        ["git", "rev-parse", "HEAD^2"], text=True, encoding="utf-8"
     ).strip()
     tests = lane_tests(root, diff.head)
     evidence, gap = observation_map(root, args.observations, diff.base)
@@ -488,7 +489,7 @@ def main() -> None:
         "effective_selected": sorted(effective),
         "gate_mode": gate_decision["mode"],
         "tested_git_tree": subprocess.check_output(
-            ["git", "rev-parse", "HEAD^{tree}"], text=True
+            ["git", "rev-parse", "HEAD^{tree}"], text=True, encoding="utf-8"
         ).strip(),
         "actual_estimated_test_minutes": baseline_minutes,
         "actual_timed_files": len(baseline_timed),

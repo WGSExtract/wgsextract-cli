@@ -147,11 +147,13 @@ def _deepvariant_image() -> bool:
         return False
     fmt = "{{.Os}}/{{.Architecture}}"
     inspect = [docker, "image", "inspect", "--format", fmt, deepvariant_image()]
-    found = subprocess.run(inspect, capture_output=True, text=True)
+    found = subprocess.run(inspect, capture_output=True, text=True, encoding="utf-8")
     if found.returncode:
         return False
     info = [docker, "info", "--format", "{{.Architecture}}"]
-    engine = subprocess.run(info, capture_output=True, text=True).stdout.strip()
+    engine = subprocess.run(
+        info, capture_output=True, text=True, encoding="utf-8"
+    ).stdout.strip()
     arm64_engine = engine.lower() in {"aarch64", "arm64"}
     if arm64_engine or is_arm64_docker_host():
         return arm64_engine and found.stdout.strip() == "linux/arm64"
@@ -433,7 +435,7 @@ class E2EBase:
         vcfs = {}
         for member, gt in (("child", "0/1"), ("mom", "0/0"), ("dad", "0/0")):
             vcf = tmp_path / f"{member}.vcf"
-            vcf.write_text(header + record + gt + "\n")
+            vcf.write_text(header + record + gt + "\n", encoding="utf-8")
             run_command(["bgzip", str(vcf)])
             ensure_vcf_indexed(f"{vcf}.gz")
             vcfs[member] = f"{vcf}.gz"

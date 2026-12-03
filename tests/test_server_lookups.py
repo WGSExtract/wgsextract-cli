@@ -9,9 +9,7 @@ import shutil
 import sqlite3
 import sys
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 from pathlib import Path
 from typing import Any
 
@@ -55,7 +53,7 @@ def test_1711_sparse_variant_search_stops_at_scan_budget(
         monkeypatch.setattr(queries, "MAX_SQL_STEPS", 1000)
     else:
         path = work / "variants.tsv"
-        path.write_text("rsid\n" + "rs1\n" * 10)
+        path.write_text("rsid\n" + "rs1\n" * 10, encoding="utf-8")
         if bound == "rows":
             monkeypatch.setattr(queries, "MAX_SCAN_ROWS", 5)
         else:
@@ -117,7 +115,7 @@ def _pharmcat_run(sample: Path, folder: Path) -> None:
         }
     }
     evidence = folder / "HG002.phenotype.json"
-    evidence.write_text(json.dumps(phenotypes))
+    evidence.write_text(json.dumps(phenotypes), encoding="utf-8")
     manifest = sample / "HG002.phenotype.manifest.json"
     manifest.write_text(
         json.dumps(
@@ -131,7 +129,8 @@ def _pharmcat_run(sample: Path, folder: Path) -> None:
                 "manifest": str(manifest),
                 "provenance": {"finished": "2025-01-01T00:00:00+00:00"},
             }
-        )
+        ),
+        encoding="utf-8",
     )
 
 
@@ -193,7 +192,7 @@ def variant_tables(work: Path) -> dict[str, Path]:
         for chrom, pos, rsid, ref, alt, gene, clnsig, conf in _TABLE_RECORDS
     ]
     plain = work / "sample.vcf"
-    plain.write_text(_TABLE_HEADER + "\n".join(lines) + "\n")
+    plain.write_text(_TABLE_HEADER + "\n".join(lines) + "\n", encoding="utf-8")
     vcf = bgzip_index(plain)
     run_wgsextract("vcf", "table", "--vcf-input", vcf, "--outdir", str(work))
     tables = {
@@ -234,7 +233,9 @@ def test_a_server_report_reads_no_evidence_outside_the_allowed_folders(
         (document,) = (
             o["path"] for o in job["result"]["outputs"] if o["path"].endswith(".json")
         )
-        section = json.loads(Path(document).read_text())["sections"]["pharmacogenomics"]
+        section = json.loads(Path(document).read_text(encoding="utf-8"))["sections"][
+            "pharmacogenomics"
+        ]
         return {f["gene"] for f in section["findings"]}
 
     def over_http(client: Client) -> set[str]:
@@ -287,7 +288,8 @@ def test_a_server_report_never_touches_a_refused_recorded_path(
                     "manifest": str(manifest),
                     "provenance": {"finished": "2025-01-01T00:00:00+00:00"},
                 }
-            )
+            ),
+            encoding="utf-8",
         )
     probed: list[str] = []
     stat = os.stat
@@ -301,7 +303,9 @@ def test_a_server_report_never_touches_a_refused_recorded_path(
     with read_scope.limited_to(PathGuard([work]).allows):
         run_wgsextract("report", "--workspace", str(sample))
     assert probed == []
-    report = json.loads((sample / "HG002_personal_report.json").read_text())
+    report = json.loads(
+        (sample / "HG002_personal_report.json").read_text(encoding="utf-8")
+    )
     assert report["sections"]["pharmacogenomics"]["findings"] == []
     assert [f["exists"] for f in report["sections"]["microarray"]["files"]] == [False]
 
@@ -470,8 +474,10 @@ def test_report_lookup_reads_a_samples_newest_report(tmp_path, work):
         report = sample / "HG002_personal_report.json"
         broken = work / "broken_personal_report.json"
         for sections in (["pharmacogenomics"], {"pgx": "text"}):
-            document = json.loads(report.read_text())
-            broken.write_text(json.dumps({**document, "sections": sections}))
+            document = json.loads(report.read_text(encoding="utf-8"))
+            broken.write_text(
+                json.dumps({**document, "sections": sections}), encoding="utf-8"
+            )
             status, answer = lookup(broken)
             assert (status, answer["error"]["code"]) == (400, "usage"), sections
 

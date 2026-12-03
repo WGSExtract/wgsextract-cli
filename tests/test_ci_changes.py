@@ -196,7 +196,7 @@ def test_queue_routes_runtime_to_smoke_without_full_or_optional_suites(
 ) -> None:
     def git(*args: str) -> str:
         return subprocess.check_output(
-            ["git", "-C", str(tmp_path), *args], text=True
+            ["git", "-C", str(tmp_path), *args], text=True, encoding="utf-8"
         ).strip()
 
     git("init", "--quiet")
@@ -204,13 +204,15 @@ def test_queue_routes_runtime_to_smoke_without_full_or_optional_suites(
     git("config", "user.email", "ci@example.invalid")
     consumer = tmp_path / "tests" / "test_contamination.py"
     consumer.parent.mkdir()
-    consumer.write_text("from wgsextract_cli.core import contamination\n")
+    consumer.write_text(
+        "from wgsextract_cli.core import contamination\n", encoding="utf-8"
+    )
     git("add", "tests")
     git("commit", "--quiet", "-m", "base")
     base = git("rev-parse", "HEAD")
     path = tmp_path / changed
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("changed\n")
+    path.write_text("changed\n", encoding="utf-8")
     git("add", changed)
     git("commit", "--quiet", "-m", "change")
     output = run_router(
@@ -238,7 +240,7 @@ def test_release_only_install_lab_no_longer_needs_a_live_label_lookup(
     command = workflow_shell("Route the complete PR diff")
     # GitHub's API is the network boundary; git diff and routing run for real.
     gh = tmp_path / "gh"
-    gh.write_text("#!/bin/sh\nexit 1\n")
+    gh.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
     gh.chmod(0o755)
     output = tmp_path / "output"
     environment = {
@@ -264,10 +266,13 @@ def test_release_only_install_lab_no_longer_needs_a_live_label_lookup(
         env=environment,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=False,
     )
     assert result.returncode == 0, result.stderr
-    selected = dict(line.split("=", 1) for line in output.read_text().splitlines())
+    selected = dict(
+        line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines()
+    )
     assert "install" not in selected
     assert selected["routed"] == "true"
 
@@ -364,7 +369,7 @@ def test_757_new_test_imports_and_reads_are_discovered_without_a_path_allowlist(
     ):
         target = tmp_path / name
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text("")
+        target.write_text("", encoding="utf-8")
     (tmp_path / "tests/test_reader.py").write_text(
         "from pathlib import Path as RootPath\n"
         "from gui.scripts import future\n"
@@ -372,7 +377,8 @@ def test_757_new_test_imports_and_reads_are_discovered_without_a_path_allowlist(
         "DATA = ROOT / 'gui' / 'site_src' / 'future[raw].json'\n"
         "POWER = ROOT / 'native' / 'bench' / 'future.py'\n"
         "def test_reads_data():\n"
-        "    assert DATA.read_text() == ''\n"
+        "    assert DATA.read_text() == ''\n",
+        encoding="utf-8",
     )
     inputs = referenced_inputs(tmp_path)
     for path in (
@@ -395,7 +401,8 @@ def test_1326_drive_like_literals_never_stat_outside_the_repository(
         "ERROR = 'E: Failed to fetch http://mirror/pool'\n"
         "LOG = Path(ERROR)\n"
         "DRIVE = ROOT / 'E:' / 'pool'\n"
-        "DATA = 'gui/future.json'\n"
+        "DATA = 'gui/future.json'\n",
+        encoding="utf-8",
     )
     root = tmp_path.resolve()
     drive_like = root / "E: Failed to fetch http:"
@@ -431,7 +438,8 @@ def test_757_deleted_directory_inputs_still_run_their_readers(tmp_path: Path) ->
         "DIRECTORIES = ['gui/site_src']\n"
         "def test_copies(tmp_path):\n"
         "    for name in DIRECTORIES:\n"
-        "        shutil.copytree(ROOT / name, tmp_path / name)\n"
+        "        shutil.copytree(ROOT / name, tmp_path / name)\n",
+        encoding="utf-8",
     )
     assert routes(["gui/site_src/deleted.json"], repository=tmp_path)["cli"]
 
@@ -442,13 +450,13 @@ def test_757_diff_routes_both_sides_of_a_cross_area_rename(
 ) -> None:
     def git(*args: str) -> str:
         return subprocess.check_output(
-            ["git", "-C", str(tmp_path), *args], text=True
+            ["git", "-C", str(tmp_path), *args], text=True, encoding="utf-8"
         ).strip()
 
     git("init", "--quiet")
     git("config", "user.name", "CI routing test")
     git("config", "user.email", "ci@example.invalid")
-    (tmp_path / "source.py").write_text("print('hello')\n")
+    (tmp_path / "source.py").write_text("print('hello')\n", encoding="utf-8")
     git("add", ".")
     git("commit", "--quiet", "-m", "base")
     base = git("rev-parse", "HEAD")
@@ -596,7 +604,7 @@ LINUX_BASH = pytest.mark.skipif(
 def workflow_shell(step_name: str) -> str:
     workflow = (
         Path(__file__).resolve().parents[1] / ".github" / "workflows" / "pr_ci.yml"
-    ).read_text()
+    ).read_text(encoding="utf-8")
     step = workflow.split(f"      - name: {step_name}\n", 1)[1]
     lines = step.split("        run: |\n", 1)[1].splitlines()
     command = []
@@ -617,7 +625,8 @@ def test_1551_ci_policy_runs_selected_tests_on_workers_in_a_fresh_checkout(
         "import os\n"
         "def test_temp_input(tmp_path):\n"
         " assert os.environ.get('PYTEST_XDIST_WORKER')\n"
-        " assert tmp_path.is_dir()\n"
+        " assert tmp_path.is_dir()\n",
+        encoding="utf-8",
     )
     script = workflow_shell("Run affected CI policy and routing tests")
     result = subprocess.run(
@@ -625,6 +634,7 @@ def test_1551_ci_policy_runs_selected_tests_on_workers_in_a_fresh_checkout(
         cwd=tmp_path,
         env={**os.environ, "CI_TESTS": json.dumps(["tests/test_policy_input.py"])},
         text=True,
+        encoding="utf-8",
         capture_output=True,
     )
     assert result.returncode == 0, result.stderr
@@ -652,10 +662,11 @@ def test_802_router_exception_cannot_be_hidden_by_the_summary_pipeline(
         },
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
     if base == "HEAD":
         assert result.returncode == 0
-        assert "routed=true" in output.read_text()
+        assert "routed=true" in output.read_text(encoding="utf-8")
     else:
         assert result.returncode != 0
         assert not output.exists()
@@ -716,6 +727,7 @@ def codeql_scope(repo: Path, *args: str) -> list[str]:
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
     key, _, value = result.stdout.strip().partition("=")
     assert key == "analyze"
@@ -748,7 +760,7 @@ def test_1373_codeql_pr_analyzes_only_the_languages_it_touches(
     def commit(files: dict[str, str]) -> str:
         for name, text in files.items():
             (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
-            (tmp_path / name).write_text(text)
+            (tmp_path / name).write_text(text, encoding="utf-8")
         subprocess.run(["git", "add", "-A"], cwd=tmp_path, check=True)
         subprocess.run(
             [
@@ -767,7 +779,7 @@ def test_1373_codeql_pr_analyzes_only_the_languages_it_touches(
             check=True,
         )
         return subprocess.check_output(
-            ["git", "rev-parse", "HEAD"], cwd=tmp_path, text=True
+            ["git", "rev-parse", "HEAD"], cwd=tmp_path, text=True, encoding="utf-8"
         ).strip()
 
     subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)

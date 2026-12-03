@@ -30,7 +30,7 @@
     const stop = watchConversion(jobId, (value, snapshot) => {
       status = statusText(value);
       if (snapshot.op === moveOp) move = parseFollowUp(snapshot);
-      else if (value === "succeeded") onSuccess(jobId);
+      if (value === "succeeded") onSuccess(jobId);
     }, (missing) => {
       error = missing ? "This job isn’t available in this preview or on this server." : "Couldn’t read this job’s status.";
     });

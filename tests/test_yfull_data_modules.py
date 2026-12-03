@@ -61,13 +61,15 @@ def served(tmp_path, monkeypatch):
     """The yfull modules on a local server; Yleaf's own data stays synthetic."""
     yleaf = make_data(tmp_path / "yleaf-data")
     isogg = yleaf / "hg38/isogg_positions_hg38.txt"
-    isogg.write_text(MARKERS + "Y\tM-transition\tR1b1\t135\tC>T\tC\tT\n")
+    isogg.write_text(
+        MARKERS + "Y\tM-transition\tR1b1\t135\tC>T\tC\tT\n", encoding="utf-8"
+    )
     audit = yleaf / "polarity.json"
-    audit_data = json.loads(audit.read_text())
+    audit_data = json.loads(audit.read_text(encoding="utf-8"))
     audit_data["tables"]["isogg/hg38"]["sha256"] = hashlib.sha256(
         isogg.read_bytes()
     ).hexdigest()
-    audit.write_text(json.dumps(audit_data))
+    audit.write_text(json.dumps(audit_data), encoding="utf-8")
     archives = {
         "tree": ("yfull-tree-1.0.tar.gz", TREE_FILES),
         "positions": ("yfull-ybrowse-positions-1.0.tar.gz", POSITIONS_FILES),
@@ -82,7 +84,9 @@ def served(tmp_path, monkeypatch):
     library = tmp_path / "reflib"
     config = get_config_path()
     config.write_text(
-        f"reference_library = {json.dumps(library.as_posix())}\n" + config.read_text()
+        f"reference_library = {json.dumps(library.as_posix())}\n"
+        + config.read_text(encoding="utf-8"),
+        encoding="utf-8",
     )
     reload_settings()
     with serving(None, blobs) as server:
@@ -128,7 +132,8 @@ def kit(tmp_path) -> str:
             f"chrY\t{pos}\t.\tA\tG\t50\tPASS\t.\tGT:DP\t1:20\n"
             for pos in (100, 110, 120, 130)
         )
-        + "chrY\t135\t.\tC\tT\t50\tPASS\t.\tGT:DP\t1:20\n"
+        + "chrY\t135\t.\tC\tT\t50\tPASS\t.\tGT:DP\t1:20\n",
+        encoding="utf-8",
     )
     return bgzip_index(plain)
 
@@ -138,7 +143,7 @@ def _call(kit, outdir, *argv) -> str:
         "lineage", "y-haplogroup", "--input", kit, "--outdir", str(outdir),
         "--no-ref-inference", "--build", "hg38", *argv,
     )  # fmt: skip
-    rows = (outdir / "yleaf/hg_prediction.hg").read_text().splitlines()
+    rows = (outdir / "yleaf/hg_prediction.hg").read_text(encoding="utf-8").splitlines()
     return rows[1].split("\t")[1]
 
 
@@ -171,8 +176,10 @@ def test_issue1168_polarity_module_is_shared_offline_between_trees(
     served.paths.clear()
     _call(kit, tmp_path / "second", "--tree", "ftdna")
     assert not served.paths
-    first = json.loads((tmp_path / "first/yleaf/run.json").read_text())
-    second = json.loads((tmp_path / "second/yleaf/run.json").read_text())
+    first = json.loads((tmp_path / "first/yleaf/run.json").read_text(encoding="utf-8"))
+    second = json.loads(
+        (tmp_path / "second/yleaf/run.json").read_text(encoding="utf-8")
+    )
     assert (
         first["marker_panel"]["polarity"]["sha256"]
         == second["marker_panel"]["polarity"]["sha256"]
@@ -184,14 +191,16 @@ def test_issue1168_isogg_ancient_keeps_evidence_from_its_shared_panel(
 ) -> None:
     assert _call(kit, tmp_path / "regular", "--tree", "isogg", "--download") == "R1b1"
     assert _call(kit, tmp_path / "ancient", "--tree", "isogg", "--ancient") == "R1b1"
-    regular = (tmp_path / "regular/yleaf/kit/kit.out").read_text()
+    regular = (tmp_path / "regular/yleaf/kit/kit.out").read_text(encoding="utf-8")
     assert "\t135\tM-transition\tR1b1\tC>T\t" in regular
-    assert (tmp_path / "ancient/yleaf/kit/kit.out").read_text() == regular
+    assert (tmp_path / "ancient/yleaf/kit/kit.out").read_text(
+        encoding="utf-8"
+    ) == regular
 
 
 def test_yfull_with_own_markers_fetches_only_the_tree_module(served, kit, tmp_path):
     panel = tmp_path / "panel.txt"
-    panel.write_text(MARKERS)
+    panel.write_text(MARKERS, encoding="utf-8")
     assert (
         _call(kit, tmp_path / "out", "--download", "--pos-file", str(panel)) == "R1b1"
     )
@@ -234,8 +243,8 @@ def test_each_module_is_verified_against_its_own_pin(served, kit, tmp_path):
     # A corrupted installed table is replaced from its own module only.
     served.files["yfull-ybrowse-positions-1.0.tar.gz"] = good
     assert _call(kit, tmp_path / "ok", "--download") == "R1b1"
-    (positions / "hg38/new_positions.txt").write_text("corrupt")
+    (positions / "hg38/new_positions.txt").write_text("corrupt", encoding="utf-8")
     served.paths.clear()
     assert _call(kit, tmp_path / "repaired", "--download") == "R1b1"
     assert set(served.paths) == {"yfull-ybrowse-positions-1.0.tar.gz"}
-    assert (positions / "hg38/new_positions.txt").read_text() == MARKERS
+    assert (positions / "hg38/new_positions.txt").read_text(encoding="utf-8") == MARKERS
