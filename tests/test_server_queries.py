@@ -57,6 +57,8 @@ def test_1999_reference_inventory_distinguishes_local_indexes_and_partials(
             ["bgzip", "-c"], input=b">chr1\nACGTACGT\n", stdout=target, check=True
         )
     subprocess.run(["samtools", "faidx", str(fasta)], check=True)
+    bwa_mem2_index = Path(f"{fasta}.0123")
+    bwa_mem2_index.write_bytes(b"index")
     manifest_path(fasta).write_text("{}", encoding="utf-8")
     (genomes / "hs37d5.fa.gz.partial").write_bytes(b"partial")
     (work / "clinvar_hg38.vcf.gz").write_bytes(b"not yet indexed")
@@ -85,6 +87,17 @@ def test_1999_reference_inventory_distinguishes_local_indexes_and_partials(
         "incomplete",
         "missing",
     )
+    row = next(
+        row for row in job["result"]["details"]["genomes"] if row["code"] == "hs38"
+    )
+    files = [fasta, bwa_mem2_index, Path(f"{fasta}.fai"), Path(f"{fasta}.gzi")]
+    assert row["size_bytes"] == sum(path.stat().st_size for path in files)
+    files[-1].unlink()
+    _, job = client.request("POST", "/ops/ref/library-list?wait=30", params)
+    row = next(
+        row for row in job["result"]["details"]["genomes"] if row["code"] == "hs38"
+    )
+    assert row["status"] == "unindexed"
 
 
 def test_1999_reference_removal_protects_the_configured_dictionary(
@@ -93,11 +106,14 @@ def test_1999_reference_removal_protects_the_configured_dictionary(
     folder = work / "genomes"
     folder.mkdir()
     fasta, index = folder / "hs38.fa.gz", folder / "hs38.fa.gz.fai"
-    configured, dictionary = folder / "hs38.fa", folder / "hs38.dict"
+    configured, dictionary = folder / "HS38.fa", folder / "hs38.dict"
     fasta.write_bytes(b"catalog reference")
     index.write_bytes(b"index")
     configured.write_bytes(b"configured FASTA")
     dictionary.write_bytes(b"shared dictionary")
+    active_dict = folder / "HS38.dict"
+    if not active_dict.exists():
+        active_dict.hardlink_to(dictionary)
     config = get_config_path()
     original = config.read_text(encoding="utf-8")
     config.write_text(
@@ -161,7 +177,9 @@ def test_1999_reference_confirmation_cannot_follow_a_changed_genomes_folder(
             assert (folder / "hs38.fa.gz").read_bytes() == folder.name.encode()
 
 
-@pytest.mark.parametrize("setting", ["reference_fasta", "reference_genome_library"])
+@pytest.mark.parametrize(
+    "setting", ["reference_fasta", "reference_genome_library", "reference_library"]
+)
 def test_1999_reference_removal_rechecks_config_loaded_before_a_save(
     work: Path, setting: str
 ) -> None:
@@ -180,6 +198,32 @@ def test_1999_reference_removal_rechecks_config_loaded_before_a_save(
         file.write(f"\n{setting} = {json.dumps(str(target))}\n")
     with pytest.raises(UsageError, match="reference_fasta|entry has changed"):
         remove_genome(genomes, fasta.name, expected=token)
+    assert fasta.is_file()
+
+
+def test_1999_reference_removal_rejects_retargeted_library_symlink(work: Path) -> None:
+    old, new, genomes = (work / name for name in ("old", "new", "genomes"))
+    for folder in (old, new, genomes):
+        folder.mkdir()
+    link = work / "active"
+    try:
+        link.symlink_to(old, target_is_directory=True)
+    except OSError as error:
+        pytest.skip(f"Symlink creation unavailable: {error}")
+    fasta = genomes / "hs38.fa.gz"
+    fasta.write_bytes(b"fixture")
+    with get_config_path().open("a", encoding="utf-8") as file:
+        file.write(
+            f"\nreference_library = {json.dumps(str(link))}\n"
+            f"reference_genome_library = {json.dumps(str(genomes))}\n"
+        )
+    reload_settings()
+    token = genome_removal_token(genomes, fasta.name, library=link)
+    assert token
+    link.unlink()
+    link.symlink_to(new, target_is_directory=True)
+    with pytest.raises(UsageError, match="entry has changed"):
+        remove_genome(genomes, fasta.name, library=link, expected=token)
     assert fasta.is_file()
 
 
@@ -206,6 +250,28 @@ def test_1999_catalog_is_readable_without_an_allowed_local_library(
     genomes = catalog["result"]["details"]["genomes"]
     assert any(g["code"] == "hs38" for g in genomes)
     assert all(g["status"] == "unknown" and g["removal_token"] is None for g in genomes)
+
+
+def test_1999_offline_annotations_do_not_hide_the_local_genome_library(
+    client: Client, work: Path
+) -> None:
+    fasta = work / "hs38.fa.gz"
+    fasta.write_bytes(b"local genome")
+    with get_config_path().open("a", encoding="utf-8") as file:
+        file.write(
+            f"\nreference_library = {json.dumps(str(work / 'offline-drive'))}\n"
+            f"reference_genome_library = {json.dumps(str(work))}\n"
+        )
+    reload_settings()
+    status, inventory = client.request(
+        "POST", "/ops/ref/status?wait=30", {"inventory_only": True}
+    )
+    assert (status, inventory["status"]) == (200, "succeeded"), inventory
+    details = inventory["result"]["details"]
+    assert details["referenceLibrary"]["exists"] is False
+    assert details["referenceGenomeLibrary"]["available"] is True
+    assert details["annotations"] == {}
+    assert [row["name"] for row in details["genomes"]] == [fasta.name]
 
 
 def test_1999_running_removal_reserves_the_server_until_its_worker_exits(

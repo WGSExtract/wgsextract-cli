@@ -1,8 +1,11 @@
 import json
 import os
 import re
-from collections.abc import Iterable, Mapping
+import stat
+from collections.abc import Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from fnmatch import fnmatch
+from glob import escape
 from os import fspath
 from pathlib import Path
 from typing import Any
@@ -14,6 +17,7 @@ from wgsextract_cli.core.builds import (
     canonical_build,
 )
 from wgsextract_cli.core.constants import REFERENCE_MODELS
+from wgsextract_cli.core.file_lock import shared_file_lock
 from wgsextract_cli.core.paths import (
     PathInput,
     absolute_path,
@@ -69,6 +73,17 @@ def genome_restart_dir(fasta: Path) -> Path:
     return fasta.with_name(f".{fasta.name}.restart")
 
 
+@contextmanager
+def reference_work_lock(fasta: Path, timeout: float = 1800) -> Iterator[None]:
+    with shared_file_lock(
+        genome_restart_dir(fasta),
+        timeout=timeout,
+        follow_symlinks=False,
+        busy_with=f"installing, indexing, verifying or removing {fasta.name}",
+    ):
+        yield
+
+
 def genome_index_locks(fasta: Path) -> tuple[Path, ...]:
     return tuple(
         Path(f"{fasta}{suffix}") for suffix in (".bwa-index.lock", ".dense-sa.lock")
@@ -78,6 +93,29 @@ def genome_index_locks(fasta: Path) -> tuple[Path, ...]:
 def reference_dict_path(fasta: PathInput) -> str:
     """Sequence dictionary path GATK/Picard expect: hg38.fa.gz -> hg38.dict."""
     return fasta_prefix(fasta) + ".dict"
+
+
+def genome_asset_bytes(fasta: Path) -> int:
+    """Local regular files for the FASTA, partial download and indexes."""
+    from wgsextract_cli.core import read_scope
+
+    if not read_scope.may_follow(fasta.parent):
+        return 0
+    files = {
+        fasta,
+        Path(reference_dict_path(fasta)),
+        *(Path(f"{fasta}{suffix}") for suffix in GENOME_SIDECARS),
+        *fasta.parent.glob(f"{escape(fasta.name)}.wgse-sa[0-9]*"),
+    }
+    sizes = 0
+    for path in files:
+        try:
+            metadata = path.lstat()
+        except FileNotFoundError:
+            continue
+        if stat.S_ISREG(metadata.st_mode):
+            sizes += metadata.st_size
+    return sizes
 
 
 def header_sequences(header: str) -> list[dict[str, str]]:
@@ -126,6 +164,15 @@ def _path_key(path: PathInput) -> str:
     return os.path.normcase(str(absolute_path(expand_path(fspath(path)))))
 
 
+def _same_reference_file(left: Path, right: Path) -> bool:
+    if left.resolve() == right.resolve():
+        return True
+    try:
+        return left.samefile(right)
+    except FileNotFoundError:
+        return False
+
+
 def is_configured_reference(
     fasta: Path, configured: object, *, include_dictionary: bool = False
 ) -> bool:
@@ -133,18 +180,36 @@ def is_configured_reference(
     if not isinstance(configured, str) or not configured:
         return False
     active = Path(expand_path(configured))
-    if active.resolve() == fasta.resolve():
-        return True
-    if (
+    return _same_reference_file(active, fasta) or (
         include_dictionary
-        and Path(reference_dict_path(active)).resolve()
-        == Path(reference_dict_path(fasta)).resolve()
-    ):
-        return True
-    try:
-        return active.samefile(fasta)
-    except FileNotFoundError:
-        return False
+        and _same_reference_file(
+            Path(reference_dict_path(active)), Path(reference_dict_path(fasta))
+        )
+    )
+
+
+def configured_reference_library(config: Mapping[str, object]) -> str:
+    """The active reference library, using the same fallback as inventory."""
+    library = config.get("reference_library", config.get("reflib"))
+    if isinstance(library, str) and library:
+        return str(absolute_path(expand_path(library)))
+    fasta = config.get("reference_fasta", config.get("ref"))
+    if isinstance(fasta, str) and fasta:
+        path = absolute_path(expand_path(fasta))
+        if path.is_dir():
+            return str(path)
+        if path.is_file():
+            separate = config.get("reference_genome_library")
+            if isinstance(separate, str) and _path_key(path.parent) == _path_key(
+                separate
+            ):
+                return default_reference_library()
+            return str(
+                path.parent.parent
+                if path.parent.name.lower() == "genomes"
+                else path.parent
+            )
+    return default_reference_library()
 
 
 def reference_genomes_dir(

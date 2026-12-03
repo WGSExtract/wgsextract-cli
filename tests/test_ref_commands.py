@@ -336,8 +336,8 @@ def _fake_library(root: Path) -> Path:
     ref_dir.mkdir()
     (gdir / "hg38.fa.gz").write_bytes(b"x" * 2 * 1024 * 1024)
     (gdir / "hg38.fa.gz.fai").write_text("chr1\t1\n")
-    (gdir / "hg38_ncnt.csv").write_text("")
-    (gdir / "UU_Cfam_GSD_1.0_ncnt.csv").write_text("")  # bootstrap ships these
+    for name in ("hg38.fa.gz.gzi", "hg38_ncnt.csv", "UU_Cfam_GSD_1.0_ncnt.csv"):
+        (gdir / name).touch()
     (gdir / "hs37d5.fa.gz.partial").write_bytes(b"x")
     (gdir / "chm13v2.0.fa.gz").write_bytes(b"x")
     (root / "vep" / "homo_sapiens" / "113_GRCh38").mkdir(parents=True)

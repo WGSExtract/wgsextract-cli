@@ -33,10 +33,11 @@ from wgsextract_cli.core.mini_genome import status as test_genome_status
 from wgsextract_cli.core.paths import absolute_path, expand_path
 from wgsextract_cli.core.ref_library.assets import (
     build_hint,
-    default_reference_library,
+    configured_reference_library,
     find_annotation_resource,
     find_annotation_vcf,
     first_existing_file,
+    genome_asset_bytes,
     genome_index_locks,
     is_configured_reference,
     is_fasta_path,
@@ -97,12 +98,12 @@ def _build_ref_status(params: RefStatusParams) -> dict[str, Any]:
     if params.inventory_only:
         available = read_scope.may_follow(reflib) and Path(reflib).is_dir()
         genomes_dir = Path(reference_genomes_dir(reflib))
-        genomes_available = (
-            available
-            and read_scope.may_follow(genomes_dir)
-            and (
-                genomes_dir.is_dir()
-                or (genomes_dir == Path(reflib, "genomes") and not genomes_dir.exists())
+        genomes_available = read_scope.may_follow(genomes_dir) and (
+            genomes_dir.is_dir()
+            or (
+                available
+                and genomes_dir == Path(reflib, "genomes")
+                and not genomes_dir.exists()
             )
         )
         return {
@@ -507,17 +508,18 @@ def _genome_status(reflib: str) -> list[dict[str, Any]]:
             {
                 "name": name,
                 "path": path,
+                "sizeBytes": genome_asset_bytes(Path(path)),
                 "configured": is_configured_reference(
-                    Path(path), settings.get("reference_fasta")
+                    Path(path), settings.get("reference_fasta"), include_dictionary=True
                 ),
                 "indexing": any(
                     _index_build_active(lock) for lock in genome_index_locks(Path(path))
                 ),
-                "faiIndex": Path(path + ".fai").is_file(),
-                "gziIndex": Path(path + ".gzi").is_file(),
-                "dictionary": Path(reference_dict_path(path)).is_file(),
+                "faiIndex": _local_index_file(path + ".fai"),
+                "gziIndex": _local_index_file(path + ".gzi"),
+                "dictionary": _local_index_file(reference_dict_path(path)),
                 "bwaIndex": all(
-                    Path(path + ext).is_file()
+                    _local_index_file(path + ext)
                     for ext in (".amb", ".ann", ".bwt", ".pac", ".sa")
                 ),
                 "bwaMem2Index": bwa_mem2.has_index(path),
@@ -527,6 +529,10 @@ def _genome_status(reflib: str) -> list[dict[str, Any]]:
             }
         )
     return genomes
+
+
+def _local_index_file(path: str) -> bool:
+    return read_scope.may_follow(path) and Path(path).is_file()
 
 
 def _index_build_active(lock: Path) -> bool:
@@ -542,15 +548,9 @@ def _index_build_active(lock: Path) -> bool:
 def _resolve_reference_library(ref: Path | None) -> str:
     """``ref``, else config reference_library, else reference_fasta's library,
     else the default library."""
-    configured_reflib = settings.get("reference_library")
     if ref and (library := _library_of(ref)):
         return library
-    if configured_reflib:
-        return str(absolute_path(str(configured_reflib)))
-    fallback = ref or settings.get("reference_fasta")
-    if fallback and (library := _library_of(fallback)):
-        return library
-    return default_reference_library()
+    return configured_reference_library(settings)
 
 
 def _library_of(ref: str | os.PathLike[str]) -> str | None:

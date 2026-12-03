@@ -180,10 +180,13 @@ any active aligner index build.
 still need an index. Then call `POST /v1/ops/ref/library-list`, passing
 `details.referenceLibrary.path` as `ref` and leaving `remote_sizes` off, to
 get catalog entries with `installed`, `unindexed`, `incomplete` or `missing`
-status. These checks do not open FASTAs, download data or verify checksums.
+status. An installed compressed FASTA has both `.fai` and `.gzi`. Local
+sizes include aligner indexes, not just FASTA bytes. These checks do not
+open FASTAs, download data or verify checksums.
 If the library is not available, `{"catalog_only":true}` lists the shipped
 catalog without checking a local path. Those entries have `unknown` status
-and no removal token.
+and no removal token. `ref/status` still reports a separately configured
+genome folder when that folder is accessible.
 
 The HTTP discovery record advertises `"reference_removal": true` only when
 the listener allows `ref/library-delete`. On a local desktop, set
@@ -192,7 +195,7 @@ and restart the app to opt in. Send the catalog `genome` code, explicit
 library `ref`, and the selected entry's `removal_token` as `expected` to
 `POST /v1/ops/ref/library-delete` only after confirming the user wants to
 delete the FASTA, indexes and any partial download. The narrower opt-in
-requires this token. If the file or genomes folder changed, refresh the
+requires this token. If the file, genomes folder or active library changed, refresh the
 inventory and ask for confirmation again.
 The server refuses removals while any job is being submitted, queued or
 running, and admits no other jobs until removal finishes. Removal also

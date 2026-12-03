@@ -96,6 +96,9 @@
   {#if removalError}<p role="alert">{removalError}</p>{/if}
   {#if inventory}
     {#if !inventory.status.referenceGenomeLibrary.available}<p class="notice">{t.disconnected}</p>{/if}
+    {#if inventory.status.referenceGenomeLibrary.available && !inventory.status.referenceLibrary.exists}
+      <p class="notice">{t.annotationsDisconnected}</p>
+    {/if}
     {#if inventory.status.referenceGenomeLibrary.available}
     <section aria-labelledby="installed-references">
       <h2 id="installed-references">{t.installed}</h2>
@@ -108,14 +111,16 @@
               {#each files as file (file)}
                 {@const row = byFile.get(file)}
                 {@const installed = local.get(file)}
-                {@const state = (row?.status && row.status !== "missing") ? row.status : installed?.faiIndex ? "installed" : "unindexed"}
+                {@const indexed = installed?.faiIndex && (!/\.(?:gz|bgz)$/i.test(file) || installed.gziIndex)}
+                {@const state = installed ? (indexed ? "installed" : "unindexed") : row?.status ?? "unindexed"}
+                {@const size = installed?.sizeBytes ?? row?.size_bytes}
                 <tr>
                   <th scope="row">{row?.code ?? file}</th>
                   <td>{row?.build || t.custom}</td>
                   <td><span class="status"><span class="pip" data-status={state === "installed" ? "ready" : "needs_fix"}></span>{t.status[state]}</span>
                     {#if installed?.configured}<small>{t.configured}</small>{/if}</td>
                   <td>{indexes(installed)}{#if installed?.indexing}<small>{t.indexing}</small>{/if}</td>
-                  <td class="num">{row?.size_bytes ? diskSize(row.size_bytes / 1e9) : "—"}</td>
+                  <td class="num">{size ? diskSize(size / 1e9) : "—"}</td>
                   <td>
                     {#if inventory.removalAllowed && row?.removal_token && !installed?.configured && !installed?.indexing}
                       <button type="button" class="ref-button" disabled={loading || removing || loadError} onclick={() => confirm(row)}>{t.remove(row.code)}</button>
@@ -129,7 +134,7 @@
       {:else}
         <p>{t.empty}</p>
       {/if}
-      {#if !inventory.removalAllowed}<p class="note">{t.removalDisabled}</p>{/if}
+      {#if !inventory.removalAllowed && inventory.status.referenceLibrary.exists}<p class="note">{t.removalDisabled}</p>{/if}
     </section>
     {/if}
     {#if missing.length}

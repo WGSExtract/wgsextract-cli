@@ -7,6 +7,7 @@ then the folders the installer made, once they are empty.
 """
 
 import contextlib
+import errno
 import hashlib
 import json
 import logging
@@ -23,11 +24,13 @@ from wgsextract_cli.core.file_lock import exclusive_lock, held, shared_file_lock
 from wgsextract_cli.core.ref_library.assets import (
     GENOME_SIDECARS,
     annotation_vcf_names,
+    configured_reference_library,
     genome_index_locks,
     genome_restart_dir,
     is_configured_reference,
     reference_dict_path,
     reference_genomes_dir,
+    reference_work_lock,
 )
 from wgsextract_cli.core.ref_library.download_manifest import (
     genome_source_manifest_folder,
@@ -276,8 +279,14 @@ def _size(path: Path) -> int:
     return path.stat().st_size
 
 
-def genome_removal_token(folder: Path, name: str) -> str | None:
-    """Identify the catalog entry as listed, including the resolved directory."""
+def genome_removal_token(
+    folder: Path,
+    name: str,
+    *,
+    library: Path | None = None,
+    active_library: str | None = None,
+) -> str | None:
+    """Identify the catalog entry as listed and the active library at that time."""
     if not read_scope.may_follow(folder):
         return None
     fasta = folder.resolve() / name
@@ -290,7 +299,10 @@ def genome_removal_token(folder: Path, name: str) -> str | None:
             )
     if not files:
         return None
-    return hashlib.sha256(json.dumps((str(fasta), files)).encode()).hexdigest()
+    active = Path(active_library or configured_reference_library(settings)).resolve()
+    source_library = (library or folder.parent).resolve()
+    payload = (str(active), str(source_library), str(fasta), files)
+    return hashlib.sha256(json.dumps(payload).encode()).hexdigest()
 
 
 def remove_genome(
@@ -319,16 +331,13 @@ def remove_genome(
     replacement = genome_restart_dir(fasta)
     if library is None:
         library = folder.parent
-    sources = genome_source_manifest_folder(library.resolve(), name)
     locks = genome_index_locks(fasta)
     guards = [Path(f"{lock}.guard") for lock in locks]
     ours = [guard for guard in guards if not guard.exists()]
     deleted = False
     try:
         with contextlib.ExitStack() as stack:
-            stack.enter_context(
-                shared_file_lock(replacement, timeout=10, follow_symlinks=False)
-            )
+            stack.enter_context(reference_work_lock(fasta, timeout=10))
             # Holding each lock's guard keeps a builder from starting meanwhile.
             for lock in locks:
                 stack.enter_context(exclusive_lock(lock, timeout=10))
@@ -337,25 +346,38 @@ def remove_genome(
                         f"Another run is building {lock.name.removesuffix('.lock')}"
                         f" ({lock}); delete {name} once it has finished."
                     )
-            if (
-                expected is not None
-                and genome_removal_token(fasta.parent, name) != expected
-            ):
-                raise UsageError(
-                    "The reference entry has changed; refresh the inventory before removing it."
-                )
-            config = stack.enter_context(
-                shared_file_lock(get_config_path(), timeout=10)
-            )
-            persisted = read_toml(config) if config.exists() else {}
-            if (
-                expected is not None
-                and Path(reference_genomes_dir(library, config=persisted)).resolve()
-                != fasta.parent
-            ):
-                raise UsageError(
-                    "The reference entry has changed; refresh the inventory before removing it."
-                )
+            config = get_config_path().resolve()
+            try:
+                config = stack.enter_context(shared_file_lock(config, timeout=10))
+            except OSError as error:
+                # Legacy deletes may use an administrator-managed config.
+                if (
+                    expected is not None
+                    or error.errno not in {errno.EACCES, errno.EPERM, errno.EROFS}
+                    or os.access(config.parent, os.W_OK)
+                ):
+                    raise
+            try:
+                persisted = read_toml(config)
+            except FileNotFoundError:
+                persisted = {}
+            source_library = library.resolve()
+            if expected is not None:
+                active = configured_reference_library(persisted)
+                if (
+                    genome_removal_token(
+                        fasta.parent,
+                        name,
+                        library=source_library,
+                        active_library=active,
+                    )
+                    != expected
+                    or Path(reference_genomes_dir(library, config=persisted)).resolve()
+                    != fasta.parent
+                ):
+                    raise UsageError(
+                        "The reference entry has changed; refresh the inventory before removing it."
+                    )
             configured = persisted.get("reference_fasta", persisted.get("ref"))
             if any(
                 is_configured_reference(fasta, reference, include_dictionary=True)
@@ -366,7 +388,12 @@ def remove_genome(
                 )
             found = [p for p in genome_paths(fasta) if p.exists() or p.is_symlink()]
             staging = {*_staging_folders(fasta), replacement}
-            if sources.resolve() == sources and sources.is_dir():
+            sources = genome_source_manifest_folder(source_library, name)
+            if (
+                read_scope.may_follow(sources)
+                and sources.resolve() == sources
+                and sources.is_dir()
+            ):
                 found.append(sources)
                 staging.add(sources)
             for path in found:

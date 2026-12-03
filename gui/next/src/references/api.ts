@@ -10,6 +10,7 @@ export type CatalogGenome = {
 
 export type LocalGenome = {
   name: string;
+  sizeBytes?: number;
   configured?: boolean;
   indexing?: boolean;
   faiIndex: boolean;

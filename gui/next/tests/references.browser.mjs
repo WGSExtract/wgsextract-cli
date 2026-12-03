@@ -84,4 +84,12 @@ test("#1999: reference inventory keeps removal behind opt-in and confirmation, a
   await confirm.getByRole("button", { name: "Remove hs37d5" }).click();
   await page.getByText("hs37d5 removed.").waitFor();
   await page.getByRole("table", { name: "Other reference genomes" }).getByRole("row", { name: /hs37d5 .*Not installed/ }).waitFor();
+
+  status.referenceLibrary.exists = false;
+  status.genomes[0].gziIndex = false;
+  removalAllowed = false;
+  await refresh.click();
+  await page.getByText(/annotation library is unavailable/).waitFor();
+  assert.match(await genome.innerText(), /Needs index/);
+  assert.equal(await page.getByRole("table", { name: "Extra data for annotation" }).count(), 0);
 });

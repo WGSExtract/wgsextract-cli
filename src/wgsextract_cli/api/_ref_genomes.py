@@ -249,7 +249,7 @@ class RefLibraryDeleteParams(_ConfiguredLibrary):
     expected: str | None = param(
         None,
         doc="Removal token from this genome's ref/library-list entry. Required with "
-        "server.allow_reference_removal; prevents deleting a changed library entry.",
+        "server.allow_reference_removal; invalidated if the entry or active library changes.",
     )
 
     def __post_init__(self) -> None:

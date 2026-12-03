@@ -28,17 +28,16 @@ from wgsextract_cli.core.dependency_checks import (
     verify_dependencies,
 )
 from wgsextract_cli.core.download_progress import format_bytes, redact_urls
-from wgsextract_cli.core.file_lock import shared_file_lock
 from wgsextract_cli.core.gene_map import are_gene_maps_installed
 from wgsextract_cli.core.network_policy import NetworkRestricted
 from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.ref_library.assets import (
     fasta_prefix,
-    genome_restart_dir,
     n_count_paths,
     read_fai_lengths,
     reference_dict_path,
     reference_genomes_dir,
+    reference_work_lock,
     sequence_signature,
     verify_sequence_signature,
 )
@@ -97,7 +96,7 @@ def run_index(params: RefIndexParams) -> None:
         raise UsageError("--ref is required.")
     ref = fspath(params.ref)
     verify_paths_exist({"--ref": ref})
-    with shared_file_lock(genome_restart_dir(Path(ref)), follow_symlinks=False):
+    with reference_work_lock(Path(ref)):
         _index_reference(ref, aligner, bool(params.download))
 
 
@@ -247,9 +246,7 @@ def run_verify(params: RefVerifyParams) -> None:
     logging.debug(f"Resolved reference: {resolved_ref}")
     if resolved_ref is None or not Path(resolved_ref).is_file():
         raise WGSExtractError(f"Reference file not found: {resolved_ref or ref}")
-    with shared_file_lock(
-        genome_restart_dir(Path(resolved_ref)), follow_symlinks=False
-    ):
+    with reference_work_lock(Path(resolved_ref)):
         _verify_reference(resolved_ref)
 
 
@@ -374,7 +371,11 @@ def run_library_list(params: RefLibraryListParams) -> None:
     genomes = []
     vep_labels: list[str | None] = []
     for g in catalog:
-        status = get_genome_status(g["final"], reflib_dir) if reflib_dir else "unknown"
+        status = (
+            get_genome_status(g["final"], reflib_dir, require_gzi=True)
+            if reflib_dir
+            else "unknown"
+        )
         size_bytes = genome_bytes(g["final"], reflib_dir)
         terms = g.get("terms")
         vep_labels.append(_vep_cache(g, reflib_dir) if reflib_dir else None)
@@ -393,7 +394,9 @@ def run_library_list(params: RefLibraryListParams) -> None:
                 "status": status,
                 "size_bytes": size_bytes,
                 "size": format_bytes(size_bytes) if size_bytes else "",
-                "removal_token": genome_removal_token(genomes_dir, g["final"])
+                "removal_token": genome_removal_token(
+                    genomes_dir, g["final"], library=library
+                )
                 if reflib_dir and status != "missing"
                 else None,
                 "remote_bytes": remote.get(g.get("url") or ""),

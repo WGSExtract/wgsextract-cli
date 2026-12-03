@@ -22,6 +22,7 @@ export const referenceText = {
   custom: "Local FASTA",
   empty: "No reference genomes are installed in this library.",
   disconnected: "The local reference library is unavailable. If it’s on an external drive, reconnect the drive and restart the app. The catalog below doesn’t show installation status.",
+  annotationsDisconnected: "The annotation library is unavailable. Local genomes are shown, but the rest of the catalog is unchecked and removal is unavailable. Reconnect the library and restart the app.",
   removalDisabled: "Reference removal is off. With a current CLI runtime, set allow_reference_removal = true under [server] in config.toml and restart the app to enable it.",
   download: "Install missing references in Classic. Nothing is downloaded by opening this page.",
   classic: "Open Classic",
