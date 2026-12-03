@@ -1,0 +1,66 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import { HttpError } from "../errors.js";
+import { localJobServerURL } from "../local-job-server-url.js";
+import type { RequestHandlerContext } from "./context.js";
+import { withCurrentWorkspace } from "./workspace.js";
+
+/** The renderer receives job data, never the CLI's bearer or a generic proxy. */
+export async function serveNextJobs(
+    request: IncomingMessage, response: ServerResponse, url: URL, context: RequestHandlerContext,
+) {
+    const path = url.pathname.slice("/api/next".length);
+    const match = /^\/jobs\/[A-Za-z0-9-]+(?:\/(events|log|rerun))?$/.exec(path);
+    const method = request.method;
+    const action = match?.[1];
+    if (context.manifest.id !== "wgs-extract" || !(
+        (method === "GET" && (path === "/jobs" || (match && action !== "rerun"))) ||
+        (method === "DELETE" && match && !action) ||
+        (method === "POST" && action === "rerun")
+    )) throw new HttpError(404, "Not found");
+    if (request.headers["transfer-encoding"] ||
+        (request.headers["content-length"] !== undefined && request.headers["content-length"] !== "0")) {
+        throw new HttpError(400, "Job requests do not accept a body.");
+    }
+
+    const jobServer = context.jobServer;
+    if (!jobServer) throw new HttpError(503, "Job server unavailable");
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    response.once("close", abort);
+    if (response.destroyed) abort();
+    try {
+        const upstream = await withCurrentWorkspace(context, async () => {
+            const address = await jobServer.address();
+            const base = address && localJobServerURL(address.url);
+            if (!address || !base) throw new HttpError(503, "Job server unavailable");
+
+            const query = new URLSearchParams();
+            if (path === "/jobs") query.set("detail", "1");
+            if (action === "rerun") {
+                // A saved job can contain yesterday's consent. Do not reuse it.
+                if (!address.offlineJobRerun) throw new HttpError(503, "Offline reruns need a newer CLI.");
+                query.set("offline", "1");
+                if (url.searchParams.get("resume") === "1") query.set("resume", "1");
+            }
+            if (action === "log") query.set("tail", "200");
+            const headers: Record<string, string> = { authorization: `Bearer ${address.token}` };
+            const after = request.headers["last-event-id"];
+            if (action === "events" && typeof after === "string" && /^\d{1,15}$/.test(after)) {
+                headers["last-event-id"] = after;
+            }
+            const signal = action === "events" ? controller.signal
+                : AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]);
+            return fetch(`${base}${path}?${query}`, { method, headers, signal, redirect: "error" });
+        }, request);
+        response.writeHead(upstream.status, {
+            "content-type": upstream.headers.get("content-type") ?? "application/json",
+            "cache-control": "no-store",
+        });
+        if (upstream.body) await pipeline(Readable.fromWeb(upstream.body), response);
+        else response.end();
+    } finally {
+        response.off("close", abort);
+    }
+}

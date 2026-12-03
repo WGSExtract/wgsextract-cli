@@ -1,9 +1,14 @@
 <script lang="ts">
-  import { onMount, tick } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import { SvelteMap } from "svelte/reactivity";
   import { Monitor, Plus, Wrench } from "@lucide/svelte";
   import Sidebar from "./Sidebar.svelte";
   import GenomeTable from "./GenomeTable.svelte";
+  import JobResult from "./jobs/JobResult.svelte";
+  import JobsPage from "./jobs/JobsPage.svelte";
+  import { active, createJobsApi } from "./jobs/api.ts";
+  import { createJobsStore } from "./jobs/store.svelte.ts";
+  import { jobsText } from "./jobs/text.ts";
   import { diskSize, readLibrary, watchJob, type Disk, type GenomeFile, type JobUpdate, type Person } from "./library.ts";
   import { text } from "./strings.ts";
 
@@ -27,6 +32,16 @@
   const settings = $derived(route === "settings");
   const files = $derived(people.flatMap((person) => person.files).concat(unassigned));
   const needsFix = $derived(files.filter((file) => file.status === "needs_fix").length);
+  const jobId = $derived(/^jobs\/([A-Za-z0-9-]+)$/.exec(route)?.[1]);
+  const jobsRoute = $derived(route === "jobs" || jobId !== undefined);
+  const jobsApi = createJobsApi(demo, localToken);
+  const jobs = createJobsStore(jobsApi);
+  const activeJobs = $derived(jobs.disconnected ? 0 : [...jobs.jobs.values()].filter(active).length);
+
+  function localToken() {
+    return (window as Window & { __GFC_API_TOKEN__?: string }).__GFC_API_TOKEN__
+      ?? document.querySelector<HTMLMetaElement>('meta[name="gfc-api-token"]')?.content ?? "";
+  }
 
   function readTheme(): Theme {
     try {
@@ -42,7 +57,12 @@
 
   $effect(() => {
     document.documentElement.dataset.theme = theme === "system" ? (systemDark ? "dark" : "light") : theme;
-    document.title = `${settings ? text.settings : selection?.name ?? text.library} · ${text.title}`;
+    document.title = `${settings ? text.settings : jobsRoute ? text.jobs : selection?.name ?? text.library} · ${text.title}`;
+  });
+
+  $effect(() => {
+    const followJobs = route === "jobs";
+    untrack(() => jobs.setTracking(followJobs));
   });
 
   async function load(showLoading = true) {
@@ -66,6 +86,7 @@
 
   onMount(() => {
     theme = readTheme();
+    jobs.start();
     const changeTheme = () => { systemDark = systemTheme.matches; };
     const changeRoute = () => {
       route = location.hash.slice(1) || "library";
@@ -85,6 +106,7 @@
     if (demo) void load();
     return () => {
       scope.abort();
+      jobs.dispose();
       for (const stop of watchers.values()) stop();
       systemTheme.removeEventListener("change", changeTheme);
       window.removeEventListener("hashchange", changeRoute);
@@ -94,12 +116,10 @@
 
   async function switchToClassic() {
     switchError = false;
-    const token = (window as Window & { __GFC_API_TOKEN__?: string }).__GFC_API_TOKEN__
-      ?? document.querySelector<HTMLMetaElement>('meta[name="gfc-api-token"]')?.content ?? "";
     try {
       const result = await fetch("/api/ui-preference", {
         method: "POST", redirect: "error",
-        headers: { "content-type": "application/json", "x-gfc-token": token },
+        headers: { "content-type": "application/json", "x-gfc-token": localToken() },
         body: JSON.stringify({ ui: "classic" }),
       });
       if (!result.ok) throw new Error("Could not save setting");
@@ -112,9 +132,12 @@
 
 <a class="skip" href="#main" onclick={(event) => { event.preventDefault(); main.focus(); }}>{text.skip}</a>
 <div class="app">
-  <Sidebar {people} selection={selection?.id ?? null} {settings} />
+  <Sidebar {people} selection={selection?.id ?? null} {settings} {jobsRoute} {activeJobs} />
   <header class="top">
     <span><Monitor size={16} aria-hidden="true" />{demo ? text.preview : text.local}</span>
+    {#if activeJobs > 0}
+      <a class="job-strip" href="#jobs"><span class="job-dot" aria-hidden="true"></span>{jobsText.activeCount(activeJobs)}</a>
+    {/if}
     <label>{text.theme}
       <select bind:value={theme} onchange={saveTheme}>
         <option value="system">{text.system}</option><option value="light">{text.light}</option><option value="dark">{text.dark}</option>
@@ -123,7 +146,11 @@
   </header>
   <main id="main" tabindex="-1" bind:this={main}>
     {#if updateError}<p role="alert">{text.updateFailed}</p>{/if}
-    {#if settings}
+    {#if jobId}
+      <JobResult id={jobId} api={jobsApi} />
+    {:else if jobsRoute}
+      <JobsPage store={jobs} api={jobsApi} {demo} />
+    {:else if settings}
       <h1>{text.settings}</h1>
       {#if !demo}
         <div class="settings">

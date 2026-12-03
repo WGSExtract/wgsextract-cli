@@ -34,7 +34,7 @@ try {
         server.middlewares.use((request, response, next) => {
           if (!request.url?.startsWith("/v1/")) return next();
           const route = request.url.split("?")[0];
-          if (request.method === "GET" && /^\/v1\/(?:library|disks|jobs\/[A-Za-z0-9-]+\/events)$/.test(route) &&
+          if (request.method === "GET" && /^\/v1\/(?:library|disks|jobs(?:\/[A-Za-z0-9-]+(?:\/(?:events|log))?)?)$/.test(route) &&
               !request.headers.authorization && !request.headers.cookie && !request.headers["x-gfc-token"]) return next();
           response.writeHead(404);
           response.end();

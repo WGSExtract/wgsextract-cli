@@ -1,0 +1,29 @@
+const percentFormat = new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 0 });
+const timeFormat = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+
+export const percent = (fraction: number) => percentFormat.format(fraction);
+
+export function time(value: string | Date, includeDate = false) {
+  const date = value instanceof Date ? value : new Date(value);
+  return Number.isNaN(date.valueOf()) ? "—" : (includeDate ? dateFormat : timeFormat).format(date);
+}
+
+export function duration(seconds: number) {
+  const unit = seconds >= 3600 ? "hour" : seconds >= 60 ? "minute" : "second";
+  return unitValue(seconds / (unit === "hour" ? 3600 : unit === "minute" ? 60 : 1), unit);
+}
+
+export function bytes(value: number) {
+  const unit = value >= 1e9 ? "gigabyte" : value >= 1e6 ? "megabyte" : value >= 1e3 ? "kilobyte" : "byte";
+  const count = value / (unit === "gigabyte" ? 1e9 : unit === "megabyte" ? 1e6 : unit === "kilobyte" ? 1e3 : 1);
+  return unitValue(count, unit);
+}
+
+function unitValue(value: number, unit: string) {
+  return new Intl.NumberFormat(undefined, { style: "unit", unit, maximumFractionDigits: 1 }).format(value);
+}
+
+export function jobHref(id: string) {
+  return `#jobs/${encodeURIComponent(id)}`;
+}

@@ -16,7 +16,15 @@ from pathlib import Path
 from typing import Any
 
 from .transport import Job as JobView
-from .transport import JobError, JobEvent, JobProgress, JobSummary, Kind, Status
+from .transport import (
+    JobDetail,
+    JobError,
+    JobEvent,
+    JobProgress,
+    JobSummary,
+    Kind,
+    Status,
+)
 
 FINISHED = frozenset({"succeeded", "failed", "cancelled", "interrupted"})
 RECORD_SCHEMA = "wgsextract.job/1"
@@ -43,6 +51,7 @@ class Job:
     progress: JobProgress | None = None
     result: dict[str, Any] | None = None
     cancel_requested: str | None = None
+    rerun_of: str | None = None
     card: bool | None = (
         None  # its result card, as the request asked; None: the server's default
     )
@@ -97,10 +106,43 @@ class Job:
             data["cancel_requested"] = self.cancel_requested
         if self.result is not None:
             data["result"] = self.result
+        if self.rerun_of is not None:
+            data["rerun_of"] = self.rerun_of
         return data if full else _compact_view(data)
+
+    def detail(self) -> JobDetail:
+        result = self.result or {}
+        outputs, warnings = result.get("outputs"), result.get("warnings")
+        data: JobDetail = {
+            "id": self.id,
+            "op": self.op,
+            "kind": self.kind,
+            "status": self.status,
+            "created": self.created,
+            "supports_step_resume": supports_step_resume(self.params),
+            "output_count": len(outputs) if isinstance(outputs, list) else 0,
+            "warning_count": len(warnings) if isinstance(warnings, list) else 0,
+        }
+        if self.started is not None:
+            data["started"] = self.started
+        if self.finished is not None:
+            data["finished"] = self.finished
+        if self.cancel_requested is not None:
+            data["cancel_requested"] = self.cancel_requested
+        if self.rerun_of is not None:
+            data["rerun_of"] = self.rerun_of
+        if self.progress is not None:
+            data["progress"] = deepcopy(self.progress)
+        if self.error is not None:
+            data["error"] = deepcopy(self.error)
+        return data
 
     def snapshot(self) -> JobSnapshot:
         return JobSnapshot(deepcopy(self.view(full=True)), self.card)
+
+
+def supports_step_resume(params: Mapping[str, object]) -> bool:
+    return {"restart", "force_steps"} <= params.keys() and not params.get("dry_run")
 
 
 @dataclass(frozen=True)

@@ -99,6 +99,25 @@ class JobError(TypedDict, total=False):
     code: str | None
 
 
+class JobDetailRequired(JobRequired):
+    supports_step_resume: bool
+    output_count: int
+    warning_count: int
+
+
+class JobDetail(JobDetailRequired, total=False):
+    started: Timestamp
+    finished: Timestamp
+    cancel_requested: Timestamp
+    progress: JobProgress
+    error: JobError
+    rerun_of: str
+
+
+class DetailedJobs(TypedDict):
+    jobs: list[JobDetail]
+
+
 class Job(JobRequired, total=False):
     started: Timestamp
     finished: Timestamp
@@ -108,6 +127,7 @@ class Job(JobRequired, total=False):
     result: dict[str, object]
     cancel_requested: Timestamp
     params: dict[str, object]
+    rerun_of: str
 
 
 class VariantPageRequired(TypedDict):

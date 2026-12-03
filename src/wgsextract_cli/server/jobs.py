@@ -32,7 +32,7 @@ from wgsextract_cli.core.file_lock import exclusive_lock
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.workspace_activity import WorkspaceLease, hold_workspace
 
-from .job_history import JobHistory
+from .job_history import JobHistory, Listing, merge_listings
 from .job_paths import require_output_folder, write_folders
 from .job_record import FINISHED, Job, JobSnapshot, read_record, save_record
 from .job_record import job_timestamp as _now
@@ -44,7 +44,7 @@ from .operations import (
     params_from_json,
 )
 from .shutdown import ServerShutdown, WorkspaceCleanup
-from .transport import JobError, JobEvent, JobProgress, JobSummary, Status
+from .transport import JobDetail, JobError, JobEvent, JobProgress, JobSummary, Status
 from .worker_process import discard_worker, release_worker, spawn_worker, stop_worker
 
 MAX_FINISHED_JOBS = 128
@@ -183,19 +183,21 @@ class JobManager:
                     self._lock.notify_all()
 
     def summaries(self, status: str | None = None) -> list[JobSummary]:
+        return self._list(status, Job.summary, self._history.summaries)
+
+    def details(self, status: str | None = None) -> list[JobDetail]:
+        return self._list(status, Job.detail, self._history.details)
+
+    def _list(
+        self,
+        status: str | None,
+        project: Callable[[Job], Listing],
+        history: Callable[[str | None], list[Listing]],
+    ) -> list[Listing]:
         with self._lock:
-            jobs = {job.id: job.summary() for job in self._jobs.values()}
-        if status is None or status in FINISHED:
-            # Only terminal summaries reach SQLite. They may be newer than
-            # the memory snapshot, so prefer them where the two overlap.
-            indexed = {job["id"]: job for job in self._history.summaries(status)}
-            jobs = indexed | {
-                job_id: job for job_id, job in jobs.items() if job_id not in indexed
-            }
-        return sorted(
-            (job for job in jobs.values() if status is None or job["status"] == status),
-            key=lambda job: job["created"],
-        )
+            jobs = [project(job) for job in self._jobs.values()]
+        saved = history(status) if status is None or status in FINISHED else []
+        return merge_listings(jobs, saved, status)
 
     def wait(self, job_id: str, timeout: float) -> JobSnapshot | None:
         """The job once finished, or as it is after ``timeout`` seconds."""
@@ -266,6 +268,7 @@ class JobManager:
         *,
         card: bool | None = None,
         job_id: str | None = None,
+        rerun_of: str | None = None,
     ) -> JobSnapshot:
         try:
             workspace = hold_workspace()
@@ -273,7 +276,12 @@ class JobManager:
             raise RequestError(409, "workspace_busy", str(error)) from error
         with workspace.cleanup:
             return self._submit(
-                op, params, card=card, job_id=job_id, workspace=workspace
+                op,
+                params,
+                card=card,
+                job_id=job_id,
+                workspace=workspace,
+                rerun_of=rerun_of,
             )
 
     def _submit(
@@ -284,6 +292,7 @@ class JobManager:
         card: bool | None,
         job_id: str | None,
         workspace: WorkspaceLease,
+        rerun_of: str | None,
     ) -> JobSnapshot:
         if job_id is not None:
             self.check_job_id(job_id)
@@ -307,6 +316,7 @@ class JobManager:
             # Locks and workers see the folders the path checks approved.
             params=expand_paths(op, effective),
             card=card,
+            rerun_of=rerun_of,
         )
         require_output_folder(op, job.params, self.default_outdir)
         folders = write_folders(op, job.params, self.default_outdir)

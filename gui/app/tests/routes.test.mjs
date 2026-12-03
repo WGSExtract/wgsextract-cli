@@ -142,6 +142,49 @@ function apiFetch(baseURL, route, { body, headers = {}, method } = {}) {
   });
 }
 
+test("#2000: Next Jobs requires the shell token and only forwards offline reruns", async (t) => {
+  const cliToken = "example-cli-token";
+  const upstream = createServer((request, response) => {
+    const url = new URL(request.url, "http://localhost");
+    if (request.headers.authorization !== `Bearer ${cliToken}`) {
+      response.writeHead(401).end();
+    } else if (request.method === "GET" && url.pathname === "/v1/jobs" && url.searchParams.get("detail") === "1") {
+      response.writeHead(200, { "content-type": "application/json" }).end('{"jobs":[]}');
+    } else if (request.method === "POST" && url.pathname === "/v1/jobs/stopped/rerun"
+      && url.searchParams.get("offline") === "1" && url.searchParams.get("resume") === "1") {
+      response.writeHead(202, { "content-type": "application/json" }).end('{"id":"resumed","status":"queued"}');
+    } else {
+      response.writeHead(404).end();
+    }
+  });
+  t.after(() => {
+    upstream.closeAllConnections();
+    return new Promise((resolve) => upstream.close(resolve));
+  });
+  await new Promise((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+  let canRerun = false;
+  const manifest = { ...testManifest(), id: "wgs-extract" };
+  const { baseURL } = await withTestServer(t, {
+    manifest,
+    jobServer: {
+      async address() {
+        return { url: `http://127.0.0.1:${upstream.address().port}/v1`, token: cliToken, offlineJobRerun: canRerun };
+      },
+    },
+  });
+  assert.equal((await fetch(`${baseURL}/api/next/jobs`)).status, 401);
+  assert.deepEqual(await (await apiFetch(baseURL, "/api/next/jobs")).json(), { jobs: [] });
+  const rerun = () => apiFetch(baseURL, "/api/next/jobs/stopped/rerun?resume=1&offline=0", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+  });
+  assert.equal((await rerun()).status, 503);
+  canRerun = true;
+  const resumed = await rerun();
+  assert.equal(resumed.status, 202);
+  assert.deepEqual(await resumed.json(), { id: "resumed", status: "queued" });
+});
+
 test("#1993: Classic is the default and UI preference survives requests without changing consent", async (t) => {
   const manifest = { ...testManifest(), id: "wgs-extract" };
   const { baseURL, tempRoot, context } = await withTestServer(t, { manifest });

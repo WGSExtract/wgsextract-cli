@@ -153,7 +153,11 @@ function readyAddress(line: string): JobServerAddress | undefined {
             const { url, token } = value;
             const local = typeof url === "string" ? localJobServerURL(url) : undefined;
             if (local && typeof token === "string" && token) {
-                return { url: local, token, clientJobIDs: "client_job_ids" in value && value.client_job_ids === true };
+                return {
+                    url: local, token,
+                    clientJobIDs: "client_job_ids" in value && value.client_job_ids === true,
+                    offlineJobRerun: "offline_job_rerun" in value && value.offline_job_rerun === true,
+                };
             }
         }
     }

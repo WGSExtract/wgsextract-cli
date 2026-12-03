@@ -373,6 +373,7 @@ def _announce(
     }
     if client_job_ids:
         address["client_job_ids"] = True
+        address["offline_job_rerun"] = True
     if bind_url is not None:
         address["bind_url"] = bind_url
     write_private_json(discovery, address)

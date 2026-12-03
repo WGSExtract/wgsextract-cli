@@ -18,6 +18,7 @@ import psutil
 import pytest
 
 from tests.home_isolation import state_directory_setting
+from tests.htslib_helpers import needs_tools
 from tests.server_data import fake_data as fake_data
 from tests.server_data import slow_coverage as slow_coverage
 from tests.server_helpers import (
@@ -34,6 +35,7 @@ from tests.server_helpers import work as work
 from tests.smoke_utils import get_cli_command
 from wgsextract_cli.core.last_run import state_directory
 from wgsextract_cli.core.workspace_activity import desktop_data_dir
+from wgsextract_cli.server.job_record import Job, save_record
 from wgsextract_cli.server.jobs import JobManager, write_private_json
 
 pytestmark = pytest.mark.shared_fake_data
@@ -124,10 +126,84 @@ def test_jobs_outlive_the_server_and_can_be_rerun(
                 assert json.load(refused)["error"]["code"] == "bad_length"
         _, listed = client.request("GET", "/jobs")
         assert len(listed["jobs"]) == 2
+        status, refusal = client.request("POST", f"{path}?resume=1")
+        assert (status, refusal["error"]["code"]) == (409, "resume_unavailable")
         status, rerun = client.request("POST", f"/jobs/{running['id']}/rerun")
         assert status == 202 and rerun["id"] != running["id"]
+        assert rerun["rerun_of"] == running["id"]
         _, rerun = client.request("GET", f"/jobs/{rerun['id']}?wait=1")
         assert rerun["status"] == "running"
+        status, refusal = client.request("POST", f"/jobs/{rerun['id']}/rerun")
+        assert (status, refusal["error"]["code"]) == (409, "active_job")
+
+
+def test_2000_offline_rerun_checks_current_guards_and_preserves_original(
+    tmp_path, work
+):
+    with _serve(tmp_path, [work]) as client:
+        status, original = client.request(
+            "POST",
+            "/ops/example-genome/list?wait=15",
+            {"target_root": str(work), "network": "full"},
+        )
+        assert status == 200 and original["status"] == "succeeded"
+        path = f"/jobs/{original['id']}"
+        status, again = client.request("POST", f"{path}/rerun?offline=1&full=1")
+        assert status == 202 and again["rerun_of"] == original["id"]
+        assert again["params"]["network"] == "off"
+        _, original = client.request("GET", f"{path}?full=1")
+        assert original["params"]["network"] == "full"
+        _, done = client.request("GET", f"/jobs/{again['id']}?wait=15")
+        assert done["status"] == "succeeded"
+
+    other = tmp_path / "other"
+    other.mkdir()
+    with _serve(tmp_path, [other]) as client:
+        status, refusal = client.request("POST", f"{path}/rerun?offline=1")
+        assert (status, refusal["error"]["code"]) == (403, "path_not_allowed")
+
+
+@needs_tools("bwa", "samtools")
+def test_2000_resume_reuses_outputs_of_an_interrupted_realign(
+    tmp_path, work, fake_data
+):
+    bam, ref = fake_data
+    params = {
+        "input": str(bam),
+        "ref": str(ref),
+        "outdir": str(work),
+        "aligner": "bwa",
+        "platform": "illumina",
+        "threads": 1,
+        "memory": "100M",
+        "no_preflight": True,
+        "native_aligners": "off",
+    }
+    with _serve(tmp_path, [work, FAKE_DIR]) as client:
+        status, first = client.request("POST", "/ops/realign?wait=30", params)
+        assert status == 200 and first["status"] == "succeeded", _job_logs(tmp_path)
+    alignment = next(work.glob("*_aligned.bam"))
+    modified = alignment.stat().st_mtime_ns
+    interrupted = Job(
+        id="interrupted-realign",
+        op="realign",
+        kind="job",
+        params={**params, "restart": True, "force_steps": ["align"]},
+        status="running",
+    )
+    save_record(tmp_path / "state" / "jobs", interrupted.record())
+    with _serve(tmp_path, [work, FAKE_DIR]) as client:
+        _, listing = client.request("GET", "/jobs?detail=1&status=interrupted")
+        (row,) = listing["jobs"]
+        assert row["id"] == interrupted.id and row["supports_step_resume"]
+        status, resumed = client.request(
+            "POST", f"/jobs/{interrupted.id}/rerun?resume=1&offline=1"
+        )
+        assert status == 202
+        _, done = client.request("GET", f"/jobs/{resumed['id']}?wait=30")
+        assert done["status"] == "succeeded", _job_logs(tmp_path)
+        assert done["rerun_of"] == interrupted.id
+        assert alignment.stat().st_mtime_ns == modified
 
 
 @pytest.mark.usefixtures("slow_coverage")

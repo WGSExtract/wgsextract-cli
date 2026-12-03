@@ -3,14 +3,15 @@
   import { initials, type Person } from "./library.ts";
   import logo from "./logo.svg";
   import { text } from "./strings.ts";
+  import { jobsText } from "./jobs/text.ts";
 
-  let { people, selection, settings }:
-    { people: Person[]; selection: string | null; settings: boolean } = $props();
+  let { people, selection, settings, jobsRoute, activeJobs }:
+    { people: Person[]; selection: string | null; settings: boolean; jobsRoute: boolean; activeJobs: number } = $props();
 </script>
 
 <nav class="sidebar" aria-label={text.title}>
   <a class="brand" href="#library"><img src={logo} alt="" width="26" height="26">{text.title}</a>
-  <a class="nav" href="#library" aria-current={!settings && !selection ? "page" : undefined}><Database size={17} aria-hidden="true" />{text.library}</a>
+  <a class="nav" href="#library" aria-current={!settings && !jobsRoute && !selection ? "page" : undefined}><Database size={17} aria-hidden="true" />{text.library}</a>
   {#if people.length}
     <div class="rail-label">{text.people}</div>
     {#each people as person (person.id)}
@@ -20,7 +21,10 @@
     {/each}
   {/if}
   <div class="rail-divider"></div>
-  <span class="nav unavailable" aria-disabled="true"><ListTodo size={17} aria-hidden="true" />{text.jobs}</span>
+  <a class="nav" href="#jobs" aria-current={jobsRoute ? "page" : undefined}>
+    <ListTodo size={17} aria-hidden="true" />{text.jobs}
+    {#if activeJobs > 0}<span class="job-count">{jobsText.countInRail(activeJobs)}</span>{/if}
+  </a>
   <span class="nav unavailable" aria-disabled="true"><Wrench size={17} aria-hidden="true" />{text.allTools}</span>
   <span class="nav unavailable" aria-disabled="true"><Database size={17} aria-hidden="true" />{text.references}</span>
   <span class="nav unavailable" aria-disabled="true"><BookOpen size={17} aria-hidden="true" />{text.learn}</span>

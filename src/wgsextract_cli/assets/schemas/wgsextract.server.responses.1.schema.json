@@ -310,6 +310,91 @@
         }
       }
     },
+    "JobDetail": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "op": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "queued",
+            "running",
+            "succeeded",
+            "failed",
+            "cancelled",
+            "interrupted"
+          ]
+        },
+        "created": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "kind": {
+          "enum": [
+            "query",
+            "job"
+          ]
+        },
+        "supports_step_resume": {
+          "type": "boolean"
+        },
+        "output_count": {
+          "type": "integer"
+        },
+        "warning_count": {
+          "type": "integer"
+        },
+        "started": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "finished": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "cancel_requested": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "progress": {
+          "$ref": "#/$defs/JobProgress"
+        },
+        "error": {
+          "$ref": "#/$defs/JobError"
+        },
+        "rerun_of": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "op",
+        "status",
+        "created",
+        "kind",
+        "supports_step_resume",
+        "output_count",
+        "warning_count"
+      ]
+    },
+    "DetailedJobs": {
+      "type": "object",
+      "properties": {
+        "jobs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/JobDetail"
+          }
+        }
+      },
+      "required": [
+        "jobs"
+      ]
+    },
     "Job": {
       "type": "object",
       "properties": {
@@ -367,6 +452,9 @@
         "params": {
           "type": "object",
           "additionalProperties": {}
+        },
+        "rerun_of": {
+          "type": "string"
         }
       },
       "required": [
