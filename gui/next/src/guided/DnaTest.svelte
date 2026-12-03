@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import type { Person } from "../library.ts";
+  import { text } from "../strings.ts";
   import SourceField from "./SourceField.svelte";
   import { acceptsDna, chips, destinations, dnaRequest, isVcf, type Chip, type DnaOptions, type DnaSubmission } from "./dna-test.ts";
   import { jobLink, localPath, offersOperation, RequestError, startOperation } from "./operations.ts";
@@ -19,7 +20,10 @@
   let available = $state<"checking" | "ready" | "missing" | "error">("checking");
   let checking = $state(0);
   const title = $derived(person ? `DNA-test files for ${person.name}` : "DNA-test files");
-  const params = $derived(dnaRequest({ input, selected, chip, strand, quality, depth, reasons, sample, reference }));
+  const selectableFiles = $derived(person?.files.filter((file) =>
+    file.status === "ready" && file.path && localPath(file.path) && acceptsDna(file.path)) ?? []);
+  const params = $derived(person && !selectableFiles.some((file) => file.path === input) ? undefined
+    : dnaRequest({ input, selected, chip, strand, quality, depth, reasons, sample, reference }));
   const submission = $derived(submissions.get(input.trim()));
   const locked = $derived(submission !== undefined && submission.state !== "rejected");
 
@@ -27,11 +31,14 @@
     if (path === input) return;
     input = path;
     sample = "";
+    reference = "";
   }
 
   $effect(() => {
-    const defaultPath = person?.files.find((file) => file.status === "ready" && file.path && localPath(file.path) && acceptsDna(file.path))?.path;
-    if (defaultPath && !untrack(() => input)) untrack(() => setInput(defaultPath));
+    const files = selectableFiles;
+    untrack(() => {
+      if (person && !files.some((file) => file.path === input)) setInput(files[0]?.path ?? "");
+    });
   });
 
   $effect(() => {
@@ -94,7 +101,12 @@
 
     <fieldset>
       <legend>Source file</legend>
-      <SourceField {person} bind:input={() => input, setInput} accepts={acceptsDna} hint="Absolute path to a BAM, CRAM or VCF" />
+      <SourceField {person} bind:input={() => input, setInput} accepts={acceptsDna} assignedOnly={Boolean(person)}
+        hint="Absolute path to a BAM, CRAM or VCF" />
+      {#if person}
+        {#if !selectableFiles.length}<p>No ready genome file is assigned to this person.</p>{/if}
+        <a href="#dna-test">{text.useDifferentFile}</a>
+      {/if}
     </fieldset>
 
     <details class="guided-more">

@@ -130,7 +130,17 @@
   <main id="main" tabindex="-1" bind:this={main}>
     {#if updateError}<p role="alert">{text.updateFailed}</p>{/if}
     {#if guided}
-      {#key route}<DnaTest person={guidedPerson} submissions={dnaSubmissions} />{/key}
+      {#if guided.personId && !guidedPerson}
+        <h1>{text.dnaTest}</h1>
+        {#if demo && loadState === "loading"}
+          <p role="status">{text.loading}</p>
+        {:else}
+          <p role="status">{text.personUnavailable}</p>
+          <a class="back" href="#dna-test">{text.useDifferentFile}</a>
+        {/if}
+      {:else}
+        {#key route}<DnaTest person={guidedPerson} submissions={dnaSubmissions} />{/key}
+      {/if}
     {:else if settings}
       <h1>{text.settings}</h1>
       {#if !demo}

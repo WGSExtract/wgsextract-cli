@@ -2,6 +2,8 @@
 export const text = {
   library: "Library",
   dnaTest: "DNA-test files",
+  personUnavailable: "This person isn’t available in the library.",
+  useDifferentFile: "Use a different file",
   title: "WGS Extract",
   people: "People",
   jobs: "Jobs",
