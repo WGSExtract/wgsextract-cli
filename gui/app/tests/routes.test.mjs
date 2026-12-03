@@ -589,6 +589,9 @@ test("#1992: Next setup and settings share consent and write only the selected T
   assert.equal(initial.setup, "not_run");
   assert.equal(initial.path, config);
   assert.equal(initial.values.keep_awake, true);
+  assert.equal(initial.colorTheme, "system");
+  await apiFetch(baseURL, "/api/state/save", { body: { state: { colorTheme: "dark" } } });
+  assert.equal((await (await read()).json()).colorTheme, "dark", "Next reads the theme Classic and Next share.");
   const setup = "/api/next/setup/stream";
   const setupRequest = { setupRevision: 0, allowLargeDownload: true };
   assert.equal((await apiFetch(baseURL, setup, { body: setupRequest })).status, 403);

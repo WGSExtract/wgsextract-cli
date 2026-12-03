@@ -1,3 +1,4 @@
+export type Theme = "system" | "light" | "dark";
 export type Mode = "automatic" | "full" | "low" | "off";
 export type Network = {
   consent: "pending" | "accepted" | "deferred";
@@ -17,6 +18,7 @@ export type DesktopSettings = {
   workspaceRevision?: string;
   appVersion?: string;
   ui: "classic" | "next";
+  colorTheme?: Theme;
   network: Network;
 };
 

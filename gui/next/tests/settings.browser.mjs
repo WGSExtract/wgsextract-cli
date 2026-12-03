@@ -42,6 +42,7 @@ test("first-run setup keeps downloads off until consent and a separate explicit 
   const outbound = [];
   let setup = "not_run";
   let ui = "classic";
+  let colorTheme = "system";
   const { promise: finishInstall, resolve: allowInstallToFinish } = Promise.withResolvers();
   await page.route((target) => target.origin !== new URL(url).origin, (route) => {
     outbound.push(route.request().url());
@@ -59,7 +60,7 @@ test("first-run setup keeps downloads off until consent and a separate explicit 
     calls.push(pathname);
     if (pathname === "/api/next/settings") {
       return route.fulfill({ json: {
-        network, setup, setupRevision: 7, setupSizeGB: 6, ui,
+        network, setup, setupRevision: 7, setupSizeGB: 6, ui, colorTheme, appVersion: "9.8.7",
         workspace: "/fixtures/wgs-extract", bundleWorkspace: "/fixtures/app",
         path: "/fixtures/wgs-extract/config.toml", target: "/fixtures/wgs-extract/config.toml",
         values: { output_directory: "/fixtures/original ", temp_directory: "", keep_awake: false },
@@ -81,6 +82,10 @@ test("first-run setup keeps downloads off until consent and a separate explicit 
       return route.fulfill({ body: `${JSON.stringify({ type: "complete", result: { status: setup } })}\n` });
     }
     if (pathname === "/api/next/tools") return route.fulfill({ status: 503 });
+    if (pathname === "/api/state/save") {
+      ({ colorTheme } = request.postDataJSON().state);
+      return route.fulfill({ json: {} });
+    }
     if (pathname === "/api/ui-preference") {
       ({ ui } = request.postDataJSON());
       return route.fulfill({ json: { ui } });
@@ -151,5 +156,17 @@ test("first-run setup keeps downloads off until consent and a separate explicit 
   assert.equal(await save.isDisabled(), true);
   await page.getByLabel("Color theme").selectOption("dark");
   await page.screenshot({ path: `${output}/settings-dark.png` });
+  // #2009 review: the desktop origin changes every launch, so the theme must come back from the host.
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
+  assert.equal(colorTheme, "dark");
+  await page.evaluate(() => globalThis.localStorage.clear());
+  await page.reload();
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
+  assert.equal(await page.getByLabel("Color theme").inputValue(), "dark");
+  await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event("wgsextract-gui-show-about")));
+  const about = page.getByRole("dialog", { name: "About WGS Extract" });
+  await about.getByText("Version 9.8.7").waitFor();
+  await about.getByRole("button", { name: "Done" }).click();
+  await about.waitFor({ state: "detached" });
   assert.deepEqual(outbound, []);
 });

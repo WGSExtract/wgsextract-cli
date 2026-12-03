@@ -30,17 +30,19 @@
   import { accessText } from "./routes/access/text.ts";
   import { learnLocation } from "./routes/learn/routes.ts";
   import { text as learnText } from "./routes/learn/text.ts";
+  import AboutDialog from "./AboutDialog.svelte";
   import Desktop from "./settings/Desktop.svelte";
   import Setup from "./settings/Setup.svelte";
   import Tools from "./settings/Tools.svelte";
-  import { desktop, desktopToken, runSetup, type DesktopSettings } from "./settings/api.ts";
+  import { desktop, desktopToken, runSetup, type DesktopSettings, type Theme } from "./settings/api.ts";
   import { settingsText } from "./settings/strings.ts";
   import "./settings/utility.css";
 
-  type Theme = "system" | "light" | "dark";
   const demo = import.meta.env.DEV && !desktopToken();
   const systemTheme = matchMedia("(prefers-color-scheme: dark)");
   let theme: Theme = $state("system");
+  let themeChosen = false;
+  let aboutOpen = $state(false);
   let systemDark = $state(systemTheme.matches);
   let route = $state(location.hash.slice(1) || "library");
   let people: Person[] = $state([]);
@@ -139,8 +141,12 @@
     return "system";
   }
 
-  function saveTheme() {
-    try { localStorage.setItem("wgse-next-theme", theme); } catch { /* In-memory only. */ }
+  function saveTheme(next: Theme) {
+    theme = next;
+    themeChosen = true;
+    try { localStorage.setItem("wgse-next-theme", next); } catch { /* In-memory only. */ }
+    // The desktop server picks a new port each launch, so localStorage alone forgets the choice.
+    if (!demo) void desktop("state/save", { state: { colorTheme: next } }, scope.signal).catch(() => {});
   }
 
   $effect(() => {
@@ -161,6 +167,7 @@
     desktopError = false;
     try {
       desktopSettings = await desktop<DesktopSettings>("next/settings", {}, scope.signal);
+      if (initial && !themeChosen && desktopSettings.colorTheme) theme = desktopSettings.colorTheme;
       if (initial && route === "library" && desktopSettings.network.consent === "pending") {
         location.replace("#setup");
       }
@@ -306,6 +313,9 @@
       void tauri?.core.invoke("gfc_update_check_from_menu").catch(() => { updateError = true; });
     };
     if (!demo) window.addEventListener(updateEvent, checkForUpdates);
+    const aboutEvent = "wgsextract-gui-show-about";
+    const showAbout = () => { aboutOpen = true; };
+    window.addEventListener(aboutEvent, showAbout);
     void load();
     if (!demo) void loadDesktop(true);
     const diskTimer = setInterval(() => void refreshDisks(), 5_000);
@@ -318,6 +328,7 @@
       systemTheme.removeEventListener("change", changeTheme);
       window.removeEventListener("hashchange", changeRoute);
       window.removeEventListener(updateEvent, checkForUpdates);
+      window.removeEventListener(aboutEvent, showAbout);
     };
   });
 
@@ -332,7 +343,7 @@
       <a class="job-strip" href="#jobs"><span class="job-dot" aria-hidden="true"></span>{jobsText.activeCount(activeJobs)}</a>
     {/if}
     <label>{text.theme}
-      <select bind:value={theme} onchange={saveTheme}>
+      <select value={theme} onchange={(event) => saveTheme(event.currentTarget.value as Theme)}>
         <option value="system">{text.system}</option><option value="light">{text.light}</option><option value="dark">{text.dark}</option>
       </select>
     </label>
@@ -516,3 +527,4 @@
     {/if}
   </main>
 </div>
+{#if aboutOpen}<AboutDialog version={desktopSettings?.appVersion} close={() => { aboutOpen = false; }} />{/if}
