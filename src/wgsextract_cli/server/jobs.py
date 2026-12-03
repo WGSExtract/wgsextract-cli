@@ -138,7 +138,7 @@ class JobManager:
             ) from None
         cleaner = None
         try:
-            self.history = JobHistory(directory)
+            self.history = JobHistory(directory, self.allowed or ())
             self._writer = threading.Thread(target=self._save_finished, daemon=True)
             self._writer.start()
             self._workspace_cleaner = cleaner = WorkspaceCleanup()

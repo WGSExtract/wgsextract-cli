@@ -13,7 +13,12 @@ from typing import Any, Literal, TypeVar
 from wgsextract_cli.api._specs._server_bam import REMOVE
 
 from .job_record import Job, job_timestamp, read_record, save_record
-from .library_lineage import LibraryIdentity, LibraryResult, library_results
+from .library_lineage import (
+    LibraryIdentity,
+    LibraryResult,
+    library_results,
+    lineage_path_resolver,
+)
 from .transport import JobDetail, JobSummary
 
 Listing = TypeVar("Listing", JobSummary, JobDetail)
@@ -33,11 +38,13 @@ def merge_listings(
 
 
 class JobHistory:
-    def __init__(self, directory: Path) -> None:
+    def __init__(self, directory: Path, allowed: Iterable[str]) -> None:
         self.directory = directory
         self.path = directory / "summaries.sqlite"
         self._lock = threading.Lock()
-        self._pending: dict[str, list[LibraryResult]] = {}
+        self._pending_lock = threading.Lock()
+        self._pending: dict[str, Job] = {}
+        self._resolve = lineage_path_resolver(allowed)
         # The manager holds the folder's exclusive lock during recovery.
         self.path.unlink(missing_ok=True)
         with closing(sqlite3.connect(self.path)) as db, db:
@@ -68,10 +75,10 @@ class JobHistory:
                         ),
                     }
                     save_record(directory, job.record())
-                self._index(db, job)
+                self._index(db, job, library_results(job, self._resolve))
 
     @staticmethod
-    def _index(db: sqlite3.Connection, job: Job) -> None:
+    def _index(db: sqlite3.Connection, job: Job, results: list[LibraryResult]) -> None:
         db.execute(
             "INSERT OR REPLACE INTO jobs VALUES (?, ?, ?, ?)",
             (job.id, job.status, json.dumps(job.summary()), json.dumps(job.detail())),
@@ -80,9 +87,7 @@ class JobHistory:
             "INSERT OR REPLACE INTO library_outputs VALUES (?, ?, ?, ?, ?, ?)",
             (
                 (os.fsencode(path), size, mtime, finished, job_id, json.dumps(sources))
-                for (path, size, mtime), finished, job_id, sources in library_results(
-                    job
-                )
+                for (path, size, mtime), finished, job_id, sources in results
             ),
         )
 
@@ -91,14 +96,16 @@ class JobHistory:
     ) -> list[LibraryResult]:
         if not files:
             return []
-        results: list[LibraryResult] = []
+        # Snapshot before reading SQLite so a racing save is in one view or both.
+        with self._pending_lock:
+            pending = tuple(self._pending.values())
+        results = [
+            row
+            for job in pending
+            for row in library_results(job, self._resolve)
+            if row.output in files
+        ]
         with self._lock, closing(sqlite3.connect(self.path)) as db:
-            results.extend(
-                row
-                for pending in self._pending.values()
-                for row in pending
-                if row.output in files
-            )
             find = db.cursor()
             for identity in files:
                 row = find.execute(
@@ -124,9 +131,9 @@ class JobHistory:
 
     def note_finished(self, job: Job) -> None:
         # A terminal event may reach clients before the record writer runs.
-        if results := library_results(job):
-            with self._lock:
-                self._pending[job.id] = results
+        if job.status == "succeeded" and job.result:
+            with self._pending_lock:
+                self._pending[job.id] = job
 
     def summaries(self, status: str | None) -> list[JobSummary]:
         return self._rows("summary", status)
@@ -154,11 +161,12 @@ class JobHistory:
             logging.warning(f"Could not save job {job.id}'s record: {e}")
             return False
         try:
-            with self._lock:
-                with closing(sqlite3.connect(self.path, timeout=0)) as db, db:
-                    self._index(db, job)
-                self._pending.pop(job.id, None)
+            results = library_results(job, self._resolve)
+            with self._lock, closing(sqlite3.connect(self.path, timeout=0)) as db, db:
+                self._index(db, job, results)
         except (OSError, sqlite3.Error) as e:
             logging.warning(f"Could not list job {job.id}: {e}")
             return False
+        with self._pending_lock:
+            self._pending.pop(job.id, None)
         return True

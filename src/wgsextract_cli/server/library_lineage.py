@@ -1,13 +1,45 @@
 """Project successful job manifests onto the current, visible Library files."""
 
 import os
-from collections.abc import Iterable, Mapping
+import sys
+from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime, timezone
+from functools import cache
 from pathlib import Path
 from typing import NamedTuple
 
 from .job_record import Job
+from .library_browse import canonical_library_scope
+from .operations import PathGuard
 from .transport import LibraryFile
+
+PathResolver = Callable[[str], str | None]
+
+
+def lineage_path_resolver(roots: Iterable[str]) -> PathResolver:
+    guard = PathGuard(roots)
+    apple_roots = (
+        [
+            (root, canonical_library_scope(PathGuard([root])).roots[0])
+            for root in sorted(guard.roots, key=lambda root: -len(root.parts))
+        ]
+        if sys.platform == "darwin"
+        else []
+    )
+
+    def resolve(path: str) -> str | None:
+        try:
+            if not os.path.isabs(path) or not guard.allows(path):
+                return None
+            actual = Path(os.path.realpath(path))
+            for root, canonical in apple_roots:
+                if actual.is_relative_to(root):
+                    return os.fspath(canonical / actual.relative_to(root))
+            return os.fspath(actual)
+        except (OSError, ValueError):
+            return None
+
+    return resolve
 
 
 class LibraryIdentity(NamedTuple):
@@ -27,16 +59,18 @@ class LibraryIdentity(NamedTuple):
         return cls(os.path.normpath(path), stamp[2], mtime.isoformat())
 
 
-def _identity(record: Mapping[str, object]) -> LibraryIdentity | None:
+def _identity(
+    record: Mapping[str, object], resolve: PathResolver
+) -> LibraryIdentity | None:
     path, size, mtime = (record.get(key) for key in ("path", "size_bytes", "mtime"))
     if (
         isinstance(path, str)
-        and os.path.isabs(path)
         and isinstance(size, int)
         and isinstance(mtime, str)
         and record.get("exists") is True
+        and (canonical := resolve(path)) is not None
     ):
-        return LibraryIdentity(os.path.normpath(path), size, mtime)
+        return LibraryIdentity(canonical, size, mtime)
     return None
 
 
@@ -47,13 +81,14 @@ class LibraryResult(NamedTuple):
     sources: tuple[LibraryIdentity, ...]
 
 
-def library_results(job: Job) -> list[LibraryResult]:
+def library_results(job: Job, resolve: PathResolver) -> list[LibraryResult]:
     if job.status != "succeeded" or not job.result:
         return []
     inputs = job.result.get("inputs")
     outputs = job.result.get("outputs")
     if not isinstance(inputs, list) or not isinstance(outputs, list):
         return []
+    resolve = cache(resolve)
     # Artifact sources name individual inputs or sibling outputs. Join those
     # edges back to the file records for their recorded size and timestamp.
     by_edge: dict[tuple[str, str], LibraryIdentity] = {}
@@ -63,12 +98,15 @@ def library_results(job: Job) -> list[LibraryResult]:
     for record in [*inputs, *outputs]:
         if (
             isinstance(record, dict)
-            and (identity := _identity(record)) is not None
+            and (identity := _identity(record, resolve)) is not None
             and isinstance(digest := record.get("fingerprint"), str)
         ):
             by_edge[identity.path, digest] = identity
     for record in inputs:
-        if isinstance(record, dict) and (identity := _identity(record)) is not None:
+        if (
+            isinstance(record, dict)
+            and (identity := _identity(record, resolve)) is not None
+        ):
             default_sources.add(identity)
             if record.get("kind") == "fastq":
                 reads.add(identity)
@@ -76,7 +114,7 @@ def library_results(job: Job) -> list[LibraryResult]:
     for record in outputs:
         if (
             not isinstance(record, dict)
-            or (output := _identity(record)) is None
+            or (output := _identity(record, resolve)) is None
             # An in-place operation isn't a producer.
             or output.path in input_paths
         ):
@@ -93,7 +131,8 @@ def library_results(job: Job) -> list[LibraryResult]:
                 and edge.get("retained") is not False
                 and isinstance(path := edge.get("path"), str)
                 and isinstance(digest := edge.get("fingerprint"), str)
-                and (key := (os.path.normpath(path), digest)) in by_edge
+                and (canonical := resolve(path)) is not None
+                and (key := (canonical, digest)) in by_edge
             }
             # FASTQ inputs have file records, but aren't typed artifacts.
             if not edges:

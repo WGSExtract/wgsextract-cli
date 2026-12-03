@@ -57,7 +57,11 @@ def _header_facts(
         if order in {"unsorted", "queryname"}
         else None
     )
-    return assembly_of(header_lengths(header)), sorted_in_header, True
+    try:
+        build = assembly_of(header_lengths(header))
+    except ValueError:
+        build = None
+    return build, sorted_in_header, True
 
 
 def add_readiness(
