@@ -4,6 +4,10 @@ import { request, RequestError, startOperation } from "./operations.ts";
 export type JobStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled" | "interrupted";
 const statuses: readonly string[] = ["queued", "running", "succeeded", "failed", "cancelled", "interrupted"];
 
+export function isJobStatus(value: unknown): value is JobStatus {
+  return typeof value === "string" && statuses.includes(value);
+}
+
 export type ConvertSubmission =
   | { state: "pending" }
   | { state: "uncertain"; id: string; params: ConversionParameters }
@@ -34,24 +38,31 @@ export function submitConversion(op: string, params: ConversionParameters, id: s
 }
 
 export async function readConversionStatus(id: string, signal: AbortSignal): Promise<JobStatus> {
+  return (await readJob(id, signal)).status;
+}
+
+export async function readJob(id: string, signal: AbortSignal): Promise<Record<string, unknown> & { id: string; status: JobStatus }> {
   const value = await request(`/v1/jobs/${encodeURIComponent(id)}`, {
     signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
-  }) as { id?: string; status?: JobStatus } | undefined;
-  if (value?.id !== id || !value.status || !statuses.includes(value.status)) throw new Error("Missing job status");
-  return value.status;
+  });
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Missing job status");
+  const record = value as Record<string, unknown>;
+  if (record.id !== id || !isJobStatus(record.status)) throw new Error("Unexpected job receipt");
+  return { ...record, id, status: record.status };
 }
 
 export function watchConversion(
-  id: string, update: (status: JobStatus) => void, fail: (missing: boolean) => void, retryTemporary = false,
+  id: string, update: (status: JobStatus, snapshot: Awaited<ReturnType<typeof readJob>>) => void,
+  fail: (missing: boolean) => void, retryTemporary = false,
 ) {
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout>;
   async function check() {
     try {
-      const status = await readConversionStatus(id, controller.signal);
+      const snapshot = await readJob(id, controller.signal);
       if (controller.signal.aborted) return;
-      update(status);
-      if (isActive(status)) timer = setTimeout(() => { void check(); }, 2_000);
+      update(snapshot.status, snapshot);
+      if (isActive(snapshot.status)) timer = setTimeout(() => { void check(); }, 2_000);
     } catch (error) {
       if (controller.signal.aborted) return;
       const missing = error instanceof RequestError && error.status === 404;

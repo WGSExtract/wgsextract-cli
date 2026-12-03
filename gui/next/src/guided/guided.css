@@ -38,3 +38,9 @@
   border-radius: var(--v2-r); background: var(--c-surface);
 }
 .guided-visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.guided-button {
+  min-height: 34px; padding: 5px 10px; border: 1px solid var(--c-border-strong);
+  border-radius: var(--r-sm); color: var(--c-text); background: var(--c-surface);
+  font: inherit; font-weight: 600;
+}
+.guided-button:hover { background: var(--c-surface-2); }

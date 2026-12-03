@@ -7,6 +7,7 @@
   import GenomeTable from "./GenomeTable.svelte";
   import Convert from "./guided/Convert.svelte";
   import { isActive, watchConversion, type ConvertSubmission, type JobStatus } from "./guided/convert-jobs.ts";
+  import type { FollowUp } from "./guided/verification.ts";
   import Ancestry from "./guided/Ancestry.svelte";
   import type { AncestryRun } from "./guided/ancestry-jobs.ts";
   import References from "./references/References.svelte";
@@ -71,6 +72,7 @@
   const convert = $derived(/^convert(?:\/([^/]+))?$/.exec(route));
   const convertPerson = $derived(people.find((person) => encodeURIComponent(person.id) === convert?.[1]));
   const conversions = new SvelteMap<string, ConvertSubmission>();
+  const conversionFollowUps = new SvelteMap<string, FollowUp>();
   const conversionWatchers = new SvelteMap<string, () => void>();
   const refreshedFor = new SvelteSet<string>();
 
@@ -250,7 +252,7 @@
     {#if references}
       <References {demo} />
     {:else if jobId}
-      <JobResult id={jobId} api={jobsApi} />
+      <JobResult id={jobId} api={jobsApi} onConversionChanged={refreshAfterConversion} />
     {:else if jobsRoute}
       <JobsPage store={jobs} api={jobsApi} {demo} />
     {:else if tools}
@@ -278,7 +280,7 @@
         {/if}
       {:else}
         {#key route}
-          <Convert person={convertPerson} submissions={conversions} {trackConversion} />
+          <Convert person={convertPerson} submissions={conversions} followUps={conversionFollowUps} {trackConversion} />
         {/key}
       {/if}
     {:else if access}
