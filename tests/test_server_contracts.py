@@ -4,7 +4,7 @@ import json
 import subprocess
 import sys
 from pathlib import Path
-from typing import Annotated, TypedDict
+from typing import Annotated, Any, TypedDict
 
 import pytest
 from jsonschema import Draft202012Validator
@@ -15,9 +15,16 @@ from scripts.server_transport_typescript import (
     result_typescript,
     typescript_records,
 )
-from tests.htslib_helpers import needs_htslib, needs_tools, sam_to_bam, snp_sample
+from tests.htslib_helpers import (
+    needs_htslib,
+    needs_tools,
+    sam_to_bam,
+    snp_sample,
+    write_fasta,
+)
 from tests.server_helpers import Mcp, _serve
 from wgsextract_cli.core.output_schema import Constraints
+from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.server.http_api import openapi_document
 from wgsextract_cli.server.job_record import Job
 
@@ -227,7 +234,9 @@ def test_1998_stat_estimate_checks_inputs_without_preparing_output_or_job(
         validate(estimate, "Estimate")
         assert estimate["ready"] and estimate["steps"]
         assert estimate["output_bytes"] > 0 and estimate["temp_bytes"] > 0
-        assert estimate["memory_bytes"] is None
+        assert estimate["memory_bytes"] > 0
+        assert estimate["threads"] == 1
+        assert estimate["disk"][0]["paths"] == [str(out)]
         assert client.request("GET", "/jobs")[1]["jobs"] == []
         assert not out.exists()
         status, job = client.request("POST", "/ops/bam/sort?wait=60", params)
@@ -328,6 +337,103 @@ def test_1998_realign_preflight_uses_the_actual_output_profile(tmp_path: Path) -
         )
     assert status == 200 and cram["ready"]
     assert 0 < cram["output_bytes"] < bam["output_bytes"]
+
+
+@needs_htslib
+def test_1998_tool_estimates_cover_modeled_resources_without_jobs(
+    tmp_path: Path,
+) -> None:
+    ref = write_fasta(tmp_path / "reference.fa", {"chr1": "A" * 1000})
+    bam = tmp_path / "coordinate.bam"
+    sam_to_bam(
+        [
+            "@HD\tVN:1.6\tSO:coordinate",
+            "@SQ\tSN:chr1\tLN:1000",
+            "read\t0\tchr1\t1\t60\t4M\t*\t0\t0\tAAAA\tIIII",
+        ],
+        bam,
+    )
+    run_command(["samtools", "index", bam])
+    vcf = tmp_path / "variants.vcf"
+    vcf.write_text(
+        "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=1000>\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "chr1\t1\t.\tA\tG\t.\tPASS\t.\n",
+        encoding="utf-8",
+    )
+    bcf = tmp_path / "variants.bcf"
+    run_command(["bcftools", "view", "-Ob", "-o", bcf, vcf])
+    out = tmp_path / "not-created"
+    with _serve(tmp_path, [tmp_path]) as client:
+
+        def estimate(name: str, **params: object) -> dict[str, Any]:
+            status, body = client.request(
+                "POST", "/estimate", {"op": name, "params": params}
+            )
+            assert isinstance(body, dict)
+            assert status == 200 and body["ready"] and body["steps"], body
+            validate(body, "Estimate")
+            return body
+
+        reads = {"input": str(bam), "ref": str(ref), "outdir": str(out), "threads": 2}
+        conversion = estimate("bam/to-cram", **reads)
+        assert (
+            conversion["disk"][0]["estimated_bytes"] >= conversion["output_bytes"] > 0
+        )
+        assert conversion["temp_bytes"] == 0
+        assert conversion["memory_bytes"] > 0 and conversion["threads"] == 2
+        index = estimate("bam/index", input=str(bam))
+        assert index["output_bytes"] > 0 and index["memory_bytes"] is None
+
+        call = estimate("vcf/call", **reads, types="snp,indel")
+        snp = estimate("vcf/snp", **reads)
+        assert estimate("vcf/snp", **reads, parallel=False)["wall_time_class"] == (
+            "one_to_four_hours"
+        )
+        indel = estimate("vcf/indel", **reads)
+        assert call["output_bytes"] == snp["output_bytes"] + indel["output_bytes"]
+        assert call["memory_bytes"] == max(snp["memory_bytes"], indel["memory_bytes"])
+        assert (
+            estimate("vcf/call", **reads, types="snp,indel", merge=True)["memory_bytes"]
+            is None
+        )
+        gatk = estimate("vcf/gatk", **reads)
+        assert gatk["memory_bytes"] > 0
+        assert any(
+            not row["paths"] and row["estimated_bytes"] is None for row in gatk["disk"]
+        )
+        clair = estimate("vcf/clair3", **reads, reference_evidence="gvcf")
+        assert clair["temp_bytes"] > 0 and clair["memory_bytes"] > 0
+        assert (
+            clair["wall_time_class"] == "under_hour" and clair["output_bytes"] is None
+        )
+        dv = estimate("vcf/deepvariant", **reads, model_type="WGS")
+        if (
+            dv["memory_bytes"] is not None
+        ):  # CPU image rather than an installed native backend
+            assert dv["output_bytes"] > 0 and dv["wall_time_class"] == "under_hour"
+        else:
+            assert "memory_bytes" in dv["unknown"]
+
+        vep = estimate("vep/run", input=str(bcf))
+        assert vep["memory_bytes"] > 0 and "temp_bytes" in vep["unknown"]
+        status, impute = client.request(
+            "POST",
+            "/estimate",
+            {
+                "op": "vcf/impute",
+                "params": {"vcf_input": str(bcf), "ref": str(tmp_path)},
+            },
+        )
+        assert status == 200 and not impute["ready"]
+        assert "imputation_panel_unavailable" in {
+            entry["code"] for entry in impute["diagnostics"]
+        }
+        assert impute["memory_bytes"] > 0 and "wall_time_class" in impute["unknown"]
+        chip = estimate("microarray", **reads)
+        assert chip["threads"] == 2 and "memory_bytes" in chip["unknown"]
+        assert client.request("GET", "/jobs")[1]["jobs"] == []
+        assert not out.exists() and not Path(str(bcf) + ".csi").exists()
 
 
 @pytest.mark.parametrize("full", [False, True])

@@ -57,8 +57,8 @@ from wgsextract_cli.core.resource_estimates import (
     CLAIR3_GVCF_TIME_FACTOR,
     CLAIR3_MEMORY,
     HostRequirement,
-    calling_hours,
     check_host_requirement,
+    clair3_hours,
     estimate_clair3,
     report_resources,
 )
@@ -449,7 +449,6 @@ class TempSpace:
             outdir, self.bases, gpu=self.gpu, depth=self.depth, gvcf=self.gvcf
         )
         (disk,) = estimate.resources
-        caller = "clair3-gpu" if self.gpu else "clair3"
         requirement = HostRequirement(
             "Clair3",
             (
@@ -462,8 +461,7 @@ class TempSpace:
             ),
             None if recheck else CLAIR3_MEMORY,
             int(threads),
-            calling_hours(caller, self.bases, int(threads))
-            * (CLAIR3_GVCF_TIME_FACTOR[caller] if self.gvcf else 1),
+            clair3_hours(self.bases, int(threads), gpu=self.gpu, gvcf=self.gvcf),
         )
         if recheck and not any(v.short for v in requirement.volumes()):
             return
