@@ -162,7 +162,7 @@ function streamEvents(mock, id, req, res, headers) {
   step();
 }
 
-export function createMockServer({ state, speed = null, formatResponse } = {}) {
+export function createMockServer({ state, speed = null, prepareOperation, formatResponse } = {}) {
   const M = loadCore();
   const config = loadDemoData(M);
   const memory = new Map();
@@ -193,6 +193,9 @@ export function createMockServer({ state, speed = null, formatResponse } = {}) {
       if (text.trim()) body = JSON.parse(text);
     } catch (err) {
       return send(400, { error: { code: err.code || "bad_json", message: err.message } });
+    }
+    if (req.method === "POST" && url.pathname.startsWith("/v1/ops/") && prepareOperation) {
+      body = prepareOperation(url.pathname, body);
     }
     const result = await M.request(mock, req.method, url.pathname + url.search, body, req.headers["x-wgse-job-id"]);
     const out = formatResponse ? formatResponse(req.method, url.pathname, result) : result;

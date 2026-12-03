@@ -1,0 +1,36 @@
+export const isVcf = (path: string) => /\.vcf(?:\.(?:gz|bgz))?$/i.test(path.trim());
+
+export function ancestrySource(path: string) {
+  const value = path.trim();
+  if (isVcf(value) || /\.(?:bam|cram|bcf)$/i.test(value)) return "genome";
+  if (/\.(?:(?:txt|csv|tsv)(?:\.gz)?|zip)$/i.test(value)) return "kit";
+}
+
+export function runFolder(input: string, id: string) {
+  const windows = /^[a-z]:/i.test(input);
+  const split = windows ? Math.max(input.lastIndexOf("/"), input.lastIndexOf("\\")) : input.lastIndexOf("/");
+  const separator = input[split];
+  const parent = input.slice(0, split);
+  const folder = parent.split(windows ? /[/\\]/ : "/").at(-1)?.toLowerCase();
+  const workspace = folder === "wgsev6" ? parent : `${parent}${separator}WGSEv6`;
+  return `${workspace}${separator}ancestry-${id}`;
+}
+
+export function ancestryRows(metrics: Record<string, unknown>, level: 7 | 12) {
+  const prefix = `ancestry_k${level}_`;
+  return Object.entries(metrics).flatMap(([key, value]) => {
+    if (!key.startsWith(prefix) || /_(lower|upper)$/.test(key) || !proportion(value)) return [];
+    const lower = metrics[`${key}_lower`], upper = metrics[`${key}_upper`];
+    return [{
+      label: key.slice(prefix.length).replaceAll("_", " "),
+      share: value,
+      interval: proportion(lower) && proportion(upper) && lower <= upper ? [lower, upper] : [],
+    }];
+  }).sort((a, b) => b.share - a.share);
+}
+
+function proportion(value: unknown): value is number {
+  return typeof value === "number" && value >= 0 && value <= 1;
+}
+
+export const percent = new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 1 });

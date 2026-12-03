@@ -68,8 +68,7 @@ test("#1998: tool preflight does not start a job and blocks Start until a succes
   }, { times: 1 });
   await page.getByRole("button", { name: "Start" }).click();
   await page.getByRole("link", { name: "View job" }).click();
-  await page.getByRole("heading", { name: "Job status" }).waitFor();
-  await page.getByRole("status").getByText("realign").waitFor();
+  await page.getByRole("heading", { name: "realign", exact: true }).waitFor();
   assert.equal(submissions.length, 1);
   assert.match(submissions[0], /^[a-f0-9-]{36}$/);
   assert.ok(page.url().endsWith(`/next/#jobs/${submissions[0]}`));
@@ -267,12 +266,20 @@ test("Home shows the v2 library, updates measured progress, and renders both the
   const outbound = [];
   page.on("request", (request) => { if (!request.url().startsWith(`${url}/`)) outbound.push(request.url()); });
 
+  await page.route("**/v1/disks", (route) => route.fulfill({ status: 404 }));
   await page.route("**/v1/library", (route) => route.abort(), { times: 1 });
   await page.goto(`${url}/next/`);
   await page.getByRole("alert").waitFor();
   await page.getByRole("button", { name: "Try again" }).click();
   await page.getByRole("table").getByText("Not assigned").waitFor();
   assert.match(await page.locator("main").textContent(), /GRCh38 · hs38/);
+  const { people } = await (await fetch(`${url}/v1/library`)).json();
+  const fixture = people.flatMap((person) => person.files)
+    .find((file) => file.tag === "BAM" && file.kind !== file.tag && file.size_gb >= 1 && file.size_gb < 1000);
+  const row = page.getByRole("row").filter({ has: page.getByText(fixture.name, { exact: true }) });
+  assert.equal(await row.getByText("BAM", { exact: true }).count(), 1);
+  assert.equal(await row.getByRole("cell").nth(3).textContent(),
+    new Intl.NumberFormat("en", { style: "unit", unit: "gigabyte", maximumFractionDigits: 1 }).format(fixture.size_gb));
 
   const progress = page.getByRole("progressbar");
   await page.locator("progress[value]").waitFor();
@@ -293,4 +300,9 @@ test("Home shows the v2 library, updates measured progress, and renders both the
   assert.deepEqual(outbound, []);
   assert.equal((await fetch(`${url}/v1/mock/state`)).status, 404);
   assert.equal((await fetch(`${url}/v1/library`, { method: "POST" })).status, 404);
+
+  await page.route("**/v1/library", (route) => route.fulfill({ status: 404 }));
+  await page.reload();
+  await page.getByText("The local job server doesn’t provide a library yet.").waitFor();
+  assert.equal(await page.getByRole("button", { name: "Try again" }).count(), 0);
 });

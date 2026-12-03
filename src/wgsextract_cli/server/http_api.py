@@ -20,9 +20,8 @@ from typing import Any
 from urllib.parse import SplitResult, parse_qs, urlsplit
 
 from wgsextract_cli import __version__
-from wgsextract_cli.api._specs._server_bam import REMOVE
 
-from . import preflight
+from . import job_api, preflight
 from .http_limits import LimitedHandler, LimitedHTTPServer
 from .http_request import (
     body_length,
@@ -51,7 +50,7 @@ from .listener import (
 )
 from .operations import PathGuard, RequestError, find, operations, params_from_json
 from .queries import QUERIES
-from .transport import Health, Index, Jobs, OperationDescription, Operations
+from .transport import Health, Index, OperationDescription, Operations
 from .transport import Job as JobView
 
 MAX_WAIT_SECONDS = 600.0
@@ -156,8 +155,7 @@ def job_view(job: JobSnapshot, query: dict[str, list[str]]) -> JobView:
     return job.view(full=_flag(query, "full"))
 
 
-def _flag(query: dict[str, list[str]], name: str) -> bool:
-    return query.get(name, ["0"])[-1].lower() in ("1", "true", "yes")
+_flag = job_api.flag
 
 
 def _wait(query: dict[str, list[str]]) -> float:
@@ -399,8 +397,7 @@ class Handler(LimitedHandler):
         return job
 
     def list_jobs(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
-        status = query.get("status", [None])[-1]
-        self._send_json(200, Jobs(jobs=self.server.manager.summaries(status)))
+        self._send_json(200, job_api.list_jobs(self.server.manager, query))
 
     def get_job(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
         job = self._job(match)
@@ -417,16 +414,9 @@ class Handler(LimitedHandler):
 
     def rerun_job(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
         require_empty_body(self.headers)
-        job = self._job(match)
-        if job.op == REMOVE:
-            raise RequestError(
-                409,
-                "confirmation_required",
-                "Submit source removal with a fresh confirmation.",
-            )
-        op = find(job.op)
-        params = self.server.guard.check(params_from_json(op, job.params))
-        new = self.server.manager.submit(op, op.request_values(params), card=job.card)
+        new = job_api.rerun(
+            self.server.manager, self.server.guard, self._job(match), query
+        )
         self._send_json(202, job_view(new, query))
 
     def job_log(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
@@ -640,11 +630,12 @@ def openapi_document(
             "/v1/jobs": {
                 "get": {
                     "operationId": "list_jobs",
-                    "summary": "List jobs (id, op, status, times)",
+                    "summary": "List jobs; detail=1 adds progress and result summary",
                     "parameters": [
-                        {"name": "status", "in": "query", "schema": {"type": "string"}}
+                        {"name": "status", "in": "query", "schema": {"type": "string"}},
+                        job_api.DETAIL,
                     ],
-                    "responses": {"200": _response("The jobs", "Jobs")},
+                    "responses": {"200": job_api.LIST_RESPONSE},
                 }
             },
             "/v1/jobs/{id}": {
@@ -676,10 +667,10 @@ def openapi_document(
                     "summary": "Run a job's params again; long workflows resume "
                     "from their completed steps",
                     "description": "Send an empty request body.",
-                    "parameters": [_FULL],
+                    "parameters": [_FULL, job_api.RESUME, job_api.OFFLINE],
                     "responses": {
                         "202": _response("The new job", "Job"),
-                        **_errors(400, 401, 403, 404, 413),
+                        **_errors(400, 401, 403, 404, 409, 413),
                     },
                 },
             },

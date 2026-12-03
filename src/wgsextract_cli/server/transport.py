@@ -41,6 +41,13 @@ class Diagnostic(DiagnosticRequired, total=False):
     repair_op: str
 
 
+class DiskEstimate(TypedDict):
+    paths: list[str]
+    estimated_bytes: int | None
+    available_bytes: int | None
+    components: dict[str, int]
+
+
 class Estimate(TypedDict):
     ready: bool
     diagnostics: list[Diagnostic]
@@ -50,6 +57,22 @@ class Estimate(TypedDict):
     temp_bytes: int | None
     download_bytes: int | None
     uncertainty: list[str]
+    disk: list[DiskEstimate] | None
+    threads: int | None
+    wall_time_class: (
+        Literal["under_hour", "one_to_four_hours", "over_four_hours"] | None
+    )
+    unknown: list[
+        Literal[
+            "disk",
+            "memory_bytes",
+            "output_bytes",
+            "temp_bytes",
+            "download_bytes",
+            "threads",
+            "wall_time_class",
+        ]
+    ]
 
 
 class Health(TypedDict):
@@ -216,6 +239,26 @@ class JobError(TypedDict, total=False):
     kind: str
     message: str
     code: str | None
+    repair_op: Literal["bam/index", "ref/library-list"]
+
+
+class JobDetailRequired(JobRequired):
+    supports_step_resume: bool
+    output_count: int
+    warning_count: int
+
+
+class JobDetail(JobDetailRequired, total=False):
+    started: Timestamp
+    finished: Timestamp
+    cancel_requested: Timestamp
+    progress: JobProgress
+    error: JobError
+    rerun_of: str
+
+
+class DetailedJobs(TypedDict):
+    jobs: list[JobDetail]
 
 
 class Job(JobRequired, total=False):
@@ -227,6 +270,7 @@ class Job(JobRequired, total=False):
     result: dict[str, object]
     cancel_requested: Timestamp
     params: dict[str, object]
+    rerun_of: str
 
 
 class VariantPageRequired(TypedDict):

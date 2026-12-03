@@ -35,19 +35,20 @@ from wgsextract_cli.core.workspace_activity import WorkspaceLease, hold_workspac
 
 from .conversion_jobs import ConversionJobs
 from .job_admission import job_admission
-from .job_history import JobHistory
-from .job_paths import require_output_folder, write_folders
+from .job_history import JobHistory, Listing, merge_listings
+from .job_paths import require_output_folder, require_uuid4, write_folders
 from .job_record import FINISHED, Job, JobSnapshot, read_record, save_record
 from .job_record import job_timestamp as _now
 from .job_record import write_private_json as write_private_json
 from .operations import (
+    REFERENCE_REMOVAL,
     Operation,
     RequestError,
     expand_paths,
     params_from_json,
 )
 from .shutdown import ServerShutdown, WorkspaceCleanup
-from .transport import JobError, JobEvent, JobProgress, JobSummary, Status
+from .transport import JobDetail, JobError, JobEvent, JobProgress, JobSummary, Status
 from .worker_process import discard_worker, release_worker, spawn_worker, stop_worker
 
 MAX_FINISHED_JOBS = 128
@@ -187,19 +188,21 @@ class JobManager:
                     self._lock.notify_all()
 
     def summaries(self, status: str | None = None) -> list[JobSummary]:
+        return self._list(status, Job.summary, self._history.summaries)
+
+    def details(self, status: str | None = None) -> list[JobDetail]:
+        return self._list(status, Job.detail, self._history.details)
+
+    def _list(
+        self,
+        status: str | None,
+        project: Callable[[Job], Listing],
+        history: Callable[[str | None], list[Listing]],
+    ) -> list[Listing]:
         with self._lock:
-            jobs = {job.id: job.summary() for job in self._jobs.values()}
-        if status is None or status in FINISHED:
-            # Only terminal summaries reach SQLite. They may be newer than
-            # the memory snapshot, so prefer them where the two overlap.
-            indexed = {job["id"]: job for job in self._history.summaries(status)}
-            jobs = indexed | {
-                job_id: job for job_id, job in jobs.items() if job_id not in indexed
-            }
-        return sorted(
-            (job for job in jobs.values() if status is None or job["status"] == status),
-            key=lambda job: job["created"],
-        )
+            jobs = [project(job) for job in self._jobs.values()]
+        saved = history(status) if status is None or status in FINISHED else []
+        return merge_listings(jobs, saved, status)
 
     def wait(self, job_id: str, timeout: float) -> JobSnapshot | None:
         """The job once finished, or as it is after ``timeout`` seconds."""
@@ -244,13 +247,7 @@ class JobManager:
 
     def check_job_id(self, job_id: str) -> None:
         """Reject invalid IDs and existing jobs before validating a submission."""
-        if not re.fullmatch(
-            r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
-            job_id,
-        ):
-            raise RequestError(
-                400, "invalid_job_id", "Job ID must be a lowercase UUIDv4."
-            )
+        require_uuid4(job_id)
         with self._lock:
             self._check_memory_id(job_id)
         self._check_saved_id(job_id)
@@ -270,6 +267,7 @@ class JobManager:
         *,
         card: bool | None = None,
         job_id: str | None = None,
+        rerun_of: str | None = None,
     ) -> JobSnapshot:
         try:
             workspace = hold_workspace()
@@ -277,7 +275,12 @@ class JobManager:
             raise RequestError(409, "workspace_busy", str(error)) from error
         with workspace.cleanup:
             return self._submit(
-                op, params, card=card, job_id=job_id, workspace=workspace
+                op,
+                params,
+                card=card,
+                job_id=job_id,
+                workspace=workspace,
+                rerun_of=rerun_of,
             )
 
     def _submit(
@@ -288,6 +291,7 @@ class JobManager:
         card: bool | None,
         job_id: str | None,
         workspace: WorkspaceLease,
+        rerun_of: str | None,
     ) -> JobSnapshot:
         if job_id is not None:
             self.check_job_id(job_id)
@@ -311,6 +315,7 @@ class JobManager:
             # Locks and workers see the folders the path checks approved.
             params=expand_paths(op, effective),
             card=card,
+            rerun_of=rerun_of,
         )
         require_output_folder(op, job.params, self.default_outdir)
         folders = write_folders(op, job.params, self.default_outdir)
@@ -322,7 +327,9 @@ class JobManager:
             self._submitting.add(job.id)
         try:
             self._conversions.prepare(job, self._get)
-            workspace.cleanup.enter_context(job_admission(exclusive=job.op == REMOVE))
+            workspace.cleanup.enter_context(
+                job_admission(exclusive=job.op in (REMOVE, REFERENCE_REMOVAL))
+            )
             self._check_saved_id(job.id)
             with self._lock:
                 self._lock.wait_for(
