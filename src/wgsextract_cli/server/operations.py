@@ -38,6 +38,7 @@ from .transport import Error, Kind, OperationSummary
 # makes new files, takes longer or changes what is recorded about a sample, so
 # MCP offers it only with --allow-jobs.
 QUERIES = READ_ONLY_COMMANDS
+REFERENCE_REMOVAL = "ref/library-delete"
 
 
 # What follows the contig of an interval (chr1:1-100, X:1,000-): a drive
@@ -321,10 +322,12 @@ class PathGuard(FolderScope):
         roots: Iterable[str | os.PathLike[str]],
         *,
         allow_destructive: bool = False,
+        allow_reference_removal: bool = False,
         pathmod: Any = os.path,
     ) -> None:
         super().__init__(roots, pathmod=pathmod)
         self.allow_destructive = allow_destructive
+        self.allow_reference_removal = allow_reference_removal
 
     def check_path(self, name: str, value: str | os.PathLike[str]) -> None:
         text = os.fspath(value)
@@ -345,12 +348,28 @@ class PathGuard(FolderScope):
             )
 
     def check(self, params: Params) -> Params:
-        if params.deletes_data() and not self.allow_destructive:
+        if params.deletes_data() and not (
+            self.allow_destructive
+            or (
+                self.allow_reference_removal
+                and params.COMMAND.replace(" ", "/") == REFERENCE_REMOVAL
+            )
+        ):
             raise RequestError(
                 403,
                 "destructive",
                 f"{params.COMMAND} would delete data; the server does that only "
                 "when started with serve --allow-destructive.",
+            )
+        if (
+            params.COMMAND.replace(" ", "/") == REFERENCE_REMOVAL
+            and not self.allow_destructive
+            and not getattr(params, "expected", None)
+        ):
+            raise RequestError(
+                400,
+                "usage",
+                "Confirm the current catalog entry with its removal token.",
             )
         self._check_paths(params)
         params = with_config_defaults(params, only={"outdir"})

@@ -187,9 +187,26 @@ def test_1711_single_connection_server_supports_job_wait(tmp_path, work):
         assert status == 200 and job.get("status") == "succeeded", job
 
 
-def test_serve_command_publishes_its_address_and_cleans_up(tmp_path, work):
+@pytest.mark.parametrize("reference_removal", [False, True])
+def test_serve_command_publishes_its_address_and_cleans_up(
+    tmp_path: Path, work: Path, reference_removal: bool
+) -> None:
+    config = tmp_path / "config.toml"
+    config.write_text(
+        state_directory_setting(tmp_path)
+        + ("[server]\nallow_reference_removal = true\n" if reference_removal else ""),
+        encoding="utf-8",
+    )
     proc = subprocess.Popen(
-        [*get_cli_command(), "serve", "--allow", str(work), "--ready-json"],
+        [
+            *get_cli_command(),
+            "--config",
+            str(config),
+            "serve",
+            "--allow",
+            str(work),
+            "--ready-json",
+        ],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
@@ -209,11 +226,57 @@ def test_serve_command_publishes_its_address_and_cleans_up(tmp_path, work):
         assert proc.stdout is not None
         assert json.loads(proc.stdout.readline()) == info
         assert info["client_job_ids"] is True
+        assert info.get("reference_removal", False) is reference_removal
         if sys.platform != "win32":
             assert discovery.stat().st_mode & 0o777 == 0o600
         client = Client(info["url"].removesuffix("/v1"))
         status, index = client.request("GET", "", token=info["token"])
         assert status == 200 and str(work.resolve()) in index["allowed_paths"]
+        genomes = work / "genomes"
+        genomes.mkdir()
+        fasta = genomes / "hs38.fa.gz"
+        fasta.write_bytes(b"reference")
+        status, listed = client.request(
+            "POST",
+            "/ops/ref/library-list?wait=30",
+            {"ref": str(work)},
+            token=info["token"],
+        )
+        assert (status, listed["status"]) == (200, "succeeded"), listed
+        expected = next(
+            row["removal_token"]
+            for row in listed["result"]["details"]["genomes"]
+            if row["code"] == "hs38"
+        )
+        removal = {"ref": str(work), "genome": "hs38"}
+        if reference_removal:
+            status, refused = client.request(
+                "POST",
+                "/ops/ref/library-delete",
+                removal,
+                token=info["token"],
+            )
+            assert (status, refused["error"]["code"]) == (400, "usage")
+            assert fasta.is_file()
+        status, result = client.request(
+            "POST",
+            "/ops/ref/library-delete?wait=30",
+            {**removal, "expected": expected},
+            token=info["token"],
+        )
+        if reference_removal:
+            assert (status, result["status"]) == (200, "succeeded"), result
+            assert not fasta.exists()
+        else:
+            assert (status, result["error"]["code"]) == (403, "destructive")
+            assert fasta.is_file()
+        status, result = client.request(
+            "POST",
+            "/ops/bam/unindex",
+            {"input": str(work / "sample.bam")},
+            token=info["token"],
+        )
+        assert (status, result["error"]["code"]) == (403, "destructive")
     finally:
         proc.send_signal(signal.SIGINT if sys.platform != "win32" else signal.SIGTERM)
         proc.wait(30)

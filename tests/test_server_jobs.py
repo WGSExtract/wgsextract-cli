@@ -581,6 +581,26 @@ def test_a_library_job_waits_for_a_job_writing_its_genomes(
         assert (first["status"], second["status"]) == ("running", "queued")
 
 
+def test_1999_reference_removal_refuses_when_an_existing_job_may_need_it(
+    tmp_path: Path, work: Path, fake_data: tuple[Path, Path], slow_coverage: Path
+) -> None:
+    bam, ref = fake_data
+    genomes = work / "genomes"
+    genomes.mkdir()
+    installed = genomes / "hs38.fa.gz"
+    installed.write_bytes(b"fixture")
+    with _serve(
+        tmp_path, [work, FAKE_DIR], max_jobs=2, allow_destructive=True
+    ) as server:
+        running = {"input": str(bam), "ref": str(ref), "outdir": str(work)}
+        status, job = server.request("POST", "/ops/info/calculate-coverage", running)
+        assert (status, job["status"]) == (202, "running"), job
+        removal = {"ref": str(work), "genome": "hs38"}
+        status, refused = server.request("POST", "/ops/ref/library-delete", removal)
+        assert (status, refused["error"]["code"]) == (409, "in_use")
+        assert installed.is_file()
+
+
 def test_operations_and_openapi_follow_the_typed_api(client):
     status, body = client.request("GET", "/ops")
     ops = {op["op"]: op["kind"] for op in body["ops"]}

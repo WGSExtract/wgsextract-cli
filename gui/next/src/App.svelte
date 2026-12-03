@@ -4,11 +4,13 @@
   import { Monitor, Plus, Wrench } from "@lucide/svelte";
   import Sidebar from "./Sidebar.svelte";
   import GenomeTable from "./GenomeTable.svelte";
+  import References from "./references/References.svelte";
+  import { desktopToken } from "./references/api.ts";
   import { diskSize, readLibrary, watchJob, type Disk, type GenomeFile, type JobUpdate, type Person } from "./library.ts";
   import { text } from "./strings.ts";
 
   type Theme = "system" | "light" | "dark";
-  const demo = import.meta.env.DEV;
+  const demo = import.meta.env.DEV && !desktopToken();
   const systemTheme = matchMedia("(prefers-color-scheme: dark)");
   let theme: Theme = $state("system");
   let systemDark = $state(systemTheme.matches);
@@ -25,6 +27,7 @@
   const scope = new AbortController();
   const selection = $derived(people.find((person) => route === `person/${encodeURIComponent(person.id)}`));
   const settings = $derived(route === "settings");
+  const references = $derived(route === "references");
   const files = $derived(people.flatMap((person) => person.files).concat(unassigned));
   const needsFix = $derived(files.filter((file) => file.status === "needs_fix").length);
 
@@ -42,7 +45,7 @@
 
   $effect(() => {
     document.documentElement.dataset.theme = theme === "system" ? (systemDark ? "dark" : "light") : theme;
-    document.title = `${settings ? text.settings : selection?.name ?? text.library} · ${text.title}`;
+    document.title = `${references ? text.references : settings ? text.settings : selection?.name ?? text.library} · ${text.title}`;
   });
 
   async function load(showLoading = true) {
@@ -94,8 +97,7 @@
 
   async function switchToClassic() {
     switchError = false;
-    const token = (window as Window & { __GFC_API_TOKEN__?: string }).__GFC_API_TOKEN__
-      ?? document.querySelector<HTMLMetaElement>('meta[name="gfc-api-token"]')?.content ?? "";
+    const token = desktopToken();
     try {
       const result = await fetch("/api/ui-preference", {
         method: "POST", redirect: "error",
@@ -112,7 +114,7 @@
 
 <a class="skip" href="#main" onclick={(event) => { event.preventDefault(); main.focus(); }}>{text.skip}</a>
 <div class="app">
-  <Sidebar {people} selection={selection?.id ?? null} {settings} />
+  <Sidebar {people} selection={selection?.id ?? null} {settings} {references} />
   <header class="top">
     <span><Monitor size={16} aria-hidden="true" />{demo ? text.preview : text.local}</span>
     <label>{text.theme}
@@ -123,7 +125,9 @@
   </header>
   <main id="main" tabindex="-1" bind:this={main}>
     {#if updateError}<p role="alert">{text.updateFailed}</p>{/if}
-    {#if settings}
+    {#if references}
+      <References {demo} />
+    {:else if settings}
       <h1>{text.settings}</h1>
       {#if !demo}
         <div class="settings">

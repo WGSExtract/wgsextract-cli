@@ -1,7 +1,7 @@
 import json
 import os
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from fnmatch import fnmatch
 from os import fspath
 from pathlib import Path
@@ -69,6 +69,12 @@ def genome_restart_dir(fasta: Path) -> Path:
     return fasta.with_name(f".{fasta.name}.restart")
 
 
+def genome_index_locks(fasta: Path) -> tuple[Path, ...]:
+    return tuple(
+        Path(f"{fasta}{suffix}") for suffix in (".bwa-index.lock", ".dense-sa.lock")
+    )
+
+
 def reference_dict_path(fasta: PathInput) -> str:
     """Sequence dictionary path GATK/Picard expect: hg38.fa.gz -> hg38.dict."""
     return fasta_prefix(fasta) + ".dict"
@@ -120,16 +126,40 @@ def _path_key(path: PathInput) -> str:
     return os.path.normcase(str(absolute_path(expand_path(fspath(path)))))
 
 
-def reference_genomes_dir(reflib: PathInput) -> str:
+def is_configured_reference(
+    fasta: Path, configured: object, *, include_dictionary: bool = False
+) -> bool:
+    """Whether the selected reference FASTA would be affected by removal."""
+    if not isinstance(configured, str) or not configured:
+        return False
+    active = Path(expand_path(configured))
+    if active.resolve() == fasta.resolve():
+        return True
+    if (
+        include_dictionary
+        and Path(reference_dict_path(active)).resolve()
+        == Path(reference_dict_path(fasta)).resolve()
+    ):
+        return True
+    try:
+        return active.samefile(fasta)
+    except FileNotFoundError:
+        return False
+
+
+def reference_genomes_dir(
+    reflib: PathInput, *, config: Mapping[str, object] | None = None
+) -> str:
     """The folder holding a reference library's genomes and the files made from
     them: the configured reference_genome_library for the configured library
     (or for any library when reference_library is unset), else <reflib>/genomes.
     Only reference genomes are ever written there."""
     from wgsextract_cli.core.config import settings
 
-    configured = settings.get("reference_genome_library")
+    values = settings if config is None else config
+    configured = values.get("reference_genome_library")
     if isinstance(configured, str) and configured:
-        library = settings.get("reference_library")
+        library = values.get("reference_library", values.get("reflib"))
         if not library or _path_key(str(library)) == _path_key(reflib):
             return str(absolute_path(expand_path(configured)))
     return str(Path(reflib, "genomes"))

@@ -207,6 +207,18 @@ class RefLibraryListParams(_ConfiguredLibrary):
         "cache for 30 days.",
         writes=True,
     )
+    catalog_only: bool = param(
+        False, doc="List the shipped catalog without reading a local library."
+    )
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if self.catalog_only and self.remote_sizes:
+            raise UsageError("Catalog-only listing does not look up remote sizes.")
+
+    def implied_paths(self) -> Iterator[tuple[str, Path]]:
+        if not self.catalog_only:
+            yield from super().implied_paths()
 
     def write_folders(self) -> Iterator[Path]:
         # --remote-sizes caches the sizes it finds in the library.
@@ -234,6 +246,11 @@ class RefLibraryDeleteParams(_ConfiguredLibrary):
         "hs38.fa.gz) (required).",
     )
     ref: Path | None = _library_ref_param()
+    expected: str | None = param(
+        None,
+        doc="Removal token from this genome's ref/library-list entry. Required with "
+        "server.allow_reference_removal; prevents deleting a changed library entry.",
+    )
 
     def __post_init__(self) -> None:
         super().__post_init__()
@@ -287,6 +304,10 @@ class RefStatusParams(Params):
         None,
         help="Custom annotation VCF path to include in readiness checks.",
         path="file",
+    )
+    inventory_only: bool = param(
+        False,
+        doc="Read local genome and annotation metadata without opening or verifying FASTAs.",
     )
 
     def implied_paths(self) -> Iterator[tuple[str, Path]]:

@@ -67,6 +67,7 @@ async function startServerJob(jobServer: JobServer, operation: string, parameter
         if (signal?.aborted) return undefined;
         const started = await startJob(address, jobID, operation, network ? { ...parameters, network } : parameters, card);
         if (started.kind === "accepted") return { address, id: started.job.id };
+        if (started.kind === "blocked") throw new Error(started.reason);
         if (started.kind === "indeterminate") {
             console.warn(`Could not confirm submission for '${operation}': ${started.reason}`);
             throw new JobStatusUnknown(jobID);

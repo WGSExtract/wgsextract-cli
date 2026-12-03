@@ -261,12 +261,8 @@ def download_and_process_genome(
     Path(target_dir).mkdir(parents=True, exist_ok=True)
     final_path = str(Path(target_dir, genome_data["final"]))
 
-    with (
-        shared_file_lock(
-            genome_restart_dir(Path(final_path)), timeout=1800, follow_symlinks=False
-        )
-        if restart
-        else contextlib.nullcontext()
+    with shared_file_lock(
+        genome_restart_dir(Path(final_path)), timeout=1800, follow_symlinks=False
     ):
         return _prepare_genome(
             genome_data, reflib_dir, final_path, progress_callback,

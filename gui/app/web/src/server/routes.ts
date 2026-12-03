@@ -11,6 +11,7 @@ import { bundleRoutes, serveBundleInfo } from "./routes/bundle.js";
 import type { PostRoutes, RequestHandlerContext } from "./routes/context.js";
 import { docsRoutes } from "./routes/docs.js";
 import { geneRoutes } from "./routes/gene.js";
+import { nextReferenceRoutes } from "./routes/next-references.js";
 import { settingsRoutes } from "./routes/settings.js";
 import { setupRoutes } from "./routes/setup.js";
 import { viewerRoutes } from "./routes/viewer.js";
@@ -42,6 +43,7 @@ export function createRequestHandler(context: RequestHandlerContext) {
         ...bundleRoutes(context),
         ...workspaceRoutes(context),
         ...settingsRoutes(context),
+        ...nextReferenceRoutes(context),
     };
     return async (request: IncomingMessage, response: ServerResponse) => {
         applySecurityHeaders(response);

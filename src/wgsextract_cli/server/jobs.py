@@ -38,6 +38,7 @@ from .job_record import FINISHED, Job, JobSnapshot, read_record, save_record
 from .job_record import job_timestamp as _now
 from .job_record import write_private_json as write_private_json
 from .operations import (
+    REFERENCE_REMOVAL,
     Operation,
     RequestError,
     expand_paths,
@@ -105,6 +106,7 @@ class JobManager:
         self._lock = threading.Condition()
         self._jobs: dict[str, Job] = {}
         self._submitting: set[str] = set()
+        self._reference_removal: str | None = None
         self._record_readers: Counter[str] = Counter()
         self._finished: deque[str] = deque()
         self._queue: list[str] = []
@@ -312,7 +314,15 @@ class JobManager:
         folders = write_folders(op, job.params, self.default_outdir)
         with self._lock:
             self._check_memory_id(job.id)
+            removal = op.name == REFERENCE_REMOVAL
+            busy = self._submitting or self._active or self._queue
+            if self._reference_removal or (removal and busy):
+                raise RequestError(
+                    409, "in_use", "Reference removal requires an idle job server."
+                )
             self._submitting.add(job.id)
+            if removal:
+                self._reference_removal = job.id
         try:
             self._check_saved_id(job.id)
             with self._lock:
@@ -343,6 +353,8 @@ class JobManager:
         finally:
             with self._lock:
                 self._submitting.remove(job.id)
+                if self._reference_removal == job.id and job.id not in self._jobs:
+                    self._reference_removal = None
                 self._lock.notify_all()
 
     def cancel(self, job_id: str, *, strict: bool = False) -> JobSnapshot | None:
@@ -738,6 +750,8 @@ class JobManager:
         error_record: JobError | None = None,
     ) -> None:
         workspace = self._workspace_leases.pop(job.id, None)
+        if self._reference_removal == job.id:
+            self._reference_removal = None
         if workspace is not None and workspace.name is not None:
             self._finishing.add(job.id)
 

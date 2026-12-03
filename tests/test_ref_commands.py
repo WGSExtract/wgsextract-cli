@@ -389,7 +389,7 @@ def test_issue_947_api_library_list_gives_the_listing_as_details_and_text(
     assert details["library"] == str(lib)
     by_code = {g["code"]: g for g in details["genomes"]}
     assert details["genomes_dir"] == str(lib / "genomes")
-    assert by_code["hg38"] == {
+    assert {k: v for k, v in by_code["hg38"].items() if k != "removal_token"} == {
         "code": "hg38",
         "tag": "hg38h",
         "label": "hg38 (YSEQ)",
