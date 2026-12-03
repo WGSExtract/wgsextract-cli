@@ -156,7 +156,9 @@ def test_a_failed_download_resumes_on_the_next_run(server, tmp_path, monkeypatch
     assert (tmp_path / "big.bin.partial.segments").exists()
 
     # What the state counts as received is on disk, byte for byte.
-    state = json.loads((tmp_path / "big.bin.partial.segments").read_text())
+    state = json.loads(
+        (tmp_path / "big.bin.partial.segments").read_text(encoding="utf-8")
+    )
     on_disk = (tmp_path / "big.bin.partial").read_bytes()
     for start, count in state["received"].items():
         piece = slice(int(start), int(start) + count)
@@ -206,7 +208,7 @@ def test_1210_segment_state_and_retry_log_do_not_keep_signed_url(
         ):
             segmented.download_segmented(signed_url, str(dest), REVISION)
 
-    state = (tmp_path / "hs38.fa.gz.partial.segments").read_text()
+    state = (tmp_path / "hs38.fa.gz.partial.segments").read_text(encoding="utf-8")
     assert srv.url in caplog.text and "Retrying" in caplog.text
     for text in (state, caplog.text, str(failure.value)):
         assert "fixture-signature" not in text and "fixture-fragment" not in text
@@ -253,7 +255,9 @@ def test_1210_unusable_segment_state_restarts_download(tmp_path, damage, monkeyp
             url = f"{srv.url}?sig=new-signature"
         elif damage == "short":
             partial.write_bytes(b"short")
-        state_path.write_text(json.dumps([] if damage == "array" else state))
+        state_path.write_text(
+            json.dumps([] if damage == "array" else state), encoding="utf-8"
+        )
         if damage == "no-head":
             srv.head_status = 405
 

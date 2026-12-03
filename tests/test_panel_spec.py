@@ -447,7 +447,7 @@ def test_1287_1617_null_applies_the_same_filters_to_callable_panel_and_controls(
     panel, vcf, gvcf = _audit_inputs(tmp_path, phase_set="1")
     header = ""
     observed = []
-    with gzip.open(vcf, "rt") as stream:
+    with gzip.open(vcf, "rt", encoding="utf-8") as stream:
         for line in stream:
             if line.startswith("#"):
                 header += line
@@ -789,7 +789,7 @@ def test_panel_bed_accepts_hgnc_ids(tmp_path):
         api.PanelBedParams(genes=("HGNC:613",), pad_kb=0, outdir=tmp_path)
     )
     (output,) = result.outputs
-    assert Path(output.path).read_text().split() == [
+    assert Path(output.path).read_text(encoding="utf-8").split() == [
         "chr19",
         "44905795",
         "44909393",

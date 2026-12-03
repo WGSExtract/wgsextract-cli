@@ -56,15 +56,15 @@ def fake_tools(monkeypatch, tmp_path, scripts):
         script = tmp_path / "fake_bin" / f"{tool}.py"
         script.parent.mkdir(exist_ok=True)
         script.write_text(
-            _PRELUDE.format(log=str(log), tool=tool) + textwrap.dedent(body)
-        )
+            _PRELUDE.format(log=str(log), tool=tool) + textwrap.dedent(body), encoding="utf-8"
+        )  # fmt: skip
         commands[tool] = _join_command([sys.executable, str(script)])
     monkeypatch.setattr(common, "pixi_env_tool", commands.get)
 
     def calls(tool=None):
         if not log.exists():
             return []
-        logged = [json.loads(line) for line in log.read_text().splitlines()]
+        logged = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]  # fmt: skip
         return [c[1:] for c in logged if tool in (None, c[0])]
 
     return calls
@@ -132,7 +132,7 @@ def test_open_alignment_accepts_grch37_numeric_names(tmp_path):
 def test_open_alignment_creates_the_outdir_and_keeps_an_existing_ref(tmp_path):
     path = bam(tmp_path / "s.bam", pair("p", "chr1", 1000))
     ref = tmp_path / "ref.fa"
-    ref.write_text(">chr1\nACGT\n")
+    ref.write_text(">chr1\nACGT\n", encoding="utf-8")
     aln = _open(path, ref=str(ref), outdir=str(tmp_path / "new" / "out"))
     assert Path(aln.outdir).is_dir()
     assert aln.ref_opt == ["-T", str(ref)]
@@ -152,7 +152,7 @@ def test_open_alignment_rejects_unusable_inputs(tmp_path, setup, message):
     path = tmp_path / "s.bam"
     if setup == "vcf":
         path = tmp_path / "s.vcf"
-        path.write_text("##fileformat=VCFv4.2\n")
+        path.write_text("##fileformat=VCFv4.2\n", encoding="utf-8")
     elif setup == "unindexed":
         bam(path, pair("p", "chr1", 1000))
         Path(f"{path}.bai").unlink()
@@ -241,10 +241,10 @@ def hla_setup(tmp_path, monkeypatch):
     index_dir = tmp_path / "t1k_hla"
     index_dir.mkdir()
     index = index_dir / "hla_dna_seq.fa"
-    index.write_text(">HLA-A*01:01:01:01\nACGT\n")
-    (index_dir / "release.txt").write_text("IPD-IMGT/HLA 3.56.0\n")
+    index.write_text(">HLA-A*01:01:01:01\nACGT\n", encoding="utf-8")
+    (index_dir / "release.txt").write_text("IPD-IMGT/HLA 3.56.0\n", encoding="utf-8")
     genotype = tmp_path / "t1k_genotype_template.tsv"
-    genotype.write_text(T1K_GENOTYPE)
+    genotype.write_text(T1K_GENOTYPE, encoding="utf-8")
     reads = tmp_path / "t1k_reads.json"
     calls = fake_tools(
         monkeypatch,
@@ -265,7 +265,7 @@ def test_hla_extracts_mhc_pairs_and_writes_pharmcat_calls(
         )
     )
 
-    names, mates = json.loads(hla_setup.reads.read_text())
+    names, mates = json.loads(hla_setup.reads.read_text(encoding="utf-8"))
     # Mates outside the regions come along; secondary-only and outside reads don't.
     assert sorted(names) == ["alt", "decoy", "edge", "far_mate", "mhc", "straddle"]
     assert names == mates
@@ -282,8 +282,8 @@ def test_hla_extracts_mhc_pairs_and_writes_pharmcat_calls(
         "NA12878.hla.pharmcat.tsv",
         "manifests",
     }  # T1K's other files go with the work directory
-    assert (out / "NA12878.t1k_genotype.tsv").read_text() == T1K_GENOTYPE
-    assert (out / "NA12878.hla.pharmcat.tsv").read_text() == (
+    assert (out / "NA12878.t1k_genotype.tsv").read_text(encoding="utf-8") == T1K_GENOTYPE  # fmt: skip
+    assert (out / "NA12878.hla.pharmcat.tsv").read_text(encoding="utf-8") == (
         "HLA-A\t*02:01/*24:02\nHLA-B\t*57:01/*08:01\n"
     )
     log = caplog.text
@@ -309,7 +309,7 @@ def test_hla_release_is_not_read_through_a_symlink_out_of_the_read_scope(
     from wgsextract_cli.core.read_scope import limited_to
 
     secret = tmp_path / "secret.txt"
-    secret.write_text("outside\n")
+    secret.write_text("outside\n", encoding="utf-8")
     release = hla_setup.index.parent / "release.txt"
     release.unlink()
     try:
@@ -369,7 +369,7 @@ def test_hla_log_agrees_with_the_pharmcat_call(tmp_path, mhc_bam, hla_setup, cap
     caplog.set_level(logging.INFO)
     run_wgsextract("typing", "hla", "-i", mhc_bam, "--hla-index",
                    str(hla_setup.index), "-o", str(tmp_path))  # fmt: skip
-    assert "HLA-B\t*57:01/*08:01" in (tmp_path / "NA12878.hla.pharmcat.tsv").read_text()
+    assert "HLA-B\t*57:01/*08:01" in (tmp_path / "NA12878.hla.pharmcat.tsv").read_text(encoding="utf-8")  # fmt: skip
     assert "HLA-B     no confident call" not in caplog.text
 
 
@@ -378,16 +378,16 @@ def test_hla_leaves_unconfident_genes_out_of_pharmcat(
 ):
     hla_setup.genotype.write_text(
         "HLA-A\t2\tHLA-A*02:01:01:01\t95.8\t60\tHLA-A*24:02:01:01\t9.1\t0\t.\n"
-        "HLA-B\t1\tHLA-B*57:01:01:01,HLA-B*57:01:01:02\t60.1\t33\t.\t0\t-1\t.\n"
-    )
+        "HLA-B\t1\tHLA-B*57:01:01:01,HLA-B*57:01:01:02\t60.1\t33\t.\t0\t-1\t.\n", encoding="utf-8"
+    )  # fmt: skip
     run_wgsextract("typing", "hla", "-i", mhc_bam, "--hla-index",
                    str(hla_setup.index), "-o", str(tmp_path))  # fmt: skip
     pharmcat = tmp_path / "NA12878.hla.pharmcat.tsv"
-    assert pharmcat.read_text() == "HLA-B\t*57:01/*57:01\n"
+    assert pharmcat.read_text(encoding="utf-8") == "HLA-B\t*57:01/*57:01\n"
     assert "No confident HLA-A call; it's left out for PharmCAT." in caplog.text
 
     hla_setup.genotype.write_text(
-        "HLA-C\t1\tHLA-C*06:02:01:01\t71.0\t41\t.\t0\t-1\t.\n"
+        "HLA-C\t1\tHLA-C*06:02:01:01\t71.0\t41\t.\t0\t-1\t.\n", encoding="utf-8"
     )
     run_wgsextract("typing", "hla", "-i", mhc_bam, "--hla-index",
                    str(hla_setup.index), "-o", str(tmp_path))  # fmt: skip
@@ -409,7 +409,7 @@ def test_hla_extraction_uses_hg19_mhc_and_numeric_names(tmp_path, hla_setup):
     reads = [*pair("in", "6", 28_477_797), *pair("hg38_only", "6", 33_470_000)]
     path = bam(tmp_path / "s.bam", reads, contigs)
     run_wgsextract("typing", "hla", "-i", path, "--hla-index", str(hla_setup.index))
-    names, _ = json.loads(hla_setup.reads.read_text())
+    names, _ = json.loads(hla_setup.reads.read_text(encoding="utf-8"))
     assert names == ["in"]
     assert (tmp_path / "WGSEv6" / "s.hla.pharmcat.tsv").exists()
 
@@ -420,8 +420,8 @@ def test_report_shows_the_hla_calls_with_t1k_quality(tmp_path, mhc_bam, hla_setu
     hla_setup.genotype.write_text(
         T1K_GENOTYPE.replace(
             "HLA-A*24:02:01:01\t80.12\t45", "HLA-A*24:02:01:01\t9.1\t0"
-        )
-    )
+        ), encoding="utf-8"
+    )  # fmt: skip
     out = tmp_path / "out"
     main(["typing", "hla", "-i", str(mhc_bam), "--hla-index", str(hla_setup.index),
           "-o", str(out), "--config", str(tmp_path / "config.toml")])  # fmt: skip
@@ -442,7 +442,7 @@ def test_report_shows_the_hla_calls_with_t1k_quality(tmp_path, mhc_bam, hla_setu
     # Review of #482: genotypes that no longer give the recorded call (say, a
     # later run was interrupted) don't vouch for it.
     genotypes = out / "NA12878.t1k_genotype.tsv"
-    genotypes.write_text(genotypes.read_text().replace("B*57:01", "B*58:01"))
+    genotypes.write_text(genotypes.read_text(encoding="utf-8").replace("B*57:01", "B*58:01"), encoding="utf-8")  # fmt: skip
     pgx = build_report(out)["sections"]["pharmacogenomics"]
     found = {f["gene"]: f for f in pgx["findings"]}
     assert (found["HLA-B"]["confidence"], found["HLA-B"]["confidence_reasons"]) == (
@@ -501,7 +501,7 @@ def test_hla_index_is_built_once_in_the_reference_library(tmp_path, monkeypatch)
 
     assert hla.hla_index(args) == str(directory / "hla_dna_seq.fa")
     assert outputs(directory) == {"hla_dna_seq.fa", "release.txt"}
-    assert (directory / "release.txt").read_text() == "IPD-IMGT/HLA 3.56.0\n"
+    assert (directory / "release.txt").read_text(encoding="utf-8") == "IPD-IMGT/HLA 3.56.0\n"  # fmt: skip
     assert outputs(directory.parent) == {"t1k_hla"}  # no work directory left
 
     assert hla.hla_index(args) == str(directory / "hla_dna_seq.fa")
@@ -563,7 +563,7 @@ def test_hla_index_rebuilds_over_an_incomplete_index(tmp_path, monkeypatch):
     )
     args, directory = _index_args(tmp_path)
     directory.mkdir(parents=True)
-    (directory / "release.txt").write_text("IPD-IMGT/HLA 3.50.0\n")
+    (directory / "release.txt").write_text("IPD-IMGT/HLA 3.50.0\n", encoding="utf-8")
     assert Path(hla.hla_index(args)).is_file()
 
 
@@ -621,9 +621,9 @@ CYRIUS_RESULT = {
 def cyrius(tmp_path, monkeypatch):
     bed = tmp_path / "cyrius_data" / "CYP2D6_region_38.bed"
     bed.parent.mkdir()
-    bed.write_text(REGION_BED)
+    bed.write_text(REGION_BED, encoding="utf-8")
     result = tmp_path / "cyrius_result.json"
-    result.write_text(json.dumps(CYRIUS_RESULT))
+    result.write_text(json.dumps(CYRIUS_RESULT), encoding="utf-8")
     seen = tmp_path / "cyrius_input.sam"
     calls = fake_tools(
         monkeypatch,
@@ -637,7 +637,7 @@ def cyrius(tmp_path, monkeypatch):
     )
 
     def set_result(**fields):
-        result.write_text(json.dumps({**CYRIUS_RESULT, **fields}))
+        result.write_text(json.dumps({**CYRIUS_RESULT, **fields}), encoding="utf-8")
 
     return Namespace(calls=calls, seen=seen, set_result=set_result, bed=bed)
 
@@ -655,7 +655,7 @@ def test_cyp2d6_runs_cyrius_on_the_input_and_writes_the_pharmcat_call(
     assert command[command.index("-g") + 1] == "38"
     assert command[command.index("-p") + 1] == "NA12878.cyrius"
     assert "-r" not in command  # a BAM needs no reference
-    assert cyrius.seen.read_text().count("\tchr22\t42127000\t") == 1
+    assert cyrius.seen.read_text(encoding="utf-8").count("\tchr22\t42127000\t") == 1
 
     assert outputs(out) == {
         "NA12878.cyrius.tsv",
@@ -663,7 +663,7 @@ def test_cyp2d6_runs_cyrius_on_the_input_and_writes_the_pharmcat_call(
         "NA12878.cyp2d6.pharmcat.tsv",
         "manifests",
     }
-    assert (out / "NA12878.cyp2d6.pharmcat.tsv").read_text() == "CYP2D6\t*1/*2x2\n"
+    assert (out / "NA12878.cyp2d6.pharmcat.tsv").read_text(encoding="utf-8") == "CYP2D6\t*1/*2x2\n"  # fmt: skip
     assert "CYP2D6: *1/*2x2, resolved" in caplog.text
     assert result.metrics["cyp2d6_genotype"] == "*1/*2x2"
     assert result.metrics["cyp2d6_call_status"] == "resolved"
@@ -695,10 +695,10 @@ def test_cyp2d6_writes_only_calls_cyrius_stands_behind(
     path = bam(tmp_path / "NA12878.bam", pair("p", "chr22", 42_127_000))
     stale = tmp_path / "WGSEv6" / "NA12878.cyp2d6.pharmcat.tsv"
     stale.parent.mkdir()
-    stale.write_text("CYP2D6\t*1/*1\n")
+    stale.write_text("CYP2D6\t*1/*1\n", encoding="utf-8")
     cyrius.set_result(**result)
     run_wgsextract("typing", "cyp2d6", "-i", path)
-    assert (stale.read_text() if stale.exists() else None) == pharmcat
+    assert (stale.read_text(encoding="utf-8") if stale.exists() else None) == pharmcat
     assert warning in caplog.text
 
 
@@ -749,16 +749,16 @@ def test_cyp2d6_ambiguous_cyrius_pick_is_unresolved_not_exported(
     main(["typing", "cyp2d6", "-i", path, "--config", str(tmp_path / "config.toml")])
 
     pharmcat = tmp_path / "WGSEv6" / "NA12878.cyp2d6.pharmcat.tsv"
-    assert (pharmcat.read_text() if pharmcat.exists() else None) == outside_call
+    assert (pharmcat.read_text(encoding="utf-8") if pharmcat.exists() else None) == outside_call  # fmt: skip
     assert (
         (tmp_path / "WGSEv6" / "NA12878.cyrius.tsv")
-        .read_text()
+        .read_text(encoding="utf-8")
         .endswith("NA12878\t*1/*4\tPASS\n")
     )
     manifest = json.loads(
         (
             tmp_path / "WGSEv6" / "manifests" / "NA12878.cyrius.tsv.manifest.json"
-        ).read_text()
+        ).read_text(encoding="utf-8")
     )
     metrics = manifest["metrics"]
     assert metrics["cyp2d6_call_status"] == status
@@ -790,7 +790,7 @@ def test_cyp2d6_names_three_copies_as_pharmcat_does(tmp_path, cyrius):
 
 def test_cyp2d6_failure_is_reported(tmp_path, cyrius):
     path = bam(tmp_path / "NA12878.bam", pair("p", "chr22", 42_127_000))
-    (tmp_path / "cyrius_result.json").write_text("not json")
+    (tmp_path / "cyrius_result.json").write_text("not json", encoding="utf-8")
     with pytest.raises(WGSExtractError, match=r"Cyrius failed \(exit 1\)"):
         run_wgsextract("typing", "cyp2d6", "-i", path)
     assert not [
@@ -854,7 +854,7 @@ def test_cyp2d6_realigns_alt_contig_reads_to_primary_chr22(tmp_path, cyrius):
     path = bam(tmp_path / "in" / "s.bam", reads, contigs)
     run_wgsextract("typing", "cyp2d6", "-i", path, "--ref", str(ref), "-t", "2")
 
-    seen = [line.split("\t") for line in cyrius.seen.read_text().splitlines()]
+    seen = [line.split("\t") for line in cyrius.seen.read_text(encoding="utf-8").splitlines()]  # fmt: skip
     placed = sorted((r[0], r[2], int(r[3])) for r in seen)
     assert placed == [
         ("norm", "chr1", 1_000_500),
@@ -867,9 +867,9 @@ def test_cyp2d6_realigns_alt_contig_reads_to_primary_chr22(tmp_path, cyrius):
     assert all(int(r[4]) > 0 for r in seen if r[0] != "norm")
     [command] = cyrius.calls("cyrius")
     assert "-r" not in command
-    assert (tmp_path / "in" / "WGSEv6" / "s.cyp2d6.pharmcat.tsv").read_text() == (
-        "CYP2D6\t*1/*2x2\n"
-    )
+    assert (tmp_path / "in" / "WGSEv6" / "s.cyp2d6.pharmcat.tsv").read_text(
+        encoding="utf-8"
+    ) == ("CYP2D6\t*1/*2x2\n")
 
 
 # --- typing str ---------------------------------------------------------------
@@ -964,12 +964,12 @@ pathlib.Path(prefix + "_realigned.bam").write_bytes(b"")
 @pytest.fixture
 def eh(tmp_path, monkeypatch):
     result = tmp_path / "eh_result.json"
-    result.write_text(json.dumps(EH_RESULT))
+    result.write_text(json.dumps(EH_RESULT), encoding="utf-8")
     catalog = tmp_path / "variant_catalog.json"
-    catalog.write_text("[]")
+    catalog.write_text("[]", encoding="utf-8")
     ref = tmp_path / "ref" / "hg38.fa"
     ref.parent.mkdir()
-    ref.write_text(">chr1\nACGT\n")
+    ref.write_text(">chr1\nACGT\n", encoding="utf-8")
     scripts = {"ExpansionHunter": FAKE_EH.format(fail=False, result=str(result))}
     calls = fake_tools(monkeypatch, tmp_path, scripts)
     return Namespace(calls=calls, catalog=catalog, ref=ref, result=result)
@@ -1013,8 +1013,8 @@ def test_str_sizes_repeats_and_flags_those_outside_the_normal_range(
     }
 
     rows = [
-        line.split("\t") for line in (out / "NA12878.str.tsv").read_text().splitlines()
-    ]
+        line.split("\t") for line in (out / "NA12878.str.tsv").read_text(encoding="utf-8").splitlines()
+    ]  # fmt: skip
     assert rows[0][:2] == ["locus", "disease"]
     table = {row[0]: row[1:11] for row in rows[1:] if "_" not in row[0]}
     assert table == {
@@ -1050,7 +1050,7 @@ def test_str_all_normal_has_no_warnings(tmp_path, eh, caplog):
         json.dumps(
             {"LocusResults": _locus("HTT", 30.0, _variant(
                 "HTT", "CAG", "chr4:3074876-3074933", "17/19", "17-17/19-19"))}
-        )
+        ), encoding="utf-8"
     )  # fmt: skip
     path = bam(tmp_path / "s.bam", _sex_reads(4, 0))
     run_wgsextract("typing", "str", "-i", path, "--ref", str(eh.ref),
@@ -1178,8 +1178,8 @@ def test_issue_846_all_weak_fxn_and_incomplete_recessive_typing_output(
                     }
                 ]
             }
-        )
-    )
+        ), encoding="utf-8"
+    )  # fmt: skip
     fake_tools(
         monkeypatch,
         tmp_path,
@@ -1191,7 +1191,7 @@ pathlib.Path(opt("--vcf")).write_text("##fileformat=VCFv4.2\\n")
         },
     )
     catalog = tmp_path / "strkit.bed"
-    catalog.write_text(f"chr1\t1000\t1060\tID={locus};MOTIF=GAA\n")
+    catalog.write_text(f"chr1\t1000\t1060\tID={locus};MOTIF=GAA\n", encoding="utf-8")
     caplog.set_level(logging.INFO)
     alignments = pair("p", "chr1", 1000)
     if clipped:
@@ -1212,7 +1212,7 @@ pathlib.Path(opt("--vcf")).write_text("##fileformat=VCFv4.2\\n")
             threads=1,
         )
     )
-    with (out / "s.str.tsv").open() as stream:
+    with (out / "s.str.tsv").open(encoding="utf-8") as stream:
         [row] = csv.DictReader(stream, delimiter="\t")
     assert row["genotype"] == "/".join(map(str, alleles))
     assert row["status"].split(" (")[0] == status
@@ -1257,8 +1257,8 @@ def test_str_on_hg19_says_notch2nlc_is_unavailable(tmp_path, eh):
     )  # fmt: skip
     rows = {
         line.split("\t")[0]: line.split("\t")
-        for line in (tmp_path / "out" / "s.str.tsv").read_text().splitlines()
-    }
+        for line in (tmp_path / "out" / "s.str.tsv").read_text(encoding="utf-8").splitlines()
+    }  # fmt: skip
     assert rows["NOTCH2NL"][8].startswith("not available on hg19")
     assert ("repeat_unavailable", "NOTCH2NL") in {
         (w.code, w.details.get("locus")) for w in result.warnings
@@ -1290,7 +1290,7 @@ def test_str_prefers_info_cached_sex_and_an_explicit_sex(tmp_path, eh):
             "sex_call": ["Male", "non-PAR screening", "medium"],
             "sex_inference_version": SEX_INFERENCE_VERSION,
             "input_signature": input_signature(path),
-        })
+        }), encoding="utf-8"
     )  # fmt: skip
     args = ["typing", "str", "-i", path, "--ref", str(eh.ref), "--catalog",
             str(eh.catalog)]  # fmt: skip
@@ -1340,7 +1340,7 @@ def test_str_default_catalog_matches_build_and_names(
     catalogs = prefix / "share" / "ExpansionHunter" / "variant_catalog"
     for build in ("hg38", "grch38", "hg19", "grch37"):
         (catalogs / build).mkdir(parents=True)
-        (catalogs / build / "variant_catalog.json").write_text("[]")
+        (catalogs / build / "variant_catalog.json").write_text("[]", encoding="utf-8")
     monkeypatch.setattr(repeats, "pixi_env_prefix", {"expansionhunter": prefix}.get)
     aln = common.Alignment(
         path="s.bam",
@@ -1392,7 +1392,7 @@ SMN_RESULT = {
 @pytest.fixture
 def smn(tmp_path, monkeypatch):
     result = tmp_path / "smn_result.json"
-    result.write_text(json.dumps(SMN_RESULT))
+    result.write_text(json.dumps(SMN_RESULT), encoding="utf-8")
     calls = fake_tools(
         monkeypatch,
         tmp_path,
@@ -1400,7 +1400,7 @@ def smn(tmp_path, monkeypatch):
     )
 
     def set_result(**fields):
-        result.write_text(json.dumps({**SMN_RESULT, **fields}))
+        result.write_text(json.dumps({**SMN_RESULT, **fields}), encoding="utf-8")
 
     return Namespace(calls=calls, set_result=set_result)
 
@@ -1499,11 +1499,11 @@ def test_smn_rerun_with_unreadable_output_keeps_the_previous_calls(tmp_path, smn
     out = tmp_path / "out"
     path = smn_bam(tmp_path)
     api.genotyping.smn(api.TypingSmnParams(input=Path(path), outdir=out))
-    before = (out / "NA12878.smn.tsv").read_text()
-    (tmp_path / "smn_result.json").write_text('"not an object"')
+    before = (out / "NA12878.smn.tsv").read_text(encoding="utf-8")
+    (tmp_path / "smn_result.json").write_text('"not an object"', encoding="utf-8")
     with pytest.raises(WGSExtractError, match="unreadable"):
         run_wgsextract("typing", "smn", "-i", path, "-o", str(out))
-    assert (out / "NA12878.smn.tsv").read_text() == before
+    assert (out / "NA12878.smn.tsv").read_text(encoding="utf-8") == before
 
 
 def test_smn_report_labels_a_caller_filter_low(tmp_path, smn):

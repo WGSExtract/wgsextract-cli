@@ -17,12 +17,12 @@ def test_1215_stale_info_cache_does_not_skip_y_lineage(
     out = tmp_path / "o"
     out.mkdir()
     cache = out / f"{Path(bam).name}.wgse_info.json"
-    cache.write_text(json.dumps({"gender": "Female"}))
+    cache.write_text(json.dumps({"gender": "Female"}), encoding="utf-8")
     fake.leave_info_cache = True
     run = fake.run("--input", bam, "--outdir", str(out), "--skip-calling")
     assert run.code == 0
     assert run.ran == ["info", "mt-haplogroup", "y-haplogroup"]
-    assert json.loads(cache.read_text())["gender"] == "Female"
+    assert json.loads(cache.read_text(encoding="utf-8"))["gender"] == "Female"
 
 
 @pytest.mark.parametrize("tree_id", ["ftdna", "isogg"])

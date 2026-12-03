@@ -5,13 +5,13 @@
   import { text } from "./strings.ts";
   import { jobsText } from "./jobs/text.ts";
 
-  let { people, selection, settings, jobsRoute, activeJobs }:
-    { people: Person[]; selection: string | null; settings: boolean; jobsRoute: boolean; activeJobs: number } = $props();
+  let { people, selection, settings, tools, jobsRoute, activeJobs }:
+    { people: Person[]; selection: string | null; settings: boolean; tools: boolean; jobsRoute: boolean; activeJobs: number } = $props();
 </script>
 
 <nav class="sidebar" aria-label={text.title}>
   <a class="brand" href="#library"><img src={logo} alt="" width="26" height="26">{text.title}</a>
-  <a class="nav" href="#library" aria-current={!settings && !jobsRoute && !selection ? "page" : undefined}><Database size={17} aria-hidden="true" />{text.library}</a>
+  <a class="nav" href="#library" aria-current={!settings && !tools && !jobsRoute && !selection ? "page" : undefined}><Database size={17} aria-hidden="true" />{text.library}</a>
   {#if people.length}
     <div class="rail-label">{text.people}</div>
     {#each people as person (person.id)}
@@ -25,7 +25,7 @@
     <ListTodo size={17} aria-hidden="true" />{text.jobs}
     {#if activeJobs > 0}<span class="job-count">{jobsText.countInRail(activeJobs)}</span>{/if}
   </a>
-  <span class="nav unavailable" aria-disabled="true"><Wrench size={17} aria-hidden="true" />{text.allTools}</span>
+  <a class="nav" href="#tools" aria-current={tools ? "page" : undefined}><Wrench size={17} aria-hidden="true" />{text.allTools}</a>
   <span class="nav unavailable" aria-disabled="true"><Database size={17} aria-hidden="true" />{text.references}</span>
   <span class="nav unavailable" aria-disabled="true"><BookOpen size={17} aria-hidden="true" />{text.learn}</span>
   <a class="nav settings-nav" href="#settings" aria-current={settings ? "page" : undefined}><Settings size={17} aria-hidden="true" />{text.settings}</a>

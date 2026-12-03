@@ -60,9 +60,9 @@ def _short_reads(work, pairs=120, duplicates=20, comment=0):
     write_read_pairs(genome, r1, r2, starts + starts[:duplicates], frag=400)
     if comment:
         for path in (r1, r2):
-            lines = path.read_text().splitlines()
+            lines = path.read_text(encoding="utf-8").splitlines()
             lines[::4] = [f"{name} {'x' * comment}" for name in lines[::4]]
-            path.write_text("\n".join(lines) + "\n")
+            path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return Namespace(genome=genome, ref=str(ref), r1=str(r1), r2=str(r2))
 
 
@@ -130,7 +130,7 @@ def test_968_auto_and_explicit_stage_threads_preserve_records(tmp_path, monkeypa
         )
         assert result.status == "ok", result.error
         assert result.manifest is not None
-        manifest = json.loads(Path(result.manifest).read_text())
+        manifest = json.loads(Path(result.manifest).read_text(encoding="utf-8"))
         assert manifest["provenance"]["params"]["thread_plan"] == expected
         (bam,) = out.glob("*_aligned.bam")
         records.append(_samtools("view", str(bam)))
@@ -187,9 +187,9 @@ def test_691_lossless_profiles_are_readable_by_calling_extract_and_info(
         assert result.metrics["output_profile"] == profile
         assert result.manifest is not None
         assert (
-            json.loads(Path(result.manifest).read_text())["metrics"]["output_profile"]
+            json.loads(Path(result.manifest).read_text(encoding="utf-8"))["metrics"]["output_profile"]
             == profile
-        )
+        )  # fmt: skip
         if profile != "default":
             assert cram_version(str(output)) == (3, 0 if profile == "calling" else 1)
         if profile == "calling":
@@ -511,7 +511,7 @@ def test_indexing_sort_that_spills_to_disk_keeps_every_read(tmp_path):
         for i in range(100_000)
     ]
     sam = tmp_path / "in.sam"
-    sam.write_text("\n".join(lines) + "\n")
+    sam.write_text("\n".join(lines) + "\n", encoding="utf-8")
     bam = tmp_path / "out.bam"
     sort = get_sam_sort_cmd(bam, threads="2", memory="4M", write_index=True)
     with sam.open("rb") as reads:
@@ -610,7 +610,7 @@ def test_pbmm2_aligns_hifi_reads_with_the_ccs_preset_and_sample(tmp_path, monkey
         "--platform", "hifi",
     )  # fmt: skip
 
-    (argv,) = [line for line in log.read_text().splitlines() if '"align"' in line]
+    (argv,) = [line for line in log.read_text(encoding="utf-8").splitlines() if '"align"' in line]  # fmt: skip
     # contract: pbmm2's preset and the read group's sample
     assert '"--preset", "CCS"' in argv and '"--sample", "HG00733"' in argv
     assert (out / "HG00733_aligned.bam.bai").exists()
@@ -665,7 +665,7 @@ def _coordinate_sorted_pairs(work, pairs=200):
 
 
 def _names(fastq):
-    return Path(fastq).read_text().splitlines()[::4]
+    return Path(fastq).read_text(encoding="utf-8").splitlines()[::4]
 
 
 @needs_tools("samtools")
@@ -724,7 +724,7 @@ def test_paired_extraction_warns_about_reads_it_leaves_out(tmp_path, caplog, mod
         out_other=se if mode == "files-se" else None, **common,
     )  # fmt: skip
     if mode == "files-se":
-        assert se.read_text().count("\n") == 8 and "neither" not in caplog.text
+        assert se.read_text(encoding="utf-8").count("\n") == 8 and "neither" not in caplog.text  # fmt: skip
     else:
         assert "2 primary reads flagged neither first nor second" in caplog.text
 
@@ -818,7 +818,7 @@ def test_mito_vcf_failure_removes_its_temporary_bam(tmp_path):
     sample = snp_sample(tmp_path, contig="chrM")
     # A corrupt reference index: mpileup fails, after the chrM reads are
     # extracted.
-    Path(sample.ref + ".fai").write_text("chrM\tnot-a-length\n")
+    Path(sample.ref + ".fai").write_text("chrM\tnot-a-length\n", encoding="utf-8")
     out = tmp_path / "out"
     with pytest.raises(WGSExtractError, match="bcftools mpileup"):
         run_wgsextract(
@@ -862,7 +862,7 @@ def test_repair_bam_streams_through_real_samtools(tmp_path):
         [shutil.which("samtools") or get_tool_path("samtools"), "view", str(output)],
         check=True,
         capture_output=True,
-        text=True,
+        encoding="utf-8",
     )
     assert view.stdout.startswith("read:1\t")
 
@@ -888,8 +888,8 @@ def test_markdup_fallback_marks_a_duplicate_pair(tmp_path):
             f"p{i}\t99\tchr1\t100\t60\t100M\t=\t400\t400\t{seq}\t{qual}\n"
             f"p{i}\t147\tchr1\t400\t60\t100M\t=\t100\t-400\t{seq}\t{qual}\n"
             for i in range(2)
-        )
-    )
+        ), encoding="utf-8"
+    )  # fmt: skip
     out = str(tmp_path / "out.bam")
     align.run_streamed_alignment(
         # The aligner's stand-in: prints the SAM (Windows has no `cat`).
@@ -928,10 +928,10 @@ def test_gene_lookup_uses_the_inputs_build_and_rejects_t2t(tmp_path):
         tmp_path / "x.bam",
     )
     ref = tmp_path / "hg38_named_but_t2t.fa"
-    ref.write_text("".join(f">{name}\nA\n" for name in t2t))
+    ref.write_text("".join(f">{name}\nA\n" for name in t2t), encoding="utf-8")
     (tmp_path / "hg38_named_but_t2t.fa.fai").write_text(
-        "".join(f"{name}\t{length}\t0\t1\t2\n" for name, length in t2t.items())
-    )
+        "".join(f"{name}\t{length}\t0\t1\t2\n" for name, length in t2t.items()), encoding="utf-8"
+    )  # fmt: skip
     with pytest.raises(WGSExtractError, match="hg19/hg38"):
         region_or_gene(None, "BRCA1", bam, str(ref))
 
@@ -988,7 +988,7 @@ def test_realign_decodes_a_cram_input_with_the_fasta_it_was_encoded_with(
     contig = "chr2" if decoder == "library" else "chr1"
     assert {r.split("\t")[2] for r in mapped} == {contig}
     fastq = tmp_path.glob("in_R?.fq")
-    inputs = sorted(line for f in fastq for line in f.read_text().splitlines()[1::4])
+    inputs = sorted(line for f in fastq for line in f.read_text(encoding="utf-8").splitlines()[1::4])  # fmt: skip
     recovered = _samtools("fastq", "-F", "0x900", str(bam)).splitlines()[1::4]
     assert sorted(recovered) == inputs
 

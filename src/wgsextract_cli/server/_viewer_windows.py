@@ -74,7 +74,12 @@ if sys.platform == "win32":
     _LOCAL_DRIVE_TYPES = {2, 3, 5, 6}  # Removable, fixed, optical, RAM disk.
 
     def _open(
-        name: str, parent: int | None, *, directory: bool, ignore_case: bool = False
+        name: str,
+        parent: int | None,
+        *,
+        directory: bool,
+        ignore_case: bool = False,
+        pin: bool = False,
     ) -> int:
         buffer = ctypes.create_unicode_buffer(name)
         length = len(buffer) * ctypes.sizeof(ctypes.c_wchar)
@@ -100,7 +105,9 @@ if sys.platform == "win32":
         )
         # Windows can defer the write timestamp until the writer closes.
         sharing = (
-            _FILE_SHARE_READ | _FILE_SHARE_WRITE if directory else _FILE_SHARE_READ
+            _FILE_SHARE_READ | _FILE_SHARE_WRITE
+            if directory and not pin
+            else _FILE_SHARE_READ
         )
         status = _open_file(
             ctypes.byref(handle),
@@ -118,26 +125,35 @@ if sys.platform == "win32":
         return value
 
     @contextmanager
-    def open_windows_viewer(root: Path, parts: tuple[str, ...]) -> Iterator[BinaryIO]:
+    def windows_directory(
+        root: Path, parts: tuple[str, ...], *, pin: bool = False
+    ) -> Iterator[int]:
         if _drive_type(root.anchor) not in _LOCAL_DRIVE_TYPES:
-            raise ValueError("Viewer files must be on a local drive.")
+            raise ValueError("Files must be on a local drive.")
+        with ExitStack() as stack:
+            # Walk from the volume with no reparse traversal and no delete sharing.
+            parent = _open(
+                "\\??\\" + root.anchor, None, directory=True, ignore_case=True, pin=pin
+            )
+            stack.callback(_close_handle, parent)
+            for index, part in enumerate((*root.parts[1:], *parts), start=1):
+                parent = _open(
+                    part,
+                    parent,
+                    directory=True,
+                    ignore_case=index >= len(root.parts),
+                    pin=pin,
+                )
+                stack.callback(_close_handle, parent)
+            yield parent
+
+    @contextmanager
+    def open_windows_viewer(root: Path, parts: tuple[str, ...]) -> Iterator[BinaryIO]:
         if not parts or any(":" in part for part in parts):
             raise ValueError(
                 "Viewer paths must name a file, not a directory or stream."
             )
-        with ExitStack() as stack:
-            # Walk from the volume with no reparse traversal and no delete sharing.
-            # Keep each ancestor pinned while opening and reading the file.
-            parent = _open(
-                "\\??\\" + root.anchor, None, directory=True, ignore_case=True
-            )
-            stack.callback(_close_handle, parent)
-            for part in root.parts[1:]:
-                parent = _open(part, parent, directory=True)
-                stack.callback(_close_handle, parent)
-            for part in parts[:-1]:
-                parent = _open(part, parent, directory=True, ignore_case=True)
-                stack.callback(_close_handle, parent)
+        with windows_directory(root, parts[:-1]) as parent:
             handle = _open(parts[-1], parent, directory=False, ignore_case=True)
             try:
                 descriptor = msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY)

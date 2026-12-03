@@ -57,7 +57,8 @@ def family_vcf(tmp_path: Path) -> Path:
         "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=50>\n"
         '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tCHILD\tMOTHER\n"
-        "chr1\t10\t.\tA\tG\t50\tPASS\t.\tGT\t0/0\t1/1\n"
+        "chr1\t10\t.\tA\tG\t50\tPASS\t.\tGT\t0/0\t1/1\n",
+        encoding="utf-8",
     )
     return family
 
@@ -126,7 +127,8 @@ def test_1967_cram_report_evidence_requires_a_matching_header(
                 "other\t0\tchr1\t6\t60\t5M\t*\t0\t0\tAAAAA\tIIIII\tRG:Z:other\n"
                 if extra
                 else ""
-            )
+            ),
+            encoding="utf-8",
         )
         run_command([
             "samtools", "view", "-C", "--output-fmt-option", f"version={version}",
@@ -225,9 +227,9 @@ def test_1900_shared_vcf_reports_do_not_borrow_other_participants_reads(
             inputs=((bam, "input"),), outputs=((evidence, "haplogroup_report"),),
             metrics={"haplogroup": haplogroup, "haplogroup_quality": 0.99},
         )  # fmt: skip
-        recorded = json.loads(manifest.read_text())
+        recorded = json.loads(manifest.read_text(encoding="utf-8"))
         recorded["inputs"][0]["fingerprint"] = file_fingerprint(bam)
-        manifest.write_text(json.dumps(recorded))
+        manifest.write_text(json.dumps(recorded), encoding="utf-8")
         SampleWorkspace(tmp_path).record(
             "sex", bam, sex, method="read evidence", confidence="high"
         )
@@ -368,10 +370,10 @@ def test_cyp2d6_from_runs_before_issue_844_is_not_high_or_called_d6_copies(sampl
     # Issue 844: older runs recorded Cyrius's CYP2D6+CYP2D7 Total_CN as
     # cyp2d6_copy_number and no Call_info, so a unique match is unproven.
     manifest = sample / "manifests" / "HG002_cyp2d6.manifest.json"
-    data = json.loads(manifest.read_text())
+    data = json.loads(manifest.read_text(encoding="utf-8"))
     del data["metrics"]["cyp2d6_call_status"]
     data["metrics"]["cyp2d6_copy_number"] = 4
-    manifest.write_text(json.dumps(data))
+    manifest.write_text(json.dumps(data), encoding="utf-8")
     (cyp2d6,) = pr.build_report(sample)["sections"]["pharmacogenomics"]["findings"]
     assert (cyp2d6["value"], cyp2d6["confidence"]) == ("*1/*2", "moderate")
     assert cyp2d6["confidence_reasons"] == ["call_info_unknown"]
@@ -399,14 +401,15 @@ def test_pharmcat_genes_take_their_weakest_labelled_call(sample):
                     "SLCO1B1": diplotype("*1", "*1", "Normal Function"),
                 }
             }
-        )
-    )
+        ), encoding="utf-8"
+    )  # fmt: skip
     table = sample / "HG002.confidence.tsv"
     table.write_text(
         "# PharmCAT calls\nchrom\tpos\tref\talt\tgenotype\tzygosity\tconfidence\t"
         "reasons\tdepth\tgenotype_quality\talt_fraction\tgene\n"
         "chr10\t1\tC\tT\t0/1\thet\thigh\t\t30\t99\t0.5\tCYP2C19\n"
-        "chr10\t2\tG\tA\t0/1\thet\tmoderate\tmoderate_gq\t30\t25\t0.5\tCYP2C19\n"
+        "chr10\t2\tG\tA\t0/1\thet\tmoderate\tmoderate_gq\t30\t25\t0.5\tCYP2C19\n",
+        encoding="utf-8",
     )
     report = _touch(sample / "HG002.report.html")
     _manifest(
@@ -438,12 +441,12 @@ def test_842_non_definition_reference_blocks_do_not_downgrade_gene_report(sample
 
     release = sample / "release"
     release.mkdir()
-    (release / "pharmcat_regions.bed").write_text("chr1\t100\t200\tPX=CYP2C19\n")
+    (release / "pharmcat_regions.bed").write_text("chr1\t100\t200\tPX=CYP2C19\n", encoding="utf-8")  # fmt: skip
     (release / "pharmcat_positions.vcf").write_text(
         "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=400>\n"
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
-        "chr1\t105\t.\tAA\tA\t.\tPASS\t.\n"
-    )
+        "chr1\t105\t.\tAA\tA\t.\tPASS\t.\n", encoding='utf-8'
+    )  # fmt: skip
     reference = write_fasta(release / "ref.fa", {"chr1": "A" * 400})
     plain = sample / "input.vcf"
     plain.write_text(
@@ -455,7 +458,8 @@ def test_842_non_definition_reference_blocks_do_not_downgrade_gene_report(sample
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tHG002\n"
         "chr1\t101\t.\tA\t<NON_REF>\t.\tPASS\tEND=104\tGT:DP:GQ\t0/0:40:2\n"
         "chr1\t105\t.\tA\t<NON_REF>\t.\tPASS\tEND=106\tGT:DP:GQ\t0/0:40:60\n"
-        "chr1\t107\t.\tA\t<NON_REF>\t.\tPASS\tEND=200\tGT:DP:GQ\t0/0:40:2\n"
+        "chr1\t107\t.\tA\t<NON_REF>\t.\tPASS\tEND=200\tGT:DP:GQ\t0/0:40:2\n",
+        encoding="utf-8",
     )
     vcf = bgzip_index(plain, sample / "HG002.vcf.gz")
     work = sample / "work"
@@ -485,8 +489,8 @@ def test_842_non_definition_reference_blocks_do_not_downgrade_gene_report(sample
                     }
                 }
             }
-        )
-    )
+        ), encoding="utf-8"
+    )  # fmt: skip
     _manifest(
         sample,
         "definition-reference",
@@ -529,8 +533,8 @@ def test_843_ambiguous_pgx_is_one_gene_without_definitive_conflicting_guidance(
                     }
                 }
             }
-        )
-    )
+        ), encoding="utf-8"
+    )  # fmt: skip
     _manifest(
         sample,
         "ambiguous",
@@ -617,7 +621,8 @@ def test_838_cli_proband_inconclusive_warning_survives_selected_input_report(tmp
             "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=1000>\n"
             '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
             f"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t{role}\n"
-            f"chr1\t100\tcandidate\tA\tG\t50\tPASS\t.\tGT\t{gt}\n"
+            f"chr1\t100\tcandidate\tA\tG\t50\tPASS\t.\tGT\t{gt}\n",
+            encoding="utf-8",
         )
         paths[role] = str(path)
     code, output = _cli(
@@ -636,13 +641,12 @@ def test_838_cli_proband_inconclusive_warning_survives_selected_input_report(tmp
     reportdir = tmp_path / "report"
     code, output = _cli("report", "--input", paths["child"], "--outdir", str(reportdir))
     assert code == 0, output
-    document = json.loads((reportdir / "child_personal_report.json").read_text())
+    document = json.loads((reportdir / "child_personal_report.json").read_text(encoding="utf-8"))  # fmt: skip
     overview = document["sections"]["overview"]
     assert "inconclusive_parent_genotypes" in {w["code"] for w in overview["warnings"]}
-    assert (
-        "inconclusive inheritance"
-        in (reportdir / "child_personal_report.md").read_text()
-    )
+    assert "inconclusive inheritance" in (
+        reportdir / "child_personal_report.md"
+    ).read_text(encoding="utf-8")
     # Family members are not merged into the child's sample identity.
     for role in ("mother", "father"):
         report = pr.build_report(tmp_path, input_file=Path(paths[role]))

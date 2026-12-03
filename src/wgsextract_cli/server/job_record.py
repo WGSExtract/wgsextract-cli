@@ -56,6 +56,8 @@ class Job:
         None  # its result card, as the request asked; None: the server's default
     )
     server_pid: int = field(default_factory=os.getpid)
+    conversion_signature: str | None = None
+    conversion_evidence: dict[str, Any] | None = field(default=None, repr=False)
     events: deque[JobEvent] = field(
         default_factory=lambda: deque(maxlen=MAX_JOB_EVENTS), repr=False
     )
@@ -66,7 +68,13 @@ class Job:
 
     def record(self) -> dict[str, Any]:
         """What is saved: everything but the event history."""
-        data = {k: v for k, v in vars(self).items() if k != "events"}
+        data = {
+            k: v
+            for k, v in vars(self).items()
+            if k not in {"events", "conversion_evidence"}
+        }
+        if self.conversion_signature is None:
+            data.pop("conversion_signature", None)
         return {"schema": RECORD_SCHEMA, **data}
 
     def summary(self) -> JobSummary:
@@ -99,7 +107,11 @@ class Job:
         if self.exit_code is not None:
             data["exit_code"] = self.exit_code
         if self.error is not None:
-            data["error"] = self.error
+            data["error"] = (
+                _repair_hint(self.op, self.error)
+                if self.status == "failed"
+                else self.error
+            )
         if self.progress is not None:
             data["progress"] = self.progress
         if self.cancel_requested is not None:
@@ -184,6 +196,19 @@ class JobSnapshot:
         return deepcopy(self._data if full else _compact_view(self._data))
 
 
+def _repair_hint(op: str, error: JobError) -> JobError:
+    # These callers check the alignment index; other jobs may be checking a
+    # variant or reference index with the same code.
+    if op not in {"vcf/snp", "vcf/indel"}:
+        return error
+    match error.get("code"):
+        case "index_missing":
+            return {**error, "repair_op": "bam/index"}
+        case "reference_missing":
+            return {**error, "repair_op": "ref/library-list"}
+    return error
+
+
 def _compact_view(data: JobView) -> JobView:
     data = data.copy()
     data.pop("params", None)
@@ -200,7 +225,10 @@ def read_record(path: Path) -> Job | None:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         data.pop("schema", None)
-        return Job(**data, rerun_of=_rerun_origin(path))
+        job = Job(**data, rerun_of=_rerun_origin(path))
+        if job.id != path.stem:
+            raise ValueError("Job record ID does not match its filename.")
+        return job
     except FileNotFoundError:
         return None
     except (OSError, ValueError, TypeError, AttributeError) as e:

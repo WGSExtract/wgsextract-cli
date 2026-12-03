@@ -59,7 +59,8 @@ def _joint_vcf(tmp_path: Path) -> str:
             f"chr20\t{100 * (i + 1)}\t{site}\tA\t{alt}\t99\tPASS\t.\tGT:DP:AD\t"
             f"{p}\t{m}\t{f}\n"
             for i, (site, alt, p, m, f) in enumerate(SITES)
-        )
+        ),
+        encoding="utf-8",
     )
     return split_multiallelic(bgzip_index(plain), str(tmp_path / "split.vcf.gz"))
 
@@ -80,6 +81,7 @@ def test_joint_filters_need_real_evidence(tmp_path, mode, expected):
         + ["-f", "%ID\n", _joint_vcf(tmp_path)],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=True,
     ).stdout.split()
     assert kept == expected
@@ -129,13 +131,18 @@ def test_joint_calling_names_each_file_and_finds_the_de_novo(tmp_path, folder):
     )
     bcftools = get_tool_path("bcftools")
     samples = subprocess.run(
-        [bcftools, "query", "-l", out], capture_output=True, text=True, check=True
+        [bcftools, "query", "-l", out],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
     ).stdout.split()
     assert samples == ["PROBAND", "MOTHER", "FATHER"]
     calls = subprocess.run(
         [bcftools, "query", "-f", "%POS %ALT [%GT ]\n", out],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=True,
     ).stdout.strip()
     assert calls == "1000 C 0/1 0/0 0/0"
@@ -143,6 +150,7 @@ def test_joint_calling_names_each_file_and_finds_the_de_novo(tmp_path, folder):
         [bcftools, "query", "-i", joint_filter("denovo", 15), "-f", "%POS\n", out],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=True,
     ).stdout.split()
     assert denovo == ["1000"]
@@ -175,7 +183,8 @@ def test_isolated_denovo_drops_clusters(tmp_path):
     plain.write_text(
         "##fileformat=VCFv4.2\n##contig=<ID=chr20,length=1000000>\n"
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
-        + "".join(f"chr20\t{p}\t.\tA\tG\t99\tPASS\t.\n" for p in positions)
+        + "".join(f"chr20\t{p}\t.\tA\tG\t99\tPASS\t.\n" for p in positions),
+        encoding="utf-8",
     )
     out = tmp_path / "isolated.vcf.gz"
     # 50,000-50,800 is a chain of candidates 400 bp apart: all clustered.
@@ -184,6 +193,7 @@ def test_isolated_denovo_drops_clusters(tmp_path):
         [get_tool_path("bcftools"), "query", "-f", "%POS\n", str(out)],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=True,
     ).stdout.split()
     assert kept == ["1000", "200000", "900000"]
@@ -191,7 +201,10 @@ def test_isolated_denovo_drops_clusters(tmp_path):
 
 def _header_bam(path: Path, contigs: dict[str, int]) -> str:
     sam = path.with_suffix(".sam")
-    sam.write_text("".join(f"@SQ\tSN:{n}\tLN:{ln}\n" for n, ln in contigs.items()))
+    sam.write_text(
+        "".join(f"@SQ\tSN:{n}\tLN:{ln}\n" for n, ln in contigs.items()),
+        encoding="utf-8",
+    )
     subprocess.run(
         [get_tool_path("samtools"), "view", "-b", "-o", str(path), str(sam)],
         check=True,
@@ -293,6 +306,7 @@ def _sexed_trio(tmp_path: Path, proband_y_reads: int) -> tuple[str, list[str]]:
             [get_tool_path("samtools"), "view", "-h", bam],
             capture_output=True,
             text=True,
+            encoding="utf-8",
             check=True,
         ).stdout.splitlines()
         header = [line for line in lines if line.startswith("@")]
@@ -326,6 +340,7 @@ def _positions(vcf: Path) -> list[str]:
         [get_tool_path("bcftools"), "query", "-f", "%POS\n", str(vcf)],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=True,
     ).stdout.split()
 
@@ -385,7 +400,7 @@ def test_trio_from_alignments_needs_a_sex_and_a_ploidy(tmp_path):
         run_wgsextract(*argv)
 
     ploidy_txt = tmp_path / "ploidy.txt"
-    ploidy_txt.write_text("chrX 1 2000 M 1\n* * * M 2\n* * * F 2\n")
+    ploidy_txt.write_text("chrX 1 2000 M 1\n* * * M 2\n* * * F 2\n", encoding="utf-8")
 
     class WithPloidyFile(_Hg38Library):
         ploidy_file = str(ploidy_txt)

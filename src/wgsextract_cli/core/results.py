@@ -655,7 +655,7 @@ def _json_safe_dataclass(value: object) -> object:
 
 def load_schema() -> dict[str, Any]:
     """The wgsextract.result/1 JSON Schema shipped with the package."""
-    text = resources.files("wgsextract_cli").joinpath(SCHEMA_RESOURCE).read_text()
+    text = resources.files("wgsextract_cli").joinpath(SCHEMA_RESOURCE).read_text(encoding="utf-8")  # fmt: skip
     schema: dict[str, Any] = json.loads(text)
     return schema
 

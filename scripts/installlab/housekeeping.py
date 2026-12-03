@@ -44,7 +44,7 @@ def _main_checkout(repo: Path) -> Path:
         common = subprocess.run(
             ["git", "-C", str(repo), "rev-parse", "--path-format=absolute",
              "--git-common-dir"],
-            capture_output=True, text=True, check=True,
+            capture_output=True, text=True, encoding="utf-8", check=True,
         ).stdout.strip()  # fmt: skip
     except (OSError, subprocess.CalledProcessError):
         return repo
@@ -72,7 +72,7 @@ def mark_used(key: str) -> None:
     ledger = _ledger()
     ledger[key] = time.time()
     tmp = LEDGER.with_suffix(f".{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(ledger, indent=1, sort_keys=True))
+    tmp.write_text(json.dumps(ledger, indent=1, sort_keys=True), encoding="utf-8")
     os.replace(tmp, LEDGER)
 
 
@@ -82,7 +82,10 @@ def lab_key(path: Path) -> str:
 
 def _ledger() -> dict[str, float]:
     try:
-        return {k: float(v) for k, v in json.loads(LEDGER.read_text()).items()}
+        return {
+            k: float(v)
+            for k, v in json.loads(LEDGER.read_text(encoding="utf-8")).items()
+        }
     except (OSError, ValueError, AttributeError):
         return {}
 
@@ -169,7 +172,7 @@ def _tool(name: str) -> str | None:
 
 def _out(cmd: list[str]) -> str:
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True)
+        result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8")
     except OSError:
         return ""
     return result.stdout if result.returncode == 0 else ""

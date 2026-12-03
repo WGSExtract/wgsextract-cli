@@ -154,16 +154,23 @@ def _plink(*args: str) -> None:
 
 
 def read_metadata(work: Path) -> dict[str, dict[str, str]]:
-    with open(work / "data" / "gnomad_meta_v1.tsv", newline="") as f:
+    with open(work / "data" / "gnomad_meta_v1.tsv", encoding="utf-8", newline="") as f:
         return {row["s"]: row for row in csv.DictReader(f, delimiter="\t")}
 
 
 def prepare(work: Path) -> None:
     plink = work / "plink"
     meta = read_metadata(work)
-    outliers = set((work / "data" / "pca_outliers.txt").read_text().split())
-    related = set((work / "data" / "related_sample_ids.txt").read_text().split())
-    fam = [line.split()[1] for line in (plink / "hgdp1kg.fam").read_text().splitlines()]
+    outliers = set(
+        (work / "data" / "pca_outliers.txt").read_text(encoding="utf-8").split()
+    )
+    related = set(
+        (work / "data" / "related_sample_ids.txt").read_text(encoding="utf-8").split()
+    )
+    fam = [
+        line.split()[1]
+        for line in (plink / "hgdp1kg.fam").read_text(encoding="utf-8").splitlines()
+    ]
     kept = [
         s
         for s in fam
@@ -191,7 +198,9 @@ def prepare(work: Path) -> None:
         ("holdout", sorted(holdout)),
         ("all", kept),
     ):
-        (sets / f"{name}.txt").write_text("".join(f"0\t{s}\n" for s in samples))
+        (sets / f"{name}.txt").write_text(
+            "".join(f"0\t{s}\n" for s in samples), encoding="utf-8"
+        )
     _plink("--bfile", str(plink / "hgdp1kg"), "--keep", str(sets / "train.txt"),
            "--geno", "0.02", "--maf", "0.01", "--write-snplist", "--out",
            str(sets / "train"))  # fmt: skip
@@ -202,7 +211,7 @@ def prepare(work: Path) -> None:
     regions = Counter(meta[s]["hgdp_tgp_meta.Genetic.region"] for s in train)
     print(f"samples: {len(fam)} -> {len(kept)} kept, {len(train)} train, "
           f"{len(holdout)} held out; train regions {dict(sorted(regions.items()))}")  # fmt: skip
-    print(f"sites: {sum(1 for _ in open(sets / 'train.snplist'))}")
+    print(f"sites: {sum(1 for _ in open(sets / 'train.snplist', encoding='utf-8'))}")
 
 
 def train(work: Path, ks: list[int], threads: int, which: list[str]) -> None:
@@ -224,9 +233,13 @@ def read_bed(prefix: Path) -> tuple[np.ndarray, list[str], list[list[str]]]:
     """(samples x sites) alt-allele dosages, -1 for missing; Hail writes A1 =
     alt, so a PLINK hom-A1 call (00) is 2 alt alleles."""
     samples = [
-        line.split()[1] for line in prefix.with_suffix(".fam").read_text().splitlines()
+        line.split()[1]
+        for line in prefix.with_suffix(".fam").read_text(encoding="utf-8").splitlines()
     ]
-    bim = [line.split() for line in prefix.with_suffix(".bim").read_text().splitlines()]
+    bim = [
+        line.split()
+        for line in prefix.with_suffix(".bim").read_text(encoding="utf-8").splitlines()
+    ]
     n, m = len(samples), len(bim)
     raw = np.fromfile(prefix.with_suffix(".bed"), dtype=np.uint8)
     assert raw[:3].tolist() == [0x6C, 0x1B, 0x01], "not a SNP-major PLINK .bed"

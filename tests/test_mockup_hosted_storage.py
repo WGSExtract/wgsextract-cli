@@ -15,7 +15,8 @@ def test_776_hosted_pages_and_versions_mark_shared_storage(
     source = bare_repo.parent / "source"
     git(source, "checkout", "main")
     (source / "gui/mockups/index.html").write_text(
-        "<!DOCTYPE html><HTML><HEAD><TITLE>Main</TITLE></HEAD><BODY>Main</BODY></HTML>"
+        "<!DOCTYPE html><HTML><HEAD><TITLE>Main</TITLE></HEAD><BODY>Main</BODY></HTML>",
+        encoding="utf-8",
     )
     git(source, "add", ".")
     git(source, "commit", "-m", "uppercase head must retain standards mode")

@@ -105,6 +105,10 @@ def load_schema() -> dict[str, Any]:
     import json
     from importlib import resources
 
-    text = resources.files("wgsextract_cli").joinpath(SCHEMA_RESOURCE).read_text()
+    text = (
+        resources.files("wgsextract_cli")
+        .joinpath(SCHEMA_RESOURCE)
+        .read_text(encoding="utf-8")
+    )
     schema: dict[str, Any] = json.loads(text)
     return schema

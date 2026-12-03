@@ -154,7 +154,7 @@ def content_digest(digests: dict[str, str]) -> str:
 def _sketch_problem(sketches: Path) -> str | None:
     """Why the unpacked sketches can't be used, if they can't."""
     try:
-        marker = json.loads((sketches / _SKETCH_MARKER).read_text())
+        marker = json.loads((sketches / _SKETCH_MARKER).read_text(encoding="utf-8"))
         digests: dict[str, str] = marker["files"]
         if marker["archive_sha256"] != SKETCHES.sha256:
             return "are from another archive"
@@ -228,7 +228,9 @@ def _unpack_sketches(archive: Path, target: Path) -> None:
             f"{archive.name} held {len(digests)} sketches, not {SKETCH_COUNT}."
         )
     marker = {"archive_sha256": SKETCHES.sha256, "files": digests}
-    (staging / _SKETCH_MARKER).write_text(json.dumps(marker, indent=1), newline="\n")
+    (staging / _SKETCH_MARKER).write_text(
+        json.dumps(marker, indent=1), encoding="utf-8", newline="\n"
+    )
     shutil.rmtree(target, ignore_errors=True)
     staging.rename(target)
 

@@ -85,13 +85,13 @@ def test_issue_717_cleanup_failure_cannot_replace_signal_cancellation(
         """
     )
     proc = subprocess.run(
-        [sys.executable, "-c", script], capture_output=True, text=True, timeout=60
-    )
+        [sys.executable, "-c", script], capture_output=True, encoding="utf-8", timeout=60
+    )  # fmt: skip
     document = json.loads(proc.stdout)
     assert_valid(document)
     assert document["status"] == "cancelled"
     assert document["exit_code"] == proc.returncode == code
-    assert json.loads(results.manifest_path_for(output).read_text()) == document
+    assert json.loads(results.manifest_path_for(output).read_text(encoding="utf-8")) == document  # fmt: skip
     # The replaced cleanup error stays visible under --debug (review on #718).
     assert "Step cleanup failed." in proc.stderr
 
@@ -184,7 +184,7 @@ def test_outputs_differing_only_in_type_get_separate_manifests(tmp_path, first, 
     run(second)
     manifests = sorted(tmp_path.glob("manifests/*.manifest.json"))
     assert len(manifests) == 2
-    roles = {json.loads(m.read_text())["outputs"][0]["role"] for m in manifests}
+    roles = {json.loads(m.read_text(encoding="utf-8"))["outputs"][0]["role"] for m in manifests}  # fmt: skip
     assert roles == {first, second}
 
 
@@ -201,7 +201,7 @@ def test_manifest_is_written_atomically_next_to_outputs(tmp_path):
 
     assert dispatch(command, tmp_path, token="hunter2") == 0
     manifest = tmp_path / "manifests" / "s_snps.vcf.manifest.json"
-    document = json.loads(manifest.read_text())
+    document = json.loads(manifest.read_text(encoding="utf-8"))
     assert_valid(document)
     assert [p.name for p in tmp_path.iterdir() if ".tmp" in p.name] == []
     assert document["status"] == "ok" and document["manifest"] == str(manifest)
@@ -265,8 +265,8 @@ def test_json_stdout_is_one_document_despite_child_output(tmp_path):
         """
     )
     proc = subprocess.run(
-        [sys.executable, "-c", script], capture_output=True, text=True, timeout=60
-    )
+        [sys.executable, "-c", script], capture_output=True, encoding="utf-8", timeout=60
+    )  # fmt: skip
     assert proc.returncode == 0, proc.stderr
     document = json.loads(proc.stdout)
     assert_valid(document)
@@ -287,7 +287,7 @@ def test_result_file_keeps_human_output_and_writes_the_document(tmp_path, capsys
     result_file = tmp_path / "result.json"
     assert dispatch(command, tmp_path, _result_file=str(result_file)) == 0
     assert "human text" in capsys.readouterr().out
-    document = json.loads(result_file.read_text())
+    document = json.loads(result_file.read_text(encoding="utf-8"))
     assert_valid(document)
     assert document["metrics"] == {"answer": 42}
 
@@ -300,7 +300,7 @@ def test_cli_result_file_records_a_missing_tool(tmp_path):
     )
     assert rc == 3, stderr
     assert not stdout.lstrip().startswith("{")
-    document = json.loads(result_file.read_text())
+    document = json.loads(result_file.read_text(encoding="utf-8"))
     assert_valid(document)
     assert document["error"]["kind"] == "missing_dependency"
 
@@ -347,7 +347,7 @@ def test_cli_extract_writes_a_valid_manifest(tmp_path):
     assert document["provenance"]["reference"]["path"].endswith("fake_ref.fa")
     assert "samtools" in document["provenance"]["tools"]
     path = tmp_path / "manifests/fake_mtDNA.bam.manifest.json"
-    assert json.loads(path.read_text()) == document
+    assert json.loads(path.read_text(encoding="utf-8")) == document
 
 
 @pytest.mark.parametrize("pair", [("mito-fasta", "mito-vcf"), ("ydna-bam", "ydna-vcf")])
@@ -362,7 +362,7 @@ def test_cli_extract_pairs_keep_both_manifests(tmp_path, pair):
         assert rc == 0, stderr
     commands = set()
     for manifest in tmp_path.glob("manifests/*.manifest.json"):
-        document = json.loads(manifest.read_text())
+        document = json.loads(manifest.read_text(encoding="utf-8"))
         assert_valid(document)
         commands.add(document["command"])
     assert commands == {f"extract {command}" for command in pair}
@@ -449,8 +449,8 @@ def test_manifest_never_replaces_the_run_log(tmp_path):
 
     with run_logging(args, ["test"]):
         dispatch_command(args, set())
-    assert not log.read_text().lstrip().startswith("{")
-    assert "is this run's log file" in log.read_text()
+    assert not log.read_text(encoding="utf-8").lstrip().startswith("{")
+    assert "is this run's log file" in log.read_text(encoding="utf-8")
 
 
 def test_failed_manifest_write_leaves_manifest_unset(tmp_path, capsys, monkeypatch):
@@ -491,14 +491,14 @@ def test_rewrapped_dependency_error_still_exits_3(tmp_path, capsys):
 @pytest.mark.skipif(os.name == "nt", reason="needs POSIX execute permissions")
 def test_cli_non_executable_haplogrep_exits_3(tmp_path):
     haplogrep = tmp_path / "haplogrep"
-    haplogrep.write_text("#!/bin/sh\n")
+    haplogrep.write_text("#!/bin/sh\n", encoding="utf-8")
     haplogrep.chmod(0o644)
     vcf = tmp_path / "s.vcf"
     vcf.write_text(
         "##fileformat=VCFv4.2\n##contig=<ID=chrM,length=16569>\n"
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
-        "chrM\t73\t.\tA\tG\t50\tPASS\t.\n"
-    )
+        "chrM\t73\t.\tA\tG\t50\tPASS\t.\n", encoding="utf-8"
+    )  # fmt: skip
     rc, stdout, stderr = run_cli(
         ["lineage", "mt-haplogroup", "--input", str(vcf)]
         + ["--haplogrep-path", str(haplogrep), "--outdir", str(tmp_path), "--json"]
@@ -511,7 +511,7 @@ def test_aadr_outputs_are_matched_literally(tmp_path):
     from wgsextract_cli.commands._microarray.combined import record_aadr
 
     for name in ("sample[1]_AADR_1240k.geno", "sample1_AADR_1240k.geno"):
-        (tmp_path / name).write_text("9\n")
+        (tmp_path / name).write_text("9\n", encoding="utf-8")
     result = results.CommandResult(command="microarray")
     with results.collecting(result):
         record_aadr(str(tmp_path), "sample[1]", "1240k")
@@ -525,7 +525,7 @@ def assert_outputs_match_disk(document: dict) -> None:
         assert path.is_file(), path
         assert output["size_bytes"] == path.stat().st_size, path
         assert output["fingerprint"] == results.fingerprint(path), path
-    assert json.loads(Path(document["manifest"]).read_text()) == document
+    assert json.loads(Path(document["manifest"]).read_text(encoding="utf-8")) == document  # fmt: skip
 
 
 def _write_paired_reads(directory: Path, pairs: int) -> tuple[Path, Path, Path]:
@@ -536,10 +536,10 @@ def _write_paired_reads(directory: Path, pairs: int) -> tuple[Path, Path, Path]:
     seq = "".join(rng.choice("ACGT") for _ in range(20000))
     ref = directory / "ref.fa"
     lines = [seq[i : i + 60] for i in range(0, len(seq), 60)]
-    ref.write_text(">chr1\n" + "\n".join(lines) + "\n")
+    ref.write_text(">chr1\n" + "\n".join(lines) + "\n", encoding="utf-8")
     complement = str.maketrans("ACGT", "TGCA")
     r1, r2 = directory / "reads_R1.fastq.gz", directory / "reads_R2.fastq.gz"
-    with gzip.open(r1, "wt") as one, gzip.open(r2, "wt") as two:
+    with gzip.open(r1, "wt", encoding="utf-8") as one, gzip.open(r2, "wt", encoding="utf-8") as two:  # fmt: skip
         for i in range(pairs):
             pos = rng.randrange(0, len(seq) - 400)
             mate = seq[pos + 200 : pos + 300].translate(complement)[::-1]
@@ -564,7 +564,7 @@ def test_cli_align_manifest_lists_the_alignment_and_its_read_counts(tmp_path):
     counted = subprocess.run(
         ["samtools", "view", "-c", alignment["path"]],
         capture_output=True,
-        text=True,
+        encoding="utf-8",
         check=True,
     ).stdout
     assert alignment["metrics"]["records"] == int(counted) == 300
@@ -661,7 +661,7 @@ def test_cli_conflicting_options_exit_2_before_any_work(tmp_path, argv):
 def test_cli_conflicting_align_options_exit_2(tmp_path, argv):
     ensure_fake_data(str(FAKE_DIR))
     reads = tmp_path / "reads.fastq"
-    reads.write_text("@r1\nACGT\n+\nIIII\n")
+    reads.write_text("@r1\nACGT\n+\nIIII\n", encoding="utf-8")
     outdir = tmp_path / "out"
     rc, stdout, _ = run_cli(
         [*argv, "--r1", str(reads), "--ref", str(FAKE_DIR / "fake_ref.fa")]
@@ -711,7 +711,7 @@ def test_cram_with_multi_reference_containers_still_reports_records(tmp_path):
 
     contigs = {f"c{i}": "ACGTTGCAAC" * 30 for i in range(20)}
     ref = tmp_path / "ref.fa"
-    ref.write_text("".join(f">{name}\n{seq}\n" for name, seq in contigs.items()))
+    ref.write_text("".join(f">{name}\n{seq}\n" for name, seq in contigs.items()), encoding='utf-8')  # fmt: skip
     header = "@HD\tVN:1.6\tSO:coordinate\n" + "".join(
         f"@SQ\tSN:{name}\tLN:300\n" for name in contigs
     )
@@ -722,7 +722,7 @@ def test_cram_with_multi_reference_containers_still_reports_records(tmp_path):
         for start in (0, 50, 100)
     ]
     sam = tmp_path / "in.sam"
-    sam.write_text(header + "".join(reads))
+    sam.write_text(header + "".join(reads), encoding="utf-8")
     cram = tmp_path / "multi.cram"
     samtools = shutil.which("samtools")
     assert samtools
@@ -744,7 +744,7 @@ def _write_small_bam(directory: Path, name: str, reads_per_contig: int = 3) -> P
     contigs = {f"c{i}": "ACGTTGCAAC" * 30 for i in range(3)}
     ref = directory / "ref.fa"
     if not ref.exists():
-        ref.write_text("".join(f">{c}\n{seq}\n" for c, seq in contigs.items()))
+        ref.write_text("".join(f">{c}\n{seq}\n" for c, seq in contigs.items()), encoding='utf-8')  # fmt: skip
         subprocess.run([samtools, "faidx", str(ref)], check=True)
     header = "@HD\tVN:1.6\tSO:coordinate\n" + "".join(
         f"@SQ\tSN:{c}\tLN:300\n" for c in contigs
@@ -757,7 +757,7 @@ def _write_small_bam(directory: Path, name: str, reads_per_contig: int = 3) -> P
         for start in range(0, 50 * reads_per_contig, 50)
     ]
     sam = directory / f"{name}.sam"
-    sam.write_text(header + "".join(reads))
+    sam.write_text(header + "".join(reads), encoding="utf-8")
     bam = directory / f"{name}.bam"
     subprocess.run([samtools, "view", "-b", "-o", str(bam), str(sam)], check=True)
     subprocess.run([samtools, "index", str(bam)], check=True)
@@ -768,7 +768,7 @@ def _record_count(path: str, ref: Path) -> int:
     counted = subprocess.run(
         ["samtools", "view", "-c", "-T", str(ref), path],
         capture_output=True,
-        text=True,
+        encoding="utf-8",
         check=True,
     ).stdout
     return int(counted)
@@ -820,8 +820,8 @@ def test_cli_qc_vcf_metrics_match_bcftools(tmp_path):
     assert_valid(document)
     assert_outputs_match_disk(document)
     records = subprocess.run(
-        ["bcftools", "view", "-H", str(vcf)], capture_output=True, text=True, check=True
-    ).stdout.count("\n")
+        ["bcftools", "view", "-H", str(vcf)], capture_output=True, encoding="utf-8", check=True
+    ).stdout.count("\n")  # fmt: skip
     assert document["metrics"]["records"] == records > 0
     assert (
         document["metrics"]["snps"] + document["metrics"]["indels"]
@@ -852,8 +852,8 @@ def test_cli_repair_vcf_counts_only_changed_records(tmp_path):
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
         "1\t100\t.\tA\tG\t50\tPASS\t.\n"
         "1\t200\t.\tC\tT\t50\tLow Qual!\t.\n"
-        "1\t300\t.\tG\tA\t50\tq10\t.\n"
-    )
+        "1\t300\t.\tG\tA\t50\tq10\t.\n", encoding="utf-8"
+    )  # fmt: skip
     rc, stdout, stderr = run_cli(
         ["repair", "ftdna-vcf", "--input", str(vcf), "--outdir", str(tmp_path / "o")]
         + ["--json"]
@@ -885,11 +885,11 @@ def test_installers_record_only_the_files_they_add_or_change(tmp_path):
     library = tmp_path / "reflib"
     (library / "downloads").mkdir(parents=True)
     kept = library / "downloads" / "kept.vcf.gz"
-    kept.write_text("old")
+    kept.write_text("old", encoding="utf-8")
     (library / ".partial").mkdir()
     before = results.file_snapshot(library)
-    (library / "downloads" / "new.vcf.gz").write_text("new")
-    (library / ".partial" / "chunk").write_text("work")
+    (library / "downloads" / "new.vcf.gz").write_text("new", encoding="utf-8")
+    (library / ".partial" / "chunk").write_text("work", encoding="utf-8")
     result = results.CommandResult("ref clinvar")
     with results.collecting(result):
         changed = results.record_changed_files(library, before, "reference_resource")
@@ -902,9 +902,9 @@ def test_cli_ref_index_lists_only_this_fastas_new_indexes(tmp_path):
     if not shutil.which("bwa"):
         pytest.skip("bwa not found in PATH")
     ref = tmp_path / "genome.fa"
-    ref.write_text(">c1\n" + "ACGT" * 200 + "\n")
+    ref.write_text(">c1\n" + "ACGT" * 200 + "\n", encoding="utf-8")
     other = tmp_path / "other.fa.fai"
-    other.write_text("c1\t800\t4\t800\t801\n")
+    other.write_text("c1\t800\t4\t800\t801\n", encoding="utf-8")
     rc, stdout, stderr = run_cli(["ref", "index", "--ref", str(ref), "--json"])
     assert rc == 0, stderr
     document = json.loads(stdout)
@@ -919,7 +919,7 @@ def test_cli_ref_index_lists_only_this_fastas_new_indexes(tmp_path):
 def test_cli_sign_create_never_lists_its_own_result_manifest(tmp_path):
     data = tmp_path / "results"
     data.mkdir()
-    (data / "a.txt").write_text("a")
+    (data / "a.txt").write_text("a", encoding="utf-8")
     for _ in range(2):
         rc, stdout, stderr = run_cli(["sign", "create", str(data), "--json"])
         assert rc == 0, stderr
@@ -940,7 +940,7 @@ def test_vep_records_an_existing_output_it_skips(tmp_path):
     vcf = tmp_path / "s.vcf.gz"
     vcf.write_bytes(b"")
     _, final = _vep_run.vep_output_paths(str(vcf), str(tmp_path), "tab")
-    Path(final).write_text("annotated\n")
+    Path(final).write_text("annotated\n", encoding="utf-8")
     params = VepRunParams(input=vcf, outdir=tmp_path, format="tab")
     result = results.CommandResult("vep run")
     with results.collecting(result):
@@ -968,7 +968,7 @@ def test_analyze_carries_each_steps_manifest_outputs_and_warnings(tmp_path):
             args,
         )
     roles = {o.role: o for o in result.outputs}
-    step = json.loads(Path(roles["step_manifest"].path).read_text())
+    step = json.loads(Path(roles["step_manifest"].path).read_text(encoding="utf-8"))
     assert step["command"] == "qc vcf"
     assert {o["path"] for o in step["outputs"]} <= {o.path for o in result.outputs}
     (stats,) = (o for o in step["outputs"] if o["role"] == "vcf_stats")

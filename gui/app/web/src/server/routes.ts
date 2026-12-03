@@ -12,6 +12,7 @@ import type { PostRoutes, RequestHandlerContext } from "./routes/context.js";
 import { docsRoutes } from "./routes/docs.js";
 import { geneRoutes } from "./routes/gene.js";
 import { serveNextJobs } from "./routes/next-jobs.js";
+import { nextSettingsRoutes } from "./routes/next-settings.js";
 import { settingsRoutes } from "./routes/settings.js";
 import { setupRoutes } from "./routes/setup.js";
 import { viewerRoutes } from "./routes/viewer.js";
@@ -25,7 +26,8 @@ const networkChoiceRoutes = new Set([
 const externalNetworkRoutes = new Set(["/api/viewer/remote/open", "/api/gene/iobio/open", "/api/certification/open", "/api/docs/open"]);
 
 const independentlyGuardedRoutes = new Set([
-    "/api/workspace-location/move", "/api/setup/stream", "/api/uninstall/stream",
+    "/api/workspace-location/move", "/api/setup/stream", "/api/next/setup/stream", "/api/uninstall/stream",
+    "/api/next/settings", "/api/next/settings/save",
     "/api/path/pick", "/api/shutdown", "/api/run/stop", "/api/gene/iobio/open", "/api/certification/open", "/api/docs/open",
     "/api/ui-preference",
 ]);
@@ -43,6 +45,7 @@ export function createRequestHandler(context: RequestHandlerContext) {
         ...bundleRoutes(context),
         ...workspaceRoutes(context),
         ...settingsRoutes(context),
+        ...nextSettingsRoutes(context),
     };
     return async (request: IncomingMessage, response: ServerResponse) => {
         applySecurityHeaders(response);

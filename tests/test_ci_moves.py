@@ -63,7 +63,10 @@ def test_1045_whole_tree_scanners_do_not_disable_real_repository_moves(
 
 def git(root: Path, *args: str) -> str:
     return subprocess.check_output(
-        ["git", "-c", "core.hooksPath=/dev/null", *args], cwd=root, text=True
+        ["git", "-c", "core.hooksPath=/dev/null", *args],
+        cwd=root,
+        text=True,
+        encoding="utf-8",
     ).strip()
 
 
@@ -87,7 +90,9 @@ def moved_repository(
     git(root, "commit", "-qm", "base")
     base = git(root, "rev-parse", "HEAD")
     git(root, "mv", "src/wgsextract_cli/core/old.py", "src/wgsextract_cli/core/new.py")
-    (root / "src/wgsextract_cli/core/reader.py").write_text("from .new import VALUE\n")
+    (root / "src/wgsextract_cli/core/reader.py").write_text(
+        "from .new import VALUE\n", encoding="utf-8"
+    )
     return root, base
 
 
@@ -107,7 +112,7 @@ def test_1872_pure_move_keeps_import_guards_without_deleted_module_fallback(
             str(package / layer / "new.py"),
         )
         (package / "core" / "reader.py").write_text(
-            f"from ..{layer}.new import VALUE\n"
+            f"from ..{layer}.new import VALUE\n", encoding="utf-8"
         )
     git(root, "add", ".")
     git(root, "commit", "-qm", "move")
@@ -147,7 +152,7 @@ def test_1045_uncertain_or_behavior_changing_moves_keep_normal_selection(
     tmp_path: Path, path: str, text: str
 ) -> None:
     root, base = moved_repository(tmp_path)
-    (root / path).write_text(text)
+    (root / path).write_text(text, encoding="utf-8")
     git(root, "add", ".")
     git(root, "commit", "-qm", "not a pure move")
     assert select_moves(base, "HEAD", repository=root) is None
@@ -176,9 +181,9 @@ def test_1045_queue_smokes_windows_for_code_but_not_prose(
             "src/wgsextract_cli/core/old.py",
         )
         (root / "src/wgsextract_cli/core/reader.py").write_text(
-            "from .old import VALUE\n"
+            "from .old import VALUE\n", encoding="utf-8"
         )
-        (root / "README.md").write_text("Documentation\n")
+        (root / "README.md").write_text("Documentation\n", encoding="utf-8")
     git(root, "add", ".")
     git(root, "commit", "-qm", "queue group")
     output = run_router(root, base, "--queue")
@@ -201,6 +206,7 @@ def test_1045_import_failure_cannot_pass_move_validation() -> None:
         ],
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
     assert result.returncode != 0
     assert "ModuleNotFoundError" in result.stderr
@@ -211,7 +217,7 @@ def test_1045_root_package_reexports_are_imported_after_moves(tmp_path: Path) ->
         tmp_path, extra={"src/wgsextract_cli/__init__.py": ""}
     )
     (root / "src/wgsextract_cli/__init__.py").write_text(
-        "from .core.new import VALUE\n"
+        "from .core.new import VALUE\n", encoding="utf-8"
     )
     git(root, "add", ".")
     git(root, "commit", "-qm", "move and reexport")
@@ -226,6 +232,7 @@ def test_1045_root_package_reexports_are_imported_after_moves(tmp_path: Path) ->
         ],
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
     assert result.returncode == 0, result.stderr
 

@@ -50,7 +50,8 @@ def _vcf(
         + f"{columns}\tINFO\tFORMAT\t"
         + "\t".join(samples)
         + "\n"
-        + "".join(prepared)
+        + "".join(prepared),
+        encoding="utf-8",
     )
     return str(bgzip_index(path, out))
 
@@ -72,13 +73,14 @@ def _microarray(
         ],
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
 
 
 def _kit(path: Path) -> dict[str, str]:
     return {
         line.split("\t")[0]: line.split("\t")[3].strip()
-        for line in path.read_text().splitlines()
+        for line in path.read_text(encoding="utf-8").splitlines()
         if not line.startswith("#")
     }
 
@@ -89,7 +91,9 @@ def library(tmp_path: Path, marker_target: str) -> tuple[Path, Path, str, str]:
     fasta, seq = _library(root)
     config = tmp_path / "config.toml"
     config.write_text(
-        f'reference_library = "{root.as_posix()}"\n' + state_directory_setting(tmp_path)
+        f'reference_library = "{root.as_posix()}"\n'
+        + state_directory_setting(tmp_path),
+        encoding="utf-8",
     )
     return config, fasta, seq, marker_target
 
@@ -132,7 +136,7 @@ def test_joint_vcf_needs_a_sample_and_exports_only_that_sample(tmp_path, library
     manifest = json.loads(
         (
             outdir / "manifests" / "joint_germline_P2_N_microarray.manifest.json"
-        ).read_text()
+        ).read_text(encoding="utf-8")
     )
     assert manifest["metrics"]["sample"] == "P2_N"
 
@@ -142,7 +146,9 @@ def test_joint_vcf_needs_a_sample_and_exports_only_that_sample(tmp_path, library
         + ["qc", "multiqc-metrics", "--input", str(outdir)],
         check=True,
     )
-    rows = json.loads((outdir / "wgsextract_microarray_mqc.json").read_text())
+    rows = json.loads(
+        (outdir / "wgsextract_microarray_mqc.json").read_text(encoding="utf-8")
+    )
     assert rows["data"]["P2_N"]["autosomal_called"] > 0
 
 

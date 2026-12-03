@@ -43,6 +43,7 @@ def test_issue_629_committed_package_fixtures_pass_smoke(
         cwd=package_smoke,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=False,
     )
     assert result.returncode == 0, result.stderr
@@ -78,6 +79,7 @@ def test_issue_629_committed_package_fixtures_pass_smoke(
         cwd=package_smoke,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=True,
     )
     assert (package_smoke / "out" / "missing-revel.vcf").is_file()

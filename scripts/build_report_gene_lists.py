@@ -103,7 +103,7 @@ def _ncbi_gff(build: str, cache: Path) -> Path:
     sums = _fetch(f"{base}/md5checksums.txt", cache / f"{build}-md5checksums.txt")
     expected = next(
         line.split()[0]
-        for line in sums.read_text().splitlines()
+        for line in sums.read_text(encoding="utf-8").splitlines()
         if line.split()[-1].lstrip("./") == name
     )
     digest = hashlib.md5()
@@ -156,7 +156,7 @@ def ncbi_spans(gff: Path, symbols: set[str]) -> dict[str, list[Span]]:
     SELECT_TAGS), and its EXTRA_TRANSCRIPTS; a symbol with no select
     transcript is left out."""
     tagged: dict[str, dict[str, list[Span]]] = {}
-    with gzip.open(gff, "rt") as stream:
+    with gzip.open(gff, "rt", encoding="utf-8") as stream:
         for line in stream:
             if line.startswith("#"):
                 continue
@@ -201,7 +201,7 @@ def _too_far(ours: Span | None, theirs: Span | None) -> bool:
 def ucsc_spans(build: str, cache: Path, symbols: set[str]) -> dict[str, Span]:
     path = _fetch(UCSC.format(build=build), cache / f"refGene_{build}.txt.gz")
     merged: dict[str, Span] = {}
-    with gzip.open(path, "rt") as stream:
+    with gzip.open(path, "rt", encoding="utf-8") as stream:
         for line in stream:
             cols = line.split("\t")
             chrom, symbol = cols[2], cols[12]
@@ -220,7 +220,7 @@ def ucsc_spans(build: str, cache: Path, symbols: set[str]) -> dict[str, Span]:
 
 
 def curated(list_id: str) -> tuple[list[str], list[dict[str, str]]]:
-    lines = (CURATED / LISTS[list_id]["file"]).read_text().splitlines()
+    lines = (CURATED / LISTS[list_id]["file"]).read_text(encoding="utf-8").splitlines()
     header = [line for line in lines if line.startswith("#")]
     body = [line.split("\t") for line in lines if not line.startswith("#")]
     names = body[0]

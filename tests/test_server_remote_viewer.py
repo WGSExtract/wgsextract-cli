@@ -391,7 +391,8 @@ def test_1711_viewer_preflight_refuses_duplicate_origin(tmp_path):
 def test_issue_1160_server_table_config_round_trip(tmp_path: Path) -> None:
     config = tmp_path / "config.toml"
     config.write_text(
-        '[server]\nlisten="127.0.0.2:1234"\nallowed_hosts=["genomes.example"]\nallowed_origins=["https://app.example"]\nviewer_files=true\n'
+        '[server]\nlisten="127.0.0.2:1234"\nallowed_hosts=["genomes.example"]\nallowed_origins=["https://app.example"]\nviewer_files=true\n',
+        encoding="utf-8",
     )
     with scoped_config(config):
         options = typed_settings().server
@@ -403,7 +404,7 @@ def test_issue_1160_server_table_config_round_trip(tmp_path: Path) -> None:
         save_config({"server": {"listen": None}})
         assert typed_settings().server.listen == "127.0.0.1"
         save_config({"server": None})
-        assert "server" not in config.read_text()
+        assert "server" not in config.read_text(encoding="utf-8")
 
 
 @requires_safe_reads
@@ -468,7 +469,8 @@ def test_issue_1160_cli_listen_override_binds_chosen_interface_and_warns(
     config.write_text(
         state_directory_setting(tmp_path)
         + '[server]\nlisten="127.0.0.1"\nallowed_hosts=["genomes.example"]\n'
-        + ('public_url="https://genomes.example"\n' if listen == "0.0.0.0" else "")
+        + ('public_url="https://genomes.example"\n' if listen == "0.0.0.0" else ""),
+        encoding="utf-8",
     )
     with (tmp_path / "server.log").open("w+", encoding="utf-8") as log:
         process = subprocess.Popen(
@@ -486,6 +488,7 @@ def test_issue_1160_cli_listen_override_binds_chosen_interface_and_warns(
             stdout=subprocess.PIPE,
             stderr=log,
             text=True,
+            encoding="utf-8",
         )
         lines: queue.Queue[str] = queue.Queue()
         assert process.stdout is not None

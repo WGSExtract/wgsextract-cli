@@ -57,6 +57,7 @@ class ReleaseCheckout:
             ["git", "-c", "user.name=CI", "-c", "user.email=ci@example.invalid", *args],
             cwd=self.path,
             text=True,
+            encoding="utf-8",
         ).strip()
 
     def repo(self) -> str:

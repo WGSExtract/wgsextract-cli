@@ -41,6 +41,7 @@ def run_cloc(args: list[str], reporter: Reporter) -> int:
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
+        encoding="utf-8",
     )
     output = process.stdout.rstrip("\n")
     if output:

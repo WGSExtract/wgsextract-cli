@@ -54,7 +54,7 @@ def main() -> None:
     print(annotated.stdout, end="")
     print(annotated.stderr, end="", file=sys.stderr)
     check_annotation_sources(annotated.stderr)
-    text = output.read_text()
+    text = output.read_text(encoding="utf-8")
     header = next(
         line for line in text.splitlines() if line.startswith("##INFO=<ID=CSQ")
     )

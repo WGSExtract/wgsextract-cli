@@ -53,7 +53,9 @@ def _reference_sequence(reference: Path) -> str:
         run_command(["samtools", "faidx", str(reference)])
     contigs = {
         line.split("\t")[0]
-        for line in Path(str(reference) + ".fai").read_text().splitlines()
+        for line in Path(str(reference) + ".fai")
+        .read_text(encoding="utf-8")
+        .splitlines()
     }
     name = match_chromosome_name("Y", contigs)
     if not name:

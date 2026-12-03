@@ -468,7 +468,8 @@ def test_to_cram_never_encodes_against_a_mismatched_library_genome(
         "".join(
             f">{c}\n{''.join(rng.choice('ACGT') for _ in range(n + 1000))}\n"
             for c, n in LENGTHS.items()
-        )
+        ),
+        encoding="utf-8",
     )
     run_command(["bgzip", str(plain)])
     run_command(["samtools", "faidx", f"{plain}.gz"])
@@ -545,7 +546,7 @@ def test_to_bam_of_cram_without_its_reference_leaves_no_partial_bam(
     for p in ref.parent.glob("ref.fa*"):
         shutil.copy(p, hidden / p.name)
     header = _samtools("view", "-H", str(cram)).replace(str(ref), "/nonexistent/ref.fa")
-    (tmp_path / "h.sam").write_text(header)
+    (tmp_path / "h.sam").write_text(header, encoding="utf-8")
     moved = tmp_path / "m.cram"
     with open(moved, "wb") as f:
         run_command(
@@ -573,7 +574,7 @@ def test_to_bam_of_cram_without_its_reference_leaves_no_partial_bam(
 
 
 def _fastq(path: Path) -> list[tuple[str, str]]:
-    lines = path.read_text().splitlines()
+    lines = path.read_text(encoding="utf-8").splitlines()
     return [(lines[i][1:], lines[i + 1]) for i in range(0, len(lines), 4)]
 
 
@@ -603,7 +604,9 @@ def test_unalign_names_the_fastqs_after_the_input_by_default(genome, tmp_path):
     _bam("unalign", "--input", str(bam), "--outdir", str(tmp_path / "o"))
     names = []
     for mate in (1, 2):
-        with gzip.open(tmp_path / "o" / f"sample_R{mate}.fastq.gz", "rt") as fastq:
+        with gzip.open(
+            tmp_path / "o" / f"sample_R{mate}.fastq.gz", "rt", encoding="utf-8"
+        ) as fastq:
             names.append([line[1:].split()[0] for line in fastq.readlines()[::4]])
     assert names[0] == names[1] and "p0" in names[0]
 
@@ -690,7 +693,7 @@ def _reheader(path: str, edit) -> None:
     """Rewrite a BAM's header in place through ``edit(lines) -> lines``."""
     lines = edit(_samtools("view", "-H", path).splitlines())
     sam = Path(path).with_suffix(".h.sam")
-    sam.write_text("\n".join(lines) + "\n")
+    sam.write_text("\n".join(lines) + "\n", encoding="utf-8")
     with open(f"{path}.tmp", "wb") as f:
         run_command(["samtools", "reheader", "-P", str(sam), path], stdout=f)
     Path(f"{path}.tmp").replace(path)

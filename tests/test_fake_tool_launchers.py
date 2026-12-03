@@ -34,4 +34,6 @@ def test_1406_fake_tool_is_runnable_after_platform_simulation(
     expose_tool_fakes(monkeypatch, tmp_path, "answer")
     launcher = shutil.which("answer")
     assert launcher is not None
-    assert subprocess.check_output([launcher], text=True).strip() == "42"
+    assert (
+        subprocess.check_output([launcher], text=True, encoding="utf-8").strip() == "42"
+    )

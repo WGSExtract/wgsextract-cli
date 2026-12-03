@@ -45,7 +45,7 @@ pytestmark = pytest.mark.shared_fake_data
 def _job_logs(tmp_path: Path) -> str:
     """The workers' logs, to show why a job got stuck."""
     return "\n".join(
-        f"== {log.name}\n{log.read_text(errors='replace')}"
+        f"== {log.name}\n{log.read_text(encoding='utf-8', errors='replace')}"
         for log in sorted((tmp_path / "state" / "jobs").glob("*.log"))
     )
 
@@ -81,6 +81,12 @@ def test_cancel_stops_running_jobs_and_drops_queued_ones(
     _, job = client.request("GET", f"/jobs/{running['id']}?wait=60")
     assert (job["status"], job["exit_code"]) == ("cancelled", 130)
     assert job["result"]["status"] == "cancelled"
+    events = client.events(running["id"])
+    assert events[-1]["status"] == "cancelled"
+    assert not any(
+        event.get("fraction_scope") == "job" and event.get("fraction") == 1
+        for event in events
+    )
     assert not psutil.pid_exists(tool_pid) or (
         psutil.Process(tool_pid).status() == psutil.STATUS_ZOMBIE
     )
@@ -276,6 +282,7 @@ def test_serve_command_publishes_its_address_and_cleans_up(tmp_path, work):
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
+        encoding="utf-8",
     )
     discovery = tmp_path / "home" / "missing"
     try:
@@ -286,7 +293,7 @@ def test_serve_command_publishes_its_address_and_cleans_up(tmp_path, work):
             assert line, f"serve exited: {banner}"
             banner += line
         discovery = Path(banner.split("(also in ")[1].split(",")[0])
-        info = json.loads(discovery.read_text())
+        info = json.loads(discovery.read_text(encoding="utf-8"))
         assert info["url"] in banner and info["token"] in banner
         # --ready-json: the program that started the server reads it from stdout.
         assert proc.stdout is not None
@@ -334,13 +341,14 @@ jobs.SHUTDOWN_FLUSH_SECONDS = 0.9
 main()
 """
     config = tmp_path / "config.toml"
-    config.write_text(state_directory_setting(tmp_path))
+    config.write_text(state_directory_setting(tmp_path), encoding="utf-8")
     args = ["--config", str(config), "serve", "--allow", str(work), "--ready-json"]
     with subprocess.Popen(
         [sys.executable, "-c", code, str(blocked), *args],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
+        encoding="utf-8",
     ) as proc:
         try:
             assert proc.stdout is not None
@@ -355,7 +363,7 @@ main()
             _, stderr = proc.communicate(timeout=5)
             assert proc.returncode == 0
             assert "Workspace lease cleanup timed out" in stderr
-            assert blocked.read_text() == marker.name
+            assert blocked.read_text(encoding="utf-8") == marker.name
             assert marker.is_file()
         finally:
             if proc.poll() is None:
@@ -392,13 +400,14 @@ jobs.SHUTDOWN_FLUSH_SECONDS = 0.1
 main()
 """
     config = tmp_path / "config.toml"
-    config.write_text(state_directory_setting(tmp_path))
+    config.write_text(state_directory_setting(tmp_path), encoding="utf-8")
     args = ["--config", str(config), "serve", "--allow", str(work), "--ready-json"]
     with subprocess.Popen(
         [sys.executable, "-c", code, str(blocked), *args],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
+        encoding="utf-8",
     ) as proc:
         try:
             assert proc.stdout is not None
@@ -468,7 +477,8 @@ main()
     config = tmp_path / "config.toml"
     config.write_text(
         state_directory_setting(tmp_path)
-        + '[server]\nallowed_hosts=["genomes.example"]\n'
+        + '[server]\nallowed_hosts=["genomes.example"]\n',
+        encoding="utf-8",
     )
     args = ["--config", str(config), "serve", "--allow", str(work), "--ready-json"]
     if remote:
@@ -482,6 +492,7 @@ main()
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             text=True,
+            encoding="utf-8",
         ) as proc:
             try:
                 assert proc.stdout is not None
@@ -551,7 +562,9 @@ def test_799_interrupted_private_json_never_publishes_partial_data(
                 def write(self, text: str) -> int:
                     stream.write(text)
                     stream.flush()
-                    visible.append(path.read_text() if path.exists() else None)
+                    visible.append(
+                        path.read_text(encoding="utf-8") if path.exists() else None
+                    )
                     modes.append(os.fstat(stream.fileno()).st_mode & 0o777)
                     raise KeyboardInterrupt
 
@@ -564,7 +577,7 @@ def test_799_interrupted_private_json_never_publishes_partial_data(
     assert len(visible) == 1
     if existing:
         assert json.loads(visible[0] or "") == previous
-        assert json.loads(path.read_text()) == previous
+        assert json.loads(path.read_text(encoding="utf-8")) == previous
     else:
         assert visible == [None]
         assert not path.exists()
@@ -583,6 +596,7 @@ def test_serve_exits_with_its_parent_and_frees_the_state_folder(work):
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             text=True,
+            encoding="utf-8",
         )
 
     def ready_line(proc: subprocess.Popen[str]) -> dict[str, Any]:

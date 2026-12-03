@@ -149,12 +149,12 @@ RECORDS = [
 @pytest.fixture
 def annotated_vcf(tmp_path: Path) -> str:
     plain = tmp_path / "sample.vcf"
-    plain.write_text(HEADER + "".join(RECORDS))
+    plain.write_text(HEADER + "".join(RECORDS), encoding="utf-8")
     return bgzip_index(plain)
 
 
 def _tsv(path: Path) -> dict[tuple[str, str], dict[str, str]]:
-    with open(path, newline="") as f:
+    with open(path, encoding="utf-8", newline="") as f:
         reader = csv.DictReader(f, delimiter="\t")
         assert tuple(reader.fieldnames or ()) == COLUMN_NAMES
         return {(row["pos"], row["alt"]): row for row in reader}
@@ -184,7 +184,8 @@ def test_843_variant_table_keeps_ambiguous_pharmcat_alternatives(
                     }
                 }
             }
-        )
+        ),
+        encoding="utf-8",
     )
     out = tmp_path / "out"
     run_wgsextract(
@@ -224,7 +225,8 @@ def test_vcf_table_flattens_annotations_one_row_per_carried_allele(
                     }
                 }
             }
-        )
+        ),
+        encoding="utf-8",
     )
     out = tmp_path / "out"
     result = CommandResult("vcf table")
@@ -483,7 +485,7 @@ def test_vcf_table_parquet_holds_the_tsv_rows(annotated_vcf, tmp_path, monkeypat
     table = pq.read_table(tmp_path / "sample_variants.parquet")
     assert tuple(table.column_names) == COLUMN_NAMES
     assert table.schema.field("pos").type == "int64"
-    with open(tmp_path / "sample_variants.tsv", newline="") as f:
+    with open(tmp_path / "sample_variants.tsv", encoding="utf-8", newline="") as f:
         text = list(csv.reader(f, delimiter="\t"))[1:]
     assert [
         ["" if v is None else str(v) for v in row.values()] for row in table.to_pylist()
@@ -539,6 +541,7 @@ def test_1289_phased_alleles_and_picked_transcripts_round_trip(tmp_path):
         "chr1\t300\t.\tA\tT\t.\tPASS\t"
         f"CSQ={csq_reg}\tGT:AD:PS:AF\t0|1:10,0:.:0.5,0.5\n"
         "chr1\t400\t.\tA\tT\t.\tPASS\tAF=0.25\tGT:AD\t0/1:0,0\n",
+        encoding="utf-8",
         newline="\n",
     )
     args = ("vcf", "table", "--vcf-input", bgzip_index(sample))
@@ -564,7 +567,9 @@ def test_1289_phased_alleles_and_picked_transcripts_round_trip(tmp_path):
         tmp_path / "parquet" / "sample_variants.parquet", columns=columns
     )
     assert [tuple(row.values()) for row in parquet.to_pylist()] == expected
-    with (tmp_path / "tsv" / "sample_variants.tsv").open(newline="") as f:
+    with (tmp_path / "tsv" / "sample_variants.tsv").open(
+        encoding="utf-8", newline=""
+    ) as f:
         assert [
             tuple(row[column] for column in columns)
             for row in csv.DictReader(f, delimiter="\t")
@@ -586,11 +591,12 @@ def test_1289_split_annotation_preserves_original_allele_fraction(
         header
         + "chr1\t100\t.\tC\tG,T\t.\tPASS\t.\tGT:AD:VAF\t1|2:10,2,8:.,.\n"
         + "chr1\t200\t.\tC\tG,T\t.\tPASS\t.\tGT:AD:VAF\t1|2:10,2,.:0.05,0.4\n",
+        encoding="utf-8",
         newline="\n",
     )
     sample = bgzip_index(plain)
     resource = tmp_path / "gnomad.tsv"
-    resource.write_text("chr1\t100\tC\tG\t0.05\n", newline="\n")
+    resource.write_text("chr1\t100\tC\tG\t0.05\n", encoding="utf-8", newline="\n")
     outdir = tmp_path / "out"
     ref_args = ()
     if with_reference:
@@ -622,6 +628,7 @@ def test_1289_missing_fields_in_unannotated_vcf_stay_empty(tmp_path):
         '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n"
         "chr1\t50\t.\tA\tG\t.\tPASS\t.\tGT\t0/1\n",
+        encoding="utf-8",
         newline="\n",
     )
     result = CommandResult("vcf table")
@@ -690,7 +697,7 @@ def test_629_acmg_classes_become_research_only_columns(tmp_path):
             "ACMG_TRANSCRIPT=ENST1,ENST1",
             "GT:DP:GQ", "1/2:30:99",
         )
-        + _record("chr1", "200", ".", "A", "G", "50", "PASS", ".", "GT", "0/1")
+        + _record("chr1", "200", ".", "A", "G", "50", "PASS", ".", "GT", "0/1"), encoding="utf-8"
     )  # fmt: skip
     out = tmp_path / "out"
     result = CommandResult("vcf table")
@@ -750,7 +757,7 @@ def test_1354_vep_1000_genomes_frequencies_never_pass_for_gnomad(tmp_path):
         # Two co-located known variants: VEP joins their frequencies with '&'.
         + _record("chr1", "200", "rs2", "C", "T", "50", "PASS",
                   "CSQ=T|intron_variant|MODIFIER|GENEB|0.0002&0.4|0.5|||0.0004&0.6",
-                  "GT", "1/1")
+                  "GT", "1/1"), encoding="utf-8"
     )  # fmt: skip
     out = tmp_path / "out"
     result = CommandResult("vcf table")

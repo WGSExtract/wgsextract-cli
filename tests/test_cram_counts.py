@@ -80,11 +80,11 @@ def test_container_base_totals_keep_multi_ref_apart(tmp_path: Path):
     multi += sum(map(len, containers[:2]))
     assert offsets == {multi}
     crai = tmp_path / "reads.cram.crai"
-    with gzip.open(crai, "wt") as f:
+    with gzip.open(crai, "wt", encoding="utf-8") as f:
         f.write(f"0\t1\t9\t{multi - 1}\t0\t1\n1\t1\t9\t{multi}\t0\t1\n")
         f.write(f"2\t1\t9\t{multi}\t0\t1\n-1\t0\t0\t{multi}\t0\t1\n")
     assert multi_ref_contigs(crai, offsets) == {1, 2}
-    crai.write_text("not gzip")
+    crai.write_text("not gzip", encoding="utf-8")
     assert multi_ref_contigs(crai, offsets) is None
     # Read counts need every record's reference.
     assert cram_read_counts(path) is None

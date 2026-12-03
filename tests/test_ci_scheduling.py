@@ -110,7 +110,10 @@ def test_worker(request):
     )
 
     result.assert_outcomes(passed=3)
-    worker = {path.stem: path.read_text() for path in pytester.path.glob("*.worker")}
+    worker = {
+        path.stem: path.read_text(encoding="utf-8")
+        for path in pytester.path.glob("*.worker")
+    }
     assert (
         worker["test_windows_native_optional_deps"]
         == worker["test_windows_source_archive"]
@@ -266,12 +269,12 @@ def test_second():
             str(pytester.path / "out" / shard.replace("/", "-")),
         )
         assert result.ret in {0, pytest.ExitCode.NO_TESTS_COLLECTED}
-    assert sorted((pytester.path / "prepared.txt").read_text().splitlines()) == sorted(
-        names
-    )
-    assert sorted((pytester.path / "ran.txt").read_text().splitlines()) == sorted(
-        f"{name}::{case}" for name in names for case in ("first", "second")
-    )
+    assert sorted(
+        (pytester.path / "prepared.txt").read_text(encoding="utf-8").splitlines()
+    ) == sorted(names)
+    assert sorted(
+        (pytester.path / "ran.txt").read_text(encoding="utf-8").splitlines()
+    ) == sorted(f"{name}::{case}" for name in names for case in ("first", "second"))
 
 
 def test_1492_balance_three_jobs_without_splitting_shared_fixtures(
@@ -475,8 +478,8 @@ def test_1492_sharded_linux_shadow_keeps_nonlead_failures(tmp_path: Path) -> Non
     assert unmapped == 0
     assert observed["tests/test_first.py"]["passed"] == 1
     assert observed["tests/test_second.py"]["failed"] == 1
-    assert (output / "outcome").read_text().strip() == "failure"
-    decision = json.loads((output / "gate.json").read_text())
+    assert (output / "outcome").read_text(encoding="utf-8").strip() == "failure"
+    decision = json.loads((output / "gate.json").read_text(encoding="utf-8"))
     assert decision == {
         "mode": "universal-full",
         "selection": ["tests/test_first.py", "tests/test_second.py"],
@@ -491,7 +494,7 @@ def test_1492_sharded_linux_shadow_keeps_nonlead_failures(tmp_path: Path) -> Non
     observed, _ = file_results(output / "pytest.xml", set(observed))
     assert observed["tests/test_first.py"]["passed"] == 1
     assert observed["tests/test_second.py"]["passed"] == 1
-    assert (output / "outcome").read_text().strip() == "success"
+    assert (output / "outcome").read_text(encoding="utf-8").strip() == "success"
 
 
 @pytest.mark.parametrize("required", [False, True])

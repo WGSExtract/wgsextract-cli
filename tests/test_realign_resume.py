@@ -115,12 +115,14 @@ def test_force_refreshes_exact_output_cache_with_legacy_retention(
     fakes = _Fakes(monkeypatch)
     pair = (str(tmp_path / "x_R1.fastq.gz"), str(tmp_path / "x_R2.fastq.gz"))
     for path in pair:
-        Path(path).write_text("stale")
+        Path(path).write_text("stale", encoding="utf-8")
     if failed:
         fakes.align_error = WGSExtractError("alignment failed")
         with pytest.raises(WGSExtractError, match="alignment failed"):
             realign.run(_args(source, force_extract=True))
-        assert all(Path(path).read_text() == "@r\nA\n+\nI\n" for path in pair)
+        assert all(
+            Path(path).read_text(encoding="utf-8") == "@r\nA\n+\nI\n" for path in pair
+        )
     else:
         realign.run(_args(source, force_extract=True))
         assert not any(Path(path).exists() for path in pair)
@@ -148,7 +150,9 @@ def test_failed_realign_retains_selected_workspace_fastqs_for_recovery(
     pair = fakes.extracted[0]
     workspace = Path(pair[0]).parent
     assert workspace.parent == scratch and workspace.exists()
-    assert all(Path(path).read_text() == "@r\nA\n+\nI\n" for path in pair)
+    assert all(
+        Path(path).read_text(encoding="utf-8") == "@r\nA\n+\nI\n" for path in pair
+    )
     assert str(workspace) in caplog.text and "--r1 and --r2" in caplog.text
     fakes.align_error = None
     with run_temporary_directory(scratch):
@@ -203,7 +207,7 @@ def test_force_step_index_reindexes_an_alignment_its_aligner_indexed(
         before_write()
         calls.append("align")
         out.write_bytes(Path(aligned).read_bytes())
-        Path(f"{out}.bai").write_text("the aligner's index")
+        Path(f"{out}.bai").write_text("the aligner's index", encoding="utf-8")
 
     monkeypatch.setattr(realign.align_cmd, "align_ultima", align_ultima)
     args = {"platform": "ultima", "aligner": "bwa", "force_steps": None}
@@ -231,10 +235,14 @@ def test_a_run_killed_mid_step_resumes_there_with_identical_output(
     shims = _dying_tools(tmp_path, log)
 
     def realign_to(outdir, die=None):
-        log.write_text("")
+        log.write_text("", encoding="utf-8")
         argv = [*_resume_argv(source, ref, outdir), "--keep-fastq"]
         done = _realign_cli(argv, shims, die, signal)
-        calls = [c for c in log.read_text().splitlines() if c != "samtools --version"]
+        calls = [
+            c
+            for c in log.read_text(encoding="utf-8").splitlines()
+            if c != "samtools --version"
+        ]
         return done, calls
 
     out = tmp_path / "out"
@@ -242,12 +250,14 @@ def test_a_run_killed_mid_step_resumes_there_with_identical_output(
     assert killed.returncode != 0
     assert any(re.fullmatch(die, call) for call in calls)
     bam = out / "x_aligned.bam"
-    journal = json.loads((out / "x_aligned.bam.steps.json").read_text())
+    journal = json.loads((out / "x_aligned.bam.steps.json").read_text(encoding="utf-8"))
     assert journal["steps"]["extract"]["status"] == "complete"
     if signal != "9":
         # A run stopped by a signal reports it in the workflow's manifest.
         manifest = json.loads(
-            (out / "manifests" / "x_aligned.bam.manifest.json").read_text()
+            (out / "manifests" / "x_aligned.bam.manifest.json").read_text(
+                encoding="utf-8"
+            )
         )
         assert manifest["status"] == "cancelled"
     assert not list(out.glob("*.steps.json.manifest.json"))
@@ -312,7 +322,9 @@ def test_722_sigint_resume_reuses_valid_retained_temp_fastqs(
     stopped = run(out, die="bwa mem")
     assert stopped.returncode == 130, stopped.stderr
     journal_path = out / "x_aligned.bam.steps.json"
-    extraction = json.loads(journal_path.read_text())["steps"]["extract"]
+    extraction = json.loads(journal_path.read_text(encoding="utf-8"))["steps"][
+        "extract"
+    ]
     assert extraction["status"] == "complete"
     retained = [Path(item["path"]) for item in extraction["outputs"]]
     assert all(path.is_file() for path in retained)
@@ -355,12 +367,12 @@ def test_truncated_outputs_and_changed_settings_redo_their_steps(
     bam = out / "x_aligned.bam"
 
     def realign_again(*extra):
-        log.write_text("")
+        log.write_text("", encoding="utf-8")
         argv = ["--input", str(source), "--ref", ref, "--outdir", str(out),
                 "--threads", "2", "--keep-fastq", *extra]  # fmt: skip
         done = _realign_cli(argv, shims)
         assert done.returncode == 0, done.stderr
-        return done.stderr, log.read_text().splitlines()
+        return done.stderr, log.read_text(encoding="utf-8").splitlines()
 
     realign_again()
     first = _records(bam)
@@ -425,13 +437,13 @@ def test_fastqs_staged_in_the_output_survive_a_kill_and_go_after_the_resume(
     out = tmp_path / "out"
 
     def run(die=None):
-        log.write_text("")
+        log.write_text("", encoding="utf-8")
         argv = ["--input", str(source), "--ref", ref, "--outdir", str(out),
                 "--threads", "2", "--memory", "64M", "--native-aligners", "off",
                 "--sample", "Ann"]  # fmt: skip
         # 1 GiB available forces FASTQ files instead of streaming them.
         done = _realign_cli(argv, shims, die, signal, available_memory=1024**3)
-        return done, log.read_text().splitlines()
+        return done, log.read_text(encoding="utf-8").splitlines()
 
     killed, calls = run(die="bwa mem")
     assert killed.returncode != 0

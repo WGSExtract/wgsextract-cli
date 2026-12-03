@@ -95,7 +95,7 @@ def test_indel_overlay_uses_real_vendor_layouts_without_restoring_retired_ids(
             ("rs20", "1", "702"): "DD",
         },
     )
-    assert out.read_text() == expected
+    assert out.read_text(encoding="utf-8") == expected
 
 
 @needs_tools("bcftools", "samtools", "bgzip", "tabix")
@@ -118,7 +118,7 @@ def test_cli_indel_opt_in_preserves_combinedkit_and_honors_masks(
     )
     target = tmp_path / "targets.tsv.gz"
     plain = tmp_path / "targets.tsv"
-    plain.write_text("chr1\t700\tC\n")
+    plain.write_text("chr1\t700\tC\n", encoding="utf-8")
     with target.open("wb") as stream:
         run_command(["bgzip", "-c", str(plain)], stdout=stream)
     run_command(["tabix", "-s", "1", "-b", "2", "-e", "2", str(target)])
@@ -150,6 +150,6 @@ def test_cli_indel_opt_in_preserves_combinedkit_and_honors_masks(
     combined = next(before.glob("*CombinedKit.txt"))
     assert (after / combined.name).read_bytes() == combined.read_bytes()
     assert not list(before.glob("Indels_*"))
-    exported = next(after.glob("*23andMe_V4.txt")).read_text()
+    exported = next(after.glob("*23andMe_V4.txt")).read_text(encoding="utf-8")
     assert exported.rstrip().endswith("rsProbe\t1\t700\t" + expected)
     assert list(after.glob("Indels_*/summary.json"))

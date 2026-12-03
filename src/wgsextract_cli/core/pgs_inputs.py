@@ -36,7 +36,7 @@ class Reference:
         if not index.is_file():
             raise UsageError("--ref needs an existing samtools .fai index.")
         self.entries: dict[str, tuple[int, int, int, int]] = {}
-        for line in index.read_text().splitlines():
+        for line in index.read_text(encoding="utf-8").splitlines():
             fields = line.split("\t")
             length, offset, bases, width = map(int, fields[1:5])
             self.entries[strip_chr_prefix(fields[0])] = (length, offset, bases, width)
