@@ -47,6 +47,8 @@ class Job:
         None  # its result card, as the request asked; None: the server's default
     )
     server_pid: int = field(default_factory=os.getpid)
+    conversion_signature: str | None = None
+    conversion_evidence: dict[str, Any] | None = field(default=None, repr=False)
     events: deque[JobEvent] = field(
         default_factory=lambda: deque(maxlen=MAX_JOB_EVENTS), repr=False
     )
@@ -57,7 +59,13 @@ class Job:
 
     def record(self) -> dict[str, Any]:
         """What is saved: everything but the event history."""
-        data = {k: v for k, v in vars(self).items() if k != "events"}
+        data = {
+            k: v
+            for k, v in vars(self).items()
+            if k not in {"events", "conversion_evidence"}
+        }
+        if self.conversion_signature is None:
+            data.pop("conversion_signature", None)
         return {"schema": RECORD_SCHEMA, **data}
 
     def summary(self) -> JobSummary:
@@ -158,7 +166,10 @@ def read_record(path: Path) -> Job | None:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         data.pop("schema", None)
-        return Job(**data)
+        job = Job(**data)
+        if job.id != path.stem:
+            raise ValueError("Job record ID does not match its filename.")
+        return job
     except FileNotFoundError:
         return None
     except (OSError, ValueError, TypeError, AttributeError) as e:

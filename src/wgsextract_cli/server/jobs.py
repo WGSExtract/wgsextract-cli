@@ -28,10 +28,13 @@ from pathlib import Path
 from typing import Any, Literal, TextIO
 
 from wgsextract_cli.api._params import with_config_defaults
+from wgsextract_cli.api._specs._server_bam import REMOVE
 from wgsextract_cli.core.file_lock import exclusive_lock
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.workspace_activity import WorkspaceLease, hold_workspace
 
+from .conversion_jobs import ConversionJobs
+from .job_admission import job_admission
 from .job_history import JobHistory
 from .job_paths import require_output_folder, write_folders
 from .job_record import FINISHED, Job, JobSnapshot, read_record, save_record
@@ -105,6 +108,7 @@ class JobManager:
         self._lock = threading.Condition()
         self._jobs: dict[str, Job] = {}
         self._submitting: set[str] = set()
+        self._conversions = ConversionJobs()
         self._record_readers: Counter[str] = Counter()
         self._finished: deque[str] = deque()
         self._queue: list[str] = []
@@ -312,8 +316,13 @@ class JobManager:
         folders = write_folders(op, job.params, self.default_outdir)
         with self._lock:
             self._check_memory_id(job.id)
+            self._conversions.reserve(
+                job, busy=bool(self._submitting or self._active or self._queue)
+            )
             self._submitting.add(job.id)
         try:
+            self._conversions.prepare(job, self._get)
+            workspace.cleanup.enter_context(job_admission(exclusive=job.op == REMOVE))
             self._check_saved_id(job.id)
             with self._lock:
                 self._lock.wait_for(
@@ -343,6 +352,8 @@ class JobManager:
         finally:
             with self._lock:
                 self._submitting.remove(job.id)
+                if job.id not in self._jobs:
+                    self._conversions.release(job.id)
                 self._lock.notify_all()
 
     def cancel(self, job_id: str, *, strict: bool = False) -> JobSnapshot | None:
@@ -541,6 +552,7 @@ class JobManager:
             "op": job.op,
             "workspace_lease": workspace,
             "params": job.params,
+            "conversion_evidence": job.conversion_evidence,
             "config": str(self.config_path) if self.config_path else None,
             "debug": self.debug,
             "allowed": self.allowed,
@@ -687,6 +699,8 @@ class JobManager:
                             status = "failed"
                     job.result = result
                     job.exit_code = result.get("exit_code", code)
+                    if status == "succeeded" and code == job.exit_code == 0:
+                        self._conversions.seal(job)
                     worker_error: JobError | None = result.get("error")
                     self._finish(
                         job,
@@ -738,7 +752,8 @@ class JobManager:
         error_record: JobError | None = None,
     ) -> None:
         workspace = self._workspace_leases.pop(job.id, None)
-        if workspace is not None and workspace.name is not None:
+        self._conversions.release(job.id)
+        if workspace is not None:
             self._finishing.add(job.id)
 
             def cleanup_done() -> None:
