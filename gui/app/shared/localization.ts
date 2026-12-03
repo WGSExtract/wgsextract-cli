@@ -351,6 +351,10 @@ export function localizationLabels(table: StringMap = {}) {
             "update-available": table["library.status.updateAvailable"] ?? "update available",
         },
         libraryTagLabels: {
+            // A bundle's own row tags: "library.tags.<id>" names the tag with that id.
+            ...Object.fromEntries(Object.entries(table)
+                .filter(([key]) => key.startsWith("library.tags."))
+                .map(([key, value]) => [key.slice("library.tags.".length), value])),
             recommended: table["library.tags.recommended"] ?? "Recommended",
             mandatory: table["library.tags.mandatory"] ?? "Mandatory",
             optional: table["library.tags.optional"] ?? "Optional",
@@ -363,6 +367,9 @@ export function localizeManifest(rawManifest: BundleManifest, table: StringMap =
     manifest.setup.steps = (manifest.setup.steps ?? []).map((step) => localizeFields(step, table, ["label"]));
     manifest.exitCodeReference = (manifest.exitCodeReference ?? []).map((entry) => localizeFields(entry, table, ["title", "summary"]));
     manifest.pages = (manifest.pages ?? []).map((page) => localizePage(page, table));
+    if (manifest.selection) {
+        manifest.selection = localizeFields(manifest.selection, table, ["tooltip", "clearTitle"]);
+    }
     if (manifest.prerequisites?.kindLabels) {
         manifest.prerequisites.kindLabels = mapValues(manifest.prerequisites.kindLabels, (value) => localizedText(String(value), table));
     }

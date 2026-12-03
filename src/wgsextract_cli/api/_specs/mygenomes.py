@@ -146,6 +146,13 @@ class MyGenomesAddParams(_LibraryWriteParams):
         help="With --entry: what the files are, when their names don't tell.",
         choices=ROLES,
     )
+    only: tuple[str, ...] | None = param(
+        None,
+        help="Add only the proposal with this key, as 'mygenomes scan' gives it. "
+        "May be repeated.",
+        action="append",
+        metavar="KEY",
+    )
 
     def __post_init__(self) -> None:
         super().__post_init__()
@@ -155,6 +162,8 @@ class MyGenomesAddParams(_LibraryWriteParams):
             raise UsageError("Give the files to add to --entry.")
         if self.role is not None and self.entry is None:
             raise UsageError("--role applies to files added with --entry.")
+        if self.only and (self.entry is not None or not self.paths):
+            raise UsageError("--only picks among the proposals of scanned PATHs.")
 
 
 @dataclass(frozen=True, kw_only=True)

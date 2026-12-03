@@ -109,6 +109,19 @@
         }
       }
     },
+    "selection": {
+      "description": "What the user has chosen to work on, shown above the Basic / Advanced switch while field has a value. Clicking it opens page; its clear button empties field and clearFields.",
+      "type": "object",
+      "required": ["field"],
+      "additionalProperties": false,
+      "properties": {
+        "field": { "type": "string", "minLength": 1 },
+        "page": { "type": "string", "minLength": 1 },
+        "clearFields": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "tooltip": { "type": "string", "description": "The badge's tooltip; {{value}} is the selection." },
+        "clearTitle": { "type": "string" }
+      }
+    },
     "pages": {
       "description": "Ordered page file names in the bundle pages/ directory, or legacy inline page objects.",
       "oneOf": [

@@ -296,8 +296,16 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
   assert.ok(!library.sections.some((section) => section.id === "genome-management"));
   const datasets = bundle.manifest.pages.find((page) => page.id === "datasets");
   assert.equal(datasets.title, "My Genomes");
-  assert.equal(datasets.sidebarPlacement, "bottom");
+  // My Genomes leads the sidebar, and the entry picked there names the selection badge above BASIC/ADVANCED.
+  assert.equal(datasets.sidebarPlacement, "top");
   assert.equal(datasets.advancedOnly, undefined);
+  assert.equal(bundle.manifest.selection.field, "mygenomes_entry_name");
+  assert.equal(bundle.manifest.selection.page, "datasets");
+  assert.deepEqual(bundle.manifest.selection.clearFields, ["mygenomes_entry"]);
+  const selectAction = datasets.sections.find((section) => section.id === "mygenomes-library").controls
+    .find((control) => control.id === "mygenomes_entries").rowActions.find((action) => action.id === "mygenomes-select");
+  assert.deepEqual(Object.keys(selectAction.setFields).filter((id) => !id.startsWith("mygenomes_")).sort(),
+    ["bam_path", "chip_file", "fastq_r1", "fastq_r2", "vcf_path"]);
   const pageOrder = bundle.manifest.pages.map((page) => page.id);
   assert.equal(pageOrder.indexOf("datasets") + 1, pageOrder.indexOf("library"), "Datasets sits just above Reference Data");
   // Owner's reorganization: one sidebar group per file type (as the CLI has fastq, bam and vcf), each with its Info and

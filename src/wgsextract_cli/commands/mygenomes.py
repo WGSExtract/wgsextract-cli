@@ -144,12 +144,16 @@ def run_scan(params: MyGenomesScanParams) -> None:
 
 
 def _report_changes(done: list[dict[str, Any]]) -> None:
+    done = [item for item in done if item["created"] or item["added"]]
     current_result().set_details({"changed": done})
     for item in done:
         verb = "Made" if item["created"] else "Updated"
-        human_output(f"{verb} {item['id']}: {len(item['added'])} files added")
+        count = len(item["added"])
+        human_output(
+            f"{verb} {item['id']}: {count} file{'' if count == 1 else 's'} added"
+        )
     if not done:
-        human_output("Nothing to add.")
+        human_output("Nothing new to add.")
 
 
 def run_import(params: MyGenomesImportParams) -> None:
@@ -192,6 +196,15 @@ def run_add(params: MyGenomesAddParams) -> None:
         return
     plan = scan(list(params.paths), entries(params.library), params.library)
     proposals = [*plan["entries"], *plan["singlets"]]
+    if params.only:
+        unknown = set(params.only) - {p["key"] for p in proposals}
+        if unknown:
+            raise UsageError(
+                f"No proposal {', '.join(sorted(unknown))}; scan the PATHs again."
+            )
+        for p in proposals:
+            p["include"] = p["key"] in params.only
+        proposals = [p for p in proposals if p["include"]]
     if params.name and len(proposals) == 1:
         proposals[0]["name"] = params.name
     _report_changes(apply_plan(plan, params.library))

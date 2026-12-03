@@ -29,11 +29,22 @@ export function validateAction(action: ActionSpec, basePath: string): void {
         || !["all", "none", "recommended"].includes(String(selection.kind)))) {
         throw new BundleValidationError(`Invalid ${basePath}.checkSelection: expected a control id and a kind of all, none or recommended.`);
     }
-    if ([hasCommand, hasViewerInput, hasSelection].filter(Boolean).length > 1) {
-        throw new BundleValidationError(`Action '${action.id}' can define only one of command, viewerInput and checkSelection.`);
+    const hasSetFields = action.setFields != null;
+    if (hasSetFields) {
+        const fields: unknown = action.setFields;
+        if (typeof fields !== "object" || fields === null || Array.isArray(fields) || !Object.keys(fields).length
+            || !Object.entries(fields).every(([id, value]) => id.trim() && typeof value === "string")) {
+            throw new BundleValidationError(`Invalid ${basePath}.setFields: expected an object of field ids and string values.`);
+        }
     }
-    if (!hasCommand && !hasViewerInput && !hasSelection) {
-        throw new BundleValidationError(`Action '${action.id}' must define a command executable, viewerInput or checkSelection.`);
+    if (action.openPage != null && !hasSetFields) {
+        throw new BundleValidationError(`Invalid ${basePath}.openPage: only an action with setFields opens a page.`);
+    }
+    if ([hasCommand, hasViewerInput, hasSelection, hasSetFields].filter(Boolean).length > 1) {
+        throw new BundleValidationError(`Action '${action.id}' can define only one of command, viewerInput, checkSelection and setFields.`);
+    }
+    if (!hasCommand && !hasViewerInput && !hasSelection && !hasSetFields) {
+        throw new BundleValidationError(`Action '${action.id}' must define a command executable, viewerInput, checkSelection or setFields.`);
     }
     if (action.row != null && (typeof action.row !== "number" || !Number.isInteger(action.row) || action.row < 1)) {
         throw new BundleValidationError(`Invalid ${basePath}.row: expected a positive integer.`);

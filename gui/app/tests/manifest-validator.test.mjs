@@ -105,6 +105,22 @@ test("manifest validator checks actions", () => {
   );
 });
 
+test("manifest validator checks setFields actions and the selection", () => {
+  const manifest = validManifest();
+  manifest.pages[0].sections[0].actions[0] = { id: "pick", title: "Pick", setFields: { sample: "{{row.id}}" }, openPage: "main" };
+  manifest.selection = { field: "sample", page: "main", clearFields: ["other"] };
+  assert.doesNotThrow(() => validateManifest(manifest));
+  const setFields = (fields) => (m) => { m.pages[0].sections[0].actions[0] = { id: "pick", title: "Pick", setFields: fields }; };
+  rejects(setFields({}), /Invalid .*setFields: expected an object/);
+  rejects(setFields({ sample: 1 }), /Invalid .*setFields: expected an object/);
+  rejects(setFields({ " ": "x" }), /Invalid .*setFields: expected an object/);
+  rejects((m) => { m.pages[0].sections[0].actions[0].openPage = "main"; }, /only an action with setFields opens a page/);
+  rejects((m) => { m.pages[0].sections[0].actions[0].setFields = { sample: "" }; }, /can define only one of command, viewerInput, checkSelection and setFields/);
+  rejects((m) => { m.selection = { field: "" }; }, /Required field is empty: selection\.field/);
+  rejects((m) => { m.selection = { field: "sample", page: "nowhere" }; }, /no page 'nowhere'/);
+  rejects((m) => { m.selection = { field: "sample", clearFields: "other" }; }, /selection\.clearFields/);
+});
+
 test("manifest validator counts emoji text icons as single characters", () => {
   const manifest = validManifest();
   manifest.textIcon = "👩‍🔬";

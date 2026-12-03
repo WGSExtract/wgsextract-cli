@@ -389,6 +389,30 @@ test("Standard UI Options starts collapsed and opens with its toggle", async () 
   assert.doesNotMatch(html(), /network-mode-picker/, "Network mode lives in Setup");
 });
 
+test("a top page leads the sidebar, and the selection badge names the picked entry until cleared", async () => {
+  // Owner request: My Genomes sits first, and the entry picked there shows above Basic / Advanced.
+  const { state, renderNavigation, renderControls } = await clientView();
+  const { renderSelectionBadge } = await import("../dist/web/src/client/view/selection-badge.js");
+  const page = (id, sidebarPlacement) => ({ id, title: id, summary: "", sidebarPlacement, sections: [] });
+  state.manifest = {
+    id: "fixture", displayName: "Fixture", summary: "",
+    pages: [page("work"), page("library", "top"), page("settings", "bottom")],
+    selection: { field: "entry_name", page: "library", tooltip: "Selected: {{value}}", clearTitle: "Clear" },
+  };
+  const nav = renderNavigation();
+  assert.ok(nav.indexOf('class="nav-top"') < nav.indexOf('class="nav-primary"'));
+  assert.match(nav, /class="nav-top">[\s\S]*data-page-id="library"[\s\S]*class="nav-primary">[\s\S]*data-page-id="work"/);
+  assert.doesNotMatch(nav.slice(nav.indexOf('class="nav-primary"')), /data-page-id="library"/);
+  assert.equal(renderSelectionBadge(), "", "nothing picked, no badge");
+  state.fieldValues.entry_name = "Joe Bloggs";
+  const badge = renderSelectionBadge();
+  assert.match(badge, /data-page-id="library" title="Selected: Joe Bloggs"/);
+  assert.match(badge, /<span>Joe Bloggs<\/span>/);
+  assert.match(badge, /data-selection-clear title="Clear"/);
+  // A hidden control holds a value for actions to use but draws nothing.
+  assert.equal(renderControls([{ id: "entry_id", label: "Entry", kind: "hidden" }], {}, { pageID: "library", sectionID: "s" }, new Map()), "");
+});
+
 test("a long library table scrolls under a header row that stays in view", async () => {
   // Owner request: Reference Genomes' column names scrolled away with its many rows.
   const { state, renderLibraryList } = await clientView();
