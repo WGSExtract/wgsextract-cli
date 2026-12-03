@@ -747,6 +747,17 @@ test("Next Learn opens only exact public links after consent", async (t) => {
   assert.deepEqual(opened, [url]);
 });
 
+test("Next checks current Network mode before opening installation help", async (t) => {
+  const opened = [];
+  const { baseURL } = await withTestServer(t, { openBrowser: async (url) => { opened.push(url.href); } });
+  const url = "https://wgsextract.github.io/wgsextract-cli/installation.html";
+  const open = () => apiFetch(baseURL, "/api/docs/open", { body: { url } });
+  assert.equal((await open()).status, 200);
+  assert.equal((await apiFetch(baseURL, "/api/network-settings", { body: { mode: "off" } })).status, 200);
+  assert.equal((await open()).status, 403);
+  assert.deepEqual(opened, [url]);
+});
+
 test("#1090: opening viewer files uses API authentication and rejects traversal or non-local paths", async (t) => {
   const manifest = testManifest();
   manifest.id = "wgs-extract";
