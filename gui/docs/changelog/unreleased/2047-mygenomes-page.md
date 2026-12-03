@@ -13,12 +13,7 @@
   entry's name, sex and first test date.
 - **Add Results** scans a folder and proposes entries and singlets; add them
   one at a time or all at once. Lab folders are never written to.
-
-## For bundle authors
-
-- A page can use `"sidebarPlacement": "top"` to be listed first.
-- An action can set fields instead of running a command (`setFields`, with
-  an optional `openPage`), and a `hidden` control keeps such a value without
-  showing it.
-- A manifest `selection` shows a field's value above **Basic / Advanced**,
-  with a button that clears it.
+- Bundle authors can list a page first with `"sidebarPlacement": "top"`,
+  have an action set fields instead of running a command (`setFields`, with
+  an optional `openPage`), keep such a value in a `hidden` control, and show
+  a field's value above **Basic / Advanced** with a manifest `selection`.
