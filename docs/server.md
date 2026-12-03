@@ -81,7 +81,10 @@ you start yourself:
   `bam_remove_source` and `ref_library_delete` are offered only then, and their tools carry
   `destructiveHint`.
   Regenerating a command's own outputs (`restart`, `force_*`) isn't
-  deleting in this sense.
+  deleting in this sense. For loopback HTTP only, the narrower
+  `server.allow_reference_removal = true` also allows `ref/library-delete`
+  without enabling any other deletion. This setting does not opt in for
+  MCP or a non-loopback listener.
 - Parameters that name programs to run, such as `haplogrep_path`, or that
   hide paths inside other text, such as `indel_manifest`, can't be set by a
   request. They come from config.toml as usual.
@@ -198,6 +201,40 @@ After reading the request body, the server returns `409` if that ID already
 exists, without decoding the JSON or starting a second job.
 A lookup that does not find the job is not proof that a submission still in
 flight was rejected.
+
+### Reference inventory and removal
+
+Run `POST /v1/ops/ref/status` with `{"inventory_only":true,"network":"off"}` to get the current
+library and local assets in `result.details`. `genomes` includes the FASTA,
+BGZF, dictionary and aligner index flags and marks the configured FASTA and
+any active aligner index build.
+`annotations` distinguishes missing resources from files that exist but
+still need an index. Then call `POST /v1/ops/ref/library-list`, passing
+`details.referenceLibrary.path` as `ref` and leaving `remote_sizes` off, to
+get catalog entries with `installed`, `unindexed`, `incomplete` or `missing`
+status. An installed compressed FASTA has both `.fai` and `.gzi`. Local
+sizes include aligner indexes, not just FASTA bytes. These checks do not
+open FASTAs, download data or verify checksums.
+If the library is not available, `{"catalog_only":true}` lists the shipped
+catalog without checking a local path. Those entries have `unknown` status
+and no removal token. `ref/status` still reports a separately configured
+genome folder when that folder is accessible.
+
+The HTTP discovery record advertises `"reference_removal": true` only when
+the listener allows `ref/library-delete`. On a local desktop, set
+`allow_reference_removal = true` in the `[server]` section of `config.toml`
+and restart the app to opt in. Send the catalog `genome` code, explicit
+library `ref`, and the selected entry's `removal_token` as `expected` to
+`POST /v1/ops/ref/library-delete` only after confirming the user wants to
+delete the FASTA, indexes and any partial download. The narrower opt-in
+requires this token. If the file, genomes folder or active library changed, refresh the
+inventory and ask for confirmation again.
+The server refuses removals while any job is being submitted, queued or
+running, and admits no other jobs until removal finishes. Removal also
+refuses the configured `reference_fasta`, a dictionary it shares or an
+active index build. This does not track references used by files outside the server's jobs,
+so removing a reference can make their CRAMs unreadable until it is
+reinstalled. Annotation and non-catalog FASTA removal are not offered here.
 
 `POST` answers 200 if the job has finished by the end of `wait`, otherwise
 202. A job record holds `status` (`queued`, `running`, `succeeded`,
@@ -684,6 +721,7 @@ running ones and removes the job records, as on stdio.
 | `server.public_url` | `--public-url ORIGIN` | unset; required for non-loopback |
 | `server.max_connections` | | 32 |
 | `server.header_timeout_seconds` | | 10 seconds, headers and keep-alive idle only |
+| `server.allow_reference_removal` | | `false`; opt in to catalog reference removal on loopback HTTP |
 | `server.allowed_hosts` | | none; required for non-loopback |
 | `server.allowed_origins` | | none; exact app-origin CORS for viewer files |
 | `server.viewer_files` | | false |

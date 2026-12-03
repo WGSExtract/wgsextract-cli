@@ -41,6 +41,7 @@ from .job_record import FINISHED, Job, JobSnapshot, read_record, save_record
 from .job_record import job_timestamp as _now
 from .job_record import write_private_json as write_private_json
 from .operations import (
+    REFERENCE_REMOVAL,
     Operation,
     RequestError,
     expand_paths,
@@ -326,7 +327,9 @@ class JobManager:
             self._submitting.add(job.id)
         try:
             self._conversions.prepare(job, self._get)
-            workspace.cleanup.enter_context(job_admission(exclusive=job.op == REMOVE))
+            workspace.cleanup.enter_context(
+                job_admission(exclusive=job.op in (REMOVE, REFERENCE_REMOVAL))
+            )
             self._check_saved_id(job.id)
             with self._lock:
                 self._lock.wait_for(

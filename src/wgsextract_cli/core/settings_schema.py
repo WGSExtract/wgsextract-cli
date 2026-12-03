@@ -99,6 +99,9 @@ class ServerSettings:
     viewer_files: bool = setting(
         False, "Enable authenticated, guarded viewer byte ranges"
     )
+    allow_reference_removal: bool = setting(
+        False, "Allow authenticated catalog reference removal on loopback HTTP only"
+    )
     public_url: str | None = setting(
         None,
         "Advertised HTTP/HTTPS client origin; required for non-loopback listening, with its authority in allowed_hosts",

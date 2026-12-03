@@ -8,7 +8,7 @@ export const text = {
   people: "People",
   jobs: "Jobs",
   allTools: "All tools",
-  references: "Reference genomes",
+  references: "Reference data",
   learn: "Learn",
   settings: "Settings",
   theme: "Color theme",

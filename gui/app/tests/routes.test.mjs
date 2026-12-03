@@ -241,6 +241,71 @@ test("#1993: Classic is the default and UI preference survives requests without 
   assert.equal(saved.networkConsent, "deferred");
 });
 
+test("#1999: the desktop confirms a reference entry before requesting offline removal", async (t) => {
+  const expected = "a".repeat(64);
+  const library = path.resolve("reference-fixture");
+  const status = {
+    referenceLibrary: { path: library, exists: true }, referenceGenomeLibrary: { available: true },
+    genomes: [], annotations: {}, vepCache: { versions: [] },
+  };
+  const listing = { genomes: [{ code: "hs38", removal_token: expected }] };
+  const details = new Map([
+    ["ref/status", status], ["ref/library-list", listing], ["ref/library-delete", { bytes_freed: 24 }],
+  ]);
+  const cliToken = "private-cli-test-token";
+  const deleted = [];
+  const cli = createServer(async (request, response) => {
+    assert.equal(request.headers.authorization, `Bearer ${cliToken}`);
+    const url = new URL(request.url, "http://localhost");
+    if (request.method === "POST") {
+      const operation = url.pathname.split("/ops/")[1];
+      const chunks = [];
+      for await (const chunk of request) chunks.push(chunk);
+      const params = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      // Contract: reference checks and removal must never fetch public data.
+      assert.equal(params.network, "off");
+      if (operation === "ref/status") assert.equal(params.inventory_only, true);
+      if (operation === "ref/library-list" && !status.referenceGenomeLibrary.available) assert.equal(params.catalog_only, true);
+      if (operation === "ref/library-delete") deleted.push(params);
+      const id = operation === "ref/library-delete" ? "delete" : operation.split("/").at(-1);
+      return response.writeHead(202, { "content-type": "application/json" }).end(JSON.stringify({ id, status: "running" }));
+    }
+    if (url.pathname.endsWith("/events")) {
+      return response.writeHead(200, { "content-type": "text/event-stream" }).end('data: {"status":"succeeded"}\n\n');
+    }
+    const id = url.pathname.split("/").at(-1);
+    const result = details.get(id === "delete" ? "ref/library-delete" : `ref/${id}`);
+    response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ id, status: "succeeded", result: { details: result } }));
+  });
+  t.after(() => new Promise((resolve) => {
+    cli.closeAllConnections();
+    cli.close(resolve);
+  }));
+  await new Promise((resolve) => cli.listen(0, "127.0.0.1", resolve));
+  const address = { url: `http://127.0.0.1:${cli.address().port}/v1`, token: cliToken, referenceRemoval: false };
+  const manifest = { ...testManifest(), id: "wgs-extract" };
+  const { baseURL } = await withTestServer(t, { manifest, jobServer: { address: () => Promise.resolve(address) } }, { fresh: true });
+  const { removalAllowed, listing: inventory } = await (await apiFetch(baseURL, "/api/next/references", { body: {} })).json();
+  assert.equal(removalAllowed, false);
+  assert.equal(inventory.genomes[0].removal_token, expected);
+  const submit = (body) => apiFetch(baseURL, "/api/next/references/remove", { body });
+  const selection = { genome: "hs38", library, expected };
+  assert.equal((await submit({ ...selection, confirmed: true })).status, 403);
+  address.referenceRemoval = true;
+  assert.equal((await submit(selection)).status, 400);
+  assert.equal((await submit({ ...selection, library: "stale", confirmed: true })).status, 409);
+  assert.equal(deleted.length, 0);
+  const removed = await submit({ ...selection, confirmed: true });
+  assert.equal(removed.status, 200);
+  assert.equal((await removed.json()).bytes_freed, 24);
+  assert.equal(deleted.length, 1);
+  assert.equal(deleted[0].expected, expected);
+  status.referenceGenomeLibrary.available = false;
+  const disconnected = await apiFetch(baseURL, "/api/next/references", { body: {} });
+  assert.equal(disconnected.status, 200);
+  assert.equal((await disconnected.json()).removalAllowed, false);
+});
+
 test("#1992: Next setup and settings share consent and write only the selected TOML fields", async (t) => {
   const manifest = { ...testManifest(), id: "wgs-extract" };
   const control = manifest.pages[0].sections[0].controls[1];

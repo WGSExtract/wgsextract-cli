@@ -157,8 +157,10 @@ function readyAddress(line: string): JobServerAddress | undefined {
             const local = typeof url === "string" ? localJobServerURL(url) : undefined;
             if (local && typeof token === "string" && token) {
                 return {
-                    url: local, token,
+                    url: local,
+                    token,
                     clientJobIDs: "client_job_ids" in value && value.client_job_ids === true,
+                    ...("reference_removal" in value && value.reference_removal === true ? { referenceRemoval: true } : {}),
                     offlineJobRerun: "offline_job_rerun" in value && value.offline_job_rerun === true,
                     concurrentJobEvents: "concurrent_job_events" in value && value.concurrent_job_events === true,
                 };

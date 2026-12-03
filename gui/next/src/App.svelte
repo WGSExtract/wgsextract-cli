@@ -5,6 +5,7 @@
   import Sidebar from "./Sidebar.svelte";
   import AddGenome from "./AddGenome.svelte";
   import GenomeTable from "./GenomeTable.svelte";
+  import References from "./references/References.svelte";
   import JobResult from "./jobs/JobResult.svelte";
   import JobsPage from "./jobs/JobsPage.svelte";
   import { active, createJobsApi } from "./jobs/api.ts";
@@ -46,6 +47,7 @@
   const dnaSources = new Map<string, string>();
   const scope = new AbortController();
   const selection = $derived(people.find((person) => route === `person/${encodeURIComponent(person.id)}`));
+  const references = $derived(route === "references");
   const tools = $derived(route === "tools" || route.startsWith("tools/"));
   const guided = $derived(guidedRoute(route));
   const guidedPerson = $derived(people.find((person) => encodeURIComponent(person.id) === guided?.personId));
@@ -80,7 +82,8 @@
   $effect(() => {
     document.documentElement.dataset.theme = theme === "system" ? (systemDark ? "dark" : "light") : theme;
     const title = route === "setup" ? settingsText.setup : route === "install" ? settingsText.tools :
-      settings ? text.settings : jobsRoute ? text.jobs : tools ? text.allTools : guided ? text.dnaTest : adding ? text.add : selection?.name ?? text.library;
+      settings ? text.settings : references ? text.references : jobsRoute ? text.jobs : tools ? text.allTools :
+        guided ? text.dnaTest : adding ? text.add : selection?.name ?? text.library;
     document.title = `${title} · ${text.title}`;
   });
 
@@ -177,7 +180,7 @@
 
 <a class="skip" href="#main" onclick={(event) => { event.preventDefault(); main.focus(); }}>{text.skip}</a>
 <div class="app">
-  <Sidebar {people} selection={selection?.id ?? null} {settings} {tools} {jobsRoute} {activeJobs} />
+  <Sidebar {people} selection={selection?.id ?? null} {settings} {references} {tools} {jobsRoute} {activeJobs} />
   <header class="top">
     <span><Monitor size={16} aria-hidden="true" />{demo && !__WGSE_REAL_PREVIEW__ ? text.preview : text.local}</span>
     {#if activeJobs > 0}
@@ -191,7 +194,9 @@
   </header>
   <main id="main" tabindex="-1" bind:this={main}>
     {#if updateError}<p role="alert">{text.updateFailed}</p>{/if}
-    {#if jobId}
+    {#if references}
+      <References {demo} />
+    {:else if jobId}
       <JobResult id={jobId} api={jobsApi} />
     {:else if jobsRoute}
       <JobsPage store={jobs} api={jobsApi} {demo} />
