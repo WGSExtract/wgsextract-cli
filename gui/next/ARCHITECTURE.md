@@ -230,7 +230,7 @@ none belong in the real server.
 | Compute capabilities (`GET /v1/system`) | [#1996 · System capabilities](https://github.com/WGSExtract/wgsextract-cli/issues/1996) |
 | Disk free space and reservations (`GET /v1/disks`) | [#1997 · Disk inventory](https://github.com/WGSExtract/wgsextract-cli/issues/1997) |
 | Typed preflight (`POST /v1/estimate` or structured dry-run) | [#1998 · Structured preflight](https://github.com/WGSExtract/wgsextract-cli/issues/1998) |
-| Reference/index inventory and guarded removal (`GET /v1/references`, `DELETE /v1/references/{id}` or reuse of existing `ref/*` operations) | [#1999 · Reference inventory](https://github.com/WGSExtract/wgsextract-cli/issues/1999) |
+| Reference/index inventory and guarded removal reuse the typed `ref/status`, `ref/library-list` and `ref/library-delete` operations; in-app downloads use a separate flow. | [#1999 · Reference inventory](https://github.com/WGSExtract/wgsextract-cli/issues/1999) |
 | Detailed aggregate job views (`GET /v1/jobs?detail=1` and data behind the mock `ui` field) | [#2000 · Detailed job list](https://github.com/WGSExtract/wgsextract-cli/issues/2000) |
 | Stable steps and measured/indeterminate SSE progress | [#2001 · Structured job progress](https://github.com/WGSExtract/wgsextract-cli/issues/2001) |
 | Separate download lane with bytes, ETA, cancellation and partial resume | [#2002 · Download scheduler](https://github.com/WGSExtract/wgsextract-cli/issues/2002) |

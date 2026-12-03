@@ -6,7 +6,13 @@ from wgsextract_cli.api._specs._server_bam import REMOVE
 
 from .job_record import JobSnapshot, supports_step_resume
 from .jobs import JobManager
-from .operations import PathGuard, RequestError, find, params_from_json
+from .operations import (
+    REFERENCE_REMOVAL,
+    PathGuard,
+    RequestError,
+    find,
+    params_from_json,
+)
 from .transport import DetailedJobs, Jobs
 
 
@@ -24,11 +30,11 @@ def list_jobs(manager: JobManager, query: dict[str, list[str]]) -> DetailedJobs 
 def rerun(
     manager: JobManager, guard: PathGuard, job: JobSnapshot, query: dict[str, list[str]]
 ) -> JobSnapshot:
-    if job.op == REMOVE:
+    if job.op in (REMOVE, REFERENCE_REMOVAL):
         raise RequestError(
             409,
             "confirmation_required",
-            "Submit source removal with a fresh confirmation.",
+            "Submit guarded removal with a fresh confirmation.",
         )
     if not job.done:
         raise RequestError(

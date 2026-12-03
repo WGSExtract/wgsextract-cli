@@ -305,6 +305,9 @@ def _serve_http(
     try:
         options = typed_settings().server
         listener = parse_listener(listen, port)
+        guard.allow_reference_removal = (
+            listener.loopback and options.allow_reference_removal
+        )
         if listener.loopback and ignore_saved_public_url:
             public_url = None
         if explicit_port:
@@ -350,6 +353,7 @@ def _serve_http(
             ready_json=ready_json,
             bind_url=server.bind_url if not server.loopback else None,
             client_job_ids=True,
+            reference_removal=guard.allow_destructive or guard.allow_reference_removal,
             concurrent_job_events=options.max_connections > 1,
         )
         server.serve_forever()
@@ -370,6 +374,7 @@ def _announce(
     ready_json: bool,
     bind_url: str | None = None,
     client_job_ids: bool = False,
+    reference_removal: bool = False,
     concurrent_job_events: bool = False,
 ) -> None:
     """Save the private discovery file and tell the user (on stderr) and, with
@@ -388,6 +393,8 @@ def _announce(
         address["client_job_ids"] = True
         address["offline_job_rerun"] = True
         address["concurrent_job_events"] = concurrent_job_events
+    if reference_removal:
+        address["reference_removal"] = True
     if bind_url is not None:
         address["bind_url"] = bind_url
     write_private_json(discovery, address)
