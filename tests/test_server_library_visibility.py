@@ -1,17 +1,28 @@
-"""Registry edit recovery and platform-specific file identity over the HTTP API."""
+"""Library readiness, lineage, and file visibility over the HTTP API."""
 
+import gzip
 import os
+import shutil
+import struct
 import sys
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from tests.htslib_helpers import needs_tools
+from tests.server_data import fake_data as fake_data
 from tests.server_helpers import Client, _serve
 from tests.server_helpers import work as work
+from tests.test_server_contracts import validate
 from tests.test_server_library import _choice, _inventory
 from tests.test_server_library import client as client
+from wgsextract_cli.core.artifact_facts import read_header
+from wgsextract_cli.core.utils import run_command
+
+pytestmark = pytest.mark.shared_fake_data
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="Native APFS root aliases")
@@ -200,3 +211,163 @@ def test_1994_library_edits_cannot_write_state_in_an_allowed_folder(work: Path) 
         )
         assert (status, reply["error"]["code"]) == (403, "library_read_only")
     assert not (work / "state" / "library.json").exists()
+
+
+def _library_files(client: Client) -> dict[str, Any]:
+    inventory = _inventory(client)
+    return {
+        row["name"]: row
+        for row in [
+            *inventory["unassigned"],
+            *(file for person in inventory["people"] for file in person["files"]),
+        ]
+    }
+
+
+@pytest.mark.parametrize("symlinked", [False, True], ids=["direct", "symlinked-root"])
+def test_1994_library_links_job_result_to_current_visible_source(
+    tmp_path: Path, work: Path, fake_data: tuple[Path, Path], symlinked: bool
+) -> None:
+    root = work
+    if symlinked:
+        root = tmp_path / "linked-work"
+        try:
+            root.symlink_to(work, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            pytest.skip("Directory symlinks are unavailable")
+    bam, ref = fake_data
+    reads = work / bam.name
+    shutil.copyfile(bam, reads)
+    mtime_ns = 1_795_000_000_000_000_597  # Near a manifest microsecond boundary.
+    os.utime(reads, ns=(mtime_ns, mtime_ns))
+    fasta = work / ref.name
+    shutil.copyfile(ref, fasta)
+    run_command(["samtools", "index", reads])
+    run_command(["samtools", "faidx", fasta])
+    output = work / "results"
+    output.mkdir()
+    calls = output / "snps.vcf.gz"
+    params = {
+        "input": str(root / reads.name),
+        "ref": str(root / fasta.name),
+        "outdir": str(root / output.name),
+        "region": "chrM",
+        "ploidy": "1",
+    }
+    with _serve(tmp_path, [root]) as http:
+        status, job = http.request("POST", "/ops/vcf/snp", params)
+        assert status == 202
+        assert http.events(job["id"])[-1]["status"] == "succeeded"
+        validate(_inventory(http), "Library")
+        files = _library_files(http)
+        source, result = files[reads.name], files[calls.name]
+        assert source["result_ids"] == [result["id"]]
+        assert result["source_ids"] == [source["id"]]
+        assert source["readiness"]["index"] == "present"
+        assert result["readiness"]["index"] == "present"
+
+    with _serve(tmp_path / "another-workspace", [work]) as other:
+        assert "source_ids" not in _library_files(other)[calls.name]
+    with _serve(tmp_path, [output]) as restricted:
+        assert "source_ids" not in _library_files(restricted)[calls.name]
+
+    original = {path: path.read_bytes() for path in (reads, calls)}
+    with _serve(tmp_path, [root]) as http:
+        assert _library_files(http)[calls.name]["source_ids"] == [source["id"]]
+        route = f"/library/files/{source['id']}/visibility"
+        hide = {
+            "version": _inventory(http)["version"],
+            "listed": False,
+            "confirmed": True,
+        }
+        status, receipt = http.request("POST", route, hide)
+        assert status == 200
+        assert "source_ids" not in _library_files(http)[calls.name]
+        [unlisted] = _inventory(http, including_unlisted=True)["unlisted"]
+        assert unlisted["result_ids"] == [result["id"]]
+        assert {path: path.read_bytes() for path in original} == original
+        assert (
+            http.request(
+                "POST", route, {**hide, "version": receipt["version"], "listed": True}
+            )[0]
+            == 200
+        )
+        reads.write_bytes(b"replacement")
+        files = _library_files(http)
+        assert files[reads.name]["id"] == source["id"]
+        assert "result_ids" not in files[reads.name]
+        assert "source_ids" not in files[calls.name]
+
+
+@needs_tools("samtools")
+def test_1994_library_reads_header_and_checks_index_presence_without_modifying_input(
+    client: Client, tmp_path: Path, work: Path
+) -> None:
+    sam = work / "sample.sam"
+    reads = work / "sample.bam"
+    sam.write_text(
+        "@HD\tVN:1.6\tSO:queryname\n@SQ\tSN:chr1\tLN:248956422\n"
+        "read\t0\tchr1\t20\t60\t1M\t*\t0\t0\tA\tI\n",
+        encoding="utf-8",
+    )
+    run_command(["samtools", "view", "-b", "-o", reads, sam])
+    original = reads.read_bytes()
+    first = _library_files(client)[reads.name]
+    assert first["build"] == "hg38"
+    assert first["readiness"] == {"index": "missing", "coordinate_sorted": False}
+    outside = tmp_path / "outside.bai"
+    run_command(["samtools", "index", reads, outside])
+    sidecar = reads.with_suffix(".bai")
+    try:
+        sidecar.symlink_to(outside)
+    except OSError:
+        pass  # Some Windows hosts don't permit symlinks.
+    else:
+        assert _library_files(client)[reads.name]["readiness"]["index"] == "missing"
+        sidecar.unlink()
+    outside.rename(sidecar)
+    assert _library_files(client)[reads.name]["readiness"]["index"] == "present"
+    assert reads.read_bytes() == original
+
+
+def test_1994_damaged_bam_header_does_not_break_library(
+    client: Client, work: Path
+) -> None:
+    header = "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:²\n".encode()
+    (work / "damaged.bam").write_bytes(
+        gzip.compress(b"BAM\x01" + struct.pack("<i", len(header)) + header + bytes(4))
+    )
+    (work / "reads.fastq").write_text("@read\nA\n+\nI\n", encoding="ascii")
+
+    files = _library_files(client)
+    assert set(files) == {"damaged.bam", "reads.fastq"}
+    assert "build" not in files["damaged.bam"]
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="Needs a POSIX FIFO")
+def test_2045_unterminated_gzip_name_stops_at_the_header_budget(tmp_path: Path) -> None:
+    # A FIFO that never ends: an unbounded read would wait until the writer stops.
+    fifo = tmp_path / "damaged.bam"
+    os.mkfifo(fifo)
+    stop = threading.Event()
+
+    def feed() -> None:
+        with open(fifo, "wb") as pipe:
+            pipe.write(b"\x1f\x8b\x08\x08" + bytes(6))  # FNAME set, never terminated
+            try:
+                while not stop.is_set():
+                    pipe.write(b"x" * 65536)
+            except BrokenPipeError:
+                pass
+
+    writer = threading.Thread(target=feed, daemon=True)
+    writer.start()
+    try:
+        with ThreadPoolExecutor(1) as pool:
+            header = pool.submit(read_header, fifo, "bam", limit=256 << 10)
+            try:
+                assert header.result(timeout=30) is None
+            finally:
+                stop.set()
+    finally:
+        writer.join(timeout=30)
