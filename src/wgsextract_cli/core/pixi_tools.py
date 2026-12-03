@@ -13,7 +13,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple
 
-from wgsextract_cli.core import runtime
+from wgsextract_cli.core import pixi_lock, runtime
 from wgsextract_cli.core.paths import absolute_path, expand_path, java_local_path
 from wgsextract_cli.core.pixi_lock import (
     FileStamp,
@@ -336,7 +336,7 @@ def pixi_run_install_stamp(command: list[str], env: str) -> tuple[object, ...] |
 def clear_pixi_caches() -> None:
     with _metadata_lock:
         _read_pixi_environments.cache_clear()
-        cached_locked_packages.cache_clear()
+        pixi_lock.clear_lock_caches()
     _pixi_list_packages.cache_clear()
 
 

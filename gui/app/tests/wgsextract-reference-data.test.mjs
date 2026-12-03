@@ -12,20 +12,20 @@ test("Library Bootstrap shows the CLI release rather than a hard-coded version o
   const catalog = JSON.parse(await readFile(new URL("assets/resource_mirrors.json", cli), "utf8"));
   const downloadBytes = catalog.resources.find((entry) => entry.id === "bootstrap-current").upstream_size_at_audit;
   const expectedSize = `${(downloadBytes / 2 ** 20).toFixed(1)} MiB`;
-  const bootstrapRow = (bootstrap) => items({ details: {
+  const bootstrapRow = async (bootstrap) => (await items({ details: {
     referenceLibrary: { path: path.resolve("../out") },
     bootstrap: { availableVersion, downloadBytes, ...bootstrap },
-  } }).items.find((row) => row.id === "bootstrap");
+  } })).items.find((row) => row.id === "bootstrap");
 
-  const current = bootstrapRow({ installed: true, installedVersion: availableVersion });
+  const current = await bootstrapRow({ installed: true, installedVersion: availableVersion });
   assert.equal(current.status, "installed");
   assert.equal(current.values.version, `v${availableVersion}`);
   assert.equal(current.values.size, expectedSize);
-  const outdated = bootstrapRow({ installed: true, installedVersion: "0.0.1", updateAvailable: true });
+  const outdated = await bootstrapRow({ installed: true, installedVersion: "0.0.1", updateAvailable: true });
   assert.equal(outdated.status, "update-available");
   assert.equal(outdated.values.version, `v0.0.1 / v${availableVersion}`);
   assert.equal(outdated.values.size, expectedSize);
-  const missing = bootstrapRow({ installed: false, availableVersion: "12.34.56" });
+  const missing = await bootstrapRow({ installed: false, availableVersion: "12.34.56" });
   assert.equal(missing.status, "missing");
   assert.equal(missing.values.version, "v12.34.56");
   assert.equal(missing.values.size, expectedSize);
@@ -38,7 +38,11 @@ test("reference-data transform maps installed and missing resources with sizes, 
   t.after(() => rm(root, { force: true, recursive: true }));
 
   const downloads = path.join(root, "downloads");
+  const customGenomes = path.join(root, "custom-genomes");
+  const jartools = path.join(root, "jartools");
   await mkdir(downloads, { recursive: true });
+  await mkdir(customGenomes, { recursive: true });
+  await mkdir(jartools, { recursive: true });
   const dbsnpVcf = path.join(downloads, "dbsnp_common_hg38.vcf.gz");
   const dbsnpTbi = `${dbsnpVcf}.tbi`;
   const dbsnpSqlite = path.join(downloads, "dbsnp_common_hg38.rsid.sqlite");
@@ -47,10 +51,13 @@ test("reference-data transform maps installed and missing resources with sizes, 
   await writeFile(dbsnpSqlite, Buffer.alloc(1024));
   await writeFile(path.join(downloads, "genes_hg38.tsv"), Buffer.alloc(4096));
   await writeFile(path.join(downloads, "cytobands_hg38.tsv"), Buffer.alloc(2048));
+  await writeFile(path.join(customGenomes, "hg38.fa.gz"), Buffer.alloc(100_000));
+  await writeFile(path.join(jartools, "DISCVRSeq.jar"), Buffer.alloc(50_000));
 
-  const payload = items({
+  const payload = await items({
     details: {
       referenceLibrary: { path: root, exists: true },
+      referenceGenomeLibrary: { path: customGenomes, exists: true },
       bootstrap: { installed: true },
       geneMap: { installed: true },
       dbsnp: {
@@ -77,6 +84,8 @@ test("reference-data transform maps installed and missing resources with sizes, 
 
   const byId = new Map(payload.items.map((row) => [row.id, row]));
   assert.equal(payload.displayPaths.ref_path, root);
+  // Storage used excludes the configured referenceGenomeLibrary and jartools folders.
+  assert.deepEqual(payload.facts, [{ label: "Storage used", value: "9.5 KB" }]);
   assert.equal(byId.get("bootstrap").status, "installed");
   assert.equal(byId.get("bootstrap").tags[0].id, "required");
   assert.equal(byId.get("gene-map").status, "installed");
@@ -106,14 +115,14 @@ test("reference-data transform maps installed and missing resources with sizes, 
   assert.equal(byId.get("dbsnp-hg19").advancedOnly, undefined);
 });
 
-test("Reference Data rows list installed resources first, then missing ones, each alphabetical", () => {
-  const rows = items({ details: {
+test("Reference Data rows list installed resources first, then missing ones, each alphabetical", async () => {
+  const rows = (await items({ details: {
     referenceLibrary: { path: path.resolve("../out") },
     bootstrap: { installed: false },
     geneMap: { installed: true },
     pharmgkb: { installed: true },
     annotations: { revel: { hg38: { installed: true } } },
-  } }).items;
+  } })).items;
   const installed = rows.filter((row) => row.status !== "missing").map((row) => row.title);
   const missing = rows.filter((row) => row.status === "missing").map((row) => row.title);
   const alphabetical = (titles) => [...titles].sort((a, b) => a.localeCompare(b, "en", { sensitivity: "base" }));

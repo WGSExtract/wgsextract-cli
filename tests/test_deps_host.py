@@ -175,38 +175,52 @@ def test_list_includes_wgsextract_cli_first_as_mandatory(host, capsys):
 
 
 def test_deps_list_reports_offline_download_sizes_from_pixi_lock_and_catalog(
-    tmp_path,
+    tmp_path, monkeypatch
 ):
-    from wgsextract_cli.core import optional_tools
-    from wgsextract_cli.core.pixi_lock import read_locked_environment_sizes
+    from wgsextract_cli.core import optional_tools, pixi_tools, runtime
+    from wgsextract_cli.core.pixi_lock import (
+        locked_environment_download_bytes,
+        read_locked_environment_sizes,
+    )
+
+    non_v7 = tmp_path / "old.lock"
+    non_v7.write_text("# comment\nversion: 6\nenvironments: {}\n", encoding="utf-8")
+    assert read_locked_environment_sizes(non_v7) == {}
 
     lock = tmp_path / "pixi.lock"
     lock.write_text(
+        "# Pixi lockfile with leading comment\n"
         "version: 7\n"
         "environments:\n"
         "  default:\n"
         "    packages:\n"
         "      osx-arm64:\n"
         "      - conda: https://example.org/a-1.0-0.conda\n"
-        "      - conda: https://example.org/b-1.0-0.conda\n"
-        "  gatk:\n"
+        "      - pypi: https://example.org/b-1.0.whl\n"
+        "  deepvariant:\n"
         "    packages:\n"
-        "      osx-arm64:\n"
-        "      - conda: https://example.org/gatk-4.6-0.conda\n"
+        "      linux-64-cuda:\n"
+        "      - conda: https://example.org/dv-1.0-0.conda\n"
         "packages:\n"
         "- conda: https://example.org/a-1.0-0.conda\n"
         "  size: 100000000\n"
-        "- conda: https://example.org/b-1.0-0.conda\n"
+        "- pypi: https://example.org/b-1.0.whl\n"
         "  size: 250000000\n"
-        "- conda: https://example.org/gatk-4.6-0.conda\n"
-        "  size: 583000000\n",
+        "- conda: https://example.org/dv-1.0-0.conda\n"
+        "  size: 1500000000\n",
         encoding="utf-8",
     )
     sizes = read_locked_environment_sizes(lock)
     assert sizes == {
         ("default", "osx-arm64"): 350_000_000,
-        ("gatk", "osx-arm64"): 583_000_000,
+        ("deepvariant", "linux-64-cuda"): 1_500_000_000,
     }
+
+    monkeypatch.setattr(runtime, "source_checkout_root", lambda: tmp_path)
+    pixi_tools.clear_pixi_caches()
+    assert locked_environment_download_bytes("deepvariant", "linux-64") == 1_500_000_000
+    assert locked_environment_download_bytes("default", "osx-arm64") == 350_000_000
+    pixi_tools.clear_pixi_caches()
 
     discvr = optional_tools.tool_row(
         {
@@ -219,5 +233,27 @@ def test_deps_list_reports_offline_download_sizes_from_pixi_lock_and_catalog(
         "optional",
     )
     assert discvr["download_size"] == "~419 MB"
+    dorado = optional_tools.tool_row(
+        {
+            "name": "dorado",
+            "path": None,
+            "runtime": None,
+            "version": None,
+            "alt_env": None,
+        },
+        "optional",
+    )
+    assert dorado["download_size"] and dorado["download_size"].startswith("~")
+    host_only = optional_tools.tool_row(
+        {
+            "name": "plink2",
+            "path": "/usr/local/bin/plink2",
+            "runtime": "native",
+            "version": "PLINK v2.0",
+            "alt_env": None,
+        },
+        "optional",
+    )
+    assert host_only["download_size"] is None
     unavail = optional_tools.unavailable_row("sambamba")
     assert unavail["download_size"] is None

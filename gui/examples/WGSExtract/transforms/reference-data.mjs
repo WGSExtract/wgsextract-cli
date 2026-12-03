@@ -133,7 +133,7 @@ function referenceDataTooltip(id, fallbackSummary) {
 }
 
 /** Build the Reference Data table rows from `wgsextract --json ref status`. */
-export function items(document) {
+export async function items(document) {
     const details = document?.details;
     if (!details || typeof details !== "object" || typeof details.referenceLibrary?.path !== "string") {
         throw new Error("wgsextract ref status returned no reference library details.");
@@ -319,7 +319,12 @@ export function items(document) {
     ];
     rows.sort((a, b) => Number(a.status === "missing") - Number(b.status === "missing")
         || a.title.localeCompare(b.title, "en", { sensitivity: "base" }));
-    const storageBytes = recursiveDirectoryBytes(refRoot, { excludeNames: new Set(["genomes"]) });
+    const genomesRoot = typeof details.referenceGenomeLibrary?.path === "string" && details.referenceGenomeLibrary.path.trim()
+        ? details.referenceGenomeLibrary.path
+        : path.join(refRoot, "genomes");
+    const storageBytes = await recursiveDirectoryBytes(refRoot, {
+        excludePaths: [genomesRoot, path.join(refRoot, "jartools")],
+    });
     const facts = [{ label: "Storage used", value: formatDiskBytes(storageBytes, { showZero: true }) }];
     return { items: rows, facts, displayPaths: { ref_path: refRoot } };
 }

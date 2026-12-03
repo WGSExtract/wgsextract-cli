@@ -5,7 +5,7 @@ import { scheduleRender } from "./rerender.js";
 import { state } from "./state.js";
 import { appendTerminal } from "./terminal.js";
 import { persistBundleState, type PersistBundleStateOptions } from "./operations-state.js";
-import { clearActionPrecheckCache, clearDataSourceCache, clearFileStateCache } from "./operations-data.js";
+import { clearActionPrecheckCache, clearDataSourceCache, clearFileStateCache, clearStorageSummaryCache } from "./operations-data.js";
 import { askToMoveSettingFolder } from "./workspace-location.js";
 import type { ConfigLoadResponse, ConfigSaveResponse, ConfigSetting, ControlSpec } from "../../../shared/types.js";
 
@@ -120,6 +120,9 @@ async function saveSetting(value: string, setting: ConfigSetting, control: Contr
         clearFileStateCache();
         scheduleRender();
         await persistBundleState({ removeFieldIDs: [fieldKey] });
+    } else {
+        clearStorageSummaryCache();
+        scheduleRender();
     }
 }
 /**

@@ -26,33 +26,41 @@ const keyGenerations = new Map<string, number>();
 const sourcePages = new Map<string, string>();
 
 let storageSummaryGeneration = 0;
+let failedStorageSummaryKey = "";
 
 export function clearStorageSummaryCache() {
     storageSummaryGeneration += 1;
+    failedStorageSummaryKey = "";
     state.storageSummary = null;
     state.storageSummaryKey = "";
     state.loadingStorageSummary = false;
 }
 
-export function ensureStorageSummary(folders: Record<string, string>) {
-    const key = JSON.stringify([state.usersWorkspacePath, Object.entries(folders).sort(([a], [b]) => a.localeCompare(b))]);
-    if (state.storageSummaryKey === key && (state.storageSummary || state.loadingStorageSummary)) {
+export function ensureStorageSummary(key: string) {
+    if (state.storageSummaryKey === key && (state.storageSummary || state.loadingStorageSummary || failedStorageSummaryKey === key)) {
         return;
     }
-    if (state.setupRun?.status === "running") {
+    if (state.setupRun?.status === "running" || state.workspaceMove?.running === true) {
         return;
+    }
+    if (state.storageSummaryKey !== key) {
+        state.storageSummary = null;
+        failedStorageSummaryKey = "";
     }
     state.storageSummaryKey = key;
     state.loadingStorageSummary = true;
     const generation = storageSummaryGeneration;
-    api<StorageSummaryResponse>("/api/storage/summary", { method: "POST", body: { folders } })
+    api<StorageSummaryResponse>("/api/storage/summary", { method: "POST", body: {} })
         .then((summary) => {
             if (generation === storageSummaryGeneration && state.storageSummaryKey === key) {
                 state.storageSummary = summary;
+                failedStorageSummaryKey = "";
             }
         })
         .catch(() => {
-            // Keep UI responsive if the storage scan fails.
+            if (generation === storageSummaryGeneration && state.storageSummaryKey === key) {
+                failedStorageSummaryKey = key;
+            }
         })
         .finally(() => {
             if (generation === storageSummaryGeneration && state.storageSummaryKey === key) {

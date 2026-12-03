@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 
@@ -24,8 +25,8 @@ const catalog = libraryList([
     genome({ code: "GSD", label: "UU_Cfam_GSD_1.0 (Canis lupus familiaris)", file: "GSD.fna.gz" }),
 ]);
 
-test("the Reference Genomes table shows each catalog row with its model tag and without size", () => {
-    const rows = items(catalog).items;
+test("the Reference Genomes table shows each catalog row with its model tag and without size", async () => {
+    const rows = (await items(catalog)).items;
 
     assert.deepEqual(rows.map((row) => [row.id, row.title, row.status]), [
         ["hs37d5-GitHub-hs37d5.fa.gz", "hs37d5 (Dante)", "installed"],
@@ -64,17 +65,32 @@ test("a listing without genomes fails the data source instead of showing an empt
 });
 
 test("every Reference Genomes and Reference Data row has source, organization, and license in its tooltip", async () => {
-    for (const row of items(catalog).items) {
+    for (const row of (await items(catalog)).items) {
         assert.match(row.tooltip, /Source: https?:\/\//, `${row.id} tooltip missing Source URL`);
         assert.match(row.tooltip, /Organization: .+/, `${row.id} tooltip missing Organization`);
         assert.match(row.tooltip, /License: .+/, `${row.id} tooltip missing License`);
     }
     const { items: refDataItems } = await import("../../examples/WGSExtract/transforms/reference-data.mjs");
-    const refRows = refDataItems({ details: { referenceLibrary: { path: "/tmp/ref" } } }).items;
+    const refRows = (await refDataItems({ details: { referenceLibrary: { path: "/tmp/ref" } } })).items;
     assert.ok(refRows.length >= 19);
     for (const row of refRows) {
         assert.match(row.tooltip, /Source: https?:\/\//, `${row.id} tooltip missing Source URL`);
         assert.match(row.tooltip, /Organization: .+/, `${row.id} tooltip missing Organization`);
         assert.match(row.tooltip, /License: .+/, `${row.id} tooltip missing License`);
     }
+});
+
+test("Reference Genomes reports disk storage used for an existing genomes folder", async (t) => {
+    const output = path.resolve("../out/tests");
+    await mkdir(output, { recursive: true });
+    const dir = await mkdtemp(path.join(output, "ref-genomes-size-"));
+    t.after(() => rm(dir, { force: true, recursive: true }));
+    await writeFile(path.join(dir, "hg38.fa.gz"), Buffer.alloc(4096));
+    await writeFile(path.join(dir, "hg38.fa.gz.fai"), Buffer.alloc(1024));
+
+    const payload = await items({
+        schema: "wgsextract.result/1",
+        details: { library: path.dirname(dir), genomes_dir: dir, genomes: [genome({ code: "hg38", label: "hg38", file: "hg38.fa.gz", status: "installed" })] },
+    });
+    assert.deepEqual(payload.facts, [{ label: "Storage used", value: "5.0 KB" }]);
 });

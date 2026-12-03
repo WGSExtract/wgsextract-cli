@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { link, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -46,8 +47,8 @@ const depsList = {
 };
 
 /** Each row's offered row actions, as [action id, why it's disabled or ""]. */
-function offered() {
-    const rows = hydrateRows({ ...control, items: items(depsList).items });
+async function offered() {
+    const rows = hydrateRows({ ...control, items: (await items(depsList)).items });
     return Object.fromEntries(rows.map((row) => {
         const context = rowContext({}, row);
         const actions = control.rowActions
@@ -57,8 +58,8 @@ function offered() {
     }));
 }
 
-test("the Tools table offers Install, Uninstall or Not available as the CLI says", () => {
-    assert.deepEqual(offered(), {
+test("the Tools table offers Install, Uninstall or Not available as the CLI says", async () => {
+    assert.deepEqual(await offered(), {
         samtools: [],
         fastp: [],
         gatk: [["tool-install", ""]],
@@ -69,8 +70,8 @@ test("the Tools table offers Install, Uninstall or Not available as the CLI says
     });
 });
 
-test("each Tools row shows its status, whether it is mandatory, and where it comes from", () => {
-    const rows = Object.fromEntries(items(depsList).items.map((row) => [row.id, row]));
+test("each Tools row shows its status, whether it is mandatory, and where it comes from", async () => {
+    const rows = Object.fromEntries((await items(depsList)).items.map((row) => [row.id, row]));
 
     assert.equal(rows.samtools.status, "installed");
     assert.deepEqual(rows.samtools.tags.map((tag) => tag.id), ["mandatory"]);
@@ -96,13 +97,13 @@ test("each Tools row shows its status, whether it is mandatory, and where it com
     assert.equal(rows.plink2.values.details, "Download PLINK 2 for your system.");
 });
 
-test("a missing mandatory or pre-installed tool isn't hidden with the installed ones", () => {
-    const tags = Object.fromEntries(items({ details: { tools: [
+test("a missing mandatory or pre-installed tool isn't hidden with the installed ones", async () => {
+    const tags = Object.fromEntries((await items({ details: { tools: [
         tool({ name: "samtools", group: "mandatory", status: "missing" }),
         tool({ name: "bcftools", group: "mandatory", status: "installed", path: "/env/bin/bcftools" }),
         tool({ name: "minimap2", status: "missing", preinstalled: true }),
         tool({ name: "fastp", status: "installed", path: "/env/bin/fastp", preinstalled: true }),
-    ] } }).items.map((row) => [row.id, row.tags[0]]));
+    ] } })).items.map((row) => [row.id, row.tags[0]]));
 
     assert.deepEqual(Object.fromEntries(Object.entries(tags).map(([name, tag]) => [name, tag.id])), {
         samtools: "mandatory-missing", bcftools: "mandatory", minimap2: "pre-installed-missing", fastp: "pre-installed",
@@ -111,8 +112,8 @@ test("a missing mandatory or pre-installed tool isn't hidden with the installed 
     assert.equal(tags.minimap2.title, "pre-installed");
 });
 
-test("Tools rows carry the commands that use each tool, and the page hides mandatory and pre-installed by default", () => {
-    const rows = items({ details: { tools: [tool({ name: "discvrseq", used_by: ["vcf variantqc"] }), tool({ name: "tar" })] } }).items;
+test("Tools rows carry the commands that use each tool, and the page hides mandatory and pre-installed by default", async () => {
+    const rows = (await items({ details: { tools: [tool({ name: "discvrseq", used_by: ["vcf variantqc"] }), tool({ name: "tar" })] } })).items;
     assert.deepEqual(rows.map((row) => row.values.usedBy), ["vcf variantqc", ""]);
     assert.equal(control.rowCommandsValue, "usedBy");
     assert.equal(control.rowTemplate.values.usedBy, "{{usedBy}}");
@@ -120,25 +121,31 @@ test("Tools rows carry the commands that use each tool, and the page hides manda
     assert.equal(control.hideRows.checked, true);
 });
 
-test("the Tools page shows the computer the CLI runs on, from deps list's host", () => {
+test("the Tools page shows the computer the CLI runs on, from deps list's host", async () => {
     const host = {
         os: "Windows 11 (10.0.26300)", architecture: "x64", cpu_threads: 16, cpu_cores: 8,
         memory_total: 64 * 1024 ** 3, memory_available: 40 * 1024 ** 3,
         disks: [{ used_for: ["workspace", "temporary files"], free: 2.5 * 1024 ** 4, total: 4 * 1024 ** 4 }],
     };
-    assert.deepEqual(items({ details: { tools: [], host } }).facts, [
-        { label: "Operating system", value: "Windows 11 (10.0.26300)" },
-        { label: "Architecture", value: "x64" },
-        { label: "CPU", value: "8 cores, 16 threads" },
-        { label: "Memory", value: "64.0 GiB total, 40.0 GiB available" },
-        { label: "Free disk", value: "2.50 TiB of 4.00 TiB (workspace, temporary files)" },
-    ]);
-    assert.deepEqual(items({ details: { tools: [] } }).facts, []);
+    const prevAppDir = process.env.WGSEXTRACT_APP_DIR;
+    delete process.env.WGSEXTRACT_APP_DIR;
+    try {
+        assert.deepEqual((await items({ details: { tools: [], host } })).facts, [
+            { label: "Operating system", value: "Windows 11 (10.0.26300)" },
+            { label: "Architecture", value: "x64" },
+            { label: "CPU", value: "8 cores, 16 threads" },
+            { label: "Memory", value: "64.0 GiB total, 40.0 GiB available" },
+            { label: "Free disk", value: "2.50 TiB of 4.00 TiB (workspace, temporary files)" },
+        ]);
+        assert.deepEqual((await items({ details: { tools: [] } })).facts, []);
+    } finally {
+        if (prevAppDir !== undefined) process.env.WGSEXTRACT_APP_DIR = prevAppDir;
+    }
 });
 
-test("a tool whose licence must be accepted installs only after a confirmation that names it", () => {
+test("a tool whose licence must be accepted installs only after a confirmation that names it", async () => {
     const install = control.rowActions.find((action) => action.id === "tool-install-licensed");
-    const row = items(depsList).items.find((item) => item.id === "dorado");
+    const row = (await items(depsList)).items.find((item) => item.id === "dorado");
 
     assert.deepEqual(install.command.arguments.slice(-2), ["{{row.tool}}", "--accept-license"]);
     assert.ok(install.confirm?.message);
@@ -148,19 +155,19 @@ test("a tool whose licence must be accepted installs only after a confirmation t
     );
 });
 
-test("Tools displays wgse-deepvariant as deepvariant-WGSE and run_deepvariant as deepvariant while keeping CLI tool IDs", () => {
-    const rows = items({ details: { tools: [
+test("Tools displays wgse-deepvariant as deepvariant-WGSE and run_deepvariant as deepvariant while keeping CLI tool IDs", async () => {
+    const rows = (await items({ details: { tools: [
         tool({ name: "wgse-deepvariant", status: "missing", can_install: true, environment: "deepvariant" }),
         tool({ name: "run_deepvariant", status: "missing", note: "Install Docker DeepVariant." }),
-    ] } }).items;
+    ] } })).items;
     assert.deepEqual(rows.map((row) => [row.id, row.values.name, row.values.tool]), [
         ["run_deepvariant", "deepvariant", "run_deepvariant"],
         ["wgse-deepvariant", "deepvariant-WGSE", "wgse-deepvariant"],
     ]);
 });
 
-test("Tools rows list WGSExtract-cli first, then mandatory, pre-installed (including host-installed non-removable tools), then all optional alphabetically", () => {
-    const rows = items({ details: { tools: [
+test("Tools rows list WGSExtract-cli first, then mandatory, pre-installed (including host-installed non-removable tools), then all optional alphabetically", async () => {
+    const rows = (await items({ details: { tools: [
         tool({ name: "sambamba", status: "unavailable" }),
         tool({ name: "plink2" }),
         tool({ name: "Gatk", status: "installed", path: "pixi run -e gatk gatk", environment: "gatk", can_uninstall: true }),
@@ -172,7 +179,7 @@ test("Tools rows list WGSExtract-cli first, then mandatory, pre-installed (inclu
         tool({ name: "delly" }),
         tool({ name: "abc", status: "installed", path: "pixi run -e abc abc", environment: "abc", can_uninstall: true }),
         tool({ name: "bwa-mem3", status: "unavailable" }),
-    ] } }).items;
+    ] } })).items;
 
     assert.deepEqual(rows.map((row) => row.id), [
         "WGSExtract-cli", "bcftools",
@@ -196,8 +203,51 @@ test("a table's keyword filter keeps rows holding every typed word, in any case"
     assert.ok(!rowMatchesFilter(text, "openjdk missing"));
 });
 
-test("the Tools table needs deps list's tool rows", () => {
-    assert.throws(() => items({ details: {} }), /no tool list/);
+test("the Tools table needs deps list's tool rows", async () => {
+    await assert.rejects(() => items({ details: {} }), /no tool list/);
+});
+
+test("Tools storage sums Pixi envs (deduping hardlinks), manifest-path commands, and managed jartools without double-counting", async (t) => {
+    const output = path.resolve("../out/tests");
+    await mkdir(output, { recursive: true });
+    const tempRoot = await mkdtemp(path.join(output, "tools storage "));
+    t.after(() => rm(tempRoot, { force: true, recursive: true }));
+
+    const defaultEnv = path.join(tempRoot, ".pixi", "envs", "default");
+    const gatkEnv = path.join(tempRoot, ".pixi", "envs", "gatk");
+    const jarDir = path.join(tempRoot, "reference", "jartools");
+    const doradoDir = path.join(jarDir, "dorado", "bin");
+    await mkdir(path.join(defaultEnv, "bin"), { recursive: true });
+    await mkdir(path.join(gatkEnv, "bin"), { recursive: true });
+    await mkdir(doradoDir, { recursive: true });
+
+    const sharedLib = path.join(defaultEnv, "bin", "shared.so");
+    await writeFile(sharedLib, Buffer.alloc(4096));
+    await link(sharedLib, path.join(gatkEnv, "bin", "shared.so"));
+    await writeFile(path.join(gatkEnv, "bin", "gatk.bin"), Buffer.alloc(2048));
+    const discvrJar = path.join(jarDir, "DISCVRSeq-1.0.jar");
+    await writeFile(discvrJar, Buffer.alloc(1024));
+    const doradoBin = path.join(doradoDir, "dorado");
+    await writeFile(doradoBin, Buffer.alloc(3072));
+
+    const manifestPath = path.join(tempRoot, "pixi.toml");
+    const prevAppDir = process.env.WGSEXTRACT_APP_DIR;
+    delete process.env.WGSEXTRACT_APP_DIR;
+    try {
+        const payload = await items({
+            details: {
+                tools: [
+                    tool({ name: "gatk", status: "installed", path: `pixi run --manifest-path "${manifestPath}" -e gatk gatk`, environment: "gatk" }),
+                    tool({ name: "discvrseq", status: "installed", path: `/usr/bin/java -jar "${discvrJar}"`, environment: "jartools" }),
+                    tool({ name: "dorado", status: "installed", path: doradoBin, environment: "jartools" }),
+                ],
+            },
+        });
+        // 4096 (hardlink counted once in default) + 2048 (gatk) + 1024 (DISCVRSeq.jar) + 3072 (dorado) = 10240 bytes = 10.0 KB
+        assert.deepEqual(payload.facts, [{ label: "Tools storage", value: "10.0 KB (default: 4.0 KB, optional: 6.0 KB)" }]);
+    } finally {
+        if (prevAppDir !== undefined) process.env.WGSEXTRACT_APP_DIR = prevAppDir;
+    }
 });
 
 test("a data source runs within its declared timeoutSeconds, else 15 seconds", async () => {

@@ -95,70 +95,69 @@ def cached_locked_environment_sizes(
     return read_locked_environment_sizes(path)
 
 
+def clear_lock_caches() -> None:
+    """Clear all in-process Pixi lockfile caches."""
+    cached_locked_packages.cache_clear()
+    cached_locked_environment_sizes.cache_clear()
+
+
+def _load_lockfile_v7(
+    path: Path,
+) -> tuple[dict[object, object], list[object]] | None:
+    try:
+        import yaml
+    except ImportError:
+        return None
+    try:
+        with path.open("rb") as stream:
+            data = yaml.load(
+                stream, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+            )
+    except (OSError, ValueError, yaml.YAMLError):
+        return None
+    if not isinstance(data, dict) or data.get("version") != 7:
+        return None
+    environments = data.get("environments")
+    records = data.get("packages")
+    if not isinstance(environments, dict) or not isinstance(records, list):
+        return None
+    return environments, records
+
+
 def read_locked_environment_sizes(path: Path) -> dict[tuple[str, str], int]:
     """Total compressed package download bytes per (environment, platform) in a Pixi v7 lockfile."""
-    try:
-        lines = path.read_text(encoding="utf-8").splitlines()
-    except OSError:
+    loaded = _load_lockfile_v7(path)
+    if loaded is None:
         return {}
-    if not lines or lines[0].strip() != "version: 7":
-        return {}
-    env_packages: dict[tuple[str, str], list[tuple[str, str]]] = {}
+    environments, records = loaded
     pkg_sizes: dict[tuple[str, str], int] = {}
-    section: str | None = None
-    current_env: str | None = None
-    current_platform: str | None = None
-    current_pkg: tuple[str, str] | None = None
-    for line in lines:
-        if line == "environments:":
-            section = "environments"
+    for record in records:
+        if not isinstance(record, dict):
             continue
-        if line == "packages:":
-            section = "packages"
+        size = record.get("size")
+        if not isinstance(size, int) or isinstance(size, bool) or size <= 0:
             continue
-        if section == "environments":
-            if (
-                line.startswith("  ")
-                and not line.startswith("   ")
-                and line.endswith(":")
-            ):
-                current_env = line.strip()[:-1]
-                current_platform = None
-            elif (
-                current_env
-                and line.startswith("      ")
-                and not line.startswith("       ")
-                and line.endswith(":")
-            ):
-                current_platform = line.strip()[:-1]
-                env_packages[(current_env, current_platform)] = []
-            elif current_env and current_platform and line.startswith("      - "):
-                item = line[8:]
-                if item.startswith("conda: "):
-                    env_packages[(current_env, current_platform)].append(
-                        ("conda", item[7:].strip())
-                    )
-                elif item.startswith("pypi: "):
-                    env_packages[(current_env, current_platform)].append(
-                        ("pypi", item[6:].strip())
-                    )
-        elif section == "packages":
-            if line.startswith("- conda: "):
-                current_pkg = ("conda", line[9:].strip())
-            elif line.startswith("- pypi: "):
-                current_pkg = ("pypi", line[8:].strip())
-            elif current_pkg and line.startswith("  size: "):
-                try:
-                    pkg_sizes[current_pkg] = int(line[8:].strip())
-                except ValueError:
-                    pass
-            elif line and not line.startswith(" "):
-                current_pkg = None
+        for kind in ("conda", "pypi"):
+            loc = record.get(kind)
+            if isinstance(loc, str):
+                pkg_sizes[(kind, loc)] = size
     result: dict[tuple[str, str], int] = {}
-    for key, packages in env_packages.items():
-        total = sum(pkg_sizes.get(pkg, 0) for pkg in packages)
-        if total > 0:
-            result[key] = total
+    for env, spec in environments.items():
+        platforms = spec.get("packages") if isinstance(spec, dict) else None
+        if not isinstance(env, str) or not isinstance(platforms, dict):
+            continue
+        for platform, entries in platforms.items():
+            if not isinstance(platform, str) or not isinstance(entries, list):
+                continue
+            total = 0
+            for entry in entries:
+                if not isinstance(entry, dict) or len(entry) != 1:
+                    continue
+                kind, loc = next(iter(entry.items()))
+                if isinstance(kind, str) and isinstance(loc, str):
+                    total += pkg_sizes.get((kind, loc), 0)
+            if total > 0:
+                result[(env, platform)] = total
     return result
 
 
@@ -207,24 +206,10 @@ def _conda_name(location: str) -> str | None:
 
 def read_locked_packages(path: Path) -> dict[tuple[str, str], frozenset[str]]:
     """Package names by (environment, platform); omit entries Pixi must handle."""
-    try:
-        import yaml
-    except ImportError:
+    loaded = _load_lockfile_v7(path)
+    if loaded is None:
         return {}
-
-    try:
-        with path.open("rb") as stream:
-            data = yaml.load(
-                stream, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader)
-            )
-    except (OSError, ValueError, yaml.YAMLError):
-        return {}
-    if not isinstance(data, dict) or data.get("version") != 7:
-        return {}
-    environments = data.get("environments")
-    records = data.get("packages")
-    if not isinstance(environments, dict) or not isinstance(records, list):
-        return {}
+    environments, records = loaded
     names = {
         (kind, record[kind]): record["name"]
         for record in records

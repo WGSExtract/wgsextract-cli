@@ -207,7 +207,7 @@ export function options(document) {
 }
 
 /** Every catalog row (one per source), with its status and model tag identifier. */
-export function items(document) {
+export async function items(document) {
     const { genomes, genomesDir } = libraryList(document);
     let advanced = false;
     const rows = genomes.map((genome) => {
@@ -239,7 +239,7 @@ export function items(document) {
         advanced ||= genome.code === advancedAfterCode;
         return row;
     });
-    const storageBytes = recursiveDirectoryBytes(genomesDir);
+    const storageBytes = await recursiveDirectoryBytes(genomesDir);
     const facts = [{ label: "Storage used", value: formatDiskBytes(storageBytes, { showZero: true }) }];
     return { items: rows, facts };
 }

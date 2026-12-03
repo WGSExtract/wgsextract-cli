@@ -365,49 +365,94 @@ function toolTooltip(tool) {
  * then all optional tools in one alphabetical list (regardless of whether each
  * optional tool is installed, missing, or unavailable).
  */
-export function items(document) {
+export async function items(document) {
     const tools = document?.details?.tools;
     if (!Array.isArray(tools)) {
         throw new Error("wgsextract deps list printed no tool list.");
     }
     const facts = hostFacts(document.details.host);
-    const storage = installedToolsStorage(tools);
+    const storage = await installedToolsStorage(tools);
     if (storage) {
         facts.push({ label: "Tools storage", value: storage });
     }
     return { items: [...tools].sort(compareTools).map(row), facts };
 }
 
+function unquoteToken(value) {
+    const trimmed = value.trim();
+    if (trimmed.length >= 2 && ((trimmed.startsWith('"') && trimmed.endsWith('"')) || (trimmed.startsWith("'") && trimmed.endsWith("'")))) {
+        return trimmed.slice(1, -1);
+    }
+    return trimmed;
+}
+
+function splitCommandTokens(command) {
+    const tokens = [];
+    const pattern = /"([^"]*)"|'([^']*)'|(\S+)/g;
+    for (const match of command.matchAll(pattern)) {
+        tokens.push(match[1] ?? match[2] ?? match[3] ?? "");
+    }
+    return tokens;
+}
+
 /** Installed disk usage across the CLI's Pixi tool environments and managed jartools. */
-function installedToolsStorage(tools) {
+async function installedToolsStorage(tools) {
     const envRoots = new Set();
     const toolEnvs = new Set(["default"]);
-    const jarPaths = new Set();
+    const jarTargets = new Set();
+    const appDir = process.env.WGSEXTRACT_APP_DIR?.trim();
+    if (appDir) {
+        envRoots.add(path.resolve(appDir, ".pixi", "envs"));
+    }
     for (const tool of tools) {
         if (tool.environment && tool.environment !== "jartools") {
             toolEnvs.add(tool.environment);
         }
-        const toolPath = typeof tool.path === "string" ? tool.path : "";
+        const toolPath = typeof tool.path === "string" ? tool.path.trim() : "";
         if (!toolPath) continue;
-        const envsMatch = /^(.+?[\\/]\.pixi[\\/]envs)[\\/]/i.exec(toolPath);
-        if (envsMatch?.[1]) {
-            envRoots.add(envsMatch[1]);
-        } else if (tool.environment === "jartools") {
-            const jarDir = path.dirname(toolPath);
-            jarPaths.add(path.basename(jarDir) === "bin" ? path.dirname(path.dirname(jarDir)) : jarDir);
+        const tokens = splitCommandTokens(toolPath);
+        const manifestFlag = tokens.indexOf("--manifest-path");
+        if (manifestFlag >= 0 && tokens[manifestFlag + 1]) {
+            envRoots.add(path.resolve(path.dirname(unquoteToken(tokens[manifestFlag + 1])), ".pixi", "envs"));
+        } else {
+            const candidates = /^pixi(?:\.exe)?\s/i.test(toolPath) ? tokens : [toolPath];
+            for (const candidate of candidates) {
+                const cleaned = unquoteToken(candidate);
+                const envsMatch = /^(.+?[\\/]\.pixi[\\/]envs)(?:[\\/]|$)/i.exec(cleaned);
+                if (envsMatch?.[1]) {
+                    envRoots.add(path.resolve(envsMatch[1]));
+                }
+            }
+        }
+        if (tool.environment === "jartools") {
+            const jarFlag = tokens.indexOf("-jar");
+            if (jarFlag >= 0 && tokens[jarFlag + 1]) {
+                jarTargets.add(path.resolve(unquoteToken(tokens[jarFlag + 1])));
+            } else {
+                const executable = unquoteToken(toolPath);
+                const parentDir = path.dirname(executable);
+                const parentName = path.basename(parentDir).toLowerCase();
+                const target = parentName === "bin"
+                    ? path.dirname(parentDir)
+                    : parentName === "jartools"
+                        ? executable
+                        : parentDir;
+                jarTargets.add(path.resolve(target));
+            }
         }
     }
+    const seenInodes = new Set();
     let defaultBytes = 0;
     let optionalBytes = 0;
     for (const envsRoot of envRoots) {
+        defaultBytes += await recursiveDirectoryBytes(path.join(envsRoot, "default"), { seenInodes });
         for (const env of toolEnvs) {
-            const bytes = recursiveDirectoryBytes(path.join(envsRoot, env));
-            if (env === "default") defaultBytes += bytes;
-            else optionalBytes += bytes;
+            if (env === "default") continue;
+            optionalBytes += await recursiveDirectoryBytes(path.join(envsRoot, env), { seenInodes });
         }
     }
-    for (const jarPath of jarPaths) {
-        optionalBytes += recursiveDirectoryBytes(jarPath);
+    for (const target of jarTargets) {
+        optionalBytes += await recursiveDirectoryBytes(target, { seenInodes });
     }
     const total = defaultBytes + optionalBytes;
     if (total <= 0) return "";

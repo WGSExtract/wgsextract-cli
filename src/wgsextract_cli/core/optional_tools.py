@@ -206,12 +206,17 @@ def _format_download_size(size_bytes: int) -> str:
     return f"~{size_bytes} B"
 
 
+def _pixi_host_platform() -> str | None:
+    """Host Pixi platform for lockfile lookups (Windows ARM64 runs win-64 Pixi envs)."""
+    if sys.platform == "win32":
+        return "win-64"
+    return managed_binaries.host_platform()
+
+
 def _download_size_for_pixi_env(env: str | None) -> str | None:
     if not env:
         return None
-    size_bytes = locked_environment_download_bytes(
-        env, managed_binaries.host_platform()
-    )
+    size_bytes = locked_environment_download_bytes(env, _pixi_host_platform())
     return _format_download_size(size_bytes) if size_bytes else None
 
 
@@ -290,10 +295,12 @@ def tool_row(row: dict[str, Any], group: str) -> dict[str, Any]:
         if env:
             size_env = env
         elif (
-            group == "mandatory"
+            row.get("runtime") == "pixi"
             or preinstalled
-            or PIXI_TOOL_ENVS.get(tool) == "default"
-            or row.get("runtime") == "pixi"
+            or (
+                not path
+                and (group == "mandatory" or PIXI_TOOL_ENVS.get(tool) == "default")
+            )
         ):
             size_env = "default"
     return row | {

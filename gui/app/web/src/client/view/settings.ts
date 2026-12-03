@@ -14,8 +14,7 @@ import type { LocalizedOption, SetupRun, SetupStep, SetupStepResult } from "../.
 import { effectiveNetworkMode } from "../../../../shared/network-settings.js";
 
 export function renderSettingsStorageSection() {
-  const folders = movableSettingsFolders();
-  ensureStorageSummary(folders);
+  ensureStorageSummary(storageSummaryCacheKey());
   const summary = state.storageSummary;
   const title = state.labels.storageSummaryTitle ?? "Storage Used";
   const facts = summary
@@ -38,20 +37,21 @@ export function renderSettingsStorageSection() {
   `;
 }
 
-function movableSettingsFolders(): Record<string, string> {
-  const folders: Record<string, string> = {};
+function storageSummaryCacheKey(): string {
+  const entries: [string, string][] = [];
   for (const control of configEditorControls(state.manifest ?? {})) {
     for (const setting of control.settings ?? []) {
       if (setting.kind === "path" && setting.moveContents === true) {
         const key = setting.key ?? setting.id;
         const value = String(state.configValues[configValueKey(control, setting)] ?? setting.value ?? "").trim();
         if (key && value) {
-          folders[key] = value;
+          entries.push([key, value]);
         }
       }
     }
   }
-  return folders;
+  entries.sort(([a], [b]) => a.localeCompare(b));
+  return JSON.stringify([state.usersWorkspacePath, entries]);
 }
 
 export function renderSetupStatusSection() {

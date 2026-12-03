@@ -36,15 +36,7 @@ export function workspaceRoutes(context: RequestHandlerContext): PostRoutes {
             await openPath(context.bundleRoot, context.runProcess);
             return { ok: true };
         }),
-        "/api/storage/summary": jsonRoute(context, async (body) => {
-            const rawFolders = body.folders && typeof body.folders === "object" && !Array.isArray(body.folders)
-                ? body.folders as Record<string, unknown>
-                : {};
-            const folders = Object.fromEntries(
-                Object.entries(rawFolders).filter(([, value]) => typeof value === "string") as [string, string][],
-            );
-            return computeStorageSummary(context.bundleRoot, folders);
-        }),
+        "/api/storage/summary": jsonRoute(context, async () => computeStorageSummary(context.manifest, context.bundleRoot)),
         "/api/workspace-location/move": async (request, response) => {
             const body = await readBody(request, context);
             const folder = optionalString(body, "folder")?.trim() || null;
