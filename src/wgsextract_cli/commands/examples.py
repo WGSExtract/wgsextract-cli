@@ -89,6 +89,22 @@ def _planned_downloads(
     ]
 
 
+def http_download_plan(params: ExampleGenomeDownloadParams) -> list[tuple[str, Path]]:
+    """Local-only plan; no Aspera authentication or connection checks."""
+    if params.method not in {"auto", "https"} or params.aspera_key:
+        raise UsageError("Use the original tool to resume an Aspera transfer.")
+    collection = _target_root(params.target_root) / COLLECTION_DIR
+    files = []
+    for example in _select_examples(params.example_ids, params.all, params.tag):
+        for source, destination, _, method in _planned_downloads(
+            example, collection / example.example_id, "https"
+        ):
+            if method != "https":
+                raise UsageError("Use the original tool to resume an Aspera transfer.")
+            files.append((source, destination))
+    return files
+
+
 def _aspera_transfer(source: str, partial: Path, key: Path, destination: Path) -> None:
     with publication_lock(partial, checkpoint=checkpoint):
         state = Path(f"{partial}.segments")

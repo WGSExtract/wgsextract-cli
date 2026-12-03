@@ -7,6 +7,28 @@ import test from "node:test";
 import { startPreview } from "./preview.mjs";
 const output = fileURLToPath(new URL("../../../out/w4/", import.meta.url));
 
+test("installation help asks the desktop again before opening a public URL", { timeout: 45_000 }, async (t) => {
+  const url = await startPreview(t);
+  const executablePath = existsSync(chromium.executablePath()) ? undefined : "/usr/bin/chromium";
+  const browser = await chromium.launch({ executablePath });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "test-shell"; });
+  await page.route("**/api/next/settings", (route) => route.fulfill({ json: {
+    network: { consent: "accepted", mode: "full" },
+  } }));
+  await page.route("**/api/next/tools", (route) => route.fulfill({ status: 503 }));
+  await page.route("**/api/docs/open", (route) => {
+    assert.deepEqual(route.request().postDataJSON(), {
+      url: "https://wgsextract.github.io/wgsextract-cli/installation.html",
+    });
+    return route.fulfill({ status: 403 });
+  });
+  await page.goto(`${url}/next/#install`);
+  await page.getByRole("button", { name: "Tool installation instructions" }).click();
+  await page.getByRole("status").filter({ hasText: "Public links are blocked" }).waitFor();
+});
+
 test("first-run setup keeps downloads off until consent and a separate explicit action", { timeout: 45_000 }, async (t) => {
   const url = await startPreview(t);
   const systemChromium = "/usr/bin/chromium";
@@ -22,7 +44,11 @@ test("first-run setup keeps downloads off until consent and a separate explicit 
   const { promise: finishInstall, resolve: allowInstallToFinish } = Promise.withResolvers();
   await page.route("**/api/**", async (route) => {
     const request = route.request();
-    const { pathname } = new URL(request.url());
+    const { pathname, search } = new URL(request.url());
+    // A passive Jobs snapshot neither launches the CLI nor starts any work.
+    if (pathname === "/api/next/jobs" && request.method() === "GET" && !search.includes("connect=")) {
+      return route.fulfill({ json: { jobs: [] } });
+    }
     calls.push(pathname);
     if (pathname === "/api/next/settings") {
       return route.fulfill({ json: {

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import ExternalLink from "../routes/learn/ExternalLink.svelte";
   import { desktop } from "./api.ts";
   import { settingsText as t } from "./strings.ts";
   let { demo, docsAllowed }: { demo: boolean; docsAllowed: boolean } = $props();
@@ -48,6 +49,6 @@
     {/if}
   {/if}
   {#if docsAllowed}
-    <p><a href="https://wgsextract.github.io/wgsextract-cli/installation.html" target="_blank" rel="noreferrer">{t.installHelp}</a></p>
+    <p><ExternalLink href="https://wgsextract.github.io/wgsextract-cli/installation.html">{t.installHelp}</ExternalLink></p>
   {/if}
 </div>

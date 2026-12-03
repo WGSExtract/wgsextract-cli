@@ -1,4 +1,4 @@
-// Exact public destinations listed in the Next Learn lessons and glossary.
+// Exact public destinations used by Next Learn and installation help.
 const allowed = new Set([
     "https://github.com/marbl/CHM13",
     "https://gnomad.broadinstitute.org/",
@@ -28,6 +28,7 @@ const allowed = new Set([
     "https://wgse.bio/wgsextract-cli/docs/variant-table.html",
     "https://wgse.bio/wgsextract-cli/docs/variants.html",
     "https://wgse.bio/wgsextract-cli/docs/variants.html#one-gene",
+    "https://wgsextract.github.io/wgsextract-cli/installation.html",
     "https://wiki.h600.org/STR+Extraction+from+BAM+files",
     "https://wiki.h600.org/WGS+Test+Companies",
     "https://www.ensembl.org/info/docs/tools/vep/index.html",

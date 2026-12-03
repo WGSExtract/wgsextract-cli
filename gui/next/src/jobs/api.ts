@@ -1,3 +1,6 @@
+import { desktopFetch } from "../desktop-api.ts";
+import { readDownloadConsent, type DownloadConsent } from "./consent.ts";
+
 export type JobStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled" | "interrupted";
 
 export interface Progress {
@@ -77,11 +80,13 @@ export function groupJobs(jobs: Job[]) {
 export class JobRequestError extends Error {
   readonly status: number;
   readonly code?: string;
+  readonly consent?: DownloadConsent;
 
-  constructor(status: number, code?: string) {
+  constructor(status: number, code?: string, consent?: DownloadConsent) {
     super(`Job request failed: ${status}`);
     this.status = status;
     this.code = code;
+    this.consent = consent;
   }
 }
 
@@ -100,11 +105,7 @@ export function createJobsApi(demo: boolean, getToken: () => string) {
         ...(lastEventId !== undefined ? { "last-event-id": String(lastEventId) } : {}),
       },
     });
-    if (!response.ok) {
-      const problem = await response.json().catch(() => undefined) as { error?: Diagnostic } | undefined;
-      throw new JobRequestError(response.status, problem?.error?.code);
-    }
-    return response;
+    return checked(response);
   }
 
   return {
@@ -122,8 +123,14 @@ export function createJobsApi(demo: boolean, getToken: () => string) {
     async cancel(id: string) {
       return send(path(id), "DELETE");
     },
-    async rerun(id: string, resume: boolean): Promise<Job> {
-      return (await send(`${path(id)}/rerun${resume ? "?resume=1" : ""}`, "POST")).json();
+    async rerun(id: string, resume: boolean, approval?: string): Promise<Job> {
+      const response = await desktopFetch(`/v1/jobs${path(id)}/rerun`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        signal: typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(20_000) : undefined,
+        body: JSON.stringify({ resume, approval }),
+      });
+      return (await checked(response)).json();
     },
     async follow(id: string, signal: AbortSignal, update: (event: StreamUpdate) => void, after?: number) {
       const response = await send(`${path(id)}/events`, "GET", signal, after);
@@ -149,6 +156,14 @@ export function createJobsApi(demo: boolean, getToken: () => string) {
       }
     },
   };
+}
+
+async function checked(response: Response) {
+  if (!response.ok) {
+    const problem = await response.json().catch(() => undefined) as { error?: Diagnostic; consent?: unknown } | undefined;
+    throw new JobRequestError(response.status, problem?.error?.code, readDownloadConsent(problem?.consent));
+  }
+  return response;
 }
 
 export type JobsApi = ReturnType<typeof createJobsApi>;
