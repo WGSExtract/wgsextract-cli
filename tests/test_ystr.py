@@ -124,7 +124,7 @@ def test_multicopy_reads_ending_in_a_longer_repeat_show_an_unspanned_copy():
 def test_ftdna_csv_follows_the_ftdna_column_order(tmp_path):
     calls = [Call(m, "called", "10") for m in reversed(select("Y-12"))]
     write_ftdna_csv(calls, tmp_path / "kit.csv")
-    header, row = list(csv.reader((tmp_path / "kit.csv").open()))
+    header, row = list(csv.reader((tmp_path / "kit.csv").open(encoding="utf-8")))
     assert header[:5] == ["DYS393", "DYS390", "DYS19", "DYS391", "DYS385"]
     assert header[-1] == "DYS389II"
     assert row[4] == "10-10"
@@ -159,13 +159,16 @@ def test_y_str_cli_writes_calls_and_an_ftdna_row(tmp_path):
     run_wgsextract(
         "lineage", "y-str", "--input", bam, "--panel", "Y-12", "--build", "hg38",
     )  # fmt: skip
-    header, row = list(csv.reader((tmp_path / "WGSEv6" / "ystr/kit.ftdna.csv").open()))
+    header, row = list(
+        csv.reader((tmp_path / "WGSEv6" / "ystr/kit.ftdna.csv").open(encoding="utf-8"))
+    )
     values = dict(zip(header, row, strict=True))
     assert (values["DYS393"], values["DYS390"], values["DYS391"]) == ("13", "24", "11")
     assert values["DYS19"] == ""
     table = list(
         csv.DictReader(
-            (tmp_path / "WGSEv6" / "ystr/kit.ystr.tsv").open(), delimiter="\t"
+            (tmp_path / "WGSEv6" / "ystr/kit.ystr.tsv").open(encoding="utf-8"),
+            delimiter="\t",
         )
     )
     dys19 = next(r for r in table if r["marker"] == "DYS19")
@@ -183,7 +186,9 @@ def test_y_str_cli_detects_the_build_from_the_header(tmp_path):
     ]
     bam = sam_to_bam(["@SQ\tSN:chrY\tLN:62460029", *reads], tmp_path / "kit.bam")
     run_wgsextract("lineage", "y-str", "--input", bam, "--panel", "Y-12")
-    header, row = list(csv.reader((tmp_path / "WGSEv6" / "ystr/kit.ftdna.csv").open()))
+    header, row = list(
+        csv.reader((tmp_path / "WGSEv6" / "ystr/kit.ftdna.csv").open(encoding="utf-8"))
+    )
     values = dict(zip(header, row, strict=True))
     assert (values["DYS393"], values["DYS390"], values["DYS391"]) == ("13", "24", "11")
 
@@ -200,7 +205,9 @@ def test_y_str_cli_reports_a_sample_without_y_reads(tmp_path):
 
 def _issue_1155_reads(build, *, reference=False):
     fixture = json.loads(
-        (Path(__file__).parent / "fixtures/ystr_issue_1155.json").read_text()
+        (Path(__file__).parent / "fixtures/ystr_issue_1155.json").read_text(
+            encoding="utf-8"
+        )
     )
     reads = []
     for row in fixture["records"]:
@@ -252,7 +259,7 @@ def test_issue_1155_restored_strs_and_ambiguous_dys425_export(
     table = {
         row["marker"]: row
         for row in csv.DictReader(
-            (output / "issue1155.ystr.tsv").open(), delimiter="\t"
+            (output / "issue1155.ystr.tsv").open(encoding="utf-8"), delimiter="\t"
         )
     }
     expected = {
@@ -268,7 +275,9 @@ def test_issue_1155_restored_strs_and_ambiguous_dys425_export(
     # A non-reference DYS425 tract plus reference-matching paralogs does not
     # identify an assay allele when the flanks are shared.
     assert (table["DYS425"]["status"], table["DYS425"]["value"]) == ("not_callable", "")
-    header, row = list(csv.reader((output / "issue1155.ftdna.csv").open()))
+    header, row = list(
+        csv.reader((output / "issue1155.ftdna.csv").open(encoding="utf-8"))
+    )
     exported = dict(zip(header, row, strict=True))
     assert exported["DYS459"] == "11-13"
     assert exported["DYS425"] == ""
@@ -290,7 +299,10 @@ def test_issue_1155_reference_paralogs_do_not_create_dys425_conflict(tmp_path):
         build="t2t",
         selected=[_marker("DYS425"), _marker("DYS589")],
     )
-    rows = {r["marker"]: r for r in csv.DictReader(table.open(), delimiter="\t")}
+    rows = {
+        r["marker"]: r
+        for r in csv.DictReader(table.open(encoding="utf-8"), delimiter="\t")
+    }
     assert (rows["DYS425"]["status"], rows["DYS425"]["value"]) == ("not_callable", "")
     # CHM13 has 12 repeat units plus a non-STR poly-T insertion: not 12.1.
     assert (rows["DYS589"]["status"], rows["DYS589"]["value"]) == ("called", "12")
@@ -312,9 +324,11 @@ def test_issue_1155_dys425_spanning_reads_do_not_hide_an_unspanned_paralog(tmp_p
     _, table = analyze(
         Path(bam), tmp_path / "result", build="hg38", selected=[_marker("DYS425")]
     )
-    (row,) = list(csv.DictReader(table.open(), delimiter="\t"))
+    (row,) = list(csv.DictReader(table.open(encoding="utf-8"), delimiter="\t"))
     assert (row["status"], row["value"]) == ("not_callable", "")
-    header, values = list(csv.reader(table.with_name("paralog.ftdna.csv").open()))
+    header, values = list(
+        csv.reader(table.with_name("paralog.ftdna.csv").open(encoding="utf-8"))
+    )
     assert dict(zip(header, values, strict=True))["DYS425"] == ""
 
 
@@ -349,7 +363,7 @@ def test_issue_1155_same_dys589_read_has_same_value_on_all_builds(
         _, table = analyze(
             Path(bam), tmp_path / "result", build=build, selected=[_marker("DYS589")]
         )
-        (row,) = list(csv.DictReader(table.open(), delimiter="\t"))
+        (row,) = list(csv.DictReader(table.open(encoding="utf-8"), delimiter="\t"))
         assert (row["status"], row["value"]) == ("called", value), build
 
 
@@ -383,7 +397,7 @@ def test_issue_1155_dys589_poly_t_boundary_is_not_a_fractional_allele(
     _, table = analyze(
         Path(bam), tmp_path / "result", build=build, selected=[_marker("DYS589")]
     )
-    (row,) = list(csv.DictReader(table.open(), delimiter="\t"))
+    (row,) = list(csv.DictReader(table.open(encoding="utf-8"), delimiter="\t"))
     assert (row["status"], row["value"]) == (
         "called",
         "14.1" if repeat_insertion else "14",
@@ -432,6 +446,7 @@ def test_ystr_panel_builder_missing_sources_require_explicit_download(tmp_path):
         ],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=False,
     )
     assert result.returncode != 0

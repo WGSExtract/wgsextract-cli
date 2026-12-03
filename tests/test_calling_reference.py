@@ -84,10 +84,10 @@ def test_wrong_reference_851_structural_subset_still_checks_shared_lengths(tmp_p
 def _standalone_fasta(tmp_path, sample, header: str) -> Path:
     """The sample's reference copied outside any library under a name that
     names no build, with ``header`` as its header line."""
-    sequence = Path(sample.ref).read_text().splitlines()[1]
+    sequence = Path(sample.ref).read_text(encoding="utf-8").splitlines()[1]
     fasta = tmp_path / "standalone" / "genome.fa"
     fasta.parent.mkdir()
-    fasta.write_text(f">{header}\n{sequence}\n")
+    fasta.write_text(f">{header}\n{sequence}\n", encoding="utf-8")
     return fasta
 
 
@@ -118,9 +118,10 @@ def test_1346_snp_does_not_use_a_ploidy_table_from_the_reference_folder_name(tmp
     sample = snp_sample(tmp_path / "sample")
     library = tmp_path / "hg38"
     fasta = write_fasta(
-        library / "reference.fa", {"chr1": Path(sample.ref).read_text().splitlines()[1]}
+        library / "reference.fa",
+        {"chr1": Path(sample.ref).read_text(encoding="utf-8").splitlines()[1]},
     )
-    (library / "ploidy_hg38.txt").write_text("* * * * 1\n")
+    (library / "ploidy_hg38.txt").write_text("* * * * 1\n", encoding="utf-8")
     output = tmp_path / "calls"
     params = VcfSnpParams(input=Path(sample.bam), ref=library, outdir=output, threads=1)
 

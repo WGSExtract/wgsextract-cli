@@ -116,7 +116,7 @@ def write_sam(path: Path, tags: list[str], platform: str = "ONT") -> Path:
     lines.append(
         "s\t256\tchr20\t1\t60\t4M\t*\t0\t0\tACGT\tIIII\tMM:Z:C+m?,0;\tML:B:C,200"
     )
-    path.write_text("\n".join(lines) + "\n")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return path
 
 
@@ -154,9 +154,11 @@ def test_unreadable_input_is_an_error_not_missing_tags(tmp_path):
 @needs_samtools
 def test_reference_without_fai_is_indexed(tmp_path):
     fasta = tmp_path / "ref.fa"
-    fasta.write_text(">chr20\nACGTACGT\n")
+    fasta.write_text(">chr20\nACGTACGT\n", encoding="utf-8")
     methylation.index_fasta(str(fasta))
-    assert (tmp_path / "ref.fa.fai").read_text().startswith("chr20\t8\t")
+    assert (
+        (tmp_path / "ref.fa.fai").read_text(encoding="utf-8").startswith("chr20\t8\t")
+    )
 
 
 @pytest.mark.parametrize(
@@ -252,7 +254,7 @@ def test_bedmethyl_summary(tmp_path):
         )
 
     path = tmp_path / "x.bedmethyl.gz"
-    with gzip.open(path, "wt") as out:
+    with gzip.open(path, "wt", encoding="utf-8") as out:
         out.write(row("m", 1, 10, "90.00", 9))
         out.write(row("m", 3, 30, "10.00", 3))
         out.write(row("m", 5, 2, "100.00", 2))  # below the coverage floor
@@ -328,7 +330,7 @@ def fake_modkit(tmp_path, monkeypatch):
     def calls() -> list[list[str]]:
         if not log.exists():
             return []
-        lines = log.read_text().splitlines()
+        lines = log.read_text(encoding="utf-8").splitlines()
         return [argv for argv in map(json.loads, lines) if argv[:1] == ["pileup"]]
 
     calls.install = install  # type: ignore[attr-defined]
@@ -340,7 +342,7 @@ def tagged(tmp_path, no_config) -> tuple[Path, Path]:
     """An indexed ONT BAM whose reads carry 5mC tags, and its reference."""
     ref = tmp_path / "ref" / "ref.fa"
     ref.parent.mkdir()
-    ref.write_text(">chr20\n" + "ACGT" * 250 + "\n")
+    ref.write_text(">chr20\n" + "ACGT" * 250 + "\n", encoding="utf-8")
     sam = write_sam(tmp_path / "reads.sam", ["MM:Z:C+m?,0;\tML:B:C,230"] * 3)
     bam = tmp_path / "reads" / "reads.bam"
     bam.parent.mkdir()
@@ -371,7 +373,9 @@ def test_api_pileup_writes_the_bedmethyl_summary_and_metrics(
         "methylation_summary": out / "reads.cpg.methylation.tsv",
     }
     assert (out / "reads.cpg.bedmethyl.gz.tbi").is_file()
-    summary = (out / "reads.cpg.methylation.tsv").read_text().splitlines()
+    summary = (
+        (out / "reads.cpg.methylation.tsv").read_text(encoding="utf-8").splitlines()
+    )
     assert [line.split("\t")[0] for line in summary[1:]] == ["5mC", "5hmC"]
     assert result.metrics["platform"] == "ont"
     assert result.metrics["5mC_sites"] == 3
@@ -621,7 +625,7 @@ def test_real_modkit_gives_the_same_calls_from_cram_as_from_bam(tmp_path, no_con
     if not _real_modkit():
         pytest.skip("modkit's Pixi environment is not installed")
     ref = tmp_path / "ref.fa"
-    ref.write_text(">chr20\n" + "ACGT" * 250 + "\n")
+    ref.write_text(">chr20\n" + "ACGT" * 250 + "\n", encoding="utf-8")
     # 40 bp reads of the (palindromic) reference, 10 Cs each, on both strands.
     mm = "MM:Z:C+m?," + ",".join(["0"] * 10) + ";"
     reads = [
@@ -632,7 +636,7 @@ def test_real_modkit_gives_the_same_calls_from_cram_as_from_bam(tmp_path, no_con
     ]
     sam = tmp_path / "reads.sam"
     header = "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr20\tLN:1000\n@RG\tID:a\tPL:ONT\n"
-    sam.write_text(header + "\n".join(reads) + "\n")
+    sam.write_text(header + "\n".join(reads) + "\n", encoding="utf-8")
     bedmethyl = {}
     for fmt in ("bam", "cram"):
         path = tmp_path / f"reads.{fmt}"
@@ -649,7 +653,7 @@ def test_real_modkit_gives_the_same_calls_from_cram_as_from_bam(tmp_path, no_con
             )
         )
         assert result.status == "ok"
-        with gzip.open(out / "reads.all.bedmethyl.gz", "rt") as f:
+        with gzip.open(out / "reads.all.bedmethyl.gz", "rt", encoding="utf-8") as f:
             bedmethyl[fmt] = f.read()
     assert bedmethyl["bam"].count("\n") > 50
     assert bedmethyl["cram"] == bedmethyl["bam"]
@@ -714,7 +718,7 @@ def test_cram_without_region_matches_bam_and_skips_empty_contigs(tmp_path, no_co
         assert result.status == "ok"
         assert result.metrics["contigs"] == 1
         [bed] = [o.path for o in result.outputs if o.role == "bedmethyl"]
-        with gzip.open(bed, "rt") as f:
+        with gzip.open(bed, "rt", encoding="utf-8") as f:
             beds[suffix] = f.read()
     assert beds[".cram"] == beds[".bam"]
     rows = beds[".bam"].splitlines()
@@ -725,7 +729,7 @@ def test_cram_without_region_matches_bam_and_skips_empty_contigs(tmp_path, no_co
 def test_api_pileup_warns_about_mixed_platform_reads(tmp_path, fake_modkit, no_config):
     """#652: ONT reads merged with Illumina ones are summarized with a warning."""
     ref = tmp_path / "ref.fa"
-    ref.write_text(">chr20\n" + "ACGT" * 250 + "\n")
+    ref.write_text(">chr20\n" + "ACGT" * 250 + "\n", encoding="utf-8")
     sam = write_sam(
         tmp_path / "reads.sam",
         ["MM:Z:C+m?,0;\tML:B:C,230"] * 3,

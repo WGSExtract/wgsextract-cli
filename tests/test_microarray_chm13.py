@@ -104,7 +104,9 @@ def test_ploidy_uses_native_par_boundaries_and_haploid_mitochondria(
     path = write_chm13_ploidy(
         catalogue, {chrom: chrom for chrom in catalogue.contigs}, tmp_path
     )
-    rows = {tuple(line.split()) for line in path.read_text().splitlines()}
+    rows = {
+        tuple(line.split()) for line in path.read_text(encoding="utf-8").splitlines()
+    }
     assert {
         ("chrX", "1", "10", "M", "2"),
         ("chrX", "11", "90", "M", "1"),
@@ -147,9 +149,9 @@ def test_source_non_snv_exclusions_survive_asset_loading(tmp_path: Path) -> None
 
 def test_catalogue_detects_reference_metadata_corruption(tmp_path: Path) -> None:
     manifest = _catalogue(tmp_path)
-    data = json.loads(manifest.read_text())
+    data = json.loads(manifest.read_text(encoding="utf-8"))
     data["provenance"]["native_reference"]["par_intervals"][0]["end0"] = 11
-    manifest.write_text(json.dumps(data))
+    manifest.write_text(json.dumps(data), encoding="utf-8")
     with pytest.raises(WGSExtractError, match="manifest SHA256"):
         load_chm13_catalogue(manifest)
 
@@ -191,12 +193,13 @@ def test_reference_rejects_same_length_wrong_mitochondrial_sequence(
 ) -> None:
     catalogue = load_chm13_catalogue(_catalogue(tmp_path))
     fasta = tmp_path / "input.fa"
-    fasta.write_text(">unused\nA\n")
+    fasta.write_text(">unused\nA\n", encoding="utf-8")
     Path(str(fasta) + ".fai").write_text(
         "".join(
             f"{chrom}\t{contig.length}\t0\t1\t2\n"
             for chrom, contig in catalogue.contigs.items()
-        )
+        ),
+        encoding="utf-8",
     )
 
     def command(args: list[str], **_kwargs: object) -> object:

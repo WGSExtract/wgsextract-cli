@@ -111,7 +111,7 @@ def test_1103_native_encoded_haploid_variants_use_published_policy():
 
 def _vcf(path: Path, rows: list[str], **kwargs: str) -> str:
     plain = path.with_suffix("")
-    plain.write_text(_text(rows, **kwargs))
+    plain.write_text(_text(rows, **kwargs), encoding="utf-8")
     run_command(["bgzip", "-f", str(plain)])
     run_command(["tabix", "-f", "-p", "vcf", str(path)])
     return str(path)
@@ -172,7 +172,7 @@ def test_1248_item_3_split_reference_record_keeps_confidence_for_both_alts(tmp_p
 
 
 def _table(path: Path) -> list[dict[str, str]]:
-    lines = path.read_text().splitlines()
+    lines = path.read_text(encoding="utf-8").splitlines()
     assert any("not whether a variant causes disease" in ln for ln in lines[:4])
     return list(
         csv.DictReader((ln for ln in lines if not ln.startswith("#")), delimiter="\t")
@@ -195,7 +195,7 @@ def _run(tmp_path: Path, *argv: str) -> dict:
     except SystemExit as error:
         assert not error.code
     manifest = next(Path(args.outdir).glob("manifests/*.manifest.json"))
-    document = json.loads(manifest.read_text())
+    document = json.loads(manifest.read_text(encoding="utf-8"))
     errors = list(Draft202012Validator(results.load_schema()).iter_errors(document))
     assert not errors, errors
     return document
@@ -444,7 +444,8 @@ def test_1900_structural_discovery_excludes_other_participants_calls(tmp_path):
         "chr1\t30\t.\tA\t<DEL>\t50\tPASS\t.\tGT:CN\t0/0:2\t./.:1\n"
         "chr1\t40\t.\tA\t<DEL>\t50\tPASS\t.\tGT:CN\t0/1:1\t./.:.\n"
         "chr1\t45\t.\tA\t<DEL>\t50\tPASS\t.\tGT:CN\t0/0:2\t./1:.\n"
-        "chr1\t46\t.\tA\t<DEL>\t50\tPASS\t.\tGT:CN\t0/1:1\t0/.:.\n"
+        "chr1\t46\t.\tA\t<DEL>\t50\tPASS\t.\tGT:CN\t0/1:1\t0/.:.\n",
+        encoding="utf-8",
     )
     out = tmp_path / "selected.vcf.gz"
     with results.collecting(results.CommandResult(command="analyze comprehensive")):
@@ -502,7 +503,8 @@ def test_split_multiallelic_calls_are_not_judged_by_site_level_evidence(tmp_path
                 "300 . A G,T 200 . DP=30;MQ=60;DP4=0,0,28,2 GT:PL:AD:DP "
                 "1/2:255,255,255,255,0,255:0,28,2:30",
             )
-        )
+        ),
+        encoding="utf-8",
     )
     run_command(["bgzip", "-f", str(plain)])
     sites = _vcf(

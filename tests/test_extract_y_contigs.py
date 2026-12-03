@@ -232,7 +232,7 @@ def chromosome_scale_ref(tmp_path_factory):
     tmp_path = tmp_path_factory.mktemp("refs")
 
     def write(path, contigs):
-        with open(path, "w") as fasta:
+        with open(path, "w", encoding="utf-8") as fasta:
             for name, length in contigs:
                 fasta.write(f">{name}\n")
                 chunk = "A" * 60 + "\n"

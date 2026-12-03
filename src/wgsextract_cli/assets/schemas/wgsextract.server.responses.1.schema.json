@@ -43,6 +43,137 @@
         "version"
       ]
     },
+    "LibraryFile": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "BAM",
+            "CRAM",
+            "VCF",
+            "gVCF",
+            "FASTQ",
+            "RAW"
+          ]
+        },
+        "size_bytes": {
+          "type": "integer"
+        },
+        "status": {
+          "const": "ready"
+        },
+        "build": {
+          "type": "string"
+        },
+        "depth": {
+          "type": "number"
+        },
+        "sex": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "kind",
+        "size_bytes",
+        "status"
+      ]
+    },
+    "LibraryPerson": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LibraryFile"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "files"
+      ]
+    },
+    "Library": {
+      "type": "object",
+      "properties": {
+        "people": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LibraryPerson"
+          }
+        },
+        "unassigned": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LibraryFile"
+          }
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "people",
+        "unassigned",
+        "truncated"
+      ]
+    },
+    "LibraryDisk": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "free_bytes": {
+          "type": "integer"
+        },
+        "total_bytes": {
+          "type": "integer"
+        },
+        "reserved_bytes": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "free_bytes",
+        "total_bytes",
+        "reserved_bytes"
+      ]
+    },
+    "LibraryDisks": {
+      "type": "object",
+      "properties": {
+        "disks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LibraryDisk"
+          }
+        }
+      },
+      "required": [
+        "disks"
+      ]
+    },
     "Index": {
       "type": "object",
       "properties": {

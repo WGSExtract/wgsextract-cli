@@ -54,7 +54,11 @@ def assessment_control(operation: str) -> bool:
 
 def policy_state() -> dict[str, bool]:
     status = subprocess.run(
-        ["spctl", "--status"], check=True, capture_output=True, text=True
+        ["spctl", "--status"],
+        check=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
     ).stdout.strip()
     if status not in {"assessments enabled", "assessments disabled"}:
         raise RuntimeError(f"Unrecognized Gatekeeper status: {status!r}")

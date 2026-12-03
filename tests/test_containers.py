@@ -62,7 +62,7 @@ esac
 @pytest.fixture
 def docker(tmp_path, monkeypatch):
     path = tmp_path / "docker"
-    path.write_text(FAKE_DOCKER)
+    path.write_text(FAKE_DOCKER, encoding="utf-8")
     path.chmod(0o755)
     monkeypatch.setattr(containers, "get_tool_path", lambda _tool: str(path))
     return tmp_path
@@ -76,7 +76,7 @@ def test_oom_kill_stops_a_hung_container_with_the_given_error(docker):
             "image", ["tool"], [str(docker)], oom_error="out of memory"
         )
     assert time.monotonic() - started < 30
-    assert (docker / "killed").read_text().startswith("wgsextract-")
+    assert (docker / "killed").read_text(encoding="utf-8").startswith("wgsextract-")
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell fake")
@@ -87,7 +87,7 @@ def test_other_failures_keep_their_error(docker, monkeypatch):
     def stop_run():
         while not (docker / "run.pid").exists():
             time.sleep(0.05)
-        os.kill(int((docker / "run.pid").read_text()), 15)
+        os.kill(int((docker / "run.pid").read_text(encoding="utf-8")), 15)
 
     threading.Thread(target=stop_run, daemon=True).start()
     with pytest.raises(subprocess.CalledProcessError) as error:
@@ -134,7 +134,7 @@ def test_issue_1207_cancel_token_cleans_up_or_warns(
         worker.join()
         proc_registry.accept_new(scope)
     if refuse_removal:
-        name = (docker / "created").read_text().strip()
+        name = (docker / "created").read_text(encoding="utf-8").strip()
         assert name in caplog.text
         assert "daemon refused removal" in caplog.text
         return
@@ -142,7 +142,7 @@ def test_issue_1207_cancel_token_cleans_up_or_warns(
     assert not (docker / "created").exists()
     assert (
         (docker / ("removed" if before_start else "killed"))
-        .read_text()
+        .read_text(encoding="utf-8")
         .startswith("wgsextract-")
     )
 
@@ -166,7 +166,7 @@ def test_issue_1207_oom_stops_container_with_refusing_registry(docker):
         worker.join()
         proc_registry.accept_new(scope)
     assert not (docker / "running").exists()
-    assert (docker / "killed").read_text().startswith("wgsextract-")
+    assert (docker / "killed").read_text(encoding="utf-8").startswith("wgsextract-")
 
 
 def wait_for_file(path):
@@ -186,7 +186,7 @@ def test_issue_1207_mount_keeps_colons_and_csv_characters(tmp_path, monkeypatch)
     folder = tmp_path / 'sample: run, "a"'
     folder.mkdir()
     sample = folder / "sample.txt"
-    sample.write_text("mounted")
+    sample.write_text("mounted", encoding="utf-8")
     result = containers.run_container(
         "image", ["/bin/cat", str(sample)], [str(sample)], capture_output=True
     )

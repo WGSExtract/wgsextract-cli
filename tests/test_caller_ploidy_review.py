@@ -103,7 +103,7 @@ def test_custom_open_bound_is_split_at_its_finite_end(sex_par, request):
     require_bare_name_fakes()
     request.getfixturevalue("gatk")
     (sex_par.root / f"ploidy_{sex_par.ref.stem}.txt").write_text(
-        f"chrX * {sex_par.boundary} M 1\n* * * * 2\n"
+        f"chrX * {sex_par.boundary} M 1\n* * * * 2\n", encoding="utf-8"
     )
     run_wgsextract("sample", "set", "--input", str(sex_par.bam), "--sex", "Male")
     out = sex_par.root / "open-bound"
@@ -119,7 +119,7 @@ def test_installed_neutral_autosomal_table_does_not_infer_sex(sex_par, request):
     require_bare_name_fakes()
     request.getfixturevalue("gatk")
     (sex_par.root / f"ploidy_{sex_par.ref.stem}.txt").write_text(
-        "chr20 1 1500 M 2\n* * * M 2\n* * * F 2\n"
+        "chr20 1 1500 M 2\n* * * M 2\n* * * F 2\n", encoding="utf-8"
     )
     out = sex_par.root / "neutral"
     result = api.vcf.gatk(
@@ -172,7 +172,7 @@ def test_1241_policy_publishes_once_without_hard_links(
         observed = set(pool.map(publish, range(16)))
     assert len(observed) == 1
     assert len(observed.pop().splitlines()) == 1000
-    next(folder.glob("policy-*.bed")).write_text("chrX\t0\t1\n")
+    next(folder.glob("policy-*.bed")).write_text("chrX\t0\t1\n", encoding="utf-8")
     with pytest.raises(WGSExtractError, match="policy input has changed"):
         write_intervals(folder / "policy.bed", intervals)
 

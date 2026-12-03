@@ -58,7 +58,9 @@ def test_776_local_push_refreshes_without_github_and_retains_deleted_idea_notes(
             "http://127.0.0.1:1/unreachable.git",
         )
         git(source, "checkout", "-b", "work/draft")
-        (source / "gui/mockups/index.html").write_text("Local-only unpushed change")
+        (source / "gui/mockups/index.html").write_text(
+            "Local-only unpushed change", encoding="utf-8"
+        )
         git(source, "add", ".")
         git(source, "commit", "-m", "unpublished idea")
         subprocess.run(
@@ -90,7 +92,9 @@ def test_776_local_push_refreshes_without_github_and_retains_deleted_idea_notes(
             == "/local/x/index.html"
         )
         git(remote, "checkout", "main")
-        (remote / "gui/mockups/index.html").write_text("Refreshed GitHub main")
+        (remote / "gui/mockups/index.html").write_text(
+            "Refreshed GitHub main", encoding="utf-8"
+        )
         git(remote, "add", ".")
         git(remote, "commit", "-m", "GitHub refresh")
         git(

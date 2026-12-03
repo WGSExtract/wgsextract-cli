@@ -115,7 +115,8 @@ def test_pbmm2_fastq_retains_unmapped_reads_and_all_subreads(
     reads = tmp_path / "subreads.fastq"
     reads.write_text(
         f"@movie/1/0_1000\n{seq[500:1500]}\n+\n{'I' * 1000}\n"
-        f"@movie/1/1000_2000\n{'N' * 1000}\n+\n{'I' * 1000}\n"
+        f"@movie/1/1000_2000\n{'N' * 1000}\n+\n{'I' * 1000}\n",
+        encoding="utf-8",
     )
     _fake_pbmm2(tmp_path, monkeypatch)
     result = api.align.align(
@@ -230,7 +231,9 @@ def test_long_reads_in_fasta_keep_their_missing_qualities(tmp_path, genome, plat
     up a quality for every base; minimap2 reading the FASTA writes QUAL '*'."""
     seq, ref = genome
     fasta = tmp_path / "reads.fa"
-    fasta.write_text(f">r1\n{seq[500:2500]}\n>r2\n{_revcomp(seq[4000:6000])}\n")
+    fasta.write_text(
+        f">r1\n{seq[500:2500]}\n>r2\n{_revcomp(seq[4000:6000])}\n", encoding="utf-8"
+    )
     out = tmp_path / "out"
 
     run_wgsextract(

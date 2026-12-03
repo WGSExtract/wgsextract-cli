@@ -68,7 +68,7 @@ def test_only_settled_cyrius_calls_go_to_pharmcat(
         json.dumps(
             {"s": {"Genotype": genotype, "Filter": filter_, "Call_info": call_info,
                    "Total_CN": 3, "Total_CN_raw": 3.02, "Median_depth": 31.0}}
-        )
+        ), encoding="utf-8"
     )  # fmt: skip
     assert parse_cyrius(str(path)).outside_call == outside_call
 
@@ -82,7 +82,7 @@ def test_t1k_calls_need_confident_alleles_that_agree_at_two_fields(tmp_path):
         "HLA-DRB4\t1\tHLA-DRB4*01:03:02,HLA-DRB4*01:124\t0.2\t5\t.\t0\t-1\t",
         "HLA-Y\t0\t.\t0\t-1\t.\t0\t-1\t",
     ]
-    path.write_text("\n".join(rows) + "\n")
+    path.write_text("\n".join(rows) + "\n", encoding="utf-8")
     calls = {call.gene: call for call in parse_t1k(str(path))}
 
     assert calls["HLA-A"].diplotype(two_field) == "*32:01/*02:01"

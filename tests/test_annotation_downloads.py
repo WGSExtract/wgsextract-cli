@@ -208,7 +208,8 @@ def _indexed_sites(tmp_path, name, alt="G"):
     plain.write_text(
         "##fileformat=VCFv4.2\n"
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
-        f"1\t10\t.\tA\t{alt}\t.\tPASS\t.\n"
+        f"1\t10\t.\tA\t{alt}\t.\tPASS\t.\n",
+        encoding="utf-8",
     )
     return Path(bgzip_index(plain))
 
@@ -321,7 +322,7 @@ def test_1901_gnomad_keeps_url_bound_resume_state(tmp_path, monkeypatch, server,
     if state == "segmented":
         record["received"] = {"0": offset}
     sidecar = Path(f"{partial}.{'segments' if state == 'segmented' else 'source'}")
-    sidecar.write_text(json.dumps(record))
+    sidecar.write_text(json.dumps(record), encoding="utf-8")
 
     with network_options("full", allow_large=True):
         assert processing.download_gnomad(str(tmp_path))
@@ -397,7 +398,7 @@ def test_1901_recompressed_clinvar_manifest_matches_the_installed_vcf(
 
     dest = tmp_path / "downloads/clinvar_hg38.vcf.gz"
     assert dest.read_bytes() != raw
-    expected = json.loads(manifest_path(dest).read_text())["sha256"]
+    expected = json.loads(manifest_path(dest).read_text(encoding="utf-8"))["sha256"]
     assert expected == hashlib.sha256(dest.read_bytes()).hexdigest()
 
     api.ref.clinvar(api.RefClinvarParams(ref=tmp_path))

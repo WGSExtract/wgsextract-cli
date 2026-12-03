@@ -53,6 +53,7 @@ def test_duplicates_stay_quarantined_and_aliases_normalize(tmp_path: Path) -> No
         "rs1\t20\t1\tAA\nrs1\t20\t2\tGG\nrs1\t20\t3\tAA\n"
         "rs2\t23\t1\tA\nrs3\t26\t1\tC\nrs4\tXY\t1\tGG\n"
         "rs5\t1\t1\t--\nrs5\t1\t1\tAA\nrs6\t1\t1\tID\n",
+        encoding="utf-8",
         newline="\n",
     )
     calls = read_chip_export(path, "CombinedKit")
@@ -68,6 +69,7 @@ def test_real_ftdna_unplaced_probes_remain_missing(tmp_path: Path) -> None:
     path.write_text(
         "RSID,CHROMOSOME,POSITION,RESULT\n"
         "unplaced-probe,0,0,--\nrs1,20,0,AA\nrs2,20,10,AA\n",
+        encoding="utf-8",
         newline="\n",
     )
     assert read_chip_export(path, "FTDNA_V3") == {
@@ -85,6 +87,7 @@ def test_malformed_genotypes_cannot_inflate_concordance(tmp_path: Path) -> None:
             f"rs{number}\t20\t{number}\t{gt}\n"
             for number, gt in enumerate(malformed, 1)
         ),
+        encoding="utf-8",
         newline="\n",
     )
     calls = read_chip_export(path, "CombinedKit")
@@ -98,6 +101,7 @@ def test_incomplete_ancestry_pairs_are_not_haploid_calls(tmp_path: Path) -> None
     path = tmp_path / "ancestry.tsv"
     path.write_text(
         "rs1\t23\t10\tA\t\nrs2\t23\t11\t\tA\nrs3\t23\t12\tAA\t\nrs4\t23\t13\tA\tA\n",
+        encoding="utf-8",
         newline="\n",
     )
     calls = read_chip_export(path, "Ancestry_V2")
@@ -151,7 +155,7 @@ def test_malformed_data_fails_instead_of_inflating_concordance(
     tmp_path: Path, line: str
 ) -> None:
     path = tmp_path / "bad.txt"
-    path.write_text(line, newline="\n")
+    path.write_text(line, encoding="utf-8", newline="\n")
     with pytest.raises(ValueError, match="Invalid chip"):
         read_chip_export(path, "CombinedKit")
 
@@ -162,8 +166,8 @@ def test_report_cli_contains_only_aggregate_counts(
     truth = tmp_path / "synthetic-truth.tsv"
     kit = tmp_path / "synthetic-kit.csv"
     report = tmp_path / "report.json"
-    truth.write_text("rs999\t20\t10\tC/T\n", newline="\n")
-    kit.write_text('"rs999","20","10","TC"\n', newline="\n")
+    truth.write_text("rs999\t20\t10\tC/T\n", encoding="utf-8", newline="\n")
+    kit.write_text('"rs999","20","10","TC"\n', encoding="utf-8", newline="\n")
     monkeypatch.setattr(
         "sys.argv",
         [
@@ -177,7 +181,7 @@ def test_report_cli_contains_only_aggregate_counts(
         ],
     )
     main()
-    text = report.read_text()
+    text = report.read_text(encoding="utf-8")
     assert "rs999" not in text and "synthetic" not in text and "TC" not in text
     result = json.loads(text)["MyHeritage_V1"]
     assert result["total"]["concordance"] == 1

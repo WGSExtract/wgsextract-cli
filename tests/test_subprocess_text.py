@@ -171,17 +171,18 @@ with signal_handlers():
             [sys.executable, "-c", script],
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=30,
         )
         assert proc.returncode == 130, proc.stderr
-        pid = int(pid_file.read_text())
+        pid = int(pid_file.read_text(encoding="utf-8"))
         with pytest.raises(ProcessLookupError):
             os.kill(pid, 0)
         pid_file.unlink()
     finally:
         if pid_file.exists():
             with suppress(ProcessLookupError):
-                os.kill(int(pid_file.read_text()), signal.SIGKILL)
+                os.kill(int(pid_file.read_text(encoding="utf-8")), signal.SIGKILL)
 
 
 @pytest.mark.parametrize("inherits_output", [True, False])

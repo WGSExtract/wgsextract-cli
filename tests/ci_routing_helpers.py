@@ -40,4 +40,5 @@ def run_router(root: Path, base: str, *args: str) -> str:
         ],
         cwd=root,
         text=True,
+        encoding="utf-8",
     )

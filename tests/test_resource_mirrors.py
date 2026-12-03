@@ -57,7 +57,7 @@ def mirror_catalog(tmp_path, monkeypatch):
         }
         server.files.update({f"mirror-{i}": chunk for i, chunk in enumerate(chunks)})
         server.files["upstream"] = payload
-        manifest.write_text(json.dumps({"resources": [entry]}))
+        manifest.write_text(json.dumps({"resources": [entry]}), encoding="utf-8")
         resource_mirrors.resources.cache_clear()
         return entry
 
@@ -80,7 +80,7 @@ def test_1046_prefers_verified_mirror_and_reassembles_parts(
     entry = mirror_catalog(source, payload, split=split)
     target = tmp_path / "download"
     orphan = Path(str(target) + ".partial.source")
-    orphan.write_text("stale source marker")
+    orphan.write_text("stale source marker", encoding="utf-8")
     assert download_file(entry["upstream_url"], str(target), use_cache=False)
     assert target.read_bytes() == payload
     assert "upstream" not in source.paths
@@ -108,7 +108,8 @@ def test_1046_bad_mirror_warns_and_installs_verified_upstream(
         work.mkdir()
         (work / "part0000.partial").write_bytes(payload[:4])
         (work / "part0000.partial.source").write_text(
-            hashlib.sha256(entry["parts"][0]["url"].encode()).hexdigest()
+            hashlib.sha256(entry["parts"][0]["url"].encode()).hexdigest(),
+            encoding="utf-8",
         )
     with caplog.at_level(logging.WARNING):
         assert download_file(entry["upstream_url"], str(target), use_cache=False)
@@ -346,7 +347,7 @@ def test_1046_gnomad_stream_restarts_without_duplicate_af_rows(
         str(tmp_path / "library"), workers=1, attempts=1, download=True
     )
     table = tmp_path / "library/downloads/gnomad_hg38.tsv.gz"
-    with gzip.open(table, "rt") as output:
+    with gzip.open(table, "rt", encoding="utf-8") as output:
         assert output.read().splitlines()[-2:] == [
             "chr1\t100\tA\tG\t0.25\t0.5\t1\t0.125",
             "chr1\t200\tC\tT\t0.5\t.\t.\t.",
@@ -609,7 +610,7 @@ def test_1046_publisher_splits_records_and_keeps_attribution(
         if args[:2] == ("release", "download"):
             directory = Path(args[args.index("--dir") + 1])
             name = args[args.index("--pattern") + 1]
-            (directory / name).write_text(release[name]["content"])
+            (directory / name).write_text(release[name]["content"], encoding="utf-8")
             return ""
         pytest.fail(f"Unexpected GitHub operation: {args[:2]}")
 
@@ -657,13 +658,16 @@ def test_1046_publisher_splits_records_and_keeps_attribution(
     assert release == before_assets
     assert source.paths == before_requests
     manifest = tmp_path / "manifest.json"
-    manifest.write_text(json.dumps({"resources": [entry]}))
+    manifest.write_text(json.dumps({"resources": [entry]}), encoding="utf-8")
     monkeypatch.setattr(publisher, "MANIFEST", manifest)
     publisher.activate(tmp_path / "publish", "download-resources-test")
-    activated = json.loads(manifest.read_text())["resources"][0]
+    activated = json.loads(manifest.read_text(encoding="utf-8"))["resources"][0]
     assert activated["parts"] == record["parts"]
     assert activated["sha256"] == hashlib.sha256(payload).hexdigest()
-    manifest.write_text(json.dumps({"resources": [dict(entry, redistributable=False)]}))
+    manifest.write_text(
+        json.dumps({"resources": [dict(entry, redistributable=False)]}),
+        encoding="utf-8",
+    )
     with pytest.raises(ValueError, match="upstream-only"):
         publisher.activate(tmp_path / "publish", "download-resources-test")
     with pytest.raises(ValueError, match="upstream-only"):
@@ -678,11 +682,12 @@ def test_1046_pr_inventory_compares_composed_urls_not_changed_code(tmp_path):
         root = tmp_path / version
         (root / "src").mkdir(parents=True)
         (root / "tests").mkdir()
-        (root / "src/urls.py").write_text(f'VERSION = "{version}"\n')
+        (root / "src/urls.py").write_text(f'VERSION = "{version}"\n', encoding="utf-8")
         (root / "tests/test_remote_downloads.py").write_text(
             "from urls import VERSION\n"
             "def _download_urls():\n"
-            '    return [f"https://upstream/data-v{VERSION}", "https://outage/unchanged"]\n'
+            '    return [f"https://upstream/data-v{VERSION}", "https://outage/unchanged"]\n',
+            encoding="utf-8",
         )
         snapshots.append(checks.snapshot(root))
     assert checks.changed_urls(*snapshots) == {"https://upstream/data-v2": {}}

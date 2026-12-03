@@ -26,6 +26,7 @@ def _samtools(*args: str, stdin: str | None = None) -> str:
         input=stdin,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=True,
     ).stdout
 
@@ -55,7 +56,7 @@ def _aligned(path: Path, rg: bool = False, ref=None) -> str:
     )
     sam = header + "".join(r + "\n" for r in records)
     unsorted = path.with_suffix(".unsorted.sam")
-    unsorted.write_text(sam)
+    unsorted.write_text(sam, encoding="utf-8")
     ref_opt = ["--reference", str(ref)] if ref else []
     out_fmt = path.suffix[1:]
     _samtools("sort", "-O", out_fmt, *ref_opt, "-o", str(path), str(unsorted))
@@ -129,7 +130,7 @@ def test_cram_input_needs_and_uses_its_reference(tmp_path):
 
 def test_single_end_gzipped_fastq_with_platform_override(tmp_path):
     fq = tmp_path / "HG002.read1.fastq.gz"
-    with gzip.open(fq, "wt") as f:
+    with gzip.open(fq, "wt", encoding="utf-8") as f:
         f.write("@m1\nACGTA\n+\nIIIII\n@m0\nTTGCA\n+\n!!!!!\n")
     run_wgsextract("bam", "to-ubam", "--r1", str(fq), "--platform", "PACBIO")
     out = tmp_path / "WGSEv6" / "HG002_unaligned.bam"
@@ -144,7 +145,7 @@ def test_single_end_gzipped_fastq_with_platform_override(tmp_path):
 
 def test_undetectable_platform_warns(tmp_path, caplog):
     fq = tmp_path / "x.fq"
-    fq.write_text("@read7\nACGT\n+\nIIII\n")
+    fq.write_text("@read7\nACGT\n+\nIIII\n", encoding="utf-8")
     with caplog.at_level(logging.WARNING):
         run_wgsextract("bam", "to-ubam", "--r1", str(fq))
     assert "pass --platform" in caplog.text
@@ -172,9 +173,9 @@ def test_bad_inputs_are_rejected(tmp_path, argv, message):
         "missing": tmp_path / "m.fq",
     }
     paths["sam"] = tmp_path / "a.sam"
-    paths["sam"].write_text("r\t4\t*\t0\t0\t*\t*\t0\t0\tA\tI\n")
+    paths["sam"].write_text("r\t4\t*\t0\t0\t*\t*\t0\t0\tA\tI\n", encoding="utf-8")
     paths["bam"].write_bytes(gzip.compress(b"BAM\1"))
-    paths["fq"].write_text("@r\nA\n+\nI\n")
+    paths["fq"].write_text("@r\nA\n+\nI\n", encoding="utf-8")
     argv = [a.format(**paths) for a in argv]
     with pytest.raises(WGSExtractError, match=message):
         run_wgsextract("bam", "to-ubam", *argv)
@@ -182,14 +183,16 @@ def test_bad_inputs_are_rejected(tmp_path, argv, message):
 
 def test_insufficient_space_and_failed_pipeline_leave_no_output(tmp_path, monkeypatch):
     fq = tmp_path / "x.fq"
-    fq.write_text("@read7\nACGT\n+\nIIII\n")
+    fq.write_text("@read7\nACGT\n+\nIIII\n", encoding="utf-8")
     monkeypatch.setattr(_bam_ubam, "check_free_space", lambda *_: False)
     with pytest.raises(WGSExtractError, match="Insufficient free disk space"):
         run_wgsextract("bam", "to-ubam", "--r1", str(fq))
     monkeypatch.setattr(_bam_ubam, "check_free_space", lambda *_: True)
 
     def broken(stages, description=""):
-        Path(stages[-1][stages[-1].index("-o") + 1]).write_text("partial")
+        Path(stages[-1][stages[-1].index("-o") + 1]).write_text(
+            "partial", encoding="utf-8"
+        )
         raise subprocess.CalledProcessError(1, stages[0])
 
     monkeypatch.setattr(_bam_ubam, "run_pipeline", broken)
@@ -214,8 +217,8 @@ def test_uppercase_fastq_extension_is_stripped(tmp_path):
 def test_bcl2fastq_read_one_suffix_is_not_the_sample_name(tmp_path):
     r1 = tmp_path / "Sample_S1_L001_R1_001.fastq"
     r2 = tmp_path / "Sample_S1_L001_R2_001.fastq"
-    r1.write_text(f"@{_NAME.format(1)} 1:N:0:1\nACGT\n+\nIIII\n")
-    r2.write_text(f"@{_NAME.format(1)} 2:N:0:1\nACGT\n+\nIIII\n")
+    r1.write_text(f"@{_NAME.format(1)} 1:N:0:1\nACGT\n+\nIIII\n", encoding="utf-8")
+    r2.write_text(f"@{_NAME.format(1)} 2:N:0:1\nACGT\n+\nIIII\n", encoding="utf-8")
     run_wgsextract("bam", "to-ubam", "--r1", str(r1), "--r2", str(r2))
     (out,) = (tmp_path / "WGSEv6").glob("*_unaligned.bam")
     assert "R1" not in out.name
@@ -227,6 +230,6 @@ def test_bcl2fastq_read_one_suffix_is_not_the_sample_name(tmp_path):
 
 def test_single_end_fastq_with_slash_one_names_stays_unpaired(tmp_path):
     fq = tmp_path / "se.fq"
-    fq.write_text("@HWI-ST1234:8:1101:1000:2000#0/1\nACGT\n+\nIIII\n")
+    fq.write_text("@HWI-ST1234:8:1101:1000:2000#0/1\nACGT\n+\nIIII\n", encoding="utf-8")
     run_wgsextract("bam", "to-ubam", "--r1", str(fq), "--platform", "ILLUMINA")
     assert [r[1] for r in _reads(tmp_path / "WGSEv6" / "se_unaligned.bam")] == ["4"]

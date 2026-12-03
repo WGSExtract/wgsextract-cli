@@ -214,7 +214,9 @@ def contigs(reference: str) -> list[tuple[str, int]]:
     from the FASTA (samtools dict) without writing beside it."""
     fai = Path(reference + ".fai")
     if fai.is_file():
-        rows = [line.split("\t") for line in fai.read_text().splitlines()]
+        rows = [
+            line.split("\t") for line in fai.read_text(encoding="utf-8").splitlines()
+        ]
         return [(row[0], int(row[1])) for row in rows if len(row) > 1]
     found = []
     text = run_command(["samtools", "dict", reference], capture_output=True).stdout

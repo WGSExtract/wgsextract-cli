@@ -110,7 +110,7 @@ def _present(*parts: str | None) -> str:
 
 
 def parse_cyrius(json_path: str) -> CyriusCall:
-    with open(json_path) as f:
+    with open(json_path, encoding="utf-8") as f:
         result = next(iter(json.load(f).values()))
     raw = result.get("Raw_star_allele")
     # A list of candidate haplotype sets ("*1_*4"); a plain string for the
@@ -162,7 +162,7 @@ def rescue_alt_reads(
         threads, SAMTOOLS_SORT_DEFAULT_MEMORY, input_bytes=None
     )
 
-    with open(region_bed) as f:
+    with open(region_bed, encoding="utf-8") as f:
         norm = [
             (fields[0], int(fields[1]), int(fields[2]))
             for fields in (line.split("\t") for line in f)
@@ -247,7 +247,7 @@ def run_cyp2d6(params: TypingCyp2d6Params) -> None:
     ) as work:
         reads = rescue_alt_reads(aln, region_bed, alts, work) if alts else aln.path
         manifest = str(Path(work, "manifest.txt"))
-        with open(manifest, "w", newline="\n") as f:
+        with open(manifest, "w", encoding="utf-8", newline="\n") as f:
             f.write(str(absolute_path(reads)) + "\n")
         command = [*cyrius, "-m", manifest, "-g", genome, "-o", work, "-p", prefix]
         if reads.lower().endswith(".cram"):

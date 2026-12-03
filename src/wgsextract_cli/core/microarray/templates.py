@@ -176,8 +176,8 @@ DELTA_EXTENSIONS = (".gz", DELTA_SUFFIX)
 
 def _open_template(path: str) -> TextIO:
     if path.endswith(".gz"):
-        return gzip.open(path, "rt")
-    return open(path)
+        return gzip.open(path, "rt", encoding="utf-8")
+    return open(path, encoding="utf-8")
 
 
 # A delta's base may itself be a delta, this many deep.
@@ -230,7 +230,7 @@ def delta_bases(path: str | Path) -> list[Path]:
     current = str(path)
     while current.endswith(DELTA_SUFFIX) and len(bases) < _MAX_DELTA_DEPTH:
         try:
-            with gzip.open(current, "rt") as f:
+            with gzip.open(current, "rt", encoding="utf-8") as f:
                 header = f.readline().rstrip("\n").split("\t")
         except OSError:
             break
@@ -244,7 +244,7 @@ def delta_bases(path: str | Path) -> list[Path]:
 
 
 def _delta_rows(path: str, depth: int) -> Iterator[tuple[str, str, str]]:
-    with gzip.open(path, "rt") as f:
+    with gzip.open(path, "rt", encoding="utf-8") as f:
         header = f.readline().rstrip("\n").split("\t")
         base_info = get_template_format(header[-1]) if len(header) == 2 else None
         if header[0] != "#base" or base_info is None or base_info["parts"] != 1:
@@ -272,7 +272,7 @@ def _delta_rows(path: str, depth: int) -> Iterator[tuple[str, str, str]]:
 def _template_corrections() -> dict[tuple[str, str, str], str]:
     """{(template, ID, position): corrected position} from corrections.tsv."""
     corrections: dict[tuple[str, str, str], str] = {}
-    with open(_PACKAGED_TEMPLATES / "corrections.tsv") as f:
+    with open(_PACKAGED_TEMPLATES / "corrections.tsv", encoding="utf-8") as f:
         for line in f:
             if line.startswith("#") or not line.strip():
                 continue
@@ -320,7 +320,7 @@ def _valid_delta_chain(path: str) -> bool:
         if not current.endswith(DELTA_SUFFIX):
             return Path(current).exists()
         try:
-            with gzip.open(current, "rt") as f:
+            with gzip.open(current, "rt", encoding="utf-8") as f:
                 header = f.readline().rstrip("\n").split("\t")
         except OSError:
             return False
@@ -423,7 +423,7 @@ def liftover_hg38_to_hg19(
     records: list[tuple[str, str]] = []
     coordinates: list[tuple[str, int]] = []
 
-    with open(input_txt) as f_source:
+    with open(input_txt, encoding="utf-8") as f_source:
         for line in f_source:
             if line.startswith("#"):
                 headers.append(line)
@@ -453,7 +453,7 @@ def liftover_hg38_to_hg19(
             f"{counts.collision:,} sharing an hg19 position with another site."
         )
 
-    with open(output_txt, "w", newline="\n") as f:
+    with open(output_txt, "w", encoding="utf-8", newline="\n") as f:
         # 1. Use preserved headers from source if any
         if headers:
             f.writelines(headers)
@@ -462,7 +462,7 @@ def liftover_hg38_to_hg19(
             for templates_root in _resolve_templates_roots(templates_dir):
                 head_path = str(Path(templates_root, "head", "23andMe_V3.txt"))
                 if Path(head_path).exists():
-                    with open(head_path) as f_h:
+                    with open(head_path, encoding="utf-8") as f_h:
                         f.writelines(f_h.readlines())
                     break
 
@@ -673,7 +673,7 @@ def convert_to_vendor_format(
     called_by_rsid: dict[str, str] = {}
     check_rsids = bool(identity and identity.resolve_rsids)
     identity_counts: Counter[str] = Counter()
-    with open(combined_kit_txt) as f:
+    with open(combined_kit_txt, encoding="utf-8") as f:
         for line in f:
             if line.startswith("#"):
                 continue
@@ -720,7 +720,7 @@ def convert_to_vendor_format(
     tmp_path = output_path + ".tmp"
     autosomal = GenotypeTally()
     try:
-        with open(tmp_path, "w", newline="") as f_out:
+        with open(tmp_path, "w", encoding="utf-8", newline="") as f_out:
             f_out.write(head)
             for body_template in body_templates:
                 for t_id, t_chrom, t_pos in template_rows(format_name, body_template):

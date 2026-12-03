@@ -106,7 +106,7 @@ class LongRun:
     def __enter__(self) -> LongRun:
         try:
             _make_run_dir(self.root)
-            self._lock = (self.root / ".lock").open("a")
+            self._lock = (self.root / ".lock").open("a", encoding="utf-8")
             try:
                 fcntl.flock(self._lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BaseException:
@@ -222,13 +222,16 @@ class LongRun:
         """Compare local CRAM header identities with a FASTA or a pinned SAM dictionary."""
         cram, reference = _input(cram), _input(reference)
         header = subprocess.check_output(
-            [samtools, "view", "-H", str(cram)], text=True, timeout=60
+            [samtools, "view", "-H", str(cram)], text=True, encoding="utf-8", timeout=60
         )
         ref = (
             reference.read_text(encoding="utf-8")
             if dictionary
             else subprocess.check_output(
-                [samtools, "dict", str(reference)], text=True, timeout=600
+                [samtools, "dict", str(reference)],
+                text=True,
+                encoding="utf-8",
+                timeout=600,
             )
         )
         expected = _m5(ref)

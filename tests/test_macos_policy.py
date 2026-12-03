@@ -60,16 +60,18 @@ class FakeSSH:
 
     def __init__(self, folder: Path, *replies: tuple[int, str, str]) -> None:
         self.replies = folder / "replies.json"
-        self.replies.write_text(json.dumps(replies))
+        self.replies.write_text(json.dumps(replies), encoding="utf-8")
         script = folder / "ssh.py"
-        script.write_text(_FAKE_SSH)
+        script.write_text(_FAKE_SSH, encoding="utf-8")
         self.command = [sys.executable, str(script), str(self.replies)]
 
     def calls(self) -> list[dict[str, object]]:
         log = Path(str(self.replies) + ".calls")
         if not log.exists():
             return []
-        return [json.loads(line) for line in log.read_text().splitlines()]
+        return [
+            json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()
+        ]
 
 
 @pytest.fixture
@@ -98,7 +100,7 @@ def test_policy_probe_runs_the_guest_script_over_ssh(
     [call] = ssh.calls()
     assert call["command"] == ["/usr/bin/python3 -"]
     guest = SCRIPTS / "guest" / "macos-policy.py"
-    assert call["stdin"] == guest.read_text()
+    assert call["stdin"] == guest.read_text(encoding="utf-8")
 
 
 def test_boot_ssh_drop_is_retried(
@@ -137,7 +139,9 @@ def test_healthy_policy_does_not_reconfigure_settings(
     ssh = FakeSSH(tmp_path, _healthy(policy))
     evidence = tmp_path / "evidence"
     policy.restore(ssh.command, tmp_path / "absent-vnc-log", evidence)
-    assert (evidence / "policy-before.json").read_text() == _healthy(policy)[1]
+    assert (evidence / "policy-before.json").read_text(encoding="utf-8") == _healthy(
+        policy
+    )[1]
     assert len(ssh.calls()) == 1
 
 
@@ -161,9 +165,13 @@ def test_oracle_rejects_missing_or_incomplete_policy(
     module = importlib.util.module_from_spec(spec)
     monkeypatch.setitem(sys.modules, "oracle", module)
     spec.loader.exec_module(module)
-    (tmp_path / "gatekeeper-status.txt").write_text("assessments enabled")
+    (tmp_path / "gatekeeper-status.txt").write_text(
+        "assessments enabled", encoding="utf-8"
+    )
     if state is not None:
-        (tmp_path / "gatekeeper-policy.json").write_text(json.dumps(state))
+        (tmp_path / "gatekeeper-policy.json").write_text(
+            json.dumps(state), encoding="utf-8"
+        )
     oracle = module.Oracle(tmp_path, "nonce", {})
     oracle.check_gatekeeper_enabled()
     assert oracle.checks[0].ok

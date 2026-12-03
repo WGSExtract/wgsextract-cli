@@ -181,13 +181,16 @@ def test_1895_table_selects_contigs_only_listed_in_the_index(tmp_path):
         "##contig=<ID=chr1,length=100>\n"
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
         "chr1\t10\t.\tA\tG\t50\tPASS\t.\n"
-        "chr2\t20\t.\tC\tT\t50\tPASS\t.\n"
+        "chr2\t20\t.\tC\tT\t50\tPASS\t.\n",
+        encoding="utf-8",
     )
     vcf = bgzip_index(plain)
     run_wgsextract(
         "vcf", "table", "--vcf-input", vcf, "--outdir", str(tmp_path),
         "--no-sqlite", "--region", "2:20",
     )  # fmt: skip
-    with (tmp_path / "undeclared_variants.tsv").open(newline="") as stream:
+    with (tmp_path / "undeclared_variants.tsv").open(
+        encoding="utf-8", newline=""
+    ) as stream:
         rows = csv.DictReader(stream, delimiter="\t")
         assert [(row["pos"], row["alt"]) for row in rows] == [("20", "T")]

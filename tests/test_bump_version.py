@@ -46,43 +46,50 @@ def test_1537_bumps_release_versions_without_an_openapi_checkout_file(bump, tmp_
     # #1537: an installer-pin bump doesn't need or edit the release history.
     assert bump.main(["bump", "9.8.7"]) == 0
     for name in FILES:
-        assert '"9.8.7"' in (tmp_path / name).read_text()
+        assert '"9.8.7"' in (tmp_path / name).read_text(encoding="utf-8")
     # Issue #510: the app ships in the same release, so it bundles this CLI.
-    assert (tmp_path / GUI_TAG).read_text() == "v9.8.7\n"
+    assert (tmp_path / GUI_TAG).read_text(encoding="utf-8") == "v9.8.7\n"
     # The CLI site names it as the current release; past releases stay.
-    home = (tmp_path / "site_src/index.md").read_text()
+    home = (tmp_path / "site_src/index.md").read_text(encoding="utf-8")
     assert "The current release is [v9.8.7]" in home
-    assert (
-        "WGS Extract CLI v9.8.7 uses Pixi"
-        in (tmp_path / "site_src/install.md").read_text()
+    assert "WGS Extract CLI v9.8.7 uses Pixi" in (
+        tmp_path / "site_src/install.md"
+    ).read_text(encoding="utf-8")
+    assert "Since v0.6.6" in (tmp_path / "site_src/install.md").read_text(
+        encoding="utf-8"
     )
-    assert "Since v0.6.6" in (tmp_path / "site_src/install.md").read_text()
     # The app site offers that release's installers from this repository.
     download = (
         "https://github.com/WGSExtract/wgsextract-cli/releases/download/"
         "v9.8.7/WGSExtract_9.8.7_x64-setup.exe"
     )
-    assert download in (tmp_path / "gui/site_src/index.md").read_text()
-    assert download in (tmp_path / "gui/site/index.html").read_text()
+    assert download in (tmp_path / "gui/site_src/index.md").read_text(encoding="utf-8")
+    assert download in (tmp_path / "gui/site/index.html").read_text(encoding="utf-8")
 
 
 def test_a_failed_app_bump_changes_nothing(bump, tmp_path):
-    before = {name: (tmp_path / name).read_text() for name in FILES}
-    (tmp_path / "gui/devdocs/distribution.md").write_text("no version here\n")
+    before = {name: (tmp_path / name).read_text(encoding="utf-8") for name in FILES}
+    (tmp_path / "gui/devdocs/distribution.md").write_text(
+        "no version here\n", encoding="utf-8"
+    )
     assert bump.main(["bump", "9.8.7"]) == 1
-    assert {name: (tmp_path / name).read_text() for name in FILES} == before
-    assert (tmp_path / GUI_TAG).read_text() != "v9.8.7\n"
+    assert {
+        name: (tmp_path / name).read_text(encoding="utf-8") for name in FILES
+    } == before
+    assert (tmp_path / GUI_TAG).read_text(encoding="utf-8") != "v9.8.7\n"
 
 
 def test_a_site_page_without_the_version_changes_nothing(bump, tmp_path):
-    before = {name: (tmp_path / name).read_text() for name in FILES}
-    (tmp_path / "site_src/install.md").write_text("no version here\n")
+    before = {name: (tmp_path / name).read_text(encoding="utf-8") for name in FILES}
+    (tmp_path / "site_src/install.md").write_text("no version here\n", encoding="utf-8")
     assert bump.main(["bump", "9.8.7"]) == 1
-    assert {name: (tmp_path / name).read_text() for name in FILES} == before
+    assert {
+        name: (tmp_path / name).read_text(encoding="utf-8") for name in FILES
+    } == before
 
 
 def test_a_failed_write_changes_nothing(bump, tmp_path, monkeypatch):
-    before = {name: (tmp_path / name).read_text() for name in FILES}
+    before = {name: (tmp_path / name).read_text(encoding="utf-8") for name in FILES}
     real_replace = Path.replace
 
     def fail_on_pixi(self, target):
@@ -92,5 +99,7 @@ def test_a_failed_write_changes_nothing(bump, tmp_path, monkeypatch):
 
     monkeypatch.setattr(Path, "replace", fail_on_pixi)
     assert bump.main(["bump", "9.8.7"]) == 1
-    assert {name: (tmp_path / name).read_text() for name in FILES} == before
+    assert {
+        name: (tmp_path / name).read_text(encoding="utf-8") for name in FILES
+    } == before
     assert not list(tmp_path.rglob("*.bump"))

@@ -343,6 +343,16 @@ class Handler(LimitedHandler):
     def health(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
         self._send_json(200, Health(ok=True, version=__version__))
 
+    def library(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
+        from .library import list_library
+
+        self._send_json(200, list_library(self.server.guard))
+
+    def disks(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
+        from .library import list_disks
+
+        self._send_json(200, list_disks(self.server.guard))
+
     def index(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
         self._send_json(
             200,
@@ -499,6 +509,8 @@ ROUTES: list[tuple[str, re.Pattern[str], Route]] = [
     (method, re.compile(pattern), route)
     for method, pattern, route in (
         ("GET", "/v1/health", Handler.health),
+        ("GET", "/v1/library", Handler.library),
+        ("GET", "/v1/disks", Handler.disks),
         ("GET", "/v1/viewer-file", Handler.viewer_file),
         ("HEAD", "/v1/viewer-file", Handler.viewer_file),
         ("GET", "/v1/?", Handler.index),
@@ -753,6 +765,8 @@ def openapi_document(
         ("/v1/health", "health", "Health"),
         ("/v1/", "index", "Index"),
         ("/v1/ops", "list_ops", "Operations"),
+        ("/v1/library", "list_library", "Library"),
+        ("/v1/disks", "list_disks", "LibraryDisks"),
     ):
         paths[path] = {
             "get": {

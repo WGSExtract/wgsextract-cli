@@ -22,9 +22,9 @@ def test_776_cache_pruning_preserves_unrelated_outputs(
     other = tmp_path / "other-job"
     (other / "shared").mkdir(parents=True)
     (other / "shared/version.js").write_text(
-        'window.WGSM_VERSION = {"branch":"main"};\n'
+        'window.WGSM_VERSION = {"branch":"main"};\n', encoding="utf-8"
     )
-    (other / "keep.txt").write_text("unrelated work")
+    (other / "keep.txt").write_text("unrelated work", encoding="utf-8")
     source = bare_repo.parent / "source"
     with running(
         tmp_path,
@@ -38,7 +38,7 @@ def test_776_cache_pruning_preserves_unrelated_outputs(
         git(source, "checkout", "main")
         for revision in range(2):
             text = f"Updated {revision}"
-            (source / "gui/mockups/index.html").write_text(text)
+            (source / "gui/mockups/index.html").write_text(text, encoding="utf-8")
             git(source, "add", ".")
             git(source, "commit", "-m", text)
             request(base, "/api/refresh", {})
@@ -47,7 +47,7 @@ def test_776_cache_pruning_preserves_unrelated_outputs(
                     break
                 time.sleep(0.05)
             assert text in read(base, "/")
-        assert (other / "keep.txt").read_text() == "unrelated work"
+        assert (other / "keep.txt").read_text(encoding="utf-8") == "unrelated work"
         assert (other / "shared/version.js").is_file()
         assert (bare_repo / "HEAD").is_file()
 
@@ -137,7 +137,7 @@ def test_776_file_summary_identifies_conflicts_without_hiding_healthy_pages(
                 "note": {"id": "nhealthy", "author": "Randy", "text": "Healthy"},
             },
         )
-        (feedback / "broken.json").write_text("<<<<<<< HEAD\n")
+        (feedback / "broken.json").write_text("<<<<<<< HEAD\n", encoding="utf-8")
         pages = {p["page"]: p for p in request(base, "/api/feedback")["pages"]}
         assert pages["index"]["open"] == 1
         assert pages["broken"]["error"]

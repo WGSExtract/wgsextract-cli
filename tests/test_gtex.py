@@ -369,7 +369,9 @@ def test_1662_exact_alt_retains_tissue_gene_set_and_effect(
         for item in result.resources
     )
     if mode == "chain":
-        journal = json.loads((output / "chain_annotate.steps.json").read_text())
+        journal = json.loads(
+            (output / "chain_annotate.steps.json").read_text(encoding="utf-8")
+        )
         assert journal["steps"]["gtex"]["status"] == "complete"
         assert [(step["step"], step["action"]) for step in result.details["steps"]] == [
             ("gtex", "run")
@@ -478,9 +480,12 @@ def test_1887_failed_gtex_does_not_block_completed_vcf_steps(
         "network": "off",
     }  # fmt: skip
     if failure == "wrong-build":
-        sample.write_text(sample.read_text().replace("248956422", "249250621"))
+        sample.write_text(
+            sample.read_text(encoding="utf-8").replace("248956422", "249250621"),
+            encoding="utf-8",
+        )
         out.mkdir()
-        sidecar.write_text("unrelated user file\n")
+        sidecar.write_text("unrelated user file\n", encoding="utf-8")
     else:
         api.vcf.chain_annotate(api.VcfChainAnnotateParams(**common))
         assert sidecar.is_file()
@@ -497,7 +502,7 @@ def test_1887_failed_gtex_does_not_block_completed_vcf_steps(
     (warning,) = [item for item in result.warnings if item.code == "annotation_failed"]
     assert warning.details["annotation"] == "gtex"
     if failure == "wrong-build":
-        assert sidecar.read_text() == "unrelated user file\n"
+        assert sidecar.read_text(encoding="utf-8") == "unrelated user file\n"
         assert any(item.code == "stale_gtex_sidecar" for item in result.warnings)
     else:
         assert not sidecar.exists()
