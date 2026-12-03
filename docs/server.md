@@ -7,11 +7,9 @@ HTTP/JSON API or the [Model Context Protocol](https://modelcontextprotocol.io)
 
 Both are generated from the [typed Python API](https://wgsextract.github.io/wgsextract-cli/api.html): the same `*Params`
 fields, defaults, config.toml settings, result manifests and error kinds as
-the CLI. So an operation joins the server as soon as its command moves onto
-the API. Today they are `info`, `info calculate-coverage`,
-`info coverage-sample`, `info chip`, `vcf snp`, `vcf indel`, the three
-`lineage` commands, `microarray`, `report`, [`lookup`](lookup.md) and
-`sample show`/`set`/`unset`.
+the CLI. Commands on the typed API can be served unless they are explicitly
+excluded. Use `GET /v1/ops` for the connected server's operation list and
+`GET /v1/ops/{op}` for its parameter schema.
 
 ```console
 $ wgsextract serve --allow ~/wgs
