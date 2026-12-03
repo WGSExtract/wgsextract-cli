@@ -155,25 +155,31 @@ def write_gvcf(
                 jobs.append((name, ["-R", str(request)]))
         else:
             jobs.append((region or "", mpileup_region_args(region, ref, work)))
+        one_part = len(jobs) == 1
         parts = [str(Path(work, f"{index:06d}.vcf.gz")) for index in range(len(jobs))]
         progress = ContigProgress(contigs, contigs) if contigs else None
+        header = Path(work, "provenance.txt")
+        header.write_text(provenance.header() + "\n", encoding="utf-8", newline="\n")
+        annotate = [
+            "bcftools", "annotate", "--no-version", "-h", str(header), "-Oz", "-o", staged,
+        ]  # fmt: skip
 
         def call(index: int) -> None:
             name, region_args = jobs[index]
+            stages = _stages(
+                alignment, ref, "-" if one_part else parts[index],
+                region_args, profile, call_args, baq=baq,
+            )  # fmt: skip
+            if one_part:
+                stages.append(annotate)
             run_pipeline(
-                _stages(
-                    alignment,
-                    ref,
-                    parts[index],
-                    region_args,
-                    profile,
-                    call_args,
-                    baq=baq,
-                ),
+                stages,
                 env=env,
                 description="Reference evidence (gVCF)"
                 + (f" ({name})" if name else ""),
                 cancel_event=cancelled,
+                stderr_dir=work,
+                fail_fast=True,
             )
             if progress:
                 progress.done(name)
@@ -192,27 +198,21 @@ def write_gvcf(
                 for future in futures:
                     future.cancel()
                 raise
-        header = Path(work, "provenance.txt")
-        header.write_text(provenance.header() + "\n", encoding="utf-8", newline="\n")
-        file_list = Path(work, "parts.txt")
-        file_list.write_text("".join(f"{part}\n" for part in parts), encoding="utf-8", newline="\n")  # fmt: skip
-        run_pipeline(
-            [
-                ["bcftools", "concat", "--no-version", "-f", str(file_list), "-Ou"],
+        if not one_part:
+            file_list = Path(work, "parts.txt")
+            file_list.write_text(
+                "".join(f"{part}\n" for part in parts), encoding="utf-8", newline="\n"
+            )
+            run_pipeline(
                 [
-                    "bcftools",
-                    "annotate",
-                    "--no-version",
-                    "-h",
-                    str(header),
-                    "-Oz",
-                    "-o",
-                    staged,
+                    ["bcftools", "concat", "--no-version", "-f", str(file_list), "-Ou"],
+                    annotate,
                 ],
-            ],  # fmt: skip
-            description="Reference evidence (gVCF) merge",
-            cancel_event=cancelled,
-        )
+                description="Reference evidence (gVCF) merge",
+                cancel_event=cancelled,
+                stderr_dir=work,
+                fail_fast=True,
+            )
         ensure_vcf_indexed(staged)
     current_result().add_output(output, evidence.ROLE, metrics=provenance.metrics())
     current_result().add_output(output + ".tbi", evidence.INDEX_ROLE)
