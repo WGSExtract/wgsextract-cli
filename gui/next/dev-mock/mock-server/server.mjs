@@ -194,7 +194,7 @@ export function createMockServer({ state, speed = null, formatResponse } = {}) {
     } catch (err) {
       return send(400, { error: { code: err.code || "bad_json", message: err.message } });
     }
-    const result = await M.request(mock, req.method, url.pathname + url.search, body);
+    const result = await M.request(mock, req.method, url.pathname + url.search, body, req.headers["x-wgse-job-id"]);
     const out = formatResponse ? formatResponse(req.method, url.pathname, result) : result;
     if (req.method !== "GET") console.log(`${new Date().toISOString()} ${req.method} ${url.pathname} ${out.status}`);
     send(out.status, out.body, out.type || "application/json");

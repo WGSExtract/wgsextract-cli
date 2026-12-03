@@ -258,6 +258,40 @@ def test_2003_filter_preflight_checks_the_effective_vcf_input(tmp_path: Path) ->
         assert client.request("GET", "/jobs")[1]["jobs"] == []
 
 
+def test_2003_trio_preflight_honors_the_proband_override(tmp_path: Path) -> None:
+    child = tmp_path / "child.bam"
+    child.touch()
+    request = {
+        "op": "vcf/trio",
+        "params": {"proband": str(child), "vcf_input": str(tmp_path / "unused.vcf")},
+    }
+    with _serve(tmp_path, [tmp_path]) as client:
+        status, result = client.request("POST", "/estimate", request)
+        assert status == 200 and result["ready"]
+        child.unlink()
+        status, result = client.request("POST", "/estimate", request)
+        assert status == 200 and not result["ready"]
+        assert result["diagnostics"][0]["field"] == "proband"
+
+
+def test_1998_realign_preflight_uses_the_actual_output_profile(tmp_path: Path) -> None:
+    reads = tmp_path / "sample.bam"
+    reads.write_bytes(b"stat-only planning input\n" * 1000)
+    with _serve(tmp_path, [tmp_path]) as client:
+        base = {"input": str(reads)}
+        status, bam = client.request(
+            "POST", "/estimate", {"op": "realign", "params": base}
+        )
+        assert status == 200 and bam["ready"] and bam["steps"]
+        status, cram = client.request(
+            "POST",
+            "/estimate",
+            {"op": "realign", "params": {**base, "output_profile": "archive"}},
+        )
+    assert status == 200 and cram["ready"]
+    assert 0 < cram["output_bytes"] < bam["output_bytes"]
+
+
 @pytest.mark.parametrize("full", [False, True])
 def test_929_job_projections_preserve_omission_and_extension_data(full: bool) -> None:
     job = Job("example", "info", "query", {"input": "sample.bam"})

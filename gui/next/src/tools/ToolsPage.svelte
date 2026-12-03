@@ -17,7 +17,7 @@
   const available = $derived(new Map(operations?.map((op) => [op.op, op])));
   const offered = $derived(tool?.ops.filter((op) => available.has(op)) ?? []);
   const preferred = $derived(new URLSearchParams(route.split("?")[1]).get("op"));
-  const selected = $derived(offered.find((name) => name === preferred) ?? offered[0]);
+  const selected = $derived(preferred === null ? offered[0] : offered.find((name) => name === preferred));
   const filtered = $derived(catalog.filter((item) =>
     [item.label, item.group, item.keywords ?? "", ...item.ops].some((value) => value.toLowerCase().includes(search.trim().toLowerCase()))));
 
@@ -68,6 +68,7 @@
         <p role="status">Loading the operation catalog…</p>
       {:else if !selected}
         <p>This tool is not available on the connected server. Use Classic or update the server.</p>
+        {#if offered.length}<a href={`#tools/${tool.slug}`}>Choose an available operation</a>{/if}
       {:else}
         {#if tool.ops.length > 1}
           <label class="operation">Operation

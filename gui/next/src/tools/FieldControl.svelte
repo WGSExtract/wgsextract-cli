@@ -16,9 +16,9 @@
 </script>
 
 <div class="field">
-  <label for={id}>{field.label}{#if field.required}<span> (required)</span>{/if}</label>
+  <label for={id}>{field.label}{#if field.required}<span aria-hidden="true"> (required)</span>{/if}</label>
   {#if type === "boolean"}
-    <select {id} aria-describedby={describedBy} aria-invalid={Boolean(error)} {disabled}
+    <select {id} aria-describedby={describedBy} aria-invalid={Boolean(error)} aria-required={field.required} {disabled}
       value={value === undefined ? "" : String(value)}
       onchange={(event) => update(event.currentTarget.value === "" ? "" : event.currentTarget.value === "true")}>
       <option value="">{field.required ? "Choose an option" : "Use default"}</option>
@@ -26,7 +26,7 @@
       <option value="false">No</option>
     </select>
   {:else if schema.enum}
-    <select {id} aria-describedby={describedBy} aria-invalid={Boolean(error)} {disabled}
+    <select {id} aria-describedby={describedBy} aria-invalid={Boolean(error)} aria-required={field.required} {disabled}
       value={value ?? ""} onchange={(event) => update(event.currentTarget.value)}>
       <option value="">{field.required ? "Choose an option" : placeholder || "Use default"}</option>
       {#each schema.enum.filter((item) => item !== null) as option (option)}
@@ -34,11 +34,11 @@
       {/each}
     </select>
   {:else if type === "array"}
-    <textarea {id} aria-describedby={describedBy} aria-invalid={Boolean(error)} {disabled}
+    <textarea {id} aria-describedby={describedBy} aria-invalid={Boolean(error)} aria-required={field.required} {disabled}
       rows="3" placeholder="One value per line" value={String(value ?? "")}
       oninput={(event) => update(event.currentTarget.value)}></textarea>
   {:else if numeric || type === "string"}
-    <input {id} aria-describedby={describedBy} aria-invalid={Boolean(error)} {disabled} {placeholder}
+    <input {id} aria-describedby={describedBy} aria-invalid={Boolean(error)} aria-required={field.required} {disabled} {placeholder}
       type={numeric ? "number" : "text"} min={schema.minimum} step={type === "integer" ? "1" : "any"}
       value={String(value ?? "")} oninput={(event) => update(event.currentTarget.value)} />
   {:else}

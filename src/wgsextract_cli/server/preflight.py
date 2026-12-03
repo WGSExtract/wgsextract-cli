@@ -13,7 +13,9 @@ from typing import Any, Literal
 
 from wgsextract_cli.api._params import param_fields
 from wgsextract_cli.core.alignment.memory import total_memory
+from wgsextract_cli.core.alignment.profiles import resolve_alignment_output
 from wgsextract_cli.core.alignment.samtools_commands import alignment_index_candidates
+from wgsextract_cli.core.config import typed_settings
 from wgsextract_cli.core.resource_estimates import estimate_resources
 from wgsextract_cli.core.temp_directory import configured_temp_directory
 from wgsextract_cli.core.utils import UsageError
@@ -24,7 +26,19 @@ from .transport import Capabilities, Diagnostic, Estimate
 
 # These are inputs in the named operations, not outputs or installation targets.
 _INPUTS = frozenset(
-    {"input", "inputs", "r1", "r2", "ref", "input_ref", "vcf_input", "vcf_inputs"}
+    {
+        "input",
+        "inputs",
+        "r1",
+        "r2",
+        "ref",
+        "input_ref",
+        "vcf_input",
+        "vcf_inputs",
+        "proband",
+        "mother",
+        "father",
+    }
 )
 _ALIGNMENT_INDEX_OPS = frozenset(
     {"info/coverage-sample", "extract/custom", "vcf/snp", "vcf/indel"}
@@ -109,17 +123,18 @@ def estimate(
         raise RequestError(400, "usage", str(error)) from None
     diagnostics: list[Diagnostic] = []
     checked: dict[str, list[Path]] = {}
-    vcf_input = params.VCF_INPUT_OVERRIDES_INPUT and values.get("vcf_input")
-    if params.VCF_INPUT_OVERRIDES_INPUT and not (vcf_input or values.get("input")):
-        diagnostics.append(
-            _diagnostic("missing_input", "vcf_input", "Choose an input VCF.")
-        )
+    skipped: set[str] = set()
+    if params.VCF_INPUT_OVERRIDES_INPUT:
+        if values.get("proband"):
+            skipped.update(("input", "vcf_input"))
+        elif values.get("vcf_input"):
+            skipped.add("input")
+        elif not values.get("input"):
+            diagnostics.append(
+                _diagnostic("missing_input", "vcf_input", "Choose an input VCF.")
+            )
     for field in param_fields(type(params)):
-        if (
-            field.name not in _INPUTS
-            or not field.spec.path
-            or (vcf_input and field.name == "input")
-        ):
+        if field.name not in _INPUTS or not field.spec.path or field.name in skipped:
             continue
         value = getattr(params, field.name)
         paths = value if isinstance(value, tuple) else (value,)
@@ -183,13 +198,12 @@ def estimate(
                 }
             )
     if result["ready"]:
-        _plan(
-            result,
-            name,
-            checked,
-            values,
-            output_folder(op, values, default_outdir),
-        )
+        try:
+            _plan(
+                result, name, checked, values, output_folder(op, values, default_outdir)
+            )
+        except UsageError as error:
+            raise RequestError(400, "usage", str(error)) from None
     return result
 
 
@@ -222,11 +236,14 @@ def _plan(
         return
     threads = params.get("threads")
     memory = params.get("memory")
-    format_ = (
-        paths[0].suffix.removeprefix(".").upper()
-        if name == "bam/sort"
-        else params.get("format") or "BAM"
-    )
+    if name == "bam/sort":
+        format_ = paths[0].suffix.removeprefix(".").upper()
+    else:
+        format_, _ = resolve_alignment_output(
+            params.get("format"),
+            params.get("output_profile"),
+            typed_settings().output_profile,
+        )
     try:
         plan = estimate_resources(
             estimate_name,

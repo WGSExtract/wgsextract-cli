@@ -190,7 +190,7 @@
         routes.push({ method: method, pattern: pattern, kind: kind, re: c.re, keys: c.keys, handler: handler });
       },
       /* -> {status, body, type?}; never throws */
-      handle: function (method, url, body) {
+      handle: function (method, url, body, jobId) {
         var u = new URL(url, "http://mock");
         var query = {};
         u.searchParams.forEach(function (v, k) {
@@ -209,7 +209,7 @@
             r.keys.forEach(function (k, n) {
               params[k] = decodeURIComponent(m[n + 1]);
             });
-            var out = r.handler({ method: method, path: path, params: params, query: query, body: body });
+            var out = r.handler({ method: method, path: path, params: params, query: query, body: body, jobId: jobId });
             return out && typeof out.status === "number" && "body" in out ? out : { status: 200, body: out };
           }
           if (known) M.fail(405, "method_not_allowed", "No route " + method + " " + path + ".");
