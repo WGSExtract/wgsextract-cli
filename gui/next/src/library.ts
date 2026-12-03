@@ -1,6 +1,7 @@
 export interface GenomeFile {
   id: string;
   name: string;
+  path?: string;
   tag: string;
   build?: string | null;
   ref?: string | null;
@@ -62,6 +63,8 @@ export interface JobUpdate {
   fraction?: number;
 }
 
+export type TerminalJobStatus = "succeeded" | "failed" | "cancelled" | "interrupted";
+
 export function readProgress(data: string): JobUpdate {
   const value: unknown = JSON.parse(data);
   if (!value || typeof value !== "object") return {};
@@ -74,7 +77,7 @@ export function readProgress(data: string): JobUpdate {
   };
 }
 
-export function watchJob(id: string, update: (progress: JobUpdate) => void, finished: () => void) {
+export function watchJob(id: string, update: (progress: JobUpdate) => void, finished: (status: TerminalJobStatus) => void) {
   const source = new EventSource(`/v1/jobs/${encodeURIComponent(id)}/events`);
   source.addEventListener("progress", (event: MessageEvent<string>) => {
     try { update(readProgress(event.data)); } catch (error) {
@@ -84,9 +87,9 @@ export function watchJob(id: string, update: (progress: JobUpdate) => void, fini
   source.addEventListener("status", (event: MessageEvent<string>) => {
     try {
       const { status } = JSON.parse(event.data);
-      if (["succeeded", "failed", "cancelled", "interrupted"].includes(status)) {
+      if (status === "succeeded" || status === "failed" || status === "cancelled" || status === "interrupted") {
         source.close();
-        finished();
+        finished(status);
       }
     } catch (error) {
       if (!(error instanceof SyntaxError)) throw error;

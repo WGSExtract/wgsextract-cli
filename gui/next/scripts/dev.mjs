@@ -13,6 +13,7 @@ const { values } = parseArgs({
     open: { type: "boolean" },
     "allowed-host": { type: "string", multiple: true },
     "mock-speed": { type: "string", default: "60" },
+    "mock-guided": { type: "boolean" },
     api: { type: "string", default: "mock" },
     "server-json": { type: "string" },
     "review-password-file": { type: "string" },
@@ -24,6 +25,9 @@ const speed = Number(values["mock-speed"]);
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid --port");
 if (!Number.isFinite(speed) || speed < 0) throw new Error("Invalid --mock-speed");
 if (!["mock", "real"].includes(values.api)) throw new Error("--api must be mock or real");
+if (values["mock-guided"] && (values.api !== "mock" || values.host !== "127.0.0.1")) {
+  throw new Error("--mock-guided requires a loopback mock preview");
+}
 const real = values.api === "real" ? await connectRealApi(values, root) : null;
 if (!real && (values["server-json"] || values["review-password-file"])) {
   throw new Error("Discovery and review credentials require --api real");
@@ -62,13 +66,19 @@ try {
           const route = request.url.split("?")[0];
           const knownRead = request.method === "GET" &&
             /^\/v1\/(?:library|disks|jobs\/[A-Za-z0-9-]+\/events)$/.test(route);
+          const guidedOperation = route === "/v1/ops/microarray";
+          const guided = values["mock-guided"] && request.headers.host === `127.0.0.1:${port}` && (
+            (request.method === "GET" && guidedOperation)
+            || (request.method === "POST" && guidedOperation
+              && request.headers.origin === `http://127.0.0.1:${port}` && request.headers["content-type"] === "application/json")
+          );
           const editing = values["library-edits"] && (
             (request.method === "GET" && route === "/v1/browse") ||
             (request.method === "POST" && route === "/v1/library/register" &&
               request.headers["content-type"] === "application/json" &&
               request.headers.origin === `http://${request.headers.host}`)
           );
-          if ((knownRead || editing) && !request.headers.authorization &&
+          if ((knownRead || editing || guided) && !request.headers.authorization &&
               !request.headers.cookie && !request.headers["x-gfc-token"]) return next();
           response.writeHead(404);
           response.end();
