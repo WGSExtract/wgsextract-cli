@@ -149,7 +149,7 @@
     slug: "microarray", label: "DNA-test files", ops: ["microarray"], group: "Extract",
     keywords: "microarray chip raw data kit gedmatch myheritage ftdna 23andme ancestry living dna nucleus aadr wgs to microarray",
     lesson: { href: "learn-files.html#kits", label: "DNA-test (microarray) files" },
-    desc: "Creates the raw-data files that consumer DNA-testing companies give their customers, so relative-matching sites accept uploads from a whole genome or VCF.",
+    desc: "Creates local raw-data files in consumer DNA-test formats from a whole genome or VCF. Check a service’s current rules before sharing.",
     learn: "GEDmatch, MyHeritage, FamilyTreeDNA and Living DNA let you search for relatives by uploading microarray (\u201cchip\u201d) raw data. A chip tests about 600,000\u2013700,000 fixed positions; WGS Extract checks those positions in your genome and writes them in each company's layout.\n\n" +
       "Positions your genome couldn't read confidently are left blank, as a chip would. A BAM or CRAM is best: every position is checked. A VCF lists only differences from the reference, so positions it doesn't list are unknown unless you say they're reference. Uploading shares your genotypes with that company; read its privacy terms first. Make DNA-test files on a person's page walks through the same choices.",
     accepts: ["reads", "vcf"], file: "reginald", button: "Make the files",

@@ -229,7 +229,7 @@
       outputs: outputs,
       run: { id: runID, root: runID, parent: null, step: null, children: [] },
       metrics: p.metrics,
-      warnings: [],
+      warnings: p.warnings || [],
       details: job.op === "deps/list" && ok ? { tools: dependencyRows(mock) } :
         job.op === "vcf/chain-annotate" && (job.params.region || job.params.bed) ?
           { scope: { region: job.params.region || null, bed: job.params.bed || null } } : null,

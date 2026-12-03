@@ -98,7 +98,7 @@
   }
 
   function allowFolder() {
-    var input = h("input.v2-input", { type: "text", "aria-label": "Folder path", value: "~/Desktop" });
+    var input = h("input.v2-input", { type: "text", "aria-label": "Folder path" });
     var d = dialog("Allow a folder", [h("p.v2-small", "Add a simulated folder the server may read."), input],
       h("button.v2-btn.v2-btn--primary", { type: "button", onclick: function () {
         if (!input.value.trim()) { input.focus(); return; }
@@ -176,8 +176,10 @@
         if (old) old.remove();
         api.refresh();
         if (W.qs('[data-annot-id="found-bam"] input[type="checkbox"]').checked) {
-          send("bam/index", { input: W.v2machine.realPath(W.v2machine.path(W.v2machine.files.alex)),
-            _mock: { person: bam.id, label: "Install hs38d1 and index " + bam.name + "’s BAM", gb: 0.9, flags: ["alex-fixed", "ref-hs38d1"] } });
+          reviewDownload("hs38d1 reference and BAM index", "GitHub Releases (WGS Extract)", function () {
+            return send("bam/index", { input: W.v2machine.realPath(W.v2machine.path(W.v2machine.files.alex)),
+              _mock: { person: bam.id, label: "Install hs38d1 and index " + bam.name + "’s BAM", gb: 0.9, flags: ["alex-fixed", "ref-hs38d1"] } });
+          });
         }
       });
     },
@@ -290,12 +292,45 @@
     if (add) add.appendChild(h("button.v2-btn.v2-btn--quiet", { type: "button", dataset: { edge: "create-person" } }, "Add a person without files…"));
   }
 
+  function source(flag) {
+    if (flag === "alex-fixed" || /^ref-|^mem2-/.test(flag)) return "GitHub Releases (WGS Extract)";
+    if (/^vepcache-ensembl/.test(flag)) return "Ensembl FTP";
+    if (/^vepcache-/.test(flag)) return "the vep-rs cache publisher";
+    return { "panel-1kg": "the 1000 Genomes Project", "data-clinvar": "NCBI ClinVar",
+      "data-gnomad": "Broad Institute gnomAD", "data-revel": "the REVEL project",
+      "data-alphamissense": "Google DeepMind AlphaMissense", "data-cadd": "the CADD project",
+      "data-spliceai": "Illumina SpliceAI", "data-gerp": "the GERP++ project",
+      "data-phylop": "UCSC Genome Browser phyloP tracks" }[flag];
+  }
+
+  function reviewDownload(label, from, submit) {
+    if (W.pref("v2-network-mode") === "off") {
+      dialog("Network mode is Off", [h("p", "No download was started."), h("a.v2-link", { href: "settings.html#privacy" }, "Open Network settings")]);
+      return;
+    }
+    if (!from) {
+      dialog("Download source unavailable", h("p", "No download was started."));
+      return;
+    }
+    var d = dialog("Review download", [
+      h("p", label), h("p", "Source: " + from + "."),
+      h("p.v2-small.v2-muted", "This fetches public data. It does not send your sample files.")],
+      h("button.v2-btn.v2-btn--primary", { type: "button", onclick: function () {
+        this.disabled = true;
+        var button = this;
+        Promise.resolve(submit()).then(function (res) {
+          if (res && res.status > 0 && res.status < 300) W.ui.close(d);
+        }).finally(function () { button.disabled = false; });
+      } }, "Allow download"));
+  }
+
   actions.reference = function (el) {
     var id = el.dataset.edgeRef;
-    if (id === "gnomad") send("ref/gnomad", {});
-    else if (id === "vep-cache") send("vep/download", {});
-    else if (id === "clinvar") send("ref/clinvar", {});
-    else send("ref/library", { install: id });
+    var flag = id === "vep-cache" ? "vepcache-vep-rs:GRCh38" :
+      /^(gnomad|clinvar)$/.test(id) ? "data-" + id : "ref-" + id;
+    reviewDownload(el.textContent.trim(), source(flag), function () {
+      return W.v2requests.download(flag, el.textContent);
+    });
   };
   actions["dry-run"] = function () {
     var root = W.qs("[data-tool]");
@@ -330,8 +365,15 @@
       event.preventDefault();
       event.stopImmediatePropagation();
       go.disabled = true;
-      var run = go.hasAttribute("data-v2-go") ? W.v2tools.run(W.qs("[data-tool]")) : W.v2requests.download(go.dataset.v2Download, go.dataset.v2Label || go.textContent);
-      Promise.resolve(run).finally(function () { go.disabled = false; W.v2tools.refresh(); });
+      if (go.hasAttribute("data-v2-go")) {
+        Promise.resolve(W.v2tools.run(W.qs("[data-tool]"))).finally(function () { go.disabled = false; W.v2tools.refresh(); });
+      } else {
+        var key = go.dataset.v2Download;
+        var label = go.dataset.v2Label || go.textContent;
+        reviewDownload(key === "alex-fixed" ? "hs38d1 reference (0.9 GB), then build the BAM index locally" : go.dataset.toast || label, source(key),
+          function () { return W.v2requests.download(key, label); });
+        go.disabled = false;
+      }
       return;
     }
     var el = event.target.closest("[data-edge]");
@@ -357,14 +399,8 @@
         });
       })[0];
       if (!missing) return true;
-      var d = dialog("Missing reference genome", [
-        h("p", "This tool requires " + missing.name + " before it can run."),
-        h("p.v2-small.v2-muted", "Downloading fetches the public reference file in Jobs; your sample files are not sent anywhere.")],
-        h("button.v2-btn.v2-btn--primary", { type: "button", onclick: function () {
-          send("ref/library", { install: missing.id }).then(function (res) {
-            if (res.status > 0 && res.status < 300) W.ui.close(d);
-          });
-        } }, "Download " + missing.name + " · " + W.v2clock.gb(missing.gb)));
+      reviewDownload("This tool needs " + missing.name + " (" + W.v2clock.gb(missing.gb) + ") before it can run.", source("ref-" + missing.id),
+        function () { return send("ref/library", { install: missing.id }); });
       return false;
     });
   }

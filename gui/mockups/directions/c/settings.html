@@ -13,7 +13,7 @@
   <header class="page-header" data-annot-id="header">
     <div class="page-header__text">
       <h1>Settings</h1>
-      <p class="page-header__lead">Saved in <code>{{bundleWorkspace}}/config.toml</code>, which the command line reads too.</p>
+      <p class="page-header__lead">Saved in <code>{{usersWorkspace}}/config.toml</code>, which the command line reads too.</p>
     </div>
   </header>
 
@@ -35,9 +35,9 @@
   <section class="card" data-annot-id="folders">
     <h2 class="card__title">Folders</h2>
     <div>
-      <div class="field-row"><span class="field-row__label">Workspace<code class="adv-only">bundleWorkspace</code></span><div class="input-group"><input class="input mono" value="~/wgs-extract" aria-label="Workspace folder"><button class="btn" type="button" data-toast="Choose a new place; everything moves together">Move…</button></div></div>
-      <div class="field-row"><span class="field-row__label">Outputs<code class="adv-only">output_directory</code></span><select class="select" aria-label="Outputs"><option>Next to each genome file</option><option>{{bundleWorkspace}}/output</option><option>Choose…</option></select></div>
-      <div class="field-row"><span class="field-row__label">Reference library<code class="adv-only">reference_library</code></span><input class="input mono" value="{{bundleWorkspace}}/reference" aria-label="Reference library"></div>
+      <div class="field-row"><span class="field-row__label">Users workspace<code class="adv-only">usersWorkspace</code></span><div class="input-group"><input class="input mono" value="~/wgs-extract" aria-label="Workspace folder"><button class="btn" type="button" data-toast="Choose a new place; everything moves together">Move…</button></div></div>
+      <div class="field-row"><span class="field-row__label">Outputs<code class="adv-only">output_directory</code></span><select class="select" aria-label="Outputs"><option>Next to each genome file</option><option>{{usersWorkspace}}/output</option><option>Choose…</option></select></div>
+      <div class="field-row"><span class="field-row__label">Reference library<code class="adv-only">reference_library</code></span><input class="input mono" value="{{usersWorkspace}}/reference" aria-label="Reference library"></div>
       <div class="field-row"><span class="field-row__label">Other folders with genomes<code class="adv-only">server_allowed_paths</code></span><div class="stack stack--xs"><code class="small">/Volumes/Genomes</code><button class="link-btn small" type="button" style="align-self: start">Add a folder</button></div></div>
     </div>
   </section>

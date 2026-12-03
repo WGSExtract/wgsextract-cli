@@ -16,7 +16,8 @@
   var WGSM = window.WGSM;
   var S = window.WGSMSchema;
   var analysisCards = ["analyze/comprehensive", "bam/identify", "info", "info/calculate-coverage", "info/coverage-sample", "info/chip",
-    "lineage/y-haplogroup", "lineage/mt-haplogroup", "lineage/y-str", "qc/vcf", "sign/verify", "typing/hla", "typing/cyp2d6", "typing/str", "vcf/trio"];
+    "info/gene", "lineage/y-haplogroup", "lineage/mt-haplogroup", "lineage/y-str", "panel/audit", "qc/vcf", "sign/verify",
+    "typing/hla", "typing/cyp2d6", "typing/str", "vcf/callability", "vcf/pharmcat", "vcf/trio"];
 
   function schema(op) {
     return S.ops[op] || null;

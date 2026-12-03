@@ -156,6 +156,7 @@
     fields: [
       f.param("table_format", "Format", "Parquet is smaller and faster for large tables", { labels: { tsv: "TSV", parquet: "Parquet" } }),
       f.param("no_sqlite", "Only the table", "Skip building the SQLite database used to search by gene or position here and on the phone"),
+      f.param("sample", "VCF sample", "Choose an exact column in a multi-sample VCF; never defaults to the first column"),
       f.region(),
     ],
     more: [
@@ -171,20 +172,24 @@
   T.define({
     slug: "pharmacogenomics", label: "Pharmacogenomics", ops: ["vcf/pharmcat"], group: "Annotate", keywords: "pharmcat medicines drugs cpic cyp2c19",
     lesson: { href: "learn-health.html#medicines", label: "Genes, medicines & clinical limits" },
-    desc: "PharmCAT reads the genes that affect how some medicines work, such as CYP2C19 and SLCO1B1, and reports each gene’s type with the published dosing guidance.",
+    desc: "PharmCAT reports gene types, available activity scores and published guidance for genes that affect how some medicines work.",
     learn: "Use it if you’re curious how your genes may affect some medicines, for example CYP2C19 and the blood thinner clopidogrel, or SLCO1B1 and statins. PharmCAT names each gene’s star alleles and the published guideline that applies to them.\n\n" +
       "A home genome can miss variants, and genes such as CYP2D6 are hard to call from short reads alone (Gene typing calls CYP2D6 separately). Because this report isn’t a clinical test, never start, stop or change a medicine based on it; bring it to your doctor or pharmacist, who can order a clinical test if it matters.",
     accepts: VCF, file: "helen", button: "Run PharmCAT", requires: ["pharmcat"],
     fields: [
       f.param("absent_to_ref", "Missing positions match the reference", "For a whole-genome VCF that lists only differences (not a gVCF): a position it doesn’t mention matches the reference", { def: true }),
       f.param("outside_call", "Genes typed elsewhere", "Outside-call files (gene and diplotype), such as CYP2D6 from Gene typing; comma-separated", { width: 300 }),
+      f.param("sample", "VCF sample", "Exact column name for a multi-sample VCF"),
     ],
-    more: CONFIDENCE,
+    more: CONFIDENCE.concat([
+      f.param("alignment", "Matching BAM or CRAM", "Optional local read evidence. The reference library must have a unique matching indexed FASTA."),
+      f.param("alignment_reference", "Alignment reference FASTA", "Use the original indexed FASTA if there is no unique match in the library."),
+    ]),
     run: function () {
       return {
         hours: null, timeText: "minutes",
         notes: [{ tone: "info", icon: "info", id: "caveat", title: "Not medical advice", text: "Don’t change a medicine because of this report. Take it to a doctor or pharmacist." }],
-        makes: "One report covering every gene, in the person’s folder.",
+        makes: "Writes a report and records any PharmCAT activity scores in the result manifest.",
       };
     },
   });

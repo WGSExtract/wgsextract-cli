@@ -116,6 +116,9 @@
     var key = WGSM.v2state.pick() || def.file;
     if (!M.files[key] || def.accepts.indexOf(M.files[key].kind) < 0) key = def.file;
     var file = M.files[key];
+    if (file.kind === "vcf" && WGSM.params.get("demo") === "multi-vcf") {
+      file = Object.assign({}, file, { samples: ["Helen", "Reginald"] });
+    }
     var v = {};
     (def.fields || []).concat(def.more || []).forEach(function (field) {
       v[field.key] = readField(field, root);
@@ -159,6 +162,10 @@
         "aria-label": label, dataset: { v2Key: field.key }, style: { maxWidth: (field.width || 100) + "px" } });
     }
     if (field.type === "text") {
+      if (field.key === "sample" && ctx.file.kind === "vcf" && !ctx.def.noInput) {
+        return h("input.v2-input", { type: "text", value: field.def || "", "aria-label": label,
+          list: "v2-sample-columns", dataset: { v2Key: field.key } });
+      }
       return h("input.v2-input" + (field.mono ? ".v2-input--mono" : ""), { type: "text", value: field.def || "", placeholder: field.placeholder || "", "aria-label": label, dataset: { v2Key: field.key }, style: { maxWidth: (field.width || 240) + "px" } });
     }
     if (field.type === "region") return WGSM.v2region.build(field);
@@ -304,6 +311,16 @@
     WGSM.v2region.refresh(root, context(def, root).file.build || "GRCh38");
     var ctx = context(def, root);
     var out = def.run(ctx) || {};
+    var needsSample = def.ops.some(function (op) {
+      return op !== "vcf/chain-annotate" || ctx.v.to_table;
+    }) && Object.prototype.hasOwnProperty.call(ctx.v, "sample");
+    if (needsSample && ctx.file.samples && ctx.file.samples.indexOf(ctx.v.sample) < 0 && !out.blocked) {
+      out.blocked = "Choose a sample column: " + ctx.file.samples.join(" or ") + ".";
+    }
+    if (ctx.v.download && WGSM.pref("v2-network-mode") === "off") {
+      out.blocked = "Turn off this download or change Network mode in Settings.";
+    }
+    if (WGSM.params.get("demo") === "nocli") out.blocked = "Finish setup before running this tool.";
     var same = sameJob(ctx);
     if (same) {
       var queued = same.status === "queued";
@@ -326,7 +343,7 @@
     if (!def.noInput && !def.allowUnready && !ctx.m.ready(ctx.file) && !out.blocked) {
       out.blocked = "Fix this file first.";
       (out.notes = out.notes || []).unshift({ tone: "warn", icon: "wrench", id: "fix", title: ctx.name + "’s " + ctx.file.tag + " can’t be used yet",
-        text: "It has no index, and its reference isn’t installed.", action: { label: "Fix it · 9 min", set: ctx.file.needs, toast: "Downloading hs38d1 and indexing the BAM. See Jobs." } });
+        text: "It has no index. The hs38d1 reference is available from WGS Extract’s GitHub Releases.", action: { label: "Review fix · 9 min", set: ctx.file.needs } });
     }
     var all = (def.fields || []).concat(def.more || []);
     WGSM.v2output.describe(ctx, out);
@@ -370,6 +387,9 @@
       h("section.v2-section", { dataset: { annotId: "tool-head" } },
         h("div.v2-section__head", h("h2.v2-h2--lg", def.label), h("code.v2-cmd.v2-dim.v2-small", def.op)),
         h("p.v2-muted", def.desc),
+        ctx.file.samples ? h("datalist", { id: "v2-sample-columns" }, ctx.file.samples.map(function (sample) {
+          return h("option", { value: sample });
+        })) : null,
         def.learn ? h("details.v2-more", { dataset: { annotId: "learn" } }, h("summary", "What is this for?"),
           h("div.v2-more__body.v2-section", def.learn.split("\n\n").map(function (para) {
             return h("p.v2-small", para);
@@ -394,6 +414,14 @@
       h("section.v2-section", { dataset: { annotId: "preflight", v2Preflight: "" } },
         h("h2", "Before it starts"), h("div.v2-sheet", { dataset: { v2Checks: "" } }), h("div.v2-stack", { dataset: { v2Warnings: "" } })),
       def.extra ? html(h("div", { dataset: { annotId: "extra" } }), def.extra(ctx)) : null,
+      h("details.v2-more", h("summary", "Command certification evidence"),
+        h("div.v2-more__body.v2-section", h("ul.v2-plain-list", def.ops.map(function (op) {
+          var schema = WGSM.v2requests.schema(op);
+          var label = "wgsextract " + op.replace(/\//g, " ") + " · " + (schema && schema.certification || "No certification listed");
+          return h("li", schema && schema.certification
+            ? h("a.v2-link", { href: "https://wgsextract.github.io/wgsextract-cli/certification.html#command-" + op.replace(/\//g, "-") }, label)
+            : label);
+        })))),
       h("pre.v2-code.v2-cmd", { dataset: { annotId: "command", v2Command: "" } })]);
     var page = el.closest(".v2-page");
     page.appendChild(h("div.v2-actionbar", { dataset: { annotId: "action" } },
@@ -481,10 +509,6 @@
     },
     /* Wire live updates; called after saved options are restored */
     start: function () {
-      document.addEventListener("click", function (event) {
-        var dl = event.target.closest("[data-v2-download]");
-        if (dl && !document.body.classList.contains("an-mode")) WGSM.v2requests.download(dl.dataset.v2Download, dl.dataset.v2Label || dl.textContent);
-      });
       if (!WGSM.qs("[data-tool]")) return;
       refresh();
       WGSM.v2api.on(trackJobs);

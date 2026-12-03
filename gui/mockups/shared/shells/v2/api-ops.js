@@ -284,6 +284,13 @@
     }
     if (op === "analyze/comprehensive") return output("significant_SNP_" + stem + ".vcf.gz", 0.01, "vcf");
     if (op === "vcf/to-fasta") return output(stem + "_consensus.fa.gz", p.region ? 0.001 : 0.9, "fasta");
+    if (op === "raw/to-fasta") return output(stem + ".dfna" + (p.compress === false ? "" : ".gz"), p.region ? 0.001 : 0.9, "fasta");
+    if (op === "raw/from-fasta") return output(stem + ".g.vcf.gz", p.region ? 0.001 : 0.3, "vcf");
+    if (op === "vcf/merge") {
+      var merged = p.output || dir + "/" + stem + "_merged.vcf.gz";
+      return [{ path: merged, gb: 0.15, kind: "vcf", role: "calls" },
+        { path: merged + ".tbi", gb: 0.001, kind: "tbi", role: "index" }];
+    }
     if (op === "vcf/table") {
       var tableFormat = p.table_format || "tsv";
       return output(stem + "_variants." + tableFormat, 0.4, tableFormat).concat(p.no_sqlite ? [] : output(stem + "_variants.sqlite", 0.4, "sqlite"));
@@ -442,6 +449,7 @@
       tempDisk: outputs[0] ? outputs[0].disk : "system",
       memGB: hint.memGB || (op === "realign" || op === "align" ? 18 : 4),
       flags: hint.flags || flagsFor(op, p, file),
+      warnings: hint.warnings || [],
       cancelFlags: hint.cancelFlags || (op === "realign" ? ["realign-cancelled"] : []),
       fail: hint.fail ? Object.assign({ at: 0.1, message: "Simulated failure requested for this job." }, hint.fail === true ? {} : hint.fail) : null,
       thenRerun: hint.thenRerun || null,

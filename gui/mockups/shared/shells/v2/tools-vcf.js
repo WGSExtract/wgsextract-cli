@@ -43,10 +43,12 @@
     fields: [f.param("annotations", "Steps, in order", "Comma-separated annotation names", { width: 420 }),
       f.region("Empty: whole VCF, unless a BED panel is supplied"),
       f.param("bed", "BED panel", "Local 0-based BED or BED.gz file; use this or Region, not both", { width: 420 }),
+      f.param("continue_on_error", "Keep successful annotations", "Best effort: report unavailable or failed tracks in the result and keep intermediates for retry"),
       f.param("to_table", "Also export a variant table", "Writes a TSV or Parquet table and a SQLite database"),
       f.select("table_format", "Table format", "Parquet requires pyarrow", [["", "TSV (default)"], ["parquet", "Parquet"]], "",
         { when: function (c) { return c.v.to_table; } })],
     more: [
+      f.param("sample", "VCF sample for the table", "Exact sample column; required for a multi-sample VCF when exporting a table", { when: function (c) { return c.v.to_table; } }),
       f.param("threads", "CPU threads", "Empty: use config.toml’s CPU threads setting or pick a count automatically", { width: 90 }),
       f.param("keep_intermediates", "Keep intermediate VCFs after success", "A failed chain keeps completed steps so it can resume"),
       f.param("restart", "Start over", "Ignore all completed steps"),
@@ -62,7 +64,7 @@
         blocked: c.v.region && c.v.bed ? "Use either Region or a BED panel, not both." :
           c.v.annotations.trim() ? null : "Choose at least one annotation step.",
         makes: "Makes chain_annotated.vcf.gz" + (c.v.to_table ? ", a " + (c.v.table_format || "tsv").toUpperCase() + " table and a SQLite database" : "") +
-          "; inspect warnings for skipped steps." };
+          (c.v.continue_on_error ? "; publishes successful tracks and reports failures and omissions." : "; inspect warnings for skipped steps.") };
     },
   });
 
@@ -139,6 +141,50 @@
     more: [f.param("sample", "VCF sample", "Empty: use the single sample"),
       f.param("mask", "Mask BED", "Write N in these regions"), f.param("include_filtered", "Include failed calls", "Normally FILTER failures are excluded"),
       f.param("chain", "Also a liftover chain", "Map reference coordinates to the consensus"), f.threads()],
+    extra: function () { return '<p class="v2-small">Need reversible diploid encoding? <a class="v2-link" href="tool-diploid-consensus.html">Diploid consensus FASTA (.dfna)</a>.</p>'; },
     run: function () { return { timeText: "minutes", memGB: 2, makes: "Makes a compressed consensus FASTA, and a chain if requested." }; },
+  });
+
+  T.define({
+    slug: "diploid-consensus", label: "Diploid consensus FASTA (.dfna)", ops: ["raw/to-fasta", "raw/from-fasta"], group: "Extract", lesson: FILES, noInput: true,
+    desc: "Convert between a VCF or gVCF and a coordinate-preserving diploid consensus. A .dfna preserves differences between heterozygous, deleted and unread positions.",
+    accepts: ["vcf"], file: "helen",
+    fields: [
+      f.select("direction", "Convert", "", [["raw/to-fasta", "VCF/gVCF → .dfna"], ["raw/from-fasta", ".dfna → gVCF"]], "raw/to-fasta", { ui: true }),
+      f.param("input", "Input file", "Path on this computer; use .dfna or .dfna.gz when reconstructing a gVCF", { width: 420 }),
+      f.param("ref", "Matching reference FASTA", "Use the reference the variants were called against", { width: 420 }),
+      f.param("sample", "Sample name", "Select an exact VCF sample column, or name the output gVCF sample")
+    ],
+    requests: function (c, base) { return [base(c.v.direction)]; },
+    run: function (c) {
+      return { timeText: "depends on input size", blocked: c.v.input ? null : "Enter an input file path.",
+        makes: c.v.direction === "raw/from-fasta" ? "Reconstructs a standard gVCF." : "Writes .dfna.gz by default. The original VCF stays." };
+    },
+  });
+
+  T.define({
+    slug: "merge-vcf", label: "Merge variant calls", ops: ["vcf/merge"], group: "Files", lesson: FILES,
+    desc: "Combine VCFs from the same sample, such as the outputs of several callers. All inputs must use the same reference build.",
+    accepts: ["vcf"], file: "helen", button: "Merge VCFs",
+    fields: [f.param("extra_vcf", "Additional VCF paths", "Comma-separated paths to other calls for this sample", { width: 420 }),
+      f.param("sample", "VCF sample", "Exact column name for multi-sample inputs")],
+    run: function (c) {
+      return { timeText: "depends on input sizes", blocked: c.v.extra_vcf ? null : "Add at least one other VCF.",
+        makes: "Writes one indexed .vcf.gz. Different reference builds are rejected." };
+    },
+  });
+
+  T.define({
+    slug: "callability", label: "VCF gene callability", ops: ["vcf/callability"], group: "Quality", lesson: HEALTH,
+    desc: "Check what a VCF actually assessed in a gene or panel. Absent variant-only sites are unknown, not reference calls.",
+    accepts: ["vcf"], file: "helen", button: "Check callability",
+    fields: [f.param("genes", "Gene symbols", "Comma-separated, for example BRCA1,BRCA2"),
+      f.param("gene_file", "Gene-list file", "A local file with one gene per line"),
+      f.param("panel", "Panel", "Local research panel"),
+      f.param("sample", "VCF sample", "Exact column name for a multi-sample VCF")],
+    more: [f.param("download", "Allow MANE Select download", "If needed, fetch the public GRCh38 exon model from WGS Extract’s GitHub Releases. No sample data is sent.")],
+    run: function () {
+      return { timeText: "depends on the selected genes", makes: "Reports exon callability from local VCF evidence. GRCh38 genes outside bundled ACMG lists need MANE Select." };
+    },
   });
 })();

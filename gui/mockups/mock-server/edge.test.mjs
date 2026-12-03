@@ -49,6 +49,23 @@ test("current calling writes requested types and evidence into wgse beside lab i
   assert.ok(outputs.every(o => !o.path.includes("/wgse/wgse/")));
 });
 
+test("the v2 mock server exposes diploid consensus conversions and indexed VCF merge", () => {
+  const { request } = setup();
+  request("POST", "/v1/mock/scenario", { name: "empty-jobs" });
+  const [file] = request("POST", "/v1/mock/files", { template: "deepvariant-vcf", count: 1 }).body.files;
+  const vcf = file.path;
+  const forward = request("POST", "/v1/ops/raw/to-fasta", { input: vcf, sample: "Helen" });
+  assert.equal(forward.status, 202);
+  assert.ok(forward.body.ui.outputs[0].path.endsWith(".dfna.gz"));
+  const reverse = request("POST", "/v1/ops/raw/from-fasta", { input: forward.body.ui.outputs[0].path });
+  assert.equal(reverse.status, 202);
+  assert.ok(reverse.body.ui.outputs[0].path.endsWith(".g.vcf.gz"));
+  const merge = request("POST", "/v1/ops/vcf/merge", { vcf_input: vcf, extra_vcf: [vcf.replace(/\.vcf\.gz$/, ".other.vcf.gz")] });
+  assert.equal(merge.status, 202);
+  assert.ok(merge.body.ui.outputs.some(o => o.path.endsWith("_merged.vcf.gz")));
+  assert.ok(merge.body.ui.outputs.some(o => o.path.endsWith("_merged.vcf.gz.tbi")));
+});
+
 test("research ACMG refuses silent classification and supports Windows x86-64", () => {
   const local = setup();
   const missingConsent = local.request("POST", "/v1/ops/vcf/acmg", { vcf_input: "/demo/input.vcf.gz" });

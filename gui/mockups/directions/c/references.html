@@ -24,7 +24,7 @@
   </div>
 
   <section class="section" data-annot-id="installed">
-    <div class="section__head"><h2>Installed</h2><span class="small subtle">6.1 GB in <code>{{bundleWorkspace}}/reference</code></span></div>
+    <div class="section__head"><h2>Installed</h2><span class="small subtle">6.1 GB in <code>{{usersWorkspace}}/reference</code></span></div>
     <div data-render="references" data-installed="1"></div>
   </section>
 
@@ -54,7 +54,7 @@
 <dialog class="dialog" id="confirm-delete" role="alertdialog" aria-labelledby="confirm-title" aria-describedby="confirm-desc" data-annot-id="confirm-delete">
   <div class="dialog__header"><span class="fixit__icon" style="--tone: var(--c-danger); --tone-soft: var(--c-danger-soft)"><i data-icon="trash-2"></i></span><h2 class="dialog__title" id="confirm-title">Remove ClinVar?</h2></div>
   <div class="dialog__body">
-    <p id="confirm-desc">This deletes 160 MB from <code>{{bundleWorkspace}}/reference/clinvar</code>. Annotated files you already made keep their ClinVar columns. You can install it again any time.</p>
+    <p id="confirm-desc">This deletes 160 MB from <code>{{usersWorkspace}}/reference/clinvar</code>. Annotated files you already made keep their ClinVar columns. You can install it again any time.</p>
     <p class="small subtle">From a paired phone this needs approval on the computer.</p>
   </div>
   <div class="dialog__footer"><button class="btn" type="button" data-close autofocus>Keep it</button><button class="btn btn--danger" type="button" data-close data-toast="ClinVar removed">Remove</button></div>

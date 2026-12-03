@@ -50,22 +50,47 @@
   T.define({
     slug: "panel-bed", label: "Gene-panel BED", ops: ["panel/bed"], group: "Long reads", noInput: true,
     keywords: "adaptive sampling minknow targets padding", lesson: LESSON,
-    desc: "Turn gene names or a preset into padded, merged BED intervals for Nanopore adaptive sampling or targeted analysis.",
+    desc: "Export merged targets for adaptive sampling, exact RefSeq spans, or a target and control pool for a CNV audit.",
     learn: "Builds a target BED offline from bundled gene annotations so a sequencer or downstream tool knows which regions to focus on, without reading your sample’s files or sending anything to the network.\n\nEach gene gets flanking padding on both sides before overlapping intervals are merged. Because adaptive sampling enriches poorly when a panel covers too much of the genome, inspect the reported target fraction before using it in MinKNOW.",
     accepts: ["reads"], file: "reginald", button: "Make BED",
     fields: [
       f.param("genes", "Gene symbols", "Comma-separated, for example CYP2D6,HLA-A"),
       f.param("presets", "Presets", "Comma-separated preset names; list the available ones below", { def: "pharmacogenes", send: true }),
       f.param("build", "Coordinate build", "Empty: hg38 unless a reference is supplied", { unset: "Auto", labels: { hg38: "GRCh38", hg19: "GRCh37", t2t: "T2T-CHM13" } }),
-      f.param("pad_kb", "Padding each side (kb)", "100 means 100,000 bases on either side"),
+      f.param("pad_kb", "Padding each side (kb)", "100 means 100,000 bases on either side", { when: function (c) { return !c.v.no_merge; } }),
+      f.param("no_merge", "Keep exact gene spans", "Export RefSeq spans without merging or padding"),
       f.param("list_presets", "List presets only", "Show sources and genes; write no BED"),
     ],
-    more: [f.param("gene_file", "Gene-list file", "One symbol per line"), f.param("outdir", "Output folder", "Empty: server working folder")],
+    more: [f.param("gene_file", "Gene-list file", "One symbol per line"), f.param("panel", "Research panel", "Read genes from a local panel file"),
+      f.param("control_pool", "Autosomal controls", "Add this many reproducible, unmasked control targets for a CNV audit", { when: function (c) { return c.v.no_merge; } }),
+      f.param("seed", "Control pool seed", "Reuse the seed to reproduce the same control selection", { when: function (c) { return c.v.no_merge && c.v.control_pool !== ""; } }),
+      f.param("outdir", "Output folder", "Empty: server working folder")],
+    extra: function () { return '<p class="v2-small">Next: <a class="v2-link" href="tool-panel-audit.html">Audit a research panel</a>.</p>'; },
+    requests: function (c, base) {
+      var r = base("panel/bed");
+      if (c.v.no_merge) delete r.params.pad_kb;
+      else delete r.params.control_pool;
+      if (r.params.control_pool === undefined) delete r.params.seed;
+      return [r];
+    },
     run: function (c) {
       return { timeText: "seconds",
-        blocked: !c.v.list_presets && !c.v.genes && !c.v.presets && !c.v.gene_file ? "Choose genes, a preset or a gene-list file." : null,
-        makes: c.v.list_presets ? "Lists presets and their gene sources; writes no files." : "Makes a padded, merged target BED and reports its share of the genome." };
+        blocked: !c.v.list_presets && !c.v.genes && !c.v.presets && !c.v.gene_file && !c.v.panel ? "Choose genes, a preset or a panel file." : null,
+        makes: c.v.list_presets ? "Lists presets and their gene sources; writes no files." :
+          c.v.no_merge ? "Writes a BED of exact RefSeq gene spans." : "Writes padded, merged targets and reports their share of the genome." };
     },
+  });
+
+  T.define({
+    slug: "panel-audit", label: "Research panel audit", ops: ["panel/audit"], group: "Reports", lesson: LESSON,
+    desc: "Inspect variant and coverage evidence for a research gene panel, with optional CNV calibration.",
+    accepts: ["vcf"], file: "helen", button: "Run audit",
+    fields: [f.param("panel", "Panel file", "Local research panel"),
+      f.param("sample", "VCF sample", "Exact column name for a multi-sample VCF"),
+      f.param("sex", "Sex for chrX calibration", "Use when the VCF has no calling-policy header", { unset: "From VCF policy", labels: { male: "Male", female: "Female" } })],
+    learn: "Use calibration.exclude_genes in the panel to exclude additional genes from matched controls. Set dosage.max_gene_weight to cap small-variant burden per gene.",
+    run: function (c) { return { timeText: "depends on the panel", blocked: c.v.panel ? null : "Choose a panel file.",
+      makes: "Writes a research audit, not a clinical result." }; },
   });
 
   T.define({

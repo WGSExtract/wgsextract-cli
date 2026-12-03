@@ -14,7 +14,7 @@
   <header class="v2-head" data-annot-id="header">
     <div class="v2-head__text">
       <h1>Jobs</h1>
-      <p class="v2-head__sub">One analysis job runs at a time, and downloads run alongside it. Both keep running when you close this window.</p>
+      <p class="v2-head__sub">Closing a log doesn’t stop its job. Use <strong>Stop job…</strong> and confirm if you want it to stop.</p>
     </div>
   </header>
 
@@ -40,8 +40,9 @@
   </section>
 
   <section class="v2-section" data-annot-id="done">
-    <h2>Done</h2>
-    <div data-render="v2-jobs" data-section="done"></div>
+    <h2>History</h2>
+    <p class="v2-small v2-muted">The last 50 action summaries for this app survive reloads, with warnings and links to available result cards. History doesn’t save terminal output or resume analysis jobs.</p>
+    <div data-render="v2-jobs" data-section="done" data-limit="50"></div>
   </section>
 
   <p class="v2-small v2-dim" data-annot-id="awake">This Mac stays awake while jobs run and tells you when one finishes or needs you. <a class="v2-link" href="settings.html">Change in Settings.</a></p>

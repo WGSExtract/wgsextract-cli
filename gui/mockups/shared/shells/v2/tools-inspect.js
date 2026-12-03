@@ -4,6 +4,17 @@
   var WGSM = window.WGSM;
   var T = WGSM.v2tools;
   var f = T.f;
+
+  T.define({
+    slug: "gene", label: "Gene page", ops: ["info/gene"], group: "Quality",
+    desc: "Inspect coverage and variant evidence for one gene in a sample, then open its locus in Genome Viewer.",
+    accepts: ["vcf", "reads"], file: "helen", button: "Inspect gene",
+    fields: [f.param("gene", "Gene symbol", "For example BRCA1", { def: "BRCA1" }),
+      f.param("sample", "VCF sample", "Exact column name for a multi-sample VCF", { when: function (c) { return c.file.kind === "vcf"; } })],
+    extra: function () { return '<p class="v2-small"><a class="v2-link" href="viewer.html?locus=chr17%3A43044295-43170245">Open the BRCA1 example in Genome Viewer</a>.</p>'; },
+    run: function (c) { return { timeText: "seconds", blocked: c.v.gene ? null : "Enter a gene symbol.",
+      makes: "Summarizes gene evidence without changing the input." }; },
+  });
   var O = WGSM.v2ops;
   var QUALITY = { href: "learn-sequencing.html#quality", label: "Read quality & its limits" };
 

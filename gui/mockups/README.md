@@ -63,9 +63,9 @@ kept in this browser until you reset it.
   per tool in `shared/shells/v2/tools-*.js`, and they speak the server's API.
   Each field is a parameter of the operation's `Params`; its control, choices
   and default come from `shared/data/api-schema.js`, which
-  `python3 gui/mockups/build_api_schema.py` generates from the server's
-  OpenAPI document and the CLI snapshot (a test fails when it's stale; rerun
-  it after the API changes). A run is one or more `POST /v1/ops/{op}`
+  `pixi run -e dev python gui/mockups/build_api_schema.py` generates from the server's
+  OpenAPI document and the current CLI parser. Use `--check` to verify the
+  snapshot after API changes. A run is one or more `POST /v1/ops/{op}`
   requests, and the command line beside it is derived from those requests.
   Changing an option, the file or the computer recomputes the requests, the
   time, memory and disk, and the checks before it starts. Documented rates come from `docs/hardware.md` and
@@ -102,6 +102,13 @@ kept in this browser until you reset it.
   illustrative chromosome bands (not real cytoband measurements), and missing
   reference, index, gene-map, cytoband and 16-track-limit review states.
   `?lang=de`, `?lang=fr` and `?lang=pt-BR` localize these viewer error messages.
+- **2026-12-02 refresh:** the v2 catalog includes diploid consensus FASTA,
+  VCF merge, gene callability and panel audit. Try the
+  [multi-sample VCF example](versions/v2/tool-variant-table.html?demo=multi-vcf)
+  or [missing runtime recovery](versions/v2/tool-file-info.html?demo=nocli).
+  Downloads are simulated and require approval; preview update checks start
+  off. Jobs distinguish active work from history and hide logs independently
+  from stopping a job.
   It uses the same pinned igv viewport-lifecycle repair as the desktop.
   The added `panel.bed` and `coverage.bedgraph` contain only hand-written
   simulated intervals and depths; their `.gz`/`.tbi` pairs were built with

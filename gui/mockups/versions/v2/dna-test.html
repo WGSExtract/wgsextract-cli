@@ -14,14 +14,14 @@
   <header class="v2-head" data-annot-id="header">
     <div class="v2-head__text">
       <h1>DNA-test files for Reginald</h1>
-      <p class="v2-head__sub">Turns the genome into the <abbr class="v2-term" data-term="kit">raw-data files</abbr> that DNA-testing sites accept, so you can find relatives in their databases. Choose where you’ll upload.</p>
+      <p class="v2-head__sub">Make <abbr class="v2-term" data-term="kit">raw-data files</abbr> in DNA-test formats. WGS Extract saves them locally; check each service’s rules before sharing.</p>
     </div>
   </header>
 
   <section class="v2-section" data-annot-id="source">
     <div class="v2-row v2-row--wrap v2-small">
       <span class="v2-muted">Made from</span><span class="v2-tag">CRAM</span><span class="v2-file__name">reginald-mcdonald.GRCh38.30x.cram</span>
-      <span class="v2-muted">· <abbr class="v2-term" data-term="depth">31× depth</abbr>, so about 99.6% of <abbr class="v2-term" data-term="marker">markers</abbr> can be read</span>
+      <span class="v2-muted">· <abbr class="v2-term" data-term="depth">31× mean depth</abbr>; the run measures usable calls at the selected markers</span>
     </div>
   </section>
   <details class="v2-more v2-learn" data-annot-id="learn-dna-test">
@@ -35,23 +35,23 @@
   </details>
 
   <form class="v2-section" id="sites" data-annot-id="destinations">
-    <h2>Where will you upload?</h2>
+    <h2>Which formats do you need?</h2>
     <div class="v2-sheet">
       <label class="v2-choice"><input class="v2-check" type="checkbox" checked><span class="v2-choice__title">GEDmatch · CombinedKit v5</span><span class="v2-choice__aside">1 file</span><span class="v2-choice__desc">Current combined marker set, including targets mapped to CHM13 v2</span></label>
-      <label class="v2-choice"><input class="v2-check" type="checkbox" checked><span class="v2-choice__title">MyHeritage</span><span class="v2-choice__aside">1 file</span><span class="v2-choice__desc">Matches and ethnicity estimate after upload</span></label>
-      <label class="v2-choice"><input class="v2-check" type="checkbox"><span class="v2-choice__title">FamilyTreeDNA</span><span class="v2-choice__aside">1 file</span><span class="v2-choice__desc">Family Finder autosomal transfer</span></label>
-      <label class="v2-choice"><input class="v2-check" type="checkbox"><span class="v2-choice__title">Living DNA</span><span class="v2-choice__aside">1 file</span><span class="v2-choice__desc">Regional breakdown, strongest for Britain and Ireland</span></label>
-      <div class="v2-sheet__label">These companies don’t take uploads. Make their format only for another tool that reads it.</div>
-      <label class="v2-choice"><input class="v2-check" type="checkbox"><span class="v2-choice__title">23andMe format</span><span class="v2-choice__aside">1 file</span><span class="v2-choice__desc">For tools that read a 23andMe raw-data file</span></label>
-      <label class="v2-choice"><input class="v2-check" type="checkbox"><span class="v2-choice__title">AncestryDNA format</span><span class="v2-choice__aside">1 file</span><span class="v2-choice__desc">For tools that read an AncestryDNA raw-data file</span></label>
+      <label class="v2-choice"><input class="v2-check" type="checkbox" checked aria-label="MyHeritage format" aria-describedby="myheritage-format"><span class="v2-choice__title">MyHeritage</span><span class="v2-choice__aside">1 file</span><span class="v2-choice__desc" id="myheritage-format">Chip version selected in More options</span></label>
+      <label class="v2-choice"><input class="v2-check" type="checkbox" aria-label="FamilyTreeDNA v3 format"><span class="v2-choice__title">FamilyTreeDNA · v3</span><span class="v2-choice__aside">1 file</span><span class="v2-choice__desc">Family Finder file layout</span></label>
+      <label class="v2-choice"><input class="v2-check" type="checkbox" aria-label="Living DNA v2 format"><span class="v2-choice__title">Living DNA · v2</span><span class="v2-choice__aside">1 file</span><span class="v2-choice__desc">Living DNA raw-data layout</span></label>
+      <div class="v2-sheet__label">Other file formats</div>
+      <label class="v2-choice"><input class="v2-check" type="checkbox" aria-label="23andMe v5 format"><span class="v2-choice__title">23andMe · v5</span><span class="v2-choice__aside">1 file</span><span class="v2-choice__desc">For tools that read a 23andMe raw-data file</span></label>
+      <label class="v2-choice"><input class="v2-check" type="checkbox" aria-label="AncestryDNA v2 format"><span class="v2-choice__title">AncestryDNA · v2</span><span class="v2-choice__aside">1 file</span><span class="v2-choice__desc">For tools that read an AncestryDNA raw-data file</span></label>
     </div>
-    <p class="v2-section__note">Each file holds the markers on that company’s chip, read from this genome. WGS Extract picks the chip version each site expects.</p>
+    <p class="v2-section__note">Each format has its own marker list. This export does not validate whether a service will accept the file.</p>
   </form>
 
   <details class="v2-more" data-annot-id="options">
     <summary>More options</summary>
     <div class="v2-more__body v2-fields">
-      <div class="v2-field"><span class="v2-field__label">Chip version<small>Per site; the default is the one each site accepts today</small><code class="v2-cmd">formats</code></span><div class="v2-field__control"><select class="v2-select" aria-label="MyHeritage chip version" style="max-width: 260px"><option value="myheritage_v2">MyHeritage: v2 (GSA), recommended</option><option value="myheritage_gsa_2025">MyHeritage: GSA 2025</option><option value="myheritage_v1">MyHeritage: v1</option></select></div></div>
+      <div class="v2-field"><span class="v2-field__label">Chip version<small>Choose the MyHeritage format you need</small><code class="v2-cmd">formats</code></span><div class="v2-field__control"><select class="v2-select" aria-label="MyHeritage chip version" style="max-width: 260px"><option value="myheritage_v2">MyHeritage: v2 (GSA)</option><option value="myheritage_gsa_2025">MyHeritage: GSA 2025</option><option value="myheritage_v1">MyHeritage: v1</option></select></div></div>
       <div class="v2-field"><span class="v2-field__label">A/T and C/G markers<small>Their <abbr class="v2-term" data-term="strand">strand</abbr> can’t be checked</small><code class="v2-cmd">strand_ambiguous</code></span><div class="v2-field__control"><div class="v2-seg" data-seg="strand" role="group" aria-label="Strand-ambiguous markers"><button type="button" value="keep" aria-pressed="true">Keep</button><button type="button" value="no-call">Leave blank</button></div></div></div>
       <div class="v2-field"><span class="v2-field__label"><abbr class="v2-term" data-term="gq">Minimum quality</abbr><small>Leave blank below this; 0 is off</small><code class="v2-cmd">min_gq · min_dp</code></span><div class="v2-field__control"><input class="v2-input" type="number" min="0" value="0" aria-label="Minimum genotype quality" style="max-width: 90px"><input class="v2-input" type="number" min="0" value="0" aria-label="Minimum depth" style="max-width: 90px"></div></div>
       <div class="v2-field"><span class="v2-field__label">Explain blanks<small>A table saying why each blank marker was left blank</small><code class="v2-cmd">call_reasons</code></span><div class="v2-field__control"><label class="v2-switch"><input type="checkbox" role="switch" aria-label="Explain blanks"></label></div></div>

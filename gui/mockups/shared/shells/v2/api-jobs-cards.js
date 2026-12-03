@@ -1,6 +1,6 @@
 /* The Jobs page's cards, built from job views (GET /v1/jobs?detail=1):
- * a running job with its steps, log and Cancel; a queued job and why it
- * waits; a job that needs you, with its fix or Resume; a finished job.
+ * a running job with its steps, log and Stop job; a queued job and why it
+ * waits; a job that needs you, with its fix or retry; a finished job.
  * Each card is {el, update(job, jobs)} so a tick changes text and bars in
  * place and an open log stays open. Used by api-jobs.js. */
 (function () {
@@ -59,21 +59,17 @@
           h("button.v2-btn", { type: "button", "data-close": "" }, "Keep running"),
           h("button.v2-btn.v2-btn--danger", { type: "button", dataset: { v2Confirm: "" } })));
     }
-    var step = job.ui.steps.filter(function (s) {
-      return s.state === "running";
-    })[0];
     var input = (job.params && job.params.input) || "";
-    WGSM.qs(".dialog__title", dialog).textContent = "Cancel " + job.ui.label.charAt(0).toLowerCase() + job.ui.label.slice(1) + "?";
+    WGSM.qs(".dialog__title", dialog).textContent = "Stop “" + job.ui.label + "”?";
     WGSM.qs("p", dialog).textContent = job.ui.mode === "net"
-      ? "The " + clock.gb(job.progress.bytes_done / 1e9) + " downloaded so far is kept as a .partial file; Resume continues from there."
-      : (step ? "The work on " + step.name + " so far (" + clock.dur(step.fraction * step.weight) + ") is lost. " : "") +
-        "Finished steps are kept, so running it again starts at " + (step ? step.name : "the same step") + "." +
+      ? "This stops the download. A retry can reuse a compatible partial download."
+      : "This stops the analysis. You may need to run it again from the beginning." +
         (input ? " " + input.split(/[\\/]/).pop() + " isn’t touched." : "");
     var yes = WGSM.qs("[data-v2-confirm]", dialog);
-    yes.textContent = "Cancel the job";
+    yes.textContent = "Stop job";
     yes.onclick = function () {
       WGSM.ui.close(dialog);
-      act(api.del("/v1/jobs/" + job.id), "Cancelled: " + job.ui.label);
+      act(api.del("/v1/jobs/" + job.id), "Stopped: " + job.ui.label);
     };
     WGSM.ui.open(dialog);
   }
@@ -108,7 +104,7 @@
       steps, note, more,
       h("div.v2-row", h("button.v2-btn.v2-btn--sm.v2-btn--danger", { type: "button", onclick: function () {
         confirmCancel(current);
-      } }, "Cancel")));
+      } }, "Stop job…")));
     var current = job;
     function update(j) {
       current = j;
@@ -174,13 +170,14 @@
   function needs(job) {
     var interrupted = job.status === "interrupted";
     var cancelled = job.status === "cancelled";
+    var resumable = interrupted && job.ui.mode === "net" && job.ui.resume && job.ui.resume.from_bytes > 0;
     var forWho = job.ui.person_name && !/ for /.test(job.ui.label) && !job.ui.label.match(new RegExp(first(job))) ? h("span.v2-dim.v2-small", { style: { fontWeight: 400 } }, " for " + first(job)) : null;
     var fixIndex = !interrupted && job.error && /no index/i.test(job.error.message);
     var text;
     if (interrupted) {
-      text = (job.ui.note ? job.ui.note + " " : "") + (job.ui.mode === "net"
-        ? "Resume continues from the last byte downloaded (" + clock.gb((job.ui.resume.from_bytes || 0) / 1e9) + " of " + clock.gb(job.progress.bytes_total / 1e9) + ")."
-        : "Resume continues from the last finished step (" + job.ui.resume.from_step + ").");
+      text = (job.ui.note ? job.ui.note + " " : "") + (resumable
+        ? "Resume can reuse this partial download (" + clock.gb(job.ui.resume.from_bytes / 1e9) + " of " + clock.gb(job.progress.bytes_total / 1e9) + ")."
+        : "Run again to retry; job history cannot resume it.");
     } else {
       text = (job.error ? job.error.message : cancelled ? "Cancelled before finishing." : "Job failed.") + (fixIndex ? " Build an index to retry; existing files are unchanged." : "");
     }
@@ -190,8 +187,8 @@
           "Indexing " + first(job) + "’s BAM, then running again");
       } }, "Create the index and run again · 6 min")
       : h("button.v2-btn.v2-btn--sm", { type: "button", onclick: function () {
-        act(api.post("/v1/jobs/" + job.id + "/rerun"), (interrupted ? "Resumed: " : "Running again: ") + job.ui.label);
-      } }, interrupted ? "Resume" : "Run again");
+        act(api.post("/v1/jobs/" + job.id + "/rerun"), (resumable ? "Resumed: " : "Running again: ") + job.ui.label);
+      } }, resumable ? "Resume download" : "Run again");
     var log = h("pre.v2-code");
     var details = h("details.v2-more", h("summary", "View log"), h("div.v2-more__body", log));
     details.addEventListener("toggle", function () {
@@ -232,7 +229,9 @@
     var cost = h("span.v2-do__cost", clock.when(ms(job.finished)), link ? WGSM.icon("chevron-right", "icon--sm") : null);
     var attrs = { dataset: { jobId: job.id } };
     if (link) attrs.href = WGSM.keepParams(link);
-    var el = h(link ? "a.v2-do" : "div.v2-do", attrs, badge(job), h("span.v2-do__title", job.ui.label), cost, h("span.v2-do__desc", summary(job)));
+    var warnings = (job.result && job.result.warnings || []).length;
+    var el = h(link ? "a.v2-do" : "div.v2-do", attrs, badge(job), h("span.v2-do__title", job.ui.label), cost,
+      h("span.v2-do__desc", warnings ? ["Completed · " + warnings + (warnings === 1 ? " warning · " : " warnings · "), summary(job)] : summary(job)));
     var card = job.result && job.result.outputs.find(function (out) { return out.role === "result_card"; });
     if (card) {
       var button = h("button.v2-btn.v2-btn--sm", { type: "button", onclick: function () {
