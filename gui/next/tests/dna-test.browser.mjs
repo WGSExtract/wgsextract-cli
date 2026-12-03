@@ -8,13 +8,17 @@ import { startPreview } from "./preview.mjs";
 
 const output = fileURLToPath(new URL("../../../out/w5/", import.meta.url));
 
-test("DNA-test format choices preview outputs and submit a local job", { timeout: 45_000 }, async (t) => {
-  const url = await startPreview(t, ["--mock-speed", "10", "--mock-guided"]);
+async function openPage(t) {
   const systemChromium = "/usr/bin/chromium";
   const executablePath = !existsSync(chromium.executablePath()) && existsSync(systemChromium) ? systemChromium : undefined;
   const browser = await chromium.launch({ executablePath });
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
+  return browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
+}
+
+test("DNA-test restores a non-first library source and submitted formats after navigation", { timeout: 45_000 }, async (t) => {
+  const url = await startPreview(t, ["--mock-speed", "10", "--mock-guided"]);
+  const page = await openPage(t);
   const outbound = [];
   page.on("request", (request) => { if (!request.url().startsWith(`${url}/`)) outbound.push(request.url()); });
 
@@ -34,10 +38,16 @@ test("DNA-test format choices preview outputs and submit a local job", { timeout
   assert.equal(await reference.inputValue(), "");
   const library = await (await fetch(`${url}/v1/library`)).json();
   const person = library.people.find((person) => person.files.some((file) => file.tag === "BAM" && file.path.startsWith("/") && file.status === "ready"));
+  const path = "/data/second-source.vcf.bgz";
+  person.files.push({ id: "second-source", path, name: "second-source.vcf.bgz", tag: "VCF", status: "ready", size_gb: 1 });
+  await page.route(`${url}/v1/library`, (route) => route.fulfill({ json: library }));
+  await page.reload();
   await page.goto(`${url}/next/#dna-test/${person.id}`);
   await page.getByRole("heading", { name: `DNA-test files for ${person.name}` }).waitFor();
   assert.equal(await page.getByRole("textbox", { name: "Local file path" }).count(), 0);
-  assert.equal(await page.getByRole("combobox", { name: "Made from" }).locator('option[value=""]').count(), 0);
+  const source = page.getByRole("combobox", { name: "Made from" });
+  assert.equal(await source.locator('option[value=""]').count(), 0);
+  await source.selectOption(path);
   await more.click();
   const depth = page.getByLabel("Minimum depth");
   await depth.fill("10");
@@ -71,8 +81,37 @@ test("DNA-test format choices preview outputs and submit a local job", { timeout
   await page.getByRole("link", { name: person.name, exact: true }).filter({ visible: true }).last().click();
   await page.getByRole("link", { name: "DNA-test files" }).click();
   assert.equal(await jobLink.getAttribute("href"), `#jobs/${job.id}`);
+  assert.equal(await source.inputValue(), path);
+  assert.deepEqual(await preview.locator("li").allTextContents(), ["23andMe · v5"]);
   await page.goto(`${url}/next/#dna-test/not-in-library`);
   await page.getByText("This person isn’t available in the library.").waitFor();
   assert.equal(await customPath.count(), 0);
   assert.deepEqual(outbound, []);
+});
+
+test("DNA-test can start a new export after a failed manual submission, but not while it is active", { timeout: 45_000 }, async (t) => {
+  const url = await startPreview(t, ["--mock-guided"]);
+  const page = await openPage(t);
+  let release;
+  const finish = new Promise((resolve) => { release = resolve; });
+  t.after(() => release());
+  await page.route("**/v1/jobs/*/events", async (route) => {
+    await finish;
+    await route.fulfill({ contentType: "text/event-stream", body: 'event: status\ndata: {"status":"failed"}\n\n' });
+  });
+  await page.goto(`${url}/next/#dna-test`);
+  const input = page.getByRole("textbox", { name: "Made from" });
+  await input.fill("/data/manual.vcf.bgz");
+  await page.getByRole("button", { name: "Make the files" }).click();
+  const job = page.getByRole("link", { name: "View job" });
+  const restart = page.getByRole("button", { name: "Start a new export" });
+  await job.waitFor();
+  assert.equal(await restart.count(), 0);
+  await page.getByRole("link", { name: "Library", exact: true }).click();
+  await page.getByRole("link", { name: "DNA-test files" }).click();
+  await job.waitFor();
+  assert.equal(await input.inputValue(), "/data/manual.vcf.bgz");
+  release();
+  await restart.click();
+  assert.equal(await page.getByRole("button", { name: "Make the files" }).isEnabled(), true);
 });

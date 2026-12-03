@@ -26,6 +26,7 @@
   let main: HTMLElement;
   const watchers = new SvelteMap<string, () => void>();
   const dnaSubmissions = new SvelteMap<string, DnaSubmission>();
+  const dnaSources = new Map<string, string>();
   const scope = new AbortController();
   const selection = $derived(people.find((person) => route === `person/${encodeURIComponent(person.id)}`));
   const guided = $derived(guidedRoute(route));
@@ -139,7 +140,7 @@
           <a class="back" href="#dna-test">{text.useDifferentFile}</a>
         {/if}
       {:else}
-        {#key route}<DnaTest person={guidedPerson} submissions={dnaSubmissions} />{/key}
+        {#key route}<DnaTest person={guidedPerson} formKey={route} sources={dnaSources} submissions={dnaSubmissions} />{/key}
       {/if}
     {:else if settings}
       <h1>{text.settings}</h1>

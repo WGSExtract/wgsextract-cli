@@ -22,3 +22,8 @@ test("DNA-test export refuses empty selections, invalid filters and remote sourc
   assert.equal(dnaRequest({ ...options, input: "//remote/share/input.bam" }), undefined);
   assert.equal(dnaRequest({ ...options, input: "/samples/input.vcf.zip" }), undefined);
 });
+
+test("DNA-test export accepts the backend's BGZF VCF extension", () => {
+  assert.equal(dnaRequest({ ...options, input: "/samples/input.vcf.bgz" })?.sample, "S2");
+  assert.equal(dnaRequest({ ...options, input: "/samples/input.vcf.gbz" }), undefined);
+});
