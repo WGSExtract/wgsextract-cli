@@ -81,7 +81,7 @@ try {
           const ops = /^\/v1\/ops(?:\/[a-z0-9-]+(?:\/[a-z0-9-]+)*)?$/;
           const testJob = values["mock-tool-jobs"] && request.method === "POST" && route !== "/v1/ops" && ops.test(route);
           const knownRead = request.method === "GET" &&
-            (/^\/v1\/(?:library|disks|jobs(?:\/[A-Za-z0-9-]+(?:\/(?:events|log))?)?)$/.test(route) ||
+            (request.url === "/v1/library" || /^\/v1\/(?:disks|jobs(?:\/[A-Za-z0-9-]+(?:\/(?:events|log))?)?)$/.test(route) ||
               (!real && (ops.test(route) || route === "/v1/system")));
           const mockEstimate = !real && request.method === "POST" && route === "/v1/estimate";
           const guidedOperation = guideOps.has(route);
@@ -90,13 +90,15 @@ try {
             || (request.method === "POST" && guidedOperation
               && request.headers.origin === `http://127.0.0.1:${port}` && request.headers["content-type"] === "application/json")
           );
+          const mutation = /^\/v1\/library\/(?:register|suggest|people\/[a-f0-9]{32}(?:[a-f0-9]{32})?(?:\/remove)?|files\/[a-f0-9]{64}\/visibility)$/.test(request.url);
           const libraryWrite = (
-            (request.method === "POST" && ["/v1/library/register", "/v1/library/suggest"].includes(route) &&
+            (request.method === "POST" && mutation &&
               request.headers["content-type"] === "application/json") ||
             (request.method === "DELETE" && route === "/v1/library/suggest")
           ) && request.headers.origin === `http://${request.headers.host}`;
           const editing = values["library-edits"] && (
-            (request.method === "GET" && route === "/v1/browse") || libraryWrite
+            (request.method === "GET" && (route === "/v1/browse" || request.url === "/v1/library?include_unlisted=1")) ||
+            libraryWrite
           );
           if ((knownRead || editing || guided || mockEstimate || testJob) && !request.headers.authorization &&
               !request.headers.cookie && !request.headers["x-gfc-token"]) return next();

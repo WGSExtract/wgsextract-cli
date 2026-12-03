@@ -2,28 +2,44 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 from .http_request import read_json_body
 from .library_suggest_http import SUGGEST_PATH, cancel_suggestion, suggest
-from .operations import RequestError
+from .operations import PathGuard, RequestError
+from .transport import LIBRARY_VERSION_PATTERN
 
 if TYPE_CHECKING:
-    import re
-
     from .http_api import Handler
 
 BROWSE_PATH = "/v1/browse"
-REGISTER_PATH = "/v1/library/register"
-LIBRARY_JSON_ROUTES = frozenset((REGISTER_PATH, SUGGEST_PATH))
+LIBRARY_PATH = "/v1/library"
+MUTATION_PREFIX = f"{LIBRARY_PATH}/"
+REGISTER_PATH = f"{MUTATION_PREFIX}register"
+_PERSON = f"{MUTATION_PREFIX}people"
+_FILE = f"{MUTATION_PREFIX}files"
+_PERSON_ID = "[a-f0-9]{32}(?:[a-f0-9]{32})?"
+_FILE_ID = "[a-f0-9]{64}"
 
 
 def _library(http: Handler, match: re.Match[str], query: dict[str, list[str]]) -> None:
     server = http.server
-    http._send_json(
-        200, server.library_registry.snapshot(server.guard, server.browse_guard)
+    if query and query != {"include_unlisted": ["1"]}:
+        raise RequestError(400, "usage", "Expected include_unlisted=1 or no query.")
+    if query and not server.loopback:
+        raise RequestError(
+            403, "library_read_only", "Viewing unlisted files requires a local server."
+        )
+    if query and not server.token:
+        raise RequestError(
+            401, "unauthorized", "Viewing unlisted files requires a server token."
+        )
+    library = server.library_registry.snapshot(
+        server.guard, server.browse_guard, include_unlisted=bool(query)
     )
+    http._send_json(200, library)
 
 
 def _disks(http: Handler, match: re.Match[str], query: dict[str, list[str]]) -> None:
@@ -41,10 +57,37 @@ def _browse(http: Handler, match: re.Match[str], query: dict[str, list[str]]) ->
     http._send_json(200, browse(http.server.browse_guard, root[0], path[0]))
 
 
-def _register(http: Handler, match: re.Match[str], query: dict[str, list[str]]) -> None:
+def _read_mutation(http: Handler, query: dict[str, list[str]]) -> object:
+    from .library_browse import canonical_library_scope
+
+    server = http.server
+    if not server.loopback:
+        raise RequestError(
+            403, "library_read_only", "Library edits require a local server."
+        )
+    if not server.token:
+        raise RequestError(401, "unauthorized", "Library edits require a server token.")
+    state = canonical_library_scope(
+        PathGuard([server.library_registry.path.parent])
+    ).roots[0]
+    if any(
+        canonical_library_scope(guard).allows(state)
+        for guard in (server.guard, server.browse_guard)
+    ):
+        raise RequestError(
+            403,
+            "library_read_only",
+            "Library edits need state outside the genome folders.",
+        )
     if query:
-        raise RequestError(400, "usage", "Use a JSON body to select a genome file.")
-    data = read_json_body(http)
+        raise RequestError(
+            400, "usage", "Library edits accept a JSON body, not a query."
+        )
+    return read_json_body(http)
+
+
+def _register(http: Handler, match: re.Match[str], query: dict[str, list[str]]) -> None:
+    data = _read_mutation(http, query)
     server = http.server
     http._send_json(
         200, server.library_registry.register(data, server.guard, server.browse_guard)
@@ -63,13 +106,84 @@ def _cancel_suggest(
     cancel_suggestion(http, query)
 
 
+def _edit_fields(
+    http: Handler, query: dict[str, list[str]], *fields: str, confirm: bool = False
+) -> tuple[str, dict[str, Any]]:
+    data = _read_mutation(http, query)
+    if (
+        not isinstance(data, dict)
+        or data.keys() != {"version", *fields}
+        or not isinstance(version := data["version"], str)
+        or not re.fullmatch(LIBRARY_VERSION_PATTERN, version)
+    ):
+        raise RequestError(400, "usage", "Expected a library version and edit fields.")
+    if confirm and data["confirmed"] is not True:
+        raise RequestError(400, "usage", "Confirm this library change first.")
+    return version, data
+
+
+def _edit_person(
+    http: Handler, match: re.Match[str], query: dict[str, list[str]]
+) -> None:
+    version, data = _edit_fields(http, query, "name", "note")
+    name, note = data["name"], data["note"]
+    if (
+        not isinstance(name, str)
+        or not name.strip()
+        or len(name) > 120
+        or not name.isprintable()
+        or not isinstance(note, str)
+        or len(note) > 500
+        or (note and not note.isprintable())
+    ):
+        raise RequestError(
+            400, "usage", "Enter a name and a single-line note (optional)."
+        )
+    server = http.server
+    result = server.library_registry.edit_person(
+        match["id"],
+        version,
+        {"name": name.strip(), "note": note.strip()},
+        server.guard,
+        server.browse_guard,
+    )
+    http._send_json(200, result)
+
+
+def _remove_person(
+    http: Handler, match: re.Match[str], query: dict[str, list[str]]
+) -> None:
+    version, _ = _edit_fields(http, query, "confirmed", confirm=True)
+    server = http.server
+    result = server.library_registry.edit_person(
+        match["id"], version, {"removed": True}, server.guard, server.browse_guard
+    )
+    http._send_json(200, result)
+
+
+def _visibility(
+    http: Handler, match: re.Match[str], query: dict[str, list[str]]
+) -> None:
+    version, data = _edit_fields(http, query, "confirmed", "listed", confirm=True)
+    if not isinstance(listed := data["listed"], bool):
+        raise RequestError(400, "usage", "Choose whether to list the file.")
+    server = http.server
+    result = server.library_registry.set_visibility(
+        match["id"], version, listed, server.guard, server.browse_guard
+    )
+    http._send_json(200, result)
+
+
 LIBRARY_ROUTES = (
-    ("GET", "/v1/library", _library),
+    ("GET", LIBRARY_PATH, _library),
     ("GET", "/v1/disks", _disks),
     ("GET", BROWSE_PATH, _browse),
     ("POST", REGISTER_PATH, _register),
     ("POST", SUGGEST_PATH, _suggest),
     ("DELETE", SUGGEST_PATH, _cancel_suggest),
+    ("POST", rf"{_PERSON}/(?P<id>{_PERSON_ID})", _edit_person),
+    ("POST", rf"{_PERSON}/(?P<id>{_PERSON_ID})/remove", _remove_person),
+    ("POST", rf"{_FILE}/(?P<id>{_FILE_ID})/visibility", _visibility),
 )
 
 
@@ -103,12 +217,55 @@ def library_paths(
     errors: Callable[..., dict[str, Any]],
 ) -> dict[str, Any]:
     comparison_id = {"type": "string", "format": "uuid"}
+    library_version = {"type": "string", "pattern": LIBRARY_VERSION_PATTERN}
     json_errors = errors(400, 401, 403, 404, 409, 411, 413, 415, 503)
+
+    def edit(
+        operation: str, summary: str, payload: str, pattern: str
+    ) -> dict[str, Any]:
+        return {
+            "post": {
+                "operationId": operation,
+                "summary": summary,
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "required": True,
+                        "schema": {"type": "string", "pattern": f"^{pattern}$"},
+                    }
+                ],
+                "requestBody": {
+                    "required": True,
+                    "content": {
+                        "application/json": {
+                            "schema": {"$ref": f"#/components/schemas/{payload}"}
+                        }
+                    },
+                },
+                "responses": {
+                    "200": response("The resulting library version", "LibraryRevision"),
+                    **errors(400, 401, 403, 404, 409, 411, 413, 415),
+                },
+            }
+        }
+
     return {
-        "/v1/library": {
+        LIBRARY_PATH: {
             "get": {
                 "operationId": "list_library",
-                "responses": {"200": response("The answer", "Library")},
+                "parameters": [
+                    {
+                        "name": "include_unlisted",
+                        "in": "query",
+                        "description": "Include files hidden from the normal library (local server only).",
+                        "schema": {"type": "string", "const": "1"},
+                    }
+                ],
+                "responses": {
+                    "200": response("The answer", "Library"),
+                    **errors(400, 401, 403),
+                },
             },
         },
         "/v1/disks": {
@@ -143,8 +300,10 @@ def library_paths(
                             "maxLength": 4096,
                         },
                         "name": {"type": "string", "minLength": 1, "maxLength": 120},
+                        "version": library_version,
+                        "file_version": library_version,
                     },
-                    [],
+                    ["version", "file_version"],
                     oneOf=[{"required": ["person_id"]}, {"required": ["name"]}],
                 ),
                 "responses": {
@@ -180,4 +339,22 @@ def library_paths(
                 },
             },
         },
+        f"{_PERSON}/{{id}}": edit(
+            "edit_library_person",
+            "Rename a person and save their note",
+            "LibraryPersonUpdate",
+            _PERSON_ID,
+        ),
+        f"{_PERSON}/{{id}}/remove": edit(
+            "remove_library_person",
+            "Remove a person and unassign their files without deleting them",
+            "LibraryConfirmation",
+            _PERSON_ID,
+        ),
+        f"{_FILE}/{{id}}/visibility": edit(
+            "set_library_file_visibility",
+            "Unlist or restore a file without changing it",
+            "LibraryVisibility",
+            _FILE_ID,
+        ),
     }

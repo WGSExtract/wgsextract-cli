@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
-  import { Monitor, Plus, Wrench } from "@lucide/svelte";
+  import { Ellipsis, Monitor, Plus, Wrench } from "@lucide/svelte";
   import Sidebar from "./Sidebar.svelte";
   import AddGenome from "./AddGenome.svelte";
   import GenomeTable from "./GenomeTable.svelte";
@@ -19,6 +19,8 @@
   import DnaTest from "./guided/DnaTest.svelte";
   import type { DnaSubmission } from "./guided/dna-test.ts";
   import { guidedRoute } from "./guided/operations.ts";
+  import LibraryDialog from "./LibraryDialog.svelte";
+  import { changeVisibility, LibraryError, type LibraryAction } from "./library-edit.ts";
   import { diskSize, readLibrary, watchJob, type Disk, type GenomeFile, type JobUpdate, type Person } from "./library.ts";
   import { text } from "./strings.ts";
   import DesktopAccess from "./routes/access/DesktopAccess.svelte";
@@ -40,6 +42,14 @@
   let route = $state(location.hash.slice(1) || "library");
   let people: Person[] = $state([]);
   let unassigned: GenomeFile[] = $state([]);
+  let unlisted: GenomeFile[] = $state([]);
+  let version = $state<string>();
+  let loadId = 0;
+  let editor = $state<{ action: LibraryAction; version: string }>();
+  let feedback = $state("");
+  let undo = $state<{ fileId: string; version: string }>();
+  let undoBusy = $state(false);
+  let undoError = $state("");
   let disks: Disk[] = $state([]);
   let progress: Record<string, JobUpdate> = $state({});
   let loadState: "loading" | "error" | "unavailable" | "ready" = $state("loading");
@@ -64,6 +74,7 @@
   const guided = $derived(guidedRoute(route));
   const guidedPerson = $derived(people.find((person) => encodeURIComponent(person.id) === guided?.personId));
   const settings = $derived(["settings", "setup", "install"].includes(route));
+  const canEdit = $derived.by(() => demo && __WGSE_LIBRARY_EDITS__ && loadState === "ready" && Boolean(version));
   const adding = $derived(__WGSE_LIBRARY_EDITS__ && (route === "add" || route.startsWith("add/")));
   const initialPerson = $derived(people.find((person) => route === `add/${encodeURIComponent(person.id)}`)?.id);
   const files = $derived(people.flatMap((person) => person.files).concat(unassigned));
@@ -169,14 +180,16 @@
   }
 
   async function load(showLoading = true) {
+    const requestId = ++loadId;
     if (showLoading) loadState = "loading";
     try {
-      const library = await readLibrary(scope.signal);
+      const library = await readLibrary(scope.signal, demo && __WGSE_LIBRARY_EDITS__);
+      if (requestId !== loadId) return;
       if (!library) {
         loadState = "unavailable";
         return;
       }
-      ({ people, unassigned, disks } = library);
+      ({ people, unassigned, unlisted, version, disks } = library);
       loadState = "ready";
       const jobs = new Set(library.people.flatMap((person) => person.files).concat(library.unassigned)
         .flatMap((file) => file.status === "being_made" && file.job ? [file.job] : []));
@@ -187,7 +200,7 @@
         if (!watchers.has(id)) watchers.set(id, watchJob(id, (update) => { progress[id] = update; }, () => void load(false)));
       }
     } catch {
-      if (!scope.signal.aborted) loadState = "error";
+      if (requestId === loadId && !scope.signal.aborted) loadState = "error";
     }
   }
 
@@ -197,11 +210,62 @@
     if (route === from) location.hash = `person/${encodeURIComponent(personId)}`;
   }
 
+  function openEditor(action: LibraryAction) {
+    if (canEdit && version) editor = { action, version };
+  }
+
+  function unlist(file: GenomeFile) {
+    openEditor({ kind: "file", file, listed: false });
+  }
+
+  function dismissEditor() {
+    editor = undefined;
+  }
+
+  function refreshLibrary() {
+    dismissEditor();
+    if (adding) location.hash = "library";
+    void load();
+  }
+
+  async function edited(message: string, options?: { removed?: boolean; undo?: typeof undo }) {
+    dismissEditor();
+    undoError = "";
+    feedback = message;
+    undo = options?.undo;
+    if (options?.removed) location.hash = "library";
+    await load(false);
+    if (options?.removed || options?.undo) main.focus();
+  }
+
+  async function undoUnlist() {
+    if (!undo || undoBusy) return;
+    undoBusy = true;
+    undoError = "";
+    const { fileId, version: receipt } = undo;
+    try {
+      await changeVisibility(fileId, true, receipt, scope.signal);
+      await edited(text.fileRestored);
+      main.focus();
+    } catch (reason) {
+      if (scope.signal.aborted) return;
+      if (reason instanceof LibraryError && reason.code === "library_changed") {
+        undo = undefined;
+        undoError = text.libraryChanged;
+        await load(false);
+        main.focus();
+      } else {
+        undoError = text.libraryEditFailed;
+      }
+    } finally { undoBusy = false; }
+  }
+
   onMount(() => {
     theme = readTheme();
     jobs.start();
     const changeTheme = () => { systemDark = systemTheme.matches; };
     const changeRoute = () => {
+      dismissEditor();
       route = location.hash.slice(1) || "library";
       if (!learnLocation(route)) void tick().then(() => { main.focus({ preventScroll: true }); window.scrollTo(0, 0); });
     };
@@ -323,9 +387,9 @@
       {:else}
         <p role="status">{settingsText.loading}</p>
       {/if}
-    {:else if adding && loadState === "ready"}
+    {:else if adding && canEdit && version}
       {#key route}
-        <AddGenome {people} {initialPerson} {added} />
+        <AddGenome {people} {initialPerson} {version} {added} refresh={refreshLibrary} />
       {/key}
     {:else}
       <div class="heading">
@@ -341,12 +405,28 @@
           {/if}
           <a class="back" href={selection ? `#ancestry/${encodeURIComponent(selection.id)}` : "#ancestry"}>{text.ancestry}</a>
         </div>
-        {#if __WGSE_LIBRARY_EDITS__ && loadState === "ready"}
-          <a class="primary" href={selection ? `#add/${encodeURIComponent(selection.id)}` : "#add"}><Plus size={16} aria-hidden="true" />{text.add}</a>
-        {:else if demo && !__WGSE_LIBRARY_EDITS__}
+        {#if canEdit}
+          <div class="library-actions">
+            {#if selection}
+              {@const person = selection}
+              <button type="button" class="quiet" aria-label={text.editPerson} onclick={() => openEditor({ kind: "person", person })}>
+                <Ellipsis size={18} aria-hidden="true" />
+              </button>
+            {/if}
+            <a class="primary" href={selection ? `#add/${encodeURIComponent(selection.id)}` : "#add"}><Plus size={16} aria-hidden="true" />{text.add}</a>
+          </div>
+        {:else if demo && loadState === "ready"}
           <button class="primary" type="button" disabled title={text.addLater}><Plus size={16} aria-hidden="true" />{text.add}</button>
         {/if}
       </div>
+      {#if feedback}
+        <div class="library-feedback">
+          <span role="status">{feedback}</span>
+          {#if undo}<button type="button" class="quiet" disabled={undoBusy} onclick={undoUnlist}>{text.undo}</button>{/if}
+          <button type="button" class="quiet" disabled={undoBusy} onclick={() => { feedback = ""; undo = undefined; undoError = ""; main.focus(); }}>{text.dismiss}</button>
+        </div>
+      {/if}
+      {#if undoError}<p class="library-edit-error" role="alert">{undoError}</p>{/if}
       {#if loadState === "loading"}
         <p role="status">{text.loading}</p>
       {:else if loadState === "unavailable"}
@@ -359,8 +439,6 @@
         {:else if !demo}<a class="primary classic" href="/classic/">{text.classic}</a>{/if}
       {:else if route.startsWith("person/") && !selection}
         <p>{text.personUnavailable}</p><a class="back" href="#library">{text.allPeople}</a>
-      {:else if files.length === 0}
-        <p>{text.noLibrary}</p>
       {:else}
         {#if needsFix && !selection}
           <aside class="notice">
@@ -368,9 +446,35 @@
             <div><strong>{text.reviewCount(needsFix)}</strong><span>{text.needsReview}</span></div>
           </aside>
         {/if}
-        <GenomeTable people={selection ? [selection] : people} unassigned={selection ? [] : unassigned} {progress} />
+        {#if selection && !selection.files.length}
+          <p>{text.personNoFiles}</p>
+        {:else if !people.length && !files.length}
+          <p>{text.noLibrary}</p>
+        {:else}
+          <GenomeTable people={selection ? [selection] : people} unassigned={selection ? [] : unassigned} {progress} unlist={canEdit ? unlist : undefined} />
+        {/if}
+        {#if canEdit && !selection && unlisted.length}
+          <details class="unlisted-files">
+            <summary>{text.unlistedFiles} ({unlisted.length})</summary>
+            <ul>
+              {#each unlisted as file (file.id)}
+                <li>
+                  <div>
+                    <span class="tag">{file.tag}</span> <span class="filename">{file.name}</span>
+                    {#if file.location}<div class="library-path">{file.location}</div>{/if}
+                  </div>
+                  <button type="button" class="quiet" aria-label={text.restoreNamed(file.name, file.location)}
+                    onclick={() => openEditor({ kind: "file", file, listed: true })}>{text.restoreFile}</button>
+                </li>
+              {/each}
+            </ul>
+          </details>
+        {/if}
         {#if !selection && disks.length}
           <p class="disk-note">{disks.map((disk) => text.freeOn(diskSize(disk.free_gb), disk.name)).join(" · ")}</p>
+        {/if}
+        {#if editor}
+          <LibraryDialog {...editor} cancel={dismissEditor} reload={refreshLibrary} saved={edited} />
         {/if}
       {/if}
     {/if}

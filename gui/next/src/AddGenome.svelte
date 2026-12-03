@@ -1,13 +1,13 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
   import { ChevronLeft, File, Folder, Plus } from "@lucide/svelte";
-  import { browse, register, type BrowseEntry, type FolderListing } from "./library-edit.ts";
+  import { browse, LibraryError, register, type BrowseEntry, type FolderListing } from "./library-edit.ts";
   import PersonSuggestions from "./PersonSuggestions.svelte";
   import type { Person } from "./library.ts";
   import { text } from "./strings.ts";
 
-  let { people, initialPerson, added }: {
-    people: Person[]; initialPerson?: string; added: (id: string) => Promise<void>;
+  let { people, initialPerson, version, added, refresh }: {
+    people: Person[]; initialPerson?: string; version: string; added: (id: string) => Promise<void>; refresh: () => void;
   } = $props();
   const scope = new AbortController();
   let trail: BrowseEntry[] = $state([]);
@@ -17,10 +17,13 @@
   let name = $state("");
   let saving = $state(false);
   let error = $state("");
+  let stale = $state(false);
+  let fileChanged = $state(false);
   let pending = $state(false);
   let attempted: BrowseEntry[] = [];
   let folderHeading = $state<HTMLElement>();
   let fileHeading = $state<HTMLElement>();
+  let selectionVersion = "";
 
   async function open(next: BrowseEntry[], focus = true) {
     pending = true;
@@ -46,7 +49,12 @@
 
   async function choose(entry: BrowseEntry) {
     if (entry.kind === "directory") return open([...trail, entry]);
+    if (!entry.file_version) {
+      error = text.addFailed;
+      return;
+    }
     selected = entry;
+    selectionVersion = version;
     error = "";
     await tick();
     fileHeading?.focus();
@@ -55,20 +63,28 @@
   async function chooseDifferentFile() {
     selected = undefined;
     error = "";
+    if (fileChanged) {
+      fileChanged = false;
+      await open(trail, false);
+    }
     await tick();
     folderHeading?.focus();
   }
 
   async function save(event: SubmitEvent) {
     event.preventDefault();
-    if (!selected || saving || (!personId && !name.trim())) return;
+    if (!selected || saving || stale || fileChanged || (!personId && !name.trim())) return;
     saving = true;
     error = "";
     try {
-      const { person_id } = await register(selected, personId ? { person_id: personId } : { name: name.trim() }, scope.signal);
+      const { person_id } = await register(selected, personId ? { person_id: personId } : { name: name.trim() }, selectionVersion, scope.signal);
       await added(person_id);
-    } catch {
-      if (!scope.signal.aborted) error = text.addFailed;
+    } catch (reason) {
+      if (scope.signal.aborted) return;
+      const code = reason instanceof LibraryError ? reason.code : undefined;
+      stale = code === "library_changed";
+      fileChanged = code === "file_changed";
+      error = stale ? text.libraryChanged : fileChanged ? text.addFileChanged : code === "file_unlisted" ? text.addUnlisted : text.addFailed;
     } finally { saving = false; }
   }
 </script>
@@ -77,7 +93,7 @@
 <div class="heading"><div><h1>{text.add}</h1><p>{text.addHelp}</p></div></div>
 {#if selected}
   <section class="pane" aria-labelledby="selected-genome">
-    <button class="back" type="button" disabled={saving} onclick={chooseDifferentFile}>
+    <button class="back" type="button" disabled={saving || stale} onclick={chooseDifferentFile}>
       <ChevronLeft size={16} aria-hidden="true" />{text.chooseDifferentFile}
     </button>
     <h2 id="selected-genome" tabindex="-1" bind:this={fileHeading}>{selected.name}</h2>
@@ -92,9 +108,13 @@
       <PersonSuggestions file={selected} {people} {saving} choosePerson={(id) => { personId = id; }} />
       {#if !personId}<label>{text.personName}<input bind:value={name} maxlength="120" required disabled={saving} /></label>{/if}
       {#if error}<p role="alert">{error}</p>{/if}
-      <button class="primary" type="submit" disabled={saving || (!personId && !name.trim())}>
-        <Plus size={16} aria-hidden="true" />{saving ? text.adding : text.addFile}
-      </button>
+      {#if stale}
+        <button class="primary" type="button" onclick={refresh}>{text.refreshLibrary}</button>
+      {:else}
+        <button class="primary" type="submit" disabled={saving || fileChanged || (!personId && !name.trim())}>
+          <Plus size={16} aria-hidden="true" />{saving ? text.adding : text.addFile}
+        </button>
+      {/if}
     </form>
   </section>
 {:else}
